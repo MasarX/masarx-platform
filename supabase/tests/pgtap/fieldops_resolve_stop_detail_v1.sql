@@ -72,19 +72,25 @@ SELECT ok(
 -- D) Unauthenticated -> 42501
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 BEGIN
   PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', 'anon', true);
   PERFORM set_config('request.jwt.claims', '{}', true);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_stop_detail_v1(gen_random_uuid(), ''driver'', ''{}''::jsonb)',
     '42501',
     NULL,
     'unauthenticated caller raises 42501'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 -- ===========================================================================
 -- E) Happy path + cross-tenant + role variants.
@@ -92,7 +98,10 @@ END $$;
 --    residue.
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org_a    UUID := gen_random_uuid();
   v_org_b    UUID := gen_random_uuid();
@@ -252,7 +261,7 @@ BEGIN
     jsonb_build_object('sub', v_driver_a::text, 'role', 'authenticated')::text,
     true);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_stop_detail_v1(NULL::uuid, ''driver'', ''{}''::jsonb)',
     '22023',
     NULL,
@@ -262,7 +271,7 @@ BEGIN
   ------------------------------------------------------------------------
   -- G) Non-existent stop -> 22023.
   ------------------------------------------------------------------------
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.resolve_fieldops_stop_detail_v1(%L::uuid, ''driver'', ''{}''::jsonb)',
            gen_random_uuid()),
     '22023',
@@ -273,7 +282,7 @@ BEGIN
   ------------------------------------------------------------------------
   -- H) Cross-tenant: driver_a (org A) requests stop_b (org B) -> 42501.
   ------------------------------------------------------------------------
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.resolve_fieldops_stop_detail_v1(%L::uuid, ''driver'', ''{}''::jsonb)',
            v_stop_b),
     '42501',
@@ -290,7 +299,7 @@ BEGIN
     jsonb_build_object('sub', v_other_driver_a::text, 'role', 'authenticated')::text,
     true);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT public.resolve_fieldops_stop_detail_v1(%L::uuid, ''driver'', ''{}''::jsonb)',
            v_stop_a),
     '42501',
@@ -312,12 +321,12 @@ BEGIN
     jsonb_build_object('correlation_id', v_correlation::text)
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_envelope IS NOT NULL,
     'happy path returns non-NULL envelope'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (v_envelope ? 'id')
     AND (v_envelope ? 'seq')
     AND (v_envelope ? 'customerName')
@@ -329,25 +338,25 @@ BEGIN
     'envelope contains the MobileV2StopDetail keys'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_envelope->>'customerName',
     'Hessa Al-Saud',
     'envelope.customerName matches recipients.name'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (v_envelope->>'seq')::int,
     3,
     'envelope.seq matches route_stops.sequence_order'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_envelope->>'stopType',
     'delivery',
     'envelope.stopType matches route_stops.stop_kind'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_envelope->>'customerInitials',
     'HA',
     'envelope.customerInitials derived from name'
@@ -363,27 +372,27 @@ BEGIN
      WHERE chip->>'label' LIKE 'Collect 320%'
        AND chip->>'tone' = 'accent'
   );
-  PERFORM ok(v_cod_ok, 'envelope.hazards contains COD collect chip');
+  RETURN NEXT ok(v_cod_ok, 'envelope.hazards contains COD collect chip');
 
   v_otp_ok := EXISTS (
     SELECT 1 FROM jsonb_array_elements(v_hazards) chip
      WHERE chip->>'label' = 'OTP required'
        AND chip->>'tone' = 'info'
   );
-  PERFORM ok(v_otp_ok, 'envelope.hazards contains OTP-required chip');
+  RETURN NEXT ok(v_otp_ok, 'envelope.hazards contains OTP-required chip');
 
   ------------------------------------------------------------------------
   -- L) Parcels list + total label.
   ------------------------------------------------------------------------
   v_parcels := v_envelope->'parcels';
 
-  PERFORM is(
+  RETURN NEXT is(
     jsonb_array_length(v_parcels),
     2,
     'envelope.parcels has both shipment_boxes rows'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM jsonb_array_elements(v_parcels) p
        WHERE p->>'status' = 'pending'
@@ -392,7 +401,7 @@ BEGIN
     'envelope.parcels[].description carries service_level + weight'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_envelope->>'parcelsTotalLabel',
     '2x · 2.1 kg',
     'envelope.parcelsTotalLabel aggregates units + weight'
@@ -401,13 +410,13 @@ BEGIN
   ------------------------------------------------------------------------
   -- M) COD envelope.
   ------------------------------------------------------------------------
-  PERFORM is(
+  RETURN NEXT is(
     (v_envelope->'cod'->>'amount')::numeric,
     320.00::numeric,
     'envelope.cod.amount matches shipments.cod_amount'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_envelope->'cod'->>'currency',
     'SAR',
     'envelope.cod.currency matches shipments.cod_currency'
@@ -416,7 +425,7 @@ BEGIN
   ------------------------------------------------------------------------
   -- N) decision_log audit row written.
   ------------------------------------------------------------------------
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM public.decision_log dl
        WHERE dl.organization_id = v_org_a
@@ -443,7 +452,7 @@ BEGIN
     '{}'::jsonb
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_envelope IS NOT NULL AND (v_envelope->>'customerName') = 'Hessa Al-Saud',
     'supervisor role bypass: same-org supervisor receives the envelope'
   );
@@ -460,7 +469,10 @@ BEGIN
   -- cleanup here because tenant onboarding triggers may create scoped sender
   -- rows whose RLS delete policy differs from this test's read persona.
   ------------------------------------------------------------------------
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 SELECT * FROM finish();
 ROLLBACK;

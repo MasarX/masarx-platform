@@ -43,23 +43,17 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function githubFetch(devConclusion, stgConclusion) {
+function githubFetch(devConclusion, stgConclusion, jobOverride = {}, stgRunOverride = {}) {
   const tagSha = 'b'.repeat(40);
-  const ciRun = {
-    head_sha: sha, event: 'merge_group', head_branch: 'gh-readonly-queue/main/pr-1-fixture', check_suite_id: 11,
-  };
-  const ciGate = {
-    id: 12, name: 'ci-gate', head_sha: sha, app: { slug: 'github-actions' }, check_suite: { id: ciRun.check_suite_id },
-    status: 'completed', conclusion: 'success',
-  };
-  const devDeploy = {
-    id: 4, run_number: 4, run_attempt: 1, head_branch: 'main', head_sha: sha, event: 'push',
-    status: 'completed', conclusion: 'success',
-  };
   const history = [
     { id: 1, workflow: 'deploy.yml', branch: 'main', age: 3, name: 'database', conclusion: devConclusion },
     { id: 2, workflow: 'deploy-stg.yml', branch: 'v1.0.0-rc.1', age: 2, name: 'deploy / database', conclusion: stgConclusion },
   ];
+  const jobFor = run => ({
+    id: run.id + 20, run_id: run.id, run_attempt: 1, head_sha: sha,
+    name: run.name, status: 'completed', conclusion: run.conclusion, completed_at: daysAgo(run.age),
+    steps: [{ name: 'Record database push attempt', conclusion: 'success' }],
+  });
   return jest.fn(async input => {
     const { pathname, searchParams } = new URL(input);
     if (pathname.endsWith('/git/ref/heads/main')) return Response.json({ object: { sha } });
@@ -68,30 +62,34 @@ function githubFetch(devConclusion, stgConclusion) {
     }
     if (pathname.endsWith('/git/tags/' + tagSha)) return Response.json({ object: { type: 'commit', sha } });
     if (pathname.endsWith('/compare/' + sha + '...' + sha)) return Response.json({ status: 'identical' });
-    if (pathname.endsWith('/commits/' + sha + '/check-runs')) return Response.json({ check_runs: [ciGate] });
-    if (pathname.endsWith('/actions/workflows/public-ci.yml/runs')) return Response.json({ workflow_runs: [ciRun] });
-    if (pathname.endsWith('/actions/workflows/deploy.yml/runs') && searchParams.has('head_sha')) {
-      return Response.json({ workflow_runs: [devDeploy] });
-    }
-    if (pathname.endsWith('/actions/runs/4/attempts/1/jobs')) return Response.json({ jobs: [{
-      name: 'database', status: 'completed', conclusion: 'success',
-      steps: [{ name: 'Record database push attempt', conclusion: 'success' }],
-    }] });
     const workflow = /\/actions\/workflows\/([^/]+)\/runs$/.exec(pathname)?.[1];
     if (workflow) {
       const branch = searchParams.get('branch');
       const [start, end] = searchParams.get('created').split('..').map(Date.parse);
       const runs = history.filter(run => run.workflow === workflow && (!branch || run.branch === branch)
         && now - run.age * day >= start && now - run.age * day <= end);
-      return Response.json({ workflow_runs: runs.map(run => ({ id: run.id, run_attempt: 1 })) });
+      return Response.json({ workflow_runs: runs.map(run => ({
+        id: run.id, run_attempt: 1, check_suite_id: run.id + 10, head_sha: sha,
+        status: 'completed', conclusion: run.conclusion, updated_at: daysAgo(run.age),
+        ...(workflow === 'deploy-stg.yml' && stgRunOverride),
+      })) });
     }
-    const id = Number(/\/actions\/runs\/(\d+)\/attempts\/1\/jobs$/.exec(pathname)?.[1]);
-    const run = history.find(row => row.id === id);
-    if (!run) throw new Error('Unexpected endpoint');
-    return Response.json({ jobs: [{
-      name: run.name, status: 'completed', conclusion: run.conclusion, completed_at: daysAgo(run.age),
-      steps: [{ name: 'Record database push attempt', conclusion: 'success' }],
-    }] });
+    const suite = /\/check-suites\/(\d+)\/check-runs$/.exec(pathname)?.[1];
+    if (suite) {
+      const run = history.find(row => row.id + 10 === Number(suite));
+      expect(searchParams.get('check_name')).toBe(run.name);
+      expect(searchParams.get('filter')).toBe('all');
+      if (run.conclusion === 'startup_failure') return Response.json({ total_count: 0, check_runs: [] });
+      const { id, head_sha, name, status, conclusion, completed_at } = jobFor(run);
+      return Response.json({ total_count: 1, check_runs: [{
+        id, head_sha, name, status, conclusion, completed_at,
+        app: { slug: 'github-actions' }, check_suite: { id: Number(suite) },
+      }] });
+    }
+    const jobId = /\/actions\/jobs\/(\d+)$/.exec(pathname)?.[1];
+    const run = history.find(row => row.id + 20 === Number(jobId));
+    if (run) return Response.json({ ...jobFor(run), ...jobOverride });
+    throw new Error('Unexpected endpoint');
   });
 }
 
@@ -115,6 +113,8 @@ test('staging history reads the caller workflow and counts the called database j
   expectHistory(fetchRequest, 'deploy-stg.yml', [null], 30);
   expect(summary()).toContain('## STG database guard\n\n');
   expect(summary()).toContain('G2: previous apply at run 2 concluded success');
+  const requested = fetchRequest.mock.calls.map(([url]) => new URL(url).pathname);
+  expect(requested.slice(-2)).toEqual(['/repos/example/repo/check-suites/12/check-runs', '/repos/example/repo/actions/jobs/22']);
   expect(summarize('', '0', '1', { ...env, ...stgEnv })).toMatch(/^## STG database apply\n\n/);
 });
 
@@ -129,6 +129,49 @@ test('DEV history ignores staging and retains its exact push output under tag-on
     '- G3: not applicable to push', '- G2: re-armed after run 1', '',
   ].join('\n'));
   expect(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8')).toBe('superseded=false\n');
+});
+
+test('staging fails closed when a database job does not match its check', async () => {
+  const fetchRequest = githubFetch('success', 'success', { run_id: 1 });
+  await expect(guard({ ...env, ...stgEnv, DB_REARMED_AT: daysAgo(1) }, fetchRequest)).resolves.toBe(1);
+  expect(summary()).toContain('staging database job does not match its check');
+  expect(fs.existsSync(env.GITHUB_OUTPUT)).toBe(false);
+});
+
+test.each([
+  ['a failed job without a runner', 'failure', { runner_id: 0, runner_name: '', steps: [] }],
+  ['a startup failure before jobs were created', 'startup_failure', {}],
+  ['a startup failure on a rerun without database checks', 'startup_failure', {}, { run_attempt: 2 }],
+  ['a pending rerun without database checks', 'startup_failure', {}, { run_attempt: 2, status: 'pending', conclusion: null }],
+])('staging ignores %s', async (_label, conclusion, jobOverride, runOverride = {}) => {
+  const fetchRequest = githubFetch('success', conclusion, jobOverride, runOverride);
+  await expect(guard({ ...env, ...stgEnv }, fetchRequest)).resolves.toBe(0);
+  expect(summary()).toContain('G2: no previous apply found');
+  expect(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8')).toBe('superseded=false\n');
+});
+
+test.each([
+  ['skipped', undefined, 0, 'G2: no previous apply found'],
+  ['failure', undefined, 1, 'G2: previous apply failed at run 2; re-arm required'],
+  ['failure', daysAgo(1), 0, 'G2: re-armed after run 2'],
+])('handles a failed tag verification with a %s caller and re-arm %s', async (conclusion, rearmedAt, status, decision) => {
+  const baseFetch = githubFetch('success', 'failure');
+  const fetchRequest = jest.fn(async url => {
+    const { pathname, searchParams } = new URL(url);
+    if (!pathname.endsWith('/check-suites/12/check-runs')) return baseFetch(url);
+    if (searchParams.get('check_name') === 'deploy / database') {
+      return Response.json({ total_count: 0, check_runs: [] });
+    }
+    expect(searchParams.get('check_name')).toBe('deploy');
+    return Response.json({ total_count: 1, check_runs: [{
+      id: 22, head_sha: sha, name: 'deploy', status: 'completed', conclusion,
+      app: { slug: 'github-actions' }, check_suite: { id: 12 },
+    }] });
+  });
+  await expect(guard({ ...env, ...stgEnv, DB_REARMED_AT: rearmedAt }, fetchRequest)).resolves.toBe(status);
+  expect(summary()).toContain(decision);
+  expect(summary().includes('Incomplete staging database check history')).toBe(conclusion === 'failure');
+  expect(fs.existsSync(env.GITHUB_OUTPUT)).toBe(status === 0);
 });
 
 test.each([

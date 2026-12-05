@@ -134,9 +134,9 @@ describe('shell integration - command palette fallback', () => {
   });
 
   it('AppShell normalizes direct legacy Console paths before rendering not-found content', () => {
-    expect(APP_SHELL_SRC).toMatch(/window\.location\.pathname/);
-    expect(APP_SHELL_SRC).toMatch(/resolveLegacyHashNavigation\(rawPath\)/);
-    expect(APP_SHELL_SRC).toMatch(/replace: true/);
+    expect(APP_SHELL_SRC).toMatch(/const \{ pathname, searchStr, hash \} = location/);
+    expect(APP_SHELL_SRC).toMatch(/resolveLegacyConsoleLocation\(pathname, searchStr\)/);
+    expect(APP_SHELL_SRC).toContain("router.history.replace(`${target.to}${target.search}${hash ? `#${hash}` : ''}`)");
   });
 });
 

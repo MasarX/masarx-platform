@@ -98,11 +98,26 @@ export function formatDateTimeRange(
   end: unknown,
   locale?: string | null,
   timeZone?: string | null,
+  fields: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" },
 ): string | null {
-  const startLabel = formatDateTime(start, locale, timeZone);
-  const endLabel = formatDateTime(end, locale, timeZone);
-  if (!startLabel && !endLabel) return null;
-  if (!startLabel) return endLabel;
-  if (!endLabel) return startLabel;
-  return `${startLabel} - ${endLabel}`;
+  const startDate = new Date(typeof start === "string" ? start.trim() : "");
+  const endDate = new Date(typeof end === "string" ? end.trim() : "");
+  const hasStart = Number.isFinite(startDate.getTime());
+  const hasEnd = Number.isFinite(endDate.getTime());
+  if (!hasStart && !hasEnd) return null;
+
+  try {
+    const formatter = new Intl.DateTimeFormat(locale ?? undefined, {
+      ...fields,
+      calendar: "gregory",
+      hour12: true,
+      timeZone: timeZone ?? undefined,
+    });
+    if (hasStart && hasEnd && startDate <= endDate) {
+      return formatter.formatRange(startDate, endDate);
+    }
+    return formatter.format(hasStart ? startDate : endDate);
+  } catch {
+    return null;
+  }
 }

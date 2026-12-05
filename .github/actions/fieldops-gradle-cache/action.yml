@@ -1,0 +1,78 @@
+name: FieldOps Gradle dependency cache
+description: Restore verified Gradle dependencies and wrapper distributions
+inputs:
+  lookup-only:
+    description: Check whether the warmer has already populated this key
+    default: 'false'
+  save-key:
+    description: Save the completed build's cache under the key returned by restore
+    default: ''
+outputs:
+  cache-hit:
+    description: Whether the exact key was found
+    value: ${{ steps.archive.outputs.cache-hit }}
+  cache-key:
+    description: Exact cache key computed during restore
+    value: ${{ steps.archive.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    - name: Select the Gradle home and cache paths
+      id: scope
+      shell: bash
+      run: |
+        gradle_home="$RUNNER_TEMP/fieldops-gradle"
+        printf 'GRADLE_USER_HOME=%s\n' "$gradle_home" >> "$GITHUB_ENV"
+        {
+          printf 'paths<<CACHE_PATHS\n'
+          printf '%s\n' "$gradle_home"/{caches/modules-2,wrapper/dists,cache.sha256}
+          printf 'CACHE_PATHS\n'
+        } >> "$GITHUB_OUTPUT"
+    - name: Restore exact Gradle dependencies and wrapper distributions
+      id: archive
+      if: inputs.save-key == ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
+      with:
+        lookup-only: ${{ inputs.lookup-only }}
+        path: ${{ steps.scope.outputs.paths }}
+        key: >-
+          fieldops-gradle-v1-${{ runner.os }}-${{ runner.arch }}-${{
+          hashFiles('package-lock.json', '.nvmrc', 'apps/fieldops/app.config.ts',
+          'apps/fieldops/plugins/**', 'config/ci/fieldops-android.json', '**/*.gradle',
+          '**/*.gradle.kts', '**/gradle.properties', '**/gradle-wrapper.properties',
+          '**/gradle.lockfile', '**/libs.versions.toml',
+          'scripts/ops/mobile/fieldops-android-ci.sh',
+          'tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh',
+          '.github/workflows/fieldops-android-ci.yml', '.github/workflows/fieldops-android-detox.yml',
+          '.github/workflows/warm-ci-npm-cache.yml', '.github/actions/fieldops-gradle-cache/action.yml') }}
+    - name: Verify restored files
+      if: inputs.save-key == ''
+      shell: bash
+      env:
+        GRADLE_CACHE_HIT: ${{ steps.archive.outputs.cache-hit }}
+        GRADLE_CACHE_LOOKUP: ${{ inputs.lookup-only }}
+      run: |
+        if [[ "$GRADLE_CACHE_HIT" != true ]]; then
+          rm -rf -- "$GRADLE_USER_HOME"
+        elif [[ "$GRADLE_CACHE_LOOKUP" != true ]]; then
+          cd "$GRADLE_USER_HOME"
+          sha256sum --check --strict --quiet cache.sha256
+        fi
+    - name: Record checksums of the successful build's cached files
+      id: checksum
+      if: inputs.save-key != '' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      shell: bash
+      run: |
+        cd "$GRADLE_USER_HOME"
+        find caches/modules-2 wrapper/dists -type f \
+          \( -name '*.lock' -o -name '*.lck' -o -name gc.properties \) -delete
+        find caches/modules-2 wrapper/dists -type f -print0 | sort -z | xargs -0 -r sha256sum > cache.sha256
+        test -s cache.sha256
+    - name: Save the completed build's Gradle cache
+      if: steps.checksum.outcome == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.scope.outputs.paths }}
+        key: ${{ inputs.save-key }}

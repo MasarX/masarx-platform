@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Button } from './Button';
 import { Chip } from './Chip';
 import { useResourceList } from '@/lib/queries';
@@ -102,6 +102,7 @@ export function SettingsChangeForm({
   onSubmit,
   onApply,
 }: SettingsChangeFormProps) {
+  const fieldId = useId();
   const t = useT();
   const scopeTypes = (api.getLookups('scope_type') as LookupRow[] | undefined) || [];
   const scopeRegistryQuery = useResourceList<SettingsScopeTypeRegistryRow>('scope_type_registry');
@@ -161,8 +162,8 @@ export function SettingsChangeForm({
           : t('shell.settingsForm.reviewHint')}
       </p>
       <div className="field">
-        <label className="field__label">{t('shell.settingsForm.scope')}</label>
-        <select className="field" value={scopeType} onChange={(event) => setScopeType(event.target.value as ScopeType)}>
+        <label htmlFor={`${fieldId}-scope`} className="field__label">{t('shell.settingsForm.scope')}</label>
+        <select id={`${fieldId}-scope`} className="field" value={scopeType} onChange={(event) => setScopeType(event.target.value as ScopeType)}>
           {filtered.map((scope) => (
             <option key={scope.value} value={scope.value}>
               {scope.label}
@@ -171,8 +172,9 @@ export function SettingsChangeForm({
         </select>
       </div>
       <div className="field">
-        <label className="field__label">{t('shell.settingsForm.proposedSettings')}</label>
+        <label htmlFor={`${fieldId}-proposed-settings`} className="field__label">{t('shell.settingsForm.proposedSettings')}</label>
         <textarea
+          id={`${fieldId}-proposed-settings`}
           rows={4}
           style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px', width: '100%' }}
           value={value}
@@ -180,8 +182,9 @@ export function SettingsChangeForm({
         />
       </div>
       <div className="field">
-        <label className="field__label">{t('shell.settingsForm.reason')}</label>
+        <label htmlFor={`${fieldId}-reason`} className="field__label">{t('shell.settingsForm.reason')}</label>
         <input
+          id={`${fieldId}-reason`}
           type="text"
           placeholder={t('shell.settingsForm.reasonPlaceholder')}
           value={justification}

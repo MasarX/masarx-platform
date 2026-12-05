@@ -4,7 +4,10 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(24);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_other_org UUID := gen_random_uuid();
@@ -257,17 +260,17 @@ BEGIN
      AND t.metadata->>'manual_review_task_id' = v_task::text
    LIMIT 1;
 
-  PERFORM ok(v_pending_sv IS NOT NULL, 'settings change returns pending settings_version_id');
-  PERFORM ok(v_event IS NOT NULL, 'settings change returns domain_event_id');
-  PERFORM is((SELECT COUNT(*)::INT FROM public.workflow_runs WHERE id = v_workflow_run), 1, 'exactly one settings approval workflow run starts');
-  PERFORM is((SELECT COUNT(*)::INT FROM public.manual_review_tasks WHERE id = v_task), 1, 'exactly one settings approval manual review task exists');
-  PERFORM is((SELECT COUNT(*)::INT FROM public.tasks WHERE id = v_operator_task), 1, 'exactly one settings approval Review Queue task exists');
-  PERFORM is(
+  RETURN NEXT ok(v_pending_sv IS NOT NULL, 'settings change returns pending settings_version_id');
+  RETURN NEXT ok(v_event IS NOT NULL, 'settings change returns domain_event_id');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.workflow_runs WHERE id = v_workflow_run), 1, 'exactly one settings approval workflow run starts');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.manual_review_tasks WHERE id = v_task), 1, 'exactly one settings approval manual review task exists');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.tasks WHERE id = v_operator_task), 1, 'exactly one settings approval Review Queue task exists');
+  RETURN NEXT is(
     (SELECT tt.key || ':' || t.status FROM public.tasks t JOIN public.task_types tt ON tt.id = t.task_type_id WHERE t.id = v_operator_task),
     'settings_approval:open',
     'Review Queue task is visible through the tasks projection'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT settings_version_id = v_initial_sv AND cached_value #>> '{review_queue,settings_approval_label}' IS NULL
        FROM public.settings
       WHERE category = 'ui_presentation_policy'
@@ -291,16 +294,16 @@ BEGIN
   EXECUTE 'RESET ROLE';
   EXECUTE 'SET LOCAL ROLE postgres';
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT status || ':' || resolution_outcome FROM public.manual_review_tasks WHERE id = v_task),
     'resolved:approved',
     'Review Queue completion resolves the backing manual review as approved'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT approved_at IS NOT NULL FROM public.settings_versions WHERE id = v_pending_sv),
     'pending settings version is approved by workflow apply'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT settings_version_id = v_pending_sv AND cached_value #>> '{review_queue,settings_approval_label}' = v_label
        FROM public.settings
       WHERE category = 'ui_presentation_policy'
@@ -308,7 +311,7 @@ BEGIN
         AND scope_hash = v_org),
     'approved policy becomes active without manual settings update'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT COUNT(*)::INT
        FROM public.decision_log
       WHERE decision_category = 'settings'
@@ -337,8 +340,8 @@ BEGIN
     'pending'
   );
 
-  PERFORM is((SELECT status FROM public.domain_events WHERE id = v_duplicate_event), 'skipped', 'duplicate settings event is skipped');
-  PERFORM is(
+  RETURN NEXT is((SELECT status FROM public.domain_events WHERE id = v_duplicate_event), 'skipped', 'duplicate settings event is skipped');
+  RETURN NEXT is(
     (SELECT COUNT(DISTINCT workflow_run_id)::INT
        FROM public.domain_events
       WHERE event_type = 'settings_change.requested'
@@ -348,7 +351,7 @@ BEGIN
     1,
     'duplicate event keeps exactly one workflow run for the settings version'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT COUNT(*)::INT
        FROM public.manual_review_tasks
       WHERE task_type = 'settings_approval'
@@ -357,7 +360,7 @@ BEGIN
     1,
     'duplicate event keeps exactly one manual review task'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT COUNT(*)::INT
        FROM public.tasks t
        JOIN public.task_types tt ON tt.id = t.task_type_id
@@ -412,8 +415,8 @@ BEGIN
      AND t.resource_id = v_rejected_sv
    LIMIT 1;
 
-  PERFORM is((SELECT COUNT(*)::INT FROM public.manual_review_tasks WHERE id = v_rejected_task), 1, 'rejection path creates one manual review task');
-  PERFORM is((SELECT COUNT(*)::INT FROM public.tasks WHERE id = v_rejected_operator_task), 1, 'rejection path creates one Review Queue task');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.manual_review_tasks WHERE id = v_rejected_task), 1, 'rejection path creates one manual review task');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.tasks WHERE id = v_rejected_operator_task), 1, 'rejection path creates one Review Queue task');
 
   PERFORM set_config('request.jwt.claim.sub', v_reviewer::text, true);
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, true);
@@ -430,16 +433,16 @@ BEGIN
   EXECUTE 'RESET ROLE';
   EXECUTE 'SET LOCAL ROLE postgres';
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT status || ':' || resolution_outcome FROM public.manual_review_tasks WHERE id = v_rejected_task),
     'resolved:rejected',
     'Review Queue rejection resolves the backing manual review as rejected'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT approved_at IS NULL FROM public.settings_versions WHERE id = v_rejected_sv),
     'rejected settings version is not approved'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT settings_version_id = v_pending_sv AND cached_value #>> '{review_queue,settings_approval_label}' = v_label
        FROM public.settings
       WHERE category = 'ui_presentation_policy'
@@ -447,7 +450,7 @@ BEGIN
         AND scope_hash = v_org),
     'rejected policy never becomes active'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT COUNT(*)::INT
        FROM public.decision_log
       WHERE decision_category = 'settings'
@@ -500,8 +503,8 @@ BEGIN
     'processing'
   );
 
-  PERFORM is((SELECT workflow_run_id FROM public.domain_events WHERE id = v_non_pending_event), NULL::uuid, 'non-pending direct domain event is not processed inline');
-  PERFORM is(
+  RETURN NEXT is((SELECT workflow_run_id FROM public.domain_events WHERE id = v_non_pending_event), NULL::uuid, 'non-pending direct domain event is not processed inline');
+  RETURN NEXT is(
     (SELECT COUNT(*)::INT
        FROM public.tasks t
        JOIN public.task_types tt ON tt.id = t.task_type_id
@@ -532,8 +535,11 @@ BEGIN
       v_mismatch_rejected := TRUE;
   END;
 
-  PERFORM ok(v_mismatch_rejected, 'direct domain event insert fails when organization does not own settings_version');
-END $$;
+  RETURN NEXT ok(v_mismatch_rejected, 'direct domain event insert fails when organization does not own settings_version');
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

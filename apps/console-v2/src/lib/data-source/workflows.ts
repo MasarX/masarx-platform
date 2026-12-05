@@ -812,6 +812,29 @@ export async function start_workflow_run(
 }
 
 /**
+ * Reads a run's steps after a workflow action has already succeeded. A failed
+ * read returns null ("steps not loaded") so the action keeps its success and
+ * the UI offers a retry, instead of showing the run as having no steps.
+ */
+async function readRunStepsAfterAction(runId: string): Promise<SyntheticRunStep[] | null> {
+  try {
+    const result = await ui_list_resource_v1<SyntheticRunStep>('workflow_run_steps', {
+      filter: { workflow_run_id: runId },
+      sort: { key: 'enqueued_at', dir: 'asc' },
+    });
+    return result.rows;
+  } catch {
+    return null;
+  }
+}
+
+/** The backend duration, else the sum of loaded steps; null (unknown) when neither is available. */
+function runDurationAfterAction(rec: Record<string, unknown>, steps: SyntheticRunStep[] | null): number | null {
+  if (rec.duration_ms != null) return Number(rec.duration_ms);
+  return steps ? steps.reduce((acc, step) => acc + (step.duration_ms ?? 0), 0) : null;
+}
+
+/**
  * Mirrors `public.progress_workflow_run(uuid, jsonb) RETURNS jsonb`.
  *
  * The third `action` argument is encoded into the canonical payload
@@ -827,8 +850,8 @@ export async function progress_workflow_run(
   ok: true;
   workflow_run_id: string;
   workflow_status: 'completed' | 'failed' | 'in_progress' | 'pending' | 'paused';
-  duration_ms: number;
-  steps: SyntheticRunStep[];
+  duration_ms: number | null;
+  steps: SyntheticRunStep[] | null;
   payload?: unknown;
   action?: typeof action;
 }> {
@@ -858,17 +881,13 @@ export async function progress_workflow_run(
       ['workflow_run_id', 'id'],
       'progress_workflow_run did not return workflow_run_id',
     );
-    const stepsResult = await ui_list_resource_v1<SyntheticRunStep>('workflow_run_steps', {
-      filter: { workflow_run_id: runId },
-      sort: { key: 'enqueued_at', dir: 'asc' },
-    }).catch(() => ({ rows: [] as SyntheticRunStep[], total: 0 }));
-    const steps = stepsResult.rows;
+    const steps = await readRunStepsAfterAction(runId);
     return {
       ok: true,
       workflow_run_id: workflowRunId,
       workflow_status: (rec.workflow_status as 'completed' | 'failed' | 'in_progress' | 'pending' | 'paused' | undefined) ??
         (action === 'pause' ? 'paused' : 'completed'),
-      duration_ms: Number(rec.duration_ms ?? steps.reduce((acc, step) => acc + (step.duration_ms ?? 0), 0)),
+      duration_ms: runDurationAfterAction(rec, steps),
       steps,
       ...(payload !== undefined ? { payload } : {}),
       ...(action !== undefined ? { action } : {}),
@@ -877,8 +896,8 @@ export async function progress_workflow_run(
       ok: true;
       workflow_run_id: string;
       workflow_status: 'completed' | 'failed' | 'paused';
-      duration_ms: number;
-      steps: SyntheticRunStep[];
+      duration_ms: number | null;
+      steps: SyntheticRunStep[] | null;
       payload?: unknown;
       action?: typeof action;
     };
@@ -907,8 +926,8 @@ export async function progress_workflow_run_until_wait_v1(
   ok: true;
   workflow_run_id: string;
   workflow_status: 'completed' | 'failed' | 'in_progress' | 'pending' | 'paused';
-  duration_ms: number;
-  steps: SyntheticRunStep[];
+  duration_ms: number | null;
+  steps: SyntheticRunStep[] | null;
   payload?: unknown;
 }> {
   const livePayload = payload && typeof payload === 'object'
@@ -938,16 +957,12 @@ export async function progress_workflow_run_until_wait_v1(
       ['workflow_run_id', 'id'],
       'progress_workflow_run_until_wait_v1 did not return workflow_run_id',
     );
-    const stepsResult = await ui_list_resource_v1<SyntheticRunStep>('workflow_run_steps', {
-      filter: { workflow_run_id: runId },
-      sort: { key: 'enqueued_at', dir: 'asc' },
-    }).catch(() => ({ rows: [] as SyntheticRunStep[], total: 0 }));
-    const steps = stepsResult.rows;
+    const steps = await readRunStepsAfterAction(runId);
     return {
       ok: true,
       workflow_run_id: workflowRunId,
       workflow_status: (rec.workflow_status as 'completed' | 'failed' | 'in_progress' | 'pending' | 'paused' | undefined) ?? 'in_progress',
-      duration_ms: Number(rec.duration_ms ?? steps.reduce((acc, step) => acc + (step.duration_ms ?? 0), 0)),
+      duration_ms: runDurationAfterAction(rec, steps),
       steps,
       ...(payload !== undefined ? { payload } : {}),
       ...rec,
@@ -955,8 +970,8 @@ export async function progress_workflow_run_until_wait_v1(
       ok: true;
       workflow_run_id: string;
       workflow_status: 'completed' | 'failed' | 'in_progress' | 'pending' | 'paused';
-      duration_ms: number;
-      steps: SyntheticRunStep[];
+      duration_ms: number | null;
+      steps: SyntheticRunStep[] | null;
       payload?: unknown;
     };
   }

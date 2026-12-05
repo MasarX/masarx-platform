@@ -8,39 +8,96 @@ jest.mock('../../../scripts/utils/load-env.js', () => ({ loadEnv: jest.fn() }));
 const root = path.resolve(__dirname, '../../..');
 const read = (file) => readFileSync(path.join(root, file), 'utf8');
 
-test('the signed-in workflow selects the disposable driver spec', () => {
-  const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
-  expect(Object.keys(workflow.on)).toEqual(['workflow_call']);
-  const journey = workflow.jobs.fieldops.steps.find((step) => step.id === 'journey');
-  expect(journey.env.FIELDOPS_HOSTED_JOURNEY).toBe('1');
-  expect(journey.env.FIELDOPS_PR_HEAD).toBe('${{ github.event.pull_request.head.sha || github.sha }}');
-  expect(journey.run).toMatch(/\btest -c playwright\.fieldops\.config\.ts\b/);
-
-  const env = jest.replaceProperty(process, 'env', { ...journey.env, RUNNER_TEMP: tmpdir() });
+function withHostedPlaywrightConfig(journeyEnv, verify) {
+  const env = jest.replaceProperty(process, 'env', { ...journeyEnv, RUNNER_TEMP: tmpdir() });
   try {
     jest.doMock('@playwright/test', () => ({ defineConfig: (config) => config, devices: {} }));
     jest.doMock('node:path', () => ({ ...path, __esModule: true, default: path }));
     jest.isolateModules(() => {
-      const { default: config } = require('../../../playwright.fieldops.config.ts');
-      expect(config.testDir).toBe('./tests/fieldops-e2e');
-      expect(config.testMatch).toBe('**/fieldops-driver-smoke.spec.ts');
-      expect(existsSync(path.join(root, config.testDir, 'fieldops-driver-smoke.spec.ts'))).toBe(true);
-      const desktop = config.projects.find(({ name }) => name === 'desktop-light');
-      expect(desktop.grepInvert.test('@disposable-backend @scan')).toBe(false);
-      expect(config.projects.filter(({ grep, grepInvert }) => {
-        const proof = '@disposable-backend @proof';
-        return (!grep || grep.test(proof)) && !grepInvert?.test(proof);
-      }).map(({ name }) => name)).toEqual(['desktop-light']);
-      expect(config.projects.filter(({ grep, grepInvert }) => {
-        const damage = '@disposable-backend @damage';
-        return (!grep || grep.test(damage)) && !grepInvert?.test(damage);
-      }).map(({ name }) => name)).toEqual(['desktop-light']);
+      verify(require('../../../playwright.fieldops.config.ts').default);
     });
   } finally {
     jest.dontMock('@playwright/test');
     jest.dontMock('node:path');
     env.restore();
   }
+}
+
+test('the signed-in workflow selects the disposable driver spec', () => {
+  const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
+  expect(Object.keys(workflow.on)).toEqual(['workflow_call']);
+  const backend = workflow.jobs.fieldops.steps.find((step) => step.id === 'backend');
+  expect(backend.run).toContain('disposable-backend.cjs start --download-signer');
+  const journey = workflow.jobs.fieldops.steps.find((step) => step.id === 'journey');
+  expect(journey.env.FIELDOPS_HOSTED_JOURNEY).toBe('1');
+  expect(journey.env.FIELDOPS_PR_HEAD).toBe('${{ github.event.pull_request.head.sha || github.sha }}');
+  expect(journey.run).toMatch(/\btest -c playwright\.fieldops\.config\.ts\b/);
+
+  withHostedPlaywrightConfig(journey.env, config => {
+    expect(config.testDir).toBe('./tests/fieldops-e2e');
+    expect(config.testMatch).toBe('**/fieldops-driver-smoke.spec.ts');
+    expect(existsSync(path.join(root, config.testDir, 'fieldops-driver-smoke.spec.ts'))).toBe(true);
+    const desktop = config.projects.find(({ name }) => name === 'desktop-light');
+    expect(desktop.grepInvert.test('@disposable-backend @scan')).toBe(false);
+    expect(config.projects.filter(({ grep, grepInvert }) => {
+      const proof = '@disposable-backend @proof';
+      return (!grep || grep.test(proof)) && !grepInvert?.test(proof);
+    }).map(({ name }) => name)).toEqual(['desktop-light']);
+    expect(config.projects.filter(({ grep, grepInvert }) => {
+      const loader = '@disposable-backend @loader-session';
+      return (!grep || grep.test(loader)) && !grepInvert?.test(loader);
+    }).map(({ name }) => name)).toEqual(['desktop-light']);
+    expect(config.projects.filter(({ grep, grepInvert }) => {
+      const damage = '@disposable-backend @damage';
+      return (!grep || grep.test(damage)) && !grepInvert?.test(damage);
+    }).map(({ name }) => name)).toEqual(['desktop-light']);
+  });
+});
+
+test('the signed-in workflow selects both shipment specs and their evidence helpers', () => {
+  const { jobs } = parse(read('.github/workflows/signed-in-browser.yml'));
+  const shipment = jobs.fieldops.steps.find(step => step.id === 'shipments');
+  expect(shipment.env.SHIPMENT_HOSTED_JOURNEY).toBe('1');
+  expect(shipment.run).toMatch(/\btest -c playwright\.fieldops\.config\.ts\b/);
+  const evidence = jobs.fieldops.steps.find(step => step.id === 'shipment_evidence');
+  expect(evidence.run).toContain('scripts/ci-hosted/shipment-browser-evidence.py');
+
+  withHostedPlaywrightConfig(shipment.env, config => {
+    expect(config.testDir).toBe('./tests/e2e');
+    expect(config.retries).toBe(0);
+    const [console, portal, cancel] = config.projects;
+    expect(config.projects.map(project => project.name)).toEqual(['console', 'portal', 'portal-cancel']);
+    for (const project of [console, portal]) {
+      const file = `${project.name}-shipment-amend-cancel.spec.ts`;
+      expect(project.testMatch).toBe(`**/${file}`);
+      expect(existsSync(path.join(root, config.testDir, file))).toBe(true);
+    }
+    expect(cancel.testMatch).toBe(portal.testMatch);
+    expect(portal.grepInvert.test('@portal-cancel')).toBe(true);
+    expect(cancel.grep.test('@portal-cancel')).toBe(true);
+    expect(cancel.repeatEach).toBe(10);
+    expect(config.webServer.map(server => server.command)).toContain('node scripts/ci-hosted/deny-egress.cjs');
+  });
+});
+
+test('the signed-in workflow selects the disposable Portal sender spec', () => {
+  const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
+  const journey = workflow.jobs.fieldops.steps.find((step) => step.id === 'portal-journeys');
+  expect(journey.env.SWEEP_PORTAL_JOURNEYS).toBe('1');
+  expect(journey.run).toContain('node scripts/ci-hosted/portal-sender-fixture.cjs');
+  expect(journey.run).toContain('test -c scripts/ci-hosted/preview-sweep.config.cjs');
+});
+
+test('uploads masked Portal evidence and the checkpoint trace after a browser failure', () => {
+  const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
+  const upload = workflow.jobs.fieldops.steps.find((step) => step.name === 'Upload Portal sender journey evidence');
+  expect(upload.if).toContain("steps.portal-journeys.outcome == 'failure'");
+  expect(upload.with.path.trim().split('\n')).toEqual([
+    '${{ runner.temp }}/portal-journey-results/*/sender_user-portal-tracking-*.png',
+    '${{ runner.temp }}/portal-journey-results/*/sender_user-portal-tracking-*.json',
+    '${{ runner.temp }}/portal-journey-results/*/portal-tracking-failure.png',
+    '${{ runner.temp }}/portal-journey-results/*/portal-tracking-failure.json',
+  ]);
 });
 
 test('includes the signed-in journey and both Android lanes in the full CI gate', () => {
@@ -54,6 +111,18 @@ test('includes the signed-in journey and both Android lanes in the full CI gate'
     expect(jobs[name].if).toBe(jobs['ci-gate'].env.DATABASE_REQUESTED);
     expect(jobs['ci-gate'].needs).toContain(name);
   }
+});
+
+test('runs the Portal sender detail in the signed-in journey before disposing of the backend', () => {
+  const { jobs } = parse(read('.github/workflows/signed-in-browser.yml'));
+  const { steps } = jobs.fieldops;
+  const portal = steps.find(step => step.id === 'portal-shipment-detail');
+  expect(portal.env).toMatchObject({ SWEEP_LOCALE: 'ar', SWEEP_PORTAL_DETAIL: '1' });
+  expect(portal.run).toContain('node scripts/ci-hosted/portal-shipment-detail-fixture.cjs');
+  expect(portal.run).toContain('test -c scripts/ci-hosted/preview-sweep.config.cjs');
+  const teardown = steps.find(step => step.run === 'node scripts/ci-hosted/disposable-backend.cjs stop');
+  expect(teardown).toBeDefined();
+  expect(steps.indexOf(portal)).toBeLessThan(steps.indexOf(teardown));
 });
 
 test('the strict verifier does not call the disposable-only spec', () => {
