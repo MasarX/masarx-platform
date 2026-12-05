@@ -86,7 +86,10 @@ SELECT ok(
   'authenticated cannot execute api tenant signup Auth lookup'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_auth_user_id UUID := '00000000-0000-0000-0000-000001645001';
   v_email TEXT := 'tenant-signup-existing-auth-pgtap@example.invalid';
@@ -106,25 +109,27 @@ BEGIN
   PERFORM set_config('request.jwt.claim.role', 'edge_api_gateway_role', true);
   PERFORM set_config('request.jwt.claims', '{"role":"edge_api_gateway_role"}', true);
 
-  PERFORM is(
+  RETURN NEXT is(
     public.tenant_signup_find_auth_user_id_by_email_v1(upper(v_email))::text,
     v_auth_user_id::text,
     'trusted edge claim resolves existing Auth user by case-insensitive email'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     api.tenant_signup_find_auth_user_id_by_email_v1('  ' || v_email || '  ')::text,
     v_auth_user_id::text,
     'api wrapper trims email and returns the same Auth user'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     public.tenant_signup_find_auth_user_id_by_email_v1('')::text,
     NULL,
     'blank email returns null without scanning Auth users'
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT set_config('request.jwt.claim.role', 'authenticated', true);
 SELECT set_config('request.jwt.claims', '{"role":"authenticated"}', true);

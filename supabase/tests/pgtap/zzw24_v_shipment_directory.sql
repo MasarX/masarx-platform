@@ -69,7 +69,10 @@ SELECT ok(
 );
 
 -- 7) Projection: insert shipment with destination address, verify joins resolve.
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '00000000-0000-0000-0000-00000024a000';
   v_client UUID := '00000000-0000-0000-0000-00000024a001';
@@ -178,7 +181,7 @@ BEGIN
   FROM public.v_shipment_directory
   WHERE id = v_shipment;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_dest_city = 'Riyadh'
       AND v_origin_city = 'Jeddah'
       AND v_client_label = 'W24 Test Client'
@@ -192,9 +195,14 @@ BEGIN
 END;
 $$;
 
+SELECT * FROM pg_temp.run_checks();
+
 -- 8) Negative path: delivery_failed status flips is_at_risk to TRUE; OFD past
 -- promised date also flips it; created status with no overdue stays FALSE.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '00000000-0000-0000-0000-00000024b000';
   v_client UUID := '00000000-0000-0000-0000-00000024b001';
@@ -244,13 +252,15 @@ BEGIN
   SELECT is_at_risk INTO v_overdue_at_risk
     FROM public.v_shipment_directory WHERE id = v_overdue_ship;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_failed_at_risk = TRUE
       AND v_overdue_at_risk = TRUE,
     'v_shipment_directory derives is_at_risk for delivery_failed status and overdue out_for_delivery'
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 SELECT * FROM finish();
 ROLLBACK;

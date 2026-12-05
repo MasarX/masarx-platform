@@ -1315,7 +1315,7 @@ const NO_STOPS: RouteStopRow[] = [];
 
 export function DispatchModule() {
   const fieldId = useId();
-  const { t, tCount, fmtCurrency, fmtDateTime, fmtTime } = useI18n();
+  const { t, tCount, fmtCurrency, fmtDateTime, fmtTime, fmtTimeRange } = useI18n();
   const { scope, user } = useIdentity();
   const queryClient = useQueryClient();
   const canRead = useCapability(CAP.ROUTES_READ);
@@ -4113,12 +4113,6 @@ export function DispatchModule() {
                           }, t);
                           const loadScan = routeStopLoadScanStatus(s, t, tCount);
                           const deliveryOption = routeStopDeliveryOption(s, t);
-                          const start = s.planned_window_start_at
-                            ? fmtTime(s.planned_window_start_at, HOUR_MINUTE)
-                            : '—';
-                          const end = s.planned_window_end_at
-                            ? fmtTime(s.planned_window_end_at, HOUR_MINUTE)
-                            : '—';
                           return (
                             <tr
                               key={s.id}
@@ -4177,7 +4171,9 @@ export function DispatchModule() {
                                   </div>
                                 ) : null}
                               </td>
-                              <td className="mono">{`${start}–${end}`}</td>
+                              <td className="mono">
+                                <bdi>{fmtTimeRange(s.planned_window_start_at, s.planned_window_end_at)}</bdi>
+                              </td>
                               <td className="cell-num mono">{stopCod != null ? fmtCurrency(stopCod) : '—'}</td>
                               <td>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

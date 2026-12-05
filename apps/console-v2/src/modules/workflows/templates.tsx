@@ -886,6 +886,7 @@ interface TemplateCardProps {
 
 function TemplateCard({ template, isActive, matchedRunsCount, lastRunStatus, directoryRow, onClick }: TemplateCardProps) {
   const t = useTemplatesT();
+  const { fmtNumber } = useI18n();
   // W22 — when the canonical projection row is present, prefer its
   // counters (active_run_count + total_run_count + last_run_status)
   // over the legacy FE-side join. Falls back to FE-side counters on
@@ -935,7 +936,7 @@ function TemplateCard({ template, isActive, matchedRunsCount, lastRunStatus, dir
           }
           return (
             <Chip
-              label={row.label ?? template.status}
+              label={row.label ?? missingSetupLabel(t('card.statusMissing'), template.status)}
               kind={(row.tone as ChipKind) ?? 'neutral'}
               size="xs"
             />
@@ -949,11 +950,11 @@ function TemplateCard({ template, isActive, matchedRunsCount, lastRunStatus, dir
       </div>
       <div className="wf-tpl-card__row3">
         <Chip label={displayWorkflowEventLabel(template.trigger)} kind="info" size="xs" />
-        <span className="wf-tpl-card__runs mono">{fill(t('card.runs'), { count: totalRuns })}</span>
+        <span className="wf-tpl-card__runs mono">{fill(t('card.runs'), { count: fmtNumber(totalRuns) })}</span>
         {activeRuns !== null && activeRuns > 0 ? (
-          <Chip label={fill(t('card.active'), { count: activeRuns })} kind="info" size="xs" />
+          <Chip label={fill(t('card.active'), { count: fmtNumber(activeRuns) })} kind="info" size="xs" />
         ) : null}
-        {lastStatus ? <Dot kind={lastDot} title={fill(t('card.last'), { status: lastStatus })} /> : null}
+        {lastStatus ? <Dot kind={lastDot} title={fill(t('card.last'), { status: lastStatusRow?.label ?? t('canvas.runStatusMissing') })} /> : null}
       </div>
     </button>
   );
@@ -1032,9 +1033,11 @@ function CanvasNode({ step, x, y, isActive, runStatus, onClick }: CanvasNodeProp
     .filter(Boolean)
     .join(' ');
   const style: CSSProperties = { left: `${x}px`, top: `${y}px` };
-  const aria = runStatus
-    ? fill(t('node.ariaLastRun'), { kind: step.kind, label: step.label, status: runStatus })
-    : fill(t('node.aria'), { kind: step.kind, label: step.label });
+  const kindLabel = kindTone(step.kind).label ?? t('config.stepTypeMissing');
+  const statusLabel = runStatus ? lookupRow('workflow_step_status', runStatus)?.label ?? t('test.stepStatusMissing') : null;
+  const aria = statusLabel
+    ? fill(t('node.ariaLastRun'), { kind: kindLabel, label: step.label, status: statusLabel })
+    : fill(t('node.aria'), { kind: kindLabel, label: step.label });
   return (
     <button
       type="button"
@@ -1049,11 +1052,11 @@ function CanvasNode({ step, x, y, isActive, runStatus, onClick }: CanvasNodeProp
         <span className="wf-node__icon">
           <Icon name={step.icon || 'package'} size={14} />
         </span>
-        <span className="wf-node__kind mono">{step.kind}</span>
+        <span className="wf-node__kind mono">{kindLabel}</span>
         {runStatus ? (
           <span
             className={`wf-node__pulse wf-node__pulse--${runStatus}`}
-            title={fill(t('node.lastRun'), { status: runStatus })}
+            title={fill(t('node.lastRun'), { status: statusLabel ?? '' })}
           />
         ) : null}
       </span>
@@ -1419,7 +1422,7 @@ function Canvas({
           <div className="wf-canvas-pulse">
             <Dot kind={dotKind} />
             <span className="mono">
-              {fill(t('canvas.lastRunStatus'), { ref: lastRun.run_id ?? '—', status: String(row.label ?? lastRun.status) })}
+              {fill(t('canvas.lastRunStatus'), { ref: lastRun.run_id ?? '—', status: row.label ?? t('canvas.runStatusMissing') })}
             </span>
           </div>
         );
@@ -1626,6 +1629,7 @@ function ConfigTab({
   onPromptErrorPath: () => void;
 }) {
   const t = useTemplatesT();
+  const { tCount } = useI18n();
   // W27 Cycle D closure: resolve canonical operation_templates row by op
   // name. The ConfigTab Timeout + Retry rows now project canonical fields
   // (operation_templates.timeout_seconds + workflow_template_steps.metadata
@@ -1714,7 +1718,7 @@ function ConfigTab({
       <FieldRow label={t('config.retry')}>
         {retryPolicy || maxRetries !== null ? (
           <span className="mono">
-            {maxRetries !== null ? fill(t('config.attempts'), { count: maxRetries }) : ''}
+            {maxRetries !== null ? tCount('workflowTemplates.config.attempts', maxRetries) : ''}
             {maxRetries !== null && retryPolicy ? ' · ' : ''}
             {retryPolicy ?? ''}
           </span>
@@ -1966,6 +1970,7 @@ function TestTab({
   layout: WorkflowCanvasLayout | null;
 }) {
   const t = useTemplatesT();
+  const { t: tRoot, fmtNumber, tCount } = useI18n();
   const queryClient = useQueryClient();
   const startWorkflowRun = useStartWorkflowRun();
   const matchedEvent = events.find((e) => e.matched_template === template.id);
@@ -1973,12 +1978,57 @@ function TestTab({
   const [payload, setPayload] = useState<string>(initialPayload);
   const [running, setRunning] = useState<boolean>(false);
   const [result, setResult] = useState<{
-    duration_ms: number;
+    duration_ms: number | null;
     runId: string;
     correlationId: string;
     finalStatus: 'completed' | 'failed' | 'paused';
-    trace: TraceEntry[];
+    // null: the step read failed after the run succeeded (steps not loaded, never "no steps").
+    trace: TraceEntry[] | null;
   } | null>(null);
+  const [stepsReloading, setStepsReloading] = useState<boolean>(false);
+
+  function buildTrace(steps: api.WorkflowRunStep[]): TraceEntry[] {
+    const tplById = new Map<string, WorkflowTemplateStep>();
+    (template.steps || []).forEach((s) => tplById.set(s.id, s));
+    // W75 (Workflows Cycle F-R-15 P1) — canonical default step kind resolves
+    // through `workflow_step_kind` row metadata flag (`is_default: true` /
+    // `metadata.is_default: true`). Replaces literal `|| 'action'` fallback
+    // so the trace synthesis stays SSOT-aligned with the W68 runs.tsx pattern
+    // (AGENTS.md §2 ZERO HARDCODING + §6 row-driven config). Missing
+    // canonical row → empty string surfaces a fail-loud `(missing)` chip
+    // downstream via `lookupRow('workflow_step_kind', '')` returning null
+    // (mirrors the no-fallback pattern at templates.tsx:283-297, 1329-1333).
+    const defaultStepKind =
+      (api.getLookups('workflow_step_kind') as Array<{ value: string; is_default?: boolean; metadata?: { is_default?: boolean } }> | undefined)
+        ?.find((r) => r.is_default === true || r.metadata?.is_default === true)?.value ?? '';
+    return steps.map((s) => ({
+      step: tplById.get(s.step_id) ?? {
+        id: s.step_id,
+        kind: (s.kind as string) || defaultStepKind,
+        label: s.label ?? s.step_id,
+      },
+      duration_ms: s.duration_ms ?? 0,
+      status: s.step_status ?? s.status ?? '',
+    }));
+  }
+
+  async function reloadSteps(runId: string) {
+    setStepsReloading(true);
+    try {
+      const { rows } = await api.ui_get_workflow_run_steps_v1(runId);
+      setResult((prev) => (prev && prev.runId === runId
+        ? {
+          ...prev,
+          trace: buildTrace(rows),
+          duration_ms: prev.duration_ms ?? rows.reduce((acc, s) => acc + (s.duration_ms ?? 0), 0),
+        }
+        : prev));
+    } catch {
+      // The steps area keeps its error state and Try again stays available.
+    } finally {
+      setStepsReloading(false);
+    }
+  }
 
   async function handleRun() {
     setRunning(true);
@@ -1999,28 +2049,7 @@ function TestTab({
       });
       const progress = await api.progress_workflow_run(start.workflow_run_id);
       await refreshWorkflowRunReadModels(queryClient);
-      const tplById = new Map<string, WorkflowTemplateStep>();
-      (template.steps || []).forEach((s) => tplById.set(s.id, s));
-      // W75 (Workflows Cycle F-R-15 P1) — canonical default step kind resolves
-      // through `workflow_step_kind` row metadata flag (`is_default: true` /
-      // `metadata.is_default: true`). Replaces literal `|| 'action'` fallback
-      // so the trace synthesis stays SSOT-aligned with the W68 runs.tsx pattern
-      // (AGENTS.md §2 ZERO HARDCODING + §6 row-driven config). Missing
-      // canonical row → empty string surfaces a fail-loud `(missing)` chip
-      // downstream via `lookupRow('workflow_step_kind', '')` returning null
-      // (mirrors the no-fallback pattern at templates.tsx:283-297, 1329-1333).
-      const defaultStepKind =
-        (api.getLookups('workflow_step_kind') as Array<{ value: string; is_default?: boolean; metadata?: { is_default?: boolean } }> | undefined)
-          ?.find((r) => r.is_default === true || r.metadata?.is_default === true)?.value ?? '';
-      const trace: TraceEntry[] = progress.steps.map((s) => ({
-        step: tplById.get(s.step_id) ?? {
-          id: s.step_id,
-          kind: (s.kind as string) || defaultStepKind,
-          label: s.label ?? s.step_id,
-        },
-        duration_ms: s.duration_ms ?? 0,
-        status: s.step_status ?? s.status ?? '',
-      }));
+      const trace = progress.steps ? buildTrace(progress.steps) : null;
       setResult({
         duration_ms: progress.duration_ms,
         runId: start.workflow_run_id,
@@ -2040,8 +2069,13 @@ function TestTab({
         finalToneRaw === 'good' || finalToneRaw === 'warn' || finalToneRaw === 'danger' || finalToneRaw === 'info'
           ? finalToneRaw
           : 'info';
+      // The lookup label, never the raw status token; a value with no setup row reads as missing setup.
+      const statusLabel = lookupRow('workflow_run_status', progress.workflow_status)?.label ?? t('canvas.runStatusMissing');
+      const toastValues = { ref: compactReferenceText(start.workflow_run_id), status: statusLabel };
       pushToast(
-        fill(t('test.runToast'), { ref: compactReferenceText(start.workflow_run_id), status: progress.workflow_status, ms: progress.duration_ms }),
+        trace && progress.duration_ms !== null
+          ? fill(t('test.runToast'), { ...toastValues, ms: fmtNumber(progress.duration_ms) })
+          : fill(t('test.runToastDurationUnknown'), toastValues),
         finalTone,
       );
     } catch (err) {
@@ -2109,61 +2143,86 @@ function TestTab({
               <span>
                 {(lookupRow('workflow_run_status', result.finalStatus)?.metadata?.glyph as string | undefined) ?? '?'}{' '}
               </span>
-              <span>{fill(t('test.steps'), { count: result.trace.length })}</span>
-              <span style={{ opacity: 0.5, margin: '0 6px' }}>·</span>
-              <span>{fill(t('test.ms'), { ms: result.duration_ms })}</span>
+              {result.trace ? (
+                <>
+                  <span>{tCount('workflowTemplates.test.steps', result.trace.length)}</span>
+                  <span style={{ opacity: 0.5, margin: '0 6px' }}>·</span>
+                </>
+              ) : null}
+              <span>
+                {result.trace && result.duration_ms !== null
+                  ? fill(t('test.ms'), { ms: fmtNumber(result.duration_ms) })
+                  : t('test.durationUnknown')}
+              </span>
               <span style={{ opacity: 0.5, margin: '0 6px' }}>·</span>
               {t('test.recorded')}
               <span style={{ opacity: 0.5, margin: '0 6px' }}>·</span>
               <span>{t('test.reference')}</span>
             </div>
-            <ol className="wf-test-trace">
-              {result.trace.map((entry, i) => {
-                const stepRow = lookupRow('workflow_step_status', entry.status);
-                // Cycle E (Workflows P2 #8) — strict null-render. Bar
-                // width derives from canonical layout budget; when the
-                // step has no canonical duration projection (or the
-                // policy is missing), the bar is omitted instead of
-                // padded to a synthetic `1ms / 2` minimum.
-                const dur = typeof entry.duration_ms === 'number' && entry.duration_ms > 0
-                  ? entry.duration_ms
-                  : null;
-                const barWidthPx =
-                  layout && dur !== null
-                    ? Math.min(layout.test_trace_max_width, dur / layout.test_trace_divisor)
+            {result.trace ? (
+              <ol className="wf-test-trace">
+                {result.trace.map((entry, i) => {
+                  const stepRow = lookupRow('workflow_step_status', entry.status);
+                  // Cycle E (Workflows P2 #8) — strict null-render. Bar
+                  // width derives from canonical layout budget; when the
+                  // step has no canonical duration projection (or the
+                  // policy is missing), the bar is omitted instead of
+                  // padded to a synthetic `1ms / 2` minimum.
+                  const dur = typeof entry.duration_ms === 'number' && entry.duration_ms > 0
+                    ? entry.duration_ms
                     : null;
-                return (
-                  <li key={i}>
-                    {barWidthPx !== null ? (
-                      <span
-                        className={`wf-test-trace__bar wf-test-trace__bar--${entry.status}`}
-                        style={{ width: `${barWidthPx}px` }}
-                      />
-                    ) : null}
-                    <span className="wf-test-trace__step">{entry.step.label}</span>
-                    {stepRow ? (
-                      <Chip
-                        label={stepRow.label ?? entry.status}
-                        kind={(stepRow.tone as ChipKind) ?? 'neutral'}
-                        size="xs"
-                      />
-                    ) : (
-                      <Chip
-                        label={missingSetupLabel(t('test.stepStatusMissing'), entry.status)}
-                        kind="danger"
-                        size="xs"
-                      />
-                    )}
-                    <span className="wf-test-trace__dur mono">
-                      {dur !== null ? fill(t('test.ms'), { ms: dur }) : '—'}
-                    </span>
-                  </li>
-                );
-              })}
-            </ol>
+                  const barWidthPx =
+                    layout && dur !== null
+                      ? Math.min(layout.test_trace_max_width, dur / layout.test_trace_divisor)
+                      : null;
+                  return (
+                    <li key={i}>
+                      {barWidthPx !== null ? (
+                        <span
+                          className={`wf-test-trace__bar wf-test-trace__bar--${entry.status}`}
+                          style={{ width: `${barWidthPx}px` }}
+                        />
+                      ) : null}
+                      <span className="wf-test-trace__step">{entry.step.label}</span>
+                      {stepRow ? (
+                        <Chip
+                          label={stepRow.label ?? missingSetupLabel(t('test.stepStatusMissing'), entry.status)}
+                          kind={(stepRow.tone as ChipKind) ?? 'neutral'}
+                          size="xs"
+                        />
+                      ) : (
+                        <Chip
+                          label={missingSetupLabel(t('test.stepStatusMissing'), entry.status)}
+                          kind="danger"
+                          size="xs"
+                        />
+                      )}
+                      <span className="wf-test-trace__dur mono">
+                        {dur !== null ? fill(t('test.ms'), { ms: fmtNumber(dur) }) : '—'}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : null}
           </>
         ) : null}
       </div>
+      {result && result.trace === null ? (
+        <StateView
+          kind="error"
+          hint={t('test.stepsUnavailable')}
+          action={(
+            <Button
+              label={tRoot('common.retry')}
+              iconName="refresh"
+              kind="primary"
+              onClick={() => void reloadSteps(result.runId)}
+              disabled={stepsReloading}
+            />
+          )}
+        />
+      ) : null}
     </>
   );
 }
@@ -2183,13 +2242,14 @@ function HistoryTab({
   onOpenRun: (runId: string) => void;
 }) {
   const t = useTemplatesT();
+  const { fmtNumber } = useI18n();
   const matched = runs.filter((r) => workflowRunTemplateId(r) === template.id);
   if (!matched.length) {
     return <div className="state__hint">{t('history.empty')}</div>;
   }
   return (
     <>
-      <div className="wf-insp__section-eyebrow">{fill(t('history.recent'), { count: matched.length })}</div>
+      <div className="wf-insp__section-eyebrow">{fill(t('history.recent'), { count: fmtNumber(matched.length) })}</div>
       <div className="wf-history-list">
         {matched.map((r) => {
           const status = workflowRunStatus(r);
@@ -2225,7 +2285,7 @@ function HistoryTab({
               className="mono"
               style={{ fontSize: '11px', color: 'var(--ink-3)' }}
             >
-              {r.duration_ms ? fill(t('test.ms'), { ms: r.duration_ms }) : '—'}
+              {r.duration_ms ? fill(t('test.ms'), { ms: fmtNumber(r.duration_ms) }) : '—'}
             </span>
           </button>
           );
@@ -2240,6 +2300,7 @@ type PaletteTab = 'templates' | 'operations' | 'snippets';
 export function TemplatesModule() {
   const fieldId = useId();
   const t = useTemplatesT();
+  const { fmtNumber, fmtDateTime, tCount } = useI18n();
   const navigate = useNavigate();
   const drawer = useDrawer();
   const modal = useModal();
@@ -2712,12 +2773,12 @@ export function TemplatesModule() {
             </span>
             <span className="mono">{currentVersion}</span>
             <Chip
-              label={fill(t('diff.sourceSteps'), { count: Number(diff.source_step_count ?? removed.length + modified.length + unchanged.length) })}
+              label={tCount('workflowTemplates.diff.sourceSteps', Number(diff.source_step_count ?? removed.length + modified.length + unchanged.length))}
               kind="neutral"
               size="xs"
             />
             <Chip
-              label={fill(t('diff.currentSteps'), { count: Number(diff.current_step_count ?? added.length + modified.length + unchanged.length) })}
+              label={tCount('workflowTemplates.diff.currentSteps', Number(diff.current_step_count ?? added.length + modified.length + unchanged.length))}
               kind="neutral"
               size="xs"
             />
@@ -3420,7 +3481,7 @@ export function TemplatesModule() {
             title={t('topbar.issuesTitle')}
           >
             <Icon name="warn" size={12} />
-            <span>{fill(validationIssues.length === 1 ? t('topbar.issueOne') : t('topbar.issueOther'), { count: validationIssues.length })}</span>
+            <span>{tCount('workflowTemplates.topbar.issues', validationIssues.length)}</span>
           </button>
         ) : (
           <span className="wf-topbar__valid">
@@ -3489,7 +3550,7 @@ export function TemplatesModule() {
                     expectedStatus: toggleTo,
                     requestedAt: new Date().toISOString(),
                   });
-                  const verb = lookupRow('workflow_status', toggleTo)?.label ?? toggleTo;
+                  const verb = lookupRow('workflow_status', toggleTo)?.label ?? t('topbar.statusActionMissing');
                   pushToast(`${verb} - ${activeTemplate.name}`, 'good');
                 } catch (err) {
                   pushToast(
@@ -3594,7 +3655,7 @@ export function TemplatesModule() {
               <div>
                 {promotionStatus ? (
                   <Chip
-                    label={lookupRow('workflow_status', promotionStatus)?.label ?? promotionStatus}
+                    label={lookupRow('workflow_status', promotionStatus)?.label ?? missingSetupLabel(t('card.statusMissing'), promotionStatus)}
                     kind={(lookupRow('workflow_status', promotionStatus)?.tone as ChipKind | undefined) ?? 'neutral'}
                     size="xs"
                   />
@@ -3611,9 +3672,9 @@ export function TemplatesModule() {
               <span>{t('readback.stepsBindings')}</span>
               <div>
                 {promotionDirectory
-                  ? `${promotionDirectory.step_count} / ${promotionDirectory.binding_count}${
+                  ? `${fmtNumber(promotionDirectory.step_count)} / ${fmtNumber(promotionDirectory.binding_count)}${
                     promotionReadback.expectedStepCount != null
-                      ? ` ${fill(t('readback.expectedSteps'), { count: promotionReadback.expectedStepCount })}`
+                      ? ` ${fill(t('readback.expectedSteps'), { count: fmtNumber(promotionReadback.expectedStepCount) })}`
                       : ''
                   }`
                   : t('readback.awaiting')}
@@ -3621,7 +3682,7 @@ export function TemplatesModule() {
             </div>
             <div>
               <span>{t('readback.requested')}</span>
-              <div>{promotionReadback.requestedAt}</div>
+              <div>{fmtDateTime(promotionReadback.requestedAt)}</div>
             </div>
           </div>
           {promotionReadback.kind === 'publish' || promotionReadback.correlationId ? (
@@ -3683,7 +3744,7 @@ export function TemplatesModule() {
               <span>{t('readback.steps')}</span>
               <div>
                 {restoredStepCount != null
-                  ? `${restoredStepCount}${restoreReadback.restoredStepCount != null ? ` ${fill(t('readback.expected'), { value: restoreReadback.restoredStepCount })}` : ''}`
+                  ? `${fmtNumber(restoredStepCount)}${restoreReadback.restoredStepCount != null ? ` ${fill(t('readback.expected'), { value: fmtNumber(restoreReadback.restoredStepCount) })}` : ''}`
                   : t('readback.awaiting')}
               </div>
             </div>
@@ -3693,7 +3754,7 @@ export function TemplatesModule() {
             </div>
             <div>
               <span>{t('readback.requested')}</span>
-              <div>{restoreReadback.requestedAt}</div>
+              <div>{fmtDateTime(restoreReadback.requestedAt)}</div>
             </div>
           </div>
           <div className="wf-promotion-readback__meta">
@@ -3740,7 +3801,7 @@ export function TemplatesModule() {
             </div>
             <div>
               <span>{t('readback.requested')}</span>
-              <div>{stepActionReadback.requestedAt}</div>
+              <div>{fmtDateTime(stepActionReadback.requestedAt)}</div>
             </div>
           </div>
           <div className="wf-promotion-readback__meta">
@@ -3896,7 +3957,7 @@ export function TemplatesModule() {
                         </div>
                         <div className="wf-tpl-card__row2 mono">{op.category}</div>
                         <div className="wf-tpl-card__row3">
-                          <span className="wf-tpl-card__runs mono">{fill(t('palette.timeout'), { seconds: op.timeout_seconds })}</span>
+                          <span className="wf-tpl-card__runs mono">{fill(t('palette.timeout'), { seconds: fmtNumber(op.timeout_seconds) })}</span>
                         </div>
                       </button>
                     ));

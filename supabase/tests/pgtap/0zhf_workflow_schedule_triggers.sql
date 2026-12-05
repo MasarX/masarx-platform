@@ -6,7 +6,10 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(10);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
@@ -72,7 +75,7 @@ BEGIN
 
   EXECUTE 'RESET ROLE';
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
       FROM public.lookup_definitions d
@@ -88,7 +91,7 @@ BEGIN
     'workflow_schedule_type lookup rows are seeded for Console authoring'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     pg_get_functiondef('public.ui_create_workflow_schedule_trigger_v1(uuid,jsonb,jsonb,boolean,text)'::regprocedure)
       LIKE '%assert_capability_v1(''workflows.write''%'
     AND pg_get_functiondef('public.ui_create_workflow_schedule_trigger_v1(uuid,jsonb,jsonb,boolean,text)'::regprocedure)
@@ -96,7 +99,7 @@ BEGIN
     'schedule create RPC gates on workflows.write only'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     NOT EXISTS (
       SELECT 1
       FROM pg_policies
@@ -124,7 +127,7 @@ BEGIN
     'workflow_schedule_triggers write policies align with workflows.write'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
       FROM public.settings s
@@ -156,29 +159,29 @@ BEGIN
     )->>'workflow_schedule_trigger_id'
   )::uuid INTO v_schedule_trigger_id;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_schedule_trigger_id IS NOT NULL,
     'client_admin can create workflow schedule trigger'
   );
 
   EXECUTE 'SET LOCAL ROLE postgres';
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT organization_id FROM public.workflow_schedule_triggers WHERE id = v_schedule_trigger_id) = v_org,
     'organization_id resolved from scope'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT scope_type FROM public.workflow_schedule_triggers WHERE id = v_schedule_trigger_id) = 'client',
     'scope_type stored from current_user_scope_type()'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT scope_id FROM public.workflow_schedule_triggers WHERE id = v_schedule_trigger_id) = v_client,
     'scope_id stored from current_user_scope_id()'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT next_run_at IS NOT NULL FROM public.workflow_schedule_triggers WHERE id = v_schedule_trigger_id),
     'next_run_at computed'
   );
@@ -188,7 +191,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user_sender::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$ SELECT public.ui_create_workflow_schedule_trigger_v1('%s'::uuid, '{"type":"interval","interval_seconds":3600}'::jsonb, '{}'::jsonb, TRUE, NULL); $sql$,
       v_workflow_template
@@ -198,7 +201,10 @@ BEGIN
   );
 
   EXECUTE 'RESET ROLE';
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;
