@@ -235,6 +235,7 @@ for (const [expected, files] of [
     'tests/e2e/console-shipment-amend-cancel.spec.ts', 'tests/e2e/portal-shipment-amend-cancel.spec.ts',
     'scripts/ci-hosted/deny-egress.cjs', 'scripts/ci-hosted/shipment-browser-evidence.py',
     'packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs',
+    'scripts/ci-hosted/portal-shipment-detail-fixture.cjs', 'tests/e2e/sender-shipment-detail.spec.ts',
     '.gitattributes', '.nvmrc', '.npmrc', 'package-lock.json', 'config/synthetic.json', 'docs/synthetic/manifest.yaml',
     'unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'scripts/ops/workspace/edge-db-jwt.js.bak',
   ]],

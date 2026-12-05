@@ -37,6 +37,8 @@ jobs:
           printf 'Tested commit: %s\n' "$GITHUB_SHA"
           node scripts/ci-hosted/disposable-backend.cjs start --download-signer
       - name: Seed generated drivers and read back the tenant attestation policy
+        env:
+          FIELDOPS_BROWSER_RECIPIENT_IDENTITY: '1'
         run: |
           node scripts/ci-hosted/fieldops-fixture.cjs seed
           node scripts/ci-hosted/fieldops-fixture.cjs attestation enforce
@@ -90,6 +92,35 @@ jobs:
         run: |
           node node_modules/@playwright/test/cli.js test -c playwright.fieldops.config.ts 2>&1 |
             sed -u -nE 's/^.*(FIELDOPS_CASE (auth|(desktop|phone)-(light|dark)) [a-z-]+ (PASS|FAIL|BLOCKED))$/\1/p'
+      - name: Run the Portal sender shipment detail journey
+        id: portal-shipment-detail
+        if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
+        env:
+          SWEEP_LOCALE: ar
+          SWEEP_PORTAL_DETAIL: '1'
+          FORCE_COLOR: '0'
+        run: |
+          node scripts/ci-hosted/portal-shipment-detail-fixture.cjs
+          source "$RUNNER_TEMP/disposable-backend/connection.env"
+          printf '::add-mask::%s\n' "$SUPABASE_ANON_KEY"
+          export SUPABASE_URL SUPABASE_ANON_KEY
+          unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY
+          node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs --output="$RUNNER_TEMP/portal-shipment-detail-results" 2>&1 |
+            sed -u -nE \
+              -e '/^Running [0-9]+ tests? using [0-9]+ worker/p' \
+              -e '/^  [0-9]+ (passed|failed)( \([0-9.ms]+\))?$/p' \
+              -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/portal-detail-[a-z-]+)$/p'
+      - name: Upload Portal shipment detail evidence
+        if: ${{ !cancelled() && steps.portal-shipment-detail.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: portal-shipment-detail-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/portal-shipment-detail-results/*/*.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/*.json
+          if-no-files-found: error
+          retention-days: 1
+          include-hidden-files: false
       - name: Build Console and Portal against the disposable backend
         id: shipment_build
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
