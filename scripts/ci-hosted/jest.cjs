@@ -204,6 +204,13 @@ function main() {
     fs.writeFileSync(`ci-reports/jest-results.${lane}${suffix}.json`, `${JSON.stringify({ ...summary, ...resultDetails(report, verdict, result, root) }, null, 2)}\n`);
     console.log(JSON.stringify(summary));
     if (temp) fs.rmSync(temp, { recursive: true, force: true });
+    if (summary.unexpected && !proposedDiagnostics && process.env.GITHUB_STEP_SUMMARY && process.env.JEST_ARTIFACT_NAME) {
+      // Keep the checkout's reporting code outside the target-base gate process.
+      const rendered = spawnSync(process.execPath, ['scripts/ci-hosted/jest-failure-summary.cjs', lane, '--gate'], {
+        input: JSON.stringify(verdict.unexpected), stdio: ['pipe', 'ignore', 'ignore'], timeout: 10000,
+      });
+      if (rendered.error || rendered.status !== 0) console.log('Jest summary unavailable');
+    }
   }
 }
 if (require.main === module) {

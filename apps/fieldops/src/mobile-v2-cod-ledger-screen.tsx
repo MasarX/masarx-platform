@@ -14,7 +14,13 @@ import { formatFieldOpsSubmittedTime, getStrings, resolveDirectionForLocale, res
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
 import type { MobileV2CashDropLastDrop } from "./mobile-v2-cash-drop-screen";
-import { formatMobileV2Amount, formatMobileV2CurrencyCompact, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
+import {
+  formatMobileV2Amount,
+  formatMobileV2CurrencyCompact,
+  MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
+  resolveSavedCashDropLines,
+  totalMobileV2CodByCurrency,
+} from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -105,16 +111,12 @@ export interface MobileV2CodLedgerScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-function shortHandoffDecisionId(value: string): string {
-  return value.length <= 8 ? value : value.slice(0, 8);
-}
-
 export function MobileV2CodLedgerScreen(
   props: MobileV2CodLedgerScreenProps,
 ): React.ReactElement {
   const { theme, collected, expected, stops } = props;
   const lastHandoff = props.lastHandoff ?? null;
-  const lastHandoffCurrency = lastHandoff?.currency;
+  const lastHandoffCurrency = lastHandoff?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
   const currency = props.currency ?? null;
   const unrecorded = stops.filter((stop) => stop.amount > 0 && (stop.currency === null || (stop.currency === undefined && currency === null)));
   const unrecordedPaid = props.hasUnrecordedCash === true || unrecorded.some((stop) => stop.state === "paid");
@@ -125,8 +127,9 @@ export function MobileV2CodLedgerScreen(
   const signed = (value: number, code?: string) =>
     (value > 0 ? "+" : "") + (code === undefined ? amount(value) : money(value, code));
   const copy = strings.codLedgerCard;
-  const handoffState = (state: string) =>
-    Object.hasOwn(copy.handoffStates, state) ? copy.handoffStates[state as keyof typeof copy.handoffStates] : copy.savedState;
+  const savedHandoff = lastHandoff === null ? null : resolveSavedCashDropLines(
+    lastHandoff, formatFieldOpsSubmittedTime(lastHandoff.submittedAt, locale, props.timeZone), locale,
+  );
   // Variance compares against the *armed* expected (cash that completed
   // stops imply you should hold), not the route total. At day start the
   // armed value is 0, so variance=0 (green/success) — the driver only
@@ -237,7 +240,7 @@ export function MobileV2CodLedgerScreen(
         </View>
 
         {/* Latest backend handoff readback */}
-        {lastHandoff !== null ? (
+        {lastHandoff !== null && savedHandoff !== null ? (
           <FxCard theme={theme} padding={14} style={{ marginTop: MOBILE_V2_SPACING.lg }}>
             <FxCol gap={MOBILE_V2_SPACING.md}>
               <FxRow justify="space-between" align="flex-start" gap={MOBILE_V2_SPACING.lg}>
@@ -262,7 +265,7 @@ export function MobileV2CodLedgerScreen(
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    {handoffState(lastHandoff.state)}
+                    {savedHandoff.state}
                   </Text>
                 </FxCol>
                 <Text
@@ -314,9 +317,7 @@ export function MobileV2CodLedgerScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                {copy.decisionSaved
-                  .replace("{id}", () => shortHandoffDecisionId(lastHandoff.decisionLogId))
-                  .replace("{time}", () => formatFieldOpsSubmittedTime(lastHandoff.submittedAt, locale, props.timeZone))}
+                {savedHandoff.decision}
               </Text>
             </FxCol>
           </FxCard>

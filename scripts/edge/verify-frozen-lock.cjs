@@ -6,6 +6,7 @@ const { spawnSync } = require('node:child_process');
 const registry = require('../../config/edge/functions.json');
 
 const root = path.resolve(__dirname, '../..');
+const FROZEN_CONFIG = 'project_id = "frozen-edge"\n';
 const enabled = registry.functions.filter(entry => entry.enabled === true).map(entry => entry.name);
 
 function runDeno(name, args, cwd, cache) {
@@ -29,9 +30,11 @@ function verify(
       || enabled.some(name => typeof name !== 'string' || !/^[a-z0-9-]+$/.test(name))) {
     throw new Error('Invalid enabled Edge function registry');
   }
-  if (!fs.statSync(path.join(root, 'deno.lock'), { throwIfNoEntry: false })?.isFile()) {
+  const lockPath = path.join(root, 'deno.lock');
+  if (!fs.statSync(lockPath, { throwIfNoEntry: false })?.isFile()) {
     throw new Error('Missing root deno.lock');
   }
+  const lock = workdir && fs.readFileSync(lockPath);
   if (workdir) workdir = path.resolve(root, workdir);
   const stampApiCaller = workdir && process.env.DEPLOY_ENV === 'dev' && enabled.includes('api-caller');
   const sha = process.env.GITHUB_SHA;
@@ -89,7 +92,10 @@ function verify(
       throw new Error(`Edge bundle size limit exceeded:\n${oversized.join('\n')}`);
     }
     if (workdir) {
-      let config = 'project_id = "frozen-edge"\n';
+      if (!lock.equals(fs.readFileSync(lockPath))) throw new Error('Root deno.lock changed during the frozen Edge build');
+      fs.writeFileSync(path.join(workdir, 'deno.lock'), lock);
+      checksums.push(`${createHash('sha256').update(lock).digest('hex')}  deno.lock`);
+      let config = FROZEN_CONFIG;
       if (stampApiCaller) {
         // Supabase stores the entrypoint alongside the active function version.
         const entry = `functions/api-caller/index-${sha}.ts`;
@@ -121,4 +127,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { verify };
+module.exports = { FROZEN_CONFIG, verify };

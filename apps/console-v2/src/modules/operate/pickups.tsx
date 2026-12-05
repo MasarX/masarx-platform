@@ -28,7 +28,7 @@
 //   • wired "Retry now" / Bulk retry on failures → create_pickup_wave_v1.
 //   • wired "Open original request" → hash deep-link to /operate/shipments.
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
@@ -488,6 +488,7 @@ function CreatePickupRequestBody({
   existingRequests: PickupRequestRow[];
   onCreated: (readback: PickupRequestReadback) => Promise<void>;
 }) {
+  const fieldId = useId();
   const t = useT();
   const clientsQuery = useCompleteResourceList<PickupClientLookupRow>('clients');
   const sendersQuery = useCompleteResourceList<PickupSenderLookupRow>('senders');
@@ -580,43 +581,43 @@ function CreatePickupRequestBody({
       </p>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '10px', marginTop: '12px' }}>
         <div className="field">
-          <label className="field__label">{t('pickups.form.client')}</label>
-          <select data-testid="pickup-create-request-client" value={clientId} onChange={(e) => setClientId(e.target.value)}>
+          <label htmlFor={`${fieldId}-client`} className="field__label">{t('pickups.form.client')}</label>
+          <select id={`${fieldId}-client`} data-testid="pickup-create-request-client" value={clientId} onChange={(e) => setClientId(e.target.value)}>
             {defaultClientId && clients.length === 0 ? <option value={defaultClientId}>{defaultClientId}</option> : null}
             {clients.map((client) => <option key={client.id} value={client.id}>{lookupLabel(client)}</option>)}
           </select>
         </div>
         <div className="field">
-          <label className="field__label">{t('pickups.form.sender')}</label>
-          <select data-testid="pickup-create-request-sender" value={senderId} onChange={(e) => setSenderId(e.target.value)}>
+          <label htmlFor={`${fieldId}-sender`} className="field__label">{t('pickups.form.sender')}</label>
+          <select id={`${fieldId}-sender`} data-testid="pickup-create-request-sender" value={senderId} onChange={(e) => setSenderId(e.target.value)}>
             <option value="">{t('pickups.form.noSender')}</option>
             {defaultSenderId && senders.length === 0 ? <option value={defaultSenderId}>{defaultSenderId}</option> : null}
             {senders.map((sender) => <option key={sender.id} value={sender.id}>{lookupLabel(sender)}</option>)}
           </select>
         </div>
         <div className="field">
-          <label className="field__label">{t('pickups.form.windowStart')}</label>
-          <input data-testid="pickup-create-request-window-start" type="datetime-local" value={windowStart} onChange={(e) => setWindowStart(e.target.value)} />
+          <label htmlFor={`${fieldId}-window-start`} className="field__label">{t('pickups.form.windowStart')}</label>
+          <input id={`${fieldId}-window-start`} data-testid="pickup-create-request-window-start" type="datetime-local" value={windowStart} onChange={(e) => setWindowStart(e.target.value)} />
         </div>
         <div className="field">
-          <label className="field__label">{t('pickups.form.windowEnd')}</label>
-          <input data-testid="pickup-create-request-window-end" type="datetime-local" value={windowEnd} onChange={(e) => setWindowEnd(e.target.value)} />
+          <label htmlFor={`${fieldId}-window-end`} className="field__label">{t('pickups.form.windowEnd')}</label>
+          <input id={`${fieldId}-window-end`} data-testid="pickup-create-request-window-end" type="datetime-local" value={windowEnd} onChange={(e) => setWindowEnd(e.target.value)} />
         </div>
         <div className="field">
-          <label className="field__label">{t('pickups.form.boxes')}</label>
-          <input data-testid="pickup-create-request-box-count" type="number" min={1} value={boxCount} onChange={(e) => setBoxCount(e.target.value)} />
+          <label htmlFor={`${fieldId}-boxes`} className="field__label">{t('pickups.form.boxes')}</label>
+          <input id={`${fieldId}-boxes`} data-testid="pickup-create-request-box-count" type="number" min={1} value={boxCount} onChange={(e) => setBoxCount(e.target.value)} />
         </div>
         <div className="field">
-          <label className="field__label">{t('pickups.form.trackingNumber')}</label>
-          <input data-testid="pickup-create-request-tracking" value={trackingNumber} onChange={(e) => setTrackingNumber(e.target.value)} placeholder={t('pickups.form.optional')} />
+          <label htmlFor={`${fieldId}-tracking-number`} className="field__label">{t('pickups.form.trackingNumber')}</label>
+          <input id={`${fieldId}-tracking-number`} data-testid="pickup-create-request-tracking" value={trackingNumber} onChange={(e) => setTrackingNumber(e.target.value)} placeholder={t('pickups.form.optional')} />
         </div>
         <div className="field" style={{ gridColumn: '1 / -1' }}>
-          <label className="field__label">{t('pickups.form.clientReference')}</label>
-          <input data-testid="pickup-create-request-client-reference" value={clientReferenceNumber} onChange={(e) => setClientReferenceNumber(e.target.value)} />
+          <label htmlFor={`${fieldId}-client-reference`} className="field__label">{t('pickups.form.clientReference')}</label>
+          <input id={`${fieldId}-client-reference`} data-testid="pickup-create-request-client-reference" value={clientReferenceNumber} onChange={(e) => setClientReferenceNumber(e.target.value)} />
         </div>
         <div className="field" style={{ gridColumn: '1 / -1' }}>
-          <label className="field__label">{t('pickups.form.originAddress')}</label>
-          <textarea data-testid="pickup-create-request-origin-address" rows={8} value={originAddressJson} onChange={(e) => setOriginAddressJson(e.target.value)} />
+          <label htmlFor={`${fieldId}-origin-address`} className="field__label">{t('pickups.form.originAddress')}</label>
+          <textarea id={`${fieldId}-origin-address`} data-testid="pickup-create-request-origin-address" rows={8} value={originAddressJson} onChange={(e) => setOriginAddressJson(e.target.value)} />
         </div>
       </div>
       {error ? <StateView kind="error" title={t('pickups.form.failedTitle')} hint={error} /> : null}
@@ -958,6 +959,7 @@ function ReschedulePickupBody({
   amend: ReturnType<typeof useShipmentAmendCancel>;
   onDone: () => void;
 }) {
+  const fieldId = useId();
   // W54-C — default window times resolved strictly from canonical
   // `pickup_policy.default_window_start` / `default_window_end`. Replaces
   // inline `'14:00'` / `'16:00'` magic literals.
@@ -997,8 +999,8 @@ function ReschedulePickupBody({
         {t('pickups.reschedule.intro')}
       </p>
       <div className="field" style={{ marginTop: '12px' }}>
-        <label className="field__label">{t('pickups.reschedule.newDate')}</label>
-        <select value={pickedDate} onChange={(e) => setPickedDate(e.target.value)}>
+        <label htmlFor={`${fieldId}-new-date`} className="field__label">{t('pickups.reschedule.newDate')}</label>
+        <select id={`${fieldId}-new-date`} value={pickedDate} onChange={(e) => setPickedDate(e.target.value)}>
           {dateOpts.map((d) => {
             const iso = d.toISOString().slice(0, 10);
             return <option key={iso} value={iso}>{iso}</option>;
@@ -1007,12 +1009,12 @@ function ReschedulePickupBody({
       </div>
       <div style={{ display: 'flex', gap: '8px' }}>
         <div className="field" style={{ flex: 1 }}>
-          <label className="field__label">{t('pickups.form.windowStart')}</label>
-          <input type="time" value={windowStart} onChange={(e) => setWindowStart(e.target.value)} />
+          <label htmlFor={`${fieldId}-window-start`} className="field__label">{t('pickups.form.windowStart')}</label>
+          <input id={`${fieldId}-window-start`} type="time" value={windowStart} onChange={(e) => setWindowStart(e.target.value)} />
         </div>
         <div className="field" style={{ flex: 1 }}>
-          <label className="field__label">{t('pickups.form.windowEnd')}</label>
-          <input type="time" value={windowEnd} onChange={(e) => setWindowEnd(e.target.value)} />
+          <label htmlFor={`${fieldId}-window-end`} className="field__label">{t('pickups.form.windowEnd')}</label>
+          <input id={`${fieldId}-window-end`} type="time" value={windowEnd} onChange={(e) => setWindowEnd(e.target.value)} />
         </div>
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '14px' }}>

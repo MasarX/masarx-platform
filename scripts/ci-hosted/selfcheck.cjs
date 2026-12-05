@@ -212,6 +212,18 @@ assert.equal(baseReads.every(args => args[0] === 'ls-tree' ? args[2] === base : 
 assert.throws(() => guardPlan('candidate.js', base, readBase));
 assert.throws(() => guardPlan('jest.cjs', 'HEAD', readBase));
 assert.throws(() => guardPlan('jest.cjs', base, () => `120000 blob ${base}\tfile\0`));
+const loadProfile = require('../../config/ci/load-performance.json').profile;
+const { compare, performanceDatabaseUrl } = require('./load-performance.cjs');
+const localPerformanceDb = 'postgresql://127.0.0.1:15420/postgres';
+assert.equal(performanceDatabaseUrl(localPerformanceDb), localPerformanceDb + '?sslmode=disable');
+assert.throws(() => performanceDatabaseUrl('postgresql://db.example.test/postgres'), /non-loopback/);
+assert.throws(() => performanceDatabaseUrl(localPerformanceDb + '?host=db.example.test'), /authority/);
+const sample = { iterations: { count: loadProfile.iterations }, checks: { passes: 8, fails: 0 },
+  duration: { 'p(95)': 24 } };
+assert.deepEqual(compare(sample, { duration: 25 }).failures, []);
+assert.deepEqual(compare(sample, { duration: 24, missing: 25 }).failures, ['duration', 'missing']);
+assert.deepEqual(compare({}, {}).failures, ['iteration count', 'assertion results']);
+
 const affected = files => Object.entries(select(files))
   .filter(([, enabled]) => enabled).map(([gate]) => gate);
 const allLightChecks = ['typecheck', 'unit', 'ui'];
@@ -224,6 +236,7 @@ for (const [expected, files] of [
     'tests/landing-e2e/synthetic.spec.ts', 'playwright.landing.config.ts',
     'tests/e2e/fieldops-e2e-detox/fixture.e2e.js', 'tests/fieldops-e2e/synthetic.js',
     'playwright.fieldops.config.ts',
+    'tests/load/synthetic.k6.js',
     'tests/unit/ops/dev-db-dry-run-workflow.test.js', 'tests/unit/ops/release-workflow.test.js',
   ]],
   [allLightChecks, [
@@ -233,6 +246,11 @@ for (const [expected, files] of [
     '.github/workflows/fieldops-android-detox.yml', '.github/workflows/deploy.yml',
     '.github/workflows/release-on-tag.yml', '.github/actions/ci-workspace-dependencies/synthetic.js',
     'packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs',
+    'tests/e2e/portal-tracking-flow.spec.ts',
+    'scripts/ci-hosted/portal-sender-fixture.cjs',
+    'scripts/ci-hosted/preview-sweep.config.cjs',
+    'scripts/ci-hosted/preview-sweep-fixture.cjs',
+    'scripts/ci-hosted/signed-in-journeys.cjs',
     'scripts/ci-hosted/portal-shipment-detail-fixture.cjs', 'tests/e2e/sender-shipment-detail.spec.ts',
     '.gitattributes', '.nvmrc', '.npmrc', 'package-lock.json', 'config/synthetic.json', 'docs/synthetic/manifest.yaml',
     'unknown/path.ts', 'unknown/path.md', 'synthetic.mdx', 'scripts/ops/workspace/edge-db-jwt.js.bak',
@@ -267,6 +285,17 @@ const edgeVerifierPaths = [
 ];
 const { registry } = loadDeploySurfaceRegistry({});
 const impactRegistry = compileRegistry(registry);
+for (const file of ['.github/workflows/load-performance.yml', 'config/ci/load-performance.json',
+  'scripts/ci-hosted/load-performance.cjs', 'scripts/qa/run-load-test.js', 'tests/load/synthetic.k6.js']) {
+  assert.ok(resolveImpactSelectionForPaths(impactRegistry, [file]).requiredSuites.includes('load_performance'), file);
+}
+for (const file of ['docs/guides/synthetic.md', 'scripts/qa/run-load-test.js.bak', 'apps/portal/package.json']) {
+  assert.ok(!resolveImpactSelectionForPaths(impactRegistry, [file]).requiredSuites.includes('load_performance'), file);
+}
+for (const file of ['.github/actions/ci-pgtap-images/action.yml', 'tests/fixtures/builders/hosts.js']) {
+  assert.deepEqual(affected([file]), allLightChecks, file);
+  assert.deepEqual(select([file], 'merge_group'), select(), file);
+}
 for (const file of [
   'tests/integration/edge/api-caller-native-jwt.test.js',
   'tests/integration/fieldops/fieldops-driver-go-live.test.js',
@@ -316,6 +345,7 @@ assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/dev-deploy-bug.yml': 1,
 });
 assert.deepEqual(prAdmission.mergeGroup, {
+  buildWorkflow: './.github/workflows/public-ci.yml',
   workflows: {
     './.github/workflows/codeql.yml': 2,
     './.github/workflows/public-ci.yml': 17,
@@ -494,18 +524,40 @@ assert.equal(
 const docsLintRoot = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'hosted-docs-ssot-selfcheck-'));
 try {
   const registry = path.join(docsLintRoot, DEFAULT_CONFIG_PATH);
+  const { agentsMaxBytes, docs: criticalDocs } = require('../../config/docs/ssot-critical-docs.json');
   fs.mkdirSync(path.dirname(registry), { recursive: true });
-  fs.writeFileSync(registry, JSON.stringify({ docs: [] }));
+  fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, docs: [] }));
   assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, ['critical_docs_registry_empty']);
 
   const docs = ['DELIVERY.md', 'DESIGN.md'].map(doc => ({ path: doc, checkLinks: true }));
   for (const doc of docs) fs.writeFileSync(path.join(docsLintRoot, doc.path), '# Fixture\n');
-  fs.writeFileSync(registry, JSON.stringify({ docs }));
+  fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, docs }));
   assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, [
     'missing_required_link_check "AGENTS.md"',
     'missing_required_link_check "docs/guides/TESTING_GUIDE.md"',
     'missing_required_link_check "docs/guides/LOCAL_SETUP.md"',
   ]);
+
+  for (const doc of criticalDocs) {
+    const file = path.join(docsLintRoot, doc.path);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '# Fixture\n');
+  }
+  const agentsPath = path.join(docsLintRoot, 'AGENTS.md');
+  const atLimit = 'x'.repeat(agentsMaxBytes);
+  const overLimit = '\u00e9' + 'x'.repeat(agentsMaxBytes - 1);
+  const sizeIssue = `AGENTS.md: ${agentsMaxBytes + 1} bytes exceeds the ${agentsMaxBytes}-byte limit`;
+  fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, docs: criticalDocs }));
+  fs.writeFileSync(agentsPath, atLimit);
+  assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, []);
+  fs.writeFileSync(agentsPath, overLimit);
+  assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, [sizeIssue]);
+
+  fs.writeFileSync(agentsPath, atLimit);
+  for (const invalidLimit of [undefined, String(agentsMaxBytes), 0, -1, 1.5]) {
+    fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes: invalidLimit, docs: criticalDocs }));
+    assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, ['agentsMaxBytes: expected a positive integer']);
+  }
 } finally {
   fs.rmSync(docsLintRoot, { recursive: true, force: true });
 }

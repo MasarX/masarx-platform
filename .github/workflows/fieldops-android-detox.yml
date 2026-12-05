@@ -342,6 +342,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17.0.21+9'
+      - uses: ./.github/actions/fieldops-gradle-cache
+        id: gradle_cache
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Start and seed the disposable backend while the emulator boots
@@ -369,6 +371,8 @@ jobs:
           }
           exit "$backend_status"
       - name: Build and verify the test-only APK pair
+        env:
+          FIELDOPS_GRADLE_CACHE_HIT: ${{ steps.gradle_cache.outputs.cache-hit }}
         run: bash tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh
       - name: Run the signed-in Detox cases
         run: bash tests/e2e/fieldops-e2e-detox/run-hosted-detox.sh fixture

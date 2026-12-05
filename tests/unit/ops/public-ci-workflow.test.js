@@ -219,14 +219,17 @@ unzip() { printf 'unpacked\n'; }
   test('keeps landing specs on the hosted test timeout and logs the active case', () => {
     const configFile = path.resolve(__dirname, '../../../scripts/ci-hosted/playwright.landing.config.cjs');
     const configModule = { exports: {} };
+    const env = { PLAYWRIGHT_JSON_OUTPUT_NAME: 'landing.json' };
     runInNewContext(fs.readFileSync(configFile, 'utf8'), {
       module: configModule,
       __dirname: path.dirname(configFile),
-      process: { env: { PLAYWRIGHT_JSON_OUTPUT_NAME: 'landing.json' } },
+      process: { env },
       require: name => name === '@playwright/test' ? { defineConfig: config => config } : require(name),
     });
     const config = configModule.exports;
     expect(config.timeout).toBe(60_000);
+    expect(config.globalTimeout).toBe(150_000);
+    expect(env.PWTEST_CHILD_PROCESS_TIMEOUT).toBe('15000');
     expect(config.reporter).toEqual([
       ['list', { printFailuresInline: true }],
       ['./playwright.landing-progress.cjs'],
@@ -305,6 +308,19 @@ unzip() { printf 'unpacked\n'; }
       expect(job.steps.find(step => step.id === 'subject').run).toBe('node scripts/ci-hosted/tasks.cjs detect database');
       expect(job.steps.find(step => step.run === 'node scripts/ci-hosted/backend.cjs').if).toBe("steps.subject.outputs.present == 'true'");
     }
+  });
+
+  test('requires the hosted k6 stage and its evidence in the full database build', () => {
+    const build = workflow.jobs['database-build'];
+    expect(build.if).toBe(fullEvent);
+    expect(build.env.LOAD_PERFORMANCE_REQUESTED).toBe(fullEvent);
+    expect(workflow.jobs['ci-gate'].needs).toContain('database-build');
+    const upload = build.steps.find(step => step.name === 'Upload k6 performance evidence');
+    expect(build.steps.indexOf(upload)).toBeGreaterThan(build.steps.findIndex(step => step.id === 'qualification'));
+    expect(upload).toMatchObject({
+      if: "${{ !cancelled() && env.LOAD_PERFORMANCE_REQUESTED == 'true' }}",
+      with: { path: 'ci-reports/load-performance.json', 'if-no-files-found': 'error' },
+    });
   });
 
   test('keeps pgTAP summary upload failures separate from shard test failures', () => {
@@ -489,7 +505,10 @@ unzip() { printf 'unpacked\n'; }
         'Run browser tests: Console V2 seed-mode E2E': `\${{ !cancelled() && steps.console.outputs.present == 'true' && ${gate} }}`,
       },
       'visual-baselines': { 'Regenerate visual baselines': gate },
-      fieldops: { 'Run the FieldOps driver journey': gate },
+      fieldops: {
+        'Run the FieldOps driver journey': gate,
+        'Run the Portal sender journeys': '${{ !cancelled() && steps.backend.outcome == \'success\' && ' + gate + ' }}',
+      },
     };
     expect(Object.entries(jobs).filter(([, job]) => job.steps?.some(step => step.uses === setup))
       .map(([name]) => name).sort()).toEqual(Object.keys(gatedSteps).sort());
@@ -686,6 +705,7 @@ unzip() { printf 'unpacked\n'; }
     // Same limit the completion-delay test derives from .github/ci-timings.json (#1483).
     expect(timeout).toBe(12);
     expect(landing.id).toBe('landing_e2e');
+    expect(landing['timeout-minutes']).toBe(3);
     expect(consoleSeed.id).toBe('console_seed_e2e');
     expect(screen).toEqual({
       name: 'Screen Playwright failure output',

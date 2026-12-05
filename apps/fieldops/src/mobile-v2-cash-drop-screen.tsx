@@ -8,7 +8,6 @@
 // The cash-drop resolver supplies the expected amount and currency.
 
 import * as React from "react";
-import { redactDisplayErrorText } from "./mobile-display-error";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -38,6 +37,10 @@ import {
   computeMobileV2CashVariance,
   formatMobileV2Amount,
   formatMobileV2CurrencyCompact,
+  isolateFieldOpsValue,
+  MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
+  resolveSavedCashDropLines,
+  shortFieldOpsId,
 } from "./mobile-v2-ops-helpers";
 
 const Text = createFieldOpsText(NativeText);
@@ -72,8 +75,8 @@ export interface MobileV2CashDropScreenProps {
   readonly supervisorName: string;
   readonly safeLocation: string;
   readonly lastDrop?: MobileV2CashDropLastDrop | null;
-  /** The currency eligible for handover, or null while signing is blocked. */
-  readonly currency: string | null;
+  /** Live mode passes the signing currency or null when signing is blocked. */
+  readonly currency?: string | null;
   readonly mixedCurrencies?: boolean;
   readonly hasUnrecordedCash?: boolean;
   readonly unrecordedAmount?: number;
@@ -100,46 +103,49 @@ const SECTION_HEAD_STYLE = {
   fontFamily: MOBILE_V2_FONT_SANS,
 };
 
-function formatCashDropState(state: string): string {
-  return state
-    .split(/[_\s-]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
-}
-
-function formatCashDropSubmittedAt(value: string | null | undefined): string {
-  if (!value) return "Just now";
+// Device time as on main; #1653 owns this site's time format.
+function formatCashDropSubmittedAt(value: string | null | undefined, justNow: string): string {
+  if (!value) return justNow;
   const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return "Just now";
+  if (Number.isNaN(parsed.getTime())) return justNow;
   return parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
-function shortDecisionId(value: string): string {
-  return value.length <= 8 ? value : value.slice(0, 8);
 }
 
 export function MobileV2CashDropScreen(
   props: MobileV2CashDropScreenProps,
 ): React.ReactElement {
-  const { theme, expectedSar, countedSar } = props;
+  const { theme, expectedSar, countedSar, lastDrop } = props;
   const locale = resolveLocaleCode(props.locale);
   const strings = getStrings(locale);
   const copy = strings.cashDrop;
-  const currency = props.currency;
   const notCounted = countedSar === null;
   const { variance, hasVariance } = computeMobileV2CashVariance(countedSar ?? expectedSar, expectedSar);
+  const { currency = MOBILE_V2_LEGACY_CASH_DROP_CURRENCY } = props;
   const showVariance = currency !== null && hasVariance;
   const showEvidenceCapture = showVariance || props.hasUnrecordedCash === true;
-  const lastDropCurrency = props.lastDrop?.currency;
-  const currencySuffix = formatMobileV2CurrencyCompact(0, currency).split(" ")[1] ?? currency;
+  const signedAmount = (amount: number) =>
+    isolateFieldOpsValue(formatMobileV2Amount(amount === 0 ? 0 : amount, locale, { signDisplay: "always", useGrouping: false, exact: true }));
+  const currencyAmount = (amount: number, code: string) =>
+    isolateFieldOpsValue(formatMobileV2CurrencyCompact(amount, code, { locale }));
+  const expectedAndVariance = (expected: number, difference: number | null, code: string) =>
+    copy.expectedAndVariance
+      .replace("{expected}", () => currencyAmount(expected, code))
+      .replace("{variance}", () => difference === null ? isolateFieldOpsValue("—") : signedAmount(difference));
+  const submitLabel = currency === null || countedSar === null ? copy.submit
+    : copy.submitWithAmount.replace("{amount}", () => currencyAmount(countedSar, currency));
+  const lastDropCurrency = lastDrop?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
+  const savedLines = lastDrop
+    ? resolveSavedCashDropLines(lastDrop, formatCashDropSubmittedAt(lastDrop.submittedAt, strings.eor.justNow), locale)
+    : null;
+  const savedPhotoId = lastDrop?.photoArtifactRegistered === true ? lastDrop.photoId : null;
   const [cameraOpen, setCameraOpen] = React.useState(false);
   const [cameraError, setCameraError] = React.useState<string | null>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const cameraRef = React.useRef<{ takePictureAsync?: (options?: Record<string, unknown>) => Promise<unknown> } | null>(null);
   const captureBusy = props.photoCaptureBusy === true;
+  const captureLabel = captureBusy ? copy.registeringEnvelopePhoto : copy.captureEnvelopePhoto;
   const captureError = props.photoCaptureError ?? cameraError;
-  const photoStatusId = props.photoArtifactId ?? props.lastDrop?.photoId ?? null;
+  const photoStatusId = props.photoArtifactId ?? lastDrop?.photoId ?? null;
 
   const handlePhotoPress = React.useCallback(async (): Promise<void> => {
     if (captureBusy || props.onCapturePhoto === undefined) return;
@@ -151,18 +157,18 @@ export function MobileV2CashDropScreen(
     if (cameraPermission?.granted !== true) {
       const nextPermission = await requestCameraPermission();
       if (nextPermission.granted !== true) {
-        setCameraError(strings.composer.cameraPermissionNeeded);
+        setCameraError(copy.cameraPermissionRequired);
         return;
       }
     }
     setCameraOpen(true);
-  }, [cameraPermission?.granted, captureBusy, props, requestCameraPermission, strings.composer.cameraPermissionNeeded]);
+  }, [cameraPermission?.granted, captureBusy, copy.cameraPermissionRequired, props, requestCameraPermission]);
 
   const captureCameraPhoto = React.useCallback(async (): Promise<void> => {
     if (captureBusy || props.onCapturePhoto === undefined) return;
     const camera = cameraRef.current;
     if (camera?.takePictureAsync === undefined) {
-      setCameraError(strings.pod.cameraNotReady);
+      setCameraError(copy.cameraNotReady);
       return;
     }
     try {
@@ -173,7 +179,8 @@ export function MobileV2CashDropScreen(
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
-        throw new Error(strings.pod.cameraNoImage);
+        setCameraError(copy.cameraNoImage);
+        return;
       }
       await props.onCapturePhoto({
         base64,
@@ -182,13 +189,10 @@ export function MobileV2CashDropScreen(
         capturedAt: new Date().toISOString(),
       });
       setCameraOpen(false);
-    } catch (error) {
-      setCameraError(redactDisplayErrorText(
-        error instanceof Error ? error.message : undefined,
-        copy.captureFailed,
-      ));
+    } catch {
+      setCameraError(copy.cameraCaptureFailed);
     }
-  }, [captureBusy, copy.captureFailed, props, strings.pod.cameraNoImage, strings.pod.cameraNotReady]);
+  }, [captureBusy, copy, props]);
 
   return (
     <KeyboardAvoidingView
@@ -241,7 +245,7 @@ export function MobileV2CashDropScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  Counted
+                  {copy.counted}
                 </Text>
                 <FxRow gap={MOBILE_V2_SPACING.sm} align="flex-end">
                   <Text
@@ -253,7 +257,9 @@ export function MobileV2CashDropScreen(
                       letterSpacing: -1.5,
                     }}
                   >
-                    {countedSar === null ? "—" : formatMobileV2Amount(countedSar, locale)}
+                    {countedSar === null ? "—" : isolateFieldOpsValue(
+                      formatMobileV2Amount(countedSar, locale, { exact: true, useGrouping: false }),
+                    )}
                   </Text>
                   <Text
                     style={{
@@ -264,7 +270,7 @@ export function MobileV2CashDropScreen(
                       paddingBottom: 6,
                     }}
                   >
-                    {currencySuffix}
+                    {isolateFieldOpsValue(formatMobileV2CurrencyCompact(0, currency).split(" ")[1] ?? currency)}
                   </Text>
                 </FxRow>
                 <Text
@@ -275,8 +281,7 @@ export function MobileV2CashDropScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  Expected {formatMobileV2CurrencyCompact(expectedSar, currency, { locale })} · variance{" "}
-                  {notCounted ? "—" : formatMobileV2Amount(variance, locale, { signDisplay: "always" })}
+                  {expectedAndVariance(expectedSar, notCounted ? null : variance, currency)}
                 </Text>
               </FxCol>
             </View>
@@ -289,23 +294,26 @@ export function MobileV2CashDropScreen(
                   { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md },
                 ]}
               >
-                Adjust counted
+                {copy.adjustCounted}
               </Text>
               <FxRow gap={MOBILE_V2_SPACING.sm} align="center">
-                {ADJUST_DELTAS.map((d) => (
-                  <FxButton
-                    key={d}
-                    theme={theme}
-                    variant="soft"
-                    size="sm"
-                    onPress={() =>
-                      props.onCountedChange(applyMobileV2CashAdjust(countedSar ?? 0, d))
-                    }
-                    accessibilityLabel={`Adjust counted by ${d}`}
-                  >
-                    {d > 0 ? `+${d}` : `${d}`}
-                  </FxButton>
-                ))}
+                {ADJUST_DELTAS.map((delta) => {
+                  const amount = signedAmount(delta);
+                  return (
+                    <FxButton
+                      key={delta}
+                      theme={theme}
+                      variant="soft"
+                      size="sm"
+                      onPress={() =>
+                        props.onCountedChange(applyMobileV2CashAdjust(countedSar ?? 0, delta))
+                      }
+                      accessibilityLabel={copy.adjustCountedBy.replace("{delta}", () => amount)}
+                    >
+                      {amount}
+                    </FxButton>
+                  );
+                })}
               </FxRow>
               <FxButton
                 theme={theme}
@@ -313,17 +321,16 @@ export function MobileV2CashDropScreen(
                 size="sm"
                 full
                 onPress={() => props.onCountedChange(expectedSar)}
-                accessibilityLabel="Reset counted to expected"
+                accessibilityLabel={copy.resetToExpected}
                 style={{ marginTop: MOBILE_V2_SPACING.md }}
               >
-                Reset to expected
+                {copy.resetToExpected}
               </FxButton>
             </FxCard>
-
           </>
         )}
 
-        {props.lastDrop ? (
+        {lastDrop && savedLines ? (
           <FxCard theme={theme} padding={14}>
             <FxRow gap={MOBILE_V2_SPACING.md} align="flex-start">
               <View
@@ -347,7 +354,7 @@ export function MobileV2CashDropScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  Latest cash drop saved
+                  {copy.latestSaved}
                 </Text>
                 <Text
                   style={{
@@ -356,8 +363,9 @@ export function MobileV2CashDropScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  {formatMobileV2CurrencyCompact(props.lastDrop.actualSar, lastDropCurrency, { locale })} {" "}
-                  {formatCashDropState(props.lastDrop.state)}
+                  {copy.savedAmountAndState
+                    .replace("{amount}", () => currencyAmount(lastDrop.actualSar, lastDropCurrency))
+                    .replace("{state}", () => savedLines.state)}
                 </Text>
                 <Text
                   style={{
@@ -366,9 +374,7 @@ export function MobileV2CashDropScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  Expected {formatMobileV2CurrencyCompact(props.lastDrop.expectedSar, lastDropCurrency, { locale })}
-                  {" "}variance {props.lastDrop.varianceSar >= 0 ? "+" : ""}
-                  {props.lastDrop.varianceSar}
+                  {expectedAndVariance(lastDrop.expectedSar, lastDrop.varianceSar, lastDropCurrency)}
                 </Text>
                 <Text
                   style={{
@@ -377,10 +383,9 @@ export function MobileV2CashDropScreen(
                     fontFamily: MOBILE_V2_FONT_MONO,
                   }}
                 >
-                  Decision {shortDecisionId(props.lastDrop.decisionLogId)} {" "}
-                  {formatCashDropSubmittedAt(props.lastDrop.submittedAt)}
+                  {savedLines.decision}
                 </Text>
-                {props.lastDrop.photoArtifactRegistered === true && props.lastDrop.photoId ? (
+                {savedPhotoId ? (
                   <Text
                     style={{
                       fontSize: 11,
@@ -388,7 +393,8 @@ export function MobileV2CashDropScreen(
                       fontFamily: MOBILE_V2_FONT_MONO,
                     }}
                   >
-                    Envelope photo {shortDecisionId(props.lastDrop.photoId)}
+                    {copy.envelopePhotoId.replace("{id}", () =>
+                      isolateFieldOpsValue(shortFieldOpsId(savedPhotoId)))}
                   </Text>
                 ) : null}
               </FxCol>
@@ -419,7 +425,7 @@ export function MobileV2CashDropScreen(
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      Variance · supervisor approval needed
+                      {copy.approvalRequired}
                     </Text>
                     <Text
                       style={{
@@ -429,19 +435,19 @@ export function MobileV2CashDropScreen(
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      Capture supervisor name + photo of envelope. Goes to approval queue.
+                      {copy.approvalInstructions}
                     </Text>
                   </FxCol>
                 </FxRow>
                 <TextInput
                   value={props.supervisorName}
                   onChangeText={props.onSupervisorChange}
-                  placeholder="Supervisor name"
+                  placeholder={copy.supervisorName}
                   placeholderTextColor={theme.muted}
                   autoCapitalize="words"
                   returnKeyType="done"
                   maxLength={64}
-                  accessibilityLabel="Supervisor name"
+                  accessibilityLabel={copy.supervisorName}
                   style={{
                     paddingHorizontal: 12,
                     paddingVertical: 10,
@@ -465,10 +471,10 @@ export function MobileV2CashDropScreen(
               icon="camera"
               disabled={captureBusy || props.onCapturePhoto === undefined}
               onPress={() => { void handlePhotoPress(); }}
-              accessibilityLabel={copy.captureEnvelopePhoto}
+              accessibilityLabel={captureLabel}
               style={showVariance ? { marginTop: MOBILE_V2_SPACING.sm } : undefined}
             >
-              {captureBusy ? strings.pod.registering : copy.captureEnvelopePhoto}
+              {captureLabel}
             </FxButton>
             {props.photoCaptured === true ? (
               <Text
@@ -479,8 +485,9 @@ export function MobileV2CashDropScreen(
                   marginTop: MOBILE_V2_SPACING.xs,
                 }}
               >
-                {copy.envelopePhotoRegistered}
-                {photoStatusId !== null ? ` ${shortDecisionId(photoStatusId)}` : ""}
+                {photoStatusId === null ? copy.envelopePhotoRegistered
+                  : copy.envelopePhotoRegisteredWithId.replace("{id}", () =>
+                      isolateFieldOpsValue(shortFieldOpsId(photoStatusId)))}
               </Text>
             ) : null}
             {cameraOpen ? (
@@ -501,7 +508,7 @@ export function MobileV2CashDropScreen(
                       disabled={captureBusy}
                       onPress={() => { void captureCameraPhoto(); }}
                     >
-                      {captureBusy ? strings.pod.registering : strings.pod.captureEvidence}
+                      {captureBusy ? copy.registeringEvidence : copy.captureEvidence}
                     </FxButton>
                     <FxButton
                       theme={theme}
@@ -511,7 +518,7 @@ export function MobileV2CashDropScreen(
                       disabled={captureBusy}
                       onPress={() => setCameraOpen(false)}
                     >
-                      {strings.confirm.cancelButton}
+                      {strings.confirm.cancel_button}
                     </FxButton>
                     {captureBusy ? <ActivityIndicator color={theme.accent} /> : null}
                   </FxRow>
@@ -565,9 +572,9 @@ export function MobileV2CashDropScreen(
                 icon="check"
                 disabled={submitBlocked || notCounted}
                 onPress={props.onSubmit}
-                accessibilityLabel={`Submit cash drop${countedSar === null ? "" : ` ${formatMobileV2CurrencyCompact(countedSar, currency, { locale })}`}`}
+                accessibilityLabel={submitLabel}
               >
-                Submit drop{countedSar === null ? "" : ` · ${formatMobileV2CurrencyCompact(countedSar, currency, { locale })}`}
+                {submitLabel}
               </FxButton>
               {notCounted ? (
                 <Text
@@ -591,7 +598,7 @@ export function MobileV2CashDropScreen(
                     marginTop: MOBILE_V2_SPACING.xs,
                   }}
                 >
-                  Supervisor name + envelope photo required before submission
+                  {copy.submissionRequirements}
                 </Text>
               ) : null}
             </>

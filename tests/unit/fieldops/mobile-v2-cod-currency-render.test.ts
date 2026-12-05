@@ -230,14 +230,14 @@ test.each(localeCases)("COD ledger excludes an unrecorded collection from handov
 test.each([
   [
     "en-SA", "Currency not recorded", "Ask dispatch to record the currency before signing the cash handover.", "42.5",
-    "Capture envelope photo", "Capture evidence", "Envelope photo registered", "0",
+    "Capture envelope photo", "Capture evidence", "Envelope photo registered", "0", /^Submit drop(?: ·|$)/,
   ],
   [
     "ar-SA", "لم تُسجَّل العملة", "اطلب من فريق التوزيع تسجيل العملة قبل التوقيع على تسليم النقد.", "٤٢٫٥",
-    "التقط صورة للمظروف", "التقاط الدليل", "تم تسجيل صورة المظروف", "٠",
+    "التقاط صورة الظرف", "التقاط صورة الإثبات", "تم تسجيل صورة الظرف", "٠", /^إرسال إيداع النقد(?: ·|$)/,
   ],
 ] as const)("allows evidence and blocks signing when every collection is unrecorded in %s", async (
-  locale, status, recovery, amount, captureEnvelope, captureEvidence, registered, zero,
+  locale, status, recovery, amount, captureEnvelope, captureEvidence, registered, zero, submitLabel,
 ) => {
   const cashDrop = mapFieldopsCashDropEnvelope({
     expected_sar: 0,
@@ -270,7 +270,7 @@ test.each([
   expect(screen.getByText(status)).toBeTruthy();
   expect(screen.getByText(recovery)).toBeTruthy();
   expect(screen.getByText(amount)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Submit cash drop/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: submitLabel })).toBeNull();
   expect(screen.queryByText(/SAR|﷼|variance/i)).toBeNull();
 
   const photoButton = screen.getByRole("button", { name: captureEnvelope });
@@ -289,7 +289,7 @@ test.each([
     ...cashProps, countedSar: 42.5, photoCaptured: true,
   }));
   expect(screen.getByText(registered)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Submit cash drop/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: submitLabel })).toBeNull();
   expect(onSubmit).not.toHaveBeenCalled();
   cash.unmount();
 
