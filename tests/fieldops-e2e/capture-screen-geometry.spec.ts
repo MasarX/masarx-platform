@@ -178,6 +178,7 @@ async function waitForFonts(page: Page): Promise<void> {
 test("design — capture text-run geometry for every artboard", async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto(DESIGN_URL, { waitUntil: "networkidle", timeout: 60_000 });
+  // eslint-disable-next-line no-restricted-syntax -- Keep the separate prototype's initial geometry capture timing. See #1417.
   await page.waitForTimeout(5000);
   await waitForFonts(page);
 
@@ -186,6 +187,7 @@ test("design — capture text-run geometry for every artboard", async ({ page })
     const locator = page.locator(`[data-dc-slot="${anchorId}"]`).first();
     if ((await locator.count()) === 0) continue;
     await locator.scrollIntoViewIfNeeded({ timeout: 5_000 });
+    // eslint-disable-next-line no-restricted-syntax -- Keep the separate prototype's selected-screen geometry capture timing. See #1417.
     await page.waitForTimeout(150);
     out[name] = await page.evaluate(EXTRACT, `[data-dc-slot="${anchorId}"]`);
   }

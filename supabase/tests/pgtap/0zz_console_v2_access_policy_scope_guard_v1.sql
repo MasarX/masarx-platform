@@ -24,7 +24,10 @@ SELECT ok(
   'authenticated can execute access_policy_scope_is_visible_to_current_user_v1'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org_a UUID := gen_random_uuid();
   v_org_b UUID := gen_random_uuid();
@@ -70,7 +73,7 @@ BEGIN
       NULL
     );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
       FROM public.settings s
@@ -93,17 +96,17 @@ BEGIN
   );
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM ok(
+  RETURN NEXT ok(
     public.access_policy_scope_is_visible_to_current_user_v1('tenant', v_org_a),
     'tenant-scoped caller may resolve its own tenant policy scope'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     NOT public.access_policy_scope_is_visible_to_current_user_v1('tenant', v_org_b),
     'tenant-scoped caller cannot resolve another tenant policy scope'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (
       SELECT scope_id::text
       FROM public.resolve_access_control_policy_v1('tenant', v_org_a, FALSE)
@@ -113,7 +116,7 @@ BEGIN
     'public resolver returns same-tenant policy for tenant-scoped caller'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     NOT EXISTS (
       SELECT 1
       FROM public.resolve_access_control_policy_v1('tenant', v_org_b, FALSE)
@@ -121,7 +124,7 @@ BEGIN
     'public resolver returns no rows for cross-tenant policy override'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (
       api.resolve_access_control_policy_v2(
         jsonb_build_object('scope_type', 'tenant', 'scope_id', v_org_b::text)
@@ -144,7 +147,7 @@ BEGIN
   );
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM is(
+  RETURN NEXT is(
     (
       api.resolve_access_control_policy_v2(
         jsonb_build_object('scope_type', 'tenant', 'scope_id', v_org_b::text)
@@ -155,7 +158,10 @@ BEGIN
   );
 
   EXECUTE 'RESET ROLE';
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 

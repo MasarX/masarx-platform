@@ -310,7 +310,8 @@ describe("public ingress transport security", () => {
   test("surface policies keep hosted browser access bounded", () => {
     expect(apiGatewaySource).toContain('readEnv("API_GATEWAY_CORS_ALLOW_ORIGINS")');
     expect(apiGatewaySource).toContain("hostedAllowedOrigins: API_GATEWAY_CORS_ALLOW_ORIGINS");
-    expect(webhookReceiverSource).toContain('hostedAllowedOrigins: ""');
+    expect(webhookReceiverSource).toContain('readEnv("CONSOLE_WEBHOOK_TESTER_ORIGIN")');
+    expect(webhookReceiverSource).toContain("hostedAllowedOrigins: CONSOLE_WEBHOOK_TESTER_ORIGIN");
     for (const source of [apiGatewaySource, webhookReceiverSource]) {
       expect(source).toContain('readEnv(\n  "PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"');
       expect(source).not.toContain("Access-Control-Allow-Credentials");

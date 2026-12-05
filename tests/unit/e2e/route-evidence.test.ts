@@ -5,7 +5,9 @@ import {
   buildRouteEvidenceEntry,
   captureRouteEvidence,
   isFullyInView,
+  readServedAppSha,
   validateRouteEvidenceOptions,
+  waitForDialogClose,
 } from "../../e2e/utils/evidence";
 
 jest.mock("@playwright/test", () => ({ expect: jest.fn(), test: { info: jest.fn() } }));
@@ -39,6 +41,28 @@ test.each([
   }
 });
 
+test.each(["console", "portal"] as const)("requires a served SHA outside the %s synthetic fixture", (app) => {
+  const { origin, ports } = require("../../../scripts/ci-hosted/preview-sweep-fixture.cjs");
+  const baseKey = app === "console" ? "CONSOLE_BASE_URL" : "PORTAL_BASE_URL";
+  const shaKey = app === "console" ? "E2E_CONSOLE_SERVED_SHA" : "E2E_PORTAL_SERVED_SHA";
+  const env = jest.replaceProperty(process, "env", {
+    SWEEP_CONSOLE_JOURNEYS: "1",
+    [baseKey]: origin(ports[app]),
+  });
+  try {
+    expect(readServedAppSha(app)).toBeUndefined();
+    process.env[shaKey] = "invalid";
+    expect(() => readServedAppSha(app)).toThrow("FIXTURE_UNAVAILABLE");
+    delete process.env[shaKey];
+    process.env[baseKey] = "https://example.invalid";
+    expect(() => readServedAppSha(app)).toThrow("FIXTURE_UNAVAILABLE");
+    process.env[shaKey] = "a".repeat(40);
+    expect(readServedAppSha(app)).toBe("a".repeat(40));
+  } finally {
+    env.restore();
+  }
+});
+
 test("rejects unknown roles and routes", () => {
   expect(() => validateRouteEvidenceOptions({ ...dashboard, role: "unknown" })).toThrow(badArgument);
   expect(() => validateRouteEvidenceOptions({ ...dashboard, route: "/unknown" })).toThrow(badArgument);
@@ -63,6 +87,28 @@ test("builds an entry with exactly the fields for its route", () => {
       outcome: "CAPTURED",
       image: "dispatcher-pickup-requests-desktop-light.png",
     });
+});
+
+test("requires focus restoration after the dialog detaches before continuing to capture", async () => {
+  const dialog = {} as Locator;
+  const trigger = {} as Locator;
+  const toHaveCount = jest.fn().mockResolvedValue(undefined);
+  const focusFailure = new Error("Focus has not returned to the trigger");
+  const toBeFocused = jest.fn(async () => {
+    expect(toHaveCount).toHaveBeenCalledWith(0);
+    throw focusFailure;
+  });
+  jest.mocked(browserExpect)
+    .mockImplementationOnce((target) => {
+      expect(target).toBe(dialog);
+      return { toHaveCount } as unknown as ReturnType<typeof browserExpect>;
+    })
+    .mockImplementationOnce((target) => {
+      expect(target).toBe(trigger);
+      return { toBeFocused } as unknown as ReturnType<typeof browserExpect>;
+    });
+
+  await expect(waitForDialogClose(dialog, trigger)).rejects.toBe(focusFailure);
 });
 
 test("requires a nonempty box fully inside the viewport and free of ancestor clipping", () => {
@@ -147,6 +193,35 @@ test("captures allowlisted Portal shipment evidence and masks its reference", as
     checkoutSha,
     runId: "123",
     job: "ui",
+  });
+});
+
+test("writes the failed Portal case and measured box in the test output directory", async () => {
+  const outputPath = (name: string) => `/evidence/${name}`;
+  jest.mocked(browserTest.info).mockReturnValue({
+    project: { name: "desktop-dark" },
+    outputPath,
+  } as unknown as TestInfo);
+  jest.mocked(writeFileSync).mockClear();
+  const box = { viewportWidth: 1440, viewportHeight: 900, x: 725.25, y: 840.5, width: 268.75, height: 20, ratio: 0.999 };
+  const locator = { evaluateAll: jest.fn().mockResolvedValue(box) };
+  const page = { screenshot: jest.fn() };
+
+  await expect(captureRouteEvidence(page as unknown as Page, locator as unknown as Locator, {
+    role: "sender_user", route: "/resources/shipments", ledgerState: "empty",
+  })).rejects.toHaveProperty("message", "EVIDENCE_FAILED/NOT_IN_VIEW");
+
+  expect(page.screenshot).not.toHaveBeenCalled();
+  expect(writeFileSync).toHaveBeenCalledTimes(1);
+  const [[recordPath, recordJson]] = jest.mocked(writeFileSync).mock.calls;
+  expect(recordPath).toBe("/evidence/sender_user-portal-shipments-desktop-dark-not-in-view.json");
+  expect(JSON.parse(String(recordJson))).toStrictEqual({
+    role: "sender_user",
+    route: "portal-shipments",
+    ledgerState: "empty",
+    variant: "desktop-dark",
+    outcome: "NOT_IN_VIEW",
+    box,
   });
 });
 

@@ -1,6 +1,6 @@
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
@@ -258,49 +258,149 @@ test('only pending migrations that read the executor receipt enable the prefligh
   }
 });
 
-test.each([
-  ['an empty schema', 'fresh', 16, 0, 0, 'executor_plan_preapply=fresh'],
-  ['an existing schema', 'missing_history_on_existing_schema', 16, 0, 1, 'has a schema but no applied migration revision'],
-  ['a failed probe', 'fresh', 16, 3, 1, 'could not verify the linked target'],
-  ['an unsupported psql client', 'fresh', 15, 0, 1, 'requires a PostgreSQL psql client version 16 or later'],
-])('handles a target with no applied revision and %s', (_name, state, psqlMajor, probeStatus, status, message) => {
+const poolerHost = ['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.');
+const plannerMigration = 'supabase/migrations/20260101000100_executor_partition_write_plan_v1.sql';
+const validPlannerSql = 'SELECT 1;\n';
+const malformedPlannerSql = 'SELECT );\n';
+const preapplyError = '::error::Database pre-apply could not verify the linked target or prepare the pending migration.\n';
+const preapplySummary = '\nDatabase apply held: could not verify the linked target, screen the pending revisions or run pre-apply.\n';
+
+function runExecutorPlan({
+  mode, environment = 'dev', state = 'fresh', psqlMajor = 16, probeStatus = 0,
+  host = poolerHost, migration = validPlannerSql, hasPassword = true,
+} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'preapply-probe-'));
   try {
     const summary = join(dir, 'summary');
+    const version = join(dir, 'version');
+    const probe = join(dir, 'probe');
+    const poolerHelper = 'scripts/utils/supabase-pooler.js';
+    const caFile = 'config/certs/supabase-prod-ca-2021.crt';
+    for (const path of ['bin', 'config/ci', 'config/certs', 'scripts/utils', 'supabase/.temp', 'supabase/migrations']) {
+      mkdirSync(join(dir, path), { recursive: true });
+    }
+    symlinkSync(join(root, poolerHelper), join(dir, poolerHelper));
+    copyFileSync(join(root, caFile), join(dir, caFile));
+    writeFileSync(join(dir, 'config/ci/supabase-managed-grants.json'), JSON.stringify({
+      managed_schemas: ['fixture_managed', 'fixture_extension'],
+    }));
+    if (migration !== null) writeFileSync(join(dir, plannerMigration), migration);
     writeFileSync(summary, '');
-    const result = spawnSync('bash', ['-c', `
-      node() {
-        if (( $# == 0 )); then cat >/dev/null; echo fixture; else command node "$@"; fi
+    const projectRef = 'a'.repeat(20);
+    const password = ['fixture', 'database', 'password'].join('-');
+    const connection = new URL('postgresql://' + (host ?? poolerHost) + ':5432/postgres');
+    connection.username = 'postgres.' + projectRef;
+    connection.password = password;
+    if (host !== null) writeFileSync(join(dir, 'supabase/.temp/pooler-url'), connection.href);
+
+    writeFileSync(join(dir, 'bin/psql'), `#!/usr/bin/env node
+      const { readFileSync, writeFileSync } = require('node:fs');
+      const args = process.argv.slice(2);
+      const env = process.env;
+      if (args[0] === '--version') {
+        writeFileSync(env.FIXTURE_VERSION, 'checked');
+        console.log('psql (PostgreSQL) %s.1', env.FIXTURE_PSQL_MAJOR);
+        process.exit(0);
       }
-      psql() {
-        [[ $1 == --version ]] || return 2
-        printf 'psql (PostgreSQL) %s.1\\n' "$FIXTURE_PSQL_MAJOR"
+      readFileSync(0);
+      writeFileSync(env.FIXTURE_PROBE, JSON.stringify(args));
+      const planPath = args.find(arg => arg.startsWith('planner_fix='))?.slice('planner_fix='.length);
+      const rejectedSql = readFileSync(planPath, 'utf8') === ${JSON.stringify(malformedPlannerSql)};
+      console.log(env.FIXTURE_STATE);
+      if (rejectedSql || env.FIXTURE_STATUS !== '0') {
+        console.error('psql fixture failure: %s %s', env.PGPASSWORD, env.FIXTURE_CONNECTION);
+        process.exitCode = rejectedSql && args.includes('ON_ERROR_STOP=1') ? 3 : Number(env.FIXTURE_STATUS);
       }
-      timeout() {
-        cat >/dev/null
-        [[ " $* " == *' ON_ERROR_STOP=1 '* ]] || return 2
-        printf '%s\\n' "$FIXTURE_STATE"
-        return "$FIXTURE_STATUS"
-      }
-      export -f node psql timeout
-      exec bash scripts/deploy/prepare-executor-plan.sh executor
-    `], {
-      cwd: root,
+    `, { mode: 0o755 });
+
+    const script = join(root, 'scripts/deploy/prepare-executor-plan.sh');
+    const result = spawnSync('bash', [script, ...(mode ? [mode] : [])], {
+      cwd: dir,
       encoding: 'utf8',
       env: {
-        ...process.env, DEPLOY_ENV: 'dev',
-        SUPABASE_DB_PASSWORD: 'fixture', SUPABASE_PROJECT_REF: 'a'.repeat(20),
-        GITHUB_STEP_SUMMARY: summary,
+        PATH: join(dir, 'bin') + ':' + process.env.PATH, DEPLOY_ENV: environment,
+        ...(hasPassword ? { SUPABASE_DB_PASSWORD: password } : {}), SUPABASE_PROJECT_REF: projectRef,
+        GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: join(dir, 'output'),
+        FIXTURE_CONNECTION: connection.href, FIXTURE_VERSION: version, FIXTURE_PROBE: probe,
         FIXTURE_STATE: state, FIXTURE_STATUS: String(probeStatus), FIXTURE_PSQL_MAJOR: String(psqlMajor),
       },
     });
     if (result.error) throw result.error;
-    expect(result.status).toBe(status);
-    const evidence = psqlMajor < 16 ? result.stderr : status === 0 ? result.stdout : readFileSync(summary, 'utf8');
-    expect(evidence).toContain(message);
+    const { status, stdout, stderr } = result;
+    const summaryText = readFileSync(summary, 'utf8');
+    const args = existsSync(probe) ? JSON.parse(readFileSync(probe, 'utf8')) : null;
+    const evidence = [stdout, stderr, summaryText, ...(args ?? [])].join('\n');
+    expect(evidence.includes(password) || evidence.includes(connection.href)).toBe(false);
+    return { status, stdout, stderr, summary: summaryText, args, versionChecked: existsSync(version) };
   } finally {
     rmSync(dir, { recursive: true });
   }
+}
+
+const validReport = JSON.stringify({ seal_valid: true, delta: [] }, null, 2) + '\n';
+
+test.each([
+  ['executor on an empty target', { mode: 'executor' }, 'executor_plan_preapply=fresh'],
+  ['default executor', { state: 'ready' }, 'executor_plan_preapply=ready'],
+  ['DEV screen with a valid receipt', { mode: 'screen', state: validReport + 'screened' },
+    validReport + 'pending_migration_screen=passed'],
+  ['DEV renderer', { mode: 'renderer', state: 'renderer_fresh' }, 'renderer_upgrade_preapply=fresh'],
+  ['staging renderer', { mode: 'renderer', environment: 'stg', state: 'renderer_jobs_held' },
+    'renderer_upgrade_preapply=renderer_jobs_held'],
+  ['production renderer', { mode: 'renderer', environment: 'prod', state: 'renderer_gate_applied', psqlMajor: 15 },
+    'renderer_upgrade_preapply=renderer_gate_applied'],
+])('prepares valid input for %s', (_name, input, output) => {
+  const screenOnly = input.mode === 'screen';
+  const rendererOnly = input.mode === 'renderer';
+  const screenPending = input.environment !== 'prod';
+  const result = runExecutorPlan(input);
+  expect(result).toMatchObject({
+    status: 0, stdout: output + '\n', stderr: '', summary: screenOnly ? validReport : '', versionChecked: screenPending,
+  });
+  expect(result.args).toEqual(expect.arrayContaining([
+    'ON_ERROR_STOP=1', `planner_fix=${plannerMigration}`, `screen_only=${screenOnly}`,
+    `renderer_only=${rendererOnly}`, `screen_pending=${screenPending}`,
+    `managed_schemas=${screenPending ? 'fixture_managed,fixture_extension' : ''}`,
+  ]));
+});
+
+test('holds a DEV screen with an invalid executor receipt and retains the safe report', () => {
+  const report = JSON.stringify({ seal_valid: false, delta: [] }, null, 2) + '\n';
+  const result = runExecutorPlan({ mode: 'screen', state: report + 'executor_plan_held' });
+  expect(result).toMatchObject({ status: 1, stdout: report, summary: report });
+  expect(result.stderr).toContain('DEV executor receipt preflight failed');
+});
+
+test('holds an existing schema without an applied migration revision', () => {
+  const result = runExecutorPlan({ state: 'missing_history_on_existing_schema' });
+  const message = 'Database apply held: the linked target has a schema but no applied migration revision.';
+  expect(result).toMatchObject({ status: 1, stdout: '', stderr: `::error::${message}\n`, summary: `\n${message}\n` });
+  expect(result.args).toContain('ON_ERROR_STOP=1');
+});
+
+test.each([
+  ['malformed probe output', { mode: 'screen', state: 'untrusted diagnostic\nunrecognized plan state' }, 'probe'],
+  // A success marker on stdout must not mask a psql failure.
+  ['malformed migration SQL', { migration: malformedPlannerSql, state: 'ready' }, 'probe'],
+  ['a failed probe', { probeStatus: 2, state: 'ready' }, 'probe'],
+  ['a missing linked pooler', { host: null }, 'version'],
+  ['an invalid linked pooler', { host: poolerHost.replace('aws-0-fixture', 'nonregional') }, 'version'],
+  ['a missing migration', { migration: null }, 'neither'],
+  ['a missing password', { hasPassword: false }, 'neither'],
+  ['a missing production password', { environment: 'prod', mode: 'renderer', hasPassword: false }, 'neither'],
+])('refuses %s with a safe error', (_name, input, lastPsqlCall) => {
+  const result = runExecutorPlan(input);
+  expect(result).toMatchObject({
+    status: 1, stdout: '', stderr: preapplyError, summary: input.environment === 'prod' ? '' : preapplySummary,
+    versionChecked: lastPsqlCall !== 'neither',
+  });
+  expect(result.args !== null).toBe(lastPsqlCall === 'probe');
+});
+
+test('refuses an unsupported psql client before querying the target', () => {
+  const result = runExecutorPlan({ psqlMajor: 15 });
+  expect(result).toMatchObject({ status: 1, stdout: '', args: null, summary: preapplySummary, versionChecked: true });
+  expect(result.stderr).toContain('requires a PostgreSQL psql client version 16 or later');
 });
 
 test('records a pre-apply failure before the migration push starts', () => {
@@ -340,7 +440,9 @@ test('wires the screen before any linked pre-apply writes and leaves the failure
   expect(run.match(/verify-frozen-manifest\.sh/g)).toHaveLength(1);
   expect(run.indexOf('verify-frozen-manifest.sh')).toBeLessThan(run.indexOf('functions deploy'));
   expect(workflow('deploy-stg').jobs.deploy.uses).toBe('./.github/workflows/deploy.yml');
-  expect(workflow('dev-deploy-bug').jobs.report.if).toContain("github.event.workflow_run.conclusion == 'failure'");
+  expect(workflow('dev-deploy-bug').jobs.report.if).toContain(
+    `contains(fromJSON('["failure", "timed_out", "cancelled"]'), github.event.workflow_run.conclusion)`,
+  );
 });
 
 test('holds only the DEV apply before recording an attempt when its receipt preflight fails', () => {
@@ -384,5 +486,7 @@ test('production still has its dedicated tagged preflight and backup gate', () =
   expect(runbook).toContain('node scripts/deploy/require-production-preflight.cjs');
   expect(runbook).toContain('node scripts/deploy/check-supabase-backup.cjs');
   expect(workflow('release-on-tag').jobs.verify.uses).toBe('./.github/workflows/verify-release-tag.yml');
-  expect(workflow('verify-release-tag').jobs.verify.steps.some(step => step.run?.includes('require-ci-gate.sh'))).toBe(true);
+  const verifier = workflow('verify-release-tag').jobs.verify.steps.find(step => step.id === 'verify');
+  expect(verifier.run).toBe('bash scripts/deploy/verify-release-tag.sh');
+  expect(source('scripts/deploy/verify-release-tag.sh')).toContain('bash scripts/deploy/require-ci-gate.sh');
 });

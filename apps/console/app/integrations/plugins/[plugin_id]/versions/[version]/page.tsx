@@ -1,4 +1,5 @@
 import { createUiServerClient } from "@masarx/api/server";
+import { createUiTranslator } from "@masarx/ui";
 import { ResourcePage } from "../../../../../_components/resource-page";
 import { withConsoleConfig } from "../../../../../app-context";
 import { MarketplacePublishLink } from "../../../../../automation/marketplace/_components/marketplace-page";
@@ -73,6 +74,7 @@ export default withConsoleConfig<PageProps>(async ({ appKey, appBasePath }, { pa
       testIdPrefix="console-integration-plugin-version"
       renderDetailFooter={({ detailId, detailError }) => {
         if (!detailId || detailError) return null;
+        const t = createUiTranslator("ui.integrationPlugins.actions");
         return (
           <div className="pt-3" data-testid="console-integration-plugin-version-links">
             <a
@@ -80,14 +82,14 @@ export default withConsoleConfig<PageProps>(async ({ appKey, appBasePath }, { pa
               href={`${appBasePath}/resources/integration_plugin_validation_runs?plugin_version_id=${encodeURIComponent(detailId)}`}
               data-testid="console-integration-plugin-version-open-validations"
             >
-              Open Validation Runs
+              {t("openValidationRuns")}
             </a>
             <a
               className="ml-3 text-sm text-ui-ink underline underline-offset-4"
               href={`${appBasePath}/resources/integration_plugin_approval_events?plugin_version_id=${encodeURIComponent(detailId)}`}
               data-testid="console-integration-plugin-version-open-approvals"
             >
-              Open Approval Events
+              {t("openApprovalEvents")}
             </a>
             <MarketplacePublishLink appBasePath={appBasePath} assetKind="integration_plugin" sourceId={detailId} />
           </div>

@@ -63,6 +63,7 @@ function listFromRows<T>(rows: T[], opts?: api.ListOpts) {
 async function waitForLookups(category: string) {
   const deadline = Date.now() + 1000;
   while (getLookups(category).length === 0 && Date.now() < deadline) {
+    // eslint-disable-next-line no-restricted-syntax -- Bounded polling reads the bank reconciliation lookup rows.
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }

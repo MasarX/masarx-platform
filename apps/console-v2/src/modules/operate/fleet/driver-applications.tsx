@@ -29,7 +29,7 @@
 // Layout: PageHeader + KPI strip + DataTable + 4-tab Drawer
 // (Profile / Attestations / Documents / Decisions).
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CAP } from "@/lib/capabilities";
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
@@ -53,7 +53,7 @@ import {
 } from '@/lib/queries';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { englishT, fill, useT, type Translate } from '@/lib/i18n';
 // Strict canonical tone/label SSOT. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT):
 // every chip tone derives from `lookup_values.metadata.tone` via this resolver.
@@ -605,9 +605,11 @@ export function DriverApplicationsModule() {
   }
 
   const openedFocusRef = useRef<string | null>(null);
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('focus', urlSource);
   useEffect(() => {
     if (applicationsQ.isLoading) return;
-    const focus = readUrlParam('focus');
+    const focus = focusParam;
     if (!focus || openedFocusRef.current === focus) return;
     const match = applications.find(
       (app) =>
@@ -620,7 +622,7 @@ export function DriverApplicationsModule() {
     if (!match) return;
     openedFocusRef.current = focus;
     openApplicationDrawer(match);
-  }, [applications, applicationsQ.isLoading]);
+  }, [focusParam, applications, applicationsQ.isLoading]);
 
   function openRequestDocsModal({ application }: { application: DriverApplicationRow }) {
     modal.open({
@@ -1537,6 +1539,7 @@ function RejectApplicationModalBody({
   ) => Promise<DriverApplicationRow>;
   onDone: () => void | Promise<unknown>;
 }) {
+  const fieldId = useId();
   const t = useT();
   const { isPlatformUser } = useIdentity();
   const hasReviewCapability = useCapability(CAP.MARKETPLACE_PARTICIPANT_REQUESTS_REVIEW);
@@ -1565,8 +1568,8 @@ function RejectApplicationModalBody({
         {t('fleetApplications.modal.rejectIntro')}
       </p>
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('fleet.rejectionReason')}</label>
-        <select value={reason} onChange={(event) => setReason(event.target.value)}>
+        <label htmlFor={`${fieldId}-rejection-reason`} className="field__label">{t('fleet.rejectionReason')}</label>
+        <select id={`${fieldId}-rejection-reason`} value={reason} onChange={(event) => setReason(event.target.value)}>
           {rejectionReasons.map((option) => (
             <option key={option.value} value={option.value}>
               {option.label ?? option.value}
@@ -1630,6 +1633,7 @@ function RequestDocsModalBody({
   ) => Promise<DriverApplicationRow>;
   onDone: () => void | Promise<unknown>;
 }) {
+  const fieldId = useId();
   const t = useT();
   const { isPlatformUser } = useIdentity();
   const hasReviewCapability = useCapability(CAP.MARKETPLACE_PARTICIPANT_REQUESTS_REVIEW);
@@ -1677,8 +1681,8 @@ function RequestDocsModalBody({
       </p>
 
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('fleetApplications.modal.documentsToRequest')}</label>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        <label id={`${fieldId}-documents-to-request`} className="field__label">{t('fleetApplications.modal.documentsToRequest')}</label>
+        <div role="group" aria-labelledby={`${fieldId}-documents-to-request`} style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {docKinds.map((d) => (
             <button
               key={d.value}
@@ -1699,8 +1703,9 @@ function RequestDocsModalBody({
       </div>
 
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('fleetApplications.modal.noteToApplicant')}</label>
+        <label htmlFor={`${fieldId}-note-to-applicant`} className="field__label">{t('fleetApplications.modal.noteToApplicant')}</label>
         <textarea
+          id={`${fieldId}-note-to-applicant`}
           value={note}
           onChange={(e) => setNote(e.target.value)}
           rows={3}

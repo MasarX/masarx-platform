@@ -224,8 +224,8 @@ function formatQueueDetail(
 function DetailColumn(props: {
   readonly theme: MobileV2Theme;
   readonly item: MobileV2SupervisorItem | null;
-  readonly copy: FieldOpsStrings["supervisorQueue"];
   readonly locale: LocaleCode;
+  readonly copy: FieldOpsStrings["supervisorQueue"];
   readonly age: string;
   readonly onAction?: (id: string, action: MobileV2SupervisorAction) => void;
   readonly showDemoActions?: boolean;
@@ -409,8 +409,8 @@ export function MobileV2SupervisorScreen(
     <DetailColumn
       theme={theme}
       item={activeItem}
-      copy={copy}
       locale={locale}
+      copy={copy}
       age={activeItem ? formatAge(activeItem.atMs) : ""}
       onAction={onDecide ? openDecision : undefined}
       showDemoActions={props.showDemoActions}

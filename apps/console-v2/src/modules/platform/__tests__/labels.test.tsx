@@ -128,6 +128,32 @@ describe('LabelsModule', () => {
     capabilities: ['labels.read', 'label_design.read', 'label_design.write'],
   };
 
+  it.each(['label_jobs', 'labels'])('shows the print request for a focused %s record', async (resource) => {
+    const previousUrl = window.location.href;
+    const job = { id: 'focused-print-request', label_id: 'focused-label', status: 'queued' };
+    const id = resource === 'label_jobs' ? job.id : job.label_id;
+    window.history.replaceState(null, '', `/platform/labels?legacy_resource=${resource}&legacy_focus=${id}`);
+    const getResource = vi.spyOn(api, 'ui_get_resource_v1').mockImplementation(async (key, recordId) => (
+      key === 'label_jobs' && recordId === job.id ? job as never : null
+    ));
+    const listResources = vi.spyOn(api, 'ui_list_resource_v1').mockImplementation(async (key, options) => {
+      if (key === 'label_jobs' && options?.filter?.label_id === job.label_id) {
+        return { rows: [job], total: 1, page: 0, page_size: 1 } as never;
+      }
+      return REAL_UI_LIST_RESOURCE(key, options);
+    });
+
+    try {
+      renderWithProviders(<LabelsModule />, { capabilities: ['labels.read'] });
+
+      expect(await screen.findByRole('cell', { name: job.id })).toBeInTheDocument();
+      if (resource === 'label_jobs') expect(getResource).toHaveBeenCalledWith('label_jobs', job.id);
+      else expect(listResources).toHaveBeenCalledWith('label_jobs', { filter: { label_id: job.label_id } });
+    } finally {
+      window.history.replaceState(null, '', previousUrl);
+    }
+  });
+
   it('renders the print queue section with status filter chips', async () => {
     mockLabelRenderStatusLookups();
     renderWithProviders(<LabelsModule />, { capabilities: ['labels.read'] });
@@ -1004,7 +1030,7 @@ describe('LabelsModule', () => {
 
     const workbench = await screen.findByTestId('route-run-label-workbench');
     await user.selectOptions(within(workbench).getByLabelText(/Label target type/i), 'warehouse_transfer');
-    expect(await within(workbench).findByText('WTR-TARGET - in_transit - 4 items')).toBeInTheDocument();
+    expect(await within(workbench).findByText('WTR-TARGET - in transit - 4 items')).toBeInTheDocument();
     await waitFor(() => {
       expect(within(workbench).getByRole('button', { name: /Generate target label/i })).toBeEnabled();
     });

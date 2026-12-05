@@ -12,11 +12,11 @@ type Story = StoryObj<typeof RadioGroup>;
 export const Default: Story = {
   render: (args) => (
     <RadioGroup {...args}>
-      <label className="flex items-center gap-2 text-sm text-ui-ink">
+      <label className="flex min-h-[44px] items-center gap-2 text-sm text-ui-ink">
         <RadioGroupItem name="priority" value="standard" defaultChecked />
         Standard
       </label>
-      <label className="flex items-center gap-2 text-sm text-ui-ink">
+      <label className="flex min-h-[44px] items-center gap-2 text-sm text-ui-ink">
         <RadioGroupItem name="priority" value="priority" />
         Priority
       </label>
@@ -27,11 +27,11 @@ export const Default: Story = {
 export const Disabled: Story = {
   render: (args) => (
     <RadioGroup {...args}>
-      <label className="flex items-center gap-2 text-sm text-ui-muted">
+      <label className="flex min-h-[44px] items-center gap-2 text-sm text-ui-muted">
         <RadioGroupItem name="priority-disabled" value="standard" disabled />
         Standard
       </label>
-      <label className="flex items-center gap-2 text-sm text-ui-muted">
+      <label className="flex min-h-[44px] items-center gap-2 text-sm text-ui-muted">
         <RadioGroupItem name="priority-disabled" value="priority" disabled />
         Priority
       </label>

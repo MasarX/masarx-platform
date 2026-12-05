@@ -136,7 +136,7 @@ export async function MarketplaceContractRoomPage({
 
   if (!roomRecord || roomRecord.ok === false || !contract) {
     return (
-      <div className="space-y-6" data-testid={`${testIdPrefix}-ready`}>
+      <div className="space-y-6" data-testid={`${testIdPrefix}-unavailable`}>
         <PageHeader
           title={t("unavailable.title")}
           description={t("unavailable.description")}

@@ -16,7 +16,6 @@ const intake = {
   LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: `${devUrl}/status`,
   LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: `${devUrl}/documents`,
   LANDING_TRACKING_ENDPOINT: `${devUrl}/tracking`,
-  LANDING_CLIENTS_ENDPOINT: `${devUrl}/marketing-lead-intake/clients`,
 };
 
 // Expected <form> count per landing route; track/ also has the delivery-options form.

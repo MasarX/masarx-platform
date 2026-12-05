@@ -1,9 +1,12 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(14);
+SELECT plan(16);
 SELECT public.create_next_partitions();
 SELECT set_config('app.force_worker', 'outbound_worker', true);
+SELECT set_config('response.headers', '[]', true);
+UPDATE public.cron_config SET inline_wake_not_before = NULL, inline_wake_pending = false
+WHERE worker_name = 'outbound_wake_relay';
 SELECT ok(NOT EXISTS (SELECT FROM cron.job WHERE jobname = 'api_caller_batch_tick'),
   'the old SQL tick is absent before either control is queued');
 
@@ -39,11 +42,19 @@ SELECT job, 'provider_api', 'provider', provider, 'POST', url || job,
 FROM outbound_refusal_jobs CROSS JOIN outbound_refusal_fixture;
 
 SELECT is(public.run_outbound_worker()->>'items_processed', '2', 'the worker continues past one refused job');
+SELECT ok(NOT inline_wake_pending AND inline_wake_not_before IS NULL
+  AND current_setting('response.headers')::jsonb = '[]',
+  'the SQL batch reserves no inline wake')
+FROM public.cron_config WHERE worker_name = 'outbound_wake_relay';
 UPDATE public.outbound_calls o SET scheduled_at = j.due FROM outbound_refusal_jobs j
 WHERE o.id = j.job AND j.lane = 'inline';
 SELECT is(public.dispatch_outbound_call_inline(job, options)->>'reason', 'outbound_credential_headers_refused',
   'inline reports credential refusal for just this job')
 FROM outbound_refusal_jobs CROSS JOIN outbound_refusal_fixture WHERE lane = 'inline' AND refuses;
+SELECT ok(NOT inline_wake_pending AND inline_wake_not_before IS NULL
+  AND current_setting('response.headers')::jsonb = '[]',
+  'credential refusal reserves no inline wake and returns no signal hint')
+FROM public.cron_config WHERE worker_name = 'outbound_wake_relay';
 SELECT is(public.dispatch_outbound_call_inline(job, options)->>'status', 'pending', 'the next inline call hands off normally')
 FROM outbound_refusal_jobs CROSS JOIN outbound_refusal_fixture WHERE lane = 'inline' AND NOT refuses;
 
@@ -77,26 +88,12 @@ SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 SELECT ok((SELECT count(*) FROM public.outbound_calls o JOIN outbound_refusal_jobs j ON o.id = j.job
   WHERE NOT j.refuses AND o.status = 'completed' AND o.retry_count = 0 AND o.edge_lease_token IS NULL) = 2,
   'both controls complete on the leased Edge path');
-WITH new_requests AS (
-  SELECT q.* FROM net.http_request_queue q ORDER BY q.id
-  OFFSET (SELECT net_rows FROM outbound_refusal_fixture)
-)
-SELECT ok((SELECT count(*) FROM new_requests) = 1 AND EXISTS (
-  SELECT FROM new_requests q
-  WHERE q.url = f.url || 'functions/v1/outbound-wake?inline=1' AND q.method = 'POST'
-    -- pg_net can supply a JSON Content-Type for an empty input header map.
-    AND q.headers IN ('{}'::jsonb, '{"Content-Type":"application/json"}'::jsonb,
-      '{"content-type":"application/json"}'::jsonb)
-    AND q.body = convert_to('{}', 'UTF8')
-) AND NOT EXISTS (
-  SELECT FROM outbound_refusal_jobs j JOIN public.outbound_calls o ON o.id = j.job
-  CROSS JOIN new_requests q
-  WHERE q.url = o.url OR q.headers ?| ARRAY(SELECT jsonb_object_keys(o.headers))
-) AND NOT EXISTS (
-  SELECT FROM new_requests q CROSS JOIN LATERAL jsonb_object_keys(q.headers) AS h(name)
-  WHERE lower(h.name) IN ('authorization', 'apikey', 'x-api-key', 'cookie')
-), 'the mixed lanes queue exactly one relay wake without job URLs, job headers or credentials')
-FROM outbound_refusal_fixture f;
+SELECT ok(c.inline_wake_pending AND c.inline_wake_not_before IS NOT NULL
+  AND current_setting('response.headers')::jsonb = '[{"x-masarx-inline-outbound-wake":"1"}]'
+  AND (SELECT count(*) FROM net.http_request_queue) = f.net_rows,
+  'only the inline control reserves a wake and its hint carries no job or credential data')
+FROM public.cron_config c CROSS JOIN outbound_refusal_fixture f
+WHERE c.worker_name = 'outbound_wake_relay';
 
 SELECT * FROM finish();
 ROLLBACK;

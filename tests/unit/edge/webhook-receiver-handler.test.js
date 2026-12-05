@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const ts = require('typescript');
-const { webcrypto } = require('crypto');
+const { createHmac, webcrypto } = require('crypto');
 
 const repoRoot = path.resolve(__dirname, '../../..');
 const functionsRoot = path.join(repoRoot, 'supabase/functions');
@@ -26,7 +26,7 @@ function loadHandler({ result, env = {}, rpcStatus = 200, jobs = [], dispatchSta
   const calls = [];
   let handler;
   const sandbox = vm.createContext({
-    Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController,
+    Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, AbortSignal,
     performance, crypto: webcrypto, setTimeout, clearTimeout, btoa, atob,
     console: Object.fromEntries(['log', 'warn', 'error'].map(level => [
       level, line => logs.push(JSON.parse(line)),
@@ -36,7 +36,10 @@ function loadHandler({ result, env = {}, rpcStatus = 200, jobs = [], dispatchSta
     EdgeRuntime: { waitUntil: promise => background.push(promise) },
     fetch: async (url, options) => {
       const target = new URL(url);
-      const call = { url: String(url), headers: new Headers(options.headers), body: JSON.parse(options.body) };
+      const call = {
+        url: String(url), headers: new Headers(options.headers), body: JSON.parse(options.body),
+        method: options.method, redirect: options.redirect, signal: options.signal,
+      };
       calls.push(call);
       const expectedOrigin = new URL(environment.EDGE_SUPABASE_URL).origin;
       if (target.origin !== expectedOrigin) throw new Error('Unexpected network origin');
@@ -86,6 +89,14 @@ function loadHandler({ result, env = {}, rpcStatus = 200, jobs = [], dispatchSta
   load(entrypointName === 'webhook-receiver' ? entrypoint : path.join(functionsRoot, entrypointName, 'index.ts'));
   if (typeof handler !== 'function') throw new Error('Production Deno.serve was not registered');
   return { handler, calls, logs, drain: () => Promise.all(background) };
+}
+
+const inlineWake = '/functions/v1/outbound-wake';
+
+function expectInlineWake(call) {
+  expect(new URL(call.url).search).toBe('?inline=1');
+  expect(call).toMatchObject({ method: 'POST', redirect: 'error', body: {}, signal: expect.any(AbortSignal) });
+  expect([...call.headers]).toEqual([['content-type', 'application/json']]);
 }
 
 function request({ method = 'POST', headers = {}, body = '{"event":{"id":"evt-identity","type":"shipment.created"}}' } = {}) {
@@ -243,6 +254,34 @@ describe('gateway full entrypoint auth composition', () => {
     expect(app.logs.some(log => log.event === 'edge.accepted_async.background_failed')).toBe(false);
   });
 
+  test('signals the inline relay after committed workflow progress without a direct job', async () => {
+    const app = gateway(target => {
+      if (target.pathname === intake) return json({
+        action: 'accepted_async', status: 202, body: {},
+        workflow_run_id: INBOX_ID, api_gateway_request_id: CANONICAL_ID,
+      });
+      if (target.pathname === lookup) return json([]);
+      if (target.pathname === progress) {
+        const response = json({ status: 'completed' });
+        if (app.calls.filter(call => call.url.endsWith(progress)).length === 1) {
+          response.headers.set('x-masarx-inline-outbound-wake', '1');
+        }
+        return response;
+      }
+      if (target.pathname === inlineWake) return new Response(null, { status: 202 });
+      throw new Error('Unexpected request');
+    });
+
+    const response = await app.handler(gatewayRequest());
+    await app.drain();
+
+    expect(response.status).toBe(202);
+    expect(app.calls.map(call => new URL(call.url).pathname)).toEqual([
+      intake, progress, lookup, progress, lookup, progress, inlineWake,
+    ]);
+    expectInlineWake(app.calls.at(-1));
+  });
+
   test('gateway local lifetime admission is sourced from process configuration', () => {
     const source = fs.readFileSync(path.join(functionsRoot, 'api-gateway/index.ts'), 'utf8');
     expect(source).toContain('readEnv("PUBLIC_EDGE_LOCAL_QA_ENABLED") === "1"');
@@ -261,6 +300,7 @@ describe('webhook full entrypoint intake timeout', () => {
         expect(target.pathname).toBe('/rest/v1/rpc/workflow_intake_webhook');
         signal = options.signal;
         return new Promise((_resolve, reject) => {
+          // eslint-disable-next-line no-restricted-syntax -- Fail if the expected intake timeout never settles the request.
           guard = setTimeout(() => reject(new Error('Intake timeout was not applied')), 1000);
           const abort = () => reject(Object.assign(new Error('fixture.db.jwt timeout'), { name: 'AbortError' }));
           if (signal.aborted) abort();
@@ -351,6 +391,7 @@ describe('webhook full entrypoint canonical identity', () => {
       const response = await Promise.race([
         app.handler(request()),
         new Promise((_resolve, reject) => {
+          // eslint-disable-next-line no-restricted-syntax -- Fail if the acknowledgement waits for background dispatch.
           deadline = setTimeout(() => reject(new Error('ACK waited for background dispatch')), 1000);
         }),
       ]);
@@ -415,6 +456,60 @@ describe('webhook full entrypoint canonical identity', () => {
     for (const secret of ['fixture-source-token', 'private-source', 'private-org', 'private-record']) {
       expect(JSON.stringify(app.logs)).not.toContain(secret);
     }
+  });
+
+  test('acknowledges committed webhook intake before its credential-free inline wake completes', async () => {
+    let finishWake;
+    const wakeResponse = new Promise(resolve => { finishWake = resolve; });
+    const intake = '/rest/v1/rpc/workflow_intake_webhook';
+    const lookup = '/rest/v1/rpc/get_webhook_edge_dispatch_jobs';
+    const app = loadHandler({
+      fetchImpl: target => {
+        if (target.pathname === intake) {
+          return Response.json({ status: 202, webhook_id: INBOX_ID, body: { status: 'accepted_async' } }, {
+            headers: { 'x-masarx-inline-outbound-wake': '1' },
+          });
+        }
+        if (target.pathname === lookup) return Response.json([]);
+        if (target.pathname === inlineWake) return wakeResponse;
+        throw new Error('Unexpected request');
+      },
+    });
+
+    const response = await app.handler(request());
+    expect(response.status).toBe(202);
+    expect(response.headers.has('x-masarx-inline-outbound-wake')).toBe(false);
+    finishWake(new Response(null, { status: 202 }));
+    await app.drain();
+
+    expect(app.calls.map(call => new URL(call.url).pathname)).toEqual([
+      intake, lookup, inlineWake,
+    ]);
+    expectInlineWake(app.calls.at(-1));
+  });
+
+  test('preserves the committed webhook acknowledgement if the inline signal fails', async () => {
+    const failureBody = 'private fixture failure';
+    const app = loadHandler({
+      fetchImpl: target => {
+        if (target.pathname.endsWith('/workflow_intake_webhook')) {
+          return Response.json({ status: 202, webhook_id: INBOX_ID }, {
+            headers: { 'x-masarx-inline-outbound-wake': '1' },
+          });
+        }
+        if (target.pathname.endsWith('/get_webhook_edge_dispatch_jobs')) return Response.json([]);
+        if (target.pathname === inlineWake) return new Response(failureBody, { status: 503 });
+        throw new Error('Unexpected request');
+      },
+    });
+
+    const response = await app.handler(request());
+    await app.drain();
+    expect(response.status).toBe(202);
+    expect(app.logs.find(log => log.event === 'edge.inline_wake.signal_failed')).toMatchObject({
+      service: 'webhook-receiver',
+    });
+    expect(JSON.stringify(app.logs) + await response.text()).not.toContain(failureBody);
   });
 
   test.each([401, 403])('reuses configured JWT then allowed secret fallback after %s auth rejection for intake and dispatch lookup', async rejectDbJwtStatus => {
@@ -498,6 +593,128 @@ describe('webhook full entrypoint canonical identity', () => {
     expect(response.status).toBe(204);
     expect(response.headers.get('x-correlation-id')).toBe(REQUEST_ID);
     expect(app.calls).toEqual([]);
+  });
+
+  test('OPTIONS allows the signed tester preflight from an allowed origin', async () => {
+    const app = loadHandler();
+    const response = await app.handler(request({ method: 'OPTIONS', headers: {
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'authorization, apikey, content-type, x-client-info, x-webhook-token, idempotency-key, x-signature, x-correlation-id',
+    } }));
+
+    expect(response.status).toBe(204);
+    expect(response.headers.get('access-control-allow-origin')).toBe('http://127.0.0.1:3333');
+    expect(response.headers.get('access-control-allow-headers')?.split(/,\s*/)).toContain('x-signature');
+    expect(app.calls).toEqual([]);
+  });
+
+  test.each(['content-type', 'content-type, x-signature'])(
+    'OPTIONS rejects a denied origin requesting %s',
+    async requestedHeaders => {
+      const app = loadHandler();
+      const response = await app.handler(request({ method: 'OPTIONS', headers: {
+        origin: 'https://untrusted.invalid',
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': requestedHeaders,
+      } }));
+
+      expect(response.status).toBe(403);
+      expect(response.headers.has('access-control-allow-origin')).toBe(false);
+      expect(response.headers.has('access-control-allow-headers')).toBe(false);
+      await expect(response.json()).resolves.toMatchObject({ code: 'cors_request_denied' });
+      expect(app.calls).toEqual([]);
+    },
+  );
+
+  describe('hosted webhook preflight', () => {
+    const origin = 'https://console.example.test';
+    const receiverUrl = 'https://edge.example.test/functions/v1/webhook-receiver';
+    const preflight = requestOrigin => new Request(
+      receiverUrl,
+      {
+        method: 'OPTIONS',
+        headers: {
+          origin: requestOrigin,
+          'access-control-request-method': 'POST',
+          'access-control-request-headers': 'content-type, x-signature',
+        },
+      },
+    );
+
+    test('echoes the configured Console V2 origin and allows the signed request headers', async () => {
+      const app = loadHandler({ env: { CONSOLE_WEBHOOK_TESTER_ORIGIN: origin } });
+      const response = await app.handler(preflight(origin));
+
+      expect(response.status).toBe(204);
+      expect(response.headers.get('access-control-allow-origin')).toBe(origin);
+      expect(response.headers.get('access-control-allow-methods')?.split(/,\s*/)).toContain('POST');
+      expect(response.headers.get('access-control-allow-headers')?.split(/,\s*/)).toContain('x-signature');
+      expect(app.calls).toEqual([]);
+    });
+
+    test.each([
+      [origin, 'https://unlisted.example.invalid'],
+      [origin, 'http://console.example.test'],
+      [origin, 'https://console.example.test:8443'],
+      [origin, 'https://other.console.example.test'],
+      [undefined, origin],
+      ['', origin],
+      ['*', origin],
+      [`${origin},*`, origin],
+    ])('refuses hosted preflight with config %j and origin %s', async (configured, requestOrigin) => {
+      const app = loadHandler({ env: { CONSOLE_WEBHOOK_TESTER_ORIGIN: configured } });
+      const response = await app.handler(preflight(requestOrigin));
+
+      expect(response.status).toBe(403);
+      expect(response.headers.has('access-control-allow-origin')).toBe(false);
+      expect(response.headers.has('access-control-allow-headers')).toBe(false);
+      expect(response.headers.has('access-control-allow-methods')).toBe(false);
+      await expect(response.json()).resolves.toMatchObject({ code: 'cors_request_denied' });
+      expect(app.calls).toEqual([]);
+    });
+
+    test('forwards a signed server POST without an Origin header to intake', async () => {
+      const body = '{"event":{"id":"signed-server-post","type":"shipment.created"}}';
+      const signature = createHmac('sha256', 'fixture-signing-key').update(body).digest('hex');
+      const sourceToken = 'fixture-source-token';
+      const app = loadHandler({
+        env: { CONSOLE_WEBHOOK_TESTER_ORIGIN: `${origin},*` },
+        result: { status: 202, body: { status: 'accepted_async' } },
+      });
+      const response = await app.handler(new Request(receiverUrl, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-webhook-token': sourceToken,
+          'x-signature': signature,
+        },
+        body,
+      }));
+      await app.drain();
+
+      expect(response.status).toBe(202);
+      expect(response.headers.has('access-control-allow-origin')).toBe(false);
+      expect(app.calls).toHaveLength(1);
+      expect(new URL(app.calls[0].url).pathname).toBe('/rest/v1/rpc/workflow_intake_webhook');
+      expect(app.calls[0].body).toMatchObject({
+        p_token: sourceToken,
+        p_raw_body: body,
+        p_headers: { 'x-signature': signature },
+      });
+    });
+  });
+
+  test('POST forwards the signature to intake and preserves a signature rejection', async () => {
+    const signature = 'invalid-signature';
+    const app = loadHandler({ result: { status: 400, body: { error: 'HMAC signature mismatch' } } });
+    const response = await app.handler(request({ headers: { 'x-signature': signature } }));
+    await app.drain();
+
+    expect(app.calls).toHaveLength(1);
+    expect(new URL(app.calls[0].url).pathname).toBe('/rest/v1/rpc/workflow_intake_webhook');
+    expect(app.calls[0].body.p_headers['x-signature']).toBe(signature);
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: 'HMAC signature mismatch' });
   });
 
   test('missing DB credentials remains fail-closed without a service-role fallback', async () => {

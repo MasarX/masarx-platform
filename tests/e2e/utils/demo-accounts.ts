@@ -228,6 +228,7 @@ async function canSignInWithPassword(email: string, password: string) {
         } satisfies DemoPasswordCheckResult;
       }
 
+      // eslint-disable-next-line no-restricted-syntax -- Space bounded demo account retry attempts.
       await new Promise((resolve) => setTimeout(resolve, baseDelayMs * attempt));
     } finally {
       try {

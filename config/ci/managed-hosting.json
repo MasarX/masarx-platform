@@ -1,3 +1,4 @@
 {
-  "cloudflareApi": "https://api.cloudflare.com/client/v4"
+  "cloudflareApi": "https://api.cloudflare.com/client/v4",
+  "cloudflareFreeAssets": { "maxFiles": 20000, "maxFileBytes": 26214400 }
 }

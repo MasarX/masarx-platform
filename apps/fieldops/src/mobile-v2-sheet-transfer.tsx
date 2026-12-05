@@ -211,6 +211,7 @@ export function MobileV2TransferSheet(
                   accessibilityRole="checkbox"
                   accessibilityLabel={`Toggle parcel ${p.sku}`}
                   accessibilityState={{ checked: on }}
+                  aria-checked={on}
                   style={{
                     flexDirection: "row",
                     alignItems: "center",

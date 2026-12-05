@@ -71,6 +71,8 @@ import {
   readMobileV2ActiveDriverShift,
   type MobileV2ActiveDriverShift,
 } from "./mobile-v2-driver-shift";
+import { getMobileV2SessionMessage, type MobileV2SessionMessageCode } from "./mobile-v2-session-messages";
+import { logDebugFailure } from "./mobile-debug";
 import {
   MOBILE_V2_ROUTE_DEPARTURE_READBACK_FAILED_MESSAGE,
   buildMobileV2RouteDepartureMutationInput,
@@ -80,7 +82,9 @@ import {
 } from "./mobile-v2-route-departure";
 import {
   MOBILE_V2_DEFAULT_DISPLAY_PREFS,
+  toMobileV2SystemChrome,
 } from "./mobile-v2-display-prefs";
+import { useReportMobileWebThemeColor } from "./mobile-web-theme-color";
 import {
   MOBILE_V2_SPACING,
   MOBILE_V2_THEME_KEYS,
@@ -282,8 +286,9 @@ import {
 import { resolveFormattedNumber } from "./mobile-rtl-numerals";
 import {
   formatMobileV2Amount,
+  formatMobileV2Bay,
   formatMobileV2CurrencyCompact,
-  MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
+  isolateFieldOpsValue,
   resolveMobileV2CodHandover,
 } from "./mobile-v2-ops-helpers";
 import { MobileV2SettlementsScreen } from "./mobile-v2-settlements-screen";
@@ -376,6 +381,7 @@ import {
 import {
   QueryClient,
   QueryClientProvider,
+  hashKey,
   useMutationState,
   useQuery,
   useQueryClient,
@@ -458,6 +464,7 @@ import {
   useFieldopsWalletRpc,
   useFieldopsOnboardingReadbackRpc,
   useFieldopsPassPreShiftGateMutation,
+  fieldopsPolicyScope,
   useFieldopsPolicy,
   useMobileV2OutboxDrainer,
   useMobileV2Rpc,
@@ -516,14 +523,13 @@ import { getStrings, resolveLocaleCode } from "./i18n";
 import { formatNumber, STATIC_NUMERAL_SYSTEM } from "./numeral-system-policy";
 import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
 import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
+import { useMobileV2ScanPolicyControls } from "./mobile-v2-scan-policy-feedback";
 import {
   buildMobileV2StopParcelScanArgs,
   MOBILE_V2_STOP_SCAN_REASON_CATEGORY,
   mobileV2PickupScanTask,
-  mobileV2StopScanTapTarget,
   parseMobileV2ScanPolicy,
   readMobileV2StopScanReasonCodes,
-  resolveMobileV2StopScanModes,
   resolveMobileV2StopScanReasons,
   submitMobileV2PickupParcelScan,
   submitMobileV2StopParcelScan,
@@ -555,6 +561,7 @@ import {
   MOBILE_V2_PREVIEW_RETURNS,
   MOBILE_V2_PREVIEW_RIDER_TODAY,
   MOBILE_V2_PREVIEW_ROLES,
+  buildMobileV2PreviewRoute,
   MOBILE_V2_PREVIEW_ROUTE,
   MOBILE_V2_PREVIEW_RESCHEDULE_WINDOWS,
   MOBILE_V2_PREVIEW_SETTLEMENTS,
@@ -567,7 +574,7 @@ import {
   MOBILE_V2_PREVIEW_STOP_PROOF,
   MOBILE_V2_PREVIEW_SYNC_QUEUE,
   MOBILE_V2_PREVIEW_TASKS,
-  MOBILE_V2_PREVIEW_TODAY,
+  buildMobileV2PreviewToday,
   MOBILE_V2_PREVIEW_TRIPS,
   MOBILE_V2_PREVIEW_USER as MOBILE_V2_PREVIEW_PROFILE,
   MOBILE_V2_PREVIEW_WALLET,
@@ -688,7 +695,7 @@ function buildMobileV2CodLedgerStops(
         seq: row.seq,
         customer: row.customer,
         amount: row.cod,
-        currency: row.codCurrency,
+        currency: row.codCurrency ?? null,
         state: row.status === "done" ? "paid" : "pending",
       } satisfies MobileV2CodLedgerStop),
     );
@@ -960,20 +967,23 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const activeStopTaskId = isMobileV2PersistedUuid(activeStopId)
     ? `stop:${activeStopId}`
     : activeStopId;
-  // Route screen — stop list derived from resolve_fieldops_tasks_v1
-  // (driver role) via useFieldopsRouteRpc. The fixture supplies the
-  // saved-views / sort / density chrome (no resolver for those yet) and
-  // is the rows fallback in preview / offline.
-  const routeRpc = useFieldopsRouteRpc({
-    fallback: {
-      rows: MOBILE_V2_PREVIEW_ROUTE.rows,
-      totalStops: MOBILE_V2_PREVIEW_ROUTE.totalStops,
-      routeId: MOBILE_V2_PREVIEW_ROUTE.mapRouteId,
+  // Live rows come from the resolver. The showcase projects synthetic instants through the same clock.
+  const routeLocale = resolveLocaleCode(ctx.locale);
+  const routeFallback = React.useMemo(() => {
+    const route = buildMobileV2PreviewRoute(routeLocale, props.timeZone);
+    return {
+      rows: route.rows,
+      totalStops: route.totalStops,
+      routeId: route.mapRouteId,
       routeRunId: null,
       manifestSummary: null,
-      currency: MOBILE_V2_PREVIEW_ROUTE.currency,
-      today: MOBILE_V2_PREVIEW_TODAY,
-    },
+      today: buildMobileV2PreviewToday(routeLocale, props.timeZone),
+    };
+  }, [routeLocale, props.timeZone]);
+  const routeRpc = useFieldopsRouteRpc({
+    locale: routeLocale,
+    timeZone: props.timeZone,
+    fallback: routeFallback,
     preferredTaskId: isMobileV2PersistedUuid(activeStopId) ? activeStopTaskId : null,
     query: { staleTime: MOBILE_V2_TAB_FLOW_REFETCH_STALE_MS },
   });
@@ -1268,7 +1278,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   );
   const [activeLoaderSession, setActiveLoaderSession] = React.useState<MobileV2ActiveLoaderSession | null>(null);
   const [loaderSessionMutating, setLoaderSessionMutating] = React.useState(false);
-  const [loaderSessionError, setLoaderSessionError] = React.useState<string | null>(null);
+  const [loaderSessionErrorCode, setLoaderSessionErrorCode] = React.useState<MobileV2SessionMessageCode | null>(null);
 
   const SAMPLE_WALLET = MOBILE_V2_PREVIEW_WALLET;
 
@@ -1342,8 +1352,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // #600: live counted cash starts empty; only the showcase pre-fills it.
   const cashCountedEffective = cashCounted ?? (isShowcase ? liveCashDrop.expectedSar : null);
   const [cashSupervisor, setCashSupervisor] = React.useState("");
-  const [cashPhotoCaptured, setCashPhotoCaptured] = React.useState<boolean>(false);
-  const [cashPhotoArtifactId, setCashPhotoArtifactId] = React.useState<string | null>(null);
+  const [cashPhoto, setCashPhoto] = React.useState<{
+    artifactId: string;
+    routeRunId: string | null;
+    countedAmount: number | null;
+  } | null>(null);
+  const cashPhotoArtifactId = cashPhoto !== null && cashPhoto.routeRunId === activeRouteRunId &&
+    (cashPhoto.countedAmount === null || cashPhoto.countedAmount === cashCountedEffective)
+    ? cashPhoto.artifactId
+    : null;
   const [cashPhotoCaptureBusy, setCashPhotoCaptureBusy] = React.useState(false);
   const [cashPhotoCaptureError, setCashPhotoCaptureError] = React.useState<string | null>(null);
   const SAMPLE_COD_LEDGER = MOBILE_V2_PREVIEW_COD_LEDGER;
@@ -1353,21 +1370,31 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       ? buildMobileV2CodLedgerStops(routeRpc.data.rows)
       : EMPTY_MOBILE_V2_COD_LEDGER_STOPS;
   }, [isShowcase, routeRpc.data?.rows, SAMPLE_COD_LEDGER.stops]);
-  // #600: totals per currency. A mixed route has no single expected or
-  // collected sum; the screen shows one line per currency instead. With no
-  // route data there are no stops, so the empty fallback currency is unused.
   const liveCodLedgerTotals = projectMobileV2CodLedgerTotals(
     liveCodLedgerStops,
-    isShowcase ? SAMPLE_COD_LEDGER.currency : (routeRpc.data?.currency ?? ""),
+    isShowcase ? SAMPLE_COD_LEDGER.currency : null,
   );
   const liveCodLedgerMixed = liveCodLedgerTotals.length > 1;
   const liveCodLedgerSingle = liveCodLedgerMixed ? undefined : liveCodLedgerTotals[0];
-  const liveCashDropCurrency = liveCodLedgerSingle?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
+  const routeCashTotals = liveCashDrop.routeCashTotals ?? [];
+  const unrecordedCashAmount = routeCashTotals.find((total) => total.currency === null)?.collectedAmount;
+  const unrecordedCashStopIds = React.useMemo(() => liveCodLedgerStops
+    .filter((stop) => stop.state === "paid" && stop.currency === null)
+    .map((stop) => stop.id), [liveCodLedgerStops]);
+  const liveHasUnrecordedCash = unrecordedCashAmount !== undefined || unrecordedCashStopIds.length > 0;
+  const liveCashDropMixed = liveCodLedgerMixed || routeCashTotals.filter((total) => total.currency !== null).length > 1;
+  const ledgerHasOnlyUnrecordedStops = liveCodLedgerStops.length > 0 && liveCodLedgerTotals.length === 0;
+  const liveCashDropCurrency = isShowcase
+    ? SAMPLE_COD_LEDGER.currency
+    : liveHasUnrecordedCash || liveCashDropMixed || ledgerHasOnlyUnrecordedStops
+      ? null
+      : liveCashDrop.expectedCurrency === undefined
+        ? liveCodLedgerSingle?.currency ?? null
+        : liveCashDrop.expectedCurrency;
+  const liveCodLedgerCurrency = liveCodLedgerSingle?.currency ??
+    (liveCodLedgerStops.length === 0 ? liveCashDropCurrency : null);
   const latestDrop = liveCashDrop.lastDrop;
-  const sameCurrencyDrop = latestDrop &&
-    (latestDrop.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY) === liveCashDropCurrency
-      ? latestDrop
-      : null;
+  const sameCurrencyDrop = latestDrop?.currency === liveCodLedgerCurrency ? latestDrop : null;
   const liveCodLedgerRouteExpected = liveCodLedgerSingle?.expected ?? 0;
   const liveCodLedgerRoutePaid = liveCodLedgerSingle?.collected ?? 0;
   const liveCodLedgerExpected = isShowcase
@@ -1659,14 +1686,25 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           onRetry: () => { void profileRpc.refetch(); },
         }
       : { kind: "loading", label: strings.liveReads.profileLoading };
-  const liveCodLedgerCurrency = isShowcase
-    ? SAMPLE_COD_LEDGER.currency
-    : liveCashDropCurrency;
-  const ledgerAmount = (amount: number, currency: string) =>
-    formatMobileV2Amount(amount, localeCode) + " " + currency;
+  const ledgerAmount = (amount: number, currency: string | null) =>
+    [formatMobileV2Amount(amount, localeCode), currency].filter(Boolean).join(" ");
   const liveCodLedgerExpectedLabel = liveCodLedgerMixed
     ? liveCodLedgerTotals.map((t) => ledgerAmount(t.expected, t.currency)).join(" · ")
     : ledgerAmount(liveCodLedgerExpected, liveCodLedgerCurrency);
+  const ledgerCurrencyUnrecorded = ledgerHasOnlyUnrecordedStops ||
+    (liveHasUnrecordedCash && !liveCodLedgerMixed && liveCodLedgerCurrency === null);
+  const liveCodLedgerSubtitle = ledgerCurrencyUnrecorded
+    ? strings.eor.cashUnassigned
+    : strings.cashDrop.ledgerSubtitle
+        .replace("{count}", () => resolveFormattedNumber(liveCodLedgerStops.length, localeCode))
+        .replace("{amount}", () => liveCodLedgerExpectedLabel);
+  const liveCashDropHeaderLabel = liveCashDropCurrency === null
+    ? liveCashDropMixed && !liveHasUnrecordedCash
+      ? strings.eor.cashCurrencyUnavailable
+      : strings.eor.cashUnassigned
+    : strings.cashDrop.expectedAmount.replace("{amount}", () =>
+        isolateFieldOpsValue(formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: localeCode })),
+      );
 
   // ---------------------------------------------------------------------
   // Write-side mutations — one hook per RPC shipped in
@@ -1726,12 +1764,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     requireResolved: true,
   });
   const stopScanPlatform = resolveRuntimeMobilePlatform(Platform.OS);
-  const stopScanModes = React.useMemo(
-    () => scanPolicyQuery.data === undefined
-      ? []
-      : resolveMobileV2StopScanModes(scanPolicyQuery.data, stopScanPlatform),
-    [scanPolicyQuery.data, stopScanPlatform],
-  );
+  const scanPolicyScope = hashKey(fieldopsPolicyScope(mobileRpc));
+  const { modes: stopScanModes, target: stopScanTarget, notice: scanPolicyNotice } =
+    useMobileV2ScanPolicyControls(scanPolicyQuery, stopScanPlatform, online, scanPolicyScope);
   // #602: manual-entry reasons come from the lookup the stop scan command
   // declares, limited to the policy's codes, with catalog text by code.
   const stopScanReasonRows = useFieldopsLookupValues(MOBILE_V2_STOP_SCAN_REASON_CATEGORY, {
@@ -2604,13 +2639,14 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         },
         onError: (err) => {
           setPodReadbackPending(false);
-          // #984: a handover or signature refusal gets its translated recovery
-          // text; a refused mode also reloads the list to choose again.
+          // #984, #1757: a known refusal gets its translated recovery text, any
+          // other error the translated generic one; a refused mode also
+          // reloads the list to choose again.
           const refusal = resolveMobileV2PodProofRefusal(err, strings.pod);
           if (refusal?.kind === "handover_mode") void handoverModeRows.refetch();
           setToast({
             id: `pod-err-${Date.now()}`,
-            message: refusal?.message ?? formatMobileV2UserError(err, "Delivery proof failed"),
+            message: refusal?.message ?? strings.pod.proofFailed,
             kind: "danger",
           });
         },
@@ -2663,7 +2699,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const loaderSessionContext = loaderPolicy.sessionContext;
   const handleStartLoaderSession = React.useCallback((): void => {
     if (activeRole !== "loader") {
-      setLoaderSessionError("Switch to loader before starting a warehouse scan session");
+      setLoaderSessionErrorCode("loader_role_required");
       return;
     }
     const liveActiveOpsSessionId = liveLoaderToday.activeOpsSessionId.trim();
@@ -2672,22 +2708,22 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     }
     const supabase = mobileRpc.supabase;
     if (supabase === null) {
-      setLoaderSessionError("Loader session needs a live session");
+      setLoaderSessionErrorCode("sign_in_required");
       return;
     }
     if (!online) {
-      setLoaderSessionError("Connect online before starting loader session");
+      setLoaderSessionErrorCode("connection_required");
       return;
     }
     if (registeredDeviceId === null) {
-      setLoaderSessionError("Register this device before starting loader session");
+      setLoaderSessionErrorCode("device_registration_required");
       return;
     }
     if (loaderSessionContext === null) {
-      setLoaderSessionError("Loader session policy is missing an active bay");
+      setLoaderSessionErrorCode("loader_bay_required");
       return;
     }
-    setLoaderSessionError(null);
+    setLoaderSessionErrorCode(null);
     setLoaderSessionMutating(true);
     void (async () => {
       const openedAt = new Date().toISOString();
@@ -2723,17 +2759,19 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       await Promise.all([loaderTodayRpc.refetch(), sortationRpc.refetch()]);
       setToast({
         id: `loader-session-${Date.now()}`,
-        message: `Loader session ready - Bay ${loaderSessionContext.bay}`,
+        message: strings.more.loaderSessionReady.replace("{bay}", () => formatMobileV2Bay(loaderSessionContext.bay, ctx.locale)),
         kind: "success",
       });
     })()
-      .catch((error) => {
-        setLoaderSessionError(formatMobileV2UserError(error, "Unable to start loader session"));
+      .catch((error: unknown) => {
+        logDebugFailure("failed to start loader session", error);
+        setLoaderSessionErrorCode("loader_start_failed");
       })
       .finally(() => setLoaderSessionMutating(false));
   }, [
     activeLoaderSession,
     activeRole,
+    ctx.locale,
     liveLoaderToday.activeOpsSessionId,
     loaderSessionContext,
     loaderSessionMutating,
@@ -2743,6 +2781,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     online,
     registeredDeviceId,
     sortationRpc,
+    strings.more,
   ]);
   const loaderSessionPanel = React.useMemo<MobileV2LoaderSessionPanel | undefined>(() => {
     if (activeRole !== "loader") return undefined;
@@ -2768,15 +2807,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           : policyContext?.cutOff ?? null,
       canStart: activeOpsSessionId === null && online && registeredDeviceId !== null && policyContext !== null,
       isMutating: loaderSessionMutating,
+      errorCode: loaderSessionErrorCode,
       readinessLabel:
-        loaderSessionError ??
-        (activeOpsSessionId !== null
+        activeOpsSessionId !== null
           ? strings.more.readinessSessionReady
           : policyContext === null
-          ? strings.more.readinessLoaderNoBay
-          : online && registeredDeviceId !== null
-            ? strings.more.readinessLoaderReady
-            : strings.more.readinessRegisterDevice),
+            ? strings.more.readinessLoaderNoBay
+            : online && registeredDeviceId !== null
+              ? strings.more.readinessLoaderReady
+              : strings.more.readinessRegisterDevice,
       onStartSession: handleStartLoaderSession,
     };
   }, [
@@ -2789,12 +2828,13 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     liveLoaderToday.routeLabel,
     liveLoaderToday.waveLabel,
     loaderSessionContext,
-    loaderSessionError,
+    loaderSessionErrorCode,
     loaderSessionMutating,
     online,
     registeredDeviceId,
     strings.more,
   ]);
+  const livePodCurrency = liveStop.paymentCollection?.currency ?? liveStop.cod?.currency ?? null;
   const activePodPolicy = React.useMemo(
     () => resolveMobileV2PodPolicyForStop(podPolicy, liveStop.proofChecklist),
     [podPolicy, liveStop.proofChecklist],
@@ -3370,28 +3410,40 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const registerCashDropArtifact = React.useCallback(async (
     capture?: MobileV2CashDropPhotoCapture,
   ): Promise<void> => {
-    const countedSar = cashCountedEffective;
-    if (countedSar === null) return;
+    const collectingUnrecordedEvidence = liveCashDropCurrency === null && liveHasUnrecordedCash;
+    const countedSar = collectingUnrecordedEvidence ? null : cashCountedEffective;
+    if (!collectingUnrecordedEvidence && (countedSar === null || liveCashDropCurrency === null)) return;
     setCashPhotoCaptureBusy(true);
     setCashPhotoCaptureError(null);
+    const copy = strings.cashDrop;
+    const reportEvidenceFailure = (message: string) => {
+      setCashPhoto(null);
+      setCashPhotoCaptureError(message);
+      setToast({ id: `cd-photo-err-${Date.now()}`, message, kind: "danger" });
+    };
     try {
       const capturedAt = capture?.capturedAt ?? new Date().toISOString();
       if (isShowcase || mobileRpc.supabase === null) {
-        setCashPhotoArtifactId(`preview-cash-drop-${newIdempotencyKey()}`);
-        setCashPhotoCaptured(true);
+        setCashPhoto({
+          artifactId: `preview-cash-drop-${newIdempotencyKey()}`,
+          routeRunId: activeRouteRunId,
+          countedAmount: countedSar,
+        });
         setToast({
           id: `cd-photo-${Date.now()}`,
-          message: "Envelope photo registered",
+          message: copy.envelopePhotoRegistered,
           kind: "success",
         });
         return;
       }
       if (capture === undefined || capture.base64.trim() === "") {
-        throw new Error("Capture an envelope photo before submitting a cash-drop variance.");
+        reportEvidenceFailure(copy.envelopePhotoRequired);
+        return;
       }
       const organizationId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id");
       if (organizationId === null) {
-        throw new Error("Organization context is missing for cash-drop evidence capture.");
+        reportEvidenceFailure(copy.evidenceContextMissing);
+        return;
       }
       const bytes = decodeBase64ToArrayBuffer(capture.base64);
       const storageKey = buildMobileV2CashDropEvidenceStorageKey({
@@ -3419,9 +3471,13 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             app: "fieldops",
             surface: "mobile_v2_cash_drop",
             active_role: activeRole,
-            expected_amount: liveCashDrop.expectedSar,
-            actual_amount: countedSar,
-            variance_amount: countedSar - liveCashDrop.expectedSar,
+            route_run_id: activeRouteRunId,
+            ...(collectingUnrecordedEvidence ? { route_stop_ids: unrecordedCashStopIds } : {}),
+            ...(countedSar === null ? {} : {
+              expected_amount: liveCashDrop.expectedSar,
+              actual_amount: countedSar,
+              variance_amount: countedSar - liveCashDrop.expectedSar,
+            }),
             currency: liveCashDropCurrency,
             proof_type: "cash_drop_envelope",
             artifact_kind: "cash_drop_envelope",
@@ -3432,36 +3488,32 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       if (registerResult.error !== null) throw registerResult.error;
       const artifactId = resolveMobileV2ArtifactId(registerResult.data);
       if (artifactId === null) {
-        throw new Error("Cash-drop artifact registration did not return an artifact id.");
+        reportEvidenceFailure(copy.evidenceRegistrationIncomplete);
+        return;
       }
-      setCashPhotoArtifactId(artifactId);
-      setCashPhotoCaptured(true);
+      setCashPhoto({ artifactId, routeRunId: activeRouteRunId, countedAmount: countedSar });
       setToast({
         id: `cd-photo-${Date.now()}`,
-        message: "Envelope photo registered",
+        message: copy.envelopePhotoRegistered,
         kind: "success",
       });
-    } catch (error) {
-      const message = formatMobileV2UserError(error, "Unable to register cash-drop evidence.");
-      setCashPhotoCaptured(false);
-      setCashPhotoArtifactId(null);
-      setCashPhotoCaptureError(message);
-      setToast({
-        id: `cd-photo-err-${Date.now()}`,
-        message,
-        kind: "danger",
-      });
+    } catch {
+      reportEvidenceFailure(copy.evidenceRegistrationFailed);
     } finally {
       setCashPhotoCaptureBusy(false);
     }
   }, [
     activeRole,
+    activeRouteRunId,
     cashCountedEffective,
     isShowcase,
     liveCashDrop.expectedSar,
     liveCashDropCurrency,
+    liveHasUnrecordedCash,
     mobileRpc.policyContext,
     mobileRpc.supabase,
+    strings.cashDrop,
+    unrecordedCashStopIds,
   ]);
 
   const registerVehiclePhotoArtifact = React.useCallback(async (
@@ -4076,17 +4128,18 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   );
   const moreDriverShift = React.useMemo<MobileV2DriverShiftPanel | undefined>(() => {
     if (props.driverShift === undefined) return undefined;
-    if (props.driverShift.activeOpsSessionId !== null) return props.driverShift;
-    if (driverShiftReadinessAllowsStart) return props.driverShift;
+    if (props.driverShift.activeOpsSessionId !== null || driverShiftReadinessAllowsStart) return props.driverShift;
+    const readinessLabel = getMobileV2SessionMessage(strings.more, "pre_shift_blocked");
     return {
       ...props.driverShift,
-      readinessLabel: strings.more.readinessPreShiftBlocked,
+      errorCode: null,
+      readinessLabel,
       onStartShift: () => {
-        setPreShiftReadbackError(strings.more.readinessPreShiftBlocked);
+        setPreShiftReadbackError(readinessLabel);
         setActiveTabId("mobile-pre-shift");
         setToast({
           id: `driver-shift-readiness-${Date.now()}`,
-          message: strings.more.readinessPreShiftBlocked,
+          message: readinessLabel,
           kind: "warning",
         });
       },
@@ -4397,9 +4450,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                       : activeTabId === "mobile-cash-drop"
                         ? liveCashDrop.safeLocation
                         : activeTabId === "mobile-cod-ledger"
-                          ? strings.cashDrop.ledgerSubtitle
-                              .replace("{count}", () => resolveFormattedNumber(liveCodLedgerStops.length, localeCode))
-                              .replace("{amount}", () => liveCodLedgerExpectedLabel)
+                          ? liveCodLedgerSubtitle
                         : activeTabId === "mobile-settlements"
                           ? `${liveSettlements.summary.count} batch${liveSettlements.summary.count === 1 ? "" : "es"} - ${liveSettlements.summary.varianceAmount} ${liveSettlements.summary.currency} variance`
                         : activeTabId === "mobile-eor"
@@ -4601,14 +4652,14 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           ) : activeTabId === "mobile-cash-drop" ? (
             cashDropRpc.data === undefined ? null : (
             <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
-              {strings.cashDrop.expectedAmount.replace("{amount}", () =>
-                formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: localeCode })
-              )}
+              {liveCashDropHeaderLabel}
             </FxChip>
             )
           ) : activeTabId === "mobile-cod-ledger" ? (
             <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
-              {strings.cashDrop.expectedAmount.replace("{amount}", () => liveCodLedgerExpectedLabel)}
+              {ledgerCurrencyUnrecorded
+                ? strings.eor.cashUnassigned
+                : strings.cashDrop.expectedAmount.replace("{amount}", () => liveCodLedgerExpectedLabel)}
             </FxChip>
           ) : activeTabId === "mobile-settlements" ? (
             <FxChip theme={ctx.theme} tone={liveSettlements.summary.varianceAmount === 0 ? "success" : "warning"} icon="cash" dense mono>
@@ -4715,6 +4766,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           <MobileV2MoreScreen
             theme={ctx.theme}
             locale={ctx.locale}
+            timeZone={props.timeZone}
             activeThemeKey={ctx.themeKey}
             availableThemeKeys={ctx.availableThemeKeys ?? MOBILE_V2_THEME_KEYS}
             onSelectTheme={(k) => ctx.setTheme(k)}
@@ -5097,6 +5149,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           >
             <MobileV2SettlementsScreen
               theme={ctx.theme}
+              locale={ctx.locale}
               data={liveSettlements}
               refreshing={settlementsRpc.isFetching}
               onRefresh={() => { void settlementsRpc.refetch(); }}
@@ -5125,11 +5178,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             stops={liveCodLedgerStops}
             lastHandoff={liveCashDrop.lastDrop ?? null}
             currency={liveCodLedgerCurrency}
+            hasUnrecordedCash={liveHasUnrecordedCash}
             onHandOver={() => {
-              const handover = resolveMobileV2CodHandover(liveCodLedgerTotals, {
-                amount: liveCodLedgerExpected,
-                currency: liveCodLedgerCurrency,
-              });
+              if (liveHasUnrecordedCash) return;
+              const handover = liveCashDropCurrency === null
+                ? null
+                : resolveMobileV2CodHandover(liveCodLedgerTotals, {
+                    amount: liveCodLedgerExpected,
+                    currency: liveCashDropCurrency,
+                  });
               if (handover === null) {
                 setToast({
                   id: `cod-handoff-mixed-${Date.now()}`,
@@ -5197,7 +5254,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             locale={ctx.locale}
             isLoading={isMobileV2ListLoading(cashDropRpc) || isMobileV2ListLoading(routeRpc)}
             isError={cashDropRpc.isError || routeRpc.isError}
-            errorMessage={formatMobileV2UserError(cashDropRpc.error ?? routeRpc.error, "Unable to load cash drop")}
+            errorMessage={strings.cashDrop.loadFailed}
             onRetry={() => {
               void cashDropRpc.refetch();
               void routeRpc.refetch();
@@ -5212,7 +5269,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             safeLocation={liveCashDrop.safeLocation}
             lastDrop={liveCashDrop.lastDrop ?? null}
             currency={liveCashDropCurrency}
-            photoCaptured={cashPhotoArtifactId !== null || cashPhotoCaptured}
+            mixedCurrencies={liveCashDropMixed && !liveHasUnrecordedCash}
+            hasUnrecordedCash={liveHasUnrecordedCash}
+            unrecordedAmount={unrecordedCashAmount}
+            photoCaptured={cashPhotoArtifactId !== null}
             photoArtifactId={cashPhotoArtifactId}
             photoCaptureBusy={cashPhotoCaptureBusy}
             photoCaptureError={cashPhotoCaptureError}
@@ -5220,8 +5280,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             onCountedChange={(next) => {
               setCashCounted(next);
               if (next !== cashCountedEffective) {
-                setCashPhotoCaptured(false);
-                setCashPhotoArtifactId(null);
+                setCashPhoto((photo) => photo?.countedAmount === null ? photo : null);
                 setCashPhotoCaptureError(null);
               }
             }}
@@ -5229,15 +5288,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             onCapturePhoto={registerCashDropArtifact}
             onSubmit={() => {
               const countedSar = cashCountedEffective;
-              if (countedSar === null) return;
-              if (liveCodLedgerMixed) {
-                setToast({
-                  id: `cd-mixed-${Date.now()}`,
-                  message: strings.liveReads.codMixedCurrencyHandover,
-                  kind: "warning",
-                });
-                return;
-              }
+              if (countedSar === null || liveCashDropCurrency === null) return;
               signCashDropMutation.mutate(
                 {
                   p_expected_amount: liveCashDrop.expectedSar,
@@ -5274,7 +5325,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     ) {
                       setToast({
                         id: `cd-readback-err-${Date.now()}`,
-                        message: "Cash drop saved, but confirmation did not match yet",
+                        message: strings.cashDrop.confirmationMismatch,
                         kind: "danger",
                       });
                       return;
@@ -5282,19 +5333,18 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setToast({
                       id: `cd-sub-${Date.now()}`,
                       message: strings.cashDrop.submitted.replace("{amount}", () =>
-                        formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency, { locale: localeCode })
+                        isolateFieldOpsValue(formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency, { locale: localeCode }))
                       ),
                       kind: "success",
                     });
                     setCashSupervisor("");
-                    setCashPhotoCaptured(false);
-                    setCashPhotoArtifactId(null);
+                    setCashPhoto(null);
                     setCashPhotoCaptureError(null);
                   },
-                  onError: (err) => {
+                  onError: () => {
                     setToast({
                       id: `cd-err-${Date.now()}`,
-                      message: formatMobileV2UserError(err, "Cash drop failed"),
+                      message: strings.cashDrop.submitFailed,
                       kind: "danger",
                     });
                   },
@@ -5459,7 +5509,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             latestReturn={returnsLatestReadback}
             returningStopId={returningStopId}
             codCollected={liveReturns.codCollected}
-            currency={liveReturns.currency ?? "SAR"}
+            currency={liveReturns.currency}
             onMarkReturned={(id) => {
               const beforeWrite = liveReturns.failed.find((s) => s.id === id) ?? null;
               setReturningStopId(id);
@@ -6155,15 +6205,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 }
                 // #678: parcels go through the stop_parcel scan command in the
                 // scan sheet; the count shows only what the pickups read-back returns.
-                onScanParcel={mobileV2StopScanTapTarget(stopScanModes) === "scan_sheet" ? () => {
+                onScanParcel={stopScanTarget === "scan_sheet" ? () => {
                   setStopScanStatus(null);
                   setStopScanPickup({ id: p.id });
                   setStopScanSheetOpen(true);
                 } : undefined}
-                // isPending, not isLoading: offline with no stored policy is still "loading", never "not allowed".
-                scanPolicyLoading={scanPolicyQuery.isPending}
-                scanPolicyFailed={scanPolicyQuery.isError}
-                onRetryScanPolicy={() => { void scanPolicyQuery.refetch(); }}
+                scanPolicyNotice={scanPolicyNotice}
                 onAddManually={stopScanModes.includes("manual_entry") ? () => {
                   setStopScanStatus(null);
                   setStopScanPickup({ id: p.id, mode: "manual_entry" });
@@ -6555,6 +6602,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             customerName={liveStop.customerName}
             customerPhone={liveStop.customerPhone}
             codAmount={liveStop.cod?.amount}
+            codCurrency={livePodCurrency}
             contextKey={activeStopId}
             scanExpectedCodes={liveStop.parcels.map((parcel) => parcel.code).filter((code) => code.trim() !== "")}
             scanExpectedParcels={
@@ -6596,7 +6644,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   otpCode: commitContext.otpCode,
                   cod: {
                     amount: liveStop.cod?.amount,
-                    currency: liveStop.cod?.currency ?? activePodPolicy.codCurrency,
+                    currency: livePodCurrency,
                     method: "cash",
                     tenderedAmount: commitContext.codTenderedAmount,
                   },
@@ -6745,12 +6793,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 { success: "Share sheet opened", missing: "No address on this stop" },
               )
             }
-            // #983: with a scan policy that accepts stop_parcel, parcel scans go
-            // to the scan ledger. Otherwise the proof capture flow
-            // (submit_fieldops_proof_v1) records them. The stop shows both
-            // from its read-back.
-            onScanParcel={() => {
-              if (mobileV2StopScanTapTarget(stopScanModes) === "scan_sheet") {
+            // #983: proof capture is the fallback only after the policy is known
+            scanPolicyNotice={scanPolicyNotice}
+            onScanParcel={stopScanTarget === "unavailable" ? undefined : () => {
+              if (stopScanTarget === "scan_sheet") {
                 setPodFailSheetOpen(false);
                 setStopScanStatus(null);
                 setStopScanSheetOpen(true);
@@ -6836,7 +6882,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               filterCount={routeFilterCount}
               dirty={false}
               manifestSummary={routeManifestSummary}
-              currency={routeRpc.data?.currency}
               onConfirmDeparture={handleConfirmRouteDeparture}
               isConfirmingDeparture={confirmRouteDepartureMutation.isPending || routeDepartureReadbackPending}
               onSearchChange={setRouteSearch}
@@ -6907,7 +6952,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             followEnabled={mapFollow}
             trafficEnabled={mapTraffic}
             locationReadback={mapLocationReadback}
-            currency={routeRpc.data?.currency}
             locale={ctx.locale}
             onToggleFollow={() => setMapFollow((f) => !f)}
             onToggleTraffic={() => setMapTraffic((t) => !t)}
@@ -7278,8 +7322,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       />
 
       <MobileV2StopParcelScanSheet
-        // #678: a new target (stop or pickup, scan or manual) opens a fresh sheet.
-        key={stopScanPickup === null ? "stop" : `pickup:${stopScanPickup.id}:${stopScanPickup.mode ?? "device"}`}
+        // #678/#1892: reset target state via sessionKey so opening a pickup scan does not remount MobileV2BottomSheet.
+        sessionKey={stopScanPickup === null ? "stop" : `pickup:${stopScanPickup.id}:${stopScanPickup.mode ?? "device"}`}
         theme={ctx.theme}
         locale={ctx.locale}
         visible={stopScanSheetOpen}
@@ -7918,13 +7962,21 @@ export interface MobileV2NativeShellProps {
   readonly displayPolicy?: MobileDisplayPolicy;
 }
 
-/** Status bar contrast: the V2 theme once loaded, the app theme before that. */
+/**
+ * System chrome (#1440): the status bar, and on web the browser theme-color,
+ * follow the V2 theme once loaded. Before that the status bar follows the app
+ * theme. On web this reports the V2 colour to App.tsx MobileThemeBoot, the one
+ * theme-color writer (null while the V2 theme loads, so nothing is written);
+ * unmounting hands the theme-color back to the app theme.
+ */
 function MobileV2NativeStatusBar(props: {
   readonly selectedThemeMode?: MobileThemeMode;
   readonly appliedTheme?: AppliedTheme;
 }): React.ReactElement {
   const { isHydrated, themeKey } = useMobileV2Theme();
-  if (isHydrated) return <StatusBar style={themeKey === "dark" ? "light" : "dark"} />;
+  const chrome = toMobileV2SystemChrome(themeKey);
+  useReportMobileWebThemeColor(isHydrated ? chrome.webThemeColor : null);
+  if (isHydrated) return <StatusBar style={chrome.statusBarStyle} />;
   if (props.selectedThemeMode === "system" || props.appliedTheme === undefined) return <StatusBar style="auto" />;
   return <StatusBar style={props.appliedTheme === "dark" ? "light" : "dark"} />;
 }
@@ -7974,7 +8026,7 @@ function MobileV2NativeShellBody(props: {
   const deviceRegistrationAttemptedRef = React.useRef(false);
   const [activeDriverShift, setActiveDriverShift] = React.useState<MobileV2ActiveDriverShift | null>(null);
   const [shiftMutating, setShiftMutating] = React.useState(false);
-  const [shiftError, setShiftError] = React.useState<string | null>(null);
+  const [shiftErrorCode, setShiftErrorCode] = React.useState<MobileV2SessionMessageCode | null>(null);
   const shiftMutationInFlightRef = React.useRef(false);
 
   React.useEffect(() => {
@@ -8190,19 +8242,19 @@ function MobileV2NativeShellBody(props: {
     }
     const supabase = rpcCtx.supabase;
     if (supabase === null) {
-      setShiftError("Shift needs a live session");
+      setShiftErrorCode("sign_in_required");
       return;
     }
     if (!connectivity.online) {
-      setShiftError("Connect online before starting shift");
+      setShiftErrorCode("connection_required");
       return;
     }
     if (deviceId === null) {
-      setShiftError("Register this device before starting shift");
+      setShiftErrorCode("device_registration_required");
       return;
     }
     shiftMutationInFlightRef.current = true;
-    setShiftError(null);
+    setShiftErrorCode(null);
     setShiftMutating(true);
     void (async () => {
       const openedAt = new Date().toISOString();
@@ -8238,8 +8290,9 @@ function MobileV2NativeShellBody(props: {
       await storage.setItem(MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY, JSON.stringify(nextShift));
       setActiveDriverShift(nextShift);
     })()
-      .catch((error) => {
-        setShiftError(formatMobileV2UserError(error, "Unable to start shift"));
+      .catch((error: unknown) => {
+        logDebugFailure("failed to start driver shift", error);
+        setShiftErrorCode("shift_start_failed");
       })
       .finally(() => {
         shiftMutationInFlightRef.current = false;
@@ -8252,12 +8305,12 @@ function MobileV2NativeShellBody(props: {
       return;
     }
     if (rpcCtx.supabase === null) {
-      setShiftError("Shift needs a live session");
+      setShiftErrorCode("sign_in_required");
       return;
     }
     const supabase = rpcCtx.supabase;
     if (!connectivity.online) {
-      setShiftError("Connect online before ending shift");
+      setShiftErrorCode("connection_required");
       return;
     }
     if (activeDriverShift === null) {
@@ -8266,7 +8319,7 @@ function MobileV2NativeShellBody(props: {
       return;
     }
     shiftMutationInFlightRef.current = true;
-    setShiftError(null);
+    setShiftErrorCode(null);
     setShiftMutating(true);
     void (async () => {
       const effectiveAt = new Date().toISOString();
@@ -8295,8 +8348,9 @@ function MobileV2NativeShellBody(props: {
       await storage.removeItem(MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY);
       setActiveDriverShift(null);
     })()
-      .catch((error) => {
-        setShiftError(formatMobileV2UserError(error, "Unable to end shift"));
+      .catch((error: unknown) => {
+        logDebugFailure("failed to end driver shift", error);
+        setShiftErrorCode("shift_end_failed");
       })
       .finally(() => {
         shiftMutationInFlightRef.current = false;
@@ -8311,7 +8365,8 @@ function MobileV2NativeShellBody(props: {
       canStart: connectivity.online && deviceId !== null,
       isMutating: shiftMutating,
       deviceRegistrationFailed,
-      readinessLabel: shiftError,
+      readinessLabel: null,
+      errorCode: shiftErrorCode,
       onStartShift: handleStartDriverShift,
       onEndShift: handleEndDriverShift,
     }),
@@ -8323,7 +8378,7 @@ function MobileV2NativeShellBody(props: {
       deviceRegistrationFailed,
       handleEndDriverShift,
       handleStartDriverShift,
-      shiftError,
+      shiftErrorCode,
       shiftMutating,
     ],
   );

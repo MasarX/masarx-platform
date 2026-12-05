@@ -164,7 +164,7 @@ import {
   MOBILE_V2_PREVIEW_MANIFEST_DETAIL,
   MOBILE_V2_PREVIEW_SYNC_QUEUE,
   MOBILE_V2_PREVIEW_COD_LEDGER,
-  MOBILE_V2_PREVIEW_ROUTE,
+  buildMobileV2PreviewRoute,
   MOBILE_V2_PREVIEW_INBOX,
   MOBILE_V2_PREVIEW_SETTINGS,
   MOBILE_V2_PREVIEW_RIDER_TODAY,
@@ -808,7 +808,7 @@ function TasksDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactEle
 }
 
 function RouteDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
-  const seed = MOBILE_V2_PREVIEW_ROUTE;
+  const seed = React.useMemo(() => buildMobileV2PreviewRoute(resolveLocaleCode(locale)), [locale]);
   const [search, setSearch] = React.useState(seed.searchValue);
   return (
     <MobileV2RouteScreen
@@ -824,7 +824,6 @@ function RouteDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly 
       groupLabel={seed.groupLabel}
       filterCount={seed.filterCount}
       dirty={seed.dirty}
-      currency={seed.currency}
       onSearchChange={setSearch}
       onOpenViews={() => {
         /* no-op */
@@ -864,7 +863,7 @@ function MapDemo({
   theme,
   locale,
 }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
-  const seed = MOBILE_V2_PREVIEW_ROUTE;
+  const seed = React.useMemo(() => buildMobileV2PreviewRoute(resolveLocaleCode(locale)), [locale]);
   const [follow, setFollow] = React.useState(true);
   const [traffic, setTraffic] = React.useState(true);
   return (
@@ -878,7 +877,6 @@ function MapDemo({
       active={seed.mapActive}
       followEnabled={follow}
       trafficEnabled={traffic}
-      currency={seed.currency}
       locale={locale}
       // The active-stop COD chip renders `<amount> ﷼` via
       // `formatMobileV2CurrencyCompact` (SAR → U+FDFC) — the canonical
@@ -1483,6 +1481,7 @@ function CashDropSheetDemo(p: SheetDemoChild): React.ReactElement {
       visible={p.visible}
       onClose={p.onClose}
       expectedSar={0}
+      currency={MOBILE_V2_PREVIEW_COD_LEDGER.currency}
       countedValue={counted}
       onCountedChange={setCounted}
       requirePhoto

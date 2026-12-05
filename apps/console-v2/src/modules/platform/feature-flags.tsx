@@ -29,7 +29,7 @@
 //     toggle + rollout slider) · Rollout (full-flag percentage slider with
 //     impact estimate chip) · History · Kill switch (big red toggle).
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { Dot } from '@/components/Dot';
@@ -856,6 +856,7 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
 // ---------- New flag form ----------
 
 function NewFlagForm({ onClose }: { onClose: () => void }) {
+  const fieldId = useId();
   const { t } = useI18n();
   const [key, setKey] = useState('');
   const [label, setLabel] = useState('');
@@ -888,8 +889,9 @@ function NewFlagForm({ onClose }: { onClose: () => void }) {
         {t('platformFeatureFlags.newFlagForm.tableAtTheGlobalScope')}
       </p>
       <div className="field">
-        <label className="field__label">{t('platformFeatureFlags.newFlagForm.flagKey')}</label>
+        <label htmlFor={`${fieldId}-flag-key`} className="field__label">{t('platformFeatureFlags.newFlagForm.flagKey')}</label>
         <input
+          id={`${fieldId}-flag-key`}
           type="text"
           placeholder={t('platformFeatureFlags.newFlagForm.checkoutSkipSignature')}
           value={key}
@@ -898,8 +900,9 @@ function NewFlagForm({ onClose }: { onClose: () => void }) {
         />
       </div>
       <div className="field">
-        <label className="field__label">{t('platformFeatureFlags.newFlagForm.label')}</label>
+        <label htmlFor={`${fieldId}-label`} className="field__label">{t('platformFeatureFlags.newFlagForm.label')}</label>
         <input
+          id={`${fieldId}-label`}
           type="text"
           placeholder={t('platformFeatureFlags.newFlagForm.checkoutSkipSignature2')}
           value={label}
@@ -908,8 +911,9 @@ function NewFlagForm({ onClose }: { onClose: () => void }) {
         />
       </div>
       <div className="field">
-        <label className="field__label">{t('platformFeatureFlags.newFlagForm.description')}</label>
+        <label htmlFor={`${fieldId}-description`} className="field__label">{t('platformFeatureFlags.newFlagForm.description')}</label>
         <textarea
+          id={`${fieldId}-description`}
           rows={3}
           placeholder={t('platformFeatureFlags.newFlagForm.whatDoesThisFlag')}
           value={description}
@@ -919,8 +923,9 @@ function NewFlagForm({ onClose }: { onClose: () => void }) {
         />
       </div>
       <div className="field">
-        <label className="field__label">{t('platformFeatureFlags.newFlagForm.initialStatus')}</label>
+        <label htmlFor={`${fieldId}-initial-status`} className="field__label">{t('platformFeatureFlags.newFlagForm.initialStatus')}</label>
         <select
+          id={`${fieldId}-initial-status`}
           className="field"
           value={status}
           data-testid="ff-new-status"
@@ -954,6 +959,7 @@ function BulkToggleConfirm({
   flags: FeatureFlag[];
   onClose: () => void;
 }) {
+  const fieldId = useId();
   const { t } = useI18n();
   const [target, setTarget] = useState<'on' | 'off'>('off');
   // CLAIM-PLATFORM-FF / Phase C6 — canonical bulk-toggle RPC. The B1 RPC
@@ -984,8 +990,9 @@ function BulkToggleConfirm({
         {t('platformFeatureFlags.bulkToggleConfirm.bulkTogglesTheSelected')}
       </p>
       <div className="field">
-        <label className="field__label">{t('platformFeatureFlags.bulkToggleConfirm.targetStatus')}</label>
+        <label htmlFor={`${fieldId}-target-status`} className="field__label">{t('platformFeatureFlags.bulkToggleConfirm.targetStatus')}</label>
         <select
+          id={`${fieldId}-target-status`}
           className="field"
           value={target}
           data-testid="ff-bulk-target"

@@ -1,10 +1,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { randomBytes, randomUUID } = require('node:crypto');
+const { randomBytes, randomInt, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { parseEnv } = require('node:util');
+const { failureClass } = require('./diagnostics.cjs');
 
 const reason = 'scanner_unavailable';
 // The V2 shell uses the policy hook and the incident-types hook for these categories.
@@ -44,7 +45,15 @@ async function upsertPolicy(db, category, scope, id, value, version) {
   return rows[0];
 }
 
-async function seed(db, values, stage) {
+async function createFieldOpsAccount(service, fullName) {
+  const email = 'fieldops-ci-' + randomUUID() + '@example.invalid';
+  const password = randomBytes(24).toString('base64url') + 'A1!';
+  const { data, error } = await service.auth.admin.createUser({ email, password, email_confirm: true });
+  assert(!error && data.user?.id);
+  return { id: data.user.id, fullName, email, password };
+}
+
+async function seed(db, values, stage, browser) {
   const { createClient } = require('@supabase/supabase-js');
   const {
     createCrossSurfaceActors, seedRouteRunWorkflowForShipment, assignRouteRunToDriver, markRouteRunInProgress,
@@ -58,21 +67,33 @@ async function seed(db, values, stage) {
   });
   stage('create generated Auth accounts');
   const drivers = [];
-  for (const label of ['A', 'B']) {
-    const email = 'fieldops-ci-' + randomUUID() + '@example.invalid';
-    const password = randomBytes(24).toString('base64url') + 'A1!';
-    const { data, error } = await service.auth.admin.createUser({ email, password, email_confirm: true });
-    assert(!error && data.user?.id);
-    drivers.push({ id: data.user.id, fullName: 'Synthetic Driver ' + label, email, password });
+  for (const label of browser ? ['A', 'B', 'Failed Delivery'] : ['A', 'B']) {
+    drivers.push(await createFieldOpsAccount(service, 'Synthetic Driver ' + label));
   }
   stage('seed generated tenant and driver roles');
   const actors = await createCrossSurfaceActors(db, 'FieldOps CI', { driver: drivers[0] });
   const { organizationId, branchId, clientId, senderId, operatorUserId } = actors;
   assert.equal(actors.driverUserId, drivers[0].id);
-  await createUser(db, organizationId, drivers[1].email, {
-    id: drivers[1].id, userType: 'driver', rbacTemplateKey: 'driver', fullName: drivers[1].fullName,
+  for (const driver of drivers.slice(1)) {
+    await createUser(db, organizationId, driver.email, {
+      id: driver.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: driver.fullName,
+    });
+  }
+  stage('seed generated warehouse operator');
+  const loader = await createFieldOpsAccount(service, 'Synthetic Loader');
+  loader.bay = 'CI-BAY-' + randomUUID().slice(0, 8).toUpperCase();
+  await createUser(db, organizationId, loader.email, {
+    id: loader.id, userType: 'driver', rbacTemplateKey: 'warehouse_operator', fullName: loader.fullName,
   });
   await setServiceContext(db, operatorUserId, organizationId);
+  const { rows: loaderRoles } = await db.query(
+    `SELECT r.key, r.metadata->>'mobile_v2_role' AS persona
+       FROM public.rbac_user_role_assignments a JOIN public.rbac_roles r
+         ON r.id = a.role_id AND r.organization_id = a.organization_id
+      WHERE a.user_id = $1 AND a.organization_id = $2 AND a.revoked_at IS NULL AND r.is_active`,
+    [loader.id, organizationId],
+  );
+  assert.deepEqual(loaderRoles, [{ key: 'warehouse_operator', persona: 'loader' }]);
   await upsertPolicy(db, 'mobile_shell_policy', 'tenant', organizationId, { version: 1, v2_enabled: true }, 1);
   stage('seed generated tenant policy rows');
   const { rows: [scan] } = await db.query(
@@ -102,8 +123,11 @@ async function seed(db, values, stage) {
     const defaults = policyDefaults.filter(row => row.category === category);
     assert.equal(defaults.length, 1);
     const [{ cached_value: value, schema_version: version }] = defaults;
+    const policy = category === 'mobile_loader_policy'
+      ? { ...value, session_context: { bay: loader.bay } }
+      : value;
     stage('seed generated tenant policy ' + category);
-    policies[category] = await upsertPolicy(db, category, 'tenant', organizationId, value, version);
+    policies[category] = await upsertPolicy(db, category, 'tenant', organizationId, policy, version);
   }
 
   stage('seed generated proof handover mode');
@@ -116,7 +140,28 @@ async function seed(db, values, stage) {
   );
   assert.equal(modeCount, 1);
 
-  for (const [index, driver] of drivers.entries()) {
+  let rider;
+  if (browser) {
+    stage('seed generated rider role');
+    rider = await createFieldOpsAccount(service, 'Synthetic Rider');
+    await createUser(db, organizationId, rider.email, {
+      id: rider.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: rider.fullName,
+    });
+    const { rowCount: riderAssignments } = await db.query(
+      `WITH role AS (
+         INSERT INTO public.rbac_roles (organization_id, key, name)
+         VALUES ($1, 'rider', 'Rider')
+         RETURNING id
+       )
+       INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
+       SELECT $1, $2, id, $3 FROM role`,
+      [organizationId, rider.id, operatorUserId],
+    );
+    assert.equal(riderAssignments, 1);
+  }
+
+  const assignedDrivers = rider ? [...drivers, rider] : drivers;
+  for (const [index, driver] of assignedDrivers.entries()) {
     stage('create generated shipment');
     const input = { ...actors, driverUserId: driver.id, userId: operatorUserId, routeBranchId: branchId };
     const boxCount = index === 0 ? 2 : 1;
@@ -157,7 +202,7 @@ async function seed(db, values, stage) {
     const route = await seedRouteRunWorkflowForShipment(db, { ...input, shipmentId });
     const assignment = await assignRouteRunToDriver(db, { ...input, ...route });
     assert.equal(assignment.status, 'assigned');
-    if (index === 1) {
+    if (index > 0) {
       stage('prepare assigned proof delivery');
       await markRouteRunInProgress(db, { ...input, ...route, status: 'in_progress' });
     }
@@ -165,8 +210,18 @@ async function seed(db, values, stage) {
       shipmentId, trackingNumber, routeRunId: route.routeRunId, routeStopId: route.routeStopId,
       routeStopTaskId: route.routeStopTaskId, parcels,
     });
+    if (index > 0 && process.env.FIELDOPS_BROWSER_RECIPIENT_IDENTITY === '1') {
+      stage('configure generated recipient identity challenge');
+      const recipientOtp = String(randomInt(1000, 10_000));
+      const { rowCount } = await db.query(
+        "UPDATE public.route_stops SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb WHERE id = $1",
+        [route.routeStopId, { otp_required: true, otp_code: recipientOtp }],
+      );
+      assert.equal(rowCount, 1);
+      driver.recipientOtp = recipientOtp;
+    }
   }
-  stage('verify effective stop parcel scan policy for both drivers');
+  stage('verify effective stop parcel scan policy for each generated driver');
   for (const driver of drivers) {
     await setAuthContext(db, driver.id, { organization_id: organizationId });
     const { rows: [resolved] } = await db.query(
@@ -178,7 +233,8 @@ async function seed(db, values, stage) {
     assert.equal(resolved.settings_version_id, senderScan.settings_version_id);
     assert.deepEqual(resolved.value, scanPolicy);
   }
-  return { organizationId, branchId, operatorUserId, drivers, policies, handoverMode };
+  const [driverA, driverB, failedDeliveryDriver] = drivers;
+  return { organizationId, branchId, operatorUserId, drivers: [driverA, driverB], loader, policies, handoverMode, failedDeliveryDriver, rider };
 }
 
 async function onboardDrivers(db, { organizationId, drivers }, stage) {
@@ -268,18 +324,23 @@ async function attestation(db, mode, fixture) {
 
 async function main() {
   const [command, mode] = process.argv.slice(2);
-  const file = path.join(fixtureDirectory(), 'fieldops-fixture.json');
-  const values = connection();
-  process.env.DATABASE_URL = values.DATABASE_URL;
-  const { Client } = require('pg');
-  const db = new Client({ connectionString: values.DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000 });
+  const action = ['seed', 'onboard', 'attestation'].includes(command) ? command : 'command';
   let stage = 'connect to disposable fixture';
-  await db.connect();
+  let db;
   try {
+    const file = path.join(fixtureDirectory(), 'fieldops-fixture.json');
+    const values = connection();
+    process.env.DATABASE_URL = values.DATABASE_URL;
+    const { Client } = require('pg');
+    const client = new Client({ connectionString: values.DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000 });
+    await client.connect();
+    db = client;
+    stage = 'begin transaction';
     await db.query('BEGIN');
     if (command === 'seed') {
       assert(!fs.existsSync(file), 'FieldOps fixture already exists');
-      const fixture = await seed(db, values, value => { stage = value; });
+      assert(mode === undefined || mode === 'browser');
+      const fixture = await seed(db, values, value => { stage = value; }, mode === 'browser');
       stage = 'commit generated fixtures';
       await db.query('COMMIT');
       fs.writeFileSync(file, JSON.stringify(fixture), { mode: 0o600, flag: 'wx' });
@@ -290,13 +351,15 @@ async function main() {
           id, shipmentId, routeRunId, routeStopId, parcelIds: parcels.map(parcel => parcel.id),
         })),
       }));
-    } else if (command === 'onboard' && mode === undefined) {
-      stage = 'load generated drivers for onboarding';
-      const fixture = JSON.parse(fs.readFileSync(file, 'utf8'));
-      await onboardDrivers(db, fixture, value => { stage = value; });
+    } else if (command === 'onboard') {
+      stage = 'select generated drivers for onboarding';
+      assert(mode === undefined || mode === 'a' || mode === 'b');
+      const { organizationId, drivers } = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const selectedDrivers = mode === undefined ? drivers : [drivers[mode === 'a' ? 0 : 1]];
+      await onboardDrivers(db, { organizationId, drivers: selectedDrivers }, value => { stage = value; });
       stage = 'commit generated driver onboarding';
       await db.query('COMMIT');
-      console.log('FieldOps onboarding readback verified for both generated drivers.');
+      console.log(`FieldOps onboarding readback verified for ${selectedDrivers.length} generated driver(s).`);
     } else {
       stage = 'apply and read back tenant attestation policy';
       assert(command === 'attestation' && ['enforce', 'off'].includes(mode));
@@ -305,17 +368,18 @@ async function main() {
       console.log(`FieldOps tenant attestation: ${mode} for ${ingestRpcs.join(', ')}`);
     }
   } catch (error) {
-    const code = /^[A-Z0-9]{5}$/.test(error.code) ? ` (${error.code})` : '';
-    throw new Error(stage + ' failed' + code);
+    const cause = typeof error?.severity === 'string' && /^[A-Z0-9]{5}$/.test(error.code)
+      ? `SQLSTATE ${error.code}` : failureClass(error);
+    console.error(`FieldOps fixture: ${action}: ${stage} failed: ${cause}`);
+    process.exitCode = 1;
   } finally {
-    await db.end();
+    await db?.end();
   }
 }
 
+module.exports = { connection, fieldopsPolicyCategories, fixtureDirectory, reason };
+
 if (require.main === module) main().catch(error => {
-  console.error('FieldOps fixture: ' + (error.message.endsWith(' failed') || / failed \([A-Z0-9]{5}\)$/.test(error.message)
-    ? error.message : 'invalid disposable connection or fixture command'));
+  console.error('FieldOps fixture: cleanup failed: ' + failureClass(error));
   process.exitCode = 1;
 });
-
-module.exports = { connection, fieldopsPolicyCategories, fixtureDirectory, reason };

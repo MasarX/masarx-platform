@@ -35,12 +35,15 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           printf 'Tested commit: %s\n' "$GITHUB_SHA"
-          node scripts/ci-hosted/disposable-backend.cjs start
-      - name: Seed generated drivers and read back the tenant attestation policy
+          node scripts/ci-hosted/disposable-backend.cjs start --download-signer
+      - name: Seed and onboard generated drivers with verified attestation policy
+        env:
+          FIELDOPS_BROWSER_RECIPIENT_IDENTITY: '1'
         run: |
-          node scripts/ci-hosted/fieldops-fixture.cjs seed
+          node scripts/ci-hosted/fieldops-fixture.cjs seed browser
           node scripts/ci-hosted/fieldops-fixture.cjs attestation enforce
           node scripts/ci-hosted/fieldops-fixture.cjs attestation off
+          node scripts/ci-hosted/fieldops-fixture.cjs onboard
       - name: Export the FieldOps web app
         env:
           EXPO_NO_DOTENV: '1'
@@ -86,10 +89,106 @@ jobs:
         if: steps.chromium.outcome == 'success'
         env:
           FIELDOPS_HOSTED_JOURNEY: '1'
-          FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           node node_modules/@playwright/test/cli.js test -c playwright.fieldops.config.ts 2>&1 |
             sed -u -nE 's/^.*(FIELDOPS_CASE (auth|(desktop|phone)-(light|dark)) [a-z-]+ (PASS|FAIL|BLOCKED))$/\1/p'
+      - name: Run the Portal sender journeys
+        id: portal-journeys
+        timeout-minutes: 4
+        if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
+        env:
+          SWEEP_LOCALE: ar
+          SWEEP_PORTAL_JOURNEYS: '1'
+          FORCE_COLOR: '0'
+        run: |
+          set -a
+          source "$RUNNER_TEMP/disposable-backend/connection.env"
+          set +a
+          printf '::add-mask::%s\n' "$SUPABASE_ANON_KEY" "$SUPABASE_SERVICE_ROLE_KEY" "$DATABASE_URL" "$DATABASE_URL_DIRECT"
+          export E2E_SWEEP_CREDENTIALS_FILE="$RUNNER_TEMP/disposable-backend/portal-sender.json"
+          node scripts/ci-hosted/portal-sender-fixture.cjs
+          unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY
+          node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |
+            sed -u -nE \
+              -e '/^Running [0-9]+ tests? using [0-9]+ worker/p' \
+              -e '/^  [0-9]+ (passed|failed)( \([0-9.ms]+\))?$/p' \
+              -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/portal-tracking-[a-z-]+|EVIDENCE_FAILED\/[A-Z_]+)$/p'
+      - name: Upload Portal sender journey evidence
+        if: ${{ !cancelled() && (steps.portal-journeys.outcome == 'success' || steps.portal-journeys.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: portal-journeys-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/portal-journey-results/*/sender_user-portal-tracking-*.png
+            ${{ runner.temp }}/portal-journey-results/*/sender_user-portal-tracking-*.json
+            ${{ runner.temp }}/portal-journey-results/*/portal-tracking-failure.png
+            ${{ runner.temp }}/portal-journey-results/*/portal-tracking-failure.json
+          if-no-files-found: ${{ steps.portal-journeys.outcome == 'success' && 'error' || 'warn' }}
+          retention-days: 1
+          include-hidden-files: false
+      - name: Run the Portal sender shipment detail journey
+        id: portal-shipment-detail
+        if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
+        env:
+          SWEEP_LOCALE: ar
+          SWEEP_PORTAL_DETAIL: '1'
+          FORCE_COLOR: '0'
+        run: |
+          node scripts/ci-hosted/portal-shipment-detail-fixture.cjs
+          source "$RUNNER_TEMP/disposable-backend/connection.env"
+          printf '::add-mask::%s\n' "$SUPABASE_ANON_KEY"
+          export SUPABASE_URL SUPABASE_ANON_KEY
+          unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY
+          node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs --output="$RUNNER_TEMP/portal-shipment-detail-results" 2>&1 |
+            sed -u -nE \
+              -e '/^Running [0-9]+ tests? using [0-9]+ worker/p' \
+              -e '/^  [0-9]+ (passed|failed)( \([0-9.ms]+\))?$/p' \
+              -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/portal-detail-[a-z-]+)$/p'
+      - name: Upload Portal shipment detail evidence
+        if: ${{ !cancelled() && steps.portal-shipment-detail.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: portal-shipment-detail-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/portal-shipment-detail-results/*/*.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/*.json
+          if-no-files-found: error
+          retention-days: 1
+          include-hidden-files: false
+      - name: Build Console and Portal against the disposable backend
+        id: shipment_build
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        env:
+          NEXT_PUBLIC_AUTH_METHODS: password
+          NEXT_PUBLIC_LOCALE: en
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: |
+          source "$RUNNER_TEMP/disposable-backend/connection.env"
+          printf '::add-mask::%s\n' "$SUPABASE_ANON_KEY"
+          export NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_URL"
+          export NEXT_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+          unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY
+          npm run build --workspace @masarx/console --workspace @masarx/portal
+      - name: Exercise shipment changes
+        id: shipments
+        if: ${{ !cancelled() && steps.shipment_build.outcome == 'success' }}
+        env:
+          SHIPMENT_HOSTED_JOURNEY: '1'
+          E2E_ALLOW_MUTATIONS: '1'
+          E2E_MUTATION_ENV: dedicated
+          E2E_SUPABASE_SIGNIN_ATTEMPTS: '1'
+          NEXT_PUBLIC_AUTH_METHODS: password
+          NEXT_PUBLIC_LOCALE: en
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: |
+          set -a
+          source "$RUNNER_TEMP/disposable-backend/connection.env"
+          set +a
+          printf '::add-mask::%s\n' "$SUPABASE_ANON_KEY" "$SUPABASE_SERVICE_ROLE_KEY" "$DATABASE_URL"
+          export NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_URL"
+          export NEXT_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+          node node_modules/@playwright/test/cli.js test -c playwright.fieldops.config.ts
       - name: Dispose of the backend and generated data
         if: ${{ always() && steps.backend.outcome != 'skipped' }}
         run: node scripts/ci-hosted/disposable-backend.cjs stop
@@ -102,5 +201,23 @@ jobs:
             ${{ runner.temp }}/fieldops-journey-evidence/*.png
             ${{ runner.temp }}/fieldops-journey-evidence/*.json
           if-no-files-found: ${{ steps.journey.outcome == 'success' && 'error' || 'warn' }}
+          retention-days: 1
+          include-hidden-files: false
+      - name: Prepare credential-free failure evidence
+        id: shipment_evidence
+        if: ${{ !cancelled() && steps.shipments.outcome == 'failure' }}
+        run: |
+          evidence="$RUNNER_TEMP/shipment-browser-evidence"
+          mkdir -p "$evidence"
+          printf 'Tested commit: %s\nRun: %s/actions/runs/%s\n' \
+            "$GITHUB_SHA" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$evidence/context.txt"
+          python3 -I scripts/ci-hosted/shipment-browser-evidence.py "$RUNNER_TEMP/shipment-journey-results" "$evidence"
+      - name: Upload shipment failure evidence
+        if: ${{ !cancelled() && steps.shipment_evidence.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: shipment-browser-failures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shipment-browser-evidence
+          if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
