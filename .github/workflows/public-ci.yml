@@ -486,6 +486,7 @@ jobs:
       - name: Run subject
         timeout-minutes: 5
         if: steps.subject.outputs.present == 'true'
+        id: jest_gate
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs unit
       - *timing_report
       - name: Report frozen Edge lock cases
@@ -507,7 +508,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
-          name: unit-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ env.JEST_ARTIFACT_NAME }}
           path: |
             ci-reports/unit*.json
             ci-reports/jest-results.unit*.json
@@ -520,6 +521,7 @@ jobs:
         if: ${{ always() && !cancelled() }}
         env:
           JEST_ARTIFACT_URL: ${{ steps.jest_report.outputs.artifact-url }}
+          JEST_FAILURE_ROWS_REPORTED: ${{ steps.jest_gate.outputs.jest_failure_rows_reported }}
         run: node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE"
       - name: Report per-file Unit Jest results
         if: always()
@@ -531,6 +533,7 @@ jobs:
         shard: [1, 2]
     env:
       HOSTED_JEST_LANE: unit
+      JEST_ARTIFACT_NAME: unit-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
       JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
 
   ui:
@@ -566,6 +569,7 @@ jobs:
       - name: Run subject
         timeout-minutes: 4
         if: steps.jest.outputs.present == 'true'
+        id: jest_gate
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs ui
       - name: Run Console v2 Vitest
         timeout-minutes: 8
@@ -653,7 +657,7 @@ jobs:
         if: ${{ always() && env.UI_REQUESTED == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
-          name: ui-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ env.JEST_ARTIFACT_NAME }}
           path: |
             ci-reports/ui*.json
             ci-reports/jest-results.ui*.json
@@ -679,6 +683,7 @@ jobs:
           exit "$result"
     env:
       HOSTED_JEST_LANE: ui
+      JEST_ARTIFACT_NAME: ui-summary-${{ github.run_id }}-${{ github.run_attempt }}
       FULL_CI: *full_ci
       UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
 

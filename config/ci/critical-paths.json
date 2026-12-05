@@ -118,6 +118,7 @@
       "scripts/ops/workspace/supabase-api.js",
       "scripts/ops/workspace/supabase-config-overlay-admission.js",
       "scripts/utils/pg-candidates.js",
+      "scripts/utils/supabase-pooler.js",
       "scripts/utils/pg-hostaddr.js",
       "scripts/utils/supabase-storage.js",
       "supabase/functions/**",
