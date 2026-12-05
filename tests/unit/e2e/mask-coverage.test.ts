@@ -64,3 +64,18 @@ test("a full-page capture treats every target as in view", () => {
   expect(check(target(2000), true)).toBeNull();
   expect(check(target(50), true)).toBe("MASK_COVERED");
 });
+
+test("a rounded target insets corner hit-tests past its border radius", () => {
+  const rounded = target(100, 40);
+  (page.window as Record<string, unknown>).getComputedStyle = () => ({
+    borderTopLeftRadius: "8px",
+    borderTopRightRadius: "8px",
+    borderBottomLeftRadius: "8px",
+    borderBottomRightRadius: "8px",
+  });
+  // Only return the element when hit-tested at least 4 px inside the 8 px rounded corners.
+  (page.document as { elementFromPoint: jest.Mock }).elementFromPoint.mockImplementation((x: number, y: number) => (
+    x >= 20 && x <= 212 && y >= 104 && y <= 136 ? rounded : header
+  ));
+  expect(check(rounded)).toBeNull();
+});

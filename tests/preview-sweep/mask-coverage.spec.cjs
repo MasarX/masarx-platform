@@ -14,6 +14,11 @@ test.describe('capture masks must be fully visible and uncovered', () => {
     await assertMasksUncovered(page.locator('#m'));
   });
 
+  test('a rounded mask fully on screen passes without false-positive corner cover', async ({ page }) => {
+    await page.setContent(shell('<div id="m" style="margin:12px;height:60px;border-radius:8px;background:#eef">sender@example.invalid</div>'));
+    await assertMasksUncovered(page.locator('#m'));
+  });
+
   test('a mask scrolled under the sticky header fails', async ({ page }) => {
     await page.setContent(shell('<p id="m" style="margin:0;height:20px">id</p><div style="height:3000px"></div>'));
     await page.evaluate(() => window.scrollTo(0, 50));
