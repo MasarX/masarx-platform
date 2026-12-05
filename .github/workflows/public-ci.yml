@@ -318,12 +318,16 @@ jobs:
           # A missing base helper leaves the full graph enabled during rollout.
           if ! base="$(git rev-parse --verify 'HEAD^1^{commit}')" ||
              [[ "$(git ls-tree "$base" -- scripts/ci-hosted/changes.cjs)" != '100644 blob '* ]] ||
-             ! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs" ||
-             ! gates="$(node "$RUNNER_TEMP/changes.cjs" "$base")"; then
+             ! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"; then
             printf '%s\n' 'Affected selection unavailable; running all light checks.'
             exit 0
           fi
-          printf '%s\n' "$gates" >> "$GITHUB_OUTPUT"
+          if gates="$(node "$RUNNER_TEMP/changes.cjs" "$base")"; then
+            printf '%s\n' "$gates" >> "$GITHUB_OUTPUT"
+          else
+            printf 'Affected selector failed (exit %s); running all light checks. See the step log for the error.\n' "$?" |
+              tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - *timing_work
       - name: Migrations are append-only
         timeout-minutes: 1
@@ -435,6 +439,9 @@ jobs:
           git cat-file -e "${LOCAL_GATE_BASE_SHA}^{commit}"
           printf 'Lint base: %s\n' "$LOCAL_GATE_BASE_SHA"
           printf 'LOCAL_GATE_BASE_SHA=%s\n' "$LOCAL_GATE_BASE_SHA" >> "$GITHUB_ENV"
+      - name: Check changed-line whitespace
+        if: github.event_name == 'pull_request'
+        run: git diff --check "$LOCAL_GATE_BASE_SHA" HEAD --
       - name: Detect subject
         id: subject
         run: node scripts/ci-hosted/tasks.cjs detect lint
@@ -458,6 +465,17 @@ jobs:
         if: steps.subject.outputs.present == 'true'
         uses: ./.github/actions/ci-workspace-dependencies
       - *timing_work
+      - name: Check changed Console V2 formatting
+        if: github.event_name == 'pull_request'
+        run: |
+          git diff --name-only --no-renames --diff-filter=AMT -z "$LOCAL_GATE_BASE_SHA" HEAD -- \
+            ':(glob)apps/console-v2/src/**/*.ts' ':(glob)apps/console-v2/src/**/*.tsx' \
+            ':(glob)apps/console-v2/src/**/*.css' ':(glob)apps/console-v2/src/**/*.json' \
+            > "$RUNNER_TEMP/console-v2-format-paths"
+          mapfile -d '' -t files < "$RUNNER_TEMP/console-v2-format-paths"
+          if ((${#files[@]})); then
+            node node_modules/prettier/bin/prettier.cjs --check -- "${files[@]}"
+          fi
       - name: Require CI coverage or an active quarantine for every test suite
         run: node scripts/ci-hosted/suite-coverage.cjs
       - name: Reject new raw runtime logs
