@@ -9,7 +9,10 @@ CREATE EXTENSION IF NOT EXISTS pgtap;
 
 SELECT plan(26);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_user UUID := gen_random_uuid();
@@ -88,9 +91,9 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_created.task_id::text, v_created_2.task_id::text, 'create_task_v1 idempotency returns same task_id');
-  PERFORM is(v_created.task_event_id::text, v_created_2.task_event_id::text, 'create_task_v1 idempotency returns same task_event_id');
-  PERFORM is(
+  RETURN NEXT is(v_created.task_id::text, v_created_2.task_id::text, 'create_task_v1 idempotency returns same task_id');
+  RETURN NEXT is(v_created.task_event_id::text, v_created_2.task_event_id::text, 'create_task_v1 idempotency returns same task_event_id');
+  RETURN NEXT is(
     (SELECT COUNT(*)::INT FROM public.tasks WHERE organization_id = v_org AND idempotency_key = 'pgtap-create-1'),
     1,
     'create_task_v1 does not duplicate tasks for same idempotency_key'
@@ -116,8 +119,8 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_assigned.task_event_id::text, v_assigned_2.task_event_id::text, 'assign_task_v1 idempotency returns same task_event_id');
-  PERFORM is((SELECT version FROM public.tasks WHERE id = v_created.task_id)::INT, 2, 'assign_task_v1 idempotency increments version once');
+  RETURN NEXT is(v_assigned.task_event_id::text, v_assigned_2.task_event_id::text, 'assign_task_v1 idempotency returns same task_event_id');
+  RETURN NEXT is((SELECT version FROM public.tasks WHERE id = v_created.task_id)::INT, 2, 'assign_task_v1 idempotency increments version once');
 
   SELECT *
     INTO v_ops_session
@@ -127,7 +130,7 @@ BEGIN
     ))
    LIMIT 1;
 
-  PERFORM ok(v_ops_session.ops_session_id IS NOT NULL, 'open_ops_session_v1 creates an ops session (driver_shift)');
+  RETURN NEXT ok(v_ops_session.ops_session_id IS NOT NULL, 'open_ops_session_v1 creates an ops session (driver_shift)');
 
   SELECT *
     INTO v_done
@@ -151,35 +154,35 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_done.task_event_id::text, v_done_2.task_event_id::text, 'transition_task_v1 idempotency returns same task_event_id');
-  PERFORM is((SELECT status FROM public.tasks WHERE id = v_created.task_id), 'completed', 'transition_task_v1 updates projection status');
+  RETURN NEXT is(v_done.task_event_id::text, v_done_2.task_event_id::text, 'transition_task_v1 idempotency returns same task_event_id');
+  RETURN NEXT is((SELECT status FROM public.tasks WHERE id = v_created.task_id), 'completed', 'transition_task_v1 updates projection status');
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT ops_session_id::text FROM public.task_events WHERE id = v_done.task_event_id),
     v_ops_session.ops_session_id::text,
     'transition_task_v1 stores ops_session_id on task_events'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT status FROM public.tasks WHERE id = v_created.task_id),
     (SELECT to_status FROM public.task_events WHERE task_id = v_created.task_id ORDER BY task_version DESC LIMIT 1),
     'projection status matches latest event to_status'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT version FROM public.tasks WHERE id = v_created.task_id)::INT,
     (SELECT MAX(task_version)::INT FROM public.task_events WHERE task_id = v_created.task_id),
     'tasks.version matches max(task_events.task_version)'
   );
 
-  PERFORM is((SELECT COUNT(*)::INT FROM public.task_events WHERE task_id = v_created.task_id), 3, 'task_events has expected count');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM public.task_events WHERE task_id = v_created.task_id), 3, 'task_events has expected count');
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.task_events WHERE task_id = v_created.task_id AND decision_log_id IS NOT NULL) = 3,
     'task_events rows link to decision_log_id'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT settings_resolution_id IS NOT NULL FROM public.task_events WHERE id = v_created.task_event_id),
     'create event records settings_resolution_id'
   );
@@ -203,13 +206,13 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM ok(v_sys_task.task_id IS NOT NULL, 'create_task_system_v1 creates a task for service role');
-  PERFORM is(
+  RETURN NEXT ok(v_sys_task.task_id IS NOT NULL, 'create_task_system_v1 creates a task for service role');
+  RETURN NEXT is(
     (SELECT COUNT(*)::INT FROM public.task_types WHERE organization_id = v_org AND key = 'route_stop_execute'),
     1,
     'create_task_system_v1 auto-provisions task_type from task_type_catalog when missing'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT tt.key FROM public.tasks t JOIN public.task_types tt ON tt.id = t.task_type_id WHERE t.id = v_sys_task.task_id),
     'route_stop_execute',
     'created task uses the auto-provisioned task_type'
@@ -229,15 +232,15 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM ok(v_sys_followup_task.task_id IS NOT NULL, 'create_task_system_v1 creates a dispatch follow-up task');
-  PERFORM is(
+  RETURN NEXT ok(v_sys_followup_task.task_id IS NOT NULL, 'create_task_system_v1 creates a dispatch follow-up task');
+  RETURN NEXT is(
     (SELECT COALESCE(t.metadata->'assignment_defaults'->>'queue_key', '')
        FROM public.tasks t
       WHERE t.id = v_sys_followup_task.task_id),
     'dispatch',
     'create_task_system_v1 persists inherited assignment_defaults.queue_key on task metadata'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT NULLIF(t.metadata->'assignment_defaults'->>'sla_minutes', '')::int
        FROM public.tasks t
       WHERE t.id = v_sys_followup_task.task_id),
@@ -259,8 +262,8 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_sys_task.task_id::text, v_sys_task_2.task_id::text, 'create_task_system_v1 idempotency returns same task_id');
-  PERFORM is(
+  RETURN NEXT is(v_sys_task.task_id::text, v_sys_task_2.task_id::text, 'create_task_system_v1 idempotency returns same task_id');
+  RETURN NEXT is(
     (SELECT COUNT(*)::INT FROM public.task_types WHERE organization_id = v_org AND key = 'route_stop_execute'),
     1,
     'auto-provisioning is idempotent (task_types not duplicated)'
@@ -332,11 +335,11 @@ BEGIN
 
   EXECUTE 'SET LOCAL ROLE postgres';
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_sys_followup_task_scoped.task_id IS NOT NULL,
     'create_task_system_v1 creates a task when tenant-scoped task_type_catalog defaults are stale'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT default_queue_key
        FROM public.task_types
       WHERE organization_id = v_org_scoped_catalog
@@ -344,7 +347,7 @@ BEGIN
     'dispatch',
     'create_task_system_v1 repairs stale task_type default_queue_key from broader catalog defaults'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT COALESCE(metadata->'assignment_defaults'->>'queue_key', '')
        FROM public.task_types
       WHERE organization_id = v_org_scoped_catalog
@@ -352,14 +355,17 @@ BEGIN
     'dispatch',
     'create_task_system_v1 repairs stale task_type assignment_defaults.queue_key from broader catalog defaults'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT queue_key
        FROM public.tasks
       WHERE id = v_sys_followup_task_scoped.task_id),
     'dispatch',
     'create_task_system_v1 uses repaired queue defaults after scoped catalog drift'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 

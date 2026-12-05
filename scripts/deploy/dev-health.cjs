@@ -117,6 +117,20 @@ async function activeWorkerVersion(cf) {
   throw new Error('Expected one active Worker version');
 }
 
+function isWorkerId(value) {
+  return typeof value === 'string' && workerVersion.test(value);
+}
+
+async function readWorkerDeploymentVersion(cf, deploymentId) {
+  if (!isWorkerId(deploymentId)) return null;
+  const deployment = await cf('/deployments/' + deploymentId);
+  const versions = deployment?.versions;
+  const version = versions?.[0];
+  if (deployment?.id !== deploymentId || !Array.isArray(versions) || versions.length !== 1 ||
+      version?.percentage !== 100 || !isWorkerId(version.version_id)) return null;
+  return version.version_id;
+}
+
 async function workerCrons(cf) {
   const { schedules } = await cf('/schedules');
   if (!Array.isArray(schedules) || schedules.some(schedule => typeof schedule?.cron !== 'string' || !schedule.cron.trim())) {
@@ -163,8 +177,12 @@ async function restoreWorker({ previous, candidate, tag, previousCrons }, cf) {
   }
   if (active === previous) return schedulesRestored ? 'restored' : 'unchanged';
   if (!workerVersion.test(previous)) throw new Error('No previous Worker version to restore');
-  await cf('/deployments', { strategy: 'percentage', versions: [{ version_id: previous, percentage: 100 }] });
-  if (await activeWorkerVersion(cf) !== previous) throw new Error('Could not confirm the restored Worker version');
+  const deployment = await cf('/deployments', {
+    strategy: 'percentage', versions: [{ version_id: previous, percentage: 100 }],
+  });
+  if (await readWorkerDeploymentVersion(cf, deployment?.id) !== previous) {
+    throw new Error('Could not confirm the restored Worker version');
+  }
   return 'restored';
 }
 
@@ -287,4 +305,7 @@ if (require.main === module) main().catch(() => {
   process.exitCode = 1;
 });
 
-module.exports = { activeWorkerVersion, checkHealth, readPublication, recordPublication, restoreWorker, runHealth };
+module.exports = {
+  activeWorkerVersion, checkHealth, isWorkerId, readPublication, readWorkerDeploymentVersion,
+  recordPublication, restoreWorker, runHealth,
+};

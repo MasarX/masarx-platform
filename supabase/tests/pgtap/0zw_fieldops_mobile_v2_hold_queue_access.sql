@@ -102,7 +102,10 @@ SELECT ok(
   'active access policy warehouse_operator loader role includes hold read/write'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org_id UUID := gen_random_uuid();
   v_driver_id UUID := gen_random_uuid();
@@ -190,19 +193,19 @@ BEGIN
   );
   PERFORM set_config('request.jwt.claim.sub', v_driver_id::text, TRUE);
 
-  PERFORM ok(
+  RETURN NEXT ok(
     public.user_has_capability_v1('hold.read', 'tenant', v_org_id),
     'fieldops money driver has hold.read through access policy'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     public.user_has_capability_v1('hold.write', 'tenant', v_org_id),
     'fieldops money driver has hold.write through access policy'
   );
 
   SELECT public.ui_navigation_v1('mobile') INTO v_nav;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM jsonb_array_elements(COALESCE(v_nav->'sections', '[]'::jsonb)) section,
@@ -214,7 +217,7 @@ BEGIN
     'ui_navigation returns enabled Mobile V2 Hold Queue for fieldops money driver'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (
       SELECT item->'disabled_reason' IS NULL
         FROM jsonb_array_elements(COALESCE(v_nav->'sections', '[]'::jsonb)) section,
@@ -227,7 +230,10 @@ BEGIN
 
   PERFORM set_config('request.jwt.claims', '', TRUE);
   PERFORM set_config('request.jwt.claim.sub', '', TRUE);
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -40,7 +40,10 @@ SELECT ok(
   'authenticated still cannot directly execute service target-label RPC'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '93000000-0000-4000-8000-00000000aa01'::uuid;
   v_branch UUID := '93000000-0000-4000-8000-00000000aa02'::uuid;
@@ -88,9 +91,9 @@ BEGIN
 
   EXECUTE 'RESET ROLE';
 
-  PERFORM ok((v_result ->> 'ok')::boolean, 'ops user can enqueue route target label through api wrapper');
-  PERFORM is(v_result ->> 'target_type', 'route_run', 'api wrapper normalizes route target type');
-  PERFORM ok(
+  RETURN NEXT ok((v_result ->> 'ok')::boolean, 'ops user can enqueue route target label through api wrapper');
+  RETURN NEXT is(v_result ->> 'target_type', 'route_run', 'api wrapper normalizes route target type');
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
       FROM public.label_jobs
@@ -108,14 +111,14 @@ BEGIN
     INTO v_lease_status
     FROM public.lease_label_job(NULL::uuid, 60, (v_result ->> 'label_job_id')::uuid) leased;
 
-  PERFORM is(v_lease_status, 'in_progress', 'renderer lease accepts target-neutral route label job without client_id');
+  RETURN NEXT is(v_lease_status, 'in_progress', 'renderer lease accepts target-neutral route label job without client_id');
 
   PERFORM set_config('request.jwt.claim.sub', v_client_user::text, true);
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
   PERFORM set_config('request.jwt.claims', json_build_object('sub', v_client_user::text, 'role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $q$SELECT api.ui_request_label_generation_target_v1(%L::jsonb)$q$,
       jsonb_build_object(
@@ -132,7 +135,10 @@ BEGIN
   );
 
   EXECUTE 'RESET ROLE';
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT finish();
 ROLLBACK;

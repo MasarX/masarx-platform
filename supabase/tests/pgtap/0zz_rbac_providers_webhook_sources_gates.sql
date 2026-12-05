@@ -24,7 +24,10 @@ SELECT ok(has_table_privilege('authenticated', 'public.webhook_sources', 'INSERT
 SELECT ok(has_table_privilege('authenticated', 'public.webhook_sources', 'UPDATE'), 'authenticated can UPDATE webhook_sources (privilege exists)');
 SELECT ok(has_table_privilege('authenticated', 'public.webhook_sources', 'DELETE'), 'authenticated can DELETE webhook_sources (privilege exists)');
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '0cd00000-0000-0000-0000-000000000001'::uuid;
   v_user UUID := '0cd00000-0000-0000-0000-000000000101'::uuid;
@@ -67,17 +70,17 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user::text, TRUE);
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, TRUE);
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.providers WHERE organization_id = v_org) = 0,
     'RBAC: without agreements.read cannot read providers'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.webhook_sources WHERE organization_id = v_org) = 0,
     'RBAC: without agreements.read cannot read webhook_sources'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.providers (id, organization_id, name, provider_type, enabled, priority_rank)
       VALUES (%L::uuid, %L::uuid, 'provider-2', 'webhook', TRUE, 100)
@@ -86,7 +89,7 @@ BEGIN
     'new row violates row-level security policy for table "providers"'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.webhook_sources (id, organization_id, source_identifier, name, provider_type, auth_token, mapping_config_id, enabled)
       VALUES (%L::uuid, %L::uuid, %L, 'Source 2', 'async_3pl', %L, %L::uuid, TRUE)
@@ -108,30 +111,33 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user::text, TRUE);
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, TRUE);
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.providers WHERE id = v_provider1) = 1,
     'RBAC: agreements_admin can read providers'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.webhook_sources WHERE id = v_source1) = 1,
     'RBAC: agreements_admin can read webhook_sources'
   );
 
   INSERT INTO public.providers (id, organization_id, name, provider_type, enabled, priority_rank)
   VALUES (v_provider2, v_org, 'provider-2', 'webhook', TRUE, 100);
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.providers WHERE id = v_provider2) = 1,
     'RBAC: agreements_admin can write providers'
   );
 
   INSERT INTO public.webhook_sources (id, organization_id, source_identifier, name, provider_type, auth_token, mapping_config_id, enabled)
   VALUES (v_source2, v_org, 'source-2-' || left(v_source2::text, 8), 'Source 2', 'async_3pl', 'token-2-' || left(v_source2::text, 8), v_mapping, TRUE);
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.webhook_sources WHERE id = v_source2) = 1,
     'RBAC: agreements_admin can write webhook_sources'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT finish();
 ROLLBACK;

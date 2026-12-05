@@ -30,6 +30,18 @@ function select(files, event = 'pull_request') {
   return affected;
 }
 
+function selectConsoleV2Vitest(files, event = 'pull_request') {
+  if (!files || event !== 'pull_request') return true;
+  // Keep the exclusion limited to the path classes in the measured FieldOps diff.
+  const isolatedPaths = [
+    /^apps\/fieldops\/src\/.+\.tsx?$/,
+    /^tests\/unit\/fieldops\/[^/]+\.test\.tsx?$/,
+    /^DESIGN\.md$/,
+  ];
+  return files.some(file => sharedInputs.some(pattern => pattern.test(file))
+    || !isolatedPaths.some(pattern => pattern.test(file)));
+}
+
 function changedPaths(base, read = execFileSync) {
   if (!/^[a-f0-9]{40}$/.test(base || '')) throw new Error('Invalid change-selection base');
   const raw = read('git', ['diff', '--no-renames', '--name-only', '-z', base, 'HEAD', '--'], {
@@ -44,8 +56,10 @@ if (require.main === module) {
   let files;
   try { files = changedPaths(process.argv[2]); }
   catch { console.error('Changed paths unavailable; running all light checks.'); }
-  for (const [gate, enabled] of Object.entries(select(files, process.env.GITHUB_EVENT_NAME))) {
+  const event = process.env.GITHUB_EVENT_NAME;
+  const selected = { ...select(files, event), console_v2_vitest: selectConsoleV2Vitest(files, event) };
+  for (const [gate, enabled] of Object.entries(selected)) {
     console.log(`${gate}=${enabled}`);
   }
 }
-module.exports = { changedPaths, select };
+module.exports = { changedPaths, select, selectConsoleV2Vitest };

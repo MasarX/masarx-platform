@@ -7,7 +7,10 @@ BEGIN;
 
 SELECT plan(16);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org1 UUID := gen_random_uuid();
   v_org2 UUID := gen_random_uuid();
@@ -87,18 +90,18 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user1::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM is((SELECT COUNT(*)::INT FROM organizations WHERE id = v_org1), 1, 'user1 sees own organization');
-  PERFORM is((SELECT COUNT(*)::INT FROM organizations WHERE id = v_org2), 0, 'user1 cannot see other organization');
-  PERFORM is((SELECT COUNT(*)::INT FROM clients WHERE id = v_client1), 1, 'user1 sees own client');
-  PERFORM is((SELECT COUNT(*)::INT FROM clients WHERE id = v_client2), 0, 'user1 cannot see other client');
-  PERFORM is((SELECT COUNT(*)::INT FROM recipients WHERE id = v_recipient1), 1, 'user1 sees own recipient');
-  PERFORM is((SELECT COUNT(*)::INT FROM recipients WHERE id = v_recipient2), 0, 'user1 cannot see other recipient');
-  PERFORM is((SELECT COUNT(*)::INT FROM addresses WHERE id = v_address1), 1, 'user1 sees own address');
-  PERFORM is((SELECT COUNT(*)::INT FROM addresses WHERE id = v_address2), 0, 'user1 cannot see other address');
-  PERFORM is((SELECT COUNT(*)::INT FROM shipments WHERE id = v_shipment1), 1, 'user1 sees own shipment');
-  PERFORM is((SELECT COUNT(*)::INT FROM shipments WHERE id = v_shipment2), 0, 'user1 cannot see other shipment');
-  PERFORM is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id = v_shipment1), 1, 'user1 sees own shipment actions');
-  PERFORM is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id = v_shipment2), 0, 'user1 cannot see other shipment actions');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM organizations WHERE id = v_org1), 1, 'user1 sees own organization');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM organizations WHERE id = v_org2), 0, 'user1 cannot see other organization');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM clients WHERE id = v_client1), 1, 'user1 sees own client');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM clients WHERE id = v_client2), 0, 'user1 cannot see other client');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM recipients WHERE id = v_recipient1), 1, 'user1 sees own recipient');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM recipients WHERE id = v_recipient2), 0, 'user1 cannot see other recipient');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM addresses WHERE id = v_address1), 1, 'user1 sees own address');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM addresses WHERE id = v_address2), 0, 'user1 cannot see other address');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM shipments WHERE id = v_shipment1), 1, 'user1 sees own shipment');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM shipments WHERE id = v_shipment2), 0, 'user1 cannot see other shipment');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id = v_shipment1), 1, 'user1 sees own shipment actions');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id = v_shipment2), 0, 'user1 cannot see other shipment actions');
 
   EXECUTE 'RESET ROLE';
 
@@ -106,13 +109,16 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user2::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM is((SELECT COUNT(*)::INT FROM organizations WHERE id = v_org2), 1, 'user2 sees own organization');
-  PERFORM is((SELECT COUNT(*)::INT FROM organizations WHERE id = v_org1), 0, 'user2 cannot see other organization');
-  PERFORM is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id = v_shipment2), 1, 'user2 sees own shipment actions');
-  PERFORM is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id = v_shipment1), 0, 'user2 cannot see other shipment actions');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM organizations WHERE id = v_org2), 1, 'user2 sees own organization');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM organizations WHERE id = v_org1), 0, 'user2 cannot see other organization');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id = v_shipment2), 1, 'user2 sees own shipment actions');
+  RETURN NEXT is((SELECT COUNT(*)::INT FROM shipment_actions WHERE shipment_id = v_shipment1), 0, 'user2 cannot see other shipment actions');
 
   EXECUTE 'RESET ROLE';
-END$$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 

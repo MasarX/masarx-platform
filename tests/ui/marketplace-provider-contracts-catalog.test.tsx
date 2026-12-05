@@ -2,6 +2,10 @@ import * as React from 'react';
 import { fireEvent, screen } from '@testing-library/react';
 import { unwrapMessagesImport } from '@masarx/config';
 import { createUiServerClient } from '@masarx/api/server';
+import PortalContractRoomPage from '../../apps/portal/app/marketplace/contracts/[id]/page';
+import PortalContractsPage from '../../apps/portal/app/marketplace/contracts/page';
+import PortalProviderPage from '../../apps/portal/app/marketplace/provider/page';
+import PortalSettlementsPage from '../../apps/portal/app/marketplace/settlements/page';
 import * as enRaw from '../../packages/config/messages/en.json';
 import * as arRaw from '../../packages/config/messages/ar.json';
 import * as consoleArRaw from '../../apps/console/messages/ar.json';
@@ -27,7 +31,26 @@ jest.mock('react', () => {
   return { ...actual, useActionState: () => [formState, '/submit', mockPending] };
 });
 jest.mock('next/cache', () => ({ revalidatePath: jest.fn() }));
-jest.mock('next/navigation', () => ({ useRouter: () => ({ refresh: jest.fn() }) }));
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh: jest.fn(), replace: jest.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+jest.mock('../../apps/portal/app/app-context', () => ({
+  withPortalConfig:
+    (renderPage: (context: object, props: object) => unknown) =>
+    async (props: { params: Promise<unknown>; searchParams: Promise<unknown> }) =>
+      renderPage({ appKey: 'portal', appBasePath: '/portal' }, {
+        params: await props.params,
+        searchParams: await props.searchParams,
+      }),
+}));
+jest.mock('@masarx/ui', () => ({
+  ...jest.requireActual('../../packages/ui/src/i18n'),
+  ...jest.requireActual('../../packages/ui/src/loading-state'),
+  ...jest.requireActual('../../packages/ui/src/marketplace-provider-workboard-page'),
+  ...jest.requireActual('../../packages/ui/src/marketplace-contract-room-page'),
+  ...jest.requireActual('../../packages/ui/src/resource-page'),
+}));
 jest.mock('@masarx/api/server', () => ({ createUiServerClient: jest.fn() }));
 jest.mock('../../packages/ui/src/reporting', () => ({
   ...jest.requireActual('../../packages/ui/src/reporting'),
@@ -75,6 +98,75 @@ beforeEach(() => {
   actionForms.length = 0;
   (createUiServerClient as jest.Mock).mockReturnValue(client);
   client.listLookupValues.mockResolvedValue([]);
+});
+
+type ServerElement<Result> = React.ReactElement<
+  Record<string, unknown>,
+  (props: Record<string, unknown>) => Result
+>;
+type PortalPageElement = ServerElement<
+  React.ReactElement<{ children: ServerElement<Promise<React.ReactElement>> }>
+>;
+
+describe('Portal marketplace page roots', () => {
+  beforeEach(() => {
+    client.marketplaceProviderWorkboard.mockResolvedValue({});
+    client.marketplaceContractRoom.mockResolvedValue({
+      ok: true,
+      contract: { id: 'contract-1', terms: {} },
+    });
+    (createUiServerClient as jest.Mock).mockReturnValue({
+      ...client,
+      readRegistry: async () => ({
+        resources: ['marketplace_contracts', 'marketplace_settlement_batches'].map((key) => ({
+          key,
+          id_column: 'id',
+          columns: [{ key: 'id' }],
+          capability_read: 'marketplace_contracts.read',
+        })),
+      }),
+      me: async () => ({ capabilities: ['marketplace_contracts.read'] }),
+      settingsPreview: async () => ({ value: {} }),
+      filterOperators: async () => [],
+      tableViews: async () => ({ views: [] }),
+      commandRegistry: async () => ({ commands: [] }),
+      listResource: async () => ({ items: [], total: 0, offset: 0, keys: ['id'] }),
+    });
+  });
+
+  test.each([
+    ['portal-marketplace-provider-workboard-ready', PortalProviderPage],
+    ['portal-marketplace-contracts-ready', PortalContractsPage],
+    ['portal-marketplace-contract-room-ready', PortalContractRoomPage],
+    ['portal-marketplace-settlements-ready', PortalSettlementsPage],
+  ] as const)('renders %s visibly', async (testId, page) => {
+    const route = await page({
+      params: Promise.resolve({ id: 'contract-1' }),
+      searchParams: Promise.resolve({}),
+    }) as PortalPageElement;
+    // Resolve the server component before rendering the Portal wrapper in jsdom.
+    const wrapper = route.type(route.props);
+    const content = wrapper.props.children;
+    renderWithIntl(React.cloneElement(wrapper, undefined, await content.type(content.props)));
+
+    const root = screen.getByTestId(testId);
+    expect(root).toBeInTheDocument();
+    expect(root).toBeVisible();
+  });
+
+  test('the unavailable Portal contract room has no ready root', async () => {
+    client.marketplaceContractRoom.mockResolvedValueOnce({ ok: false });
+    const route = await PortalContractRoomPage({
+      params: Promise.resolve({ id: 'contract-1' }),
+      searchParams: Promise.resolve({}),
+    }) as PortalPageElement;
+    const wrapper = route.type(route.props);
+    const content = wrapper.props.children;
+    renderWithIntl(React.cloneElement(wrapper, undefined, await content.type(content.props)));
+
+    expect(screen.queryByTestId('portal-marketplace-contract-room-ready')).not.toBeInTheDocument();
+    expect(screen.getByTestId('portal-marketplace-contract-room-unavailable')).toBeVisible();
+  });
 });
 
 const locales = [
