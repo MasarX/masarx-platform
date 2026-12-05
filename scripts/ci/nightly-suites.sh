@@ -102,6 +102,8 @@ create_fixture_network() {
 
 start_local_stack() {
   local settings setting project
+  # The isolated npm environment disables lifecycle hooks that copy shared Edge modules.
+  npm run edge:sync-shared || return
   stack=$(mktemp -d) || return 1
   project=$(node scripts/ci/nightly-local.cjs prepare "$stack") || return 1
   node scripts/ci/nightly-local.cjs network "$network" || return 1
@@ -161,6 +163,13 @@ if [[ $hosted == 1 ]]; then
     --runTestsByPath tests/unit/ops/nightly-calendar-properties.test.js || :
   if ! run_suite 'Disposable loopback fixture network' error '' create_fixture_network; then exit 1; fi
 else
+edge_lock_env="$NIGHTLY_JOB/edge-lock.env"
+if ! run_suite 'Frozen Edge lock fixture' error '' env \
+  RUNNER_TEMP="$NIGHTLY_JOB/tmp" GITHUB_ENV="$edge_lock_env" \
+  bash scripts/edge/prepare-frozen-lock-fixture.sh; then exit 1; fi
+IFS= read -r edge_lock_setting < "$edge_lock_env"
+export "$edge_lock_setting"
+
 # nightly-covers: test:unit test:ui test:ui:fieldops
 run_suite 'Jest unit' red ci-reports/jest-results.unit.json node scripts/ci-hosted/jest.cjs unit || :
 run_suite 'Jest UI' red ci-reports/jest-results.ui.json node scripts/ci-hosted/jest.cjs ui || :
@@ -239,7 +248,9 @@ if run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
   run_browser 'Console V2 visual' console-v2-visual console_v2 true test:visual -- || :
   if [[ $hosted != 1 ]]; then
     if run_suite 'Landing build' error '' node scripts/ci-hosted/tasks.cjs build landing; then
-      run_browser 'Landing E2E' landing npm exec --offline -- playwright test -c scripts/ci-hosted/playwright.landing.config.cjs || :
+      landing_report=ci-reports/landing.json
+      PLAYWRIGHT_JSON_OUTPUT_NAME="$PWD/$landing_report" run_suite 'Landing E2E' red "$landing_report" \
+        npm exec --offline -- playwright test -c scripts/ci-hosted/playwright.landing.config.cjs --forbid-only --retries=0 || :
     fi
   fi
 fi

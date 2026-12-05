@@ -4,7 +4,10 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(3);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_user UUID := gen_random_uuid();
@@ -67,13 +70,15 @@ BEGIN
     FROM public.resolve_settings_scope_context_v1('tenant', NULL)
     LIMIT 1;
 
-  PERFORM is(v_scope_type, 'tenant', 'tenant scope type preserved');
-  PERFORM is(v_scope_id, v_org, 'tenant scope_id defaults to org id');
-  PERFORM is(v_org_id, v_org, 'organization_id resolves from tenant scope');
+  RETURN NEXT is(v_scope_type, 'tenant', 'tenant scope type preserved');
+  RETURN NEXT is(v_scope_id, v_org, 'tenant scope_id defaults to org id');
+  RETURN NEXT is(v_org_id, v_org, 'organization_id resolves from tenant scope');
 
   EXECUTE 'RESET ROLE';
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

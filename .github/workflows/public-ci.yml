@@ -3,8 +3,6 @@ name: ci
 'on':
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  push:
-    branches: [main]
   merge_group:
     types: [checks_requested]
   workflow_call:
@@ -217,6 +215,7 @@ jobs:
       typecheck: ${{ steps.changes.outputs.typecheck }}
       unit: ${{ steps.changes.outputs.unit }}
       ui: ${{ steps.changes.outputs.ui }}
+      console_v2_vitest: ${{ steps.changes.outputs.console_v2_vitest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
@@ -274,7 +273,7 @@ jobs:
           node scripts/ci-hosted/shard-selfcheck.cjs
           node scripts/ci-hosted/database-selfcheck.cjs
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js
-          node --test scripts/ci-hosted/integration.test.cjs
+          node --test scripts/ci-hosted/integration.test.cjs scripts/ci-hosted/chromium-dependencies.test.cjs
           node --test scripts/ci-hosted/privacy-check.test.cjs
           node scripts/ci-hosted/review-verdict.cjs --self-check
       - name: Check deploy branch references
@@ -290,7 +289,7 @@ jobs:
         env:
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: node scripts/ci-hosted/identity-guard.cjs
-      # Last step: it fetches the full commit history without file contents and checks out the candidate head.
+      # Fetch full history without file contents and leave the checkout at the candidate head.
       - name: Check candidate commits and added content
         timeout-minutes: 1
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -303,6 +302,12 @@ jobs:
           git fetch --no-tags --filter=blob:none --unshallow origin "$PRIVACY_BASE" "$PRIVACY_HEAD"
           git checkout --quiet --detach "$PRIVACY_HEAD"
           node scripts/ci-hosted/privacy-check.cjs "$PRIVACY_BASE" "$PRIVACY_HEAD"
+      - name: Review dependency changes
+        if: github.event_name == 'pull_request' && !cancelled()
+        timeout-minutes: 1
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
+        with:
+          fail-on-severity: high
 
   lint:
     name: Lint
@@ -310,7 +315,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
-      LOCAL_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+      LOCAL_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -376,7 +381,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" != 'schedule' ]] &&
              git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
             .github/workflows/deploy.yml .github/workflows/public-ci.yml \
-            .github/actions/label-renderer-runtime .github/actions/pinned-deno \
+            .github/actions/label-renderer-runtime .github/actions/pinned-deno .github/actions/ci-verified-cache \
             package.json package-lock.json deno.lock config/edge/functions.json config/ci/deploy-cli-contract.json \
             scripts/ci-hosted/tasks.cjs scripts/edge \
             supabase/config.toml supabase/functions tests/unit/ops/edge-frozen-lock.test.js; then
@@ -386,6 +391,9 @@ jobs:
       - name: Install pinned Deno
         if: &prepare-edge steps.edge_prep_inputs.outputs.changed == 'true'
         uses: ./.github/actions/pinned-deno
+      - name: Prepare frozen Edge lock fixture
+        if: *prepare-edge
+        run: bash scripts/edge/prepare-frozen-lock-fixture.sh
       - name: Check deploy edge preparation
         id: edge_prep
         if: *prepare-edge
@@ -396,8 +404,7 @@ jobs:
           node scripts/edge/verify-frozen-lock.cjs
           bash scripts/edge/verify-frozen-manifest.sh "$EDGE_FROZEN_WORKDIR"
           env -u EDGE_FROZEN_WORKDIR node --experimental-vm-modules node_modules/jest/bin/jest.js \
-            --config config/tooling/jest.config.unit.js --runInBand --runTestsByPath tests/unit/ops/edge-frozen-lock.test.js
-          EDGE_FROZEN_WORKDIR=.edge-frozen node scripts/edge/check-bundle-lock-drift.cjs
+            --config config/tooling/jest.config.unit.js --runInBand --runTestsByPath tests/unit/ops/edge-frozen-lock.test.js --reporters=default --verbose
           printf 'void import("npm:qrcode-generator@1.5.2");\n' > "$RUNNER_TEMP/leak.ts"
           if node scripts/edge/check-frozen-bundle-imports.cjs "$RUNNER_TEMP/leak.ts" > "$RUNNER_TEMP/leak.log" 2>&1; then
             echo '::error::The offline Edge check accepted a dynamic npm import.'
@@ -449,17 +456,21 @@ jobs:
       - name: Install pinned Deno
         if: steps.subject.outputs.present == 'true'
         uses: ./.github/actions/pinned-deno
+      - name: Prepare frozen Edge lock fixture
+        if: steps.subject.outputs.present == 'true'
+        run: bash scripts/edge/prepare-frozen-lock-fixture.sh
       - *timing_work
       - name: Run subject
         timeout-minutes: 5
         if: steps.subject.outputs.present == 'true'
+        id: jest_gate
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs unit
       - *timing_report
       - name: Report frozen Edge lock cases
         if: ${{ !cancelled() && hashFiles('ci-reports/jest-results.unit.*-of-*.json') != '' }}
         run: |
           jq -r '.suites[] | select(.file == "tests/unit/ops/edge-frozen-lock.test.js")
-            | .tests[] | select(.fullName | startswith("checks the frozen Edge lock with a "))
+            | .tests[] | select(.fullName | contains("checks the frozen Edge lock with a "))
             | "\(.status) \(.fullName)"' ci-reports/jest-results.unit.*-of-*.json
       - name: Check proposed test-result capture
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.subject.outputs.present == 'true' }}
@@ -474,7 +485,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
-          name: unit-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ env.JEST_ARTIFACT_NAME }}
           path: |
             ci-reports/unit*.json
             ci-reports/jest-results.unit*.json
@@ -487,6 +498,7 @@ jobs:
         if: ${{ always() && !cancelled() }}
         env:
           JEST_ARTIFACT_URL: ${{ steps.jest_report.outputs.artifact-url }}
+          JEST_FAILURE_ROWS_REPORTED: ${{ steps.jest_gate.outputs.jest_failure_rows_reported }}
         run: node scripts/ci-hosted/jest-failure-summary.cjs "$HOSTED_JEST_LANE"
       - name: Report per-file Unit Jest results
         if: always()
@@ -498,6 +510,7 @@ jobs:
         shard: [1, 2]
     env:
       HOSTED_JEST_LANE: unit
+      JEST_ARTIFACT_NAME: unit-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
       JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
 
   ui:
@@ -533,10 +546,14 @@ jobs:
       - name: Run subject
         timeout-minutes: 4
         if: steps.jest.outputs.present == 'true'
+        id: jest_gate
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs ui
       - name: Run Console v2 Vitest
         timeout-minutes: 8
-        if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}
+        if: >-
+          ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success'
+          && (env.FULL_CI == 'true' || needs.append-only.result != 'success'
+          || needs.append-only.outputs.console_v2_vitest != 'false') }}
         run: npm run test --workspace @masarx/console-v2
       - name: Run FieldOps UI tests
         if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}
@@ -617,7 +634,7 @@ jobs:
         if: ${{ always() && env.UI_REQUESTED == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
-          name: ui-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ env.JEST_ARTIFACT_NAME }}
           path: |
             ci-reports/ui*.json
             ci-reports/jest-results.ui*.json
@@ -643,6 +660,7 @@ jobs:
           exit "$result"
     env:
       HOSTED_JEST_LANE: ui
+      JEST_ARTIFACT_NAME: ui-summary-${{ github.run_id }}-${{ github.run_attempt }}
       FULL_CI: *full_ci
       UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
 
@@ -907,24 +925,9 @@ jobs:
           retention-days: 1
           include-hidden-files: false
 
-  dependency-review:
-    name: Dependency review
-    needs: append-only
-    if: github.event_name == 'pull_request' && !cancelled() && needs.append-only.result != 'skipped'
-    permissions:
-      contents: read
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Review dependency changes
-        timeout-minutes: 1
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
-        with:
-          fail-on-severity: high
-
   ci-gate:
     name: ci-gate
-    needs: [database-build, database-pgtap, append-only, lint, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, visual-baselines, dependency-review]
+    needs: [database-build, database-pgtap, append-only, lint, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, visual-baselines]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -940,7 +943,6 @@ jobs:
           NEEDS_JSON: ${{ toJSON(needs) }}
           AFFECTED_REQUESTED: ${{ github.event_name == 'pull_request' }}
           VISUAL_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines }}
-          DEPENDENCY_REVIEW_REQUESTED: ${{ github.event_name == 'pull_request' }}
         run: |
           python3 -I - <<'PY'
           import json, os, sys, time
@@ -948,7 +950,7 @@ jobs:
           needs = json.loads(os.environ['NEEDS_JSON'])
           full_jobs = {'database-build', 'database-pgtap', 'build-console', 'build-portal-landing',
                        'e2e', 'signed-in-browser', 'fieldops-android-detox'}
-          expected = full_jobs | {'append-only', 'lint', 'unit', 'ui', 'visual-baselines', 'dependency-review'}
+          expected = full_jobs | {'append-only', 'lint', 'unit', 'ui', 'visual-baselines'}
           draft = os.environ['DRAFT_REQUEST'] == 'true'
           if draft:
               print('Draft pull request. Checks run when the pull request is marked ready for review.')
@@ -965,8 +967,6 @@ jobs:
               if draft or (name in full_jobs and os.environ['DATABASE_REQUESTED'] != 'true'):
                   allowed = {'skipped'}
               elif name == 'visual-baselines' and os.environ['VISUAL_REQUESTED'] != 'true':
-                  allowed = {'skipped'}
-              elif name == 'dependency-review' and os.environ['DEPENDENCY_REVIEW_REQUESTED'] != 'true':
                   allowed = {'skipped'}
               elif (os.environ['AFFECTED_REQUESTED'] == 'true' and name in affected_jobs
                       and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):

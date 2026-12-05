@@ -95,7 +95,7 @@ import {
   type RouteStopReassignTarget,
 } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { registerConsoleProofArtifact } from '@/lib/proof-artifacts';
 
 // W14-1 (OPERATIONS schema-drift cascade closeout) — RouteRunRow + RouteStopRow
@@ -1313,7 +1313,7 @@ const NO_RUNS: RouteRunRow[] = [];
 const NO_STOPS: RouteStopRow[] = [];
 
 export function DispatchModule() {
-  const { t, tCount, fmtCurrency, fmtDateTime, fmtTime } = useI18n();
+  const { t, tCount, fmtCurrency, fmtDateTime, fmtTime, fmtTimeRange } = useI18n();
   const { scope, user } = useIdentity();
   const queryClient = useQueryClient();
   const canRead = useCapability(CAP.ROUTES_READ);
@@ -1680,15 +1680,17 @@ export function DispatchModule() {
     [assignmentByRunId],
   );
 
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('route_stop', urlSource) ?? readUrlParam('focus', urlSource);
   useEffect(() => {
-    const focus = readUrlParam('route_stop') ?? readUrlParam('focus');
+    const focus = focusParam;
     if (!focus || focusedRouteStopRef.current === focus) return;
     const stop = stops.find((row) => row.id === focus || row.shipment_id === focus);
     if (!stop) return;
     focusedRouteStopRef.current = focus;
     setActiveRunId(stop.route_run_id);
     setSelectedStops(new Set([stop.id]));
-  }, [stops]);
+  }, [focusParam, stops]);
 
   // No active run until both core reads are in, so no action or restriction shows early.
   const activeRun = runsLoading || stopsLoading ? undefined : runs.find((r) => r.id === activeRunId);
@@ -4090,12 +4092,6 @@ export function DispatchModule() {
                           }, t);
                           const loadScan = routeStopLoadScanStatus(s, t, tCount);
                           const deliveryOption = routeStopDeliveryOption(s, t);
-                          const start = s.planned_window_start_at
-                            ? fmtTime(s.planned_window_start_at, HOUR_MINUTE)
-                            : '—';
-                          const end = s.planned_window_end_at
-                            ? fmtTime(s.planned_window_end_at, HOUR_MINUTE)
-                            : '—';
                           return (
                             <tr
                               key={s.id}
@@ -4154,7 +4150,9 @@ export function DispatchModule() {
                                   </div>
                                 ) : null}
                               </td>
-                              <td className="mono">{`${start}–${end}`}</td>
+                              <td className="mono">
+                                <bdi>{fmtTimeRange(s.planned_window_start_at, s.planned_window_end_at)}</bdi>
+                              </td>
                               <td className="cell-num mono">{stopCod != null ? fmtCurrency(stopCod) : '—'}</td>
                               <td>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

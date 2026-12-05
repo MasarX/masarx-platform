@@ -6,7 +6,10 @@ CREATE EXTENSION IF NOT EXISTS pgtap;
 
 SELECT plan(3);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_root_scope_type TEXT := public.get_root_scope_type_key_v1();
   v_client_scope_type TEXT;
@@ -253,7 +256,7 @@ BEGIN
     'pgTAP policy ladder source override fixture'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (
       SELECT scope_type
       FROM public.resolve_webhook_ingest_policy(p_webhook_source_id := v_source_with_override_id)
@@ -262,7 +265,7 @@ BEGIN
     'resolve_webhook_ingest_policy prefers source-level configuration when present'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (
       SELECT scope_type
       FROM public.resolve_webhook_ingest_policy(p_webhook_source_id := v_source_client_fallback_id)
@@ -271,7 +274,7 @@ BEGIN
     'resolve_webhook_ingest_policy falls back to client scope when no source override exists'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (
       SELECT scope_type
       FROM public.resolve_webhook_ingest_policy(p_webhook_source_id := v_source_global_fallback_id)
@@ -281,6 +284,8 @@ BEGIN
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 

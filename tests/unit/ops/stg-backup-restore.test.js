@@ -7,7 +7,9 @@ const { guard } = require('../../../scripts/deploy/apply-guard.cjs');
 
 const root = resolve(__dirname, '../../..');
 const script = 'scripts/deploy/stg-backup-restore.sh';
+const poolerHost = ['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.');
 const docker = `#!/usr/bin/env bash
+touch "$RUNNER_TEMP/docker-called"
 case "$1" in
   run)
     case " $* " in
@@ -97,11 +99,12 @@ test.each([true, false])('validates the annotated candidate before backup with m
 
 test.each([
   ['', undefined],
+  ['configuration', 'configuration', poolerHost.replace('aws-0-fixture', 'nonregional')],
   ['provision', 'synthetic fixture provisioning'],
   ['dump', 'logical dump'],
   ['restore', 'database restore'],
   ['checksum', 'restored fixture count or checksum'],
-])('runs the isolated synthetic restore with failure at %j', (failStage, failure) => {
+])('runs the isolated synthetic restore with failure at %j', (failStage, failure, host = poolerHost) => {
   const directory = mkdtempSync(join(tmpdir(), 'stg-rehearsal-'));
   const summary = join(directory, 'summary');
   const archive = join(directory, 'stg-backup.tar.gpg');
@@ -123,7 +126,7 @@ test.each([
         GITHUB_RUN_ATTEMPT: '1',
         DEPLOY_TARGET_ENV: 'stg',
         SUPABASE_PROJECT_REF: 'a'.repeat(20),
-        STG_BACKUP_POOLER_HOST: ['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.'),
+        STG_BACKUP_POOLER_HOST: host,
         STG_BACKUP_DB_PASSWORD: 'fixture',
         STG_BACKUP_PASSPHRASE: 'a'.repeat(64),
         FAIL_STAGE: failStage,
@@ -134,6 +137,10 @@ test.each([
     const receipt = readFileSync(summary, 'utf8');
     expect(receipt).not.toMatch(/restore-alpha|restore-beta|synthetic dump/);
     expect(existsSync(archive)).toBe(!failure);
+    expect(existsSync(join(directory, 'docker-called'))).toBe(failure !== 'configuration');
+    if (failure === 'configuration') {
+      expect(result.stderr).toBe('Staging backup rehearsal failed: configuration\n');
+    }
     if (failure) {
       expect(receipt).toBe(`Staging backup rehearsal failed: ${failure}\n`);
     } else {

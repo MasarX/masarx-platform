@@ -19,6 +19,8 @@ permissions:
 
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+  # Bounds the cache download timer, which outlives a refused restore for the 10-minute default (#1672).
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
   FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
   NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS: com.masarx.fieldops.ci
   FIELDOPS_ANDROID_SYSTEM_IMAGE: system-images;android-35;google_apis;x86_64
@@ -234,8 +236,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           sudo udevadm settle
           test -r /dev/kvm && test -w /dev/kvm
-      - &boot_emulator
-        name: Boot the Android emulator
+      - name: Boot the Android emulator
         run: bash tests/e2e/fieldops-e2e-detox/boot-emulator.sh
       - name: Run the native Detox suite
         run: bash tests/e2e/fieldops-e2e-detox/run-hosted-detox.sh smoke
@@ -343,16 +344,32 @@ jobs:
           java-version: '17.0.21+9'
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Start and seed the shared disposable backend
+      - name: Start and seed the disposable backend while the emulator boots
         id: backend
         run: |
-          node scripts/ci-hosted/disposable-backend.cjs start
-          node scripts/ci-hosted/fieldops-fixture.cjs seed
-          node scripts/ci-hosted/fieldops-fixture.cjs attestation off
-          node scripts/ci-hosted/fieldops-fixture.cjs onboard
+          (
+            TIMEFORMAT='Android emulator boot: %R s'
+            time timeout 3m bash tests/e2e/fieldops-e2e-detox/boot-emulator.sh
+          ) &
+          boot_pid=$!
+
+          TIMEFORMAT='Disposable backend setup: %R s'
+          backend_status=0
+          time (
+            node scripts/ci-hosted/disposable-backend.cjs start &&
+            node scripts/ci-hosted/fieldops-fixture.cjs seed &&
+            node scripts/ci-hosted/fieldops-fixture.cjs attestation off &&
+            node scripts/ci-hosted/fieldops-fixture.cjs onboard a
+          ) || backend_status=$?
+
+          wait "$boot_pid" || {
+            boot_status=$?
+            echo "::error::Android emulator boot failed (status $boot_status)."
+            exit "$boot_status"
+          }
+          exit "$backend_status"
       - name: Build and verify the test-only APK pair
         run: bash tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh
-      - *boot_emulator
       - name: Run the signed-in Detox cases
         run: bash tests/e2e/fieldops-e2e-detox/run-hosted-detox.sh fixture
       - *upload_detox_evidence
