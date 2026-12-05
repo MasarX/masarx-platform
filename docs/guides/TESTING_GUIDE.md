@@ -194,7 +194,7 @@ The database lint job rejects discarded pgTAP results. The shard that runs
 the Mobile V2 write fixture verifies that an isolated copy with one forced
 failure reports the assertion by name and is rejected by the shard runner.
 
-After replay, the hosted shard build uses the `postgres` migration login to create and verify the previous UTC period for each time-partitioned table in one transaction. It does this before running pgTAP or taking the integration snapshot, so both suites can insert fixtures that cross a week or month boundary. [Partition lookback SQL](../../scripts/ci-hosted/partition-lookback.sql)
+After replay or a [verified restore in the opt-in benchmark](../../DELIVERY.md#test-policy), each hosted shard uses the `postgres` migration login to create and verify the previous UTC period for each time-partitioned table in one transaction. It does this before running pgTAP or taking the integration snapshot, so both suites can insert fixtures that cross a week or month boundary. [Partition lookback SQL](../../scripts/ci-hosted/partition-lookback.sql)
 
 ```bash
 ENV_FILE=path/to/cloud-config npm run test:pgtap
@@ -342,6 +342,8 @@ For the protected DEV journeys, pass the verified Console and Portal build SHAs 
 Supply the Portal case inputs through the existing `E2E_SWEEP_CREDENTIALS_FILE`. The `sender_user` and `sender_user_other` accounts each need a different `scopeId` and one visible shipment with its `shipment.tracking_number`. The `sender_user_empty` account needs its own scope with an empty list. Each populated case confirms its own reference and checks the other reference is absent. The journey uses accounts and shipments seeded before it starts.
 Use a sweep configuration with automatic screenshots, traces and video disabled.
 
+The deploy surface registry uses the Playwright project, repository-relative spec path, and full test title for each browser diagnostic case. Include any enclosing describe titles, joined with ` › `. Hosted unit CI checks those selectors with Playwright's test listing, which requires no browser or app server. With the project dependencies installed, run `node scripts/ops/ci/deploy-surface-registry.js --validate-browser-cases` to check the registry directly. [Deploy surface registry](../../config/ci/deploy-surfaces.json) · [Playwright CLI](https://playwright.dev/docs/test-cli)
+
 #### Landing E2E
 
 The `landing` project covers `tests/landing-e2e/`. By default it uses one worker and starts `dev:landing` locally with a preferred port of `3333`. Use `LANDING_BASE_URL` to select an existing environment or `LANDING_E2E_PORT` to set the preferred local port. `LANDING_E2E_WORKERS` accepts integers from `1` through `4`. [Landing Playwright config](../../playwright.landing.config.ts)
@@ -395,20 +397,22 @@ Start the Console with the same settings and use that origin as
 for `NEXT_PUBLIC_SUPABASE_URL`. The hosted runner identity and loopback
 Auth endpoint are required for the Console to use the CI origin.
 
-Both hosted FieldOps consumers use `node scripts/ci-hosted/fieldops-fixture.cjs seed`
-once after startup. It creates a synthetic tenant, drivers A and B with
-separate assigned stops, and their parcels. Its standard output contains
-only opaque IDs. Test harnesses read sign-in inputs and parcel barcodes
-from the mode-`0600` file `$RUNNER_TEMP/disposable-backend/fieldops-fixture.json`.
-The seed also verifies the effective stop scan policy as both drivers in
-the generated shipment's sender, client and branch context.
-It provisions a warehouse operator with a generated bay in the same
-disposable tenant for the loader session case.
+After startup, the Android Detox job runs `node scripts/ci-hosted/fieldops-fixture.cjs seed`
+to create a synthetic tenant and drivers A and B with separate assigned stops
+and parcels. The signed-in browser job runs
+`node scripts/ci-hosted/fieldops-fixture.cjs seed browser` to also create a
+dedicated failed-delivery driver and a rider, each with an in-progress route,
+assigned stop and parcels. Both modes also provision a warehouse operator with
+a generated bay in the same disposable tenant for the loader session case, and
+verify the effective stop scan policy for every driver they create in the
+generated shipment's sender, client and branch context. The seed prints only
+opaque IDs. Test harnesses read sign-in inputs and parcel barcodes from the
+mode-`0600` file `$RUNNER_TEMP/disposable-backend/fieldops-fixture.json`.
 
 Set the generated tenant's attestation mode with
 `node scripts/ci-hosted/fieldops-fixture.cjs attestation enforce` or
 `node scripts/ci-hosted/fieldops-fixture.cjs attestation off`. The command
-uses the fixture's tenant and verifies the resolved value as both drivers,
+uses the fixture's tenant and verifies the resolved value as drivers A and B,
 with and without the generated branch, for device registration, location
 pings, scan recording and session opening. The browser lane selects
 `off` for its web fixture. Native test jobs can select the mode required by
@@ -419,6 +423,17 @@ cleanup step in the same job. It removes the stack, volumes, network and
 connection file, including the seeded accounts and records.
 [Supabase CLI](https://supabase.com/docs/reference/cli/supabase-start) ·
 [Auth Admin API](https://supabase.com/docs/reference/javascript/auth-admin-createuser)
+
+The [shipment-change journey](../../.github/workflows/signed-in-browser.yml)
+starts Console and Portal against the disposable backend. Each case generates a
+tenant operator and shipments. The tests check persisted amendments, soft
+cancellations, the expired cancellation guard and audit attribution. The
+specs run in the [full suite](../../DELIVERY.md#checks) in the same hosted job
+as the FieldOps driver journey. Each job runs ten independent Portal
+cancellation cases with fresh fixtures and zero retries. Failure artifacts
+retain the tested commit, screenshots
+and a Playwright action trace with network and credential-bearing fields
+removed for one day.
 
 The [FieldOps driver journey](../../.github/workflows/signed-in-browser.yml)
 tests password sign-in, same-tenant assignment isolation, stop read-back
@@ -446,6 +461,12 @@ translated refusal. The successful case verifies the completion receipt and
 persisted proof after reloading the stop, then captures it in English and Arabic
 at desktop and phone viewport sizes in light and dark. The captures resize the
 desktop-light session with its desktop input settings.
+
+The failed-delivery case verifies the saved failure reason, driver note and
+audit references after reload. Its case record retains the RPC driver label,
+persisted status, outcome, reason code and reattempt flag. The record omits
+the note text. The case captures the failed stop in English and Arabic on
+desktop and phone in light and dark.
 
 The rider delivery case signs in a generated rider with a separate assigned
 stop and recipient code. It selects Rider in More, checks that the same-tenant
@@ -475,8 +496,8 @@ checkpoint, completed checks and locator observations, with a masked screenshot
 when Chromium can capture it. The nightly workflow runs this case through the
 hosted job, which provisions the exact sender accounts.
 
-The policy cases observe the V2 shell's real RPC requests in each driver's
-signed-in browser context. The fixture seeds tenant rows for map, scan, POD,
+The policy cases observe the V2 shell's real RPC requests in the signed-in
+browser contexts of drivers A and B. The fixture seeds tenant rows for map, scan, POD,
 loader, incident, pickup, damage severity and delivery slot. Each case
 requires HTTP 200 and the seeded tenant's policy and version IDs. The
 artifact keeps the RPC outcome and opaque IDs without the policy values.

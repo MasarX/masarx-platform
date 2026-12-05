@@ -10,7 +10,7 @@ const safeValues = new Set([
   'visible', 'hidden', 'attached', 'detached', 'enabled', 'disabled', 'pending', 'scanned', 'missing', 'damaged',
   'absent', 'system', 'light', 'dark', 'unexpected', 'unknown',
   'stop_parcel', 'scanner', 'manual_entry', '23514', '42501', reason, ...policyScopes,
-  'done', 'delivered', 'completed', proofRefusal, ...proofMethods,
+  'done', 'delivered', 'completed', 'failed', 'recipient_unavailable', proofRefusal, ...proofMethods,
 ]);
 const safeKeys = [
   'id', 'actor_user_id', 'route_stop_id', 'route_run_id', 'shipment_id', 'driver_user_id',
@@ -19,7 +19,7 @@ const safeKeys = [
   'titleWidth', 'codeWidth', 'codeFullyVisible', 'leadingIconOnRight', 'codeDirection',
   'key', 'stop_id', 'decision_log_id', 'task_id', 'task_event_id', 'workflow_run_id', 'shipment_action_id',
   'artifact_ids', 'signature_artifact_id', 'state', 'outcome', 'task_status', 'shipment_status', 'details', 'proof',
-  ...proofMethods,
+  'failed_delivery', 'reason_code', 'reattempt', ...proofMethods,
 ];
 const sqlCode = /^(?:[A-Z0-9]{5}|PGRST[0-9]{3})$/;
 const opaqueId = /^(?:stop:)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;

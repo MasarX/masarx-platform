@@ -7293,8 +7293,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       />
 
       <MobileV2StopParcelScanSheet
-        // #678: a new target (stop or pickup, scan or manual) opens a fresh sheet.
-        key={stopScanPickup === null ? "stop" : `pickup:${stopScanPickup.id}:${stopScanPickup.mode ?? "device"}`}
+        // #678/#1892: reset target state via sessionKey so opening a pickup scan does not remount MobileV2BottomSheet.
+        sessionKey={stopScanPickup === null ? "stop" : `pickup:${stopScanPickup.id}:${stopScanPickup.mode ?? "device"}`}
         theme={ctx.theme}
         locale={ctx.locale}
         visible={stopScanSheetOpen}

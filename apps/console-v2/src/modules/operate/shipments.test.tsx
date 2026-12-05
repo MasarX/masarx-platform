@@ -125,6 +125,29 @@ describe('ShipmentsModule', () => {
     ).toBe(true);
   });
 
+  it.each(['scan_events', 'shipment_actions', 'shipment_boxes', 'shipment_reference_numbers'])(
+    'looks up a focused %s child and opens its parent shipment',
+    async (resource) => {
+      window.history.pushState(null, '', `/operate/shipments?legacy_resource=${resource}&legacy_focus=child-1`);
+      const getResource = vi.spyOn(api, 'ui_get_resource_v1').mockImplementation(async (key, id) => (
+        key === resource && id === 'child-1' ? { shipment_id: 'shipment-1' } as never : null
+      ));
+      vi.spyOn(api, 'ui_list_resource_v1').mockImplementation(async (key, opts) => ({
+        rows: key === 'shipments' && opts?.filter?.identifier === 'shipment-1'
+          ? [{ id: 'shipment-1', tracking_number: 'SHIPMENT-FOCUS-1', status: 'created', service_type: 'standard' }] as never[]
+          : [],
+        total: 0,
+        page: 0,
+        page_size: 1,
+      }));
+
+      renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
+
+      expect(await screen.findByRole('dialog', { name: /SHIPMENT-FOCUS-1/i })).toBeInTheDocument();
+      expect(getResource).toHaveBeenCalledWith(resource, 'child-1');
+    },
+  );
+
   it('shows a read-error state when the backend shipment list fails', async () => {
     const realList = api.ui_list_resource_v1;
     vi.spyOn(api, 'ui_list_resource_v1').mockImplementation(async (key: string, opts?: api.ListOpts) => {

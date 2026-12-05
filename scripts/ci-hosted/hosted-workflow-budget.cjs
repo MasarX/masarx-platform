@@ -20,13 +20,35 @@ function matrixAxisWidth(matrix, id, event) {
   return axes.reduce((product, values) => product * values.length, 1);
 }
 
-function jobWeights(jobs, event, readWorkflow, count, callInputs = null) {
+const conditionText = condition => String(condition ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
+const booleanInput = condition => /^github\.event_name [!=]= '[a-z_]+' && (!?)inputs\.([a-z_]+)$/.exec(conditionText(condition));
+
+function maxDispatchCases(jobs, event, callInputs, measure) {
+  if (event !== 'workflow_dispatch' || callInputs) return measure({});
+  // Positive-only guards can all run together. A negative guard needs both possible values counted.
+  const toggles = new Set(Object.values(jobs).map(job => booleanInput(job.if)).filter(guard => guard?.[1])
+    .map(guard => guard[2]));
+  let cases = [{}];
+  for (const name of toggles) cases = cases.flatMap(inputs => [
+    { ...inputs, [name]: false }, { ...inputs, [name]: true },
+  ]);
+  return Math.max(...cases.map(measure));
+}
+
+function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs) {
   const weights = {};
   for (const [id, job] of Object.entries(jobs)) {
-    const condition = String(job.if ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
+    const condition = conditionText(job.if);
     // Count branch-dependent jobs conservatively. Only a top-level event guard can exclude a job.
     const eventGuard = /^github\.event_name (==|!=) '([a-z_]+)'(?: && (?:(?:[^|()]|\(\))+|\([^()]+\)))?$/.exec(condition);
     if (eventGuard && (eventGuard[1] === '==' ? eventGuard[2] !== event : eventGuard[2] === event)) continue;
+    const guard = booleanInput(condition);
+    if (guard) {
+      const [, negated, name] = guard;
+      const absent = callInputs ? !Object.hasOwn(callInputs, name) : event !== 'workflow_dispatch';
+      const value = absent ? false : dispatchInputs[name];
+      if (value === Boolean(negated)) continue;
+    }
     // A reusable call inherits the event but can only read its declared inputs.
     const inputGuard = /^github\.event_name == '[a-z_]+' && inputs\.([a-z_]+)(?: == '[a-z_-]+')?$/.exec(condition);
     if (inputGuard && callInputs && !Object.hasOwn(callInputs, inputGuard[1])) continue;
@@ -50,12 +72,12 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs = null) {
 }
 
 function countHostedJobs(jobs, event, readWorkflow, callInputs = null) {
-  const weights = jobWeights(jobs, event, readWorkflow, countHostedJobs, callInputs);
-  return Object.values(weights).reduce((total, weight) => total + weight, 0);
+  return maxDispatchCases(jobs, event, callInputs, inputs => Object.values(
+    jobWeights(jobs, event, readWorkflow, countHostedJobs, callInputs, inputs),
+  ).reduce((total, weight) => total + weight, 0));
 }
 
 function peakHostedJobs(jobs, event, readWorkflow, callInputs = null, excluded = []) {
-  const weights = jobWeights(jobs, event, readWorkflow, peakHostedJobs, callInputs);
   const ancestors = new Map();
   function dependsOn(id) {
     if (!ancestors.has(id)) {
@@ -66,14 +88,17 @@ function peakHostedJobs(jobs, event, readWorkflow, callInputs = null, excluded =
   }
 
   // Jobs can share a runner wave only when neither depends on the other.
-  function peak(ids) {
+  function peak(ids, weights) {
     if (!ids.length) return 0;
     const [first, ...rest] = ids;
     const independent = rest.filter(id => !dependsOn(id).has(first) && !dependsOn(first).has(id));
-    return Math.max(peak(rest), weights[first] + peak(independent));
+    return Math.max(peak(rest, weights), weights[first] + peak(independent, weights));
   }
 
-  return peak(Object.keys(weights).filter(id => !excluded.includes(id)));
+  return maxDispatchCases(jobs, event, callInputs, inputs => {
+    const weights = jobWeights(jobs, event, readWorkflow, peakHostedJobs, callInputs, inputs);
+    return peak(Object.keys(weights).filter(id => !excluded.includes(id)), weights);
+  });
 }
 
 // Keep the same YAML parser for CI checks and workstation admission.
