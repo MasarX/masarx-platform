@@ -115,7 +115,7 @@ jobs:
                   prefix = "codeql-overlay-base-database-"
               elif key.startswith("node-cache-") and "-npm-" in key:
                   prefix = key.partition("-npm-")[0] + "-npm-"
-              elif ref == "refs/heads/main" and key.startswith("ci-workspace-dependencies-"):
+              elif ref == "refs/heads/main" and key.startswith(("ci-workspace-dependencies-", "fieldops-gradle-v1-")):
                   prefix = key.rsplit("-", 1)[0] + "-"
               elif ref == "refs/heads/main" and key.startswith("label-renderer-runtime-"):
                   prefix = "label-renderer-runtime-"
