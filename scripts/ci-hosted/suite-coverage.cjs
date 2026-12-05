@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { parse } = require('yaml');
-const { browserSuites, appSpeedConfig } = require('./tasks.cjs');
+const { browserSuites, appSpeedConfig, listPlaywrightReport } = require('./tasks.cjs');
 const { shardFiles } = require('./pgtap.cjs');
 const { integrationInventory, exceptionFile } = require('./integration.cjs');
 const { rollbackFiles } = require('./rollback.cjs');
@@ -102,8 +102,7 @@ function listJson(command, args, options) {
 }
 
 function playwrightFiles(config, env) {
-  const cli = require.resolve('@playwright/test/cli');
-  const report = listJson(process.execPath, [cli, 'test', '-c', config, '--list', '--reporter=json'], { env });
+  const report = listPlaywrightReport(config, { env });
   return report.suites.map(suite => path.resolve(report.config.rootDir, suite.file));
 }
 

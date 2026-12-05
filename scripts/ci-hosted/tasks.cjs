@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const { run: checked, retry } = require('./process.cjs');
 
@@ -21,6 +21,12 @@ const nextApps = () => !exists('apps') ? [] : fs.readdirSync('apps').filter(name
 function run(command, args) {
   const result = spawnSync(command, args, { stdio: 'inherit', env: process.env });
   if (result.error || result.status !== 0) throw new Error(`${command} failed`);
+}
+function listPlaywrightReport(config, { filters = [], cwd = root, env } = {}) {
+  const cli = require.resolve('@playwright/test/cli');
+  return JSON.parse(execFileSync(process.execPath, [cli, 'test', '-c', config, '--list', '--reporter=json', ...filters], {
+    cwd, env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+  }));
 }
 async function runLandingE2e() {
   // Leave time to report a Playwright deadline and stop its process group before Actions cancels the step.
@@ -144,4 +150,4 @@ async function main() {
   throw new Error('Unknown command');
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { nextApps, detect, install, browserSuites, appSpeedConfig, runLandingE2e };
+module.exports = { nextApps, detect, install, browserSuites, appSpeedConfig, runLandingE2e, listPlaywrightReport };

@@ -148,7 +148,7 @@ function main(argv = process.argv.slice(2)) {
   if (full) {
     files = listAllActiveMigrations({ rootDir: path.join(root, 'supabase', 'migrations') });
   } else {
-    const event = index < 0 && process.env.GITHUB_EVENT_PATH
+    const event = index < 0 && !process.env.LOCAL_GATE_BASE_SHA && process.env.GITHUB_EVENT_PATH
       ? JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')) : {};
     const eventBase = eventBaseSha(event);
     const baseRef = index >= 0 ? argv[index + 1] : resolveBaseRef(eventBase ? { baseArg: eventBase } : {});
