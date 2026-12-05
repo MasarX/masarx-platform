@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Button } from './Button';
 import { Chip, type ChipKind } from './Chip';
 import { Dot } from './Dot';
@@ -138,6 +138,7 @@ export function OpsScannerPanel({
   noMatchDescription,
   onNoMatchCommit,
 }: OpsScannerPanelProps) {
+  const fieldId = useId();
   const [code, setCode] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -241,8 +242,9 @@ export function OpsScannerPanel({
       </div>
 
       <div className="field" style={{ marginTop: 10 }}>
-        <label className="field__label">Scan code</label>
+        <label htmlFor={`${fieldId}-field`} className="field__label">Scan code</label>
         <input
+          id={`${fieldId}-field`}
           ref={inputRef}
           data-testid="ops-scanner-input"
           className="field__input mono"

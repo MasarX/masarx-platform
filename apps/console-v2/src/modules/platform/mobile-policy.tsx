@@ -3,7 +3,7 @@
 // per-card scope ladder visualizer + per-policy "Request change" CTA wired through
 // the same `request_settings_change_v1` flow as platform/config.
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { PageHeader } from '@/components/PageHeader';
@@ -244,6 +244,7 @@ function ChangeRequestForm({
   resolverName: string;
   onClose: () => void;
 }) {
+  const fieldId = useId();
   const { t } = useI18n();
   const propose = useProposeSettingsChange();
   const { scope } = useIdentity();
@@ -297,8 +298,8 @@ function ChangeRequestForm({
         {fill(t('platformMobilePolicy.changeRequestForm.submitsViaRequestSettings'), { resolverName: String(resolverName) })}
       </p>
       <div className="field">
-        <label className="field__label">{t('platformMobilePolicy.changeRequestForm.scope')}</label>
-        <select className="field" value={scopeType} onChange={(e) => setScopeType(e.target.value as ScopeType)}>
+        <label htmlFor={`${fieldId}-scope`} className="field__label">{t('platformMobilePolicy.changeRequestForm.scope')}</label>
+        <select id={`${fieldId}-scope`} className="field" value={scopeType} onChange={(e) => setScopeType(e.target.value as ScopeType)}>
           {scopeOptions.map((opt) => (
             <option key={opt.value} value={opt.value}>
               {opt.label}
@@ -307,8 +308,9 @@ function ChangeRequestForm({
         </select>
       </div>
       <div className="field">
-        <label className="field__label">{t('platformMobilePolicy.changeRequestForm.proposedValueJsonValidated')}</label>
+        <label htmlFor={`${fieldId}-proposed-value-json-validated`} className="field__label">{t('platformMobilePolicy.changeRequestForm.proposedValueJsonValidated')}</label>
         <textarea
+          id={`${fieldId}-proposed-value-json-validated`}
           rows={5}
           style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px', width: '100%' }}
           value={value}
@@ -316,8 +318,9 @@ function ChangeRequestForm({
         />
       </div>
       <div className="field">
-        <label className="field__label">{t('platformMobilePolicy.changeRequestForm.justification')}</label>
+        <label htmlFor={`${fieldId}-justification`} className="field__label">{t('platformMobilePolicy.changeRequestForm.justification')}</label>
         <input
+          id={`${fieldId}-justification`}
           type="text"
           value={justification}
           onChange={(e) => setJustification(e.target.value)}
