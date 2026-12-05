@@ -29,7 +29,7 @@ export const MOBILE_V2_PREVIEW_STOP: MobileV2StopDetail = Object.freeze({
     // FieldOps Mobile V2 design symbol (`flow-route.jsx` ScrStopDetail
     // hazard ribbon renders `Collect {s.cod} ﷼`). Production cutover
     // resolves this label via `mobile_wallet_locale_policy`.
-    Object.freeze({ label: "Collect 320 ﷼", tone: "accent" as const, icon: "shield" as const }),
+    Object.freeze({ key: "cod", label: "Collect 320 ﷼", tone: "accent" as const, icon: "shield" as const }),
     Object.freeze({ label: "OTP required", tone: "info" as const, icon: "shield" as const }),
   ]),
   etaMinutes: 0,

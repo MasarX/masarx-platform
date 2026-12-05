@@ -61,7 +61,10 @@ SELECT ok(
 -- 7) Projection: insert a definition + a rollup row (within 24h) and a definition
 --    without any rollup, then verify projection booleans (is_fresh, is_stale,
 --    has_rollup) and joined fields (kpi_label, scope_label).
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org    UUID := '00000000-0000-0000-0000-00000030a001';
   v_def_a  UUID := '00000000-0000-0000-0000-00000030a002';
@@ -132,7 +135,7 @@ BEGIN
    WHERE organization_id = v_org
      AND kpi_key = 'w30_norollup_rate';
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_label_a = 'On-time delivery rate'
       AND v_group_label_a = 'operations'
       AND v_format_a = 'percent'
@@ -150,6 +153,8 @@ BEGIN
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

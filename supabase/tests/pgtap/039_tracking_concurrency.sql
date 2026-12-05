@@ -25,7 +25,10 @@ SELECT is(
 );
 
 -- 2) Same tracking number can be reused across different clients (scope-aware uniqueness).
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_client1 UUID;
   v_client2 UUID;
@@ -47,7 +50,7 @@ BEGIN
   LIMIT 1;
 
   IF v_client1 IS NULL OR v_client2 IS NULL THEN
-    PERFORM ok(FALSE, 'Expected at least two clients for scope uniqueness test');
+    RETURN NEXT ok(FALSE, 'Expected at least two clients for scope uniqueness test');
     RETURN;
   END IF;
 
@@ -58,12 +61,14 @@ BEGIN
     INSERT INTO shipments (id, organization_id, client_id, service_type, tracking_number, status, box_count)
     VALUES (gen_random_uuid(), v_org2, v_client2, 'delivery', lower(v_tracking), 'pending', 1);
 
-    PERFORM ok(TRUE, 'Identical tracking across different clients succeeds');
+    RETURN NEXT ok(TRUE, 'Identical tracking across different clients succeeds');
   EXCEPTION WHEN unique_violation THEN
-    PERFORM ok(FALSE, 'Unique violation raised unexpectedly for cross-client tracking reuse');
+    RETURN NEXT ok(FALSE, 'Unique violation raised unexpectedly for cross-client tracking reuse');
   END;
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 -- 3) tracking_upper column stores uppercase variant automatically.
 WITH any_client AS (

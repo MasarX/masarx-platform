@@ -7,7 +7,10 @@ CREATE EXTENSION IF NOT EXISTS pgtap;
 
 SELECT plan(8);
 
-DO $do$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $do$
 DECLARE
   v_org UUID := '775c6100-254b-4f2d-b9f6-1262f52b06a1'::uuid;
   v_user UUID := '775c6100-254b-4f2d-b9f6-1262f52b06a2'::uuid;
@@ -68,15 +71,18 @@ BEGIN
   v_result := public.ui_label_renderer_readiness_v1('tenant', v_org);
   v_api_result := api.ui_label_renderer_readiness_v1('tenant', v_org);
 
-  PERFORM is(v_result->>'ok', 'true', 'public readiness RPC returns ok');
-  PERFORM is(v_result#>>'{renderer_provider,status}', 'ready', 'renderer provider resolves ready');
-  PERFORM is(v_result#>>'{renderer_provider,invoke_secret}', 'redacted', 'renderer invoke secret is redacted');
-  PERFORM is(v_result#>>'{renderer_provider,invoke_url}', v_invoke_url || '?redacted=query', 'renderer invoke URL query is redacted');
-  PERFORM ok(position(v_secret in v_result::text) = 0, 'readiness payload never leaks provider secret');
-  PERFORM is(v_result#>>'{print_profile,status}', 'ready', 'effective print profile resolves ready');
-  PERFORM is(v_result#>>'{printer_certification,status}', 'missing', 'missing printer certification is explicit');
-  PERFORM is(v_api_result#>>'{renderer_provider,invoke_secret}', 'redacted', 'api wrapper returns redacted provider payload');
-END $do$;
+  RETURN NEXT is(v_result->>'ok', 'true', 'public readiness RPC returns ok');
+  RETURN NEXT is(v_result#>>'{renderer_provider,status}', 'ready', 'renderer provider resolves ready');
+  RETURN NEXT is(v_result#>>'{renderer_provider,invoke_secret}', 'redacted', 'renderer invoke secret is redacted');
+  RETURN NEXT is(v_result#>>'{renderer_provider,invoke_url}', v_invoke_url || '?redacted=query', 'renderer invoke URL query is redacted');
+  RETURN NEXT ok(position(v_secret in v_result::text) = 0, 'readiness payload never leaks provider secret');
+  RETURN NEXT is(v_result#>>'{print_profile,status}', 'ready', 'effective print profile resolves ready');
+  RETURN NEXT is(v_result#>>'{printer_certification,status}', 'missing', 'missing printer certification is explicit');
+  RETURN NEXT is(v_api_result#>>'{renderer_provider,invoke_secret}', 'redacted', 'api wrapper returns redacted provider payload');
+END;
+$do$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 

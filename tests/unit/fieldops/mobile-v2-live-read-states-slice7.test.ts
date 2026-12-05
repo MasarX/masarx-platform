@@ -140,7 +140,7 @@ function loadLedger() {
   return require("../../../apps/fieldops/src/mobile-v2-cod-ledger-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-cod-ledger-screen");
 }
 
-function mapText(active: ReturnType<typeof projectMobileV2RouteMap>["active"], upcoming: ReturnType<typeof projectMobileV2RouteMap>["upcoming"], currency: string) {
+function mapText(active: ReturnType<typeof projectMobileV2RouteMap>["active"], upcoming: ReturnType<typeof projectMobileV2RouteMap>["upcoming"]) {
   const { MobileV2MapScreen } =
     require("../../../apps/fieldops/src/mobile-v2-map-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-map-screen");
   return collectText(
@@ -154,7 +154,6 @@ function mapText(active: ReturnType<typeof projectMobileV2RouteMap>["active"], u
       active,
       followEnabled: false,
       trafficEnabled: false,
-      currency,
     }),
   );
 }
@@ -173,7 +172,7 @@ describe("FieldOps COD per currency on the map and the ledger (#600 slice 7)", (
 
   test("the map's active-stop chip uses the stop's currency, not the route's", () => {
     const view = projectMobileV2RouteMap(MIXED_ROWS, "TEST-ROUTE");
-    const text = mapText(view.active, view.upcoming, "SAR");
+    const text = mapText(view.active, view.upcoming);
     expect(text).toContain(formatMobileV2CurrencyCompact(100, "AED", { grouped: false }));
     expect(text).not.toContain(formatMobileV2CurrencyCompact(100, "SAR", { grouped: false }));
   });

@@ -418,9 +418,6 @@ BEGIN
       CONCAT_WS(
         ' ' || chr(183) || ' ',
         NULLIF(s.service_level, ''),
-        CASE WHEN s.cod_amount IS NOT NULL AND s.cod_amount > 0
-             THEN 'COD ' || s.cod_amount::text || ' ' || COALESCE(s.cod_currency, 'SAR')
-             ELSE NULL END,
         NULLIF(rs.metadata->>'area', '')
       ) AS sub,
       public.fieldops_v2_classify_urgency(rs.planned_window_start_at, v_now) AS urgency,
@@ -460,7 +457,7 @@ BEGIN
         'sequence_order', rs.sequence_order,
         'service_level', s.service_level,
         'cod_amount', s.cod_amount,
-        'cod_currency', s.cod_currency,
+        'cod_currency', collection.currency,
         'box_count', s.box_count,
         'shipment_status', s.status,
         'client_reference_number', NULLIF(btrim(s.client_reference_number), ''),
@@ -499,6 +496,7 @@ BEGIN
     LEFT JOIN public.shipments s
       ON s.id = rs.shipment_id
      AND s.client_id = rs.client_id
+    LEFT JOIN LATERAL public.fieldops_route_stop_collection_v1(rs, s, rr.branch_id) collection ON TRUE
     LEFT JOIN public.addresses da
       ON da.id = s.destination_address_id
      AND da.client_id = s.client_id

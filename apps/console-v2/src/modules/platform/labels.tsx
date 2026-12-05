@@ -2,7 +2,7 @@
 // reprint composer (reason capture → useReprintLabel). Adds a status filter on
 // the print queue and presents reprint targets as a chip list.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LabelCanvas } from '@masarx/ui/label-designer/canvas';
 import type { PageConfig, TemplateBlock } from '@masarx/ui/label-designer/canvas-types';
 import { draftStatusName } from '@masarx/ui/label-designer/utils';
@@ -18,12 +18,15 @@ import {
   useLabelDesignDrafts,
   useLabelRendererReadiness,
   useRecordLabelPrinterCertification,
+  useResource,
   useResourceList,
   useRequestTargetLabel,
   useReprintLabel,
 } from '@/lib/queries';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
+import { readLegacyResourceFocus } from '@/lib/legacy-routes';
+import { useUrlSource } from '@/lib/url-params';
 import { pushToast } from '@/components/toastStore';
 import { getLookups, lookupRow, resolve_resource_download_url_v1 } from '@/lib/api';
 import type { LabelDesignDraft, LabelDesignScopeType } from '@/lib/api';
@@ -817,6 +820,7 @@ function ReprintComposer({
   onClose: () => void;
   onQueued?: (result: { label_job_id?: string | null }, target: ReprintTarget) => void;
 }) {
+  const fieldId = useId();
   const { t, fmtNumber } = useI18n();
   const reprint = useReprintLabel();
   const reasonOptions = useMemo(() => labelReprintReasonOptions(), []);
@@ -873,8 +877,9 @@ function ReprintComposer({
         />
       ) : null}
       <div className="field">
-        <label className="field__label">{t('platformLabels.reprintComposer.reason')}</label>
+        <label htmlFor={`${fieldId}-reason`} className="field__label">{t('platformLabels.reprintComposer.reason')}</label>
         <select
+          id={`${fieldId}-reason`}
           className="field"
           value={reason}
           onChange={(e) => setReason(e.target.value)}
@@ -887,8 +892,9 @@ function ReprintComposer({
         </select>
       </div>
       <div className="field">
-        <label className="field__label">{t('platformLabels.reprintComposer.notesOptional')}</label>
+        <label htmlFor={`${fieldId}-notes-optional`} className="field__label">{t('platformLabels.reprintComposer.notesOptional')}</label>
         <input
+          id={`${fieldId}-notes-optional`}
           type="text"
           placeholder={t('platformLabels.reprintComposer.customerReportedDamageDuring')}
           value={notes}
@@ -1275,13 +1281,25 @@ function LabelRendererReadinessCard({
 }
 
 export function LabelsModule() {
+  const fieldId = useId();
   const { t, tCount, fmtDateTime, fmtNumber } = useI18n();
   const canRead = useCapability(CAP.LABELS_READ);
   const identity = useIdentity();
   const drawer = useDrawer();
   const modal = useModal();
 
-  const jobsQuery = useResourceList<LabelJob>('label_jobs', undefined, { enabled: canRead });
+  const urlSource = useUrlSource();
+  const searchParams = new URLSearchParams(urlSource.search ?? '');
+  const legacyFocus = readLegacyResourceFocus(searchParams, '/platform/labels');
+  const jobId = legacyFocus?.resource === 'label_jobs' ? legacyFocus.id : undefined;
+  const labelId = legacyFocus?.resource === 'labels' ? legacyFocus.id : undefined;
+  const jobsListQuery = useResourceList<LabelJob>(
+    'label_jobs',
+    labelId ? { filter: { label_id: labelId } } : undefined,
+    { enabled: canRead && !jobId },
+  );
+  const focusedJobQuery = useResource<LabelJob>('label_jobs', canRead ? jobId : undefined);
+  const jobsQuery = jobId ? focusedJobQuery : jobsListQuery;
   const labelsQuery = useResourceList<ShipmentLabelRow>('labels', undefined, { enabled: canRead });
   const labelTypesQuery = useResourceList<LookupValueRegistryRow>('lookup_values', {
     filter: { category: 'label_type', status: 'active' },
@@ -1374,7 +1392,10 @@ export function LabelsModule() {
     };
   }, [artifactsQuery.refetch, directoryQuery.refetch, jobsQuery.refetch, labelsQuery.refetch]);
 
-  const jobs = useMemo(() => jobsQuery.data?.rows ?? [], [jobsQuery.data]);
+  const jobs = useMemo(() => {
+    if (!jobId) return jobsListQuery.data?.rows ?? [];
+    return focusedJobQuery.data ? [focusedJobQuery.data] : [];
+  }, [focusedJobQuery.data, jobId, jobsListQuery.data]);
   const labels = useMemo(() => labelsQuery.data?.rows ?? [], [labelsQuery.data]);
   const routeRuns = useMemo(() => routeRunsQuery.data?.rows ?? [], [routeRunsQuery.data]);
   const warehouseTransfers = useMemo(() => warehouseTransfersQuery.data?.rows ?? [], [warehouseTransfersQuery.data]);
@@ -2054,8 +2075,9 @@ export function LabelsModule() {
         </div>
         <div className="form-grid form-grid--3" style={{ marginTop: '10px' }}>
           <div className="field">
-            <label className="field__label">{t('platformLabels.labelsModule.publishScope')}</label>
+            <label htmlFor={`${fieldId}-publish-scope`} className="field__label">{t('platformLabels.labelsModule.publishScope')}</label>
             <select
+              id={`${fieldId}-publish-scope`}
               aria-label={t('platformLabels.labelsModule.designPublishScope')}
               className="field"
               value={designScopeType}
@@ -2068,8 +2090,9 @@ export function LabelsModule() {
             </select>
           </div>
           <div className="field">
-            <label className="field__label">{t('platformLabels.labelsModule.clientScope')}</label>
+            <label htmlFor={`${fieldId}-client-scope`} className="field__label">{t('platformLabels.labelsModule.clientScope')}</label>
             <select
+              id={`${fieldId}-client-scope`}
               aria-label={t('platformLabels.labelsModule.clientLabelDesignScope')}
               className="field"
               value={selectedClientScopeId}
@@ -2086,8 +2109,9 @@ export function LabelsModule() {
             </select>
           </div>
           <div className="field">
-            <label className="field__label">{t('platformLabels.labelsModule.senderScope')}</label>
+            <label htmlFor={`${fieldId}-sender-scope`} className="field__label">{t('platformLabels.labelsModule.senderScope')}</label>
             <select
+              id={`${fieldId}-sender-scope`}
               aria-label={t('platformLabels.labelsModule.senderLabelDesignScope')}
               className="field"
               value={selectedSenderScopeId}
@@ -2216,8 +2240,9 @@ export function LabelsModule() {
         </div>
         <div className="form-grid form-grid--3" style={{ marginTop: '10px' }}>
           <div className="field">
-            <label className="field__label">{t('platformLabels.labelsModule.targetType')}</label>
+            <label htmlFor={`${fieldId}-target-type`} className="field__label">{t('platformLabels.labelsModule.targetType')}</label>
             <select
+              id={`${fieldId}-target-type`}
               aria-label={t('platformLabels.labelsModule.labelTargetType')}
               className="field"
               value={targetLabelType}
@@ -2236,8 +2261,9 @@ export function LabelsModule() {
             </select>
           </div>
           <div className="field">
-            <label className="field__label">{labelTargetTypeName(t, targetLabelType)}</label>
+            <label htmlFor={`${fieldId}-field`} className="field__label">{labelTargetTypeName(t, targetLabelType)}</label>
             <select
+              id={`${fieldId}-field`}
               aria-label={t('platformLabels.labelsModule.labelTarget')}
               className="field"
               value={selectedTarget?.id ?? ''}
@@ -2260,8 +2286,9 @@ export function LabelsModule() {
             </select>
           </div>
           <div className="field">
-            <label className="field__label">{t('platformLabels.labelsModule.labelType')}</label>
+            <label htmlFor={`${fieldId}-label-type`} className="field__label">{t('platformLabels.labelsModule.labelType')}</label>
             <select
+              id={`${fieldId}-label-type`}
               aria-label={t('platformLabels.labelsModule.targetLabelType')}
               className="field"
               value={targetLabelLabelType}

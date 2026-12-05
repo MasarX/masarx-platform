@@ -111,6 +111,12 @@ export async function focusWithTab(page: Page, locator: Locator, maxTabs = 60) {
   return false;
 }
 
+export async function waitForDialogClose(dialog: Locator, trigger: Locator) {
+  await expect(dialog).toHaveCount(0);
+  // Radix restores focus after detaching the dialog, which can scroll the trigger into view.
+  await expect(trigger).toBeFocused();
+}
+
 const sweepRoles = new Set(Object.keys(require("../../../config/dev/sweep-roles.json")));
 const { origin, ports } = require("../../../scripts/ci-hosted/preview-sweep-fixture.cjs");
 const buildSha = /^[a-f0-9]{40}$/;
@@ -130,6 +136,7 @@ const routeKeys = new Map([
   ["/operations/pickups/requests", "pickup-requests"],
   ["/operations/routes", "dispatch"],
   ["/resources/shipments", "portal-shipments"],
+  ["/tracking", "portal-tracking"],
 ]);
 
 type RouteEvidenceOptions = {
@@ -242,6 +249,15 @@ function measureViewport(elements: Element[]) {
   });
 }
 
+export function portalTrackingEvidenceMask(page: Page) {
+  return [
+    page.locator("[data-evidence-mask]"),
+    page.getByTestId("portal-tracking-input"),
+    page.getByTestId("portal-tracking-query-readback"),
+    page.locator('[data-column-key="tracking_number"], [data-column-key="id"], [data-column-key$="_id"]'),
+  ];
+}
+
 export async function captureRouteEvidence(
   page: Page,
   assertedLocator: Locator,
@@ -252,7 +268,7 @@ export async function captureRouteEvidence(
     const args = validateRouteEvidenceOptions(options);
     const info = test.info();
     const { image, ...entry } = buildRouteEvidenceEntry(args, info.project.name);
-    const app = args.route === "portal-shipments" ? "portal" : "console";
+    const app = args.route.startsWith("portal-") ? "portal" : "console";
     const box = await assertedLocator.evaluateAll(measureViewport);
     if (!isFullyInView(box)) {
       console.log([box.viewportWidth, box.viewportHeight, box.x, box.y, box.width, box.height, box.ratio].join(" "));
@@ -287,7 +303,9 @@ export async function captureRouteEvidence(
 
     failure = "CAPTURE_FAILED";
     const imagePath = info.outputPath(image);
-    const mask = [page.locator("[data-evidence-mask]")];
+    const mask = args.route === "portal-tracking"
+      ? portalTrackingEvidenceMask(page)
+      : [page.locator("[data-evidence-mask]")];
     if (app === "portal" && args.ledgerState === "rows") mask.push(assertedLocator);
     await page.screenshot({
       path: imagePath,
