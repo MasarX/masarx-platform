@@ -12,7 +12,7 @@ function runDeno(name, args, cwd, cache) {
   const result = spawnSync('deno', args, {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, DENO_DIR: cache, NO_COLOR: '1' },
+    env: { ...process.env, DENO_DIR: cache, DENO_NO_UPDATE_CHECK: '1', NO_COLOR: '1' },
     stdio: ['ignore', 'ignore', 'pipe'],
   });
   if (result.status === 0) return 0;

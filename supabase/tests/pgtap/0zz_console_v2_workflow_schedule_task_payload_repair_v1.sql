@@ -6,7 +6,10 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(20);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
@@ -135,8 +138,8 @@ BEGIN
   EXECUTE 'RESET ROLE';
   EXECUTE 'SET LOCAL ROLE postgres';
 
-  PERFORM is(v_preflight->>'status', 'preflight_failed', 'Run-now preflight fails before repair');
-  PERFORM ok(
+  RETURN NEXT is(v_preflight->>'status', 'preflight_failed', 'Run-now preflight fails before repair');
+  RETURN NEXT ok(
     (SELECT last_error FROM public.workflow_schedule_triggers WHERE id = v_trigger)
       LIKE '%$.context.binding_payload.task%',
     'Schedule stores missing task payload error before repair'
@@ -170,47 +173,47 @@ BEGIN
   EXECUTE 'RESET ROLE';
   EXECUTE 'SET LOCAL ROLE postgres';
 
-  PERFORM is(v_repair->>'status', 'payload_repaired', 'Repair returns payload_repaired status');
-  PERFORM is(v_repair->>'operation_name', 'binding_marketing_lead_review_task', 'Repair reports the repaired task operation');
-  PERFORM is(v_repair->>'task_type_key', 'marketing_lead_followup', 'Repair resolves task_type_key from operation defaults');
-  PERFORM is(v_repair->>'resource_type', 'marketing_lead_request', 'Repair resolves resource_type from operation defaults');
-  PERFORM ok((v_repair->'preflight'->>'ok')::boolean, 'Repair validates the patched context through preflight');
-  PERFORM is(
+  RETURN NEXT is(v_repair->>'status', 'payload_repaired', 'Repair returns payload_repaired status');
+  RETURN NEXT is(v_repair->>'operation_name', 'binding_marketing_lead_review_task', 'Repair reports the repaired task operation');
+  RETURN NEXT is(v_repair->>'task_type_key', 'marketing_lead_followup', 'Repair resolves task_type_key from operation defaults');
+  RETURN NEXT is(v_repair->>'resource_type', 'marketing_lead_request', 'Repair resolves resource_type from operation defaults');
+  RETURN NEXT ok((v_repair->'preflight'->>'ok')::boolean, 'Repair validates the patched context through preflight');
+  RETURN NEXT is(
     (SELECT context_patch #>> '{binding_payload,task,task_type_key}' FROM public.workflow_schedule_triggers WHERE id = v_trigger),
     'marketing_lead_followup',
     'Schedule context_patch persists binding_payload.task.task_type_key'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT context_patch #>> '{binding_payload,task,organization_id}' FROM public.workflow_schedule_triggers WHERE id = v_trigger),
     v_org::text,
     'Schedule context_patch persists organization_id for task enqueue'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT context_patch #>> '{binding_payload,task,context,organization_id}' FROM public.workflow_schedule_triggers WHERE id = v_trigger),
     v_org::text,
     'Repair keeps backend-owned nested task context organization_id authoritative'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT context_patch #>> '{binding_payload,task,context,scope_id}' FROM public.workflow_schedule_triggers WHERE id = v_trigger),
     v_client::text,
     'Repair keeps backend-owned nested task context scope_id authoritative'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT context_patch #>> '{binding_payload,task,metadata,operation_name}' FROM public.workflow_schedule_triggers WHERE id = v_trigger),
     'binding_marketing_lead_review_task',
     'Repair keeps backend-owned task metadata operation_name authoritative'
   );
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT last_error FROM public.workflow_schedule_triggers WHERE id = v_trigger),
     NULL,
     'Repair clears prior schedule last_error'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     pg_get_functiondef(to_regprocedure('public.ui_repair_workflow_schedule_task_payload_v1(uuid,jsonb)'))
       LIKE '%assert_capability_v1(''workflows.write''%',
     'Repair wrapper asserts canonical workflows.write'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     has_function_privilege(
       'authenticated',
       'api.ui_repair_workflow_schedule_task_payload_v1(uuid,jsonb)',
@@ -232,7 +235,7 @@ BEGIN
 
   EXECUTE 'RESET ROLE';
   EXECUTE 'SET LOCAL ROLE postgres';
-  PERFORM ok(v_cross_scope_denied, 'Repair denies schedules outside the caller scope');
+  RETURN NEXT ok(v_cross_scope_denied, 'Repair denies schedules outside the caller scope');
 
   EXECUTE 'RESET ROLE';
   PERFORM set_config('request.jwt.claim.sub', v_billing_user::text, true);
@@ -247,7 +250,7 @@ BEGIN
 
   EXECUTE 'RESET ROLE';
   EXECUTE 'SET LOCAL ROLE postgres';
-  PERFORM ok(v_no_capability_denied, 'Repair denies callers without workflows.write capability');
+  RETURN NEXT ok(v_no_capability_denied, 'Repair denies callers without workflows.write capability');
 
   EXECUTE 'RESET ROLE';
   PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
@@ -261,14 +264,17 @@ BEGIN
   EXECUTE 'RESET ROLE';
   EXECUTE 'SET LOCAL ROLE postgres';
 
-  PERFORM is(v_run->>'status', 'workflow_started', 'Run-now starts workflow after repair');
-  PERFORM ok(v_run_id IS NOT NULL, 'Run-now returns workflow_run_id after repair');
-  PERFORM is(
+  RETURN NEXT is(v_run->>'status', 'workflow_started', 'Run-now starts workflow after repair');
+  RETURN NEXT ok(v_run_id IS NOT NULL, 'Run-now returns workflow_run_id after repair');
+  RETURN NEXT is(
     (SELECT last_run_id::text FROM public.workflow_schedule_triggers WHERE id = v_trigger),
     v_run_id::text,
     'Run-now stores last_run_id after repaired preflight succeeds'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

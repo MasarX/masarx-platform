@@ -70,18 +70,20 @@ export async function resolveSettings(
   category: string,
   scopeContext: Record<string, unknown> = state.scope,
 ): Promise<SettingsResolutionResult> {
-  const live = await liveRpc<unknown>('resolve_settings_row_from_policy_context_v1', {
+  const { organization_id, client_id, sender_id, webhook_source_id, resource_id } = normalizePolicyContext(scopeContext);
+  const live = await liveRpc<unknown>('resolve_console_settings_v1', {
     p_category: category,
-    p_context: normalizePolicyContext(scopeContext),
+    p_context: { organization_id, client_id, sender_id, webhook_source_id, resource_id },
   });
   if (live) {
     const row = firstRpcRow<Record<string, unknown>>(live.data);
-    if (!row) throw new Error(`resolve_settings_row_from_policy_context_v1 returned no row for ${category}`);
+    if (!row) throw new Error(`resolve_console_settings_v1 returned no row for ${category}`);
     const scopePath = Array.isArray(row.scope_path) ? (row.scope_path as Array<Record<string, unknown>>) : [];
     const resolvedFrom = String(row.scope_type ?? 'global');
     const resolvedScopeId = (row.scope_id as string | null | undefined) ?? null;
     return {
       value: row.value,
+      value_redacted: row.value_redacted === true,
       resolved_from: resolvedFrom,
       ladder_path: scopePath.map((step, index) => {
         const scopeType = String(step.scope_type ?? '');

@@ -48,7 +48,10 @@ SELECT ok(
 -- permission proof here at the ACL layer so local pgTAP/local:verify stays
 -- stable while still failing closed on grant drift.
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
@@ -289,27 +292,27 @@ BEGIN
   v_cod_res_id := NULLIF(v_resp #>> '{settings_resolution_ids,cod_policy}', '')::UUID;
   v_settlement_res_id := NULLIF(v_resp #>> '{settings_resolution_ids,settlement_policy}', '')::UUID;
 
-  PERFORM is(v_resp->>'status', 'computed', 'quote_and_promise_v1 returns computed status');
-  PERFORM ok(v_decision_id IS NOT NULL, 'decision_log_id returned');
-  PERFORM is(NULLIF(v_resp->>'branch_id', '')::UUID, v_branch, 'branch resolved from zone via branch_zones');
-  PERFORM is(NULLIF(v_resp->>'timezone', ''), 'UTC', 'branch timezone applied when enabled');
+  RETURN NEXT is(v_resp->>'status', 'computed', 'quote_and_promise_v1 returns computed status');
+  RETURN NEXT ok(v_decision_id IS NOT NULL, 'decision_log_id returned');
+  RETURN NEXT is(NULLIF(v_resp->>'branch_id', '')::UUID, v_branch, 'branch resolved from zone via branch_zones');
+  RETURN NEXT is(NULLIF(v_resp->>'timezone', ''), 'UTC', 'branch timezone applied when enabled');
 
-  PERFORM is((v_resp #>> '{quote,total_amount}')::NUMERIC, 22::NUMERIC, 'quote total correct (flat + per-km + cod_pct)');
-  PERFORM is((v_resp #>> '{quote,debug,rule_index}')::INT, 1, 'quote debug includes rule_index');
+  RETURN NEXT is((v_resp #>> '{quote,total_amount}')::NUMERIC, 22::NUMERIC, 'quote total correct (flat + per-km + cod_pct)');
+  RETURN NEXT is((v_resp #>> '{quote,debug,rule_index}')::INT, 1, 'quote debug includes rule_index');
 
-  PERFORM is((v_resp #>> '{promise,promised_delivery_date}')::DATE, '2026-01-24'::DATE, 'promise date reflects zone cutoff + transit days');
-  PERFORM is((v_resp #>> '{promise,debug,after_cutoff}')::BOOLEAN, TRUE, 'promise debug after_cutoff true');
-  PERFORM is((v_resp #>> '{promise,debug,rule_index}')::INT, 1, 'promise debug includes rule_index');
+  RETURN NEXT is((v_resp #>> '{promise,promised_delivery_date}')::DATE, '2026-01-24'::DATE, 'promise date reflects zone cutoff + transit days');
+  RETURN NEXT is((v_resp #>> '{promise,debug,after_cutoff}')::BOOLEAN, TRUE, 'promise debug after_cutoff true');
+  RETURN NEXT is((v_resp #>> '{promise,debug,rule_index}')::INT, 1, 'promise debug includes rule_index');
 
-  PERFORM is((v_resp #>> '{terms,pricing_policy,scope_type}'), 'sender', 'pricing terms resolved at sender scope');
-  PERFORM is((v_resp #>> '{terms,shipment_promise_policy,scope_type}'), 'sender', 'promise terms resolved at sender scope');
+  RETURN NEXT is((v_resp #>> '{terms,pricing_policy,scope_type}'), 'sender', 'pricing terms resolved at sender scope');
+  RETURN NEXT is((v_resp #>> '{terms,shipment_promise_policy,scope_type}'), 'sender', 'promise terms resolved at sender scope');
 
-  PERFORM ok(v_pricing_res_id IS NOT NULL, 'pricing settings_resolution_id returned');
-  PERFORM ok(v_promise_res_id IS NOT NULL, 'promise settings_resolution_id returned');
-  PERFORM ok(v_cod_res_id IS NOT NULL, 'cod settings_resolution_id returned');
-  PERFORM ok(v_settlement_res_id IS NOT NULL, 'settlement settings_resolution_id returned');
+  RETURN NEXT ok(v_pricing_res_id IS NOT NULL, 'pricing settings_resolution_id returned');
+  RETURN NEXT ok(v_promise_res_id IS NOT NULL, 'promise settings_resolution_id returned');
+  RETURN NEXT ok(v_cod_res_id IS NOT NULL, 'cod settings_resolution_id returned');
+  RETURN NEXT ok(v_settlement_res_id IS NOT NULL, 'settlement settings_resolution_id returned');
 
-  PERFORM is(
+  RETURN NEXT is(
     (
       SELECT COUNT(*)::INT
       FROM public.settings_resolution_log srl
@@ -322,7 +325,7 @@ BEGIN
     'settings_resolution_log row exists for pricing_policy (sender)'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (
       SELECT COUNT(*)::INT
       FROM public.settings_resolution_log srl
@@ -335,7 +338,7 @@ BEGIN
     'settings_resolution_log row exists for shipment_promise_policy (sender)'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (
       SELECT COUNT(*)::INT
       FROM public.settings_resolution_log srl
@@ -348,7 +351,7 @@ BEGIN
     'settings_resolution_log row exists for cod_policy (sender)'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (
       SELECT COUNT(*)::INT
       FROM public.settings_resolution_log srl
@@ -361,7 +364,7 @@ BEGIN
     'settings_resolution_log row exists for settlement_policy (sender)'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (
       SELECT COUNT(*)::INT
       FROM public.decision_log dl
@@ -372,7 +375,10 @@ BEGIN
     1,
     'decision_log row exists for quote_promise'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 
