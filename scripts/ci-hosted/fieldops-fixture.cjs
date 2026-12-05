@@ -59,6 +59,7 @@ async function seed(db, values, stage, browser) {
     createCrossSurfaceActors, seedRouteRunWorkflowForShipment, assignRouteRunToDriver, markRouteRunInProgress,
   } = require('../../tests/integration/helpers/cross-surface-utils');
   const { createUser, setAuthContext, setServiceContext } = require('../../tests/integration/helpers/tenant-utils');
+  const { createPickupRequest } = require('../../tests/integration/helpers/pickup-utils');
   const service = createClient(values.SUPABASE_URL, values.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { fetch: (input, init) => fetch(input, {
@@ -141,12 +142,18 @@ async function seed(db, values, stage, browser) {
   assert.equal(modeCount, 1);
 
   let rider;
+  let riderPickup;
+  let otherPickup;
   if (browser) {
     stage('seed generated rider role');
     rider = await createFieldOpsAccount(service, 'Synthetic Rider');
-    await createUser(db, organizationId, rider.email, {
-      id: rider.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: rider.fullName,
-    });
+    riderPickup = await createFieldOpsAccount(service, 'Synthetic Pickup Rider');
+    const riders = [rider, riderPickup];
+    for (const account of riders) {
+      await createUser(db, organizationId, account.email, {
+        id: account.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: account.fullName,
+      });
+    }
     const { rowCount: riderAssignments } = await db.query(
       `WITH role AS (
          INSERT INTO public.rbac_roles (organization_id, key, name)
@@ -154,37 +161,53 @@ async function seed(db, values, stage, browser) {
          RETURNING id
        )
        INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
-       SELECT $1, $2, id, $3 FROM role`,
-      [organizationId, rider.id, operatorUserId],
+       SELECT $1, assignee.user_id, role.id, $3
+       FROM role CROSS JOIN unnest($2::uuid[]) AS assignee(user_id)`,
+      [organizationId, riders.map(account => account.id), operatorUserId],
     );
-    assert.equal(riderAssignments, 1);
+    assert.equal(riderAssignments, riders.length);
+
+    stage('seed unrelated pickup assignee');
+    otherPickup = await createFieldOpsAccount(service, 'Synthetic Pickup Assignee');
+    await createUser(db, organizationId, otherPickup.email, {
+      id: otherPickup.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: otherPickup.fullName,
+    });
   }
 
-  const assignedDrivers = rider ? [...drivers, rider] : drivers;
+  const assignedDrivers = browser ? [...drivers, rider, riderPickup, otherPickup] : drivers;
   for (const [index, driver] of assignedDrivers.entries()) {
     stage('create generated shipment');
     const input = { ...actors, driverUserId: driver.id, userId: operatorUserId, routeBranchId: branchId };
     const boxCount = index === 0 ? 2 : 1;
+    const pickup = driver === riderPickup || driver === otherPickup;
     await setServiceContext(db, operatorUserId, organizationId);
-    const { rows: [{ shipment }] } = await db.query(
-      'SELECT public.tabular_import_write_shipment_v1($1) AS shipment',
-      [{
-        organization_id: organizationId,
-        client_id: clientId,
-        sender_id: senderId,
-        tracking_number: 'CS-' + randomUUID(),
-        client_reference_number: 'CS-REF-' + randomUUID(),
-        service_type: 'delivery',
-        status: 'pending',
-        box_count: boxCount,
-      }],
-    );
-    assert.equal(shipment.workflow_status, 'completed');
-    // The create handler can omit the operation on a fresh insert.
-    assert.equal(shipment.operation ?? 'inserted', 'inserted');
+    let shipmentId;
+    let trackingNumber;
+    if (pickup) {
+      const request = await createPickupRequest(db, input, { branch_id: branchId, box_count: boxCount });
+      assert.equal(request.created, true);
+      ({ shipment_id: shipmentId, tracking_number: trackingNumber } = request);
+    } else {
+      const { rows: [{ shipment }] } = await db.query(
+        'SELECT public.tabular_import_write_shipment_v1($1) AS shipment',
+        [{
+          organization_id: organizationId,
+          client_id: clientId,
+          sender_id: senderId,
+          tracking_number: 'CS-' + randomUUID(),
+          client_reference_number: 'CS-REF-' + randomUUID(),
+          service_type: 'delivery',
+          status: 'pending',
+          box_count: boxCount,
+        }],
+      );
+      assert.equal(shipment.workflow_status, 'completed');
+      // The create handler can omit the operation on a fresh insert.
+      assert.equal(shipment.operation ?? 'inserted', 'inserted');
+      ({ id: shipmentId, tracking_number: trackingNumber } = shipment);
+    }
 
     stage('prepare labels and verify generated parcel counts');
-    const { id: shipmentId, tracking_number: trackingNumber } = shipment;
     await db.query('SELECT public.resolve_label_print_targets_v1($1, $2)', [
       organizationId, JSON.stringify([{ shipment_id: shipmentId }]),
     ]);
@@ -199,7 +222,7 @@ async function seed(db, values, stage, browser) {
     assert.equal(stored.box_count, parcels.length);
     assert.equal(parcels.length, boxCount);
     stage('create and assign generated route stop');
-    const route = await seedRouteRunWorkflowForShipment(db, { ...input, shipmentId });
+    const route = await seedRouteRunWorkflowForShipment(db, { ...input, shipmentId, stopKind: pickup ? 'pickup' : 'delivery' });
     const assignment = await assignRouteRunToDriver(db, { ...input, ...route });
     assert.equal(assignment.status, 'assigned');
     if (index > 0) {
@@ -210,7 +233,7 @@ async function seed(db, values, stage, browser) {
       shipmentId, trackingNumber, routeRunId: route.routeRunId, routeStopId: route.routeStopId,
       routeStopTaskId: route.routeStopTaskId, parcels,
     });
-    if (index > 0 && process.env.FIELDOPS_BROWSER_RECIPIENT_IDENTITY === '1') {
+    if (!pickup && index > 0 && process.env.FIELDOPS_BROWSER_RECIPIENT_IDENTITY === '1') {
       stage('configure generated recipient identity challenge');
       const recipientOtp = String(randomInt(1000, 10_000));
       const { rowCount } = await db.query(
@@ -234,7 +257,11 @@ async function seed(db, values, stage, browser) {
     assert.deepEqual(resolved.value, scanPolicy);
   }
   const [driverA, driverB, failedDeliveryDriver] = drivers;
-  return { organizationId, branchId, operatorUserId, drivers: [driverA, driverB], loader, policies, handoverMode, failedDeliveryDriver, rider };
+  return {
+    organizationId, branchId, operatorUserId, drivers: [driverA, driverB], loader, policies, handoverMode,
+    failedDeliveryDriver, rider, riderPickup,
+    otherPickup: otherPickup ? { trackingNumber: otherPickup.trackingNumber, routeStopId: otherPickup.routeStopId } : undefined,
+  };
 }
 
 async function onboardDrivers(db, { organizationId, drivers }, stage) {

@@ -473,6 +473,12 @@ persisted status, outcome, reason code and reattempt flag. The record omits
 the note text. The case captures the failed stop in English and Arabic on
 desktop and phone in light and dark.
 
+The rider pickup case uses separate same-tenant pickup assignments. It
+checks that Rider can open only the assigned pickup, scan its parcel and
+confirm handoff. After reload it checks the saved scan, completion event
+and workflow and shipment-action IDs. It captures the completed pickup
+detail at desktop and phone widths in light and dark, in English and Arabic.
+
 The rider delivery case signs in a generated rider with a separate assigned
 stop and recipient code. It selects Rider in More, checks that the same-tenant
 drivers' stops are absent, and verifies the rider's delivery proof, completion
