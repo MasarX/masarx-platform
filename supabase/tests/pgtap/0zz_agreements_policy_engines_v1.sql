@@ -12,7 +12,10 @@ SELECT plan(10);
 SELECT has_function('public', 'compute_shipment_promise_v2', ARRAY['timestamptz','text','jsonb','jsonb','date'], 'compute_shipment_promise_v2 exists');
 SELECT has_function('public', 'compute_pricing_quote_v1', ARRAY['jsonb','jsonb'], 'compute_pricing_quote_v1 exists');
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
@@ -247,15 +250,21 @@ BEGIN
     FROM public.settings_resolution_log srl
    WHERE srl.id = v_resolution_id;
 
-  PERFORM is(v_ship_promised_date::text, '2026-01-22', 'promise_assign applies zone+day override transit_days=0 after cutoff');
-  PERFORM is(v_ship_promised_at::text, '2026-01-22 20:00:00+00', 'promise_assign applies rule override delivery_window_end=20:00');
-  PERFORM ok(v_resolution_id IS NOT NULL, 'shipments.promise_settings_resolution_id is set');
-  PERFORM is(v_winning_scope_type, 'resource', 'settings_resolution_log winning scope is resource');
-  PERFORM is(v_rule_index, '1', 'promise_debug includes rule_index');
-  PERFORM is(v_after_cutoff, 'true', 'promise_debug records after_cutoff=true');
-END $$;
+  RETURN NEXT is(v_ship_promised_date::text, '2026-01-22', 'promise_assign applies zone+day override transit_days=0 after cutoff');
+  RETURN NEXT is(v_ship_promised_at::text, '2026-01-22 20:00:00+00', 'promise_assign applies rule override delivery_window_end=20:00');
+  RETURN NEXT ok(v_resolution_id IS NOT NULL, 'shipments.promise_settings_resolution_id is set');
+  RETURN NEXT is(v_winning_scope_type, 'resource', 'settings_resolution_log winning scope is resource');
+  RETURN NEXT is(v_rule_index, '1', 'promise_debug includes rule_index');
+  RETURN NEXT is(v_after_cutoff, 'true', 'promise_debug records after_cutoff=true');
+END;
+$$;
 
-DO $$
+SELECT * FROM pg_temp.run_checks();
+
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_policy JSONB;
   v_quote RECORD;
@@ -289,7 +298,7 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_quote.total_amount::NUMERIC, 35::NUMERIC, 'pricing supports distance bands + distance above + COD pct + COD flat');
+  RETURN NEXT is(v_quote.total_amount::NUMERIC, 35::NUMERIC, 'pricing supports distance bands + distance above + COD pct + COD flat');
 
   SELECT *
     INTO v_quote
@@ -299,8 +308,11 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_quote.total_amount::NUMERIC, 22::NUMERIC, 'COD components do not charge when cod_amount <= 0 (min/max ignored)');
-END $$;
+  RETURN NEXT is(v_quote.total_amount::NUMERIC, 22::NUMERIC, 'COD components do not charge when cod_amount <= 0 (min/max ignored)');
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 SELECT * FROM finish();
 

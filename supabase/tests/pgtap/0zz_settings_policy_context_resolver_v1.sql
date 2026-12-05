@@ -37,7 +37,10 @@ SELECT has_function(
   'resolve_commercial_terms_v1(jsonb) exists'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
@@ -155,7 +158,7 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_res.scope_type, 'resource', 'policy context resolver prefers resource over source/sender/client/tenant');
+  RETURN NEXT is(v_res.scope_type, 'resource', 'policy context resolver prefers resource over source/sender/client/tenant');
 
   -- Without resource_id, source should win (even if sender/client/tenant are present).
   SELECT *
@@ -166,7 +169,7 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_res.scope_type, 'source', 'policy context resolver prefers source when resource is absent');
+  RETURN NEXT is(v_res.scope_type, 'source', 'policy context resolver prefers source when resource is absent');
 
   -- With only sender/client/tenant provided: sender wins.
   SELECT *
@@ -177,7 +180,7 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_res.scope_type, 'sender', 'policy context resolver prefers sender when source/resource absent');
+  RETURN NEXT is(v_res.scope_type, 'sender', 'policy context resolver prefers sender when source/resource absent');
 
   -- Tenant fallback derived from resource_scope_rel when organization_id is omitted and resource row is missing.
   DELETE FROM public.settings WHERE category = 'pricing_policy' AND scope_type = 'resource' AND scope_id = v_branch;
@@ -190,13 +193,16 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_res.scope_type, 'tenant', 'tenant fallback is derived from resource_scope_rel when org is absent');
+  RETURN NEXT is(v_res.scope_type, 'tenant', 'tenant fallback is derived from resource_scope_rel when org is absent');
 
   -- Commercial terms bundle returns pricing_policy at tenant scope for this context.
   v_terms := public.resolve_commercial_terms_v1(jsonb_build_object('resource_id', v_branch));
-  PERFORM is(v_terms #>> '{pricing_policy,scope_type}', 'tenant', 'resolve_commercial_terms_v1 includes pricing_policy resolution');
+  RETURN NEXT is(v_terms #>> '{pricing_policy,scope_type}', 'tenant', 'resolve_commercial_terms_v1 includes pricing_policy resolution');
 
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 

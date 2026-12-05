@@ -317,6 +317,7 @@ describe('landing app language routing', () => {
     try {
       loadLandingApp({
         url: 'http://localhost/drivers/apply?motion=off',
+        runtime: { driverSignupEndpoint: '/driver' },
         extraHtml: '<section id="drivers"><form data-driver-form>'
           + '<input name="full_name"><input name="email" type="email"></form></section>',
         beforeLoad() {
@@ -1252,6 +1253,7 @@ describe('landing app language routing', () => {
       });
       loadLandingApp({
         url: 'http://localhost/track/',
+        runtime: { trackingEndpoint: '/tracking' },
         extraHtml: '<header class="header"></header><main data-public-tracking-page>'
           + '<section data-track-stage="lookup"><form data-track-lookup-form>'
           + '<input name="reference" value="REF"></form></section>'
