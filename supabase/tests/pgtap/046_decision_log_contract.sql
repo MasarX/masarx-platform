@@ -5,7 +5,10 @@ BEGIN;
 
 SELECT plan(6);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID;
   v_context UUID;
@@ -94,28 +97,28 @@ BEGIN
     )
     INTO v_outbound_decision;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT decision_inputs ? 'status'
      FROM decision_log
      WHERE id = v_webhook_decision),
     'Webhook decision captures HTTP response metadata'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT decision_inputs ? 'handler_key'
      FROM decision_log
      WHERE id = v_handler_decision),
     'Handler decision stores handler metadata in decision_inputs'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT decision_inputs ? 'request'
      FROM decision_log
      WHERE id = v_outbound_decision),
     'Outbound decision stores HTTP request context'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT status
      FROM observability_events_v
      WHERE event_source = 'webhook_http_response'
@@ -126,7 +129,7 @@ BEGIN
     'Observability view surfaces webhook ACK decisions'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT status
      FROM observability_events_v
      WHERE event_type = 'workflow_handler'
@@ -138,7 +141,7 @@ BEGIN
     'Observability view surfaces workflow handler decisions'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT status
      FROM observability_events_v
      WHERE event_type = 'outbound_dispatch'
@@ -151,6 +154,8 @@ BEGIN
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT finish();
 

@@ -9,7 +9,43 @@
     "runs": 32,
     "first_run": 46042073833,
     "last_run": 46067693391,
-    "basis": "First-attempt successful PR runs. Supplement UI with runs that captured signed-in previews, and measure PR-only dependency review."
+    "basis": "First-attempt successful PR runs. Supplement UI with runs that captured signed-in previews."
+  },
+  "tier_1_baseline": {
+    "basis": "Latest 150 completed ready pull request runs by creation time, using attempt 1 jobs even when a run was retried later. Draft-only runs with both light producers skipped are excluded. Wall is creation to ci-gate completion. Waiting is creation to the first runner job start. Setup ends at the first lint or test step. Running is from that step to ci-gate completion. Percentiles use nearest rank.",
+    "measured_at": "2026-12-04T10:34:53Z",
+    "runs": 150,
+    "first_run": 47229264583,
+    "last_run": 47314876219,
+    "wall": {
+      "observations": 150,
+      "p50_seconds": 652,
+      "p95_seconds": 944
+    },
+    "wait": {
+      "observations": 150,
+      "p50_seconds": 11,
+      "p95_seconds": 103
+    },
+    "setup": {
+      "observations": 150,
+      "p50_seconds": 6,
+      "p95_seconds": 40
+    },
+    "running": {
+      "observations": 150,
+      "p50_seconds": 606,
+      "p95_seconds": 855
+    },
+    "target": {
+      "wall_p50_seconds_exclusive": 60,
+      "wall_p95_seconds_range": [
+        60,
+        120
+      ],
+      "wait_seconds_exclusive": 5,
+      "setup_seconds_exclusive": 15
+    }
   },
   "jobs": {
     "database-build": {
@@ -27,13 +63,23 @@
       "p95_minutes": 0.35,
       "max_minutes": 0.383333
     },
-    "lint": {
-      "measured_at": "2026-12-01",
-      "runs": 25,
-      "first_run": 46680339649,
-      "last_run": 46708941090,
-      "p95_minutes": 1.383333,
-      "max_minutes": 1.4,
+    "unit": {
+      "runs": 0,
+      "status": "unsampled",
+      "reason": "No combined Unit Jest shard 1 and Lint timing sample exists yet. Sample the slowest leg after 25 selected runs.",
+      "pre_lint_unit_sample": {
+        "runs": 25,
+        "p95_minutes": 4.4,
+        "max_minutes": 4.616667
+      },
+      "standalone_lint_sample": {
+        "measured_at": "2026-12-01",
+        "runs": 25,
+        "first_run": 46680339649,
+        "last_run": 46708941090,
+        "p95_minutes": 1.383333,
+        "max_minutes": 1.4
+      },
       "completion_delay_sample": {
         "runs": 27,
         "first_run": 46696421113,
@@ -55,15 +101,10 @@
         ]
       }
     },
-    "unit": {
-      "runs": 25,
-      "p95_minutes": 4.4,
-      "max_minutes": 4.616667
-    },
     "ui": {
       "runs": 0,
       "status": "unsampled",
-      "reason": "The historical sample predates typechecking in Ui Jest. The interim 20-minute limit adds the earlier ui p95 (12.55 min) and typecheck p95 (2.12 min) plus margin; a pull request run with signed-in captures took 16.0 min. Resample after 25 runs, #1149."
+      "reason": "The single Ui Jest job measured 16.65 minutes at p95 on 192 successful first-attempt pull request runs. Use the unsharded completion-delay sample until the slowest matrix leg has its own sample after 25 selected runs."
     },
     "build-console": {
       "runs": 25,
@@ -84,11 +125,6 @@
       "runs": 0,
       "status": "unsampled",
       "reason": "no successful run yet, #297"
-    },
-    "dependency-review": {
-      "runs": 32,
-      "p95_minutes": 0.1,
-      "max_minutes": 0.1
     },
     "ci-gate": {
       "measured_at": "2026-11-30",
@@ -146,12 +182,14 @@
         "pull_request": {
           "runs": 16,
           "runtime_p95_seconds": 24,
-          "elapsed_p95_seconds": 27
+          "elapsed_p95_seconds": 27,
+          "basis": "Job timings predate folding dependency review into append-only. The review step p95 comes from the former PR-only job in the same cohort. Budgeting those 3 seconds alongside the historical 24-second PR runtime p95 plus the recorded completion delay and margin still fits the 6-minute limit."
         },
         "step_p95_seconds": {
           "Migrations are append-only": 6,
           "Check proposed helper behavior": 7,
-          "Check candidate commits and added content": 5
+          "Check candidate commits and added content": 5,
+          "Review dependency changes": 3
         }
       },
       "lint": {
@@ -174,6 +212,18 @@
           "runs": 25,
           "runtime_p95_seconds": 256,
           "elapsed_p95_seconds": 259
+        },
+        "merge_group_single_shard": {
+          "measured_at": "2026-12-04",
+          "runs": 20,
+          "first_run": 47312757685,
+          "last_run": 47326956392,
+          "runtime_p95_seconds": 367,
+          "combined_elapsed_p95_seconds": 421,
+          "step_p95_seconds": {
+            "Run subject": 314
+          },
+          "basis": "Nearest-rank p95 across 20 first attempts with both Unit Jest shards successful. For each run, sum the Run subject durations for the step input. For the projected single-shard runtime, sum the runtimes through the final non-skipped step and subtract the shorter of the two start-to-Run-subject intervals, retaining the slower setup and both report intervals. Use the observed two-job elapsed sum as a floor and apply the recorded completion delay to the projected runtime."
         },
         "pull_request": {
           "runs": 16,
@@ -250,37 +300,67 @@
           "Run browser tests: Console V2 seed-mode axe suite": 131,
           "Run browser tests: Console V2 seed-mode E2E": 53
         }
-      },
-      "dependency-review": {
-        "pull_request": {
-          "runs": 16,
-          "runtime_p95_seconds": 5,
-          "elapsed_p95_seconds": 7
-        },
-        "step_p95_seconds": {
-          "Review dependency changes": 3
-        }
+      }
+    }
+  },
+  "codeql": {
+    "measured_at": "2026-12-05",
+    "workflow": ".github/workflows/codeql.yml",
+    "runs": 25,
+    "first_run": 47403040654,
+    "last_run": 47476467382,
+    "run_ids": [
+      47403040654,
+      47407496290,
+      47411508091,
+      47412645608,
+      47417590628,
+      47421289814,
+      47421896750,
+      47427454190,
+      47439313151,
+      47445301783,
+      47448244529,
+      47454425151,
+      47454671836,
+      47457309390,
+      47458244928,
+      47462547974,
+      47463067644,
+      47469304952,
+      47469442276,
+      47471052549,
+      47471379136,
+      47473056623,
+      47473222104,
+      47475040469,
+      47476467382
+    ],
+    "basis": "All first-attempt successful CodeQL push runs on main between first_run and last_run, inclusive, through the 2026-12-05 04:15 UTC review snapshot. Take the slowest successful language per run, using job completion minus start and nearest-rank p95. JavaScript/TypeScript was slowest in all 25 runs. Healthy init took 10–18 seconds in this cohort. The p95 was 9m44s (run 47469442276); the maximum was 9m52s (run 47427454190, job 145371610564). Scheduled scans use the same full analysis as main pushes. The earlier 15m58s PR run (47136119015, job 144358573640) spent 10m10s in init after a refused restore. It records the pre-fix incident in #1672. #1678 bounds refused-restore stalls to one minute; it does not shorten healthy analysis.",
+    "jobs": {
+      "analyze": {
+        "p95_minutes": 9.733333,
+        "max_minutes": 9.866667,
+        "p95_job": 145516668348
       }
     }
   },
   "exceptions": [
     {
       "jobs": [
-        "lint"
+        "unit"
       ],
       "source": "https://github.com/MasarX/masarx-platform/issues/1467",
-      "reason": "The successful merge-group sample excludes jobs cancelled after their steps passed. Use the larger p95 from the recorded completion-delay sample."
+      "reason": "Shard 1 runs Unit Jest and Lint in sequence and sets the shared matrix limit. Until combined measurements exist, use the largest recorded standalone p95s for two-shard runs. Merge groups use the single-shard Unit Jest projection and the merge-group Lint p95. Add the shared completion-delay allowance once, then apply the standard margin and rounding, retaining the observed elapsed p95s as floors."
     },
     {
       "jobs": [
         "append-only",
-        "lint",
         "unit",
         "ui",
         "build-console",
         "build-portal-landing",
-        "e2e",
-        "dependency-review"
+        "e2e"
       ],
       "source": "https://github.com/MasarX/masarx-platform/issues/1483",
       "reason": "The normal samples miss the largest observed completion delay. Use the larger of the observed p95 and the recorded runtime p95 plus that delay. Step limits bound the work independently."
@@ -317,18 +397,36 @@
     }
   },
   "verify_console_v2_worker": {
-    "measured_at": "2026-12-03",
+    "measured_at": "2026-12-05",
     "workflow": ".github/workflows/verify-console-v2-worker.yml",
-    "runs": 19,
-    "first_run": 47084400077,
-    "last_run": 47131440945,
-    "basis": "Successful first-attempt pull request jobs after the dispatcher reuse change. Use nearest-rank p95 of job completion minus start.",
+    "runs": 6,
+    "first_run": 47225024267,
+    "last_run": 47484234732,
+    "basis": "First-attempt PR #1776 jobs that built Console V2 and exported FieldOps web. Use job completion minus start. Five passed and one hit the 3-minute limit. Treat the cancelled elapsed time as a lower bound. For the interim limit, add the observed elapsed-time spread to the observed maximum to account for the small sample and the cancellation, then apply the standard 25% margin. Resample the combined job under #1044.",
     "jobs": {
       "console-v2-worker": {
-        "p95_minutes": 1.966667,
-        "max_minutes": 1.966667,
-        "p95_job": 144222440513
+        "min_elapsed_seconds": 117,
+        "max_elapsed_seconds": 181,
+        "cancelled_at_limit": [
+          {
+            "run": 47484234732,
+            "job": 145562044400,
+            "elapsed_seconds": 181,
+            "install_seconds": 48,
+            "build_and_bundle_seconds": 122
+          }
+        ]
       }
+    },
+    "console_only_sample": {
+      "measured_at": "2026-12-03",
+      "runs": 19,
+      "first_run": 47084400077,
+      "last_run": 47131440945,
+      "basis": "Successful first-attempt pull request jobs after the dispatcher reuse change, before adding the FieldOps export. Use nearest-rank p95 of job completion minus start.",
+      "p95_minutes": 1.966667,
+      "max_minutes": 1.966667,
+      "p95_job": 144222440513
     }
   },
   "nightly": {

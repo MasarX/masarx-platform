@@ -30,16 +30,7 @@ if [[ $screen_pending == true ]]; then
 fi
 
 # Reuse the pinned CLI's session-pooler link without passing connection secrets in argv.
-pooler="$(node 2>/dev/null <<'NODE'
-const { readFileSync } = require('node:fs');
-const ref = process.env.SUPABASE_PROJECT_REF;
-const url = new URL(readFileSync('supabase/.temp/pooler-url', 'utf8').trim());
-if (!/^[a-z]{20}$/.test(ref) || url.protocol !== 'postgresql:' ||
-    url.username !== 'postgres.' + ref || url.port !== '5432' || url.pathname !== '/postgres' ||
-    !/^aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com$/.test(url.hostname)) process.exit(1);
-console.log(url.hostname);
-NODE
-)" || refuse
+pooler="$(node scripts/utils/supabase-pooler.js linked)" || refuse
 
 ca_file=config/certs/supabase-prod-ca-2021.crt
 printf '700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7  %s\n' "$ca_file" |

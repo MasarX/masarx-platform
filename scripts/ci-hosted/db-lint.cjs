@@ -4,7 +4,70 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { sanitize } = require('./diagnostics.cjs');
 const { assertLoopbackOnly } = require('../ops/ci/cloud-pool-db-local.js');
+const { calledFunctions, lexSqlForIsolation, splitTopLevelSqlStatements } = require('../ops/pr-validation-focused-isolation.js');
 const { listAllActiveMigrations, detectFixtureMarkersInText } = require('../ops/ci/migration-fixture-guard.js');
+
+function discardedTapResults(sql, tapNames) {
+  const statements = splitTopLevelSqlStatements(lexSqlForIsolation(sql));
+  const routines = [];
+  for (const { tokens } of statements) {
+    const start = tokens[0]?.value;
+    const routineIndex = tokens.findIndex(token => token.value === 'function' || token.value === 'procedure');
+    if (start !== 'do' && (start !== 'create' || ![1, 3].includes(routineIndex))) continue;
+    const body = tokens.find(token => token.type === 'dollar_body' || token.type === 'string');
+    if (!body) continue;
+    const name = start === 'create' && calledFunctions(tokens.slice(routineIndex + 1), { completeNamesOnly: true })[0]?.name;
+    routines.push({ name, line: body.line, statements: splitTopLevelSqlStatements(lexSqlForIsolation(body.body ?? body.literal)) });
+  }
+
+  const emitsTap = new Set(tapNames);
+  // Recognize calls to same-file test helpers, including helpers that delegate to another helper.
+  let previousSize;
+  do {
+    previousSize = emitsTap.size;
+    for (const { name, statements: body } of routines) {
+      if (name && body.some(({ tokens }) => calledFunctions(tokens, { completeNamesOnly: true }).some(call => emitsTap.has(call.name)))) {
+        emitsTap.add(name);
+        emitsTap.add(name.split('.').at(-1));
+      }
+    }
+  } while (emitsTap.size !== previousSize);
+
+  return routines.flatMap(({ line, statements: body }) => body.flatMap(({ tokens }) => {
+    const perform = tokens.findIndex(token => token.type === 'identifier' && token.value === 'perform');
+    if (perform < 0) return [];
+    return calledFunctions(tokens.slice(perform + 1), { completeNamesOnly: true })
+      .filter(call => emitsTap.has(call.name))
+      .map(call => ({ line: line + call.line - 1, name: call.name }));
+  }));
+}
+
+async function lintPgtapFixtures(client) {
+  const { rows } = await client.query(`
+    SELECT DISTINCT n.nspname, p.proname
+    FROM pg_catalog.pg_depend d
+    JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+    JOIN pg_catalog.pg_proc p ON p.oid = d.objid
+    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+    WHERE d.classid = 'pg_catalog.pg_proc'::regclass
+      AND d.refclassid = 'pg_catalog.pg_extension'::regclass AND d.deptype = 'e'
+      AND e.extname = 'pgtap' AND p.prorettype = 'pg_catalog.text'::regtype
+  `);
+  if (!rows.length) throw new Error('No pgTAP text functions found in the test database');
+  const tapNames = new Set(rows.flatMap(({ nspname, proname }) => [proname, `${nspname}.${proname}`]));
+  const directory = 'supabase/tests/pgtap';
+  const files = fs.readdirSync(directory).filter(file => file.endsWith('.sql')).sort();
+  const errors = [];
+  for (const file of files) {
+    const fixture = path.join(directory, file);
+    const source = fs.readFileSync(fixture, 'utf8');
+    if (!/\bperform\b/i.test(source)) continue;
+    for (const { line, name } of discardedTapResults(source, tapNames)) {
+      errors.push(`${fixture}:${line}: PERFORM discards TAP from ${name}(); return it to the runner`);
+    }
+  }
+  if (errors.length) throw new Error(`pgTAP fixture lint failed:\n${errors.join('\n')}`);
+}
 
 function migrationIssues(files, env = process.env) {
   const issues = []; const versions = new Set();
@@ -104,6 +167,7 @@ async function runLint(report) {
   let ownership;
   try {
     await client.connect();
+    await lintPgtapFixtures(client);
     // The CLI omits argument types. Every linted overload must belong to the same extension.
     const result = await client.query(`
       SELECT n.nspname || '.' || p.proname AS function_name, min(e.extname::text) AS extname
@@ -146,4 +210,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(error => { console.error(sanitize(error.message)); process.exitCode = 2; });
-module.exports = { migrationIssues, invocation, lintResult };
+module.exports = { migrationIssues, discardedTapResults, invocation, lintResult };

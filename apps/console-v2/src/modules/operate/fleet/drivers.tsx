@@ -30,7 +30,7 @@
 // Documents / Compliance events / Hours of Service / Vehicle history /
 // Performance).
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CAP } from "@/lib/capabilities";
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
@@ -1530,6 +1530,7 @@ function CreateDriverBody({
   createDriverMutation: ReturnType<typeof useCreateDriver>;
   onDone: () => void;
 }) {
+  const fieldId = useId();
   const t = useT();
   const statusRows = getLookups('driver_status');
   const defaultStatus =
@@ -1591,9 +1592,9 @@ function CreateDriverBody({
       ) : (
         <>
           <div className="field" style={{ marginTop: 12 }}>
-            <label className="field__label">{t('fleetDrivers.create.tenantUser')}</label>
+            <label htmlFor={`${fieldId}-tenant-user`} className="field__label">{t('fleetDrivers.create.tenantUser')}</label>
             <select
-              aria-label={t('fleetDrivers.create.tenantUser')}
+              id={`${fieldId}-tenant-user`}
               value={userId}
               onChange={(event) => setUserId(event.target.value)}
             >
@@ -1605,9 +1606,9 @@ function CreateDriverBody({
             </select>
           </div>
           <div className="field" style={{ marginTop: 12 }}>
-            <label className="field__label">{t('fleetDrivers.create.driverCode')}</label>
+            <label htmlFor={`${fieldId}-driver-code`} className="field__label">{t('fleetDrivers.create.driverCode')}</label>
             <input
-              aria-label={t('fleetDrivers.create.driverCode')}
+              id={`${fieldId}-driver-code`}
               type="text"
               value={driverCode}
               onChange={(event) => setDriverCode(event.target.value)}
@@ -1616,8 +1617,9 @@ function CreateDriverBody({
             />
           </div>
           <div className="field" style={{ marginTop: 12 }}>
-            <label className="field__label">{t('fleet.status')}</label>
+            <label htmlFor={`${fieldId}-status`} className="field__label">{t('fleet.status')}</label>
             <select
+              id={`${fieldId}-status`}
               aria-label={t('fleetDrivers.create.driverStatus')}
               value={status}
               onChange={(event) => setStatus(event.target.value)}
@@ -1630,9 +1632,9 @@ function CreateDriverBody({
             </select>
           </div>
           <div className="field" style={{ marginTop: 12 }}>
-            <label className="field__label">{t('fleetDrivers.create.hiredDate')}</label>
+            <label htmlFor={`${fieldId}-hired-date`} className="field__label">{t('fleetDrivers.create.hiredDate')}</label>
             <input
-              aria-label={t('fleetDrivers.create.hiredDate')}
+              id={`${fieldId}-hired-date`}
               type="date"
               value={hiredAt}
               onChange={(event) => setHiredAt(event.target.value)}
@@ -1883,6 +1885,7 @@ function AttachDriverDocumentBody({
   uploadDocMutation: ReturnType<typeof useUploadDriverDocument>;
   onDone: () => void;
 }) {
+  const fieldId = useId();
   const t = useT();
   const docTypeRows = getLookups('driver_document_kind');
   const defaultDocType =
@@ -1942,8 +1945,8 @@ function AttachDriverDocumentBody({
         {t('fleetDrivers.attach.hint')}
       </p>
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('fleet.doc.type')}</label>
-        <select value={docType} onChange={(event) => setDocType(event.target.value)}>
+        <label htmlFor={`${fieldId}-type`} className="field__label">{t('fleet.doc.type')}</label>
+        <select id={`${fieldId}-type`} value={docType} onChange={(event) => setDocType(event.target.value)}>
           {docTypeRows.map((row) => (
             <option key={row.value} value={row.value}>
               {row.label}
@@ -1952,8 +1955,9 @@ function AttachDriverDocumentBody({
         </select>
       </div>
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('fleet.doc.issuer')}</label>
+        <label htmlFor={`${fieldId}-issuer`} className="field__label">{t('fleet.doc.issuer')}</label>
         <input
+          id={`${fieldId}-issuer`}
           type="text"
           value={issuer}
           onChange={(event) => setIssuer(event.target.value)}
@@ -1961,8 +1965,9 @@ function AttachDriverDocumentBody({
         />
       </div>
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('fleet.doc.reference')}</label>
+        <label htmlFor={`${fieldId}-reference`} className="field__label">{t('fleet.doc.reference')}</label>
         <input
+          id={`${fieldId}-reference`}
           type="text"
           value={artifactId}
           onChange={(event) => setArtifactId(event.target.value)}
@@ -1971,8 +1976,9 @@ function AttachDriverDocumentBody({
       </div>
       <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', marginTop: 12 }}>
         <div className="field">
-          <label className="field__label">{t('fleet.doc.issuedDate')}</label>
+          <label htmlFor={`${fieldId}-issued-date`} className="field__label">{t('fleet.doc.issuedDate')}</label>
           <input
+            id={`${fieldId}-issued-date`}
             type="date"
             value={issuedAt}
             onChange={(event) => setIssuedAt(event.target.value)}
@@ -1980,8 +1986,9 @@ function AttachDriverDocumentBody({
           />
         </div>
         <div className="field">
-          <label className="field__label">{t('fleet.doc.expiresDate')}</label>
+          <label htmlFor={`${fieldId}-expires-date`} className="field__label">{t('fleet.doc.expiresDate')}</label>
           <input
+            id={`${fieldId}-expires-date`}
             type="date"
             value={expiresAt}
             onChange={(event) => setExpiresAt(event.target.value)}
@@ -2015,6 +2022,7 @@ function RejectDocumentBody({
   driverId: string;
   onDone: () => void;
 }) {
+  const fieldId = useId();
   // W54-C — rejection reason options resolved strictly from canonical
   // `driver_document_rejection_reason` lookup_values. Default = first row
   // by rank (`is_default: true`). Replaces inline `<option>` literal array.
@@ -2030,8 +2038,8 @@ function RejectDocumentBody({
         {t('fleetDrivers.reject.hint')}
       </p>
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('fleet.rejectionReason')}</label>
-        <select value={reason} onChange={(e) => setReason(e.target.value)}>
+        <label htmlFor={`${fieldId}-rejection-reason`} className="field__label">{t('fleet.rejectionReason')}</label>
+        <select id={`${fieldId}-rejection-reason`} value={reason} onChange={(e) => setReason(e.target.value)}>
           {rejectionReasons.map((opt) => (
             <option key={opt.value} value={opt.value}>{opt.label}</option>
           ))}
@@ -2245,6 +2253,7 @@ function ReinstateDriverBody({
   driver: DriverProfileRow;
   onDone: () => void;
 }) {
+  const fieldId = useId();
   const t = useT();
   const restoreMutation = useRestoreDriver();
   const [notes, setNotes] = useState<string>('');
@@ -2280,8 +2289,9 @@ function ReinstateDriverBody({
         {t('fleetDrivers.reinstate.tail')}
       </p>
       <div className="field" style={{ marginTop: '12px' }}>
-        <label className="field__label">{t('fleet.notesOptional')}</label>
+        <label htmlFor={`${fieldId}-notes-optional`} className="field__label">{t('fleet.notesOptional')}</label>
         <textarea
+          id={`${fieldId}-notes-optional`}
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
           placeholder={t('fleetDrivers.reinstate.placeholder')}
@@ -2313,6 +2323,7 @@ function CreateComplianceEventBody({
   createEventMutation: ReturnType<typeof useCreateDriverComplianceEvent>;
   onDone: () => void;
 }) {
+  const fieldId = useId();
   // W54-C — defaults resolved strictly from canonical lookups. First row
   // (rank-ordered, `is_default: true`) is the FE default.
   const t = useT();
@@ -2356,8 +2367,9 @@ function CreateComplianceEventBody({
         {t('fleetDrivers.createEvent.tail')}
       </p>
       <div className="field" style={{ marginTop: '12px' }}>
-        <label className="field__label">{t('fleet.timeline.eventType')}</label>
+        <label htmlFor={`${fieldId}-event-type`} className="field__label">{t('fleet.timeline.eventType')}</label>
         <input
+          id={`${fieldId}-event-type`}
           type="text"
           value={eventType}
           onChange={(e) => setEventType(e.target.value)}
@@ -2366,16 +2378,17 @@ function CreateComplianceEventBody({
         />
       </div>
       <div className="field" style={{ marginTop: '12px' }}>
-        <label className="field__label">{t('fleetDrivers.events.severity')}</label>
-        <select value={severity} onChange={(e) => setSeverity(e.target.value)}>
+        <label htmlFor={`${fieldId}-severity`} className="field__label">{t('fleetDrivers.events.severity')}</label>
+        <select id={`${fieldId}-severity`} value={severity} onChange={(e) => setSeverity(e.target.value)}>
           {severityRowsForEvent.map((opt) => (
             <option key={opt.value} value={opt.value}>{opt.label}</option>
           ))}
         </select>
       </div>
       <div className="field" style={{ marginTop: '12px' }}>
-        <label className="field__label">{t('fleet.notes')}</label>
+        <label htmlFor={`${fieldId}-notes`} className="field__label">{t('fleet.notes')}</label>
         <textarea
+          id={`${fieldId}-notes`}
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
           placeholder={t('fleetDrivers.createEvent.notesPlaceholder')}
@@ -2796,6 +2809,7 @@ function BulkSuspendBody({
   orgId: string | null;
   onDone: () => void;
 }) {
+  const fieldId = useId();
   // W54-C — suspension reasons resolved strictly from canonical
   // `driver_suspend_reason` lookup_values. First row (rank-ordered,
   // `is_default: true`) is the FE default. Replaces inline option array.
@@ -2828,9 +2842,9 @@ function BulkSuspendBody({
         ))}
       </ul>
       <div className="field">
-        <label className="field__label">{t('fleet.reason')}</label>
+        <label htmlFor={`${fieldId}-reason`} className="field__label">{t('fleet.reason')}</label>
         {suspendReasons.length > 0 ? (
-          <select value={reason} onChange={(e) => setReason(e.target.value)}>
+          <select id={`${fieldId}-reason`} value={reason} onChange={(e) => setReason(e.target.value)}>
             {suspendReasons.map((opt) => (
               <option key={opt.value} value={opt.value}>{opt.label}</option>
             ))}

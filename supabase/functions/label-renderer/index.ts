@@ -1,4 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
+import { createPdfFontkit } from "./_shared/pdf-fontkit.mjs";
+import { createInlineWakeRpcFetch } from "./_shared/inline-outbound-wake.mjs";
+import { preparePdfFont } from "./font-asset.ts";
 type PdfModule = typeof import("npm:pdf-lib@1.17.1");
 type PDFDocument = import("npm:pdf-lib@1.17.1").PDFDocument;
 let PDFDocument: PdfModule["PDFDocument"];
@@ -7,7 +10,7 @@ let StandardFonts: PdfModule["StandardFonts"];
 let degrees: PdfModule["degrees"];
 let qrcode: typeof import("npm:qrcode-generator@1.5.2").default;
 let bwip: typeof import("npm:bwip-js@4.11.2").default;
-let fontkit: typeof import("npm:@pdf-lib/fontkit@1.1.1").default;
+let fontkit: Parameters<PDFDocument["registerFontkit"]>[0];
 let bidi: ReturnType<typeof import("npm:bidi-js@1.1.0").default>;
 let rendererDepsPromise: Promise<void> | undefined;
 
@@ -17,7 +20,7 @@ const ensureRendererDeps = (): Promise<void> => {
     rendererDepsPromise = Promise.all([
       import("npm:pdf-lib@1.17.1"),
       import("npm:qrcode-generator@1.5.2"),
-      import("npm:@pdf-lib/fontkit@1.1.1"),
+      import("npm:fontkit@2.0.4"),
       import("npm:bidi-js@1.1.0"),
       import("npm:bwip-js@4.11.2"),
     ]).then(([pdf, qr, fonts, bidiModule, bwipModule]) => {
@@ -28,13 +31,13 @@ const ensureRendererDeps = (): Promise<void> => {
       degrees = pdf.degrees;
       qrcode = qr.default;
       bwip = bwipModule.default;
-      fontkit = fonts.default;
+      fontkit = createPdfFontkit(fonts.create);
       bidi = loadedBidi;
     });
   }
   return rendererDepsPromise;
 };
-import { canonicalStorageKey, classifyError, logStructured, parseStorageObjectUrl, readEnv } from "./_shared/mod.mjs";
+import { canonicalStorageKey, classifyError, logStructured, parseStorageObjectUrl, readEnv, resolveCorrelationId } from "./_shared/mod.mjs";
 import { resolveCorsPolicy } from "./_shared/cors.mjs";
 import { authorizeLabelRendererRequest, resolveLabelRendererOperation, verifyLabelRendererToken } from "./auth.mjs";
 import { BARCODE_MAX_CHARS, canonicalBarcodeType, encodeAdditionalBarcode, rotateBarcodePoint } from "./barcode.ts";
@@ -233,7 +236,7 @@ interface BundleTarget {
   boxNumber?: number | null;
 }
 
-type EmbeddedFontPromise = Promise<ReturnType<PDFDocument["embedFont"]>>;
+type EmbeddedFontPromise = ReturnType<PDFDocument["embedFont"]>;
 
 class TemplateError extends Error {
   constructor(
@@ -430,19 +433,21 @@ if (!SUPABASE_URL || STORAGE_AUTH_CANDIDATES.length === 0) {
   logRenderer("error", "storage_config_missing");
 }
 
+const fetchRendererRpc = createInlineWakeRpcFetch(SUPABASE_URL, "label-renderer");
 let supabase = null as ReturnType<typeof createClient> | null;
 if (SUPABASE_URL) {
   if (SUPABASE_ANON_KEY && EDGE_DB_JWT) {
     supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: { persistSession: false },
       db: { schema: "api" },
-      global: { headers: { Authorization: `Bearer ${EDGE_DB_JWT}` } },
+      global: { headers: { Authorization: `Bearer ${EDGE_DB_JWT}` }, fetch: fetchRendererRpc },
     });
   } else if (!EDGE_REQUIRE_DB_JWT && SUPABASE_SERVICE_OR_EDGE_KEY) {
     logRenderer("warn", "database_jwt_fallback");
     supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_OR_EDGE_KEY, {
       auth: { persistSession: false },
       db: { schema: "api" },
+      global: { fetch: fetchRendererRpc },
     });
   }
 }
@@ -2375,20 +2380,26 @@ const renderTemplateBlocksToPage = async (
     const key = canonicalStorageKey(assetKey, job.organization_id, { allowShared: true });
     if (!key) return null;
     const cacheKey = `asset_font:${key}`;
-    if (options.fontCache.has(cacheKey)) {
-      return options.fontCache.get(cacheKey) as Awaited<EmbeddedFontPromise> | null;
+    const cached = options.fontCache.get(cacheKey);
+    if (cached) return cached;
+    const bytes = await fetchAsset(key);
+    if (!bytes) {
+      logRenderer("warn", "font_asset_missing");
+      return null;
     }
-    const resolver = (async () => {
-      const bytes = await fetchAsset(key);
-      if (!bytes) {
-        logRenderer("warn", "font_asset_missing");
-        return null;
-      }
-      ensureFontkitRegistered();
-      return await pdfDoc.embedFont(bytes, { subset: true });
-    })();
-    options.fontCache.set(cacheKey, resolver as EmbeddedFontPromise);
-    return resolver as Awaited<EmbeddedFontPromise> | null;
+
+    const pending = options.fontCache.get(cacheKey);
+    if (pending) return pending;
+    ensureFontkitRegistered();
+    const font = preparePdfFont(bytes);
+    const embedding = pdfDoc.embedFont(font.bytes, { subset: font.subset });
+    options.fontCache.set(cacheKey, embedding);
+    try {
+      return await embedding;
+    } catch (error) {
+      options.fontCache.delete(cacheKey);
+      throw error;
+    }
   };
 
   const selectArabicFont = async (fontName: string | undefined, rawText: string) => {
@@ -5979,13 +5990,15 @@ const withCors = (res: Response, corsHeaders: Record<string, string>) => {
 };
 
 Deno.serve(async (req: Request): Promise<Response> => {
-  let corsHeaders: Record<string, string> = {};
+  const corsHeaders: Record<string, string> = {};
   try {
-    ({ headers: corsHeaders } = resolveCorsPolicy(req, {
+    const correlationId = resolveCorrelationId(req);
+    corsHeaders["x-correlation-id"] = correlationId;
+    Object.assign(corsHeaders, resolveCorsPolicy(req, {
       hostedAllowedOrigins: readEnv("LABEL_RENDERER_CORS_ALLOW_ORIGINS"),
       localAllowedOrigins: readEnv("PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS"),
       allowedMethods: "POST, OPTIONS",
-    }));
+    }).headers);
     if (req.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders });
     }
@@ -6027,11 +6040,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
         headers: { "content-type": "application/json" },
       }), corsHeaders);
     }
-
-    const correlationId =
-      req.headers.get("x-correlation-id") && req.headers.get("x-correlation-id")!.trim() !== ""
-        ? req.headers.get("x-correlation-id")!
-        : crypto.randomUUID();
 
     const integration = INTERNAL_INTEGRATION;
 
@@ -6227,6 +6235,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       headers: { "content-type": "application/json" },
     }), corsHeaders);
   } catch (err) {
+    corsHeaders["x-correlation-id"] ??= resolveCorrelationId();
     try {
       logRenderer("error", "request_failed", { error: err });
     } catch {

@@ -34,7 +34,7 @@ function hasAmbiguousKey(config, canonical) {
   // Docker decodes keys with Unicode case folding, so compare ASCII keys only.
   return Object.keys(config).some(key => key !== canonical && (/[^\x00-\x7f]/.test(key) || key.toLowerCase() === canonical.toLowerCase()));
 }
-function rewrite(method, url, body, pins, initContainer) {
+function rewrite(method, url, body, pins, initContainer, gatewayContainer) {
   const route = dockerPath(url);
   if (route === '/images/create') throw new Error('CLI image pulls are forbidden; images must already be pulled by digest');
   if (!['GET', 'HEAD'].includes(method) && /^\/(?:build|commit|images|plugins)(?:\/|$)/.test(route)) {
@@ -49,7 +49,8 @@ function rewrite(method, url, body, pins, initContainer) {
     const config = JSON.parse(body.toString('utf8'));
     if (Object.keys(config).filter(key => key.toLowerCase() === 'image').length !== 1) throw new Error('Ambiguous Docker Image key');
     config.Image = pinnedReference(config.Image, pins);
-    if (initContainer && new URL(url, 'http://localhost').searchParams.get('name') === initContainer) {
+    const name = new URL(url, 'http://localhost').searchParams.get('name');
+    if (initContainer && name === initContainer) {
       const database = pins.find(pin => pin.role === 'database');
       if (!database || config.Image !== pinnedReference(database.image, pins)) throw new Error('Docker init requires the reviewed database image');
       const { HostConfig } = config;
@@ -60,6 +61,17 @@ function rewrite(method, url, body, pins, initContainer) {
       // Docker's init reaps abandoned healthcheck processes before Postgres can see their exits.
       HostConfig.Init = true;
     }
+    if (gatewayContainer && name === gatewayContainer) {
+      if (config.Image !== pinnedReference('supabase/kong', pins)
+        || !Array.isArray(config.Env) || hasAmbiguousKey(config, 'Env')) {
+        throw new Error('Access diagnostics require the reviewed Kong image and container environment');
+      }
+      // Keep the default access log. The extra row contains only timing and status for tagged fixture requests.
+      config.Env.push(
+        "KONG_NGINX_HTTP_LOG_FORMAT=ci_label 'label_render request_id=$http_x_masarx_test_request_id status=$status upstream_status=$upstream_status upstream_response_time=$upstream_response_time request_time=$request_time'",
+        'KONG_NGINX_PROXY_ACCESS_LOG=/dev/stdout ci_label if=$http_x_masarx_test_request_id',
+      );
+    }
     body = Buffer.from(JSON.stringify(config));
   }
   return { url, body };
@@ -67,7 +79,8 @@ function rewrite(method, url, body, pins, initContainer) {
 function policyDecision(error, method, url) {
   const reasons = ['CLI image pulls are forbidden; images must already be pulled by digest', 'Image is outside the reviewed digest set', 'Docker request exceeds bound',
     'Docker image-mutating endpoints are forbidden', 'Ambiguous Docker Image key',
-    'Docker init requires the reviewed database image', 'Invalid Docker HostConfig for database init'];
+    'Docker init requires the reviewed database image', 'Invalid Docker HostConfig for database init',
+    'Access diagnostics require the reviewed Kong image and container environment'];
   return { decision: error ? 'denied' : 'allowed',
     operation: /\/images\/create/.test(url) ? 'image-pull' : /\/images\//.test(url) ? 'image-inspect' : method === 'POST' && /\/containers\/create/.test(url) ? 'container-create' : 'request',
     reason: error ? (reasons.includes(error.message) ? error.message : 'Malformed Docker policy request') : 'Reviewed digest policy satisfied',
@@ -96,7 +109,7 @@ function imageRequest(method, url, body, pins) {
       reviewed: Boolean(reference), ...(reference ? { reference: reference.replace(/(sha256:[a-f0-9]{12})[a-f0-9]+/g, '$1') } : {}) };
   } catch { return null; }
 }
-function createGuard(pins, socketPath, policyFile, initContainer) {
+function createGuard(pins, socketPath, policyFile, initContainer, gatewayContainer) {
   const policy = { decision: 'enforcing', allowed: 0, denied: 0, denials: [], imageRequests: [], requests: [] };
   const persist = () => {
     for (const request of policy.requests) if (!request.endedAt) request.durationMs = Date.now() - Date.parse(request.startedAt);
@@ -133,7 +146,7 @@ function createGuard(pins, socketPath, policyFile, initContainer) {
       const chunks = []; let length = 0;
       for await (const chunk of request) { length += chunk.length; if (length > 8 * 1024 * 1024) throw new Error('Docker request exceeds bound'); chunks.push(chunk); }
       body = Buffer.concat(chunks);
-      const result = rewrite(request.method, request.url, body, pins, initContainer);
+      const result = rewrite(request.method, request.url, body, pins, initContainer, gatewayContainer);
       const trace = record(null, request.method, request.url, body);
       const headers = { ...request.headers };
       delete headers['transfer-encoding']; headers['content-length'] = result.body.length;
@@ -205,8 +218,8 @@ function createGuard(pins, socketPath, policyFile, initContainer) {
   });
   return server;
 }
-function start(pins, socketPath, policyFile, initContainer) {
-  const server = createGuard(pins, socketPath, policyFile, initContainer);
+function start(pins, socketPath, policyFile, initContainer, gatewayContainer) {
+  const server = createGuard(pins, socketPath, policyFile, initContainer, gatewayContainer);
   server.listen(0, '127.0.0.1', () => process.send?.({ port: server.address().port }));
   process.on('disconnect', () => process.exit(0));
   process.on('SIGTERM', () => server.close(() => process.exit(0)));

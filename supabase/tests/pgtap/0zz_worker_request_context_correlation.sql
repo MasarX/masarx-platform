@@ -10,13 +10,16 @@ SELECT plan(2);
 SELECT set_config('request.headers', '{}'::jsonb::text, true);
 SELECT set_config('request.correlation_id', '', true);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_corr UUID;
 BEGIN
   v_corr := public.create_request_context('test_worker');
 
-  PERFORM is(
+  RETURN NEXT is(
     public.current_correlation_id(),
     v_corr,
     'create_request_context seeds request.correlation_id (current_correlation_id follows it)'
@@ -26,7 +29,7 @@ BEGIN
      SET partitions_ahead = partitions_ahead
    WHERE table_name = 'decision_log';
 
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT correlation_id
        FROM public.audit_table_changes
       WHERE table_name = 'partitioning_config'
@@ -35,7 +38,10 @@ BEGIN
     v_corr,
     'audit_table_changes uses request.correlation_id from create_request_context'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT finish();
 

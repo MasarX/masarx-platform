@@ -5,7 +5,7 @@ const { execFile } = require('node:child_process');
 const { performance } = require('node:perf_hooks');
 const { retry, run } = require('./process.cjs');
 const { runtimePlatform, runtimePlatformDigest, verifiedManifest } = require('../edge/runtime-image-contract.cjs');
-const { environmentSecrets, outputTail, sanitize } = require('./diagnostics.cjs');
+const { environmentSecrets, outputTail, sanitize, ClassifiedFailure } = require('./diagnostics.cjs');
 const { TRANSIENT_PULL_ERROR, FINAL_PULL_ERROR } = require('../ops/ci/cloud-pool-db-local.js');
 
 const PULL_IDLE_MS = 120000;
@@ -112,11 +112,13 @@ async function capturePullDiagnostics(env, logFile, label, reason) {
   }
 }
 
-async function prepareImages(pins, { env, checked, timed, summary, wait, dockerRoot, logFile, checkDisk = () => {}, quiet = false, cacheRoot }) {
+async function prepareImages(pins, { env, checked, timed, summary, wait, dockerRoot, logFile, checkDisk = () => {}, quiet = false, cacheRoot, onImageFailure }) {
   const subscribeProgress = dockerRoot ? watchDiskGrowth(dockerRoot, env, quiet) : undefined;
   const inspect = async (reference, pin) => {
     const id = (await checked('docker', ['image', 'inspect', '--format', '{{.Id}}', reference], env, 30000, { quiet: true })).trim();
-    if (id !== pin.image_id) throw new Error(`Reviewed image ID mismatch: ${pin.image}`);
+    if (id !== pin.image_id) {
+      throw new ClassifiedFailure(`Reviewed image ID mismatch: ${pin.image}`, 'image ID mismatch');
+    }
     return id;
   };
   const accept = async (pin, id, served) => {
@@ -155,7 +157,7 @@ async function prepareImages(pins, { env, checked, timed, summary, wait, dockerR
     const budgetMessage = `Image pull ${pin.image} exceeded its ${PULL_BUDGET_MS / 1000}s overall budget`;
     await timed(label, () => retry(label, async attempt => {
       const timeout = deadline - Date.now();
-      if (timeout <= 0) throw new Error(budgetMessage);
+      if (timeout <= 0) throw new ClassifiedFailure(budgetMessage, 'timeout');
       let stalled = false;
       try {
         await checked('docker', ['pull', '--platform', runtimePlatform, reference], env, timeout, {
@@ -187,6 +189,11 @@ async function prepareImages(pins, { env, checked, timed, summary, wait, dockerR
   }));
   summary.images = results.filter(result => result.status === 'fulfilled').map(result => result.value);
   const failed = results.find(result => result.status === 'rejected');
-  if (failed) throw failed.reason;
+  if (failed) {
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') onImageFailure?.(pins[index], result.reason);
+    });
+    throw failed.reason;
+  }
 }
 module.exports = { imageCachePrefix, imageCacheKey, prepareImages, warmImageArchive };

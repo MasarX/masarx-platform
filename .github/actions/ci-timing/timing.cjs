@@ -9,8 +9,9 @@ const now = Date.now();
 const seconds = ms => Math.max(0, ms) / 1000;
 
 function publish(timing) {
-  const backend = ['database-build', 'database-pgtap'].includes(env.GITHUB_JOB);
-  const report = env.GITHUB_JOB === 'database-build' ? 'backend.json' : 'pgtap.json';
+  const build = ['database-build', 'database-replay-build'].includes(env.GITHUB_JOB);
+  const backend = build || env.GITHUB_JOB === 'database-pgtap';
+  const report = build ? 'backend.json' : 'pgtap.json';
   const file = path.join(env.GITHUB_WORKSPACE, 'ci-reports', report);
   let stages = [];
   if (backend && fs.existsSync(file)) {
@@ -36,7 +37,8 @@ function publish(timing) {
     workload_seconds: timing.phases.workload ?? null,
   };
   for (const stage of stages) {
-    if (['npm-install', 'stack-start', 'autovacuum-off', 'database-settings'].includes(stage.name)) {
+    if (['npm-install', 'stack-start', 'autovacuum-off', 'database-settings', 'database-replay-export',
+      'database-replay-verify', 'database-replay-restore', 'database-replay-service-bootstrap'].includes(stage.name)) {
       summary.setup_seconds[stage.name] = seconds(stage.durationMs);
     }
   }

@@ -9,8 +9,8 @@ fail() {
 
 [[ ${GITHUB_REF:-} == refs/tags/v*-rc.* && ${DEPLOY_TARGET_ENV:-} == stg &&
    ${SUPABASE_PROJECT_REF:-} =~ ^[a-z]{20}$ &&
-   ${STG_BACKUP_POOLER_HOST:-} =~ ^aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com$ &&
    -n ${STG_BACKUP_DB_PASSWORD:-} && ${STG_BACKUP_PASSPHRASE:-} =~ ^[a-fA-F0-9]{64}$ ]] || fail configuration
+printf '%s' "${STG_BACKUP_POOLER_HOST:-}" | node scripts/utils/supabase-pooler.js host >/dev/null || fail configuration
 
 archive="$RUNNER_TEMP/stg-backup.tar.gpg"
 scratch=$(mktemp -d "$RUNNER_TEMP/stg-rehearsal.XXXXXXXX")
