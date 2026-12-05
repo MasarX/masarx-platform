@@ -115,7 +115,10 @@ SELECT is(
   'trips envelope is a jsonb array'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_arr JSONB := api.resolve_fieldops_trips_v1();
   v_first JSONB;
@@ -130,31 +133,34 @@ BEGIN
     v_first := v_arr->0;
     SELECT array_agg(k ORDER BY k) INTO v_keys
     FROM jsonb_object_keys(v_first) k;
-    PERFORM ok(
+    RETURN NEXT ok(
       v_keys @> v_expected AND v_expected @> v_keys,
       'trips element keys match the MobileV2Trip envelope contract'
     );
     -- origin/dest are nested objects with exactly {id, name}.
-    PERFORM is(jsonb_typeof(v_first->'origin'), 'object', 'trips.origin is an object');
-    PERFORM is(jsonb_typeof(v_first->'dest'), 'object', 'trips.dest is an object');
-    PERFORM ok(
+    RETURN NEXT is(jsonb_typeof(v_first->'origin'), 'object', 'trips.origin is an object');
+    RETURN NEXT is(jsonb_typeof(v_first->'dest'), 'object', 'trips.dest is an object');
+    RETURN NEXT ok(
       (v_first->'origin') ? 'id' AND (v_first->'origin') ? 'name',
       'trips.origin has id + name keys'
     );
-    PERFORM ok(
+    RETURN NEXT ok(
       (v_first->'dest') ? 'id' AND (v_first->'dest') ? 'name',
       'trips.dest has id + name keys'
     );
   ELSE
     -- Fixture insert was skipped or rejected; still emit 5 placeholder
     -- pass-throughs so plan() count stays stable.
-    PERFORM pass('trips element key check skipped (no rows in fixture)');
-    PERFORM pass('trips.origin object check skipped');
-    PERFORM pass('trips.dest object check skipped');
-    PERFORM pass('trips.origin key check skipped');
-    PERFORM pass('trips.dest key check skipped');
+    RETURN NEXT pass('trips element key check skipped (no rows in fixture)');
+    RETURN NEXT pass('trips.origin object check skipped');
+    RETURN NEXT pass('trips.dest object check skipped');
+    RETURN NEXT pass('trips.origin key check skipped');
+    RETURN NEXT pass('trips.dest key check skipped');
   END IF;
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 -- ===========================================================================
 -- 2) resolve_fieldops_sortation_v1 — jsonb object with exact keys.
@@ -272,8 +278,8 @@ SELECT is(
 
 SELECT bag_eq(
   $$ SELECT k FROM jsonb_object_keys(api.resolve_fieldops_cash_drop_v1()) k $$,
-  $$ VALUES ('expected_sar'),('safe_location'),('latest_drop'),('route_cash_totals') $$,
-  'cash_drop envelope keys include legacy fields and the route cash totals'
+  $$ VALUES ('expected_sar'),('expected_currency'),('safe_location'),('latest_drop'),('route_cash_totals') $$,
+  'cash_drop envelope keys include legacy fields, the handover currency and route cash totals'
 );
 
 -- ===========================================================================
@@ -382,7 +388,10 @@ SELECT ok(
   'scoped mobile ui_navigation rows expose the Mobile V2 EOR route'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_driver UUID := gen_random_uuid();
@@ -488,10 +497,10 @@ BEGIN
 
   v_eor := api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run));
 
-  PERFORM is(v_eor #>> '{recon,route_run_id}', v_run::text, 'eor recon is scoped to the driver route_run_id');
-  PERFORM is((v_eor #>> '{recon,parcels_count}')::int, 3, 'eor recon parcels_count derives from route stop shipment boxes');
-  PERFORM is((v_eor #>> '{recon,mismatch_count}')::int, 1, 'eor recon mismatch_count derives from open route stops');
-  PERFORM is((v_eor #>> '{recon,cash_declared}')::numeric, 125.50::numeric, 'eor recon cash_declared derives from canonical payment collection');
+  RETURN NEXT is(v_eor #>> '{recon,route_run_id}', v_run::text, 'eor recon is scoped to the driver route_run_id');
+  RETURN NEXT is((v_eor #>> '{recon,parcels_count}')::int, 3, 'eor recon parcels_count derives from route stop shipment boxes');
+  RETURN NEXT is((v_eor #>> '{recon,mismatch_count}')::int, 1, 'eor recon mismatch_count derives from open route stops');
+  RETURN NEXT is((v_eor #>> '{recon,cash_declared}')::numeric, 125.50::numeric, 'eor recon cash_declared derives from canonical payment collection');
 
   v_submit := api.submit_fieldops_eod_recon_v1(
     (v_eor #>> '{recon,parcels_count}')::int,
@@ -513,12 +522,12 @@ BEGIN
   );
   v_after := api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run));
 
-  PERFORM ok((v_submit->>'ok')::boolean AND v_submit->>'route_run_id' = v_run::text, 'eod recon submit returns ok with route lineage');
-  PERFORM is(v_replay->>'decision_log_id', v_submit->>'decision_log_id', 'eod recon submit is idempotent for the same route run');
-  PERFORM is(v_after #>> '{last_recon,decision_log_id}', v_submit->>'decision_log_id', 'eor resolver returns same-context latest reconciliation readback');
-  PERFORM is((v_after #>> '{last_recon,cash_variance}')::numeric, (-5.50)::numeric, 'latest reconciliation readback includes cash variance');
+  RETURN NEXT ok((v_submit->>'ok')::boolean AND v_submit->>'route_run_id' = v_run::text, 'eod recon submit returns ok with route lineage');
+  RETURN NEXT is(v_replay->>'decision_log_id', v_submit->>'decision_log_id', 'eod recon submit is idempotent for the same route run');
+  RETURN NEXT is(v_after #>> '{last_recon,decision_log_id}', v_submit->>'decision_log_id', 'eor resolver returns same-context latest reconciliation readback');
+  RETURN NEXT is((v_after #>> '{last_recon,cash_variance}')::numeric, (-5.50)::numeric, 'latest reconciliation readback includes cash variance');
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       'SELECT api.submit_fieldops_eod_recon_v1(1, 0, 0, 0, %L, %L::uuid, %L::uuid)',
       'synced',
@@ -553,11 +562,17 @@ BEGIN
 
   PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', '', true);
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 -- The writer timestamps decisions by statement, so submit the new snapshot
 -- in a separate statement from the existing legacy reconciliation.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_3()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_run UUID := (current_setting('pgtap.eor_mixed_recon')::jsonb->>'route_run_id')::uuid;
   v_foreign_run UUID := current_setting('pgtap.eor_mixed_other_route')::uuid;
@@ -584,17 +599,17 @@ BEGIN
     true
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT api.submit_fieldops_eod_recon_v2(3, 0, %L, %L, %L, %L)',
            v_mixed_cash, 'synced', gen_random_uuid(), v_foreign_run),
     '42501', NULL, 'currency reconciliation rejects another driver route'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT api.submit_fieldops_eod_recon_v2(3, 0, %L, %L, %L, %L)',
            v_mixed_cash || v_mixed_cash, 'synced', gen_random_uuid(), v_run),
     '22023', NULL, 'currency reconciliation rejects duplicate currency entries'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT api.submit_fieldops_eod_recon_v2(3, 0, %L, %L, %L, %L)',
            '[]', 'synced', v_mixed_key, v_run),
     '22023', NULL, 'currency reconciliation rejects a replay with altered cash amounts'
@@ -602,7 +617,10 @@ BEGIN
 
   PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', '', true);
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_3();
 
 SELECT is(
   current_setting('pgtap.eor_mixed_recon')::jsonb->'cash_by_currency',
@@ -640,7 +658,10 @@ SELECT is(
   'previous FieldOps reads the v1 amounts from a saved mixed-currency reconciliation'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks_4()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_run UUID := (current_setting('pgtap.eor_mixed_recon')::jsonb->>'route_run_id')::uuid;
   v_mixed_cash JSONB := current_setting('pgtap.eor_mixed_recon')::jsonb->'cash_by_currency';
@@ -656,7 +677,7 @@ BEGIN
     FROM public.route_stops rs
    WHERE rs.route_run_id = v_run AND rs.sequence_order = 2;
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT api.submit_fieldops_eod_recon_v2(3, 0, %L, %L, %L, %L)',
            jsonb_set(v_mixed_cash, '{0,counted}', 'null'), 'synced', gen_random_uuid(), v_run),
     '22023', 'submit_fieldops_eod_recon_v2: counted cash is missing',
@@ -668,13 +689,13 @@ BEGIN
      SET action_data = action_data #- '{delivery_completion,payment_collection,currency}'
    WHERE shipment_id = v_ship AND organization_id = v_org;
   v_eor := api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run));
-  PERFORM is(v_eor #> '{recon,cash_by_currency}', v_mixed_cash, 'EOR uses the COD view shipment currency fallback');
+  RETURN NEXT is(v_eor #> '{recon,cash_by_currency}', v_mixed_cash, 'EOR uses the COD view shipment currency fallback');
 
   UPDATE public.shipments SET cod_currency = NULL WHERE id = v_ship AND organization_id = v_org;
   v_eor := api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run));
-  PERFORM is(v_eor #> '{recon,cash_by_currency}', 'null'::jsonb, 'currency-less collections have no attributed breakdown');
-  PERFORM is(v_eor #>> '{checklist,1,sub}', '165.75 collected', 'previous FieldOps still sees the collected amount when currency is missing');
-  PERFORM throws_ok(
+  RETURN NEXT is(v_eor #> '{recon,cash_by_currency}', 'null'::jsonb, 'currency-less collections have no attributed breakdown');
+  RETURN NEXT is(v_eor #>> '{checklist,1,sub}', '165.75 collected', 'previous FieldOps still sees the collected amount when currency is missing');
+  RETURN NEXT throws_ok(
     format('SELECT api.submit_fieldops_eod_recon_v2(3, 0, %L, %L, %L, %L)',
            '[]', 'synced', gen_random_uuid(), v_run),
     '22023', 'submit_fieldops_eod_recon_v2: route cash currency is missing',
@@ -684,15 +705,15 @@ BEGIN
   UPDATE public.shipments SET cod_currency = 'AED' WHERE id = v_ship AND organization_id = v_org;
   PERFORM api.sign_fieldops_cash_drop_v1(120, 120, NULL, NULL, gen_random_uuid());
   v_eor := api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run));
-  PERFORM is(v_eor #> '{recon,cash_by_currency}',
+  RETURN NEXT is(v_eor #> '{recon,cash_by_currency}',
     '[{"currency":"AED","declared":40.25,"counted":null},{"currency":"SAR","declared":125.50,"counted":null}]'::jsonb,
     'a legacy count is left unattributed on a mixed-currency route');
-  PERFORM is((v_eor #>> '{recon,legacy_cash_counted}')::numeric, 120::numeric,
+  RETURN NEXT is((v_eor #>> '{recon,legacy_cash_counted}')::numeric, 120::numeric,
     'the stored legacy count is still available to display');
 
   v_submit := api.submit_fieldops_eod_recon_v2(3, 0, v_eor #> '{recon,cash_by_currency}', 'synced', gen_random_uuid(), v_run);
   v_eor := api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run));
-  PERFORM is(
+  RETURN NEXT is(
     jsonb_build_array(
       v_eor #> '{last_recon,cash_declared}', v_eor #> '{last_recon,cash_counted}',
       v_eor #> '{last_recon,cash_variance}', v_eor #> '{last_recon,legacy_cash_counted}'
@@ -700,19 +721,22 @@ BEGIN
     '[165.75, 120, -45.75, 120]'::jsonb,
     'v2 preserves the previous-release figures and the stored count when per-currency counts are unknown'
   );
-  PERFORM is(v_submit->>'state', 'with_variances', 'an unattributed handover never saves as clean');
+  RETURN NEXT is(v_submit->>'state', 'with_variances', 'an unattributed handover never saves as clean');
 
   UPDATE public.shipment_actions
      SET action_data = action_data #- '{delivery_completion,payment_collection,collected_amount}'
    WHERE shipment_id = v_ship AND organization_id = v_org;
   v_eor := api.resolve_fieldops_eor_v1('driver', jsonb_build_object('route_run_id', v_run));
-  PERFORM is(v_eor #> '{recon,cash_by_currency}',
+  RETURN NEXT is(v_eor #> '{recon,cash_by_currency}',
     '[{"currency":"SAR","declared":125.50,"counted":120}]'::jsonb,
     'a single-currency route retains the historical counted cash in its only bucket');
 
   PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', '', true);
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_4();
 
 SET LOCAL ROLE anon;
 SELECT throws_ok(

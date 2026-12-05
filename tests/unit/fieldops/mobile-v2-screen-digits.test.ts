@@ -122,8 +122,8 @@ test("Route and Today ETAs keep Latin digits and a separate cache key in ar-AE",
   const options = {
     timeZone: "Asia/Riyadh",
     fallback: {
-      rows: [], totalStops: 0, routeId: null, routeRunId: null, manifestSummary: null, currency: "SAR",
-      today: projectMobileV2TodaySummary([], "SAR"),
+      rows: [], totalStops: 0, routeId: null, routeRunId: null, manifestSummary: null,
+      today: projectMobileV2TodaySummary([]),
     },
   };
   // This covers the query key and its ETA projection for the locale it receives.
@@ -142,7 +142,7 @@ test.each(TODAY_LOCALES)("today shows every count and the distance in %s digits"
     theme, locale, done: 3, total: 8, pending: 4, failed: 1, slaRisk: 2, etaFinish: "17:40", distanceKm: 12,
     codExpected: 150, codCurrency: "SAR",
     blockers: ["A", "B", "C", "D", "E", "F"].map((key) => ({ key, title: `Check ${key}` })),
-    activeStop: { id: "stop-1", seq: 5, customer: "Test Recipient", address: "Test Address", sla: "10:30", cod: 50, fragile: false, parcels: 47 },
+    activeStop: { id: "stop-1", seq: 5, customer: "Test Recipient", address: "Test Address", sla: "10:30", cod: 50, codCurrency: "SAR", fragile: false, parcels: 47 },
     onOpenPreShift: noop, onOptimizeRoute: noop, onContinueStop: noop,
   }));
   const text = shown();
@@ -241,14 +241,14 @@ const SCREENS: ReadonlyArray<readonly [string, (locale: string) => React.ReactEl
   })],
   ["map (active stop)", (locale) => React.createElement(MobileV2MapScreen, {
     theme, locale, routeId: route.mapRouteId, pendingCount: route.mapPendingCount, distanceLeftKm: route.mapDistanceLeftKm,
-    alerts: [], upcoming: [], active: { ...route.mapActive, seq: 47 }, followEnabled: true, trafficEnabled: true, currency: route.currency,
+    alerts: [], upcoming: [], active: { ...route.mapActive, seq: 47 }, followEnabled: true, trafficEnabled: true,
     onToggleFollow: noop, onToggleTraffic: noop, onOptimize: noop, onOpenList: noop, onSelectStop: noop,
     onCallActive: noop, onMessageActive: noop, onOpenActive: noop,
   })],
   ["route (stop number)", (locale) => React.createElement(MobileV2RouteScreen, {
     theme, locale, activeView: route.activeView, views: route.views, rows: [{ ...route.rows[0]!, seq: 47 }], totalStops: 1,
     searchValue: "", density: route.density, sortLabel: route.sortLabel, groupLabel: route.groupLabel, filterCount: 0, dirty: false,
-    currency: route.currency, onSearchChange: noop, onOpenViews: noop, onOpenFilters: noop, onOpenGroup: noop, onOpenSort: noop,
+    onSearchChange: noop, onOpenViews: noop, onOpenFilters: noop, onOpenGroup: noop, onOpenSort: noop,
     onToggleDensity: noop, onSaveView: noop, onOpenMap: noop, onOpenScan: noop, onSelectStop: noop, onClearFilters: noop,
   })],
   ["trips (scanned parcels)", (locale) => React.createElement(MobileV2TripsScreen, {

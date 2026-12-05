@@ -2,27 +2,63 @@
 
 const { execFileSync } = require('node:child_process');
 
-function jobWeights(jobs, event, readWorkflow, count, callInputs = null) {
+function matrixAxisValues(axis, event) {
+  if (typeof axis !== 'string') return axis;
+  const choice = /^\$\{\{ fromJSON\(github\.event_name == '([a-z_]+)' && '(\[[^']*\])' \|\| '(\[[^']*\])'\) \}\}$/.exec(axis);
+  if (!choice) return undefined;
+  const [, matchingEvent, matching, defaultValues] = choice;
+  return JSON.parse(event === matchingEvent ? matching : defaultValues);
+}
+
+function matrixAxisWidth(matrix, id, event) {
+  const axes = Object.entries(matrix ?? {})
+    .filter(([axis]) => axis !== 'include' && axis !== 'exclude')
+    .map(([, values]) => matrixAxisValues(values, event));
+  if (!axes.length || axes.some(values => !Array.isArray(values) || !values.length)) {
+    throw new Error(`Cannot count hosted CI matrix for ${id}: expected literal or event-selected axes`);
+  }
+  return axes.reduce((product, values) => product * values.length, 1);
+}
+
+const conditionText = condition => String(condition ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
+const booleanInput = condition => /^github\.event_name [!=]= '[a-z_]+' && (!?)inputs\.([a-z_]+)$/.exec(conditionText(condition));
+
+function maxDispatchCases(jobs, event, callInputs, measure) {
+  if (event !== 'workflow_dispatch' || callInputs) return measure({});
+  // Positive-only guards can all run together. A negative guard needs both possible values counted.
+  const toggles = new Set(Object.values(jobs).map(job => booleanInput(job.if)).filter(guard => guard?.[1])
+    .map(guard => guard[2]));
+  let cases = [{}];
+  for (const name of toggles) cases = cases.flatMap(inputs => [
+    { ...inputs, [name]: false }, { ...inputs, [name]: true },
+  ]);
+  return Math.max(...cases.map(measure));
+}
+
+function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs) {
   const weights = {};
   for (const [id, job] of Object.entries(jobs)) {
-    const condition = String(job.if ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
+    const condition = conditionText(job.if);
     // Count branch-dependent jobs conservatively. Only a top-level event guard can exclude a job.
     const eventGuard = /^github\.event_name (==|!=) '([a-z_]+)'(?: && (?:(?:[^|()]|\(\))+|\([^()]+\)))?$/.exec(condition);
     if (eventGuard && (eventGuard[1] === '==' ? eventGuard[2] !== event : eventGuard[2] === event)) continue;
+    const guard = booleanInput(condition);
+    if (guard) {
+      const [, negated, name] = guard;
+      const absent = callInputs ? !Object.hasOwn(callInputs, name) : event !== 'workflow_dispatch';
+      const value = absent ? false : dispatchInputs[name];
+      if (value === Boolean(negated)) continue;
+    }
     // A reusable call inherits the event but can only read its declared inputs.
     const inputGuard = /^github\.event_name == '[a-z_]+' && inputs\.([a-z_]+)(?: == '[a-z_-]+')?$/.exec(condition);
     if (inputGuard && callInputs && !Object.hasOwn(callInputs, inputGuard[1])) continue;
 
     const matrix = job.strategy?.matrix;
-    let legs = 1;
-    if (matrix !== undefined) {
-      const axes = Object.entries(matrix ?? {});
-      if (!axes.length || axes.some(([axis, values]) =>
-        axis === 'include' || axis === 'exclude' || !Array.isArray(values) || !values.length)) {
-        throw new Error(`Cannot count hosted CI matrix for ${id}: expected static axes`);
-      }
-      legs = axes.reduce((product, [, values]) => product * values.length, 1);
+    // Exclusions can only lower the width. Inclusions can add jobs beyond the static axes.
+    if (Object.hasOwn(matrix ?? {}, 'include')) {
+      throw new Error(`Cannot count hosted CI matrix for ${id}: include can add jobs`);
     }
+    const legs = matrix === undefined ? 1 : matrixAxisWidth(matrix, id, event);
 
     if (job.uses && !/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/.test(job.uses)) {
       throw new Error(`Cannot count hosted CI jobs for ${id}: expected a local reusable workflow`);
@@ -36,12 +72,12 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs = null) {
 }
 
 function countHostedJobs(jobs, event, readWorkflow, callInputs = null) {
-  const weights = jobWeights(jobs, event, readWorkflow, countHostedJobs, callInputs);
-  return Object.values(weights).reduce((total, weight) => total + weight, 0);
+  return maxDispatchCases(jobs, event, callInputs, inputs => Object.values(
+    jobWeights(jobs, event, readWorkflow, countHostedJobs, callInputs, inputs),
+  ).reduce((total, weight) => total + weight, 0));
 }
 
 function peakHostedJobs(jobs, event, readWorkflow, callInputs = null, excluded = []) {
-  const weights = jobWeights(jobs, event, readWorkflow, peakHostedJobs, callInputs);
   const ancestors = new Map();
   function dependsOn(id) {
     if (!ancestors.has(id)) {
@@ -52,14 +88,17 @@ function peakHostedJobs(jobs, event, readWorkflow, callInputs = null, excluded =
   }
 
   // Jobs can share a runner wave only when neither depends on the other.
-  function peak(ids) {
+  function peak(ids, weights) {
     if (!ids.length) return 0;
     const [first, ...rest] = ids;
     const independent = rest.filter(id => !dependsOn(id).has(first) && !dependsOn(first).has(id));
-    return Math.max(peak(rest), weights[first] + peak(independent));
+    return Math.max(peak(rest, weights), weights[first] + peak(independent, weights));
   }
 
-  return peak(Object.keys(weights).filter(id => !excluded.includes(id)));
+  return maxDispatchCases(jobs, event, callInputs, inputs => {
+    const weights = jobWeights(jobs, event, readWorkflow, peakHostedJobs, callInputs, inputs);
+    return peak(Object.keys(weights).filter(id => !excluded.includes(id)), weights);
+  });
 }
 
 // Keep the same YAML parser for CI checks and workstation admission.
@@ -101,15 +140,21 @@ function workflowEvents(on) {
   return typeof on === 'string' ? [on] : Array.isArray(on) ? on : Object.keys(on);
 }
 
+function matchesAdmissionEvent(workflow, event) {
+  if (!workflowEvents(workflow.on).includes(event)) return false;
+  const types = workflow.on.merge_group?.types;
+  return event !== 'merge_group' || !types || types.includes('checks_requested');
+}
+
 const workflowPath = name => `./.github/workflows/${name}.yml`;
+const buildWorkflow = workflowPath('public-ci');
 const mainPushWorkflows = {
   [workflowPath('deploy')]: ['console-v2-stg', 'landing-stg'],
   [workflowPath('codeql')]: [],
-  [workflowPath('public-ci')]: [],
   [workflowPath('warm-ci-npm-cache')]: [],
+  [workflowPath('main-fast-guard')]: [],
 };
 const deployFailureWorkflow = workflowPath('dev-deploy-bug');
-const mainCiWorkflow = workflowPath('public-ci');
 
 function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   function width(source, path, sourceEvent, excluded) {
@@ -121,11 +166,22 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
     path, width(reserveWorkflows, path, 'push', excluded),
   ]));
   reserve[deployFailureWorkflow] = width(reserveWorkflows, deployFailureWorkflow, 'workflow_run');
-  const mergeGroup = { workflow: mainCiWorkflow, perBuild: width(reserveWorkflows, mainCiWorkflow, 'merge_group') };
+  const mergeGroupWorkflows = Object.fromEntries(Object.entries(reserveWorkflows)
+    .filter(([, workflow]) => matchesAdmissionEvent(workflow, 'merge_group'))
+    .map(([path]) => [path, width(reserveWorkflows, path, 'merge_group')]));
+  const mergeGroupWidths = Object.values(mergeGroupWorkflows);
+  if (!Object.hasOwn(mergeGroupWorkflows, buildWorkflow)) {
+    throw new Error('The queue build workflow must match the merge_group event');
+  }
+  const mergeGroup = {
+    buildWorkflow,
+    workflows: mergeGroupWorkflows,
+    perBuild: mergeGroupWidths.reduce((total, jobs) => total + jobs, 0),
+  };
 
   const paths = file ? [`./.github/workflows/${file}`] : Object.keys(workflows);
   const selected = paths.map(path => [path, workflowAt(workflows, path)])
-    .filter(([, workflow]) => workflowEvents(workflow.on).includes(event));
+    .filter(([, workflow]) => matchesAdmissionEvent(workflow, event));
   if (!selected.length) throw new Error('No workflow matches the requested event');
 
   const downstreamNames = new Set(selected.map(([, workflow]) => workflow.name));
@@ -154,5 +210,5 @@ if (require.main === module) {
 }
 
 module.exports = {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, workflowAt, workflowEvents,
 };

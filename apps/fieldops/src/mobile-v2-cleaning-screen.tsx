@@ -327,6 +327,7 @@ export function MobileV2CleaningScreen(
                   onPress={() => props.onToggleItem(i.id)}
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: on }}
+                  aria-checked={on}
                   accessibilityLabel={`${i.label} — ${i.sub}`}
                   style={{
                     backgroundColor: theme.surface,

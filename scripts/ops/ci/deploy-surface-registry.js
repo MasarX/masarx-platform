@@ -8,7 +8,7 @@
  * - Approval gate environment names (commit-level vs surface-level)
  * - Allowed GitHub Environment secret/variable keys (for isolation lint)
  *
- * This file is intentionally dependency-free so it can run in CI fast checks.
+ * Surface classification is dependency-free for CI fast checks. Browser title validation uses Playwright discovery.
  */
 /* eslint-disable no-console */
 const fs = require('fs');
@@ -255,6 +255,61 @@ function loadDeploySurfaceRegistry({ configPath } = {}) {
   const parsed = readJson(filePath);
   if (!parsed || typeof parsed !== 'object') die(`Invalid JSON in config: ${normalizePath(path.relative(repoRoot, filePath))}`);
   return { configPath: filePath, registry: parsed };
+}
+
+function validateBrowserCaseTitles(registry) {
+  const profiles = registry.ci?.remote_fanout?.diagnostic_profiles || {};
+  const cases = [];
+  for (const [profile, { browser_cases: browserCases = [] }] of Object.entries(profiles)) {
+    if (!Array.isArray(browserCases)) die('Diagnostic profile "' + profile + '" browser_cases must be an array');
+    for (const browserCase of browserCases) {
+      const { project, file, full_title: title } = browserCase || {};
+      if (![project, file, title].every((value) => typeof value === 'string' && value.trim())) {
+        die('Diagnostic profile "' + profile + '" browser cases require project, file and full_title');
+      }
+      cases.push({ profile, project, file: normalizePath(file), title });
+    }
+  }
+  if (!cases.length) return;
+
+  const { devNull } = require('node:os');
+  const { listPlaywrightReport } = require('../../ci-hosted/tasks.cjs');
+  const files = [...new Set(cases.map(({ file }) => file))];
+  const filters = files.map((file) => '(^|[/\\\\])' + file.split('/').map(RegExp.escape).join('[/\\\\]') + '$');
+  let report;
+  try {
+    report = listPlaywrightReport('playwright.config.ts', {
+      cwd: repoRoot,
+      filters,
+      env: {
+        PATH: process.env.PATH,
+        ENV_FILE: devNull,
+        DEMO_ACCOUNTS_PATH: devNull,
+        CONSOLE_BASE_URL: 'https://console.example.invalid',
+        PORTAL_BASE_URL: 'https://portal.example.invalid',
+      },
+    });
+  } catch {
+    die('Playwright could not list tests from the diagnostic specs: ' + files.join(', '));
+  }
+
+  const key = (project, file, title) => JSON.stringify([project, file, title]);
+  const actual = new Set();
+  function collectTitles(suite, describeTitles) {
+    for (const spec of suite.specs || []) {
+      const file = normalizePath(path.relative(repoRoot, path.resolve(report.config.rootDir, spec.file)));
+      const title = [...describeTitles, spec.title].join(' › ');
+      for (const { projectName } of spec.tests) actual.add(key(projectName, file, title));
+    }
+    for (const nested of suite.suites || []) collectTitles(nested, [...describeTitles, nested.title]);
+  }
+  for (const fileSuite of report.suites) collectTitles(fileSuite, []);
+
+  const unmatched = cases.filter(({ project, file, title }) => !actual.has(key(project, file, title)));
+  if (unmatched.length) {
+    const details = unmatched.map(({ profile, project, file, title }) => '  ' + profile + ' [' + project + '] ' + file + ' › ' + title);
+    die('No Playwright test matches these browser cases:\n' + details.join('\n'));
+  }
 }
 
 function validateRegistryShape(registry) {
@@ -1076,7 +1131,7 @@ function resolveUiE2EProfileForSurfaceIds(compiled, matchedBySurface, surfaceIds
 }
 
 function parseArgs(argv) {
-  const out = { config: '', format: '', list: false, surface: '', stage: '' };
+  const out = { config: '', format: '', list: false, surface: '', stage: '', validateBrowserCases: false };
   const args = Array.isArray(argv) ? argv.slice() : process.argv.slice(2);
   for (let i = 0; i < args.length; i++) {
     const a = String(args[i] || '').trim();
@@ -1086,6 +1141,7 @@ function parseArgs(argv) {
     else if (a === '--format') out.format = String(args[++i] || '').trim();
     else if (a.startsWith('--format=')) out.format = a.split('=').slice(1).join('=').trim();
     else if (a === '--list' || a === '--list-surfaces') out.list = true;
+    else if (a === '--validate-browser-cases') out.validateBrowserCases = true;
     else if (a === '--surface') out.surface = String(args[++i] || '').trim();
     else if (a.startsWith('--surface=')) out.surface = a.split('=').slice(1).join('=').trim();
     else if (a === '--stage') out.stage = String(args[++i] || '').trim();
@@ -1098,6 +1154,7 @@ async function main() {
   const args = parseArgs();
   const { configPath, registry } = loadDeploySurfaceRegistry({ configPath: args.config });
   const compiled = compileRegistry(registry);
+  if (args.validateBrowserCases) validateBrowserCaseTitles(registry);
   const surfaceIds = listSurfaceIds(compiled);
   const fmt = String(args.format || '').trim().toLowerCase();
 
@@ -1161,6 +1218,7 @@ module.exports = {
   resolveConfigPath,
   loadDeploySurfaceRegistry,
   validateRegistryShape,
+  validateBrowserCaseTitles,
   compileRegistry,
   listSurfaceIds,
   getSurfaceById,

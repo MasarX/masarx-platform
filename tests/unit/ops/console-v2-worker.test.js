@@ -1,8 +1,8 @@
 const { execFileSync, spawnSync } = require('node:child_process');
 const { randomBytes, randomUUID } = require('node:crypto');
-const { existsSync, mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
-const { resolve } = require('node:path');
+const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
 const { buildSecurityHeaders, buildStaticSecurityHeaders } = require('../../../apps/shared/security-headers');
 const { dispatcher } = require('../../../config/dev/sweep-roles.json');
@@ -20,14 +20,20 @@ let readDispatcher;
 let targetOrigin;
 let customDomainFailures;
 let checkDomain;
+let confirmWorkerDeployment;
+let readWranglerDeploymentId;
 let checkDispatcherStage;
 let verifyServedRoutes;
+let assetRouting;
+let checkAssetLimits;
+let fieldopsPwaFailures;
 let env;
 
 beforeAll(async () => {
   ({ default: worker } = await import('../../../tooling/apps/console-v2-worker/index.mjs'));
   ({ jsonRequest, verifyDispatcher, runDispatcherReadout, targetOrigin, customDomainFailures, checkDomain, checkDispatcherStage,
-    readDispatcher, verifyServedRoutes } =
+    readDispatcher, verifyServedRoutes, confirmWorkerDeployment, readWranglerDeploymentId,
+    assetRouting, checkAssetLimits, fieldopsPwaFailures } =
     await import('../../../scripts/deploy/console-v2-dev.mjs'));
 });
 
@@ -133,6 +139,87 @@ test.each([
     .rejects.toThrow('Worker provider subdomain and preview URLs before deploying.');
 });
 
+const deploymentId = '10000000-0000-4000-8000-000000000001';
+const versionId = '10000000-0000-4000-8000-000000000002';
+const workerScript = '/scripts/fixture-console';
+const buildTag = 'a'.repeat(40) + '-19-1';
+const buildDigest = 'b'.repeat(64);
+const rollout = { id: deploymentId, versions: [{ version_id: versionId, percentage: 100 }] };
+const deployedVersion = { id: versionId, annotations: { 'workers/tag': buildTag, 'workers/message': buildDigest } };
+
+const workerName = 'fixture-console';
+const wranglerReceipt = { type: 'version-deploy', version: 1, worker_name: workerName, deployment_id: deploymentId };
+
+test.each([
+  ['valid receipt', [{ type: 'wrangler-session' }, wranglerReceipt], null],
+  ['missing receipt file', null, 'receipt could not be read'],
+  ['no version-deploy entry', [{ ...wranglerReceipt, type: 'deploy' }], 'for the configured Worker'],
+  ['wrong schema version', [{ ...wranglerReceipt, version: 2 }], 'for the configured Worker'],
+  ['wrong Worker name', [{ ...wranglerReceipt, worker_name: 'different-worker' }], 'for the configured Worker'],
+  ['missing deployment ID', [{ ...wranglerReceipt, deployment_id: undefined }], 'valid Console V2 deployment ID'],
+  ['invalid deployment ID', [{ ...wranglerReceipt, deployment_id: 'invalid' }], 'valid Console V2 deployment ID'],
+  ['conflicting receipts', [wranglerReceipt, { ...wranglerReceipt, deployment_id: versionId }], 'for the configured Worker'],
+])('reads Wrangler deployment evidence: %s', (_case, records, failure) => {
+  const directory = mkdtempSync(join(tmpdir(), 'console-v2-deploy-'));
+  const output = join(directory, 'deploy.ndjson');
+  try {
+    if (records) writeFileSync(output, records.map(record => JSON.stringify(record)).join('\n') + '\n');
+    const read = () => readWranglerDeploymentId(output, workerName);
+    if (failure) expect(read).toThrow(failure);
+    else expect(read()).toBe(deploymentId);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('rejects a provider deployment ID that differs from the Wrangler receipt', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'console-v2-deploy-'));
+  try {
+    const output = join(directory, 'deploy.ndjson');
+    writeFileSync(output, JSON.stringify(wranglerReceipt) + '\n');
+    const id = readWranglerDeploymentId(output, workerName);
+    const cf = jest.fn().mockResolvedValueOnce({ ...rollout, id: versionId });
+    await expect(confirmWorkerDeployment(cf, workerScript, id, buildTag, buildDigest)).rejects.toThrow('100% traffic');
+    expect(cf).toHaveBeenCalledTimes(1);
+    expect(cf.mock.calls[0][0]).toBe(workerScript + '/deployments/' + deploymentId);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('confirms the exact Worker deployment instead of depending on list order', async () => {
+  const cf = jest.fn()
+    .mockResolvedValueOnce(rollout)
+    .mockResolvedValueOnce(deployedVersion);
+  await expect(confirmWorkerDeployment(cf, workerScript, deploymentId, buildTag, buildDigest))
+    .resolves.toBe(versionId);
+  expect(cf.mock.calls.map(([path]) => path)).toEqual([
+    workerScript + '/deployments/' + deploymentId, workerScript + '/versions/' + versionId,
+  ]);
+});
+
+test.each([
+  [{ ...rollout, versions: [{ version_id: versionId, percentage: 50 }] }, deployedVersion, '100% traffic'],
+  [{ ...rollout, versions: [...rollout.versions, { version_id: deploymentId, percentage: 0 }] },
+    deployedVersion, '100% traffic'],
+  [{ ...rollout, versions: { 0: rollout.versions[0], length: 1 } }, deployedVersion, '100% traffic'],
+  [rollout, { ...deployedVersion, id: deploymentId }, 'checkout and asset digest'],
+  [rollout, { ...deployedVersion, annotations: { ...deployedVersion.annotations, 'workers/tag': 'previous' } },
+    'checkout and asset digest'],
+  [rollout, { ...deployedVersion, annotations: { ...deployedVersion.annotations, 'workers/message': 'different' } },
+    'checkout and asset digest'],
+])('rejects mismatched Worker deployment evidence (case %#)', async (deployment, version, message) => {
+  const cf = jest.fn().mockResolvedValueOnce(deployment).mockResolvedValueOnce(version);
+  await expect(confirmWorkerDeployment(cf, workerScript, deploymentId, buildTag, buildDigest)).rejects.toThrow(message);
+});
+
+test('rejects an invalid Worker deployment ID before calling the provider', async () => {
+  const cf = jest.fn();
+  await expect(confirmWorkerDeployment(cf, workerScript, 'invalid', buildTag, buildDigest))
+    .rejects.toThrow('valid Console V2 deployment ID');
+  expect(cf).not.toHaveBeenCalled();
+});
+
 test('rejects requests from a different origin before fetching assets', async () => {
   const response = await worker.fetch(new Request('https://other.example.test/'), env);
   expect(response.status).toBe(404);
@@ -175,6 +262,69 @@ test('returns non-HTML assets unchanged', async () => {
   env.ASSETS.fetch.mockResolvedValueOnce(asset);
   expect(await worker.fetch(new Request(`${origin}/__deploy/marker.json`), env)).toBe(asset);
   expect(await asset.json()).toEqual({ ok: true });
+});
+
+test('redirects the exact FieldOps path, including its query, without a static asset request', async () => {
+  const response = await worker.fetch(new Request(`${origin}/fieldops?check=1`, { method: 'HEAD' }),
+    { ...env, FIELDOPS_BASE_PATH: '/fieldops' });
+  expect(response.status).toBe(307);
+  expect(response.headers.get('location')).toBe('/fieldops/?check=1');
+  expect(env.ASSETS.fetch).not.toHaveBeenCalled();
+});
+
+test.each([['/fieldops/', 'GET'], ['/fieldops/index.html', 'HEAD']])(
+  'serves the FieldOps index at %s with %s and scoped headers', async (path, method) => {
+    env.ASSETS.fetch.mockResolvedValueOnce(new Response(method === 'GET' ? '<html></html>' : null, { headers: {
+      'Content-Type': 'text/html', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    } }));
+    const response = await worker.fetch(new Request(`${origin}${path}`, { method }),
+      { ...env, FIELDOPS_BASE_PATH: '/fieldops' });
+    expect(env.ASSETS.fetch).toHaveBeenCalledTimes(1);
+    const [request] = env.ASSETS.fetch.mock.calls[0];
+    expect([new URL(request.url).pathname, request.method]).toEqual(['/fieldops/index.html', method]);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(method === 'GET' ? '<html></html>' : '');
+    expect(response.headers.get('content-type')).toBe('text/html');
+    expect(response.headers.get('permissions-policy')).toBe('camera=(self), microphone=(), geolocation=(self)');
+    expect(response.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate');
+    const csp = response.headers.get('content-security-policy');
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain("worker-src 'self'");
+    expect(csp).toContain('wss://data.example.test');
+    expect(csp).not.toMatch(/nonce-|strict-dynamic|unsafe-eval|script-src[^;]*unsafe-inline/);
+    expect(response.headers.has('service-worker-allowed')).toBe(false);
+  },
+);
+
+test.each([
+  ['/fieldops/_expo/static/missing.js', '/fieldops/_expo/static/missing.js', 404],
+  ['/fieldops-other', '/index.html', 200],
+])('keeps the FieldOps boundary exact for %s', async (path, lastAsset, status) => {
+  env.ASSETS.fetch.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(new Response('console'));
+  const response = await worker.fetch(new Request(`${origin}${path}`, { headers: { Accept: 'text/html' } }),
+    { ...env, FIELDOPS_BASE_PATH: '/fieldops' });
+  expect(response.status).toBe(status);
+  expect(env.ASSETS.fetch.mock.calls.map(([request]) => new URL(request.url).pathname))
+    .toEqual(path === lastAsset ? [path] : [path, lastAsset]);
+});
+
+test('scopes asset-first routing and replaces the inherited header values only for FieldOps', () => {
+  const consoleRouting = assetRouting();
+  const fieldops = assetRouting('/fieldops', { supabaseUrl: 'https://data.example.test' });
+  const mapWorker = require('../../../packages/ui/map-worker-asset.json');
+  expect(fieldops.runWorkerFirst).toEqual([...consoleRouting.runWorkerFirst, '!/fieldops/_expo/static/*',
+    '!/fieldops/assets/*', ...[mapWorker.filename, ...mapWorker.companions].map(file => `!/fieldops/${file}`)]);
+  expect(fieldops.headers.startsWith(consoleRouting.headers)).toBe(true);
+  expect(fieldops.headers).toContain('/fieldops/*\n  ! Permissions-Policy\n  ! Cache-Control\n');
+  expect(fieldops.headers).toContain('\n  Permissions-Policy: camera=(self), microphone=(), geolocation=(self)\n');
+});
+
+test('checks the combined asset count and per-file size at the plan limit', () => {
+  const limits = { maxFiles: 2, maxFileBytes: 10 };
+  expect(() => checkAssetLimits([10, 1], limits)).not.toThrow();
+  expect(() => checkAssetLimits([1, 1, 1], limits)).toThrow('asset file count');
+  expect(() => checkAssetLimits([11], limits)).toThrow('larger than the free-tier file limit');
 });
 
 const entryPath = '/assets/index-current.js';
@@ -233,6 +383,51 @@ test('fails immediately when the exact entry path serves different bytes', async
   } finally {
     fetch.mockRestore();
   }
+});
+
+test('names the Console entry probe when the response body times out', async () => {
+  const entry = new Response();
+  const timeout = new DOMException('https://private.example.test', 'AbortError');
+  jest.spyOn(entry, 'arrayBuffer').mockRejectedValueOnce(timeout);
+  const fetch = jest.spyOn(global, 'fetch').mockResolvedValueOnce(servedDocument('nonce')).mockResolvedValueOnce(entry);
+  try {
+    await expect(verifyServedRoutes(origin, entryPath, entryBytes, jest.fn()))
+      .rejects.toThrow(new Error('Console V2 entry script for / failed. The probe timed out.'));
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+test('names the exact Console document and HTTP status without logging response data', async () => {
+  const fetch = jest.spyOn(global, 'fetch').mockResolvedValueOnce(new Response('private response body', { status: 503 }));
+  try {
+    await expect(verifyServedRoutes(origin, entryPath, entryBytes, jest.fn()))
+      .rejects.toThrow(new Error('Console V2 HTML at / failed. Expected HTTP 200, received HTTP 503.'));
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+test('reports the PWA process deadline and an unrelated process signal distinctly', () => {
+  expect(fieldopsPwaFailures({ status: null, signal: 'SIGTERM', error: { code: 'ETIMEDOUT' } }))
+    .toEqual(['FieldOps PWA runner timed out after 90 seconds.']);
+  expect(fieldopsPwaFailures({ status: null, signal: 'SIGTERM' }))
+    .toEqual(['FieldOps PWA runner was stopped by SIGTERM.']);
+});
+
+test('logs only known PWA checks and their failure types from the JSON report', () => {
+  const spec = (title, status, message) => ({ title, tests: [{ results: [{ status, errors: [{ message }] }] }] });
+  const stdout = JSON.stringify({ suites: [{ specs: [
+    spec('FieldOps web shell is installable and fits a mobile viewport', 'failed', 'unexpected manifest'),
+    spec('FieldOps public shell can reload offline without caching API responses', 'failed', 'Timeout: 15000ms'),
+    spec('https://private.example.test', 'failed', 'private error'),
+  ] }] });
+  expect(fieldopsPwaFailures({ status: 1, stdout })).toEqual([
+    'FieldOps web shell is installable and fits a mobile viewport failed.',
+    'FieldOps public shell can reload offline without caching API responses timed out.',
+  ]);
+  expect(fieldopsPwaFailures({ status: 1, stdout: 'private configuration error' }))
+    .toEqual(['FieldOps PWA runner failed before reporting a smoke check.']);
 });
 
 test('rewrites HTML metadata and replaces only placeholder nonces on each response', async () => {
@@ -652,6 +847,15 @@ test('the main-branch DEV workflow scopes deploy and readout secrets to their st
   expect(JSON.stringify(job)).not.toMatch(/secrets\.SUPABASE_(?:ACCESS_TOKEN|DB_PASSWORD)/);
   expect(job.steps.filter(step => step !== selectCredential).every(step =>
     !JSON.stringify(step).includes('secrets.DEV_SWEEP_JOURNEY_PASSWORDS'))).toBe(true);
+});
+
+test('the Next.js Console build binds redirect origins to their own environments', () => {
+  const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
+  const { env } = jobs.console.steps.find(step => step.name === 'Build prebuilt app');
+  expect(env.CONSOLE_V2_LEGACY_REDIRECTS).toBe('${{ vars.CONSOLE_V2_LEGACY_REDIRECTS }}');
+  expect(env.CONSOLE_V2_ORIGIN).toBe(
+    "${{ (inputs.environment == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || ((inputs.environment || 'dev') == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || '' }}",
+  );
 });
 
 const dispatcherCredentialDiagnostic =

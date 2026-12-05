@@ -13,8 +13,7 @@ const fallback: MobileV2RouteEnvelope = {
   routeId: null,
   routeRunId: null,
   manifestSummary: null,
-  currency: "SAR",
-  today: projectMobileV2TodaySummary([], "SAR"),
+  today: projectMobileV2TodaySummary([]),
 };
 
 function stopTask(sequence: number, eta: string | null, status: string) {

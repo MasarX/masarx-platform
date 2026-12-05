@@ -27,7 +27,7 @@ export function resolveDirectionForLocale(locale: LocaleCode): "ltr" | "rtl" {
 }
 
 /** Use the organization zone returned by ui_me_v1, whose default is UTC. */
-export function createFieldOpsTimeFormatter(displayLocale: string, timeZone?: string | null) {
+export function createFieldOpsTimeFormatter(displayLocale: string, timeZone?: string | null, withDate = false) {
   const locale = resolveLocaleCode(displayLocale);
   const zone = timeZone ?? "UTC";
   try {
@@ -35,6 +35,7 @@ export function createFieldOpsTimeFormatter(displayLocale: string, timeZone?: st
       timeZone: zone,
       calendar: "gregory",
       hourCycle: "h12",
+      ...(withDate ? ({ year: "numeric", month: "short", day: "numeric" } as const) : {}),
       hour: "numeric",
       minute: "2-digit",
       numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, displayLocale),
@@ -51,6 +52,13 @@ export function formatFieldOpsSubmittedTime(value: string | null | undefined, di
   const date = value ? new Date(value) : null;
   if (!date || Number.isNaN(date.getTime())) return getStrings(resolveLocaleCode(displayLocale)).eor.justNow;
   return createFieldOpsTimeFormatter(displayLocale, timeZone).format(date);
+}
+
+/** For instants that may fall on another day, such as a shift start. */
+export function formatFieldOpsDateTime(value: string | null | undefined, displayLocale: string, timeZone?: string | null): string {
+  const date = value ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime())) return getStrings(resolveLocaleCode(displayLocale)).shell.unavailable;
+  return createFieldOpsTimeFormatter(displayLocale, timeZone, true).format(date);
 }
 
 export { EN_STRINGS, AR_STRINGS };

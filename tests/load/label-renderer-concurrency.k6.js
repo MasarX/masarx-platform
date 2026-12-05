@@ -4,6 +4,7 @@ import http from 'k6/http';
 
 const origin = String(__ENV.SUPABASE_URL || '').trim().replace(/\/$/, '');
 const token = String(__ENV.LABEL_RENDERER_DB_JWT || '').trim();
+const hostedHeaders = __ENV.LOAD_RENDERER_HEADERS && JSON.parse(__ENV.LOAD_RENDERER_HEADERS);
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const fixture = JSON.parse(__ENV.LABEL_RENDERER_PAYLOAD_JSON || 'null');
 const jobIds = fixture?.job_ids;
@@ -62,6 +63,7 @@ export default function () {
     headers: {
       accept: 'application/json',
       authorization: `Bearer ${token}`,
+      ...hostedHeaders?.[exec.scenario.iterationInTest],
       'content-type': 'application/json',
     },
   });

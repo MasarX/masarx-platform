@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { parse } = require('yaml');
-const { browserSuites, appSpeedConfig } = require('./tasks.cjs');
+const { browserSuites, appSpeedConfig, listPlaywrightReport } = require('./tasks.cjs');
 const { shardFiles } = require('./pgtap.cjs');
 const { integrationInventory, exceptionFile } = require('./integration.cjs');
 const { rollbackFiles } = require('./rollback.cjs');
@@ -102,8 +102,7 @@ function listJson(command, args, options) {
 }
 
 function playwrightFiles(config, env) {
-  const cli = require.resolve('@playwright/test/cli');
-  const report = listJson(process.execPath, [cli, 'test', '-c', config, '--list', '--reporter=json'], { env });
+  const report = listPlaywrightReport(config, { env });
   return report.suites.map(suite => path.resolve(report.config.rootDir, suite.file));
 }
 
@@ -132,6 +131,16 @@ function ciCoverage(files, quarantine) {
     addScripts('package.json', ['test:' + kind]);
   }
 
+  ciStep(workflow('load-performance'), 'load-performance', 'node scripts/ci-hosted/backend.cjs performance');
+  step('database-build', 'node scripts/ci-hosted/backend.cjs');
+  const { scenarios } = readJson('config/ci/load-performance.json');
+  addFiles(covered, Object.values(scenarios).map(row => row.file));
+  const loadScripts = ['test:load', 'test:load:cloud'];
+  for (const name of loadScripts) {
+    assert.equal(readJson('package.json').scripts[name], 'node scripts/qa/run-load-test.js', 'Incorrect load entry point: ' + name);
+  }
+  addScripts('package.json', loadScripts);
+
   const workspace = 'apps/console-v2';
   const vitest = step('ui', 'npm run test --workspace @masarx/console-v2');
   const vitestBin = path.join(path.dirname(require.resolve('vitest/package.json', { paths: [path.resolve(workspace)] })), 'vitest.mjs');
@@ -156,11 +165,35 @@ function ciCoverage(files, quarantine) {
     addFiles(covered, playwrightFiles(config, { ...process.env, ...browser.env }));
     covered.add(config);
   }
-  const fieldopsJourney = 'playwright.fieldops.config.ts';
-  const journey = ciStep(workflow('signed-in-browser'), 'fieldops',
-    `node node_modules/@playwright/test/cli.js test -c ${fieldopsJourney} 2>&1 |`);
-  // The hosted mode covers this spec. The default mode still has its own inventory.
-  addFiles(covered, playwrightFiles(fieldopsJourney, { ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir() }));
+  const signedInBrowser = workflow('signed-in-browser');
+  const portalConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
+  const portalJourney = ciStep(signedInBrowser, 'fieldops',
+    'node node_modules/@playwright/test/cli.js test -c ' + portalConfig + ' 2>&1 |');
+  addFiles(covered, playwrightFiles(portalConfig, {
+    ...sweepEnv, ...portalJourney.env, GITHUB_EVENT_NAME: 'merge_group',
+    SUPABASE_URL: 'http://' + [127, 0, 0, 1].join('.') + ':54321',
+    SUPABASE_ANON_KEY: 'listing-only',
+  }));
+  const journeyConfig = 'playwright.fieldops.config.ts';
+  const journeyCommand = `node node_modules/@playwright/test/cli.js test -c ${journeyConfig}`;
+  // The hosted mode covers these specs. The default mode still has its own inventory.
+  for (const [command, mode] of [
+    [`${journeyCommand} 2>&1 |`, 'FIELDOPS_HOSTED_JOURNEY'],
+    [journeyCommand, 'SHIPMENT_HOSTED_JOURNEY'],
+  ]) {
+    const journey = ciStep(signedInBrowser, 'fieldops', command);
+    if (journey.env?.[mode] !== '1') throw new Error('Signed-in browser step must select ' + mode);
+    addFiles(covered, playwrightFiles(journeyConfig, {
+      ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir(), ENV_FILE: os.devNull, ENV_FILE_APPEND: '0',
+    }));
+  }
+  const portalDetailConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
+  const portalDetail = ciStep(signedInBrowser, 'fieldops',
+    `node node_modules/@playwright/test/cli.js test -c ${portalDetailConfig} --output="$RUNNER_TEMP/portal-shipment-detail-results" 2>&1 |`);
+  const { origin, ports } = require('./preview-sweep-fixture.cjs');
+  addFiles(covered, playwrightFiles(portalDetailConfig, {
+    ...sweepEnv, ...portalDetail.env, SUPABASE_URL: origin(ports.fixture), SUPABASE_ANON_KEY: 'fixture',
+  }));
   step('build-console', 'node scripts/ci-hosted/tasks.cjs console-v2-speed');
   const portalSpeed = step('build-portal-landing', 'node scripts/ci-hosted/tasks.cjs build apps/portal');
   if (portalSpeed.env?.CI_PORTAL_SPEED !== '1') throw new Error('Portal build does not run the speed suite');

@@ -41,7 +41,10 @@ SELECT has_function('api', 'resolve_fieldops_eor_v1',        ARRAY['text','jsonb
 -- Security: public.* are SECURITY DEFINER (read with org-scope inside).
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   fns TEXT[] := ARRAY[
     'resolve_fieldops_trips_v1',
@@ -64,15 +67,21 @@ BEGIN
     JOIN pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname = 'public' AND p.proname = f
     LIMIT 1;
-    PERFORM ok(is_def, 'public.' || f || ' is SECURITY DEFINER');
+    RETURN NEXT ok(is_def, 'public.' || f || ' is SECURITY DEFINER');
   END LOOP;
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 -- ===========================================================================
 -- Grants: anon must NOT execute; authenticated + service_role must.
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   fns TEXT[] := ARRAY[
     'resolve_fieldops_trips_v1',
@@ -104,58 +113,67 @@ BEGIN
       AND g.routine_name = f
       AND g.privilege_type = 'EXECUTE';
 
-    PERFORM ok(COALESCE(has_anon, false) = false, 'public.' || f || ' has no anon EXECUTE grant');
-    PERFORM ok(COALESCE(has_auth, false) = true,  'public.' || f || ' has authenticated EXECUTE grant');
+    RETURN NEXT ok(COALESCE(has_anon, false) = false, 'public.' || f || ' has no anon EXECUTE grant');
+    RETURN NEXT ok(COALESCE(has_auth, false) = true,  'public.' || f || ' has authenticated EXECUTE grant');
   END LOOP;
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 -- ===========================================================================
 -- Unauthenticated callers are rejected.
 -- ===========================================================================
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks_3()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 BEGIN
   PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claim.role', 'anon', true);
 
   -- Each public.* RPC raises ERRCODE 42501 when auth.uid() is NULL.
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_trips_v1()',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_sortation_v1()',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_lookup_v1(NULL, ''{}''::jsonb, ''wb-1'')',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_returns_v1()',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_hub_pickup_v1()',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_hold_v1()',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_cash_drop_v1()',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_wallet_v1()',
     '42501'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     'SELECT public.resolve_fieldops_eor_v1()',
     '42501'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks_3();
 
 -- ===========================================================================
 -- Envelope shape — comments + names.

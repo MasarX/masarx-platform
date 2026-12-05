@@ -22,6 +22,7 @@ const TODAY = Object.freeze({
     address: "Khalid bin Walid Tower · Al Olaya · Riyadh",
     etaIso: "2026-05-02T14:00:00Z",
     cod: 250,
+    codCurrency: "SAR",
     fragile: false,
     parcels: 2,
   }),

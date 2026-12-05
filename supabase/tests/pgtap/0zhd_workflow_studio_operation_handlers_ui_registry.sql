@@ -6,7 +6,10 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(16);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
@@ -56,7 +59,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM is(
+  RETURN NEXT is(
     COALESCE((
       SELECT value->>'read_relation'
       FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
@@ -67,7 +70,7 @@ BEGIN
     'operation_handlers registry reads through scoped catalog projection'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     COALESCE((
       SELECT value#>>'{scope_columns,client}'
       FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
@@ -78,7 +81,7 @@ BEGIN
     'operation_handlers registry declares client scope column'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     COALESCE((
       SELECT value->>'write_relation'
       FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
@@ -89,7 +92,7 @@ BEGIN
     'operation_handlers registry writes through canonical handler table'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     COALESCE((
       SELECT value#>>'{scope_columns,sender}'
       FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
@@ -102,12 +105,12 @@ BEGIN
 
   v_result := public.ui_list_resource_v1('operation_handlers', '{}'::jsonb, 5, 0, NULL);
 
-  PERFORM ok(
+  RETURN NEXT ok(
     jsonb_typeof(v_result->'items') = 'array',
     'ui_list_resource_v1(operation_handlers) returns array items'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
       FROM jsonb_array_elements_text(COALESCE(v_result->'keys', '[]'::jsonb)) AS value
@@ -116,7 +119,7 @@ BEGIN
     'ui_list_resource_v1(operation_handlers) includes handler_key in keys'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
       FROM jsonb_array_elements_text(COALESCE(v_result->'keys', '[]'::jsonb)) AS value
@@ -125,7 +128,7 @@ BEGIN
     'ui_list_resource_v1(operation_handlers) includes ui_label in keys'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
       FROM jsonb_array_elements_text(COALESCE(v_result->'keys', '[]'::jsonb)) AS value
@@ -134,7 +137,7 @@ BEGIN
     'ui_list_resource_v1(operation_handlers) includes ui_category in keys'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
       FROM jsonb_array_elements_text(COALESCE(v_result->'keys', '[]'::jsonb)) AS value
@@ -143,7 +146,7 @@ BEGIN
     'ui_list_resource_v1(operation_handlers) includes ui_description in keys'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
       FROM jsonb_array_elements_text(COALESCE(v_result->'keys', '[]'::jsonb)) AS value
@@ -152,7 +155,7 @@ BEGIN
     'ui_list_resource_v1(operation_handlers) includes config_schema_category in keys'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     COALESCE((
       SELECT ui_label = 'Outbound HTTP'
       FROM public.operation_handlers
@@ -161,7 +164,7 @@ BEGIN
     'outbound_http ui_label is set for palette'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     COALESCE((
       SELECT ui_category = 'HTTP'
       FROM public.operation_handlers
@@ -170,7 +173,7 @@ BEGIN
     'outbound_http ui_category is set for palette'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     COALESCE((
       SELECT ui_description IS NOT NULL
       FROM public.operation_handlers
@@ -179,7 +182,7 @@ BEGIN
     'outbound_http ui_description is present'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     COALESCE((
       SELECT ui_category = 'Labels'
       FROM public.operation_handlers
@@ -188,7 +191,7 @@ BEGIN
     'label_job ui_category is Labels'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     COALESCE((
       SELECT ui_label IS NOT NULL
       FROM public.operation_handlers
@@ -197,7 +200,7 @@ BEGIN
     'label_job ui_label is present'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     COALESCE((
       SELECT ui_category = 'Workflow'
       FROM public.operation_handlers
@@ -207,7 +210,10 @@ BEGIN
   );
 
   EXECUTE 'RESET ROLE';
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

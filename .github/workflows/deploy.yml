@@ -220,9 +220,7 @@ jobs:
             printf 'Authorization: Bearer %s\n' "$SUPABASE_ACCESS_TOKEN" |
               curl --fail --silent --max-time 20 --header @- \
                 "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/config/database/pooler" |
-              jq -ers 'select(length == 1) | .[0] | map(select(.database_type == "PRIMARY"))
-                | select(length == 1) | .[0].db_host | strings
-                | select(test("\\Aaws-[0-9]+-[a-z0-9-]+\\.pooler\\.supabase\\.com\\z"))' 2>/dev/null
+              node scripts/utils/supabase-pooler.js primary
           )"; then
             renderer_unreadable pooler
           fi
@@ -563,7 +561,6 @@ jobs:
     outputs:
       superseded: ${{ steps.apply_guard.outputs.superseded }}
       configured: ${{ steps.guard.outputs.configured }}
-      not_configured: ${{ steps.guard.outputs.configured == 'false' }}
       database_apply: ${{ steps.record_apply_completion.outcome == 'success' && 'success' || steps.deploy.outputs.attempted == 'true' && 'incomplete' || 'unrecorded' }}
       edge_publication: ${{ steps.deploy.outputs.apply_completed == 'true' && steps.deploy.outcome || 'skipped' }}
       edge_deployed: ${{ steps.deploy.outcome == 'success' }}
@@ -594,9 +591,15 @@ jobs:
             if [[ "$DEPLOY_ENV" == stg ]]; then
               echo "::error::$GITHUB_JOB is not configured for staging. Check the target marker and required environment settings."
               exit 1
+            elif [[ "$GITHUB_JOB" != database ]]; then
+              echo "::notice::$GITHUB_JOB skipped: not configured"
             fi
-            echo "::notice::$GITHUB_JOB skipped: not configured"
           fi
+      - name: Require database configuration for ingress redaction
+        if: steps.guard.outputs.configured != 'true'
+        run: |
+          echo '::error::Database configuration is required to complete ingress redaction.'
+          exit 1
       - name: Require hosted Landing configuration
         id: turnstile-config
         env:
@@ -803,6 +806,7 @@ jobs:
           apply_elapsed=$SECONDS
           bash scripts/deploy/sync-outbound-wake-endpoint.sh
           printf 'apply_completed=true\n' >> "$GITHUB_OUTPUT"
+          node scripts/deploy/prove-ingress-redaction.cjs
           trap 'exec 1>&3 2>&4 3>&- 4>&-; echo "::error::Edge secret update failed" >&2' ERR
           exec 3>&1 4>&2 >/dev/null 2>&1
           "$cli" secrets set --project-ref "$SUPABASE_PROJECT_REF" --env-file "$secret_file"
@@ -981,6 +985,8 @@ jobs:
           npm run edge:prepare-resource-import-exceljs
       - name: Verify Edge frozen lock
         run: *verify-edge-lock
+      - name: Prepare frozen Edge lock fixture
+        run: bash scripts/edge/prepare-frozen-lock-fixture.sh
       - name: Self-check Edge frozen lock drift
         run: env -u EDGE_FROZEN_WORKDIR node node_modules/jest/bin/jest.js --config config/tooling/jest.config.unit.js --runInBand --runTestsByPath tests/unit/ops/edge-frozen-lock.test.js --reporters=default
       - name: Install pinned Supabase CLI
@@ -1076,7 +1082,7 @@ jobs:
 
   console:
     needs: database
-    if: ${{ !cancelled() && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') }}
+    if: ${{ !cancelled() && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && needs.database.outputs.configured == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.environment == 'stg' && 35 || 5 }}
     environment: ${{ inputs.environment || 'dev' }}
@@ -1130,6 +1136,8 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
           NEXT_PUBLIC_APP_BASE_PATH: '/'
+          CONSOLE_V2_LEGACY_REDIRECTS: ${{ vars.CONSOLE_V2_LEGACY_REDIRECTS }}
+          CONSOLE_V2_ORIGIN: ${{ (inputs.environment == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || ((inputs.environment || 'dev') == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || '' }}
         run: |
           node scripts/ops/vercel/validate-build.js public-key
           node <<'NODE'
@@ -1187,6 +1195,10 @@ jobs:
       VITE_USE_SEED: 'false'
       VITE_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
       VITE_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_APP_NAME: ${{ vars.NEXT_PUBLIC_APP_NAME }}
+      NEXT_PUBLIC_AUTH_METHODS: ${{ vars.NEXT_PUBLIC_AUTH_METHODS }}
+      NEXT_PUBLIC_LOCALE: ${{ vars.NEXT_PUBLIC_LOCALE }}
+      NEXT_PUBLIC_DRIVER_SIGNUP_URL: ${{ vars.NEXT_PUBLIC_DRIVER_SIGNUP_URL }}
     steps:
       - name: Guard Console V2 DEV configuration
         env:
@@ -1223,7 +1235,7 @@ jobs:
         run: node scripts/deploy/console-v2-dev.mjs build
       - &console-v2-chromium
         name: Install lockfile-selected Chromium
-        run: ./node_modules/.bin/playwright install --with-deps chromium
+        uses: ./.github/actions/ci-chromium-dependencies
       - &console-v2-deploy
         name: Deploy and confirm the exact Worker version
         id: deploy
@@ -1302,7 +1314,7 @@ jobs:
 
   portal:
     needs: database
-    if: ${{ !cancelled() && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') }}
+    if: ${{ !cancelled() && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && needs.database.outputs.configured == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.environment == 'stg' && 35 || 5 }}
     environment: ${{ inputs.environment || 'dev' }}
@@ -1421,16 +1433,21 @@ jobs:
           package-manager-cache: false
       - name: Require scoped DEV preview access
         env:
-          CONFIGURED: ${{ secrets.DEV_CONSOLE_HEALTH_BYPASS != '' && secrets.DEV_PORTAL_HEALTH_BYPASS != '' }}
+          DEV_CONSOLE_HEALTH_BYPASS_CONFIGURED: ${{ secrets.DEV_CONSOLE_HEALTH_BYPASS != '' }}
+          DEV_PORTAL_HEALTH_BYPASS_CONFIGURED: ${{ secrets.DEV_PORTAL_HEALTH_BYPASS != '' }}
         run: |
-          if [[ "$CONFIGURED" != true ]]; then
-            printf '%s\n' '## DEV browser report' '' 'Approved access is required for both DEV previews.' >> "$GITHUB_STEP_SUMMARY"
+          missing=()
+          if [[ "$DEV_CONSOLE_HEALTH_BYPASS_CONFIGURED" != true ]]; then missing+=(DEV_CONSOLE_HEALTH_BYPASS); fi
+          if [[ "$DEV_PORTAL_HEALTH_BYPASS_CONFIGURED" != true ]]; then missing+=(DEV_PORTAL_HEALTH_BYPASS); fi
+          if (( ${#missing[@]} )); then
+            printf '%s\n' '## DEV browser report' '' 'Approved access is required for both DEV previews.' \
+              'Missing DEV environment secrets:' "${missing[@]}" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
       - name: Install locked dependencies
         run: node scripts/ci-hosted/tasks.cjs install
       - name: Install lockfile-selected Chromium
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+        uses: ./.github/actions/ci-chromium-dependencies
       - name: Verify and open the two DEV preview sessions
         id: previews
         env:
@@ -1475,7 +1492,7 @@ jobs:
     if: >-
       ${{ !cancelled() && inputs.environment != 'stg' &&
       needs.database.result == 'success' && needs.database.outputs.superseded != 'true' &&
-      (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') }}
+      needs.database.outputs.configured == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     environment: dev
@@ -1628,7 +1645,7 @@ jobs:
     if: >-
       ${{ !cancelled() && inputs.environment == 'stg' &&
       needs.database.result == 'success' && needs.database.outputs.superseded != 'true' &&
-      (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') &&
+      needs.database.outputs.configured == 'true' &&
       needs.ingress.result == 'success' && needs.ingress.outputs.configured == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -1645,7 +1662,7 @@ jobs:
 
   ingress:
     needs: database
-    if: ${{ !cancelled() && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && (needs.database.outputs.configured == 'true' || needs.database.outputs.not_configured == 'true') }}
+    if: ${{ !cancelled() && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && needs.database.outputs.configured == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.environment == 'stg' && 15 || 1 }}
     environment: ${{ inputs.environment || 'dev' }}
@@ -1870,7 +1887,7 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install lockfile-selected Chromium
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+        uses: ./.github/actions/ci-chromium-dependencies
       - name: Run signed-in Console and Portal specs
         id: journeys
         env:
@@ -1907,8 +1924,7 @@ jobs:
       - *console-v2-node
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Install lockfile-selected Chromium
-        run: node scripts/ci-hosted/tasks.cjs browser-install
+      - *console-v2-chromium
       - name: Verify signed-in staging journeys and the published tracking result
         id: verify-journeys
         env:

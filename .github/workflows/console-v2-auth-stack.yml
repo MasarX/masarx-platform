@@ -10,6 +10,7 @@ name: Console V2 Auth stack proof
       - 'scripts/ci-hosted/docker-images.cjs'
       - 'scripts/ci-hosted/images.cjs'
       - 'scripts/ci-hosted/process.cjs'
+      - 'scripts/ops/ci/cloud-pool-db-local.js'
       - 'scripts/ops/ci/supabase-cli-asset.js'
 
 permissions:
@@ -38,13 +39,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           path: workflow
           persist-credentials: false
       - name: Read the qualification's exact candidate pin
         id: pin
         shell: bash
         run: |
+          [[ "$(git -C workflow rev-parse HEAD)" == "$GITHUB_WORKFLOW_SHA" ]]
           workflow=workflow/.github/workflows/console-v2-auth-qualification.yml
           sha=$(awk '$1 == "CANDIDATE_SHA:" {print $2}' "$workflow")
           tree=$(awk '$1 == "CANDIDATE_TREE:" {print $2}' "$workflow")
@@ -67,12 +68,10 @@ jobs:
         env:
           CANDIDATE_SHA: ${{ steps.pin.outputs.sha }}
           CANDIDATE_TREE: ${{ steps.pin.outputs.tree }}
-          WORKFLOW_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          [[ "$(git -C ../workflow rev-parse HEAD)" == "$WORKFLOW_SHA" ]]
           [[ "$(git rev-parse HEAD)" == "$CANDIDATE_SHA" ]]
           [[ "$(git rev-parse 'HEAD^{tree}')" == "$CANDIDATE_TREE" ]]
-          GITHUB_SHA="$WORKFLOW_SHA" node ../workflow/scripts/ci-hosted/console-v2-auth-qualification.cjs --stack-only
+          GITHUB_SHA="$GITHUB_WORKFLOW_SHA" node ../workflow/scripts/ci-hosted/console-v2-auth-qualification.cjs --stack-only
       - name: Retain the stack proof
         if: ${{ !cancelled() && steps.proof.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -89,7 +88,6 @@ jobs:
         env:
           CANDIDATE_SHA: ${{ steps.pin.outputs.sha }}
           CANDIDATE_TREE: ${{ steps.pin.outputs.tree }}
-          WORKFLOW_SHA: ${{ github.event.pull_request.head.sha }}
           AUTH_PROOF_DEPENDENCY_MS: '6000'
         run: |
           export RUNNER_TEMP="$RUNNER_TEMP/console-auth-timeout"
@@ -97,11 +95,12 @@ jobs:
           printf '%s\n' '#!/bin/sh' 'exec sleep 30' > "$RUNNER_TEMP/bin/npm"
           chmod +x "$RUNNER_TEMP/bin/npm"
           status=0
-          PATH="$RUNNER_TEMP/bin:$PATH" GITHUB_SHA="$WORKFLOW_SHA" \
+          PATH="$RUNNER_TEMP/bin:$PATH" GITHUB_SHA="$GITHUB_WORKFLOW_SHA" \
             node ../workflow/scripts/ci-hosted/console-v2-auth-qualification.cjs --stack-only || status=$?
           [[ "$status" == 1 ]]
           report="$RUNNER_TEMP/console-auth-evidence/test-results/console-v2-auth/auth-qualification.json"
-          jq -e '.stages == {lockedDependencies:"FAIL",teardown:"PASS"}
+          jq -e --arg workflowSha "$GITHUB_WORKFLOW_SHA" '.workflowCommit == $workflowSha
+            and .stages == {lockedDependencies:"FAIL",teardown:"PASS"}
             and .failureReasons.lockedDependencies.step == "npmVersion"
             and .failureReasons.lockedDependencies.code == "TIMEOUT_OR_LIMIT"' "$report"
           grep -Fq '"code": "TIMEOUT_OR_LIMIT"' "$GITHUB_STEP_SUMMARY"

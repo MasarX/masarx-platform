@@ -290,6 +290,21 @@ const retainCrossOriginSafeHeaders = (headers) => {
   return safeHeaders;
 };
 
+const resolveCiSimulatedProvider = (settings) => {
+  if (settings.deployEnv !== "ci" || settings.edgeEnvironment !== "ci" ||
+      settings.githubActions !== "true" || settings.runnerEnvironment !== "github-hosted") {
+    throw new EgressPolicyError("Egress policy violation: simulated provider requires disposable CI");
+  }
+
+  const configuredUrl = canonicalizeHttpsUrl(settings.url);
+  const stackUrl = canonicalizeHttpsUrl(settings.stackUrl, "kong");
+  if (!configuredUrl.hostname.endsWith(".test") || configuredUrl.href !== settings.url ||
+      stackUrl.protocol !== "http:" || stackUrl.origin !== settings.stackUrl) {
+    throw new EgressPolicyError("Egress policy violation: invalid simulated provider configuration");
+  }
+  return new URL("/functions/v1/ci-provider-simulator", stackUrl);
+};
+
 export const executeBoundedEgress = async ({
   url,
   method,
@@ -299,6 +314,7 @@ export const executeBoundedEgress = async ({
   policy,
   httpAllowedHost,
   localRendererEndpoint,
+  ciSimulatedProvider,
   resolveDns,
   directFetch = fetch,
   guardedFetch,
@@ -309,6 +325,11 @@ export const executeBoundedEgress = async ({
 }) => {
   const localRendererUrl = localRendererEndpoint ? new URL(localRendererEndpoint) : null;
   const isLocalRenderer = localRendererUrl?.protocol === "http:" && localRendererUrl.href === url;
+  const localEndpoint = isLocalRenderer
+    ? localRendererUrl
+    : ciSimulatedProvider?.url && ciSimulatedProvider.url === url
+    ? resolveCiSimulatedProvider(ciSimulatedProvider)
+    : null;
   let currentUrl = isLocalRenderer ? localRendererUrl : canonicalizeHttpsUrl(url, httpAllowedHost);
   const totalTimeoutMs = Math.max(Number(timeoutMs) || 0, 1);
   const startedAt = now();
@@ -337,18 +358,18 @@ export const executeBoundedEgress = async ({
       }
 
       assertDomainPolicy(currentUrl, policy);
-      if (!isLocalRenderer && policy.transportMode === "direct_trusted_host") {
+      if (!localEndpoint && policy.transportMode === "direct_trusted_host") {
         // Direct transport is safe only for public IP literals because native Deno fetch does
         // not expose a hostname-to-peer pinning hook. Hostnames require the guarded boundary.
         await resolvePublicAddresses(currentUrl.hostname, resolveDns, controller.signal);
-      } else if (!isLocalRenderer && proxyRequired) {
+      } else if (!localEndpoint && proxyRequired) {
         if (!bypassProxy && typeof guardedFetch !== "function") {
           throw new EgressPolicyError("Egress policy violation: guarded proxy transport is unavailable");
         }
         // This lookup is an additional fail-closed check. The guarded transport remains the
         // authoritative boundary that must validate and pin the address it actually connects to.
         await resolvePublicAddresses(currentUrl.hostname, resolveDns, controller.signal, bypassProxy);
-      } else if (!isLocalRenderer) {
+      } else if (!localEndpoint) {
         throw new EgressPolicyError("Egress policy violation: unsupported transport mode");
       }
 
@@ -358,13 +379,13 @@ export const executeBoundedEgress = async ({
       }
       visited.add(visitKey);
 
-      const fetchImpl = proxyRequired && !bypassProxy && !isLocalRenderer ? guardedFetch : directFetch;
-      if (bypassProxy && !isLocalRenderer) {
+      const fetchImpl = proxyRequired && !bypassProxy && !localEndpoint ? guardedFetch : directFetch;
+      if (bypassProxy && !localEndpoint) {
         controller.signal.throwIfAborted();
         // shortcut: fetch resolves again after validation, use a peer-pinning client when Edge supports one.
         console.warn("egress_proxy_bypassed_dev");
       }
-      const response = await fetchImpl(currentUrl.href, {
+      const response = await fetchImpl((localEndpoint ?? currentUrl).href, {
         method: currentMethod,
         headers: headersToRecord(currentHeaders),
         body: currentMethod === "GET" || currentMethod === "HEAD" ? undefined : currentBody,
@@ -373,7 +394,7 @@ export const executeBoundedEgress = async ({
       });
 
       const location = response.headers.get("location");
-      if (isLocalRenderer || bypassProxy || !policy.followRedirects || !location || !REDIRECT_STATUSES.has(response.status)) {
+      if (localEndpoint || bypassProxy || !policy.followRedirects || !location || !REDIRECT_STATUSES.has(response.status)) {
         const responseBody = await readBoundedBody(response, maxResponseBytes, controller.signal);
         return {
           status: response.status,
