@@ -11,6 +11,10 @@ test('CodeQL analysis uses the measured limit for its slowest language', () => {
   const workflow = resolve(__dirname, '../../../.github/workflows/codeql.yml');
   const { jobs } = parse(readFileSync(workflow, 'utf8'));
   const { codeql } = require('../../../.github/ci-timings.json');
+  expect(codeql.run_ids).toHaveLength(codeql.runs);
+  expect(codeql.run_ids[0]).toBe(codeql.first_run);
+  expect(codeql.run_ids.at(-1)).toBe(codeql.last_run);
+  expect(codeql.run_ids).toEqual([...new Set(codeql.run_ids)].sort((a, b) => a - b));
   expect(jobs.analyze['timeout-minutes']).toBe(Math.ceil(codeql.jobs.analyze.p95_minutes * 1.25));
 });
 
