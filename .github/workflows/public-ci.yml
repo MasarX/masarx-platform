@@ -441,7 +441,7 @@ jobs:
           printf 'LOCAL_GATE_BASE_SHA=%s\n' "$LOCAL_GATE_BASE_SHA" >> "$GITHUB_ENV"
       - name: Check changed-line whitespace
         if: github.event_name == 'pull_request'
-        run: git diff --check "$LOCAL_GATE_BASE_SHA" HEAD --
+        run: git -c core.whitespace=cr-at-eol diff --check "$LOCAL_GATE_BASE_SHA" HEAD --
       - name: Detect subject
         id: subject
         run: node scripts/ci-hosted/tasks.cjs detect lint

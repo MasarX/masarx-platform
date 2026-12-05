@@ -815,7 +815,7 @@ unzip() { printf 'unpacked\n'; }
     expect(changes.run).toContain('printf \'%s\\n\' "$gates" >> "$GITHUB_OUTPUT"');
     const whitespace = jobs.lint.steps.find(step => step.name === 'Check changed-line whitespace');
     expect(whitespace.if).toBe("github.event_name == 'pull_request'");
-    expect(whitespace.run).toBe('git diff --check "$LOCAL_GATE_BASE_SHA" HEAD --');
+    expect(whitespace.run).toBe('git -c core.whitespace=cr-at-eol diff --check "$LOCAL_GATE_BASE_SHA" HEAD --');
     expect(whitespace['continue-on-error']).toBeUndefined();
     const format = jobs.lint.steps.find(step => step.name === 'Check changed Console V2 formatting');
     expect(format.if).toBe("github.event_name == 'pull_request'");
@@ -1339,6 +1339,48 @@ unzip() { printf 'unpacked\n'; }
       expect(result.stderr).toContain('synthetic selector crash');
       expect(fs.readFileSync(output, 'utf8')).toBe('');
       expect(fs.readFileSync(summary, 'utf8')).toContain('Affected selector failed (exit 1); running all light checks.');
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
+  test('accepts a CRLF edit and rejects trailing spaces, tabs and conflict markers', () => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-whitespace-'));
+    const file = 'example.txt';
+    const git = args => execFileSync('git', args, { cwd: fixture, encoding: 'utf8' });
+    const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet'];
+    const whitespace = workflow.jobs.lint.steps.find(step => step.name === 'Check changed-line whitespace');
+    const writeCommit = (contents, message) => {
+      fs.writeFileSync(path.join(fixture, file), contents);
+      git(['add', '--', file]);
+      git([...commit, '-m', message]);
+    };
+    try {
+      git(['init', '--quiet']);
+      git(['config', 'core.autocrlf', 'false']);
+      writeCommit('existing line\r\n', 'base with CRLF');
+      const base = git(['rev-parse', 'HEAD']).trim();
+      const check = () => spawnSync('bash', ['-e', '-o', 'pipefail', '-c', whitespace.run], {
+        cwd: fixture,
+        encoding: 'utf8',
+        env: { ...process.env, LOCAL_GATE_BASE_SHA: base },
+      });
+
+      writeCommit('changed line\r\n', 'preserve CRLF');
+      const clean = check();
+      expect({ status: clean.status, stdout: clean.stdout, stderr: clean.stderr })
+        .toEqual({ status: 0, stdout: '', stderr: '' });
+
+      for (const [contents, message, diagnostic] of [
+        ['changed line \r\n', 'add trailing space', 'trailing whitespace'],
+        ['changed line\t\r\n', 'add trailing tab', 'trailing whitespace'],
+        ['<<<<<<< HEAD\r\n', 'add conflict marker', 'leftover conflict marker'],
+      ]) {
+        writeCommit(contents, message);
+        const result = check();
+        expect(result.status).toBeGreaterThan(0);
+        expect(result.stdout).toContain(`${file}:1: ${diagnostic}`);
+      }
     } finally {
       fs.rmSync(fixture, { recursive: true, force: true });
     }
