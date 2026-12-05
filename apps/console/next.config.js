@@ -71,8 +71,13 @@ const nextConfig = {
   async headers() {
     return [
       {
-        source: "/:path*",
+        source: "/:path((?!auth/invite-confirm$).*)",
         headers: securityHeaders
+      },
+      {
+        source: "/auth/invite-confirm",
+        // Next keeps routing headers when a route handler returns the same header.
+        headers: securityHeaders.filter(({ key }) => key !== "Referrer-Policy")
       },
       ...(fieldopsDevHosting ? [{
         source: "/fieldops/:path*",

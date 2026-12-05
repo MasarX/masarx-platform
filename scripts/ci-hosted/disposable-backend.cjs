@@ -87,6 +87,8 @@ async function start(workdir, withDownloadSigner) {
     const dbPins = require('../../config/ci/hosted-supabase-images.json');
     assert(completePins(dbPins), 'Database image pins are incomplete');
     const services = withDownloadSigner ? ['postgrest', 'edge-runtime'] : ['postgrest'];
+    const withInviteMailbox = Boolean(readDisposableInviteCallback());
+    if (withInviteMailbox) services.push('mailpit');
     const integrationPins = require('../../config/ci/hosted-integration-images.json');
     const pins = [...dbPins, ...services.map(role => {
       const pin = integrationPins.find(row => row.role === role);
@@ -106,7 +108,7 @@ async function start(workdir, withDownloadSigner) {
     const cli = path.join(bin, 'supabase');
     const databaseContainer = 'supabase_db_' + project;
     step = 'prepare: ports';
-    const ports = await hostedStackPorts();
+    const ports = await hostedStackPorts(undefined, withInviteMailbox);
     step = 'prepare: Docker data root';
     const dockerRoot = (await quiet('docker', ['info', '--format', '{{.DockerRootDir}}'])).trim();
     const imageFailures = [];
@@ -135,6 +137,7 @@ async function start(workdir, withDownloadSigner) {
     const cliBaseEnv = { ...env, ...edgeEnv, SUPABASE_HOME: path.join(workdir, 'supabase-home') };
     writeHostedStackConfig(workdir, project, ports, major, [
       ...disposableAuthConfig(workdir, jwtSecret),
+      ...(withInviteMailbox ? ['[local_smtp]', 'enabled = true', `port = ${ports.mailPort}`] : []),
       ...(withDownloadSigner ? [
         '[edge_runtime]', 'enabled = true', 'policy = "per_worker"', 'deno_version = 2',
         '[edge_runtime.secrets]', ...Object.keys(edgeEnv).map(name => `${name} = "env(${name})"`),
@@ -210,6 +213,14 @@ async function start(workdir, withDownloadSigner) {
       });
       await result.body?.cancel();
       if (!result.ok) throw new ClassifiedFailure('Supabase health check failed', `HTTP ${result.status}`);
+    }
+    if (withInviteMailbox) {
+      step = 'start: invite mailbox health';
+      const mailbox = `http://127.0.0.1:${ports.mailPort}`;
+      const result = await fetch(`${mailbox}/readyz`, { redirect: 'error', signal: AbortSignal.timeout(5_000) });
+      await result.body?.cancel();
+      if (!result.ok) throw new ClassifiedFailure('Invite mailbox health check failed', `HTTP ${result.status}`);
+      values.CI_INVITE_MAILBOX_URL = mailbox;
     }
     if (withDownloadSigner) {
       step = 'start: download signer health';
