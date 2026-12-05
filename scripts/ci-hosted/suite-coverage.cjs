@@ -61,7 +61,24 @@ function coverageErrors(discovered, covered, quarantine, today) {
   return errors;
 }
 
+function checkUiShards(inventory, shards) {
+  const remaining = new Set(inventory);
+  assert(remaining.size && remaining.size === inventory.length, 'Invalid Ui Jest unsharded inventory');
+  assert(Array.isArray(shards) && shards.length > 1, 'Missing Ui Jest shards');
+  for (const files of shards) {
+    assert(files.length, 'Empty Ui Jest shard inventory');
+    for (const file of files) {
+      assert(remaining.delete(file), 'Duplicate or unexpected Ui Jest file: ' + path.relative(process.cwd(), file));
+    }
+  }
+  assert.equal(remaining.size, 0, 'Unassigned Ui Jest files: ' + [...remaining].map(file => path.relative(process.cwd(), file)).join(', '));
+}
+
 function selfCheck() {
+  checkUiShards(['a', 'b'], [['a'], ['b']]);
+  assert.throws(() => checkUiShards(['a', 'b'], [['a'], ['a']]), /Duplicate or unexpected/);
+  assert.throws(() => checkUiShards(['a', 'b', 'c'], [['a'], ['b']]), /Unassigned/);
+  assert.throws(() => checkUiShards(['a', 'b'], [['a'], []]), /Empty/);
   const row = { owner: 'MasarX QA', reason: 'Example', expires: '2000-01-02', match: ['tests/example/*.test.js'] };
   const file = 'tests/example/new.test.js';
   assert.deepEqual(coverageErrors([file], new Set(), [], '2000-01-02'), ['No CI job or quarantine: ' + file]);
@@ -117,6 +134,7 @@ function ciCoverage(files, quarantine) {
   const ci = workflow('public-ci');
   const deploy = workflow('deploy');
   const covered = new Set();
+  let uiFiles;
   const step = (job, command) => ciStep(ci, job, command, 'ci-gate');
   const addScripts = (manifest, scripts) => scripts.forEach(name => covered.add(manifest + '#' + name));
 
@@ -126,7 +144,14 @@ function ciCoverage(files, quarantine) {
     ['ui', 'ui:fieldops', 'jest.config.ui.fieldops.js', 'npm run test:ui:fieldops -- --runInBand'],
   ]) {
     step(job, command);
-    addFiles(covered, listJson('npm', ['run', '--silent', 'test:' + kind, '--', '--listTests', '--json', '--runInBand']));
+    const listJest = (...args) => listJson('npm', ['run', '--silent', 'test:' + kind, '--', '--listTests', '--json', '--runInBand', ...args]);
+    const inventory = listJest();
+    const coveredFiles = addFiles(covered, inventory);
+    if (kind === 'ui') {
+      const shards = ci.jobs[job].strategy.matrix.shard;
+      checkUiShards(inventory, shards.map(index => listJest('--shard=' + index + '/' + shards.length)));
+      uiFiles = coveredFiles.sort();
+    }
     covered.add('config/tooling/' + config);
     addScripts('package.json', ['test:' + kind]);
   }
@@ -258,7 +283,7 @@ function ciCoverage(files, quarantine) {
       for (const file of testFiles) covered.add(file);
     }
   }
-  return { covered, consoleV2Files };
+  return { covered, consoleV2Files, uiFiles };
 }
 
 try {
@@ -266,9 +291,15 @@ try {
   const files = tracked();
   const discovered = inventory(files);
   const quarantine = readJson(policyPath);
-  const { covered, consoleV2Files } = ciCoverage(files, quarantine);
+  const { covered, consoleV2Files, uiFiles } = ciCoverage(files, quarantine);
   const errors = coverageErrors(discovered, covered, quarantine, new Date().toISOString().slice(0, 10));
   if (errors.length) throw new Error(errors.join('\n'));
+  if (process.env.UI_REQUESTED === 'true') {
+    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    if (sha !== process.env.GITHUB_SHA) throw new Error('Invalid Ui Jest inventory checkout');
+    fs.mkdirSync('ci-reports', { recursive: true });
+    fs.writeFileSync('ci-reports/ui-inventory.json', JSON.stringify({ sha, files: uiFiles }));
+  }
   console.log('::group::Console V2 Vitest files covered by the ui job');
   console.log(consoleV2Files.join('\n'));
   console.log('::endgroup::');
