@@ -8,8 +8,8 @@ test("foreground web sync preserves completion observers and verifies storage be
   const app = fs.readFileSync(path.resolve(__dirname, "../../../apps/fieldops/App.tsx"), "utf8");
   expect(app.match(/const ctxQuery = useQuery\(/g)).toHaveLength(1);
   const sync = app.slice(app.indexOf("const syncMutation = useMutation({"), app.indexOf("const bootEventQueuedRef"));
-  expect(sync).toContain("syncCompletionOutbox(outbox, async (rpc, args) => {");
-  expect(sync.indexOf("await webStoreScope.assertCurrent();")).toBeLessThan(sync.indexOf("return executor(rpc, args);"));
+  expect(sync).toContain("syncCompletionOutbox(outbox, async (rpc, args, transport) => {");
+  expect(sync.indexOf("await webStoreScope.assertCurrent();")).toBeLessThan(sync.indexOf("return executor(rpc, args, transport);"));
   expect(sync).toContain("cacheStore, () => resolveVerifiedCompletionScope(client)");
 });
 

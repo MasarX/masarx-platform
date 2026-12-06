@@ -26,6 +26,7 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createSupabaseExecutor } from "@masarx/auth/mobile";
 
 import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
 
@@ -414,9 +415,11 @@ export function parseMobileV2ActiveRoleEnvelope(
  * losing connectivity mid-flow (proof submit, hold decision, cash
  * drop, KYC upload, EOD recon, reschedule, reassign) lost their work.
  */
+export type MobileV2OutboxTransport = "rpc" | "edge";
+
 export interface MobileV2OutboxHandle {
   readonly enqueue: (
-    input: { rpc: string; args: Record<string, unknown> },
+    input: { rpc: string; args: Record<string, unknown>; transport?: MobileV2OutboxTransport },
   ) => Promise<unknown>;
 }
 
@@ -733,6 +736,7 @@ export function isRetryableRpcError(error: unknown): boolean {
   // workflow/RPC guards without a SQLSTATE in the client-facing message.
   if (
     lc.includes("mobile v2 api rpcs require a supabase client with schema('api') support") ||
+    lc.includes("unsupported outbox transport") ||
     lc.includes("terminal state") ||
     lc.includes("already terminal") ||
     lc.includes("already completed") ||
@@ -740,6 +744,19 @@ export function isRetryableRpcError(error: unknown): boolean {
     lc.includes("route_stop_execute task required")
   ) {
     return false;
+  }
+  // Structured HTTP status from Edge Function or Supabase transport errors
+  // (FunctionsHttpError / FunctionsRelayError normalized by createSupabaseExecutor).
+  const rawStatus = (error as { readonly status?: unknown }).status;
+  const status =
+    typeof rawStatus === "number" && Number.isFinite(rawStatus)
+      ? rawStatus
+      : typeof rawStatus === "string" && /^\d{3}$/.test(rawStatus)
+        ? Number(rawStatus)
+        : null;
+  if (status !== null) {
+    if (status === 429 || (status >= 500 && status < 600)) return true;
+    if (status >= 400 && status < 500) return false;
   }
   // Deterministic Postgres errors (SQLSTATE 42xxx authorization, 22xxx
   // data exception, 23xxx integrity, 28xxx invalid auth, P0xxx
@@ -841,6 +858,7 @@ export async function callRpcOrEnqueue(
 export interface MobileV2OutboxEntryView {
   readonly id: string;
   readonly rpc: string;
+  readonly transport?: MobileV2OutboxTransport;
   readonly args?: Record<string, unknown>;
   readonly status: "queued" | "in_flight" | "succeeded" | "failed" | "dead";
   readonly created_at: string;
@@ -853,6 +871,7 @@ export interface MobileV2OutboxDrainBundle extends MobileV2OutboxHandle {
     executor: (
       rpc: string,
       args: Record<string, unknown>,
+      transport?: MobileV2OutboxTransport,
     ) => Promise<unknown>,
     options?: { limit?: number; force?: boolean; shouldRetry?: (error: unknown) => boolean },
   ) => Promise<MobileV2OutboxDrainResult>;
@@ -889,11 +908,15 @@ export async function drainMobileV2Outbox(params: {
     // the client is connected.
     return { attempted: 0, succeeded: 0, failed: 0, dead: 0 };
   }
+  const executeTransport = createSupabaseExecutor(supabase);
   emitMobileV2TraceEvent("rpc.outbox.drain.start", { limit: limit ?? null, force: force === true });
   try {
     const result = await outbox.sync(
-      async (rpc, args) => {
-        return await callRpc({ supabase, schema: "api", name: rpc, params: args, attestRpc });
+      async (rpc, args, transport = "rpc") => {
+        if (transport === "rpc") {
+          return await callRpc({ supabase, schema: "api", name: rpc, params: args, attestRpc });
+        }
+        return await executeTransport(rpc, args, transport);
       },
       { limit: limit ?? 25, force: force === true, shouldRetry: isRetryableRpcError },
     );
