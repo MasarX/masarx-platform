@@ -94,26 +94,23 @@ const mockedSpecifiers: string[] = [];
 beforeAll(() => {
   const paths = [dirname(require.resolve(previewModule))];
   const mockFieldopsModule = (specifier: string, factory: () => unknown) => {
-    let rootResolved: string | null = null;
-    try {
-      rootResolved = require.resolve(specifier);
-    } catch {
-      // Not hoisted into root node_modules; register a virtual bare mock.
+    const resolvedPaths = new Set<string>();
+    for (const candidatePaths of [paths, undefined]) {
+      try {
+        const resolved = require.resolve(specifier, candidatePaths ? { paths: candidatePaths } : undefined);
+        resolvedPaths.add(resolved);
+      } catch {
+        // Package is not installed at this resolution root.
+      }
     }
-    if (rootResolved !== null) {
-      jest.doMock(specifier, factory);
+    if (resolvedPaths.size > 0) {
+      for (const resolved of resolvedPaths) {
+        jest.doMock(resolved, factory);
+        mockedSpecifiers.push(resolved);
+      }
     } else {
       jest.doMock(specifier, factory, { virtual: true });
-    }
-    mockedSpecifiers.push(specifier);
-    try {
-      const fieldopsResolved = require.resolve(specifier, { paths });
-      if (fieldopsResolved !== rootResolved) {
-        jest.doMock(fieldopsResolved, factory);
-        mockedSpecifiers.push(fieldopsResolved);
-      }
-    } catch {
-      // The bare mock above covers packages not installed under apps/fieldops/node_modules.
+      mockedSpecifiers.push(specifier);
     }
   };
   jest.doMock(require.resolve("react", { paths }), () => jest.requireActual("react"));
