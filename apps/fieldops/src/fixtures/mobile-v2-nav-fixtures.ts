@@ -20,7 +20,7 @@ export const MOBILE_V2_PREVIEW_NAV_PAYLOAD = {
             { id: "mobile-loader-today", label: "Loader Home", label_ar: "رئيسية عامل التحميل", href: "/mobile/loader-today", capability: "loader.home.read", icon: "package", roles: ["loader"] },
             { id: "mobile-rider-today", label: "Rider Home", label_ar: "رئيسية مندوب الدراجة", href: "/mobile/rider-today", capability: "rider.home.read", icon: "bike", roles: ["rider"] },
             { id: "mobile-supervisor-today", label: "Supervisor Home", label_ar: "رئيسية المشرف", href: "/mobile/supervisor-today", capability: "supervisor.home.read", icon: "shield", roles: ["supervisor"] },
-            { id: "mobile-today", label: "Today", label_ar: "اليوم", href: "/mobile/today", capability: "tasks.read", icon: "calendar", roles: ["driver"] },
+            { id: "mobile-today", label: "Today", label_ar: "اليوم", href: "/mobile/today", capability: "tasks.read", icon: "calendar", roles: ["driver"] }, // i18n-literal-ok: registered ui_navigation bilingual fixture row
           ],
         },
         {
