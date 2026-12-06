@@ -692,7 +692,14 @@ export function TrackingMapModule() {
               : null}
 
             {showLegend ? (
-              <text x={12} y={H - 12} fill="var(--ink-3)" fontFamily="Geist Mono" fontSize={11}>
+              <text
+                x={W / 2}
+                y={H - 12}
+                textAnchor="middle"
+                fill="var(--ink-3)"
+                fontFamily="Geist Mono"
+                fontSize={11}
+              >
                 {fill(t(minCount === 1 ? 'trackingMap.legendOne' : 'trackingMap.legendOther'), { grid: gridPx, n: minCount })}
               </text>
             ) : null}

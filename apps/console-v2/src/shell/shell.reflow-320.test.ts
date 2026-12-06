@@ -87,6 +87,13 @@ describe('Console V2 WCAG 1.4.10 reflow-320 layout contracts (#1329)', () => {
     expect(trackingMapTsx).toContain('className="tracking-map-layout"');
     expect(trackingMapTsx).toContain('className="tracking-map-sidebar"');
     expect(trackingMapTsx).not.toMatch(/gridTemplateColumns:\s*'1fr 380px'/);
+    expect(trackingMapTsx).toContain('preserveAspectRatio="xMidYMid meet"');
+    const svgTextTags = trackingMapTsx.match(/<text\b[^>]*>/g) ?? [];
+    expect(svgTextTags.length).toBeGreaterThanOrEqual(4);
+    for (const tag of svgTextTags) {
+      expect(tag).toContain('textAnchor="middle"');
+    }
+    expect(trackingMapTsx).toMatch(/showLegend\s*\?\s*\(\s*<text\b[^>]*x=\{W \/ 2\}[^>]*textAnchor="middle"/);
   });
 
   it('declares responsive @media reflow overrides after base rules to avoid cascade shadowing', () => {
