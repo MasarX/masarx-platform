@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import type { BrowserContext, Request } from "@playwright/test";
+import type { BrowserContext, Request, Response } from "@playwright/test";
 import * as sweepRoles from "../../../config/dev/sweep-roles.json";
 import { isPasswordGrantTokenRequest } from "./auth-request";
 import { findSupabaseSessionIdentity } from "./auth-session";
@@ -127,20 +127,28 @@ async function strictSignIn(context: BrowserContext, { email, password }: Creden
       }, { email, password }, { timeout });
       if (!filled) throw new Error();
 
-      const [response, submission] = await Promise.allSettled([
-        page.waitForResponse((result) => isPasswordGrant(result.request()), { timeout }),
-        form.locator('button[type="submit"]').click({ timeout }),
-      ]);
-      if (submission.status === "rejected") throw new Error();
-      if (response.status === "rejected") {
-        failure = passwordRequests === 0
-          ? "SIGN_IN_FAILED/NO_GRANT_REQUEST"
-          : "SIGN_IN_FAILED/GRANT_NO_RESPONSE";
-        throw new Error();
+      let response: Response | undefined;
+      const captureGrantResponse = (result: Response) => {
+        if (isPasswordGrant(result.request())) response ??= result;
+      };
+      // Keep the response subscription active across the click and the response wait.
+      page.on("response", captureGrantResponse);
+      try {
+        await form.locator('button[type="submit"]').click({ timeout });
+        try {
+          response ??= await page.waitForResponse((result) => isPasswordGrant(result.request()), { timeout });
+        } catch (error) {
+          failure = passwordRequests === 0
+            ? "SIGN_IN_FAILED/NO_GRANT_REQUEST"
+            : "SIGN_IN_FAILED/GRANT_NO_RESPONSE";
+          throw error;
+        }
+      } finally {
+        page.off("response", captureGrantResponse);
       }
       grantResponseReceived = true;
-      if (!response.value.ok()) {
-        failure = "SIGN_IN_FAILED/REJECTED_" + response.value.status();
+      if (!response.ok()) {
+        failure = "SIGN_IN_FAILED/REJECTED_" + response.status();
         throw new Error();
       }
 
