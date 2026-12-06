@@ -119,6 +119,7 @@ function createQaLogger(options = {}) {
     try {
       return await pool.query(text, params);
     } catch (err) {
+      if (options.required) throw err;
       if (shouldDisableOnError(err)) {
         disabled = true;
         if (!warned) {
@@ -165,7 +166,7 @@ function createQaLogger(options = {}) {
         runId = res && res.rows && res.rows[0] ? res.rows[0].run_id : null;
         return runId;
       } catch (err) {
-        if (!shouldDisableOnConnectivityError(err)) throw err;
+        if (options.required || !shouldDisableOnConnectivityError(err)) throw err;
         const elapsed = Date.now() - start;
         if (elapsed >= maxWaitMs) {
           disabled = true;

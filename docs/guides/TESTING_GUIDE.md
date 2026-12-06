@@ -274,6 +274,14 @@ After a successful DEV Edge upload, the [deploy workflow](../../.github/workflow
 Smoke tests hit deployed edge endpoints and validate end-to-end wiring
 (secrets, auth, routing, basic RPC behavior).
 
+The full [hosted CI workflow](../../.github/workflows/public-ci.yml) runs `test:edge-smoke`,
+`test:qa:cases`, and both `:cloud` aliases in the existing Database pgTAP job.
+The commands use the disposable loopback Supabase stack, a generated webhook
+source and renderer credentials, and QA smoke cases replayed from migrations.
+Hosted QA requires enabled cases and fails if any case is skipped or fails.
+
+Set `ENV_FILE` to the deployed test stack configuration for an operator-run Edge smoke check.
+
 ```bash
 ENV_FILE=path/to/cloud-config npm run test:edge-smoke
 ```
