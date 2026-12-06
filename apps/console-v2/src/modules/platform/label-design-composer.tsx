@@ -9,7 +9,7 @@ import { Chip } from '@/components/Chip';
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
 import type { LabelDesignDraft, LabelDesignScopeType } from '@/lib/api';
-import { fillNodes, resolveIntlLocale, useI18n } from '@/lib/i18n';
+import { fillNodes, resolveIntlLocale, useFmtList, useI18n } from '@/lib/i18n';
 import {
   useCreateLabelDesignDraft,
   useDeleteLabelDesignerAsset,
@@ -246,6 +246,7 @@ export function LabelDesignComposer({
   const fieldId = useId();
   const { locale, t: appT, fmtNumber } = useI18n();
   const t = createUiTranslator('ui.labelDesigner.studio', { locale: resolveIntlLocale(locale) });
+  const fmtList = useFmtList();
   const createDraft = useCreateLabelDesignDraft();
   const updateDraft = useUpdateLabelDesignDraft();
   const validateDraft = useValidateLabelDesignDraft();
@@ -540,7 +541,7 @@ export function LabelDesignComposer({
     const validation = await validateDraft.mutateAsync(savedDraft.id);
     if (!validation.ok) {
       const detail = validation.errors.length
-        ? validation.errors.map((item) => item.message ?? item.code).join('; ')
+        ? fmtList(validation.errors.map((item) => String(item.message ?? item.code ?? '')))
         : describeDraftError(appT, validation.error);
       setError(t('validationFailed', { detail }));
       return;
@@ -554,7 +555,7 @@ export function LabelDesignComposer({
     });
     if (!published.ok) {
       const detail = published.validation_errors?.length
-        ? published.validation_errors.map((item) => item.message ?? item.code).join('; ')
+        ? fmtList(published.validation_errors.map((item) => String(item.message ?? item.code ?? '')))
         : describeDraftError(appT, published.error);
       setError(t('publishFailed', { detail }));
       return;
@@ -704,7 +705,7 @@ export function LabelDesignComposer({
     const validation = await validateDraft.mutateAsync(savedDraft.id);
     if (!validation.ok) {
       const detail = validation.errors.length
-        ? validation.errors.map((item) => item.message ?? item.code).join('; ')
+        ? fmtList(validation.errors.map((item) => String(item.message ?? item.code ?? '')))
         : describeDraftError(appT, validation.error);
       setError(t('validationFailed', { detail }));
       return;

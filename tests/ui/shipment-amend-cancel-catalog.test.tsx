@@ -173,7 +173,7 @@ describe.each(locales)('$name shipment amend and cancel', ({ locale, catalog, me
     expect(screen.getByLabelText(text(sac, 'longitudeOptional'))).toHaveAttribute('name', 'longitude');
     const op = (name: string) => text(sac, `operationNames.${name}`);
     expect(screen.getByText(fill(text(sac, 'blockedReason'), { reason: text(sac, 'operationUnavailable') }))).toBeInTheDocument();
-    expect(screen.getByText(fill(text(sac, 'blockedStatuses'), { operation: op('reschedule'), statuses: 'pending, created' }))).toBeInTheDocument();
+    expect(screen.getByText(fill(text(sac, 'blockedStatuses'), { operation: op('reschedule'), statuses: locale === 'ar' ? 'pending وcreated' : 'pending, created' }))).toBeInTheDocument();
     expect(screen.getByText(fill(text(sac, 'blockedNotReturned'), { operation: op('address') }))).toBeInTheDocument();
     expect(screen.getByText(locale === 'ar'
       ? arCancelWindow(`${arNumber.format(24)} ساعة`)

@@ -156,6 +156,10 @@ export type {
   ServiceCatalogLocation,
 } from "./service-catalog-form";
 export { ServiceCatalogPage } from "./service-catalog-page";
+export {
+  PortalShipmentListLoading,
+  PortalShipmentListPage,
+} from "./portal-shipment-list-page";
 export { ShipmentResourcePage } from "./shipment-resource-page";
 export { WarehouseTransferManifestCreateForm } from "./warehouse-transfer-manifest-create-form";
 export { WarehouseTransferManifestCreatePage } from "./warehouse-transfer-manifest-create-page";

@@ -59,11 +59,11 @@ function banner(locale: MobileV2LocaleCode, state: BannerState, onPress: () => v
 }
 
 describe.each([
-  ["en-SA", EN_STRINGS.shell],
-  ["ar-SA", AR_STRINGS.shell],
-] as const)("the FieldOps V2 sync banner (%s)", (locale, strings) => {
-  const offline = strings.pendingOffline.replace("{count}", "2");
-  const syncing = strings.syncingCount.replace("{count}", "2");
+  ["en-SA", EN_STRINGS.shell, "2"],
+  ["ar-SA", AR_STRINGS.shell, "٢"],
+] as const)("the FieldOps V2 sync banner (%s)", (locale, strings, count) => {
+  const offline = strings.pendingOffline.replace("{count}", count);
+  const syncing = strings.syncingCount.replace("{count}", count);
 
   test("is a button with a polite live region that keeps its action", () => {
     const onPress = jest.fn();

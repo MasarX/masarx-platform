@@ -17,7 +17,7 @@ import type {
 } from "./mobile-v2-tasks-types";
 import type { MobileV2RouteStop } from "./mobile-v2-route-screen";
 import type { MobileV2MapAlert, MobileV2MapStop } from "./mobile-v2-map-screen";
-import { createFieldOpsTimeFormatter, EN_STRINGS, type FieldOpsStrings, type LocaleCode } from "./i18n";
+import { createFieldOpsTimeFormatter, EN_STRINGS, type FieldOpsStrings } from "./i18n";
 
 // ===========================================================================
 // Label keys — every visible label resolves from `strings.taskViews` so
@@ -609,7 +609,7 @@ export interface MobileV2RouteViewResult {
   }>;
 }
 
-export function createMobileV2RouteEta(locale: LocaleCode = "en", timeZone?: string | null) {
+export function createMobileV2RouteEta(locale: string = "en", timeZone?: string | null) {
   const displayClock = createFieldOpsTimeFormatter(locale, timeZone);
   // The time-window group needs a numeric local hour independent of the display language.
   const localHourClock = displayClock.timeZone === null ? null : new Intl.DateTimeFormat("en", {

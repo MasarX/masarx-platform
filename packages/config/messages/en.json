@@ -486,9 +486,8 @@
     },
     "auth": {
       "signIn": {
-        "workflowFirst": "Workflow-first",
         "title": "{appLabel} sign-in",
-        "description": "Authenticate to load your workflow context.",
+        "description": "Sign in with your email to access your account.",
         "methodLabel": "Sign-in method",
         "emailLabel": "Email",
         "emailPlaceholder": "account@example.com",
@@ -532,9 +531,7 @@
       },
       "gate": {
         "contextError": "Failed to load UI context.",
-        "authRequiredTitle": "{appLabel} access requires authentication.",
         "contextUnavailableTitle": "UI context unavailable.",
-        "authRequiredDiagnosis": "Authentication required.",
         "contextUnavailableDiagnosis": "UI context could not be loaded.",
         "authRequiredAction": "Sign in to continue or request access from your organization admin.",
         "contextUnavailableAction": "Confirm the UI read RPCs and RLS policies are provisioned.",
@@ -1184,7 +1181,7 @@
         "loadRegistry": "Unable to load dashboard read registry."
       },
       "title": "{appLabel} overview",
-      "subtitle": "Workflow-first dashboard built from UI registries.",
+      "subtitle": "Overview of your operations and workspace activity.",
       "sections": {
         "overviewTitle": "Identity overview"
       },
@@ -1996,6 +1993,7 @@
           "editTitle": "Edit schedule trigger",
           "timezoneDefault": "default timezone",
           "unknownTime": "unknown time",
+          "weekdaysMore": "{list} +{count}",
           "shipmentGuide": {
             "title": "Recurring shipments",
             "reserveDescription": "This workflow template already reserves a shipment id and tracking number before create_shipment runs.",
@@ -2919,6 +2917,83 @@
         "signature": "Recipient signature",
         "photo": "Proof photo",
         "attachment": "Proof attachment"
+      }
+    },
+    "portalShipmentList": {
+      "title": "Shipments",
+      "subtitle": "Review your shipments, current status, and expected delivery dates.",
+      "loading": "Loading your shipments.",
+      "listAria": "Shipments",
+      "summary": {
+        "range": "Showing {start}-{end} of {total}",
+        "rangeEstimated": "Showing {start}-{end} of ~{total}",
+        "count": "{count, plural, one {# shipment} other {# shipments}}"
+      },
+      "search": {
+        "label": "Search shipments",
+        "placeholder": "Enter tracking or order reference",
+        "submit": "Search",
+        "clear": "Clear search"
+      },
+      "columns": {
+        "shipment": "Shipment",
+        "status": "Status",
+        "deliveryDate": "Delivery date",
+        "action": "Details"
+      },
+      "referenceLabel": "Order reference",
+      "statusUnavailable": "Status pending",
+      "deliveryDateUnavailable": "Not scheduled yet",
+      "actions": {
+        "openShipment": "View details",
+        "openShipmentAria": "View details for shipment {reference}",
+        "refresh": "Refresh",
+        "clearSearch": "Show all shipments",
+        "previousPage": "Previous",
+        "nextPage": "Next",
+        "pageStatus": "Page {current} of {total}",
+        "pageOnly": "Page {current}",
+        "goHome": "Go to overview"
+      },
+      "empty": {
+        "description": "Shipments linked to your account will appear here.",
+        "searchTitle": "No matching shipments found.",
+        "searchDescription": "Check the reference or clear the search to view all your shipments."
+      },
+      "error": {
+        "title": "Unable to load shipments.",
+        "action": "Try again in a moment.",
+        "timeoutTitle": "Shipments took too long to load.",
+        "timeoutAction": "Try again or narrow your search.",
+        "retry": "Try again"
+      },
+      "denied": {
+        "title": "You do not have access to shipments.",
+        "action": "Ask your organization administrator for shipment access, then reload this page."
+      },
+      "statuses": {
+        "created": "Created",
+        "draft": "Draft",
+        "pending": "Pending",
+        "confirmed": "Confirmed",
+        "processing": "Processing",
+        "in_warehouse": "In warehouse",
+        "picked_up": "Picked up",
+        "pickup_complete": "Picked up",
+        "dispatched": "Dispatched",
+        "in_transit": "In transit",
+        "at_hub": "At hub",
+        "out_for_delivery": "Out for delivery",
+        "with_courier": "Out for delivery",
+        "delivery_attempted": "Delivery attempted",
+        "delivery_failed": "Delivery failed",
+        "exception": "Exception",
+        "on_hold": "On hold",
+        "delivered": "Delivered",
+        "completed": "Delivered",
+        "cancelled": "Cancelled",
+        "returned": "Returned",
+        "lost": "Lost"
       }
     },
     "trackingMap": {

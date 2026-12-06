@@ -67,7 +67,7 @@ import {
   refreshShipmentOperationReadModels,
 } from '@/lib/queries';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { englishT, fill, useI18n, useT, type Translate } from '@/lib/i18n';
+import { englishT, fill, useFmtList, useI18n, useT, type FmtList, type Translate } from '@/lib/i18n';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useHeldRows } from './live-rows';
 import { LiveChip, NewRowsStrip, StaleBanner, StaleLabel, useWritePause } from '@/components/LiveStatus';
@@ -169,7 +169,8 @@ function operationGuardStringArray(value: unknown): string[] {
 function policyBlockedReasonText(
   guard: api.ShipmentOperationGuardState | null,
   actionLabel: string,
-  t: Translate = englishT,
+  t: Translate,
+  fmtList: FmtList,
 ): string {
   const reason = typeof guard?.reason === 'string' && guard.reason.trim()
     ? humanizeToken(guard.reason)
@@ -177,7 +178,7 @@ function policyBlockedReasonText(
   const allowedStatuses = operationGuardStringArray(guard?.allowed_statuses);
   const allowedText = allowedStatuses.length
     ? fill(t('shipments.policy.allowedStatuses'), {
-      statuses: allowedStatuses.map((status) => humanizeToken(status)).join(', '),
+      statuses: fmtList(allowedStatuses.map((status) => humanizeToken(status))),
     })
     : '';
   return fill(t('shipments.policy.blocksAction'), {
@@ -192,13 +193,14 @@ function operationDisabledReason(
   state: { isLoading: boolean; hasError: boolean },
   operation: ShipmentOperationName,
   actionLabel: string,
-  t: Translate = englishT,
+  t: Translate,
+  fmtList: FmtList,
 ): string | undefined {
   if (state.isLoading) return t('shipments.policy.checkingShipmentPolicy');
   if (state.hasError || !options) return t('shipments.policy.shipmentPolicyUnavailable');
   const guard = operationGuard(options, operation);
   if (guard?.allowed === true) return undefined;
-  return policyBlockedReasonText(guard, actionLabel, t);
+  return policyBlockedReasonText(guard, actionLabel, t, fmtList);
 }
 
 function anyOperationDisabledReason(
@@ -206,12 +208,13 @@ function anyOperationDisabledReason(
   state: { isLoading: boolean; hasError: boolean },
   operations: ShipmentOperationName[],
   actionLabel: string,
-  t: Translate = englishT,
+  t: Translate,
+  fmtList: FmtList,
 ): string | undefined {
   if (state.isLoading) return t('shipments.policy.checkingShipmentPolicy');
   if (state.hasError || !options) return t('shipments.policy.shipmentPolicyUnavailable');
   if (operations.some((operation) => operationGuard(options, operation)?.allowed === true)) return undefined;
-  return policyBlockedReasonText(operationGuard(options, operations[0]), actionLabel, t);
+  return policyBlockedReasonText(operationGuard(options, operations[0]), actionLabel, t, fmtList);
 }
 
 
@@ -1302,7 +1305,7 @@ function ShipmentFooterReprintLabelButton({
   );
 }
 
-function ShipmentDrawerFooter({
+export function ShipmentDrawerFooter({
   shipment,
   onResort,
   onOpenReschedule,
@@ -1318,6 +1321,7 @@ function ShipmentDrawerFooter({
   onOpenAmend: () => void;
 }) {
   const t = useT();
+  const fmtList = useFmtList();
   const [isResortSubmitting, setIsResortSubmitting] = useState(false);
   const operationOptionsQuery = useShipmentOperationOptions(shipment.id);
   const policyState = {
@@ -1330,6 +1334,7 @@ function ShipmentDrawerFooter({
     'reschedule',
     t('shipments.policy.actionReschedule'),
     t,
+    fmtList,
   );
   const cancelDisabledReason = operationDisabledReason(
     operationOptionsQuery.data,
@@ -1337,6 +1342,7 @@ function ShipmentDrawerFooter({
     'cancel',
     t('shipments.policy.actionCancel'),
     t,
+    fmtList,
   );
   const amendDisabledReason = anyOperationDisabledReason(
     operationOptionsQuery.data,
@@ -1344,6 +1350,7 @@ function ShipmentDrawerFooter({
     ['modify', 'address'],
     t('shipments.policy.actionAmend'),
     t,
+    fmtList,
   );
 
   return (
@@ -1398,7 +1405,7 @@ function ShipmentDrawerFooter({
 }
 
 export function ShipmentsModule() {
-  const { t, fmtCurrency, fmtDateTime } = useI18n();
+  const { t, fmtCurrency, fmtDateTime, fmtList } = useI18n();
   const { scope, currentTenantId } = useIdentity();
   const queryClient = useQueryClient();
   const go = useConsoleNavigator();
@@ -3223,6 +3230,7 @@ export function ShipmentsModule() {
         operations,
         actionLabel,
         t,
+        fmtList,
       );
       if (disabledReason) {
         pushToast(disabledReason, 'danger');

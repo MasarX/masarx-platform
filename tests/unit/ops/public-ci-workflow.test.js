@@ -910,6 +910,7 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs.unit.steps.indexOf(whitespace)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'lint_base'));
     const format = jobs.unit.steps.find(step => step.name === 'Check changed Console V2 formatting');
     expect(format.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}");
+    expect(format.run).toBe('node scripts/ci-hosted/console-v2-format.cjs "$LOCAL_GATE_BASE_SHA" HEAD');
     expect(format['continue-on-error']).toBeUndefined();
     expect(jobs.unit.steps.indexOf(format)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'install'));
     expect(jobs.unit.steps.indexOf(format)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'lint_base'));
@@ -1598,6 +1599,9 @@ unzip() { printf 'unpacked\n'; }
       git(['-C', shallow, 'checkout', '--quiet', '--detach', 'FETCH_HEAD']);
       fs.copyFileSync(path.resolve(__dirname, '../../..', consoleDir, '.prettierrc.json'),
         path.join(shallow, consoleDir, '.prettierrc.json'));
+      const helper = 'scripts/ci-hosted/console-v2-format.cjs';
+      fs.mkdirSync(path.join(shallow, path.dirname(helper)), { recursive: true });
+      fs.copyFileSync(path.resolve(__dirname, '../../..', helper), path.join(shallow, helper));
       fs.symlinkSync(path.resolve(__dirname, '../../../node_modules'), path.join(shallow, 'node_modules'), 'junction');
 
       const missingBase = spawnSync('git', ['cat-file', '-e', `${mergeBase}^{commit}`], { cwd: shallow });

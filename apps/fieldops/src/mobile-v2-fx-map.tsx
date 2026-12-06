@@ -31,6 +31,7 @@ import {
   type RouteMapCluster,
   type RouteMapPin,
 } from "./mobile-shell-route-map";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 
 export interface MobileV2FxMapProps {
   readonly theme: MobileV2Theme;
@@ -49,16 +50,18 @@ export interface MobileV2FxMapProps {
     readonly longitude?: number | null;
   }>;
   readonly mapPolicy?: MobileMapPolicy | null;
+  /** Display locale: pin numbers and cluster counts follow its digits (#1774). */
+  readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
-const STOPS_FULL: ReadonlyArray<{ readonly x: number; readonly y: number; readonly n: string }> =
+const STOPS_FULL: ReadonlyArray<{ readonly x: number; readonly y: number }> =
   Object.freeze([
-    Object.freeze({ x: 50, y: 540, n: "1" }),
-    Object.freeze({ x: 110, y: 380, n: "2" }),
-    Object.freeze({ x: 200, y: 240, n: "3" }),
-    Object.freeze({ x: 260, y: 120, n: "4" }),
-    Object.freeze({ x: 320, y: 60, n: "5" }),
+    Object.freeze({ x: 50, y: 540 }),
+    Object.freeze({ x: 110, y: 380 }),
+    Object.freeze({ x: 200, y: 240 }),
+    Object.freeze({ x: 260, y: 120 }),
+    Object.freeze({ x: 320, y: 60 }),
   ]);
 
 const ROUTE_PIN_ANCHORS: ReadonlyArray<{ readonly x: number; readonly y: number }> =
@@ -77,7 +80,6 @@ type CanvasPin = {
   readonly id: string;
   readonly x: number;
   readonly y: number;
-  readonly n: string;
   readonly seq: number;
   readonly active: boolean;
 };
@@ -108,7 +110,6 @@ function toCanvasPin(
     id: pin.id,
     x: pctToCanvasX(pin.xPct),
     y: pctToCanvasY(pin.yPct, mini),
-    n: seq > 0 ? String(seq) : "",
     seq,
     active: stop?.active === true,
   });
@@ -174,7 +175,6 @@ function resolveFallbackMapPins(
       id: stop.id,
       x: anchor.x,
       y: anchor.y,
-      n: String(stop.seq),
       seq: stop.seq,
       active: stop.active === true,
     });
@@ -200,6 +200,8 @@ function buildCoordinateRoutePath(pins: readonly CanvasPin[]): string | null {
 export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
   const { theme } = props;
   const stroke = theme.border;
+  // A pin with no sequence number shows no label.
+  const pinLabel = (seq: number): string => (seq > 0 ? formatMobileV2Number(seq, props.locale) : "");
   const mini = props.mini === true;
   const coordinateLayer = resolveCoordinatePins(
     props.stops,
@@ -280,7 +282,7 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
                 fill={theme.ink}
                 fontFamily={MOBILE_V2_FONT_MONO}
               >
-                {cluster.count}
+                {formatMobileV2Number(cluster.count, props.locale)}
               </SvgText>
             </G>
           ))}
@@ -304,7 +306,7 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
                 fill={theme.ink}
                 fontFamily={MOBILE_V2_FONT_MONO}
               >
-                {pin.n}
+                {pinLabel(pin.seq)}
               </SvgText>
             </G>
           ))}
@@ -409,7 +411,7 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
               fill={theme.ink}
               fontFamily={MOBILE_V2_FONT_MONO}
             >
-              {cluster.count}
+              {formatMobileV2Number(cluster.count, props.locale)}
             </SvgText>
           </G>
         ))}
@@ -434,7 +436,7 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
               fill={theme.ink}
               fontFamily={MOBILE_V2_FONT_MONO}
             >
-              {s.n}
+              {pinLabel(s.seq)}
             </SvgText>
           </G>
         ))}

@@ -2103,14 +2103,14 @@ function PublicTrackingReviewPanel({
   onReasonChange,
   onReview,
 }: PublicTrackingReviewPanelProps) {
-  const { t } = useI18n();
+  const { t, fmtList } = useI18n();
   const rows: KvRow[] = [
     { key: 'tracking', label: t('supportCases.publicTrackingReviewPanel.tracking'), value: review.trackingNumber, mono: true },
     { key: 'type', label: t('supportCases.publicTrackingReviewPanel.request'), value: review.requestType ? humanizeKey(review.requestType) : null },
     { key: 'channel', label: t('supportCases.publicTrackingReviewPanel.channel'), value: review.channel ? humanizeKey(review.channel) : null },
     { key: 'outcome', label: t('supportCases.publicTrackingReviewPanel.outcome'), value: review.outcome ? humanizeKey(review.outcome) : null },
     { key: 'shipment_status', label: t('supportCases.publicTrackingReviewPanel.shipment'), value: review.shipmentStatus ? humanizeKey(review.shipmentStatus) : null },
-    { key: 'changed', label: t('supportCases.publicTrackingReviewPanel.changed'), value: review.changedFields.length ? review.changedFields.map(humanizeKey).join(', ') : null },
+    { key: 'changed', label: t('supportCases.publicTrackingReviewPanel.changed'), value: review.changedFields.length ? fmtList(review.changedFields.map(humanizeKey)) : null },
   ];
   const snapshotRows = [
     { label: t('supportCases.publicTrackingReviewPanel.before'), value: review.beforeSnapshot },

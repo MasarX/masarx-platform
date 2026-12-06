@@ -191,6 +191,13 @@ const pins = JSON.parse(fs.readFileSync(path.join(root, 'config/ci/hosted-supaba
 assert.equal(completePins(pins), true); assert.equal(completePins(pins.slice(1)), false);
 assert.equal(completePins(pins.slice(0, 4)), false);
 assert.equal(completePins([...pins, pins[4]]), false);
+assert.equal(completePins([{ ...pins[0], registry_endpoint: 'https://example.com/v2/synthetic' }, ...pins.slice(1)]), false);
+const integrationPins = require('../../config/ci/hosted-integration-images.json');
+assert.equal(completePins([...pins, ...integrationPins], true), true);
+assert.equal(completePins([...pins, ...integrationPins.slice(1), {
+  ...integrationPins[0],
+  registry_endpoint: integrationPins[0].registry_endpoint.replace('ghcr.io', 'public.ecr.aws'),
+}], true), false);
 assert.equal(imagePreflight('', 'pull_request', now, 'refs/pull/1/merge', pins).qualificationOnly, false);
 const created = rewrite('POST', '/v1.51/containers/create', Buffer.from(JSON.stringify({ Image: 'public.ecr.aws/supabase/postgres:other-tag' })), pins);
 assert.equal(JSON.parse(created.body).Image, `public.ecr.aws/${pins[0].image}@${pins[0].digest}`);
