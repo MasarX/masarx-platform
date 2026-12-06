@@ -3,6 +3,7 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { runInNewContext } = require('node:vm');
 const yaml = require('yaml');
 
 const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
@@ -12,6 +13,150 @@ const workflow = yaml.parse(source);
 const image = workflow.env.FIELDOPS_ANDROID_SYSTEM_IMAGE;
 const install = workflow.jobs.detox.steps.find(step => step.name === 'Install verified Android emulator packages');
 const buildTools = workflow.jobs['fixture-detox'].env.ANDROID_BUILD_TOOLS;
+
+test('refreshes the signed APK on main every week within its artifact retention window', () => {
+  const signing = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/fieldops-android-ci.yml'), 'utf8'));
+  expect(signing.on.workflow_dispatch).toBeNull();
+  expect(signing.on.schedule).toEqual([{ cron: expect.stringMatching(/^[0-5]?\d (?:[01]?\d|2[0-3]) \* \* [0-6]$/) }]);
+  expect(signing.jobs.build.if).toBe("github.ref == 'refs/heads/main'");
+  expect(signing.jobs.sign.steps.find(step => step.with?.name?.startsWith('fieldops-android-ci-'))
+    .with['retention-days']).toBeGreaterThan(7);
+});
+
+const repository = 'example/fieldops';
+const commit = 'a'.repeat(40);
+const tree = 'b'.repeat(40);
+const signingRun = (id, event, fields = {}) => ({
+  id, event, run_attempt: 2, head_sha: commit, head_branch: 'main', conclusion: 'success',
+  head_repository: { full_name: repository }, created_at: '2026-12-01T00:00:00Z',
+  ...fields,
+});
+const untrustedRuns = [
+  ['push event', { event: 'push' }],
+  ['non-main branch', { head_branch: 'other' }],
+  ['other repository', { head_repository: { full_name: 'example/fork' } }],
+  ['failed run', { conclusion: 'failure' }],
+];
+
+test.each([
+  ['manual run', signingRun(101, 'workflow_dispatch'), true],
+  ['scheduled run', signingRun(101, 'schedule'), true],
+  ...untrustedRuns.map(([label, fields]) => [label, signingRun(101, 'workflow_dispatch', fields), false]),
+])('workflow_run smoke admission for a %s', (_label, producer, admitted) => {
+  expect(runInNewContext(workflow.jobs.detox.if, {
+    github: { repository, event_name: 'workflow_run', event: { workflow_run: producer } },
+    inputs: {},
+  })).toBe(admitted);
+});
+
+const selectApks = workflow.jobs.detox.steps.find(step => step.name === 'Select the signed APK pair');
+const artifact = (run, expired = false) => ({ name: 'fieldops-android-ci-' + run.run_attempt, expired });
+function selectWithFixtures({ runs = [], artifacts = {}, producer, sourceTree = tree }) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fieldops-apk-'));
+  try {
+    fs.writeFileSync(path.join(directory, 'runs.json'), JSON.stringify({ workflow_runs: runs }));
+    fs.writeFileSync(path.join(directory, 'artifacts.json'), JSON.stringify(artifacts));
+    fs.writeFileSync(path.join(directory, 'event.json'), JSON.stringify({ workflow_run: producer }));
+    const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-s'], {
+      cwd: directory,
+      input: String.raw`
+gh() {
+  local endpoint="$2" response run
+  [[ "$1" == api && "$endpoint" == "repos/$GITHUB_REPOSITORY/"* ]] || return 1
+  printf '%s\n' "$endpoint" >> requests
+  case "$endpoint" in
+    */actions/workflows/fieldops-android-ci.yml/runs\?*) response=$(cat runs.json) ;;
+    */actions/runs/*/artifacts\?name=fieldops-android-ci-*)
+      run=$(cut -d / -f 6 <<< "$endpoint")
+      response=$(jq --arg run "$run" '{artifacts: (.[$run] // [])}' artifacts.json) ;;
+    */git/commits/*) response=$(jq -n --arg sha "$SOURCE_TREE" '{tree: {sha: $sha}}') ;;
+    *) return 1 ;;
+  esac
+  if [[ "$#" == 4 && "$3" == --jq ]]; then
+    jq -r "$4" <<< "$response"
+  else
+    printf '%s\n' "$response"
+  fi
+}
+` + selectApks.run,
+      env: {
+        ...process.env, BASH_ENV: '', GITHUB_REPOSITORY: repository, GITHUB_OUTPUT: 'outputs',
+        GITHUB_EVENT_NAME: producer ? 'workflow_run' : 'merge_group', GITHUB_EVENT_PATH: 'event.json',
+        SOURCE_TREE: sourceTree,
+      },
+      encoding: 'utf8',
+      timeout: 5000,
+      windowsHide: true,
+    });
+    const read = file => fs.existsSync(path.join(directory, file)) ? fs.readFileSync(path.join(directory, file), 'utf8') : '';
+    expect(result.error).toBeUndefined();
+    expect(result.stderr).toBe('');
+    return { status: result.status, log: result.stdout, outputs: read('outputs'), requests: read('requests') };
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+const selectedOutputs = run => 'run=' + run.id + '\nname=' + artifact(run).name +
+  '\ncommit=' + commit + '\ntree=' + tree + '\n';
+const recovery = /::error::.*signed FieldOps APK artifact.*(expired|missing).*Dispatch fieldops-android-ci\.yml on main/;
+
+test.each(['schedule', 'workflow_dispatch'])('selects the newest fresh %s artifact', event => {
+  const older = signingRun(101, event === 'schedule' ? 'workflow_dispatch' : 'schedule');
+  const newest = signingRun(102, event, { created_at: '2026-12-02T00:00:00Z' });
+  const result = selectWithFixtures({ runs: [older, newest], artifacts: { 101: [artifact(older)], 102: [artifact(newest)] } });
+  expect(result).toMatchObject({ status: 0, outputs: selectedOutputs(newest) });
+  expect(result.requests).toContain('/actions/runs/102/artifacts?name=' + artifact(newest).name);
+  expect(result.requests).not.toContain('/actions/runs/101/artifacts');
+});
+
+test('falls back when the newest attempt has expired and ignores artifacts from other attempts', () => {
+  const older = signingRun(101, 'schedule');
+  const newest = signingRun(102, 'workflow_dispatch', { created_at: '2026-12-02T00:00:00Z' });
+  const wrongAttempt = artifact({ ...newest, run_attempt: 1 });
+  const result = selectWithFixtures({
+    runs: [newest, older], artifacts: { 101: [artifact(older)], 102: [artifact(newest, true), wrongAttempt] },
+  });
+  expect(result).toMatchObject({ status: 0, outputs: selectedOutputs(older) });
+  expect(result.requests).toMatch(/runs\/102\/artifacts[^\n]+\n[^\n]+runs\/101\/artifacts/);
+});
+
+test('reports recovery when every recent signed APK artifact is missing or expired', () => {
+  const expired = signingRun(101, 'workflow_dispatch');
+  const missing = signingRun(102, 'schedule');
+  const result = selectWithFixtures({ runs: [expired, missing], artifacts: { 101: [artifact(expired, true)] } });
+  expect(result).toMatchObject({ status: 1, log: expect.stringMatching(recovery), outputs: '' });
+  expect(result.requests).not.toContain('/git/commits/');
+});
+
+test.each([
+  ...untrustedRuns,
+  ['invalid run ID', { id: 'invalid' }],
+  ['invalid attempt', { run_attempt: 0 }],
+  ['invalid commit', { head_sha: 'invalid' }],
+])('does not look up artifacts for a candidate with %s', (_label, fields) => {
+  const run = signingRun(101, 'workflow_dispatch', fields);
+  const result = selectWithFixtures({ runs: [run], artifacts: { [run.id]: [artifact(run)] } });
+  expect(result).toMatchObject({ status: 1, outputs: '' });
+  expect(result.requests).not.toContain('/actions/runs/');
+});
+
+test('workflow_run selects only the triggering run and requires its fresh artifact', () => {
+  const producer = signingRun(102, 'schedule');
+  const fresh = selectWithFixtures({ producer, artifacts: { 102: [artifact(producer)] } });
+  expect(fresh).toMatchObject({ status: 0, outputs: selectedOutputs(producer) });
+  const unavailable = selectWithFixtures({ producer, runs: [signingRun(101, 'workflow_dispatch')] });
+  expect(unavailable).toMatchObject({ status: 1, log: expect.stringMatching(recovery), outputs: '' });
+  expect(unavailable.requests).not.toContain('/actions/workflows/');
+  expect(unavailable.requests).not.toContain('/git/commits/');
+});
+
+test('rejects a malformed tree SHA before exposing the APK outputs', () => {
+  const producer = signingRun(102, 'workflow_dispatch');
+  expect(selectWithFixtures({
+    producer, artifacts: { 102: [artifact(producer)] }, sourceTree: 'invalid',
+  })).toMatchObject({ status: 1, outputs: '' });
+});
 
 const digest = text => createHash('sha1').update(text).digest('hex');
 const smokePackages = ['EMULATOR', 'SYSTEM_IMAGE'];
