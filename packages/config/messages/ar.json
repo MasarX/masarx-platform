@@ -486,9 +486,8 @@
     },
     "auth": {
       "signIn": {
-        "workflowFirst": "قائم على سير العمل",
         "title": "تسجيل الدخول إلى {appLabel}",
-        "description": "تحقّق من هويتك لتحميل سياق سير العمل الخاص بك.",
+        "description": "سجّل الدخول ببريدك الإلكتروني للوصول إلى حسابك.",
         "methodLabel": "طريقة تسجيل الدخول",
         "emailLabel": "البريد الإلكتروني",
         "emailPlaceholder": "account@example.com",
@@ -532,9 +531,7 @@
       },
       "gate": {
         "contextError": "تعذّر تحميل سياق الواجهة.",
-        "authRequiredTitle": "يتطلب الوصول إلى {appLabel} المصادقة.",
         "contextUnavailableTitle": "سياق الواجهة غير متاح.",
-        "authRequiredDiagnosis": "المصادقة مطلوبة.",
         "contextUnavailableDiagnosis": "تعذّر تحميل سياق الواجهة.",
         "authRequiredAction": "سجّل الدخول للمتابعة أو اطلب الوصول من مسؤول مؤسستك.",
         "contextUnavailableAction": "تأكد من تجهيز RPC قراءة الواجهة وسياسات RLS.",
@@ -1184,7 +1181,7 @@
         "loadRegistry": "تعذر تحميل سجل قراءة لوحة التحكم."
       },
       "title": "نظرة عامة على {appLabel}",
-      "subtitle": "لوحة معلومات قائمة على سير العمل ومبنية على سجلات الواجهة.",
+      "subtitle": "نظرة عامة على عملياتك ونشاط مساحة العمل.",
       "sections": {
         "overviewTitle": "نظرة عامة على الهوية"
       },
@@ -1996,6 +1993,7 @@
           "editTitle": "تعديل محفز الجدولة",
           "timezoneDefault": "المنطقة الزمنية الافتراضية",
           "unknownTime": "وقت غير معروف",
+          "weekdaysMore": "{list} +{count}",
           "shipmentGuide": {
             "title": "الشحنات المتكررة",
             "reserveDescription": "يحجز هذا القالب معرف الشحنة ورقم التتبع قبل تشغيل خطوة create_shipment.",
@@ -2919,6 +2917,83 @@
         "signature": "توقيع المستلم",
         "photo": "صورة الإثبات",
         "attachment": "مرفق الإثبات"
+      }
+    },
+    "portalShipmentList": {
+      "title": "الشحنات",
+      "subtitle": "استعرض شحناتك وحالتها الحالية وتواريخ التسليم المتوقعة.",
+      "loading": "جارٍ تحميل شحناتك.",
+      "listAria": "الشحنات",
+      "summary": {
+        "range": "عرض {start}–{end} من {total}",
+        "rangeEstimated": "عرض {start}–{end} من نحو {total}",
+        "count": "{count, plural, zero {# شحنات} one {# شحنة} two {# شحنتان} few {# شحنات} many {# شحنة} other {# شحنة}}"
+      },
+      "search": {
+        "label": "البحث في الشحنات",
+        "placeholder": "أدخل رقم التتبع أو مرجع الطلب",
+        "submit": "بحث",
+        "clear": "مسح البحث"
+      },
+      "columns": {
+        "shipment": "الشحنة",
+        "status": "الحالة",
+        "deliveryDate": "تاريخ التسليم",
+        "action": "التفاصيل"
+      },
+      "referenceLabel": "مرجع الطلب",
+      "statusUnavailable": "الحالة قيد التحديث",
+      "deliveryDateUnavailable": "غير محدد بعد",
+      "actions": {
+        "openShipment": "عرض التفاصيل",
+        "openShipmentAria": "عرض تفاصيل الشحنة {reference}",
+        "refresh": "تحديث",
+        "clearSearch": "عرض جميع الشحنات",
+        "previousPage": "السابق",
+        "nextPage": "التالي",
+        "pageStatus": "الصفحة {current} من {total}",
+        "pageOnly": "الصفحة {current}",
+        "goHome": "الانتقال إلى النظرة العامة"
+      },
+      "empty": {
+        "description": "ستظهر الشحنات المرتبطة بحسابك هنا.",
+        "searchTitle": "لم يتم العثور على شحنات مطابقة.",
+        "searchDescription": "تحقّق من المرجع أو امسح البحث لعرض جميع شحناتك."
+      },
+      "error": {
+        "title": "تعذّر تحميل الشحنات.",
+        "action": "حاول مرة أخرى بعد قليل.",
+        "timeoutTitle": "استغرق تحميل الشحنات وقتًا أطول من المعتاد.",
+        "timeoutAction": "حاول مرة أخرى أو ضيّق نطاق البحث.",
+        "retry": "إعادة المحاولة"
+      },
+      "denied": {
+        "title": "ليست لديك صلاحية عرض الشحنات.",
+        "action": "اطلب صلاحية عرض الشحنات من مسؤول مؤسستك، ثم أعد تحميل هذه الصفحة."
+      },
+      "statuses": {
+        "created": "تم الإنشاء",
+        "draft": "مسودة",
+        "pending": "قيد الانتظار",
+        "confirmed": "مؤكدة",
+        "processing": "قيد المعالجة",
+        "in_warehouse": "في المستودع",
+        "picked_up": "تم الاستلام",
+        "pickup_complete": "تم الاستلام",
+        "dispatched": "تم الإرسال",
+        "in_transit": "قيد النقل",
+        "at_hub": "في المركز",
+        "out_for_delivery": "خارج للتسليم",
+        "with_courier": "خارج للتسليم",
+        "delivery_attempted": "محاولة تسليم",
+        "delivery_failed": "تعذّر التسليم",
+        "exception": "استثناء",
+        "on_hold": "معلّقة",
+        "delivered": "تم التسليم",
+        "completed": "تم التسليم",
+        "cancelled": "ملغاة",
+        "returned": "مرتجعة",
+        "lost": "مفقودة"
       }
     },
     "trackingMap": {

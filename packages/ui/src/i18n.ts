@@ -1,5 +1,5 @@
 import { createTranslator, type AbstractIntlMessages } from "next-intl";
-import { getPublicConfig, resolveUiMessages } from "@masarx/config";
+import { formatList, getPublicConfig, joinFields, resolveUiMessages } from "@masarx/config";
 import type { UiNavigation, UiNavigationItem } from "@masarx/api";
 
 type UiTranslatorOptions = {
@@ -33,18 +33,36 @@ export function localizeNavigation(input: UiNavigation, locale?: string | null):
   };
 }
 
+/** The given locale, else the configured one, else English: the same locale createUiTranslator uses. */
+function resolveUiLocale(locale?: string | null): string {
+  if (locale) return locale;
+  try {
+    return getPublicConfig().locale || "en";
+  } catch {
+    return "en";
+  }
+}
+
+/** A visible list in the UI locale (see formatList). */
+export function formatUiList(items: readonly string[]): string {
+  return formatList(items, resolveUiLocale());
+}
+
+/** Distinct fields of one record in the UI locale (see joinFields), such as "name | code". */
+export function joinUiFields(fields: readonly string[], separator: string): string {
+  return joinFields(fields, separator, resolveUiLocale());
+}
+
+/** A number in the UI locale's digits, for numbers placed in text such as list items. */
+export function formatUiNumber(value: number): string {
+  return new Intl.NumberFormat(resolveUiLocale()).format(value);
+}
+
 export function createUiTranslator(
   namespace?: string,
   options: UiTranslatorOptions = {}
 ) {
-  let locale = options.locale ?? "en";
-  try {
-    if (!options.locale) {
-      locale = getPublicConfig().locale || "en";
-    }
-  } catch {
-    locale = "en";
-  }
+  const locale = resolveUiLocale(options.locale);
   const localeKey = locale.toLowerCase().split("-")[0] ?? locale.toLowerCase();
   const resolvedMessages = hasMessages(options.messages)
     ? options.messages

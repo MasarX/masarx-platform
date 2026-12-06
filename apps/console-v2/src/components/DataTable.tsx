@@ -1576,7 +1576,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
             </th>
           ))}
           {allRowActions.length ? (
-            <th className="dt-th-actions" aria-label={t('shell.table.rowActions')} />
+            <th className="dt-th-actions">
+              <span className="sr-only">{t('shell.table.rowActions')}</span>
+            </th>
           ) : null}
         </tr>
       </thead>
