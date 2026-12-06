@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 
-SELECT plan(53);
+SELECT plan(63);
 
 CREATE FUNCTION pg_temp.test_fieldops_supervisor_decisions()
 RETURNS SETOF TEXT
@@ -29,6 +29,15 @@ DECLARE
   v_answer JSONB;
   v_reject JSONB;
   v_queue JSONB;
+  v_statement TEXT := '  Synthetic incident 123' || chr(10) || 'Second line  ';
+  v_planned_date DATE := DATE '2026-11-17';
+  v_route_fields JSONB := jsonb_build_object(
+    'id', 'run:' || v_run, 'kind', 'route_change', 'ref', 'RUN-' || substr(v_run::text, 1, 8),
+    'routeStatus', 'pending_review', 'plannedDate', v_planned_date);
+  v_incident_fields JSONB := jsonb_build_object(
+    'id', 'incident:' || v_incident, 'kind', 'incident', 'incidentType', 'breakdown',
+    'severity', 'low', 'statement', v_statement);
+  v_read TEXT := 'SELECT api.resolve_fieldops_supervisor_queue_v1()';
   v_submit TEXT := 'SELECT api.submit_fieldops_supervisor_decision_v1(%L, %L, %L, %L)';
   v_approve_run TEXT;
 BEGIN
@@ -66,13 +75,14 @@ BEGIN
   VALUES (v_supervisor, v_org, 'supervisor'), (v_other_role, v_org, 'loader'),
          (v_external_supervisor, v_other_org, 'supervisor');
 
-  INSERT INTO public.route_runs (id, organization_id, status)
-  VALUES (v_run, v_org, 'pending_review'), (v_outside_queue, v_org, 'planned'),
-         (v_cross_tenant_run, v_other_org, 'pending_review');
+  INSERT INTO public.route_runs (id, organization_id, status, planned_date)
+  VALUES (v_run, v_org, 'pending_review', v_planned_date),
+         (v_outside_queue, v_org, 'planned', NULL),
+         (v_cross_tenant_run, v_other_org, 'pending_review', NULL);
 
-  INSERT INTO public.fieldops_v2_incidents (id, organization_id, reported_by_user_id, type_id, severity)
-  VALUES (v_incident, v_org, v_other_role, 'breakdown', 'low'),
-         (v_cross_tenant_incident, v_other_org, v_external_supervisor, 'breakdown', 'low');
+  INSERT INTO public.fieldops_v2_incidents (id, organization_id, reported_by_user_id, type_id, severity, statement)
+  VALUES (v_incident, v_org, v_other_role, 'breakdown', 'low', v_statement),
+         (v_cross_tenant_incident, v_other_org, v_external_supervisor, 'damage', 'low', NULL);
 
   v_approve_run := format(v_submit, 'run:' || v_run, 'approve', 'Reviewed', v_attempt_key);
 
@@ -83,6 +93,12 @@ BEGIN
     AND NOT has_function_privilege('service_role', 'api.submit_fieldops_supervisor_decision_v1(text,text,text,uuid)', 'EXECUTE')
     AND NOT has_table_privilege('authenticated', 'public.fieldops_supervisor_decisions', 'SELECT,INSERT,UPDATE,DELETE'),
     'anonymous and service callers lack the write grant and authenticated cannot access the table directly');
+
+  RETURN NEXT ok(
+    NOT has_function_privilege('anon', 'public.resolve_fieldops_supervisor_queue_v1(text,jsonb)', 'EXECUTE')
+    AND has_function_privilege('authenticated', 'public.resolve_fieldops_supervisor_queue_v1(text,jsonb)', 'EXECUTE')
+    AND has_function_privilege('service_role', 'public.resolve_fieldops_supervisor_queue_v1(text,jsonb)', 'EXECUTE'),
+    'the public queue resolver denies anonymous execute and preserves authenticated and service grants');
 
   EXECUTE 'SET LOCAL ROLE anon';
   RETURN NEXT throws_ok(v_approve_run, '42501', NULL, 'anonymous cannot call the API wrapper');
@@ -96,11 +112,24 @@ BEGIN
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_other_role, 'role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
   RETURN NEXT throws_ok(v_approve_run, '42501', NULL, 'same-tenant loader with the decision permission cannot decide');
+  RETURN NEXT throws_ok(v_read, '42501', NULL, 'same-tenant loader cannot read queue fields');
 
   PERFORM set_config('request.jwt.claim.sub', v_external_supervisor::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_external_supervisor, 'role', 'authenticated')::text, true);
   RETURN NEXT ok((api.resolve_fieldops_supervisor_queue_v1()->>'can_decide')::boolean,
     'the other tenant supervisor can decide within their own tenant');
+  v_queue := api.resolve_fieldops_supervisor_queue_v1()->'queue';
+  RETURN NEXT ok(v_queue @> jsonb_build_array(
+    jsonb_build_object('id', 'run:' || v_cross_tenant_run),
+    jsonb_build_object('id', 'incident:' || v_cross_tenant_incident)),
+    'the other tenant supervisor can read their own pending route and incident');
+  RETURN NEXT ok(NOT EXISTS (
+    SELECT 1 FROM jsonb_array_elements(v_queue) AS item
+    WHERE item->>'id' IN ('run:' || v_run, 'incident:' || v_incident)
+       OR item->>'plannedDate' = v_planned_date::text
+       OR item->>'incidentType' = v_incident_fields->>'incidentType'
+       OR item->>'statement' = v_statement
+  ), 'the other tenant queue contains none of the first tenant items, planned date, incident type or statement');
   RETURN NEXT throws_ok(v_approve_run, '42501', NULL, 'a supervisor from another tenant cannot decide this tenant route');
 
   PERFORM set_config('request.jwt.claim.sub', v_supervisor::text, true);
@@ -137,6 +166,11 @@ BEGIN
   EXECUTE 'SET LOCAL ROLE authenticated';
   RETURN NEXT is(api.resolve_fieldops_supervisor_queue_v1()->>'can_decide', 'false',
     'a tenant can remove decision access while preserving the supervisor queue');
+  v_queue := api.resolve_fieldops_supervisor_queue_v1()->'queue';
+  RETURN NEXT ok(v_queue @> jsonb_build_array(v_route_fields),
+    'a supervisor without decision access reads the route kind, reference, status code and planned date');
+  RETURN NEXT ok(v_queue @> jsonb_build_array(v_incident_fields),
+    'a supervisor without decision access reads the incident type, severity code and exact statement');
   RETURN NEXT throws_ok(v_approve_run, '42501', NULL, 'an active supervisor without the decision capability cannot decide');
 
   EXECUTE 'RESET ROLE';
@@ -163,6 +197,19 @@ BEGIN
     'pending route begins in the approvals queue');
   RETURN NEXT ok(v_queue @> jsonb_build_array(jsonb_build_object('id', 'incident:' || v_incident)),
     'incident begins in the approvals queue');
+
+  RETURN NEXT ok(v_queue @> jsonb_build_array(v_route_fields),
+    'route read returns kind, reference, status code and planned date');
+  RETURN NEXT ok(v_queue @> jsonb_build_array(v_incident_fields),
+    'incident read returns its type, severity code and exact statement');
+  RETURN NEXT ok(v_queue @> jsonb_build_array(jsonb_build_object(
+    'id', 'run:' || v_run,
+    'detail', 'Route run awaiting review · pending_review · ' || v_planned_date::text)),
+    'legacy route detail remains available to previous FieldOps releases');
+  RETURN NEXT ok(v_queue @> jsonb_build_array(jsonb_build_object(
+    'id', 'incident:' || v_incident,
+    'detail', 'breakdown · severity low · ' || btrim(v_statement))),
+    'legacy incident detail remains available to previous FieldOps releases');
 
   RETURN NEXT throws_ok(format(v_submit, 'run:' || v_cross_tenant_run, 'approve', 'Reviewed', v_attempt_key),
     '42501', NULL, 'supervisor cannot decide a route in another tenant');

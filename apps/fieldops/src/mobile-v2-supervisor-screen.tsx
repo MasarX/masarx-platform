@@ -21,7 +21,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsPlannedDate, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { MobileV2NoteSheet } from "./mobile-v2-sheet-note";
 import { newIdempotencyKey } from "./mobile-v2-rpc-hooks";
 import { createFieldOpsText } from "./mobile-v2-text";
@@ -57,6 +57,11 @@ export interface MobileV2SupervisorItem {
   /** Epoch ms; rendered as age-in-minutes for the chip + list. */
   readonly atMs: number;
   readonly detail: string;
+  readonly routeStatus?: string | null;
+  readonly plannedDate?: string | null;
+  readonly incidentType?: string | null;
+  readonly severity?: string | null;
+  readonly statement?: string | null;
   readonly reviewState?: "clarify" | "answer" | null;
 }
 
@@ -196,9 +201,32 @@ function QueueRow(props: {
   );
 }
 
+function formatQueueDetail(
+  item: MobileV2SupervisorItem,
+  copy: FieldOpsStrings["supervisorQueue"],
+  displayLocale: string,
+): string {
+  if (item.kind === "route_change" && typeof item.routeStatus === "string") {
+    const label = copy.routeStatus[item.routeStatus as keyof typeof copy.routeStatus];
+    const status = typeof label === "string" ? label : copy.routeReview;
+    const date = formatFieldOpsPlannedDate(item.plannedDate, displayLocale);
+    return date ? copy.routeWithDate.replace("{status}", status).replace("{date}", date) : status;
+  }
+  if (item.kind === "incident" && typeof item.severity === "string") {
+    const label = copy.severity[item.severity as keyof typeof copy.severity];
+    const severity = typeof label === "string"
+      ? copy.incidentSeverity.replace("{severity}", label)
+      : copy.incidentSeverityUnavailable;
+    const type = copy.incidentTypes[item.incidentType as keyof typeof copy.incidentTypes];
+    return [typeof type === "string" ? type : null, severity, item.statement].filter(Boolean).join(" · ");
+  }
+  return item.detail;
+}
+
 function DetailColumn(props: {
   readonly theme: MobileV2Theme;
   readonly item: MobileV2SupervisorItem | null;
+  readonly displayLocale: string;
   readonly copy: FieldOpsStrings["supervisorQueue"];
   readonly age: string;
   readonly onAction?: (id: string, action: MobileV2SupervisorAction) => void;
@@ -275,7 +303,7 @@ function DetailColumn(props: {
             marginTop: MOBILE_V2_SPACING.xl,
           }}
         >
-          {item.detail}
+          {formatQueueDetail(item, copy, props.displayLocale)}
         </Text>
       </FxCard>
       {props.onAction || props.showDemoActions ? (
@@ -326,8 +354,8 @@ export function MobileV2SupervisorScreen(
   props: MobileV2SupervisorScreenProps,
 ): React.ReactElement {
   const { theme, queue, onDecide } = props;
-  const locale = resolveLocaleCode(props.locale);
-  const copy = getStrings(locale).supervisorQueue;
+  const displayLocale = props.locale ?? "en";
+  const copy = getStrings(resolveLocaleCode(displayLocale)).supervisorQueue;
   const [draft, setDraft] = React.useState<{ id: string; action: MobileV2SupervisorAction; requestKey: string } | null>(null);
   const [reason, setReason] = React.useState("");
   const [pending, setPending] = React.useState(false);
@@ -363,7 +391,7 @@ export function MobileV2SupervisorScreen(
   }
 
   function formatAge(atMs: number) {
-    return Number.isFinite(atMs) ? formatRelativeAge(Date.now() - atMs, props.locale, props.timeZone) : "—";
+    return Number.isFinite(atMs) ? formatRelativeAge(Date.now() - atMs, displayLocale, props.timeZone) : "—";
   }
 
   const { width } = useWindowDimensions();
@@ -379,6 +407,7 @@ export function MobileV2SupervisorScreen(
     <DetailColumn
       theme={theme}
       item={activeItem}
+      displayLocale={displayLocale}
       copy={copy}
       age={activeItem ? formatAge(activeItem.atMs) : ""}
       onAction={onDecide ? openDecision : undefined}

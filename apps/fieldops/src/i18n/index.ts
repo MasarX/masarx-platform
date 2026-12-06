@@ -32,24 +32,29 @@ export function resolveDirectionForLocale(locale: LocaleCode): "ltr" | "rtl" {
   return locale === "ar" ? "rtl" : "ltr";
 }
 
+function createLocalizedDateTimeFormat(displayLocale: string, options: Intl.DateTimeFormatOptions) {
+  return new Intl.DateTimeFormat(resolveLocaleCode(displayLocale), {
+    ...options,
+    numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, displayLocale),
+  });
+}
+
 /** Use the organization zone returned by ui_me_v1, whose default is UTC. */
 export function createFieldOpsTimeFormatter(displayLocale: string, timeZone?: string | null, withDate = false) {
-  const locale = resolveLocaleCode(displayLocale);
   const zone = timeZone ?? "UTC";
   try {
-    const clock = new Intl.DateTimeFormat(locale, {
+    const clock = createLocalizedDateTimeFormat(displayLocale, {
       timeZone: zone,
       calendar: "gregory",
       hourCycle: "h12",
       ...(withDate ? ({ year: "numeric", month: "short", day: "numeric" } as const) : {}),
       hour: "numeric",
       minute: "2-digit",
-      numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, displayLocale),
     });
     return { timeZone: zone, format: (date: Date) => clock.format(date) };
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
-    return { timeZone: null, format: (_date: Date) => getStrings(locale).shell.unavailable };
+    return { timeZone: null, format: (_date: Date) => getStrings(resolveLocaleCode(displayLocale)).shell.unavailable };
   }
 }
 
@@ -65,6 +70,19 @@ export function formatFieldOpsDateTime(value: string | null | undefined, display
   const date = value ? new Date(value) : null;
   if (!date || Number.isNaN(date.getTime())) return getStrings(resolveLocaleCode(displayLocale)).shell.unavailable;
   return createFieldOpsTimeFormatter(displayLocale, timeZone, true).format(date);
+}
+
+/** Planned dates are calendar days. UTC prevents a day shift on the device. */
+export function formatFieldOpsPlannedDate(value: string | null | undefined, displayLocale: string): string | null {
+  const date = value ? new Date(value + "T00:00:00Z") : null;
+  if (!date || Number.isNaN(date.getTime())) return null;
+  try {
+    return createLocalizedDateTimeFormat(displayLocale, {
+      calendar: "gregory", timeZone: "UTC", year: "numeric", month: "short", day: "numeric",
+    }).format(date);
+  } catch {
+    return null;
+  }
 }
 
 export { EN_STRINGS, AR_STRINGS };

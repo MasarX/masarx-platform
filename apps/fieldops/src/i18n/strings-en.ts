@@ -6,6 +6,28 @@ export const EN_STRINGS = {
     empty: "No approvals to review.",
     rowLabel: "{kind} from {driver}",
     rowStatusLabel: "{item}. {status}",
+    routeStatus: {
+      pending_review: "Route run pending review",
+      requires_review: "Route run requires review",
+      awaiting_approval: "Route run awaiting approval",
+    },
+    routeReview: "Route run awaiting review",
+    routeWithDate: "{status} · {date}",
+    incidentTypes: {
+      collision: "Vehicle collision",
+      medical: "Medical emergency",
+      theft: "Theft or robbery",
+      damage: "Vehicle damage",
+      complaint: "Customer complaint",
+      breakdown: "Vehicle breakdown",
+    },
+    incidentSeverity: "Severity: {severity}",
+    incidentSeverityUnavailable: "Severity unavailable",
+    severity: {
+      low: "Low",
+      med: "Medium",
+      high: "High",
+    },
     reviewStates: {
       clarify: "Clarification requested",
       answer: "Clarification received",
