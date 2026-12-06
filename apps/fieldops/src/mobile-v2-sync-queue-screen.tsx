@@ -67,7 +67,7 @@ export interface MobileV2SyncQueueScreenProps {
   readonly onToggleConnectivity?: () => void;
   readonly onFlushNow?: () => void;
   readonly locale?: string;
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
 
