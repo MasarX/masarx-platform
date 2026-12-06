@@ -170,6 +170,11 @@ describe('release admission behavior', () => {
   };
   const newerFailure = { ...success, id: 2, check_suite: { id: newer.check_suite_id }, conclusion: 'failure' };
 
+  const scheduled = { ...mergeGroup, event: 'schedule', head_branch: 'main' };
+  const dispatched = { ...scheduled, event: 'workflow_dispatch' };
+  const scanned = { ...success, name: 'code-scanning-gate' };
+  const newerPublicSuccess = { ...newerFailure, conclusion: 'success' };
+  const rerunScanned = { ...scanned, id: 3, check_suite: { id: 13 } };
   testJq.each([
     ['pull-request-only success', [pullRequest], [{ ...newerFailure, conclusion: 'success' }], false],
     ['merge-group success for a different SHA', [differentSha], [{ ...success, head_sha: differentSha.head_sha }], false],
@@ -179,20 +184,48 @@ describe('release admission behavior', () => {
     ['newer failure over older success', [mergeGroup, newer], [success, newerFailure], false],
     ['merge-group success on the tagged SHA', [mergeGroup], [success], true],
     ['push to main success', [{ ...mergeGroup, event: 'push', head_branch: 'main' }], [success], true],
+    ['scheduled public CI success on main', [scheduled], [success], true],
+    ['manually dispatched public CI success on main', [dispatched], [success], true],
+    ['scheduled public CI on another branch', [{ ...scheduled, head_branch: 'dev' }], [success], false],
+    ['manually dispatched public CI on another branch', [{ ...dispatched, head_branch: 'dev' }], [success], false],
+    ['pull request with a main head branch', [{ ...scheduled, event: 'pull_request' }], [success], false],
+    ['scheduled Tier 3 success', [], [], true, [scheduled], [scanned]],
+    ['manually dispatched Tier 3 success', [], [], true, [dispatched], [scanned]],
+    ['Tier 3 success on another branch', [], [], false, [{ ...scheduled, head_branch: 'dev' }], [scanned]],
+    ['Tier 3 success on a pull request', [], [], false, [{ ...scheduled, event: 'pull_request' }], [scanned]],
+    ['Tier 3 suite with only the reusable hosted CI success', [], [], false, [scheduled], []],
+    ['successful scanning check from a different suite', [], [], false, [scheduled], [{ ...scanned, check_suite: { id: 12 } }]],
+    ['newer Tier 3 failure over eligible public CI', [mergeGroup], [success], false,
+      [{ ...scheduled, check_suite_id: 12 }], [{ ...newerFailure, name: scanned.name }]],
+    ['older Tier 3 failure alongside newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
+      [newerPublicSuccess], false, [scheduled], [{ ...scanned, conclusion: 'failure' }]],
+    ['older skipped Tier 3 scan alongside newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
+      [newerPublicSuccess], false, [scheduled], [{ ...scanned, conclusion: 'skipped' }]],
+    ['older incomplete Tier 3 scan alongside newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
+      [newerPublicSuccess], false, [scheduled], [{ ...scanned, status: 'in_progress', conclusion: null }]],
+    ['successful Tier 3 rerun after a failed scan and newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
+      [newerPublicSuccess], true, [scheduled, { ...dispatched, check_suite_id: 13 }],
+      [{ ...scanned, conclusion: 'failure' }, rerunScanned]],
+    ['newer public CI failure after a successful Tier 3 scan', [{ ...dispatched, check_suite_id: 12 }],
+      [newerFailure], false, [scheduled], [scanned]],
     ['merge-group success on a different queue', [{ ...mergeGroup, head_branch: 'gh-readonly-queue/dev/pr-1-fixture' }], [success], false],
     ['merge-group success with a missing queue', [{ ...mergeGroup, head_branch: null }], [success], false],
     ['push to a different branch', [{ ...mergeGroup, event: 'push', head_branch: 'dev' }], [success], false],
     ['wrong GitHub App', [mergeGroup], [{ ...success, app: { slug: 'fixture' } }], false],
     ['newer PR failure alongside trusted success', [pullRequest, mergeGroup], [newerFailure, success], true],
-  ])('evaluates %s through the shared CI gate', (_label, runs, checks, accepted) => {
+  ])('evaluates %s through the shared CI gate', (_label, runs, checks, accepted, tier3Runs = [], tier3Checks = []) => {
     const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
     const fixture = `
       fake_gh() {
         case "\${*: -1}" in
           "repos/example/platform/actions/workflows/public-ci.yml/runs?head_sha=$FIXTURE_SHA&per_page=100")
             printf '%s' "$FIXTURE_RUNS" ;;
+          "repos/example/platform/actions/workflows/nightly.yml/runs?head_sha=$FIXTURE_SHA&per_page=100")
+            printf '%s' "$FIXTURE_TIER3_RUNS" ;;
           "repos/example/platform/commits/$FIXTURE_SHA/check-runs?check_name=ci-gate&filter=all&per_page=100")
             printf '%s' "$FIXTURE_CHECKS" ;;
+          "repos/example/platform/commits/$FIXTURE_SHA/check-runs?check_name=code-scanning-gate&filter=all&per_page=100")
+            printf '%s' "$FIXTURE_TIER3_CHECKS" ;;
           *) return 2 ;;
         esac
       }
@@ -205,6 +238,8 @@ describe('release admission behavior', () => {
         FIXTURE_SHA: sha,
         FIXTURE_RUNS: JSON.stringify([{ workflow_runs: runs }]),
         FIXTURE_CHECKS: JSON.stringify([{ check_runs: checks }]),
+        FIXTURE_TIER3_RUNS: JSON.stringify([{ workflow_runs: tier3Runs }]),
+        FIXTURE_TIER3_CHECKS: JSON.stringify([{ check_runs: tier3Checks }]),
       },
       encoding: 'utf8', timeout: 10000, windowsHide: true,
     });
