@@ -24,6 +24,8 @@ type RelatedResourceTableClientProps = {
   capabilities?: string[] | null;
   capabilityWrite?: string | null;
   testIdPrefix?: string | null;
+  /** Display time zone (IANA) for date cells. */
+  timeZone?: string;
 };
 
 function resolveItemId(item: Record<string, unknown>, idKey: string) {
@@ -57,6 +59,7 @@ export function RelatedResourceTableClient({
   capabilities,
   capabilityWrite,
   testIdPrefix,
+  timeZone,
 }: RelatedResourceTableClientProps) {
   const t = createUiTranslator("ui.resourcePage");
   const { toast } = useToast();
@@ -335,6 +338,7 @@ export function RelatedResourceTableClient({
         appBasePath={appBasePath}
         emptyMessage={emptyMessage ?? null}
         testIdPrefix={testIdPrefix}
+        timeZone={timeZone}
       />
     </div>
   );

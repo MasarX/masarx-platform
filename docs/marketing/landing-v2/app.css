@@ -41,6 +41,7 @@ html[lang="ar"] { --font-sans: var(--font-sans-ar); }
 html {
   --bg: rgb(var(--ui-paper));
   --text: rgb(var(--ui-ink));
+  --focus-ring: rgb(var(--ui-accent));
 }
 
 html[data-variant="ai"] {
@@ -296,7 +297,7 @@ html[data-theme="dark"] .brand-mark { filter: brightness(0) invert(1); }
 .btn:hover { text-decoration: none; }
 html[data-motion="on"] .btn:hover { transform: translateY(-1px); }
 html[data-motion="on"] .btn:active { transform: translateY(0); }
-.btn:focus-visible { outline: 3px solid color-mix(in srgb, var(--brand) 55%, transparent); outline-offset: 3px; }
+.btn:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
 .btn:disabled {
   cursor: not-allowed;
   opacity: 0.58;
@@ -396,6 +397,14 @@ html.js[data-motion="on"] .reveal {
   transition: opacity 600ms var(--ease), transform 600ms var(--ease);
 }
 html.js[data-motion="on"] .reveal.is-inview { opacity: 1; transform: translateY(0); }
+/* Keyboard focus inside a reveal section shows it at once, with no fade (WCAG 2.4.7 / 2.4.11, #1888). */
+html.js[data-motion="on"] .reveal:focus-within,
+html.js[data-motion="on"] .reveal.is-focus-revealed {
+  opacity: 1;
+  transform: none;
+  transition: none;
+  animation: none;
+}
 
 /* --- Hero --- */
 .hero {
@@ -516,6 +525,13 @@ html.js[data-motion="on"] .hero.is-inview .badge:nth-child(1) { animation-delay:
 html.js[data-motion="on"] .hero.is-inview .badge:nth-child(2) { animation-delay: 170ms; }
 html.js[data-motion="on"] .hero.is-inview .badge:nth-child(3) { animation-delay: 230ms; }
 html.js[data-motion="on"] .hero.is-inview .badge:nth-child(4) { animation-delay: 290ms; }
+html.js[data-motion="on"] .hero.is-inview .hero-ctas a:focus,
+html.js[data-motion="on"] .hero.is-inview .hero-ctas a:focus-visible {
+  opacity: 1;
+  transform: none;
+  transition: none;
+  animation: none;
+}
 
 /* Hero visual card entrance */
 html.js[data-motion="on"] .hero.is-inview .hero-visual {
@@ -702,6 +718,15 @@ html.js[data-motion="on"] .compare-card.is-card-visible {
   animation: rise 560ms var(--ease) both;
   animation-delay: calc(var(--card-i, 0) * 120ms);
 }
+html.js[data-motion="on"] .compare .compare-card:focus-within,
+html.js[data-motion="on"] .compare .compare-card.is-focus-revealed,
+html.js[data-motion="on"] .reveal:focus-within .compare-card,
+html.js[data-motion="on"] .reveal.is-focus-revealed .compare-card {
+  opacity: 1;
+  transform: none;
+  transition: none;
+  animation: none;
+}
 
 /* X-mark icon for "old way" list */
 .x-mark {
@@ -788,6 +813,15 @@ html.js[data-motion="on"] .step-card.is-step-visible {
   animation: rise 560ms var(--ease) both;
   animation-delay: calc(var(--step-i, 0) * 150ms);
 }
+html.js[data-motion="on"] .steps-three .step-card:focus-within,
+html.js[data-motion="on"] .steps-three .step-card.is-focus-revealed,
+html.js[data-motion="on"] .reveal:focus-within .step-card,
+html.js[data-motion="on"] .reveal.is-focus-revealed .step-card {
+  opacity: 1;
+  transform: none;
+  transition: none;
+  animation: none;
+}
 
 /* --- Capability Progressive Disclosure Cards --- */
 .cap-grid {
@@ -855,6 +889,15 @@ html.js[data-motion="on"] .cap-card.is-card-visible {
   animation: rise 560ms var(--ease) both;
   animation-delay: calc(var(--cap-i, 0) * 80ms);
 }
+html.js[data-motion="on"] .cap-grid .cap-card:focus-within,
+html.js[data-motion="on"] .cap-grid .cap-card.is-focus-revealed,
+html.js[data-motion="on"] .reveal:focus-within .cap-card,
+html.js[data-motion="on"] .reveal.is-focus-revealed .cap-card {
+  opacity: 1;
+  transform: none;
+  transition: none;
+  animation: none;
+}
 
 /* --- Grids --- */
 .grid-2 { margin-top: 22px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
@@ -867,6 +910,15 @@ html.js[data-motion="on"] .section.reveal .grid-2 .card {
 html.js[data-motion="on"] .card.is-card-visible {
   animation: rise 560ms var(--ease) both;
   animation-delay: calc(var(--card-i, 0) * 90ms);
+}
+html.js[data-motion="on"] .section.reveal .grid-2 .card:focus-within,
+html.js[data-motion="on"] .section.reveal .grid-2 .card.is-focus-revealed,
+html.js[data-motion="on"] .section.reveal:focus-within .grid-2 .card,
+html.js[data-motion="on"] .section.reveal.is-focus-revealed .grid-2 .card {
+  opacity: 1;
+  transform: none;
+  transition: none;
+  animation: none;
 }
 
 /* --- Lists --- */
@@ -953,11 +1005,14 @@ select:disabled {
 }
 textarea { min-height: 98px; resize: vertical; }
 
-/* Form focus glow (indigo) */
+/* High-contrast form focus indicator (WCAG 1.4.11 >= 3:1 in light and dark, #1959). */
 input:focus, textarea:focus, select:focus {
-  border-color: color-mix(in srgb, var(--brand) 55%, var(--border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 12%, transparent);
-  outline: none;
+  border-color: var(--focus-ring);
+}
+input:focus-visible, textarea:focus-visible, select:focus-visible {
+  border-color: var(--focus-ring);
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 input:user-valid:not(:placeholder-shown) {
   border-color: color-mix(in srgb, var(--accent-2) 50%, var(--border));
@@ -1091,6 +1146,11 @@ html.js[data-motion="on"] .step-connector::after {
 }
 html.js[data-motion="on"] .step-connector.is-connector-drawn::after {
   background-size: 100% 100%;
+}
+html.js[data-motion="on"] .reveal:focus-within .step-connector::after,
+html.js[data-motion="on"] .reveal.is-focus-revealed .step-connector::after {
+  background-size: 100% 100%;
+  transition: none;
 }
 
 /* --- Typewriter lifecycle replay (C7) --- */
@@ -1531,7 +1591,7 @@ html[data-motion="off"], html[data-motion="off"] *, html[data-motion="off"] *::b
 }
 
 .track-map-picker:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--brand) 55%, transparent);
+  outline: 3px solid var(--focus-ring);
   outline-offset: 4px;
 }
 
@@ -1705,7 +1765,7 @@ html[data-motion="on"] .track-map-confirm:hover:not(:disabled) {
 }
 
 .track-map-confirm:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--btn-primary-text) 78%, transparent);
+  outline: 3px solid var(--focus-ring);
   outline-offset: 3px;
 }
 
@@ -1750,7 +1810,7 @@ html[data-motion="on"] .track-map-toggle:hover {
 }
 
 .track-map-toggle:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--btn-primary-text) 78%, transparent);
+  outline: 3px solid var(--focus-ring);
   outline-offset: 3px;
 }
 
@@ -2157,7 +2217,7 @@ button.pod-thumb {
 }
 
 .pod-thumb:focus-visible .pod-tile {
-  outline: 3px solid color-mix(in srgb, var(--brand) 55%, transparent);
+  outline: 3px solid var(--focus-ring);
   outline-offset: 3px;
 }
 
@@ -2320,7 +2380,7 @@ button.pod-thumb {
 }
 
 .choice:has(input:focus-visible) {
-  outline: 3px solid var(--brand);
+  outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -2330,20 +2390,12 @@ button.pod-thumb {
 
 /* Tracking stage headings take script focus when a stage change hides the focused control (#1274). */
 [data-track-stage] h2[tabindex="-1"]:focus-visible {
-  outline: 3px solid var(--brand);
+  outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
-}
-
-[data-theme="dark"] [data-track-stage] h2[tabindex="-1"]:focus-visible {
-  outline-color: var(--accent);
 }
 
 [data-theme="dark"] .choice:has(input:checked) {
   border-color: var(--accent);
-}
-
-[data-theme="dark"] .choice:has(input:focus-visible) {
-  outline-color: var(--accent);
 }
 
 .track-option-detail {

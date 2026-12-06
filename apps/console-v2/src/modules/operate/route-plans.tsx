@@ -1528,7 +1528,9 @@ export function RoutePlansModule() {
                 <table className="dt__table" style={{ width: '100%' }}>
                   <thead>
                     <tr>
-                      <th aria-label={t('routePlans.form.colSelect')}>{}</th>
+                      <th>
+                        <span className="sr-only">{t('routePlans.form.colSelect')}</span>
+                      </th>
                       <th>{t('routePlans.form.colCandidate')}</th>
                       <th>{t('routePlans.form.colPromise')}</th>
                       <th>{t('routePlans.form.colPlanning')}</th>
@@ -1831,7 +1833,9 @@ export function RoutePlansModule() {
               <table className="dt__table" style={{ width: '100%' }}>
                 <thead>
                   <tr>
-                    <th aria-label={t('routePlans.form.colSelect')}>{}</th>
+                    <th>
+                      <span className="sr-only">{t('routePlans.form.colSelect')}</span>
+                    </th>
                     <th>#</th>
                     <th>{t('routePlans.rebalance.colShipment')}</th>
                     <th>{t('routePlans.rebalance.colSla')}</th>

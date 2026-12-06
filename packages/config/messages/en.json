@@ -4,6 +4,12 @@
       "trace": "Activity: {id}",
       "policy": "Policy resolution: {id}"
     },
+    "relativeTime": {
+      "now": "now",
+      "minute": "{count}m ago",
+      "hour": "{count}h ago",
+      "day": "{count, plural, one {yesterday} other {#d ago}}"
+    },
     "automationMarketplace": {
       "activationHint": "Automations that require secret placeholders cannot activate in this release. Keep them as drafts; secret connection setup will be available in a later release. Other automations can activate after local connection checks, which do not verify the remote provider.",
       "localCheckHint": "This local check verifies stored credentials, configuration and expiry only. It does not contact or verify the remote provider.",
@@ -486,9 +492,8 @@
     },
     "auth": {
       "signIn": {
-        "workflowFirst": "Workflow-first",
         "title": "{appLabel} sign-in",
-        "description": "Authenticate to load your workflow context.",
+        "description": "Sign in with your email to access your account.",
         "methodLabel": "Sign-in method",
         "emailLabel": "Email",
         "emailPlaceholder": "account@example.com",
@@ -532,9 +537,7 @@
       },
       "gate": {
         "contextError": "Failed to load UI context.",
-        "authRequiredTitle": "{appLabel} access requires authentication.",
         "contextUnavailableTitle": "UI context unavailable.",
-        "authRequiredDiagnosis": "Authentication required.",
         "contextUnavailableDiagnosis": "UI context could not be loaded.",
         "authRequiredAction": "Sign in to continue or request access from your organization admin.",
         "contextUnavailableAction": "Confirm the UI read RPCs and RLS policies are provisioned.",
@@ -632,6 +635,11 @@
       "layoutFullAria": "Switch to full width",
       "layoutContainedAria": "Switch to contained width",
       "pinLabel": "Pin",
+      "userMenu": {
+        "title": "User menu",
+        "open": "{user}, user menu",
+        "close": "Close"
+      },
       "shortcuts": {
         "showKeyboardShortcuts": "Show keyboard shortcuts",
         "toggleSidebar": "Toggle sidebar",
@@ -992,6 +1000,155 @@
       "sections": {
         "general": "General"
       },
+      "fields": {
+        "id": "ID",
+        "organization_id": "Organization ID",
+        "client_id": "Client",
+        "client": "Client",
+        "sender_id": "Sender",
+        "sender": "Sender",
+        "recipient_id": "Recipient",
+        "recipient": "Recipient",
+        "recipient_name": "Recipient name",
+        "destination_address_id": "Destination address",
+        "destination_address": "Destination address",
+        "origin_address_id": "Origin address",
+        "origin_address": "Origin address",
+        "tracking_number": "Tracking number",
+        "client_reference_number": "Client reference",
+        "carrier_reference_number": "Carrier reference",
+        "lmd_system_reference": "System reference",
+        "service_type": "Service",
+        "shipment_type": "Shipment type",
+        "service": "Service",
+        "service_level": "Service level",
+        "service_offering_id": "Service offering",
+        "payment_method": "Payment method",
+        "payment_type": "Payment type",
+        "delivery_option": "Delivery option",
+        "status": "Status",
+        "status_updated_at": "Status updated at",
+        "box_count": "Boxes",
+        "boxes": "Boxes",
+        "cod_amount": "COD",
+        "cod": "COD",
+        "cod_currency": "COD currency",
+        "currency": "Currency",
+        "declared_value": "Declared value",
+        "priority_score": "Priority score",
+        "priority": "Priority",
+        "promised_delivery_date": "Promised",
+        "promised": "Promised",
+        "special_instructions": "Instructions",
+        "instructions": "Instructions",
+        "current_location_type": "Current location type",
+        "shipment_settings_override": "Shipment settings override",
+        "metadata": "Metadata",
+        "version": "Version",
+        "created_at": "Created at",
+        "updated_at": "Updated at",
+        "deleted_at": "Deleted at",
+        "created_by": "Created by",
+        "updated_by": "Updated by",
+        "shipment_id": "Shipment",
+        "branch_id": "Branch",
+        "driver_id": "Driver",
+        "driver_user_id": "Driver",
+        "vehicle_id": "Vehicle",
+        "route_run_id": "Route run",
+        "user_id": "User ID",
+        "name": "Name",
+        "description": "Description",
+        "notes": "Notes",
+        "reason": "Reason",
+        "type": "Type",
+        "source": "Source",
+        "reference": "Reference",
+        "external_id": "External ID",
+        "phone_number": "Phone number",
+        "email": "Email",
+        "city": "City",
+        "district": "District",
+        "country": "Country",
+        "postal_code": "Postal code",
+        "enabled": "Enabled",
+        "active": "Active"
+      },
+      "values": {
+        "generic_status": {
+          "completed": "Completed",
+          "approved": "Approved",
+          "rejected": "Rejected"
+        },
+        "service_type": {
+          "delivery": "Delivery",
+          "pickup": "Pickup",
+          "return": "Return",
+          "swap": "Swap",
+          "rto": "Return to origin",
+          "return_to_origin": "Return to origin",
+          "cod": "Cash on delivery",
+          "inter_hub": "Inter-hub transfer",
+          "inter_hub_transfer": "Inter-hub transfer",
+          "regular": "Regular",
+          "standard": "Standard",
+          "express": "Express",
+          "same_day": "Same day",
+          "next_day": "Next day"
+        },
+        "service_level": {
+          "economy": "Economy",
+          "standard": "Standard",
+          "premium": "Premium",
+          "express": "Express",
+          "same_day": "Same day",
+          "next_day": "Next day"
+        },
+        "payment_method": {
+          "cash": "Cash",
+          "card": "Card",
+          "cod": "Cash on delivery",
+          "prepaid": "Prepaid",
+          "online": "Online",
+          "wallet": "Wallet",
+          "bank_transfer": "Bank transfer",
+          "pos": "Point of sale"
+        },
+        "delivery_option": {
+          "home_delivery": "Home delivery",
+          "branch_pickup": "Branch pickup",
+          "safe_place": "Safe place",
+          "neighbor": "Neighbor",
+          "reception": "Reception",
+          "security": "Security",
+          "other": "Other"
+        },
+        "location_type": {
+          "warehouse": "Warehouse",
+          "hub": "Hub",
+          "branch": "Branch",
+          "vehicle": "Vehicle",
+          "courier": "Courier",
+          "driver": "Driver",
+          "customer": "Customer",
+          "sender": "Sender",
+          "recipient": "Recipient",
+          "in_transit": "In transit",
+          "origin": "Origin",
+          "destination": "Destination"
+        },
+        "priority": {
+          "urgent": "Urgent",
+          "high": "High",
+          "medium": "Medium",
+          "normal": "Normal",
+          "low": "Low"
+        },
+        "box_status": {
+          "scanned": "Scanned",
+          "missing": "Missing"
+        }
+      },
       "media": {
         "openImage": "Open image {index}",
         "openFile": "Open file {index}",
@@ -1109,7 +1266,7 @@
         "loadRegistry": "Unable to load dashboard read registry."
       },
       "title": "{appLabel} overview",
-      "subtitle": "Workflow-first dashboard built from UI registries.",
+      "subtitle": "Overview of your operations and workspace activity.",
       "sections": {
         "overviewTitle": "Identity overview"
       },
@@ -1921,6 +2078,7 @@
           "editTitle": "Edit schedule trigger",
           "timezoneDefault": "default timezone",
           "unknownTime": "unknown time",
+          "weekdaysMore": "{list} +{count}",
           "shipmentGuide": {
             "title": "Recurring shipments",
             "reserveDescription": "This workflow template already reserves a shipment id and tracking number before create_shipment runs.",
@@ -2754,11 +2912,6 @@
         "unpin": "Unpin column",
         "autoWidth": "Auto width"
       },
-      "cell": {
-        "today": "Today",
-        "yesterday": "Yesterday",
-        "daysAgo": "{days}d ago"
-      },
       "conditionalFormatting": {
         "title": "Conditional formatting",
         "addRule": "+ Add rule",
@@ -2844,6 +2997,95 @@
         "signature": "Recipient signature",
         "photo": "Proof photo",
         "attachment": "Proof attachment"
+      }
+    },
+    "portalShipmentList": {
+      "title": "Shipments",
+      "subtitle": "Review your shipments, current status, and expected delivery dates.",
+      "loading": "Loading your shipments.",
+      "listAria": "Shipments",
+      "summary": {
+        "range": "Showing {start}-{end} of {total}",
+        "rangeEstimated": "Showing {start}-{end} of ~{total}",
+        "count": "{count, plural, one {# shipment} other {# shipments}}"
+      },
+      "search": {
+        "label": "Search shipments",
+        "placeholder": "Enter tracking or order reference",
+        "submit": "Search",
+        "clear": "Clear search"
+      },
+      "columns": {
+        "shipment": "Shipment",
+        "status": "Status",
+        "deliveryDate": "Delivery date",
+        "action": "Details"
+      },
+      "referenceLabel": "Order reference",
+      "statusUnavailable": "Status pending",
+      "deliveryDateUnavailable": "Not scheduled yet",
+      "actions": {
+        "openShipment": "View details",
+        "openShipmentAria": "View details for shipment {reference}",
+        "refresh": "Refresh",
+        "clearSearch": "Show all shipments",
+        "previousPage": "Previous",
+        "nextPage": "Next",
+        "pageStatus": "Page {current} of {total}",
+        "pageOnly": "Page {current}",
+        "goHome": "Go to overview"
+      },
+      "empty": {
+        "description": "Shipments linked to your account will appear here.",
+        "searchTitle": "No matching shipments found.",
+        "searchDescription": "Check the reference or clear the search to view all your shipments."
+      },
+      "error": {
+        "title": "Unable to load shipments.",
+        "action": "Try again in a moment.",
+        "timeoutTitle": "Shipments took too long to load.",
+        "timeoutAction": "Try again or narrow your search.",
+        "retry": "Try again"
+      },
+      "denied": {
+        "title": "You do not have access to shipments.",
+        "action": "Ask your organization administrator for shipment access, then reload this page."
+      },
+      "statuses": {
+        "created": "Created",
+        "draft": "Draft",
+        "pending": "Pending",
+        "pending_dispatch": "Pending dispatch",
+        "confirmed": "Confirmed",
+        "processing": "Processing",
+        "scheduled": "Scheduled",
+        "in_progress": "In progress",
+        "pickup_requested": "Pickup requested",
+        "pickup_scheduled": "Pickup scheduled",
+        "pickup_failed": "Pickup failed",
+        "in_warehouse": "In warehouse",
+        "picked_up": "Picked up",
+        "pickup_complete": "Picked up",
+        "dispatched": "Dispatched",
+        "in_transit": "In transit",
+        "at_hub": "At hub",
+        "out_for_delivery": "Out for delivery",
+        "with_courier": "Out for delivery",
+        "delivery_attempted": "Delivery attempted",
+        "delivery_failed": "Delivery failed",
+        "failed": "Failed",
+        "exception": "Exception",
+        "on_hold": "On hold",
+        "hold_at_branch": "Hold at branch",
+        "rescheduled": "Rescheduled",
+        "delivered": "Delivered",
+        "completed": "Delivered",
+        "cancelled": "Cancelled",
+        "return_to_origin": "Return to origin",
+        "returned": "Returned",
+        "returned_to_branch": "Returned to branch",
+        "returned_to_sender": "Returned to sender",
+        "lost": "Lost"
       }
     },
     "trackingMap": {

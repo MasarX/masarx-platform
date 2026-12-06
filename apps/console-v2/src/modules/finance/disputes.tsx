@@ -241,7 +241,7 @@ export function DisputesModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.DISPUTES_READ);
   const { scope, currentTenantId } = useIdentity();
-  const { t, fmtCurrency, fmtDateTime } = useI18n();
+  const { t, fmtCurrency, fmtDateTime, fmtRelative } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
   const navigate = useNavigate();
@@ -952,7 +952,7 @@ export function DisputesModule() {
                 label={fill(t('disputes.drawer.aging'), { age: aging.label })}
                 kind={aging.tone}
                 size="xs"
-                title={fill(t('disputes.drawer.agingTitle'), { age: aging.label, hours: disputeSlaHours ?? '' })}
+                title={fill(t('disputes.drawer.agingTitle'), { time: fmtRelative(d.created_at, now.getTime()), hours: disputeSlaHours ?? '' })}
               />
             ) : null}
             {proj && proj.is_escalated ? (
@@ -1088,7 +1088,7 @@ export function DisputesModule() {
             label={a.label}
             kind={a.tone}
             size="xs"
-            title={fill(t('disputes.drawer.agingTitle'), { age: a.label, hours: disputeSlaHours })}
+            title={fill(t('disputes.drawer.agingTitle'), { time: fmtRelative(row.created_at, now.getTime()), hours: disputeSlaHours })}
           />
         );
       },

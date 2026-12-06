@@ -21,11 +21,11 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { formatFieldOpsPlannedDate, getStrings, resolveLocaleCode, type FieldOpsStrings, type LocaleCode } from "./i18n";
-import { formatNumber, STATIC_NUMERAL_SYSTEM } from "./numeral-system-policy";
+import { formatFieldOpsPlannedDate, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { MobileV2NoteSheet } from "./mobile-v2-sheet-note";
 import { newIdempotencyKey } from "./mobile-v2-rpc-hooks";
 import { createFieldOpsText } from "./mobile-v2-text";
+import { formatRelativeAge } from "./mobile-outbox-aging";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
@@ -84,6 +84,8 @@ export interface MobileV2SupervisorScreenProps {
    * explicitly to avoid relying on the runtime window.
    */
   readonly forceLayout?: "stack" | "split";
+  /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
+  readonly timeZone?: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -202,12 +204,12 @@ function QueueRow(props: {
 function formatQueueDetail(
   item: MobileV2SupervisorItem,
   copy: FieldOpsStrings["supervisorQueue"],
-  locale: LocaleCode,
+  displayLocale: string,
 ): string {
   if (item.kind === "route_change" && typeof item.routeStatus === "string") {
     const label = copy.routeStatus[item.routeStatus as keyof typeof copy.routeStatus];
     const status = typeof label === "string" ? label : copy.routeReview;
-    const date = formatFieldOpsPlannedDate(item.plannedDate, locale);
+    const date = formatFieldOpsPlannedDate(item.plannedDate, displayLocale);
     return date ? copy.routeWithDate.replace("{status}", status).replace("{date}", date) : status;
   }
   if (item.kind === "incident" && typeof item.severity === "string") {
@@ -224,7 +226,7 @@ function formatQueueDetail(
 function DetailColumn(props: {
   readonly theme: MobileV2Theme;
   readonly item: MobileV2SupervisorItem | null;
-  readonly locale: LocaleCode;
+  readonly displayLocale: string;
   readonly copy: FieldOpsStrings["supervisorQueue"];
   readonly age: string;
   readonly onAction?: (id: string, action: MobileV2SupervisorAction) => void;
@@ -301,7 +303,7 @@ function DetailColumn(props: {
             marginTop: MOBILE_V2_SPACING.xl,
           }}
         >
-          {formatQueueDetail(item, copy, props.locale)}
+          {formatQueueDetail(item, copy, props.displayLocale)}
         </Text>
       </FxCard>
       {props.onAction || props.showDemoActions ? (
@@ -352,8 +354,8 @@ export function MobileV2SupervisorScreen(
   props: MobileV2SupervisorScreenProps,
 ): React.ReactElement {
   const { theme, queue, onDecide } = props;
-  const locale = resolveLocaleCode(props.locale);
-  const copy = getStrings(locale).supervisorQueue;
+  const displayLocale = props.locale ?? "en";
+  const copy = getStrings(resolveLocaleCode(displayLocale)).supervisorQueue;
   const [draft, setDraft] = React.useState<{ id: string; action: MobileV2SupervisorAction; requestKey: string } | null>(null);
   const [reason, setReason] = React.useState("");
   const [pending, setPending] = React.useState(false);
@@ -389,11 +391,7 @@ export function MobileV2SupervisorScreen(
   }
 
   function formatAge(atMs: number) {
-    if (!Number.isFinite(atMs)) return "—";
-    const elapsed = Date.now() - atMs;
-    if (elapsed < 60_000) return copy.now;
-    const minutes = formatNumber(STATIC_NUMERAL_SYSTEM, Math.floor(elapsed / 60_000), locale);
-    return copy.minutes.replace("{count}", minutes);
+    return Number.isFinite(atMs) ? formatRelativeAge(Date.now() - atMs, displayLocale, props.timeZone) : "—";
   }
 
   const { width } = useWindowDimensions();
@@ -409,7 +407,7 @@ export function MobileV2SupervisorScreen(
     <DetailColumn
       theme={theme}
       item={activeItem}
-      locale={locale}
+      displayLocale={displayLocale}
       copy={copy}
       age={activeItem ? formatAge(activeItem.atMs) : ""}
       onAction={onDecide ? openDecision : undefined}

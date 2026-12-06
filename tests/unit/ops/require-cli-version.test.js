@@ -1,7 +1,12 @@
+const fs = require('node:fs');
+const path = require('path');
+const { resolveEdgeRuntimeCacheImage } = require('../../../scripts/edge/runtime-image-contract.cjs');
+
 test('local intake code contracts bind only supported versioned runtime code', () => {
   const tool = require('../../../config/ci/deploy-cli-contract.json').tools.find(t => t.tool_id === 'supabase');
   for (const [version, code] of Object.entries(tool.local_intake_bootstrap_by_version)) {
-    expect(tool.local_runtime_images_by_version[version].edge_runtime).toMatch(/@sha256:[a-f0-9]{64}$/);
+    expect(resolveEdgeRuntimeCacheImage(path.resolve(__dirname, '../../..'), { SUPABASE_CLI_VERSION: version }, fs))
+      .toMatch(/@sha256:[a-f0-9]{64}$/);
     expect(Object.keys(code).sort()).toEqual(['edge', 'gateway']);
     for (const entry of Object.values(code)) {
       expect(Object.keys(entry).sort()).toEqual(['path', 'sha256']);
@@ -10,8 +15,6 @@ test('local intake code contracts bind only supported versioned runtime code', (
     }
   }
 });
-const path = require('path');
-
 const {
   EXACT_SEMVER_RE,
   parseArgs,

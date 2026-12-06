@@ -17,7 +17,8 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { EN_STRINGS, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatMobileV2Amount } from "./mobile-v2-ops-helpers";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -363,19 +364,24 @@ export interface FxNumberPadProps {
   readonly suffix?: string;
 }
 
-// The control labels follow the display locale; outside a theme provider
+// Labels and digits follow the display locale; outside a theme provider
 // (early boot, plain-function test renders) they stay English.
-function useFxControlStrings(): FieldOpsStrings["fxControls"] {
+function useFxDisplayLocale(): string {
   try {
-    return getStrings(resolveLocaleCode(useMobileV2Theme().locale)).fxControls;
+    return useMobileV2Theme().locale;
   } catch {
-    return EN_STRINGS.fxControls;
+    return "en";
   }
+}
+
+function useFxControlStrings(): FieldOpsStrings["fxControls"] {
+  return getStrings(resolveLocaleCode(useFxDisplayLocale())).fxControls;
 }
 
 export function FxNumberPad(props: FxNumberPadProps): React.ReactElement {
   const t = props.theme;
   const labels = useFxControlStrings();
+  const locale = useFxDisplayLocale();
   const value = props.value;
   const suffix = props.suffix ?? "﷼";
   const tap = (k: string): void => {
@@ -412,7 +418,7 @@ export function FxNumberPad(props: FxNumberPadProps): React.ReactElement {
             letterSpacing: -0.5,
           }}
         >
-          {(Number.isFinite(numeric) ? numeric : 0).toLocaleString()}
+          {formatMobileV2Amount(Number.isFinite(numeric) ? numeric : 0, locale)}
         </Text>
         <Text style={{ fontSize: 14, color: t.muted, marginLeft: 8, fontFamily: MOBILE_V2_FONT_SANS }}>
           {suffix}
@@ -634,7 +640,8 @@ export function FxAvatar(props: FxAvatarProps): React.ReactElement {
 export interface FxMetricProps {
   readonly theme: MobileV2Theme;
   readonly label: string;
-  readonly value: string | number;
+  /** Already formatted with the display locale; a raw number would skip the digit policy. */
+  readonly value: string;
   readonly unit?: string;
   readonly tone?: FxMetricTone;
   readonly style?: StyleProp<ViewStyle>;
@@ -668,7 +675,7 @@ export function FxMetric(props: FxMetricProps): React.ReactElement {
     <View style={[{ flexDirection: "column", rowGap: MOBILE_V2_SPACING.xs }, props.style]}>
       <Text style={labelStyle}>{props.label}</Text>
       <View style={{ flexDirection: "row", alignItems: "baseline", columnGap: MOBILE_V2_SPACING.sm }}>
-        <Text style={valueStyle}>{String(props.value)}</Text>
+        <Text style={valueStyle}>{props.value}</Text>
         {props.unit !== undefined ? <Text style={unitStyle}>{props.unit}</Text> : null}
       </View>
     </View>

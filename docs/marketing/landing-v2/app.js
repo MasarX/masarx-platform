@@ -364,6 +364,7 @@
     trackingReference: '',
     trackingSessionToken: '',
     trackingPayload: null,
+    trackingRequestBanner: null,
     trackingLookupInFlight: false,
     trackingVerifyInFlight: false,
     trackingRequestInFlight: {
@@ -388,6 +389,7 @@
     mapOverlayTrigger: null,
     mapLocateInFlight: false,
     mapLocateSeq: 0,
+    mapStatus: { key: '', tone: 'neutral', raw: false },
     liveDelivery: { view: 'none', data: null, timer: null, lastFetchAt: 0, map: null, rect: null },
     proof: { view: 'none', data: null, items: [], dialogIndex: -1 },
     options: { view: 'none', data: null },
@@ -610,7 +612,7 @@
 
     if (next === 'off') {
       // Entrance animations run once; show their targets so a later resume never leaves them hidden.
-      document.querySelectorAll('[data-reveal]').forEach((el) => el.classList.add('is-inview'));
+      document.querySelectorAll('.reveal, [data-reveal]').forEach((el) => el.classList.add('is-inview'));
       document.querySelectorAll('.compare-card, .cap-card, .grid-2 .card').forEach((el) => el.classList.add('is-card-visible'));
       document.querySelectorAll('.step-card').forEach((el) => el.classList.add('is-step-visible'));
       document.querySelectorAll('.step-connector').forEach((el) => el.classList.add('is-connector-drawn'));
@@ -705,6 +707,9 @@
     // setLang owns the fixed unavailable message. A reset or request result must leave it in place.
     if (!el || el.hasAttribute('data-i18n')) return;
     const lang = root.lang || 'en';
+    if (key) el.dataset.statusKey = key;
+    else delete el.dataset.statusKey;
+    delete el.dataset.statusReference;
     el.textContent = key ? (getText(key, lang) || '') : '';
     el.classList.toggle('is-success', tone === 'success');
     el.classList.toggle('is-error', tone === 'error');
@@ -754,8 +759,22 @@
 
   function appendBackendReference(element, reference) {
     if (!element || !reference) return;
+    element.dataset.statusReference = reference;
     const label = getText('intake_receipt_reference', root.lang || 'en');
     element.textContent += ' ' + label.replace('{reference}', reference);
+  }
+
+  function refreshFormStatusesForLang(lang) {
+    document.querySelectorAll('[data-status-key]').forEach((el) => {
+      if (el.hasAttribute('data-i18n')) return;
+      const key = el.dataset.statusKey;
+      el.textContent = key ? (getText(key, lang) || '') : '';
+      const reference = el.dataset.statusReference;
+      if (reference) {
+        const label = getText('intake_receipt_reference', lang);
+        el.textContent += ' ' + label.replace('{reference}', reference);
+      }
+    });
   }
 
   function contactReceiptStatus(data, deduped) {
@@ -779,9 +798,30 @@
   let driverDocumentsPending = false;
   let driverDocumentsPayload = null;
   let driverDocumentsInFlight = false;
+  let driverDocumentsStatusKey = '';
 
   function setDriverDocumentsStatus(key) {
-    if (driverDocumentsStatus) driverDocumentsStatus.textContent = getText(key, root.lang || 'en') || '';
+    driverDocumentsStatusKey = key || '';
+    if (driverDocumentsStatus) driverDocumentsStatus.textContent = key ? (getText(key, root.lang || 'en') || '') : '';
+  }
+  function resolveDriverDocumentLabel(type, index, lang) {
+    if (!type) return getText('driver_documents_file', lang);
+    const labelType = type === 'license' ? 'driver_license' : type.trim();
+    return getText(`driver_documents_label_${labelType}`, lang)
+      || getText('driver_documents_file_numbered', lang)
+        .replace('{number}', new Intl.NumberFormat(lang).format(index + 1));
+  }
+  function refreshDriverDocumentsUiForLang() {
+    if (!driverDocumentsForm || !driverDocumentsFields) return;
+    const lang = root.lang || 'en';
+    driverDocumentsFields.querySelectorAll('input[type="file"]').forEach((input, index) => {
+      const title = input.closest('label')?.querySelector('span');
+      if (!title) return;
+      title.textContent = resolveDriverDocumentLabel(input.dataset.documentType || '', index, lang);
+    });
+    if (driverDocumentsStatusKey) {
+      setDriverDocumentsStatus(driverDocumentsStatusKey);
+    }
   }
   function lockDriverDocumentPayload() {
     const abandon = driverDocumentsForm?.querySelector('[data-driver-documents-abandon]');
@@ -807,7 +847,10 @@
     const types = [...new Set(Array.isArray(data.requested_documents) ? data.requested_documents : [])]
       .filter(type => typeof type === 'string' && type.trim());
     const review = JSON.stringify([data.document_review_revision, data.reviewed_at, types]);
-    if (driverDocumentsToken === token && driverDocumentsReview === review) return;
+    if (driverDocumentsToken === token && driverDocumentsReview === review) {
+      refreshDriverDocumentsUiForLang();
+      return;
+    }
     clearDriverDocuments();
     driverDocumentsToken = token;
     driverDocumentsReview = review;
@@ -816,11 +859,7 @@
     const addFile = (type, index) => {
       const label = document.createElement('label');
       const title = document.createElement('span');
-      const labelType = type === 'license' ? 'driver_license' : type.trim();
-      title.textContent = type
-        ? getText(`driver_documents_label_${labelType}`, lang) || getText('driver_documents_file_numbered', lang)
-          .replace('{number}', new Intl.NumberFormat(lang).format(index + 1))
-        : getText('driver_documents_file', lang);
+      title.textContent = resolveDriverDocumentLabel(type, index, lang);
       const input = document.createElement('input');
       input.type = 'file'; input.name = 'document_file_' + index; input.id = 'driver-return-file-' + index;
       input.required = true; input.dataset.documentType = type;
@@ -831,6 +870,7 @@
     if (!types.length) {
       const label = document.createElement('label');
       const title = document.createElement('span');
+      title.dataset.i18n = 'driver_documents_type';
       title.textContent = getText('driver_documents_type', lang);
       const input = document.createElement('input');
       input.name = 'document_type'; input.id = 'driver-return-type'; input.required = true; input.maxLength = 100;
@@ -964,7 +1004,14 @@
     }
     if (driverStatusTokenNote) {
       const lang = root.lang || 'en';
-      driverStatusTokenNote.textContent = getText('driver_status_token_saved', lang) || normalized;
+      const savedText = getText('driver_status_token_saved', lang);
+      if (savedText) {
+        driverStatusTokenNote.dataset.i18n = 'driver_status_token_saved';
+        driverStatusTokenNote.textContent = savedText;
+      } else {
+        delete driverStatusTokenNote.dataset.i18n;
+        driverStatusTokenNote.textContent = normalized;
+      }
     }
   }
 
@@ -1603,15 +1650,22 @@
   }
 
   function clearTrackingRequestBanner() {
+    state.trackingRequestBanner = null;
     if (!trackRequestBanner) return;
     trackRequestBanner.hidden = true;
     delete trackRequestBanner.dataset.tone;
     if (trackRequestBannerBadge) trackRequestBannerBadge.textContent = '';
     if (trackRequestBannerText) trackRequestBannerText.textContent = '';
-    if (trackRequestBannerCase) { trackRequestBannerCase.textContent = ''; trackRequestBannerCase.hidden = true; }
+    if (trackRequestBannerCase) {
+      delete trackRequestBannerCase.dataset.statusReference;
+      trackRequestBannerCase.textContent = '';
+      trackRequestBannerCase.hidden = true;
+    }
   }
 
   function setTrackingRequestBanner(outcome, data) {
+    const reference = typeof data?.support_case_id === 'string' ? data.support_case_id.trim() : '';
+    state.trackingRequestBanner = { outcome, support_case_id: reference };
     if (!trackRequestBanner || !trackRequestBannerBadge || !trackRequestBannerText) return;
     const normalized = typeof outcome === 'string' ? outcome.trim().toLowerCase() : '';
     const tone = normalized === 'applied' ? 'success' : normalized === 'rejected' ? 'danger' : 'warning';
@@ -1630,7 +1684,7 @@
     trackRequestBannerBadge.textContent = getText(badgeKey, root.lang || 'en') || '';
     trackRequestBannerText.textContent = getText(textKey, root.lang || 'en') || '';
     if (trackRequestBannerCase) {
-      const reference = typeof data?.support_case_id === 'string' ? data.support_case_id.trim() : '';
+      delete trackRequestBannerCase.dataset.statusReference;
       trackRequestBannerCase.textContent = '';
       trackRequestBannerCase.hidden = !reference;
       appendBackendReference(trackRequestBannerCase, reference);
@@ -1739,10 +1793,11 @@
     );
   }
 
-  function renderTrackingDates(rescheduleAction) {
+  function renderTrackingDates(rescheduleAction, { preserveStatus = false } = {}) {
     if (!trackDateSelect) return;
     const reschedule = rescheduleAction && typeof rescheduleAction === 'object' ? rescheduleAction : {};
     const dates = Array.isArray(reschedule.available_dates) ? reschedule.available_dates.filter(Boolean) : [];
+    const selected = trackDateSelect.value;
     const placeholder = getText('track_reschedule_placeholder', root.lang || 'en') || '';
     trackDateSelect.innerHTML = '';
     const emptyOption = document.createElement('option');
@@ -1757,7 +1812,11 @@
       trackDateSelect.appendChild(option);
     });
 
-    setRescheduleAvailability(dates, reschedule.enabled);
+    if (selected && dates.some((date) => String(date || '') === selected)) {
+      trackDateSelect.value = selected;
+    }
+
+    setRescheduleAvailability(dates, reschedule.enabled, { preserveStatus });
   }
 
   function renderTrackingTimeline(items) {
@@ -1786,7 +1845,7 @@
     });
   }
 
-  function renderTrackingPayload(payload) {
+  function renderTrackingPayload(payload, { preserveLanguageSwitchState = false } = {}) {
     state.trackingPayload = payload;
     const tracking = payload && typeof payload === 'object' ? payload.tracking || payload : null;
     const shipment = tracking?.shipment || {};
@@ -1816,10 +1875,12 @@
     if (trackAddressShort) trackAddressShort.textContent = address.short_national_address || (getText('track_not_available', root.lang || 'en') || '');
 
     renderTrackingTimeline(timeline);
-    renderTrackingDates(actions?.reschedule || {});
+    renderTrackingDates(actions?.reschedule || {}, { preserveStatus: preserveLanguageSwitchState });
     const request = tracking?.request;
     if (typeof request?.outcome === 'string' && request.outcome.trim()) {
       setTrackingRequestBanner(request.outcome, request);
+    } else if (preserveLanguageSwitchState && state.trackingRequestBanner) {
+      setTrackingRequestBanner(state.trackingRequestBanner.outcome, state.trackingRequestBanner);
     } else {
       clearTrackingRequestBanner();
     }
@@ -2841,12 +2902,14 @@
       container: trackMapPicker,
       map: null,
       marker: null,
+      zoomControl: null,
     },
     expanded: {
       key: 'expanded',
       container: trackMapDialogPicker,
       map: null,
       marker: null,
+      zoomControl: null,
     },
   };
 
@@ -2856,6 +2919,11 @@
   }
 
   function setMapStatus(keyOrText = '', tone = 'neutral', options = {}) {
+    state.mapStatus = {
+      key: String(keyOrText || ''),
+      tone,
+      raw: Boolean(options.raw),
+    };
     if (!trackMapStatus) return;
     const lang = root.lang || 'en';
     const text = options.raw ? String(keyOrText || '') : (getText(keyOrText, lang) || String(keyOrText || ''));
@@ -2905,12 +2973,60 @@
     );
   }
 
+  function syncTrackingMapLocale(controller) {
+    if (!controller?.map) return;
+    const L = getLeaflet();
+    const lang = root.lang || 'en';
+    const position = root.dir === 'rtl' ? 'topright' : 'topleft';
+    const zoomInTitle = getText('track_location_map_zoom_in', lang);
+    const zoomOutTitle = getText('track_location_map_zoom_out', lang);
+
+    if (controller.zoomControl) {
+      if (controller.zoomControl.options) {
+        controller.zoomControl.options.zoomInTitle = zoomInTitle;
+        controller.zoomControl.options.zoomOutTitle = zoomOutTitle;
+      }
+      const currentPosition = typeof controller.zoomControl.getPosition === 'function'
+        ? controller.zoomControl.getPosition()
+        : controller.zoomControl.options?.position;
+      if (currentPosition !== position) {
+        if (typeof controller.zoomControl.setPosition === 'function') {
+          controller.zoomControl.setPosition(position);
+        } else if (L && typeof controller.zoomControl.remove === 'function') {
+          controller.zoomControl.remove();
+          controller.zoomControl = L.control.zoom({
+            position,
+            zoomInTitle,
+            zoomOutTitle,
+          }).addTo(controller.map);
+        }
+      }
+    }
+
+    const zoomContainer = typeof controller.zoomControl?.getContainer === 'function'
+      ? controller.zoomControl.getContainer()
+      : controller.container;
+    const zoomInBtn = zoomContainer?.querySelector('.leaflet-control-zoom-in');
+    if (zoomInBtn && zoomInTitle) {
+      zoomInBtn.setAttribute('title', zoomInTitle);
+      zoomInBtn.setAttribute('aria-label', zoomInTitle);
+    }
+    const zoomOutBtn = zoomContainer?.querySelector('.leaflet-control-zoom-out');
+    if (zoomOutBtn && zoomOutTitle) {
+      zoomOutBtn.setAttribute('title', zoomOutTitle);
+      zoomOutBtn.setAttribute('aria-label', zoomOutTitle);
+    }
+  }
+
   function ensureTrackingMap(key) {
     const controller = mapControllers[key];
     const container = controller?.container;
     const L = getLeaflet();
     if (!controller || !container || !L) return controller;
-    if (controller.map) return controller;
+    if (controller.map) {
+      syncTrackingMapLocale(controller);
+      return controller;
+    }
 
     const map = L.map(container, {
       zoomControl: false,
@@ -2929,7 +3045,7 @@
 
     // Leaflet corners are physical; keep zoom at inline-start so the map toggle (inline-end) never covers it in RTL.
     const lang = root.lang || 'en';
-    L.control.zoom({
+    const zoomControl = L.control.zoom({
       position: root.dir === 'rtl' ? 'topright' : 'topleft',
       zoomInTitle: getText('track_location_map_zoom_in', lang),
       zoomOutTitle: getText('track_location_map_zoom_out', lang),
@@ -2943,11 +3059,13 @@
     });
 
     controller.map = map;
+    controller.zoomControl = zoomControl;
     controller.marker = L.marker([mapRuntime.defaultLat, mapRuntime.defaultLng], {
       icon: buildMapIcon(L),
       keyboard: false,
     });
 
+    syncTrackingMapLocale(controller);
     syncMapMarker(controller);
     invalidateMap(controller);
     return controller;
@@ -3181,11 +3299,17 @@
     if (trackMapDialogPicker) {
       trackMapDialogPicker.setAttribute('aria-label', getText('track_location_map_aria_expanded', lang) || 'Expanded shipment location map');
     }
-    if (state.trackingPayload) renderTrackingPayload(state.trackingPayload);
+    if (state.trackingPayload) renderTrackingPayload(state.trackingPayload, { preserveLanguageSwitchState: true });
     renderLiveDeliveryCard();
     renderProofCard();
     renderOptionCard();
     syncMapPinUi();
+    Object.values(mapControllers).forEach((controller) => {
+      syncTrackingMapLocale(controller);
+    });
+    if (state.mapStatus.key) {
+      setMapStatus(state.mapStatus.key, state.mapStatus.tone, { raw: state.mapStatus.raw });
+    }
   }
 
   function focusMapConfirmButton() {
@@ -3528,6 +3652,12 @@
       else el.textContent = value;
     });
 
+    document.querySelectorAll('[data-i18n-meta]').forEach((el) => {
+      const key = el.dataset.i18nMeta;
+      const value = getText(key, next);
+      if (value) el.setAttribute('content', value);
+    });
+
     document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
       const key = el.dataset.i18nPlaceholder;
       const value = getText(key, next);
@@ -3540,10 +3670,12 @@
       if (value) el.setAttribute('aria-label', value);
     });
 
+    refreshFormStatusesForLang(next);
     applyTrackLinks();
     applyHomeLinks();
     refreshTrackingUiForLang();
     refreshTrackingRequestsLinks();
+    refreshDriverDocumentsUiForLang();
     setDriverReviewNote(state.driverReviewNote);
 
     if (isMotionOn()) applyWordReveal();
@@ -3631,9 +3763,29 @@
     langToggle.addEventListener('click', () => {
       if (hasTrackingMutationInFlight()) return;
       const next = root.lang === 'ar' ? 'en' : 'ar';
-      navigateTo(buildLangHref(next));
+      const href = buildLangHref(next);
+      if (typeof runtime.navigate === 'function') {
+        navigateTo(href);
+        return;
+      }
+      invalidateTrackingRequests();
+      if (window.history && typeof window.history.pushState === 'function') {
+        try {
+          window.history.pushState(null, '', href);
+          setLang(next);
+          return;
+        } catch {
+          // Fall back to full navigation if History API rejects the URL.
+        }
+      }
+      window.location.assign(href);
     });
   }
+
+  window.addEventListener('popstate', () => {
+    const next = getPathLang();
+    if (next !== (root.lang || 'en')) setLang(next);
+  });
 
   if (themeToggle) {
     themeToggle.addEventListener('click', () => setTheme(isDarkTheme() ? 'light' : 'dark'));
@@ -3967,19 +4119,61 @@
 
   // --- Scroll reveal ---
 
+  let revealObserver = null;
+  const focusRevealObservers = [];
+
+  function unobserveFocusRevealed(el) {
+    if (!el) return;
+    if (revealObserver) revealObserver.unobserve(el);
+    focusRevealObservers.forEach(({ observer, target }) => {
+      if (target === el || el.contains(target)) observer.unobserve(target);
+    });
+  }
+
+  // Keyboard focus inside any reveal container marks it revealed at once and keeps it shown after focus leaves (#1888).
+  function revealForFocus(target) {
+    if (!(target instanceof Element)) return;
+    for (
+      let node = target.closest('.reveal, [data-reveal]');
+      node;
+      node = node.parentElement ? node.parentElement.closest('.reveal, [data-reveal]') : null
+    ) {
+      node.classList.add('is-inview', 'is-focus-revealed');
+      node.querySelectorAll('.compare-card, .cap-card, .grid-2 .card').forEach((card) => {
+        card.classList.add('is-card-visible', 'is-focus-revealed');
+      });
+      node.querySelectorAll('.step-card').forEach((step) => {
+        step.classList.add('is-step-visible', 'is-focus-revealed');
+      });
+      node.querySelectorAll('.step-connector').forEach((conn) => {
+        conn.classList.add('is-connector-drawn');
+      });
+      unobserveFocusRevealed(node);
+    }
+    const card = target.closest('.compare-card, .step-card, .cap-card, .grid-2 .card');
+    if (card) {
+      card.classList.add(card.classList.contains('step-card') ? 'is-step-visible' : 'is-card-visible', 'is-focus-revealed');
+    }
+  }
+
   if (isMotionOn() && 'IntersectionObserver' in window) {
-    const revealEls = document.querySelectorAll('[data-reveal]');
-    const obs = new IntersectionObserver((entries) => {
+    const revealEls = document.querySelectorAll('.reveal, [data-reveal]');
+    revealObserver = new IntersectionObserver((entries) => {
       entries.forEach((e) => {
         if (!e.isIntersecting) return;
         e.target.classList.add('is-inview');
-        obs.unobserve(e.target);
+        revealObserver.unobserve(e.target);
       });
     }, { threshold: 0.14 });
-    revealEls.forEach((el) => obs.observe(el));
+    revealEls.forEach((el) => revealObserver.observe(el));
   } else {
-    document.querySelectorAll('[data-reveal]').forEach((el) => el.classList.add('is-inview'));
+    document.querySelectorAll('.reveal, [data-reveal]').forEach((el) => el.classList.add('is-inview'));
   }
+
+  document.addEventListener('focusin', (e) => {
+    revealForFocus(e.target);
+  });
+  if (document.activeElement) revealForFocus(document.activeElement);
 
   // --- Smooth scroll with header offset ---
 
@@ -4147,10 +4341,16 @@
 
     function typewriterMeta(el, text) {
       return new Promise((resolve) => {
+        const startLang = root.lang || 'en';
         el.textContent = '';
         el.setAttribute('data-typing', '');
         let i = 0;
         const step = () => {
+          if ((root.lang || 'en') !== startLang) {
+            el.removeAttribute('data-typing');
+            resolve();
+            return;
+          }
           if (i < text.length && isMotionOn()) {
             el.textContent += text[i];
             i++;
@@ -4218,14 +4418,17 @@
       if (!isMotionOn()) {
         compareCards.forEach((card) => card.classList.add('is-card-visible'));
       } else {
-        const compareObs = new IntersectionObserver((entries) => {
-          entries.forEach((e) => {
-            if (!e.isIntersecting) return;
-            compareCards.forEach((card) => card.classList.add('is-card-visible'));
-            compareObs.unobserve(e.target);
-          });
-        }, { threshold: 0.12 });
-        compareObs.observe(compareSection);
+        if (!compareSection.classList.contains('is-focus-revealed')) {
+          const compareObs = new IntersectionObserver((entries) => {
+            entries.forEach((e) => {
+              if (!e.isIntersecting) return;
+              compareCards.forEach((card) => card.classList.add('is-card-visible'));
+              compareObs.unobserve(e.target);
+            });
+          }, { threshold: 0.12 });
+          compareObs.observe(compareSection);
+          focusRevealObservers.push({ observer: compareObs, target: compareSection });
+        }
       }
     }
   }
@@ -4244,18 +4447,21 @@
         stepCards.forEach((s) => s.classList.add('is-step-visible'));
         stepConnectors.forEach((c) => c.classList.add('is-connector-drawn'));
       } else {
-        const stepObs = new IntersectionObserver((entries) => {
-          entries.forEach((e) => {
-            if (!e.isIntersecting) return;
-            stepCards.forEach((card) => card.classList.add('is-step-visible'));
-            // C5: draw connector lines after step cards appear
-            stepConnectors.forEach((conn, ci) => {
-              setTimeout(() => conn.classList.add('is-connector-drawn'), (ci + 1) * 200 + 300);
+        if (!stepsContainer.closest('.is-focus-revealed')) {
+          const stepObs = new IntersectionObserver((entries) => {
+            entries.forEach((e) => {
+              if (!e.isIntersecting) return;
+              stepCards.forEach((card) => card.classList.add('is-step-visible'));
+              // C5: draw connector lines after step cards appear
+              stepConnectors.forEach((conn, ci) => {
+                setTimeout(() => conn.classList.add('is-connector-drawn'), (ci + 1) * 200 + 300);
+              });
+              stepObs.unobserve(e.target);
             });
-            stepObs.unobserve(e.target);
-          });
-        }, { threshold: 0.12 });
-        stepObs.observe(stepsContainer);
+          }, { threshold: 0.12 });
+          stepObs.observe(stepsContainer);
+          focusRevealObservers.push({ observer: stepObs, target: stepsContainer });
+        }
       }
     }
   }
@@ -4271,14 +4477,17 @@
       if (!isMotionOn()) {
         capCards.forEach((card) => card.classList.add('is-card-visible'));
       } else {
-        const capObs = new IntersectionObserver((entries) => {
-          entries.forEach((e) => {
-            if (!e.isIntersecting) return;
-            capCards.forEach((card) => card.classList.add('is-card-visible'));
-            capObs.unobserve(e.target);
-          });
-        }, { threshold: 0.12 });
-        capObs.observe(capSection);
+        if (!capSection.classList.contains('is-focus-revealed')) {
+          const capObs = new IntersectionObserver((entries) => {
+            entries.forEach((e) => {
+              if (!e.isIntersecting) return;
+              capCards.forEach((card) => card.classList.add('is-card-visible'));
+              capObs.unobserve(e.target);
+            });
+          }, { threshold: 0.12 });
+          capObs.observe(capSection);
+          focusRevealObservers.push({ observer: capObs, target: capSection });
+        }
       }
     }
   }
@@ -4303,8 +4512,9 @@
     }, { threshold: 0.12 });
 
     document.querySelectorAll('.section.reveal').forEach((s) => {
-      if (s.querySelectorAll('.grid-2 .card').length) {
+      if (!s.classList.contains('is-focus-revealed') && s.querySelectorAll('.grid-2 .card').length) {
         cardObs.observe(s);
+        focusRevealObservers.push({ observer: cardObs, target: s });
       }
     });
   }

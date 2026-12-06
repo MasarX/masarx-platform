@@ -4,6 +4,12 @@
       "trace": "النشاط: {id}",
       "policy": "حل السياسة: {id}"
     },
+    "relativeTime": {
+      "now": "الآن",
+      "minute": "{count, plural, zero {قبل # دقيقة} one {قبل دقيقة واحدة} two {قبل دقيقتين} few {قبل # دقائق} many {قبل # دقيقة} other {قبل # دقيقة}}",
+      "hour": "{count, plural, zero {قبل # ساعة} one {قبل ساعة واحدة} two {قبل ساعتين} few {قبل # ساعات} many {قبل # ساعة} other {قبل # ساعة}}",
+      "day": "{count, plural, zero {قبل # يوم} one {أمس} two {أول أمس} few {قبل # أيام} many {قبل # يومًا} other {قبل # يوم}}"
+    },
     "automationMarketplace": {
       "activationHint": "لا يمكن تفعيل الأتمتة التي تتطلب عناصر نائبة للأسرار في هذا الإصدار. احتفظ بها كمسودات؛ سيتاح إعداد اتصال الأسرار في إصدار لاحق. يمكن تفعيل الأتمتة الأخرى بعد فحوص الاتصال المحلية، وهي لا تتحقق من المزوّد البعيد.",
       "localCheckHint": "يتحقق هذا الفحص المحلي من بيانات الاعتماد والإعدادات وانتهاء الصلاحية المخزّنة فقط. ولا يتصل بالمزوّد البعيد أو يتحقق منه.",
@@ -486,9 +492,8 @@
     },
     "auth": {
       "signIn": {
-        "workflowFirst": "قائم على سير العمل",
         "title": "تسجيل الدخول إلى {appLabel}",
-        "description": "تحقّق من هويتك لتحميل سياق سير العمل الخاص بك.",
+        "description": "سجّل الدخول ببريدك الإلكتروني للوصول إلى حسابك.",
         "methodLabel": "طريقة تسجيل الدخول",
         "emailLabel": "البريد الإلكتروني",
         "emailPlaceholder": "account@example.com",
@@ -532,9 +537,7 @@
       },
       "gate": {
         "contextError": "تعذّر تحميل سياق الواجهة.",
-        "authRequiredTitle": "يتطلب الوصول إلى {appLabel} المصادقة.",
         "contextUnavailableTitle": "سياق الواجهة غير متاح.",
-        "authRequiredDiagnosis": "المصادقة مطلوبة.",
         "contextUnavailableDiagnosis": "تعذّر تحميل سياق الواجهة.",
         "authRequiredAction": "سجّل الدخول للمتابعة أو اطلب الوصول من مسؤول مؤسستك.",
         "contextUnavailableAction": "تأكد من تجهيز RPC قراءة الواجهة وسياسات RLS.",
@@ -600,6 +603,11 @@
       "layoutFullAria": "التبديل إلى العرض الكامل",
       "layoutContainedAria": "التبديل إلى العرض المحدود",
       "pinLabel": "تثبيت",
+      "userMenu": {
+        "title": "قائمة المستخدم",
+        "open": "{user}، قائمة المستخدم",
+        "close": "إغلاق"
+      },
       "shortcuts": {
         "showKeyboardShortcuts": "إظهار اختصارات لوحة المفاتيح",
         "toggleSidebar": "تبديل الشريط الجانبي",
@@ -960,6 +968,155 @@
       "sections": {
         "general": "عام"
       },
+      "fields": {
+        "id": "المعرّف",
+        "organization_id": "معرّف المؤسسة",
+        "client_id": "العميل",
+        "client": "العميل",
+        "sender_id": "المرسل",
+        "sender": "المرسل",
+        "recipient_id": "المستلم",
+        "recipient": "المستلم",
+        "recipient_name": "اسم المستلم",
+        "destination_address_id": "عنوان الوجهة",
+        "destination_address": "عنوان الوجهة",
+        "origin_address_id": "عنوان المصدر",
+        "origin_address": "عنوان المصدر",
+        "tracking_number": "رقم التتبع",
+        "client_reference_number": "مرجع العميل",
+        "carrier_reference_number": "مرجع الناقل",
+        "lmd_system_reference": "مرجع النظام",
+        "service_type": "الخدمة",
+        "shipment_type": "نوع الشحنة",
+        "service": "الخدمة",
+        "service_level": "مستوى الخدمة",
+        "service_offering_id": "عرض الخدمة",
+        "payment_method": "طريقة الدفع",
+        "payment_type": "نوع الدفع",
+        "delivery_option": "خيار التوصيل",
+        "status": "الحالة",
+        "status_updated_at": "تاريخ تحديث الحالة",
+        "box_count": "الصناديق",
+        "boxes": "الصناديق",
+        "cod_amount": "الدفع عند الاستلام",
+        "cod": "الدفع عند الاستلام",
+        "cod_currency": "عملة الدفع عند الاستلام",
+        "currency": "العملة",
+        "declared_value": "القيمة المصرّح بها",
+        "priority_score": "درجة الأولوية",
+        "priority": "الأولوية",
+        "promised_delivery_date": "الموعد الموعود",
+        "promised": "الموعد الموعود",
+        "special_instructions": "التعليمات",
+        "instructions": "التعليمات",
+        "current_location_type": "نوع الموقع الحالي",
+        "shipment_settings_override": "تجاوز إعدادات الشحنة",
+        "metadata": "البيانات الوصفية",
+        "version": "الإصدار",
+        "created_at": "تاريخ الإنشاء",
+        "updated_at": "تاريخ التحديث",
+        "deleted_at": "تاريخ الحذف",
+        "created_by": "أنشأه",
+        "updated_by": "حدّثه",
+        "shipment_id": "الشحنة",
+        "branch_id": "الفرع",
+        "driver_id": "السائق",
+        "driver_user_id": "السائق",
+        "vehicle_id": "المركبة",
+        "route_run_id": "رحلة المسار",
+        "user_id": "معرّف المستخدم",
+        "name": "الاسم",
+        "description": "الوصف",
+        "notes": "الملاحظات",
+        "reason": "السبب",
+        "type": "النوع",
+        "source": "المصدر",
+        "reference": "المرجع",
+        "external_id": "المعرّف الخارجي",
+        "phone_number": "رقم الهاتف",
+        "email": "البريد الإلكتروني",
+        "city": "المدينة",
+        "district": "الحي",
+        "country": "الدولة",
+        "postal_code": "الرمز البريدي",
+        "enabled": "مفعّل",
+        "active": "نشط"
+      },
+      "values": {
+        "generic_status": {
+          "completed": "مكتمل",
+          "approved": "معتمد",
+          "rejected": "مرفوض"
+        },
+        "service_type": {
+          "delivery": "توصيل",
+          "pickup": "استلام",
+          "return": "إرجاع",
+          "swap": "استبدال",
+          "rto": "إرجاع إلى المصدر",
+          "return_to_origin": "إرجاع إلى المصدر",
+          "cod": "الدفع عند الاستلام",
+          "inter_hub": "نقل بين المراكز",
+          "inter_hub_transfer": "نقل بين المراكز",
+          "regular": "عادي",
+          "standard": "قياسي",
+          "express": "سريع",
+          "same_day": "نفس اليوم",
+          "next_day": "اليوم التالي"
+        },
+        "service_level": {
+          "economy": "اقتصادي",
+          "standard": "قياسي",
+          "premium": "مميز",
+          "express": "سريع",
+          "same_day": "نفس اليوم",
+          "next_day": "اليوم التالي"
+        },
+        "payment_method": {
+          "cash": "نقدًا",
+          "card": "بطاقة",
+          "cod": "الدفع عند الاستلام",
+          "prepaid": "مدفوع مسبقًا",
+          "online": "إلكتروني",
+          "wallet": "محفظة",
+          "bank_transfer": "تحويل بنكي",
+          "pos": "نقطة بيع"
+        },
+        "delivery_option": {
+          "home_delivery": "توصيل للمنزل",
+          "branch_pickup": "استلام من الفرع",
+          "safe_place": "مكان آمن",
+          "neighbor": "الجار",
+          "reception": "الاستقبال",
+          "security": "الأمن",
+          "other": "أخرى"
+        },
+        "location_type": {
+          "warehouse": "المستودع",
+          "hub": "المركز",
+          "branch": "الفرع",
+          "vehicle": "المركبة",
+          "courier": "المندوب",
+          "driver": "السائق",
+          "customer": "العميل",
+          "sender": "المرسل",
+          "recipient": "المستلم",
+          "in_transit": "قيد النقل",
+          "origin": "المصدر",
+          "destination": "الوجهة"
+        },
+        "priority": {
+          "urgent": "عاجل",
+          "high": "مرتفع",
+          "medium": "متوسط",
+          "normal": "عادي",
+          "low": "منخفض"
+        },
+        "box_status": {
+          "scanned": "تم المسح",
+          "missing": "مفقود"
+        }
+      },
       "media": {
         "openImage": "فتح صورة {index}",
         "openFile": "فتح ملف {index}",
@@ -1109,7 +1266,7 @@
         "loadRegistry": "تعذر تحميل سجل قراءة لوحة التحكم."
       },
       "title": "نظرة عامة على {appLabel}",
-      "subtitle": "لوحة معلومات قائمة على سير العمل ومبنية على سجلات الواجهة.",
+      "subtitle": "نظرة عامة على عملياتك ونشاط مساحة العمل.",
       "sections": {
         "overviewTitle": "نظرة عامة على الهوية"
       },
@@ -1921,6 +2078,7 @@
           "editTitle": "تعديل محفز الجدولة",
           "timezoneDefault": "المنطقة الزمنية الافتراضية",
           "unknownTime": "وقت غير معروف",
+          "weekdaysMore": "{list} +{count}",
           "shipmentGuide": {
             "title": "الشحنات المتكررة",
             "reserveDescription": "يحجز هذا القالب معرف الشحنة ورقم التتبع قبل تشغيل خطوة create_shipment.",
@@ -2754,11 +2912,6 @@
         "unpin": "إلغاء تثبيت العمود",
         "autoWidth": "عرض تلقائي"
       },
-      "cell": {
-        "today": "اليوم",
-        "yesterday": "أمس",
-        "daysAgo": "{days, plural, zero {قبل # يوم} one {قبل يوم واحد} two {قبل يومين} few {قبل # أيام} many {قبل # يومًا} other {قبل # يوم}}"
-      },
       "conditionalFormatting": {
         "title": "التنسيق الشرطي",
         "addRule": "+ إضافة قاعدة",
@@ -2844,6 +2997,95 @@
         "signature": "توقيع المستلم",
         "photo": "صورة الإثبات",
         "attachment": "مرفق الإثبات"
+      }
+    },
+    "portalShipmentList": {
+      "title": "الشحنات",
+      "subtitle": "استعرض شحناتك وحالتها الحالية وتواريخ التسليم المتوقعة.",
+      "loading": "جارٍ تحميل شحناتك.",
+      "listAria": "الشحنات",
+      "summary": {
+        "range": "عرض {start}–{end} من {total}",
+        "rangeEstimated": "عرض {start}–{end} من نحو {total}",
+        "count": "{count, plural, zero {# شحنات} one {# شحنة} two {# شحنتان} few {# شحنات} many {# شحنة} other {# شحنة}}"
+      },
+      "search": {
+        "label": "البحث في الشحنات",
+        "placeholder": "أدخل رقم التتبع أو مرجع الطلب",
+        "submit": "بحث",
+        "clear": "مسح البحث"
+      },
+      "columns": {
+        "shipment": "الشحنة",
+        "status": "الحالة",
+        "deliveryDate": "تاريخ التسليم",
+        "action": "التفاصيل"
+      },
+      "referenceLabel": "مرجع الطلب",
+      "statusUnavailable": "الحالة قيد التحديث",
+      "deliveryDateUnavailable": "غير محدد بعد",
+      "actions": {
+        "openShipment": "عرض التفاصيل",
+        "openShipmentAria": "عرض تفاصيل الشحنة {reference}",
+        "refresh": "تحديث",
+        "clearSearch": "عرض جميع الشحنات",
+        "previousPage": "السابق",
+        "nextPage": "التالي",
+        "pageStatus": "الصفحة {current} من {total}",
+        "pageOnly": "الصفحة {current}",
+        "goHome": "الانتقال إلى النظرة العامة"
+      },
+      "empty": {
+        "description": "ستظهر الشحنات المرتبطة بحسابك هنا.",
+        "searchTitle": "لم يتم العثور على شحنات مطابقة.",
+        "searchDescription": "تحقّق من المرجع أو امسح البحث لعرض جميع شحناتك."
+      },
+      "error": {
+        "title": "تعذّر تحميل الشحنات.",
+        "action": "حاول مرة أخرى بعد قليل.",
+        "timeoutTitle": "استغرق تحميل الشحنات وقتًا أطول من المعتاد.",
+        "timeoutAction": "حاول مرة أخرى أو ضيّق نطاق البحث.",
+        "retry": "إعادة المحاولة"
+      },
+      "denied": {
+        "title": "ليست لديك صلاحية عرض الشحنات.",
+        "action": "اطلب صلاحية عرض الشحنات من مسؤول مؤسستك، ثم أعد تحميل هذه الصفحة."
+      },
+      "statuses": {
+        "created": "تم الإنشاء",
+        "draft": "مسودة",
+        "pending": "قيد الانتظار",
+        "pending_dispatch": "بانتظار الإرسال",
+        "confirmed": "مؤكدة",
+        "processing": "قيد المعالجة",
+        "scheduled": "مجدول",
+        "in_progress": "قيد التنفيذ",
+        "pickup_requested": "تم طلب الاستلام",
+        "pickup_scheduled": "الاستلام مجدول",
+        "pickup_failed": "فشل الاستلام",
+        "in_warehouse": "في المستودع",
+        "picked_up": "تم الاستلام",
+        "pickup_complete": "تم الاستلام",
+        "dispatched": "تم الإرسال",
+        "in_transit": "قيد النقل",
+        "at_hub": "في المركز",
+        "out_for_delivery": "خارج للتسليم",
+        "with_courier": "خارج للتسليم",
+        "delivery_attempted": "محاولة تسليم",
+        "delivery_failed": "تعذّر التسليم",
+        "failed": "فشل",
+        "exception": "استثناء",
+        "on_hold": "معلّقة",
+        "hold_at_branch": "محتجز في الفرع",
+        "rescheduled": "أُعيد جدولته",
+        "delivered": "تم التسليم",
+        "completed": "تم التسليم",
+        "cancelled": "ملغاة",
+        "return_to_origin": "إرجاع إلى المصدر",
+        "returned": "مرتجعة",
+        "returned_to_branch": "مرتجع إلى الفرع",
+        "returned_to_sender": "مرتجع إلى المرسل",
+        "lost": "مفقودة"
       }
     },
     "trackingMap": {

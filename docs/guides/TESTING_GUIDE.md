@@ -91,9 +91,10 @@ quarantine and before the first production release.
 
 The [CI workflow](../../.github/workflows/public-ci.yml) calls
 [Android Detox](../../.github/workflows/fieldops-android-detox.yml) for both jobs in the
-[full suite](../../DELIVERY.md#checks). Both jobs feed `ci-gate` and use KVM-backed emulators and the root
-workspace Detox and Jest dependencies. A successful manual signed build on `main`
-also runs the smoke against that build's artifact.
+[full suite](../../DELIVERY.md#checks). Both jobs feed `ci-gate` and use KVM-backed emulators.
+A successful scheduled or manual signed build on `main` also runs the smoke against that build's artifact.
+Both jobs install the root workspace Detox and Jest dependencies through the
+[shared CI dependency action](../../.github/actions/ci-workspace-dependencies/action.yml).
 
 Both jobs verify the pinned Emulator and system-image archives against Google's
 published checksums before unpacking them. The persisted-writes job uses the same
@@ -367,7 +368,9 @@ The hosted browser job adds `--download-signer` to start the pinned Edge Runtime
 with the checkout's `ui-resource-download` function. The function calls Storage
 through the stack's internal gateway and returns signed URLs through the same
 loopback gateway the browser uses for Supabase. Startup verifies that the signer
-answers through that gateway before publishing the connection file.
+answers through that gateway before publishing the connection file. If the probe
+gets an unexpected HTTP status, startup reports the status and discards the
+response body.
 
 The Portal shipment detail case uses this backend in the signed-in browser job
 during full CI, including merge groups and pushes to main. A generated sender
@@ -402,8 +405,10 @@ to create a synthetic tenant and drivers A and B with separate assigned stops
 and parcels. The signed-in browser job runs
 `node scripts/ci-hosted/fieldops-fixture.cjs seed browser` to also create a
 dedicated failed-delivery driver and a rider, each with an in-progress route,
-assigned stop and parcels. Both modes also provision a warehouse operator with
-a generated bay in the same disposable tenant for the loader session case, and
+assigned stop and parcels. The browser seed also provisions a supervisor with
+access to the Supervisor Home tab and a pending route review. A second generated
+tenant has its own pending review for the isolation check. Both modes provision
+a warehouse operator with a generated bay in the fixture tenant, and
 verify the effective stop scan policy for every driver they create in the
 generated shipment's sender, client and branch context. The seed prints only
 opaque IDs. Test harnesses read sign-in inputs and parcel barcodes from the
@@ -473,6 +478,12 @@ persisted status, outcome, reason code and reattempt flag. The record omits
 the note text. The case captures the failed stop in English and Arabic on
 desktop and phone in light and dark.
 
+The rider pickup case uses separate same-tenant pickup assignments. It
+checks that Rider can open only the assigned pickup, scan its parcel and
+confirm handoff. After reload it checks the saved scan, completion event
+and workflow and shipment-action IDs. It captures the completed pickup
+detail at desktop and phone widths in light and dark, in English and Arabic.
+
 The rider delivery case signs in a generated rider with a separate assigned
 stop and recipient code. It selects Rider in More, checks that the same-tenant
 drivers' stops are absent, and verifies the rider's delivery proof, completion
@@ -480,6 +491,15 @@ event and delivered shipment after reload. The saved proof records the
 verification result without storing the entered code. The case captures the
 completed delivery at desktop and phone widths in light and dark, in English
 and Arabic.
+
+The supervisor decisions case selects Supervisor in More and opens Approvals
+from the Supervisor Home tab. It verifies that Approvals and Tasks show only
+the signed-in tenant's pending review. After the supervisor requests
+clarification, the case reloads and captures the pending review in English and
+Arabic at desktop and phone widths in light and dark. It then approves the
+review, reloads to verify both pending lists are empty, and matches both
+decision receipts to the stored reasons and supervisor actor in the disposable
+database.
 
 [Public CI](../../.github/workflows/public-ci.yml) calls the signed-in workflow
 in the [full suite](../../DELIVERY.md#checks), where `ci-gate` requires the journey
@@ -508,6 +528,20 @@ requires HTTP 200 and the seeded tenant's policy and version IDs. The
 artifact keeps the RPC outcome and opaque IDs without the policy values.
 
 #### Console V2 readiness
+
+The [signed-in browser workflow](../../.github/workflows/signed-in-browser.yml)
+runs the `@live-readiness` cases in the [full suite](../../DELIVERY.md#checks).
+Console V2 uses a live-mode production build with the shared disposable
+Supabase stack and a generated platform operator. The fixture adds a shipment
+route policy and checks the Label Designer asset function against the job-owned
+storage before the browser runs. The cases cover onboarding
+readiness, shipment dry-run and creation, the release-proof read, API Gateway
+payload generation, and the Label Designer workbench and asset upload. The
+readiness step prints one `CONSOLE_V2_CASE` line per case, with its status,
+source location, and first error line when it fails. The `console-v2-readiness`
+artifact records the same results, with redacted lifecycle browser messages and
+shipment table text on the corresponding failures. This is CI coverage against
+synthetic data.
 
 - For a local Console V2 server, use `npm run dev:console:v2 -- --port <leased-port>`. [Local setup](LOCAL_SETUP.md)
 - For Console V2 production-readiness checks, navigate to each target through visible app controls first: sidebar/shell navigation, command palette, breadcrumbs, row actions, drawer actions, or other in-app links. Direct URL entry is a separate deep-link/legacy-redirect assertion and cannot be the only proof that the route is navigable.

@@ -59,3 +59,10 @@ test('selects the base migration by stamp when base stamps have different length
   const shorter = `${directory}20260102_shorter.sql`;
   expect(fixture([['A', older]], [shorter, latest]).messages).toEqual([violation(older)]);
 });
+
+test('rejects every stale addition when the base includes an earlier queue entry', () => {
+  const main = `${directory}20260101000000_main.sql`;
+  const between = `${directory}20260101120000_between.sql`;
+  const { messages } = fixture([['A', older], ['A', between], ['A', equal], ['A', newer]], [main, latest]);
+  expect(messages).toEqual([violation(older), violation(between), violation(equal)]);
+});

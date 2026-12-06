@@ -9,6 +9,7 @@ const messages = {
       noMatchingTaskSubject: 'No matching task, subject, or trace activity is available for this review.',
       unknown: 'unknown',
       actorRecord: 'Actor {value} - record {value2} - {value3}',
+      rowMetadata: 'row metadata',
       activityReferenceRecorded: 'Activity reference recorded',
     },
     reviewQueueModule: {

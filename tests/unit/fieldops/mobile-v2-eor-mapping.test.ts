@@ -122,9 +122,9 @@ describe("FieldOps end-of-route cash by currency", () => {
   });
 
   test.each([
-    ["en", "Hand over COD cash", "collected", "ltr"],
-    ["ar", "سلّم نقد الدفع عند الاستلام", "تم تحصيل", "rtl"],
-  ])("the %s checklist labels both currency amounts in its reading direction", (locale, title, collected, direction) => {
+    ["en", "Hand over COD cash", "collected", "ltr", "latn"],
+    ["ar", "سلّم نقد الدفع عند الاستلام", "تم تحصيل", "rtl", "arab"],
+  ])("the %s checklist labels both currency amounts in its reading direction", (locale, title, collected, direction, nu) => {
     const mockNative = () => ({ Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", View: "View" });
     jest.doMock("react-native", mockNative);
     jest.doMock("../../../apps/fieldops/node_modules/react-native", mockNative, { virtual: true });
@@ -157,7 +157,7 @@ describe("FieldOps end-of-route cash by currency", () => {
     expect(subtitle?.style.writingDirection).toBe(direction);
     expect(aed).toContain(collected);
     const amount = (currency: string, value: number) =>
-      `\u2068${new Intl.NumberFormat(locale, { style: "currency", currency, currencyDisplay: "code" }).format(value)}\u2069`;
+      `\u2068${new Intl.NumberFormat(locale, { style: "currency", currency, currencyDisplay: "code", numberingSystem: nu }).format(value)}\u2069`;
     expect(aed).toContain(amount("AED", 40.25));
     expect(sar).toContain(amount("SAR", 125.5));
     const rendered = JSON.stringify(screen);

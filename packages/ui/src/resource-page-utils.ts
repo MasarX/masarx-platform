@@ -5,6 +5,8 @@ import { resolveRowDisplayText } from "./i18n";
 export type ResourceColumn = {
   key: string;
   label?: string | null;
+  label_ar?: string | null;
+  labelAr?: string | null;
   renderType?: string | null;
   formatOptions?: Record<string, unknown> | null;
   editMode?: string | null;
@@ -94,9 +96,15 @@ function toResourceColumn(
         >
       | null;
   };
+  const explicitLabelAr =
+    (typeof column.label_ar === "string" && column.label_ar.trim()) ||
+    (typeof resource?.column_labels_ar?.[column.key] === "string" &&
+      resource.column_labels_ar[column.key]?.trim()) ||
+    "";
   return {
     key: column.key,
     label: resolveRowDisplayText(column.label ?? resolveColumnLabel(resource, column.key, locale), column.label_ar ?? resource?.column_labels_ar?.[column.key], locale),
+    ...(explicitLabelAr ? { label_ar: explicitLabelAr } : {}),
     renderType: resolveInferredRenderType(column.key, column.render_type),
     formatOptions: column.format_options ?? null,
     editMode: column.edit_mode ?? null,
@@ -347,7 +355,7 @@ export function resolveColumns(
     const inferredRenderType = resolveInferredRenderType(key, null);
     return {
       key,
-      label: resolveColumnLabel(resource, key),
+      label: resolveColumnLabel(resource, key, locale),
       ...(inferredRenderType ? { renderType: inferredRenderType } : {}),
     };
   });

@@ -164,8 +164,19 @@ test("allows another clarification after reload and records a received answer", 
 test("formats the queue age with Arabic-Indic digits", () => {
   const clock = jest.spyOn(Date, "now").mockReturnValue(now);
   try {
-    render(React.createElement(MobileV2SupervisorScreen, { ...fixture, locale: "ar-SA" }));
-    expect(screen.getAllByText("٢ د")).toHaveLength(2);
+    const { rerender } = render(
+      React.createElement(MobileV2SupervisorScreen, { ...fixture, locale: "ar-SA", timeZone: "Asia/Riyadh" }),
+    );
+    expect(screen.getAllByText("قبل دقيقتين")).toHaveLength(2);
+    rerender(
+      React.createElement(MobileV2SupervisorScreen, {
+        ...fixture,
+        locale: "ar-SA",
+        timeZone: "Asia/Riyadh",
+        queue: [{ ...item, atMs: now - 180_000 }],
+      }),
+    );
+    expect(screen.getAllByText("قبل ٣ دقائق")).toHaveLength(2);
   } finally {
     clock.mockRestore();
   }
@@ -174,6 +185,7 @@ test("formats the queue age with Arabic-Indic digits", () => {
 test.each([
   ["en", "Route run pending review", /^Route run pending review · Nov 17, 2026$/, "Vehicle breakdown", "Severity: Medium"],
   ["ar-SA", "جولة المسار بانتظار المراجعة", /^جولة المسار بانتظار المراجعة · ١٧ .+ ٢٠٢٦$/, "عطل في المركبة", "درجة الخطورة: متوسطة"],
+  ["ar-AE", "جولة المسار بانتظار المراجعة", /^جولة المسار بانتظار المراجعة · 17 .+ 2026$/, "عطل في المركبة", "درجة الخطورة: متوسطة"],
 ] as const)("localizes route and incident details after a fresh queue read in %s", async (locale, routeStatus, routeDetail, incidentLabel, severityLabel) => {
   const route = {
     id: "run:fixture",
