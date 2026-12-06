@@ -75,7 +75,7 @@ const nextConfig = {
         headers: securityHeaders.filter(({ key }) => key !== "Referrer-Policy"),
       },
       {
-        // The invite confirmation handler sends its own no-referrer policy.
+        // The invite confirmation handler sets the referrer policy for each response.
         source: "/:path((?!auth/invite-confirm/?$).*)",
         headers: securityHeaders.filter(({ key }) => key === "Referrer-Policy"),
       },
