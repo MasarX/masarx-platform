@@ -4088,7 +4088,9 @@ export function DispatchModule() {
                     <table className="dt__table" style={{ width: '100%' }}>
                       <thead>
                         <tr>
-                          <th aria-label={t('dispatch.stops.colSelect')}>{}</th>
+                          <th>
+                            <span className="sr-only">{t('dispatch.stops.colSelect')}</span>
+                          </th>
                           <th>#</th>
                           <th>{t('dispatch.stops.colShipment')}</th>
                           <th>{t('dispatch.stops.colKind')}</th>

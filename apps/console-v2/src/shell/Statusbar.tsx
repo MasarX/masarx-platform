@@ -338,7 +338,7 @@ export function Statusbar({
   }, [latest, t, fmtTime]);
 
   return (
-    <footer className="statusbar" role="status" aria-label={t('shell.status.label')}>
+    <footer className="statusbar" aria-label={t('shell.status.label')}>
       <button
         className="status-seg status-seg--env"
         type="button"
