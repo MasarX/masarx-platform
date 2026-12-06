@@ -291,6 +291,7 @@ export function GeoPointMap({
                 >
                   <circle r={selected ? 13 : 10} />
                   <circle r={selected ? 4.5 : 3.5} className="geo-point-map__marker-core" />
+                  {onSelect ? <circle r={34} className="geo-point-map__marker-hit" /> : null}
                   <text x={labelBefore ? -15 : 15} y={4} textAnchor={labelBefore ? 'end' : 'start'} direction="ltr">
                     {point.label}
                   </text>
