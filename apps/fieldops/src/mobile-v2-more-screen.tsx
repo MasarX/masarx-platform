@@ -70,7 +70,7 @@ export interface MobileV2MoreScreenProps {
   readonly theme: MobileV2Theme;
   readonly locale?: string;
   /** Organization time zone (`me.timezone` from ui_me_v1) for the shift start time and for dates from 7 days on; UTC when null. */
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly activeThemeKey: MobileV2ThemeKey;
   readonly availableThemeKeys: ReadonlyArray<MobileV2ThemeKey>;
   readonly onSelectTheme: (key: MobileV2ThemeKey) => void;

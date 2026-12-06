@@ -20,7 +20,7 @@ export function ShiftSummaryScreen({ shift, locale, timeZone, activeLabel, inact
       <StatusChip label={shift ? activeLabel : inactiveLabel} tone={shift ? "success" : "neutral"} />
       {shift?.openedAt ? (
         <Text style={textStyle}>
-          {openedLabel.replace("{time}", () => formatFieldOpsDateTime(shift?.openedAt, locale, timeZone))}
+          {openedLabel.replace("{time}", () => formatFieldOpsDateTime(shift?.openedAt, locale, timeZone ?? null))}
         </Text>
       ) : null}
     </View>
