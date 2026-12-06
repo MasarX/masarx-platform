@@ -14,7 +14,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle } from "react-native-svg";
 
 import { FxIcon } from "./mobile-v2-icon";
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -124,16 +124,13 @@ export function MobileV2BayDetailScreen(
               </Text>
               {/* Single LTR-pinned fraction run so Arabic RTL keeps
                   count/capacity order instead of mirroring a split flex row (#1960). */}
-              <Text
-                // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-                dir="ltr"
+              <FxLtrText
                 style={{
                   fontSize: 36,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   fontFamily: MOBILE_V2_FONT_MONO,
                   color: theme.onChrome,
                   letterSpacing: -1,
-                  writingDirection: "ltr",
                   alignSelf: "flex-start",
                 }}
               >
@@ -146,7 +143,7 @@ export function MobileV2BayDetailScreen(
                 >
                   /{props.capacity}
                 </Text>
-              </Text>
+              </FxLtrText>
               <Text
                 style={{
                   fontSize: 12,
