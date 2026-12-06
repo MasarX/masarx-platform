@@ -1,3 +1,4 @@
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -11,6 +12,8 @@ const {
 } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
 const { select, selectConsoleV2Vitest } = require('../../../scripts/ci-hosted/changes.cjs');
+const { maxRetentionDaysFromPolicy } = require('../../../scripts/ops/ci/actions-artifact-governance-lint');
+const { compilePolicy, resolveArtifactRule } = require('../../../scripts/ops/ci/prune-actions-artifacts');
 
 const body = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8');
 const workflow = yaml.parse(body);
@@ -491,6 +494,51 @@ unzip() { printf 'unpacked\n'; }
     expect(inlineArtifactDownload('gh --repo example/other run download 123')).toBe(true);
     expect(inlineArtifactDownload('gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/123/zip"')).toBe(true);
     expect(inlineArtifactDownload('gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts"')).toBe(true);
+  });
+
+  test('retains every ci-gate artifact input within the Actions retention policy', () => {
+    const policy = require('../../../config/ci/actions-artifact-retention-policy.json');
+    const minimumDays = Math.ceil(policy.default_retention_hours / 24);
+    const governanceCapDays = maxRetentionDaysFromPolicy(policy);
+    const pruningPolicy = compilePolicy(policy);
+
+    function artifactSelector(value, job, step) {
+      const env = { ...workflow.env, ...job.env, ...step.env };
+      // Match templates with consistent placeholders for fields assigned by the runner.
+      const selector = value.replace(/\$\{\{\s*env\.(\w+)\s*\}\}/g, (_, key) => {
+        assert.equal(typeof env[key], 'string', `${step.name}: missing env.${key}`);
+        return env[key];
+      }).replace(/\$\{\{\s*(github\.run_id|github\.run_attempt|matrix\.shard)\s*\}\}/g, '<$1>');
+      assert.ok(!selector.includes('${{'), `${step.name}: unsupported artifact selector ${value}`);
+      return selector;
+    }
+
+    const uploads = Object.entries(workflow.jobs).flatMap(([jobId, job]) => (job.steps ?? [])
+      .filter(step => /^actions\/upload-artifact@/i.test(step.uses ?? ''))
+      .map(step => ({ jobId, step, name: artifactSelector(step.with?.name ?? 'artifact', job, step) })));
+    const gate = workflow.jobs['ci-gate'];
+    const downloads = gate.steps.filter(step => downloadArtifact.test(step.uses ?? ''));
+    expect(downloads.length).toBeGreaterThan(0);
+
+    for (const download of downloads) {
+      const { name, pattern } = download.with ?? {};
+      assert.ok(name || pattern, `${download.name}: expected an artifact name or pattern`);
+      const selector = artifactSelector(name || pattern, gate, download);
+      const matches = uploads.filter(upload => name
+        ? upload.name === selector
+        : path.posix.matchesGlob(upload.name, selector));
+      assert.ok(matches.length > 0, `${download.name}: no uploads match ${name || pattern}`);
+
+      for (const upload of matches) {
+        const days = upload.step.with?.['retention-days'];
+        const label = `${upload.jobId}/${upload.step.name}`;
+        const pruningCapDays = Math.floor(resolveArtifactRule(upload.name, pruningPolicy).maxAgeHours / 24);
+        const maximumDays = Math.min(governanceCapDays, pruningCapDays);
+        assert.ok(Number.isInteger(days) && days > 1, `${label}: retention-days must be an integer above 1`);
+        assert.ok(days >= minimumDays && days <= maximumDays,
+          `${label}: retention-days ${days} is outside policy bounds ${minimumDays}–${maximumDays}`);
+      }
+    }
   });
 
   function inlineTreeChanges(run) {

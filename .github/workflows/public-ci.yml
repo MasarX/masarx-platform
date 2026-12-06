@@ -190,7 +190,7 @@ jobs:
             ci-reports/backend.log
             ci-reports/db-lint.json
           if-no-files-found: warn
-          retention-days: 1
+          retention-days: 3
           include-hidden-files: false
 
   database-replay-build:
@@ -294,7 +294,7 @@ jobs:
             ci-reports/pgtap-timings.json
             ci-reports/pgtap.log
           if-no-files-found: warn
-          retention-days: 1
+          retention-days: 3
       - name: Report pgTAP summary upload failure
         if: ${{ !cancelled() && steps.pgtap-summary-upload.outcome == 'failure' }}
         run: |
@@ -574,7 +574,7 @@ jobs:
           name: ui-summary-inventory-${{ github.run_id }}-${{ github.run_attempt }}
           path: ci-reports/ui-inventory.json
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3
           include-hidden-files: false
       - name: Reject new raw runtime logs
         id: log_boundary
@@ -729,7 +729,7 @@ jobs:
             ci-reports/jest-results.ui*.json
             ci-reports/known-failures-observed.ui*.txt
           if-no-files-found: warn
-          retention-days: 1
+          retention-days: 3
           include-hidden-files: false
       - *jest_failure_summary
       - name: Run Console v2 Vitest
