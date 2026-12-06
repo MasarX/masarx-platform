@@ -378,6 +378,7 @@ assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/warm-ci-npm-cache.yml': 2,
   './.github/workflows/main-fast-guard.yml': 4,
   './.github/workflows/dev-deploy-bug.yml': 1,
+  './.github/workflows/dev-container-images.yml': 1,
 });
 assert.deepEqual(prAdmission.mergeGroup, {
   buildWorkflow: './.github/workflows/public-ci.yml',

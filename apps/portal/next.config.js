@@ -26,6 +26,7 @@ const securityHeaders = buildStaticSecurityHeaders();
 const nextConfig = {
   experimental: { cpus: availableParallelism() },
   outputFileTracingRoot: monorepoRoot,
+  ...(process.env.NEXT_OUTPUT_STANDALONE === "1" ? { output: "standalone" } : {}),
   serverExternalPackages: ["exceljs", "jszip"],
   allowedDevOrigins: resolveAllowedDevOrigins(),
   turbopack: {
@@ -41,6 +42,13 @@ const nextConfig = {
   env: publicEnv,
   async headers() {
     return [
+      ...(process.env.NEXT_OUTPUT_STANDALONE === "1" ? [{
+        source: "/__masarx_health",
+        headers: [
+          { key: "Cache-Control", value: "no-store" },
+          { key: "Content-Type", value: "application/json; charset=utf-8" },
+        ],
+      }] : []),
       {
         source: "/:path*",
         headers: securityHeaders
