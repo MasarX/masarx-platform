@@ -4,7 +4,7 @@ const { defineConfig } = require('@playwright/test');
 const { join, resolve } = require('node:path');
 const { randomBytes } = require('node:crypto');
 const { loopback, ports, origin } = require('./preview-sweep-fixture.cjs');
-const { testMatch, projects, consoleLabelPrintSpec } = require('./signed-in-journeys.cjs');
+const { testMatch, projects } = require('./signed-in-journeys.cjs');
 
 const root = resolve(__dirname, '../..');
 const { GITHUB_ACTIONS, GITHUB_EVENT_NAME, RUNNER_ENVIRONMENT, RUNNER_TEMP, SWEEP_LOCALE } = process.env;
@@ -88,7 +88,7 @@ module.exports = defineConfig({
   testDir: join(root, consoleJourneys || disposableBackend ? 'tests/e2e' : 'tests/preview-sweep'),
   ...(portalJourneys && { testMatch: '**/portal-tracking-flow.spec.ts', projects }),
   ...(consoleJourneys && { testMatch, projects }),
-  ...(consoleLabelPrint && { testMatch: consoleLabelPrintSpec, projects }),
+  ...(consoleLabelPrint && { testMatch: /(^|[\\\/])operator-label-print\.spec\.ts$/, projects }),
   ...(portalDetail && { testMatch: /(^|[\\\/])sender-shipment-detail\.spec\.ts$/, projects }),
   forbidOnly: true,
   retries: 0,

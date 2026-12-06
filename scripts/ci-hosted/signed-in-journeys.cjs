@@ -14,7 +14,6 @@ const caseIds = new Map([
   ])],
 ]);
 const specs = [...caseIds.keys()];
-const consoleLabelPrintSpec = '**/operator-label-print.spec.ts';
 const viewports = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } };
 const projects = Object.entries(viewports).flatMap(([size, viewport]) =>
   ['light', 'dark'].map(colorScheme => ({
@@ -77,4 +76,4 @@ function describeCase({ spec, title, variant, outcome, error }) {
   };
 }
 
-module.exports = { specs, projects, testMatch: specs.map(spec => '**/' + spec), consoleLabelPrintSpec, describeCase };
+module.exports = { specs, projects, testMatch: specs.map(spec => '**/' + spec), describeCase };
