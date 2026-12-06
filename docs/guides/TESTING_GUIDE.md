@@ -201,7 +201,7 @@ migrations. The build checks the inverse with pgTAP and verifies each expected
 refusal before applying the remaining forward migrations to the original
 database. `ci-gate` requires every rollback result.
 
-The cloud command uses `psql` and requires a verified, isolated PostgreSQL test database with the Supabase schema and fixtures. The runner streams results and stops on the first failure. See the [test policy](../../DELIVERY.md#test-policy) for hosted shard coverage.
+The pgTAP command requires an isolated PostgreSQL test database with the Supabase schema and fixtures. The readiness check verifies the endpoint before the runner uses it for setup and tests. Each file gets one attempt. Deadlocks, serialization failures, lock timeouts and statement timeouts fail that attempt immediately. See the [test policy](../../DELIVERY.md#test-policy) for hosted shard coverage.
 
 Procedural fixtures return TAP rows from a transaction-scoped test function
 using PL/pgSQL's [RETURN NEXT or RETURN QUERY](https://www.postgresql.org/docs/current/plpgsql-control-structures.html#PLPGSQL-STATEMENTS-RETURNING).
@@ -254,6 +254,14 @@ For an HTTP failure, open the shard's pgtap summary artifact and find the
 request ID, scrubbed response and timestamped Edge Runtime and Kong logs under
 `labelRenderFailure` in pgtap-diagnostic.json. Match the request ID to Kong's
 access row to read the upstream status and response time.
+
+The [simulated provider webhook cases](../../tests/integration/provider-webhook-simulated-edge.test.js)
+send synthetic signed deliveries to the disposable Edge URL and check the
+persisted intake, workflow and audit outcomes. They require the disposable
+stack because signature rejection evidence is append-only. The
+[provider queue suite](../../tests/integration/outbound-queue.test.js) checks
+that configuring a private destination leaves the operation and queue state
+intact. Vendor certification is tracked separately in [#134](https://github.com/MasarX/masarx-platform/issues/134).
 
 The [Studio integration tests](../../tests/integration/integrations/studio-server-native.test.js)
 sign in through the disposable stack's loopback gateway. They check that Integration
