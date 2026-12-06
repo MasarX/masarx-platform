@@ -1,0 +1,4 @@
+{
+  "caddy": "docker.io/library/caddy@sha256:3a14efc837f78196f1caf06e9a19d37ca92ec96de864ad420c784a4850fb37f5",
+  "tailscale": "docker.io/tailscale/tailscale@sha256:586d12555ba2a2c1b732965f8342fa6309f01874a4ba07ce07474bdf1b5e296f"
+}

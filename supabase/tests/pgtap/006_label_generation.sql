@@ -4,7 +4,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(65);
+SELECT plan(66);
 
 SELECT has_column('public', 'shipment_label_payload_v', 'organization_name', 'shipment_label_payload_v exposes organization_name');
 SELECT has_column('public', 'shipment_label_payload_v', 'client_name', 'shipment_label_payload_v exposes client_name');
@@ -510,24 +510,50 @@ SELECT ok(
     'label_provider cached value includes invoke_url and only a credential reference'
 );
 
-SELECT ok(TRUE, 'label_provider invoke metadata rotation status recorded');
+-- Seed a Vault pin so both calls exercise the same generated credential reference.
+CREATE TEMP TABLE label_provider_invoke_fixture ON COMMIT DROP AS
+SELECT gen_random_uuid()::text AS credential,
+       'https://renderer.example.test/functions/v1/label-renderer'::text AS invoke_url;
 
-SELECT diag(
-    CASE
-        WHEN (
-            SELECT
-                public.resolve_label_provider_invoke_secret_v1(cached_value->'providers'->0) = 'EXAMPLE_PASSWORD'
-                OR cached_value->'providers'->0->>'invoke_url' = 'https://example.supabase.co/functions/v1/label-renderer'
-            FROM settings
-            WHERE category = 'label_provider'
-              AND scope_type = 'global'
-            ORDER BY last_updated DESC
-            LIMIT 1
+SELECT public.upsert_label_provider_settings_v1(
+    'global',
+    NULL::uuid,
+    jsonb_build_object('version', 1, 'providers', jsonb_build_array(jsonb_build_object(
+        'name', 'synthetic',
+        'invoke_url', invoke_url,
+        'invoke_secret_ref', jsonb_build_object(
+            'type', 'SecretRef',
+            'id', vault.create_secret(
+                credential,
+                'label_provider/global/global/' || gen_random_uuid(),
+                jsonb_build_object('purpose', 'label_renderer', 'pinned_invoke_url', invoke_url)::text,
+                NULL
+            )
         )
-        THEN 'label_provider invoke metadata still using placeholder values (rotate via settings workflow)'
-        ELSE 'label_provider invoke metadata rotated'
-    END
-);
+    ))),
+    'Seed pinned label provider credential for pgTAP'
+)
+FROM label_provider_invoke_fixture;
+
+SELECT is(
+    public.resolve_label_provider_invoke_secret_v1(s.cached_value->'providers'->0),
+    f.credential,
+    'label_provider resolves the generated Vault credential at the pinned endpoint'
+)
+FROM public.settings s CROSS JOIN label_provider_invoke_fixture f
+WHERE s.category = 'label_provider' AND s.scope_type = 'global' AND s.scope_id IS NULL;
+
+SELECT is(
+    public.resolve_label_provider_invoke_secret_v1(jsonb_set(
+        s.cached_value->'providers'->0,
+        '{invoke_url}',
+        to_jsonb('https://other-renderer.example.test/functions/v1/label-renderer'::text)
+    )),
+    NULL::text,
+    'label_provider returns NULL for the same Vault reference at a different endpoint'
+)
+FROM public.settings s
+WHERE s.category = 'label_provider' AND s.scope_type = 'global' AND s.scope_id IS NULL;
 
 SELECT ok(
     (SELECT relrowsecurity

@@ -66,6 +66,7 @@ describe('Frozen Edge lock verifier', () => {
   let registryServer;
   let registryUrl;
   let fixturePackage;
+  let stopVerifier;
 
   beforeAll(async () => {
     await exec('deno', ['--version'], { env: denoEnv });
@@ -130,6 +131,8 @@ describe('Frozen Edge lock verifier', () => {
     if (registryServer?.listening) await promisify(registryServer.close.bind(registryServer))();
   });
 
+  afterEach(() => stopVerifier?.());
+
   const missingNpmEntry = lock => { delete lock.npm[npmEntry]; };
   const changeIntegrity = lock => {
     lock.npm[npmEntry].integrity = 'sha512-' + Buffer.alloc(64).toString('base64');
@@ -151,7 +154,14 @@ describe('Frozen Edge lock verifier', () => {
   ])('checks the frozen Edge lock with a %s', async (_label, options, errorPattern) => {
     const { bundle, changeLock, checkExitCode, devPublication } = options;
     const functionName = devPublication ? 'api-caller' : name;
+    const controller = new AbortController();
+    let verifierClosed;
     const fixture = temp();
+    // Jest owns the case deadline. Close an interrupted child before removing the fixture.
+    stopVerifier = () => {
+      controller.abort();
+      return verifierClosed;
+    };
     const write = (file, contents) => {
       const target = path.join(fixture, file);
       fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -184,11 +194,12 @@ describe('Frozen Edge lock verifier', () => {
       const frozen = path.join(fixture, workdir);
       const manifest = path.join(frozen, 'SHA256SUMS');
       const runVerifier = async () => {
+        controller.signal.throwIfAborted();
         try {
-          const result = await exec(process.execPath, [script], {
+          const verifierProcess = exec(process.execPath, [script], {
             cwd: fixture,
             encoding: 'utf8',
-            timeout: 20000,
+            signal: controller.signal,
             env: {
               ...denoEnv,
               NPM_CONFIG_REGISTRY: registryUrl,
@@ -205,6 +216,8 @@ describe('Frozen Edge lock verifier', () => {
               GITHUB_STEP_SUMMARY: '',
             },
           });
+          verifierClosed = new Promise(resolve => verifierProcess.child.once('close', resolve));
+          const result = await verifierProcess;
           return { ...result, status: 0 };
         } catch (error) {
           if (typeof error.code !== 'number') throw error;
@@ -248,6 +261,8 @@ describe('Frozen Edge lock verifier', () => {
         }
       }
     } finally {
+      await verifierClosed;
+      stopVerifier = undefined;
       fs.rmSync(fixture, { recursive: true });
     }
   });

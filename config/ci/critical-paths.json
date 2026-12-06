@@ -45,6 +45,7 @@
       "scripts/workers/**"
     ],
     "realData": [
+      "config/ops/images/dev-runtime/**",
       "apps/console-v2/src/components/SessionsList.tsx",
       "apps/console-v2/src/lib/auth.ts",
       "apps/console-v2/src/lib/capabilities.ts",
@@ -133,6 +134,7 @@
       "apps/fieldops/src/vision-pod-policy.ts"
     ],
     "releaseGates": [
+      ".dockerignore",
       ".github/**",
       ".github/workflows/**",
       ".nvmrc",
@@ -207,6 +209,7 @@
       "tsconfig.json"
     ],
     "hostNetworkFirewall": [
+      ".github/workflows/dev-container-images.yml",
       "apps/console-v2/src/lib/hosted-redirect.ts",
       "apps/console/next.config.js",
       "apps/fieldops/plugins/with-fieldops-android-cleartext.js",
