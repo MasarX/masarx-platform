@@ -921,6 +921,37 @@ describeIfDb('Outbound queue edge lifecycle', () => {
     expect(terminalDecision.decision_inputs?.permanent).toBe(true);
   });
 
+  test('rejects a private provider destination before changing configuration or queue state', async () => {
+    const { jobId, primaryOperationTemplateId, primaryProviderId, primaryUrl } =
+      await createProviderWorkflowJob(client, { includeSecondaryProvider: false });
+    const readState = async () => {
+      const { rows: [state] } = await client.query(`
+        SELECT (SELECT url_template FROM public.operation_templates WHERE id = $1) AS template_url,
+               (SELECT jsonb_agg(jsonb_build_object('id', id, 'url', url, 'status', status) ORDER BY id)
+                  FROM public.outbound_calls WHERE target_type = 'provider' AND target_id = $2) AS jobs,
+               (SELECT count(*)::int FROM public.decision_log
+                  WHERE resource_id IN ($1, $3)) AS decisions
+      `, [primaryOperationTemplateId, primaryProviderId, jobId]);
+      return state;
+    };
+    const before = await readState();
+    expect(before).toMatchObject({
+      template_url: primaryUrl,
+      jobs: [{ id: jobId, url: primaryUrl, status: 'pending_edge' }],
+    });
+
+    await client.query('SAVEPOINT private_target');
+    try {
+      await expect(client.query(
+        'UPDATE public.operation_templates SET url_template = $2 WHERE id = $1',
+        [primaryOperationTemplateId, `https://127.0.0.1/${randomUUID()}`],
+      )).rejects.toMatchObject({ code: '22023', message: 'outbound_url_invalid' });
+    } finally {
+      await client.query('ROLLBACK TO SAVEPOINT private_target');
+    }
+    await expect(readState()).resolves.toEqual(before);
+  });
+
   test('marks the failing provider degraded and retries through the failover provider', async () => {
     const correlationId = randomUUID();
     const scenario = await createProviderWorkflowJob(client, {

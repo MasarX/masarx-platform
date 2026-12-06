@@ -1,6 +1,8 @@
 import {
   DEFAULT_MOBILE_PUSH_POLICY,
+  getExpoPushTokenData,
   normalizeMobilePushPolicy,
+  normalizePushToken,
   resolveExpoProjectIdFromConstants,
 } from "../../../apps/fieldops/src/mobile-push-policy";
 
@@ -71,6 +73,21 @@ describe("mobile push policy helpers", () => {
         expoConfig: { extra: { eas: { projectId: "" } } },
       })
     ).toBeNull();
+  });
+
+  test("normalizePushToken trims non-empty strings and rejects empty or non-string values", () => {
+    expect(normalizePushToken("  ExponentPushToken[syn-1]  ")).toBe("ExponentPushToken[syn-1]");
+    expect(normalizePushToken("")).toBeNull();
+    expect(normalizePushToken("   ")).toBeNull();
+    expect(normalizePushToken(null)).toBeNull();
+    expect(normalizePushToken(123)).toBeNull();
+  });
+
+  test("getExpoPushTokenData extracts normalized token data from Expo response objects", () => {
+    expect(getExpoPushTokenData({ data: " ExponentPushToken[syn-2] " })).toBe("ExponentPushToken[syn-2]");
+    expect(getExpoPushTokenData({ data: "   " })).toBeNull();
+    expect(getExpoPushTokenData({})).toBeNull();
+    expect(getExpoPushTokenData(null)).toBeNull();
   });
 });
 

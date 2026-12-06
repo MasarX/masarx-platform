@@ -4,10 +4,9 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { parse } = require('yaml');
 const { browserSuites, appSpeedConfig, listPlaywrightReport } = require('./tasks.cjs');
 const { shardFiles } = require('./pgtap.cjs');
-const { integrationInventory, exceptionFile } = require('./integration.cjs');
+const { integrationInventory, exceptionFile, hostedQaShard, hostedQaScripts } = require('./integration.cjs');
 const { rollbackFiles } = require('./rollback.cjs');
 
 const policyPath = 'config/ci/test-suite-quarantine.json';
@@ -97,6 +96,7 @@ function selfCheck() {
 }
 
 function workflow(name) {
+  const { parse } = require('yaml');
   return parse(fs.readFileSync('.github/workflows/' + name + '.yml', 'utf8'));
 }
 
@@ -128,6 +128,16 @@ function addFiles(covered, paths) {
   const files = paths.map(file => path.relative(process.cwd(), file).split(path.sep).join('/'));
   for (const file of files) covered.add(file);
   return files;
+}
+
+function hostedQaCoverage(ci, scripts) {
+  const job = 'database-pgtap';
+  ciStep(ci, job, 'node scripts/ci-hosted/backend.cjs', 'ci-gate');
+  assert(ci.jobs[job].strategy?.matrix?.shard?.includes(hostedQaShard), 'CI matrix omits the Edge smoke and QA cases shard');
+  return Object.entries(hostedQaScripts).map(([name, file]) => {
+    assert.equal(scripts[name], `node ${file}`, 'Incorrect hosted Edge smoke or QA cases entry point: ' + name);
+    return 'package.json#' + name;
+  });
 }
 
 function ciCoverage(files, quarantine) {
@@ -191,6 +201,16 @@ function ciCoverage(files, quarantine) {
     covered.add(config);
   }
   const signedInBrowser = workflow('signed-in-browser');
+  const inviteConfig = 'playwright.tenant-invite.config.ts';
+  const inviteScript = 'test:e2e:tenant-invite';
+  const invite = ciStep(signedInBrowser, 'fieldops', `npm run ${inviteScript} 2>&1 |`);
+  assert.equal(readJson('package.json').scripts[inviteScript], `playwright test -c ${inviteConfig} --project console`);
+  addFiles(covered, playwrightFiles(inviteConfig, {
+    ...sweepEnv, ...signedInBrowser.env, ...signedInBrowser.jobs.fieldops.env, ...invite.env,
+  }));
+  covered.add(inviteConfig);
+  addScripts('package.json', [inviteScript]);
+
   const portalConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
   const portalJourney = ciStep(signedInBrowser, 'fieldops',
     'node node_modules/@playwright/test/cli.js test -c ' + portalConfig + ' 2>&1 |');
@@ -262,6 +282,7 @@ function ciCoverage(files, quarantine) {
   const shards = ci.jobs['database-pgtap'].strategy.matrix.shard;
   for (const shard of shards) addFiles(covered, shardFiles(fs.readdirSync(tapDir), shard + '/' + shards.length).map(file => path.join(tapDir, file)));
   addScripts('package.json', ['test:pgtap', 'test:pgtap:local']);
+  for (const entry of hostedQaCoverage(ci, readJson('package.json').scripts)) covered.add(entry);
 
   const databaseResult = ciStep(ci, 'ci-gate', 'node scripts/ci-hosted/database-result.cjs');
   if (databaseResult.env?.HOSTED_INTEGRATION_REQUIRED !== 'true') {
@@ -300,7 +321,7 @@ function ciCoverage(files, quarantine) {
   return { covered, consoleV2Files, uiFiles };
 }
 
-try {
+function main() {
   selfCheck();
   const files = tracked();
   const discovered = inventory(files);
@@ -318,8 +339,14 @@ try {
   console.log(consoleV2Files.join('\n'));
   console.log('::endgroup::');
   console.log(discovered.length + ' test files and entry points accounted for (' + covered.size + ' covered by CI).');
-} catch (error) {
-  // Runner subprocess output can include internal paths or configuration. Report the command and exit code only.
-  console.error(error.cmd ? 'Test collection failed (exit ' + error.status + '): ' + path.basename(error.cmd.split(' ')[0]) : error.message);
-  process.exitCode = 1;
 }
+
+if (require.main === module) {
+  try { main(); } catch (error) {
+    // Runner subprocess output can include internal paths or configuration. Report the command and exit code only.
+    console.error(error.cmd ? 'Test collection failed (exit ' + error.status + '): ' + path.basename(error.cmd.split(' ')[0]) : error.message);
+    process.exitCode = 1;
+  }
+}
+
+module.exports = { hostedQaCoverage, coverageErrors };

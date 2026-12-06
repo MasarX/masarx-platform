@@ -48,6 +48,7 @@ const item: MobileV2SupervisorItem = {
 };
 const fixture: MobileV2SupervisorScreenProps = {
   theme: MOBILE_V2_THEMES.hivis,
+  timeZone: null,
   supervisorName: "Fixture supervisor",
   activeId: item.id,
   queue: [item],

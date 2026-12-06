@@ -105,6 +105,8 @@ export type MobileV2TraceEventStep =
   | "rpc.outbox.drain.start"
   | "rpc.outbox.drain.end"
   | "rpc.outbox.drain.error"
+  | "rpc.outbox.drain.skipped_policy"
+  | "rpc.outbox.drain.policy_error"
   | "loader.submit.press"
   | "loader.submit.blocked"
   | "loader.submit.route_load.start"

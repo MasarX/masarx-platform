@@ -30,10 +30,10 @@
     "suites": ["playwright.dev-report.config.ts"]
   },
   {
-    "name": "Deployed API and Edge tests",
+    "name": "Deployed API integration tests",
     "reason": "Requires deployed function endpoints and environment-specific test identities.",
     "covered_by": "Post-deploy API work tracked in #133.",
-    "suites": ["test:integration:cloud", "test:edge-smoke:cloud"]
+    "suites": ["test:integration:cloud"]
   },
   {
     "name": "Live third-party logistics adapter tests",
@@ -71,16 +71,16 @@
     "files": ["tests/integration/pitch/pitch-demo-live.test.js"]
   },
   {
-    "name": "Tenant invite security qualification",
-    "reason": "Requires the separately admitted security qualification stack and its fixtures.",
-    "covered_by": "Dedicated tenant invite security qualification.",
+    "name": "Hosted Console tenant invite browser tests",
+    "reason": "The signed-in browser job owns the disposable Auth and mailbox stack.",
+    "covered_by": "The signed-in browser job in the nightly hosted CI graph.",
     "suites": ["playwright.tenant-invite.config.ts", "test:e2e:tenant-invite"]
   },
   {
-    "name": "QA case campaigns",
-    "reason": "Needs an admitted campaign and its fixture inventory.",
-    "covered_by": "Explicit QA cases runs.",
-    "suites": ["test:qa:cases", "test:qa:cases:cloud"]
+    "name": "Hosted Edge smoke alias and QA cases",
+    "reason": "Uses the disposable backend restored by the hosted database job.",
+    "covered_by": "Database pgTAP in .github/workflows/public-ci.yml.",
+    "suites": ["test:edge-smoke:cloud", "test:qa:cases", "test:qa:cases:cloud"]
   },
   {
     "name": "Cloud print benchmark",

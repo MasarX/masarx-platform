@@ -151,6 +151,7 @@ describe("FieldOps V2 driver screens in Arabic (#302)", () => {
     const view = renderArabic(React.createElement(MobileV2MoreScreen, {
       theme,
       locale: LOCALE,
+      timeZone: null,
       activeThemeKey: "hivis",
       availableThemeKeys: ["light", "dark", "hivis"],
       onSelectTheme: noop,

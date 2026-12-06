@@ -147,11 +147,14 @@ export function MobileV2ReceiveSheet(
               Scanned
             </Text>
             <Text
+              // @ts-expect-error — `dir` is a valid RN-Web Text prop.
+              dir="ltr"
               style={{
                 fontSize: 24,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                 fontFamily: MOBILE_V2_FONT_MONO,
                 color: theme.ink,
+                writingDirection: "ltr",
               }}
             >
               {props.scannedCount}
