@@ -71,7 +71,8 @@ const MUST_RESOLVE = /^(?:react|react-native|@masarx\/.+)$/;
 // The first test asserts a budget of at most twice the hosted build time, capped at 180 s.
 // A hosted build at or above 60 s moves the guard to the FieldOps typecheck step.
 // Synchronous build budget ruling: https://github.com/MasarX/masarx-platform/pull/1817#issuecomment-7410419013
-const BUILD_BUDGET_MS = 160_000;
+// Measured hosted build N = 5287 ms in run 47626986321 (artifact 15978366783); min(2 * 5287, 180_000) = 10_574 ms.
+const BUILD_BUDGET_MS = 10_574;
 const BUILD_LIMIT_MS = 60_000;
 
 // #1806 moves these to the display locale with the catalog number functions.
@@ -93,7 +94,6 @@ const PENDING: Readonly<Record<string, { readonly max: number; readonly item: st
   "src/mobile-outbox-aging.ts": { max: 6, item: "#1191 outbox banners and relative ages" },
   "src/mobile-shell-surface-helpers.ts": { max: 5, item: "#1191 money, value, ETA and priority labels" },
   "src/mobile-ui-event-log.ts": { max: 1, item: "guard limit: machine event type returned by exported firstMobileUiEventType (#1850)" },
-  "src/mobile-v2-connectivity.ts": { max: 1, item: "#1191 cash drop outbox amount label" },
   "src/mobile-v2-driver-signup.ts": { max: 1, item: "#1191 signup error fallback text" },
   "src/mobile-v2-loader-scan-input.ts": { max: 1, item: "#1191 loader scan time" },
   "src/mobile-v2-loader-submit-control.ts": { max: 2, item: "#1191 loader submit and confirmation counts" },
@@ -103,7 +103,7 @@ const PENDING: Readonly<Record<string, { readonly max: number; readonly item: st
   "src/mobile-v2-rpc-hooks.ts": { max: 5, item: "#1191 scan-out labels" },
   "src/mobile-v2-tasks-types.ts": { max: 2, item: "#1191 task meta counts" },
   "src/mobile-wallet.ts": { max: 1, item: "#1806 wallet balance amounts shown at App.tsx:8670-8673" },
-  "src/mobile-v2-preview-screen.tsx": { max: 52, item: "#1760 header subtitles (24), #1191 English toasts, cards, outbox lines, handoff quantity, cleaning cadence and earnings statement (24), #1653 clock (4)" },
+  "src/mobile-v2-preview-screen.tsx": { max: 53, item: "#1760 header subtitles (24), #1191 English toasts, cards, outbox lines, handoff quantity, cleaning cadence and earnings statement (24), #1653 clock (4), #1850 machine osVersion payload (1)" },
   "src/mobile-v2-stop-screen.tsx": { max: 1, item: "#1758 action readback count, pinned in Latin by a trunk test" },
   "src/mobile-status-announcement.tsx": { max: 1, item: "#1191 iOS status text assembled from numeric children" },
   "src/mobile-v2-cash-drop-screen.tsx": { max: 1, item: "#1653 device-locale time" },
