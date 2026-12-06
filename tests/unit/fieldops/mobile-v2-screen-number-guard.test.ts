@@ -13,12 +13,17 @@
 // - The first key argument to Map/Set methods and arguments or returns of
 //   named storage, cache and URL builders (KEY_BUILDER).
 // - Comparisons, !, if and ternary conditions, and the in operator.
-// - Local object property assignments, local initializers and non-exported
-//   function returns when all receiver reads, uses or direct calls lead to
-//   exempt sinks within three trace steps. An exported function's return is
-//   not followed to its call sites.
-// - Object literals returned as JsonRecord, optionally with null or undefined.
-//   A `JsonRecord` property is treated as payload; a read of it that is later shown is not followed (#1850).
+// - Local object property assignments (dot and bracket), local initializers,
+//   function returns (local and exported across files, with cycle detection;
+//   exported returns must reach at least one cross-file caller, so uncalled
+//   or same-file-only exports fail closed), known function arguments, React
+//   useState/useCallback flows and JSX component props when all tracked
+//   property reads, uses or direct calls lead to exempt sinks (including
+//   .rpc() and outbox .enqueue() transport calls, and Object.freeze /
+//   JSON.stringify / attestRpc pass-throughs).
+// - Property reads on JsonRecord and plain objects are followed to their
+//   actual use; a read that reaches display produces a guard hit, while
+//   machine-only reads and unrelated properties are exempt (#1850).
 // - CSS custom-property pairs, SVG paths (one command head, at least two
 //   substitutions, a whitespace or comma separator and path-only literals),
 //   and <svg>/<path> markup without <text>.
@@ -49,9 +54,13 @@ const SVG_PATH_START = /^[MmLlHhVvCcSsQqTtAaZz]\s*$/;
 const SVG_PATH_TEXT = /^[\sMmLlHhVvCcSsQqTtAaZz0-9.,-]*$/;
 const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/;
 const TRACE_LIMIT = 3;
+const CALL_TRACE_LIMIT = 12;
 // Storage, cache and URL builders the repo names; a call's argument or a builder's result is a key, never shown.
 const KEY_BUILDER = /^(?:URL|fetch|getItem|setItem|removeItem|build\w*(?:Url|Path|StorageKey)|\w*CacheKey)$/;
 const LOG_SINK = /^log[A-Z]\w*$|Breadcrumb$/;
+const RPC_SINK = /^(?:rpc|enqueue)$/;
+const REACT_HOOK_DEPS = /^(?:useCallback|useMemo|useEffect|useLayoutEffect)$/;
+const OBJECT_COERCE = /^(?:toString|valueOf|toJSON)$/;
 const COLLECTION = /^(?:Readonly)?(?:Weak)?(?:Map|Set)$/;
 const COLLECTION_KEY_METHOD = /^(?:get|set|has|delete|add)$/;
 const NUMBER_TO_TEXT = /^(?:toString|toFixed|toPrecision)$/;
@@ -93,17 +102,15 @@ const PENDING: Readonly<Record<string, { readonly max: number; readonly item: st
   "src/mobile-lookup-labels.ts": { max: 1, item: "#1191 numeric lookup labels" },
   "src/mobile-outbox-aging.ts": { max: 3, item: "#1191 outbox banners" },
   "src/mobile-shell-surface-helpers.ts": { max: 5, item: "#1191 money, value, ETA and priority labels" },
-  "src/mobile-ui-event-log.ts": { max: 1, item: "guard limit: machine event type returned by exported firstMobileUiEventType (#1850)" },
   "src/mobile-v2-driver-signup.ts": { max: 1, item: "#1191 signup error fallback text" },
   "src/mobile-v2-loader-scan-input.ts": { max: 1, item: "#1191 loader scan time" },
-  "src/mobile-v2-loader-submit-control.ts": { max: 2, item: "#1191 loader submit and confirmation counts" },
   "src/mobile-v2-ops-helpers.ts": { max: 3, item: "#1191 distance and speed labels" },
   "src/mobile-v2-reschedule-policy.ts": { max: 2, item: "#1191 reschedule labels" },
   "src/mobile-v2-route-map-location.ts": { max: 9, item: "#1758 route stop sequences, coordinates and accuracy" },
   "src/mobile-v2-rpc-hooks.ts": { max: 5, item: "#1191 scan-out labels" },
   "src/mobile-v2-tasks-types.ts": { max: 2, item: "#1191 task meta counts" },
   "src/mobile-wallet.ts": { max: 1, item: "#1806 wallet balance amounts shown at App.tsx:8670-8673" },
-  "src/mobile-v2-preview-screen.tsx": { max: 51, item: "#1760 header subtitles (22), #1191 English toasts, cards, outbox lines, handoff quantity, cleaning cadence and earnings statement (24), #1653 clock (4), #1850 machine osVersion payload (1)" },
+  "src/mobile-v2-preview-screen.tsx": { max: 50, item: "#1760 header subtitles (22), #1191 English toasts, cards, outbox lines, handoff quantity, cleaning cadence and earnings statement (24), #1653 clock (4)" },
   "src/mobile-v2-stop-screen.tsx": { max: 1, item: "#1758 action readback count, pinned in Latin by a trunk test" },
   "src/mobile-status-announcement.tsx": { max: 1, item: "#1191 iOS status text assembled from numeric children" },
   "src/mobile-v2-cash-drop-screen.tsx": { max: 1, item: "#1653 device-locale time" },
@@ -181,12 +188,31 @@ function propertyName(name: ts.PropertyName | ts.JsxAttributeName): string {
   return ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : name.getText();
 }
 
+function isUseCallbackWrapper(node: ts.Node, child: ts.Node): boolean {
+  if (!ts.isCallExpression(node) || node.arguments[0] !== child) return false;
+  const callee = node.expression;
+  const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
+  return name === "useCallback";
+}
+
+function isHookDependencyRef(node: ts.Node): boolean {
+  const array = node.parent;
+  if (!ts.isArrayLiteralExpression(array)) return false;
+  const call = array.parent;
+  if (!ts.isCallExpression(call) || call.arguments[1] !== array) return false;
+  const callee = call.expression;
+  const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
+  return REACT_HOOK_DEPS.test(name);
+}
+
 // The call that receives a function's result: a callback's call or an immediate call.
-function callOf(fn: ts.Node): ts.CallExpression | undefined {
+function callOf(fn: ts.Node): { readonly call: ts.CallExpression; readonly immediate: boolean } | undefined {
   let outer = fn;
   while (ts.isParenthesizedExpression(outer.parent)) outer = outer.parent;
   const call = outer.parent;
-  return ts.isCallExpression(call) && (call.expression === outer || call.arguments.some((argument) => argument === outer)) ? call : undefined;
+  if (!ts.isCallExpression(call) || isUseCallbackWrapper(call, outer)) return undefined;
+  if (call.expression === outer) return { call, immediate: true };
+  return call.arguments.some((argument) => argument === outer) ? { call, immediate: false } : undefined;
 }
 
 function isCssValue(array: ts.ArrayLiteralExpression, child: ts.Node): boolean {
@@ -218,48 +244,240 @@ function returningFunction(child: ts.Node, parent: ts.Node): ts.SignatureDeclara
   return ts.isReturnStatement(parent) ? ts.findAncestor(parent, ts.isFunctionLike) : undefined;
 }
 
+function isPassThroughCall(call: ts.CallExpression, child: ts.Node): "preserve" | "clear" | undefined {
+  const callee = call.expression;
+  if (ts.isIdentifier(callee) && callee.text === "encodeURIComponent" && call.arguments[0] === child) return "clear";
+  if (ts.isPropertyAccessExpression(callee)) {
+    if (ts.isIdentifier(callee.expression) && callee.expression.text === "Object"
+      && callee.name.text === "freeze" && call.arguments[0] === child) return "preserve";
+    if (ts.isIdentifier(callee.expression) && callee.expression.text === "JSON"
+      && callee.name.text === "stringify" && call.arguments[0] === child) return "clear";
+    if (callee.name.text === "attestRpc" && call.arguments[1] === child) return "preserve";
+  }
+  return undefined;
+}
+
 // Follow converted text out through expressions that pass it on (ternary branches,
-// `??`, `||`, `&&`, `+`, templates, arrays, spreads, objects, method chains such
-// as `.join()`, callbacks and immediately called functions) to where it goes.
-function climb(node: ts.Node): readonly [ts.Node, ts.Node] {
+// `??`, `||`, `&&`, `+`, await, templates, arrays, spreads, objects, pass-through
+// wrappers, method chains such as `.join()`, callbacks and immediately called
+// functions) while tracking the property path inside plain objects / JsonRecords.
+function climb(node: ts.Node, initialPath: readonly string[] = []): {
+  readonly child: ts.Node;
+  readonly parent: ts.Node;
+  readonly path: readonly string[];
+} {
   let child: ts.Node = node;
   let parent = node.parent;
+  let path = initialPath;
   for (;;) {
-    if (ts.isParenthesizedExpression(parent) || ts.isTemplateSpan(parent)
-      || (ts.isTemplateExpression(parent) && !stopsAtTemplate(parent))
-      || (ts.isTaggedTemplateExpression(parent) && parent.template === child)
-      || (ts.isArrayLiteralExpression(parent) && !isCssValue(parent, child))
-      || ts.isSpreadElement(parent) || ts.isObjectLiteralExpression(parent)
-      || ts.isAsExpression(parent) || ts.isNonNullExpression(parent)
-      || (ts.isPropertyAssignment(parent) && !ID_NAME.test(propertyName(parent.name)))
-      || (ts.isShorthandPropertyAssignment(parent) && parent.name === child && !ID_NAME.test(parent.name.text))
-      || (ts.isConditionalExpression(parent) && parent.condition !== child)
-      || (ts.isCallExpression(parent) && ts.isIdentifier(parent.expression) && parent.expression.text === "encodeURIComponent"
-        && parent.arguments[0] === child)
-      || (ts.isBinaryExpression(parent) && PASS_THROUGH.has(parent.operatorToken.kind))) {
+    if (ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent) || ts.isNonNullExpression(parent)
+      || ts.isSatisfiesExpression(parent) || ts.isAwaitExpression(parent)
+      || ts.isSpreadAssignment(parent) || ts.isObjectLiteralExpression(parent)
+      || (ts.isConditionalExpression(parent) && parent.condition !== child)) {
       [child, parent] = [parent, parent.parent];
       continue;
     }
-    if (ts.isPropertyAccessExpression(parent) && parent.expression === child && ts.isCallExpression(parent.parent)
-      && parent.parent.expression === parent) {
+    if (ts.isBinaryExpression(parent) && PASS_THROUGH.has(parent.operatorToken.kind)) {
+      if (parent.operatorToken.kind === ts.SyntaxKind.PlusToken) path = [];
+      [child, parent] = [parent, parent.parent];
+      continue;
+    }
+    if (ts.isPropertyAssignment(parent) && parent.initializer === child) {
+      const isDynamic = ts.isComputedPropertyName(parent.name) && !ts.isStringLiteralLike(parent.name.expression);
+      const name = isDynamic ? undefined : propertyName(parent.name);
+      if (name !== undefined && ID_NAME.test(name)) return { child, parent, path };
+      path = name !== undefined ? [name, ...path] : [];
+      [child, parent] = [parent, parent.parent];
+      continue;
+    }
+    if (ts.isShorthandPropertyAssignment(parent) && parent.name === child) {
+      if (ID_NAME.test(parent.name.text)) return { child, parent, path };
+      path = [parent.name.text, ...path];
+      [child, parent] = [parent, parent.parent];
+      continue;
+    }
+    if (ts.isTemplateSpan(parent)
+      || (ts.isTemplateExpression(parent) && !stopsAtTemplate(parent))
+      || (ts.isTaggedTemplateExpression(parent) && parent.template === child)
+      || (ts.isArrayLiteralExpression(parent) && !isCssValue(parent, child))
+      || ts.isSpreadElement(parent)) {
+      path = [];
+      [child, parent] = [parent, parent.parent];
+      continue;
+    }
+    if (ts.isCallExpression(parent)) {
+      const passThrough = isPassThroughCall(parent, child);
+      if (passThrough !== undefined) {
+        if (passThrough === "clear") path = [];
+        [child, parent] = [parent, parent.parent];
+        continue;
+      }
+    }
+    if (path.length === 0 && ts.isPropertyAccessExpression(parent) && parent.expression === child
+      && ts.isCallExpression(parent.parent) && parent.parent.expression === parent) {
       [child, parent] = [parent.parent, parent.parent.parent];
       continue;
     }
     const fn = returningFunction(child, parent);
-    const call = fn === undefined ? undefined : callOf(fn);
-    if (call === undefined) return [child, parent];
-    [child, parent] = [call, call.parent];
+    const received = fn === undefined ? undefined : callOf(fn);
+    if (received === undefined) return { child, parent, path };
+    if (!received.immediate) path = [];
+    [child, parent] = [received.call, received.call.parent];
   }
 }
 
 function functionBinding(fn: ts.SignatureDeclaration): ts.Identifier | undefined {
   if (ts.isFunctionDeclaration(fn)) return fn.name;
-  return ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name) ? fn.parent.name : undefined;
+  let holder: ts.Node = fn;
+  while (ts.isParenthesizedExpression(holder.parent)) holder = holder.parent;
+  if (isUseCallbackWrapper(holder.parent, holder)) holder = holder.parent;
+  return ts.isVariableDeclaration(holder.parent) && ts.isIdentifier(holder.parent.name) ? holder.parent.name : undefined;
+}
+
+function resolveSymbol(checker: ts.TypeChecker, symbol: ts.Symbol | undefined): ts.Symbol | undefined {
+  let current = symbol;
+  const seen = new Set<ts.Symbol>();
+  while (current !== undefined && (current.flags & ts.SymbolFlags.Alias) !== 0 && !seen.has(current)) {
+    seen.add(current);
+    current = checker.getAliasedSymbol(current);
+  }
+  return current;
+}
+
+function isExportedSymbol(checker: ts.TypeChecker, file: ts.SourceFile, symbol: ts.Symbol): boolean {
+  const fileSymbol = checker.getSymbolAtLocation(file);
+  if (fileSymbol === undefined) return false;
+  return checker.getExportsOfModule(fileSymbol).some((exported) => resolveSymbol(checker, exported) === symbol);
+}
+
+interface ProgramIndex {
+  readonly importersByFile: ReadonlyMap<string, ReadonlySet<ts.SourceFile>>;
+  readonly exportedUses: Map<ts.Symbol, readonly ts.Node[]>;
+}
+
+const programIndexes = new WeakMap<ts.Program, ProgramIndex>();
+
+function getProgramIndex(program: ts.Program, checker: ts.TypeChecker): ProgramIndex {
+  const cached = programIndexes.get(program);
+  if (cached !== undefined) return cached;
+  const importersByFile = new Map<string, Set<ts.SourceFile>>();
+  for (const sf of program.getSourceFiles()) {
+    if (sf.isDeclarationFile) continue;
+    for (const statement of sf.statements) {
+      if ((!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement))
+        || statement.moduleSpecifier === undefined || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+      const modSymbol = checker.getSymbolAtLocation(statement.moduleSpecifier);
+      const target = modSymbol?.valueDeclaration ?? modSymbol?.declarations?.[0];
+      if (target !== undefined && ts.isSourceFile(target) && !target.isDeclarationFile) {
+        let importers = importersByFile.get(target.fileName);
+        if (importers === undefined) {
+          importers = new Set<ts.SourceFile>();
+          importersByFile.set(target.fileName, importers);
+        }
+        importers.add(sf);
+      }
+    }
+  }
+  const created: ProgramIndex = { importersByFile, exportedUses: new Map() };
+  programIndexes.set(program, created);
+  return created;
+}
+
+function importingFiles(index: ProgramIndex, declFile: ts.SourceFile): readonly ts.SourceFile[] {
+  const visited = new Set<ts.SourceFile>([declFile]);
+  const queue: ts.SourceFile[] = [declFile];
+  for (let i = 0; i < queue.length; i++) {
+    const current = queue[i];
+    if (current === undefined) continue;
+    const importers = index.importersByFile.get(current.fileName);
+    if (importers === undefined) continue;
+    for (const importer of importers) {
+      if (!visited.has(importer)) {
+        visited.add(importer);
+        queue.push(importer);
+      }
+    }
+  }
+  return queue;
+}
+
+function localNamesForSymbol(
+  checker: ts.TypeChecker,
+  sf: ts.SourceFile,
+  symbol: ts.Symbol,
+  bindingName: string,
+): ReadonlySet<string> {
+  const names = new Set<string>([bindingName, symbol.name]);
+  for (const statement of sf.statements) {
+    if (!ts.isImportDeclaration(statement) || statement.importClause === undefined) continue;
+    const clause = statement.importClause;
+    if (clause.name !== undefined && resolveSymbol(checker, checker.getSymbolAtLocation(clause.name)) === symbol) {
+      names.add(clause.name.text);
+    }
+    const bindings = clause.namedBindings;
+    if (bindings !== undefined && ts.isNamedImports(bindings)) {
+      for (const element of bindings.elements) {
+        if (resolveSymbol(checker, checker.getSymbolAtLocation(element.name)) === symbol) {
+          names.add(element.name.text);
+        }
+      }
+    } else if (bindings !== undefined && ts.isNamespaceImport(bindings) && ts.isStringLiteral(statement.moduleSpecifier)) {
+      const modSymbol = checker.getSymbolAtLocation(statement.moduleSpecifier);
+      if (modSymbol !== undefined) {
+        for (const exported of checker.getExportsOfModule(modSymbol)) {
+          if (resolveSymbol(checker, exported) === symbol) names.add(exported.name);
+        }
+      }
+    }
+  }
+  return names;
+}
+
+function crossFileUses(
+  program: ts.Program,
+  checker: ts.TypeChecker,
+  binding: ts.Identifier,
+  symbol: ts.Symbol,
+): readonly ts.Node[] {
+  const index = getProgramIndex(program, checker);
+  const cached = index.exportedUses.get(symbol);
+  if (cached !== undefined) return cached;
+  const uses: ts.Node[] = [];
+  for (const sf of importingFiles(index, binding.getSourceFile())) {
+    const names = localNamesForSymbol(checker, sf, symbol, binding.text);
+    const visit = (node: ts.Node): void => {
+      if (ts.isIdentifier(node) && node !== binding && names.has(node.text)) {
+        const parent = node.parent;
+        const isSkippedSyntax = ts.isImportSpecifier(parent)
+          || ts.isImportClause(parent)
+          || ts.isNamespaceImport(parent)
+          || ts.isExportSpecifier(parent)
+          || (ts.isExportAssignment(parent) && parent.expression === node)
+          || (ts.isFunctionDeclaration(parent) && parent.name === node)
+          || ts.findAncestor(node, ts.isTypeNode) !== undefined;
+        if (!isSkippedSyntax) {
+          const rawSym = ts.isShorthandPropertyAssignment(parent) && parent.name === node
+            ? checker.getShorthandAssignmentValueSymbol(parent)
+            : checker.getSymbolAtLocation(node);
+          if (resolveSymbol(checker, rawSym) === symbol) {
+            uses.push(ts.isPropertyAccessExpression(parent) && parent.name === node ? parent : node);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+  index.exportedUses.set(symbol, uses);
+  return uses;
 }
 
 function references(checker: ts.TypeChecker, name: ts.Identifier): ts.Identifier[] {
   const symbol = checker.getSymbolAtLocation(name);
-  const scope = ts.findAncestor(name.parent, (node) => ts.isBlock(node) || ts.isSourceFile(node))!;
+  const param = ts.findAncestor(name.parent, ts.isParameter);
+  const scope = param !== undefined
+    ? param.parent
+    : ts.findAncestor(name.parent, (node) => ts.isBlock(node) || ts.isSourceFile(node))!;
   const uses: ts.Identifier[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && node !== name && node.text === name.text && (checker.getSymbolAtLocation(node) === symbol
@@ -273,12 +491,62 @@ function references(checker: ts.TypeChecker, name: ts.Identifier): ts.Identifier
   return uses;
 }
 
-function declaresJsonRecord(type: ts.TypeNode): boolean {
-  const parts = (ts.isUnionTypeNode(type) ? type.types : [type]).filter((part) =>
-    part.kind !== ts.SyntaxKind.UndefinedKeyword
-    && !(ts.isLiteralTypeNode(part) && part.literal.kind === ts.SyntaxKind.NullKeyword));
-  return parts.length > 0 && parts.every((part) =>
-    ts.isTypeReferenceNode(part) && ts.isIdentifier(part.typeName) && part.typeName.text === "JsonRecord");
+function isArrayOrTuple(checker: ts.TypeChecker, node: ts.Node): boolean {
+  const parts = valueParts(checker.getTypeAtLocation(node));
+  return parts.length > 0 && parts.every((part) => checker.isArrayType(part) || checker.isTupleType(part));
+}
+
+function unwrapCallable(node: ts.Expression): ts.SignatureDeclaration | undefined {
+  let current: ts.Expression = node;
+  for (;;) {
+    if (ts.isParenthesizedExpression(current) || ts.isAsExpression(current) || ts.isNonNullExpression(current)) {
+      current = current.expression;
+      continue;
+    }
+    if (ts.isCallExpression(current)) {
+      const callee = current.expression;
+      const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
+      const first = current.arguments[0];
+      if (first !== undefined && (name === "useCallback" || name === "memo" || name === "forwardRef")) {
+        current = first;
+        continue;
+      }
+    }
+    break;
+  }
+  return (ts.isFunctionExpression(current) || ts.isArrowFunction(current)) && current.body !== undefined
+    ? current
+    : undefined;
+}
+
+function resolveCallable(checker: ts.TypeChecker, expression: ts.Node): ts.SignatureDeclaration | undefined {
+  const symbol = resolveSymbol(checker, checker.getSymbolAtLocation(expression));
+  if (symbol === undefined) return undefined;
+  for (const declaration of symbol.declarations ?? []) {
+    if (declaration.getSourceFile().isDeclarationFile) continue;
+    if (ts.isFunctionDeclaration(declaration) && declaration.body !== undefined) return declaration;
+    if (ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) {
+      const fn = unwrapCallable(declaration.initializer);
+      if (fn !== undefined) return fn;
+    }
+  }
+  return undefined;
+}
+
+function resolveStateSetterBinding(checker: ts.TypeChecker, callee: ts.Identifier): ts.Identifier | undefined {
+  const declaration = checker.getSymbolAtLocation(callee)?.valueDeclaration;
+  if (declaration === undefined || !ts.isBindingElement(declaration) || !ts.isIdentifier(declaration.name)) return undefined;
+  const pattern = declaration.parent;
+  if (!ts.isArrayBindingPattern(pattern) || pattern.elements[1] !== declaration) return undefined;
+  const stateElement = pattern.elements[0];
+  if (stateElement === undefined || !ts.isBindingElement(stateElement) || !ts.isIdentifier(stateElement.name)) return undefined;
+  const variable = pattern.parent;
+  if (!ts.isVariableDeclaration(variable) || variable.initializer === undefined || !ts.isCallExpression(variable.initializer)) {
+    return undefined;
+  }
+  const hook = variable.initializer.expression;
+  const hookName = ts.isIdentifier(hook) ? hook.text : ts.isPropertyAccessExpression(hook) ? hook.name.text : "";
+  return hookName === "useState" ? stateElement.name : undefined;
 }
 
 function isSvgCoordinate(checker: ts.TypeChecker, attribute: ts.JsxAttribute, name: string): boolean {
@@ -291,74 +559,305 @@ function isSvgCoordinate(checker: ts.TypeChecker, attribute: ts.JsxAttribute, na
   }) ?? false;
 }
 
+type TraceResult = "exempt" | "cycle" | "unsafe";
+
+interface CallFrame {
+  readonly fn: ts.SignatureDeclaration;
+  readonly call: ts.CallExpression;
+}
+
+interface TraceState {
+  readonly program: ts.Program;
+  readonly checker: ts.TypeChecker;
+  readonly localDepth: number;
+  readonly callDepth: number;
+  readonly path: readonly string[];
+  readonly active: ReadonlySet<string>;
+  readonly frames: readonly CallFrame[];
+  readonly escapedFiles?: Set<string>;
+}
+
+function combineResults(results: readonly TraceResult[]): TraceResult {
+  if (results.length === 0 || results.some((result) => result === "unsafe")) return "unsafe";
+  return results.some((result) => result === "exempt") ? "exempt" : "cycle";
+}
+
+function traceBinding(
+  state: TraceState,
+  binding: ts.Identifier,
+  path: readonly string[],
+  isLocal: boolean,
+): TraceResult {
+  if (isLocal && state.localDepth >= TRACE_LIMIT) return "unsafe";
+  if (!isLocal && state.callDepth >= CALL_TRACE_LIMIT) return "unsafe";
+  const key = `var:${binding.getSourceFile().fileName}:${binding.pos}:${path.join(".")}`;
+  if (state.active.has(key)) return "cycle";
+  const nextActive = new Set(state.active);
+  nextActive.add(key);
+  const uses = references(state.checker, binding);
+  return combineResults(uses.map((use) =>
+    traceExempt({
+      ...state,
+      localDepth: isLocal ? state.localDepth + 1 : 0,
+      callDepth: isLocal ? state.callDepth : state.callDepth + 1,
+      path,
+      active: nextActive,
+    }, use)));
+}
+
+function traceObjectBindingPattern(
+  state: TraceState,
+  pattern: ts.ObjectBindingPattern,
+  path: readonly string[],
+  isLocal: boolean,
+): TraceResult {
+  const head = path[0];
+  const results: TraceResult[] = [];
+  const excluded = new Set<string>();
+  for (const element of pattern.elements) {
+    if (element.dotDotDotToken !== undefined) {
+      if (head !== undefined && excluded.has(head)) continue;
+      if (!ts.isIdentifier(element.name)) return "unsafe";
+      results.push(traceBinding(state, element.name, path, isLocal));
+      continue;
+    }
+    const key = element.propertyName !== undefined
+      ? (ts.isComputedPropertyName(element.propertyName) && !ts.isStringLiteralLike(element.propertyName.expression)
+        ? undefined
+        : propertyName(element.propertyName))
+      : ts.isIdentifier(element.name) ? element.name.text : undefined;
+    if (key !== undefined) excluded.add(key);
+    if (head !== undefined && key !== undefined && key !== head) continue;
+    const nextPath = head !== undefined && key === head ? path.slice(1) : [];
+    if (ts.isIdentifier(element.name)) {
+      if (ID_NAME.test(element.name.text)) {
+        results.push("exempt");
+      } else {
+        results.push(traceBinding(state, element.name, nextPath, isLocal));
+      }
+    } else if (ts.isObjectBindingPattern(element.name)) {
+      results.push(traceObjectBindingPattern(state, element.name, nextPath, isLocal));
+    } else {
+      return "unsafe";
+    }
+  }
+  if (head !== undefined && results.length === 0) return "exempt";
+  return combineResults(results);
+}
+
+function traceParameter(
+  state: TraceState,
+  fn: ts.SignatureDeclaration,
+  argIndex: number,
+  path: readonly string[],
+  call: ts.CallExpression | undefined,
+): TraceResult {
+  if (state.callDepth >= CALL_TRACE_LIMIT) return "unsafe";
+  const param = fn.parameters[argIndex];
+  if (param === undefined || param.dotDotDotToken !== undefined) return "unsafe";
+  const nextFrames = call !== undefined ? [...state.frames, { fn, call }] : state.frames;
+  const nextState: TraceState = { ...state, frames: nextFrames };
+  if (ts.isIdentifier(param.name)) {
+    return traceBinding(nextState, param.name, path, false);
+  }
+  if (ts.isObjectBindingPattern(param.name)) {
+    return traceObjectBindingPattern(nextState, param.name, path, false);
+  }
+  return "unsafe";
+}
+
 // Identifier conversions and other non-display uses.
-function isExempt(checker: ts.TypeChecker, node: ts.Node, depth = 0): boolean {
-  const [child, parent] = climb(node);
+function traceExempt(state: TraceState, node: ts.Node): TraceResult {
+  state.escapedFiles?.add(node.getSourceFile().fileName);
+  const { program, checker, localDepth, callDepth, active, frames } = state;
+  const { child, parent, path } = climb(node, state.path);
   const owner = ts.isJsxExpression(parent) ? parent.parent : parent;
+  const head = path[0];
+
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === child) {
+    const prop = parent.name.text;
+    const isMethodCall = ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+    if (head !== undefined) {
+      if (isMethodCall) return traceExempt({ ...state, path: [] }, parent.parent);
+      if (prop === head) return traceExempt({ ...state, path: path.slice(1) }, parent);
+      if (OBJECT_COERCE.test(prop)) return traceExempt({ ...state, path: [] }, parent);
+      return "exempt";
+    }
+    if (prop === "length" && !isMethodCall && isArrayOrTuple(checker, child)) return "exempt";
+    if (!isMethodCall) return traceExempt({ ...state, path: [] }, parent);
+  }
+  if (ts.isElementAccessExpression(parent) && parent.expression === child) {
+    if (head !== undefined && ts.isStringLiteralLike(parent.argumentExpression)) {
+      const prop = parent.argumentExpression.text;
+      if (prop === head) return traceExempt({ ...state, path: path.slice(1) }, parent);
+      if (OBJECT_COERCE.test(prop)) return traceExempt({ ...state, path: [] }, parent);
+      return "exempt";
+    }
+    return traceExempt({ ...state, path: [] }, parent);
+  }
   if (ts.isJsxAttribute(owner)) {
     const name = propertyName(owner.name);
-    return ID_NAME.test(name) || GEOMETRY_ATTRIBUTE.test(name) || isSvgCoordinate(checker, owner, name);
+    if (ID_NAME.test(name) || GEOMETRY_ATTRIBUTE.test(name) || isSvgCoordinate(checker, owner, name)) return "exempt";
+    if (callDepth < CALL_TRACE_LIMIT) {
+      const component = resolveCallable(checker, owner.parent.parent.tagName);
+      if (component !== undefined) return traceParameter(state, component, 0, [name, ...path], undefined);
+    }
+    return "unsafe";
   }
-  if (ts.isTemplateExpression(owner)) return !isUrlMessage(owner, child);
-  if (ts.isArrayLiteralExpression(owner) || ts.isPropertyAssignment(owner) || ts.isShorthandPropertyAssignment(owner)) return true;
-  if (ts.isIfStatement(owner) && owner.expression === child) return true;
-  if (ts.isConditionalExpression(owner) && owner.condition === child) return true;
-  if (ts.isPrefixUnaryExpression(owner) && owner.operator === ts.SyntaxKind.ExclamationToken) return true;
+  if (ts.isTemplateExpression(owner)) return !isUrlMessage(owner, child) ? "exempt" : "unsafe";
+  if (ts.isArrayLiteralExpression(owner) || ts.isPropertyAssignment(owner) || ts.isShorthandPropertyAssignment(owner)) {
+    return "exempt";
+  }
+  if (ts.isIfStatement(owner) && owner.expression === child) return "exempt";
+  if (ts.isConditionalExpression(owner) && owner.condition === child) return "exempt";
+  if (ts.isPrefixUnaryExpression(owner) && owner.operator === ts.SyntaxKind.ExclamationToken) return "exempt";
   if (ts.isBinaryExpression(owner)) {
-    if (COMPARISON.has(owner.operatorToken.kind) || owner.operatorToken.kind === ts.SyntaxKind.InKeyword) return true;
-    if (owner.operatorToken.kind !== ts.SyntaxKind.EqualsToken || owner.right !== child) return false;
+    if (COMPARISON.has(owner.operatorToken.kind) || owner.operatorToken.kind === ts.SyntaxKind.InKeyword) return "exempt";
+    if (owner.operatorToken.kind !== ts.SyntaxKind.EqualsToken || owner.right !== child) return "unsafe";
     const target = owner.left;
     const name = ts.isPropertyAccessExpression(target) ? target.name
       : ts.isElementAccessExpression(target) && ts.isStringLiteralLike(target.argumentExpression) ? target.argumentExpression
       : ts.isIdentifier(target) ? target : undefined;
-    if (name !== undefined && ID_NAME.test(name.text)) return true;
-    if (depth >= TRACE_LIMIT || !ts.isPropertyAccessExpression(target) || !ts.isIdentifier(target.expression)) return false;
-    const receiver = target.expression;
+    if (name !== undefined && ID_NAME.test(name.text)) return "exempt";
+    if (localDepth >= TRACE_LIMIT) return "unsafe";
+    let receiver: ts.Identifier | undefined;
+    let nextPath: readonly string[] = path;
+    if (ts.isPropertyAccessExpression(target) && ts.isIdentifier(target.expression)) {
+      receiver = target.expression;
+      nextPath = [target.name.text, ...path];
+    } else if (ts.isElementAccessExpression(target) && ts.isIdentifier(target.expression)) {
+      receiver = target.expression;
+      nextPath = ts.isStringLiteralLike(target.argumentExpression)
+        ? [target.argumentExpression.text, ...path]
+        : [];
+    }
+    if (receiver === undefined) return "unsafe";
     const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
-    if (binding === undefined || !ts.isVariableDeclaration(binding) || !ts.isIdentifier(binding.name)) return false;
+    if (binding === undefined || !ts.isVariableDeclaration(binding) || !ts.isIdentifier(binding.name)) return "unsafe";
+    const key = `var:${binding.name.getSourceFile().fileName}:${binding.name.pos}:${nextPath.join(".")}`;
+    if (active.has(key)) return "cycle";
+    const nextActive = new Set(active);
+    nextActive.add(key);
     const reads = references(checker, binding.name).filter((use) => use !== receiver);
-    return reads.length > 0 && reads.every((use) => isExempt(checker, use, depth + 1));
+    return combineResults(reads.map((use) =>
+      traceExempt({ ...state, localDepth: localDepth + 1, path: nextPath, active: nextActive }, use)));
   }
   if (ts.isCallExpression(owner) || ts.isNewExpression(owner)) {
     const callee = owner.expression;
     const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
-    if (ts.isCallExpression(owner) && owner.arguments.some((argument) => argument === child)
-      && (LOG_SINK.test(name) || (ts.isPropertyAccessExpression(callee)
-        && ts.isIdentifier(callee.expression) && callee.expression.text === "console"))) return true;
-    return KEY_BUILDER.test(name) || (ts.isPropertyAccessExpression(callee) && owner.arguments?.[0] === child
-      && COLLECTION_KEY_METHOD.test(name) && COLLECTION.test(checker.getTypeAtLocation(callee.expression).getSymbol()?.name ?? ""));
+    const argIndex = owner.arguments?.findIndex((argument) => argument === child) ?? -1;
+    if (ts.isCallExpression(owner) && argIndex >= 0) {
+      if (LOG_SINK.test(name) || (ts.isPropertyAccessExpression(callee)
+        && ts.isIdentifier(callee.expression) && callee.expression.text === "console")) return "exempt";
+      if (ts.isPropertyAccessExpression(callee) && RPC_SINK.test(name)) return "exempt";
+    }
+    if (KEY_BUILDER.test(name) || (ts.isPropertyAccessExpression(callee) && argIndex === 0
+      && COLLECTION_KEY_METHOD.test(name) && COLLECTION.test(checker.getTypeAtLocation(callee.expression).getSymbol()?.name ?? ""))) {
+      return "exempt";
+    }
+    if (ts.isCallExpression(owner) && argIndex >= 0 && callDepth < CALL_TRACE_LIMIT) {
+      if (argIndex === 0 && ts.isIdentifier(callee)) {
+        const stateBinding = resolveStateSetterBinding(checker, callee);
+        if (stateBinding !== undefined) return traceBinding(state, stateBinding, path, false);
+      }
+      const target = resolveCallable(checker, callee);
+      if (target !== undefined) return traceParameter(state, target, argIndex, path, owner);
+    }
+    return "unsafe";
   }
   const fn = returningFunction(child, owner);
   if (fn !== undefined) {
-    if (fn.type !== undefined && ts.isObjectLiteralExpression(child) && declaresJsonRecord(fn.type)) return true;
     const binding = functionBinding(fn);
-    if (ts.isFunctionExpression(fn) && fn.name !== undefined && KEY_BUILDER.test(fn.name.text)) return true;
-    if (binding === undefined) return false;
-    if (KEY_BUILDER.test(binding.text)) return true;
-    const declaration = binding.parent;
-    if (depth >= TRACE_LIMIT || (!ts.isFunctionDeclaration(declaration) && !ts.isVariableDeclaration(declaration))
-      || (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0) return false;
-    const calls = references(checker, binding);
-    return calls.length > 0 && calls.every((use) => ts.isCallExpression(use.parent) && use.parent.expression === use
-      && isExempt(checker, use.parent, depth + 1));
+    if (ts.isFunctionExpression(fn) && fn.name !== undefined && KEY_BUILDER.test(fn.name.text)) return "exempt";
+    if (binding !== undefined && KEY_BUILDER.test(binding.text)) return "exempt";
+    const top = frames[frames.length - 1];
+    if (top !== undefined && top.fn === fn) {
+      if (callDepth >= CALL_TRACE_LIMIT) return "unsafe";
+      return traceExempt({
+        ...state,
+        localDepth: 0,
+        callDepth: callDepth + 1,
+        path,
+        frames: frames.slice(0, -1),
+      }, top.call);
+    }
+    if (binding === undefined || callDepth >= CALL_TRACE_LIMIT) return "unsafe";
+    const key = `fn:${fn.getSourceFile().fileName}:${fn.pos}:${path.join(".")}`;
+    if (active.has(key)) return "cycle";
+    const nextActive = new Set(active);
+    nextActive.add(key);
+    const symbol = resolveSymbol(checker, checker.getSymbolAtLocation(binding));
+    if (symbol === undefined) return "unsafe";
+    const declFile = binding.getSourceFile();
+    const exported = isExportedSymbol(checker, declFile, symbol);
+    const uses: readonly ts.Node[] = exported
+      ? crossFileUses(program, checker, binding, symbol)
+      : references(checker, binding);
+    const callSites: ts.CallExpression[] = [];
+    for (const use of uses) {
+      if (isHookDependencyRef(use)) continue;
+      if (!ts.isCallExpression(use.parent) || use.parent.expression !== use) return "unsafe";
+      callSites.push(use.parent);
+    }
+    if (callSites.length === 0) return "unsafe";
+    const localEscaped = exported ? new Set<string>() : state.escapedFiles;
+    const result = combineResults(callSites.map((call) =>
+      traceExempt({
+        ...state,
+        localDepth: 0,
+        callDepth: callDepth + 1,
+        path,
+        active: nextActive,
+        frames: [],
+        escapedFiles: localEscaped,
+      }, call)));
+    if (exported && localEscaped !== undefined) {
+      for (const fileName of localEscaped) state.escapedFiles?.add(fileName);
+      if (result === "exempt") {
+        let reachedOtherFile = false;
+        for (const fileName of localEscaped) {
+          if (fileName !== declFile.fileName) {
+            reachedOtherFile = true;
+            break;
+          }
+        }
+        if (!reachedOtherFile) return "unsafe";
+      }
+    }
+    return result;
   }
-  if (ts.isVariableDeclaration(owner) && owner.initializer === child && ts.isIdentifier(owner.name)) {
-    if (ID_NAME.test(owner.name.text)) return true;
-    // Other locals are exempt only when every use is exempt.
-    if (depth < TRACE_LIMIT) {
-      const uses = references(checker, owner.name);
-      return uses.length > 0 && uses.every((use) => isExempt(checker, use, depth + 1));
+  if (ts.isVariableDeclaration(owner) && owner.initializer === child) {
+    if (ts.isIdentifier(owner.name)) {
+      if (ID_NAME.test(owner.name.text)) return "exempt";
+      return traceBinding(state, owner.name, path, true);
+    }
+    if (ts.isObjectBindingPattern(owner.name)) {
+      if (localDepth >= TRACE_LIMIT) return "unsafe";
+      return traceObjectBindingPattern(state, owner.name, path, true);
     }
   }
-  return false;
+  return "unsafe";
 }
 
-function bareLengthNumbers(checker: ts.TypeChecker, file: ts.SourceFile): string[] {
+function isExempt(program: ts.Program, checker: ts.TypeChecker, node: ts.Node): boolean {
+  return traceExempt({
+    program,
+    checker,
+    localDepth: 0,
+    callDepth: 0,
+    path: [],
+    active: new Set(),
+    frames: [],
+  }, node) === "exempt";
+}
+
+function bareLengthNumbers(program: ts.Program, file: ts.SourceFile): string[] {
+  const checker = program.getTypeChecker();
   const hits: string[] = [];
   const visit = (node: ts.Node): void => {
     const value = ts.isJsxExpression(node) || ts.isTemplateSpan(node) ? node.expression : undefined;
     if (value !== undefined && BARE_LENGTH.test(value.getText(file))
-      && (!ts.isJsxAttribute(node.parent) || takesNode(checker, value)) && !isExempt(checker, value)) {
+      && (!ts.isJsxAttribute(node.parent) || takesNode(checker, value)) && !isExempt(program, checker, value)) {
       const line = file.getLineAndCharacterOfPosition(value.getStart(file)).line + 1;
       hits.push(`${line}: a count inserted as is`);
     }
@@ -368,7 +867,8 @@ function bareLengthNumbers(checker: ts.TypeChecker, file: ts.SourceFile): string
   return hits;
 }
 
-function typedNumbers(checker: ts.TypeChecker, file: ts.SourceFile): string[] {
+function typedNumbers(program: ts.Program, file: ts.SourceFile): string[] {
+  const checker = program.getTypeChecker();
   const hits: string[] = [];
   const convertsNumber = (value: ts.Node): boolean => canShowNumber(checker, value) || joinsNumbers(checker, value);
   const hit = (node: ts.Node, why: string): void => {
@@ -387,24 +887,24 @@ function typedNumbers(checker: ts.TypeChecker, file: ts.SourceFile): string[] {
       hit(node.expression, "a number shown as a JSX child");
     } else if (ts.isJsxExpression(node) && node.expression !== undefined && ts.isJsxAttribute(node.parent)
       && canShowNumber(checker, node.expression) && takesNode(checker, node.expression)
-      && !isExempt(checker, node.expression)) {
+      && !isExempt(program, checker, node.expression)) {
       hit(node.expression, "a number given to a prop that shows it");
-    } else if (ts.isTemplateSpan(node) && convertsNumber(node.expression) && !isExempt(checker, node)) {
+    } else if (ts.isTemplateSpan(node) && convertsNumber(node.expression) && !isExempt(program, checker, node)) {
       hit(node.expression, "a number put into text");
     } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken && !isNumber(checker, node)
-      && (canShowNumber(checker, node.left) || canShowNumber(checker, node.right)) && !isExempt(checker, node)) {
+      && (canShowNumber(checker, node.left) || canShowNumber(checker, node.right)) && !isExempt(program, checker, node)) {
       hit(node, "a number joined into text");
     } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "String"
-      && node.arguments.length === 1 && convertsNumber(node.arguments[0]!) && !isExempt(checker, node)) {
+      && node.arguments.length === 1 && convertsNumber(node.arguments[0]!) && !isExempt(program, checker, node)) {
       hit(node, "String() of a number");
     } else if (receiver !== undefined && NUMBER_TO_TEXT.test(method) && !usesRadixEncoding(method, call!.arguments?.[0])
-      && (canShowNumber(checker, receiver) || (method === "toString" && joinsNumbers(checker, receiver))) && !isExempt(checker, node)) {
+      && (canShowNumber(checker, receiver) || (method === "toString" && joinsNumbers(checker, receiver))) && !isExempt(program, checker, node)) {
       hit(node, `${method}() of a number`);
-    } else if (receiver !== undefined && method === "join" && joinsNumbers(checker, receiver) && !isExempt(checker, node)) {
+    } else if (receiver !== undefined && method === "join" && joinsNumbers(checker, receiver) && !isExempt(program, checker, node)) {
       hit(node, "join() of numbers");
     } else if (((receiver !== undefined && ((LOCALE_TEXT.test(method) && (canShowNumber(checker, receiver) || isDate(checker, receiver))
         && lacksDisplayLocale(call!.arguments?.[0])) || (DATE_TEXT.test(method) && isDate(checker, receiver))))
-      || (intl && lacksDisplayLocale(call!.arguments?.[0]) && !isMachineIntl(checker, node))) && !isExempt(checker, node)) {
+      || (intl && lacksDisplayLocale(call!.arguments?.[0]) && !isMachineIntl(checker, node))) && !isExempt(program, checker, node)) {
       hit(node, "date or number text without the display locale");
     }
     ts.forEachChild(node, visit);
@@ -634,6 +1134,15 @@ const FAILING = [
   "<Text>{`total: ${props.done} stops`}</Text>;",
   'const cachedFormat = new Intl.DateTimeFormat("en"); share(cachedFormat.format(0));',
   'const cachedParts = props.done > 0 ? null : new Intl.DateTimeFormat("en"); const badPart = cachedParts?.formatToParts(0).find((p) => p.type === "hour"); share(badPart?.value ?? "");',
+  // #1850: JsonRecord returns and property reads are followed to their actual use.
+  "function uncalledRecord(): JsonRecord { return { value: String(props.done) }; }",
+  "function shownRecord(): JsonRecord { return { value: String(props.done) }; } <Text>{shownRecord().value as string}</Text>;",
+  'function bracketRecord(): JsonRecord { return { value: String(props.done) }; } const br = bracketRecord(); share(br["value"] as string);',
+  "const dotRec: JsonRecord = {}; dotRec.note = String(props.done); <Text>{dotRec.note as string}</Text>;",
+  'const idxRec: JsonRecord = {}; idxRec["note"] = String(props.done); share(idxRec["note"] as string);',
+  "const dynRec: JsonRecord = {}; dynRec.note = String(props.done); <Text>{dynRec[props.label] as string}</Text>;",
+  "function destructuredRecord(): JsonRecord { return { note: String(props.done) }; } const { note } = destructuredRecord(); <Text>{note as string}</Text>;",
+  "share(JSON.stringify({ count: String(props.done) }));",
 ];
 const PASSING = [
   "<Text>{format(props.done)}</Text>;",
@@ -682,15 +1191,94 @@ const PASSING = [
   "props.done.toString(16);",
   'try { new Intl.DateTimeFormat("en").format(0); } catch {}',
   'function parts(): Record<string, number> { return Object.fromEntries(new Intl.DateTimeFormat("en").formatToParts(0).map((p) => [p.type, Number(p.value)])); }',
-  'function eventValue() { return String(props.done); } function event(): JsonRecord | null { const value = eventValue(); if (!value) return null; const meta: JsonRecord = {}; if (value && !("at" in meta)) meta.at = value; return { value, meta }; }',
+  'function eventValue() { return String(props.done); } function event(): JsonRecord | null { const value = eventValue(); if (!value) return null; const meta: JsonRecord = {}; if (value && !("at" in meta)) meta.at = value; return { value, meta }; } console.info(event());',
   'declare function logDebugFailure(label: string, message: string, namespace: string): void; logDebugFailure("x", `${props.left ?? "?"}`, "ns");',
   "console.info(`${props.done} stops`);",
   "declare function addBreadcrumb(message: string): void; addBreadcrumb(`${props.done} stops`);",
   'const hourClock = props.done > 0 ? null : new Intl.DateTimeFormat("en", { hour: "numeric" }); const hourPart = hourClock?.formatToParts(0).find((p) => p.type === "hour"); const localHour = hourPart ? Number(hourPart.value) : null;',
+  // #1850: JsonRecord property writes and reads used only in machine sinks.
+  "const logRec: JsonRecord = {}; logRec.note = String(props.done); console.info(logRec.note);",
+  'const logIdxRec: JsonRecord = {}; logIdxRec["note"] = String(props.done); console.info(logIdxRec["note"]);',
+  "const partialRec: JsonRecord = { ok: props.label }; partialRec.note = String(props.done); console.info(partialRec.note); <Text>{partialRec.ok as string}</Text>;",
+  'declare const rpcClient: { rpc(name: string, args: JsonRecord): void }; declare const outbox: { enqueue(entry: JsonRecord): void }; function rpcPayload(): JsonRecord { return { os: String(props.done) }; } rpcClient.rpc("log", rpcPayload()); outbox.enqueue({ rpc: "log", args: rpcPayload() });',
+  'fetch("/api", { body: JSON.stringify({ n: String(props.done) }) });',
 ];
+const CROSS_FILE_HEADER = "type JsonRecord = Record<string, unknown>;\n";
+const CROSS_FILE_SAFE = [
+  "export function safeEventType(value: number): string { return String(value); }",
+  'export function safeEventRecord(value: number): JsonRecord { const rec: JsonRecord = {}; rec["tag"] = String(value); return { tag: rec["tag"], label: "ok" }; }',
+  "export function safeCycleA(n: number): string { return n > 0 ? safeCycleB(n - 1) : String(n); }",
+  "export function safeCycleB(n: number): string { return safeCycleA(n); }",
+  "export function safePayloadBuilder(input: { readonly osVersion: string }): JsonRecord { return Object.freeze({ os_version: input.osVersion }); }",
+];
+const CROSS_FILE_LEAKING = [
+  "export function leakedDirectReturn(value: number): string { return String(value); }",
+  "export function leakedNamespaceReturn(value: number): string { return String(value); }",
+  "export function leakedJsonRecordDot(value: number): JsonRecord { return { detail: String(value) }; }",
+  'export function leakedJsonRecordBracket(value: number): JsonRecord { const rec: JsonRecord = {}; rec["detail"] = String(value); return rec; }',
+  "export function uncalledExport(value: number): string { return String(value); }",
+  "export function sameFileOnlyExport(value: number): string { return String(value); }",
+  "export function leakedCycleA(n: number): string { return n > 0 ? leakedCycleB(n - 1) : String(n); }",
+  "export function deadCycle(n: number): string { return n > 0 ? deadCycle(n - 1) : String(n); }",
+  'export function leakedPropReturn(value: number): { readonly shown: string; readonly hidden: string } { return { shown: String(value), hidden: "ok" }; }',
+];
+const CROSS_FILE_EXTRA = [
+  "export function leakedCycleB(n: number): string { return leakedCycleA(n); }",
+  "export function unusedSameFileCaller(value: number): boolean { if (sameFileOnlyExport(value)) return true; return false; }",
+];
+const CROSS_FILE_CONSUMERS = [
+  'import * as React from "react";',
+  "declare const Text: any;",
+  "declare function share(text: string): void;",
+  "declare const rpcClient: { rpc(name: string, args: Record<string, unknown>): void };",
+  "declare const outbox: { enqueue(entry: Record<string, unknown>): void };",
+  "import {",
+  "  safeEventType,",
+  "  safeEventRecord,",
+  "  safeCycleA,",
+  "  safePayloadBuilder,",
+  "  leakedDirectReturn as readLeakedDirect,",
+  "  leakedJsonRecordDot,",
+  "  leakedJsonRecordBracket,",
+  "  leakedCycleA,",
+  "  leakedCycleB,",
+  "  leakedPropReturn,",
+  '} from "./cross-file-helpers";',
+  'import * as helpers from "./cross-file-helpers";',
+  "function ConsumerChild(props: { readonly event?: { readonly eventType: string } | null; readonly data?: { readonly shown: string; readonly hidden: string } | null }) {",
+  "  const ev = props.event ?? null;",
+  '  return <Text>{ev === null ? "" : props.data?.shown}</Text>;',
+  "}",
+  "export function ConsumerScreen(props: { readonly done: number }) {",
+  "  const [eventState, setEventState] = React.useState<{ readonly eventType: string } | null>(null);",
+  "  const [dataState, setDataState] = React.useState<{ readonly shown: string; readonly hidden: string } | null>(null);",
+  "  const eventType = safeEventType(props.done);",
+  "  console.info(eventType);",
+  '  rpcClient.rpc("ui_log_events_v1", { eventType });',
+  '  outbox.enqueue({ rpc: "ui_log_events_v1", args: { eventType } });',
+  "  setEventState({ eventType });",
+  "  const rec = safeEventRecord(props.done);",
+  '  console.info(rec["tag"]);',
+  "  const safeLabel = <Text>{rec.label as string}</Text>;",
+  "  console.info(safeCycleA(props.done));",
+  '  rpcClient.rpc("register_device", { p_device: safePayloadBuilder({ osVersion: String(props.done) }) });',
+  "  const direct = <Text>{readLeakedDirect(props.done)}</Text>;",
+  "  share(helpers.leakedNamespaceReturn(props.done));",
+  "  const dot = leakedJsonRecordDot(props.done);",
+  "  const dotNode = <Text>{dot.detail as string}</Text>;",
+  "  const bracket = leakedJsonRecordBracket(props.done);",
+  '  share(bracket["detail"] as string);',
+  "  console.info(leakedCycleA(props.done));",
+  "  const cycleNode = <Text>{leakedCycleB(props.done)}</Text>;",
+  "  setDataState(leakedPropReturn(props.done));",
+  "  return <ConsumerChild event={eventState} data={dataState} />;",
+  "}",
+].join("\n");
 const FIXTURES: Readonly<Record<string, string>> = {
   [`${FIXTURE_DIR}/failing.tsx`]: FIXTURE_HEADER + FAILING.join("\n"),
   [`${FIXTURE_DIR}/passing.tsx`]: FIXTURE_HEADER + PASSING.join("\n"),
+  [`${FIXTURE_DIR}/cross-file-helpers.ts`]: CROSS_FILE_HEADER + [...CROSS_FILE_SAFE, ...CROSS_FILE_LEAKING, ...CROSS_FILE_EXTRA].join("\n"),
+  [`${FIXTURE_DIR}/cross-file-consumers.tsx`]: CROSS_FILE_CONSUMERS,
 };
 
 let program: ts.Program;
@@ -701,12 +1289,23 @@ function fixtureProgram(): ts.Program {
   if (fixtures !== undefined) return fixtures;
   // The fixtures reuse the program's parsed files, so `react` types come from the same install.
   const host = ts.createCompilerHost(config.options, true);
+  const norm = (name: string) => name.replace(/\\/g, "/").replace(/\/+$/, "");
   const read = host.getSourceFile.bind(host);
   const exists = host.fileExists.bind(host);
-  host.fileExists = (name) => name in FIXTURES || exists(name);
-  host.getSourceFile = (name, language, ...rest) => FIXTURES[name] !== undefined
-    ? ts.createSourceFile(name, FIXTURES[name], language, true, ts.ScriptKind.TSX)
-    : program.getSourceFile(name) ?? read(name, language, ...rest);
+  const readFile = host.readFile.bind(host);
+  const dirExists = host.directoryExists?.bind(host);
+  const realPath = host.realpath?.bind(host);
+  host.fileExists = (name) => norm(name) in FIXTURES || exists(name);
+  host.readFile = (name) => FIXTURES[norm(name)] ?? readFile(name);
+  host.directoryExists = (dir) => norm(dir) === FIXTURE_DIR || (dirExists?.(dir) ?? false);
+  host.realpath = (name) => norm(name) === FIXTURE_DIR || norm(name) in FIXTURES ? norm(name) : (realPath?.(name) ?? name);
+  host.getSourceFile = (name, language, ...rest) => {
+    const key = norm(name);
+    const source = FIXTURES[key];
+    return source !== undefined
+      ? ts.createSourceFile(key, source, language, true, key.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.TSX)
+      : program.getSourceFile(name) ?? read(name, language, ...rest);
+  };
   fixtures = ts.createProgram(Object.keys(FIXTURES), config.options, host);
   return fixtures;
 }
@@ -761,15 +1360,14 @@ describe("FieldOps shows numbers through the numeral policy (#1761)", () => {
       "const tracking = `${rows.length}`;",
     ].join("\n");
     const file = ts.createSourceFile("/f.tsx", sample, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-    expect(bareLengthNumbers(fixtureProgram().getTypeChecker(), file).map((hit) => hit.split(":")[0])).toEqual(["1", "2"]);
+    expect(bareLengthNumbers(fixtureProgram(), file).map((hit) => hit.split(":")[0])).toEqual(["1", "2"]);
   });
 
   test("the typed scan fails each bare number and passes formatted ones", () => {
     const fixture = fixtureProgram();
-    const checker = fixture.getTypeChecker();
     const scan = (name: string) => {
       const file = fixture.getSourceFile(`${FIXTURE_DIR}/${name}`)!;
-      return [...bareLengthNumbers(checker, file), ...typedNumbers(checker, file)];
+      return [...bareLengthNumbers(fixture, file), ...typedNumbers(fixture, file)];
     };
     const first = FIXTURE_HEADER.split("\n").length;
     const expected = FAILING.flatMap((fixture, i) => {
@@ -778,6 +1376,26 @@ describe("FieldOps shows numbers through the numeral policy (#1761)", () => {
     });
     expect(scan("failing.tsx").map((hit) => Number(hit.split(":")[0])).sort((a, b) => a - b)).toEqual(expected);
     expect(scan("passing.tsx")).toEqual([]);
+  });
+
+  test("follows exported returns and JsonRecord property reads across files (#1850)", () => {
+    const fixture = fixtureProgram();
+    const consumers = fixture.getSourceFile(`${FIXTURE_DIR}/cross-file-consumers.tsx`)!;
+    const helpersImport = consumers.statements.find(
+      (stmt): stmt is ts.ImportDeclaration => ts.isImportDeclaration(stmt)
+        && ts.isStringLiteral(stmt.moduleSpecifier) && stmt.moduleSpecifier.text === "./cross-file-helpers",
+    );
+    expect(fixture.getTypeChecker().getSymbolAtLocation(helpersImport!.moduleSpecifier)?.valueDeclaration).toBe(
+      fixture.getSourceFile(`${FIXTURE_DIR}/cross-file-helpers.ts`),
+    );
+    const scan = (name: string) => {
+      const file = fixture.getSourceFile(`${FIXTURE_DIR}/${name}`)!;
+      return [...bareLengthNumbers(fixture, file), ...typedNumbers(fixture, file)];
+    };
+    const firstLeaking = CROSS_FILE_HEADER.split("\n").length + CROSS_FILE_SAFE.length;
+    const expected = CROSS_FILE_LEAKING.map((_, i) => firstLeaking + i);
+    expect(scan("cross-file-helpers.ts").map((hit) => Number(hit.split(":")[0])).sort((a, b) => a - b)).toEqual(expected);
+    expect(scan("cross-file-consumers.tsx")).toEqual([]);
   });
 
   test("the display-locale check sees each way a file reads it", () => {
@@ -791,8 +1409,7 @@ describe("FieldOps shows numbers through the numeral policy (#1761)", () => {
   test.each(files)("%s shows no raw number", (name) => {
     const file = program.getSourceFile(resolve(APP, name));
     if (file === undefined) throw new Error(`${name} is not in the program`);
-    const checker = program.getTypeChecker();
-    const hits = [...bareLengthNumbers(checker, file), ...typedNumbers(checker, file)];
+    const hits = [...bareLengthNumbers(program, file), ...typedNumbers(program, file)];
     const pending = PENDING[name];
     if (pending) {
       // Exact, so a fixed site lowers the count; on a mismatch every hit is listed.

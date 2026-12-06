@@ -31,6 +31,20 @@ npm run test:e2e -- --project=portal tests/e2e/portal-help-flow.spec.ts
 
 For the Playwright example, follow the [Next.js E2E setup](#nextjs-console-and-portal-e2e). The root config starts the app servers in local mode and uses the configured origins in strict mode.
 
+### Replay generated property tests
+
+Unit Jest runs a small, fixed sample by default. The [nightly suite](../../scripts/ci/nightly-suites.sh)
+runs an extended sample with a seed derived from the tested commit and records both values in its log.
+On an authorized test runner, substitute the seed and run count from the nightly log or a failed
+property's message. The message also reports the one-based case index and input.
+
+```bash
+PROPERTY_TEST_SEED=914 PROPERTY_TEST_RUNS=2048 npm run test:unit -- \
+  --runInBand --runTestsByPath tests/unit/ops/nightly-calendar-properties.test.js tests/unit/property-contracts.test.js
+```
+
+Both settings take decimal integers. See the [settings](../../tests/utils/seeded-properties.js) for the defaults and valid ranges.
+
 ## Hosted suite coverage
 
 The [delivery checks](../../DELIVERY.md#checks) describe the ready-PR light gate and the events that run the full suite, including database tests, builds and browsers. The command references for affected and full verification are `npm run ci:local:impact -- --base-ref origin/main` and `npm run ci:local:strict`, respectively. Follow the [workstation verification rules](../../AGENTS.md#commands).
@@ -399,12 +413,21 @@ and artifacts.
 For a tenant invite journey, set the job's deployment identity to
 `DEPLOY_ENV=ci` and set `CI_INVITE_CALLBACK_ORIGIN` to the canonical
 loopback origin of the root-served Console before starting the disposable
-backend. The backend supplies that origin to Supabase Auth and writes
-a copy of the recovery template scoped to that callback.
-Start the Console with the same settings and use that origin as
-`CONSOLE_BASE_URL`. Use the disposable connection file's `SUPABASE_URL`
-for `NEXT_PUBLIC_SUPABASE_URL`. The hosted runner identity and loopback
-Auth endpoint are required for the Console to use the CI origin.
+backend. The backend supplies that origin to Supabase Auth, writes a copy of
+the recovery template scoped to that callback and starts pinned Mailpit on
+loopback. It verifies mailbox readiness before adding `CI_INVITE_MAILBOX_URL`
+to the disposable connection file.
+
+In full CI, the [signed-in browser job](../../.github/workflows/signed-in-browser.yml)
+uses the existing Console build and Chromium to run `npm run test:e2e:tenant-invite`.
+The dedicated Playwright configuration starts Console at the callback origin
+with the disposable Auth endpoint. The browser tests generate accounts at
+runtime, check that mailbox acceptance creates an Auth session while tenant
+access awaits manager confirmation, then verify the recipient's tenant
+identity after confirmation. A second case verifies that an already accepted
+link is refused and the fresh browser remains signed out. The invite step
+logs result counts and redacted failure messages. Screenshots, video and
+traces are disabled. [Mailpit API](https://mailpit.axllent.org/docs/api-v1/)
 
 After startup, the Android Detox job runs `node scripts/ci-hosted/fieldops-fixture.cjs seed`
 to create a synthetic tenant and drivers A and B with separate assigned stops

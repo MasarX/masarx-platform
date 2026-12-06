@@ -210,11 +210,13 @@ test.each(['ci', 'dev', 'stg', 'prod', undefined])('only the disposable CI stack
     const auth = disposableAuthConfig(workdir, 'synthetic');
     if (deployment === 'ci') {
       expect(auth).toContain(`site_url = "${origin}"`);
+      expect(auth).toContain(`additional_redirect_urls = ["${origin}/auth/invite-confirm"]`);
       expect(auth).toContain('[auth.email.template.recovery]');
       expect(auth).toContain(`content_path = "./${templatePath}"`);
       expect(fs.readFileSync(destination, 'utf8')).toBe(
         template.replace(marker, `{{ $ciInviteCallback := "${origin}/auth/invite-confirm" }}`),
       );
+      expect(fs.statSync(destination).mode & 0o777).toBe(0o644);
     } else {
       expect(auth.join('\n')).not.toContain(origin);
       expect(auth).not.toContain('[auth.email.template.recovery]');
