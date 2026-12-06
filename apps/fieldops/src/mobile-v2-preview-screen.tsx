@@ -54,6 +54,7 @@ import {
 } from "./mobile-v2-navigation";
 import { createFieldOpsStorage } from "./mobile-storage";
 import { createMobileAttestRpc } from "./mobile-attestation-envelope";
+import { useMobileBackgroundLocationTracking } from "./mobile-background-location-lifecycle";
 import { resolvePolicyRow } from "./mobile-policy-row";
 import { signOutMobileV2, type MobileV2LocalStores } from "./mobile-v2-sign-out";
 import {
@@ -8047,6 +8048,12 @@ function MobileV2NativeShellBody(props: {
   const storage = React.useMemo(() => createFieldOpsStorage(), []);
   const [storedDeviceId, setStoredDeviceId] = React.useState<string | null>(null);
   const deviceId = resolveMobileV2NativeShellDeviceId(props.deviceId, storedDeviceId);
+  useMobileBackgroundLocationTracking({
+    client: rpcCtx.supabase,
+    policyContext: rpcCtx.policyContext,
+    deviceId,
+    enabled: Platform.OS !== "web" && deviceId !== null,
+  });
   const [deviceRegistrationFailed, setDeviceRegistrationFailed] = React.useState(false);
   const deviceRegistrationAttemptedRef = React.useRef(false);
   const [activeDriverShift, setActiveDriverShift] = React.useState<MobileV2ActiveDriverShift | null>(null);
