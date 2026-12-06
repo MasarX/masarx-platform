@@ -80,6 +80,7 @@ test("the Arabic latest-handoff card renders the stored AED in its own direction
   render(React.createElement(MobileV2CodLedgerScreen, {
     theme: MOBILE_V2_THEMES.light,
     locale: "ar-SA",
+    timeZone: null,
     collected: 0,
     expected: 0,
     stops: [],

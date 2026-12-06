@@ -2,7 +2,7 @@
 
 .app-shell {
   display: grid;
-  grid-template-columns: var(--sidenav-w-rail) 1fr;
+  grid-template-columns: var(--sidenav-w-rail) minmax(0, 1fr);
   /* The status bar grows instead of clipping when its evidence wraps (WCAG 1.4.12, #1330). */
   grid-template-rows: var(--topbar-h) 1fr minmax(var(--evidence-h), auto);
   grid-template-areas:
@@ -10,7 +10,7 @@
     "sidenav main"
     "rail rail";
   height: 100vh;
-  width: 100vw;
+  width: 100%;
   overflow: hidden;
   background: var(--paper-2);
   transition: grid-template-columns var(--dur-base) var(--ease-out);
@@ -18,12 +18,12 @@
 
 /* Pinned: full sidebar with text labels */
 .app-shell[data-nav-pinned="true"] {
-  grid-template-columns: var(--sidenav-w) 1fr;
+  grid-template-columns: var(--sidenav-w) minmax(0, 1fr);
 }
 
 /* Notifs panel pinned: reserve right gutter */
 .app-shell[data-notifs-pinned="true"] {
-  grid-template-columns: var(--sidenav-w-rail) 1fr;
+  grid-template-columns: var(--sidenav-w-rail) minmax(0, 1fr);
   grid-template-areas:
     "topbar topbar"
     "sidenav main"
@@ -31,7 +31,7 @@
 }
 .app-shell[data-notifs-pinned="true"] .main { padding-right: var(--notifs-w); transition: padding-right var(--dur-base) var(--ease-out); } /* physical: follows the right-side notifications panel */
 .app-shell[data-nav-pinned="true"][data-notifs-pinned="true"] {
-  grid-template-columns: var(--sidenav-w) 1fr;
+  grid-template-columns: var(--sidenav-w) minmax(0, 1fr);
 }
 
 /* ---------- Top bar ---------- */
@@ -796,7 +796,8 @@
 .topbar .topbar__nav-toggle { display: none; }
 @media (max-width: 720px) {
   .app-shell[data-nav-pinned][data-notifs-pinned] {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr minmax(var(--evidence-h), auto);
     grid-template-areas:
       "topbar"
       "main"
@@ -810,6 +811,113 @@
   .drawer-root, .toast-root, .notifs-panel, .app-shell .sidenav { --evidence-h: 0px; } /* overlays reach the viewport bottom: no status bar is pinned there */
   .app-shell .main,
   .app-shell .main__inner { overflow: visible; overscroll-behavior: auto; }
+  /* Reflow top bar and status bar to fit 320px without horizontal page overflow or clipped text (WCAG 1.4.10, #1329). */
+  .topbar {
+    min-height: 44px;
+    flex-wrap: wrap;
+    row-gap: 4px;
+    column-gap: 6px;
+    padding: 6px 8px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .topbar__brand {
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 4px;
+    font-size: 13px;
+  }
+  .brand-sep,
+  .brand-app,
+  .brand-role {
+    display: none;
+  }
+  .topbar__crumbs {
+    flex: 1 1 auto;
+    max-width: 100%;
+    margin-inline-start: 0;
+    padding-inline-start: 6px;
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+  .topbar__crumbs .crumb {
+    max-width: 100%;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+  .topbar__spacer { display: none; }
+  .cmd-trigger {
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 120px;
+    padding: 4px 6px;
+  }
+  .cmd-trigger__placeholder {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+  .topbar__scope {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
+    padding: 4px 6px;
+  }
+  .scope-pill__name,
+  .scope-pill__sub {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .tenant-picker {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .tenant-picker__trigger { max-width: 100%; }
+  .tenant-picker__name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .topbar__actions {
+    flex-wrap: wrap;
+    max-width: 100%;
+    margin-inline-start: auto;
+  }
+  .statusbar {
+    flex-wrap: wrap;
+    overflow: visible;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .status-seg {
+    height: auto;
+    min-height: 28px;
+    padding: 4px 8px;
+    white-space: normal;
+    flex-shrink: 1;
+    max-width: 100%;
+    border-bottom: 1px solid var(--chrome-line);
+  }
+  .status-evidence {
+    height: auto;
+    min-height: 28px;
+    padding: 4px 8px;
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
+    justify-content: flex-start;
+    border-inline-start: none;
+    border-bottom: 1px solid var(--chrome-line);
+  }
+  .status-evidence__text {
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
   .topbar .topbar__nav-toggle { display: inline-flex; }
   .app-shell .sidenav { display: none; }
   .app-shell[data-nav-pinned="true"] .sidenav {

@@ -23,6 +23,7 @@ const suiteFilter = getArgValue('suite');
 const limitRaw = getArgValue('limit');
 const limit = limitRaw ? Math.max(parseInt(limitRaw, 10), 1) : null;
 const runKey = process.env.QA_RUN_KEY || 'qa:cases';
+const required = process.env.QA_CASES_REQUIRED === '1';
 let qa = null;
 async function resolveDatabaseUrlWithFallback(options = {}) {
   const env = options.env || process.env;
@@ -150,16 +151,17 @@ function buildQuarantineMetadata(qaCase) {
 async function main() {
   let resolvedDbUrl = '';
   try {
-    resolvedDbUrl = await resolveDatabaseUrlWithFallback();
+    resolvedDbUrl = required ? String(process.env.DATABASE_URL || '').trim() : await resolveDatabaseUrlWithFallback();
   } catch (error) {
     console.error('[qa:cases] Failed to resolve database connection:', error.message);
     process.exit(1);
   }
   if (!resolvedDbUrl) {
-    console.error('[qa:cases] DATABASE_URL/DATABASE_URL_DIRECT/DATABASE_URL_POOLER is required.');
+    console.error(required ? '[qa:cases] DATABASE_URL is required.'
+      : '[qa:cases] DATABASE_URL/DATABASE_URL_DIRECT/DATABASE_URL_POOLER is required.');
     process.exit(1);
   }
-  qa = createQaLogger({ runId: process.env.QA_RUN_ID });
+  qa = createQaLogger({ runId: process.env.QA_RUN_ID, required });
   const pool = new Pool({
     connectionString: resolvedDbUrl,
     connectionTimeoutMillis: parsePositiveInt(process.env.DB_SMOKE_TIMEOUT_MS, 10000),
@@ -170,6 +172,7 @@ async function main() {
   if (!runId) {
     runId = await qa.startRun(runKey, buildQaRunMetadata());
   }
+  if (required && !runId) throw new Error('QA run was not recorded');
 
   let failures = 0;
   let noCases = false;
@@ -180,7 +183,7 @@ async function main() {
     if (!cases.length) {
       noCases = true;
       if (ownsRun) {
-        await qa.finishRun('passed', { caseCount: 0 }, null);
+        await qa.finishRun(required ? 'failed' : 'passed', { caseCount: 0 }, required ? 'No enabled cases' : null);
       }
     }
 
@@ -195,6 +198,7 @@ async function main() {
 
       if (quarantine) {
         status = 'skipped';
+        if (required) failures += 1;
         errorSummary = quarantine.reason ? `quarantined: ${quarantine.reason}` : 'quarantined';
       } else {
         try {
@@ -243,12 +247,17 @@ async function main() {
 
   if (noCases) {
     await qa.close();
+    if (required) {
+      console.error('[qa:cases] No enabled cases found.');
+      process.exit(1);
+    }
     console.log('[qa:cases] No enabled cases found.');
     process.exit(0);
   }
 
   for (const [suiteKey, results] of suiteResults.entries()) {
-    await qa.recordCaseResults(suiteKey, results);
+    const recorded = await qa.recordCaseResults(suiteKey, results);
+    if (required && recorded !== results.length) throw new Error('Incomplete QA case results');
   }
 
   const caseCount = Array.from(suiteResults.values()).reduce((acc, list) => acc + list.length, 0);
