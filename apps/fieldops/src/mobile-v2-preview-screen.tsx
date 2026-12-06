@@ -8173,11 +8173,12 @@ function MobileV2NativeShellBody(props: {
     platform: Platform.OS,
     isDevice: Boolean(Device.isDevice),
   });
+  const pushPolicyContext = rpcCtx.policyContext ?? ({} as Record<string, unknown>);
   const mobilePushPolicyQuery = useQuery({
-    queryKey: ["mobile-v2", "native-shell", "mobile-push-policy", rpcCtx.policyContext],
+    queryKey: ["mobile-v2", "native-shell", "mobile-push-policy", pushPolicyContext],
     queryFn: () => {
       if (rpcCtx.supabase === null) return null;
-      return resolvePolicyRow(rpcCtx.supabase, "resolve_mobile_push_policy", rpcCtx.policyContext);
+      return resolvePolicyRow(rpcCtx.supabase, "resolve_mobile_push_policy", pushPolicyContext);
     },
     enabled: rpcCtx.supabase !== null && connectivity.online && pushDeviceEligible,
     staleTime: 5 * 60_000,
