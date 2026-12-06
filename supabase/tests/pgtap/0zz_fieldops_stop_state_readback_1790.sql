@@ -50,7 +50,7 @@ BEGIN
   INSERT INTO public.clients (id, organization_id, name, slug, status)
   VALUES (client, org, 'Fixture client', 'pgt-closeout-' || client, 'active');
   INSERT INTO public.branches (id, organization_id, name, code, timezone)
-  VALUES (branch, org, 'Fixture branch', 'PGT-' || left(branch::text, 8), 'UTC');
+  VALUES (branch, org, 'Fixture branch', 'pgt-' || left(branch::text, 8), 'UTC');
   PERFORM public.provision_rbac_roles_from_templates_v1(org, ARRAY['driver', 'supervisor'], driver);
   INSERT INTO public.rbac_roles (organization_id, key, name) VALUES
     (org, 'dispatcher', 'Dispatcher'), (org, 'loader', 'Loader');
