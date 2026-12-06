@@ -105,11 +105,11 @@ test('runs every command with isolated credentials and masks them before seeding
 });
 
 test.each([
-  { SUPABASE_URL: 'https://external.example.test' },
-  { DATABASE_URL: 'postgresql://external.example.test/postgres' },
-  { DATABASE_URL: db.href + '?host=external.example.test' },
-  { LABEL_RENDERER_SIGNING_KEY: '' },
-])('rejects invalid disposable bindings before masking, seeding or running', async overrides => {
+  ['external SUPABASE_URL', { SUPABASE_URL: 'https://external.example.test' }],
+  ['external DATABASE_URL', { DATABASE_URL: 'postgresql://external.example.test/postgres' }],
+  ['external DATABASE_URL host query', { DATABASE_URL: db.href + '?host=external.example.test' }],
+  ['empty LABEL_RENDERER_SIGNING_KEY', { LABEL_RENDERER_SIGNING_KEY: '' }],
+])('rejects invalid disposable binding (%s) before masking, seeding or running', async (_label, overrides) => {
   const operation = jest.fn();
   await expect(runHostedQa({ ...runtime, ...overrides }, operation, operation, operation, operation)).rejects.toThrow();
   expect(operation).not.toHaveBeenCalled();
