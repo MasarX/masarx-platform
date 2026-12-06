@@ -92,6 +92,7 @@ function mockSubmittedSignIn({
       ? jest.fn().mockRejectedValue(new Error("Response timed out"))
       : jest.fn().mockResolvedValue(response),
   });
+  jest.spyOn(page, "on");
   const context = {
     newPage: jest.fn().mockResolvedValue(page),
     cookies: jest.fn().mockResolvedValue([{
@@ -134,9 +135,15 @@ test("stops before entering credentials after a cross-origin redirect", async ()
 test("returns the signed-in page after one password grant", async () => {
   const env = useSyntheticCredentials();
   const { context, page } = mockSubmittedSignIn();
+  const responseListener = jest.fn();
+  page.on("response", responseListener);
 
   try {
     await expect(strictConsoleSignIn(context, "finance_viewer", "/")).resolves.toBe(page);
+    expect(page.on).toHaveBeenCalledWith("request", expect.any(Function));
+    expect(responseListener).not.toHaveBeenCalled();
+    expect(page.listenerCount("request")).toBe(0);
+    expect(page.listeners("response")).toEqual([responseListener]);
   } finally {
     env.restore();
   }
