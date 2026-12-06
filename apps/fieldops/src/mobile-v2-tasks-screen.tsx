@@ -58,6 +58,7 @@ import {
   type MobileV2Theme,
 } from "./mobile-v2-themes";
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -438,9 +439,10 @@ interface KpiStatProps {
   readonly tone: "danger" | "warning" | "muted" | "accent";
   readonly first?: boolean;
   readonly last?: boolean;
+  readonly locale?: string;
 }
 
-function KpiStat({ theme, value, label, tone, first }: KpiStatProps): React.ReactElement {
+function KpiStat({ theme, value, label, tone, first, locale }: KpiStatProps): React.ReactElement {
   const color =
     tone === "danger"
       ? theme.danger
@@ -468,7 +470,7 @@ function KpiStat({ theme, value, label, tone, first }: KpiStatProps): React.Reac
           fontFamily: MOBILE_V2_FONT_MONO,
         }}
       >
-        {value}
+        {formatMobileV2Number(value, locale)}
       </Text>
       <Text
         style={{
@@ -661,7 +663,7 @@ function TaskBoard({ theme, groups, locale, onTaskPress }: TaskBoardProps): Reac
                 </Text>
               </FxRow>
               <FxChip theme={theme} dense mono>
-                {String(group.count)}
+                {formatMobileV2Number(group.count, locale)}
               </FxChip>
             </FxRow>
             <View style={{ padding: MOBILE_V2_SPACING.md, rowGap: MOBILE_V2_SPACING.md }}>
@@ -725,7 +727,7 @@ function TaskMap({ theme, strings, tasks, locale, onTaskPress }: TaskMapProps): 
           borderBottomWidth: 1,
         }}
       >
-        <MobileV2FxMap theme={theme} mini />
+        <MobileV2FxMap theme={theme} locale={locale} mini />
         {/* Per-area map pins — design TaskMap (flow-tasks.jsx:853-865):
             one pin per area, hash-positioned, with an area-name label
             chip above a count circle (danger when the area has a "now"
@@ -793,7 +795,7 @@ function TaskMap({ theme, strings, tasks, locale, onTaskPress }: TaskMapProps): 
                     fontFamily: MOBILE_V2_FONT_MONO,
                   }}
                 >
-                  {String(areaTasks.length)}
+                  {formatMobileV2Number(areaTasks.length, locale)}
                 </Text>
               </View>
             </View>
@@ -821,8 +823,8 @@ function TaskMap({ theme, strings, tasks, locale, onTaskPress }: TaskMapProps): 
             }}
           >
             {strings.tasksScreen.mapSummary
-              .replace("{areas}", () => String(byArea.length))
-              .replace("{tasks}", () => String(tasks.length))}
+              .replace("{areas}", () => formatMobileV2Number(byArea.length, locale))
+              .replace("{tasks}", () => formatMobileV2Number(tasks.length, locale))}
           </Text>
         </View>
       </View>
@@ -856,11 +858,11 @@ function TaskMap({ theme, strings, tasks, locale, onTaskPress }: TaskMapProps): 
                     {area}
                   </Text>
                   <FxChip theme={theme} dense mono>
-                    {String(areaTasks.length)}
+                    {formatMobileV2Number(areaTasks.length, locale)}
                   </FxChip>
                   {hot > 0 ? (
                     <FxChip theme={theme} dense tone="danger" icon="alert">
-                      {strings.tasksScreen.hotCount.replace("{count}", () => String(hot))}
+                      {strings.tasksScreen.hotCount.replace("{count}", () => formatMobileV2Number(hot, locale))}
                     </FxChip>
                   ) : null}
                 </FxRow>
@@ -966,10 +968,10 @@ export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.Reac
         >
           <FxCard theme={theme} padding={14}>
             <FxRow gap={0} align="center">
-              <KpiStat theme={theme} value={kpiCounts.now} label={strings.taskControls.now} tone="danger" first />
-              <KpiStat theme={theme} value={kpiCounts.today} label={strings.taskControls.today} tone="warning" />
-              <KpiStat theme={theme} value={kpiCounts.later} label={strings.taskControls.later} tone="muted" />
-              <KpiStat theme={theme} value={kpiCounts.all} label={strings.taskControls.total} tone="accent" last />
+              <KpiStat theme={theme} value={kpiCounts.now} label={strings.taskControls.now} tone="danger" first locale={props.locale} />
+              <KpiStat theme={theme} value={kpiCounts.today} label={strings.taskControls.today} tone="warning" locale={props.locale} />
+              <KpiStat theme={theme} value={kpiCounts.later} label={strings.taskControls.later} tone="muted" locale={props.locale} />
+              <KpiStat theme={theme} value={kpiCounts.all} label={strings.taskControls.total} tone="accent" last locale={props.locale} />
             </FxRow>
           </FxCard>
         </View>
@@ -1269,7 +1271,7 @@ export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.Reac
                     mono
                     tone={urgencyMeta?.tone ?? undefined}
                   >
-                    {String(group.count)}
+                    {formatMobileV2Number(group.count, props.locale)}
                   </FxChip>
                 </FxRow>
                 <FxIcon name="chevron-down" size={16} color={theme.muted} />

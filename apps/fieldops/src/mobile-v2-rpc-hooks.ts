@@ -27,7 +27,6 @@ import {
 } from "@tanstack/react-query";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import type { LocaleCode } from "./i18n";
 import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
 
 import {
@@ -1855,7 +1854,7 @@ export function useFieldopsLookupValues(
 export interface UseFieldopsRouteOptions {
   /** Fallback envelope in preview mode. */
   readonly fallback: MobileV2RouteEnvelope;
-  readonly locale?: LocaleCode;
+  readonly locale?: string;
   readonly timeZone?: string | null;
   readonly preferredTaskId?: string | null;
   readonly preferredRouteRunId?: string | null;

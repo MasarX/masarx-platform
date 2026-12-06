@@ -12,7 +12,7 @@ import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -166,7 +166,7 @@ export function MobileV2RiderTodayScreen(
                   letterSpacing: -0.5,
                 }}
               >
-                {props.earningsToday}
+                {formatMobileV2Number(props.earningsToday, props.locale)}
                 <Text
                   style={{
                     fontSize: 14,
@@ -182,10 +182,10 @@ export function MobileV2RiderTodayScreen(
               </Text>
               <FxRow gap={MOBILE_V2_SPACING.md} style={{ marginTop: MOBILE_V2_SPACING.md }}>
                 <FxChip theme={theme} dense mono>
-                  {t.trips.replace("{count}", String(props.tripsCompleted))}
+                  {t.trips.replace("{count}", formatMobileV2Number(props.tripsCompleted, props.locale))}
                 </FxChip>
                 <FxChip theme={theme} tone="info" dense mono icon="star">
-                  {`${props.rating.toFixed(1)}★`}
+                  {`${formatMobileV2Number(props.rating, props.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}★`}
                 </FxChip>
               </FxRow>
             </FxCol>
@@ -261,7 +261,7 @@ export function MobileV2RiderTodayScreen(
                   fontFamily: MOBILE_V2_FONT_MONO,
                 }}
               >
-                {`+${active.payout} ${currencyLabel}`}
+                {`+${formatMobileV2Number(active.payout, props.locale)} ${currencyLabel}`}
               </Text>
             </FxRow>
 
@@ -329,7 +329,7 @@ export function MobileV2RiderTodayScreen(
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
                   >
-                    {t.dropEta.replace("{minutes}", String(active.etaMin))}
+                    {t.dropEta.replace("{minutes}", formatMobileV2Number(active.etaMin, props.locale))}
                   </Text>
                   <Text
                     style={{
@@ -343,7 +343,7 @@ export function MobileV2RiderTodayScreen(
                   </Text>
                   {active.cod > 0 ? (
                     <FxChip theme={theme} tone="accent" dense icon="cash" mono>
-                      {t.collect.replace("{amount}", () => formatMobileV2CurrencyCompact(active.cod, currency))}
+                      {t.collect.replace("{amount}", () => formatMobileV2CurrencyCompact(active.cod, currency, { locale: props.locale }))}
                     </FxChip>
                   ) : null}
                 </FxCol>
@@ -480,7 +480,7 @@ export function MobileV2RiderTodayScreen(
                       fontFamily: MOBILE_V2_FONT_MONO,
                     }}
                   >
-                    +{tk.payout}
+                    +{formatMobileV2Number(tk.payout, props.locale)}
                   </Text>
                   <Text
                     style={{
@@ -489,7 +489,7 @@ export function MobileV2RiderTodayScreen(
                       fontFamily: MOBILE_V2_FONT_MONO,
                     }}
                   >
-                    {t.etaApprox.replace("{minutes}", String(tk.etaMin))}
+                    {t.etaApprox.replace("{minutes}", formatMobileV2Number(tk.etaMin, props.locale))}
                   </Text>
                 </FxCol>
               </FxRow>
