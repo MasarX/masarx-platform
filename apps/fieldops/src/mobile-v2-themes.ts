@@ -297,7 +297,16 @@ export const MOBILE_V2_DIMENSIONS = Object.freeze({
   toggleTrackWidth: 44,
   toggleTrackHeight: 26,
   toggleKnob: 20,
+  /** Inline camera preview panel height bounds inside sheets and cards (px). */
+  cameraPanelMinHeight: 160,
+  cameraPanelMaxHeight: 320,
 });
+
+/**
+ * Share of a bottom sheet's panel height allocated to an inline camera preview
+ * panel before clamping to `MOBILE_V2_DIMENSIONS.cameraPanelMinHeight..MaxHeight`.
+ */
+export const MOBILE_V2_CAMERA_PANEL_SHEET_HEIGHT_FRACTION = 0.4;
 
 // ---------------------------------------------------------------------------
 // Shadows — RN-compatible recipes for sheet, drawer, toast surfaces
