@@ -8,6 +8,7 @@ import { Section } from "./section";
 import { Button } from "./button";
 import { Badge } from "./badge";
 import { formatUiError } from "./utils";
+import { resolveUiTimeZone } from "./i18n";
 import { resolvePaginationSettings } from "./pagination-utils";
 import { resolveColumns } from "./resource-page-utils";
 import { extractWorkflowRunOutputs } from "./workflow-run-outputs";
@@ -111,6 +112,7 @@ export async function WorkflowRunPage({
   const ui = createUiServerClient();
   let registry: UiReadRegistry | null = null;
   let userCapabilities: string[] | null = null;
+  let timeZone = resolveUiTimeZone(null);
   let detail: Record<string, unknown> | null = null;
   let detailError: string | null = null;
   let stepsList: UiResourceList | null = null;
@@ -128,6 +130,7 @@ export async function WorkflowRunPage({
   try {
     const me = await ui.me();
     userCapabilities = Array.isArray(me?.capabilities) ? me.capabilities : null;
+    timeZone = resolveUiTimeZone(me);
   } catch (_error) {
     userCapabilities = null;
   }
@@ -696,6 +699,7 @@ export async function WorkflowRunPage({
                     )}
                     appBasePath={appBasePath}
                     emptyMessage={t("observability.workflowRun.steps.empty")}
+                    timeZone={timeZone}
                   />
                   {resolveSafeHref(
                     appBasePath,

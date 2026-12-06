@@ -5,6 +5,8 @@
 import * as React from "react";
 import { Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
+import { formatRelativeAge } from "./mobile-outbox-aging";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 
 import { FxIcon } from "./mobile-v2-icon";
 import { FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -35,7 +37,7 @@ export interface MobileV2LookupRecent {
   readonly wb: string;
   readonly customer: string;
   readonly stage: string;
-  /** ISO timestamp; UI formats minutes-ago. */
+  /** ISO timestamp; UI formats the time since it. */
   readonly atIso: string;
 }
 
@@ -48,14 +50,16 @@ export interface MobileV2LookupScreenProps {
   readonly onScanPress?: () => void;
   readonly onOpenRecord: (record: MobileV2LookupRecord) => void;
   readonly onOpenRecent?: (recent: MobileV2LookupRecent) => void;
+  /** Display language for recent-lookup ages; English when omitted. */
+  readonly locale?: string;
+  /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
+  readonly timeZone?: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
 
-function minutesAgo(iso: string): string {
+function timeSince(iso: string, locale: string | undefined, timeZone: string | null | undefined): string {
   const d = Date.parse(iso);
-  if (!Number.isFinite(d)) return "—";
-  const m = Math.max(0, Math.round((Date.now() - d) / 60000));
-  return `${m}m`;
+  return Number.isFinite(d) ? formatRelativeAge(Date.now() - d, locale, timeZone) : "—";
 }
 
 export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.ReactElement {
@@ -185,7 +189,7 @@ export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.Re
                         </Text>
                       </FxCol>
                       <Text style={{ fontSize: 10.5, color: theme.muted, fontFamily: MOBILE_V2_FONT_MONO }}>
-                        {minutesAgo(r.atIso)}
+                        {timeSince(r.atIso, props.locale, props.timeZone)}
                       </Text>
                     </FxRow>
                   </Pressable>
@@ -196,7 +200,7 @@ export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.Re
         ) : (
           <FxCol gap={MOBILE_V2_SPACING.lg}>
             <Text style={{ fontSize: 10, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, letterSpacing: 0.8, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS, paddingHorizontal: MOBILE_V2_SPACING.xs }}>
-              {matches.length} match{matches.length === 1 ? "" : "es"}
+              {formatMobileV2Number(matches.length, props.locale)} match{matches.length === 1 ? "" : "es"}
             </Text>
             <FxCard theme={theme} padding={0}>
               {matches.length === 0 ? (

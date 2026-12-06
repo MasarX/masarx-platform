@@ -1,4 +1,9 @@
-import { formatList, getUiDefaults } from "@masarx/config";
+import {
+  formatList,
+  getPublicConfig,
+  getUiDefaults,
+  resolveUiMessages,
+} from "@masarx/config";
 
 const uiDefaults = getUiDefaults();
 const DATE_TIME_FORMATTER_CACHE = new Map<string, Intl.DateTimeFormat>();
@@ -6,6 +11,7 @@ const NUMBER_FORMATTER_CACHE = new Map<string, Intl.NumberFormat>();
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MACHINE_LOOKUP_VALUE_PATTERN = /^[a-z][a-z0-9]*(?:[_-][a-z0-9]+)+$/;
+const ARABIC_SCRIPT_RE = /[\u0600-\u06FF]/;
 const LOOKUP_LABEL_ACRONYMS = new Set([
   "api",
   "cod",
@@ -18,14 +24,115 @@ const LOOKUP_LABEL_ACRONYMS = new Set([
   "sla",
   "ui",
 ]);
+const NON_ENUM_RENDER_TYPES = new Set([
+  "id",
+  "uuid",
+  "date",
+  "datetime",
+  "timestamp",
+  "number",
+  "currency",
+  "boolean",
+]);
+const ALL_CATALOG_ENUM_CATEGORIES = [
+  "shipment_status",
+  "service_type",
+  "service_level",
+  "payment_method",
+  "delivery_option",
+  "location_type",
+  "priority",
+  "box_status",
+] as const;
 
 export type ResourceFormatMeta = {
   renderType?: string | null;
   formatOptions?: Record<string, unknown> | null;
+  locale?: string | null;
+  fieldKey?: string | null;
 };
 
-function normalizeLookupLabelEntries(options?: Record<string, unknown> | null) {
-  const raw = options?.lookup_labels ?? options?.lookupLabels;
+export type LookupLabelRow = {
+  value?: string | null;
+  label?: string | null;
+  label_ar?: string | null;
+  metadata?: Record<string, unknown> | null;
+};
+
+function resolveActiveLocale(locale?: string | null): string {
+  if (typeof locale === "string" && locale.trim()) {
+    return locale.trim();
+  }
+  try {
+    const configured = getPublicConfig().locale;
+    if (typeof configured === "string" && configured.trim()) {
+      return configured.trim();
+    }
+  } catch {
+    // Fall back to default locale when public env is unavailable.
+  }
+  return uiDefaults.locale || "en";
+}
+
+function resolveLocaleKey(locale: string): string {
+  return locale.toLowerCase().split("-")[0] ?? "en";
+}
+
+function normalizeEnumToken(value: string): string {
+  return value
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_")
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+export function extractLookupLabelMaps(
+  rows: readonly LookupLabelRow[] | null | undefined
+): {
+  lookupLabels: Record<string, string>;
+  lookupLabelsAr: Record<string, string>;
+} {
+  const lookupLabels: Record<string, string> = {};
+  const lookupLabelsAr: Record<string, string> = {};
+  if (!Array.isArray(rows)) {
+    return { lookupLabels, lookupLabelsAr };
+  }
+  for (const row of rows) {
+    const value = typeof row?.value === "string" ? row.value.trim() : "";
+    if (
+      !value ||
+      value === "__proto__" ||
+      value === "constructor" ||
+      value === "prototype"
+    ) {
+      continue;
+    }
+    const label = typeof row?.label === "string" ? row.label.trim() : "";
+    if (label) {
+      lookupLabels[value] = label;
+    }
+    const rowLabelAr =
+      typeof row?.label_ar === "string" ? row.label_ar.trim() : "";
+    const metaLabelAr =
+      typeof row?.metadata?.label_ar === "string"
+        ? row.metadata.label_ar.trim()
+        : typeof row?.metadata?.labelAr === "string"
+          ? row.metadata.labelAr.trim()
+          : "";
+    const arabicLabel =
+      rowLabelAr ||
+      metaLabelAr ||
+      (label && ARABIC_SCRIPT_RE.test(label) ? label : "");
+    if (arabicLabel) {
+      lookupLabelsAr[value] = arabicLabel;
+    }
+  }
+  return { lookupLabels, lookupLabelsAr };
+}
+
+function normalizeLookupMap(raw: unknown) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const labels = new Map<string, string>();
   Object.entries(raw as Record<string, unknown>).forEach(([value, label]) => {
@@ -34,19 +141,171 @@ function normalizeLookupLabelEntries(options?: Record<string, unknown> | null) {
     if (!normalizedValue || !normalizedLabel) return;
     labels.set(normalizedValue, normalizedLabel);
     labels.set(normalizedValue.toLowerCase(), normalizedLabel);
+    const token = normalizeEnumToken(normalizedValue);
+    if (token && !labels.has(token)) {
+      labels.set(token, normalizedLabel);
+    }
   });
   return labels.size > 0 ? labels : null;
 }
 
+function normalizeLookupLabelEntries(options?: Record<string, unknown> | null) {
+  return normalizeLookupMap(options?.lookup_labels ?? options?.lookupLabels);
+}
+
+function normalizeArabicLookupLabelEntries(
+  options?: Record<string, unknown> | null
+) {
+  return normalizeLookupMap(
+    options?.lookup_labels_ar ?? options?.lookupLabelsAr
+  );
+}
+
+function lookupFromMap(
+  labels: Map<string, string> | null,
+  normalizedValue: string
+) {
+  if (!labels) return null;
+  const token = normalizeEnumToken(normalizedValue);
+  return (
+    labels.get(normalizedValue) ??
+    labels.get(normalizedValue.toLowerCase()) ??
+    (token ? labels.get(token) : undefined) ??
+    null
+  );
+}
+
 function resolveLookupLabel(
+  value: unknown,
+  options?: Record<string, unknown> | null,
+  localeKey = "en"
+) {
+  if (value === null || value === undefined) return null;
+  const normalizedValue = String(value).trim();
+  if (!normalizedValue) return null;
+  const defaultLabels = normalizeLookupLabelEntries(options);
+  if (localeKey === "ar") {
+    const arabicLabels = normalizeArabicLookupLabelEntries(options);
+    const explicitAr = lookupFromMap(arabicLabels, normalizedValue);
+    if (explicitAr) return explicitAr;
+    const candidate = lookupFromMap(defaultLabels, normalizedValue);
+    if (candidate && ARABIC_SCRIPT_RE.test(candidate)) return candidate;
+    return null;
+  }
+  return lookupFromMap(defaultLabels, normalizedValue);
+}
+
+function resolveDefaultLookupFallback(
   value: unknown,
   options?: Record<string, unknown> | null
 ) {
-  const labels = normalizeLookupLabelEntries(options);
-  if (!labels || value === null || value === undefined) return null;
+  if (value === null || value === undefined) return null;
   const normalizedValue = String(value).trim();
   if (!normalizedValue) return null;
-  return labels.get(normalizedValue) ?? labels.get(normalizedValue.toLowerCase()) ?? null;
+  return lookupFromMap(normalizeLookupLabelEntries(options), normalizedValue);
+}
+
+function resolveCategoriesForKey(rawKey: string | null | undefined): string[] {
+  if (typeof rawKey !== "string" || !rawKey.trim()) return [];
+  const key = normalizeEnumToken(rawKey);
+  switch (key) {
+    case "shipment_status":
+    case "shipment_status_snapshot":
+    case "canonical_status":
+      return ["shipment_status"];
+    case "status":
+      return ["generic_status", "shipment_status"];
+    case "service_type":
+    case "shipment_type":
+    case "stop_kind":
+    case "route_stop_kind":
+      return ["service_type"];
+    case "service_level":
+    case "sla_tier":
+      return ["service_level"];
+    case "payment_method":
+    case "payment_type":
+    case "payment_collection_method":
+      return ["payment_method"];
+    case "delivery_option":
+    case "recipient_delivery_option":
+      return ["delivery_option"];
+    case "current_location_type":
+    case "location_type":
+      return ["location_type"];
+    case "priority":
+    case "priority_level":
+      return ["priority"];
+    case "box_status":
+      return ["box_status", "shipment_status"];
+    default:
+      return [];
+  }
+}
+
+function readCatalogValueMap(
+  localeKey: string,
+  category: string
+): Record<string, unknown> | null {
+  try {
+    const messages = resolveUiMessages(localeKey) as {
+      ui?: {
+        portalShipmentList?: { statuses?: unknown };
+        resourceDetail?: { values?: Record<string, unknown> };
+      };
+    };
+    const raw =
+      category === "shipment_status"
+        ? messages?.ui?.portalShipmentList?.statuses
+        : messages?.ui?.resourceDetail?.values?.[category];
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      return raw as Record<string, unknown>;
+    }
+  } catch {
+    // Fall back to default formatting if catalog messages are unavailable.
+  }
+  return null;
+}
+
+function resolveCatalogEnumLabel(
+  value: unknown,
+  meta: ResourceFormatMeta | undefined,
+  localeKey: string,
+  allowAllCategories: boolean
+): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || UUID_PATTERN.test(trimmed)) return null;
+  const token = normalizeEnumToken(trimmed);
+  if (!token) return null;
+
+  const options = meta?.formatOptions ?? null;
+  const explicitCategory =
+    typeof options?.lookup_category === "string"
+      ? options.lookup_category
+      : typeof options?.lookupCategory === "string"
+        ? options.lookupCategory
+        : null;
+
+  let categories = resolveCategoriesForKey(explicitCategory);
+  if (categories.length === 0) {
+    categories = resolveCategoriesForKey(meta?.fieldKey);
+  }
+  if (categories.length === 0 && allowAllCategories) {
+    categories = [...ALL_CATALOG_ENUM_CATEGORIES];
+  }
+  if (categories.length === 0) return null;
+
+  for (const category of categories) {
+    const map = readCatalogValueMap(localeKey, category);
+    if (!map) continue;
+    if (!Object.prototype.hasOwnProperty.call(map, token)) continue;
+    const entry = map[token];
+    if (typeof entry === "string" && entry.trim()) {
+      return entry.trim();
+    }
+  }
+  return null;
 }
 
 export function isHumanizableMachineValue(value: string) {
@@ -75,7 +334,8 @@ function hasLookupFormatting(
 ) {
   return (
     renderType?.toLowerCase() === "lookup" ||
-    normalizeLookupLabelEntries(options) !== null
+    normalizeLookupLabelEntries(options) !== null ||
+    normalizeArabicLookupLabelEntries(options) !== null
   );
 }
 
@@ -97,18 +357,54 @@ function formatLookupFallbackValue(value: unknown) {
 
 function formatLookupValue(
   value: unknown,
-  options?: Record<string, unknown> | null
+  options: Record<string, unknown> | null | undefined,
+  meta: ResourceFormatMeta | undefined,
+  activeLocale: string,
+  localeKey: string
 ) {
   if (value === null || value === undefined) return "-";
   if (Array.isArray(value)) {
     const labels = value
-      .map((entry) => resolveLookupLabel(entry, options) ?? formatLookupFallbackValue(entry))
+      .map(
+        (entry) =>
+          resolveLookupLabel(entry, options, localeKey) ??
+          resolveCatalogEnumLabel(entry, meta, localeKey, true) ??
+          (localeKey === "ar" ? resolveDefaultLookupFallback(entry, options) : null) ??
+          formatLookupFallbackValue(entry)
+      )
       .filter(Boolean);
-    return labels.length > 0 ? formatList(labels, uiDefaults.locale) : "-";
+    return labels.length > 0 ? formatList(labels, activeLocale) : "-";
   }
-  const label = resolveLookupLabel(value, options);
+  const label =
+    resolveLookupLabel(value, options, localeKey) ??
+    resolveCatalogEnumLabel(value, meta, localeKey, true) ??
+    (localeKey === "ar" ? resolveDefaultLookupFallback(value, options) : null);
   if (label) return label;
   return formatLookupFallbackValue(value) || "-";
+}
+
+function formatCatalogEnumFieldValue(
+  value: unknown,
+  meta: ResourceFormatMeta | undefined,
+  activeLocale: string,
+  localeKey: string
+): string | null {
+  if (value === null || value === undefined) return null;
+  if (Array.isArray(value)) {
+    let matched = false;
+    const labels = value
+      .map((entry) => {
+        const translated = resolveCatalogEnumLabel(entry, meta, localeKey, false);
+        if (translated) {
+          matched = true;
+          return translated;
+        }
+        return typeof entry === "string" ? entry.trim() : String(entry ?? "");
+      })
+      .filter(Boolean);
+    return matched && labels.length > 0 ? formatList(labels, activeLocale) : null;
+  }
+  return resolveCatalogEnumLabel(value, meta, localeKey, false);
 }
 
 function parseDate(value: unknown) {
@@ -129,13 +425,16 @@ function serializeFormatOptions(options?: Record<string, unknown> | null) {
   return JSON.stringify(entries);
 }
 
-function resolveDateFormatter(options?: Record<string, unknown> | null) {
-  const key = `${uiDefaults.locale}:${serializeFormatOptions(options)}`;
+function resolveDateFormatter(
+  locale: string,
+  options?: Record<string, unknown> | null
+) {
+  const key = `${locale}:${serializeFormatOptions(options)}`;
   const cached = DATE_TIME_FORMATTER_CACHE.get(key);
   if (cached) return cached;
   try {
     const formatter = new Intl.DateTimeFormat(
-      uiDefaults.locale,
+      locale,
       options as Intl.DateTimeFormatOptions
     );
     DATE_TIME_FORMATTER_CACHE.set(key, formatter);
@@ -145,13 +444,17 @@ function resolveDateFormatter(options?: Record<string, unknown> | null) {
   }
 }
 
-function formatDateValue(value: unknown, options?: Record<string, unknown> | null) {
+function formatDateValue(
+  value: unknown,
+  options?: Record<string, unknown> | null,
+  locale = uiDefaults.locale
+) {
   const date = parseDate(value);
   if (!date) return null;
   const dateStyle = typeof options?.dateStyle === "string" ? options.dateStyle : "medium";
   const timeStyle = typeof options?.timeStyle === "string" ? options.timeStyle : "short";
   const timeZone = typeof options?.timeZone === "string" ? options.timeZone : undefined;
-  const formatter = resolveDateFormatter({
+  const formatter = resolveDateFormatter(locale, {
     dateStyle: dateStyle as Intl.DateTimeFormatOptions["dateStyle"],
     timeStyle: timeStyle as Intl.DateTimeFormatOptions["timeStyle"],
     timeZone,
@@ -159,15 +462,19 @@ function formatDateValue(value: unknown, options?: Record<string, unknown> | nul
   return formatter ? formatter.format(date) : null;
 }
 
-function formatNumberValue(value: unknown, options?: Record<string, unknown> | null) {
+function formatNumberValue(
+  value: unknown,
+  options?: Record<string, unknown> | null,
+  locale = uiDefaults.locale
+) {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
   try {
-    const key = `${uiDefaults.locale}:${serializeFormatOptions(options)}`;
+    const key = `${locale}:${serializeFormatOptions(options)}`;
     const cached = NUMBER_FORMATTER_CACHE.get(key);
     if (cached) return cached.format(value);
     // Intl.NumberFormat throws on null options; pass undefined so plain number columns format.
     const formatter = new Intl.NumberFormat(
-      uiDefaults.locale,
+      locale,
       (options ?? undefined) as Intl.NumberFormatOptions | undefined
     );
     NUMBER_FORMATTER_CACHE.set(key, formatter);
@@ -208,9 +515,21 @@ export function formatResourceValue(
 ): string {
   const renderType = meta?.renderType?.toLowerCase();
   const options = meta?.formatOptions ?? null;
+  const activeLocale = resolveActiveLocale(meta?.locale);
+  const localeKey = resolveLocaleKey(activeLocale);
 
   if (hasLookupFormatting(renderType, options)) {
-    return formatLookupValue(value, options);
+    return formatLookupValue(value, options, meta, activeLocale, localeKey);
+  }
+
+  if (!renderType || !NON_ENUM_RENDER_TYPES.has(renderType)) {
+    const catalogLabel = formatCatalogEnumFieldValue(
+      value,
+      meta,
+      activeLocale,
+      localeKey
+    );
+    if (catalogLabel) return catalogLabel;
   }
 
   if (renderType === "id") {
@@ -224,20 +543,20 @@ export function formatResourceValue(
   }
 
   if (renderType === "date") {
-    return formatDateValue(value, { ...options, timeStyle: undefined }) ?? "-";
+    return formatDateValue(value, { ...options, timeStyle: undefined }, activeLocale) ?? "-";
   }
   if (renderType === "datetime" || renderType === "timestamp") {
-    return formatDateValue(value, options) ?? "-";
+    return formatDateValue(value, options, activeLocale) ?? "-";
   }
   if (renderType === "number") {
-    return formatNumberValue(value, options) ?? "-";
+    return formatNumberValue(value, options, activeLocale) ?? "-";
   }
   if (renderType === "currency") {
     return formatNumberValue(value, {
       style: "currency",
       currency: typeof options?.currency === "string" ? options.currency : "USD",
       ...options,
-    }) ?? "-";
+    }, activeLocale) ?? "-";
   }
   if (renderType === "boolean") {
     if (typeof value === "boolean") return value ? "true" : "false";
@@ -262,8 +581,19 @@ export function formatResourceSearchValue(
 ): string {
   const renderType = meta?.renderType?.toLowerCase();
   const options = meta?.formatOptions ?? null;
+  const activeLocale = resolveActiveLocale(meta?.locale);
+  const localeKey = resolveLocaleKey(activeLocale);
   if (hasLookupFormatting(renderType, options)) {
-    return formatLookupValue(value, options);
+    return formatLookupValue(value, options, meta, activeLocale, localeKey);
+  }
+  if (!renderType || !NON_ENUM_RENDER_TYPES.has(renderType)) {
+    const catalogLabel = formatCatalogEnumFieldValue(
+      value,
+      meta,
+      activeLocale,
+      localeKey
+    );
+    if (catalogLabel) return catalogLabel;
   }
   if (renderType === "id" || renderType === "uuid") {
     return value === null || value === undefined ? "" : String(value);

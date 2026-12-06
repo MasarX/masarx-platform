@@ -499,6 +499,7 @@ jobs:
             .github/workflows/deploy.yml .github/workflows/public-ci.yml \
             .github/actions/label-renderer-runtime .github/actions/pinned-deno .github/actions/ci-verified-cache \
             package.json package-lock.json deno.lock config/edge/functions.json config/ci/deploy-cli-contract.json \
+            config/ci/hosted-integration-images.json \
             scripts/ci-hosted/tasks.cjs scripts/edge \
             supabase/config.toml supabase/functions tests/unit/ops/edge-frozen-lock.test.js; then
             exit 0

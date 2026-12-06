@@ -22,6 +22,7 @@ import {
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
+import { formatClockTime, formatRelativeAge } from "./mobile-outbox-aging";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -72,6 +73,10 @@ export interface MobileV2InboxScreenProps {
   readonly onSelectTab?: (tab: MobileV2InboxTab) => void;
   readonly onSelectNotification?: (id: string) => void;
   readonly onSelectQuickReply?: (id: string) => void;
+  /** Display language for notification ages and chat times; English when omitted. */
+  readonly locale?: string;
+  /** Organization time zone (`me.timezone`) for chat times and for dates from 7 days on; UTC when null. */
+  readonly timeZone?: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -108,24 +113,8 @@ function resolveCategorySoft(theme: MobileV2Theme, tone: FxChipTone): { bg: stri
   }
 }
 
-function formatAge(atMs: number): string {
-  if (!Number.isFinite(atMs)) return "—";
-  const delta = Date.now() - atMs;
-  if (delta < 60_000) return "now";
-  const minutes = Math.floor(delta / 60_000);
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  return `${Math.floor(hours / 24)}d`;
-}
-
-function formatChatTime(atMs: number): string {
-  if (!Number.isFinite(atMs)) return "—";
-  try {
-    return new Date(atMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  } catch {
-    return "—";
-  }
+function formatAge(atMs: number, locale: string | undefined, timeZone: string | null | undefined): string {
+  return Number.isFinite(atMs) ? formatRelativeAge(Date.now() - atMs, locale, timeZone) : "—";
 }
 
 const TABS: ReadonlyArray<{ readonly id: MobileV2InboxTab; readonly label: string }> = [
@@ -137,6 +126,9 @@ const TABS: ReadonlyArray<{ readonly id: MobileV2InboxTab; readonly label: strin
 function NotificationRow(props: {
   readonly theme: MobileV2Theme;
   readonly notif: MobileV2InboxNotification;
+  readonly locale?: string;
+  /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
+  readonly timeZone?: string | null;
   readonly onPress?: () => void;
 }): React.ReactElement {
   const { theme: t, notif } = props;
@@ -190,7 +182,7 @@ function NotificationRow(props: {
               fontFamily: MOBILE_V2_FONT_MONO,
             }}
           >
-            {formatAge(notif.atMs)}
+            {formatAge(notif.atMs, props.locale, props.timeZone)}
           </Text>
         </FxRow>
         <Text
@@ -225,6 +217,8 @@ function ChatThread(props: {
   readonly online: boolean;
   readonly quickReplies: ReadonlyArray<MobileV2InboxChatQuickReply>;
   readonly onSelectQuickReply?: (id: string) => void;
+  readonly locale: string | undefined;
+  readonly timeZone: string | null | undefined;
 }): React.ReactElement {
   const { theme: t, chat, online, quickReplies } = props;
   return (
@@ -300,7 +294,7 @@ function ChatThread(props: {
                       fontFamily: MOBILE_V2_FONT_MONO,
                     }}
                   >
-                    {formatChatTime(m.atMs)}
+                    {formatClockTime(m.atMs, props.locale, props.timeZone)}
                     {m.pending ? " · queued" : ""}
                   </Text>
                 </View>
@@ -395,6 +389,8 @@ export function MobileV2InboxScreen(props: MobileV2InboxScreenProps): React.Reac
             online={props.chatOnline}
             quickReplies={props.chatQuickReplies}
             onSelectQuickReply={props.onSelectQuickReply}
+            locale={props.locale}
+            timeZone={props.timeZone}
           />
         ) : (
           <View style={{ backgroundColor: theme.border, rowGap: 1 }}>
@@ -403,6 +399,8 @@ export function MobileV2InboxScreen(props: MobileV2InboxScreenProps): React.Reac
                 key={n.id}
                 theme={theme}
                 notif={n}
+                locale={props.locale}
+                timeZone={props.timeZone}
                 onPress={() => props.onSelectNotification?.(n.id)}
               />
             ))}

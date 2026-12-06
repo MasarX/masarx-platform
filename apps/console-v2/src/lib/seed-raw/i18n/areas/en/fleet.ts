@@ -441,12 +441,6 @@ const messages = {
       typesMissingHint: 'Configure vehicle event types before recording telemetry.',
       hint: 'Records odometer and fuel telemetry for this vehicle.',
     },
-    time: {
-      justNow: 'just now',
-      minutesAgo: '{n}m ago',
-      hoursAgo: '{n}h ago',
-      daysAgo: '{n}d ago',
-    },
     duration: {
       underDay: '<1d',
       days: '{n}d',

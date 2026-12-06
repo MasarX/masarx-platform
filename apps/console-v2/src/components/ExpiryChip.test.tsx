@@ -25,14 +25,14 @@ describe('ExpiryChip', () => {
 
   it('chooses tone classes by threshold ladder', async () => {
     const cases: Array<{ days: number; tone: string; matcher: RegExp }> = [
-      { days: -3, tone: 'danger', matcher: /Expired 3 days ago/ },
+      { days: -3, tone: 'danger', matcher: /^Expired 3d ago$/ },
       { days: 5, tone: 'danger', matcher: /Expires in 5 days/ },
       { days: 20, tone: 'warn', matcher: /Expires in 20 days/ },
       { days: 90, tone: 'neutral', matcher: /90 days left/ },
     ];
     for (const c of cases) {
       const target = new Date(NOW.getTime() + c.days * 86_400_000).toISOString();
-      const { unmount } = renderWithProviders(<ExpiryChip expiresAt={target} now={NOW} />);
+      const { unmount } = renderWithProviders(<ExpiryChip expiresAt={target} now={NOW} />, { locale: 'en' });
       await waitFor(() => {
         const node = screen.getByText(c.matcher);
         expect(node.className).toMatch(new RegExp(`chip--${c.tone}`));

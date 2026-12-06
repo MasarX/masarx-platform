@@ -10,6 +10,7 @@ const {
   installHostedCli, migrationInventory, verifyHostedDatabaseInit, writeHostedStackConfig,
 } = require('./backend.cjs');
 const { prepareImages } = require('./images.cjs');
+const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
 const { integrationFunctionConfig } = require('./integration.cjs');
 const { run } = require('./process.cjs');
 const { ClassifiedFailure, failureClass } = require('./diagnostics.cjs');
@@ -99,7 +100,7 @@ async function start(workdir, withDownloadSigner, edgeFunction) {
     const services = withEdgeRuntime ? ['postgrest', 'edge-runtime'] : ['postgrest'];
     const withInviteMailbox = Boolean(readDisposableInviteCallback());
     if (withInviteMailbox) services.push('mailpit');
-    const integrationPins = require('../../config/ci/hosted-integration-images.json');
+    const integrationPins = readHostedIntegrationPins();
     const pins = [...dbPins, ...services.map(role => {
       const matchingPins = integrationPins.filter(row => row.role === role);
       assert(matchingPins.length, `Image pin is missing for ${role}`);
