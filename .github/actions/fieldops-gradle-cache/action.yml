@@ -44,6 +44,7 @@ runs:
           '**/*.gradle.kts', '**/gradle.properties', '**/gradle-wrapper.properties',
           '**/gradle.lockfile', '**/libs.versions.toml',
           'scripts/ops/mobile/fieldops-android-ci.sh',
+          'scripts/ops/mobile/fieldops-detox-archive.cjs',
           'tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh',
           '.github/workflows/fieldops-android-ci.yml', '.github/workflows/fieldops-android-detox.yml',
           '.github/workflows/warm-ci-npm-cache.yml', '.github/actions/fieldops-gradle-cache/action.yml') }}
