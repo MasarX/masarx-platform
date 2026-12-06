@@ -31,6 +31,20 @@ npm run test:e2e -- --project=portal tests/e2e/portal-help-flow.spec.ts
 
 For the Playwright example, follow the [Next.js E2E setup](#nextjs-console-and-portal-e2e). The root config starts the app servers in local mode and uses the configured origins in strict mode.
 
+### Replay generated property tests
+
+Unit Jest runs a small, fixed sample by default. The [nightly suite](../../scripts/ci/nightly-suites.sh)
+runs an extended sample with a seed derived from the tested commit and records both values in its log.
+On an authorized test runner, substitute the seed and run count from the nightly log or a failed
+property's message. The message also reports the one-based case index and input.
+
+```bash
+PROPERTY_TEST_SEED=914 PROPERTY_TEST_RUNS=2048 npm run test:unit -- \
+  --runInBand --runTestsByPath tests/unit/ops/nightly-calendar-properties.test.js tests/unit/property-contracts.test.js
+```
+
+Both settings take decimal integers. See the [settings](../../tests/utils/seeded-properties.js) for the defaults and valid ranges.
+
 ## Hosted suite coverage
 
 The [delivery checks](../../DELIVERY.md#checks) describe the ready-PR light gate and the events that run the full suite, including database tests, builds and browsers. The command references for affected and full verification are `npm run ci:local:impact -- --base-ref origin/main` and `npm run ci:local:strict`, respectively. Follow the [workstation verification rules](../../AGENTS.md#commands).
