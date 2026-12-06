@@ -14,11 +14,13 @@
 //   named storage, cache and URL builders (KEY_BUILDER).
 // - Comparisons, !, if and ternary conditions, and the in operator.
 // - Local object property assignments (dot and bracket), local initializers,
-//   function returns (local and exported across files, with cycle detection),
-//   known function arguments, React useState/useCallback flows and JSX
-//   component props when all tracked property reads, uses or direct calls lead
-//   to exempt sinks (including .rpc() and outbox .enqueue() transport calls,
-//   and Object.freeze / JSON.stringify / attestRpc pass-throughs).
+//   function returns (local and exported across files, with cycle detection;
+//   exported returns must reach at least one cross-file caller, so uncalled
+//   or same-file-only exports fail closed), known function arguments, React
+//   useState/useCallback flows and JSX component props when all tracked
+//   property reads, uses or direct calls lead to exempt sinks (including
+//   .rpc() and outbox .enqueue() transport calls, and Object.freeze /
+//   JSON.stringify / attestRpc pass-throughs).
 // - Property reads on JsonRecord and plain objects are followed to their
 //   actual use; a read that reaches display produces a guard hit, while
 //   machine-only reads and unrelated properties are exempt (#1850).
@@ -102,7 +104,6 @@ const PENDING: Readonly<Record<string, { readonly max: number; readonly item: st
   "src/mobile-shell-surface-helpers.ts": { max: 5, item: "#1191 money, value, ETA and priority labels" },
   "src/mobile-v2-driver-signup.ts": { max: 1, item: "#1191 signup error fallback text" },
   "src/mobile-v2-loader-scan-input.ts": { max: 1, item: "#1191 loader scan time" },
-  "src/mobile-v2-loader-submit-control.ts": { max: 2, item: "#1191 loader submit and confirmation counts" },
   "src/mobile-v2-ops-helpers.ts": { max: 3, item: "#1191 distance and speed labels" },
   "src/mobile-v2-reschedule-policy.ts": { max: 2, item: "#1191 reschedule labels" },
   "src/mobile-v2-route-map-location.ts": { max: 9, item: "#1758 route stop sequences, coordinates and accuracy" },
@@ -574,6 +575,7 @@ interface TraceState {
   readonly path: readonly string[];
   readonly active: ReadonlySet<string>;
   readonly frames: readonly CallFrame[];
+  readonly escapedFiles?: Set<string>;
 }
 
 function combineResults(results: readonly TraceResult[]): TraceResult {
@@ -667,6 +669,7 @@ function traceParameter(
 
 // Identifier conversions and other non-display uses.
 function traceExempt(state: TraceState, node: ts.Node): TraceResult {
+  state.escapedFiles?.add(node.getSourceFile().fileName);
   const { program, checker, localDepth, callDepth, active, frames } = state;
   const { child, parent, path } = climb(node, state.path);
   const owner = ts.isJsxExpression(parent) ? parent.parent : parent;
@@ -786,7 +789,9 @@ function traceExempt(state: TraceState, node: ts.Node): TraceResult {
     nextActive.add(key);
     const symbol = resolveSymbol(checker, checker.getSymbolAtLocation(binding));
     if (symbol === undefined) return "unsafe";
-    const uses: readonly ts.Node[] = isExportedSymbol(checker, binding.getSourceFile(), symbol)
+    const declFile = binding.getSourceFile();
+    const exported = isExportedSymbol(checker, declFile, symbol);
+    const uses: readonly ts.Node[] = exported
       ? crossFileUses(program, checker, binding, symbol)
       : references(checker, binding);
     const callSites: ts.CallExpression[] = [];
@@ -796,7 +801,8 @@ function traceExempt(state: TraceState, node: ts.Node): TraceResult {
       callSites.push(use.parent);
     }
     if (callSites.length === 0) return "unsafe";
-    return combineResults(callSites.map((call) =>
+    const localEscaped = exported ? new Set<string>() : state.escapedFiles;
+    const result = combineResults(callSites.map((call) =>
       traceExempt({
         ...state,
         localDepth: 0,
@@ -804,7 +810,22 @@ function traceExempt(state: TraceState, node: ts.Node): TraceResult {
         path,
         active: nextActive,
         frames: [],
+        escapedFiles: localEscaped,
       }, call)));
+    if (exported && localEscaped !== undefined) {
+      for (const fileName of localEscaped) state.escapedFiles?.add(fileName);
+      if (result === "exempt") {
+        let reachedOtherFile = false;
+        for (const fileName of localEscaped) {
+          if (fileName !== declFile.fileName) {
+            reachedOtherFile = true;
+            break;
+          }
+        }
+        if (!reachedOtherFile) return "unsafe";
+      }
+    }
+    return result;
   }
   if (ts.isVariableDeclaration(owner) && owner.initializer === child) {
     if (ts.isIdentifier(owner.name)) {
@@ -1197,12 +1218,14 @@ const CROSS_FILE_LEAKING = [
   "export function leakedJsonRecordDot(value: number): JsonRecord { return { detail: String(value) }; }",
   'export function leakedJsonRecordBracket(value: number): JsonRecord { const rec: JsonRecord = {}; rec["detail"] = String(value); return rec; }',
   "export function uncalledExport(value: number): string { return String(value); }",
+  "export function sameFileOnlyExport(value: number): string { return String(value); }",
   "export function leakedCycleA(n: number): string { return n > 0 ? leakedCycleB(n - 1) : String(n); }",
   "export function deadCycle(n: number): string { return n > 0 ? deadCycle(n - 1) : String(n); }",
   'export function leakedPropReturn(value: number): { readonly shown: string; readonly hidden: string } { return { shown: String(value), hidden: "ok" }; }',
 ];
 const CROSS_FILE_EXTRA = [
   "export function leakedCycleB(n: number): string { return leakedCycleA(n); }",
+  "export function unusedSameFileCaller(value: number): boolean { if (sameFileOnlyExport(value)) return true; return false; }",
 ];
 const CROSS_FILE_CONSUMERS = [
   'import * as React from "react";',
@@ -1267,13 +1290,18 @@ function fixtureProgram(): ts.Program {
   if (fixtures !== undefined) return fixtures;
   // The fixtures reuse the program's parsed files, so `react` types come from the same install.
   const host = ts.createCompilerHost(config.options, true);
+  const norm = (name: string) => name.replace(/\\/g, "/").replace(/\/+$/, "");
   const read = host.getSourceFile.bind(host);
   const exists = host.fileExists.bind(host);
   const readFile = host.readFile.bind(host);
-  host.fileExists = (name) => name.replace(/\\/g, "/") in FIXTURES || exists(name);
-  host.readFile = (name) => FIXTURES[name.replace(/\\/g, "/")] ?? readFile(name);
+  const dirExists = host.directoryExists?.bind(host);
+  const realPath = host.realpath?.bind(host);
+  host.fileExists = (name) => norm(name) in FIXTURES || exists(name);
+  host.readFile = (name) => FIXTURES[norm(name)] ?? readFile(name);
+  host.directoryExists = (dir) => norm(dir) === FIXTURE_DIR || (dirExists?.(dir) ?? false);
+  host.realpath = (name) => norm(name) === FIXTURE_DIR || norm(name) in FIXTURES ? norm(name) : (realPath?.(name) ?? name);
   host.getSourceFile = (name, language, ...rest) => {
-    const key = name.replace(/\\/g, "/");
+    const key = norm(name);
     const source = FIXTURES[key];
     return source !== undefined
       ? ts.createSourceFile(key, source, language, true, key.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.TSX)
@@ -1353,6 +1381,14 @@ describe("FieldOps shows numbers through the numeral policy (#1761)", () => {
 
   test("follows exported returns and JsonRecord property reads across files (#1850)", () => {
     const fixture = fixtureProgram();
+    const consumers = fixture.getSourceFile(`${FIXTURE_DIR}/cross-file-consumers.tsx`)!;
+    const helpersImport = consumers.statements.find(
+      (stmt): stmt is ts.ImportDeclaration => ts.isImportDeclaration(stmt)
+        && ts.isStringLiteral(stmt.moduleSpecifier) && stmt.moduleSpecifier.text === "./cross-file-helpers",
+    );
+    expect(fixture.getTypeChecker().getSymbolAtLocation(helpersImport!.moduleSpecifier)?.valueDeclaration).toBe(
+      fixture.getSourceFile(`${FIXTURE_DIR}/cross-file-helpers.ts`),
+    );
     const scan = (name: string) => {
       const file = fixture.getSourceFile(`${FIXTURE_DIR}/${name}`)!;
       return [...bareLengthNumbers(fixture, file), ...typedNumbers(fixture, file)];
