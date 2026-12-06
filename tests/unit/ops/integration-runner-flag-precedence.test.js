@@ -149,3 +149,41 @@ test('fixture bootstrap failure is reported during setup before Jest starts', ()
     expect(result.stdout).not.toMatch(/^jest:/m);
   });
 });
+
+test.each([
+  'tests/integration/marketing/lead-duplicate-recovery.test.js',
+  'tests/integration/workspace/landing-intake-readback.test.js',
+  'tests/integration/pitch/pitch-demo-live.test.js',
+])('enforces Edge readiness and skip guard when %s is selected by path', (spec) => {
+  withRunnerFixture(({ run }) => {
+    const skipped = run(['--runTestsByPath', spec], { EDGE_DEPLOY_SKIP: '1' });
+    expect(skipped.status).toBe(1);
+    expect(skipped.stderr).toContain('Setup failure: Edge deployment was skipped (EDGE_DEPLOY_SKIP)');
+    expect(skipped.stdout).not.toMatch(/^(jest|edge-probe):/m);
+
+    const ready = run(['--runTestsByPath', spec]);
+    expect(ready.status).toBe(0);
+    expect(ready.stdout.split(/\r?\n/)[0]).toBe('edge-probe:GET /functions/v1/api-gateway');
+  });
+});
+
+test('EDGE_DEPENDENT_SPECS covers every integration spec that exercises Edge functions', () => {
+  const { needsEdge } = require('../../../scripts/tests/run-integration-cloud.js');
+  const integrationRoot = path.resolve(__dirname, '../../integration');
+  const edgeSignal = /\b(?:withMarketingLeadFixture|RUN_LIVE_PITCH_TESTS|RUN_EDGE_E2E|RUN_LOCAL_EDGE_TESTS|RUN_API_GATEWAY_HTTP_TESTS|RUN_WEBHOOK_HTTP_TESTS|RUN_LABELS_WEBHOOK_TESTS)\b|\/functions\/v1\//;
+  const nonLiveEndpointFixtures = new Set([
+    'tests/integration/integration-plugin-control-plane.lifecycle.test.js',
+    'tests/integration/integrations/plugin-export-concurrency.test.js',
+  ]);
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return walk(full);
+    return entry.name.endsWith('.test.js') ? [full] : [];
+  });
+  const missing = walk(integrationRoot)
+    .map((full) => path.relative(path.resolve(__dirname, '../../..'), full).split(path.sep).join('/'))
+    .filter((rel) => !nonLiveEndpointFixtures.has(rel))
+    .filter((rel) => edgeSignal.test(fs.readFileSync(path.resolve(__dirname, '../../..', rel), 'utf8')))
+    .filter((rel) => !needsEdge(['--runTestsByPath', rel]));
+  expect(missing).toEqual([]);
+});

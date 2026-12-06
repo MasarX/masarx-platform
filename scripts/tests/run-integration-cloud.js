@@ -46,7 +46,10 @@ const EDGE_DEPENDENT_SPECS = [
   /^integrations\/studio-server-native\.test\.js$/,
   /^label\/(arabic-render|label-renderer-[^/]+|shipments-print-cloud-benchmark)\.test\.js$/,
   /^label-designer\/label-designer\.e2e\.test\.js$/,
+  /^marketing\/lead-duplicate-recovery\.test\.js$/,
+  /^pitch\/pitch-demo-live\.test\.js$/,
   /^providers\/importer-(auto-gen|explicit)\.test\.js$/,
+  /^workspace\/landing-intake-readback\.test\.js$/,
 ];
 
 function resolveJestBin() {
@@ -330,7 +333,9 @@ if (require.main === module) {
 }
 
 module.exports = {
+  EDGE_DEPENDENT_SPECS,
   buildJestArgs,
+  needsEdge,
   resolveAutoMaxWorkers,
   resolveIntegrationJestMaxWorkers,
   resolveIntegrationEdgeAuthAliases,
