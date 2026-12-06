@@ -670,7 +670,7 @@ test.describe('supervisor approvals', () => {
       await expect(page.getByText(copy.title, { exact: true })).toBeVisible();
     }
 
-    async function reloadApprovals(locale: LocaleCode, state: 'clarify' | 'approve') {
+    async function reloadApprovals(locale: LocaleCode, state: 'pending' | 'clarify' | 'approve') {
       // Wait for the new document so the submit-triggered refetch cannot satisfy these reads.
       const navigation = page.waitForEvent('framenavigated', frame => frame === page.mainFrame());
       const [role, queue, tasks] = await Promise.all([
@@ -722,9 +722,8 @@ test.describe('supervisor approvals', () => {
       const chooseSupervisor = page.getByRole('button', {
         name: EN_STRINGS.more.switchRole.replace('{role}', 'supervisor'), exact: true,
       });
-      const [selected, queue, tasks] = await Promise.all([
+      const [selected, tasks] = await Promise.all([
         page.waitForResponse(rpc('auth_set_active_role_v1')),
-        page.waitForResponse(queueRead),
         page.waitForResponse(tasksRead),
         chooseSupervisor.click(),
       ]);
@@ -732,8 +731,8 @@ test.describe('supervisor approvals', () => {
       expect(await selected.json()).toMatchObject({
         ok: true, active_role: 'supervisor', previous_role: null, organization_id: organizationId,
       });
-      await assertReads(queue, tasks, 'pending');
-      await openApprovals('en');
+      expect(tasks.status(), 'supervisor tasks read').toBe(200);
+      await reloadApprovals('en', 'pending');
       await expect(page.getByText(reference, { exact: true })).toBeVisible();
       const clarificationId = await decide('en', 'clarify', clarificationReason);
 
