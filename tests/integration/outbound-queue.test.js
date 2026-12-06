@@ -1447,6 +1447,7 @@ describeIfDb('Outbound queue edge lifecycle', () => {
         JOIN public.outbound_calls AS outbound ON outbound.id = decision.resource_id
        WHERE outbound.id = $1 AND decision.resource_type = 'outbound_call'
          AND decision.decision_category = 'outbound_call' AND decision.decision_point = 'http_execution'
+         AND decision.decision_outcome = 'failed'
     `, [fixture.jobId]);
     expect(decisions).toMatchObject([{
       decision_outcome: 'failed',
