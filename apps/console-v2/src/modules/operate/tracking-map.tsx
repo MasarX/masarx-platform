@@ -550,7 +550,7 @@ export function TrackingMapModule() {
       />
       <StaleBanner live={live} />
 
-      <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 380px', minHeight: 0, overflow: 'hidden' }}>
+      <div className="tracking-map-layout">
         <div className="map-canvas" style={{ position: 'relative' }}>
           <MapLibreBackdrop
             bounds={viewport}
@@ -692,7 +692,14 @@ export function TrackingMapModule() {
               : null}
 
             {showLegend ? (
-              <text x={12} y={H - 12} fill="var(--ink-3)" fontFamily="Geist Mono" fontSize={11}>
+              <text
+                x={W / 2}
+                y={H - 12}
+                textAnchor="middle"
+                fill="var(--ink-3)"
+                fontFamily="Geist Mono"
+                fontSize={11}
+              >
                 {fill(t(minCount === 1 ? 'trackingMap.legendOne' : 'trackingMap.legendOther'), { grid: gridPx, n: minCount })}
               </text>
             ) : null}
@@ -724,6 +731,7 @@ export function TrackingMapModule() {
                 position: 'absolute',
                 bottom: '12px',
                 left: '12px',
+                maxWidth: 'calc(100% - 24px)',
                 background: 'var(--paper)',
                 border: '1px solid var(--line)',
                 borderRadius: '4px',
@@ -750,7 +758,7 @@ export function TrackingMapModule() {
         </div>
 
         {/* Sidebar — clickable shipment cards open the decision-trail drawer */}
-        <div style={{ borderLeft: '1px solid var(--line)', overflow: 'auto', background: 'var(--paper)' }}>
+        <div className="tracking-map-sidebar">
           <div className="section-eyebrow">{t('trackingMap.shipmentsInView')}</div>
           <StaleLabel live={live} />
           {shipments.slice(0, 18).map((s) => {
@@ -767,7 +775,7 @@ export function TrackingMapModule() {
                 margin: '6px 12px',
                 padding: '8px 10px',
                 width: 'calc(100% - 24px)',
-                textAlign: 'left',
+                textAlign: 'start',
                 cursor: 'pointer',
                 background: 'var(--paper)',
                 border: '1px solid var(--line)',
