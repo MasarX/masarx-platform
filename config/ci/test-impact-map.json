@@ -50,6 +50,8 @@
       "id": "ci",
       "include_re": [
         "^scripts/deploy/apply-guard\\.cjs$",
+        "^scripts/deploy/check-code-scanning-gate\\.cjs$",
+        "^scripts/deploy/require-ci-gate\\.sh$",
         "^\\.github/",
         "^config/ci/",
         "^scripts/ci-hosted/review-verdict\\.cjs$",

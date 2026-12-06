@@ -69,14 +69,13 @@ async function mainTip(get) {
   return tip;
 }
 
-async function* databaseApplies(get, env, run, isTag, latestCompletedAt) {
+async function* databaseApplies(get, env, run, isTag, { checkName, caller }, latestCompletedAt) {
   const { id, run_attempt: currentAttempt } = run;
   const ownRun = String(id) === env.GITHUB_RUN_ID;
   const attemptLimit = ownRun ? Number(env.GITHUB_RUN_ATTEMPT) - 1 : currentAttempt;
   if (attemptLimit === 0) return;
 
   const environment = isTag ? 'staging' : 'DEV';
-  const checkName = isTag ? 'deploy / database' : 'database';
   const { check_suite_id: suite, head_sha: sha } = run;
   if (!Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(suite) || suite < 1
       || !shaPattern.test(sha ?? '') || !Number.isSafeInteger(currentAttempt)
@@ -111,11 +110,16 @@ async function* databaseApplies(get, env, run, isTag, latestCompletedAt) {
     if (activeStatuses.includes(run.status)) return;
     if (run.status === 'completed'
         && ['cancelled', 'skipped', 'startup_failure'].includes(run.conclusion)) return;
-    // Tag verification can skip the reusable deploy job before GitHub creates any of its child checks.
-    if (isTag && run.status === 'completed') {
-      const callers = await readChecks('deploy');
+    // A gate can skip the reusable deploy job before GitHub creates any of its child checks.
+    if (caller && run.status === 'completed') {
+      const callers = await readChecks(caller);
       if (new Set(callers.map(check => check.id)).size === currentAttempt && callers.length === currentAttempt
           && callers.every(check => check.status === 'completed' && check.conclusion === 'skipped')) return;
+      // Older Nightly runs had no deploy job. Their workflow references positively identify the hosted-only runs.
+      if (caller === 'promote-dev' && callers.length === 0 && Array.isArray(run.referenced_workflows)
+          && run.referenced_workflows.some(ref => ref?.path?.includes('/.github/workflows/public-ci.yml@'))
+          && run.referenced_workflows.every(ref => typeof ref?.path === 'string'
+            && !ref.path.includes('/.github/workflows/deploy.yml@'))) return;
     }
     yield unknownApply(incompleteHistory);
     return;
@@ -201,12 +205,12 @@ async function evaluate(get, env, record) {
     record('G1: no superseding push');
     record('G3: not applicable to push');
   } else if (!isTag) {
-    record('G1: not applicable to dispatch');
+    record(workflowFile === 'nightly.yml' ? 'G1: promotion runs after Tier 3 checks' : 'G1: not applicable to dispatch');
     if (env.EXPECTED_SHA !== tip || env.GITHUB_SHA !== tip) {
       record('G3: expected_sha must equal both the main tip and github.sha');
       return 'refused';
     }
-    record('G3: dispatch SHA matched');
+    record(workflowFile === 'nightly.yml' ? 'G3: Tier 3 SHA matched' : 'G3: dispatch SHA matched');
   }
 
   const now = Date.now();
@@ -221,16 +225,26 @@ async function evaluate(get, env, record) {
   const isoSecond = date => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
   const created = encodeURIComponent(`${isoSecond(historyStart)}..${isoSecond(new Date(now))}`);
   let latest;
-  for (const branch of isTag ? [''] : deploymentBranches) {
-    const branchFilter = branch ? 'branch=' + branch + '&' : '';
-    for await (const run of pages(get, `${workflow}?${branchFilter}created=${created}`, 'workflow_runs')) {
-      // A completed run cannot contain a job that finished after the run was updated.
-      if (latest && run.status === 'completed' && Date.parse(run.updated_at) < latest.completedAt) continue;
-      for await (const apply of databaseApplies(get, env, run, isTag, latest?.completedAt)) {
-        const { conclusion, completedAt } = apply;
-        if (!latest || completedAt > latest.completedAt ||
-            (completedAt === latest.completedAt && conclusion !== 'success')) {
-          latest = { id: run.id, ...apply };
+  const histories = [{ workflow, branches: isTag ? [''] : deploymentBranches,
+    checkName: isTag ? 'deploy / database' : 'database', caller: isTag ? 'deploy' : undefined }];
+  if (!isTag && workflowFile === 'nightly.yml') {
+    histories[0].branches = ['main'];
+    histories[0].checkName = 'promote-dev / database';
+    histories[0].caller = 'promote-dev';
+    histories.push({ workflow: '/actions/workflows/deploy.yml/runs', branches: deploymentBranches, checkName: 'database' });
+  }
+  for (const history of histories) {
+    for (const branch of history.branches) {
+      const branchFilter = branch ? 'branch=' + branch + '&' : '';
+      for await (const run of pages(get, `${history.workflow}?${branchFilter}created=${created}`, 'workflow_runs')) {
+        // A completed run cannot contain a job that finished after the run was updated.
+        if (latest && run.status === 'completed' && Date.parse(run.updated_at) < latest.completedAt) continue;
+        for await (const apply of databaseApplies(get, env, run, isTag, history, latest?.completedAt)) {
+          const { conclusion, completedAt } = apply;
+          if (!latest || completedAt > latest.completedAt ||
+              (completedAt === latest.completedAt && conclusion !== 'success')) {
+            latest = { id: run.id, ...apply };
+          }
         }
       }
     }

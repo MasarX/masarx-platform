@@ -10,6 +10,7 @@ name: CodeQL
     branches: [main]
   schedule:
     - cron: '30 4 * * 1'
+  workflow_call:
 
 permissions:
   contents: read
@@ -57,7 +58,7 @@ jobs:
     name: Cap Actions cache usage
     # Each main push saves a TRAP cache of about 170 MB, so a weekly prune let usage pass the 10 GiB limit within a day.
     needs: analyze
-    if: always() && (github.event_name == 'schedule' || github.event_name == 'push')
+    if: always() && github.workflow == 'CodeQL' && (github.event_name == 'schedule' || github.event_name == 'push')
     runs-on: ubuntu-24.04
     permissions:
       actions: write
