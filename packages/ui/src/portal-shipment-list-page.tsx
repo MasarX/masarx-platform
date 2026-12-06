@@ -321,7 +321,7 @@ export async function PortalShipmentListPage({
   const safeBaseHref = isTrustedUrl(rawBaseHref)
     ? rawBaseHref
     : "/resources/shipments";
-  const homeHref = resolveSafeHref(appBasePath, "/") ?? "/";
+  const homeHref = safeAppBasePath || "/";
   const signInHref = resolveSafeHref(appBasePath, "/signin") ?? "/signin";
 
   const detailId = firstValue(searchParams.id)?.trim() || null;
@@ -525,7 +525,7 @@ export async function PortalShipmentListPage({
   const readyTestId = buildTestId(testIdPrefix, "ready");
   const blockedTestId = buildTestId(testIdPrefix, "blocked");
   const errorTestId = buildTestId(testIdPrefix, "error");
-  const emptyTestId = buildTestId(testIdPrefix, "empty");
+  const emptyTestId = testIdPrefix ? `${testIdPrefix}-empty` : undefined;
 
   const headerActions =
     !deniedMessage && !errorMessage && canCreate ? (

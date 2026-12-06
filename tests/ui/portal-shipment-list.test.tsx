@@ -374,6 +374,32 @@ describe.each([
     expect(screen.getByTestId("portal-resource-blocked")).toBeVisible();
     expect(listResource).not.toHaveBeenCalled();
   });
+
+  it("falls back safely to root overview href when appBasePath is untrusted", async () => {
+    process.env.NEXT_PUBLIC_LOCALE = locale;
+    mockedCreateUiServerClient.mockReturnValue(
+      createSenderClientMock({
+        listResource: jest.fn().mockRejectedValue({
+          code: "42501",
+          message: "Missing required capability: shipments.read",
+        }),
+      })
+    );
+
+    renderWithIntl(
+      await PortalShipmentListPage({
+        appBasePath: "javascript:alert(1)",
+        searchParams: {},
+        testIdPrefix: "portal-resource",
+      }),
+      { locale, messages }
+    );
+
+    const blocked = screen.getByTestId("portal-resource-blocked");
+    expect(
+      within(blocked).getByRole("link", { name: copy.actions.goHome })
+    ).toHaveAttribute("href", "/");
+  });
 });
 
 describe("Portal shipment detail preservation and whole-class operator control removal", () => {
