@@ -3145,8 +3145,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           setStopParcelSelection(null);
           setDamageHoldReadbackPending(true);
           try {
-            // The stop-detail refetch reloads the stop, but parcel status comes only from
-            // shipment_boxes.status, so the open hold does not mark the parcel damaged (#1767).
+            // Refetch the stop detail so the shared server stop-state projection
+            // surfaces the open hold state and reason on the held parcel (#1767).
             const [latestReadback] = await Promise.all([
               latestDamageHoldRpc.refetch(),
               holdRpc.refetch(),
@@ -6725,6 +6725,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           <MobileV2StopScreen
             theme={ctx.theme}
             locale={ctx.locale}
+            damageSeverities={damageHoldPolicy.severities}
             stop={liveStop}
             locationReadback={activeStopLocationReadback}
             terminalState={activeStopTerminalState}
