@@ -254,11 +254,6 @@ const messages = {
       aging: 'Aging',
     },
     missing: '{ref} (missing)',
-    due: {
-      today: 'today',
-      inDays: 'in {n}d',
-      daysAgo: '{n}d ago',
-    },
     aging: {
       chip: 'overdue {age}',
       title: 'Past due by {age}; overdue-aging policy is {days}d',
@@ -684,7 +679,7 @@ const messages = {
     drawer: {
       title: 'Dispute · {id}',
       aging: 'aging {age}',
-      agingTitle: 'Filed {age} ago · SLA {hours}h',
+      agingTitle: 'Filed {time} · SLA {hours}h',
       escalatedCount: 'escalated ×{n}',
       lastEscalation: 'Last escalation {at}',
       escalatedForReview: 'Escalated for review',
