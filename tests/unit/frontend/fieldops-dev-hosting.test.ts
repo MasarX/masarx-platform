@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { NextRequest } from "next/server";
 import { PHASE_PRODUCTION_BUILD } from "next/constants";
+import type { Header } from "next/dist/lib/load-custom-routes";
 import { proxy } from "../../../apps/console/proxy";
 
 const environmentKeys = ["NEXT_PUBLIC_FIELDOPS_DEV_HOSTING", "MASARX_VERCEL_STAGE", "NEXT_PUBLIC_SUPABASE_URL", "NODE_ENV", "CONSOLE_V2_LEGACY_REDIRECTS"];
@@ -33,8 +34,32 @@ test("default Console config retains its existing headers and canonical route be
   expect(config.redirects).toBeUndefined();
   expect(config.rewrites).toBeUndefined();
   const headers = await config.headers();
-  expect(headers).toHaveLength(1);
+  expect(headers).toHaveLength(2);
   expect(headers[0].headers).toContainEqual({ key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" });
+});
+
+test.each([false, true])("invite confirmation omits only the global referrer policy (FieldOps DEV hosting: %s)", async (enabled) => {
+  const config = await consoleConfig(enabled);
+  const loadCustomRoutes = require("next/dist/lib/load-custom-routes").default;
+  const { buildCustomRoute } = require("next/dist/lib/build-custom-route");
+  const { buildStaticSecurityHeaders } = require("../../../apps/shared/security-headers");
+  const { headers }: { headers: Header[] } = await loadCustomRoutes({ ...config, basePath: "", assetPrefix: "", trailingSlash: false, experimental: {} });
+  const headersFor = (pathname: string) => Object.fromEntries(headers.flatMap((rule) =>
+    new RegExp(buildCustomRoute("header", rule).regex).test(pathname)
+      ? rule.headers.map(({ key, value }) => [key, value])
+      : []
+  ));
+  const defaultHeaders: Header["headers"] = buildStaticSecurityHeaders();
+  const defaults = Object.fromEntries(defaultHeaders.map(({ key, value }) => [key, value]));
+  const { "Referrer-Policy": referrerPolicy, ...inviteHeaders } = defaults;
+  expect(referrerPolicy).toBe("strict-origin-when-cross-origin");
+
+  expect(headersFor("/auth/invite-confirm")).toEqual(inviteHeaders);
+  expect(headersFor("/auth/invite-confirm/")).toEqual(inviteHeaders);
+  for (const pathname of ["/", "/auth/callback", "/auth/invite-confirm-other", "/auth/invite-confirm/subpath"]) {
+    expect(headersFor(pathname)).toEqual(defaults);
+  }
+  expect(headersFor("/fieldops/")["Referrer-Policy"]).toBe(referrerPolicy);
 });
 
 test("DEV FieldOps receives static CSP and permissions only inside its own path", async () => {
@@ -167,11 +192,25 @@ test.each(["/fieldops", "/fieldops/", "/fieldops/index.html", "/fieldops/manifes
   expect(response.headers.has("Content-Security-Policy")).toBe(false);
 });
 
-test.each(["/signin", "/shipments", "/fieldops-other"])("Console security stays active for %s", async (pathname) => {
+test.each(["/auth/invite-confirm", "/auth/invite-confirm/", "/auth/invite-confirm?support=1"])(
+  "Console proxy leaves the invite confirmation policy to the route handler for %s",
+  async (pathname) => {
+    await consoleConfig(true);
+    const response = proxy(new NextRequest(`https://console-dev.example${pathname}`));
+    expect(response.headers.has("Content-Security-Policy")).toBe(false);
+    expect(response.headers.has("Referrer-Policy")).toBe(false);
+    expect(response.headers.has("x-nonce")).toBe(false);
+  },
+);
+
+test.each([
+  "/signin", "/shipments", "/fieldops-other", "/auth/callback", "/auth/invite-confirm-other", "/auth/invite-confirm/subpath",
+])("Console security stays active for %s", async (pathname) => {
   await consoleConfig(true);
   const response = proxy(new NextRequest(`https://console-dev.example${pathname}`));
   expect(response.headers.get("Content-Security-Policy")).toContain("strict-dynamic");
   expect(response.headers.get("Permissions-Policy")).toBe("camera=(), microphone=(), geolocation=()");
+  expect(response.headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
 });
 
 test("non-DEV/default proxy preserves Console security even on the unused FieldOps path", async () => {
