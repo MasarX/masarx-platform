@@ -1,7 +1,9 @@
 import { Badge } from "../badge";
 import { Button } from "../button";
+import { focusRingClasses } from "../form-classes";
 import { Input } from "../input";
 import { Select } from "../select";
+import { cn } from "../utils";
 import type { TranslateFn } from "./types";
 import type { ReactNode } from "react";
 
@@ -124,7 +126,10 @@ export function TableToolbar({
             type="button"
             onClick={onSearchClear}
             aria-label={t("search.clearAria")}
-            className="absolute end-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-ui-muted transition-colors hover:text-ui-ink"
+            className={cn(
+              "absolute end-1 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-ui-muted transition-colors hover:text-ui-ink",
+              focusRingClasses
+            )}
             data-testid={searchClearTestId}
           >
             <svg
