@@ -566,7 +566,7 @@ jobs:
       edge_deployed: ${{ steps.deploy.outcome == 'success' }}
       staging_publishers: ${{ steps.staging-health.outputs.staging_publishers }}
       api_caller_publication: ${{ steps.deploy.outputs.api_caller_publication }}
-      publication: ${{ steps.deploy.outputs.publication }}
+      publication: ${{ steps.database-receipt.outputs.publication }}
     steps:
       - name: Guard configuration
         id: guard
@@ -677,6 +677,16 @@ jobs:
       - name: Build Edge bundles for upload
         if: *prepare-dev-edge
         run: &verify-edge-lock node scripts/edge/verify-frozen-lock.cjs
+      - name: Seal DEV database health receipt
+        id: database-receipt
+        if: >-
+          env.DEPLOY_ENV == 'dev' && steps.guard.outputs.configured == 'true' &&
+          steps.apply_guard.outcome == 'success' && steps.apply_guard.outputs.superseded == 'false'
+        env:
+          DEV_CONSOLE_HEALTH_BYPASS: ${{ secrets.DEV_CONSOLE_HEALTH_BYPASS }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: node scripts/deploy/dev-health.cjs database
       - name: Apply migrations and deploy registered edge functions
         id: deploy
         if: steps.guard.outputs.configured == 'true' && steps.apply_guard.outcome == 'success' && steps.apply_guard.outputs.superseded == 'false'
@@ -779,9 +789,6 @@ jobs:
           fi
           cli="$RUNNER_TEMP/deploy-tools/supabase"
           "$cli" link --project-ref "$SUPABASE_PROJECT_REF" --yes
-          if [[ "$DEPLOY_ENV" == dev ]]; then
-            node scripts/deploy/dev-health.cjs database
-          fi
           SECONDS=0
           apply_status=preapply-failed
           : > "$deploy_temp/db-push.log"
@@ -1810,7 +1817,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_CONSOLE_V2_API_TOKEN: ${{ secrets.CLOUDFLARE_CONSOLE_V2_API_TOKEN }}
           CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID }}
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          DEV_CONSOLE_HEALTH_BYPASS: ${{ secrets.DEV_CONSOLE_HEALTH_BYPASS }}
         run: node scripts/deploy/dev-health.cjs check
 
   api-caller-proof:

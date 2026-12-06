@@ -2,10 +2,39 @@
 
 import * as React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
+import { guardHydratedTriggerChild, useHydrated } from "./hooks/use-hydrated";
 import { cn } from "./utils";
 
 export const Modal = Dialog.Root;
-export const ModalTrigger = Dialog.Trigger;
+
+export const ModalTrigger = React.forwardRef<
+  HTMLButtonElement,
+  React.ComponentPropsWithoutRef<typeof Dialog.Trigger>
+>(function ModalTrigger(
+  { asChild, children, disabled, "aria-busy": ariaBusy, ...props },
+  ref
+) {
+  const hydrated = useHydrated();
+  const resolvedDisabled = disabled || !hydrated;
+  const resolvedAriaBusy = ariaBusy ?? (!hydrated ? true : undefined);
+  return (
+    <Dialog.Trigger
+      ref={ref}
+      asChild={asChild}
+      {...(resolvedDisabled
+        ? { disabled: true }
+        : disabled !== undefined
+          ? { disabled }
+          : {})}
+      {...(resolvedAriaBusy !== undefined ? { "aria-busy": resolvedAriaBusy } : {})}
+      {...props}
+    >
+      {guardHydratedTriggerChild(children, asChild, hydrated, ariaBusy)}
+    </Dialog.Trigger>
+  );
+});
+ModalTrigger.displayName = "ModalTrigger";
+
 export const ModalClose = Dialog.Close;
 
 type ModalContentProps = React.ComponentPropsWithoutRef<typeof Dialog.Content>;
