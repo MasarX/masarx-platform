@@ -46,6 +46,8 @@ type CaseEvidence = {
 };
 
 const proofRpc = 'submit_fieldops_proof_v1';
+const incidentSubmitRpc = 'submit_fieldops_incident_v1';
+const incidentReadbackRpc = 'resolve_fieldops_latest_incident_v1';
 const supervisorQueueRpc = 'resolve_fieldops_supervisor_queue_v1';
 const supervisorDecisionRpc = 'submit_fieldops_supervisor_decision_v1';
 const proofMethods: readonly string[] = [...proofEvidenceMethods, 'otp'];
@@ -56,7 +58,7 @@ const observedRpcs = new Set([
   'ui_navigation_v1', 'resolve_fieldops_tasks_v1', 'ui_route_run_execution_manifest_v1',
   'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1', 'register_user_device_v1', 'open_ops_session_v1',
   'resolve_fieldops_returns_v1', 'mark_fieldops_return_received_v1',
-  'register_mobile_artifact_v1', proofRpc,
+  'register_mobile_artifact_v1', proofRpc, incidentSubmitRpc, incidentReadbackRpc,
   'resolve_fieldops_onboarding_readback_v1', 'pass_fieldops_pre_shift_gate_v1',
   'auth_get_active_role_v1', 'auth_set_active_role_v1', supervisorQueueRpc, supervisorDecisionRpc,
 ]);
@@ -308,7 +310,7 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
       cases.push('return-received');
       if (project.name === 'desktop-light') {
         cases.push('today-navigation', 'today-isolation', 'manual-scan', 'handheld-scan', 'denied-scan',
-          ...proofCases, 'failed-delivery');
+          ...proofCases, 'failed-delivery', 'incident-report');
         recordCase(project.name, 'rider-pickup', 'BLOCKED', 'sign-in', undefined, 'rider');
         recordCase(project.name, 'rider-delivery', 'BLOCKED', 'sign-in', undefined, 'rider');
         for (const category of policyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
@@ -1740,4 +1742,94 @@ test('damage hold saves the picked second parcel', { tag: [hosted, '@damage'] },
   } finally {
     await context.close();
   }
+});
+
+// File one report and reopen it in each capture variant.
+test('a driver incident persists and reopens with an Arabic receipt', { tag: [hosted, '@proof'] }, async ({ page }, info) => {
+  const { drivers, organizationId } = fixture();
+  const [driver] = drivers;
+  const evidence: CaseEvidence = { drivers, rpcs: [] };
+  const copy = AR_STRINGS.incident;
+  const statement = 'أبلغ العميل عن تأخر الطرد عند البوابة الشرقية.';
+  const more = page.getByRole('tab', { name: AR_STRINGS.more.title, exact: true });
+  const report = page.getByRole('button', { name: AR_STRINGS.more.reportIncident, exact: true });
+  const receipt = page.getByTestId('mobile-v2-incident-latest-receipt');
+
+  observeRpcs(page, evidence);
+  await phase(info, 'incident-report', async () => {
+    await readTasks(page);
+    await page.evaluate(key => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
+    await page.reload();
+    await more.click();
+    await report.click();
+    await page.getByRole('button', {
+      name: copy.selectTypeAccessibilityLabel.replace('{type}', copy.types.complaint), exact: true,
+    }).click();
+    await page.getByPlaceholder(copy.statementPlaceholder, { exact: true }).fill(statement);
+    const [saved] = await Promise.all([
+      page.waitForResponse(rpc(incidentSubmitRpc)),
+      page.getByRole('button', { name: copy.submitAccessibilityLabel, exact: true }).click(),
+    ]);
+    expect(saved.ok(), 'incident report write succeeded').toBe(true);
+    const write = await responseRow(saved);
+    expect(write).toMatchObject({
+      ok: true, state: 'low', type_id: 'complaint',
+      incident_id: expect.stringMatching(opaqueId), decision_log_id: expect.stringMatching(opaqueId),
+    });
+    const incident = {
+      incident_id: write.incident_id, decision_log_id: write.decision_log_id,
+      type_id: 'complaint', severity: 'low', statement, stop_id: null, photo_storage_path: null,
+    };
+    const receiptMeta = `البلاغ \u2068${incident.incident_id.slice(0, 8)}\u2069 - القرار \u2068${incident.decision_log_id.slice(0, 8)}\u2069`;
+    await expect(receipt).toContainText(receiptMeta);
+
+    const db = disposableDatabase();
+    await db.connect();
+    try {
+      const { rows } = await db.query(
+        `SELECT i.id AS incident_id, i.decision_log_id, i.type_id, i.severity, i.statement,
+                i.stop_id, i.photo_storage_path, i.organization_id, i.reported_by_user_id
+           FROM public.fieldops_v2_incidents i
+           JOIN public.decision_log d ON d.id = i.decision_log_id AND d.organization_id = i.organization_id
+          WHERE i.id = $1 AND d.resource_id = i.id AND d.resource_type = 'fieldops_v2_incident'
+            AND d.decision_category = 'fieldops_incident' AND d.decision_outcome = i.severity`,
+        [incident.incident_id],
+      );
+      expect(rows).toEqual([{ ...incident, organization_id: organizationId, reported_by_user_id: driver.id }]);
+    } finally {
+      await db.end();
+    }
+
+    mkdirSync(artifactDir(), { recursive: true });
+    for (const project of info.config.projects.filter(project => project.dependencies.includes('auth'))) {
+      const { viewport, colorScheme } = project.use;
+      if (!viewport || (colorScheme !== 'light' && colorScheme !== 'dark')) {
+        throw new Error(`Missing capture viewport or theme for ${project.name}`);
+      }
+      await page.setViewportSize(viewport);
+      await page.evaluate(({ key, theme }) => window.localStorage.setItem(key, theme),
+        { key: MOBILE_V2_KV_KEYS.theme, theme: colorScheme });
+      await page.reload();
+      await more.click();
+      await expect(page.getByRole('tablist')).toHaveCSS('background-color',
+        colorScheme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+      const [reopened] = await Promise.all([page.waitForResponse(rpc(incidentReadbackRpc)), report.click()]);
+      expect(reopened.ok(), 'latest incident read succeeded after reload').toBe(true);
+      expect(await reopened.json()).toMatchObject({
+        active_role: 'driver', latest_incident: { ...incident, submitted_at: expect.any(String) },
+      });
+
+      await expect(receipt.getByText('تم حفظ آخر بلاغ', { exact: true })).toBeVisible();
+      await expect(receipt.getByText('شكوى عميل - الخطورة: منخفضة', { exact: true })).toBeVisible();
+      await expect(receipt.getByText(statement, { exact: true })).toBeVisible();
+      await expect(receipt).toContainText(receiptMeta);
+      await expect(receipt).toContainText(/[٠-٩]{1,2}:[٠-٩]{2}/);
+      await expect(receipt).not.toContainText(/Latest incident saved|-\s*severity\b|-\s*decision\b/i);
+      await receipt.scrollIntoViewIfNeeded();
+      await expect(receipt).toBeInViewport();
+      await page.screenshot({
+        path: join(artifactDir(), `${project.name}-incident-report-ar.png`), animations: 'disabled',
+      });
+    }
+  }, evidence);
 });
