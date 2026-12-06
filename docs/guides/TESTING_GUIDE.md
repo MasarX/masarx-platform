@@ -235,6 +235,7 @@ ENV_FILE=path/to/cloud-config npm run test:integration -- --runInBand
 
 Live external calls are guarded by env toggles (for example: `RUN_LIVE_*` flags).
 The cloud integration runner keeps caller-provided `RUN_*` values when loading an environment file, including in override mode. Its child processes inherit the resolved environment.
+It reports fixture bootstrap and Edge readiness failures as setup failures before launching Jest. When the selection includes Edge specs, a read-only `api-gateway` request checks the Edge runtime. Setting `EDGE_DEPLOY_SKIP` or `VERIFY_SKIP_EDGE_DEPLOY` then fails setup. To run with Edge deployment skipped, select only non-Edge files with `--runTestsByPath`. A Jest failure ends the run on the first attempt.
 
 The RLS and Data API boundary tests run whenever Jest selects their files. Use an isolated backend.
 RLS tests require `DATABASE_URL`. Data API boundary tests require `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
