@@ -368,7 +368,9 @@ The hosted browser job adds `--download-signer` to start the pinned Edge Runtime
 with the checkout's `ui-resource-download` function. The function calls Storage
 through the stack's internal gateway and returns signed URLs through the same
 loopback gateway the browser uses for Supabase. Startup verifies that the signer
-answers through that gateway before publishing the connection file.
+answers through that gateway before publishing the connection file. If the probe
+gets an unexpected HTTP status, startup reports the status and discards the
+response body.
 
 The Portal shipment detail case uses this backend in the signed-in browser job
 during full CI, including merge groups and pushes to main. A generated sender
