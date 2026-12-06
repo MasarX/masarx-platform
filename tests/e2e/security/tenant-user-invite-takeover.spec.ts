@@ -79,7 +79,7 @@ async function issueInvitation(manager: Page, baseURL: string | undefined) {
     .catch(() => { throw new Error("Tenant invite: generated manager sign-in failed"); });
   await manager.goto("/");
   await manager.getByTestId("console-navigation-expand-all").click();
-  const users = manager.getByTestId("navigation-list").getByRole("link", { name: "Users", exact: true });
+  const users = manager.getByTestId("navigation-list").getByTestId("navigation-item-console-users").getByRole("link", { name: "Users", exact: true });
   await expect(users, "Tenant invite: manager cannot see Users in the navigation").toBeVisible();
   await users.click();
   const inviteLink = manager.getByRole("link", { name: "Invite user", exact: true });
