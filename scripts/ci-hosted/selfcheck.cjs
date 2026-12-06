@@ -7,6 +7,7 @@ const { createRequire } = require('node:module');
 const { runInNewContext } = require('node:vm');
 const { evaluate, identity, parseList, resultDetails, relativeFile } = require('./jest.cjs');
 const { bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch } = require('./backend.cjs');
+const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
 const { handleRequest, handleConnect } = require('./deny-egress.cjs');
 const { exceptions, assess, objectsAt, outOfOrder, orderFloor } = require('./migrations.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
@@ -192,7 +193,7 @@ assert.equal(completePins(pins), true); assert.equal(completePins(pins.slice(1))
 assert.equal(completePins(pins.slice(0, 4)), false);
 assert.equal(completePins([...pins, pins[4]]), false);
 assert.equal(completePins([{ ...pins[0], registry_endpoint: 'https://example.com/v2/synthetic' }, ...pins.slice(1)]), false);
-const integrationPins = require('../../config/ci/hosted-integration-images.json');
+const integrationPins = readHostedIntegrationPins();
 assert.equal(completePins([...pins, ...integrationPins], true), true);
 assert.equal(completePins([...pins, ...integrationPins.slice(1), {
   ...integrationPins[0],

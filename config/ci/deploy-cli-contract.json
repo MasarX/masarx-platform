@@ -20,13 +20,9 @@
           }
         }
       },
-      "local_runtime_images_by_version": {
-        "2.109.1": {
-          "edge_runtime": "public.ecr.aws/supabase/edge-runtime:v1.77.1@sha256:645d0e45446181f3e9d87efeef637b494615f32365befff00e2d2b0fe8535fef"
-        },
-        "2.116.0": {
-          "edge_runtime": "public.ecr.aws/supabase/edge-runtime:v1.77.1@sha256:645d0e45446181f3e9d87efeef637b494615f32365befff00e2d2b0fe8535fef"
-        }
+      "local_edge_runtime": {
+        "registry": "public.ecr.aws",
+        "cli_versions": ["2.109.1", "2.116.0"]
       }
     },
     {

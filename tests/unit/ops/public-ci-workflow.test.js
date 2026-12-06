@@ -10,6 +10,7 @@ const {
   countHostedJobs, matrixAxisWidth, workflowEvents,
 } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
+const { select, selectConsoleV2Vitest } = require('../../../scripts/ci-hosted/changes.cjs');
 
 const body = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8');
 const workflow = yaml.parse(body);
@@ -138,6 +139,18 @@ describe('public CI workflow contract', () => {
     expect(checks.run).toContain('node scripts/ci-hosted/selfcheck.cjs');
     expect(checks.run).toContain('node scripts/ci-hosted/shard-selfcheck.cjs');
     expect(checks.run).toContain('node scripts/ci-hosted/database-selfcheck.cjs');
+  });
+
+  test('a shared Edge Runtime release change selects the hosted checks and cache warmer', () => {
+    const release = 'config/ci/hosted-integration-images.json';
+    const steps = workflow.jobs.unit.steps;
+    expect(select([release])).toEqual({ typecheck: true, unit: true, ui: true });
+    expect(selectConsoleV2Vitest([release])).toBe(true);
+    expect(steps.find(step => step.id === 'edge_prep_inputs').run).toContain(release);
+    expect(steps.find(step => step.id === 'edge_runtime').if).toContain("steps.edge_prep.outcome == 'success'");
+    expect(steps.find(step => step.id === 'edge_preview').if).toContain("steps.edge_runtime.outcome == 'success'");
+    expect(readWorkflow('renderer-upgrade-rehearsal.yml').on.pull_request.paths).toContain(release);
+    expect(readWorkflow('warm-ci-npm-cache.yml').on.push.paths).toContain(release);
   });
 
   test('restores the exact pinned Deno archive before verifying it and saves only opted-in, verified misses on main', () => {
