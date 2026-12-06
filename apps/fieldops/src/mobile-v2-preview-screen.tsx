@@ -56,6 +56,13 @@ import { createFieldOpsStorage } from "./mobile-storage";
 import { createMobileAttestRpc } from "./mobile-attestation-envelope";
 import { useMobileBackgroundLocationTracking } from "./mobile-background-location-lifecycle";
 import { resolvePolicyRow } from "./mobile-policy-row";
+import { normalizeMobilePushPolicy, normalizePushToken } from "./mobile-push-policy";
+import {
+  buildMobilePushTokenSyncedEvent,
+  isMobilePushDeviceEligible,
+  shouldSyncMobilePushToken,
+  useMobilePushTokenLifecycle,
+} from "./mobile-push-registration";
 import { signOutMobileV2, type MobileV2LocalStores } from "./mobile-v2-sign-out";
 import {
   MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY,
@@ -3146,8 +3153,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           setStopParcelSelection(null);
           setDamageHoldReadbackPending(true);
           try {
-            // The stop-detail refetch reloads the stop, but parcel status comes only from
-            // shipment_boxes.status, so the open hold does not mark the parcel damaged (#1767).
+            // Refetch the stop detail so the shared server stop-state projection
+            // surfaces the open hold state and reason on the held parcel (#1767).
             const [latestReadback] = await Promise.all([
               latestDamageHoldRpc.refetch(),
               holdRpc.refetch(),
@@ -4173,12 +4180,28 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     fallback: MOBILE_V2_PREVIEW_INCIDENT_TYPES,
   });
   const incidentTypes = incidentTypesRpc.data ?? EMPTY_MOBILE_V2_INCIDENT_TYPES;
+  const [incidentReadbackPending, setIncidentReadbackPending] = React.useState(false);
   const [incidentReadbackError, setIncidentReadbackError] = React.useState<string | null>(null);
   const [incidentVerifiedReadback, setIncidentVerifiedReadback] =
     React.useState<MobileV2IncidentReadback | null>(null);
+  // #1963: load the caller's latest saved incident whenever the sheet is open in live mode.
   const latestIncidentRpc = useFieldopsLatestIncidentRpc({
-    enabled: false,
+    enabled: !isShowcase && incidentSheetOpen,
   });
+  const openIncidentSheet = React.useCallback((stopId: string | null = null): void => {
+    setIncidentStopId(stopId);
+    setIncidentTypeId(null);
+    setIncidentPhoto(false);
+    setIncidentStatement("");
+    setIncidentReadbackError(null);
+    setIncidentVerifiedReadback(null);
+    setIncidentSheetOpen(true);
+  }, []);
+  const visibleLatestIncident = isShowcase
+    ? null
+    : incidentReadbackError !== null || submitIncidentMutation.isPending || incidentReadbackPending
+      ? null
+      : (incidentVerifiedReadback ?? (latestIncidentRpc.isError ? null : latestIncidentRpc.data ?? null));
   const handleActiveRoleChange = React.useCallback(
     (role: string): void => {
       const nextRole = normalizeMobileV2Role(role);
@@ -4808,15 +4831,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             onSyncNow={handleManualSync}
             driverShift={moreDriverShift}
             loaderSession={loaderSessionPanel}
-            onOpenIncident={() => {
-              setIncidentStopId(null);
-              setIncidentTypeId(null);
-              setIncidentPhoto(false);
-              setIncidentStatement("");
-              setIncidentReadbackError(null);
-              setIncidentVerifiedReadback(null);
-              setIncidentSheetOpen(true);
-            }}
+            onOpenIncident={() => openIncidentSheet(null)}
             onOpenDiagnostics={() => {
               // Route to the More-screen diagnostics surface. The
               // dedicated /mobile/diagnostics route is registered in
@@ -5031,18 +5046,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     success: `Routing to ${tr.dest.name} hub`,
                   })
                 }
-                onReportIncident={() => {
-                  // B1 fix: open the real incident report sheet (was a
-                  // "(preview)" toast stub). The trip leg has no stop id,
-                  // so the report is filed as a standalone incident.
-                  setIncidentStopId(null);
-                  setIncidentTypeId(null);
-                  setIncidentPhoto(false);
-                  setIncidentStatement("");
-                  setIncidentReadbackError(null);
-                  setIncidentVerifiedReadback(null);
-                  setIncidentSheetOpen(true);
-                }}
+                onReportIncident={() => openIncidentSheet(null)}
                 onArrived={() => {
                   // F6 fix: "Arrived" is a real trip-lifecycle write —
                   // advance the trip to `arrived` via
@@ -6117,17 +6121,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   });
                 }}
                 onLiveNav={() => setActiveTabId("mobile-trip-nav")}
-                onReportIncident={() => {
-                  // B1 fix: open the real incident report sheet (was a
-                  // "(preview)" toast stub).
-                  setIncidentStopId(null);
-                  setIncidentTypeId(null);
-                  setIncidentPhoto(false);
-                  setIncidentStatement("");
-                  setIncidentReadbackError(null);
-                  setIncidentVerifiedReadback(null);
-                  setIncidentSheetOpen(true);
-                }}
+                onReportIncident={() => openIncidentSheet(null)}
                 onClose={() => setActiveTabId("mobile-trips")}
               />
             );
@@ -6726,6 +6720,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           <MobileV2StopScreen
             theme={ctx.theme}
             locale={ctx.locale}
+            damageSeverities={damageHoldPolicy.severities}
             stop={liveStop}
             locationReadback={activeStopLocationReadback}
             terminalState={activeStopTerminalState}
@@ -7227,6 +7222,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       <MobileV2IncidentSheet
         theme={ctx.theme}
         locale={ctx.locale}
+        timeZone={props.timeZone}
         visible={incidentSheetOpen}
         onClose={() => {
           setIncidentSheetOpen(false);
@@ -7246,8 +7242,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         selectedTypeId={incidentTypeId}
         photoCaptured={incidentPhoto}
         statement={incidentStatement}
-        submitting={submitIncidentMutation.isPending}
-        latestIncident={incidentVerifiedReadback}
+        submitting={submitIncidentMutation.isPending || incidentReadbackPending}
+        latestIncident={visibleLatestIncident}
         readbackError={incidentReadbackError}
         onSelectType={setIncidentTypeId}
         onTogglePhoto={() => setIncidentPhoto((p) => !p)}
@@ -7257,6 +7253,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           if (picked === undefined) return;
           setIncidentReadbackError(null);
           setIncidentVerifiedReadback(null);
+          setIncidentReadbackPending(true);
           void (async () => {
             try {
               const write = await submitIncidentMutation.mutateAsync({
@@ -7285,7 +7282,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   incidentStatement,
                 )
               ) {
-                const message = "Incident saved, but latest confirmation did not match yet";
+                const message = strings.incident.readbackMismatch;
                 setIncidentVerifiedReadback(null);
                 setIncidentReadbackError(message);
                 setToast({
@@ -7299,8 +7296,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 id: `inc-${Date.now()}`,
                 message:
                   picked.severity === "high"
-                    ? "Incident filed - dispatcher paged"
-                    : "Incident report filed",
+                    ? strings.incident.filedHighToast
+                    : strings.incident.filedToast,
                 kind: picked.severity === "high" ? "danger" : "success",
               });
               setIncidentVerifiedReadback(isShowcase ? null : matchedReadback);
@@ -7309,7 +7306,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               setIncidentStatement("");
               setIncidentStopId(null);
             } catch (err) {
-              const message = redactDisplayErrorText(err instanceof Error ? err.message : undefined, "Incident report failed");
+              const message = redactDisplayErrorText(err instanceof Error ? err.message : undefined, strings.incident.submitFailed);
               setIncidentVerifiedReadback(null);
               setIncidentReadbackError(message);
               setToast({
@@ -7317,6 +7314,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 message,
                 kind: "danger",
               });
+            } finally {
+              setIncidentReadbackPending(false);
             }
           })();
         }}
@@ -8056,10 +8055,27 @@ function MobileV2NativeShellBody(props: {
   });
   const [deviceRegistrationFailed, setDeviceRegistrationFailed] = React.useState(false);
   const deviceRegistrationAttemptedRef = React.useRef(false);
+  const [deviceRegistrationInFlight, setDeviceRegistrationInFlight] = React.useState(false);
+  const deviceRegistrationInFlightRef = React.useRef(false);
+  const syncedPushTokenRef = React.useRef<string | null>(null);
+  const failedPushTokenRef = React.useRef<string | null>(null);
+  const isMountedRef = React.useRef(true);
   const [activeDriverShift, setActiveDriverShift] = React.useState<MobileV2ActiveDriverShift | null>(null);
   const [shiftMutating, setShiftMutating] = React.useState(false);
   const [shiftErrorCode, setShiftErrorCode] = React.useState<MobileV2SessionMessageCode | null>(null);
   const shiftMutationInFlightRef = React.useRef(false);
+
+  React.useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  React.useEffect(() => {
+    syncedPushTokenRef.current = null;
+    failedPushTokenRef.current = null;
+  }, [rpcCtx.supabase]);
 
   React.useEffect(() => {
     let mounted = true;
@@ -8152,27 +8168,54 @@ function MobileV2NativeShellBody(props: {
     [networkState, queueCountQuery.data, syncing],
   );
 
-  React.useEffect(() => {
-    let mounted = true;
-    if (rpcCtx.supabase === null) return;
-    if (!connectivity.online) {
-      deviceRegistrationAttemptedRef.current = false;
-      return;
-    }
-    if (deviceId !== null) {
-      setDeviceRegistrationFailed(false);
-      return;
-    }
-    if (deviceRegistrationAttemptedRef.current) return;
-    deviceRegistrationAttemptedRef.current = true;
+  const pushDeviceEligible = isMobilePushDeviceEligible({
+    platform: Platform.OS,
+    isDevice: Boolean(Device.isDevice),
+  });
+  const pushPolicyContext = rpcCtx.policyContext ?? ({} as Record<string, unknown>);
+  const mobilePushPolicyQuery = useQuery({
+    queryKey: ["mobile-v2", "native-shell", "mobile-push-policy", pushPolicyContext],
+    queryFn: () => {
+      if (rpcCtx.supabase === null) return null;
+      return resolvePolicyRow(rpcCtx.supabase, "resolve_mobile_push_policy", pushPolicyContext);
+    },
+    enabled: rpcCtx.supabase !== null && connectivity.online && pushDeviceEligible,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const mobilePushPolicy = React.useMemo(() => {
+    const row = mobilePushPolicyQuery.data;
+    const value =
+      row !== null && typeof row === "object" && !Array.isArray(row) && "value" in row
+        ? (row as { value?: unknown }).value
+        : null;
+    return normalizeMobilePushPolicy(value ?? null);
+  }, [mobilePushPolicyQuery.data]);
+  const expoPushToken = useMobilePushTokenLifecycle({
+    enabledSession: rpcCtx.supabase !== null,
+    online: connectivity.online,
+    policy: mobilePushPolicy,
+    platform: Platform.OS,
+    isDevice: Boolean(Device.isDevice),
+    constants: Constants,
+    onError: logDebugFailure,
+  });
+  const mobilePushPolicyRef = React.useRef(mobilePushPolicy);
+  mobilePushPolicyRef.current = mobilePushPolicy;
+  const expoPushTokenRef = React.useRef<string | null>(expoPushToken);
+  expoPushTokenRef.current = expoPushToken;
 
-    void (async () => {
-      const stored = normalizeMobileV2DeviceId(await storage.getItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY));
-      if (stored !== null) {
-        if (mounted) setStoredDeviceId(stored);
-        return;
+  const registerNativeDevice = React.useCallback(
+    async (input: {
+      readonly pushToken: string | null;
+      readonly reason: "startup" | "push_token_sync";
+    }): Promise<string> => {
+      if (rpcCtx.supabase === null) {
+        throw new Error("Device registration requires a live session.");
       }
-
+      const existingId = normalizeMobileV2DeviceId(
+        await storage.getItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY),
+      );
       let installId = normalizeMobileV2DeviceId(
         await storage.getItem(MOBILE_V2_DEVICE_INSTALL_ID_STORAGE_KEY),
       );
@@ -8189,6 +8232,7 @@ function MobileV2NativeShellBody(props: {
         typeof (Constants as unknown as { deviceName?: unknown }).deviceName === "string"
           ? ((Constants as unknown as { deviceName: string }).deviceName.trim() || null)
           : null;
+      const normalizedPushToken = normalizePushToken(input.pushToken);
       const { data, error } = await (rpcCtx.supabase as unknown as {
         rpc: (
           name: string,
@@ -8199,6 +8243,7 @@ function MobileV2NativeShellBody(props: {
           deviceIdentifierSha256,
           platform: Platform.OS,
           deviceLabel,
+          pushToken: normalizedPushToken,
           appVersion: Constants.expoConfig?.version ?? null,
           osVersion: String(Platform.Version),
           expoSdk: Constants.expoConfig?.sdkVersion ?? null,
@@ -8220,20 +8265,130 @@ function MobileV2NativeShellBody(props: {
       if (nextDeviceId === null) {
         throw new Error("Device registration did not return a device id.");
       }
-      await storage.setItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY, nextDeviceId);
-      if (mounted) {
+      if (existingId !== nextDeviceId) {
+        await storage.setItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY, nextDeviceId);
+      }
+      if (normalizedPushToken !== null) {
+        syncedPushTokenRef.current = normalizedPushToken;
+        failedPushTokenRef.current = null;
+        const activePushPolicy = mobilePushPolicyRef.current;
+        if (activePushPolicy.emitLogEvents && outbox !== undefined) {
+          await outbox
+            .enqueue({
+              rpc: "ui_log_events_v1",
+              args: {
+                p_events: [
+                  buildMobilePushTokenSyncedEvent({
+                    platform: Platform.OS,
+                    deviceId: nextDeviceId,
+                    provider: activePushPolicy.provider,
+                    reason: input.reason,
+                  }),
+                ],
+                p_app: "mobile",
+              },
+            })
+            .catch((enqueueError: unknown) => {
+              logDebugFailure("failed to log push token sync", enqueueError);
+            });
+        }
+      }
+      return nextDeviceId;
+    },
+    [
+      outbox,
+      rpcCtx.attestRpc,
+      rpcCtx.supabase,
+      storage,
+    ],
+  );
+
+  React.useEffect(() => {
+    if (rpcCtx.supabase === null) return;
+    if (!connectivity.online) {
+      deviceRegistrationAttemptedRef.current = false;
+      failedPushTokenRef.current = null;
+      return;
+    }
+    if (deviceId !== null) {
+      setDeviceRegistrationFailed(false);
+      return;
+    }
+    if (deviceRegistrationInFlightRef.current) return;
+    if (deviceRegistrationAttemptedRef.current) return;
+    deviceRegistrationAttemptedRef.current = true;
+    deviceRegistrationInFlightRef.current = true;
+    setDeviceRegistrationInFlight(true);
+
+    void (async () => {
+      const stored = normalizeMobileV2DeviceId(await storage.getItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY));
+      if (stored !== null) {
+        if (isMountedRef.current) setStoredDeviceId(stored);
+        return;
+      }
+
+      const nextDeviceId = await registerNativeDevice({
+        pushToken: expoPushTokenRef.current,
+        reason: "startup",
+      });
+      if (isMountedRef.current) {
         setStoredDeviceId(nextDeviceId);
         setDeviceRegistrationFailed(false);
       }
-    })().catch(() => {
-      deviceRegistrationAttemptedRef.current = false;
-      if (mounted) setDeviceRegistrationFailed(true);
-    });
+    })()
+      .catch(() => {
+        deviceRegistrationAttemptedRef.current = false;
+        if (isMountedRef.current) setDeviceRegistrationFailed(true);
+      })
+      .finally(() => {
+        deviceRegistrationInFlightRef.current = false;
+        if (isMountedRef.current) setDeviceRegistrationInFlight(false);
+      });
+  }, [connectivity.online, deviceId, registerNativeDevice, rpcCtx.supabase, storage]);
 
-    return () => {
-      mounted = false;
-    };
-  }, [connectivity.online, deviceId, rpcCtx.attestRpc, rpcCtx.supabase, storage]);
+  React.useEffect(() => {
+    if (!connectivity.online) {
+      failedPushTokenRef.current = null;
+      return;
+    }
+    if (
+      !shouldSyncMobilePushToken({
+        ready: rpcCtx.supabase !== null,
+        online: connectivity.online,
+        deviceId,
+        pushToken: expoPushToken,
+        syncedPushToken: syncedPushTokenRef.current,
+        failedPushToken: failedPushTokenRef.current,
+        isPending: deviceRegistrationInFlight || deviceRegistrationInFlightRef.current,
+      })
+    ) {
+      return;
+    }
+    const tokenToSync = expoPushToken;
+    if (tokenToSync === null) return;
+    deviceRegistrationInFlightRef.current = true;
+    setDeviceRegistrationInFlight(true);
+
+    void registerNativeDevice({
+      pushToken: tokenToSync,
+      reason: "push_token_sync",
+    })
+      .catch((error: unknown) => {
+        failedPushTokenRef.current = tokenToSync;
+        logDebugFailure("failed to sync push token", error);
+      })
+      .finally(() => {
+        deviceRegistrationInFlightRef.current = false;
+        if (isMountedRef.current) setDeviceRegistrationInFlight(false);
+      });
+  }, [
+    connectivity.online,
+    deviceId,
+    deviceRegistrationInFlight,
+    expoPushToken,
+    registerNativeDevice,
+    rpcCtx.supabase,
+  ]);
 
   // Real sign-out: the shared FieldOps lifecycle clears this driver's local data, then ends the local session.
   const localStores = props.localStores;

@@ -147,6 +147,12 @@ interface RouteStopReadbackState {
   closed_at: string | null;
 }
 
+interface RouteStopParcelReadbackState extends RouteStopReadbackState {
+  id: string;
+  hold_id?: string | null;
+  hold_status?: string | null;
+}
+
 interface RouteStopRow extends Record<string, unknown> {
   id: string;
   organization_id?: string;
@@ -162,7 +168,7 @@ interface RouteStopRow extends Record<string, unknown> {
   last_load_scanned_at?: string | null;
   metadata?: Record<string, unknown> & {
     closeout?: RouteStopReadbackState & { allowed_actions: readonly string[] };
-    parcel_states?: ReadonlyArray<RouteStopReadbackState & { id: string }>;
+    parcel_states?: ReadonlyArray<RouteStopParcelReadbackState>;
   };
   created_at?: string;
   updated_at?: string;

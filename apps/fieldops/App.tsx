@@ -114,8 +114,13 @@ import { StopAddressActions } from "./src/mobile-address-actions-controls";
 import { normalizeMobileAttestationPolicy } from "./src/mobile-attestation-policy";
 import {
   normalizeMobilePushPolicy,
-  resolveExpoProjectIdFromConstants,
+  normalizePushToken,
 } from "./src/mobile-push-policy";
+import {
+  buildMobilePushTokenSyncedEvent,
+  shouldSyncMobilePushToken,
+  useMobilePushTokenLifecycle,
+} from "./src/mobile-push-registration";
 import {
   type AuthMethod,
   normalizeAuthEmail,
@@ -696,18 +701,6 @@ async function getStoredDeviceId(storage: MobileStorageAdapter) {
 
 async function setStoredDeviceId(storage: MobileStorageAdapter, deviceId: string) {
   await storage.setItem(STORAGE_KEYS.deviceId, deviceId);
-}
-
-function normalizePushToken(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed ? trimmed : null;
-}
-
-function getExpoPushTokenData(value: unknown): string | null {
-  if (!value || typeof value !== "object") return null;
-  const tokenData = (value as { data?: unknown }).data;
-  return normalizePushToken(tokenData);
 }
 
 function readContextId(
@@ -1972,12 +1965,12 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
 
   const syncMutation = useMutation({
     mutationFn: () =>
-      syncCompletionOutbox(outbox, async (rpc, args) => {
+      syncCompletionOutbox(outbox, async (rpc, args, transport) => {
         if (Platform.OS === "web") {
           if (!webStoreScope) throw new Error("Authenticated offline storage is not ready.");
           await webStoreScope.assertCurrent();
         }
-        return executor(rpc, args);
+        return executor(rpc, args, transport);
       }, cacheStore, () => resolveVerifiedCompletionScope(client), {
         shouldRetry: (error) =>
           isRetriableNetworkError(error) || isRetriableSupabaseError(error),
@@ -3102,81 +3095,22 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     [attestationEnvelopeBuilder, client, mobileAttestationPolicy, effectiveOnline, policyContext]
   );
 
-  const [expoPushToken, setExpoPushToken] = React.useState<string | null>(null);
-  const pushTokenFetchAttemptedRef = React.useRef(false);
+  const expoPushToken = useMobilePushTokenLifecycle({
+    enabledSession: Boolean(sessionUserId),
+    online: effectiveOnline,
+    policy: mobilePushPolicy,
+    platform: Platform.OS,
+    isDevice: Boolean(Device.isDevice),
+    constants: Constants,
+    onError: logDebugFailure,
+  });
 
+  const syncedPushTokenRef = React.useRef<string | null>(null);
+  const failedPushTokenRef = React.useRef<string | null>(null);
   React.useEffect(() => {
-    let cancelled = false;
-
-    if (!sessionUserId) {
-      pushTokenFetchAttemptedRef.current = false;
-      setExpoPushToken(null);
-      return;
-    }
-    if (!effectiveOnline) {
-      pushTokenFetchAttemptedRef.current = false;
-      return;
-    }
-    if (!mobilePushPolicy.enabled) {
-      pushTokenFetchAttemptedRef.current = false;
-      setExpoPushToken(null);
-      return;
-    }
-    if (!mobilePushPolicy.registerOnStartup) return;
-    if (mobilePushPolicy.provider !== "expo") return;
-    if (Platform.OS === "web" || !Device.isDevice) return;
-    if (pushTokenFetchAttemptedRef.current) return;
-
-    pushTokenFetchAttemptedRef.current = true;
-
-    const fetchExpoPushToken = async () => {
-      const Notifications = await import("expo-notifications");
-      if (Platform.OS === "android") {
-        await Notifications.setNotificationChannelAsync(mobilePushPolicy.defaultChannelId, {
-          name: mobilePushPolicy.defaultChannelName,
-          importance: Notifications.AndroidImportance.DEFAULT,
-        });
-      }
-
-      let permissions = await Notifications.getPermissionsAsync();
-      const hadPermission = permissions.granted === true || permissions.status === "granted";
-      if (!hadPermission && mobilePushPolicy.requestPermission) {
-        permissions = await Notifications.requestPermissionsAsync();
-      }
-
-      const granted = permissions.granted === true || permissions.status === "granted";
-      if (!granted) {
-        if (!cancelled) setExpoPushToken(null);
-        return;
-      }
-
-      const projectId = resolveExpoProjectIdFromConstants(Constants);
-      if (!projectId) return;
-
-      const tokenResult = await Notifications.getExpoPushTokenAsync({ projectId });
-      const token = getExpoPushTokenData(tokenResult);
-      if (!cancelled) setExpoPushToken(token);
-    };
-
-    fetchExpoPushToken().catch((error) => {
-      if (cancelled) return;
-      pushTokenFetchAttemptedRef.current = false;
-      logDebugFailure("failed to fetch expo push token", error);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    sessionUserId,
-    mobilePushPolicy.defaultChannelId,
-    mobilePushPolicy.defaultChannelName,
-    mobilePushPolicy.enabled,
-    mobilePushPolicy.provider,
-    mobilePushPolicy.registerOnStartup,
-    mobilePushPolicy.requestPermission,
-    effectiveOnline,
-  ]);
+    syncedPushTokenRef.current = null;
+    failedPushTokenRef.current = null;
+  }, [sessionUserId]);
 
   const deviceIdQuery = useQuery({
     queryKey: ["device", "id"],
@@ -3243,18 +3177,19 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           });
         }
 
-        if (pushToken && mobilePushPolicy.emitLogEvents) {
-          events.push({
-            event_type: "mobile_push_token_synced",
-            captured_at: new Date().toISOString(),
-            metadata: {
-              app: "fieldops",
-              platform: Platform.OS,
-              device_id: deviceId,
-              provider: mobilePushPolicy.provider,
-              reason: input?.reason ?? "startup",
-            },
-          });
+        if (pushToken) {
+          syncedPushTokenRef.current = pushToken;
+          failedPushTokenRef.current = null;
+          if (mobilePushPolicy.emitLogEvents) {
+            events.push(
+              buildMobilePushTokenSyncedEvent({
+                platform: Platform.OS,
+                deviceId,
+                provider: mobilePushPolicy.provider,
+                reason: input?.reason ?? "startup",
+              }),
+            );
+          }
         }
 
         if (events.length > 0 && outboxInitSuccess) {
@@ -3310,26 +3245,37 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       showMobileNotice("Work mode unavailable", formatUnknownError(error));
     },
   });
-  const syncedPushTokenRef = React.useRef<string | null>(null);
-  React.useEffect(() => {
-    syncedPushTokenRef.current = null;
-  }, [sessionUserId]);
 
   React.useEffect(() => {
-    if (!outboxInitSuccess) return;
-    if (!effectiveOnline) return;
-    if (!deviceId) return;
-    if (!expoPushToken) return;
-    if (registerDeviceMutation.isPending) return;
-    if (syncedPushTokenRef.current === expoPushToken) return;
+    if (!effectiveOnline) {
+      failedPushTokenRef.current = null;
+      return;
+    }
+    if (
+      !shouldSyncMobilePushToken({
+        ready: outboxInitSuccess,
+        online: effectiveOnline,
+        deviceId,
+        pushToken: expoPushToken,
+        syncedPushToken: syncedPushTokenRef.current,
+        failedPushToken: failedPushTokenRef.current,
+        isPending: registerDeviceMutation.isPending,
+      })
+    ) {
+      return;
+    }
+    const tokenToSync = expoPushToken;
+    if (!tokenToSync) return;
 
     registerDeviceMutation
-      .mutateAsync({ pushToken: expoPushToken, reason: "push_token_sync" })
+      .mutateAsync({ pushToken: tokenToSync, reason: "push_token_sync" })
       .then((nextDeviceId) => {
         if (!nextDeviceId) return;
-        syncedPushTokenRef.current = expoPushToken;
+        syncedPushTokenRef.current = tokenToSync;
+        failedPushTokenRef.current = null;
       })
       .catch((error) => {
+        failedPushTokenRef.current = tokenToSync;
         logDebugFailure("failed to sync push token", error);
       });
   }, [
