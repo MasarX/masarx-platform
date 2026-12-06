@@ -213,9 +213,13 @@ const baseReads = [];
 const readBase = (args, encoding) => { baseReads.push(args); return args[0] === 'ls-tree' ? `100644 blob ${base}\tfile\0` : Buffer.from('reviewed base code'); };
 for (const entry of ['migrations.cjs', 'jest.cjs', 'install-policy.cjs']) {
   const plan = guardPlan(entry, base, readBase);
-  assert.deepEqual(plan.map(row => row.name), [entry, 'target-policy.cjs', ...(entry === 'jest.cjs' ? ['diagnostics.cjs'] : [])]);
+  const dependencies = { 'migrations.cjs': ['migration-functions.cjs', 'sql-lexer.cjs'], 'jest.cjs': ['diagnostics.cjs'] };
+  assert.deepEqual(plan.map(row => row.name), [entry, 'target-policy.cjs', ...(dependencies[entry] ?? [])]);
   assert.equal(plan.every(row => row.content.toString() === 'reviewed base code'), true);
 }
+const preFunctionGuard = guardPlan('migrations.cjs', base, (args, encoding) =>
+  args[4] === 'scripts/ci-hosted/migration-functions.cjs' ? '' : readBase(args, encoding));
+assert.deepEqual(preFunctionGuard.map(row => row.name), ['migrations.cjs', 'target-policy.cjs']);
 assert.equal(baseReads.every(args => args[0] === 'ls-tree' ? args[2] === base : args[1].startsWith(base + ':')), true);
 assert.throws(() => guardPlan('candidate.js', base, readBase));
 assert.throws(() => guardPlan('jest.cjs', 'HEAD', readBase));
