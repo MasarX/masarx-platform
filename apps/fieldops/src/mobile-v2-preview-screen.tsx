@@ -108,6 +108,10 @@ import {
   type MobileV2StopParcelSelection,
 } from "./mobile-v2-stop-parcel-status";
 import {
+  resolveContactlessSigningTaskId,
+  useContactlessSigning,
+} from "./mobile-contactless-signing";
+import {
   MobileV2PodScreen,
   type MobileV2PodScanParcel,
 } from "./mobile-v2-pod-screen";
@@ -4280,6 +4284,40 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const lockThresholdKph = DEFAULT_MOBILE_DRIVER_SAFETY_POLICY.lockThresholdKph;
   const drivingLocked = drivingLockKph >= lockThresholdKph;
 
+  const contactlessTenantId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id");
+  const contactlessUserId = readMobileV2PolicyContextId(mobileRpc.policyContext, "user_id");
+  const contactlessPodDeliveryActive =
+    !isShowcase &&
+    activeTabId === "mobile-pod" &&
+    online &&
+    !drivingLocked &&
+    isMobileV2PersistedUuid(activeStopId) &&
+    activeStopTerminalState === null &&
+    (stopDetailRpc.data?.stopKind ?? stopDetailRpc.data?.stopType) === "delivery";
+  const contactlessTaskIdQuery = useQuery<string | null>({
+    queryKey: ["mobile-v2", "contactless-signing-task", contactlessTenantId, contactlessUserId, activeStopId],
+    enabled:
+      contactlessPodDeliveryActive &&
+      mobileRpc.supabase !== null &&
+      contactlessTenantId !== null &&
+      contactlessUserId !== null,
+    retry: false,
+    queryFn: async () => {
+      if (mobileRpc.supabase === null || contactlessUserId === null) return null;
+      return resolveContactlessSigningTaskId(mobileRpc.supabase, activeStopId, contactlessUserId);
+    },
+  });
+  const contactlessSigning = useContactlessSigning({
+    client: mobileRpc.supabase,
+    online,
+    drivingModeLocked: drivingLocked,
+    active: contactlessPodDeliveryActive,
+    userId: contactlessUserId,
+    tenantId: contactlessTenantId,
+    taskId: contactlessTaskIdQuery.data ?? null,
+    strings: strings.customerSigning,
+  });
+
   if (drivingLocked) {
     return (
       <MobileV2DrivingLockScreen
@@ -6630,6 +6668,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             onRetryHandoverModes={() => { void handoverModeRows.refetch(); }}
             // Showcase stops carry only the mapped stopType.
             stopKind={liveStop.stopKind ?? liveStop.stopType}
+            contactlessSigning={contactlessSigning}
             failSheetOpen={podFailSheetOpen}
             onCloseFailSheet={() => setPodFailSheetOpen(false)}
             onExit={() => setActiveTabId("mobile-stop")}

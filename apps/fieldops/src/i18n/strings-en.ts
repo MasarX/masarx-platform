@@ -87,6 +87,10 @@ export const EN_STRINGS = {
     lastDiscrepancy: "Last server-recorded discrepancy",
   },
   customerSigning: {
+    sectionTitle: "Contactless customer signing",
+    hint: "Let the recipient scan the QR code or open the signing link on their own device.",
+    qrReadyHint: "Have the recipient scan this QR code to sign on their phone.",
+    preparing: "Preparing signing link...",
     unavailable: "Customer signing is unavailable for this delivery.",
     openFailed: "Could not open the customer signing link.",
     showQr: "Show customer signing QR code",
