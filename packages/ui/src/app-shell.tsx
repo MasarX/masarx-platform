@@ -6,6 +6,7 @@ import { getUiDefaults } from "@masarx/config";
 import { Drawer, DrawerClose, DrawerContent, DrawerTitle, DrawerTrigger } from "./drawer";
 import { createUiTranslator } from "./i18n";
 import { KeyboardShortcutsHelp } from "./keyboard-shortcuts-help";
+import { useHydrated } from "./hooks/use-hydrated";
 import { useKeyboardShortcuts, type ShortcutDef } from "./hooks/use-keyboard-shortcuts";
 import { formatReferenceValue } from "./resource-utils";
 import {
@@ -191,7 +192,7 @@ function AppShellAccountMenuButton({
       <DrawerTrigger asChild>
         <button
           type="button"
-          className="inline-flex min-h-[44px] min-w-0 max-w-[14rem] items-center rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 text-xs font-medium text-ui-ink transition hover:bg-ui-highlight lg:min-h-0 lg:py-1.5"
+          className="inline-flex min-h-[44px] min-w-0 max-w-[14rem] items-center rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 text-xs font-medium text-ui-ink transition hover:bg-ui-highlight disabled:opacity-100 lg:min-h-0 lg:py-1.5"
           aria-label={label ? t("open", { user: label }) : t("title")}
           data-testid={`${testIdPrefix}-app-shell-account-open`}
         >
@@ -264,6 +265,7 @@ function AppShellLayout({
   const canToggleLayout = resolvedLayoutOptions.length > 1;
   const telemetryContext = appKey ?? appName;
   const testIdPrefix = appKey ?? "app";
+  const clientHydrated = useHydrated();
   const [mobileNavOpen, setMobileNavOpen] = React.useState(false);
   const layoutStyle = {
     "--ui-layout-max-width":
@@ -360,7 +362,9 @@ function AppShellLayout({
           <div className="text-sm font-semibold text-ui-ink">{appName}</div>
           <button
             type="button"
-            className="min-h-[44px] rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 text-xs font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink"
+            disabled={!clientHydrated}
+            aria-busy={!clientHydrated || undefined}
+            className="min-h-[44px] rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 text-xs font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink disabled:opacity-100"
             onClick={() => setMobileNavOpen(true)}
             aria-label={navT("openMobileAria")}
             data-testid={`${testIdPrefix}-app-shell-mobile-open`}
@@ -417,7 +421,9 @@ function AppShellLayout({
                 <div className="hidden items-center gap-2 lg:flex">
                   <button
                     type="button"
-                    className="rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 py-1.5 text-xs font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink"
+                    disabled={!clientHydrated}
+                    aria-busy={!clientHydrated || undefined}
+                    className="rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 py-1.5 text-xs font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink disabled:opacity-100"
                     onClick={handleSidebarToggle}
                     aria-label={navToggleAria}
                     data-testid={`${testIdPrefix}-app-shell-sidebar-toggle-main`}
@@ -427,7 +433,9 @@ function AppShellLayout({
                   {canToggleLayout ? (
                     <button
                       type="button"
-                      className="rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 py-1.5 text-xs font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink"
+                      disabled={!clientHydrated}
+                      aria-busy={!clientHydrated || undefined}
+                      className="rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 py-1.5 text-xs font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink disabled:opacity-100"
                       onClick={handleLayoutToggle}
                       aria-label={layoutToggleAria}
                       data-testid={`${testIdPrefix}-app-shell-layout-toggle-main`}
