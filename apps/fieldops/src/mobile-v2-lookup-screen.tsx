@@ -6,6 +6,7 @@ import * as React from "react";
 import { Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 import { formatRelativeAge } from "./mobile-outbox-aging";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 
 import { FxIcon } from "./mobile-v2-icon";
 import { FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -199,7 +200,7 @@ export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.Re
         ) : (
           <FxCol gap={MOBILE_V2_SPACING.lg}>
             <Text style={{ fontSize: 10, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, letterSpacing: 0.8, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS, paddingHorizontal: MOBILE_V2_SPACING.xs }}>
-              {matches.length} match{matches.length === 1 ? "" : "es"}
+              {formatMobileV2Number(matches.length, props.locale)} match{matches.length === 1 ? "" : "es"}
             </Text>
             <FxCard theme={theme} padding={0}>
               {matches.length === 0 ? (
