@@ -1241,7 +1241,7 @@ test('failed delivery keeps the driver reason and audit record after reload', { 
             await expect(page.getByRole('tablist')).toHaveCSS(
               'background-color', colorScheme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)',
             );
-            const stopName = strings.route.stopA11y.replace('{seq}', '1').replace('{customer}', driver.trackingNumber);
+            const stopName = strings.route.stopA11y.replace('{seq}', locale === 'ar' ? '١' : '1').replace('{customer}', driver.trackingNumber);
             await readStop(page, driver, page.getByRole('button', { name: stopName, exact: true }));
             await expect(page.getByRole('button', { name: strings.stop.deliveryFailed, exact: true })).toBeVisible();
             mkdirSync(artifactDir(), { recursive: true });
@@ -1331,7 +1331,7 @@ test.describe('rider delivery proof', () => {
           }, { keys: MOBILE_V2_KV_KEYS, locale: language === 'en' ? 'en-SA' : 'ar-SA', theme });
           await page.reload();
           await page.getByRole('tab', { name: route, exact: true }).click();
-          const label = strings.route.stopA11y.replace('{seq}', '1').replace('{customer}', rider.trackingNumber);
+          const label = strings.route.stopA11y.replace('{seq}', language === 'ar' ? '١' : '1').replace('{customer}', rider.trackingNumber);
           await readStop(page, rider, page.getByRole('button', { name: label, exact: true }));
           await expect(page.getByRole('tablist')).toHaveCSS('background-color',
             theme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
