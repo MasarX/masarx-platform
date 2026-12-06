@@ -32,8 +32,9 @@ import { MobileV2TripDetailScreen } from "../../../apps/fieldops/src/mobile-v2-t
 
 jest.mock("react-native", () => jest.requireActual("react-native-web"));
 // The app code must share the renderer's React instance.
+// Use inline require("node:path") because jest.mock() is hoisted above imports.
 jest.mock(
-  require.resolve("react", { paths: [path.resolve(__dirname, "../../../apps/fieldops")] }),
+  require.resolve("react", { paths: [require("node:path").resolve(__dirname, "../../../apps/fieldops")] }),
   () => jest.requireActual("react"),
 );
 jest.mock("react-native-svg", () => {
