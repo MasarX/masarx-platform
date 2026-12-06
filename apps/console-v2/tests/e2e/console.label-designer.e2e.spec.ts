@@ -1,11 +1,13 @@
 import { test, expect } from '@playwright/test';
 import { Buffer } from 'node:buffer';
-import { gotoSurfaceBySidebar } from './fixtures';
+import { gotoSurfaceBySidebar, waitForLiveResourceList } from './fixtures';
 
 test('Label Designer workbench @live-readiness opens from visible shell navigation and accepts native asset upload', async ({
   page,
 }) => {
+  const directoryRead = waitForLiveResourceList(page, 'label_template_directory');
   await gotoSurfaceBySidebar(page, /Label Designer & templates/i, '/platform/labels');
+  await directoryRead;
 
   await expect(page.getByRole('heading', { name: /Label Designer & templates/i })).toBeVisible();
   const workbench = page.getByTestId('label-designer-workbench');
@@ -20,21 +22,27 @@ test('Label Designer workbench @live-readiness opens from visible shell navigati
     await openDesigner.click();
   }
   await expect(composer).toBeVisible();
-  await expect(composer.getByLabel('Label design visual preview')).toBeVisible();
+  await expect(composer.getByTestId('label-design-shared-canvas-svg')).toBeVisible();
+  await expect(composer.getByTestId('label-design-preview-workbench')).toBeVisible();
   await expect(composer.getByTestId('label-designer-asset-dropzone')).toContainText(
     'Drop image asset',
   );
 
   const fileName = `e2e-label-designer-upload-${Date.now()}.png`;
-  await composer.getByLabel('Upload label asset').setInputFiles({
+  const upload = composer.getByLabel('Upload label asset');
+  await expect(upload).toBeEnabled();
+  await upload.setInputFiles({
     name: fileName,
     mimeType: 'image/png',
     buffer: Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/l8S1WAAAAABJRU5ErkJggg==',
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==',
       'base64',
     ),
   });
 
   await expect(composer).toContainText(fileName.replace(/\.png$/i, ''), { timeout: 10_000 });
-  await expect(composer.getByLabel(/Design JSON/i)).toContainText(fileName.replace(/\.png$/i, ''));
+  await expect(composer.getByTestId('label-designer-asset-readback'))
+    .toHaveAttribute('data-readback-status', 'confirmed');
+  await composer.getByTestId('label-design-shared-tab-code').click();
+  await expect(composer.getByLabel('Draft JSON', { exact: true })).toHaveValue(new RegExp(fileName.replace('.', '[.]')));
 });

@@ -24,7 +24,7 @@
 // Maintenance / Events / Documents / Telemetry). Create, document, and event
 // writes route through canonical fleet RPCs; reads stay registry-backed.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CAP } from "@/lib/capabilities";
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
@@ -1034,6 +1034,7 @@ function CreateVehicleBody({
   createVehicleMutation: ReturnType<typeof useCreateVehicle>;
   onDone: () => void;
 }) {
+  const fieldId = useId();
   const t = useT();
   const statusRows = getLookups('vehicle_status');
   const defaultStatus =
@@ -1098,8 +1099,9 @@ function CreateVehicleBody({
         {t('fleetVehicles.create.hint')}
       </p>
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('fleetVehicles.create.plateNumber')}</label>
+        <label htmlFor={`${fieldId}-plate-number`} className="field__label">{t('fleetVehicles.create.plateNumber')}</label>
         <input
+          id={`${fieldId}-plate-number`}
           type="text"
           value={plate}
           onChange={(event) => setPlate(event.target.value)}
@@ -1108,8 +1110,8 @@ function CreateVehicleBody({
       </div>
       <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', marginTop: 12 }}>
         <div className="field">
-          <label className="field__label">{t('fleetVehicles.create.vehicleType')}</label>
-          <select value={vehicleTypeId} onChange={(event) => setVehicleTypeId(event.target.value)}>
+          <label htmlFor={`${fieldId}-vehicle-type`} className="field__label">{t('fleetVehicles.create.vehicleType')}</label>
+          <select id={`${fieldId}-vehicle-type`} value={vehicleTypeId} onChange={(event) => setVehicleTypeId(event.target.value)}>
             <option value="">{t('fleetVehicles.create.unassigned')}</option>
             {types.map((type) => (
               <option key={type.id} value={type.id}>
@@ -1119,8 +1121,8 @@ function CreateVehicleBody({
           </select>
         </div>
         <div className="field">
-          <label className="field__label">{t('fleet.branch')}</label>
-          <select value={branchId} onChange={(event) => setBranchId(event.target.value)}>
+          <label htmlFor={`${fieldId}-branch`} className="field__label">{t('fleet.branch')}</label>
+          <select id={`${fieldId}-branch`} value={branchId} onChange={(event) => setBranchId(event.target.value)}>
             <option value="">{t('fleetVehicles.create.unassigned')}</option>
             {branches.map((branch) => (
               <option key={branch.id} value={branch.id}>
@@ -1130,8 +1132,8 @@ function CreateVehicleBody({
           </select>
         </div>
         <div className="field">
-          <label className="field__label">{t('fleet.status')}</label>
-          <select value={status} onChange={(event) => setStatus(event.target.value)}>
+          <label htmlFor={`${fieldId}-status`} className="field__label">{t('fleet.status')}</label>
+          <select id={`${fieldId}-status`} value={status} onChange={(event) => setStatus(event.target.value)}>
             {statusRows.map((row) => (
               <option key={row.value} value={row.value}>
                 {row.label}
@@ -1140,8 +1142,9 @@ function CreateVehicleBody({
           </select>
         </div>
         <div className="field">
-          <label className="field__label">{t('fleetVehicles.create.modelYear')}</label>
+          <label htmlFor={`${fieldId}-model-year`} className="field__label">{t('fleetVehicles.create.modelYear')}</label>
           <input
+            id={`${fieldId}-model-year`}
             type="number"
             value={modelYear}
             onChange={(event) => setModelYear(event.target.value)}
@@ -1150,8 +1153,9 @@ function CreateVehicleBody({
         </div>
       </div>
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('fleetVehicles.field.vin')}</label>
+        <label htmlFor={`${fieldId}-vin`} className="field__label">{t('fleetVehicles.field.vin')}</label>
         <input
+          id={`${fieldId}-vin`}
           type="text"
           value={vin}
           onChange={(event) => setVin(event.target.value)}
@@ -1160,16 +1164,16 @@ function CreateVehicleBody({
       </div>
       <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', marginTop: 12 }}>
         <div className="field">
-          <label className="field__label">{t('fleetVehicles.create.make')}</label>
-          <input type="text" value={make} onChange={(event) => setMake(event.target.value)} />
+          <label htmlFor={`${fieldId}-make`} className="field__label">{t('fleetVehicles.create.make')}</label>
+          <input id={`${fieldId}-make`} type="text" value={make} onChange={(event) => setMake(event.target.value)} />
         </div>
         <div className="field">
-          <label className="field__label">{t('fleetVehicles.create.model')}</label>
-          <input type="text" value={model} onChange={(event) => setModel(event.target.value)} />
+          <label htmlFor={`${fieldId}-model`} className="field__label">{t('fleetVehicles.create.model')}</label>
+          <input id={`${fieldId}-model`} type="text" value={model} onChange={(event) => setModel(event.target.value)} />
         </div>
         <div className="field">
-          <label className="field__label">{t('fleetVehicles.create.color')}</label>
-          <input type="text" value={color} onChange={(event) => setColor(event.target.value)} />
+          <label htmlFor={`${fieldId}-color`} className="field__label">{t('fleetVehicles.create.color')}</label>
+          <input id={`${fieldId}-color`} type="text" value={color} onChange={(event) => setColor(event.target.value)} />
         </div>
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
@@ -1198,6 +1202,7 @@ function MarkVehicleOosBody({
   oosMutation: ReturnType<typeof useMarkVehicleOos>;
   onDone: () => void;
 }) {
+  const fieldId = useId();
   const t = useT();
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1239,9 +1244,9 @@ function MarkVehicleOosBody({
         {vehicles.length === 1 ? t('fleetVehicles.oos.hintOne') : t('fleetVehicles.oos.hintMany')}
       </p>
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('fleetVehicles.oos.reasonLabel')}</label>
+        <label htmlFor={`${fieldId}-reason-label`} className="field__label">{t('fleetVehicles.oos.reasonLabel')}</label>
         <textarea
-          aria-label={t('fleetVehicles.oos.reasonLabel')}
+          id={`${fieldId}-reason-label`}
           value={reason}
           onChange={(event) => setReason(event.target.value)}
           rows={4}
@@ -1711,6 +1716,7 @@ function ScheduleMaintenanceForm({
   onScheduledReadback: (windowId: string) => Promise<void>;
   onDone: () => void;
 }) {
+  const fieldId = useId();
   // W54-C — defaults resolved strictly from canonical
   // `vehicle_maintenance_default_window` settings policy. Replaces inline
   // `+86_400_000` / `'08:00'` / `'10:00'` literals.
@@ -1858,24 +1864,24 @@ function ScheduleMaintenanceForm({
       </p>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '12px' }}>
         <div className="field">
-          <label className="field__label">{t('fleetVehicles.schedule.date')}</label>
-          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <label htmlFor={`${fieldId}-date`} className="field__label">{t('fleetVehicles.schedule.date')}</label>
+          <input id={`${fieldId}-date`} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </div>
         <div className="field">
-          <label className="field__label">{t('fleetVehicles.field.kind')}</label>
-          <select value={kind} onChange={(e) => setKind(e.target.value)}>
+          <label htmlFor={`${fieldId}-kind`} className="field__label">{t('fleetVehicles.field.kind')}</label>
+          <select id={`${fieldId}-kind`} value={kind} onChange={(e) => setKind(e.target.value)}>
             {maintKindRows.map((opt) => (
               <option key={opt.value} value={opt.value}>{opt.label}</option>
             ))}
           </select>
         </div>
         <div className="field">
-          <label className="field__label">{t('fleetVehicles.schedule.start')}</label>
-          <input type="time" value={start} onChange={(e) => setStart(e.target.value)} />
+          <label htmlFor={`${fieldId}-start`} className="field__label">{t('fleetVehicles.schedule.start')}</label>
+          <input id={`${fieldId}-start`} type="time" value={start} onChange={(e) => setStart(e.target.value)} />
         </div>
         <div className="field">
-          <label className="field__label">{t('fleetVehicles.schedule.end')}</label>
-          <input type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
+          <label htmlFor={`${fieldId}-end`} className="field__label">{t('fleetVehicles.schedule.end')}</label>
+          <input id={`${fieldId}-end`} type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
         </div>
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '14px' }}>
@@ -2126,6 +2132,7 @@ function RecordVehicleEventForm({
   onRecordedReadback: (eventId: string) => Promise<void>;
   onDone: () => void;
 }) {
+  const fieldId = useId();
   // W54-C — event type options resolved strictly from canonical
   // `vehicle_event_type` lookup_values. First row (rank-ordered) is the
   // FE default. Replaces inline `<option value="odometer|...">` literals
@@ -2168,16 +2175,17 @@ function RecordVehicleEventForm({
         {t('fleetVehicles.events.hint')}
       </p>
       <div className="field" style={{ marginTop: '12px' }}>
-        <label className="field__label">{t('fleet.timeline.eventType')}</label>
-        <select value={eventType} onChange={(e) => setEventType(e.target.value)}>
+        <label htmlFor={`${fieldId}-event-type`} className="field__label">{t('fleet.timeline.eventType')}</label>
+        <select id={`${fieldId}-event-type`} value={eventType} onChange={(e) => setEventType(e.target.value)}>
           {eventTypeRows.map((opt) => (
             <option key={opt.value} value={opt.value}>{opt.label}</option>
           ))}
         </select>
       </div>
       <div className="field" style={{ marginTop: '12px' }}>
-        <label className="field__label">{t('fleet.notesOptional')}</label>
+        <label htmlFor={`${fieldId}-notes-optional`} className="field__label">{t('fleet.notesOptional')}</label>
         <textarea
+          id={`${fieldId}-notes-optional`}
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
           placeholder={t('fleetVehicles.events.notesPlaceholder')}
@@ -2315,6 +2323,7 @@ function AttachVehicleDocumentBody({
   uploadDocMutation: ReturnType<typeof useUploadVehicleDocument>;
   onDone: () => void;
 }) {
+  const fieldId = useId();
   const t = useT();
   const docTypeRows = getLookups('vehicle_document_kind');
   const defaultDocType =
@@ -2384,8 +2393,8 @@ function AttachVehicleDocumentBody({
         {t('fleetVehicles.docs.hint')}
       </p>
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('fleet.doc.type')}</label>
-        <select value={docType} onChange={(event) => setDocType(event.target.value)}>
+        <label htmlFor={`${fieldId}-type`} className="field__label">{t('fleet.doc.type')}</label>
+        <select id={`${fieldId}-type`} value={docType} onChange={(event) => setDocType(event.target.value)}>
           {docTypeRows.map((row) => (
             <option key={row.value} value={row.value}>
               {row.label}
@@ -2394,8 +2403,9 @@ function AttachVehicleDocumentBody({
         </select>
       </div>
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('fleet.doc.issuer')}</label>
+        <label htmlFor={`${fieldId}-issuer`} className="field__label">{t('fleet.doc.issuer')}</label>
         <input
+          id={`${fieldId}-issuer`}
           type="text"
           value={issuer}
           onChange={(event) => setIssuer(event.target.value)}
@@ -2403,8 +2413,9 @@ function AttachVehicleDocumentBody({
         />
       </div>
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('fleet.doc.reference')}</label>
+        <label htmlFor={`${fieldId}-reference`} className="field__label">{t('fleet.doc.reference')}</label>
         <input
+          id={`${fieldId}-reference`}
           type="text"
           value={artifactId}
           onChange={(event) => setArtifactId(event.target.value)}
@@ -2414,8 +2425,9 @@ function AttachVehicleDocumentBody({
       </div>
       <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', marginTop: 12 }}>
         <div className="field">
-          <label className="field__label">{t('fleet.doc.issuedDate')}</label>
+          <label htmlFor={`${fieldId}-issued-date`} className="field__label">{t('fleet.doc.issuedDate')}</label>
           <input
+            id={`${fieldId}-issued-date`}
             type="date"
             value={issuedAt}
             onChange={(event) => setIssuedAt(event.target.value)}
@@ -2423,8 +2435,9 @@ function AttachVehicleDocumentBody({
           />
         </div>
         <div className="field">
-          <label className="field__label">{t('fleet.doc.expiresDate')}</label>
+          <label htmlFor={`${fieldId}-expires-date`} className="field__label">{t('fleet.doc.expiresDate')}</label>
           <input
+            id={`${fieldId}-expires-date`}
             type="date"
             value={expiresAt}
             onChange={(event) => setExpiresAt(event.target.value)}
@@ -2553,6 +2566,7 @@ function RecordTelemetryBody({
   onRecordedReadback: (eventId: string) => Promise<void>;
   onDone: () => void;
 }) {
+  const fieldId = useId();
   const t = useT();
   const eventTypeRows = getLookups('vehicle_event_type');
   const defaultEventType =
@@ -2618,8 +2632,8 @@ function RecordTelemetryBody({
         {t('fleetVehicles.telemetry.hint')}
       </p>
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('fleet.timeline.eventType')}</label>
-        <select value={eventType} onChange={(event) => setEventType(event.target.value)}>
+        <label htmlFor={`${fieldId}-event-type`} className="field__label">{t('fleet.timeline.eventType')}</label>
+        <select id={`${fieldId}-event-type`} value={eventType} onChange={(event) => setEventType(event.target.value)}>
           {eventTypeRows.map((row) => (
             <option key={row.value} value={row.value}>
               {row.label}
@@ -2629,8 +2643,9 @@ function RecordTelemetryBody({
       </div>
       <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', marginTop: 12 }}>
         <div className="field">
-          <label className="field__label">{t('fleetVehicles.field.odometer')}</label>
+          <label htmlFor={`${fieldId}-odometer`} className="field__label">{t('fleetVehicles.field.odometer')}</label>
           <input
+            id={`${fieldId}-odometer`}
             type="number"
             min="0"
             value={odometerKm}
@@ -2639,8 +2654,9 @@ function RecordTelemetryBody({
           />
         </div>
         <div className="field">
-          <label className="field__label">{t('fleetVehicles.telemetry.fuelLiters')}</label>
+          <label htmlFor={`${fieldId}-fuel-liters`} className="field__label">{t('fleetVehicles.telemetry.fuelLiters')}</label>
           <input
+            id={`${fieldId}-fuel-liters`}
             type="number"
             min="0"
             step="0.1"
@@ -2651,8 +2667,9 @@ function RecordTelemetryBody({
         </div>
       </div>
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('fleet.notes')}</label>
+        <label htmlFor={`${fieldId}-notes`} className="field__label">{t('fleet.notes')}</label>
         <textarea
+          id={`${fieldId}-notes`}
           value={notes}
           onChange={(event) => setNotes(event.target.value)}
           rows={3}

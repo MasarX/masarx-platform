@@ -1,0 +1,21 @@
+name: Chromium and its Ubuntu dependencies
+description: Verify and install exact Chromium dependency packages offline when cached
+inputs:
+  warm:
+    description: Download and verify a missing Ubuntu package set on a trusted main run
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Resolve the Chromium dependency cache key
+      id: deps
+      shell: bash
+      run: node scripts/ci-hosted/chromium-dependencies.cjs plan
+    - name: Use verified Chromium dependencies
+      uses: ./.github/actions/ci-verified-cache
+      with:
+        path: ${{ runner.temp }}/chromium-debs
+        key: ${{ steps.deps.outputs.key }}
+        run: node scripts/ci-hosted/chromium-dependencies.cjs install
+        warm: ${{ inputs.warm }}
+        lookup-only: ${{ inputs.warm }}

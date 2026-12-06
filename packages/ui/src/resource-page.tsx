@@ -59,7 +59,7 @@ import {
   type ResourceColumn,
 } from "./resource-page-utils";
 import { DEFAULT_LIMIT, resolvePaginationDisplay, resolvePaginationSettings } from "./pagination-utils";
-import { createUiTranslator, resolveRowDisplayText, resolveUiTimeZone } from "./i18n";
+import { createUiTranslator, formatUiList, resolveRowDisplayText, resolveUiTimeZone } from "./i18n";
 import { buildTestId } from "./test-ids";
 import {
   cn,
@@ -444,7 +444,7 @@ export async function ResourcePage({
         resourceKeySuggestions.length > 0
           ? t("errors.resourceNotRegisteredSuggested", {
               resourceKey,
-              suggestions: resourceKeySuggestions.join(", "),
+              suggestions: formatUiList(resourceKeySuggestions),
             })
           : t("errors.resourceNotRegistered", { resourceKey });
     }
@@ -657,7 +657,8 @@ export async function ResourcePage({
         defaultMode: resolvedPagingMode as "client" | "server",
         modeOptions: pagingOptions as Array<"client" | "server">,
         searchDebounceMs,
-        searchDebounceOptions,
+        searchDebounceOptions:
+          appKey === "portal" ? [searchDebounceMs] : searchDebounceOptions,
       };
 
       const metricColumns = analyticsEnabled
@@ -1036,7 +1037,10 @@ export async function ResourcePage({
     resourceKey,
     commands: actionCommands,
   });
-  const commandsBaseHref = resolveSafeHref(appBasePath, "/commands");
+  const showCommandCatalogLink = appKey !== "portal";
+  const commandsBaseHref = showCommandCatalogLink
+    ? resolveSafeHref(appBasePath, "/commands")
+    : null;
   const commandCatalogHref = commandCategory
     ? (commandsBaseHref
         ? buildHref(commandsBaseHref, { category: commandCategory })
@@ -1166,6 +1170,7 @@ export async function ResourcePage({
             ) : (
               <ResourceDetail
                 appBasePath={appBasePath}
+                locale={locale}
                 title={detailTitle}
                 data={detail}
                 emptyMessage={detailError ?? t("detail.notFound")}
@@ -1534,6 +1539,7 @@ export async function ResourcePage({
                 testIdPrefix={testIdPrefix}
                 appBasePath={appBasePath}
                 toolbarAction={importAction}
+                hideSearchDebounce={appKey === "portal"}
                 serverFetch={{
                   resourceKey,
                   baseHref: safeBaseHref,

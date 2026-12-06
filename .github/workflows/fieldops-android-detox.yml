@@ -19,6 +19,8 @@ permissions:
 
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+  # Bounds the cache download timer, which outlives a refused restore for the 10-minute default (#1672).
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
   FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
   NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS: com.masarx.fieldops.ci
   FIELDOPS_ANDROID_SYSTEM_IMAGE: system-images;android-35;google_apis;x86_64
@@ -45,10 +47,11 @@ jobs:
   detox:
     name: FieldOps Android emulator
     if: >-
-      (github.event_name != 'workflow_run' && inputs.run_smoke) ||
+      github.event_name != 'pull_request' &&
+      ((github.event_name != 'workflow_run' && inputs.run_smoke) ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'workflow_dispatch' &&
-      github.event.workflow_run.head_repository.full_name == github.repository)
+      github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -202,13 +205,14 @@ jobs:
           [[ "$tree" =~ ^[a-f0-9]{40}$ ]]
           printf 'run=%s\nname=fieldops-android-ci-%s\ncommit=%s\ntree=%s\n' \
             "$PRODUCER_RUN" "$PRODUCER_ATTEMPT" "$PRODUCER_COMMIT" "$tree" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Download signed FieldOps APK pair
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ steps.build.outputs.name }}
           run-id: ${{ steps.build.outputs.run }}
           github-token: ${{ github.token }}
           path: ${{ env.FIELDOPS_DETOX_APK_DIR }}
-      - name: Verify signed-build receipt and install locked Detox dependencies
+      - name: Verify signed-build receipt
         env:
           APK_COMMIT: ${{ steps.build.outputs.commit }}
           APK_TREE: ${{ steps.build.outputs.tree }}
@@ -224,7 +228,9 @@ jobs:
             printf 'APK source %s (tree %s)\nTest source %s\n' \
               "$APK_COMMIT" "$APK_TREE" "$test_commit"
           )
-          npm ci --ignore-scripts --no-audit --no-fund
+      - &install_workspace
+        name: Install locked dependencies
+        uses: ./.github/actions/ci-workspace-dependencies
       - &enable_kvm
         name: Enable KVM on the GitHub-hosted runner
         # https://github.com/ReactiveCircus/android-emulator-runner/blob/a421e43855164a8197daf9d8d40fe71c6996bb0d/README.md#running-hardware-accelerated-emulators-on-linux-runners
@@ -340,8 +346,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17.0.21+9'
-      - name: Install locked dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: ./.github/actions/fieldops-gradle-cache
+        id: gradle_cache
+      - *install_workspace
       - name: Start and seed the disposable backend while the emulator boots
         id: backend
         run: |
@@ -357,7 +364,7 @@ jobs:
             node scripts/ci-hosted/disposable-backend.cjs start &&
             node scripts/ci-hosted/fieldops-fixture.cjs seed &&
             node scripts/ci-hosted/fieldops-fixture.cjs attestation off &&
-            node scripts/ci-hosted/fieldops-fixture.cjs onboard
+            node scripts/ci-hosted/fieldops-fixture.cjs onboard a
           ) || backend_status=$?
 
           wait "$boot_pid" || {
@@ -367,6 +374,8 @@ jobs:
           }
           exit "$backend_status"
       - name: Build and verify the test-only APK pair
+        env:
+          FIELDOPS_GRADLE_CACHE_HIT: ${{ steps.gradle_cache.outputs.cache-hit }}
         run: bash tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh
       - name: Run the signed-in Detox cases
         run: bash tests/e2e/fieldops-e2e-detox/run-hosted-detox.sh fixture

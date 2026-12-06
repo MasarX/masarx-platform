@@ -40,7 +40,7 @@ import {
   formatCapabilityRequirement,
   formatCapabilityTitle,
 } from '@/lib/capabilities';
-import { useT } from '@/lib/i18n';
+import { useFmtList, useT } from '@/lib/i18n';
 
 export interface CapabilityEvalDrilldownProps {
   /**
@@ -246,6 +246,7 @@ interface PanelResult {
 
 function DrilldownPanelBody({ result, idPrefix }: { result: PanelResult; idPrefix: string }) {
   const t = useT();
+  const fmtList = useFmtList();
   const allowed = result.allowed;
   const policySource = (result.policy_source ?? {}) as PolicySource;
   const scopePath = policySource.scope_path ?? [];
@@ -354,9 +355,8 @@ function DrilldownPanelBody({ result, idPrefix }: { result: PanelResult; idPrefi
             <div>
               {t('shell.capEval.grantedThrough')}{' '}
               <bdi>
-                {result.granted_capabilities
-                  .map((capability) => formatCapabilityLabel(capability, { titleCase: true }, t))
-                  .join(', ')}
+                {fmtList(result.granted_capabilities
+                  .map((capability) => formatCapabilityLabel(capability, { titleCase: true }, t)))}
               </bdi>
             </div>
           ) : null}

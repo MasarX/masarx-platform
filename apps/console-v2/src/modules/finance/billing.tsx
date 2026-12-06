@@ -54,7 +54,7 @@ import { useDrawer, useModal, type OpenDrawerOptions } from '@/hooks/useOverlay'
 import { pushToast } from '@/components/toastStore';
 import { useIdentity, useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
-import { useI18n, useT, fill, englishT, resolveIntlLocale, type Translate } from '@/lib/i18n';
+import { useI18n, useFmtList, useT, fill, englishT, resolveIntlLocale, type Translate } from '@/lib/i18n';
 import { agingBucket, formatDueDays } from './_matcher';
 import { SeamLine } from './_shared';
 import { getLookups } from '@/lib/api';
@@ -1741,6 +1741,7 @@ function LinesTab({
   currency: string;
 }) {
   const t = useT();
+  const fmtList = useFmtList();
   const columns: Array<DataTableColumn<BillingInvoiceLineRow>> = useMemo(
     () => [
       { key: 'description', label: t('billing.lines.description'), sortable: true, filterable: true },
@@ -1781,7 +1782,7 @@ function LinesTab({
           return (
             <span
               className="mono"
-              title={ids.join(', ')}
+              title={fmtList(ids)}
               style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}
             >
               {fill(ids.length === 1 ? t('billing.lines.eventOne') : t('billing.lines.eventOther'), { n: ids.length })}
@@ -1790,7 +1791,7 @@ function LinesTab({
         },
       },
     ],
-    [fmtCurrency, currency, t],
+    [fmtCurrency, currency, t, fmtList],
   );
 
   if (lines.length === 0) {

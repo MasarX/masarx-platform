@@ -1,0 +1,135 @@
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+jest.mock('node:child_process', () => {
+  const actual = jest.requireActual('node:child_process');
+  return { ...actual, execFileSync: jest.fn(actual.execFileSync) };
+});
+
+const { execFileSync, spawnSync } = require('node:child_process');
+const { execFileSync: run } = jest.requireActual('node:child_process');
+const {
+  hostedAdmissionPlan, loadHostedWorkflows, peakHostedJobs, workflowAt, workflowEvents,
+} = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
+
+const root = path.resolve(__dirname, '../../..');
+const ruby = spawnSync('ruby', ['--version'], { timeout: 5000 });
+const testWithRuby = ruby.error?.code === 'ENOENT' ? test.skip : test;
+
+function usePythonFallback() {
+  execFileSync.mockImplementation((command, args, options) => {
+    if (command === 'ruby') throw Object.assign(new Error('ruby unavailable'), { code: 'ENOENT' });
+    return run(command, args, options);
+  });
+}
+
+function git(cwd, ...args) {
+  return run('git', ['-c', 'remote.origin.promisor=false', ...args], {
+    cwd, encoding: 'utf8', timeout: 5000,
+  }).trim();
+}
+
+afterEach(() => {
+  execFileSync.mockClear().mockImplementation(run);
+});
+
+test('loads workflow triggers, aliases and event-selected matrices from disk and a commit without Ruby', () => {
+  usePythonFallback();
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-workflow-budget-'));
+  const file = '.github/workflows/synthetic.yaml';
+  const axis = "${{ fromJSON(github.event_name == 'merge_group' && '[1]' || '[1, 2]') }}";
+  const settings = {
+    on: 'on', off: 'off', yes: 'yes', no: 'no', enabled: true, disabled: false,
+    date: '2026-12-01', time: '2026-12-01T12:34:56+00:00',
+  };
+  const expected = {
+    [`./${file}`]: {
+      name: 'synthetic',
+      on: { pull_request: null, merge_group: { types: ['checks_requested'] } },
+      jobs: {
+        fan: { 'runs-on': 'ubuntu-latest', strategy: { matrix: { shard: axis } }, env: settings },
+        next: { 'runs-on': 'ubuntu-latest', needs: 'fan', env: settings },
+      },
+    },
+  };
+  try {
+    fs.mkdirSync(path.join(fixture, '.github/workflows'), { recursive: true });
+    fs.writeFileSync(path.join(fixture, file), `name: synthetic
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+jobs:
+  fan:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        shard: ${axis}
+    env: &settings
+      on: on
+      off: off
+      yes: yes
+      no: no
+      enabled: true
+      disabled: false
+      date: 2026-12-01
+      time: 2026-12-01T12:34:56Z
+  next:
+    runs-on: ubuntu-latest
+    needs: fan
+    env: *settings
+`);
+    git(fixture, 'init', '--quiet');
+    git(fixture, 'add', '--', file);
+    git(fixture, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test',
+      '-c', 'commit.gpgSign=false', 'commit', '--quiet', '--no-verify', '-m', 'Synthetic workflow');
+    const sha = git(fixture, 'rev-parse', 'HEAD');
+    const disk = loadHostedWorkflows(fixture);
+    expect(disk).toStrictEqual(expected);
+    fs.unlinkSync(path.join(fixture, file));
+    const archive = loadHostedWorkflows(fixture, sha);
+    expect(archive).toStrictEqual(expected);
+    for (const workflows of [disk, archive]) {
+      const { jobs } = workflowAt(workflows, `./${file}`);
+      expect(peakHostedJobs(jobs, 'pull_request')).toBe(2);
+      expect(peakHostedJobs(jobs, 'merge_group')).toBe(1);
+    }
+  } finally {
+    fs.rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test('propagates an installed Ruby loader failure', () => {
+  const failure = Object.assign(new Error('Ruby YAML parse failure'), { status: 1 });
+  execFileSync.mockImplementationOnce(() => { throw failure; });
+  expect(() => loadHostedWorkflows(root)).toThrow(failure);
+  expect(execFileSync).toHaveBeenCalledTimes(1);
+});
+
+testWithRuby('matches Ruby workflow definitions, peak widths and admission plans from disk and Git', () => {
+  const sha = git(root, 'rev-parse', 'HEAD');
+  const rubySources = [loadHostedWorkflows(root), loadHostedWorkflows(root, sha)];
+  usePythonFallback();
+  const pythonSources = [loadHostedWorkflows(root), loadHostedWorkflows(root, sha)];
+  const files = fs.readdirSync(path.join(root, '.github/workflows'))
+    .filter(file => /\.ya?ml$/.test(file)).map(file => `./.github/workflows/${file}`).sort();
+
+  for (const [index, rubyWorkflows] of rubySources.entries()) {
+    const pythonWorkflows = pythonSources[index];
+    expect(Object.keys(rubyWorkflows).sort()).toStrictEqual(files);
+    expect(pythonWorkflows).toStrictEqual(rubyWorkflows);
+    const events = new Set();
+    for (const [file, { on, jobs }] of Object.entries(rubyWorkflows)) {
+      for (const event of workflowEvents(on)) {
+        events.add(event);
+        expect(peakHostedJobs(pythonWorkflows[file].jobs, event, called => workflowAt(pythonWorkflows, called)))
+          .toBe(peakHostedJobs(jobs, event, called => workflowAt(rubyWorkflows, called)));
+      }
+    }
+    for (const event of events) {
+      expect(hostedAdmissionPlan(pythonWorkflows, pythonWorkflows, event))
+        .toStrictEqual(hostedAdmissionPlan(rubyWorkflows, rubyWorkflows, event));
+    }
+  }
+});

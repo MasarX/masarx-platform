@@ -291,6 +291,7 @@ test('DEV browser report uses the locked install policy and uploads only the red
   });
   const stepIndex = name => job.steps.findIndex(step => step.name === name);
   expect(stepIndex('Require scoped DEV preview access')).toBeLessThan(stepIndex('Install locked dependencies'));
+  expect(stepIndex('Install lockfile-selected Chromium')).toBeLessThan(stepIndex('Verify and open the two DEV preview sessions'));
   expect(stepIndex('Verify and open the two DEV preview sessions')).toBeLessThan(stepIndex('Run anonymous Console and Portal specs'));
   expect(job.steps.find(step => step.id === 'report').if)
     .toBe("${{ !cancelled() && steps.previews.outcome == 'success' }}");
@@ -300,11 +301,16 @@ test('DEV browser report uses the locked install policy and uploads only the red
   expect(actions.map(step => step.uses)).toEqual([
     expect.stringMatching(/^actions\/checkout@[a-f0-9]{40}$/),
     expect.stringMatching(/^actions\/setup-node@[a-f0-9]{40}$/),
+    './.github/actions/ci-chromium-dependencies',
     expect.stringMatching(/^actions\/upload-artifact@[a-f0-9]{40}$/),
   ]);
   expect(actions[1].with).toEqual({ 'node-version-file': '.nvmrc', 'package-manager-cache': false });
-  expect(actions[2].if).toBe("${{ !cancelled() && steps.report.outcome == 'success' }}");
-  expect(actions[2].with).toEqual({
+  expect(actions[2]).toEqual({
+    name: 'Install lockfile-selected Chromium',
+    uses: './.github/actions/ci-chromium-dependencies',
+  });
+  expect(actions[3].if).toBe("${{ !cancelled() && steps.report.outcome == 'success' }}");
+  expect(actions[3].with).toEqual({
     name: 'dev-e2e-playwright-report',
     path: '${{ runner.temp }}/dev-e2e-report.json',
     'if-no-files-found': 'error',
@@ -509,3 +515,53 @@ test('the pinned Playwright worker reports known errors without forwarding priva
     rmSync(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test('Console V2 reporter emits one public-safe line per case and retains projected diagnostics', () => {
+  const {
+    describeCase: describeReadiness, projectShipmentTable, safeDiagnosticLine,
+  } = require('../../../scripts/ci-hosted/console-v2-readiness-report.cjs');
+  const dir = mkdtempSync(join(tmpdir(), 'console-readiness-report-'));
+  const reportPath = join(dir, 'report.json');
+  const summaryPath = join(dir, 'summary.md');
+  const spec = 'console.e2e.spec.ts';
+  const contact = 'Example Customer';
+  const token = ['example', 'opaque', 'token'].join('-');
+  const table = projectShipmentTable([[contact, '—', 'Test Recipient', token]], 'Test Recipient', token);
+  const browser = safeDiagnosticLine('Failed to load resource: the server responded with a status of 403 (Forbidden)');
+  const stdout = jest.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    const reporter = new DevE2EReporter({
+      specs: [spec], reportPath, summaryPath, casePrefix: 'CONSOLE_V2_CASE', describeCase: describeReadiness,
+    });
+    reporter.onBegin({}, { suites: [{ suites: [{
+      location: { file: spec },
+      allTests: () => [
+        { title: 'Pass', location: { line: 10 }, results: [{ status: 'passed' }] },
+        { title: 'Fail', location: { line: 20 }, results: [{ status: 'failed', errors: [{
+          message: `\u001b[31mError: expect(locator).toContainText(expected) failed\u001b[0m\nReceived: ${contact}`,
+          stack: `${spec}:24:5`,
+        }], attachments: [
+          { name: 'shipment-table-text', body: Buffer.from(table) },
+          { name: 'lifecycle-browser-errors', body: Buffer.from(`console: ${browser}\npageerror: ${safeDiagnosticLine(`TypeError: Failed to fetch ${token}`)}`) },
+        ] }] },
+      ],
+    }] }] });
+    expect(reporter.onEnd({ status: 'failed' })).toEqual({ status: 'failed' });
+    const [passed, failed] = JSON.parse(readFileSync(reportPath, 'utf8')).cases;
+    expect(stdout.mock.calls).toEqual([
+      [`CONSOLE_V2_CASE PASSED ${spec}:10 ${JSON.stringify(passed)}`],
+      [`CONSOLE_V2_CASE FAILED ${spec}:24 ${JSON.stringify(failed)}`],
+    ]);
+    expect(failed).toMatchObject({
+      firstErrorLine: 'Error: expect(locator).toContainText(expected) failed',
+      browserErrors: [`console: ${browser}`, 'pageerror: TypeError: Failed to fetch [redacted]'],
+      shipmentTableText: '1 rendered rows\n[redacted] | — | [test recipient] | [created shipment reference]',
+    });
+    expect(safeDiagnosticLine(`Log payload: ${contact} ${token}`)).toBe('[redacted]');
+    expect(JSON.stringify(failed)).not.toContain(contact);
+    expect(JSON.stringify(failed)).not.toContain(token);
+  } finally {
+    stdout.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

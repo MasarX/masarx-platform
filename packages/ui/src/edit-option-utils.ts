@@ -1,3 +1,5 @@
+import { formatList, getUiDefaults } from "@masarx/config";
+
 export type EditOption = {
   label: string;
   value: string;
@@ -74,7 +76,7 @@ export function resolveEditOptionDisplayValue(
     const labels = value
       .map((entry) => resolveEditOptionLabel(entry, options) ?? normalizeOptionToken(entry))
       .filter(Boolean);
-    return labels.length > 0 ? labels.join(", ") : null;
+    return labels.length > 0 ? formatList(labels, getUiDefaults().locale) : null;
   }
 
   return resolveEditOptionLabel(value, options);

@@ -83,11 +83,16 @@
     "suites": ["test:qa:cases", "test:qa:cases:cloud"]
   },
   {
-    "name": "Load tests and cloud print benchmarks",
+    "name": "Cloud print benchmark",
     "reason": "Needs a dedicated workload target and performance run budget.",
-    "covered_by": "Separate performance qualification.",
+    "covered_by": "Separate print performance qualification.",
     "flags": ["RUN_SHIPMENTS_PRINT_BENCHMARK_TEST"],
-    "files": ["tests/integration/label/shipments-print-cloud-benchmark.test.js"],
+    "files": ["tests/integration/label/shipments-print-cloud-benchmark.test.js"]
+  },
+  {
+    "name": "k6 performance",
+    "reason": "Runs in the scheduled workflow with a dedicated disposable backend.",
+    "covered_by": ".github/workflows/load-performance.yml",
     "suites": ["test:load", "test:load:cloud"]
   },
   {

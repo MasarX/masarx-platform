@@ -6,7 +6,10 @@ CREATE EXTENSION IF NOT EXISTS pgtap;
 
 SELECT plan(7);
 
-DO $block$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $block$
 DECLARE
     v_template_id UUID;
     v_template_step_id UUID;
@@ -31,7 +34,7 @@ BEGIN
     WHERE wt.name = 'shipment_return_v1'
     LIMIT 1;
 
-    PERFORM ok(v_template_id IS NOT NULL, 'shipment_return_v1 template located for reservation tests');
+    RETURN NEXT ok(v_template_id IS NOT NULL, 'shipment_return_v1 template located for reservation tests');
 
     SELECT c.id, c.organization_id
     INTO v_client_id, v_org_id
@@ -85,8 +88,8 @@ BEGIN
 
     v_response := workflow_handlers.reserve_identifiers_v1(v_step, v_run, '{}'::jsonb);
 
-    PERFORM is(v_response.operation_result->>'tracking_scope_type', 'client', 'Reserve handler infers client tracking scope from context');
-    PERFORM is(v_response.operation_result->>'tracking_scope_id', v_client_id::text, 'Reserve handler returns client id in tracking_scope_id');
+    RETURN NEXT is(v_response.operation_result->>'tracking_scope_type', 'client', 'Reserve handler infers client tracking scope from context');
+    RETURN NEXT is(v_response.operation_result->>'tracking_scope_id', v_client_id::text, 'Reserve handler returns client id in tracking_scope_id');
 
     -- 2) Metadata override honours tenant scope selection.
     v_step.metadata := jsonb_build_object(
@@ -95,8 +98,8 @@ BEGIN
         'tracking_scope_id', v_org_id
     );
     v_response := workflow_handlers.reserve_identifiers_v1(v_step, v_run, '{}'::jsonb);
-    PERFORM is(v_response.operation_result->>'tracking_scope_type', 'tenant', 'Metadata override sets tracking scope type to tenant');
-    PERFORM is(v_response.operation_result->>'tracking_scope_id', v_org_id::text, 'Metadata override returns organization id in tracking_scope_id');
+    RETURN NEXT is(v_response.operation_result->>'tracking_scope_type', 'tenant', 'Metadata override sets tracking scope type to tenant');
+    RETURN NEXT is(v_response.operation_result->>'tracking_scope_id', v_org_id::text, 'Metadata override returns organization id in tracking_scope_id');
 
     -- 3) Pre-existing planned identifiers are preserved.
     v_run.context := jsonb_build_object(
@@ -107,14 +110,16 @@ BEGIN
     );
     v_step.metadata := jsonb_build_object('resource_type', 'shipment');
     v_response := workflow_handlers.reserve_identifiers_v1(v_step, v_run, '{}'::jsonb);
-    PERFORM is(v_response.context_patch->>'planned_tracking_number', v_planned_tracking, 'Existing planned tracking number is reused');
+    RETURN NEXT is(v_response.context_patch->>'planned_tracking_number', v_planned_tracking, 'Existing planned tracking number is reused');
 
     -- 4) Non-shipment resource returns only planned_resource_id.
     v_step.metadata := jsonb_build_object('resource_type', 'routing_batch');
     v_response := workflow_handlers.reserve_identifiers_v1(v_step, v_run, '{}'::jsonb);
-    PERFORM ok(NOT (v_response.context_patch ? 'planned_tracking_number'), 'Non-shipment resource omits planned_tracking_number in context patch');
+    RETURN NEXT ok(NOT (v_response.context_patch ? 'planned_tracking_number'), 'Non-shipment resource omits planned_tracking_number in context patch');
 END;
 $block$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 

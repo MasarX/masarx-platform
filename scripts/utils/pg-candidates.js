@@ -1,4 +1,5 @@
 const { ensureHostaddr, ensureIpv4Hostname } = require('./pg-hostaddr');
+const { REGIONAL_POOLER_HOST } = require('./supabase-pooler');
 
 function normalizeCandidate(candidate) {
   if (!candidate || typeof candidate !== 'object') return null;
@@ -80,11 +81,9 @@ function resolveSelectedPoolerRoute({
   const selectedTargetIsPooler = target.kind === 'pooler';
   let host = selectedTargetIsPooler ? target.host : '';
   const shardMatch = selectedName.match(/(?:^|\+)poolerhost:aws-(\d+)(?:\+|$)/i);
-  const fallbackMatch = normalizedFallbackHost.match(
-    /^aws-\d+-([a-z0-9-]+)\.pooler\.supabase\.com$/i,
-  );
+  const fallbackMatch = normalizedFallbackHost.match(REGIONAL_POOLER_HOST);
   if (shardMatch && fallbackMatch) {
-    host = `aws-${shardMatch[1]}-${fallbackMatch[1]}.pooler.supabase.com`;
+    host = `aws-${shardMatch[1]}-${fallbackMatch[2]}.pooler.supabase.com`;
   }
   if (!host && /pooler/i.test(selectedName)) {
     host = normalizedFallbackHost;
@@ -108,7 +107,7 @@ function buildSupabasePoolerHostVariants(dsn) {
   }
 
   const host = String(parsed.hostname || '').trim().toLowerCase();
-  const match = host.match(/^aws-(\d+)-([a-z0-9-]+)\.pooler\.supabase\.com$/);
+  const match = host.match(REGIONAL_POOLER_HOST);
   if (!match) return [];
 
   const currentIdx = Number.parseInt(match[1], 10);
@@ -188,7 +187,7 @@ function inferSupabaseProjectRef(options = {}) {
 function isSupabasePoolerHost(hostname) {
   const host = String(hostname || '').trim().toLowerCase();
   if (!host) return false;
-  if (/^aws-\d+-[a-z0-9-]+\.pooler\.supabase\.com$/.test(host)) return true;
+  if (REGIONAL_POOLER_HOST.test(host)) return true;
   if (/^pooler\.[a-z0-9-]+\.supabase\.co$/.test(host)) return true;
   return false;
 }

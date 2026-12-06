@@ -316,7 +316,7 @@ export function Statusbar({
     if (!latest) return null;
     return (
       <span className="status-evidence__text">
-        <span className="mono">{fmtTime(latest.timestamp)}</span>
+        <time className="mono" dateTime={latest.timestamp}>{fmtTime(latest.timestamp)}</time>
         {' · '}
         <span className="ev-cat">{formatDecisionCategory(latest.decision_category, undefined, t)}</span>
         {' · '}
@@ -334,7 +334,7 @@ export function Statusbar({
   }, [latest, t, fmtTime]);
 
   return (
-    <footer className="statusbar" role="status" aria-label={t('shell.status.label')}>
+    <footer className="statusbar" aria-label={t('shell.status.label')}>
       <button
         className="status-seg status-seg--env"
         type="button"
@@ -433,8 +433,6 @@ export function Statusbar({
         <span className="status-seg__icon" aria-hidden="true">▷</span>
         <span className="status-seg__value mono">{fill(t('shell.status.runs'), { n: metrics.activeWorkflowRuns })}</span>
       </button>
-
-      <div className="statusbar__spacer" />
 
       <span
         className="status-evidence mono"

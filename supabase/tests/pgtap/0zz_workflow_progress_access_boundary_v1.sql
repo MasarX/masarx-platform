@@ -152,7 +152,10 @@ SELECT is(
   'workflow_templates.scope_type comment names exactly the canonical values'
 );
 
-DO $test$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $test$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_foreign_org UUID := gen_random_uuid();
@@ -275,7 +278,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_client_user::TEXT, TRUE);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM lives_ok(
+  RETURN NEXT lives_ok(
     format(
       $sql$SELECT api.progress_workflow_run_until_wait_v1('%s'::UUID, '{}'::JSONB, 25, 1);$sql$,
       v_run
@@ -283,7 +286,7 @@ BEGIN
     'same-scope authenticated caller can passively progress a run'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$SELECT api.progress_workflow_run_until_wait_v1('%s'::UUID, '{}'::JSONB, 25, 1);$sql$,
       v_foreign_run
@@ -298,10 +301,10 @@ BEGIN
     INTO v_foreign_after
     FROM public.workflow_runs wr
    WHERE wr.id = v_foreign_run;
-  PERFORM is(v_foreign_after, v_foreign_before, 'foreign run is not mutated after denial');
+  RETURN NEXT is(v_foreign_after, v_foreign_before, 'foreign run is not mutated after denial');
 
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$SELECT api.progress_workflow_run_until_wait_v1('%s'::UUID, '{}'::JSONB, 25, 1);$sql$,
       v_missing_run
@@ -310,7 +313,7 @@ BEGIN
     'workflow progress access denied',
     'missing workflow run is denied with the same generic error'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$SELECT api.progress_workflow_run_until_wait_v1('%s'::UUID, '{}'::JSONB, 25, 1);$sql$,
       v_inconsistent_run
@@ -319,7 +322,7 @@ BEGIN
     'workflow progress access denied',
     'inconsistent workflow lineage is denied generically'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$SELECT api.progress_workflow_run_until_wait_v1('%s'::UUID, '{}'::JSONB, 25, 1);$sql$,
       v_template_scope_run
@@ -333,7 +336,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.role', 'service_role', TRUE);
   PERFORM set_config('request.jwt.claim.sub', '', TRUE);
   EXECUTE 'SET LOCAL ROLE service_role';
-  PERFORM lives_ok(
+  RETURN NEXT lives_ok(
     format(
       $sql$SELECT api.progress_workflow_run_until_wait_v1('%s'::UUID, '{}'::JSONB, 25, 1);$sql$,
       v_foreign_run
@@ -345,14 +348,14 @@ BEGIN
   PERFORM set_config('request.jwt.claim.role', 'authenticated', TRUE);
   PERFORM set_config('request.jwt.claim.sub', v_platform_user::TEXT, TRUE);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM lives_ok(
+  RETURN NEXT lives_ok(
     format(
       $sql$SELECT api.progress_workflow_run_until_wait_v1('%s'::UUID, '{}'::JSONB, 25, 1);$sql$,
       v_contextless_run
     ),
     'platform caller can passively progress an existing contextless global run'
   );
-  PERFORM lives_ok(
+  RETURN NEXT lives_ok(
     format(
       $sql$SELECT api.progress_workflow_run_until_wait_v1('%s'::UUID, '{"source":"platform"}'::JSONB, 25, 1);$sql$,
       v_foreign_run
@@ -363,7 +366,7 @@ BEGIN
 
   PERFORM set_config('request.jwt.claim.sub', v_client_user::TEXT, TRUE);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$SELECT public.ui_start_workflow_run_v1('%s'::UUID, '{}'::JSONB, TRUE);$sql$,
       v_missing_template
@@ -372,7 +375,7 @@ BEGIN
     'workflow template access denied',
     'ui_start_workflow_run_v1 hides missing template existence'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$SELECT public.ui_start_workflow_run_v1('%s'::UUID, '{}'::JSONB, TRUE);$sql$,
       v_foreign_template
@@ -381,7 +384,7 @@ BEGIN
     'workflow template access denied',
     'ui_start_workflow_run_v1 hides foreign template existence'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$SELECT public.ui_start_workflow_run_v1('%s'::UUID, '{}'::JSONB, TRUE);$sql$,
       v_sibling_client_template
@@ -401,19 +404,19 @@ BEGIN
     INTO v_producer_context
     FROM public.workflow_runs wr
    WHERE wr.id = v_result_run;
-  PERFORM is(
+  RETURN NEXT is(
     v_producer_context->>'client_id',
     v_client::TEXT,
     'ui_start_workflow_run_v1 stamps current client lineage'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     NOT (v_producer_context ? 'sender_id'),
     'ui_start_workflow_run_v1 strips absent sender lineage'
   );
 
   PERFORM set_config('request.jwt.claim.sub', v_sender_user::TEXT, TRUE);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$SELECT public.ui_start_workflow_run_v1('%s'::UUID, '{}'::JSONB, TRUE);$sql$,
       v_sibling_sender_template
@@ -436,12 +439,12 @@ BEGIN
     INTO v_producer_context, v_command_template
     FROM public.workflow_runs wr
    WHERE wr.id = v_result_run;
-  PERFORM is(
+  RETURN NEXT is(
     v_producer_context->>'client_id',
     v_client::TEXT,
     'ui_execute_command_v1 bulk print stamps current client lineage'
   );
-  PERFORM is(
+  RETURN NEXT is(
     v_producer_context->>'sender_id',
     v_sender::TEXT,
     'ui_execute_command_v1 bulk print stamps current sender lineage'
@@ -453,7 +456,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.role', 'authenticated', TRUE);
   PERFORM set_config('request.jwt.claim.sub', v_sender_user::TEXT, TRUE);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     $sql$SELECT public.ui_execute_command_v1(
       'shipments.print_labels', 'shipments', ARRAY[gen_random_uuid()::TEXT], NULL, 1,
       '{"workflow_start":{"inline_kick_enabled":false}}'::JSONB
@@ -491,22 +494,22 @@ BEGIN
   PERFORM set_config('request.jwt.claim.role', 'authenticated', TRUE);
   PERFORM set_config('request.jwt.claim.sub', v_client_user::TEXT, TRUE);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM ok(
+  RETURN NEXT ok(
     public.user_has_capability_v1('workflow_runs.read', 'sender', v_sender),
     'read-only fixture retains workflow_runs.read'
   );
-  PERFORM ok(
+  RETURN NEXT ok(
     NOT public.user_has_capability_v1('workflow_runs.write', 'sender', v_sender),
     'read-only fixture denies workflow_runs.write'
   );
-  PERFORM lives_ok(
+  RETURN NEXT lives_ok(
     format(
       $sql$SELECT api.progress_workflow_run_until_wait_v1('%s'::UUID, '{}'::JSONB, 25, 1);$sql$,
       v_run
     ),
     'empty operation result requires read capability only'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$SELECT api.progress_workflow_run_until_wait_v1('%s'::UUID, '{"source":"explicit"}'::JSONB, 25, 1);$sql$,
       v_run
@@ -532,7 +535,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.role', 'authenticated', TRUE);
   PERFORM set_config('request.jwt.claim.sub', v_ops_user::TEXT, TRUE);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM lives_ok(
+  RETURN NEXT lives_ok(
     format(
       $sql$SELECT api.progress_workflow_run_until_wait_v1('%s'::UUID, '{"source":"explicit"}'::JSONB, 25, 1);$sql$,
       v_run
@@ -540,14 +543,14 @@ BEGIN
     'write-capable same-tenant caller can submit explicit operation result'
   );
 
-  PERFORM ok(NOT public.workflow_template_scope_allowed('', NULL), 'blank scope is rejected');
-  PERFORM ok(NOT public.workflow_template_scope_allowed(' tenant', v_org), 'whitespace scope is rejected');
-  PERFORM ok(NOT public.workflow_template_scope_allowed('GLOBAL', NULL), 'uppercase scope is rejected');
-  PERFORM ok(NOT public.workflow_template_scope_allowed('global', v_org), 'global scope with id is rejected');
-  PERFORM ok(NOT public.workflow_template_scope_allowed('tenant', NULL), 'tenant scope without id is rejected');
+  RETURN NEXT ok(NOT public.workflow_template_scope_allowed('', NULL), 'blank scope is rejected');
+  RETURN NEXT ok(NOT public.workflow_template_scope_allowed(' tenant', v_org), 'whitespace scope is rejected');
+  RETURN NEXT ok(NOT public.workflow_template_scope_allowed('GLOBAL', NULL), 'uppercase scope is rejected');
+  RETURN NEXT ok(NOT public.workflow_template_scope_allowed('global', v_org), 'global scope with id is rejected');
+  RETURN NEXT ok(NOT public.workflow_template_scope_allowed('tenant', NULL), 'tenant scope without id is rejected');
   EXECUTE 'RESET ROLE';
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$INSERT INTO public.workflow_templates (name, description, version, status, scope_type, scope_id) VALUES ('invalid_scope_%s', 'pgTAP invalid', 1, 'draft', ' tenant', '%s'::UUID);$sql$,
       left(gen_random_uuid()::TEXT, 8),
@@ -557,7 +560,7 @@ BEGIN
     'Invalid lookup value for public.workflow_templates.scope_type: " tenant" is not an allowed value for category "scope_type"',
     'whitespace-padded template scope is rejected by the lookup contract'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format(
       $sql$INSERT INTO public.workflow_templates (name, description, version, status, scope_type, scope_id) VALUES ('invalid_global_%s', 'pgTAP invalid', 1, 'draft', 'global', '%s'::UUID);$sql$,
       left(gen_random_uuid()::TEXT, 8),
@@ -569,6 +572,8 @@ BEGIN
   );
 END;
 $test$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

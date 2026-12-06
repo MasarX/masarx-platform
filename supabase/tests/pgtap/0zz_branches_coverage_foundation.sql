@@ -119,7 +119,10 @@ SELECT throws_ok(
   )
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := (SELECT org1_id FROM tmp_branches_coverage_ids);
   v_branch UUID := (SELECT branch_id FROM tmp_branches_coverage_ids);
@@ -137,7 +140,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user::text, TRUE);
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, TRUE);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.branch_zones (branch_id, zone_id)
       VALUES (%L::uuid, %L::uuid)
@@ -146,7 +149,7 @@ BEGIN
     'new row violates row-level security policy for table "branch_zones"'
   );
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format($sql$
       INSERT INTO public.branches (id, organization_id, code, name, is_active)
       VALUES (%L::uuid, %L::uuid, 'branch-2', 'Branch 2', TRUE)
@@ -170,18 +173,21 @@ BEGIN
 
   INSERT INTO public.branches (id, organization_id, code, name, is_active)
   VALUES (v_branch2, v_org, 'branch-2', 'Branch 2', TRUE);
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.branches WHERE id = v_branch2) = 1,
     'RBAC: agreements_admin can write branches'
   );
 
   INSERT INTO public.branch_zones (branch_id, zone_id)
   VALUES (v_branch, v_zone3);
-  PERFORM ok(
+  RETURN NEXT ok(
     (SELECT COUNT(*)::INT FROM public.branch_zones WHERE branch_id = v_branch AND zone_id = v_zone3) = 1,
     'RBAC: agreements_admin can write branch_zones'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT finish();
 ROLLBACK;

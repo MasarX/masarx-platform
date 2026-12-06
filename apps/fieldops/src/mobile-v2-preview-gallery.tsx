@@ -825,7 +825,6 @@ function RouteDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly 
       groupLabel={seed.groupLabel}
       filterCount={seed.filterCount}
       dirty={seed.dirty}
-      currency={seed.currency}
       onSearchChange={setSearch}
       onOpenViews={() => {
         /* no-op */
@@ -879,7 +878,6 @@ function MapDemo({
       active={seed.mapActive}
       followEnabled={follow}
       trafficEnabled={traffic}
-      currency={seed.currency}
       locale={locale}
       // The active-stop COD chip renders `<amount> ﷼` via
       // `formatMobileV2CurrencyCompact` (SAR → U+FDFC) — the canonical
@@ -989,15 +987,7 @@ function SupervisorDemo({
       activeId={activeId}
       forceLayout="split"
       onSelectItem={setActiveId}
-      onApprove={() => {
-        /* no-op */
-      }}
-      onClarify={() => {
-        /* no-op */
-      }}
-      onReject={() => {
-        /* no-op */
-      }}
+      showDemoActions
     />
   );
 }
@@ -1495,6 +1485,7 @@ function CashDropSheetDemo(p: SheetDemoChild): React.ReactElement {
       visible={p.visible}
       onClose={p.onClose}
       expectedSar={0}
+      currency={MOBILE_V2_PREVIEW_COD_LEDGER.currency}
       countedValue={counted}
       onCountedChange={setCounted}
       requirePhoto

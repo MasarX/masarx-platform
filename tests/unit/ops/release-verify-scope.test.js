@@ -9,7 +9,7 @@ describe('release-verify-scope', () => {
     expect(parseCsv(' console, , portal ,,docs ')).toEqual(['console', 'portal', 'docs']);
   });
 
-  test('requires preview validation for verify-cloud-core changes', () => {
+  test('requires preview validation when the verify_cloud_core suite is selected', () => {
     const result = resolveReleaseVerifyScope({
       eventName: 'merge_group',
       suiteVerifyCloudCore: '1',

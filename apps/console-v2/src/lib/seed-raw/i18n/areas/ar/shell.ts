@@ -270,6 +270,12 @@ const messages: CatalogShape<typeof English> = {
       policySet: 'مجموعة السياسات: السياسة المطبّقة',
       policyRevision: 'مراجعة السياسة: مسجّلة',
     },
+    // Scope ladder values (LadderViz): a list value, an object summary and a scope with no row.
+    ladder: {
+      inherit: 'موروث',
+      none: 'لا شيء',
+      policyFields: 'حقول السياسة: {count}',
+    },
     table: {
       section: {
         views: 'طرق العرض',

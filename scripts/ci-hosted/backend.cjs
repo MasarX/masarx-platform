@@ -7,17 +7,20 @@ const net = require('node:net');
 const { fork } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { targetFile, git } = require('./target-policy.cjs');
-const { sanitize, environmentSecrets } = require('./diagnostics.cjs');
+const { sanitize, environmentSecrets, ClassifiedFailure } = require('./diagnostics.cjs');
 const { run, stage, writeReport } = require('./process.cjs');
-const { captureDatabaseLog, captureIntegrationEdge, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
+const { captureDatabaseLog, captureIntegrationEdge, captureLabelRenderLogs, integrationServices, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
   isHostedPgtap, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
 const { shardFiles, shardEnvironment, shardResults, hostedBatches, pgtapDeadline } = require('./pgtap.cjs');
 const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardFiles, integrationCoverage,
   exceptionFile, restoreIntegrationDatabase, runIntegration } = require('./integration.cjs');
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 const { rollbackDir, containerDir, rollbackBatches, runRollbackSuite } = require('./rollback.cjs');
+const { migrationDigest, writeManifest, verifyReplayArtifact, exportReplayVolume, restoreReplayVolume,
+  verifyReplayInventoryGuard, verifyReplayServiceBootstrap } =
+  require('./database-replay.cjs');
 
-const { imageCachePrefix, imageCacheKey, prepareImages, warmImageArchive } = require('./images.cjs');
+const { ecrOrigin, registryEndpoint, imageCachePrefix, imageCacheKey, prepareImages, warmImageArchive } = require('./images.cjs');
 const { install } = require('./tasks.cjs');
 const { buildSupabaseCliAsset } = require('../ops/ci/supabase-cli-asset.js');
 const { templateCopyMs } = require('../../config/ci/hosted-database-command-limits.json');
@@ -49,15 +52,28 @@ async function hostedStackPorts(probe = canBindPort, withMail = false, signal) {
       return { shadowPort, apiPort, dbPort, ...(withMail ? { mailPort } : {}) };
     }
   }
-  throw new Error(`Could not find ${withMail ? 'four' : 'three'} free hosted Supabase ports in ${HOSTED_PORT_MIN}-${HOSTED_PORT_MAX}`);
+  throw new ClassifiedFailure(
+    `Could not find ${withMail ? 'four' : 'three'} free hosted Supabase ports in ${HOSTED_PORT_MIN}-${HOSTED_PORT_MAX}`,
+    'port exhaustion',
+  );
 }
 async function installHostedCli(checked, env, temp, bin, signal = AbortSignal.timeout(120000)) {
   const asset = buildSupabaseCliAsset({ version: '2.116.0', platform: 'linux', arch: 'amd64' });
   if (!/^[a-f0-9]{64}$/.test(asset.sha256 || '')) throw new Error('PIN_NEEDED: Supabase CLI archive checksum');
-  const response = await fetch(asset.download_url, { signal });
-  if (!response.ok) throw new Error('Supabase CLI public asset download failed');
-  const archive = Buffer.from(await response.arrayBuffer());
-  if (crypto.createHash('sha256').update(archive).digest('hex') !== asset.sha256) throw new Error('Supabase CLI checksum mismatch');
+  let archive;
+  try {
+    const response = await fetch(asset.download_url, { signal });
+    if (!response.ok) {
+      throw new ClassifiedFailure('Supabase CLI public asset download failed', `HTTP ${response.status}`);
+    }
+    archive = Buffer.from(await response.arrayBuffer());
+  } catch (error) {
+    if (signal.aborted) throw signal.reason;
+    throw error;
+  }
+  if (crypto.createHash('sha256').update(archive).digest('hex') !== asset.sha256) {
+    throw new ClassifiedFailure('Supabase CLI checksum mismatch', 'checksum mismatch');
+  }
   const archivePath = path.join(temp, 'cli.tar.gz');
   fs.writeFileSync(archivePath, archive, { mode: 0o600 });
   await checked('tar', ['-xzf', archivePath, '-C', bin, 'supabase'], env);
@@ -488,6 +504,7 @@ function completePins(pins, integration = false) {
     pins.filter(pin => pin.role === role && pin.image === image && /^[a-zA-Z0-9_.-]+$/.test(pin.tag)
       && /^sha256:[a-f0-9]{64}$/.test(pin.digest) && /^sha256:[a-f0-9]{64}$/.test(pin.image_id)
       && pin.mirror === 'ghcr.io'
+      && pin.registry_endpoint === registryEndpoint(pin, Object.hasOwn(integrationImages, role) ? pin.mirror : ecrOrigin)
       && /^[a-zA-Z0-9_.-]+$/.test(pin.cli_tag)).length === 1);
 }
 function mainSwitch(env = process.env, read = git, file = targetFile) {
@@ -512,7 +529,10 @@ async function imageGuard(pins, file, env, initContainer, timeout = 10000) {
   if (!host.startsWith('unix://')) throw new Error('Digest guard requires the hosted Unix Docker socket');
   fs.writeFileSync(file, JSON.stringify(pins), { mode: 0o600 });
   const args = [file, host.slice(7), policyFile];
-  if (initContainer) args.push(initContainer);
+  if (initContainer) {
+    args.push(initContainer);
+    if (isHostedPgtap(env)) args.push(integrationServices(initContainer.slice('supabase_db_'.length)).gateway);
+  }
   const child = fork(path.join(__dirname, 'docker-images.cjs'), args, { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   let timer;
   try {
@@ -574,11 +594,22 @@ async function qualify(diagnostic) {
   }
   const shard = process.env.PGTAP_SHARD;
   const nightlyNetwork = process.env.NIGHTLY_DOCKER_NETWORK;
+  const performance = process.argv[2] === 'performance' || process.env.LOAD_PERFORMANCE_REQUESTED === 'true';
+  if (performance && (shard || nightlyNetwork || process.env.GITHUB_ACTIONS !== 'true' ||
+      process.env.RUNNER_ENVIRONMENT !== 'github-hosted' || process.platform !== 'linux')) {
+    throw new Error('Performance requires its own disposable GitHub-hosted job');
+  }
   const disposableShard = isHostedPgtap(process.env);
-  if (disposableShard && pinState.qualificationOnly) throw new Error('Hosted pgTAP database init requires the digest-pinned Docker guard');
-  const useDatabaseInit = !pinState.qualificationOnly && needsHostedDatabaseInit(process.env);
-  const testRollbacks = useDatabaseInit && !shard;
-  if (disposableShard) pins = hostedPgtapPins(pins);
+  const withEdge = disposableShard || performance;
+  if (withEdge && pinState.qualificationOnly) throw new Error('Disposable integration requires the digest-pinned Docker guard');
+  const useDatabaseInit = !pinState.qualificationOnly && (performance || needsHostedDatabaseInit(process.env));
+  const testRollbacks = useDatabaseInit && !shard && process.argv[2] !== 'performance';
+  const replayRequested = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch'
+    && process.env.DATABASE_REPLAY_REQUESTED === 'true';
+  const publishReplay = replayRequested && testRollbacks && process.env.GITHUB_JOB === 'database-replay-build';
+  const restoreReplay = replayRequested && disposableShard;
+  if (withEdge) pins = hostedPgtapPins(pins);
+  const databasePin = pins.find(pin => pin.role === 'database');
   const workers = process.env.PGTAP_WORKERS || 'nproc';
   if (disposableShard) hostedWorkerLimit(workers, PGTAP_WORKER_CAP);
   const selected = shard ? shardFiles(fs.readdirSync('supabase/tests/pgtap'), shard, { hosted: disposableShard }) : undefined;
@@ -594,12 +625,29 @@ async function qualify(diagnostic) {
   const lane = local.loadLaneConfig();
   if (String(major) !== String(lane.psqlClientMajor)) throw new Error('Postgres/psql major mismatch');
   local.assertLoopbackOnly(process.env, 'hosted environment');
+  const source = path.join(root, 'supabase/migrations');
+  const files = fs.readdirSync(source).filter(name => name.endsWith('.sql')).sort();
+  const versions = migrationInventory(files);
+  let replay;
+  if (publishReplay || restoreReplay) {
+    const { RUNNER_TEMP, GITHUB_SHA, GITHUB_RUN_ID } = process.env;
+    if (!path.isAbsolute(RUNNER_TEMP || '') || !/^[a-f0-9]{40}$/.test(GITHUB_SHA || '')
+      || git(['rev-parse', 'HEAD']).trim() !== GITHUB_SHA || !/^[1-9]\d*$/.test(GITHUB_RUN_ID || '')) {
+      throw new Error('Missing exact hosted database replay source');
+    }
+    replay = { directory: path.join(RUNNER_TEMP, 'database-replay'), binding: {
+      commit: GITHUB_SHA, runId: GITHUB_RUN_ID, migrations: migrationDigest(source, files), image: databasePin.image_id,
+    } };
+  }
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-supabase-'));
   fs.chmodSync(temp, 0o700);
   const bin = path.join(temp, 'bin');
   fs.mkdirSync(bin);
   const project = `hosted-${crypto.randomBytes(8).toString('hex')}`;
   const databaseContainer = `supabase_db_${project}`;
+  const labelRenderFailureFile = path.join(temp, 'label-renderer-failure.json');
+  const stackNetwork = performance ? project : nightlyNetwork;
+  let performanceNetworkCreated = false;
   const env = { ...process.env, ENV_FILE: os.devNull, ENV_FILE_OVERRIDE: '0', ENV_FILE_APPEND: '0',
     QA_RUN_ID: '', NX_DAEMON: 'false', PATH: `${bin}${path.delimiter}${process.env.PATH}` };
   const cli = path.join(bin, 'supabase');
@@ -613,10 +661,10 @@ async function qualify(diagnostic) {
   const logFile = `ci-reports/${reportName}.log`;
   const checked = async (command, args, commandEnv, timeout, options = {}) => {
     const settings = { env: commandEnv, timeout, logFile, ...options };
-    if (!nightlyNetwork || command !== cli || args[0] !== 'start') return run(command, args, settings);
+    if (!stackNetwork || command !== cli || args[0] !== 'start') return run(command, args, settings);
     const { checkDockerBindings, checkFixtureNetwork } = require('../ci/nightly-local.cjs');
-    checkFixtureNetwork(nightlyNetwork);
-    const output = await run(command, ['--network-id', nightlyNetwork, ...args], settings);
+    checkFixtureNetwork(stackNetwork);
+    const output = await run(command, ['--network-id', stackNetwork, ...args], settings);
     checkDockerBindings(project);
     return output;
   };
@@ -629,11 +677,16 @@ async function qualify(diagnostic) {
     if (!pinState.qualificationOnly && env.DOCKER_HOST && !env.DOCKER_HOST.startsWith('unix://')) {
       throw new Error('Digest-pinned startup requires the hosted Unix Docker daemon');
     }
+    if (performance) {
+      await checked('docker', ['network', 'create', '--driver', 'bridge',
+        '--opt', 'com.docker.network.bridge.host_binding_ipv4=127.0.0.1', stackNetwork], env, 15_000);
+      performanceNetworkCreated = true;
+    }
     diagnostic.stage = 'prepare-inputs';
     const [dependencies, images] = await Promise.allSettled([
       nightlyNetwork ? undefined : stage(summary, 'npm-install', () =>
         install((command, args) => checked(command, args, env, undefined, { logPrefix: '[npm] ' }),
-          disposableShard && env.WORKSPACE_CACHE_HIT === 'true')),
+          withEdge && env.WORKSPACE_CACHE_HIT === 'true')),
       pinState.qualificationOnly ? undefined : stage(summary, 'image-pulls', () => prepareImages(pins, {
         env, checked, timed: (name, action) => stage(summary, name, action), summary, dockerRoot, logFile, checkDisk: () => diskFloor(dockerRoot),
         cacheRoot: useDatabaseInit ? env.RUNNER_TEMP : undefined,
@@ -656,10 +709,10 @@ async function qualify(diagnostic) {
     diagnostic.stage = 'cli-download';
     await installHostedCli(checked, env, temp, bin);
     env.SUPABASE_CLI_BIN = cli;
-    // This workdir owns an empty DB. No remote profiles, seed files or cached schema are copied.
+    // The workdir never reads remote profiles or seed files.
     const sb = path.join(temp, 'supabase');
     diagnostic.stage = 'stack-configuration';
-    if (disposableShard) {
+    if (withEdge) {
       await timed('edge-preparation', async () => {
         await checked('npm', ['run', 'edge:sync-shared'], env);
         await checked('npm', ['run', 'edge:prepare-resource-import-exceljs'], env);
@@ -669,9 +722,9 @@ async function qualify(diagnostic) {
         fs.copyFileSync(path.join('tests', 'integration', 'helpers', 'ci-provider-simulator.mjs'), path.join(simulator, 'index.ts'));
       });
     }
-    summary.stackPorts = await hostedStackPorts(canBindPort, disposableShard);
+    summary.stackPorts = await hostedStackPorts(canBindPort, withEdge);
     const { apiPort, dbPort, mailPort } = summary.stackPorts;
-    const edge = disposableShard ? integrationEdgeEnvironment(apiPort) : undefined;
+    const edge = withEdge ? integrationEdgeEnvironment(apiPort) : undefined;
     const edgeRuntimeEnv = edge && {
       ...edge.vars,
       DEPLOY_ENV: 'ci',
@@ -701,13 +754,24 @@ async function qualify(diagnostic) {
       console.log(`Stack service exclusions: ${exclude}`);
       return timed(name, () => checked(cli, ['start', '--debug', '--workdir', temp, '-x', exclude], cliEnv, 6 * 60000));
     };
+    if (restoreReplay) {
+      const restoreStartedAt = Date.now();
+      await timed('database-replay-verify', () =>
+        verifyReplayArtifact(replay.directory, replay.binding, env.DATABASE_REPLAY_SHA256));
+      await timed('database-replay-restore', () => restoreReplayVolume({
+        checked, env, volume: databaseContainer, image: databasePin.runtimeId, directory: replay.directory,
+      }));
+      console.log(`Database setup timing: replay_ms=NOT_RUN restore_ms=${Date.now() - restoreStartedAt}`);
+    }
     started = true; // A partial start must also be stopped.
     await startStack('stack-start', lane.exclude);
     if (useDatabaseInit) {
       summary.databasePid1 = await timed('database-init', () => verifyHostedDatabaseInit(checked, env, databaseContainer));
     }
     diagnostic.stage = 'stack-status';
-    const status = JSON.parse(await checked(cli, ['status', '--workdir', temp, '-o', 'json'], cliEnv, undefined, { quiet: true }));
+    const stackStatus = async () => JSON.parse(await checked(cli, ['status', '--workdir', temp, '-o', 'json'],
+      cliEnv, undefined, { quiet: true, printQuietFailure: false }));
+    const status = await stackStatus();
     if (!status.DB_URL?.trim()) throw new Error('Local stack did not provide DB_URL for DATABASE_URL');
     if (new URL(status.DB_URL).port !== String(dbPort)) throw new Error('Local stack reported an unexpected database port');
     Object.assign(env, { DATABASE_URL: status.DB_URL, DATABASE_URL_DIRECT: status.DB_URL,
@@ -740,10 +804,12 @@ async function qualify(diagnostic) {
       stackPsql(database, 'supabase_admin', timeout, commands.flatMap(command => ['-c', command]));
     const stackAdmin = (...commands) => stackAdminFor('postgres', 15000, ...commands);
     await withDatabase(async db => {
-      const history = await db.query("select to_regclass('supabase_migrations.schema_migrations') as history");
-      if (history.rows[0].history) {
-        const before = await db.query('select count(*)::int as n from supabase_migrations.schema_migrations');
-        if (before.rows[0].n !== 0) throw new Error('Database is not empty of application migrations');
+      if (!restoreReplay) {
+        const history = await db.query("select to_regclass('supabase_migrations.schema_migrations') as history");
+        if (history.rows[0].history) {
+          const before = await db.query('select count(*)::int as n from supabase_migrations.schema_migrations');
+          if (before.rows[0].n !== 0) throw new Error('Database is not empty of application migrations');
+        }
       }
       // Disable background ANALYZE before exposing the application migrations to this stack.
       summary.autovacuum = await timed('autovacuum-off', () => disableHostedAutovacuum(status.DB_URL, dbPort, stackAdmin, db));
@@ -751,14 +817,11 @@ async function qualify(diagnostic) {
       if (disposableShard) await disableHostedWalInitZero(stackAdmin);
       await timed('cron-pause', () => configureHostedDatabase(stackAdmin, db, disposableShard));
     });
-    const source = path.join(root, 'supabase/migrations');
     const target = path.join(sb, 'migrations');
-    const files = fs.readdirSync(source).filter(name => name.endsWith('.sql')).sort();
-    const versions = migrationInventory(files);
     const batches = testRollbacks ? rollbackBatches(files) : [{ files }];
     if (testRollbacks) {
       await checked('docker', ['cp', rollbackDir, databaseContainer + ':' + containerDir], env, 15000);
-    } else {
+    } else if (!restoreReplay) {
       fs.rmdirSync(target);
       fs.symlinkSync(source, target, 'dir');
     }
@@ -771,7 +834,7 @@ async function qualify(diagnostic) {
     let replayError;
     let replayMs = 0;
     try {
-      await timed('migrations', async () => {
+      if (!restoreReplay) await timed('migrations', async () => {
         for (const batch of batches) {
           diagnostic.stage = 'migrations';
           if (testRollbacks) {
@@ -820,8 +883,10 @@ async function qualify(diagnostic) {
       if (applied) {
         summary.migrations = applied.length;
         summary.migrationTotal = versions.length;
-        console.log(`Database setup timing: replay_ms=${replayMs} restore_ms=NOT_RUN`);
-        summary.migrationsPerMinute = Number((summary.migrations / ((replayMs || 1) / 60000)).toFixed(2));
+        if (!restoreReplay) {
+          console.log(`Database setup timing: replay_ms=${replayMs} restore_ms=NOT_RUN`);
+          summary.migrationsPerMinute = Number((summary.migrations / ((replayMs || 1) / 60000)).toFixed(2));
+        }
         summary.migrationFailed = migrationError && summary.currentMigration && summary.migrations < versions.length ? 1 : 0;
         summary.migrationNotRun = versions.length - summary.migrations - summary.migrationFailed;
         summary.firstFailingMigration = summary.migrationFailed ? files[summary.migrations] : null;
@@ -829,7 +894,11 @@ async function qualify(diagnostic) {
         if (!replayError && JSON.stringify(applied) !== JSON.stringify(versions)) throw new Error('Applied migration stamps do not match the complete source inventory');
       }
     }
-    console.log(`Fresh migration replay: ${versions.length} files`);
+    console.log(`${restoreReplay ? 'Restored migration history' : 'Fresh migration replay'}: ${versions.length} files`);
+    if (restoreReplay && shard.startsWith('1/')) {
+      // The rolled-back fixtures run on a restored copy after the producer has exported it.
+      await timed('database-replay-inventory', () => verifyReplayInventoryGuard(stackAdmin));
+    }
     summary.currentMigration = null;
     diagnostic.stage = 'cron-pause-proof';
     summary.cron = JSON.parse(await stackAdmin(`SELECT json_build_object(
@@ -856,6 +925,8 @@ async function qualify(diagnostic) {
         stopIntegrationEdgeEvents = observeIntegrationEdgeLifecycle({ project, env, since: integrationStackStartedAt });
         await startStack('integration-stack-start', integrationExclude);
         await timed('integration-database-init', () => verifyHostedDatabaseInit(checked, env, databaseContainer));
+        if (restoreReplay) await timed('database-replay-service-bootstrap', () =>
+          verifyReplayServiceBootstrap(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY));
       }
       if (selected.includes('0zz_label_renderer_url_policy_v1.sql')) {
         // Only the disposable stack administrator can persist custom database settings.
@@ -866,7 +937,6 @@ async function qualify(diagnostic) {
           END
         $fixture$`);
       }
-      const databasePin = pins.find(pin => pin.role === 'database');
       local.writePsqlWrapper(bin, databasePin.runtimeId, { rootless: Boolean(nightlyNetwork) });
       const testEnv = shardEnvironment(env, local.loadBackendLocalPgtapEnv(), project, dbPort, selected);
       diskFloor(dockerRoot);
@@ -906,7 +976,8 @@ async function qualify(diagnostic) {
         await integrationAdmin("NOTIFY pgrst, 'reload schema'");
         await timed(`integration:${shard}`, async () => {
           const chosen = integrationShardFiles(shard);
-          const files = await runIntegration(chosen, env, checked, remaining, path.join(temp, 'integration-jest.json'));
+          const files = await runIntegration(chosen, { ...env, LABEL_RENDER_FAILURE_FILE: labelRenderFailureFile },
+            checked, remaining, path.join(temp, 'integration-jest.json'));
           summary.integrationFiles = files;
           const entries = JSON.parse(fs.readFileSync(exceptionFile, 'utf8')).filter(entry => chosen.includes(entry.file));
           const verdict = integrationCoverage([{ shard, integration: 'passed', integrationFiles: files }], chosen, entries);
@@ -920,8 +991,30 @@ async function qualify(diagnostic) {
       await backendLint(summary, local.loadBackendLocalPreSuiteCommands(), lint => checked('npm', ['run', lint.script], {
         ...env, ...lint.env, ENV_FILE: os.devNull, ENV_FILE_APPEND: '0', ENV_FILE_OVERRIDE: '0', MIGRATION_FIXTURE_GUARD_MODE: 'full',
       }, lint.timeout_ms));
+      if (publishReplay) {
+        // Seal the migrated database before the load test writes its fixtures.
+        const digest = await timed('database-replay-export', async () => {
+          fs.mkdirSync(replay.directory, { mode: 0o700 });
+          await exportReplayVolume({ checked, env, volume: databaseContainer, image: databasePin.runtimeId,
+            directory: replay.directory, admin: stackAdmin });
+          return writeManifest(replay.directory, replay.binding);
+        });
+        fs.appendFileSync(env.GITHUB_OUTPUT, `replay_sha256=${digest}\n`);
+      }
       summary.pgtap = 'DEFERRED_TO_SHARDS';
       summary.ok = summary.lint.ok;
+      if (performance) {
+        await timed('integration-stack-stop', () => checked(cli, ['stop', '--workdir', temp], cliEnv, 120000));
+        await startStack('integration-stack-start', lane.exclude.filter(service => !Object.hasOwn(integrationImages, service)));
+        const restarted = await stackStatus();
+        if (restarted.DB_URL !== env.DATABASE_URL || restarted.API_URL !== env.SUPABASE_URL ||
+            restarted.SERVICE_ROLE_KEY !== env.SUPABASE_SERVICE_ROLE_KEY) {
+          throw new Error('Disposable performance stack changed connection binding');
+        }
+        diagnostic.stage = 'performance';
+        await timed('performance', () => checked(process.execPath, ['scripts/ci-hosted/load-performance.cjs'], env, 10 * 60_000));
+        if (!summary.ok) throw new Error('Backend lint failed during performance qualification');
+      }
     }
     console.log(summary.integration);
     diagnostic.stage = 'complete';
@@ -935,6 +1028,14 @@ async function qualify(diagnostic) {
       diagnostic.integrationEdge = await captureIntegrationEdge({ project, env, since: integrationStackStartedAt,
         stopEvents: stopIntegrationEdgeEvents }).catch(() => null);
       console.log(`Integration Edge diagnostics: ${JSON.stringify(diagnostic.integrationEdge)}`);
+      if (fs.existsSync(labelRenderFailureFile)) {
+        try {
+          const request = JSON.parse(fs.readFileSync(labelRenderFailureFile, 'utf8'));
+          diagnostic.labelRenderFailure = { request, logs: await captureLabelRenderLogs({ project, env, request }) };
+        } catch (diagnosticError) {
+          diagnostic.labelRenderFailure = { error: sanitize(diagnosticError.message, environmentSecrets(env)) };
+        }
+      }
       saveFailure(diagnostic, error, environmentSecrets(env));
     } else if (started && ['stack-start', 'integration-stack-start'].includes(diagnostic.stage)) {
       diagnostic.startupDiagnostics = await stage(summary, 'stack-diagnostics', () => collectStackDiagnostics({
@@ -961,6 +1062,10 @@ async function qualify(diagnostic) {
           saveFailure(diagnostic, error, environmentSecrets(env));
         }
       }
+    }
+    if (performanceNetworkCreated) {
+      try { await checked('docker', ['network', 'rm', stackNetwork], env, 15_000); }
+      catch { summary.ok = false; process.exitCode = 1; console.error('Performance fixture network teardown failed'); }
     }
     if (guard) {
       summary.imagePolicy = JSON.parse(fs.readFileSync(guard.policyFile, 'utf8'));

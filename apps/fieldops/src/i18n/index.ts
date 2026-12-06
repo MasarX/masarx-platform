@@ -1,3 +1,4 @@
+import { formatList } from "@masarx/config";
 import type { MobileLocaleMode } from "../mobile-shell-display";
 import { resolveNumberingSystem, STATIC_NUMERAL_SYSTEM } from "../numeral-system-policy";
 import { AR_STRINGS } from "./strings-ar";
@@ -20,6 +21,11 @@ export function resolveLocaleCode(value: unknown): LocaleCode {
 
 export function getStrings(locale: LocaleCode): StringsSchema {
   return getFieldOpsStrings(locale);
+}
+
+/** A visible list in the catalog's language, with the catalog's separators where Hermes has no Intl.ListFormat. */
+export function formatFieldOpsList(items: readonly string[], strings: FieldOpsStrings): string {
+  return formatList(items, strings.listFormat.locale, strings.listFormat);
 }
 
 export function resolveDirectionForLocale(locale: LocaleCode): "ltr" | "rtl" {

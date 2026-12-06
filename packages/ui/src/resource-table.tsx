@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import type { UiReadFilter } from "@masarx/api";
 import { getUiDefaults } from "@masarx/config";
+import { formatUiList } from "./i18n";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { formatResourceSearchValue } from "./resource-utils";
 import {
@@ -137,6 +138,7 @@ type ResourceTableProps = {
   clientPagination?: ClientPaginationConfig | null;
   onCreateRow?: () => void;
   toolbarAction?: React.ReactNode;
+  hideSearchDebounce?: boolean;
   /**
    * When provided, called instead of router.replace() for server-mode table
    * interactions (sort, filter, page size, pagination mode). This allows the
@@ -176,6 +178,7 @@ export function ResourceTable({
   clientPagination,
   onCreateRow,
   toolbarAction,
+  hideSearchDebounce = false,
   onServerNavigate,
   timeZone,
 }: ResourceTableProps) {
@@ -1072,7 +1075,7 @@ export function ResourceTable({
         : t("toolbar.directionDesc");
     return `${label} ${directionLabel}`;
   });
-  const sortLabel = sortLabelParts.join(", ");
+  const sortLabel = formatUiList(sortLabelParts);
   const primarySort = sortState[0] ?? null;
   const primarySortLabel = primarySort
     ? columnsByKey.has(primarySort.key)
@@ -1629,6 +1632,7 @@ export function ResourceTable({
             variant="embedded"
             testIdPrefix={tableTestIdPrefix}
             actionSlot={toolbarAction}
+            hideSearchDebounce={hideSearchDebounce}
           />
         }
       />
