@@ -70,7 +70,7 @@ async function seed(db, values, stage, browser) {
   });
   stage('create generated Auth accounts');
   const drivers = [];
-  for (const label of browser ? ['A', 'B', 'Failed Delivery'] : ['A', 'B']) {
+  for (const label of browser ? ['A', 'B', 'Failed Delivery', 'Damage Hold'] : ['A', 'B']) {
     drivers.push(await createFieldOpsAccount(service, 'Synthetic Driver ' + label));
   }
   stage('seed generated tenant and driver roles');
@@ -189,7 +189,8 @@ async function seed(db, values, stage, browser) {
   for (const [index, driver] of assignedDrivers.entries()) {
     stage('create generated shipment');
     const input = { ...actors, driverUserId: driver.id, userId: operatorUserId, routeBranchId: branchId };
-    const boxCount = index === 0 ? 2 : 1;
+    // The damage-hold driver's two-parcel stop serves the @damage case.
+    const boxCount = driver === drivers[0] || driver === drivers[3] ? 2 : 1;
     await setServiceContext(db, operatorUserId, organizationId);
     const { rows: [{ shipment }] } = await db.query(
       'SELECT public.tabular_import_write_shipment_v1($1) AS shipment',
@@ -258,10 +259,10 @@ async function seed(db, values, stage, browser) {
     assert.equal(resolved.settings_version_id, senderScan.settings_version_id);
     assert.deepEqual(resolved.value, scanPolicy);
   }
-  const [driverA, driverB, failedDeliveryDriver] = drivers;
+  const [driverA, driverB, failedDeliveryDriver, damageHoldDriver] = drivers;
   return {
     organizationId, branchId, operatorUserId, drivers: [driverA, driverB], loader, policies, handoverMode,
-    failedDeliveryDriver, rider, supervisor,
+    failedDeliveryDriver, damageHoldDriver, rider, supervisor,
   };
 }
 

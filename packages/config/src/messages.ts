@@ -1,22 +1,28 @@
-import enMessages from "../messages/en.json";
-import arMessages from "../messages/ar.json";
+import * as enMessages from "../messages/en.json";
+import * as arMessages from "../messages/ar.json";
 
 export type IntlMessages = Record<string, unknown>;
 
 type MessagesImport = IntlMessages | { default: IntlMessages };
 
 export function unwrapMessagesImport(messages: MessagesImport | undefined): IntlMessages {
-  if (!messages) return {};
-  if (typeof messages !== "object") return {};
-
-  if (Object.prototype.hasOwnProperty.call(messages, "default")) {
-    const candidate = (messages as { default?: unknown }).default;
-    if (candidate && typeof candidate === "object") {
-      return candidate as IntlMessages;
+  let current: unknown = messages;
+  while (
+    current &&
+    typeof current === "object" &&
+    !Array.isArray(current) &&
+    Object.prototype.hasOwnProperty.call(current, "default")
+  ) {
+    const candidate = (current as { default?: unknown }).default;
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+      break;
     }
+    current = candidate;
   }
 
-  return messages as IntlMessages;
+  return current && typeof current === "object" && !Array.isArray(current)
+    ? (current as IntlMessages)
+    : {};
 }
 
 const DEFAULT_LOCALE = "en";

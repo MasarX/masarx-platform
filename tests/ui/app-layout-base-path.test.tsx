@@ -13,7 +13,9 @@ jest.mock("@masarx/ui", () => {
   return {
     ...jest.requireActual("../../packages/ui/src/capabilities"),
     ContextStrip: jest.requireActual("../../packages/ui/src/context-strip").ContextStrip,
-    AppShell: wrap, PageContainer: wrap, AuthGate: wrap, NavigationNext: () => null,
+    AppShell: ({ accountMenu, children }: { accountMenu?: { content?: import("react").ReactNode } | null; children?: import("react").ReactNode }) =>
+      React.createElement(React.Fragment, null, accountMenu?.content, children),
+    PageContainer: wrap, AuthGate: wrap, NavigationNext: () => null,
   };
 });
 jest.mock("@masarx/ui/client", () => {

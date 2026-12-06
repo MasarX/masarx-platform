@@ -47,6 +47,10 @@ test('the signed-in workflow selects the disposable driver spec', () => {
       const loader = '@disposable-backend @loader-session';
       return (!grep || grep.test(loader)) && !grepInvert?.test(loader);
     }).map(({ name }) => name)).toEqual(['desktop-light']);
+    expect(config.projects.filter(({ grep, grepInvert }) => {
+      const damage = '@disposable-backend @damage';
+      return (!grep || grep.test(damage)) && !grepInvert?.test(damage);
+    }).map(({ name }) => name)).toEqual(['desktop-light']);
   });
 });
 
@@ -94,6 +98,20 @@ test('uploads masked Portal evidence and the checkpoint trace after a browser fa
     '${{ runner.temp }}/portal-journey-results/*/portal-tracking-failure.png',
     '${{ runner.temp }}/portal-journey-results/*/portal-tracking-failure.json',
   ]);
+});
+
+test('the signed-in workflow selects Console V2 live readiness and uploads its results', () => {
+  const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
+  const { steps } = workflow.jobs.fieldops;
+  const backend = steps.find((step) => step.id === 'backend');
+  expect(backend.run).toContain('disposable-backend.cjs start --download-signer label-designer-assets');
+  const readiness = steps.find((step) => step.id === 'console_readiness');
+  expect(readiness.env.E2E_CONSOLE_LIVE).toBe('1');
+  expect(readiness.run).toContain('node scripts/ci-hosted/console-v2-readiness-fixture.cjs');
+  expect(readiness.run).toContain('test -c scripts/ci-hosted/playwright.console-live.config.cjs');
+  const upload = steps.find((step) => step.name === 'Upload Console V2 readiness results');
+  expect(upload.if).toContain("steps.console_readiness.outcome == 'failure'");
+  expect(upload.with.path).toBe('${{ runner.temp }}/console-v2-readiness.json');
 });
 
 test('includes the signed-in journey and both Android lanes in the full CI gate', () => {

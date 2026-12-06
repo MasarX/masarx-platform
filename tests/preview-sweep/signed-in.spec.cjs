@@ -4,6 +4,7 @@ const { test, expect } = require('@playwright/test');
 const { mkdir } = require('node:fs/promises');
 const { join } = require('node:path');
 const { appOrigins, loopback, origin, ports, startFixture } = require('../../scripts/ci-hosted/preview-sweep-fixture.cjs');
+const { assertMasksUncovered } = require('../e2e/utils/mask-coverage.cjs');
 
 const locale = process.env.SWEEP_LOCALE;
 // The page must show this locale's catalog text, so an untranslated value fails once the catalog is translated.
@@ -81,7 +82,7 @@ for (const app of ['console', 'console-v2', 'portal']) {
               await check(state, 'open-route', () => page.goto(path, { waitUntil: 'domcontentloaded' }));
             }
             if (!v2) {
-              await check(state, 'signed-in', () => expect(page.getByTestId('ui-context-strip-signed-in')).toBeVisible());
+              await check(state, 'signed-in', () => expect(page.getByTestId(app + '-app-shell-account-open')).toBeVisible());
             }
             await capture(page, account.release);
           } finally {
@@ -113,10 +114,16 @@ for (const app of ['console', 'console-v2', 'portal']) {
           await check(state, 'language', () => expect(root).toHaveAttribute('lang', locale));
           await check(state, 'direction', () => expect(root).toHaveAttribute('dir', locale === 'ar' ? 'rtl' : 'ltr'));
           await check(state, 'theme', () => expect(root).toHaveAttribute('data-theme', theme));
+          const masks = page.locator('[data-evidence-mask]');
+          await check(state, 'mask-covered', async () => {
+            // Console V2 has no shared-shell identity mask; the other apps must mask the signed-in identity.
+            if (!v2) await expect(page.locator('[data-evidence-mask="context-identity"]')).not.toHaveCount(0);
+            await assertMasksUncovered(masks);
+          });
           await check(state, 'screenshot', () => page.screenshot({
             path: join(output, [app, locale, theme, size, state].join('-') + '.png'),
             animations: 'disabled',
-            mask: ['signed-in', 'org', 'scope'].map(key => page.getByTestId('ui-context-strip-' + key)),
+            mask: [masks],
             maskColor: '#777777',
             style: 'nextjs-portal { display: none }',
           }));
