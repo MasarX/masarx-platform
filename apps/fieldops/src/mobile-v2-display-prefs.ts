@@ -109,9 +109,10 @@ export function resolveMobileV2Direction(input: {
   return localeDirectionDefault(input.locale);
 }
 
-/** Direction implied by a locale (Arabic + Urdu are RTL; English-SA is LTR). */
-export function localeDirectionDefault(locale: MobileV2LocaleCode): MobileV2DirectionMode {
-  if (locale === "ar-SA" || locale === "ur-PK") return "rtl";
+/** Direction implied by a locale (Arabic and Urdu subtags are RTL; others are LTR). */
+export function localeDirectionDefault(locale: string): MobileV2DirectionMode {
+  const primary = typeof locale === "string" ? locale.trim().toLowerCase().split(/[-_]/, 1)[0] : "";
+  if (primary === "ar" || primary === "ur") return "rtl";
   return "ltr";
 }
 
