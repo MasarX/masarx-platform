@@ -4973,6 +4973,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             <MobileV2SupervisorScreen
               theme={ctx.theme}
               locale={ctx.locale}
+              timeZone={props.timeZone}
               supervisorName={liveSupervisorQueue.supervisorName}
               queue={liveSupervisorQueue.queue}
               activeId={supervisorActiveId ?? liveSupervisorQueue.activeId}
@@ -5919,6 +5920,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           >
           <MobileV2LookupScreen
             theme={ctx.theme}
+            locale={ctx.locale}
+            timeZone={props.timeZone}
             records={liveLookup.records}
             recent={[...lookupRecentExtras, ...liveLookup.recent]}
             query={lookupQuery}

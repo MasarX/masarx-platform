@@ -10,6 +10,7 @@ const {
   countHostedJobs, matrixAxisWidth, workflowEvents,
 } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
+const { select, selectConsoleV2Vitest } = require('../../../scripts/ci-hosted/changes.cjs');
 
 const body = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8');
 const workflow = yaml.parse(body);
@@ -138,6 +139,18 @@ describe('public CI workflow contract', () => {
     expect(checks.run).toContain('node scripts/ci-hosted/selfcheck.cjs');
     expect(checks.run).toContain('node scripts/ci-hosted/shard-selfcheck.cjs');
     expect(checks.run).toContain('node scripts/ci-hosted/database-selfcheck.cjs');
+  });
+
+  test('a shared Edge Runtime release change selects the hosted checks and cache warmer', () => {
+    const release = 'config/ci/hosted-integration-images.json';
+    const steps = workflow.jobs.unit.steps;
+    expect(select([release])).toEqual({ typecheck: true, unit: true, ui: true });
+    expect(selectConsoleV2Vitest([release])).toBe(true);
+    expect(steps.find(step => step.id === 'edge_prep_inputs').run).toContain(release);
+    expect(steps.find(step => step.id === 'edge_runtime').if).toContain("steps.edge_prep.outcome == 'success'");
+    expect(steps.find(step => step.id === 'edge_preview').if).toContain("steps.edge_runtime.outcome == 'success'");
+    expect(readWorkflow('renderer-upgrade-rehearsal.yml').on.pull_request.paths).toContain(release);
+    expect(readWorkflow('warm-ci-npm-cache.yml').on.push.paths).toContain(release);
   });
 
   test('restores the exact pinned Deno archive before verifying it and saves only opted-in, verified misses on main', () => {
@@ -1096,7 +1109,8 @@ unzip() { printf 'unpacked\n'; }
     expect(detox.jobs.detox.if).toBe(
       "github.event_name != 'pull_request' && ((github.event_name != 'workflow_run' && inputs.run_smoke) || "
       + "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && "
-      + "github.event.workflow_run.event == 'workflow_dispatch' && "
+      + "(github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'schedule') && "
+      + "github.event.workflow_run.head_branch == 'main' && "
       + "github.event.workflow_run.head_repository.full_name == github.repository))"
     );
     const smoke = detox.jobs.detox.steps;
@@ -1111,11 +1125,14 @@ unzip() { printf 'unpacked\n'; }
         path: '${{ env.FIELDOPS_DETOX_APK_DIR }}',
       },
     }]);
-    expect(build.env.PRODUCER_RUN).toBe('${{ github.event.workflow_run.id }}');
+    expect(build.env.GH_TOKEN).toBe('${{ github.token }}');
     expect(build.run).toContain(
-      'repos/$GITHUB_REPOSITORY/actions/workflows/fieldops-android-ci.yml/runs?branch=main&event=workflow_dispatch&status=success&per_page=1',
+      'repos/$GITHUB_REPOSITORY/actions/workflows/fieldops-android-ci.yml/runs?branch=main&status=success&per_page=20',
     );
-    expect(build.run).toContain('name=fieldops-android-ci-%s');
+    expect(build.run).toContain('name="fieldops-android-ci-$attempt"');
+    const recovery = smoke[smoke.indexOf(downloads[0]) + 1];
+    expect(recovery.if).toBe("failure() && steps." + downloads[0].id + ".outcome == 'failure'");
+    expect(recovery.run).toContain('dispatch fieldops-android-ci.yml on main');
     expect(detox.jobs['fixture-detox'].if).toBe("github.event_name != 'workflow_run' && inputs.run_writes");
     for (const job of Object.values(detox.jobs)) expect(job['continue-on-error']).not.toBe(true);
   });

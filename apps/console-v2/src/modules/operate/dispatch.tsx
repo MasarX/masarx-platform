@@ -141,6 +141,12 @@ interface RouteRunRow extends Record<string, unknown> {
   updated_at?: string;
 }
 
+interface RouteStopReadbackState {
+  state: string;
+  reason_code: string | null;
+  closed_at: string | null;
+}
+
 interface RouteStopRow extends Record<string, unknown> {
   id: string;
   organization_id?: string;
@@ -154,7 +160,10 @@ interface RouteStopRow extends Record<string, unknown> {
   load_scan_count?: number | string | null;
   load_scan_status?: string | null;
   last_load_scanned_at?: string | null;
-  metadata?: Record<string, unknown>;
+  metadata?: Record<string, unknown> & {
+    closeout?: RouteStopReadbackState & { allowed_actions: readonly string[] };
+    parcel_states?: ReadonlyArray<RouteStopReadbackState & { id: string }>;
+  };
   created_at?: string;
   updated_at?: string;
 }

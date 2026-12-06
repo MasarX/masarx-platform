@@ -92,7 +92,7 @@ quarantine and before the first production release.
 The [CI workflow](../../.github/workflows/public-ci.yml) calls
 [Android Detox](../../.github/workflows/fieldops-android-detox.yml) for both jobs in the
 [full suite](../../DELIVERY.md#checks). Both jobs feed `ci-gate` and use KVM-backed emulators.
-A successful manual signed build on `main` also runs the smoke against that build's artifact.
+A successful scheduled or manual signed build on `main` also runs the smoke against that build's artifact.
 Both jobs install the root workspace Detox and Jest dependencies through the
 [shared CI dependency action](../../.github/actions/ci-workspace-dependencies/action.yml).
 
