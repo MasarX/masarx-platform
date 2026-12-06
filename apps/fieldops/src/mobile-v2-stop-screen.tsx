@@ -13,8 +13,10 @@ import { Pressable, ScrollView, StyleSheet, Text as NativeText, View } from "rea
 import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "react-native-svg";
 
-import { EN_STRINGS, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { EN_STRINGS, getStrings, resolveDirectionForLocale, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { formatMobileV2Amount, formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import type { MobileV2PodFailReason } from "./mobile-v2-pod-policy";
+import type { MobileV2DamageSeverity } from "./mobile-v2-sheet-damage-hold";
 import { StatusText } from "./mobile-status-announcement";
 import { MobileV2ScanPolicyFeedback, type MobileV2ScanPolicyNotice } from "./mobile-v2-scan-policy-feedback";
 import { FxIcon } from "./mobile-v2-icon";
@@ -41,9 +43,20 @@ import {
 } from "./mobile-v2-themes";
 import {
   countMobileV2ResolvedScannedParcels,
-  resolveMobileV2StopParcelStatus,
+  resolveMobileV2StopParcelDisplayState,
+  type MobileV2StopParcelDisplayState,
 } from "./mobile-v2-stop-parcel-status";
-import { getMobileV2StopCloseoutStateLabel, type MobileV2StopCloseout } from "./mobile-v2-tasks-types";
+import {
+  formatMobileV2StopClosedAt,
+  getMobileV2StopCloseoutStateLabel,
+  isMobileV2StopClosedState,
+  resolveMobileV2StopAllowedActions,
+  resolveMobileV2StopCloseoutReasonLabel,
+  resolveMobileV2StopCloseoutState,
+  type MobileV2StopAllowedAction,
+  type MobileV2StopCloseout,
+  type MobileV2StopCloseoutState,
+} from "./mobile-v2-tasks-types";
 import type { MobileV2StopLocationReadback } from "./mobile-v2-route-map-location";
 
 const Text = createFieldOpsText(NativeText);
@@ -140,6 +153,12 @@ export interface MobileV2StopScreenProps {
   readonly stop: MobileV2StopDetail;
   /** Display locale for stop text and accessibility labels; defaults to English. */
   readonly locale?: string;
+  /** Organization time zone (`me.timezone`) for closing timestamps; UTC when null. */
+  readonly timeZone?: string | null;
+  /** Policy fail reasons so tenant-defined reason codes render with their configured labels. */
+  readonly failReasons?: ReadonlyArray<MobileV2PodFailReason>;
+  /** Policy damage-hold severities so tenant-defined severity codes render with their configured labels. */
+  readonly damageSeverities?: ReadonlyArray<MobileV2DamageSeverity>;
   readonly locationReadback?: MobileV2StopLocationReadback | null;
   readonly terminalState?: "done" | "failed" | "partial" | null;
   readonly intentReadback?: {
@@ -162,6 +181,10 @@ export interface MobileV2StopScreenProps {
   readonly onDamageHold?: () => void;
   /** Open the delivery reschedule sheet for this stop. */
   readonly onReschedule?: () => void;
+  /** Record that a failed/returned stop was received back at the hub. */
+  readonly onMarkReturnReceived?: () => void;
+  /** Localized reasons for allowed actions that are briefly unavailable (rendered focusable with aria-disabled + aria-describedby). */
+  readonly unavailableActions?: Readonly<Partial<Record<MobileV2StopAllowedAction, string>>>;
   /** Tap a proof checklist item to open proof capture. Done state renders only from the stop read-back. */
   readonly onProofPress?: (key: string) => void;
   readonly onPodSubmit?: () => void;
@@ -224,6 +247,81 @@ function formatPaymentMethod(value: string | null, strings: FieldOpsStrings = EN
     .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
+}
+
+function resolveCloseoutPresentation(
+  state: MobileV2StopCloseoutState,
+  strings: FieldOpsStrings,
+): {
+  readonly label: string;
+  readonly icon: MobileV2IconName;
+  readonly tone: MobileV2StopChipTone;
+  readonly footerVariant: "outline-accent" | "outline-danger" | "soft";
+} {
+  const label = getMobileV2StopCloseoutStateLabel(state, strings);
+  switch (state) {
+    case "delivered":
+      return { label, icon: "check", tone: "success", footerVariant: "outline-accent" };
+    case "failed":
+      return { label, icon: "alert", tone: "danger", footerVariant: "outline-danger" };
+    case "partial":
+    case "held":
+      return { label, icon: "alert", tone: "warning", footerVariant: "outline-danger" };
+    case "returned":
+      return { label, icon: "package", tone: "info", footerVariant: "outline-accent" };
+    case "cancelled":
+      return { label, icon: "x", tone: "danger", footerVariant: "outline-danger" };
+    case "skipped":
+    case "unknown":
+    case "open":
+    default:
+      return { label, icon: "alert", tone: "neutral", footerVariant: "soft" };
+  }
+}
+
+const PARCEL_DISPLAY_STYLES: Readonly<
+  Record<Exclude<MobileV2StopParcelDisplayState, "pending">, {
+    readonly tone: MobileV2StopChipTone;
+    readonly icon: MobileV2IconName;
+    readonly doneStyle: boolean;
+  }>
+> = Object.freeze({
+  scanned: { tone: "success", icon: "check", doneStyle: true },
+  delivered: { tone: "success", icon: "check", doneStyle: true },
+  failed: { tone: "danger", icon: "alert", doneStyle: false },
+  missing: { tone: "danger", icon: "alert", doneStyle: false },
+  damaged: { tone: "warning", icon: "alert", doneStyle: false },
+  held: { tone: "warning", icon: "alert", doneStyle: false },
+  returned: { tone: "info", icon: "package", doneStyle: false },
+  skipped: { tone: "neutral", icon: "package", doneStyle: false },
+  cancelled: { tone: "danger", icon: "x", doneStyle: false },
+});
+
+function resolveParcelDisplayMeta(
+  state: MobileV2StopParcelDisplayState,
+  isClosed: boolean,
+  strings: FieldOpsStrings,
+): {
+  readonly label: string;
+  readonly chipText: string;
+  readonly tone: MobileV2StopChipTone;
+  readonly icon: MobileV2IconName;
+  readonly doneStyle: boolean;
+} {
+  if (state === "pending") {
+    return {
+      label: strings.stop.parcelStatus.pending,
+      chipText: isClosed ? strings.stop.parcelStatus.pending : strings.stop.scanToVerify,
+      tone: isClosed ? "neutral" : "info",
+      icon: "package",
+      doneStyle: false,
+    };
+  }
+  const label =
+    state === "scanned" || state === "missing" || state === "damaged"
+      ? strings.stop.parcelStatus[state]
+      : strings.stop.parcelState[state];
+  return { label, chipText: label, ...PARCEL_DISPLAY_STYLES[state] };
 }
 
 /**
@@ -383,11 +481,19 @@ function StopStat({
 
 export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactElement {
   const { theme, stop } = props;
-  const strings = getStrings(resolveLocaleCode(props.locale));
+  const localeCode = resolveLocaleCode(props.locale);
+  const displayLocale = props.locale ?? localeCode;
+  const writingDirection = resolveDirectionForLocale(localeCode);
+  const strings = getStrings(localeCode);
   const locationReadback = props.locationReadback ?? null;
-  const terminalState = props.terminalState ?? null;
-  const isTerminal = terminalState !== null;
-  const scanDisabled = isTerminal || props.scanPolicyNotice !== undefined;
+  const closeoutState = resolveMobileV2StopCloseoutState(stop.closeout, props.terminalState ?? null);
+  const isClosed = isMobileV2StopClosedState(closeoutState);
+  const allowedActions = resolveMobileV2StopAllowedActions(stop.closeout, props.terminalState ?? null);
+  const canFlagDamageHold = allowedActions.has("flag_damage_hold") && props.onDamageHold !== undefined;
+  const canReschedule = allowedActions.has("reschedule_stop") && props.onReschedule !== undefined;
+  const canMarkReturnReceived = allowedActions.has("mark_return_received") && props.onMarkReturnReceived !== undefined;
+  const canSelectParcel = !isClosed || (canFlagDamageHold && props.onParcelPress !== undefined);
+  const scanDisabled = isClosed || props.scanPolicyNotice !== undefined;
   const backendCustomerPhone =
     typeof stop.customerPhone === "string" && stop.customerPhone.trim().length > 0
       ? stop.customerPhone.trim()
@@ -402,18 +508,36 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
   } as const;
 
   const podDoneCount = stop.proofChecklist.filter((c) => c.status === "done").length;
+  const capturedProof = stop.proofChecklist.filter((c) => c.status === "done");
   const parcelDoneCount = countMobileV2ResolvedScannedParcels(stop.parcels, stop.proofChecklist);
   const paymentCollection = stop.paymentCollection ?? null;
   const paymentCurrency = paymentCollection?.currency ? ` ${paymentCollection.currency}` : "";
-  const formatCashAmount = (amount: number) => formatMobileV2Amount(amount, props.locale ?? "en");
-  const terminalCopy =
-    terminalState === "done"
-      ? { label: getMobileV2StopCloseoutStateLabel("delivered", strings), icon: "check" as const, tone: "success" as const }
-      : terminalState === "failed"
-        ? { label: getMobileV2StopCloseoutStateLabel("failed", strings), icon: "alert" as const, tone: "danger" as const }
-        : terminalState === "partial"
-          ? { label: getMobileV2StopCloseoutStateLabel("partial", strings), icon: "alert" as const, tone: "warning" as const }
-          : null;
+  const formatCashAmount = (amount: number) => formatMobileV2Amount(amount, displayLocale);
+  const closeoutPresentation = isClosed ? resolveCloseoutPresentation(closeoutState, strings) : null;
+  const closeoutReasonLabel = isClosed && closeoutState !== "unknown"
+    ? resolveMobileV2StopCloseoutReasonLabel(
+        stop.closeout?.reason_code,
+        strings,
+        props.failReasons,
+        props.damageSeverities,
+      )
+    : null;
+  const closedAtFormatted = isClosed
+    ? formatMobileV2StopClosedAt(stop.closeout?.closed_at, displayLocale, props.timeZone)
+    : null;
+  const closedAtLine = closedAtFormatted !== null
+    ? strings.stop.closedAt.replace("{time}", () => closedAtFormatted)
+    : null;
+  const closeoutStatusLine = closeoutPresentation === null
+    ? ""
+    : closeoutReasonLabel !== null
+      ? strings.stop.closeoutReason.replace("{reason}", () => closeoutReasonLabel)
+      : strings.stop.closeoutRecorded.replace("{state}", () => closeoutPresentation.label);
+  const closeoutAnnouncement = closeoutPresentation === null
+    ? ""
+    : [closeoutPresentation.label, closeoutReasonLabel, closedAtLine]
+        .filter((part): part is string => part !== null && part.length > 0)
+        .join(" · ");
   const intentReadback = props.intentReadback ?? null;
   const actionLoggedText =
     intentReadback === null
@@ -421,8 +545,117 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
       : (intentReadback.eventCount === 1 ? strings.stop.actionLoggedOne : strings.stop.actionLoggedOther)
           .replace("{status}", () => intentReadback.status.replace(/_/g, " "))
           .replace("{count}", () => String(intentReadback.eventCount));
-  const resolveParcelStatus = (parcel: MobileV2StopParcel): MobileV2StopParcel["status"] =>
-    resolveMobileV2StopParcelStatus(parcel, stop.proofChecklist, stop.parcels);
+  const resolveParcelMeta = (parcel: MobileV2StopParcel) =>
+    resolveParcelDisplayMeta(
+      resolveMobileV2StopParcelDisplayState(parcel, stop.proofChecklist, stop.parcels, closeoutState),
+      isClosed,
+      strings,
+    );
+  const renderProofRow = (c: MobileV2StopProofCheckpoint, readOnly: boolean): React.ReactElement => {
+    const done = c.status === "done";
+    const proofIcon = done ? "check" : resolveProofIcon(c.key);
+    const proofLabel = c.key === "cod" ? strings.stop.codCollection : c.label;
+    const proofA11y = `${proofLabel}, ${done ? strings.home.counter_done : strings.home.counter_pending}`;
+    const rowStyle = {
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      columnGap: MOBILE_V2_SPACING.xl,
+    };
+    const rowContent = (
+      <>
+        <View
+          style={{
+            width: 32,
+            height: 32,
+            borderRadius: 9,
+            backgroundColor: done ? theme.successSoft : theme.accentSoft,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <FxIcon name={proofIcon} size={16} color={done ? theme.success : theme.accent} />
+        </View>
+        <Text
+          style={{
+            ...sansSemibold,
+            color: done ? theme.muted : theme.ink,
+            fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+            flex: 1,
+            textDecorationLine: done ? "line-through" : "none",
+          }}
+        >
+          {proofLabel}
+        </Text>
+        <FxChip theme={theme} tone={done ? "success" : "neutral"} dense>
+          {done ? strings.stop.proofCaptured : strings.stop.proofRequired}
+        </FxChip>
+      </>
+    );
+    return (
+      <FxCard theme={theme} padding={12} key={c.key}>
+        {readOnly ? (
+          <View accessibilityLabel={proofA11y} style={rowStyle}>
+            {rowContent}
+          </View>
+        ) : (
+          <Pressable
+            onPress={props.onProofPress !== undefined ? () => props.onProofPress!(c.key) : undefined}
+            accessibilityRole="button"
+            accessibilityLabel={proofA11y}
+            style={rowStyle}
+          >
+            {rowContent}
+          </Pressable>
+        )}
+      </FxCard>
+    );
+  };
+  const renderGatedAction = (input: {
+    readonly key: MobileV2StopAllowedAction;
+    readonly variant: "outline-danger" | "outline-accent";
+    readonly icon: MobileV2IconName;
+    readonly label: string;
+    readonly onPress: () => void;
+    readonly unavailableReason?: string;
+    readonly testID: string;
+  }): React.ReactElement => {
+    const reason = input.unavailableReason?.trim();
+    const isUnavailable = reason !== undefined && reason.length > 0;
+    const reasonId = isUnavailable ? `mobile-v2-stop-action-reason-${stop.id}-${input.key}` : undefined;
+    return (
+      <FxCol gap={MOBILE_V2_SPACING.sm}>
+        <FxButton
+          theme={theme}
+          variant={input.variant}
+          icon={input.icon}
+          size="md"
+          full
+          ariaDisabled={isUnavailable}
+          describedById={reasonId}
+          accessibilityHint={isUnavailable ? reason : undefined}
+          onPress={isUnavailable ? undefined : input.onPress}
+          accessibilityLabel={input.label}
+          testID={input.testID}
+        >
+          {input.label}
+        </FxButton>
+        {isUnavailable ? (
+          <Text
+            nativeID={reasonId}
+            testID={`${input.testID}-reason`}
+            style={{
+              color: theme.muted,
+              fontFamily: MOBILE_V2_FONT_SANS,
+              fontSize: MOBILE_V2_TYPE_SIZES.caption,
+              writingDirection,
+            }}
+          >
+            {reason}
+          </Text>
+        ) : null}
+      </FxCol>
+    );
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -819,133 +1052,150 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   }}
                 >
-                  {stop.parcelsTotalLabel ?? `${formatMobileV2Number(parcelDoneCount, props.locale)}/${formatMobileV2Number(stop.parcels.length, props.locale)}`}
+                  {stop.parcelsTotalLabel ?? (
+                    isClosed
+                      ? formatMobileV2Number(stop.parcels.length, displayLocale)
+                      : `${formatMobileV2Number(parcelDoneCount, displayLocale)}/${formatMobileV2Number(stop.parcels.length, displayLocale)}`
+                  )}
                 </Text>
-                <Pressable
-                  onPress={scanDisabled ? undefined : props.onScanParcel}
-                  accessibilityRole="button"
-                  accessibilityLabel={strings.detail.scanParcel}
-                  accessibilityState={{ disabled: scanDisabled }}
-                  testID="mobile-v2-stop-scan-parcel"
-                  disabled={scanDisabled}
-                >
-                  <FxIcon name="scan" size={18} color={scanDisabled ? theme.muted : theme.accent} />
-                </Pressable>
+                {!isClosed ? (
+                  <Pressable
+                    onPress={scanDisabled ? undefined : props.onScanParcel}
+                    accessibilityRole="button"
+                    accessibilityLabel={strings.detail.scanParcel}
+                    accessibilityState={{ disabled: scanDisabled }}
+                    testID="mobile-v2-stop-scan-parcel"
+                    disabled={scanDisabled}
+                  >
+                    <FxIcon name="scan" size={18} color={scanDisabled ? theme.muted : theme.accent} />
+                  </Pressable>
+                ) : null}
               </FxRow>
             }
           />
-          {!isTerminal && props.scanPolicyNotice !== undefined ? (
+          {!isClosed && props.scanPolicyNotice !== undefined ? (
             <MobileV2ScanPolicyFeedback theme={theme} locale={props.locale} notice={props.scanPolicyNotice} />
           ) : null}
           <FxCol gap={MOBILE_V2_SPACING.md}>
-            {stop.parcels.map((p) => (
-              <Pressable
-                key={p.id}
-                onPress={
-                  !isTerminal && props.onParcelPress !== undefined
-                    ? () => props.onParcelPress!(p.id)
-                    : undefined
-                }
-                accessibilityRole="button"
-                accessibilityLabel={strings.stop.parcelA11y
-                  .replace("{code}", () => p.code)
-                  .replace("{status}", () => strings.stop.parcelStatus[resolveParcelStatus(p)])}
-                accessibilityState={{ disabled: isTerminal, selected: p.id === props.selectedParcelId }}
-                disabled={isTerminal}
-                style={{
-                  backgroundColor: theme.surface,
-                  borderColor: p.id === props.selectedParcelId ? theme.accent : theme.border,
-                  // A thicker edge marks the selected parcel without relying on colour alone.
-                  borderWidth: p.id === props.selectedParcelId ? 2 : 1,
-                  borderRadius: MOBILE_V2_RADII.tile,
-                  paddingVertical: MOBILE_V2_SPACING.xl,
-                  paddingHorizontal: MOBILE_V2_SPACING["2xl"],
-                  flexDirection: "row",
-                  alignItems: "center",
-                  columnGap: MOBILE_V2_SPACING.xl,
-                }}
-              >
-                {/* Parcel-row leading element — design ScrStopDetail
-                    (flow-route.jsx:388) uses a 28×28 surfaceAlt rounded
-                    tile holding a `package` glyph, not a status dot. */}
-                <View
-                  style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: 7,
-                    backgroundColor: resolveParcelStatus(p) === "scanned" ? theme.successSoft : theme.surfaceAlt,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <FxIcon
-                    name={resolveParcelStatus(p) === "scanned" ? "check" : "package"}
-                    size={14}
-                    color={resolveParcelStatus(p) === "scanned" ? theme.success : theme.muted}
-                  />
-                </View>
-                <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={{ ...monoBold, color: theme.ink, fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong }}>
-                    {p.code}
-                  </Text>
-                  {p.description !== undefined ? (
-                    <Text
-                      style={{
-                        fontFamily: MOBILE_V2_FONT_SANS,
-                        color: theme.muted,
-                        fontSize: 11,
-                      }}
-                    >
-                      {p.description}
+            {stop.parcels.map((p) => {
+              const parcelMeta = resolveParcelMeta(p);
+              const parcelA11y = strings.stop.parcelA11y
+                .replace("{code}", () => p.code)
+                .replace("{status}", () => parcelMeta.label);
+              const selected = canSelectParcel && p.id === props.selectedParcelId;
+              const rowStyle = {
+                backgroundColor: theme.surface,
+                borderColor: selected ? theme.accent : theme.border,
+                // A thicker edge marks the selected parcel without relying on colour alone.
+                borderWidth: selected ? 2 : 1,
+                borderRadius: MOBILE_V2_RADII.tile,
+                paddingVertical: MOBILE_V2_SPACING.xl,
+                paddingHorizontal: MOBILE_V2_SPACING["2xl"],
+                flexDirection: "row" as const,
+                alignItems: "center" as const,
+                columnGap: MOBILE_V2_SPACING.xl,
+              };
+              const iconTokens = parcelMeta.doneStyle
+                ? { bg: theme.successSoft, fg: theme.success }
+                : parcelMeta.tone === "danger"
+                  ? { bg: theme.dangerSoft, fg: theme.danger }
+                  : parcelMeta.tone === "warning"
+                    ? { bg: theme.warningSoft, fg: theme.warning }
+                    : { bg: theme.surfaceAlt, fg: theme.muted };
+              const rowContent = (
+                <>
+                  {/* Parcel-row leading element — design ScrStopDetail
+                      (flow-route.jsx:388) uses a 28×28 surfaceAlt rounded
+                      tile holding a `package` glyph, not a status dot. */}
+                  <View
+                    style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: 7,
+                      backgroundColor: iconTokens.bg,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <FxIcon name={parcelMeta.icon} size={14} color={iconTokens.fg} />
+                  </View>
+                  <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ ...monoBold, color: theme.ink, fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong }}>
+                      {p.code}
                     </Text>
-                  ) : null}
-                </FxCol>
-                <FxChip
-                  theme={theme}
-                  tone={
-                    resolveParcelStatus(p) === "scanned"
-                      ? "success"
-                      : resolveParcelStatus(p) === "missing"
-                        ? "danger"
-                        : resolveParcelStatus(p) === "damaged"
-                          ? "warning"
-                          : "info"
-                  }
-                  dense
+                    {p.description !== undefined ? (
+                      <Text
+                        style={{
+                          fontFamily: MOBILE_V2_FONT_SANS,
+                          color: theme.muted,
+                          fontSize: 11,
+                        }}
+                      >
+                        {p.description}
+                      </Text>
+                    ) : null}
+                  </FxCol>
+                  <FxChip theme={theme} tone={parcelMeta.tone} dense>
+                    {parcelMeta.chipText}
+                  </FxChip>
+                </>
+              );
+              if (!canSelectParcel) {
+                return (
+                  <View key={p.id} accessibilityLabel={parcelA11y} style={rowStyle}>
+                    {rowContent}
+                  </View>
+                );
+              }
+              return (
+                <Pressable
+                  key={p.id}
+                  onPress={props.onParcelPress !== undefined ? () => props.onParcelPress!(p.id) : undefined}
+                  accessibilityRole="button"
+                  accessibilityLabel={parcelA11y}
+                  accessibilityState={{ disabled: false, selected }}
+                  style={rowStyle}
                 >
-                  {resolveParcelStatus(p) === "pending" ? strings.stop.scanToVerify : strings.stop.parcelStatus[resolveParcelStatus(p)]}
-                </FxChip>
-              </Pressable>
-            ))}
+                  {rowContent}
+                </Pressable>
+              );
+            })}
           </FxCol>
-          {props.onDamageHold !== undefined ? (
-            <FxButton
-              theme={theme}
-              variant="outline-danger"
-              icon="alert"
-              size="md"
-              full
-              disabled={isTerminal || stop.parcels.length === 0}
-              onPress={isTerminal ? undefined : props.onDamageHold}
-              accessibilityLabel={strings.stop.reportDamagedParcel}
-            >
-              {strings.stop.reportDamagedParcel}
-            </FxButton>
-          ) : null}
-          {props.onReschedule !== undefined ? (
-            <FxButton
-              theme={theme}
-              variant="outline-accent"
-              icon="calendar"
-              size="md"
-              full
-              disabled={isTerminal}
-              onPress={isTerminal ? undefined : props.onReschedule}
-              accessibilityLabel={strings.stop.rescheduleDelivery}
-            >
-              {strings.stop.rescheduleDelivery}
-            </FxButton>
-          ) : null}
+          {canFlagDamageHold
+            ? renderGatedAction({
+                key: "flag_damage_hold",
+                variant: "outline-danger",
+                icon: "alert",
+                label: strings.stop.reportDamagedParcel,
+                onPress: props.onDamageHold!,
+                unavailableReason:
+                  props.unavailableActions?.flag_damage_hold
+                  ?? (stop.parcels.length === 0 ? strings.stop.noParcelToHold : undefined),
+                testID: "mobile-v2-stop-action-flag-damage-hold",
+              })
+            : null}
+          {canReschedule
+            ? renderGatedAction({
+                key: "reschedule_stop",
+                variant: "outline-accent",
+                icon: "calendar",
+                label: strings.stop.rescheduleDelivery,
+                onPress: props.onReschedule!,
+                unavailableReason: props.unavailableActions?.reschedule_stop,
+                testID: "mobile-v2-stop-action-reschedule",
+              })
+            : null}
+          {canMarkReturnReceived
+            ? renderGatedAction({
+                key: "mark_return_received",
+                variant: "outline-accent",
+                icon: "package",
+                label: strings.stop.markReturnReceived,
+                onPress: props.onMarkReturnReceived!,
+                unavailableReason: props.unavailableActions?.mark_return_received,
+                testID: "mobile-v2-stop-action-mark-return",
+              })
+            : null}
         </FxCol>
 
         {paymentCollection !== null ? (
@@ -1028,93 +1278,79 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
           </FxCol>
         ) : null}
 
-        {/* Proof checklist */}
-        <FxCol gap={MOBILE_V2_SPACING.lg}>
-          <FxSectionHead
-            theme={theme}
-            label={strings.stop.requiredProof}
-            right={
-              <Text
-                style={{
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                  color: theme.muted,
-                  fontSize: 11,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                }}
-              >
-                {`${formatMobileV2Number(podDoneCount, props.locale)}/${formatMobileV2Number(stop.proofChecklist.length, props.locale)}`}
-              </Text>
-            }
-          />
+        {/* Closed-stop outcome panel replaces the open-work Required proof checklist. */}
+        {closeoutPresentation !== null ? (
           <FxCol gap={MOBILE_V2_SPACING.lg}>
-            {stop.proofChecklist.map((c) => {
-              const done = c.status === "done";
-              // Proof-type glyph per checkpoint key — design ScrStopDetail
-              // `flow-route.jsx:402` (`photo→camera, sig→sig, otp→shield,
-              // id→id, cod→cash`); `scan` is the impl's parcel-scan
-              // checkpoint. A done row swaps to `check`.
-              const proofIcon = done ? "check" : resolveProofIcon(c.key);
-              const proofLabel = c.key === "cod" ? strings.stop.codCollection : c.label;
-              return (
-                <FxCard theme={theme} padding={12} key={c.key}>
-                  <Pressable
-                    onPress={
-                      !isTerminal && props.onProofPress !== undefined
-                        ? () => props.onProofPress!(c.key)
-                        : undefined
-                    }
-                    accessibilityRole="button"
-                    accessibilityLabel={`${proofLabel}, ${done ? strings.home.counter_done : strings.home.counter_pending}`}
-                    accessibilityState={{ disabled: isTerminal }}
-                    disabled={isTerminal}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      columnGap: MOBILE_V2_SPACING.xl,
-                    }}
+            <FxSectionHead theme={theme} label={strings.stop.outcomeHeading} />
+            <FxCard theme={theme} padding={14} testID="mobile-v2-stop-closeout-panel">
+              <FxCol gap={MOBILE_V2_SPACING.md}>
+                <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.lg} wrap>
+                  <FxChip
+                    theme={theme}
+                    tone={closeoutPresentation.tone}
+                    icon={closeoutPresentation.icon}
                   >
-                    {/* 32×32 rounded toned icon disk — accentSoft/accent,
-                        switching to successSoft/success when captured.
-                        Design flow-route.jsx:407-409. */}
-                    <View
-                      style={{
-                        width: 32,
-                        height: 32,
-                        borderRadius: 9,
-                        backgroundColor: done ? theme.successSoft : theme.accentSoft,
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                    >
-                      <FxIcon
-                        name={proofIcon}
-                        size={16}
-                        color={done ? theme.success : theme.accent}
-                      />
-                    </View>
+                    {closeoutPresentation.label}
+                  </FxChip>
+                  {closedAtLine !== null ? (
                     <Text
+                      testID="mobile-v2-stop-closeout-time"
                       style={{
-                        ...sansSemibold,
-                        color: done ? theme.muted : theme.ink,
-                        fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
-                        flex: 1,
-                        textDecorationLine: done ? "line-through" : "none",
+                        color: theme.muted,
+                        fontFamily: MOBILE_V2_FONT_MONO,
+                        fontSize: MOBILE_V2_TYPE_SIZES.caption,
+                        writingDirection,
                       }}
                     >
-                      {proofLabel}
+                      {closedAtLine}
                     </Text>
-                    {/* Trailing status chip — `required` until captured,
-                        then a `success`-toned `captured`. Design
-                        flow-route.jsx:411. */}
-                    <FxChip theme={theme} tone={done ? "success" : "neutral"} dense>
-                      {done ? strings.stop.proofCaptured : strings.stop.proofRequired}
-                    </FxChip>
-                  </Pressable>
-                </FxCard>
-              );
-            })}
+                  ) : null}
+                </FxRow>
+                <StatusText
+                  politeness="polite"
+                  announcement={closeoutAnnouncement}
+                  testID="mobile-v2-stop-closeout-status"
+                  style={{
+                    ...sansSemibold,
+                    color: theme.ink,
+                    fontSize: MOBILE_V2_TYPE_SIZES.body,
+                    writingDirection,
+                  }}
+                >
+                  {closeoutStatusLine}
+                </StatusText>
+              </FxCol>
+            </FxCard>
+            {capturedProof.length > 0 ? (
+              <FxCol gap={MOBILE_V2_SPACING.md}>
+                <FxSectionHead theme={theme} label={strings.stop.capturedProof} />
+                {capturedProof.map((c) => renderProofRow(c, true))}
+              </FxCol>
+            ) : null}
           </FxCol>
-        </FxCol>
+        ) : (
+          <FxCol gap={MOBILE_V2_SPACING.lg}>
+            <FxSectionHead
+              theme={theme}
+              label={strings.stop.requiredProof}
+              right={
+                <Text
+                  style={{
+                    fontFamily: MOBILE_V2_FONT_MONO,
+                    color: theme.muted,
+                    fontSize: 11,
+                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                  }}
+                >
+                  {`${formatMobileV2Number(podDoneCount, props.locale)}/${formatMobileV2Number(stop.proofChecklist.length, props.locale)}`}
+                </Text>
+              }
+            />
+            <FxCol gap={MOBILE_V2_SPACING.lg}>
+              {stop.proofChecklist.map((c) => renderProofRow(c, false))}
+            </FxCol>
+          </FxCol>
+        )}
 
         {/* Timeline */}
         {stop.timeline.length > 0 ? (
@@ -1180,16 +1416,16 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
       </ScrollView>
 
       <FxStickyAction theme={theme}>
-        {terminalCopy !== null ? (
+        {closeoutPresentation !== null ? (
           <FxButton
             theme={theme}
-            variant={terminalCopy.tone === "success" ? "outline-accent" : "outline-danger"}
-            icon={terminalCopy.icon}
+            variant={closeoutPresentation.footerVariant}
+            icon={closeoutPresentation.icon}
             size="md"
             disabled
             full
           >
-            {terminalCopy.label}
+            {closeoutPresentation.label}
           </FxButton>
         ) : (
           <FxRow gap={MOBILE_V2_SPACING.lg}>

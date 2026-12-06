@@ -68,6 +68,11 @@ interface FxButtonBaseProps {
   readonly mono?: boolean;
   readonly full?: boolean;
   readonly disabled?: boolean;
+  /** Keeps the button focusable with aria-disabled="true" while suppressing activation. */
+  readonly ariaDisabled?: boolean;
+  /** Links a visible reason element (nativeID) via aria-describedby on web. */
+  readonly describedById?: string;
+  readonly accessibilityHint?: string;
   readonly onPress?: PressableProps["onPress"];
   /** Optional test handle — forwarded to the underlying Pressable so E2E /
    *  capture harnesses can locate the button by an exact element handle. */
@@ -90,10 +95,12 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
   const baseColors = resolveFxButtonColors(props.theme, variant);
   const geom = resolveFxButtonGeometry(size);
   const isDisabled = props.disabled === true;
+  const isAriaDisabled = props.ariaDisabled === true;
+  const isVisuallyDisabled = isDisabled || isAriaDisabled;
   // Disabled remap: swap to explicit muted tokens (surfaceAlt bg +
   // muted fg + hairline border) so a disabled button stays legible
   // across themes instead of relying on opacity-only dimming.
-  const colors = isDisabled
+  const colors = isVisuallyDisabled
     ? {
         background: props.theme.surfaceAlt,
         foreground: props.theme.muted,
@@ -108,7 +115,7 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
       variant === "ghost" ||
       variant === "outline-accent" ||
       variant === "outline-danger" ||
-      isDisabled
+      isVisuallyDisabled
         ? 1
         : 0,
     borderRadius: geom.borderRadius,
@@ -128,16 +135,8 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
   };
 
-  return (
-    <Pressable
-      onPress={props.onPress}
-      disabled={isDisabled}
-      accessibilityRole="button"
-      accessibilityLabel={props.accessibilityLabel}
-      accessibilityState={{ disabled: isDisabled }}
-      testID={props.testID}
-      style={[containerStyle, props.style]}
-    >
+  const content = (
+    <>
       {props.icon !== undefined ? (
         <FxIcon name={props.icon} size={geom.iconSize} color={colors.foreground} />
       ) : null}
@@ -145,6 +144,47 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
       {props.iconRight !== undefined ? (
         <FxIcon name={props.iconRight} size={geom.iconSize} color={colors.foreground} />
       ) : null}
+    </>
+  );
+
+  // react-native-web's Pressable maps `disabled={false}` to `aria-disabled={false}`
+  // (overriding accessibilityState.disabled) and strips tabIndex when `disabled={true}`.
+  // Render a focusable button-role View for temporarily unavailable allowed actions so
+  // keyboard users can focus it and hear aria-disabled + aria-describedby.
+  if (isAriaDisabled && !isDisabled) {
+    return (
+      <View
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={props.accessibilityLabel}
+        accessibilityHint={props.accessibilityHint}
+        accessibilityState={{ disabled: true }}
+        {...({
+          "aria-disabled": true,
+          tabIndex: 0,
+          ...(props.describedById !== undefined ? { "aria-describedby": props.describedById } : {}),
+        } as object)}
+        testID={props.testID}
+        style={[containerStyle, props.style]}
+      >
+        {content}
+      </View>
+    );
+  }
+
+  return (
+    <Pressable
+      onPress={isDisabled ? undefined : props.onPress}
+      disabled={isDisabled}
+      accessibilityRole="button"
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityHint={props.accessibilityHint}
+      accessibilityState={{ disabled: isDisabled }}
+      {...(props.describedById !== undefined ? ({ "aria-describedby": props.describedById } as object) : {})}
+      testID={props.testID}
+      style={[containerStyle, props.style]}
+    >
+      {content}
     </Pressable>
   );
 }
