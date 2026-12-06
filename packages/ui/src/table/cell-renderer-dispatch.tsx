@@ -166,10 +166,22 @@ export function renderTypedCell(
 
   if (renderType === "select") {
     if (Array.isArray(rawValue)) {
-      return <CellMultiSelect values={rawValue.map(String)} />;
+      return (
+        <CellMultiSelect
+          values={rawValue.map(String)}
+          fieldKey={column.key}
+          formatOptions={column.formatOptions ?? null}
+        />
+      );
     }
     if (rawValue != null && String(rawValue) !== "") {
-      return <CellSelectTag value={String(rawValue)} />;
+      return (
+        <CellSelectTag
+          value={String(rawValue)}
+          fieldKey={column.key}
+          formatOptions={column.formatOptions ?? null}
+        />
+      );
     }
   }
 

@@ -112,14 +112,19 @@ function resultDetails(report, verdict, result, root) {
         failureMessage: sanitize(suite.message || suite.failureMessage || ''),
         suiteLoadError: failedWithoutFailedTests ? sanitize(suite.message || suite.failureMessage || 'Suite failed without failed assertions') : null,
         runtime,
+        runtime_ms: milliseconds(suite.perfStats?.runtime) ?? milliseconds(runtime),
         start: runtime === null ? null : suite.startTime,
         end: runtime === null ? null : suite.endTime,
-        tests: (suite.assertionResults || []).map(test => ({
-          id: identity(path.relative(root, suite.name).split(path.sep).join('/'), test.fullName),
-          fullName: sanitize(test.fullName), status: test.status,
-          failureMessages: (test.failureMessages || []).map(message => sanitize(message)),
-          duration: milliseconds(test.duration),
-        })),
+        tests: (suite.assertionResults || []).map(test => {
+          const duration = milliseconds(test.duration);
+          return {
+            id: identity(path.relative(root, suite.name).split(path.sep).join('/'), test.fullName),
+            fullName: sanitize(test.fullName), status: test.status,
+            failureMessages: (test.failureMessages || []).map(message => sanitize(message)),
+            duration,
+            duration_ms: duration,
+          };
+        }),
       };
     }),
   };

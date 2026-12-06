@@ -134,6 +134,7 @@ export function resolveCellDisplay(
   const text = formatResourceValue(raw, {
     renderType: column.renderType ?? null,
     formatOptions: column.formatOptions ?? null,
+    fieldKey: columnKey,
   });
   const { display, title } = truncateValue(text, truncateLength);
   const trimmed = text.trim();

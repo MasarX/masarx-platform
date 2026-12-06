@@ -36,17 +36,18 @@ import { formatDateTimeRange } from "./pickup-operations-utils";
 import { ResourceDetail } from "./resource-detail";
 import { ResourceDetailClient } from "./resource-detail-client";
 import { ResourceDetailSkeleton } from "./resource-detail-skeleton";
-import { resolveColumns } from "./resource-page-utils";
+import { resolveColumns, type ResourceColumn } from "./resource-page-utils";
 import {
   buildFilterTreeFromFlat,
   flattenSearchParams,
   type SearchParams,
 } from "./resource-query";
 import {
+  extractLookupLabelMaps,
   formatDisplayIdentifierValue,
   formatIdValue,
-  formatMachineValueLabel,
   formatReferenceValue,
+  formatResourceValue,
   resolveRecordDescriptor,
   resolveRecordLabel,
 } from "./resource-utils";
@@ -79,31 +80,6 @@ type PortalShipmentListLoadingProps = {
   locale?: string;
 };
 
-const KNOWN_STATUS_KEYS = new Set([
-  "created",
-  "draft",
-  "pending",
-  "confirmed",
-  "processing",
-  "in_warehouse",
-  "picked_up",
-  "pickup_complete",
-  "dispatched",
-  "in_transit",
-  "at_hub",
-  "out_for_delivery",
-  "with_courier",
-  "delivery_attempted",
-  "delivery_failed",
-  "exception",
-  "on_hold",
-  "delivered",
-  "completed",
-  "cancelled",
-  "returned",
-  "lost",
-]);
-
 const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function firstValue(value: string | string[] | undefined): string | undefined {
@@ -128,9 +104,10 @@ function resolveShipmentStatusDisplay(params: {
   rawStatus: string | null;
   locale: string;
   lookupLabels: Record<string, string>;
+  lookupLabelsAr: Record<string, string>;
   t: ReturnType<typeof createUiTranslator>;
 }): { label: string; tone: BadgeTone; icon: ReactNode } {
-  const { rawStatus, locale, lookupLabels, t } = params;
+  const { rawStatus, locale, lookupLabels, lookupLabelsAr, t } = params;
   if (!rawStatus) {
     return {
       label: t("statusUnavailable"),
@@ -138,22 +115,17 @@ function resolveShipmentStatusDisplay(params: {
       icon: null,
     };
   }
-  const normalized = rawStatus.trim().toLowerCase().replace(/[\s-]+/g, "_");
   const iconMatch = resolveStatusIcon(rawStatus);
-  const isArabic = locale.toLowerCase().startsWith("ar");
-
-  const exactLookup = lookupLabels[rawStatus];
-  const normalizedLookup = lookupLabels[normalized];
-  let label: string;
-  if (KNOWN_STATUS_KEYS.has(normalized)) {
-    label = t(`statuses.${normalized}`);
-  } else if (!isArabic && exactLookup) {
-    label = exactLookup;
-  } else if (!isArabic && normalizedLookup) {
-    label = normalizedLookup;
-  } else {
-    label = formatMachineValueLabel(rawStatus);
-  }
+  const label = formatResourceValue(rawStatus, {
+    renderType: "lookup",
+    fieldKey: "status",
+    locale,
+    formatOptions: {
+      lookup_category: "shipment_status",
+      lookup_labels: lookupLabels,
+      lookup_labels_ar: lookupLabelsAr,
+    },
+  });
 
   return {
     label,
@@ -353,6 +325,7 @@ export async function PortalShipmentListPage({
   let podAssets: UiShipmentPodAsset[] = [];
   let podAssetsError: string | null = null;
   let lookupLabels: Record<string, string> = {};
+  let lookupLabelsAr: Record<string, string> = {};
   let errorMessage: string | null = null;
   let deniedMessage: string | null = null;
   let isTimeoutError = false;
@@ -424,11 +397,9 @@ export async function PortalShipmentListPage({
     offset = parsePositiveInt(firstValue(searchParams.offset), (page - 1) * limit);
 
     if (lookupResult.status === "fulfilled" && Array.isArray(lookupResult.value)) {
-      lookupLabels = Object.fromEntries(
-        lookupResult.value
-          .filter((entry) => entry?.value && entry?.label)
-          .map((entry) => [entry.value, entry.label])
-      );
+      const maps = extractLookupLabelMaps(lookupResult.value);
+      lookupLabels = maps.lookupLabels;
+      lookupLabelsAr = maps.lookupLabelsAr;
     }
 
     const filterPayload =
@@ -659,7 +630,63 @@ export async function PortalShipmentListPage({
         : null;
   const showPagination = Boolean(prevPage || nextPage);
 
-  const detailColumns = detailId ? resolveColumns(resource, list, locale) : [];
+  const hasStatusLookups =
+    Object.keys(lookupLabels).length > 0 ||
+    Object.keys(lookupLabelsAr).length > 0;
+  const resolvedDetailColumns = detailId ? resolveColumns(resource, list, locale) : [];
+  const detailColumns: ResourceColumn[] = detailId
+    ? resolvedDetailColumns.map((column): ResourceColumn => {
+        if (column.key === "status" || column.key === "shipment_status") {
+          const existingOptions = column.formatOptions ?? {};
+          return {
+            ...column,
+            formatOptions: {
+              lookup_category: "shipment_status",
+              ...existingOptions,
+              ...(!existingOptions.lookup_labels && Object.keys(lookupLabels).length > 0
+                ? { lookup_labels: lookupLabels }
+                : {}),
+              ...(!existingOptions.lookup_labels_ar && Object.keys(lookupLabelsAr).length > 0
+                ? { lookup_labels_ar: lookupLabelsAr }
+                : {}),
+            },
+          };
+        }
+        if (column.key === "service_type" || column.key === "shipment_type") {
+          const existingOptions = column.formatOptions ?? {};
+          return {
+            ...column,
+            formatOptions: {
+              lookup_category: "service_type",
+              ...existingOptions,
+            },
+          };
+        }
+        return column;
+      })
+    : [];
+  if (
+    detailId &&
+    detail &&
+    hasStatusLookups &&
+    "status" in detail &&
+    !detailColumns.some(
+      (column) => column.key === "status" || column.key === "shipment_status"
+    )
+  ) {
+    detailColumns.push({
+      key: "status",
+      formatOptions: {
+        lookup_category: "shipment_status",
+        ...(Object.keys(lookupLabels).length > 0
+          ? { lookup_labels: lookupLabels }
+          : {}),
+        ...(Object.keys(lookupLabelsAr).length > 0
+          ? { lookup_labels_ar: lookupLabelsAr }
+          : {}),
+      },
+    });
+  }
   const detailLabel = detail
     ? resolveRecordLabel(detail) ?? resolveRecordDescriptor(detail)
     : null;
@@ -892,6 +919,7 @@ export async function PortalShipmentListPage({
                 rawStatus: stringValue(item.status),
                 locale,
                 lookupLabels,
+                lookupLabelsAr,
                 t,
               });
               const deliveryTiming = resolveShipmentDeliveryTiming(
