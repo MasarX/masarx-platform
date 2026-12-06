@@ -20,6 +20,8 @@ const tagged = 'ed381a7ceb304152abe16a6e438e5cf861b08045';
 const holdCommit = '7f62c1d05179bd127148f1a319f21a1a5a7a0069';
 const holdPath = 'scripts/deploy/hold-renderer-upgrade-jobs.sql';
 const beforeTransportGate = '20261124055620';
+const beforePgNetRetirement = '20261205161000';
+const pgNetRetirement = '20261205162000_retire_pg_net_extension_v1.sql';
 const workers = ['api-caller', 'outbound-wake', 'label-renderer'];
 const phases = ['tagged_stack', 'original_receipts', 'migration_hold_and_upgrade', 'mixed_versions', 'rollback_and_reapply'];
 const bridgeUrl = 'http://rehearsal-edge:9000';
@@ -117,16 +119,16 @@ async function seedLabels(db, kind) {
   return { kind, org, labelJob, requestId: receipt.request_id, edgeJobId: receipt.edge_job_id ?? null };
 }
 
-async function observe(db, work) {
+async function observe(db, work, retiredReceipt) {
   const [[effect], [receipt], [queue]] = await Promise.all([
     db.query(`SELECT count(*)::int AS count, coalesce(array_agg(name ORDER BY at), '{}') AS paths,
       coalesce(array_agg(at ORDER BY at), '{}') AS times FROM rehearsal.storage_writes
       WHERE ($1 = 'render' AND name = $2 || '/labels/' || $3 || '.pdf')
          OR ($1 = 'print' AND starts_with(name, $2 || '/bundles/'))`,
     [work.kind, work.org, work.labelJob ?? null]).then(result => result.rows),
-    db.query(`SELECT result->>'completed' = 'true' AS completed, (result->>'status')::int AS status,
+    retiredReceipt ? [retiredReceipt] : db.query(`SELECT result->>'completed' = 'true' AS completed, (result->>'status')::int AS status,
       result#>>'{body,status}' AS outcome FROM public.check_async_response($1) AS result`, [work.requestId]).then(result => result.rows),
-    work.edgeJobId
+    retiredReceipt ? [{ queued: false }] : work.edgeJobId
       ? db.query(`SELECT status, retry_count AS retries, scheduled_at::text AS scheduled, scheduled_at <= now() AS due,
           edge_lease_token IS NOT NULL AS leased FROM public.outbound_calls WHERE id = $1 AND renderer_request_id = $2`,
       [work.edgeJobId, work.requestId]).then(result => result.rows)
@@ -177,6 +179,7 @@ async function rehearse(report, persist, scratch) {
   let inProgress;
   const receipts = [];
   const artifactDigests = new Map();
+  const retiredReceipts = new Map();
   const prepared = {};
   const chosen = {};
   const api = 'http://127.0.0.1:' + runtimePort;
@@ -213,6 +216,7 @@ async function rehearse(report, persist, scratch) {
       await response.body?.cancel();
     }
   };
+  const retiresPgNet = () => fs.existsSync(path.join(chosen[main], 'supabase/migrations', pgNetRetirement));
   const migrate = async (source, last) => {
     const sourceDir = path.join(source, 'supabase/migrations');
     const target = path.join(stack, 'supabase/migrations');
@@ -229,7 +233,7 @@ async function rehearse(report, persist, scratch) {
   };
   const checkpoint = async (name, completed = []) => {
     const evidence = { name, time: new Date().toISOString(), bundles: active, migrations: watermark,
-      receipts: await Promise.all(receipts.map(work => observe(db, work))) };
+      receipts: await Promise.all(receipts.map(work => observe(db, work, retiredReceipts.get(work.requestId)))) };
     (inProgress.timeline ??= []).push(evidence);
     persist();
     for (const work of evidence.receipts) {
@@ -395,7 +399,7 @@ async function rehearse(report, persist, scratch) {
       await dispatch(leased, 'job_not_claimable');
 
       inProgress.operation = 'replay_remaining_migrations';
-      await migrate(chosen[main]);
+      await migrate(chosen[main], retiresPgNet() ? beforePgNetRetirement : undefined);
       assert((await db.query("SELECT to_regprocedure('public.hold_renderer_upgrade_job_v1()') IS NULL AS released")).rows[0].released,
         'The release migration did not remove the hold');
       await dispatch(leased, 'job_spec_invalid');
@@ -413,7 +417,28 @@ async function rehearse(report, persist, scratch) {
       await waitFor(async () => (await Promise.all(legacy.map(work => observe(db, work)))).every(work => work.receipt.completed),
         'Original tagged pg_net receipts did not settle');
       legacy.forEach(work => { work.phase = 'complete'; });
-      await checkpoint('tagged_pg_net_receipts_settled', legacy.map(work => work.requestId));
+      const legacyIds = legacy.map(work => work.requestId);
+      const settled = await checkpoint('tagged_pg_net_receipts_settled', legacyIds);
+      if (retiresPgNet()) {
+        // Age only the synthetic receipts. The ordinary purge then makes the retirement safe.
+        const { rows: [fresh] } = await db.query("SELECT public.purge_log_retention_v1()->'net._http_response' AS result");
+        assert.equal(fresh.result?.deleted, 0, 'The retention job removed a fresh legacy result');
+        assert.deepEqual(fresh.result?.errors, [], 'Legacy response retention failed');
+        const { rowCount } = await db.query(`UPDATE net._http_response
+          SET created = now() - interval '2 days' WHERE id = ANY($1::bigint[])`, [legacyIds]);
+        assert.equal(rowCount, legacyIds.length, 'Expected each settled legacy result to remain until expiry');
+        const { rows: [purge] } = await db.query("SELECT public.purge_log_retention_v1()->'net._http_response' AS result");
+        assert.equal(purge.result?.deleted, legacyIds.length, 'Expected the retention job to purge the expired legacy results');
+        assert.deepEqual(purge.result?.errors, [], 'Legacy response retention failed');
+        for (const work of settled.filter(work => legacyIds.includes(work.requestId))) {
+          retiredReceipts.set(work.requestId, work.receipt);
+        }
+        await migrate(chosen[main]);
+        const { rows: [retired] } = await db.query(`SELECT to_regnamespace('net') IS NULL
+          AND NOT EXISTS (SELECT FROM pg_extension WHERE extname = 'pg_net') AS absent`);
+        assert(retired.absent, 'Legacy transport still exists after retirement');
+        await checkpoint('pg_net_retired', legacyIds);
+      }
       await use(workers.map(() => main));
       await due(leased);
       await dispatch(leased);

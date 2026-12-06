@@ -79,7 +79,6 @@ DECLARE
   v_receipt jsonb;
   v_claim record;
   v_count_jobs int;
-  v_net_rows bigint;
   v_marker text := gen_random_uuid()::text;
   v_request_id bigint;
   v_job_id uuid;
@@ -209,7 +208,6 @@ BEGIN
     jsonb_build_array(jsonb_build_object('name', 'renderer-receipt-fixture',
       'invoke_url', concat('https://', gen_random_uuid(), '.', 'invalid', '/functions/v1/label-renderer'),
       'invoke_secret', encode(gen_random_bytes(20), 'hex')))), 'Synthetic receipt fixture');
-  SELECT count(*) INTO v_net_rows FROM net.http_request_queue;
 
   FOR v_case IN SELECT * FROM pg_temp.label_http_cases WHERE name IN ('worker-limit', 'success', 'incomplete') LOOP
     v_label := 'edge-receipt/' || v_case.name;
@@ -261,7 +259,7 @@ BEGIN
         v_label || ' keeps the exact receipt and bounded retry attempt');
     END IF;
     RETURN NEXT ok((SELECT count(*) FROM public.outbound_calls WHERE renderer_request_id IS NOT NULL) = v_count_jobs
-      AND (SELECT count(*) FROM net.http_request_queue) = v_net_rows
+      AND to_regnamespace('net') IS NULL
       AND EXISTS (SELECT FROM public.outbound_calls WHERE id = v_job_id AND renderer_request_id = v_request_id),
       v_label || ' reads back the same job without a new dispatch');
   END LOOP;
