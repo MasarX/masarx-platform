@@ -3543,17 +3543,42 @@ export function parseMobileV2StopDetailEnvelope(raw: unknown): MobileV2StopDetai
   const distanceKm = num("distanceKm");
   const window = str("window");
   const addressLines = arr<string>("addressLines");
-  const parcels = arr<MobileV2StopDetail["parcels"][number]>("parcels");
+  const rawParcels = arr<unknown>("parcels");
   const proofChecklist = arr<MobileV2StopDetail["proofChecklist"][number]>("proofChecklist");
   const timeline = arr<MobileV2StopDetail["timeline"][number]>("timeline");
   if (
     id === null || id.length === 0 || seq === null || customerInitials === null || customerName === null
     || trackingCode === null || stopTypeRaw === null || stopTypeRaw.length === 0 || hazards === null
     || etaMinutes === null || distanceKm === null || window === null || addressLines === null
-    || parcels === null || proofChecklist === null || timeline === null
+    || rawParcels === null || proofChecklist === null || timeline === null
   ) {
     throw mobileV2MalformedPayload("resolve_fieldops_stop_detail_v1");
   }
+  const parcels = Object.freeze(
+    rawParcels.map((entry): MobileV2StopDetail["parcels"][number] => {
+      const row = asRecord(entry);
+      if (row === null) return entry as MobileV2StopDetail["parcels"][number];
+      const next: Record<string, unknown> = { ...row };
+      if ("state" in row) {
+        const state = asNonEmpty(row.state);
+        if (state !== null) next.state = state;
+        else delete next.state;
+      }
+      if ("reason_code" in row) {
+        next.reason_code = asNonEmpty(row.reason_code);
+      }
+      if ("closed_at" in row) {
+        next.closed_at = asNonEmpty(row.closed_at);
+      }
+      if ("hold_id" in row) {
+        next.hold_id = asNonEmpty(row.hold_id);
+      }
+      if ("hold_status" in row) {
+        next.hold_status = asNonEmpty(row.hold_status);
+      }
+      return Object.freeze(next) as unknown as MobileV2StopDetail["parcels"][number];
+    }),
+  );
   // Stop kinds without their own layout (such as `swap`) render as a
   // delivery, the resolver's own default kind.
   const stopType: MobileV2StopDetail["stopType"] =
