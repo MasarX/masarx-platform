@@ -1983,12 +1983,12 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
 
   const syncMutation = useMutation({
     mutationFn: () =>
-      syncCompletionOutbox(outbox, async (rpc, args) => {
+      syncCompletionOutbox(outbox, async (rpc, args, transport) => {
         if (Platform.OS === "web") {
           if (!webStoreScope) throw new Error("Authenticated offline storage is not ready.");
           await webStoreScope.assertCurrent();
         }
-        return executor(rpc, args);
+        return executor(rpc, args, transport);
       }, cacheStore, () => resolveVerifiedCompletionScope(client), {
         shouldRetry: (error) =>
           isRetriableNetworkError(error) || isRetriableSupabaseError(error),
