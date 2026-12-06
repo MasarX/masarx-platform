@@ -96,6 +96,7 @@ describe.each(["en", "ar"])("shared root layout (%s)", (locale) => {
     expect(dom.queryByTestId(`${appKey}-app-shell-sidebar`)).toBeNull();
     expect(dom.queryByTestId("navigation-list")).toBeNull();
     expect(dom.queryByTestId("ui-context-strip")).toBeNull();
+    expect(dom.queryByTestId(`${appKey}-app-shell-account-open`)).toBeNull();
     for (const name of [nav("collapseAria"), nav("openMobileAria"), nav("commandPaletteAria"), shell("layoutFullAria")]) {
       expect(dom.queryAllByRole("button", { name })).toHaveLength(0);
     }
@@ -108,7 +109,7 @@ describe.each(["en", "ar"])("shared root layout (%s)", (locale) => {
     expect(dom.queryByTestId("portal-signed-out-frame")).toBeNull();
     expect(dom.getByTestId("portal-app-shell-sidebar")).toBeTruthy();
     expect(dom.getByTestId("navigation-list")).toBeTruthy();
-    expect(dom.getByTestId("ui-context-strip")).toBeTruthy();
+    expect(dom.getByTestId("portal-app-shell-account-open")).toBeTruthy();
     expect(dom.getAllByRole("button", { name: nav("collapseAria") })).toHaveLength(1);
   });
 });

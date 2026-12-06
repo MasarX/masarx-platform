@@ -1,6 +1,5 @@
 import type { AbstractIntlMessages } from "next-intl";
-import uiEn from "@masarx/config/messages/en.json";
-import uiAr from "@masarx/config/messages/ar.json";
+import { resolveUiMessages } from "@masarx/config";
 import {
   mergeIntlMessages,
   unwrapMessages,
@@ -10,8 +9,8 @@ import {
 export type SupportedLocale = "en" | "ar";
 
 const UI_MESSAGES: Record<SupportedLocale, AbstractIntlMessages> = {
-  en: unwrapMessages(uiEn as MessagesImport),
-  ar: unwrapMessages(uiAr as MessagesImport),
+  en: resolveUiMessages("en") as AbstractIntlMessages,
+  ar: resolveUiMessages("ar") as AbstractIntlMessages,
 };
 
 export function createLoadMessages(appMessages: Record<SupportedLocale, MessagesImport>) {

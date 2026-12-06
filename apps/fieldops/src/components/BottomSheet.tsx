@@ -2,14 +2,18 @@ import * as React from "react";
 import {
   Dimensions,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
+  type StyleProp,
+  type ViewStyle,
 } from "react-native";
 
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
+import { FIELDOPS_WEB_MODAL_OVERLAY_STYLE, useWebModalFocus } from "../mobile-web-modal-focus";
 
 import type { BottomSheetProps } from "./BottomSheet.types";
 
@@ -143,6 +147,68 @@ export function buildBottomSheetStyles(tokens: ThemeTokens) {
   });
 }
 
+type WebBottomSheetOverlayProps = {
+  visible: boolean;
+  onDismiss: () => void;
+  testID: string;
+  accessibilityLabel: string;
+  rootStyle: StyleProp<ViewStyle>;
+  backdrop: React.ReactNode;
+  sheetStyle: StyleProp<ViewStyle>;
+  header: React.ReactNode;
+  body: React.ReactNode;
+  footer: React.ReactNode;
+};
+
+function WebBottomSheetOverlay(props: WebBottomSheetOverlayProps): React.ReactElement | null {
+  const {
+    visible,
+    onDismiss,
+    testID,
+    accessibilityLabel,
+    rootStyle,
+    backdrop,
+    sheetStyle,
+    header,
+    body,
+    footer,
+  } = props;
+  const { panelRef } = useWebModalFocus<React.ComponentRef<typeof View>>({
+    visible,
+    onClose: onDismiss,
+  });
+
+  if (!visible) {
+    return null;
+  }
+
+  return (
+    <View
+      testID={testID}
+      accessibilityLabel={accessibilityLabel}
+      {...({ role: "dialog", "aria-modal": true } as object)}
+      style={FIELDOPS_WEB_MODAL_OVERLAY_STYLE}
+    >
+      <View
+        testID={`${testID}-root`}
+        style={rootStyle}
+      >
+        {backdrop}
+        <View
+          ref={panelRef}
+          focusable={false}
+          testID={`${testID}-sheet`}
+          style={sheetStyle}
+        >
+          {header}
+          {body}
+          {footer}
+        </View>
+      </View>
+    </View>
+  );
+}
+
 /**
  * BottomSheet — the canonical primitive. See module header for invariants.
  */
@@ -189,6 +255,77 @@ export function BottomSheet(props: BottomSheetProps): React.JSX.Element {
     onDismiss();
   };
 
+  const backdrop = (
+    <Pressable
+      testID={`${testID}-backdrop`}
+      accessibilityRole="button"
+      accessibilityLabel="Close bottom sheet"
+      onPress={handleBackdropPress}
+      style={styles.backdrop}
+    />
+  );
+  const sheetStyle = [styles.sheet, { maxHeight: maxHeightPx }];
+  const header = (
+    <View
+      testID={`${testID}-header`}
+      style={styles.header}
+    >
+      {title ? (
+        <Text
+          testID={`${testID}-title`}
+          style={styles.title}
+          numberOfLines={1}
+        >
+          {title}
+        </Text>
+      ) : (
+        <View style={{ flex: 1 }} />
+      )}
+      <Pressable
+        testID={`${testID}-close`}
+        accessibilityRole="button"
+        accessibilityLabel="Close"
+        onPress={handleClosePress}
+        style={styles.closeButton}
+      >
+        <Text style={styles.closeGlyph}>×</Text>
+      </Pressable>
+    </View>
+  );
+  const body = (
+    <View
+      testID={`${testID}-children`}
+      style={styles.children}
+    >
+      {children}
+    </View>
+  );
+  const footer = actions ? (
+    <View
+      testID={`${testID}-actions`}
+      style={styles.actions}
+    >
+      {actions}
+    </View>
+  ) : null;
+
+  if (Platform?.OS === "web") {
+    return (
+      <WebBottomSheetOverlay
+        visible={visible}
+        onDismiss={onDismiss}
+        testID={testID}
+        accessibilityLabel={resolvedA11yLabel}
+        rootStyle={styles.root}
+        backdrop={backdrop}
+        sheetStyle={sheetStyle}
+        header={header}
+        body={body}
+        footer={footer}
+      />
+    );
+  }
+
   return (
     <Modal
       testID={testID}
@@ -206,56 +343,14 @@ export function BottomSheet(props: BottomSheetProps): React.JSX.Element {
         testID={`${testID}-root`}
         style={styles.root}
       >
-        <Pressable
-          testID={`${testID}-backdrop`}
-          accessibilityRole="button"
-          accessibilityLabel="Close bottom sheet"
-          onPress={handleBackdropPress}
-          style={styles.backdrop}
-        />
+        {backdrop}
         <View
           testID={`${testID}-sheet`}
-          style={[styles.sheet, { maxHeight: maxHeightPx }]}
+          style={sheetStyle}
         >
-          <View
-            testID={`${testID}-header`}
-            style={styles.header}
-          >
-            {title ? (
-              <Text
-                testID={`${testID}-title`}
-                style={styles.title}
-                numberOfLines={1}
-              >
-                {title}
-              </Text>
-            ) : (
-              <View style={{ flex: 1 }} />
-            )}
-            <Pressable
-              testID={`${testID}-close`}
-              accessibilityRole="button"
-              accessibilityLabel="Close"
-              onPress={handleClosePress}
-              style={styles.closeButton}
-            >
-              <Text style={styles.closeGlyph}>×</Text>
-            </Pressable>
-          </View>
-          <View
-            testID={`${testID}-children`}
-            style={styles.children}
-          >
-            {children}
-          </View>
-          {actions ? (
-            <View
-              testID={`${testID}-actions`}
-              style={styles.actions}
-            >
-              {actions}
-            </View>
-          ) : null}
+          {header}
+          {body}
+          {footer}
         </View>
       </View>
     </Modal>

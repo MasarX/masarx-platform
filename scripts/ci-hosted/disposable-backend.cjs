@@ -80,18 +80,28 @@ function disposableAuthConfig(workdir, jwtSecret) {
   return [...auth, '[auth.email.template.recovery]', 'content_path = "./' + templatePath + '"'];
 }
 
-async function start(workdir, withDownloadSigner) {
+async function start(workdir, withDownloadSigner, edgeFunction) {
   let guard;
   let step = 'prepare: configuration';
   try {
     const dbPins = require('../../config/ci/hosted-supabase-images.json');
     assert(completePins(dbPins), 'Database image pins are incomplete');
-    const services = withDownloadSigner ? ['postgrest', 'edge-runtime'] : ['postgrest'];
+    const edgeFunctions = withDownloadSigner ? [downloadSigner] : [];
+    if (edgeFunction && !edgeFunctions.includes(edgeFunction)) edgeFunctions.push(edgeFunction);
+    const edgeConfig = edgeFunctions.flatMap(name => {
+      assert.match(name, /^[a-z0-9_-]+$/);
+      const config = integrationFunctionConfig(name);
+      assert(config.length, 'Invalid disposable Edge function');
+      return config;
+    });
+    const withEdgeRuntime = edgeFunctions.length > 0;
+    const services = withEdgeRuntime ? ['postgrest', 'edge-runtime'] : ['postgrest'];
     const integrationPins = require('../../config/ci/hosted-integration-images.json');
     const pins = [...dbPins, ...services.map(role => {
-      const pin = integrationPins.find(row => row.role === role);
-      assert(pin, `Image pin is missing for ${role}`);
-      return pin;
+      const matchingPins = integrationPins.filter(row => row.role === role);
+      assert(matchingPins.length, `Image pin is missing for ${role}`);
+      assert.equal(matchingPins.length, 1, `Image pin is duplicated for ${role}`);
+      return matchingPins[0];
     })];
     const { exclude, psqlClientMajor } = loadLaneConfig();
     const { major } = readSupabaseConfig();
@@ -128,21 +138,23 @@ async function start(workdir, withDownloadSigner) {
     }
     step = 'start: stack configuration';
     const jwtSecret = randomBytes(32).toString('hex');
-    const edgeEnv = withDownloadSigner ? {
+    const edgeEnv = withEdgeRuntime ? {
       EDGE_SUPABASE_URL: 'http://kong:8000',
       EDGE_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${ports.apiPort}`,
     } : {};
     const cliBaseEnv = { ...env, ...edgeEnv, SUPABASE_HOME: path.join(workdir, 'supabase-home') };
     writeHostedStackConfig(workdir, project, ports, major, [
       ...disposableAuthConfig(workdir, jwtSecret),
-      ...(withDownloadSigner ? [
+      ...(withEdgeRuntime ? [
         '[edge_runtime]', 'enabled = true', 'policy = "per_worker"', 'deno_version = 2',
         '[edge_runtime.secrets]', ...Object.keys(edgeEnv).map(name => `${name} = "env(${name})"`),
-        ...integrationFunctionConfig(downloadSigner),
+        ...edgeConfig,
       ] : []),
     ]);
-    if (withDownloadSigner) {
-      for (const entry of ['_shared', downloadSigner]) {
+    if (withEdgeRuntime) {
+      step = 'start: Edge preparation';
+      if (edgeFunction) await quiet('npm', ['run', 'edge:sync-shared']);
+      for (const entry of ['_shared', ...edgeFunctions]) {
         fs.cpSync(path.join('supabase', 'functions', entry),
           path.join(workdir, 'supabase', 'functions', entry), { recursive: true });
       }
@@ -245,11 +257,15 @@ async function main() {
   'Disposable backend requires a Linux GitHub-hosted job');
   const workdir = path.join(RUNNER_TEMP, 'disposable-backend');
   const [command, ...options] = process.argv.slice(2);
-  const withDownloadSigner = options.length === 1 && options[0] === '--download-signer';
-  if (command === 'start' && (options.length === 0 || withDownloadSigner)) {
-    if (!await start(workdir, withDownloadSigner)) process.exitCode = 1;
+  const withDownloadSigner = options[0] === '--download-signer';
+  const [edgeFunction, ...extra] = withDownloadSigner ? options.slice(1) : options;
+  if (command === 'start' && extra.length === 0 && !edgeFunction?.startsWith('-')) {
+    if (!await start(workdir, withDownloadSigner, edgeFunction)) process.exitCode = 1;
   } else if (command === 'stop' && options.length === 0) await stop(workdir);
-  else throw new ClassifiedFailure('Expected start [--download-signer] or stop', 'expected start [--download-signer] or stop');
+  else {
+    const usage = 'start [--download-signer] [edge-function] or stop';
+    throw new ClassifiedFailure(`Expected ${usage}`, `expected ${usage}`);
+  }
 }
 
 module.exports = { disposableAuthConfig };

@@ -195,8 +195,17 @@ SELECT ok(
   'address_policy schema active'
 );
 SELECT ok(
-  EXISTS (SELECT 1 FROM public.schema_registry WHERE category = 'driver_safety_policy' AND version = 1 AND is_active),
-  'driver_safety_policy schema active'
+  (
+    SELECT schema->>'type' = 'object'
+       AND jsonb_typeof(schema #> '{properties,version}') = 'object'
+       AND jsonb_typeof(schema #> '{properties,driving_mode}') = 'object'
+       AND jsonb_typeof(schema #> '{properties,lock_stages}') = 'object'
+    FROM public.schema_registry
+    WHERE category = 'driver_safety_policy' AND is_active
+    ORDER BY version DESC
+    LIMIT 1
+  ) IS TRUE,
+  'newest active driver_safety_policy schema defines version, driving_mode and lock_stages'
 );
 SELECT ok(
   EXISTS (SELECT 1 FROM public.schema_registry WHERE category = 'ux_safety_policy' AND version = 1 AND is_active),
@@ -242,8 +251,18 @@ SELECT ok(
   'address_policy global default exists'
 );
 SELECT ok(
-  EXISTS (SELECT 1 FROM public.settings_versions WHERE category = 'driver_safety_policy' AND scope_type = 'global' AND scope_id IS NULL AND version = 1),
-  'driver_safety_policy global default exists'
+  EXISTS (
+    SELECT 1
+    FROM public.settings_versions sv
+    JOIN public.settings s ON s.settings_version_id = sv.id
+    WHERE sv.category = 'driver_safety_policy'
+      AND sv.scope_type = 'global'
+      AND sv.scope_id IS NULL
+      AND s.category = sv.category
+      AND s.scope_type = sv.scope_type
+      AND s.scope_id IS NULL
+  ),
+  'driver_safety_policy global default points to a settings version'
 );
 SELECT ok(
   EXISTS (SELECT 1 FROM public.settings_versions WHERE category = 'ux_safety_policy' AND scope_type = 'global' AND scope_id IS NULL AND version = 1),
