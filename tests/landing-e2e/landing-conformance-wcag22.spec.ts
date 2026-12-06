@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { buildConformanceReport, type ConformanceFailures } from "./conformance-report";
 import {
   LANDING_TRACKING_ENDPOINT_MOCK,
   mockTrackingEndpoint,
@@ -49,14 +50,13 @@ const TRACKING = {
   },
 };
 
-function expectRecorded(screenId: ScreenId, criterion: string, failures: string[], evidence: unknown) {
+function expectRecorded(screenId: ScreenId, criterion: string, failures: ConformanceFailures, evidence: unknown) {
   const record = RECORDS.screens[screenId].records[criterion];
-  const unique = [...new Set(failures)];
-  console.log(JSON.stringify({ conformance: `${screenId}/${criterion}`, record: record.status, failures: unique, evidence }));
-  expect({ status: unique.length ? "fail" : "pass", failures: unique }).toEqual({
-    status: record.status,
-    failures: record.status === "fail" ? unique : [],
-  });
+  const { report, actual, expected } = buildConformanceReport(
+    `${screenId}/${criterion}`, record.status, failures, evidence,
+  );
+  console.log(JSON.stringify(report));
+  expect(actual).toEqual(expected);
 }
 
 async function mockTracking(page: Page) {
@@ -383,7 +383,7 @@ for (const screenId of Object.keys(PAGES) as ScreenId[]) {
     });
 
     test(`conformance ${screenId}: focus-not-obscured (2.4.11)`, async ({ page }) => {
-      const failures: string[] = [];
+      const failuresByCase: Record<string, string[]> = {};
       const evidence: Record<string, number> = {};
       for (const size of [DESKTOP, PHONE]) {
         await page.setViewportSize(size);
@@ -393,11 +393,13 @@ for (const screenId of Object.keys(PAGES) as ScreenId[]) {
             await test.step(`Open ${where}`, () => open(page, target, stage));
             const stops = await test.step(`Tab through ${where}`, () => tabWalk(page));
             evidence[where] = stops.length;
-            stops.filter((s) => s.hidden).forEach((s) => failures.push(`${where}: focused ${s.path} is entirely hidden`));
+            failuresByCase[where] = stops
+              .filter((s) => s.hidden)
+              .map((s) => `${where}: focused ${s.path} is entirely hidden`);
           }
         }
       }
-      expectRecorded(screenId, "focus-not-obscured", failures, evidence);
+      expectRecorded(screenId, "focus-not-obscured", failuresByCase, evidence);
     });
 
     test(`conformance ${screenId}: reflow-320 (1.4.10)`, async ({ page }) => {

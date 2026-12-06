@@ -45,6 +45,7 @@ export type ResourceDetailSection = {
 };
 
 const GENERAL_SECTION_ID = "general";
+const ARABIC_SCRIPT_RE = /[\u0600-\u06FF]/;
 
 function resolveSectionId(value: string | null | undefined) {
   const trimmed = value?.trim();
@@ -139,7 +140,16 @@ export function buildDetailSections(
       const textValue = formatResourceValue(value, {
         renderType: column?.renderType ?? (isLookup ? "lookup" : null),
         formatOptions: column?.formatOptions ?? null,
+        locale,
+        fieldKey: key,
       });
+      const preferLocalizedValue =
+        typeof locale === "string" &&
+        locale.toLowerCase().startsWith("ar") &&
+        Boolean(optionLabel) &&
+        !ARABIC_SCRIPT_RE.test(optionLabel ?? "") &&
+        ARABIC_SCRIPT_RE.test(textValue);
+      const resolvedOptionLabel = preferLocalizedValue ? null : optionLabel;
       const isIdKey = key === "id" || key.endsWith("_id");
       const isUuidLiteralValue = !isIdKey && typeof value === "string" && isUuidValue(value);
       const uuidReferenceValue = isUuidLiteralValue ? formatReferenceValue(String(value)) : null;
@@ -155,7 +165,7 @@ export function buildDetailSections(
       const compactDisplayIdentifier = displayIdentifier?.value
         ? formatDisplayIdentifierValue(displayIdentifier.value)
         : null;
-      const displayValue = optionLabel ?? (compactDisplayIdentifier
+      const displayValue = resolvedOptionLabel ?? (compactDisplayIdentifier
         ? compactDisplayIdentifier
         : isIdKey
           ? idFallbackValue ?? textValue

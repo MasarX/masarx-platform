@@ -90,6 +90,8 @@ node scripts/deploy/check-supabase-backup.cjs < "$BACKUP_READ_TOKEN_FILE" || exi
 
 `SUPABASE_CLI` is the checksum-verified version qualified with the release. Compare the dry-run migration list to the approved tagged migration plan. Once approved, prepare the renderer upgrade and run `db push` once through the same linked checkout. The renderer pre-apply uses `psql` with the linked session pooler and the committed CA. Keep its result and the raw apply output in the operator's private release evidence.
 
+Before applying the migration that retires the SQL recovery wake, recheck production admission and the backup. Publish the verified scheduler-capable ingress artifact with the production bindings using the exact Wrangler deploy command rehearsed on staging. Include the [configured Cron Trigger](../../tooling/apps/api-ingress-worker/wrangler.toml) and bind `UPSTREAM_ORIGIN` to the verified production Edge origin. Read back the serving Worker version and the [script's schedules](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/schedules/methods/get/), then allow propagation. On an upgrade, require a scheduled leased completion against the running backend before retiring the SQL wake. On a first install, finish the database apply and Edge publication, then verify scheduled leased completion before admitting traffic. Use the [scheduled wake evidence procedure](../../DELIVERY.md#attribute-a-scheduled-outbound-wake) on the approved target with a synthetic job.
+
 ```bash
 set -euo pipefail
 set +x
@@ -129,7 +131,7 @@ done
 
 For the staging rehearsal, use the same deployment command with `--env stg`, the approved staging project reference and a staging-scoped Supabase access token. Use the qualified CLI for both targets. [Supabase CLI deploy reference](https://supabase.com/docs/reference/cli/supabase-functions-deploy)
 
-After the production database apply, recheck production admission and the backup before promoting the verified Edge, ingress and web artifacts. Use the frozen Edge workdir and manifest digest verified in the staging rehearsal. For ingress, run the checks below before using the exact verified bundle upload commands recorded by the staging rehearsal. For web, extract the verified artifacts using the release manifest. Each Vercel directory must contain the production `.vercel/output` layout. Set the project selectors from the private target configuration, point CLI credentials at the correct account, and disable CLI telemetry on the operator machine.
+After the production database apply, recheck production admission and the backup before promoting the remaining verified artifacts. Use the frozen Edge workdir and manifest digest verified in the staging rehearsal. For any ingress publication still pending, run the checks below before using the exact verified bundle upload commands recorded by the staging rehearsal. For web, extract the verified artifacts using the release manifest. Each Vercel directory must contain the production `.vercel/output` layout. Set the project selectors from the private target configuration, point CLI credentials at the correct account, and disable CLI telemetry on the operator machine.
 
 ```bash
 set -euo pipefail
@@ -175,6 +177,8 @@ export VERCEL_ORG_ID VERCEL_TELEMETRY_DISABLED=1 CLOUDFLARE_ACCOUNT_ID
 ```
 
 Assert the target projects before each upload. Record the actual digests, migration result, approvals, health checks and rollback reference. If a release health check fails, stop further promotion and use the rehearsed rollback. The first production release stays paused until the operator entry point and its staging proof exist.
+
+Once the recovery cutover migration is applied, keep the verified scheduler-capable ingress Worker and its Cron Trigger serving during application rollback. If ingress itself must roll back, use a previously qualified version that serves the scheduled handler. Read back the Worker version and schedule and verify a scheduled leased completion after rollback.
 
 For staging qualification, run the same backup checker with only the staging reference and a staging-scoped `backups_read` token. Use a generated dataset and a completed backup in the approved staging recovery window. Rehearse the restore in an isolated staging target and retain the proof. A staging tier without managed backups needs a test target with that feature before the live API check can pass.
 
