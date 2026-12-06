@@ -16,6 +16,7 @@
 //     that mocks `@tanstack/react-router` and asserts the deprecation
 //     StateView + canonical redirect target.
 
+import type { ReactNode } from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import { renderWithProviders } from '@/test/render';
@@ -83,7 +84,7 @@ import { CommandsModule } from '@/modules/platform/commands';
 // CLAIM-PLATFORM-FLAGS (Wave 3, Phase C) — feature-flag management surface.
 import { FeatureFlagsModule } from '@/modules/platform/feature-flags';
 
-type ModuleEntry = [name: string, Component: () => JSX.Element, matcher: RegExp];
+type ModuleEntry = [name: string, Component: () => ReactNode, matcher: RegExp];
 
 const MODULES: ModuleEntry[] = [
   ['dashboard', DashboardModule, /dashboard|today|kpi|operations|tasks/i],
