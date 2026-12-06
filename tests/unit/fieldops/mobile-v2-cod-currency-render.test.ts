@@ -107,7 +107,8 @@ test.each([
   expect(screen.getByText(stopRecovery)).toBeTruthy();
   expect(screen.getAllByText(amount)).toHaveLength(2);
   const strings = getStrings(resolveLocaleCode(locale));
-  expect(screen.getByRole("button", { name: `${strings.stop.codCollection}, ${strings.home.counter_done}` })).toBeTruthy();
+  expect(screen.getByLabelText(`${strings.stop.codCollection}, ${strings.home.counter_done}`)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: `${strings.stop.codCollection}, ${strings.home.counter_done}` })).toBeNull();
   expect(screen.queryByText(/^Collect (?:COD )?42/)).toBeNull();
   expect(screen.queryByText(/SAR|﷼/)).toBeNull();
 });

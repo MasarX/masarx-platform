@@ -99,6 +99,9 @@ import { MobileV2LoginScreen, type MobileV2LoginStep } from "./mobile-v2-login-s
 import { isMobileV2RpcAccessDenied, useFieldopsTasksRpc } from "./mobile-v2-rpc-hooks";
 import {
   filterMobileV2TasksByQuery,
+  isMobileV2StopClosedState,
+  resolveMobileV2StopAllowedActions,
+  resolveMobileV2StopCloseoutState,
   type MobileV2Task,
 } from "./mobile-v2-tasks-types";
 import { MobileV2StopScreen, type MobileV2StopDetail } from "./mobile-v2-stop-screen";
@@ -2922,6 +2925,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   }, [activeStopId, isShowcase, liveStop.customerName, liveStop.id, mobileRpc.policyContext, mobileRpc.supabase]);
 
   const openDamageHoldForActiveStop = React.useCallback((): void => {
+    if (!resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("flag_damage_hold")) {
+      return;
+    }
     const choice = resolveMobileV2StopParcelChoice(activeStopId, liveStop.parcels, stopParcelSelection);
     if (choice.kind === "none") {
       setToast({
@@ -2948,13 +2954,18 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     setDamageHoldReadbackError(null);
     setDamageHoldVerifiedReadback(null);
     setDamageHoldSheetOpen(true);
-  }, [activeStopId, damageHoldPolicy.severities, liveStop.parcels, stopParcelSelection, strings.stop]);
+  }, [
+    activeStopId,
+    activeStopTerminalState,
+    damageHoldPolicy.severities,
+    liveStop.closeout,
+    liveStop.parcels,
+    stopParcelSelection,
+    strings.stop,
+  ]);
 
   const openRescheduleForActiveStop = React.useCallback((): void => {
-    const rescheduleBlocked = liveStop.closeout !== undefined
-      ? !liveStop.closeout.allowed_actions.includes("reschedule_stop")
-      : activeStopTerminalState !== null;
-    if (rescheduleBlocked) {
+    if (!resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("reschedule_stop")) {
       setToast({
         id: `reschedule-terminal-${Date.now()}`,
         message: "Completed stops cannot be rescheduled",
@@ -2979,7 +2990,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
 
   const markReturnReceivedForActiveStop = React.useCallback((): void => {
     if (returningStopId === activeStopId) return;
-    if (liveStop.closeout !== undefined && !liveStop.closeout.allowed_actions.includes("mark_return_received")) return;
+    if (!resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("mark_return_received")) return;
     if (!isShowcase && !isMobileV2PersistedUuid(activeStopId)) return;
     const stopId = activeStopId;
     setReturningStopId(stopId);
@@ -3022,6 +3033,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     );
   }, [
     activeStopId,
+    activeStopTerminalState,
     isShowcase,
     liveStop.closeout,
     markReturnReceivedMutation,
@@ -3034,6 +3046,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   ]);
 
   const handleSubmitReschedule = React.useCallback((): void => {
+    if (!resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("reschedule_stop")) {
+      return;
+    }
     setRescheduleReadbackError(null);
     setRescheduleVerifiedReadback(null);
     const selectedWindow = rescheduleWindows.find((entry) => entry.id === rescheduleWindowId) ?? null;
@@ -3096,7 +3111,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     })();
   }, [
     activeStopId,
+    activeStopTerminalState,
     isShowcase,
+    liveStop.closeout,
     rescheduleNote,
     rescheduleWindowId,
     rescheduleWindows,
@@ -3168,6 +3185,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   ]);
 
   const handleSubmitDamageHold = React.useCallback((): void => {
+    if (!resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("flag_damage_hold")) {
+      return;
+    }
     setDamageHoldReadbackError(null);
     setDamageHoldVerifiedReadback(null);
     const parcelId = damageHoldParcelId;
@@ -3266,6 +3286,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       },
     );
   }, [
+    activeStopTerminalState,
     damageHoldNote,
     damageHoldParcelId,
     damageHoldPhotoArtifact?.storageKey,
@@ -3273,6 +3294,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     holdRpc,
     isShowcase,
     latestDamageHoldRpc,
+    liveStop.closeout,
     stopDetailRpc,
     strings.damageHold,
     submitDamageHoldMutation,
@@ -6786,6 +6808,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             locale={ctx.locale}
             timeZone={props.timeZone}
             failReasons={podPolicy.failReasons}
+            damageSeverities={damageHoldPolicy.severities}
             stop={liveStop}
             locationReadback={activeStopLocationReadback}
             terminalState={activeStopTerminalState}
@@ -6880,6 +6903,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             // #983: proof capture is the fallback only after the policy is known
             scanPolicyNotice={scanPolicyNotice}
             onScanParcel={stopScanTarget === "unavailable" ? undefined : () => {
+              if (isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState))) return;
               if (stopScanTarget === "scan_sheet") {
                 setPodFailSheetOpen(false);
                 setStopScanStatus(null);
@@ -6890,7 +6914,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               setActiveTabId("mobile-pod");
             }}
             selectedParcelId={resolveMobileV2SelectedStopParcelId(activeStopId, stopParcelSelection)}
-            onParcelPress={(parcelId) => setStopParcelSelection({ stopId: activeStopId, parcelId })}
+            onParcelPress={(parcelId) => {
+              if (
+                isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState)) &&
+                !resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("flag_damage_hold")
+              ) {
+                return;
+              }
+              setStopParcelSelection({ stopId: activeStopId, parcelId });
+            }}
             onDamageHold={openDamageHoldForActiveStop}
             onReschedule={openRescheduleForActiveStop}
             onMarkReturnReceived={markReturnReceivedForActiveStop}
@@ -6900,14 +6932,17 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 : undefined
             }
             onProofPress={() => {
+              if (isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState))) return;
               setPodFailSheetOpen(false);
               setActiveTabId("mobile-pod");
             }}
             onPodSubmit={() => {
+              if (isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState))) return;
               setPodFailSheetOpen(false);
               setActiveTabId("mobile-pod");
             }}
             onFail={() => {
+              if (isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState))) return;
               setPodFailSheetOpen(true);
               setActiveTabId("mobile-pod");
             }}

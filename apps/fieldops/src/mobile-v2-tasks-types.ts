@@ -8,6 +8,7 @@ import {
   MOBILE_V2_DAMAGE_HOLD_DEFAULT_CATEGORIES,
   damageSeverityLabel,
 } from "./mobile-v2-damage-hold-policy";
+import type { MobileV2DamageSeverity } from "./mobile-v2-sheet-damage-hold";
 import { formatMobileV2CurrencyCompact, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_POD_DEFAULT_POLICY,
@@ -80,6 +81,7 @@ export function resolveMobileV2StopCloseoutReasonLabel(
   reasonCode: string | null | undefined,
   strings: FieldOpsStrings,
   failReasons?: ReadonlyArray<MobileV2PodFailReason>,
+  damageSeverities?: ReadonlyArray<MobileV2DamageSeverity>,
 ): string | null {
   const code = asString(reasonCode);
   if (code === null) return null;
@@ -91,17 +93,21 @@ export function resolveMobileV2StopCloseoutReasonLabel(
   if (defaultPodMatch !== undefined) {
     return resolveMobileV2PodFailReasonLabel(defaultPodMatch, strings);
   }
+  const policyDamageMatch = damageSeverities?.find((entry) => entry.id === code);
+  if (policyDamageMatch !== undefined) {
+    return damageSeverityLabel(policyDamageMatch, strings);
+  }
   const damageMatch = MOBILE_V2_DAMAGE_HOLD_DEFAULT_CATEGORIES.find((entry) => entry.id === code);
   if (damageMatch !== undefined) {
     return damageSeverityLabel(damageMatch, strings);
   }
-  if (Object.prototype.hasOwnProperty.call(strings.pickupDetail.failureReasons, code)) {
+  if (Object.hasOwn(strings.pickupDetail.failureReasons, code)) {
     return strings.pickupDetail.failureReasons[code as keyof typeof strings.pickupDetail.failureReasons];
   }
-  if (Object.prototype.hasOwnProperty.call(strings.stop.closeoutReasons, code)) {
+  if (Object.hasOwn(strings.stop.closeoutReasons, code)) {
     return strings.stop.closeoutReasons[code as keyof typeof strings.stop.closeoutReasons];
   }
-  return code.replace(/[_-]+/g, " ");
+  return null;
 }
 
 export function formatMobileV2StopClosedAt(
@@ -195,7 +201,7 @@ export function parseMobileV2StopCloseout(value: unknown): MobileV2StopCloseout 
   const record = value as Record<string, unknown>;
   const rawState = asString(record.state);
   if (rawState === null) return undefined;
-  const state = Object.prototype.hasOwnProperty.call(STOP_CLOSEOUT_LABELS, rawState)
+  const state = Object.hasOwn(STOP_CLOSEOUT_LABELS, rawState)
     ? (rawState as keyof typeof STOP_CLOSEOUT_LABELS)
     : "unknown";
   return Object.freeze({

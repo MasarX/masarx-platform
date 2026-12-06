@@ -1178,7 +1178,17 @@ async function openProofStop(page: Page, driver: Driver) {
 async function visibleProof(page: Page, checklist: ProofCheckpoint[], complete: boolean) {
   for (const item of checklist) {
     const status = item.status === 'done' ? EN_STRINGS.home.counter_done : EN_STRINGS.home.counter_pending;
-    await expect(page.getByRole('button', { name: `${item.label}, ${status}`, exact: true })).toBeVisible();
+    const name = `${item.label}, ${status}`;
+    if (complete) {
+      if (item.status === 'done') {
+        await expect(page.locator(`[aria-label=${JSON.stringify(name)}]`)).toBeVisible();
+        await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+      } else {
+        await expect(page.locator(`[aria-label=${JSON.stringify(name)}]`)).toHaveCount(0);
+      }
+    } else {
+      await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+    }
   }
   const action = complete ? EN_STRINGS.stop.deliveryCompleted : EN_STRINGS.stop.startDelivery;
   await expect(page.getByRole('button', { name: action, exact: true })).toBeVisible();
@@ -1457,6 +1467,9 @@ test('failed delivery keeps the driver reason and audit record after reload', { 
             await expect(page.getByText(strings.stop.proofRequired, { exact: true })).toHaveCount(0);
             await expect(page.getByText(strings.stop.scanToVerify, { exact: true })).toHaveCount(0);
             await expect(page.getByTestId('mobile-v2-stop-scan-parcel')).toHaveCount(0);
+            if (closedDetail.parcels.length > 0) {
+              await expect(page.getByText(strings.stop.parcelState.failed, { exact: true }).first()).toBeVisible();
+            }
             const allowedActions = new Set(closedDetail.closeout?.allowed_actions ?? []);
             await expect(page.getByRole('button', { name: strings.stop.reportDamagedParcel, exact: true }))
               .toHaveCount(allowedActions.has('flag_damage_hold') ? 1 : 0);

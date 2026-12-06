@@ -279,14 +279,27 @@ describe("MobileV2StopScreen closed/failed stop UI (#1775)", () => {
       const panel = screen.getByTestId("mobile-v2-stop-closeout-panel");
       expect(within(panel).getByText(expectedLabel)).toBeTruthy();
 
-      // Already-captured proof renders read-only; pending proof and "required" do not.
+      // Already-captured proof renders as a non-interactive read-only row (not a button); pending proof and "required" do not.
       expect(screen.getByText(EN_STRINGS.stop.capturedProof)).toBeTruthy();
-      expect(screen.getByRole("button", { name: `Parcel photo, ${EN_STRINGS.home.counter_done}` })).toBeTruthy();
+      const capturedRow = screen.getByLabelText(`Parcel photo, ${EN_STRINGS.home.counter_done}`);
+      expect(capturedRow).toBeTruthy();
+      expect(capturedRow.getAttribute("role")).toBeNull();
+      expect(screen.queryByRole("button", { name: `Parcel photo, ${EN_STRINGS.home.counter_done}` })).toBeNull();
       expect(screen.queryByText("Customer signature")).toBeNull();
       expect(screen.queryByText(EN_STRINGS.stop.requiredProof)).toBeNull();
       expect(screen.queryByText(EN_STRINGS.stop.proofRequired)).toBeNull();
       expect(screen.queryByText(EN_STRINGS.stop.scanToVerify)).toBeNull();
       expect(screen.queryByTestId("mobile-v2-stop-scan-parcel")).toBeNull();
+
+      // Closed-stop parcel header shows final parcel count instead of an open scan fraction (0/2).
+      expect(screen.getByText("2")).toBeTruthy();
+      expect(screen.queryByText("0/2")).toBeNull();
+
+      // Fail-closed unknown state never leaks raw/humanized reason codes.
+      if (rawState === "future_state") {
+        expect(within(panel).getByText(EN_STRINGS.stop.closeoutRecorded.replace("{state}", EN_STRINGS.shell.unavailable))).toBeTruthy();
+        expect(screen.queryByText(/unknown[ _]reason[ _]code/i)).toBeNull();
+      }
 
       if (rawState === "cancelled") {
         expect(screen.getByRole("button", { name: EN_STRINGS.stop.markReturnReceived })).toBeTruthy();
@@ -349,7 +362,7 @@ describe("MobileV2StopScreen closed/failed stop UI (#1775)", () => {
     expect(onMarkReturnReceived).not.toHaveBeenCalled();
   });
 
-  test("renders custom policy fail reason label when configured", () => {
+  test("renders custom policy fail reason and custom damage severity labels when configured", () => {
     const stop = buildStop({
       closeout: {
         state: "failed",
@@ -358,7 +371,7 @@ describe("MobileV2StopScreen closed/failed stop UI (#1775)", () => {
         allowed_actions: [],
       },
     });
-    renderStop("en-SA", stop, {
+    const view = renderStop("en-SA", stop, {
       failReasons: [
         {
           code: "gate_locked",
@@ -374,7 +387,98 @@ describe("MobileV2StopScreen closed/failed stop UI (#1775)", () => {
     expect(
       screen.getByText(EN_STRINGS.stop.closeoutReason.replace("{reason}", "Gate locked by security")),
     ).toBeTruthy();
+    view.unmount();
+
+    const heldStop = buildStop({
+      closeout: {
+        state: "held",
+        reason_code: "heat_exposed",
+        closed_at: CLOSED_AT,
+        allowed_actions: [],
+      },
+    });
+    renderStop("en-SA", heldStop, {
+      damageSeverities: [
+        { id: "heat_exposed", label: "Heat exposed", color: "danger" },
+      ],
+    });
+    expect(
+      screen.getByText(EN_STRINGS.stop.closeoutReason.replace("{reason}", "Heat exposed")),
+    ).toBeTruthy();
   });
+
+  test.each([
+    ["en-SA", EN_STRINGS, "2", "0/2"],
+    ["ar-SA", AR_STRINGS, "٢", "٠/٢"],
+    ["ar-AE", AR_STRINGS, "2", "0/2"],
+  ] as const)(
+    "falls back without leaking raw reason codes, localizes canonical no_answer, and avoids scan fractions on closed stops in %s",
+    (locale, strings, expectedParcelCount, forbiddenFraction) => {
+      // 1. Canonical dispatch_exception_reason (no_answer) renders localized text + final parcel count (never 0/2).
+      const canonicalStop = buildStop({
+        parcels: [
+          { id: "box-1", code: "1775-1", status: "pending", state: "failed" },
+          { id: "box-2", code: "1775-2", status: "pending", state: "failed" },
+        ],
+        closeout: {
+          state: "failed",
+          reason_code: "no_answer",
+          closed_at: CLOSED_AT,
+          allowed_actions: [],
+        },
+      });
+      const canonicalView = renderStop(locale, canonicalStop);
+      expect(
+        screen.getByText(strings.stop.closeoutReason.replace("{reason}", strings.stop.closeoutReasons.no_answer)),
+      ).toBeTruthy();
+      expect(screen.getByText(expectedParcelCount)).toBeTruthy();
+      expect(screen.queryByText(forbiddenFraction)).toBeNull();
+      if (locale === "ar-SA") {
+        const english = visibleTextAndLabels().filter((text) => /[A-Za-z]{2,}/.test(text));
+        expect(english).toEqual([]);
+      }
+      canonicalView.unmount();
+
+      // 2. Unmapped server reason_code falls back to closeoutRecorded with zero raw/humanized token leaked.
+      const unmappedStop = buildStop({
+        closeout: {
+          state: "failed",
+          reason_code: "internal_ops_retry_42",
+          closed_at: CLOSED_AT,
+          allowed_actions: [],
+        },
+      });
+      const unmappedView = renderStop(locale, unmappedStop);
+      expect(
+        screen.getByText(strings.stop.closeoutRecorded.replace("{state}", strings.stop.deliveryFailed)),
+      ).toBeTruthy();
+      expect(screen.queryByText(/internal[ _]ops[ _]retry/i)).toBeNull();
+      if (locale === "ar-SA") {
+        const english = visibleTextAndLabels().filter((text) => /[A-Za-z]{2,}/.test(text));
+        expect(english).toEqual([]);
+      }
+      unmappedView.unmount();
+
+      // 3. Unknown closeout state suppresses reason even when reason_code is known.
+      const unknownStop = buildStop({
+        closeout: {
+          state: "future_state",
+          reason_code: "recipient_unavailable",
+          closed_at: CLOSED_AT,
+          allowed_actions: [],
+        },
+      });
+      renderStop(locale, unknownStop);
+      expect(
+        screen.getByText(strings.stop.closeoutRecorded.replace("{state}", strings.shell.unavailable)),
+      ).toBeTruthy();
+      expect(screen.queryByText(new RegExp(strings.pod.reasonRecipientUnavailable))).toBeNull();
+      if (locale === "ar-SA") {
+        const english = visibleTextAndLabels().filter((text) => /[A-Za-z]{2,}/.test(text));
+        expect(english).toEqual([]);
+      }
+    },
+  );
 
   test("keeps open stops showing Required proof, scan prompts, and open-stop actions unchanged", () => {
     Platform.OS = "ios";
@@ -392,6 +496,7 @@ describe("MobileV2StopScreen closed/failed stop UI (#1775)", () => {
     expect(screen.queryByTestId("mobile-v2-stop-closeout-panel")).toBeNull();
     expect(announce).not.toHaveBeenCalled();
     expect(screen.getByText(EN_STRINGS.stop.requiredProof)).toBeTruthy();
+    expect(screen.getByText("0/1")).toBeTruthy();
     expect(screen.getByText("0/3")).toBeTruthy();
     expect(screen.getAllByText(EN_STRINGS.stop.proofRequired)).toHaveLength(3);
     expect(screen.getByText(EN_STRINGS.stop.scanToVerify)).toBeTruthy();

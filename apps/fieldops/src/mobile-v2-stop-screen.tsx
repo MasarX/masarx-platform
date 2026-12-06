@@ -16,6 +16,7 @@ import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "reac
 import { EN_STRINGS, getStrings, resolveDirectionForLocale, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { formatMobileV2Amount, formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import type { MobileV2PodFailReason } from "./mobile-v2-pod-policy";
+import type { MobileV2DamageSeverity } from "./mobile-v2-sheet-damage-hold";
 import { StatusText } from "./mobile-status-announcement";
 import { MobileV2ScanPolicyFeedback, type MobileV2ScanPolicyNotice } from "./mobile-v2-scan-policy-feedback";
 import { FxIcon } from "./mobile-v2-icon";
@@ -156,6 +157,8 @@ export interface MobileV2StopScreenProps {
   readonly timeZone?: string | null;
   /** Policy fail reasons so tenant-defined reason codes render with their configured labels. */
   readonly failReasons?: ReadonlyArray<MobileV2PodFailReason>;
+  /** Policy damage-hold severities so tenant-defined severity codes render with their configured labels. */
+  readonly damageSeverities?: ReadonlyArray<MobileV2DamageSeverity>;
   readonly locationReadback?: MobileV2StopLocationReadback | null;
   readonly terminalState?: "done" | "failed" | "partial" | null;
   readonly intentReadback?: {
@@ -511,8 +514,13 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
   const paymentCurrency = paymentCollection?.currency ? ` ${paymentCollection.currency}` : "";
   const formatCashAmount = (amount: number) => formatMobileV2Amount(amount, displayLocale);
   const closeoutPresentation = isClosed ? resolveCloseoutPresentation(closeoutState, strings) : null;
-  const closeoutReasonLabel = isClosed
-    ? resolveMobileV2StopCloseoutReasonLabel(stop.closeout?.reason_code, strings, props.failReasons)
+  const closeoutReasonLabel = isClosed && closeoutState !== "unknown"
+    ? resolveMobileV2StopCloseoutReasonLabel(
+        stop.closeout?.reason_code,
+        strings,
+        props.failReasons,
+        props.damageSeverities,
+      )
     : null;
   const closedAtFormatted = isClosed
     ? formatMobileV2StopClosedAt(stop.closeout?.closed_at, displayLocale, props.timeZone)
@@ -547,47 +555,58 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
     const done = c.status === "done";
     const proofIcon = done ? "check" : resolveProofIcon(c.key);
     const proofLabel = c.key === "cod" ? strings.stop.codCollection : c.label;
-    return (
-      <FxCard theme={theme} padding={12} key={c.key}>
-        <Pressable
-          onPress={!readOnly && props.onProofPress !== undefined ? () => props.onProofPress!(c.key) : undefined}
-          accessibilityRole="button"
-          accessibilityLabel={`${proofLabel}, ${done ? strings.home.counter_done : strings.home.counter_pending}`}
-          accessibilityState={{ disabled: readOnly }}
-          disabled={readOnly}
+    const proofA11y = `${proofLabel}, ${done ? strings.home.counter_done : strings.home.counter_pending}`;
+    const rowStyle = {
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      columnGap: MOBILE_V2_SPACING.xl,
+    };
+    const rowContent = (
+      <>
+        <View
           style={{
-            flexDirection: "row",
+            width: 32,
+            height: 32,
+            borderRadius: 9,
+            backgroundColor: done ? theme.successSoft : theme.accentSoft,
             alignItems: "center",
-            columnGap: MOBILE_V2_SPACING.xl,
+            justifyContent: "center",
           }}
         >
-          <View
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: 9,
-              backgroundColor: done ? theme.successSoft : theme.accentSoft,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <FxIcon name={proofIcon} size={16} color={done ? theme.success : theme.accent} />
+          <FxIcon name={proofIcon} size={16} color={done ? theme.success : theme.accent} />
+        </View>
+        <Text
+          style={{
+            ...sansSemibold,
+            color: done ? theme.muted : theme.ink,
+            fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+            flex: 1,
+            textDecorationLine: done ? "line-through" : "none",
+          }}
+        >
+          {proofLabel}
+        </Text>
+        <FxChip theme={theme} tone={done ? "success" : "neutral"} dense>
+          {done ? strings.stop.proofCaptured : strings.stop.proofRequired}
+        </FxChip>
+      </>
+    );
+    return (
+      <FxCard theme={theme} padding={12} key={c.key}>
+        {readOnly ? (
+          <View accessibilityLabel={proofA11y} style={rowStyle}>
+            {rowContent}
           </View>
-          <Text
-            style={{
-              ...sansSemibold,
-              color: done ? theme.muted : theme.ink,
-              fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
-              flex: 1,
-              textDecorationLine: done ? "line-through" : "none",
-            }}
+        ) : (
+          <Pressable
+            onPress={props.onProofPress !== undefined ? () => props.onProofPress!(c.key) : undefined}
+            accessibilityRole="button"
+            accessibilityLabel={proofA11y}
+            style={rowStyle}
           >
-            {proofLabel}
-          </Text>
-          <FxChip theme={theme} tone={done ? "success" : "neutral"} dense>
-            {done ? strings.stop.proofCaptured : strings.stop.proofRequired}
-          </FxChip>
-        </Pressable>
+            {rowContent}
+          </Pressable>
+        )}
       </FxCard>
     );
   };
@@ -1033,7 +1052,11 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   }}
                 >
-                  {stop.parcelsTotalLabel ?? `${formatMobileV2Number(parcelDoneCount, props.locale)}/${formatMobileV2Number(stop.parcels.length, props.locale)}`}
+                  {stop.parcelsTotalLabel ?? (
+                    isClosed
+                      ? formatMobileV2Number(stop.parcels.length, displayLocale)
+                      : `${formatMobileV2Number(parcelDoneCount, displayLocale)}/${formatMobileV2Number(stop.parcels.length, displayLocale)}`
+                  )}
                 </Text>
                 {!isClosed ? (
                   <Pressable

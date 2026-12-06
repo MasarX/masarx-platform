@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { getStrings } from "../../../apps/fieldops/src/i18n";
 import { parseMobileV2StopDetailEnvelope } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import { resolveMobileV2StopParcelDisplayState } from "../../../apps/fieldops/src/mobile-v2-stop-parcel-status";
@@ -67,4 +70,81 @@ test("resolves closeout state, allowed actions, reason labels, closing time, and
   expect(resolveMobileV2StopParcelDisplayState(pendingBox, [], [pendingBox], "failed")).toBe("failed");
   expect(resolveMobileV2StopParcelDisplayState({ ...pendingBox, state: "held" }, [], [pendingBox], "open")).toBe("held");
   expect(resolveMobileV2StopParcelDisplayState(pendingBox, [], [pendingBox], "partial")).toBe("pending");
+});
+
+test("localizes all canonical dispatch_exception_reason codes, policy damage severities, and returns null for unmapped codes", () => {
+  const en = getStrings("en");
+  const ar = getStrings("ar");
+  const canonicalCodes = [
+    "no_answer",
+    "customer_refused",
+    "address_not_found",
+    "address_incorrect",
+    "phone_unreachable",
+    "payment_issue",
+    "package_damaged",
+    "package_lost",
+    "business_closed",
+    "other",
+  ] as const;
+
+  for (const code of canonicalCodes) {
+    const enLabel = resolveMobileV2StopCloseoutReasonLabel(code, en);
+    const arLabel = resolveMobileV2StopCloseoutReasonLabel(code, ar);
+    expect(enLabel).toBeTruthy();
+    expect(enLabel).not.toBe(code);
+    expect(arLabel).toBeTruthy();
+    expect(arLabel).not.toMatch(/[A-Za-z]/);
+  }
+
+  const severities = [
+    { id: "melted_box", label: "Melted in transit", color: "danger" as const },
+    { id: "crushed", label: en.damageHold.severity.crushed, color: "danger" as const },
+  ];
+  expect(resolveMobileV2StopCloseoutReasonLabel("melted_box", en, undefined, severities)).toBe("Melted in transit");
+  expect(resolveMobileV2StopCloseoutReasonLabel("crushed", ar, undefined, severities)).toBe(ar.damageHold.severity.crushed);
+
+  for (const rawCode of ["server_internal_code_42", "unknown_reason_code", "__proto__", "constructor", "toString"]) {
+    expect(resolveMobileV2StopCloseoutReasonLabel(rawCode, en)).toBeNull();
+    expect(resolveMobileV2StopCloseoutReasonLabel(rawCode, ar)).toBeNull();
+  }
+});
+
+test("enforces fail-closed server allowed_actions in resolver and preview-screen active-stop handlers", () => {
+  const openLegacy = resolveMobileV2StopAllowedActions(undefined, null);
+  expect(openLegacy.has("flag_damage_hold")).toBe(true);
+  expect(openLegacy.has("reschedule_stop")).toBe(true);
+  expect(openLegacy.has("mark_return_received")).toBe(false);
+
+  for (const terminal of ["done", "failed", "partial"] as const) {
+    expect([...resolveMobileV2StopAllowedActions(undefined, terminal)]).toEqual([]);
+  }
+
+  const unknownWithActions = {
+    state: "unknown" as const,
+    reason_code: null,
+    closed_at: null,
+    allowed_actions: ["flag_damage_hold", "reschedule_stop", "mark_return_received"],
+  };
+  expect([...resolveMobileV2StopAllowedActions(unknownWithActions, null)]).toEqual([]);
+
+  const previewSource = readFileSync(
+    resolve(__dirname, "../../../apps/fieldops/src/mobile-v2-preview-screen.tsx"),
+    "utf8",
+  );
+  const expectedGuards: ReadonlyArray<readonly [string, string]> = [
+    ["openDamageHoldForActiveStop", "flag_damage_hold"],
+    ["openRescheduleForActiveStop", "reschedule_stop"],
+    ["markReturnReceivedForActiveStop", "mark_return_received"],
+    ["handleSubmitReschedule", "reschedule_stop"],
+    ["handleSubmitDamageHold", "flag_damage_hold"],
+  ];
+  for (const [handlerName, actionName] of expectedGuards) {
+    const start = previewSource.indexOf(`const ${handlerName} = React.useCallback`);
+    expect(start).toBeGreaterThan(-1);
+    const snippet = previewSource.slice(start, start + 400);
+    expect(snippet).toContain(
+      `resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("${actionName}")`,
+    );
+  }
 });
