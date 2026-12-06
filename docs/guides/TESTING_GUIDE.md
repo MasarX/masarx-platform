@@ -201,7 +201,7 @@ migrations. The build checks the inverse with pgTAP and verifies each expected
 refusal before applying the remaining forward migrations to the original
 database. `ci-gate` requires every rollback result.
 
-The cloud command uses `psql` and requires a verified, isolated PostgreSQL test database with the Supabase schema and fixtures. The runner streams results and stops on the first failure. See the [test policy](../../DELIVERY.md#test-policy) for hosted shard coverage.
+The pgTAP command requires an isolated PostgreSQL test database with the Supabase schema and fixtures. The readiness check verifies the endpoint before the runner uses it for setup and tests. Each file gets one attempt. Deadlocks, serialization failures, lock timeouts and statement timeouts fail that attempt immediately. See the [test policy](../../DELIVERY.md#test-policy) for hosted shard coverage.
 
 Procedural fixtures return TAP rows from a transaction-scoped test function
 using PL/pgSQL's [RETURN NEXT or RETURN QUERY](https://www.postgresql.org/docs/current/plpgsql-control-structures.html#PLPGSQL-STATEMENTS-RETURNING).
