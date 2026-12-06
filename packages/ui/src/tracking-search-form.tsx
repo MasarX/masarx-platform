@@ -135,16 +135,17 @@ export function TrackingSearchForm({
           {resolvedSearchLabel}
         </Button>
         {defaultValue ? (
-          <button
+          <Button
             type="button"
-            className="text-xs text-ui-muted hover:text-ui-ink"
+            variant="ghost"
+            className="min-w-[44px]"
             onClick={handleClear}
             data-testid={
               resolvedTestIdPrefix ? `${resolvedTestIdPrefix}-clear` : undefined
             }
           >
             {resolvedClearLabel}
-          </button>
+          </Button>
         ) : null}
       </div>
       {emptySearch ? <p id={errorId} role="alert" className="text-sm text-ui-danger">{resolvedEmptySearchMessage}</p> : null}

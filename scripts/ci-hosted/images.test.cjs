@@ -13,10 +13,11 @@ const { setImmediate: flush } = require('node:timers/promises');
 let fixture;
 mock.method(childProcess, 'spawn', (...args) => fixture.spawn(...args));
 mock.method(childProcess, 'execFile', (...args) => fixture.execFile(...args));
-const { run } = require('./process.cjs');
+const { run, stage } = require('./process.cjs');
 const { imageCacheKey, prepareImages, warmImageArchive } = require('./images.cjs');
 
-const PIN = { role: 'database', mirror: 'ghcr.io', image: 'example/database', digest: 'sha256:fixture', image_id: 'sha256:image', cli_tag: 'fixture' };
+const PIN = { role: 'database', mirror: 'ghcr.io', registry_endpoint: 'https://public.ecr.aws/v2/example/database/manifests/fixture',
+  image: 'example/database', tag: 'fixture', digest: 'sha256:fixture', image_id: 'sha256:image', cli_tag: 'fixture' };
 const TOKEN = 'synthetic-test-credential';
 
 function setup(t, { statfsFails = false, dfError = null, dfHasTotal = true } = {}) {
@@ -28,6 +29,8 @@ function setup(t, { statfsFails = false, dfError = null, dfHasTotal = true } = {
   const pulls = []; const kills = []; const diagnostics = []; const messages = []; const commands = [];
   const children = new Map();
   const reference = `${PIN.mirror}/${PIN.image}@${PIN.digest}`;
+  const fallback = `public.ecr.aws/${PIN.image}@${PIN.digest}`;
+  const summary = { stages: [] };
   let samples = 0;
   let growth = 0;
   let diagnosticError = null;
@@ -52,7 +55,7 @@ function setup(t, { statfsFails = false, dfError = null, dfHasTotal = true } = {
       children.set(child.pid, child);
       if (args[0] === 'pull') {
         assert.deepEqual(args.slice(0, -1), ['pull', '--platform', 'linux/amd64']);
-        assert.ok(args.at(-1).startsWith('ghcr.io/example/'));
+        assert.match(args.at(-1), /^(ghcr\.io|public\.ecr\.aws)\/example\//);
         child.reference = args.at(-1);
         pulls.push(child);
       } else {
@@ -80,59 +83,71 @@ function setup(t, { statfsFails = false, dfError = null, dfHasTotal = true } = {
   return {
     start(pins = [PIN]) {
       return prepareImages(pins.map(pin => ({ ...pin })), { env, logFile, dockerRoot: '/fixture/docker',
-        timed: (_label, action) => action(), summary: {}, checked: (command, args, env, timeout, options) =>
+        timed: (label, action) => stage(summary, label, action), summary, checked: (command, args, env, timeout, options) =>
           run(command, args, { env, timeout, logFile, ...options }),
       });
     },
     async tick(ms) { t.mock.timers.tick(ms); await flush(); },
-    pulls, kills, diagnostics, messages, commands, logFile, reference, samples: () => samples,
+    pulls, kills, diagnostics, messages, commands, logFile, reference, fallback, summary, samples: () => samples,
     growDisk: () => { growth = 10; }, failInfo: () => { diagnosticError = { code: 1 }; },
   };
 }
 
-test('recognized Docker status on either stream allows an attempt past 180s', async t => {
-  const f = setup(t);
-  const result = f.start();
-  const statuses = ['abcd1234: Downloading', 'abcd1234: Verifying Checksum', 'abcd1234: Download complete', 'abcd1234: Extracting',
-    'abcd1234: Pull complete', 'abcd1234: Already exists', 'Digest: sha256:fixture', 'Status: Downloaded newer image'];
-  for (const [index, status] of statuses.entries()) {
-    await f.tick(65000);
-    f.pulls[0][index % 2 ? 'stderr' : 'stdout'].write(`${status}\r\n`);
-  }
-  await f.tick(65000);
-  f.pulls[0].stdout.write('Status: Downloaded newer image');
-  f.pulls[0].finish();
-  await result;
-  await f.tick(120000);
-  assert.equal(f.pulls.length, 1);
-  assert.deepEqual(f.kills, []);
-  assert.deepEqual(f.diagnostics, []);
-});
+for (const [stream, status] of [
+  ['stdout', 'abcd1234: Downloading'],
+  ['stderr', 'abcd1234: Verifying Checksum'],
+  ['stdout', 'abcd1234: Download complete'],
+  ['stderr', 'abcd1234: Extracting'],
+  ['stdout', 'abcd1234: Pull complete'],
+  ['stderr', 'abcd1234: Already exists'],
+  ['stdout', 'Digest: sha256:fixture'],
+  ['stderr', 'Status: Downloaded newer image'],
+]) {
+  test(`Docker progress on ${stream} resets the idle timer: ${status}`, async t => {
+    const f = setup(t);
+    const result = f.start();
+    const [pull] = f.pulls;
+    await f.tick(60000);
+    pull[stream].write(`${status}\r\n`);
+    await f.tick(64000);
+    assert.deepEqual(f.kills, []);
 
-test('120s of silence and no disk growth kills, captures diagnostics and retries the same pin', async t => {
+    const partial = 'Status: Image is up to date';
+    const partialLog = `[image-pull:${PIN.role}:${PIN.mirror}] ${partial}`;
+    pull.stdout.write(partial);
+    assert.ok(!f.messages.includes(partialLog));
+    pull.finish();
+    await result;
+    assert.ok(f.messages.includes(partialLog));
+    await f.tick(120000);
+    assert.equal(f.pulls.length, 1);
+    assert.deepEqual(f.kills, []);
+    assert.deepEqual(f.diagnostics, []);
+  });
+}
+
+test('120s of silence and no disk growth kills, captures diagnostics and falls back', async t => {
   const f = setup(t);
   f.failInfo();
   const result = f.start();
-  await f.tick(10000);
+  await f.tick(1000);
   f.pulls[0].stdout.write('abcd1234: Download complete\n');
   await f.tick(119999);
   f.pulls[0].stderr.write('synthetic message unrelated to pull progress\n');
   assert.deepEqual(f.kills, []);
   await f.tick(1);
-  assert.deepEqual(f.kills, [{ at: 130000, signal: 'SIGTERM' }]);
-  assert.equal(f.pulls.length, 1);
+  assert.deepEqual(f.kills, [{ at: 121000, signal: 'SIGTERM' }]);
   assert.deepEqual(f.diagnostics, [
     ['sudo', '-n', 'journalctl', '-u', 'docker', '-u', 'containerd', '--since', '-10min', '--no-pager', '-n', '300'],
     ['docker', 'info'],
   ]);
   const report = fs.readFileSync(f.logFile, 'utf8');
-  assert.match(report, /example\/database stalled after 120s without progress \(attempt 1\/2\)/);
+  assert.match(report, /example\/database stalled after 120s without progress/);
   assert.match(report, /daemon: \[REDACTED\]/);
   assert.match(report, /Docker info \(capture failed: 1\)/);
   assert.ok(f.messages.some(message => message.includes('daemon: [REDACTED]')));
   assert.ok(!report.includes(TOKEN) && !f.messages.join('\n').includes(TOKEN));
-  await f.tick(5000);
-  assert.deepEqual(f.pulls.map(child => child.reference), [f.reference, f.reference]);
+  assert.deepEqual(f.pulls.map(child => child.reference), [f.reference, f.fallback]);
   f.pulls[1].finish();
   await result;
 });
@@ -140,15 +155,16 @@ test('120s of silence and no disk growth kills, captures diagnostics and retries
 test('shared Docker filesystem growth keeps silent pulls alive', async t => {
   const f = setup(t);
   f.growDisk();
-  const result = f.start([PIN, { ...PIN, role: 'auth', image: 'example/auth' }]);
+  const result = f.start([PIN, { ...PIN, role: 'auth', image: 'example/auth',
+    registry_endpoint: 'https://public.ecr.aws/v2/example/auth/manifests/fixture' }]);
   await flush();
-  for (let i = 0; i < 16; i++) await f.tick(12000);
+  for (let i = 0; i < 10; i++) await f.tick(12000);
   assert.deepEqual(f.kills, []);
-  assert.equal(f.samples(), 17);
+  assert.equal(f.samples(), 11);
   for (const child of f.pulls) child.finish();
   await result;
   await f.tick(120000);
-  assert.equal(f.samples(), 17);
+  assert.equal(f.samples(), 11);
 });
 
 test('statfs samples the Docker filesystem without a subprocess', async t => {
@@ -162,7 +178,7 @@ test('statfs samples the Docker filesystem without a subprocess', async t => {
   await result;
 });
 
-test('failed disk samples leave a silent pull idle for 120s and trigger a retry', async t => {
+test('failed disk samples leave a silent pull idle for 120s and trigger fallback', async t => {
   const f = setup(t, { statfsFails: true, dfError: { code: 1 }, dfHasTotal: false });
   const result = f.start();
   await flush();
@@ -171,8 +187,7 @@ test('failed disk samples leave a silent pull idle for 120s and trigger a retry'
   assert.deepEqual(f.kills, []);
   await f.tick(1);
   assert.deepEqual(f.kills, [{ at: 120000, signal: 'SIGTERM' }]);
-  await f.tick(5000);
-  assert.deepEqual(f.pulls.map(child => child.reference), [f.reference, f.reference]);
+  assert.deepEqual(f.pulls.map(child => child.reference), [f.reference, f.fallback]);
   f.pulls[1].finish();
   await result;
   const warnings = f.messages.filter(message => message.includes('Docker data-root sampling unavailable'));
@@ -185,31 +200,65 @@ test('df fallback accepts growing used-byte totals even on exit 1', async t => {
   f.growDisk();
   const result = f.start();
   await flush();
-  for (let i = 0; i < 16; i++) await f.tick(12000);
+  for (let i = 0; i < 10; i++) await f.tick(12000);
   assert.deepEqual(f.kills, []);
-  assert.equal(f.commands.filter(([command]) => command === 'df').length, 17);
+  assert.equal(f.commands.filter(([command]) => command === 'df').length, 11);
   f.pulls[0].finish();
   await result;
 });
 
-test('progressing retry is killed at the shared 600s image deadline and captures diagnostics', async t => {
+test('a progressing mirror hits its deadline and the same digest arrives from the origin', async t => {
   const f = setup(t);
   const result = f.start();
-  const rejected = assert.rejects(result, /example\/database exceeded its 600s overall budget \(attempt 2\/2\)/);
-  await f.tick(120000);
-  await f.tick(5000);
-  for (let i = 0; i < 7; i++) {
+  await f.tick(60000);
+  f.pulls[0].stdout.write('abcd1234: Extracting\n');
+  await f.tick(64999);
+  assert.deepEqual(f.kills, []);
+  await f.tick(1);
+  assert.deepEqual(f.kills, [{ at: 125000, signal: 'SIGTERM' }]);
+  assert.deepEqual(f.pulls.map(child => child.reference), [f.reference, f.fallback]);
+  assert.equal(f.diagnostics.length, 2);
+  await f.tick(10000);
+  f.pulls[1].finish();
+  await result;
+  assert.deepEqual(f.summary.images, [{ image: PIN.image, digest: PIN.digest, id: PIN.image_id, served: 'public.ecr.aws' }]);
+  assert.deepEqual(f.commands.at(-2), ['docker', 'image', 'inspect', '--format', '{{.Id}}', f.fallback]);
+  assert.ok(f.messages.some(message => message.includes('END image-pull:database:ghcr.io: failed, 125.000s')));
+  assert.ok(f.messages.some(message => message.includes('END image-pull:database:public.ecr.aws: passed, 10.000s')));
+});
+
+test('both sources time out at their hard deadlines even when each keeps reporting progress', async t => {
+  const f = setup(t);
+  const rejected = assert.rejects(f.start(), /Process exceeded 125000ms/);
+  for (const index of [0, 1]) {
     await f.tick(60000);
-    f.pulls[1].stdout.write('abcd1234: Extracting\n');
+    f.pulls[index].stdout.write('abcd1234: Extracting\n');
+    await f.tick(65000);
   }
-  await f.tick(54999);
-  assert.deepEqual(f.kills, [{ at: 120000, signal: 'SIGTERM' }]);
+  await rejected;
+  assert.deepEqual(f.kills.map(kill => kill.at), [125000, 250000]);
+  assert.deepEqual(f.pulls.map(child => child.reference), [f.reference, f.fallback]);
+  assert.equal(f.diagnostics.length, 4);
+  assert.match(fs.readFileSync(f.logFile, 'utf8'), /Process exceeded 125000ms/);
+  assert.deepEqual(f.summary.images, []);
+});
+
+test('a GHCR-only pin can retry within its one source deadline', async t => {
+  const f = setup(t);
+  const result = f.start([{ ...PIN, registry_endpoint: 'https://ghcr.io/v2/example/database/manifests/fixture' }]);
+  const rejected = assert.rejects(result, /Process exceeded 60000ms/);
+  await f.tick(60000);
+  f.pulls[0].stderr.write('TLS handshake timeout\n');
+  f.pulls[0].finish(1);
+  await f.tick(0);
+  assert.deepEqual(f.pulls.map(child => child.reference), [f.reference]);
+  await f.tick(5000);
+  assert.deepEqual(f.pulls.map(child => child.reference), [f.reference, f.reference]);
+  await f.tick(59999);
+  assert.deepEqual(f.kills, []);
   await f.tick(1);
   await rejected;
-  assert.deepEqual(f.kills.map(kill => kill.at), [120000, 600000]);
-  assert.equal(f.pulls.length, 2);
-  assert.equal(f.diagnostics.length, 4);
-  assert.match(fs.readFileSync(f.logFile, 'utf8'), /exceeded its 600s overall budget/);
+  assert.deepEqual(f.kills, [{ at: 125000, signal: 'SIGTERM' }]);
 });
 
 const hash = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
@@ -257,7 +306,7 @@ for (const { name, archive, archivedIndex = index, pin: fixturePin = cachedPin, 
     const summary = {};
     const reference = pin.mirror + '/' + pin.image + '@' + pin.digest;
     const preparing = prepareImages([pin], {
-      cacheRoot, env: {}, summary, quiet: true, timed: (_label, action) => action(), wait: async () => {},
+      cacheRoot, env: {}, summary, quiet: true, timed: (_label, action) => action(),
       checked: async (command, args) => {
         commands.push(args[0]);
         if (command === 'skopeo') {

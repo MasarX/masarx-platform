@@ -270,6 +270,8 @@ export function GeoPointMap({
             {plottedPoints.map((point) => {
               const { x, y } = project(point, activeBounds);
               const selected = selectedId === point.id;
+              // Labels open toward the centre so a marker near either edge keeps its label on the canvas.
+              const labelBefore = x > VIEW_W / 2;
               return (
                 <g
                   key={point.id}
@@ -289,7 +291,9 @@ export function GeoPointMap({
                 >
                   <circle r={selected ? 13 : 10} />
                   <circle r={selected ? 4.5 : 3.5} className="geo-point-map__marker-core" />
-                  <text x={15} y={4}>{point.label}</text>
+                  <text x={labelBefore ? -15 : 15} y={4} textAnchor={labelBefore ? 'end' : 'start'} direction="ltr">
+                    {point.label}
+                  </text>
                 </g>
               );
             })}
