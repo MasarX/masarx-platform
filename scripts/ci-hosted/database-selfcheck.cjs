@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { isBuiltin, createRequire } = require('node:module');
 const { randomBytes } = require('node:crypto');
+const { format } = require('node:util');
 const { runInNewContext } = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { retry, run, stage, lines, writeReport } = require('./process.cjs');
@@ -407,7 +408,7 @@ async function checkDisposableFailures(inChild = false) {
   const fixtureEnv = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_TEMP: '/fixture',
     FIXTURE_VALUE: secret };
   const fixtureFs = {
-    mkdirSync() {}, writeFileSync() {}, rmdirSync() {}, symlinkSync() {}, existsSync: () => false, readdirSync: () => [],
+    mkdirSync() {}, writeFileSync() {}, rmdirSync() {}, symlinkSync() {}, cpSync() {}, existsSync: () => false, readdirSync: () => [],
     readFileSync(file) {
       if (file.endsWith('project')) return 'journey-' + '0'.repeat(16);
       if (file.endsWith('connection.env')) return Object.entries(values).map(([key, value]) => `${key}=${value}`).join('\n');
@@ -434,12 +435,13 @@ async function checkDisposableFailures(inChild = false) {
     }
     async end() {}
   }
-  function evaluate(file, command, { dependencies = {}, fetch = fetchOk, useProcess = false } = {}) {
+  function evaluate(file, command, { args = [], dependencies = {}, fetch = fetchOk, useProcess = false } = {}) {
     const filename = path.join(__dirname, file);
     const fallback = createRequire(filename);
     const module = { exports: {} };
-    const processStub = { cwd: process.cwd, argv: ['node', filename, command], platform: 'linux', env: { ...fixtureEnv } };
+    const processStub = { cwd: process.cwd, argv: ['node', filename, command, ...args], platform: 'linux', env: { ...fixtureEnv } };
     const errors = [];
+    const logs = [];
     const requires = { 'node:fs': fixtureFs, './backend.cjs': backend, './images.cjs': { prepareImages: async () => {} },
       './process.cjs': { run: cliRun }, '../ci/nightly-local.cjs': stack, '../ops/ci/cloud-pool-db-local.js': settings,
       '../ops/workspace/edge-db-jwt.js': { isJwtSignedWithSecret: () => true }, pg: { Client }, ...dependencies };
@@ -448,15 +450,19 @@ async function checkDisposableFailures(inChild = false) {
     if (useProcess) process.argv = processStub.argv;
     const run = runInNewContext(fs.readFileSync(filename, 'utf8'), {
       module, require: requireStub, process: useProcess ? process : processStub, Buffer, URL, AbortSignal, fetch, __dirname,
-      console: useProcess ? console : { log() {}, error(line) { errors.push(line); } },
+      console: useProcess ? console : {
+        log(...args) { logs.push(format(...args)); },
+        error(...args) { errors.push(format(...args)); },
+      },
     }, { filename });
-    return { run, errors, processStub, exports: module.exports };
+    return { run, errors, logs, processStub, exports: module.exports };
   }
   async function expectFailure(file, command, expected, options) {
-    const { run, errors, processStub } = evaluate(file, command, options);
+    const { run, errors, logs, processStub } = evaluate(file, command, options);
     await run;
     assert.equal(processStub.exitCode, 1);
     assert.equal(errors.some(line => [secret, derived, '?value=', 'fixture output from'].some(value => line.includes(value))), false);
+    assert.equal(logs.some(line => [secret, derived, '?value=', 'fixture output from'].some(value => line.includes(value))), false);
     const prefix = file === 'disposable-backend.cjs' ? 'Disposable backend: ' : 'FieldOps fixture: ';
     assert.deepEqual(errors, expected.map(line => prefix + line));
   }
@@ -527,6 +533,75 @@ async function checkDisposableFailures(inChild = false) {
   ]) {
     await expectFailure('disposable-backend.cjs', 'start', [`${step} failed: ${cause}`], options);
   }
+
+  const signer = 'ui-resource-download';
+  const signerArgs = ['--download-signer'];
+  const signerUrl = `${values.SUPABASE_URL}/functions/v1/${signer}`;
+  const { dev_smoke: { [signer]: smoke } } = require('../../config/edge/functions.json');
+  const { exclude } = loadLaneConfig();
+  const signerPins = pins.filter(pin => pin.role !== 'mailpit');
+  const starts = [];
+  const copied = [];
+  const health = [];
+  const observed = { prepared: [], guarded: [], config: [] };
+  const startup = evaluate('disposable-backend.cjs', 'start', {
+    args: signerArgs,
+    dependencies: {
+      ...withBackend({
+        writeHostedStackConfig(_workdir, _project, _ports, _major, config) {
+          observed.config.push(...config);
+        },
+        async imageGuard(requested, _file, env) {
+          observed.guarded.push(...requested);
+          const guard = await backend.imageGuard();
+          return { ...guard, env };
+        },
+      }),
+      ...withRun((_, args, options) => {
+        if (args[0] !== 'start') return;
+        starts.push(args[args.indexOf('-x') + 1].split(','));
+        assert.equal(options.env.EDGE_SUPABASE_URL, 'http://kong:8000');
+        assert.equal(options.env.EDGE_PUBLIC_SUPABASE_URL, values.SUPABASE_URL);
+      }),
+      './images.cjs': { async prepareImages(requested) { observed.prepared.push(...requested); } },
+      '../ops/ci/cloud-pool-db-local.js': { ...settings, loadLaneConfig },
+      'node:fs': { ...fixtureFs, cpSync(source) { copied.push(source); } },
+    },
+    async fetch(url, options) {
+      health.push(url);
+      if (url !== signerUrl) return fetchOk();
+      assert.equal(options.method, smoke.method);
+      assert.equal(options.redirect, 'error');
+      return Response.json({ [smoke.field]: smoke.value }, { status: smoke.status });
+    },
+  });
+  await startup.run;
+  assert.equal(startup.errors.length, 0, 'Signer-enabled disposable backend should start');
+  assert(signerPins.some(pin => pin.role === 'edge-runtime'));
+  assert(signerPins.some(pin => pin.role === 'storage'));
+  assert.deepEqual(observed.prepared, signerPins);
+  assert.deepEqual(observed.guarded, signerPins);
+  assert.deepEqual(starts, [exclude, exclude.filter(service => !['postgrest', 'edge-runtime'].includes(service))]);
+  assert.deepEqual(copied, ['_shared', signer].map(name => path.join('supabase', 'functions', name)));
+  const config = observed.config.join('\n');
+  assert(/^\[edge_runtime\]\nenabled = true\n/m.test(config), 'Edge Runtime must be enabled');
+  assert(/^\[edge_runtime\.secrets\]\nEDGE_SUPABASE_URL = "env\(EDGE_SUPABASE_URL\)"\nEDGE_PUBLIC_SUPABASE_URL = "env\(EDGE_PUBLIC_SUPABASE_URL\)"\n/m.test(config),
+    'Edge Runtime must receive both gateway URLs');
+  assert(/^\[functions\.ui-resource-download\]\nverify_jwt = false$/m.test(config), 'Signer must handle its own JWT validation');
+  assert.deepEqual(health, [values.SUPABASE_URL + '/auth/v1/health', values.SUPABASE_URL + '/rest/v1/', signerUrl]);
+  assert(startup.logs.includes('Disposable backend ready'));
+  assert.equal(startup.logs.some(line => [secret, derived].some(value => line.includes(value))), false);
+
+  for (const [response, cause] of [
+    [() => new Response(hidden, { status: 502 }), 'HTTP 502'],
+    [() => Response.json({ [smoke.field]: hidden }, { status: smoke.status }), 'validation failed'],
+  ]) {
+    await expectFailure('disposable-backend.cjs', 'start', [`start: download signer health failed: ${cause}`], {
+      args: signerArgs, fetch: async url => url === signerUrl ? response() : fetchOk(),
+    });
+  }
+  console.log('PASS: disposable signer uses pinned Edge and Storage images, shares the browser gateway, and reports redacted health failures');
+
   await expectFailure('fieldops-fixture.cjs', 'seed', ['seed: connect to disposable fixture failed: ECONNREFUSED'], {
     dependencies: { pg: { Client: class extends Client { async connect() { throw fault({ code: 'ECONNREFUSED' }); } } } },
   });

@@ -1,4 +1,4 @@
-import { getUiDefaults } from "@masarx/config";
+import { formatList, getUiDefaults } from "@masarx/config";
 
 const uiDefaults = getUiDefaults();
 const DATE_TIME_FORMATTER_CACHE = new Map<string, Intl.DateTimeFormat>();
@@ -104,7 +104,7 @@ function formatLookupValue(
     const labels = value
       .map((entry) => resolveLookupLabel(entry, options) ?? formatLookupFallbackValue(entry))
       .filter(Boolean);
-    return labels.length > 0 ? labels.join(", ") : "-";
+    return labels.length > 0 ? formatList(labels, uiDefaults.locale) : "-";
   }
   const label = resolveLookupLabel(value, options);
   if (label) return label;

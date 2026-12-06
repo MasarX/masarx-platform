@@ -252,7 +252,7 @@ import {
 } from "./src/mobile-theme";
 import { ThemeProvider, useTheme, type ThemeContextValue } from "./src/mobile-theme-context";
 import { FieldOpsDrawerCloseButton } from "./src/mobile-drawer-close-button";
-import { EN_STRINGS, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
+import { EN_STRINGS, formatFieldOpsList, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
 import { isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
 import { mobileActionAccessibility, mobileSyncAccessibility } from "./src/mobile-action-accessibility";
 import { buildSignaturePdf } from "./src/mobile-signature-pdf";
@@ -947,7 +947,7 @@ function resolveCommandInputFields(
     const defaultValue = coerceValueText((rawField as Record<string, unknown>).default_value);
     const allowedMethodsLabel =
       stopSnapshot?.allowedMethods.length
-        ? stopSnapshot.allowedMethods.map((method) => formatKeyLabel(method)).join(", ")
+        ? formatFieldOpsList(stopSnapshot.allowedMethods.map((method) => formatKeyLabel(method)), strings)
         : null;
 
     let resolvedLabel = label;
@@ -9593,19 +9593,18 @@ function routeManifestSnapshot(manifest: unknown) {
   const routeDepartureConfirmedAt = coerceValueText(routeDeparture.confirmed_at);
   const routeDepartureConfirmedBy = coerceValueText(routeDeparture.confirmed_by_user_id);
   const routeLoadScannedAt = coerceValueText(scanOut.last_load_scanned_at);
-  const unexpectedBarcodeSummary = Array.isArray(scanOut.unexpected_barcodes)
+  const unexpectedBarcodes = Array.isArray(scanOut.unexpected_barcodes)
     ? scanOut.unexpected_barcodes
         .map((value) => coerceValueText(value))
         .filter((value): value is string => Boolean(value))
         .slice(0, 3)
-        .join(", ")
-    : null;
-  return { expectedStopCount, scannedStopCount, missingStopCount, unexpectedScanCount, duplicateScanCount, isRouteDepartureReady, routeDepartureConfirmedAt, routeDepartureConfirmedBy, routeLoadScannedAt, unexpectedBarcodeSummary };
+    : [];
+  return { expectedStopCount, scannedStopCount, missingStopCount, unexpectedScanCount, duplicateScanCount, isRouteDepartureReady, routeDepartureConfirmedAt, routeDepartureConfirmedBy, routeLoadScannedAt, unexpectedBarcodes };
 }
 
 function RouteManifestReadback({ manifest, strings }: { manifest: unknown; strings: FieldOpsStrings }) {
   const styles = useFieldOpsStyles();
-  const { expectedStopCount, scannedStopCount, missingStopCount, unexpectedScanCount, duplicateScanCount, isRouteDepartureReady, routeDepartureConfirmedAt, routeDepartureConfirmedBy, routeLoadScannedAt, unexpectedBarcodeSummary } = routeManifestSnapshot(manifest);
+  const { expectedStopCount, scannedStopCount, missingStopCount, unexpectedScanCount, duplicateScanCount, isRouteDepartureReady, routeDepartureConfirmedAt, routeDepartureConfirmedBy, routeLoadScannedAt, unexpectedBarcodes } = routeManifestSnapshot(manifest);
   return (
     <>
       <Text style={styles.noticeText}>{strings.routeStopDetail.scanOutTitle}</Text>
@@ -9628,9 +9627,9 @@ function RouteManifestReadback({ manifest, strings }: { manifest: unknown; strin
               {strings.routeStopDetail.lastScan.replace("{time}", () => String(routeLoadScannedAt))}
             </Text>
           ) : null}
-          {unexpectedBarcodeSummary ? (
+          {unexpectedBarcodes.length ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              {strings.routeStopDetail.unexpectedBarcodes.replace("{barcodes}", () => String(unexpectedBarcodeSummary))}
+              {strings.routeStopDetail.unexpectedBarcodes.replace("{barcodes}", () => formatFieldOpsList(unexpectedBarcodes, strings))}
             </Text>
           ) : null}
           {routeDepartureConfirmedAt ? (
@@ -9834,7 +9833,7 @@ function RouteSurfaceDetailExtensions({
         ? String(stop.proofArtifactIds.length)
         : null;
   const allowedMethodsLabel = stop.allowedMethods.length
-    ? stop.allowedMethods.map((method) => formatKeyLabel(method)).join(", ")
+    ? formatFieldOpsList(stop.allowedMethods.map((method) => formatKeyLabel(method)), strings)
     : null;
   const showPaymentCollectionCard = Boolean(
     expectedCodLabel ||

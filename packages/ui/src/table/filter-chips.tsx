@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "../button";
+import { focusRingClasses } from "../form-classes";
 import { cn } from "../utils";
 import type { TranslateFn } from "./types";
 
@@ -47,7 +49,10 @@ export function FilterChips({ t, chips, onRemove, onClearAll }: FilterChipsProps
           <button
             type="button"
             onClick={() => onRemove(chip)}
-            className="ms-0.5 inline-flex h-3.5 w-3.5 flex-none items-center justify-center rounded-full transition-colors hover:bg-ui-ink/10"
+            className={cn(
+              "ms-0.5 inline-flex h-6 w-6 flex-none items-center justify-center rounded-full transition-colors hover:bg-ui-ink/10",
+              focusRingClasses
+            )}
             aria-label={t("viewBar.removeChipAria")}
           >
             <svg
@@ -65,13 +70,15 @@ export function FilterChips({ t, chips, onRemove, onClearAll }: FilterChipsProps
         </span>
       ))}
       {onClearAll && chips.length > 1 ? (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
+          className="min-w-[44px] text-xs sm:min-w-[36px]"
           onClick={onClearAll}
-          className="text-xs text-ui-muted transition-colors hover:text-ui-ink"
         >
           {t("viewBar.clearAll")}
-        </button>
+        </Button>
       ) : null}
     </div>
   );

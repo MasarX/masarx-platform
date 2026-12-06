@@ -91,9 +91,10 @@ quarantine and before the first production release.
 
 The [CI workflow](../../.github/workflows/public-ci.yml) calls
 [Android Detox](../../.github/workflows/fieldops-android-detox.yml) for both jobs in the
-[full suite](../../DELIVERY.md#checks). Both jobs feed `ci-gate` and use KVM-backed emulators and the root
-workspace Detox and Jest dependencies. A successful scheduled or manual signed build on `main`
-also runs the smoke against that build's artifact.
+[full suite](../../DELIVERY.md#checks). Both jobs feed `ci-gate` and use KVM-backed emulators.
+A successful scheduled or manual signed build on `main` also runs the smoke against that build's artifact.
+Both jobs install the root workspace Detox and Jest dependencies through the
+[shared CI dependency action](../../.github/actions/ci-workspace-dependencies/action.yml).
 
 Both jobs verify the pinned Emulator and system-image archives against Google's
 published checksums before unpacking them. The persisted-writes job uses the same
@@ -367,7 +368,9 @@ The hosted browser job adds `--download-signer` to start the pinned Edge Runtime
 with the checkout's `ui-resource-download` function. The function calls Storage
 through the stack's internal gateway and returns signed URLs through the same
 loopback gateway the browser uses for Supabase. Startup verifies that the signer
-answers through that gateway before publishing the connection file.
+answers through that gateway before publishing the connection file. If the probe
+gets an unexpected HTTP status, startup reports the status and discards the
+response body.
 
 The Portal shipment detail case uses this backend in the signed-in browser job
 during full CI, including merge groups and pushes to main. A generated sender
