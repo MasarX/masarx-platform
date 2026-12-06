@@ -6,6 +6,7 @@ const { writeFile } = require('node:fs/promises');
 const { join } = require('node:path');
 const { createClient } = require('@supabase/supabase-js');
 const { Pool } = require('pg');
+const { failureClass } = require('./diagnostics.cjs');
 const { connection, fixtureDirectory } = require('./fieldops-fixture.cjs');
 const { projects } = require('./signed-in-journeys.cjs');
 const {
@@ -27,7 +28,8 @@ const rendererConfig = {
   barcode: { type: 'CODE128', value_path: 'shipment.tracking_number' },
 };
 
-async function seed(db, admin) {
+async function seed(db, admin, setStage) {
+  setStage('create generated Auth account');
   const email = 'label-operator-' + randomBytes(12).toString('hex') + '@example.invalid';
   const password = randomBytes(24).toString('base64url') + 'A1!';
   const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
@@ -35,6 +37,7 @@ async function seed(db, admin) {
   const userId = data.user.id;
 
   return withFixtureAdminContext(db, async client => {
+    setStage('seed tenant, client, sender, and operator');
     const org = await createOrganization(client, 'Console Label Print Fixture', { locale: 'en' });
     const tenantClient = await createTenantClient(client, org.id, 'Synthetic Label Client');
     const senderId = await createSender(client, tenantClient.id, 'Synthetic Label Sender');
@@ -43,6 +46,7 @@ async function seed(db, admin) {
       rbacTemplateKey: 'ops_admin',
     });
 
+    setStage('seed recipient, address, shipment, and box');
     const { rows: [contact] } = await client.query(
       `INSERT INTO public.recipients (organization_id, client_id, name, phone_number, email)
        VALUES ($1, $2, $3, $4, $5) RETURNING id`,
@@ -69,23 +73,29 @@ async function seed(db, admin) {
       [shipment.id, org.id, tenantClient.id, barcode],
     );
 
+    setStage('bind synthetic shipping label_design');
     const design = {
       version: '1',
       templates: { shipping: { template_key: 'console_label_print', version: '1', ...rendererConfig } },
     };
-    await client.query(
-      `SELECT public.upsert_settings_value_v1('label_design', 'tenant', $1, $2::jsonb, version,
-                                               'Synthetic Console shipping label binding')
-       FROM (SELECT max(version) AS version FROM public.schema_registry
-             WHERE category = 'label_design' AND is_active) schema_version`,
-      [org.id, design],
-    );
+    // Onboarding bootstrap materializes global label_design defaults at tenant, client, and sender scopes.
+    for (const [scopeType, scopeId] of [['tenant', org.id], ['client', tenantClient.id], ['sender', senderId]]) {
+      await client.query(
+        `SELECT public.upsert_settings_value_v1('label_design', $1, $2, $3::jsonb, version,
+                                                 'Synthetic Console shipping label binding')
+         FROM (SELECT max(version) AS version FROM public.schema_registry
+               WHERE category = 'label_design' AND is_active) schema_version`,
+        [scopeType, scopeId, design],
+      );
+    }
+
+    setStage('resolve and verify published label template');
     const { rows: [resolved] } = await client.query(
       `SELECT template_id, template_version, resolved_scope
        FROM public.resolve_label_template($1, $2, $3, 'shipping')`,
       [org.id, tenantClient.id, senderId],
     );
-    assert(resolved?.template_id && resolved.template_version === 1 && resolved.resolved_scope === 'tenant');
+    assert(resolved?.template_id && resolved.template_version === 1 && resolved.resolved_scope === 'sender');
     await client.query('SELECT public.assert_label_template_published($1, $2)', [resolved.template_id, org.id]);
 
     return {
@@ -96,9 +106,11 @@ async function seed(db, admin) {
 }
 
 async function main() {
-  const { DATABASE_URL, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = connection();
-  const db = new Pool({ connectionString: DATABASE_URL, connectionTimeoutMillis: 5_000, query_timeout: 5_000 });
+  let stage = 'load disposable backend connection';
+  let db;
   try {
+    const { DATABASE_URL, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = connection();
+    db = new Pool({ connectionString: DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000 });
     const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       global: { fetch: (input, init) => fetch(input, {
@@ -107,15 +119,21 @@ async function main() {
     });
     const fixtures = {};
     for (const { name } of projects) {
-      fixtures[name] = await seed(db, admin);
+      fixtures[name] = await seed(db, admin, value => { stage = `${name}: ${value}`; });
     }
+    stage = 'write fixture file';
     await writeFile(join(fixtureDirectory(), 'console-label-print.json'), JSON.stringify(fixtures), { mode: 0o600, flag: 'wx' });
+  } catch (error) {
+    const cause = typeof error?.severity === 'string' && /^[A-Z0-9]{5}$/.test(error.code)
+      ? `SQLSTATE ${error.code}` : failureClass(error);
+    console.error(`Console label print fixture setup failed (${stage}): ${cause}`);
+    process.exitCode = 1;
   } finally {
-    await db.end();
+    await db?.end();
   }
 }
 
-main().catch(() => {
-  console.error('Console label print fixture setup failed');
+main().catch(error => {
+  console.error('Console label print fixture cleanup failed: ' + failureClass(error));
   process.exitCode = 1;
 });
