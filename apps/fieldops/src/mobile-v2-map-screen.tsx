@@ -30,7 +30,7 @@ import {
   type MobileMapPolicy,
 } from "./mobile-shell-policy";
 import { MobileV2FxMap } from "./mobile-v2-fx-map";
-import { formatMobileV2CurrencyCompact, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, formatMobileV2Number, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
 import {
   formatMobileV2MapLocationChipLabel,
   formatMobileV2MapLocationCoordinateLine,
@@ -181,8 +181,8 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
   const strings = getStrings(resolveLocaleCode(props.locale));
   const a11y = strings.actionAccessibility;
   const formatEta = (etaMin: number): string =>
-    etaMin > 0 ? strings.stop.etaMinutes.replace("{n}", String(etaMin)) : strings.stop.etaNow;
-  const formatStopSeq = (seq: number): string => strings.stop.stopSeq.replace("{seq}", String(seq));
+    etaMin > 0 ? strings.stop.etaMinutes.replace("{n}", formatMobileV2Number(etaMin, props.locale)) : strings.stop.etaNow;
+  const formatStopSeq = (seq: number): string => strings.stop.stopSeq.replace("{seq}", formatMobileV2Number(seq, props.locale));
   // A function replacement keeps any "$" in a customer name literal.
   const withCustomer = (template: string, customer: string): string => template.replace("{name}", () => customer);
   const mapStops = props.mapStops ?? upcoming;
@@ -224,6 +224,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
         <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
           <MobileV2FxMap
             theme={theme}
+            locale={props.locale}
             mapPolicy={mapPolicy}
             stops={mapStops.map((s) => ({
               id: s.id,
@@ -356,7 +357,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                 key={s.id}
                 onPress={() => props.onSelectStop?.(s.id)}
                 accessibilityRole="button"
-                accessibilityLabel={withCustomer(a11y.stopCustomer.replace("{seq}", String(s.seq)), s.customer)}
+                accessibilityLabel={withCustomer(a11y.stopCustomer.replace("{seq}", formatMobileV2Number(s.seq, props.locale)), s.customer)}
                 style={{
                   // Design canvas FxMap carousel card uses content-box
                   // sizing with minWidth:128 + padding 10/10 + border 1/1,
@@ -402,7 +403,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                     fontFamily: MOBILE_V2_FONT_MONO,
                   }}
                 >
-                  {formatEta(s.etaMin)} · {strings.stop.distanceKm.replace("{km}", s.distanceKm.toFixed(1))}
+                  {formatEta(s.etaMin)} · {strings.stop.distanceKm.replace("{km}", formatMobileV2Number(s.distanceKm, props.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }))}
                 </Text>
               </Pressable>
             );
