@@ -11,8 +11,10 @@ module.exports = defineConfig({
   forbidOnly: true,
   retries: 0,
   workers: 1,
-  timeout: 60000,
-  expect: { timeout: 12000 },
+  webServer: [
+    hosted.webServer[0],
+    { ...hosted.webServer[1], command: 'npm run preview:e2e' },
+  ],
   reporter: [['list']],
   outputDir: path.join(root, 'test-results/console-seed'),
 });

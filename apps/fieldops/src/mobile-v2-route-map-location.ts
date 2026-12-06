@@ -1,5 +1,6 @@
 import { EN_STRINGS, type FieldOpsStrings } from "./i18n";
 import { redactDisplayErrorText } from "./mobile-display-error";
+import { normalizePushToken } from "./mobile-push-policy";
 import type {
   MobileV2MapLocationReadback,
   MobileV2MapStop,
@@ -27,6 +28,7 @@ export interface MobileV2NativeDeviceRegistrationPayloadInput {
   readonly deviceIdentifierSha256: string;
   readonly platform: string;
   readonly deviceLabel: string | null;
+  readonly pushToken?: string | null;
   readonly appVersion: string | null;
   readonly osVersion: string | null;
   readonly expoSdk: string | null;
@@ -363,7 +365,7 @@ export function buildMobileV2NativeDeviceRegistrationPayload(
     device_platform: input.platform,
     device_identifier_sha256: input.deviceIdentifierSha256,
     device_label: input.deviceLabel,
-    push_token: null,
+    push_token: normalizePushToken(input.pushToken),
     app_version: input.appVersion,
     os_version: input.osVersion,
     metadata: Object.freeze({
