@@ -65,6 +65,8 @@
         "^scripts/utils/pg-hostaddr\\.js$",
         "^scripts/ops/planning-os/",
         "^config/ops/runtime-container-policy\\.json$",
+        "^config/ops/images/dev-runtime/",
+        "^\\.dockerignore$",
         "^scripts/ops/runtime-leases/",
         "^scripts/ops/workspace/(?:docker-runtime|local-start|phase-runtime-bootstrap)\\.js$",
         "^AGENTS\\.md$",

@@ -115,9 +115,6 @@ beforeAll(() => {
       ...actual,
       MOBILE_V2_PREVIEW_NAV: actual.MOBILE_V2_PREVIEW_NAV.map((section) => {
         const items = section.items.map((item) => ({ ...item, roles: null }));
-        if (section.id === "v2-home") {
-          return { ...section, items: [...items, extraNavItem("mobile-today", "Today", "/mobile/today")] };
-        }
         if (section.id === "v2-network-ops") {
           return {
             ...section,
