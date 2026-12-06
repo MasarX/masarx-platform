@@ -1207,6 +1207,17 @@ unzip() { printf 'unpacked\n'; }
       step.uses === './.github/actions/ci-chromium-dependencies'));
   });
 
+  test('starts the label renderer on the shared backend before Console browser cases', () => {
+    const signedIn = readWorkflow(path.basename(workflow.jobs['signed-in-browser'].uses));
+    const { steps } = signedIn.jobs.fieldops;
+    const backendIndex = steps.findIndex(step => step.id === 'backend');
+    const consoleIndex = steps.findIndex(step => step.id === 'console_readiness');
+    expect(shellLines(steps[backendIndex].run)).toContain(
+      'node scripts/ci-hosted/disposable-backend.cjs start --download-signer label-designer-assets label-renderer',
+    );
+    expect(consoleIndex).toBeGreaterThan(backendIndex);
+  });
+
   test('requires Chromium before running browser steps and reports installation failures', () => {
     const signedIn = yaml.parse(fs.readFileSync(
       path.resolve(__dirname, '../../..', workflow.jobs['signed-in-browser'].uses), 'utf8',

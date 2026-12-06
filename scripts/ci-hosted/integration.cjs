@@ -9,8 +9,18 @@ const timing = require('./integration-timings.json');
 const inventoryRoot = 'tests/integration';
 const exceptionFile = 'config/ci/hosted-integration-exceptions.json';
 
+function rendererInvocationEnvironment(jwtSecret) {
+  const { createEdgeDbJwt } = require('../ops/workspace/edge-db-jwt.js');
+  return {
+    LABEL_RENDERER_SIGNING_KEY: randomBytes(32).toString('hex'),
+    LABEL_RENDERER_GATEWAY_JWT: createEdgeDbJwt({
+      secret: jwtSecret, role: 'edge_renderer_gateway_role', ttlSec: 3600,
+    }),
+  };
+}
+
 function integrationEdgeEnvironment(apiPort) {
-  const { buildEdgeDbJwtBundle, createEdgeDbJwt } = require('../ops/workspace/edge-db-jwt.js');
+  const { buildEdgeDbJwtBundle } = require('../ops/workspace/edge-db-jwt.js');
   if (!Number.isInteger(apiPort) || apiPort < 1024 || apiPort > 65535) throw new Error('Invalid local API port');
   const jwtSecret = randomBytes(32).toString('hex');
   const salt = randomBytes(32).toString('hex');
@@ -32,10 +42,7 @@ function integrationEdgeEnvironment(apiPort) {
     MARKETING_TURNSTILE_SECRET_KEY: require('../../supabase/functions/_shared/turnstile-local-test.mjs').LOCAL_MARKETING_TURNSTILE_TEST_SECRET,
     EDGE_REQUIRE_DB_JWT: '1',
     EDGE_INTERNAL_CALLER_ROLES: 'edge_api_gateway_role,edge_webhook_role,edge_api_caller_role,service_role',
-    LABEL_RENDERER_SIGNING_KEY: randomBytes(32).toString('hex'),
-    LABEL_RENDERER_GATEWAY_JWT: createEdgeDbJwt({
-      secret: jwtSecret, role: 'edge_renderer_gateway_role', ttlSec: 3600,
-    }),
+    ...rendererInvocationEnvironment(jwtSecret),
     ...dbJwts,
   } };
 }
@@ -251,4 +258,4 @@ async function runIntegration(selected, env, checked, remaining, raw) {
   }
 }
 
-module.exports = { integrationEdgeEnvironment, integrationFunctionConfig, integrationInventory, integrationShards, integrationShardFiles, integrationCoverage, exceptionFile, restoreIntegrationDatabase, runIntegration };
+module.exports = { rendererInvocationEnvironment, integrationEdgeEnvironment, integrationFunctionConfig, integrationInventory, integrationShards, integrationShardFiles, integrationCoverage, exceptionFile, restoreIntegrationDatabase, runIntegration };
