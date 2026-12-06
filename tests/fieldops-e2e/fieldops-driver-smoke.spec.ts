@@ -7,7 +7,7 @@ import { AR_STRINGS, EN_STRINGS, type LocaleCode } from '../../apps/fieldops/src
 import { MOBILE_V2_KV_KEYS } from '../../apps/fieldops/src/mobile-v2-display-prefs';
 import { capturePersistedStopVariants } from './helpers/persisted-stop-captures';
 
-const { connection, fieldopsPolicyCategories, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
+const { connection, fieldopsPolicyCategories, fixtureDirectory, reason, seedHubPickup } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
 const {
   assertionValue, failureEvidence, opaqueId, policyScopes, proofMethods: proofEvidenceMethods, proofRefusal,
   recordCase: writeCase, sqlCode,
@@ -85,6 +85,7 @@ const apiOrigin = () => new URL(connection().SUPABASE_URL).origin;
 
 function fixture(): {
   drivers: [Driver, Driver]; organizationId: string; policies: Record<string, PolicyIds>; handoverMode: HandoverMode;
+  branchId: string; clientId: string; senderId: string;
   failedDeliveryDriver: Driver;
   damageHoldDriver: Driver;
   loader: Loader;
@@ -422,6 +423,58 @@ test('each signed-in driver sees only their assigned stop', { tag: hosted }, asy
     const parcels = await openStop(page, driver, routeStop(page, driver));
     await visibleParcels(page, parcels);
   }, evidence);
+});
+
+test('counter staff release a queued pickup and read back the saved release', { tag: [hosted, '@hub-handoff'] }, async ({ browser, baseURL }, info) => {
+  const context = await browser.newContext({ baseURL, serviceWorkers: 'block' });
+  const name = 'hub-pickup-release';
+  const db = new Client({ connectionString: connection().DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000 });
+  try {
+    const pickup = await seedHubPickup(fixture());
+    const page = await context.newPage();
+    await allowFixtureOrigins(page, baseURL!);
+    await page.goto('/');
+    await page.getByTestId('mobile-signin-email').fill(pickup.email);
+    await page.getByTestId('mobile-signin-password').fill(pickup.password);
+    await page.getByTestId('mobile-signin-submit').click();
+
+    const openQueue = async () => {
+      await page.getByRole('button', { name: 'Open menu', exact: true }).click();
+      await page.getByRole('link', { name: 'Hub Pickup', exact: true }).click();
+    };
+    await openQueue();
+    await expect(page.getByRole('button', { name: `Select ${pickup.customer}` })).toBeVisible();
+    const localizedCode = pickup.code.replace(/[0-9]/g, (digit: string) => '٠١٢٣٤٥٦٧٨٩'.charAt(Number(digit)));
+    await page.getByRole('textbox', { name: 'Enter SMS OTP' }).fill(localizedCode);
+    const release = page.getByRole('button', { name: 'Release 1 parcel' });
+    await expect(release).toHaveText('Release 1 parcel');
+    await expect(page.getByRole('button', { name: 'Send a new code' })).toBeVisible();
+    const [response] = await Promise.all([
+      page.waitForResponse(rpc('release_fieldops_hub_pickup_v1')),
+      release.click(),
+    ]);
+    expect(response.ok(), 'Release request succeeded').toBe(true);
+    expect(await response.json()).toMatchObject({ ok: true, state: 'released', queue_id: pickup.queueId });
+
+    await page.goto('/');
+    await openQueue();
+    await expect(page.getByText('No pickups waiting', { exact: true })).toBeVisible();
+    await db.connect();
+    const { rows: [saved] } = await db.query(`SELECT h.released_by = $2 AS correct_actor,
+      h.released_at IS NOT NULL AS released, d.decision_outcome AS outcome, s.status AS shipment_status
+      FROM public.fieldops_hub_pickups h JOIN public.decision_log d
+        ON d.id = h.decision_log_id AND d.organization_id = h.organization_id
+      JOIN public.shipments s ON (s.id, s.client_id, s.organization_id) = (h.shipment_id, h.client_id, h.organization_id)
+      WHERE h.id = $1`, [pickup.queueId, pickup.actor]);
+    expect(saved).toEqual({ correct_actor: true, released: true, outcome: 'released', shipment_status: 'delivered' });
+    writeCase(artifactDir(), info.project.name, name, 'PASS', undefined, undefined, 'counter');
+  } catch (error) {
+    writeCase(artifactDir(), info.project.name, name, 'FAIL', undefined,
+      { failure: failureEvidence(error, fixture().drivers) }, 'counter');
+    throw new Error('Hosted hub pickup case failed');
+  } finally {
+    await Promise.all([db.end(), context.close()]);
+  }
 });
 
 test('Today shows driver A only their assigned stop', { tag: [hosted, '@today'] }, async ({ page }, info) => {
