@@ -1,14 +1,3 @@
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { randomBytes } = require('node:crypto');
-const { parse } = require('yaml');
-const { hostedQaShard, integrationEdgeEnvironment, runHostedQa } = require('../../../scripts/ci-hosted/integration.cjs');
-const { coverageErrors, hostedQaCoverage } = require('../../../scripts/ci-hosted/suite-coverage.cjs');
-const quarantine = require('../../../config/ci/test-suite-quarantine.json');
-const manifest = require('../../../package.json');
-const fixtures = require('../../integration/helpers/tenant-utils.js');
-
 jest.mock('../../../supabase/functions/_shared/turnstile-local-test.mjs', () => ({
   LOCAL_MARKETING_TURNSTILE_TEST_SECRET: jest.requireActual('node:crypto').randomBytes(24).toString('hex'),
 }));
@@ -21,6 +10,17 @@ jest.mock('../../integration/helpers/tenant-utils.js', () => ({
   createMappingConfig: jest.fn(async () => 'mapping'),
   createWebhookSource: jest.fn(async () => {}),
 }));
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { randomBytes } = require('node:crypto');
+const { parse } = require('yaml');
+const { hostedQaShard, integrationEdgeEnvironment, runHostedQa } = require('../../../scripts/ci-hosted/integration.cjs');
+const { coverageErrors, hostedQaCoverage } = require('../../../scripts/ci-hosted/suite-coverage.cjs');
+const quarantine = require('../../../config/ci/test-suite-quarantine.json');
+const manifest = require('../../../package.json');
+const fixtures = require('../../integration/helpers/tenant-utils.js');
 
 const workflow = () => parse(fs.readFileSync('.github/workflows/public-ci.yml', 'utf8'));
 const entries = Object.keys(manifest.scripts).filter(name => /^test:(?:edge-smoke|qa:cases)/.test(name));
