@@ -41,26 +41,32 @@ describe('App production bundle exclusion (#659)', () => {
           input: APP_ENTRY,
           preserveEntrySignatures: 'exports-only',
           external: (id, importer) =>
-            Boolean(importer) && !id.startsWith('\0') && !id.includes('react-query-devtools'),
+            Boolean(importer) &&
+            !id.startsWith('\0') &&
+            !id.includes('react-query-devtools') &&
+            !id.includes('QueryDevtools'),
         },
       },
     });
 
     const outputs = Array.isArray(result) ? result : 'output' in result ? [result] : [];
     const chunks = outputs.flatMap((entry) => entry.output).filter((item) => item.type === 'chunk');
+    const entryChunk = chunks.find((chunk) => chunk.isEntry);
 
     expect(resolvedDevtools).toBe(false);
-    expect(chunks).toHaveLength(1);
+    expect(entryChunk).toBeDefined();
+    expect(entryChunk?.exports).toContain('App');
+    expect(entryChunk?.code).toContain('QueryClientProvider');
+    expect(entryChunk?.code).toContain('RouterProvider');
 
-    const [entryChunk] = chunks;
-    expect(entryChunk.exports).toContain('App');
-    expect(entryChunk.code).toContain('QueryClientProvider');
-    expect(entryChunk.code).toContain('RouterProvider');
-    expect(entryChunk.dynamicImports).toEqual([]);
-    expect(entryChunk.imports).not.toContain('@tanstack/react-query-devtools');
-    expect(entryChunk.code).not.toContain('toggleQueryDevtools');
-    expect(entryChunk.code).not.toContain('react-query-devtools');
-    expect(entryChunk.code).not.toContain('ReactQueryDevtools');
-    expect(entryChunk.code).not.toContain('DevQueryDevtools');
+    for (const chunk of chunks) {
+      expect(chunk.dynamicImports).toEqual([]);
+      expect(chunk.imports).not.toContain('@tanstack/react-query-devtools');
+      expect(Object.keys(chunk.modules).some((mod) => mod.includes('react-query-devtools'))).toBe(false);
+      expect(chunk.code).not.toContain('toggleQueryDevtools');
+      expect(chunk.code).not.toContain('react-query-devtools');
+      expect(chunk.code).not.toContain('ReactQueryDevtools');
+      expect(chunk.code).not.toContain('QueryDevtools');
+    }
   });
 });

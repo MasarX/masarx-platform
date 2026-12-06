@@ -1,37 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ReactNode } from 'react';
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 const SRC_DIR = resolve(TEST_DIR, '..');
 
-function mockAppShell(onDevtoolsModuleLoaded: () => void) {
-  vi.doMock('@tanstack/react-router', () => ({
-    createRouter: vi.fn(() => ({})),
-    RouterProvider: () => <div data-testid="router-stub" />,
-  }));
-  vi.doMock('../routeTree.gen', () => ({ routeTree: {} }));
-  vi.doMock('../lib/i18n', () => ({
-    I18nProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
-    TenantTimeZoneSync: () => null,
-  }));
-  vi.doMock('@/lib/identity', () => ({
-    IdentityProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
-  }));
-  vi.doMock('../lib/theme', () => ({
-    ThemeProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
-  }));
-  vi.doMock('../shell/ToastRoot', () => ({ ToastRoot: () => null }));
-  vi.doMock('../shell/RouteError', () => ({ RouteError: () => null }));
-  vi.doMock('../shell/RouteNotFound', () => ({ RouteNotFound: () => null }));
-  vi.doMock('../components/ErrorBoundary', () => ({
-    ErrorBoundary: ({ children }: { children: ReactNode }) => <>{children}</>,
-  }));
+function mockDevtoolsModule(onLoaded: () => void) {
   vi.doMock('@tanstack/react-query-devtools', () => {
-    onDevtoolsModuleLoaded();
+    onLoaded();
     return {
       ReactQueryDevtools: ({ initialIsOpen }: { initialIsOpen?: boolean }) => (
         <div data-testid="rq-devtools" data-initial-open={String(initialIsOpen)} />
@@ -43,15 +21,6 @@ function mockAppShell(onDevtoolsModuleLoaded: () => void) {
 describe('App query devtools toggle (#659)', () => {
   afterEach(() => {
     delete window.toggleQueryDevtools;
-    vi.doUnmock('@tanstack/react-router');
-    vi.doUnmock('../routeTree.gen');
-    vi.doUnmock('../lib/i18n');
-    vi.doUnmock('@/lib/identity');
-    vi.doUnmock('../lib/theme');
-    vi.doUnmock('../shell/ToastRoot');
-    vi.doUnmock('../shell/RouteError');
-    vi.doUnmock('../shell/RouteNotFound');
-    vi.doUnmock('../components/ErrorBoundary');
     vi.doUnmock('@tanstack/react-query-devtools');
     vi.unstubAllEnvs();
     vi.resetModules();
@@ -59,10 +28,14 @@ describe('App query devtools toggle (#659)', () => {
 
   it('removes @ts-expect-error and static devtools import, and types Window.toggleQueryDevtools', () => {
     const appSource = readFileSync(join(SRC_DIR, 'App.tsx'), 'utf8');
+    const devtoolsSource = readFileSync(join(SRC_DIR, 'components', 'QueryDevtools.tsx'), 'utf8');
     const envTypesSource = readFileSync(join(SRC_DIR, 'vite-env.d.ts'), 'utf8');
 
     expect(appSource).not.toContain('@ts-expect-error');
     expect(appSource).not.toMatch(/^\s*import\s+.*@tanstack\/react-query-devtools/m);
+    expect(appSource).toContain('import.meta.env.DEV ? <QueryDevtools /> : null');
+    expect(devtoolsSource).not.toContain('@ts-expect-error');
+    expect(devtoolsSource).not.toMatch(/^\s*import\s+.*@tanstack\/react-query-devtools/m);
     expect(envTypesSource).toMatch(/interface Window\s*\{[\s\S]*toggleQueryDevtools\?:\s*\(\)\s*=>\s*void;/);
 
     const typedToggle: (() => void) | undefined = window.toggleQueryDevtools;
@@ -73,10 +46,10 @@ describe('App query devtools toggle (#659)', () => {
     vi.stubEnv('DEV', true);
     vi.resetModules();
     const devtoolsLoaded = vi.fn();
-    mockAppShell(devtoolsLoaded);
+    mockDevtoolsModule(devtoolsLoaded);
 
-    const { App } = await import('../App');
-    const { unmount } = render(<App />);
+    const { QueryDevtools } = await import('../components/QueryDevtools');
+    const { unmount } = render(<QueryDevtools />);
 
     expect(typeof window.toggleQueryDevtools).toBe('function');
     expect(devtoolsLoaded).not.toHaveBeenCalled();
@@ -102,10 +75,10 @@ describe('App query devtools toggle (#659)', () => {
   it('does not clobber a replaced window.toggleQueryDevtools handler on unmount', async () => {
     vi.stubEnv('DEV', true);
     vi.resetModules();
-    mockAppShell(vi.fn());
+    mockDevtoolsModule(vi.fn());
 
-    const { App } = await import('../App');
-    const { unmount } = render(<App />);
+    const { QueryDevtools } = await import('../components/QueryDevtools');
+    const { unmount } = render(<QueryDevtools />);
     const replacement = vi.fn();
     window.toggleQueryDevtools = replacement;
 
@@ -117,10 +90,10 @@ describe('App query devtools toggle (#659)', () => {
     vi.stubEnv('DEV', false);
     vi.resetModules();
     const devtoolsLoaded = vi.fn();
-    mockAppShell(devtoolsLoaded);
+    mockDevtoolsModule(devtoolsLoaded);
 
-    const { App } = await import('../App');
-    render(<App />);
+    const { QueryDevtools } = await import('../components/QueryDevtools');
+    render(<QueryDevtools />);
 
     expect(window.toggleQueryDevtools).toBeUndefined();
     expect(devtoolsLoaded).not.toHaveBeenCalled();

@@ -1,13 +1,13 @@
 // App.tsx - top-level providers: QueryClient + Router + i18n + Theme + Identity.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createRouter } from '@tanstack/react-router';
-import { Suspense, lazy, useEffect, useState } from 'react';
 import { routeTree } from './routeTree.gen';
 import { I18nProvider, TenantTimeZoneSync } from './lib/i18n';
 import { IdentityProvider } from '@/lib/identity';
 import { ThemeProvider } from './lib/theme';
 import { ToastRoot } from './shell/ToastRoot';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { QueryDevtools } from './components/QueryDevtools';
 import { RouteError } from './shell/RouteError';
 import { RouteNotFound } from './shell/RouteNotFound';
 
@@ -42,36 +42,6 @@ declare module '@tanstack/react-router' {
   }
 }
 
-const LazyReactQueryDevtools = import.meta.env.DEV
-  ? lazy(() =>
-      import('@tanstack/react-query-devtools').then((mod) => ({
-        default: mod.ReactQueryDevtools,
-      })),
-    )
-  : null;
-
-function DevQueryDevtools() {
-  const [showDevtools, setShowDevtools] = useState(false);
-
-  useEffect(() => {
-    const toggle = () => setShowDevtools((v) => !v);
-    window.toggleQueryDevtools = toggle;
-    return () => {
-      if (window.toggleQueryDevtools === toggle) {
-        delete window.toggleQueryDevtools;
-      }
-    };
-  }, []);
-
-  if (!showDevtools || !LazyReactQueryDevtools) return null;
-
-  return (
-    <Suspense fallback={null}>
-      <LazyReactQueryDevtools initialIsOpen={false} />
-    </Suspense>
-  );
-}
-
 export function App() {
   return (
     <ErrorBoundary>
@@ -85,7 +55,7 @@ export function App() {
             </IdentityProvider>
           </I18nProvider>
         </ThemeProvider>
-        {import.meta.env.DEV ? <DevQueryDevtools /> : null}
+        {import.meta.env.DEV ? <QueryDevtools /> : null}
       </QueryClientProvider>
     </ErrorBoundary>
   );
