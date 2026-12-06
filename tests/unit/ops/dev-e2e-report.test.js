@@ -515,3 +515,53 @@ test('the pinned Playwright worker reports known errors without forwarding priva
     rmSync(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test('Console V2 reporter emits one public-safe line per case and retains projected diagnostics', () => {
+  const {
+    describeCase: describeReadiness, projectShipmentTable, safeDiagnosticLine,
+  } = require('../../../scripts/ci-hosted/console-v2-readiness-report.cjs');
+  const dir = mkdtempSync(join(tmpdir(), 'console-readiness-report-'));
+  const reportPath = join(dir, 'report.json');
+  const summaryPath = join(dir, 'summary.md');
+  const spec = 'console.e2e.spec.ts';
+  const contact = 'Example Customer';
+  const token = ['example', 'opaque', 'token'].join('-');
+  const table = projectShipmentTable([[contact, '—', 'Test Recipient', token]], 'Test Recipient', token);
+  const browser = safeDiagnosticLine('Failed to load resource: the server responded with a status of 403 (Forbidden)');
+  const stdout = jest.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    const reporter = new DevE2EReporter({
+      specs: [spec], reportPath, summaryPath, casePrefix: 'CONSOLE_V2_CASE', describeCase: describeReadiness,
+    });
+    reporter.onBegin({}, { suites: [{ suites: [{
+      location: { file: spec },
+      allTests: () => [
+        { title: 'Pass', location: { line: 10 }, results: [{ status: 'passed' }] },
+        { title: 'Fail', location: { line: 20 }, results: [{ status: 'failed', errors: [{
+          message: `\u001b[31mError: expect(locator).toContainText(expected) failed\u001b[0m\nReceived: ${contact}`,
+          stack: `${spec}:24:5`,
+        }], attachments: [
+          { name: 'shipment-table-text', body: Buffer.from(table) },
+          { name: 'lifecycle-browser-errors', body: Buffer.from(`console: ${browser}\npageerror: ${safeDiagnosticLine(`TypeError: Failed to fetch ${token}`)}`) },
+        ] }] },
+      ],
+    }] }] });
+    expect(reporter.onEnd({ status: 'failed' })).toEqual({ status: 'failed' });
+    const [passed, failed] = JSON.parse(readFileSync(reportPath, 'utf8')).cases;
+    expect(stdout.mock.calls).toEqual([
+      [`CONSOLE_V2_CASE PASSED ${spec}:10 ${JSON.stringify(passed)}`],
+      [`CONSOLE_V2_CASE FAILED ${spec}:24 ${JSON.stringify(failed)}`],
+    ]);
+    expect(failed).toMatchObject({
+      firstErrorLine: 'Error: expect(locator).toContainText(expected) failed',
+      browserErrors: [`console: ${browser}`, 'pageerror: TypeError: Failed to fetch [redacted]'],
+      shipmentTableText: '1 rendered rows\n[redacted] | — | [test recipient] | [created shipment reference]',
+    });
+    expect(safeDiagnosticLine(`Log payload: ${contact} ${token}`)).toBe('[redacted]');
+    expect(JSON.stringify(failed)).not.toContain(contact);
+    expect(JSON.stringify(failed)).not.toContain(token);
+  } finally {
+    stdout.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

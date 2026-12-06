@@ -128,11 +128,17 @@ function ClientPaginationBar({
   const currentPage = totalPagesValue
     ? Math.min(totalPagesValue, rawCurrentPage)
     : rawCurrentPage;
-  const [goToPage, setGoToPage] = React.useState(() => String(currentPage));
+  const defaultPage = String(currentPage);
+  const goToInputRef = React.useRef<HTMLInputElement>(null);
+  const prevPageRef = React.useRef(defaultPage);
 
   React.useEffect(() => {
-    setGoToPage(String(currentPage));
-  }, [currentPage]);
+    if (prevPageRef.current === defaultPage) return;
+    prevPageRef.current = defaultPage;
+    if (goToInputRef.current) {
+      goToInputRef.current.value = defaultPage;
+    }
+  }, [defaultPage]);
 
   if (hasExactTotal) {
     if (displayTotal <= safeLimit && safeOffset === 0) return null;
@@ -142,9 +148,14 @@ function ClientPaginationBar({
     const prevPage = currentPage > 1 ? currentPage - 1 : null;
     const nextPage = currentPage < totalPages ? currentPage + 1 : null;
 
-    const handleGoTo = (e: React.FormEvent) => {
+    const handleGoTo = (e: React.FormEvent<HTMLFormElement>) => {
       e.preventDefault();
-      const parsed = Number.parseInt(goToPage, 10);
+      const submitted = new FormData(e.currentTarget).get("page");
+      const rawValue =
+        typeof submitted === "string"
+          ? submitted
+          : (goToInputRef.current?.value ?? "");
+      const parsed = Number.parseInt(rawValue, 10);
       if (!Number.isFinite(parsed) || parsed < 1 || parsed > totalPages) return;
       onPageChange(parsed, (parsed - 1) * safeLimit);
     };
@@ -196,11 +207,12 @@ function ClientPaginationBar({
               <label className="flex items-center gap-2 text-xs uppercase tracking-wide text-ui-muted">
                 <span>{t("pagination.goto")}</span>
                 <Input
+                  ref={goToInputRef}
+                  name="page"
                   type="number"
                   min={1}
                   max={totalPages}
-                  value={goToPage}
-                  onChange={(e) => setGoToPage(e.target.value)}
+                  defaultValue={defaultPage}
                   className="w-16 rounded-lg bg-ui-surface/80 px-2 py-1 text-xs"
                 />
               </label>

@@ -250,6 +250,14 @@ for (const [expected, files] of [
     'tests/e2e/console-shipment-amend-cancel.spec.ts', 'tests/e2e/portal-shipment-amend-cancel.spec.ts',
     'scripts/ci-hosted/deny-egress.cjs', 'scripts/ci-hosted/shipment-browser-evidence.py',
     'packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs',
+    'apps/console-v2/tests/e2e/console.label-designer.e2e.spec.ts',
+    '.github/actions/ci-chromium/synthetic.ts',
+    'scripts/ci-hosted/console-v2-readiness-fixture.cjs',
+    'scripts/ci-hosted/console-v2-readiness-report.cjs',
+    'scripts/ci-hosted/dev-e2e-reporter.cjs',
+    'scripts/ci-hosted/playwright.console-hosted.cjs',
+    'scripts/ci-hosted/playwright.console-live.config.cjs',
+    'scripts/edge/functions-registry.js', 'scripts/edge/sync-shared.js',
     'tests/e2e/portal-tracking-flow.spec.ts',
     'scripts/ci-hosted/portal-sender-fixture.cjs',
     'scripts/ci-hosted/preview-sweep.config.cjs',
@@ -382,7 +390,7 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 }
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 6, merge_group: 18, schedule: 19 })) {
+for (const [event, expected] of Object.entries({ pull_request: 6, merge_group: 19, schedule: 19 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
 

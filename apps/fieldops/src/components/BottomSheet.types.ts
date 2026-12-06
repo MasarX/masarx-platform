@@ -7,9 +7,10 @@ import type * as React from "react";
  *
  * Notes for callers:
  *  - `visible` is the controlled-visibility flag. Callers own the boolean
- *    and toggle it in their own state; the primitive does not animate
- *    closure on its own — flipping `visible` to `false` triggers the
- *    Modal's slide-out via React Native's built-in `animationType="slide"`.
+ *    and toggle it in their own state; on native flipping `visible` to
+ *    `false` triggers React Native Modal's `animationType="slide"`, while on
+ *    web the inline dialog overlay unmounts immediately so exit focus traps
+ *    cannot steal focus.
  *  - `onDismiss` is invoked by EITHER the backdrop press (when
  *    `dismissOnBackdrop` is true) OR the close button. Callers should
  *    flip `visible` to false inside this handler — the component does
