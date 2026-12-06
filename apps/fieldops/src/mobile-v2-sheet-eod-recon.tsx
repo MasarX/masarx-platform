@@ -12,7 +12,7 @@
 import * as React from "react";
 import { Text, View, type StyleProp, type ViewStyle } from "react-native";
 
-import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
@@ -138,15 +138,12 @@ export function MobileV2EODReconSheet(
               >
                 {row.label}
               </Text>
-              <Text
-                // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-                dir="ltr"
+              <FxLtrText
                 style={{
                   fontSize: 14,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   color: fg,
                   fontFamily: MOBILE_V2_FONT_MONO,
-                  writingDirection: "ltr",
                 }}
               >
                 {row.count}
@@ -160,7 +157,7 @@ export function MobileV2EODReconSheet(
                   {" "}
                   / {row.expected}
                 </Text>
-              </Text>
+              </FxLtrText>
             </FxRow>
           );
         })}

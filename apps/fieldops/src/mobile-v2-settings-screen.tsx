@@ -16,7 +16,7 @@ import {
   type ViewStyle,
 } from "react-native";
 
-import { FxCol, FxRow, FxSectionHead } from "./mobile-v2-primitives";
+import { FxCol, FxLtrText, FxRow, FxSectionHead } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -127,11 +127,7 @@ function SettingsRow(props: SettingsRowProps): React.ReactElement {
           // Cash drop row's "0 ﷼ collected today") cannot resolve the run
           // RTL and render the rial sign ﷼ (U+FDFC) symbol-first. Every
           // settings sub-line is short LTR content, so this is safe.
-          // react-native-web forwards `dir` to the DOM node; RN's
-          // TextProps omits it.
-          <Text
-            // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-            dir="ltr"
+          <FxLtrText
             style={{
               fontSize: 11,
               color: t.muted,
@@ -141,7 +137,7 @@ function SettingsRow(props: SettingsRowProps): React.ReactElement {
             numberOfLines={1}
           >
             {props.sub}
-          </Text>
+          </FxLtrText>
         ) : null}
       </FxCol>
       <FxIcon name="chevron-right" size={16} color={t.muted} />
