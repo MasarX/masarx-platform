@@ -49,6 +49,19 @@ test('the hosted Jest result preserves measured timings and uses null when unava
   ]);
 });
 
+test.each([
+  [12, 12], [0, 0], [null, null], [undefined, null], [NaN, null], [Infinity, null], ['12', null],
+])('the hosted Jest result normalizes raw suite and assertion timings (%s)', (value, expected) => {
+  const report = { testResults: [{
+    name: path.join(root, 'tests/unit/example.test.js'), status: 'passed',
+    perfStats: { runtime: value },
+    assertionResults: [{ fullName: 'example', status: 'passed', duration: value }],
+  }] };
+  expect(resultDetails(report, null, null, root).suites).toMatchObject([
+    { runtime_ms: expected, tests: [{ duration_ms: expected }] },
+  ]);
+});
+
 test('Unit Jest lists file outcomes and counts with literal paths', () => {
   expect(perFileResults([
     { file: 'tests/unit/example.test.js', status: 'passed', tests: [{ status: 'passed' }] },
@@ -119,6 +132,9 @@ test('a controlled Jest failure retains its verdict and complete artifact while 
       status: 'failed',
       failureMessages: ['assertion fixture message'],
     }));
+    cases[0].duration = 12;
+    cases[1].duration = 0;
+    cases[2].duration = null;
     cases.push({ fullName: 'already expected', status: 'failed', failureMessages: ['baseline message'] });
     cases.push({ fullName: 'passed assertion', status: 'passed' });
     const addressTitles = privateValues.slice(0, 3).map(runtimeTitle);
@@ -136,7 +152,7 @@ test('a controlled Jest failure retains its verdict and complete artifact while 
     fs.writeFileSync(path.join(temp, 'config/ci/known-failures.txt'), baseline);
     fs.writeFileSync(path.join(temp, 'package.json'), JSON.stringify({ scripts: { 'test:unit': 'jest' } }));
     fs.writeFileSync(fixture, JSON.stringify({ testResults: [
-      { name: path.join(temp, file), status: 'failed', assertionResults: cases },
+      { name: path.join(temp, file), status: 'failed', startTime: 1000, endTime: 1042, assertionResults: cases },
     ] }));
     const stub = path.join(temp, 'stub.cjs');
     fs.writeFileSync(stub, [
@@ -189,6 +205,9 @@ test('a controlled Jest failure retains its verdict and complete artifact while 
     });
     const authoritative = JSON.parse(artifact);
     expect(authoritative.suites[0].tests).toHaveLength(14);
+    expect(authoritative.suites[0].runtime_ms).toBe(42);
+    expect(authoritative.suites[0].tests.map(test => test.duration_ms))
+      .toEqual([12, 0, ...Array(12).fill(null)]);
     expect(authoritative).not.toHaveProperty('unexpectedAssertionIds');
     fs.writeFileSync(result.replace('.json', '.proposed.json'),
       JSON.stringify({ ...authoritative, proposedDiagnostics: true, unexpected: 0 }));
