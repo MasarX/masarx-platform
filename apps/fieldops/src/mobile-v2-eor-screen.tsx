@@ -74,7 +74,7 @@ export interface MobileV2EorScreenProps {
   readonly onToggle: (id: string) => void;
   readonly onComplete?: () => void;
   readonly locale?: string;
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
 

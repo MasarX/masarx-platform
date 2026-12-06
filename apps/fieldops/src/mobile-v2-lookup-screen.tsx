@@ -52,7 +52,7 @@ export interface MobileV2LookupScreenProps {
   /** Display language for recent-lookup ages; English when omitted. */
   readonly locale?: string;
   /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
 

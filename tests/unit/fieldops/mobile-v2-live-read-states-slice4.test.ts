@@ -260,7 +260,7 @@ describe("FieldOps Today live read (#600 slice 4)", () => {
       return { data: tasks, error: null };
     };
     const client = { rpc, schema: () => ({ rpc: async () => missing }) } as unknown as Parameters<typeof fieldopsSurfaceQuery>[0];
-    return { query: fieldopsRouteQuery({ supabase: client, activeRole: "driver", policyContext: {} }, { fallback: routeFixture() }), calls, client };
+    return { query: fieldopsRouteQuery({ supabase: client, activeRole: "driver", policyContext: {} }, { fallback: routeFixture(), timeZone: null }), calls, client };
   }
 
   test("the route read goes through fieldopsSurfaceQuery and its strict task reader", async () => {
@@ -299,7 +299,7 @@ describe("FieldOps Today live read (#600 slice 4)", () => {
           { client: queryClient },
           ReactRuntime.createElement(MobileV2RpcProvider, { value: { supabase: client, activeRole: "driver", policyContext: {} }, children }),
         );
-      const { result, unmount } = renderHook(() => useFieldopsRouteRpc({ fallback: routeFixture() }), { wrapper });
+      const { result, unmount } = renderHook(() => useFieldopsRouteRpc({ fallback: routeFixture(), timeZone: null }), { wrapper });
       await waitFor(() => expect({ status: result.current.status, error: result.current.error?.message }).toEqual({ status: "success", error: undefined }));
       const route = result.current.data!;
       unmount();
@@ -475,6 +475,7 @@ describe("FieldOps read-state renders (#600 slice 4)", () => {
   describe("profile card and side menu header", () => {
     const baseProps = {
       theme: THEME,
+      timeZone: null,
       activeThemeKey: "hivis" as const,
       availableThemeKeys: ["hivis" as const],
       onSelectTheme: () => undefined,

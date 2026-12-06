@@ -617,6 +617,7 @@ function CodLedgerDemo({
   return (
     <MobileV2CodLedgerScreen
       theme={theme}
+      timeZone={null}
       collected={seed.collected}
       expected={seed.expected}
       stops={seed.stops}
@@ -731,6 +732,7 @@ function MoreDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly l
     <MobileV2MoreScreen
       theme={theme}
       locale={locale}
+      timeZone={null}
       activeThemeKey={activeThemeKey}
       availableThemeKeys={MORE_DEMO_THEMES}
       onSelectTheme={setActiveThemeKey}
@@ -809,7 +811,7 @@ function TasksDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactEle
 }
 
 function RouteDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
-  const seed = React.useMemo(() => buildMobileV2PreviewRoute(locale), [locale]);
+  const seed = React.useMemo(() => buildMobileV2PreviewRoute(locale, null), [locale]);
   const [search, setSearch] = React.useState(seed.searchValue);
   return (
     <MobileV2RouteScreen
@@ -864,7 +866,7 @@ function MapDemo({
   theme,
   locale,
 }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
-  const seed = React.useMemo(() => buildMobileV2PreviewRoute(locale), [locale]);
+  const seed = React.useMemo(() => buildMobileV2PreviewRoute(locale, null), [locale]);
   const [follow, setFollow] = React.useState(true);
   const [traffic, setTraffic] = React.useState(true);
   return (
@@ -915,6 +917,7 @@ function InboxDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly 
     <MobileV2InboxScreen
       theme={theme}
       locale={locale}
+      timeZone={null}
       activeTab={tab}
       notifications={seed.notifications}
       chat={seed.chat}
@@ -982,6 +985,7 @@ function SupervisorDemo({
     <MobileV2SupervisorScreen
       theme={theme}
       locale={locale}
+      timeZone={null}
       supervisorName={seed.supervisorName}
       queue={seed.queue}
       activeId={activeId}

@@ -34,6 +34,7 @@ function renderMore(locale: string, canStart: boolean) {
   return render(React.createElement(MobileV2MoreScreen, {
     theme: MOBILE_V2_THEMES.hivis,
     locale,
+    timeZone: null,
     activeThemeKey: "hivis",
     availableThemeKeys: ["hivis"],
     onSelectTheme: noop,
