@@ -229,6 +229,15 @@ function ciCoverage(files, quarantine) {
   addFiles(covered, playwrightFiles(portalDetailConfig, {
     ...sweepEnv, ...portalDetail.env, SUPABASE_URL: origin(ports.fixture), SUPABASE_ANON_KEY: 'fixture',
   }));
+  const consoleLive = 'scripts/ci-hosted/playwright.console-live.config.cjs';
+  const consoleReadiness = ciStep(signedInBrowser, 'fieldops',
+    'node node_modules/@playwright/test/cli.js test -c ' + consoleLive);
+  addFiles(covered, playwrightFiles(consoleLive, {
+    ...process.env, ...consoleReadiness.env, RUNNER_TEMP: os.tmpdir(), ENV_FILE: os.devNull, ENV_FILE_APPEND: '0',
+  }));
+  covered.add(consoleLive);
+  // The local entry point provisions its own inputs and selects the same tagged cases.
+  addScripts(workspace + '/package.json', ['test:e2e:console:live', 'test:e2e:console:live:local']);
   step('build-console', 'node scripts/ci-hosted/tasks.cjs console-v2-speed');
   const portalSpeed = step('build-portal-landing', 'node scripts/ci-hosted/tasks.cjs build apps/portal');
   if (portalSpeed.env?.CI_PORTAL_SPEED !== '1') throw new Error('Portal build does not run the speed suite');

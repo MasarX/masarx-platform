@@ -610,7 +610,7 @@
 
     if (next === 'off') {
       // Entrance animations run once; show their targets so a later resume never leaves them hidden.
-      document.querySelectorAll('[data-reveal]').forEach((el) => el.classList.add('is-inview'));
+      document.querySelectorAll('.reveal, [data-reveal]').forEach((el) => el.classList.add('is-inview'));
       document.querySelectorAll('.compare-card, .cap-card, .grid-2 .card').forEach((el) => el.classList.add('is-card-visible'));
       document.querySelectorAll('.step-card').forEach((el) => el.classList.add('is-step-visible'));
       document.querySelectorAll('.step-connector').forEach((el) => el.classList.add('is-connector-drawn'));
@@ -3967,19 +3967,61 @@
 
   // --- Scroll reveal ---
 
+  let revealObserver = null;
+  const focusRevealObservers = [];
+
+  function unobserveFocusRevealed(el) {
+    if (!el) return;
+    if (revealObserver) revealObserver.unobserve(el);
+    focusRevealObservers.forEach(({ observer, target }) => {
+      if (target === el || el.contains(target)) observer.unobserve(target);
+    });
+  }
+
+  // Keyboard focus inside any reveal container marks it revealed at once and keeps it shown after focus leaves (#1888).
+  function revealForFocus(target) {
+    if (!(target instanceof Element)) return;
+    for (
+      let node = target.closest('.reveal, [data-reveal]');
+      node;
+      node = node.parentElement ? node.parentElement.closest('.reveal, [data-reveal]') : null
+    ) {
+      node.classList.add('is-inview', 'is-focus-revealed');
+      node.querySelectorAll('.compare-card, .cap-card, .grid-2 .card').forEach((card) => {
+        card.classList.add('is-card-visible', 'is-focus-revealed');
+      });
+      node.querySelectorAll('.step-card').forEach((step) => {
+        step.classList.add('is-step-visible', 'is-focus-revealed');
+      });
+      node.querySelectorAll('.step-connector').forEach((conn) => {
+        conn.classList.add('is-connector-drawn');
+      });
+      unobserveFocusRevealed(node);
+    }
+    const card = target.closest('.compare-card, .step-card, .cap-card, .grid-2 .card');
+    if (card) {
+      card.classList.add(card.classList.contains('step-card') ? 'is-step-visible' : 'is-card-visible', 'is-focus-revealed');
+    }
+  }
+
   if (isMotionOn() && 'IntersectionObserver' in window) {
-    const revealEls = document.querySelectorAll('[data-reveal]');
-    const obs = new IntersectionObserver((entries) => {
+    const revealEls = document.querySelectorAll('.reveal, [data-reveal]');
+    revealObserver = new IntersectionObserver((entries) => {
       entries.forEach((e) => {
         if (!e.isIntersecting) return;
         e.target.classList.add('is-inview');
-        obs.unobserve(e.target);
+        revealObserver.unobserve(e.target);
       });
     }, { threshold: 0.14 });
-    revealEls.forEach((el) => obs.observe(el));
+    revealEls.forEach((el) => revealObserver.observe(el));
   } else {
-    document.querySelectorAll('[data-reveal]').forEach((el) => el.classList.add('is-inview'));
+    document.querySelectorAll('.reveal, [data-reveal]').forEach((el) => el.classList.add('is-inview'));
   }
+
+  document.addEventListener('focusin', (e) => {
+    revealForFocus(e.target);
+  });
+  if (document.activeElement) revealForFocus(document.activeElement);
 
   // --- Smooth scroll with header offset ---
 
@@ -4218,14 +4260,17 @@
       if (!isMotionOn()) {
         compareCards.forEach((card) => card.classList.add('is-card-visible'));
       } else {
-        const compareObs = new IntersectionObserver((entries) => {
-          entries.forEach((e) => {
-            if (!e.isIntersecting) return;
-            compareCards.forEach((card) => card.classList.add('is-card-visible'));
-            compareObs.unobserve(e.target);
-          });
-        }, { threshold: 0.12 });
-        compareObs.observe(compareSection);
+        if (!compareSection.classList.contains('is-focus-revealed')) {
+          const compareObs = new IntersectionObserver((entries) => {
+            entries.forEach((e) => {
+              if (!e.isIntersecting) return;
+              compareCards.forEach((card) => card.classList.add('is-card-visible'));
+              compareObs.unobserve(e.target);
+            });
+          }, { threshold: 0.12 });
+          compareObs.observe(compareSection);
+          focusRevealObservers.push({ observer: compareObs, target: compareSection });
+        }
       }
     }
   }
@@ -4244,18 +4289,21 @@
         stepCards.forEach((s) => s.classList.add('is-step-visible'));
         stepConnectors.forEach((c) => c.classList.add('is-connector-drawn'));
       } else {
-        const stepObs = new IntersectionObserver((entries) => {
-          entries.forEach((e) => {
-            if (!e.isIntersecting) return;
-            stepCards.forEach((card) => card.classList.add('is-step-visible'));
-            // C5: draw connector lines after step cards appear
-            stepConnectors.forEach((conn, ci) => {
-              setTimeout(() => conn.classList.add('is-connector-drawn'), (ci + 1) * 200 + 300);
+        if (!stepsContainer.closest('.is-focus-revealed')) {
+          const stepObs = new IntersectionObserver((entries) => {
+            entries.forEach((e) => {
+              if (!e.isIntersecting) return;
+              stepCards.forEach((card) => card.classList.add('is-step-visible'));
+              // C5: draw connector lines after step cards appear
+              stepConnectors.forEach((conn, ci) => {
+                setTimeout(() => conn.classList.add('is-connector-drawn'), (ci + 1) * 200 + 300);
+              });
+              stepObs.unobserve(e.target);
             });
-            stepObs.unobserve(e.target);
-          });
-        }, { threshold: 0.12 });
-        stepObs.observe(stepsContainer);
+          }, { threshold: 0.12 });
+          stepObs.observe(stepsContainer);
+          focusRevealObservers.push({ observer: stepObs, target: stepsContainer });
+        }
       }
     }
   }
@@ -4271,14 +4319,17 @@
       if (!isMotionOn()) {
         capCards.forEach((card) => card.classList.add('is-card-visible'));
       } else {
-        const capObs = new IntersectionObserver((entries) => {
-          entries.forEach((e) => {
-            if (!e.isIntersecting) return;
-            capCards.forEach((card) => card.classList.add('is-card-visible'));
-            capObs.unobserve(e.target);
-          });
-        }, { threshold: 0.12 });
-        capObs.observe(capSection);
+        if (!capSection.classList.contains('is-focus-revealed')) {
+          const capObs = new IntersectionObserver((entries) => {
+            entries.forEach((e) => {
+              if (!e.isIntersecting) return;
+              capCards.forEach((card) => card.classList.add('is-card-visible'));
+              capObs.unobserve(e.target);
+            });
+          }, { threshold: 0.12 });
+          capObs.observe(capSection);
+          focusRevealObservers.push({ observer: capObs, target: capSection });
+        }
       }
     }
   }
@@ -4303,8 +4354,9 @@
     }, { threshold: 0.12 });
 
     document.querySelectorAll('.section.reveal').forEach((s) => {
-      if (s.querySelectorAll('.grid-2 .card').length) {
+      if (!s.classList.contains('is-focus-revealed') && s.querySelectorAll('.grid-2 .card').length) {
         cardObs.observe(s);
+        focusRevealObservers.push({ observer: cardObs, target: s });
       }
     });
   }

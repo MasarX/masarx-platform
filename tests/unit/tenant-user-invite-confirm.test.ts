@@ -147,6 +147,7 @@ test.each([query, query + "#token=" + token, "request_id=" + requestId + "&other
   "legacy token query and unknown query fields are denied without reflecting the secret: %s", async (value) => {
     const response = await GET(request(value));
     expect(response.status).toBe(303);
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
     expect(response.headers.get("location")).toBe("https://console.example.test/?error=invite_confirmation_invalid");
     expect([...response.headers.values()].join(" ") + await response.text()).not.toContain(token);
     expect(createTenantUserInviteProviderClient).not.toHaveBeenCalled();
@@ -175,6 +176,7 @@ test("attested new account claim -> first known password -> DB acceptance -> rec
   expect(passwordOrder).toBeLessThan(acceptanceOrder);
   expect(acceptanceOrder).toBeLessThan(loginOrder);
   expect(result.status).toBe(303);
+  expect(result.headers.get("referrer-policy")).toBe("no-referrer");
   expect(result.headers.get("location")).toBe("https://console.example.test/?invite=accepted_pending_manager");
 });
 
@@ -316,8 +318,12 @@ test("configured nonlegacy app base is retained and URL query/hash discarded", a
 test.each(["", "http://console.example.test", "http://127.0.0.1:5175", "http://localhost:5175",
   (["https",":","/","/","user",":","pass","@","console.example.test"].join("")), "https://127.0.0.1"])("invalid configuration fails before reading or changing Auth: %s", async (base) => {
   process.env.CONSOLE_BASE_URL = base;
-  expect((await GET(request())).status).toBe(503);
-  expect((await POST(confirmRequest())).status).toBe(503);
+  const page = await GET(request());
+  const submission = await POST(confirmRequest());
+  expect(page.status).toBe(503);
+  expect(submission.status).toBe(503);
+  expect(page.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(submission.headers.get("referrer-policy")).toBe("no-referrer");
   expect(createTenantUserInviteProviderClient).not.toHaveBeenCalled();
 });
 
@@ -356,7 +362,9 @@ describe("disposable CI confirmation", () => {
 test.each([null, "null", "https://attacker.example.test", "https://console.example.test.attacker.test"])("untrusted Origin is rejected before body/Auth: %s (case %#)", async (origin) => {
   const req = confirmRequest(body, origin);
   const read = jest.spyOn(req.body!, "getReader");
-  expect((await POST(req)).status).toBe(403);
+  const response = await POST(req);
+  expect(response.status).toBe(403);
+  expect(response.headers.get("referrer-policy")).toBe("no-referrer");
   expect(read).not.toHaveBeenCalled();
   expect(rpc).not.toHaveBeenCalled();
 });
@@ -378,7 +386,9 @@ test("only form body is accepted, not query proof or JSON", async () => {
   const req = confirmRequest("");
   expect((await POST(new Request(req.url + "?" + query, { method: "POST", headers: req.headers, body: "" }))).headers.get("location")).toContain("invite_confirmation_invalid");
   req.headers.set("content-type", "application/json");
-  expect((await POST(new Request(req.url, { method: "POST", headers: req.headers, body: "{}" }))).status).toBe(415);
+  const response = await POST(new Request(req.url, { method: "POST", headers: req.headers, body: "{}" }));
+  expect(response.status).toBe(415);
+  expect(response.headers.get("referrer-policy")).toBe("no-referrer");
   expect(rpc).not.toHaveBeenCalled();
 });
 
@@ -390,6 +400,7 @@ test("chunked form is bounded despite false Content-Length", async () => {
     body: stream, duplex: "half",
   } as RequestInit));
   expect(result.status).toBe(413);
+  expect(result.headers.get("referrer-policy")).toBe("no-referrer");
   expect(cancel).toHaveBeenCalledTimes(1);
   expect(rpc).not.toHaveBeenCalled();
 });

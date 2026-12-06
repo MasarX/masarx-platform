@@ -448,6 +448,8 @@ export function createRootLayout({
             .join(" ")
       : null;
     const scopeSwitcherMode = isSuperAdmin ? "details" : "inline";
+    const userLabel = viewContext.me?.user?.email ?? viewContext.me?.user?.id ?? null;
+    const sessionUserId = viewContext.me?.user?.id ?? viewContext.sessionUserId ?? null;
     const page = (
       <AuthGate
         appLabel={viewContext.config.appName}
@@ -501,9 +503,31 @@ export function createRootLayout({
                       <AppShell
                         appName={viewContext.config.appName}
                         appKey={appKey}
-                        userId={viewContext.me?.user?.id ?? viewContext.sessionUserId ?? null}
+                        userId={sessionUserId}
                         layout={viewContext.uiDefaults.layout.mode}
                         layoutMaxWidth={viewContext.uiDefaults.layout.maxWidth}
+                        accountMenu={{
+                          label: viewContext.me?.user?.email ?? null,
+                          content: (
+                            <ContextStrip
+                              organizationId={viewContext.me?.org?.id ?? null}
+                              userId={sessionUserId}
+                              userLabel={userLabel}
+                              orgLabel={viewContext.me?.org?.name ?? viewContext.me?.org?.id ?? null}
+                              scopeLabel={normalizedScopeDisplay}
+                              scopeType={normalizedScope.scopeType ?? null}
+                              scopeId={normalizedScope.scopeId ?? null}
+                              scopeSwitcherMode={scopeSwitcherMode}
+                              scopeRequestHref={viewContext.scopeRequestHref}
+                              scopeRequestId={viewContext.scopeRequestId}
+                              capabilityCount={capabilitySet.has("*") ? "*" : capabilitySet.size}
+                              settingsResolutionId={viewContext.me?.settings_resolution_id ?? null}
+                              details={contextDetails}
+                              signOutHref={viewContext.signOutHref}
+                              signOutRequestId={viewContext.signOutRequestId}
+                            />
+                          ),
+                        }}
                         sidebar={
                           <ErrorBoundary
                             fallback={
@@ -517,7 +541,7 @@ export function createRootLayout({
                                 organizationId={viewContext.me?.org?.id ?? null}
                                 appKey={appKey}
                                 basePath={navBasePath}
-                                userId={viewContext.me?.user?.id ?? viewContext.sessionUserId ?? null}
+                                userId={sessionUserId}
                                 sections={viewContext.navigation.sections}
                                 capabilities={viewContext.me?.capabilities ?? null}
                                 scopeType={viewContext.me?.access_scope?.scope_type ?? null}
@@ -528,31 +552,6 @@ export function createRootLayout({
                           </ErrorBoundary>
                         }
                       >
-                        <PageContainer>
-                          <ContextStrip
-                            organizationId={viewContext.me?.org?.id ?? null}
-                            userId={viewContext.me?.user?.id ?? viewContext.sessionUserId ?? null}
-                            userLabel={viewContext.me?.user?.email ?? viewContext.me?.user?.id ?? null}
-                            orgLabel={viewContext.me?.org?.name ?? viewContext.me?.org?.id ?? null}
-                            scopeLabel={normalizedScopeDisplay}
-                            scopeType={normalizedScope.scopeType ?? null}
-                            scopeId={normalizedScope.scopeId ?? null}
-                            scopeSwitcherMode={scopeSwitcherMode}
-                            scopeRequestHref={viewContext.scopeRequestHref}
-                            scopeRequestId={viewContext.scopeRequestId}
-                            capabilityCount={
-                              viewContext.hasSession
-                                ? capabilitySet.has("*")
-                                  ? "*"
-                                  : capabilitySet.size
-                                : null
-                            }
-                            settingsResolutionId={viewContext.me?.settings_resolution_id ?? null}
-                            details={contextDetails.length > 0 ? contextDetails : []}
-                            signOutHref={viewContext.signOutHref}
-                            signOutRequestId={viewContext.signOutRequestId}
-                          />
-                        </PageContainer>
                         {page}
                       </AppShell>
                     ) : (

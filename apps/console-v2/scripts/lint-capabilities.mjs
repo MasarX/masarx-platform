@@ -245,6 +245,7 @@ const BACKEND_ONLY_ACCEPTED = Object.freeze(new Set([
   // surfaces; the native app consumes them through row-driven mobile
   // navigation/RPC policy and the console proof lives in Mobile V2 evidence.
   'cash_drop.write',
+  'fieldops_approvals.decide',
   'finance.withdrawal.request',
   'hold.read',
   'hold.write',
