@@ -11,6 +11,7 @@ name: Renderer upgrade rehearsal
     paths:
       - '.github/workflows/renderer-upgrade-rehearsal.yml'
       - 'config/ci/hosted-integration-images.json'
+      - 'scripts/edge/runtime-image-contract.cjs'
       - 'scripts/ci-hosted/renderer-upgrade-rehearsal.cjs'
 
 permissions:
