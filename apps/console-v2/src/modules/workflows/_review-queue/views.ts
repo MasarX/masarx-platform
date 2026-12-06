@@ -67,12 +67,14 @@ function norm(s: unknown): string {
 }
 
 export function matchesSearch(
-  task: { task_id?: string; subject?: string; description?: string; queue?: string; assigned_to?: string | null },
+  task: { id?: string; reference?: string | null; task_id?: string; subject?: string; description?: string; queue?: string; assigned_to?: string | null },
   q: string,
 ): boolean {
   const needle = q.trim().toLowerCase();
   if (!needle) return true;
   return (
+    norm(task.id).includes(needle) ||
+    norm(task.reference).includes(needle) ||
     norm(task.task_id).includes(needle) ||
     norm(task.subject).includes(needle) ||
     norm(task.description).includes(needle) ||

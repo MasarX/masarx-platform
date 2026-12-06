@@ -49,17 +49,17 @@ import { fill, useI18n, type Translate } from '@/lib/i18n';
 //   • hold_reason     → warehouse_transfers.metadata->>'hold_reason'
 // FE-fictional `variance_pct` was dropped (derive client-side as
 // (variance_count / item_count) * 100 when needed).
-// Legacy aliases (transfer_id / origin_hub / destination_hub) are retained on
-// the seed-mode projection so kanban label rendering stays stable until the
-// rename pass lands.
+const WAREHOUSE_TRANSFER_LEGACY_COLUMN_KEYS: Record<string, string> = {
+  transfer_id: 'transfer_code',
+  origin_hub: 'from_branch_id',
+  destination_hub: 'to_branch_id',
+};
+
 interface TransferRow extends Record<string, unknown> {
   id: string;                            // SSOT: v_warehouse_transfer_summary.id
   transfer_code?: string;                // SSOT: v_warehouse_transfer_summary.transfer_code
-  transfer_id?: string;                  // Legacy alias kept on seed for label rendering
   from_branch_id?: string;               // SSOT: v_warehouse_transfer_summary.from_branch_id
   to_branch_id?: string;                 // SSOT: v_warehouse_transfer_summary.to_branch_id
-  origin_hub?: string;                   // Legacy alias for kanban rendering
-  destination_hub?: string;              // Legacy alias for kanban rendering
   item_count: number;                    // SSOT: v_warehouse_transfer_summary.item_count
   received_count: number;                // SSOT: v_warehouse_transfer_summary.received_count
   variance_count?: number;               // SSOT: v_warehouse_transfer_summary.variance_count
@@ -83,6 +83,7 @@ interface TransferItem {
 
 interface WarehouseTask extends Record<string, unknown> {
   id: string;
+  reference?: string | null;
   task_id?: string;
   task_type?: string;
   task_type_key?: string;
@@ -443,9 +444,6 @@ function ScanCorrectionForm({
 
 function transferColumns(t: Translate): DataTableColumn<TransferRow>[] {
   return [
-    // W11-3: bind to canonical view columns. Legacy aliases (transfer_id /
-    // origin_hub / destination_hub) remain on the seed-mode projection so
-    // existing saved-view selectors keep resolving until the rename pass lands.
     { key: 'transfer_code', label: t('platformWarehouse.warehouseModule.colTransfer'), mono: true, sortable: true, filterable: true },
     { key: 'from_branch_id', label: t('platformWarehouse.warehouseModule.colOrigin'), sortable: true, filterable: true },
     { key: 'to_branch_id', label: t('platformWarehouse.warehouseModule.colDestination'), sortable: true, filterable: true },
@@ -873,7 +871,7 @@ export function WarehouseModule() {
       await refetchWarehouseLists();
       setLastActionReadback(warehouseActionReadbackFrom('dispatch', result, {
         warehouse_transfer_id: entry.id,
-        transfer_code: entry.transfer_code ?? entry.transfer_id ?? entry.id,
+        transfer_code: entry.transfer_code ?? entry.id,
         transfer_status: entry.status,
       }));
       pushToast(fill(t('platformWarehouse.warehouseModule.dispatchStartedFor'), { value: String(entry.transfer_code ?? entry.id) }), 'good');
@@ -1122,7 +1120,7 @@ export function WarehouseModule() {
       actionKey === 'warehouse_transfers.scan_departure' ? 'Scan departure' : 'Scan arrival',
     );
     modal.open({
-      title: `${label} - ${entry.transfer_code ?? entry.transfer_id ?? entry.id}`,
+      title: `${label} - ${entry.transfer_code ?? entry.id}`,
       body: (
         <CheckpointScanForm
           label={label}
@@ -1138,7 +1136,7 @@ export function WarehouseModule() {
             await refetchWarehouseLists();
             setLastActionReadback(warehouseActionReadbackFrom(actionKey, result, {
               warehouse_transfer_id: entry.id,
-              transfer_code: entry.transfer_code ?? entry.transfer_id ?? entry.id,
+              transfer_code: entry.transfer_code ?? entry.id,
               transfer_status: readbackString((result as Record<string, unknown>).transfer_status) ?? entry.status,
               scan_event_id: readbackString(result.scan_event_id),
             }));
@@ -1179,7 +1177,7 @@ export function WarehouseModule() {
             }
             setLastActionReadback(warehouseActionReadbackFrom('request_scan_correction', objectRecord(result), {
               warehouse_transfer_id: transfer.id,
-              transfer_code: transfer.transfer_code ?? transfer.transfer_id ?? transfer.id,
+              transfer_code: transfer.transfer_code ?? transfer.id,
               transfer_status: refreshedTransfer.status,
               scan_event_id: scan.id,
               correction_approval_task_id: readbackString((result as Record<string, unknown>).task_id),
@@ -1252,7 +1250,7 @@ export function WarehouseModule() {
             const correctionRecord = objectRecord(correctionResult);
             setLastActionReadback(warehouseActionReadbackFrom('record_scan_correction', correctionRecord, {
               warehouse_transfer_id: transfer.id,
-              transfer_code: transfer.transfer_code ?? transfer.transfer_id ?? transfer.id,
+              transfer_code: transfer.transfer_code ?? transfer.id,
               transfer_status: refreshedTransfer.status,
               scan_event_id: scan.id,
               correction_scan_event_id: readbackString(correctionRecord.scan_event_id),
@@ -1275,7 +1273,7 @@ export function WarehouseModule() {
     let notes = '';
     const label = commandLabel('warehouse_transfers.reconcile_destination', 'Reconcile transfer');
     modal.open({
-      title: `${label} - ${entry.transfer_code ?? entry.transfer_id ?? entry.id}`,
+      title: `${label} - ${entry.transfer_code ?? entry.id}`,
       body: (
         <div data-testid="warehouse-reconcile-modal">
           <p className="state__hint" style={{ margin: '0 0 10px' }}>
@@ -1377,7 +1375,7 @@ export function WarehouseModule() {
                 }
                 setLastActionReadback(warehouseActionReadbackFrom('reconcile_destination', result, {
                   warehouse_transfer_id: entry.id,
-                  transfer_code: refreshedTransfer?.transfer_code ?? entry.transfer_code ?? entry.transfer_id ?? entry.id,
+                  transfer_code: refreshedTransfer?.transfer_code ?? entry.transfer_code ?? entry.id,
                   transfer_status:
                     refreshedTransfer?.status ??
                     readbackString((result as Record<string, unknown>).transfer_status) ??
@@ -1423,7 +1421,7 @@ export function WarehouseModule() {
               <tbody>
                 {rows.map((row) => (
                   <tr key={row.id}>
-                    <td className="mono">{row.transfer_code ?? row.transfer_id ?? row.id}</td>
+                    <td className="mono">{row.transfer_code ?? row.id}</td>
                     <td className="mono">{row.received_count ?? 0}</td>
                     <td className="mono">{row.variance_count ?? 0}</td>
                   </tr>
@@ -1575,7 +1573,7 @@ export function WarehouseModule() {
         ...progressResult,
       }, {
         warehouse_transfer_id: transfer.id,
-        transfer_code: refreshedTransfer?.transfer_code ?? transfer.transfer_code ?? transfer.transfer_id ?? transfer.id,
+        transfer_code: refreshedTransfer?.transfer_code ?? transfer.transfer_code ?? transfer.id,
         transfer_status: refreshedTransfer?.status ?? transfer.status,
         workflow_run_id: workflowRunId,
         workflow_status: readbackString(progressResult.status) ?? readbackString(progressResult.workflow_status),
@@ -1631,7 +1629,7 @@ export function WarehouseModule() {
     const canScanArrival = entry.status === 'in_transit' && Boolean(activeReceiveTask);
     const canReconcile = entry.status === 'received' && Boolean(activeReconcileTask);
     drawer.open({
-      title: `${entry.transfer_code ?? entry.transfer_id ?? entry.id} · ${entry.from_branch_id ?? entry.origin_hub ?? '—'} → ${entry.to_branch_id ?? entry.destination_hub ?? '—'}`,
+      title: `${entry.transfer_code ?? entry.id} · ${entry.from_branch_id ?? '—'} → ${entry.to_branch_id ?? '—'}`,
       size: 'lg',
       onClose: () => setOpenTransferId(null),
       body: (
@@ -1707,7 +1705,7 @@ export function WarehouseModule() {
                         {warehouseTaskLabel(task)}
                       </div>
                       <div style={{ color: 'var(--ink-3)', fontSize: '11px' }}>
-                        {`${task.task_id ?? task.id} · ${task.status}`}
+                        {`${task.reference ?? task.task_id ?? task.id} · ${task.status}`}
                       </div>
                     </div>
                     <Button
@@ -1817,7 +1815,7 @@ export function WarehouseModule() {
                         {warehouseTaskLabel(task)}
                       </div>
                       <div style={{ color: 'var(--ink-3)', fontSize: '11px' }}>
-                        {fill(t('platformWarehouse.warehouseModule.scan'), { value: String(task.task_id ?? task.id), status: String(task.status), value2: String(scanCorrectionTaskOriginalScanId(task) ?? 'pending') })}
+                        {fill(t('platformWarehouse.warehouseModule.scan'), { value: String(task.reference ?? task.task_id ?? task.id), status: String(task.status), value2: String(scanCorrectionTaskOriginalScanId(task) ?? 'pending') })}
                       </div>
                       {readbackString(correction.correction_reason) ? (
                         <div style={{ color: 'var(--ink-3)', fontSize: '11px' }}>
@@ -1926,7 +1924,6 @@ export function WarehouseModule() {
     const transfer = transfers.find(
       (row) =>
         row.id === transferFocus ||
-        row.transfer_id === transferFocus ||
         row.transfer_code === transferFocus,
     );
     if (!transfer) return;
@@ -2035,7 +2032,7 @@ export function WarehouseModule() {
                     >
                       <div className="kanban__card-head">
                         <span className="kanban__card-id mono">
-                          {entry.transfer_code ?? entry.transfer_id ?? entry.id}
+                          {entry.transfer_code ?? entry.id}
                         </span>
                         {entry.variance_flag ? (
                           <Chip
@@ -2054,7 +2051,7 @@ export function WarehouseModule() {
                         ) : null}
                       </div>
                       <div style={{ fontWeight: 500, fontSize: '11.5px' }}>
-                        {`${entry.from_branch_id ?? entry.origin_hub ?? '—'} → ${entry.to_branch_id ?? entry.destination_hub ?? '—'}`}
+                        {`${entry.from_branch_id ?? '—'} → ${entry.to_branch_id ?? '—'}`}
                       </div>
                       <div className="kanban__card-meta mono">
                         {fill(t('platformWarehouse.warehouseModule.items'), { received_count: String(entry.received_count), item_count: String(entry.item_count) })}
@@ -2081,6 +2078,7 @@ export function WarehouseModule() {
           columns={transferTableColumns}
           rows={transfers}
           viewKey="warehouse_transfers"
+          legacyColumnKeyMap={WAREHOUSE_TRANSFER_LEGACY_COLUMN_KEYS}
           entityKind="warehouse_transfers"
           onRowClick={openTransferDrawer}
           getRowClass={(r) => (r.variance_flag ? 'is-risk' : undefined)}

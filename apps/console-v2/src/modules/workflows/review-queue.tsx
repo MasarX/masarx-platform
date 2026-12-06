@@ -75,7 +75,8 @@ type SortMode = 'sla_due' | 'priority' | 'created';
 //                                    per supabase/migrations/202601212300_tasks_ssot_core.sql:377)
 interface Task extends Record<string, unknown> {
   id: string;                             // SSOT: tasks.id
-  task_id: string;                        // SSOT: display alias (FE-fabricated TSK-* code; tests + filter chips)
+  reference?: string | null;              // SSOT: api.tasks_controls_v1.reference
+  task_id?: string;
   task_type: string;                      // SSOT: tasks.task_type_id (FK to task_types); registry projection deferred — extend ui_read_registry.tasks for task_type_key
   task_type_key?: string;                 // SSOT: api.tasks task_type_key projection
   status: string;                         // SSOT: tasks.status
@@ -988,6 +989,10 @@ export function ReviewQueueModule() {
     });
   }
 
+  function taskDisplayRef(task: Pick<Task, 'id' | 'reference' | 'task_id'>): string {
+    return stringFromUnknown(task.reference) || stringFromUnknown(task.task_id) || task.id;
+  }
+
   function recordTaskActionReadback(args: {
     kind: string;
     task: Task;
@@ -1012,7 +1017,7 @@ export function ReviewQueueModule() {
     setTaskActionReadback({
       kind: args.kind,
       taskId: args.task.id,
-      taskDisplayId: stringFromUnknown(args.task.task_id) || args.task.id,
+      taskDisplayId: taskDisplayRef(args.task),
       taskEventId: args.taskEventId ?? null,
       expectedAssignedTo: args.expectedAssignedTo,
       expectedStatus: args.expectedStatus,
@@ -1065,7 +1070,7 @@ export function ReviewQueueModule() {
           taskEventId: taskEventIdFromReadback(assigned),
           expectedAssignedTo: me,
         });
-        pushToast(fill(t('workflowReviewQueue.reviewQueueModule.claimed'), { task_id: String(taskRow.task_id) }), 'good');
+        pushToast(fill(t('workflowReviewQueue.reviewQueueModule.claimed'), { task_id: taskDisplayRef(taskRow) }), 'good');
       } catch (err) {
         pushToast(t('workflowReviewQueue.reviewQueueModule.taskClaimCouldNot'), 'danger');
         return;
@@ -1366,7 +1371,7 @@ export function ReviewQueueModule() {
           expectedSnoozeUntil: snooze_until,
           confirmedSnoozeUntil: snooze_until,
         });
-        pushToast(fill(t('workflowReviewQueue.reviewQueueModule.snoozedFor'), { task_id: String(taskRow.task_id), durationKey: String(durationKey) }), 'info');
+        pushToast(fill(t('workflowReviewQueue.reviewQueueModule.snoozedFor'), { task_id: taskDisplayRef(taskRow), durationKey: String(durationKey) }), 'info');
       } catch (err) {
         pushToast(t('workflowReviewQueue.reviewQueueModule.taskSnoozeCouldNot'), 'danger');
       }
@@ -1395,7 +1400,7 @@ export function ReviewQueueModule() {
           taskEventId: taskEventIdFromReadback(transitioned),
           expectedStatus: nextStatus,
         });
-        pushToast(fill(t('workflowReviewQueue.reviewQueueModule.escalated'), { task_id: String(taskRow.task_id) }), 'warn');
+        pushToast(fill(t('workflowReviewQueue.reviewQueueModule.escalated'), { task_id: taskDisplayRef(taskRow) }), 'warn');
       } catch (err) {
         pushToast(t('workflowReviewQueue.reviewQueueModule.taskEscalationCouldNot'), 'danger');
       }
@@ -1468,7 +1473,7 @@ export function ReviewQueueModule() {
                   expectedAssignedTo: pickedId,
                 });
                 modal.close();
-                pushToast(fill(t('workflowReviewQueue.reviewQueueModule.assignedTo'), { task_id: String(taskRow.task_id), pickedId: String(pickedId) }), 'good');
+                pushToast(fill(t('workflowReviewQueue.reviewQueueModule.assignedTo'), { task_id: taskDisplayRef(taskRow), pickedId: String(pickedId) }), 'good');
               } catch (err) {
                 pushToast(t('workflowReviewQueue.reviewQueueModule.taskAssignmentCouldNot'), 'danger');
               }
@@ -1801,7 +1806,7 @@ export function ReviewQueueModule() {
             onPick: () => window.open(`/workflows/review-queue?focus=${encodeURIComponent(taskRow.id)}`, '_blank'),
     });
     modal.open({
-      title: taskRow.task_id,
+      title: taskDisplayRef(taskRow),
       body: (
         <div style={{ display: 'flex', flexDirection: 'column' }}>
           {acts.map((a) => (
@@ -2130,8 +2135,8 @@ export function ReviewQueueModule() {
 
   // Decision evidence chip target — prefer the explicit workflow_run_id
   // (canonical FK once `tasks.workflow_run_id` is wired) and fall back to the
-  // task_id so the link is always meaningful.
-  const evidenceFocusId = item ? (item.workflow_run_id ?? item.task_id ?? item.id) : null;
+  // canonical task reference / id so the link is always meaningful.
+  const evidenceFocusId = item ? (item.workflow_run_id ?? taskDisplayRef(item)) : null;
   const activeAuditCorrelationIds = item ? taskAuditCorrelationIds(item, linkedRun) : new Set<string>();
   const activeAuditRows = item
     ? auditChanges
@@ -2292,7 +2297,7 @@ export function ReviewQueueModule() {
                       key={task.id}
                       role="listitem"
                       aria-current={isActive ? 'true' : undefined}
-                      aria-label={fill(t('workflowReviewQueue.reviewQueueModule.task2'), { value: String(task.task_id ?? task.id), value2: String(taskSubject(task)) })}
+                      aria-label={fill(t('workflowReviewQueue.reviewQueueModule.task2'), { value: taskDisplayRef(task), value2: String(taskSubject(task)) })}
                       tabIndex={0}
                       className={`wf-rq-row ${isActive ? 'is-active' : ''} ${isSelected ? 'is-selected' : ''} ${lookupRow('task_status', task.status)?.metadata?.is_terminal === true ? 'is-completed' : ''}`}
                       onClick={(e) => {
@@ -2324,7 +2329,7 @@ export function ReviewQueueModule() {
                       <input
                         type="checkbox"
                         className="wf-rq-row__check"
-                        aria-label={fill(t('workflowReviewQueue.reviewQueueModule.selectTask'), { value: String(task.task_id ?? task.id) })}
+                        aria-label={fill(t('workflowReviewQueue.reviewQueueModule.selectTask'), { value: taskDisplayRef(task) })}
                         checked={isSelected}
                         onClick={(e) => e.stopPropagation()}
                         onChange={() => {
@@ -2343,7 +2348,7 @@ export function ReviewQueueModule() {
                             className="mono"
                             style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}
                           >
-                            {task.task_id}
+                            {taskDisplayRef(task)}
                           </span>
                           {(() => {
                             // W34c — task_type chip tone resolves from canonical
@@ -2411,7 +2416,7 @@ export function ReviewQueueModule() {
                       color: 'var(--ink-3)',
                     }}
                   >
-                    <span className="mono">{item.task_id}</span>
+                    <span className="mono">{taskDisplayRef(item)}</span>
                     <span>·</span>
                     <span>{taskTypeLabel(item)}</span>
                   </div>

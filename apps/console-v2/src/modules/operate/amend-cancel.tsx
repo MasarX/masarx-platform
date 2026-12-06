@@ -7,7 +7,7 @@
 // CLAIM C hardening sweep:
 //   • replaced SEED_QUEUE const with useTasks({task_type:'shipment_amend_review'})
 //     so the queue reflects real backed customer/sender amend requests
-//     (e.g. seeded TSK-3001 in domain-tasks.js)
+//     (e.g. seeded tsk_3001 in domain-tasks.js)
 //   • Pre-flight policy now calls resolveSettings('shipment_operation_policy')
 //     instead of toasting hardcoded values
 //   • drawer dry-run renders the live diff from the RPC response (NOT a
@@ -47,9 +47,14 @@ interface AmendRequestMetadata {
 // Wave 6 schema-drift remediation (OPERATIONS Section 6):
 // AmendTaskRow annotated against canonical `public.tasks`.
 // See __audit__/SCHEMA-DRIFT/OPERATIONS.md §6 (mirrors §4 TaskRow).
+const AMEND_QUEUE_LEGACY_COLUMN_KEYS: Record<string, string> = {
+  task_id: 'id',
+};
+
 export interface AmendTaskRow extends Record<string, unknown> {
   id: string;                       // SSOT: tasks.id
-  task_id: string;                  // SSOT: REMOVE — alias of `id` (W7 cascade)
+  reference?: string | null;        // SSOT: api.tasks_controls_v1.reference
+  task_id?: string;
   task_type: string;                // SSOT: tasks.task_type_id (FK; registry projection NOT yet exposing task_type_key — paired registry task deferred)
   subject?: string;                 // SSOT: REMOVE — not a column; resolve via metadata.subject
   shipment_id?: string;             // SSOT: tasks.resource_id (when resource_type='shipment') — RENAME deferred W7
@@ -93,8 +98,6 @@ function displayReferenceValue(raw: unknown): string {
   if (!value) return '—';
   const shipment = value.match(/^shp[_-](.+)$/i);
   if (shipment) return `SHP-${shipment[1]}`;
-  const task = value.match(/^tsk[_-](.+)$/i);
-  if (task) return `TSK-${task[1]}`;
   const compact = value.length > 14 ? `${value.slice(0, 8)}...${value.slice(-4)}` : value;
   return compact;
 }
@@ -259,7 +262,12 @@ export function AmendCancelModule() {
 
   const columns: Array<DataTableColumn<AmendTaskRow>> = useMemo(
     () => [
-      { key: 'task_id', label: t('amendCancel.columns.task'), sortable: true, render: compactReference },
+      {
+        key: 'id',
+        label: t('amendCancel.columns.task'),
+        sortable: true,
+        render: (raw: unknown, row: AmendTaskRow) => compactReference(row.reference ?? row.task_id ?? raw),
+      },
       { key: 'shipment_id', label: t('amendCancel.columns.shipment'), sortable: true, filterable: true, render: compactReference },
       {
         key: 'op',
@@ -292,7 +300,7 @@ export function AmendCancelModule() {
 
   function openAmendDrawer(row: AmendTaskRow) {
     drawer.open({
-      title: `${compactReferenceText(row.task_id)} · ${compactReferenceText(row.shipment_id)}`,
+      title: `${compactReferenceText(row.reference ?? row.task_id ?? row.id)} · ${compactReferenceText(row.shipment_id)}`,
       size: 'lg',
       body: <AmendDrawerBody task={row} />,
       footer: <AmendDrawerFooter task={row} />,
@@ -536,6 +544,7 @@ export function AmendCancelModule() {
           columns={columns}
           rows={queue}
           viewKey="amend_cancel_queue"
+          legacyColumnKeyMap={AMEND_QUEUE_LEGACY_COLUMN_KEYS}
           entityKind="amend_request"
           onRowClick={openAmendDrawer}
           rowDeepLink={(r) => `/operate/amend-cancel?focus=${encodeURIComponent(r.id)}`}

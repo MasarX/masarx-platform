@@ -209,7 +209,7 @@ export const ui_read_registry = {
     capability_read: 'tasks.read',
     capability_write: 'tasks.write',
     columns: [
-      { key: 'task_id', label: 'Task', mono: true },
+      { key: 'id', label: 'Task', mono: true },
       { key: 'task_type', label: 'Type', filterable: true, lookup: 'task_type' },
       { key: 'subject', label: 'Subject' },
       { key: 'assigned_to', label: 'Assignee' },
@@ -437,9 +437,9 @@ export const ui_read_registry = {
     id_column: 'id',
     capability_read: 'warehouse.read',
     columns: [
-      { key: 'transfer_id', label: 'Transfer', mono: true },
-      { key: 'origin_hub', label: 'Origin' },
-      { key: 'destination_hub', label: 'Destination' },
+      { key: 'transfer_code', label: 'Transfer', mono: true },
+      { key: 'from_branch_id', label: 'Origin', mono: true },
+      { key: 'to_branch_id', label: 'Destination', mono: true },
       { key: 'item_count', label: 'Items', align: 'right' },
       { key: 'received_count', label: 'Received', align: 'right' },
       { key: 'status', label: 'Status', lookup: 'warehouse_transfer_status' },
