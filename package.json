@@ -128,6 +128,7 @@
     "test:e2e:fieldops": "playwright test -c playwright.fieldops.config.ts",
     "test:e2e:fieldops-mobile": "playwright test -c tests/e2e/fieldops-mobile/playwright.config.ts",
     "test:e2e:landing": "playwright test -c playwright.landing.config.ts",
+    "verify:app": "node scripts/tests/verify-app.js",
     "storybook": "storybook dev -p 6006",
     "storybook:build": "storybook build",
     "ci:install:landing": "npm ci --workspace @masarx/landing-build --include-workspace-root=false --ignore-scripts --no-audit --no-fund",
