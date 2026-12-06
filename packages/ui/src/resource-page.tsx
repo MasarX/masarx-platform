@@ -1166,6 +1166,7 @@ export async function ResourcePage({
             ) : (
               <ResourceDetail
                 appBasePath={appBasePath}
+                locale={locale}
                 title={detailTitle}
                 data={detail}
                 emptyMessage={detailError ?? t("detail.notFound")}
