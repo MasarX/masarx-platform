@@ -6689,7 +6689,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 });
             }}
           />
-        ) : activeTabId === "mobile-pod" ? (
+        ) : activeTabId === "mobile-pod" && !isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState)) ? (
           <MobileV2StopDetailStateView
             theme={ctx.theme}
             locale={ctx.locale}
@@ -6794,7 +6794,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             }}
           />
           </MobileV2StopDetailStateView>
-        ) : activeTabId === "mobile-stop" ? (
+        ) : activeTabId === "mobile-stop" || activeTabId === "mobile-pod" ? (
           <MobileV2StopDetailStateView
             theme={ctx.theme}
             locale={ctx.locale}
@@ -6903,7 +6903,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             // #983: proof capture is the fallback only after the policy is known
             scanPolicyNotice={scanPolicyNotice}
             onScanParcel={stopScanTarget === "unavailable" ? undefined : () => {
-              if (isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState))) return;
               if (stopScanTarget === "scan_sheet") {
                 setPodFailSheetOpen(false);
                 setStopScanStatus(null);
@@ -6932,7 +6931,6 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 : undefined
             }
             onProofPress={() => {
-              if (isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState))) return;
               setPodFailSheetOpen(false);
               setActiveTabId("mobile-pod");
             }}
