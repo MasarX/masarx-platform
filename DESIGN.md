@@ -106,6 +106,10 @@ The landing build prepends the shared `--ui-*` declarations from `packages/ui/sr
 | Motion and stacking | `--dur-fast`, `--dur` and `--dur-slow` are 130/220/420ms with `cubic-bezier(0.2, 0.8, 0.2, 1)`. Floating CTA/mobile menu/header/map overlay/skip link use z-index 40/49/50/80/999. Map confirmation and expansion controls use 1200 within the map UI. | `docs/marketing/landing-v2/app.css` |
 | Breakpoints | Marketing uses max-width 768px and 560px. Public tracking adds max-width 1100px and 720px. | `docs/marketing/landing-v2/app.css` |
 
+### FieldOps V2
+
+`MOBILE_V2_DIMENSIONS` (`cameraPanelMinHeight` 160 px, `cameraPanelMaxHeight` 320 px) and `MOBILE_V2_CAMERA_PANEL_SHEET_HEIGHT_FRACTION` (0.4) size the stop parcel scan camera panel from the bottom sheet's default height fraction (`MOBILE_V2_BOTTOM_SHEET_DEFAULT_HEIGHT_FRACTION` 0.82) so the viewfinder scales across small and large screens without clipping sheet controls. `apps/fieldops/src/mobile-v2-themes.ts`, `apps/fieldops/src/mobile-v2-bottom-sheet-layering.ts`, `apps/fieldops/src/mobile-v2-stop-parcel-scan-sheet.tsx`
+
 ## 3. Theming
 
 | Surface | Choice, persistence and application |

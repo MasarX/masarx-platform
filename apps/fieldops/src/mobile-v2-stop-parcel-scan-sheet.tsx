@@ -5,7 +5,7 @@
 // `status`.
 
 import * as React from "react";
-import { Linking, Pressable, Text, TextInput, View } from "react-native";
+import { Linking, Pressable, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
 import { StatusText } from "./mobile-status-announcement";
@@ -19,9 +19,12 @@ import {
   resolveEffectiveScanInputMode,
 } from "./mobile-shell-scan-input";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { MOBILE_V2_BOTTOM_SHEET_DEFAULT_HEIGHT_FRACTION } from "./mobile-v2-bottom-sheet-layering";
 import type { MobileV2StopScanReason } from "./mobile-v2-stop-parcel-scan";
 import { FxButton, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import {
+  MOBILE_V2_CAMERA_PANEL_SHEET_HEIGHT_FRACTION,
+  MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_RADII,
@@ -34,6 +37,24 @@ import {
 const CAMERA_REPEAT_MS = 1200;
 // WCAG 2.2 target size; the design system's minimum touch target.
 const MIN_TARGET = 44;
+
+/**
+ * #1115: size the parcel scan camera panel from the bottom sheet's layout
+ * fraction and the V2 camera-panel dimension tokens rather than a fixed height.
+ */
+export function resolveMobileV2StopScanCameraPanelHeight(windowHeight: number): number {
+  const min = MOBILE_V2_DIMENSIONS.cameraPanelMinHeight;
+  const max = MOBILE_V2_DIMENSIONS.cameraPanelMaxHeight;
+  if (!Number.isFinite(windowHeight) || windowHeight <= 0) {
+    return min;
+  }
+  const target = Math.round(
+    windowHeight *
+      MOBILE_V2_BOTTOM_SHEET_DEFAULT_HEIGHT_FRACTION *
+      MOBILE_V2_CAMERA_PANEL_SHEET_HEIGHT_FRACTION,
+  );
+  return Math.min(max, Math.max(min, target));
+}
 
 export interface MobileV2StopParcelScanStatus {
   readonly tone: "info" | "success" | "error";
@@ -65,6 +86,8 @@ export function MobileV2StopParcelScanSheet(
   props: MobileV2StopParcelScanSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const { height: windowHeight } = useWindowDimensions();
+  const cameraPanelHeight = resolveMobileV2StopScanCameraPanelHeight(windowHeight);
   const strings = getStrings(resolveLocaleCode(props.locale));
   const copy = strings.stopScan;
   const [pickedMode, setPickedMode] = React.useState<MobileScanEntryMode | null>(props.initialMode ?? null);
@@ -188,7 +211,10 @@ export function MobileV2StopParcelScanSheet(
           permission?.granted === true ? (
             <FxCol gap={MOBILE_V2_SPACING.md}>
               <Text style={textStyle}>{copy.cameraHint}</Text>
-              <View style={{ height: 220, borderRadius: MOBILE_V2_RADII.input, overflow: "hidden" }}>
+              <View
+                testID="mobile-v2-stop-scan-camera-panel"
+                style={{ height: cameraPanelHeight, borderRadius: MOBILE_V2_RADII.input, overflow: "hidden" }}
+              >
                 <CameraView
                   style={{ flex: 1 }}
                   facing="back"
