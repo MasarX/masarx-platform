@@ -173,6 +173,8 @@ describe('release admission behavior', () => {
   const scheduled = { ...mergeGroup, event: 'schedule', head_branch: 'main' };
   const dispatched = { ...scheduled, event: 'workflow_dispatch' };
   const scanned = { ...success, name: 'code-scanning-gate' };
+  const newerPublicSuccess = { ...newerFailure, conclusion: 'success' };
+  const rerunScanned = { ...scanned, id: 3, check_suite: { id: 13 } };
   testJq.each([
     ['pull-request-only success', [pullRequest], [{ ...newerFailure, conclusion: 'success' }], false],
     ['merge-group success for a different SHA', [differentSha], [{ ...success, head_sha: differentSha.head_sha }], false],
@@ -195,6 +197,17 @@ describe('release admission behavior', () => {
     ['successful scanning check from a different suite', [], [], false, [scheduled], [{ ...scanned, check_suite: { id: 12 } }]],
     ['newer Tier 3 failure over eligible public CI', [mergeGroup], [success], false,
       [{ ...scheduled, check_suite_id: 12 }], [{ ...newerFailure, name: scanned.name }]],
+    ['older Tier 3 failure alongside newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
+      [newerPublicSuccess], false, [scheduled], [{ ...scanned, conclusion: 'failure' }]],
+    ['older skipped Tier 3 scan alongside newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
+      [newerPublicSuccess], false, [scheduled], [{ ...scanned, conclusion: 'skipped' }]],
+    ['older incomplete Tier 3 scan alongside newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
+      [newerPublicSuccess], false, [scheduled], [{ ...scanned, status: 'in_progress', conclusion: null }]],
+    ['successful Tier 3 rerun after a failed scan and newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
+      [newerPublicSuccess], true, [scheduled, { ...dispatched, check_suite_id: 13 }],
+      [{ ...scanned, conclusion: 'failure' }, rerunScanned]],
+    ['newer public CI failure after a successful Tier 3 scan', [{ ...dispatched, check_suite_id: 12 }],
+      [newerFailure], false, [scheduled], [scanned]],
     ['merge-group success on a different queue', [{ ...mergeGroup, head_branch: 'gh-readonly-queue/dev/pr-1-fixture' }], [success], false],
     ['merge-group success with a missing queue', [{ ...mergeGroup, head_branch: null }], [success], false],
     ['push to a different branch', [{ ...mergeGroup, event: 'push', head_branch: 'dev' }], [success], false],

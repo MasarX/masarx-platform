@@ -213,6 +213,17 @@ function matchesAdmissionEvent(workflow, event) {
   return event !== 'merge_group' || !types || types.includes('checks_requested');
 }
 
+function workflowRunFollows(workflow, sourceNames, event) {
+  return workflow.on.workflow_run?.workflows?.some(name => sourceNames.has(name))
+    && Object.values(workflow.jobs).some(job => {
+      const condition = conditionText(job.if);
+      const single = /^github\.event\.workflow_run\.event == '([a-z_]+)' &&/.exec(condition);
+      if (single) return single[1] === event;
+      const list = /^contains\(fromJSON\('([^']+)'\), github\.event\.workflow_run\.event\) &&/.exec(condition);
+      return !list || JSON.parse(list[1]).includes(event);
+    });
+}
+
 const workflowPath = name => `./.github/workflows/${name}.yml`;
 const buildWorkflow = workflowPath('public-ci');
 const mainPushWorkflows = {
@@ -237,7 +248,10 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   if (Object.hasOwn(reserveWorkflows, devImagePublisher)) {
     reserve[devImagePublisher] = width(reserveWorkflows, devImagePublisher, 'push');
   }
-  if (Object.hasOwn(reserve, workflowPath('deploy'))) {
+  const legacyDeploy = workflowPath('deploy');
+  if (Object.hasOwn(reserve, legacyDeploy)
+      && workflowRunFollows(workflowAt(reserveWorkflows, deployFailureWorkflow),
+        new Set([workflowAt(reserveWorkflows, legacyDeploy).name]), 'push')) {
     reserve[deployFailureWorkflow] = width(reserveWorkflows, deployFailureWorkflow, 'workflow_run');
   }
   const mergeGroupWorkflows = Object.fromEntries(Object.entries(reserveWorkflows)
@@ -259,12 +273,8 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   if (!selected.length) throw new Error('No workflow matches the requested event');
 
   const downstreamNames = new Set(selected.map(([, workflow]) => workflow.name));
-  const downstream = Object.entries(workflows).filter(([, workflow]) =>
-    workflow.on.workflow_run?.workflows?.some(name => downstreamNames.has(name))
-      && Object.values(workflow.jobs).some(job => {
-        const sourceEvent = /^github\.event\.workflow_run\.event == '([a-z_]+)' &&/.exec(String(job.if ?? '').trim());
-        return !sourceEvent || sourceEvent[1] === event;
-      }));
+  const downstream = Object.entries(workflows)
+    .filter(([, workflow]) => workflowRunFollows(workflow, downstreamNames, event));
   const planned = selected.reduce((total, [path]) => total + width(workflows, path, event), 0)
     + downstream.reduce((total, [path]) => total + width(workflows, path, 'workflow_run'), 0);
   return { planned, reserve, mergeGroup, downstream: downstream.map(([path]) => path) };

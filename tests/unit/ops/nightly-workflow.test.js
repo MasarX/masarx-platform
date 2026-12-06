@@ -197,6 +197,29 @@ test.each([[false, '/issues'], [true, '/issues/90/comments']])('publishes a boun
   expect(result.stdout.includes('labels[]=bug')).toBe(!exists);
 });
 
+test('leaves scheduled promotion-only failures to the DEV reporter', () => {
+  const result = reportScheduledFailure('.github/workflows/nightly.yml', { jobs: [
+    { name: 'code-scanning-gate', conclusion: 'success' },
+    { name: 'promote-dev / database', conclusion: 'failure' },
+    { name: 'promote-dev / dev-health', conclusion: 'skipped' },
+  ] }, []);
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe('');
+});
+
+test('records scheduled Tier 3 prerequisite failures in the QA Bug', () => {
+  const result = reportScheduledFailure('.github/workflows/nightly.yml', { jobs: [
+    { name: 'code-scanning-gate', conclusion: 'failure' },
+    { name: 'promote-dev / database', conclusion: 'skipped' },
+  ] }, []);
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('Owner: MasarX QA');
+  expect(result.stdout).toContain('`code-scanning-gate` (failure)');
+  expect(result.stdout).not.toContain('promote-dev');
+});
+
 test.each([
   ['nightly', 'the jobs read fails', 'Nightly full suite failed', '<!-- masarx-nightly-full-suite-failure -->', undefined],
   ['renderer-upgrade-rehearsal', 'the jobs read fails', 'Renderer upgrade rehearsal failed',

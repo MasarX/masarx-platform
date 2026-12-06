@@ -1,24 +1,25 @@
 const main = 'refs/heads/main';
 const pageSize = 100;
 const maxPages = 100;
+const categories = ['/language:javascript-typescript', '/language:actions'];
 
 async function countOpenAlerts(env, fetchRequest = fetch) {
-  const { GITHUB_REF: ref, GITHUB_REPOSITORY: repo, GH_TOKEN: token } = env;
+  const { GITHUB_REF: ref, GITHUB_REPOSITORY: repo, GH_TOKEN: token, GITHUB_SHA: sha, EXPECTED_SHA: expectedSha } = env;
   const repository = repo?.match(/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/);
   if (ref !== main || !repo || repository?.[0] !== repo || ['.', '..'].includes(repo.split('/')[1])) {
     throw new Error('Code scanning requires a valid GitHub repository and refs/heads/main');
   }
   if (!token || /[^\x21-\x7e]/.test(token)) throw new Error('Code scanning requires a GitHub token.');
-  if (env.EXPECTED_SHA && (!/^[0-9a-f]{40}$/.test(env.GITHUB_SHA) || env.EXPECTED_SHA !== env.GITHUB_SHA)) {
+  if (typeof sha !== 'string' || !/^[0-9a-f]{40}$/.test(sha)) {
+    throw new Error('Code scanning requires a valid GITHUB_SHA.');
+  }
+  if (expectedSha && expectedSha !== sha) {
     throw new Error('Expected SHA must match the tested main commit.');
   }
 
-  const url = new URL(`https://api.github.com/repos/${repo}/code-scanning/alerts`);
-  url.search = new URLSearchParams({ state: 'open', ref: main, per_page: pageSize });
-  const counts = { critical: 0, high: 0, medium: 0, low: 0, warning: 0, note: 0 };
-
-  for (let page = 1; page <= maxPages; page++) {
-    url.searchParams.set('page', String(page));
+  async function readCodeScanning(resource, parameters) {
+    const url = new URL(`https://api.github.com/repos/${repo}/code-scanning/${resource}`);
+    url.search = new URLSearchParams({ ref: main, per_page: pageSize, ...parameters });
     const response = await fetchRequest(url.href, {
       headers: {
         Accept: 'application/vnd.github+json',
@@ -30,7 +31,31 @@ async function countOpenAlerts(env, fetchRequest = fetch) {
     }).catch(() => { throw new Error('Could not connect to the GitHub code-scanning API.'); });
     if (!response.ok) throw new Error(`Code-scanning API returned HTTP ${response.status}.`);
 
-    const alerts = await response.json().catch(() => { throw new Error('Code-scanning API returned invalid JSON.'); });
+    return response.json().catch(() => { throw new Error('Code-scanning API returned invalid JSON.'); });
+  }
+
+  async function readAnalysisIds() {
+    const analyses = await readCodeScanning('analyses');
+    if (!Array.isArray(analyses) || analyses.length > pageSize) {
+      throw new Error('Code-scanning API returned an invalid analysis list.');
+    }
+    // GitHub lists analyses most recent first. Require both categories on the first page.
+    return categories.map(category => {
+      const latest = analyses.find(analysis => analysis?.tool?.name === 'CodeQL' && analysis.category === category);
+      if (!latest || latest.ref !== main || !Number.isSafeInteger(latest.id) || latest.id <= 0) {
+        throw new Error(`Missing valid CodeQL analysis for ${category} on ${main}`);
+      }
+      if (latest.commit_sha !== sha) {
+        throw new Error(`Latest CodeQL analysis for ${category} does not match GITHUB_SHA.`);
+      }
+      return latest.id;
+    });
+  }
+
+  const before = await readAnalysisIds();
+  const counts = { critical: 0, high: 0, medium: 0, low: 0, warning: 0, note: 0 };
+  for (let page = 1; page <= maxPages; page++) {
+    const alerts = await readCodeScanning('alerts', { state: 'open', page });
     if (!Array.isArray(alerts) || alerts.length > pageSize) {
       throw new Error('Code-scanning API returned an invalid alert list.');
     }
@@ -43,7 +68,13 @@ async function countOpenAlerts(env, fetchRequest = fetch) {
       if (alert?.state !== 'open' || !valid) throw new Error('Code-scanning API returned an unclassified open alert.');
       counts[severity]++;
     }
-    if (alerts.length < pageSize) return counts;
+    if (alerts.length < pageSize) {
+      const after = await readAnalysisIds();
+      if (after.some((id, index) => id !== before[index])) {
+        throw new Error('Latest CodeQL analyses changed while reading open alerts.');
+      }
+      return counts;
+    }
   }
   throw new Error('Code-scanning API pagination limit exceeded.');
 }

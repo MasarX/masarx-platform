@@ -104,15 +104,16 @@ test('the DEV Edge startup probe binds to the completed Tier 3 deploy', () => {
   expect(probe.run).toContain('.name == "promote-dev / database"');
 });
 
-test('grants issue writes only to the reporter for a failed, timed-out or cancelled main push of the deploy workflow', () => {
-  expect(reporter.on.workflow_run).toEqual({ workflows: ['Deploy dev'], branches: ['main'], types: ['completed'] });
+test('grants issue writes only to the reporter for failed, timed-out or cancelled scheduled and dispatched Tier 3 runs on main', () => {
+  const nightly = parse(readFileSync(join(workflows, 'nightly.yml'), 'utf8'));
+  expect(reporter.on.workflow_run).toEqual({ workflows: [nightly.name], branches: ['main'], types: ['completed'] });
   expect(reporter.permissions).toEqual({});
   expect(Object.keys(reporter.jobs)).toEqual(['report']);
   expect(reporter.jobs.report.if.trim()).toBe([
-    "github.event.workflow_run.event == 'push'",
+    `contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event.workflow_run.event)`,
     "github.event.workflow_run.head_branch == 'main'",
     'github.event.workflow_run.head_repository.full_name == github.repository',
-    "github.event.workflow_run.path == '.github/workflows/deploy.yml'",
+    "github.event.workflow_run.path == '.github/workflows/nightly.yml'",
     `contains(fromJSON('["failure", "timed_out", "cancelled"]'), github.event.workflow_run.conclusion)`,
   ].join(' && '));
   expect(reporter.jobs.report.permissions).toEqual({ actions: 'read', checks: 'read', issues: 'write' });
@@ -155,79 +156,65 @@ test.each([['[]', '/issues'], ['tracked', '/issues/90/comments']])(
     const issues = existing === 'tracked'
       ? [{ user: { login: 'github-actions[bot]' }, body: marker, number: 90 }]
       : [];
-    const jobs = [{
-      name: 'dev-health',
+    const job = {
+      name: 'promote-dev / dev-health',
       conclusion: 'failure',
       steps: [
         { name: 'Check published surfaces', number: 2, conclusion: 'failure' },
         { name: origin, number: 3, conclusion: 'failure' },
       ],
-    }];
-    const result = runReporter({ conclusion: 'failure', jobs, issues });
+    };
+    const result = runReporter({ conclusion: 'failure', jobs: [job], issues });
     expect(result.stderr).toBe('');
     expect(result.status).toBe(0);
     expect(result.stdout).toContain(`repos/owner/repository${endpoint}\n`);
     expect(result.stdout).toContain('/actions/runs/17/attempts/2');
     expect(result.stdout).toContain('Owner: MasarX Delivery');
+    expect(result.stdout).toContain('- `promote-dev / dev-health`');
     expect(result.stdout).toContain('step 2 (Check published surfaces)');
     expect(result.stdout).toContain('step 3');
     expect(result.stdout).not.toContain(origin);
   },
 );
 
-const cancelledPortal = { id: 34, name: 'portal', conclusion: 'cancelled' };
+const cancelledPortal = { id: 34, name: 'promote-dev / portal', conclusion: 'cancelled' };
+
+const runnerTimeout = {
+  path: '.github', start_line: 1, annotation_level: 'failure',
+  message: 'The job has exceeded the maximum execution time of 3m0s',
+};
 
 test.each([
   {
-    name: 'a failed run even if its job details are missing',
+    name: 'a failed database promotion',
     conclusion: 'failure',
-    jobs: [],
-    details: 'Failure details unavailable in Actions',
+    jobs: [{ name: 'promote-dev / database', conclusion: 'failure' }],
+    details: '- `promote-dev / database` / step unavailable',
   },
   {
-    name: 'a failed run when the jobs API returns HTTP 502',
-    conclusion: 'failure',
-    jobsReadFails: true,
-    details: 'Failure details unavailable in Actions',
-  },
-  {
-    name: 'a timed-out run when the jobs API is unavailable',
+    name: 'a timed-out deployment health check',
     conclusion: 'timed_out',
-    jobsReadFails: true,
-    details: 'Failure details unavailable in Actions',
+    jobs: [{ name: 'promote-dev / dev-health', conclusion: 'timed_out' }],
+    details: '- `promote-dev / dev-health` / step unavailable',
   },
   {
     name: 'a cancelled run with a timed-out job conclusion',
     conclusion: 'cancelled',
-    jobs: [{ name: 'portal', conclusion: 'timed_out' }],
-    details: '- `portal` / step unavailable',
+    jobs: [{ name: 'promote-dev / portal', conclusion: 'timed_out' }],
+    details: '- `promote-dev / portal` / step unavailable',
   },
   {
     name: 'a cancelled run with a runner timeout annotation',
     conclusion: 'cancelled',
     jobs: [cancelledPortal],
-    annotations: [{
-      path: '.github', start_line: 1, annotation_level: 'failure',
-      message: 'The job has exceeded the maximum execution time of 3m0s',
-    }],
-    details: '- `portal` / job timed out',
+    annotations: [runnerTimeout],
+    details: '- `promote-dev / portal` / job timed out',
   },
   {
     name: 'a cancelled run with a failed health job',
     conclusion: 'cancelled',
-    jobs: [cancelledPortal, { name: 'dev-health', conclusion: 'failure' }],
-    details: '- `dev-health` / step unavailable',
-  },
-  {
-    name: 'a cancelled run when the jobs API read fails',
-    conclusion: 'cancelled',
-    jobsReadFails: true,
-    details: 'Cancellation cause unavailable: could not read workflow job conclusions.',
-  },
-  {
-    name: 'a cancelled run when the jobs API omits its jobs list',
-    conclusion: 'cancelled',
-    details: 'Cancellation cause unavailable: could not read workflow job conclusions.',
+    jobs: [cancelledPortal, { name: 'promote-dev / dev-health', conclusion: 'failure' }],
+    details: '- `promote-dev / dev-health` / step unavailable',
   },
   {
     name: 'a cancelled run when the annotations API read fails',
@@ -246,19 +233,19 @@ test.each([
 
 test('reports failed anonymous and signed-in DEV journeys', () => {
   const result = runReporter({ conclusion: 'failure', jobs: [
-    { name: 'e2e-report', conclusion: 'failure',
+    { name: 'promote-dev / e2e-report', conclusion: 'failure',
       steps: [{ name: 'Require scoped DEV preview access', number: 2, conclusion: 'failure' }] },
-    { name: 'signed-in-journeys', conclusion: 'timed_out' },
+    { name: 'promote-dev / signed-in-journeys', conclusion: 'timed_out' },
   ] });
   expect(result.stderr).toBe('');
   expect(result.status).toBe(0);
-  expect(result.stdout).toContain('- `e2e-report` / step 2 (Require scoped DEV preview access)');
-  expect(result.stdout).toContain('- `signed-in-journeys` / step unavailable');
+  expect(result.stdout).toContain('- `promote-dev / e2e-report` / step 2 (Require scoped DEV preview access)');
+  expect(result.stdout).toContain('- `promote-dev / signed-in-journeys` / step unavailable');
 });
 
 test('posts the DEV run and attempt when job formatting fails', () => {
   const result = runReporter({ conclusion: 'failure', jobs: [
-    { name: 'database', conclusion: 'failure', steps: ['invalid-step'] },
+    { name: 'promote-dev / database', conclusion: 'failure', steps: ['invalid-step'] },
   ] });
   expect(result.status).toBe(0);
   expect(result.stdout).toContain('repos/owner/repository/issues\n');
@@ -267,19 +254,41 @@ test('posts the DEV run and attempt when job formatting fails', () => {
   expect(result.stdout).not.toContain('invalid-step');
 });
 
-test('updates the existing deploy Bug when a failed run has no job metadata', () => {
-  const issues = [{ user: { login: 'github-actions[bot]' }, body: '<!-- masarx-dev-deploy-failure -->', number: 1565 }];
-  const result = runReporter({ conclusion: 'failure', jobsReadFails: true, issues });
+test.each([
+  ['failure', 'hosted-ci / ci-gate', []],
+  ['failure', 'Extended local browser and Edge tests', [{ name: 'promote-dev / database', conclusion: 'skipped' }]],
+  ['failure', 'code-scanning-gate', [{ name: 'promote-dev / dev-health', conclusion: 'skipped' }]],
+  ['failure', 'dev-health', []],
+  ['timed_out', 'Extended local browser and Edge tests', [{ name: 'promote-dev / database', conclusion: 'skipped' }]],
+  ['cancelled', 'Extended local browser and Edge tests', [{ name: 'promote-dev / database', conclusion: 'skipped' }]],
+])('files no deploy Bug for a %s Tier 3 prerequisite (%s) before promotion', (conclusion, name, promotionJobs) => {
+  const result = runReporter({
+    conclusion,
+    jobs: [{ id: 78, name, conclusion }, ...promotionJobs],
+    annotations: [runnerTimeout],
+  });
+  expect(result.stderr).toBe('');
   expect(result.status).toBe(0);
-  expect(result.stdout).toContain('repos/owner/repository/issues/1565/comments\n');
-  expect(result.stdout).toContain('/actions/runs/17/attempts/2');
-  expect(result.stdout).toContain('Failure details unavailable in Actions');
+  expect(result.stdout).toBe('');
 });
 
-test('files nothing when a newer deploy only superseded the cancelled run', () => {
+test.each([
+  { conclusion: 'failure', jobsReadFails: true },
+  { conclusion: 'timed_out', jobsReadFails: true },
+  { conclusion: 'cancelled', jobsReadFails: true },
+  { conclusion: 'cancelled' },
+])('fails without writing to the deploy Bug when the affected jobs are unavailable (%j)', run => {
+  const issues = [{ user: { login: 'github-actions[bot]' }, body: '<!-- masarx-dev-deploy-failure -->', number: 1565 }];
+  const result = runReporter({ ...run, issues });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('Could not determine whether DEV promotion failed from the workflow job list.');
+  expect(result.stdout).toBe('');
+});
+
+test('files nothing for a cancelled promotion without a timeout or failed health job', () => {
   const result = runReporter({
     conclusion: 'cancelled',
-    jobs: [cancelledPortal, { name: 'dev-health', conclusion: 'skipped' }],
+    jobs: [cancelledPortal, { name: 'promote-dev / dev-health', conclusion: 'skipped' }],
     annotations: [{
       path: '.github', start_line: 1, annotation_level: 'failure',
       message: 'The operation was canceled.',
