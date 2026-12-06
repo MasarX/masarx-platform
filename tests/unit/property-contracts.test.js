@@ -92,7 +92,7 @@ test.each([
   ['PROPERTY_TEST_RUNS', '10001'],
   ['PROPERTY_TEST_RUNS', '1e3'],
 ])('invalid setting %s=%j fails before generating inputs', (name, value) => {
-  assert.throws(() => readPropertySettings({ [name]: value }), new RegExp(`^${name} must be a decimal integer`));
+  assert.throws(() => readPropertySettings({ [name]: value }), { message: new RegExp(`^${name} must be a decimal integer`) });
 });
 
 test('a failed property reports the replay settings, one-based index and generated input', () => {

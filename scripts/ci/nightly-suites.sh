@@ -167,7 +167,8 @@ mkdir -p ci-reports
 
 property_seed=$((16#${sha:0:8}))
 property_runs=4096
-run_suite "Calendar properties and production contracts (seed $property_seed, $property_runs cases per property)" red '' env \
+printf '[nightly] property settings PROPERTY_TEST_SEED=%s PROPERTY_TEST_RUNS=%s\n' "$property_seed" "$property_runs" | tee -a nightly.log
+run_suite 'Calendar properties and production contracts' red '' env \
   PROPERTY_TEST_SEED="$property_seed" PROPERTY_TEST_RUNS="$property_runs" \
   npm run test:unit -- --runInBand --reporters=default --runTestsByPath \
   tests/unit/ops/nightly-calendar-properties.test.js tests/unit/property-contracts.test.js || :
