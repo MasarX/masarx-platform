@@ -178,3 +178,81 @@ describe("landing build", () => {
     expect(res.stderr).toContain(message);
   });
 });
+
+describe("landing asset minification", () => {
+  const repoRoot = path.resolve(__dirname, "..", "..");
+  const landingPath = path.join("docs", "marketing", "landing-v2");
+  const sharedTokensPath = path.join("packages", "ui", "src", "tokens.css");
+  let fixtureRoot;
+  let outDir;
+
+  beforeEach(() => {
+    fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "landing-minify-"));
+    outDir = path.join(fixtureRoot, "dist");
+    fs.cpSync(path.join(repoRoot, landingPath), path.join(fixtureRoot, landingPath), { recursive: true });
+    fs.mkdirSync(path.join(fixtureRoot, "docs", "marketing", "brand"));
+    fs.mkdirSync(path.join(fixtureRoot, path.dirname(sharedTokensPath)), { recursive: true });
+    fs.copyFileSync(path.join(repoRoot, sharedTokensPath), path.join(fixtureRoot, sharedTokensPath));
+  });
+
+  afterEach(() => {
+    fs.rmSync(fixtureRoot, { recursive: true, force: true });
+  });
+
+  function build() {
+    return spawnSync(
+      process.execPath,
+      [path.join(repoRoot, "scripts", "frontend", "build-landing.js"), "--out", outDir],
+      {
+        cwd: fixtureRoot,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          ENV_FILE: "",
+          DEPLOY_ENV: "",
+          NEXT_PUBLIC_SUPABASE_URL: "",
+          LANDING_SITE_URL: "https://example.com",
+          LANDING_CONTACT_ENDPOINT: "https://example.com/marketing-lead-intake",
+          LANDING_TENANT_SIGNUP_ENDPOINT: "https://example.com/tenant-signup-intake",
+        },
+      }
+    );
+  }
+
+  test("emits minified landing scripts and stylesheet", () => {
+    const assets = [
+      ["app.css", /^app\.[a-f0-9]{8}\.css$/, ".minify-fixture { color: red; }", ".minify-fixture{color:red}"],
+      ["app.js", /^app\.[a-f0-9]{8}\.js$/, "window.minifyFixture = 42;", "window.minifyFixture=42"],
+      ["content.js", /^content\.[a-f0-9]{8}\.js$/, "window.minifyFixture = 42;", "window.minifyFixture=42"],
+    ];
+    for (const [sourceFile, , snippet] of assets) {
+      fs.appendFileSync(
+        path.join(fixtureRoot, landingPath, sourceFile),
+        `\n/* minification fixture comment */\n${snippet}\n`
+      );
+    }
+
+    const result = build();
+    expect({ status: result.status, stderr: result.stderr }).toMatchObject({ status: 0 });
+    const outputFiles = fs.readdirSync(outDir);
+    for (const [, outputPattern, , minifiedSnippet] of assets) {
+      const outputFile = outputFiles.find((file) => outputPattern.test(file));
+      expect(outputFile).toBeDefined();
+      const output = fs.readFileSync(path.join(outDir, outputFile), "utf8");
+      expect(output).toContain(minifiedSnippet);
+      expect(output).not.toContain("minification fixture comment");
+    }
+  });
+
+  test.each(["app.js", "content.js"])("fails the build with the esbuild diagnostic for %s", (sourceFile) => {
+    fs.writeFileSync(path.join(fixtureRoot, landingPath, sourceFile), "const invalid = ;\n");
+
+    const result = build();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Transform failed");
+    expect(result.stderr).toContain(`${sourceFile}:1:`);
+    expect(result.stderr).toContain('ERROR: Unexpected ";"');
+    expect(fs.existsSync(path.join(outDir, "index.html"))).toBe(false);
+  });
+});

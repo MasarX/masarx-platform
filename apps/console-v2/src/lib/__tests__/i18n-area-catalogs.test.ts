@@ -82,9 +82,9 @@ describe('i18n area catalogs', () => {
     vi.resetModules();
     let releaseArabic!: () => void;
     const arabicReady = new Promise<void>((resolve) => { releaseArabic = resolve; });
-    vi.doMock('../seed-raw/i18n/ar.js', async () => {
+    vi.doMock('../seed-raw/i18n/ar', async () => {
       await arabicReady;
-      return vi.importActual('../seed-raw/i18n/ar.js');
+      return vi.importActual('../seed-raw/i18n/ar');
     });
     const loader = await import('../i18n-catalog');
     const loadCatalog = vi.spyOn(loader, 'loadConsoleCatalog');
@@ -128,7 +128,7 @@ describe('i18n area catalogs', () => {
         /change in the order of Hooks|Rendered (?:more|fewer) hooks|error during concurrent rendering/i
       );
     } finally {
-      vi.doUnmock('../seed-raw/i18n/ar.js');
+      vi.doUnmock('../seed-raw/i18n/ar');
       consoleError.mockRestore();
       loadCatalog.mockRestore();
       localStorage.removeItem('console-v2.locale');
