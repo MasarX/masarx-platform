@@ -6,12 +6,25 @@
 // time and a tone-coded status chip (queued / retrying / sent / failed).
 
 import * as React from "react";
-import { ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 
+import {
+  createFieldOpsTimeFormatter,
+  getStrings,
+  resolveLocaleCode,
+  type FieldOpsStrings,
+} from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
-import type { FxChipTone } from "./mobile-v2-primitives-styles";
+import {
+  resolveFxButtonGeometry,
+  resolveFxChipColors,
+  type FxChipTone,
+} from "./mobile-v2-primitives-styles";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
+import { formatMobileV2Number, isolateFieldOpsValue } from "./mobile-v2-ops-helpers";
+import { createFieldOpsText } from "./mobile-v2-text";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_MONO,
@@ -20,6 +33,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2SyncEntryKind =
   | "stop.update"
@@ -51,21 +66,23 @@ export interface MobileV2SyncQueueScreenProps {
   readonly lastSyncMs: number | null;
   readonly onToggleConnectivity?: () => void;
   readonly onFlushNow?: () => void;
+  readonly locale?: string;
+  readonly timeZone?: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
 
 interface KindMeta {
   readonly icon: MobileV2IconName;
-  readonly label: string;
+  readonly labelKey: keyof FieldOpsStrings["outbox"]["writeKinds"];
 }
 
 const KIND_META: Readonly<Record<MobileV2SyncEntryKind, KindMeta>> = Object.freeze({
-  "stop.update": Object.freeze({ icon: "pin", label: "Stop update" }),
-  "pod.commit": Object.freeze({ icon: "check", label: "POD commit" }),
-  "stop.failed": Object.freeze({ icon: "flag", label: "Failed delivery" }),
-  "cash.drop": Object.freeze({ icon: "cash", label: "Cash drop" }),
-  "comm.send": Object.freeze({ icon: "message", label: "Customer message" }),
-  other: Object.freeze({ icon: "doc", label: "Pending write" }),
+  "stop.update": Object.freeze({ icon: "pin", labelKey: "stopUpdate" }),
+  "pod.commit": Object.freeze({ icon: "check", labelKey: "podCommit" }),
+  "stop.failed": Object.freeze({ icon: "flag", labelKey: "stopFailed" }),
+  "cash.drop": Object.freeze({ icon: "cash", labelKey: "cashDrop" }),
+  "comm.send": Object.freeze({ icon: "message", labelKey: "commSend" }),
+  other: Object.freeze({ icon: "doc", labelKey: "other" }),
 });
 
 const STATUS_TONE: Readonly<Record<MobileV2SyncEntryStatus, FxChipTone>> = Object.freeze({
@@ -75,24 +92,53 @@ const STATUS_TONE: Readonly<Record<MobileV2SyncEntryStatus, FxChipTone>> = Objec
   failed: "danger",
 });
 
-function resolveTimeLabel(atMs: number): string {
-  if (!Number.isFinite(atMs)) return "—";
-  try {
-    return new Date(atMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  } catch {
-    return "—";
-  }
-}
+const CONNECTIVITY_META: Readonly<
+  Record<MobileV2SyncConnectivity, { readonly icon: MobileV2IconName; readonly tone: FxChipTone }>
+> = Object.freeze({
+  online: Object.freeze({ icon: "cloud-check", tone: "success" }),
+  syncing: Object.freeze({ icon: "sync", tone: "info" }),
+  offline: Object.freeze({ icon: "wifi-off", tone: "neutral" }),
+});
 
 function resolveKindMeta(kind: MobileV2SyncEntryKind): KindMeta {
   return KIND_META[kind] ?? KIND_META.other;
+}
+
+function resolveConnectivityLabel(
+  connectivity: MobileV2SyncConnectivity,
+  copy: FieldOpsStrings["outbox"],
+): string {
+  return Object.hasOwn(copy.connectivity, connectivity)
+    ? copy.connectivity[connectivity]
+    : copy.connectivity.offline;
+}
+
+function resolveEntryStatusLabel(
+  status: string,
+  copy: FieldOpsStrings["outbox"],
+): string {
+  return Object.hasOwn(copy.entryStatuses, status)
+    ? copy.entryStatuses[status as keyof typeof copy.entryStatuses]
+    : copy.entryStatuses.queued;
 }
 
 export function MobileV2SyncQueueScreen(
   props: MobileV2SyncQueueScreenProps,
 ): React.ReactElement {
   const { theme, queue, connectivity } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).outbox;
+  const timeFormatter = React.useMemo(
+    () => createFieldOpsTimeFormatter(displayLocale, props.timeZone),
+    [displayLocale, props.timeZone],
+  );
   const isOnline = connectivity === "online";
+  const connectivityMeta = CONNECTIVITY_META[connectivity] ?? CONNECTIVITY_META.offline;
+  const connectivityLabel = resolveConnectivityLabel(connectivity, copy);
+  const statusColors = resolveFxChipColors(theme, connectivityMeta.tone);
+  const statusGeom = resolveFxButtonGeometry("sm");
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -109,25 +155,57 @@ export function MobileV2SyncQueueScreen(
 
         {/* Connectivity controls */}
         <FxRow gap={MOBILE_V2_SPACING.lg} align="center">
-          <FxButton
-            theme={theme}
-            variant={isOnline ? "success" : "ghost"}
-            size="sm"
-            icon={isOnline ? "cloud-check" : "wifi-off"}
-            onPress={props.onToggleConnectivity}
-            accessibilityLabel={`Toggle connectivity — currently ${connectivity}`}
-          >
-            {connectivity}
-          </FxButton>
+          {props.onToggleConnectivity !== undefined ? (
+            <FxButton
+              theme={theme}
+              variant={isOnline ? "success" : "ghost"}
+              size="sm"
+              icon={connectivityMeta.icon}
+              onPress={props.onToggleConnectivity}
+              accessibilityLabel={copy.toggleConnectivityA11y.replace("{status}", () => connectivityLabel)}
+            >
+              {connectivityLabel}
+            </FxButton>
+          ) : (
+            <View
+              accessible
+              accessibilityLabel={copy.connectivityStatusA11y.replace("{status}", () => connectivityLabel)}
+              style={{
+                backgroundColor: statusColors.background,
+                borderColor: statusColors.border,
+                borderWidth: 1,
+                borderRadius: statusGeom.borderRadius,
+                height: statusGeom.height,
+                paddingHorizontal: statusGeom.paddingHorizontal,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                columnGap: statusGeom.gap,
+                alignSelf: "flex-start",
+              }}
+            >
+              <FxIcon name={connectivityMeta.icon} size={statusGeom.iconSize} color={statusColors.foreground} />
+              <Text
+                style={{
+                  color: statusColors.foreground,
+                  fontSize: statusGeom.fontSize,
+                  fontFamily: MOBILE_V2_FONT_SANS,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                }}
+              >
+                {connectivityLabel}
+              </Text>
+            </View>
+          )}
           <FxButton
             theme={theme}
             variant="primary"
             size="sm"
             icon="sync"
             onPress={props.onFlushNow}
-            accessibilityLabel="Flush sync queue now"
+            accessibilityLabel={copy.flushNowA11y}
           >
-            Flush now
+            {copy.flushNow}
           </FxButton>
         </FxRow>
 
@@ -155,7 +233,7 @@ export function MobileV2SyncQueueScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                All caught up
+                {copy.emptyTitle}
               </Text>
               <Text
                 style={{
@@ -165,7 +243,7 @@ export function MobileV2SyncQueueScreen(
                   textAlign: "center",
                 }}
               >
-                No pending writes. Local cache and server are in sync.
+                {copy.emptySyncedBody}
               </Text>
             </FxCol>
           </FxCard>
@@ -180,7 +258,17 @@ export function MobileV2SyncQueueScreen(
           >
             {queue.map((entry) => {
               const meta = resolveKindMeta(entry.kind);
-              const tone = STATUS_TONE[entry.status];
+              const tone = STATUS_TONE[entry.status] ?? "neutral";
+              const timeLabel = Number.isFinite(entry.atMs)
+                ? timeFormatter.format(new Date(entry.atMs))
+                : "—";
+              const metaParts = [
+                isolateFieldOpsValue(entry.stopId),
+                isolateFieldOpsValue(timeLabel),
+                ...(entry.retryCount > 0
+                  ? [copy.retryCount.replace("{count}", () => formatMobileV2Number(entry.retryCount, displayLocale))]
+                  : []),
+              ];
               return (
                 <View
                   key={entry.id}
@@ -214,7 +302,7 @@ export function MobileV2SyncQueueScreen(
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      {meta.label}
+                      {copy.writeKinds[meta.labelKey]}
                     </Text>
                     <Text
                       style={{
@@ -223,12 +311,11 @@ export function MobileV2SyncQueueScreen(
                         fontFamily: MOBILE_V2_FONT_MONO,
                       }}
                     >
-                      {entry.stopId} · {resolveTimeLabel(entry.atMs)}
-                      {entry.retryCount > 0 ? ` · retry ${entry.retryCount}` : ""}
+                      {metaParts.join(" · ")}
                     </Text>
                   </FxCol>
                   <FxChip theme={theme} tone={tone} dense>
-                    {entry.status}
+                    {resolveEntryStatusLabel(entry.status, copy)}
                   </FxChip>
                 </View>
               );
