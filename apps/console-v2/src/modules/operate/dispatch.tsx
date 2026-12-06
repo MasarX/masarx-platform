@@ -82,7 +82,7 @@ import {
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useI18n, type Translate } from '@/lib/i18n';
+import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useFmtList, useI18n, type FmtList, type Translate } from '@/lib/i18n';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useEditConflict, useHeldRows } from './live-rows';
 import {
@@ -1242,24 +1242,24 @@ function dispatchReadErrorMessage(reason: unknown, t: Translate = englishT): str
     : t('dispatch.readError');
 }
 
-function dispatchMutationErrorMessage(reason: unknown, fallback: string, t: Translate = englishT): string {
+function dispatchMutationErrorMessage(reason: unknown, fallback: string, t: Translate, fmtList: FmtList): string {
   const message = reason instanceof Error ? reason.message : String(reason ?? '');
-  const departureScanOutMessage = dispatchDepartureScanOutErrorMessage(message, t);
+  const departureScanOutMessage = dispatchDepartureScanOutErrorMessage(message, t, fmtList);
   if (departureScanOutMessage) return departureScanOutMessage;
   return reason instanceof Error && reason.message
     ? reason.message
     : fallback;
 }
 
-function dispatchDepartureScanOutErrorMessage(message: string, t: Translate = englishT): string | null {
+function dispatchDepartureScanOutErrorMessage(message: string, t: Translate, fmtList: FmtList): string | null {
   const missing = dispatchBracketedValues(message, 'missing_route_stop_ids');
   const duplicate = dispatchBracketedValues(message, 'duplicate_route_stop_ids');
   const unexpected = dispatchBracketedValues(message, 'unexpected_barcodes');
   if (!missing.length && !duplicate.length && !unexpected.length) return null;
   const details = [
-    missing.length ? fill(t('dispatch.departureBlocked.missingStops'), { ids: missing.join(', ') }) : null,
-    duplicate.length ? fill(t('dispatch.departureBlocked.duplicateStops'), { ids: duplicate.join(', ') }) : null,
-    unexpected.length ? fill(t('dispatch.departureBlocked.unexpectedBarcodes'), { ids: unexpected.join(', ') }) : null,
+    missing.length ? fill(t('dispatch.departureBlocked.missingStops'), { ids: fmtList(missing) }) : null,
+    duplicate.length ? fill(t('dispatch.departureBlocked.duplicateStops'), { ids: fmtList(duplicate) }) : null,
+    unexpected.length ? fill(t('dispatch.departureBlocked.unexpectedBarcodes'), { ids: fmtList(unexpected) }) : null,
   ].filter(Boolean);
   return fill(t('dispatch.departureBlocked.message'), { details: details.join(t('dispatch.departureBlocked.separator')) });
 }
@@ -1317,6 +1317,7 @@ export function DispatchModule() {
   const fieldId = useId();
   const { t, tCount, fmtCurrency, fmtDateTime, fmtTime, fmtTimeRange } = useI18n();
   const { scope, user } = useIdentity();
+  const fmtList = useFmtList();
   const queryClient = useQueryClient();
   const canRead = useCapability(CAP.ROUTES_READ);
   const canWriteRoutes = useCapability(CAP.ROUTES_WRITE);
@@ -2279,7 +2280,7 @@ export function DispatchModule() {
         'good',
       );
     } catch (err) {
-      pushToast(dispatchMutationErrorMessage(err, t('dispatch.toast.departureFailed'), t), 'danger');
+      pushToast(dispatchMutationErrorMessage(err, t('dispatch.toast.departureFailed'), t, fmtList), 'danger');
     }
   }
 
@@ -2473,7 +2474,7 @@ export function DispatchModule() {
         void refreshDispatchFromCanonical({ throwOnError: false });
       });
     } catch (err) {
-      pushToast(dispatchMutationErrorMessage(err, t('dispatch.toast.driverAssignFailed'), t), 'danger');
+      pushToast(dispatchMutationErrorMessage(err, t('dispatch.toast.driverAssignFailed'), t, fmtList), 'danger');
     }
   }
 

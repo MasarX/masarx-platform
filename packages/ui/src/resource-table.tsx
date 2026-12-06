@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import type { UiReadFilter } from "@masarx/api";
 import { getUiDefaults } from "@masarx/config";
+import { formatUiList } from "./i18n";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { formatResourceSearchValue } from "./resource-utils";
 import {
@@ -1071,7 +1072,7 @@ export function ResourceTable({
         : t("toolbar.directionDesc");
     return `${label} ${directionLabel}`;
   });
-  const sortLabel = sortLabelParts.join(", ");
+  const sortLabel = formatUiList(sortLabelParts);
   const primarySort = sortState[0] ?? null;
   const primarySortLabel = primarySort
     ? columnsByKey.has(primarySort.key)

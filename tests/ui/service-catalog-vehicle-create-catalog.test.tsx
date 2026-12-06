@@ -191,7 +191,9 @@ describe.each(locales)('service catalog and vehicle create copy in $name', ({ lo
     expect(screen.getByText(sc('page.description'))).toBeInTheDocument();
     expect(screen.getByText(sc('page.unavailableTitle'))).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(sc('page.unavailable'));
-    const reads = `${sc('page.reads.registry')}, ${sc('page.reads.serviceLevels')}`;
+    const reads = locale === 'ar'
+      ? `${sc('page.reads.registry')} و${sc('page.reads.serviceLevels')}`
+      : `${sc('page.reads.registry')}, ${sc('page.reads.serviceLevels')}`;
     expect(screen.getByText(sc('page.failedReads').replace('{reads}', reads))).toBeInTheDocument();
     if (locale === 'ar') expectNoEnglish(failed.container);
     failed.unmount();

@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Button } from "./button";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, formatUiList } from "./i18n";
 import { Input } from "./input";
 import { Section } from "./section";
 import { Textarea } from "./textarea";
@@ -81,7 +81,7 @@ const REFERENCES_JSON_EXAMPLE = '{"logistics_reference_number":["REF-001"]}';
 
 function formatStatuses(value: string[] | null | undefined, t: Translator) {
   const items = Array.isArray(value) ? value.filter(Boolean) : [];
-  return items.length ? items.join(", ") : t("noStatusesConfigured");
+  return items.length ? formatUiList(items) : t("noStatusesConfigured");
 }
 
 function blockedMessage(
