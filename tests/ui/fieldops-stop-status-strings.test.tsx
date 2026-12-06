@@ -37,8 +37,10 @@ const CASES = [
     otp: "OTP required",
     scan: "Scan all parcels",
     readback: "Action logged: synced - 2 updates",
+    unknownReadback: "Action logged: needs review - 2 updates",
     title: "Stop 3 of 12",
-    eta: "arrives in 7m",
+    sub: "SLA 11:30 · arrives in 7m",
+    subNow: "SLA 11:30 · arriving now",
   },
   {
     locale: "ar-SA",
@@ -47,8 +49,10 @@ const CASES = [
     otp: "رمز التحقق مطلوب",
     scan: "مسح جميع الطرود",
     readback: "تم تسجيل الإجراء: تمت المزامنة - ٢ تحديثات",
+    unknownReadback: "تم تسجيل الإجراء: يحتاج إلى مراجعة - ٢ تحديثات",
     title: "المحطة ٣ من ١٢",
-    eta: "الوصول خلال ٧ د",
+    sub: "اتفاقية الخدمة 11:30 · الوصول خلال ٧ د",
+    subNow: "اتفاقية الخدمة 11:30 · الوصول الآن",
   },
   {
     locale: "ar-AE",
@@ -57,34 +61,64 @@ const CASES = [
     otp: "رمز التحقق مطلوب",
     scan: "مسح جميع الطرود",
     readback: "تم تسجيل الإجراء: تمت المزامنة - 2 تحديثات",
+    unknownReadback: "تم تسجيل الإجراء: يحتاج إلى مراجعة - 2 تحديثات",
     title: "المحطة 3 من 12",
-    eta: "الوصول خلال 7 د",
+    sub: "اتفاقية الخدمة 11:30 · الوصول خلال 7 د",
+    subNow: "اتفاقية الخدمة 11:30 · الوصول الآن",
   },
 ] as const;
 
-describe.each(CASES)("FieldOps stop detail text in $locale (#1758)", ({ locale, codHazard, codProof, otp, scan, readback, title, eta }) => {
-  test("the COD and OTP chips, the scan and COD proof rows and the action readback come from the catalog", () => {
-    render(
-      <MobileV2StopScreen
-        theme={MOBILE_V2_THEMES.light}
-        stop={MOBILE_V2_PREVIEW_STOP}
-        locale={locale}
-        intentReadback={{ status: "synced", eventType: null, eventCount: 2 }}
-      />,
-    );
-    expect(screen.getByText(codHazard)).toBeTruthy();
-    expect(screen.getByText(codProof)).toBeTruthy();
-    expect(screen.getByText(otp)).toBeTruthy();
-    expect(screen.getByText(scan)).toBeTruthy();
-    expect(screen.getByText(readback)).toBeTruthy();
-  });
+describe.each(CASES)(
+  "FieldOps stop detail text in $locale (#1758)",
+  ({ locale, codHazard, codProof, otp, scan, readback, unknownReadback, title, sub, subNow }) => {
+    test("the COD and OTP chips, the scan and COD proof rows and the action readback come from the catalog", () => {
+      render(
+        <MobileV2StopScreen
+          theme={MOBILE_V2_THEMES.light}
+          stop={MOBILE_V2_PREVIEW_STOP}
+          locale={locale}
+          intentReadback={{ status: "synced", eventType: null, eventCount: 2 }}
+        />,
+      );
+      expect(screen.getByText(codHazard)).toBeTruthy();
+      expect(screen.getByText(codProof)).toBeTruthy();
+      expect(screen.getByText(otp)).toBeTruthy();
+      expect(screen.getByText(scan)).toBeTruthy();
+      expect(screen.getByText(readback)).toBeTruthy();
+    });
 
-  test("the app-bar title and arrival use the locale's digits", () => {
-    const header = formatMobileV2StopHeader({ seq: 3, window: "11:30", etaMinutes: 7 }, 12, locale);
-    expect(header.title).toBe(title);
-    expect(header.sub.split(" · ").at(-1)).toBe(eta);
-  });
-});
+    test("unknown or prototype hazard labels and unknown action statuses fall back safely", () => {
+      render(
+        <MobileV2StopScreen
+          theme={MOBILE_V2_THEMES.light}
+          stop={{
+            ...MOBILE_V2_PREVIEW_STOP,
+            hazards: [
+              { label: "toString", tone: "info" },
+              { label: "Custom hazard", tone: "warning" },
+            ],
+          }}
+          locale={locale}
+          intentReadback={{ status: "constructor", eventType: null, eventCount: 2 }}
+        />,
+      );
+      expect(screen.getByText("toString")).toBeTruthy();
+      expect(screen.getByText("Custom hazard")).toBeTruthy();
+      expect(screen.getByText(unknownReadback)).toBeTruthy();
+      expect(screen.queryByText(/constructor/)).toBeNull();
+    });
+
+    test("the app-bar title and full subtitle cover en-route and arriving-now states", () => {
+      const enRoute = formatMobileV2StopHeader({ seq: 3, window: "11:30", etaMinutes: 7 }, 12, locale);
+      expect(enRoute.title).toBe(title);
+      expect(enRoute.sub).toBe(sub);
+
+      const arriving = formatMobileV2StopHeader({ seq: 3, window: "11:30", etaMinutes: 0 }, 12, locale);
+      expect(arriving.title).toBe(title);
+      expect(arriving.sub).toBe(subNow);
+    });
+  },
+);
 
 const LOCATION_CASES = [
   {

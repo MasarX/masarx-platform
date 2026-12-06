@@ -263,7 +263,7 @@ function formatStopHazardLabel(hazard: MobileV2StopHazardChip, stop: MobileV2Sto
   if (hazard.key === "cod" || hazard.label.startsWith("Collect ")) {
     return cod !== null ? strings.stop.hazard.collect.replace("{amount}", () => cod) : strings.stop.codCollection;
   }
-  const key = HAZARD_LABEL_KEYS[hazard.label];
+  const key = Object.hasOwn(HAZARD_LABEL_KEYS, hazard.label) ? HAZARD_LABEL_KEYS[hazard.label] : undefined;
   return key === undefined ? hazard.label : strings.stop.hazard[key];
 }
 

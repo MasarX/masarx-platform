@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import * as React from "react";
 import { act, render } from "@testing-library/react";
+import { AR_STRINGS, EN_STRINGS } from "../../../apps/fieldops/src/i18n";
 
 const previewModule = "../../../apps/fieldops/src/mobile-v2-preview-screen";
 const shellModule = "../../../apps/fieldops/src/mobile-v2-shell";
@@ -179,6 +180,26 @@ describe("FieldOps header subtitles follow the display locale (#1760)", () => {
       .map((match) => match[1].replace(/\$\{[^}]*\}/g, " "))
       .filter((text) => /[A-Za-z]{2,}/.test(text));
     const jsxText = [...header.matchAll(/^\s*([A-Z][A-Za-z -]*)$/gm)].map((match) => match[1]);
-    expect({ quoted, templates, jsxText }).toEqual({ quoted: [], templates: [], jsxText: [] });
+    const rawStates = [...header.matchAll(/\$\{[^}]*\.state\}/g)].map((match) => match[0]);
+    expect({ quoted, templates, jsxText, rawStates }).toEqual({ quoted: [], templates: [], jsxText: [], rawStates: [] });
+  });
+
+  test("vehicle readback state in the header subtitle is localized and never leaks raw server tokens", () => {
+    const { formatMobileV2VehicleReadbackState } =
+      require(previewModule) as typeof import("../../../apps/fieldops/src/mobile-v2-preview-screen");
+
+    expect(formatMobileV2VehicleReadbackState("submitted", EN_STRINGS)).toBe("Submitted");
+    expect(formatMobileV2VehicleReadbackState("submitted", AR_STRINGS)).toBe("تم الإرسال");
+    expect(formatMobileV2VehicleReadbackState("approved", AR_STRINGS)).toBe("مقبولة");
+    expect(formatMobileV2VehicleReadbackState("verified", AR_STRINGS)).toBe("تم التحقق");
+    expect(formatMobileV2VehicleReadbackState("cleared", AR_STRINGS)).toBe("معتمدة");
+    expect(formatMobileV2VehicleReadbackState("uploaded", AR_STRINGS)).toBe("تم الرفع");
+    expect(formatMobileV2VehicleReadbackState("pending", AR_STRINGS)).toBe("قيد المراجعة");
+    expect(formatMobileV2VehicleReadbackState("rejected", AR_STRINGS)).toBe("مرفوضة");
+
+    for (const unknown of ["unexpected_server_state", "constructor", "__proto__", ""]) {
+      expect(formatMobileV2VehicleReadbackState(unknown, EN_STRINGS)).toBe("Needs review");
+      expect(formatMobileV2VehicleReadbackState(unknown, AR_STRINGS)).toBe("تحتاج إلى مراجعة");
+    }
   });
 });

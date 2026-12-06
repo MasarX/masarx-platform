@@ -435,6 +435,16 @@ export const EN_STRINGS = {
     inTransit: "In transit",
     loader: "Loader",
     lineHaul: "Line-haul",
+    vehicleState: {
+      submitted: "Submitted",
+      uploaded: "Uploaded",
+      approved: "Approved",
+      verified: "Verified",
+      cleared: "Cleared",
+      pending: "Pending",
+      rejected: "Rejected",
+      needsReview: "Needs review",
+    },
   },
   tasks: {
     title: "Tasks",

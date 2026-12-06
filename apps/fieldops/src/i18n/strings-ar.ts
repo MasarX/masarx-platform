@@ -435,6 +435,16 @@ export const AR_STRINGS: FieldOpsStrings = {
     inTransit: "قيد النقل",
     loader: "محمّل",
     lineHaul: "نقل بين المراكز",
+    vehicleState: {
+      submitted: "تم الإرسال",
+      uploaded: "تم الرفع",
+      approved: "مقبولة",
+      verified: "تم التحقق",
+      cleared: "معتمدة",
+      pending: "قيد المراجعة",
+      rejected: "مرفوضة",
+      needsReview: "تحتاج إلى مراجعة",
+    },
   },
   tasks: {
     title: "المهام",

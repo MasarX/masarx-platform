@@ -524,7 +524,16 @@ import {
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
-import { formatFieldOpsList, getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsList, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+
+export function formatMobileV2VehicleReadbackState(
+  state: string,
+  strings: FieldOpsStrings,
+): string {
+  const labels: Readonly<Record<string, string>> = strings.header.vehicleState;
+  const key = state.trim().toLowerCase();
+  return Object.hasOwn(labels, key) ? labels[key]! : strings.header.vehicleState.needsReview;
+}
 import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
 import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
 import { useMobileV2ScanPolicyControls } from "./mobile-v2-scan-policy-feedback";
@@ -4510,7 +4519,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                                         ? headerStep(1, strings.header.kycIdStep)
                                         : activeTabId === "mobile-kyc-vehicle"
                                           ? latestVehicleReadback !== null
-                                            ? `${latestVehicleReadback.plate} - ${latestVehicleReadback.state}`
+                                            ? `${latestVehicleReadback.plate} - ${formatMobileV2VehicleReadbackState(latestVehicleReadback.state, strings)}`
                                             : headerStep(2, strings.header.kycVehicleStep)
                                           : activeTabId === "mobile-kyc-vehicle-photos"
                                             ? headerStep(3, strings.header.vehiclePhotosStep
