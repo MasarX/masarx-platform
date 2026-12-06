@@ -493,6 +493,7 @@ import {
   type MobileV2OnboardingPreShiftReadback,
   type MobileV2OnboardingVehiclePhotosReadback,
   type MobileV2OutboxDrainBundle,
+  type MobileV2OutboxEntryView,
   type MobileV2Role,
   type MobileV2AttestRpc,
   withMobileV2Attestation,
@@ -507,11 +508,25 @@ import {
   type MobileV2RawOutboxSyncEntry,
 } from "./mobile-v2-connectivity";
 
+import type { KeyValueStore } from "@masarx/mobile-core";
 import {
   MobileV2IncidentSheet,
   resolveMobileV2IncidentTypesState,
   type MobileV2IncidentType,
 } from "./mobile-v2-sheet-incident";
+import {
+  MOBILE_V2_INCIDENT_EVIDENCE_MAX_ITEMS,
+  resolveMobileV2IncidentCacheStore,
+  submitMobileV2RouteStopIncident,
+  uploadAndRegisterMobileV2IncidentPhoto,
+  type MobileV2IncidentEvidenceArtifact,
+  type MobileV2IncidentPhotoCapture,
+} from "./mobile-v2-incident-evidence";
+import {
+  createMobileV2IncidentOutboxObserver,
+  readOrganizationIdFromCompletionScope,
+  useMobileV2StopIncidentController,
+} from "./mobile-v2-stop-incident-hook";
 import {
   MobileV2DamageHoldSheet,
   type MobileV2DamageHoldPhotoCapture,
@@ -761,6 +776,8 @@ interface PreviewBodyProps {
    * can be recorded through record_location_ping_v1.
    */
   readonly deviceId?: string | null;
+  /** Persistent key-value store backing actor-scoped stop incident receipts (#991). */
+  readonly incidentCacheStore?: KeyValueStore | null;
 }
 
 function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
@@ -893,6 +910,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // Stop id the incident is being filed against (set when the report is
   // opened from a stop / trip context; null for a standalone report).
   const [incidentStopId, setIncidentStopId] = React.useState<string | null>(null);
+  const [incidentEvidenceArtifacts, setIncidentEvidenceArtifacts] =
+    React.useState<ReadonlyArray<MobileV2IncidentEvidenceArtifact>>([]);
+  const [incidentCaptureBusy, setIncidentCaptureBusy] = React.useState(false);
+  const [incidentCaptureError, setIncidentCaptureError] = React.useState<string | null>(null);
   const [damageHoldSheetOpen, setDamageHoldSheetOpen] = React.useState(false);
   const [damageHoldParcelId, setDamageHoldParcelId] = React.useState<string | null>(null);
   // #1718: the parcel the driver tapped, keyed to its stop so a pick never carries to another stop.
@@ -4176,20 +4197,141 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const [incidentReadbackError, setIncidentReadbackError] = React.useState<string | null>(null);
   const [incidentVerifiedReadback, setIncidentVerifiedReadback] =
     React.useState<MobileV2IncidentReadback | null>(null);
-  // #1963: load the caller's latest saved incident whenever the sheet is open in live mode.
+  const incidentCacheStore = props.incidentCacheStore ?? null;
+  const isStopIncidentSheet = !isShowcase && isMobileV2PersistedUuid(incidentStopId);
+  const stopIncidentController = useMobileV2StopIncidentController({
+    isShowcase,
+    supabase: mobileRpc.supabase,
+    activeRole,
+    cacheStore: incidentCacheStore,
+    online,
+    activeTabId,
+    activeStopId,
+    incidentStopId,
+    incidentSheetOpen,
+  });
+  const activeIncidentTypes = isStopIncidentSheet
+    ? stopIncidentController.stopIncidentTypes
+    : incidentTypes;
+  // #1963: load the caller's latest saved incident whenever the standalone sheet is open in live mode.
   const latestIncidentRpc = useFieldopsLatestIncidentRpc({
-    enabled: !isShowcase && incidentSheetOpen,
+    enabled: !isShowcase && incidentSheetOpen && !isStopIncidentSheet,
   });
   const openIncidentSheet = React.useCallback((stopId: string | null = null): void => {
     setIncidentStopId(stopId);
     setIncidentTypeId(null);
     setIncidentPhoto(false);
+    setIncidentEvidenceArtifacts([]);
+    setIncidentCaptureBusy(false);
+    setIncidentCaptureError(null);
     setIncidentStatement("");
     setIncidentReadbackError(null);
     setIncidentVerifiedReadback(null);
     setIncidentSheetOpen(true);
   }, []);
-  const visibleLatestIncident = isShowcase
+  const handleIncidentPhotoCapture = React.useCallback(async (
+    capture?: MobileV2IncidentPhotoCapture,
+  ): Promise<void> => {
+    setIncidentCaptureError(null);
+    setIncidentReadbackError(null);
+    if (incidentEvidenceArtifacts.length >= MOBILE_V2_INCIDENT_EVIDENCE_MAX_ITEMS) {
+      setIncidentCaptureError(
+        strings.incident.evidenceLimitReached.replace(
+          "{max}",
+          () => formatMobileV2Number(MOBILE_V2_INCIDENT_EVIDENCE_MAX_ITEMS, ctx.locale),
+        ),
+      );
+      return;
+    }
+    if (isShowcase || mobileRpc.supabase === null) {
+      if (capture === undefined) {
+        setIncidentPhoto((prev) => !prev);
+        setIncidentEvidenceArtifacts((prev) =>
+          prev.length > 0
+            ? []
+            : [
+                {
+                  artifactId: `preview-incident-${newIdempotencyKey()}`,
+                  storageKey: "preview/incident.jpg",
+                  mimeType: "image/jpeg",
+                  capturedAt: new Date().toISOString(),
+                },
+              ],
+        );
+        return;
+      }
+      setIncidentPhoto(true);
+      setIncidentEvidenceArtifacts((prev) => [
+        ...prev,
+        {
+          artifactId: `preview-incident-${newIdempotencyKey()}`,
+          storageKey: "preview/incident.jpg",
+          mimeType: capture.mimeType,
+          capturedAt: capture.capturedAt,
+        },
+      ]);
+      return;
+    }
+    if (capture === undefined || capture.base64.trim() === "") {
+      setIncidentCaptureError(strings.incident.cameraRequired);
+      return;
+    }
+    const organizationId =
+      readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id") ??
+      readOrganizationIdFromCompletionScope(stopIncidentController.scope);
+    if (organizationId === null) {
+      setIncidentCaptureError(strings.incident.photoRegisterFailed);
+      return;
+    }
+    const subjectId =
+      stopIncidentController.targetStopId ??
+      stopIncidentController.scope?.actor ??
+      "incident";
+    setIncidentCaptureBusy(true);
+    try {
+      const artifact = await uploadAndRegisterMobileV2IncidentPhoto({
+        supabase: mobileRpc.supabase,
+        organizationId,
+        subjectId,
+        activeRole,
+        capture,
+        routeStopId: stopIncidentController.targetStopId,
+        sourceTaskId: stopIncidentController.sourceTask?.id ?? null,
+      });
+      setIncidentEvidenceArtifacts((prev) => [...prev, artifact]);
+      setIncidentPhoto(true);
+      setToast({
+        id: `inc-photo-${Date.now()}`,
+        message: strings.incident.photoRegistered,
+        kind: "success",
+      });
+    } catch (error) {
+      setIncidentCaptureError(strings.incident.photoRegisterFailed);
+      throw error;
+    } finally {
+      setIncidentCaptureBusy(false);
+    }
+  }, [
+    activeRole,
+    ctx.locale,
+    incidentEvidenceArtifacts.length,
+    isShowcase,
+    mobileRpc.policyContext,
+    mobileRpc.supabase,
+    stopIncidentController.scope,
+    stopIncidentController.sourceTask?.id,
+    stopIncidentController.targetStopId,
+    strings.incident,
+  ]);
+  const handleRemoveIncidentEvidence = React.useCallback((artifactId: string): void => {
+    setIncidentEvidenceArtifacts((prev) => {
+      const next = prev.filter((item) => item.artifactId !== artifactId);
+      setIncidentPhoto(next.length > 0);
+      return next;
+    });
+    setIncidentCaptureError(null);
+  }, []);
+  const visibleLatestIncident = isShowcase || isStopIncidentSheet
     ? null
     : incidentReadbackError !== null || submitIncidentMutation.isPending || incidentReadbackPending
       ? null
@@ -6819,6 +6961,9 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             onParcelPress={(parcelId) => setStopParcelSelection({ stopId: activeStopId, parcelId })}
             onDamageHold={openDamageHoldForActiveStop}
             onReschedule={openRescheduleForActiveStop}
+            onReportIncident={() => openIncidentSheet(activeStopId)}
+            stopIncidentHistory={stopIncidentController.historyState}
+            onRefreshStopIncidents={() => { void stopIncidentController.refetchHistory(); }}
             onProofPress={() => {
               setPodFailSheetOpen(false);
               setActiveTabId("mobile-pod");
@@ -7219,47 +7364,126 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           setIncidentSheetOpen(false);
           setIncidentReadbackError(null);
           setIncidentVerifiedReadback(null);
+          setIncidentCaptureError(null);
         }}
-        types={incidentTypes}
-        typesState={resolveMobileV2IncidentTypesState({
-          isLoading: isMobileV2ListLoading(incidentTypesRpc),
-          isError: incidentTypesRpc.isError,
-          count: incidentTypesRpc.data?.length,
-          errorMessage: formatMobileV2UserError(incidentTypesRpc.error, strings.liveReads.incidentTypesLoadFailed),
-          emptyMessage: strings.liveReads.incidentTypesEmpty,
-          retryLabel: strings.liveReads.retry,
-          onRetry: () => { void incidentTypesRpc.refetch(); },
-        })}
+        types={activeIncidentTypes}
+        typesState={resolveMobileV2IncidentTypesState(
+          isStopIncidentSheet
+            ? {
+                isLoading: stopIncidentController.stopTypesQuery.isLoading,
+                isError: stopIncidentController.stopTypesQuery.isError,
+                count: stopIncidentController.stopTypesQuery.data?.length,
+                errorMessage: formatMobileV2UserError(
+                  stopIncidentController.stopTypesQuery.error,
+                  strings.liveReads.incidentTypesLoadFailed,
+                ),
+                emptyMessage: strings.liveReads.incidentTypesEmpty,
+                retryLabel: strings.liveReads.retry,
+                onRetry: () => { void stopIncidentController.stopTypesQuery.refetch(); },
+              }
+            : {
+                isLoading: isMobileV2ListLoading(incidentTypesRpc),
+                isError: incidentTypesRpc.isError,
+                count: incidentTypesRpc.data?.length,
+                errorMessage: formatMobileV2UserError(
+                  incidentTypesRpc.error,
+                  strings.liveReads.incidentTypesLoadFailed,
+                ),
+                emptyMessage: strings.liveReads.incidentTypesEmpty,
+                retryLabel: strings.liveReads.retry,
+                onRetry: () => { void incidentTypesRpc.refetch(); },
+              },
+        )}
         selectedTypeId={incidentTypeId}
-        photoCaptured={incidentPhoto}
+        photoCaptured={incidentPhoto || incidentEvidenceArtifacts.length > 0}
+        requireCameraCapture={!isShowcase}
+        captureBusy={incidentCaptureBusy}
+        captureError={incidentCaptureError}
+        evidenceArtifacts={incidentEvidenceArtifacts}
+        maxEvidenceItems={MOBILE_V2_INCIDENT_EVIDENCE_MAX_ITEMS}
+        onRemoveEvidence={handleRemoveIncidentEvidence}
+        stopTrackingCode={isStopIncidentSheet ? liveStop.trackingCode : null}
+        stopIncidentHistory={isStopIncidentSheet ? stopIncidentController.historyState : null}
+        onRefreshStopIncidents={
+          isStopIncidentSheet ? () => { void stopIncidentController.refetchHistory(); } : undefined
+        }
         statement={incidentStatement}
         submitting={submitIncidentMutation.isPending || incidentReadbackPending}
         latestIncident={visibleLatestIncident}
         readbackError={incidentReadbackError}
         onSelectType={setIncidentTypeId}
-        onTogglePhoto={() => setIncidentPhoto((p) => !p)}
+        onTogglePhoto={handleIncidentPhotoCapture}
         onStatementChange={setIncidentStatement}
         onSubmit={() => {
-          const picked = incidentTypes.find((t) => t.id === incidentTypeId);
+          const picked = activeIncidentTypes.find((t) => t.id === incidentTypeId);
           if (picked === undefined) return;
           setIncidentReadbackError(null);
           setIncidentVerifiedReadback(null);
+          setIncidentCaptureError(null);
           setIncidentReadbackPending(true);
           void (async () => {
             try {
+              if (isStopIncidentSheet && incidentStopId !== null) {
+                const scope = stopIncidentController.scope;
+                const sourceTask = stopIncidentController.sourceTask;
+                if (
+                  mobileRpc.supabase === null ||
+                  incidentCacheStore === null ||
+                  scope === null ||
+                  sourceTask === null ||
+                  !sourceTask.actionable
+                ) {
+                  setIncidentReadbackError(strings.incident.stopUnavailable);
+                  return;
+                }
+                if (incidentEvidenceArtifacts.length === 0) {
+                  setIncidentReadbackError(strings.incident.photoRequired);
+                  return;
+                }
+                const outcome = await submitMobileV2RouteStopIncident({
+                  supabase: mobileRpc.supabase,
+                  cacheStore: incidentCacheStore,
+                  outbox: mobileRpc.outbox,
+                  attestRpc: mobileRpc.attestRpc,
+                  online,
+                  scope,
+                  sourceTaskId: sourceTask.id,
+                  routeStopId: incidentStopId,
+                  incidentType: picked.id,
+                  summary: incidentStatement.trim(),
+                  artifactIds: incidentEvidenceArtifacts.map((item) => item.artifactId),
+                  readScope: stopIncidentController.readScope,
+                });
+                const history = await stopIncidentController.refetchHistory();
+                const confirmed =
+                  outcome.status === "accepted" &&
+                  Array.isArray(history) &&
+                  history.some(
+                    (item) =>
+                      item.queueId === outcome.queueId &&
+                      item.state === "verified" &&
+                      item.proof !== null,
+                  );
+                setToast({
+                  id: `inc-stop-${Date.now()}`,
+                  message: confirmed
+                    ? strings.incident.stopConfirmedToast
+                    : strings.incident.stopQueuedPendingToast,
+                  kind: confirmed ? "success" : "warning",
+                });
+                setIncidentTypeId(null);
+                setIncidentPhoto(false);
+                setIncidentEvidenceArtifacts([]);
+                setIncidentStatement("");
+                return;
+              }
+              const photoPath = incidentEvidenceArtifacts[0]?.storageKey ?? null;
               const write = await submitIncidentMutation.mutateAsync({
                 p_type_id: picked.id,
-                // Only a persisted route_stops UUID is sent; a fixture id
-                // would fail Postgres UUID parsing (22P02).
                 p_stop_id: isMobileV2PersistedUuid(incidentStopId) ? incidentStopId : null,
                 p_severity: picked.severity,
                 p_statement: incidentStatement.trim(),
-                // The evidence-upload pipeline is a post-cutover task, so a
-                // captured photo has no server path yet — send null rather
-                // than a fabricated path (mirrors the cash-drop p_photo_id
-                // handling). The flag that a photo was taken is carried in
-                // the statement context server-side.
-                p_photo_path: null,
+                p_photo_path: photoPath,
               });
               const readback = await latestIncidentRpc.refetch();
               const matchedReadback = readback.data ?? null;
@@ -7271,6 +7495,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   picked.id,
                   picked.severity,
                   incidentStatement,
+                  photoPath,
                 )
               ) {
                 const message = strings.incident.readbackMismatch;
@@ -7294,10 +7519,14 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               setIncidentVerifiedReadback(isShowcase ? null : matchedReadback);
               setIncidentTypeId(null);
               setIncidentPhoto(false);
+              setIncidentEvidenceArtifacts([]);
               setIncidentStatement("");
               setIncidentStopId(null);
             } catch (err) {
-              const message = redactDisplayErrorText(err instanceof Error ? err.message : undefined, strings.incident.submitFailed);
+              const message = redactDisplayErrorText(
+                err instanceof Error ? err.message : undefined,
+                strings.incident.submitFailed,
+              );
               setIncidentVerifiedReadback(null);
               setIncidentReadbackError(message);
               setToast({
@@ -7976,6 +8205,8 @@ export interface MobileV2NativeShellProps {
   readonly lookupCache?: MobileV2LookupCache;
   /** #992: tenant display policy from App.tsx; the V2 theme and Display choices follow it. */
   readonly displayPolicy?: MobileDisplayPolicy;
+  /** #991: optional key-value store for actor-scoped stop incident receipts; defaults to localStores.cacheStore when compatible. */
+  readonly incidentCacheStore?: KeyValueStore;
 }
 
 /**
@@ -8008,8 +8239,9 @@ export type SupabaseLikeClient = NonNullable<
 
 function MobileV2OutboxDrainerMount(props: {
   readonly outbox: MobileV2OutboxDrainBundle | undefined;
+  readonly onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void> | void;
 }): null {
-  useMobileV2OutboxDrainer({ outbox: props.outbox });
+  useMobileV2OutboxDrainer({ outbox: props.outbox, onSucceeded: props.onSucceeded });
   return null;
 }
 
@@ -8031,6 +8263,8 @@ function MobileV2NativeShellBody(props: {
   readonly deviceId?: string | null;
   readonly onActiveRoleChange: (role: MobileV2Role) => void;
   readonly localStores: MobileV2LocalStores;
+  readonly incidentCacheStore: KeyValueStore | null;
+  readonly onOutboxEntrySucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void> | void;
 }): React.ReactElement {
   const rpcCtx = useMobileV2Rpc();
   const queryClient = useQueryClient();
@@ -8242,6 +8476,7 @@ function MobileV2NativeShellBody(props: {
         outbox,
         force: true,
         attestRpc: rpcCtx.attestRpc,
+        onSucceeded: props.onOutboxEntrySucceeded,
       });
       await refreshMobileV2QueriesAfterOutboxDrain({ queryClient, result, force: true });
       if (result.succeeded > 0) setLastSyncMs(Date.now());
@@ -8250,7 +8485,7 @@ function MobileV2NativeShellBody(props: {
       void queueCountQuery.refetch();
       void outboxRowsQuery.refetch();
     }
-  }, [outbox, rpcCtx.supabase, rpcCtx.attestRpc, queryClient, queueCountQuery, outboxRowsQuery]);
+  }, [outbox, props.onOutboxEntrySucceeded, rpcCtx.supabase, rpcCtx.attestRpc, queryClient, queueCountQuery, outboxRowsQuery]);
 
   const handleStartDriverShift = React.useCallback((): void => {
     if (shiftMutationInFlightRef.current || activeDriverShift !== null) {
@@ -8412,6 +8647,7 @@ function MobileV2NativeShellBody(props: {
       onManualSync={handleManualSync}
       driverShift={driverShift}
       deviceId={deviceId}
+      incidentCacheStore={props.incidentCacheStore}
     />
   );
 }
@@ -8468,6 +8704,19 @@ export function MobileV2NativeShell(
       fallbackResourceId: readMobileV2PolicyContextId(policyContext, "resource_id"),
     });
   }, [props.supabase, props.policyContext, queryClient, storage]);
+  const incidentCacheStore = React.useMemo(
+    () =>
+      resolveMobileV2IncidentCacheStore(
+        props.incidentCacheStore,
+        props.localStores.cacheStore,
+        props.lookupCache,
+      ),
+    [props.incidentCacheStore, props.localStores.cacheStore, props.lookupCache],
+  );
+  const incidentOutboxObserver = React.useMemo(
+    () => createMobileV2IncidentOutboxObserver(incidentCacheStore, props.supabase),
+    [incidentCacheStore, props.supabase],
+  );
   const rpcContext = React.useMemo(
     () => ({
       supabase: props.supabase,
@@ -8485,7 +8734,7 @@ export function MobileV2NativeShell(
         <MobileV2RpcProvider value={rpcContext}>
           <MobileV2ThemeProvider storage={storage} displayPolicy={props.displayPolicy}>
             <MobileV2NativeStatusBar selectedThemeMode={props.selectedThemeMode} appliedTheme={props.appliedTheme} />
-            <MobileV2OutboxDrainerMount outbox={observableOutbox} />
+            <MobileV2OutboxDrainerMount outbox={observableOutbox} onSucceeded={incidentOutboxObserver} />
             <MobileV2NativeShellBody
               timeZone={props.timeZone}
               outbox={observableOutbox}
@@ -8493,6 +8742,8 @@ export function MobileV2NativeShell(
               deviceId={props.deviceId}
               onActiveRoleChange={setActiveRole}
               localStores={props.localStores}
+              incidentCacheStore={incidentCacheStore}
+              onOutboxEntrySucceeded={incidentOutboxObserver}
             />
           </MobileV2ThemeProvider>
         </MobileV2RpcProvider>
