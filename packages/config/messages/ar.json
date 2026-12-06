@@ -987,9 +987,13 @@
         "carrier_reference_number": "مرجع الناقل",
         "lmd_system_reference": "مرجع النظام",
         "service_type": "الخدمة",
+        "shipment_type": "نوع الشحنة",
         "service": "الخدمة",
         "service_level": "مستوى الخدمة",
         "service_offering_id": "عرض الخدمة",
+        "payment_method": "طريقة الدفع",
+        "payment_type": "نوع الدفع",
+        "delivery_option": "خيار التوصيل",
         "status": "الحالة",
         "status_updated_at": "تاريخ تحديث الحالة",
         "box_count": "الصناديق",
@@ -1037,6 +1041,81 @@
         "postal_code": "الرمز البريدي",
         "enabled": "مفعّل",
         "active": "نشط"
+      },
+      "values": {
+        "generic_status": {
+          "completed": "مكتمل",
+          "approved": "معتمد",
+          "rejected": "مرفوض"
+        },
+        "service_type": {
+          "delivery": "توصيل",
+          "pickup": "استلام",
+          "return": "إرجاع",
+          "swap": "استبدال",
+          "rto": "إرجاع إلى المصدر",
+          "return_to_origin": "إرجاع إلى المصدر",
+          "cod": "الدفع عند الاستلام",
+          "inter_hub": "نقل بين المراكز",
+          "inter_hub_transfer": "نقل بين المراكز",
+          "regular": "عادي",
+          "standard": "قياسي",
+          "express": "سريع",
+          "same_day": "نفس اليوم",
+          "next_day": "اليوم التالي"
+        },
+        "service_level": {
+          "economy": "اقتصادي",
+          "standard": "قياسي",
+          "premium": "مميز",
+          "express": "سريع",
+          "same_day": "نفس اليوم",
+          "next_day": "اليوم التالي"
+        },
+        "payment_method": {
+          "cash": "نقدًا",
+          "card": "بطاقة",
+          "cod": "الدفع عند الاستلام",
+          "prepaid": "مدفوع مسبقًا",
+          "online": "إلكتروني",
+          "wallet": "محفظة",
+          "bank_transfer": "تحويل بنكي",
+          "pos": "نقطة بيع"
+        },
+        "delivery_option": {
+          "home_delivery": "توصيل للمنزل",
+          "branch_pickup": "استلام من الفرع",
+          "safe_place": "مكان آمن",
+          "neighbor": "الجار",
+          "reception": "الاستقبال",
+          "security": "الأمن",
+          "other": "أخرى"
+        },
+        "location_type": {
+          "warehouse": "المستودع",
+          "hub": "المركز",
+          "branch": "الفرع",
+          "vehicle": "المركبة",
+          "courier": "المندوب",
+          "driver": "السائق",
+          "customer": "العميل",
+          "sender": "المرسل",
+          "recipient": "المستلم",
+          "in_transit": "قيد النقل",
+          "origin": "المصدر",
+          "destination": "الوجهة"
+        },
+        "priority": {
+          "urgent": "عاجل",
+          "high": "مرتفع",
+          "medium": "متوسط",
+          "normal": "عادي",
+          "low": "منخفض"
+        },
+        "box_status": {
+          "scanned": "تم المسح",
+          "missing": "مفقود"
+        }
       },
       "media": {
         "openImage": "فتح صورة {index}",
@@ -2976,8 +3055,14 @@
         "created": "تم الإنشاء",
         "draft": "مسودة",
         "pending": "قيد الانتظار",
+        "pending_dispatch": "بانتظار الإرسال",
         "confirmed": "مؤكدة",
         "processing": "قيد المعالجة",
+        "scheduled": "مجدول",
+        "in_progress": "قيد التنفيذ",
+        "pickup_requested": "تم طلب الاستلام",
+        "pickup_scheduled": "الاستلام مجدول",
+        "pickup_failed": "فشل الاستلام",
         "in_warehouse": "في المستودع",
         "picked_up": "تم الاستلام",
         "pickup_complete": "تم الاستلام",
@@ -2988,12 +3073,18 @@
         "with_courier": "خارج للتسليم",
         "delivery_attempted": "محاولة تسليم",
         "delivery_failed": "تعذّر التسليم",
+        "failed": "فشل",
         "exception": "استثناء",
         "on_hold": "معلّقة",
+        "hold_at_branch": "محتجز في الفرع",
+        "rescheduled": "أُعيد جدولته",
         "delivered": "تم التسليم",
         "completed": "تم التسليم",
         "cancelled": "ملغاة",
+        "return_to_origin": "إرجاع إلى المصدر",
         "returned": "مرتجعة",
+        "returned_to_branch": "مرتجع إلى الفرع",
+        "returned_to_sender": "مرتجع إلى المرسل",
         "lost": "مفقودة"
       }
     },
