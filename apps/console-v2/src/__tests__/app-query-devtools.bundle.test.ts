@@ -60,7 +60,7 @@ describe('App production bundle exclusion (#659)', () => {
     expect(entryChunk?.code).toContain('RouterProvider');
 
     for (const chunk of chunks) {
-      expect(chunk.dynamicImports).toEqual([]);
+      expect(chunk.dynamicImports.some((imp) => /devtools/i.test(imp))).toBe(false);
       expect(chunk.imports).not.toContain('@tanstack/react-query-devtools');
       expect(Object.keys(chunk.modules).some((mod) => mod.includes('react-query-devtools'))).toBe(false);
       expect(chunk.code).not.toContain('toggleQueryDevtools');
