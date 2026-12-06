@@ -198,7 +198,7 @@ describe("FieldOps COD per currency on Today (#600 slice 6)", () => {
 
   test("the live route read keeps each stop's currency and totals per currency", async () => {
     const { client, calls } = liveRouteClient([liveTask(1, 100, "AED"), liveTask(2, 70, "SAR"), liveTask(3, 50, "SAR")]);
-    const query = fieldopsRouteQuery(routeCtx(client), { fallback: routeFixture() });
+    const query = fieldopsRouteQuery(routeCtx(client), { fallback: routeFixture(), timeZone: null });
     const envelope = await query.queryFn();
     expect(calls).toEqual(["resolve_fieldops_tasks_v1"]);
     expect(envelope.rows.map((r) => r.codCurrency)).toEqual(["AED", "SAR", "SAR"]);
@@ -318,7 +318,7 @@ describe("FieldOps slice 6 renders (#600)", () => {
     const { MobileV2TodayScreen } =
       require("../../../apps/fieldops/src/mobile-v2-today-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-today-screen");
     const fixture = routeFixture();
-    const query = fieldopsRouteQuery(routeCtx(null), { fallback: fixture });
+    const query = fieldopsRouteQuery(routeCtx(null), { fallback: fixture, timeZone: null });
     expect(query.initialData).toBe(fixture);
     await expect(query.queryFn()).resolves.toBe(fixture);
     const text = collectText(MobileV2TodayScreen({ theme: THEME, ...fixture.today, blockers: MOBILE_V2_PREVIEW_TODAY.blockers }));

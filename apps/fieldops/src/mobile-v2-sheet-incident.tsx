@@ -60,7 +60,7 @@ const Text = createFieldOpsText(NativeText);
 export interface MobileV2IncidentSheetProps {
   readonly theme: MobileV2Theme;
   readonly locale: string;
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly visible: boolean;
   readonly onClose: () => void;
   readonly types: ReadonlyArray<MobileV2IncidentType>;
