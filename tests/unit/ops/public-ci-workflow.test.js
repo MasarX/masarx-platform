@@ -1096,7 +1096,8 @@ unzip() { printf 'unpacked\n'; }
     expect(detox.jobs.detox.if).toBe(
       "github.event_name != 'pull_request' && ((github.event_name != 'workflow_run' && inputs.run_smoke) || "
       + "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && "
-      + "github.event.workflow_run.event == 'workflow_dispatch' && "
+      + "(github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'schedule') && "
+      + "github.event.workflow_run.head_branch == 'main' && "
       + "github.event.workflow_run.head_repository.full_name == github.repository))"
     );
     const smoke = detox.jobs.detox.steps;
@@ -1111,11 +1112,14 @@ unzip() { printf 'unpacked\n'; }
         path: '${{ env.FIELDOPS_DETOX_APK_DIR }}',
       },
     }]);
-    expect(build.env.PRODUCER_RUN).toBe('${{ github.event.workflow_run.id }}');
+    expect(build.env.GH_TOKEN).toBe('${{ github.token }}');
     expect(build.run).toContain(
-      'repos/$GITHUB_REPOSITORY/actions/workflows/fieldops-android-ci.yml/runs?branch=main&event=workflow_dispatch&status=success&per_page=1',
+      'repos/$GITHUB_REPOSITORY/actions/workflows/fieldops-android-ci.yml/runs?branch=main&status=success&per_page=20',
     );
-    expect(build.run).toContain('name=fieldops-android-ci-%s');
+    expect(build.run).toContain('name="fieldops-android-ci-$attempt"');
+    const recovery = smoke[smoke.indexOf(downloads[0]) + 1];
+    expect(recovery.if).toBe("failure() && steps." + downloads[0].id + ".outcome == 'failure'");
+    expect(recovery.run).toContain('dispatch fieldops-android-ci.yml on main');
     expect(detox.jobs['fixture-detox'].if).toBe("github.event_name != 'workflow_run' && inputs.run_writes");
     for (const job of Object.values(detox.jobs)) expect(job['continue-on-error']).not.toBe(true);
   });
