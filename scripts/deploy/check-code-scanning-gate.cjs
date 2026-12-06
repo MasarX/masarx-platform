@@ -6,7 +6,7 @@ async function countOpenAlerts(env, fetchRequest = fetch) {
   const { GITHUB_REF: ref, GITHUB_REPOSITORY: repo, GH_TOKEN: token } = env;
   const repository = repo?.match(/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/);
   if (ref !== main || !repo || repository?.[0] !== repo || ['.', '..'].includes(repo.split('/')[1])) {
-    throw new Error('Code scanning requires a valid GitHub repository and refs/heads/main.');
+    throw new Error('Code scanning requires a valid GitHub repository and refs/heads/main');
   }
   if (!token || /[^\x21-\x7e]/.test(token)) throw new Error('Code scanning requires a GitHub token.');
   if (env.EXPECTED_SHA && (!/^[0-9a-f]{40}$/.test(env.GITHUB_SHA) || env.EXPECTED_SHA !== env.GITHUB_SHA)) {
