@@ -96,7 +96,12 @@ import {
   type MobileAttestationEnvelopeInput,
 } from "./src/mobile-attestation-envelope";
 import { normalizeMobileLocationTrackingPolicy } from "./src/mobile-location-policy";
-import { normalizeMobileSyncPolicy } from "./src/mobile-sync-policy";
+import {
+  canRunMobileSync,
+  MOBILE_SYNC_POLICY_STALE_TIME_MS,
+  normalizeMobileSyncPolicyRow,
+  readMobileSyncPolicyRow,
+} from "./src/mobile-sync-policy";
 import { resolvePolicyRow } from "./src/mobile-policy-row";
 import { boundedMobileRead } from "./src/mobile-request-timeout";
 import {
@@ -2703,9 +2708,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
 
   const mobileSyncPolicyQuery = useQuery({
     queryKey: ["policy", "mobile_sync_policy", stableStringify(policyContext)],
-    queryFn: () => resolvePolicyRow(client, "resolve_mobile_sync_policy", policyContext),
+    queryFn: () => readMobileSyncPolicyRow(client, policyContext),
     enabled: Boolean(me?.user?.id),
-    staleTime: 60_000,
+    staleTime: MOBILE_SYNC_POLICY_STALE_TIME_MS,
   });
 
   const diagnosticsToggleQuery = useQuery({
@@ -2828,7 +2833,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     return diagnosticsDefaultOn;
   }, [diagnosticsAllowToggle, diagnosticsDefaultOn, diagnosticsPolicy.enabled, diagnosticsToggleQuery.data]);
   const mobileSyncPolicy = React.useMemo(
-    () => normalizeMobileSyncPolicy((mobileSyncPolicyQuery.data as Record<string, unknown> | null)?.value ?? null),
+    () => normalizeMobileSyncPolicyRow(mobileSyncPolicyQuery.data),
     [mobileSyncPolicyQuery.data]
   );
   const connectivitySnapshot = React.useMemo(
@@ -3376,15 +3381,14 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     if (!effectiveOnline) return;
     if (wasOnline) return;
     if (!outboxInitSuccess) return;
-    if (!mobileSyncPolicy.enabled || !mobileSyncPolicy.autoSyncOnReconnect) return;
+    if (!canRunMobileSync(mobileSyncPolicy, "reconnect")) return;
     if (syncMutation.isPending) return;
     if (outboxCount <= 0) return;
 
     syncMutation.mutate();
   }, [
     effectiveOnline,
-    mobileSyncPolicy.autoSyncOnReconnect,
-    mobileSyncPolicy.enabled,
+    mobileSyncPolicy,
     outboxCount,
     outboxInitSuccess,
     syncMutation,
