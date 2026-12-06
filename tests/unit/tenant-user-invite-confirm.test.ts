@@ -75,7 +75,7 @@ test("scanner GET renders a nonce-only bridge and manual form without exposing o
     `default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; script-src 'nonce-${nonce}'`);
   expect([...result.headers.values()].join(" ")).not.toContain(token);
   expect(result.headers.get("cache-control")).toBe("no-store");
-  expect(result.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(result.headers.get("referrer-policy")).toBe("same-origin");
   const secondHtml = await (await GET(request())).text();
   expect(secondHtml).not.toContain(`nonce="${nonce}"`);
   expect(createTenantUserInviteProviderClient).not.toHaveBeenCalled();
@@ -365,6 +365,7 @@ test.each([null, "null", "https://attacker.example.test", "https://console.examp
   const response = await POST(req);
   expect(response.status).toBe(403);
   expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(await response.json()).toEqual({ ok: false, code: "invite_confirmation_untrusted_origin" });
   expect(read).not.toHaveBeenCalled();
   expect(rpc).not.toHaveBeenCalled();
 });
