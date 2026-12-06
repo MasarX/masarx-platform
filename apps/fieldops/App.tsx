@@ -85,17 +85,16 @@ import { MobileReturnActions } from "./src/mobile-return-actions";
 import { parseFinancialTaskContext, resolveFinancialTaskSchema, financialTaskPayload, financialCompletionExpectation, financialEvidenceContract, type FinancialTaskContext } from "./src/mobile-financial-task-contract";
 import { boundedCompletionRead } from "./src/mobile-completion-readback-storage";
 
+import { syncBackgroundLocationTracking } from "./src/mobile-background-location";
 import {
-  getBackgroundLocationTrackingState,
-  stopBackgroundLocationTracking,
-  syncBackgroundLocationTracking,
-} from "./src/mobile-background-location";
+  useMobileBackgroundLocationTracking,
+  useStopBackgroundLocationOnSessionLoss,
+} from "./src/mobile-background-location-lifecycle";
 import {
   createMobileAttestationEnvelopeBuilder,
   type MobileAttestationEnvelope,
   type MobileAttestationEnvelopeInput,
 } from "./src/mobile-attestation-envelope";
-import { normalizeMobileLocationTrackingPolicy } from "./src/mobile-location-policy";
 import { normalizeMobileSyncPolicy } from "./src/mobile-sync-policy";
 import { resolvePolicyRow } from "./src/mobile-policy-row";
 import { boundedMobileRead } from "./src/mobile-request-timeout";
@@ -1921,15 +1920,10 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
     },
   } : null, [webScopeKey, webUserId, webOrganizationId, client]);
 
-  React.useEffect(() => {
-    if (!auth.ready) return;
-    if (auth.session) return;
-    if (Platform.OS === "web") return;
-
-    stopBackgroundLocationTracking().catch((error) => {
-      logDebugFailure("failed to stop background location tracking after session loss", error);
-    });
-  }, [auth.ready, auth.session]);
+  useStopBackgroundLocationOnSessionLoss({
+    ready: auth.ready,
+    hasSession: Boolean(auth.session),
+  });
 	
   const outboxStore = React.useMemo<OutboxStore>(
     () =>
@@ -8025,38 +8019,25 @@ function LocationScreen({
   const [position, setPosition] = React.useState<Location.LocationObject | null>(null);
   const [status, setStatus] = React.useState<"idle" | "loading">("idle");
   const captureLocationRef = React.useRef(false);
-  const [backgroundSyncing, setBackgroundSyncing] = React.useState(false);
   const backgroundRecoveryRef = React.useRef(false);
-  const backgroundPolicyGenerationRef = React.useRef(0);
-  const [backgroundTracking, setBackgroundTracking] = React.useState<{
-    running: boolean;
-    reason:
-      | "disabled_by_policy_or_device"
-      | "foreground_permission_denied"
-      | "background_permission_denied"
-      | "started"
-      | "updated";
-  }>({
-    running: false,
-    reason: "disabled_by_policy_or_device",
+  const {
+    trackingPolicyQuery,
+    trackingPolicyUnavailable,
+    locationPolicy,
+    trackingEnabled,
+    backgroundPolicyEnabled,
+    backgroundTracking,
+    setBackgroundTracking,
+    backgroundSyncing,
+    setBackgroundSyncing,
+    backgroundPolicyGenerationRef,
+  } = useMobileBackgroundLocationTracking({
+    client,
+    policyContext,
+    deviceId,
+    hydrateInitialState: true,
+    waitForPolicyResolution: true,
   });
-  const trackingPolicyQuery = useQuery({
-    queryKey: ["policy", "location_tracking_policy", stableStringify(policyContext)],
-    queryFn: async () => resolvePolicyRow(client, "resolve_location_tracking_policy", policyContext),
-    staleTime: 5 * 60_000,
-  });
-
-  const trackingPolicyRow = trackingPolicyQuery.data ?? null;
-  const trackingPolicyLoaded = trackingPolicyQuery.isSuccess;
-  const trackingPolicyUnavailable =
-    trackingPolicyQuery.isError || (trackingPolicyLoaded && trackingPolicyRow == null);
-
-  const locationPolicy = React.useMemo(
-    () => normalizeMobileLocationTrackingPolicy(asRecord(trackingPolicyQuery.data).value ?? null),
-    [trackingPolicyQuery.data]
-  );
-  const trackingEnabled = locationPolicy.enabled;
-  const backgroundPolicyEnabled = trackingEnabled && locationPolicy.backgroundEnabled;
   const backgroundUpgradeAllowed = Platform.OS !== "web" && !!deviceId &&
     backgroundPolicyEnabled && locationPolicy.requestBackgroundPermission &&
     backgroundTracking.reason === "background_permission_denied";
@@ -8084,93 +8065,6 @@ function LocationScreen({
       if (isCurrent()) setBackgroundSyncing(false);
     }
   };
-
-  React.useEffect(() => {
-    let cancelled = false;
-    backgroundPolicyGenerationRef.current += 1;
-
-    if (Platform.OS === "web") {
-      setBackgroundTracking({
-        running: false,
-        reason: "disabled_by_policy_or_device",
-      });
-      setBackgroundSyncing(false);
-      return () => {
-        cancelled = true;
-        backgroundPolicyGenerationRef.current += 1;
-      };
-    }
-
-    const syncBackground = async () => {
-      setBackgroundSyncing(true);
-      try {
-        const next = await syncBackgroundLocationTracking({
-          deviceId,
-          policy: locationPolicy,
-        });
-        if (!cancelled) setBackgroundTracking(next);
-      } catch {
-        if (!cancelled) {
-          setBackgroundTracking({
-            running: false,
-            reason: "disabled_by_policy_or_device",
-          });
-        }
-      } finally {
-        if (!cancelled) setBackgroundSyncing(false);
-      }
-    };
-
-    syncBackground().catch((error) => {
-      logDebugFailure("failed to sync background location tracking", error);
-    });
-    return () => {
-      cancelled = true;
-      backgroundPolicyGenerationRef.current += 1;
-    };
-  }, [
-    deviceId,
-    locationPolicy.backgroundAccuracy,
-    locationPolicy.backgroundDeferredUpdatesIntervalMs,
-    locationPolicy.backgroundDistanceIntervalM,
-    locationPolicy.backgroundEnabled,
-    locationPolicy.backgroundNotificationBody,
-    locationPolicy.backgroundNotificationTitle,
-    locationPolicy.backgroundPausesUpdatesAutomatically,
-    locationPolicy.backgroundShowsIndicator,
-    locationPolicy.backgroundTimeIntervalMs,
-    locationPolicy.enabled,
-    locationPolicy.maxAccuracyM,
-    locationPolicy.requestBackgroundPermission,
-  ]);
-
-  React.useEffect(() => {
-    let cancelled = false;
-    if (Platform.OS === "web") {
-      setBackgroundTracking((prev) => ({
-        ...prev,
-        running: false,
-        reason: "disabled_by_policy_or_device",
-      }));
-      return () => {
-        cancelled = true;
-      };
-    }
-    getBackgroundLocationTrackingState()
-      .then((current) => {
-        if (cancelled) return;
-        setBackgroundTracking((prev) => ({
-          running: current.running,
-          reason: current.running ? prev.reason : "disabled_by_policy_or_device",
-        }));
-      })
-      .catch((error) => {
-        logDebugFailure("failed to read background tracking state", error);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const backgroundStatusText = React.useMemo(() => {
     if (Platform.OS === "web") return "Unavailable in the web app";
