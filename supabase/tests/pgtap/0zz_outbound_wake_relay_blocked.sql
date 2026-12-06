@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(34);
+SELECT plan(39);
 
 SELECT ok(EXISTS (
   SELECT 1 FROM cron.job j
@@ -14,6 +14,11 @@ SELECT ok(NOT EXISTS (
   WHERE has_function_privilege(role_name, 'public.run_outbound_wake_sweep_v1()', 'EXECUTE')
      OR has_function_privilege(role_name, 'public.outbound_wake_relay_state_v1()', 'EXECUTE')
 ), 'API roles cannot invoke the sweep or inspect raw relay policy');
+SELECT ok(NOT EXISTS (
+  SELECT FROM pg_proc p
+  CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) acl
+  WHERE p.oid = 'public.run_outbound_wake_sweep_v1()'::regprocedure AND acl.grantee <> p.proowner
+), 'only the owner has privileges on the outbound recovery sweep');
 
 CREATE TEMP TABLE wake_fixture AS SELECT
   gen_random_uuid() AS org, gen_random_uuid() AS provider, gen_random_uuid() AS template, gen_random_uuid() AS template_step,
@@ -54,23 +59,54 @@ UPDATE public.outbound_calls SET scheduled_at = now() + interval '1 day'
 WHERE id <> (SELECT job FROM wake_fixture) AND status IN ('pending', 'pending_edge', 'failed')
   AND (scheduled_at <= now() OR scheduled_at IS NULL);
 
+UPDATE public.cron_config SET enabled = true, last_run_at = now() - interval '2 minutes'
+WHERE worker_name = 'outbound_wake_relay';
 DO $$ BEGIN
+  PERFORM public.upsert_settings_value_v1('ops_queue_health_policy', 'global', NULL,
+    '{"worker_health":{"max_staleness_minutes":3}}'::jsonb, 1, 'wake staleness fixture');
   PERFORM public.upsert_settings_value_v1('edge_dispatch_policy', 'global', NULL,
     jsonb_build_object('endpoint_url', origin || '/functions/v1/api-caller', 'enabled', true), 1, 'wake fixture')
   FROM wake_fixture;
   PERFORM public.run_outbound_wake_sweep_v1();
 END $$;
 
-SELECT is(count(*), 1::bigint, 'matching policy queues one credential-free wake')
-FROM net.http_request_queue q CROSS JOIN wake_fixture f
-WHERE q.url = f.origin || '/functions/v1/outbound-wake' AND q.method = 'POST'
-  AND q.headers - 'Content-Type' - 'content-type' = '{}'::jsonb AND convert_from(q.body, 'UTF8')::jsonb = '{}'::jsonb;
+SELECT is(count(*), 0::bigint, 'matching policy queues no database recovery wake')
+FROM net.http_request_queue q CROSS JOIN wake_fixture f WHERE starts_with(q.url, f.origin);
 SELECT is(count(*), 0::bigint, 'matching policy emits no blocked signal')
 FROM public.ops_alerts WHERE alert_type = 'outbound_wake_relay_blocked';
+SELECT is(count(*), 0::bigint, 'a fresh recovery admission emits no scheduler signal with due work')
+FROM public.ops_alerts WHERE alert_type = 'outbound_wake_scheduler_stale';
+
+DO $$ BEGIN
+  PERFORM public.post_outbound_wake_v1(origin || '/functions/v1/api-caller', false) FROM wake_fixture;
+END $$;
+SELECT is(count(*), 0::bigint, 'the legacy non-inline helper queues no database recovery wake')
+FROM net.http_request_queue q CROSS JOIN wake_fixture f WHERE starts_with(q.url, f.origin);
+
 SELECT ok(NOT EXISTS (
   SELECT 1 FROM public.claim_pending_jobs(1) c WHERE c.job_id = f.job
 ), 'explicitly enabled Edge dispatch keeps the due pending_edge job off the SQL claim')
 FROM wake_fixture f;
+
+UPDATE public.cron_config SET last_run_at = now() - interval '4 minutes'
+WHERE worker_name = 'outbound_wake_relay';
+UPDATE public.outbound_calls SET scheduled_at = now() + interval '1 day'
+WHERE id = (SELECT job FROM wake_fixture);
+DO $$ BEGIN
+  PERFORM public.run_outbound_wake_sweep_v1();
+END $$;
+SELECT is(count(*), 0::bigint, 'a stale recovery admission emits no scheduler signal without due work')
+FROM public.ops_alerts WHERE alert_type = 'outbound_wake_scheduler_stale';
+
+UPDATE public.outbound_calls SET scheduled_at = now() WHERE id = (SELECT job FROM wake_fixture);
+DO $$ BEGIN
+  PERFORM public.run_outbound_wake_sweep_v1();
+  PERFORM public.run_outbound_wake_sweep_v1();
+END $$;
+SELECT is(count(*), 1::bigint, 'stale recovery admissions with due work emit one fixed-code signal per minute')
+FROM public.ops_alerts WHERE alert_type = 'outbound_wake_scheduler_stale'
+  AND organization_id = public.marketplace_system_org_id_v1()
+  AND severity = 'warning' AND message = alert_type AND details IS NULL;
 
 UPDATE public.settings s SET cached_value = jsonb_set(s.cached_value, '{endpoint_url}', to_jsonb(f.origin || '/other'))
 FROM wake_fixture f WHERE s.category = 'edge_dispatch_policy' AND s.scope_type = 'global' AND s.scope_id IS NULL;
@@ -91,7 +127,7 @@ DO $$ BEGIN
 END $$;
 SELECT ok(endpoint IS NULL AND NOT endpoint_matches AND blocked_with_pending_work, 'missing policy is blocked as well')
 FROM public.outbound_wake_relay_state_v1();
-SELECT is(count(*), 1::bigint, 'blocked sweeps queue zero additional requests')
+SELECT is(count(*), 0::bigint, 'blocked sweeps queue no recovery requests')
 FROM net.http_request_queue q CROSS JOIN wake_fixture f WHERE starts_with(q.url, f.origin);
 SELECT is(count(*), 1::bigint, 'blocked sweeps emit one fixed-code signal for the minute')
 FROM public.ops_alerts WHERE alert_type = 'outbound_wake_relay_blocked'
@@ -205,7 +241,7 @@ SELECT ok(EXISTS (
   JOIN wake_fixture f ON f.job = claim.job_id
   WHERE claim.lease_token IS NOT NULL
 ), 'the resulting claim leases the exact fixture job');
-SELECT is(count(*), 1::bigint, 'admission and claim add no extra HTTP wake to the legacy queue')
+SELECT is(count(*), 0::bigint, 'scheduled admission and claim queue no legacy HTTP wake')
 FROM net.http_request_queue q CROSS JOIN wake_fixture f WHERE starts_with(q.url, f.origin);
 
 SELECT * FROM finish();

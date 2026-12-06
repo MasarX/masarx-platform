@@ -13,29 +13,30 @@ const saltBytes = 16;
 const headerBytes = saltBytes + 12;
 const tagBytes = 16;
 
-function receiptCipher(surface, token, env, header, create) {
-  if (!token) throw new Error('Missing deployment credential');
-  const key = scryptSync(token, header.subarray(0, saltBytes), 32);
-  return create('aes-256-gcm', key, header.subarray(saltBytes))
-    .setAAD(Buffer.from(`dev-health:${surface}:${env.GITHUB_RUN_ID}:${env.GITHUB_RUN_ATTEMPT}`));
+function receiptCipher(surface, secret, env, header, create) {
+  if (!secret) throw new Error('Missing receipt secret');
+  const context = Buffer.from(`dev-health:${surface}:${env.GITHUB_RUN_ID}:${env.GITHUB_RUN_ATTEMPT}`);
+  const salt = Buffer.concat([header.subarray(0, saltBytes), context]);
+  const key = scryptSync(secret, salt, 32);
+  return create('aes-256-gcm', key, header.subarray(saltBytes)).setAAD(context);
 }
 
-function recordPublication(surface, publication, token, env = process.env) {
+function recordPublication(surface, publication, secret, env = process.env) {
   const header = randomBytes(headerBytes);
-  const cipher = receiptCipher(surface, token, env, header, createCipheriv);
+  const cipher = receiptCipher(surface, secret, env, header, createCipheriv);
   const data = Buffer.concat([cipher.update(JSON.stringify(publication)), cipher.final()]);
   const sealed = Buffer.concat([header, cipher.getAuthTag(), data]).toString('base64url');
   // Actions logs step inputs. Only authenticated ciphertext leaves the publishing job.
   appendFileSync(env.GITHUB_OUTPUT, `publication=${env.GITHUB_RUN_ATTEMPT}.${sealed}\n`);
 }
 
-function readPublication(surface, receipt, token, env) {
+function readPublication(surface, receipt, secret, env) {
   const [attempt, sealed] = receipt.split('.');
   // A failed-job rerun can inherit outputs from jobs that did not run in this attempt.
   if (attempt !== env.GITHUB_RUN_ATTEMPT) return null;
   const data = Buffer.from(sealed, 'base64url');
   const ciphertextOffset = headerBytes + tagBytes;
-  const decipher = receiptCipher(surface, token, env, data.subarray(0, headerBytes), createDecipheriv)
+  const decipher = receiptCipher(surface, secret, env, data.subarray(0, headerBytes), createDecipheriv)
     .setAuthTag(data.subarray(headerBytes, ciphertextOffset));
   return JSON.parse(Buffer.concat([decipher.update(data.subarray(ciphertextOffset)), decipher.final()]));
 }
@@ -232,7 +233,7 @@ async function runHealth(env = process.env, log = console) {
     'console-v2': [workers['console-v2'][0], publication => restoreWorker(publication, workerApi(publication.name, workers['console-v2'][1], workers['console-v2'][0]))],
     landing: [cloudflare],
     ingress: [cloudflare, publication => restoreWorker(publication, workerApi(publication.name, workers.ingress[1], cloudflare))],
-    database: [env.SUPABASE_ACCESS_TOKEN],
+    database: [env.DEV_CONSOLE_HEALTH_BYPASS],
   };
   const deployFailed = env.DEPLOY_FAILED === 'true';
   let failed = deployFailed;
@@ -292,7 +293,7 @@ async function main() {
       origin: `https://${env.SUPABASE_PROJECT_REF}.supabase.co`,
       path: '/auth/v1/health',
       apiKey: env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-    }, env.SUPABASE_ACCESS_TOKEN);
+    }, env.DEV_CONSOLE_HEALTH_BYPASS);
   } else if (process.argv[2] === 'ingress') {
     await publishIngress(env);
   } else if (process.argv[2] === 'check' && !await runHealth()) {

@@ -10,6 +10,7 @@ const {
   installHostedCli, migrationInventory, verifyHostedDatabaseInit, writeHostedStackConfig,
 } = require('./backend.cjs');
 const { prepareImages } = require('./images.cjs');
+const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
 const { integrationFunctionConfig } = require('./integration.cjs');
 const { run } = require('./process.cjs');
 const { ClassifiedFailure, failureClass } = require('./diagnostics.cjs');
@@ -96,7 +97,7 @@ async function start(workdir, withDownloadSigner, edgeFunction) {
     });
     const withEdgeRuntime = edgeFunctions.length > 0;
     const services = withEdgeRuntime ? ['postgrest', 'edge-runtime'] : ['postgrest'];
-    const integrationPins = require('../../config/ci/hosted-integration-images.json');
+    const integrationPins = readHostedIntegrationPins();
     const pins = [...dbPins, ...services.map(role => {
       const matchingPins = integrationPins.filter(row => row.role === role);
       assert(matchingPins.length, `Image pin is missing for ${role}`);
@@ -230,7 +231,11 @@ async function start(workdir, withDownloadSigner, edgeFunction) {
       const result = await fetch(`${SUPABASE_URL}/functions/v1/${downloadSigner}`, {
         method, redirect: 'error', signal: AbortSignal.timeout(5_000),
       });
-      assert(result.status === expectedStatus && (await result.json())[field] === value,
+      if (result.status !== expectedStatus) {
+        await result.body?.cancel();
+        throw new ClassifiedFailure('Download signer health check failed', `HTTP ${result.status}`);
+      }
+      assert((await result.json())?.[field] === value,
         'Download signer did not return its unauthenticated response');
       console.log('Download signer health: PASS');
     }

@@ -7,6 +7,7 @@
 // banner, tab budget, etc.) so the port reproduces shell behaviour exactly.
 
 import { EN_STRINGS, type FieldOpsStrings } from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import {
   filterMobileV2Navigation,
   findMobileV2DefaultHome,
@@ -53,8 +54,10 @@ export function resolveSyncBannerState(
     readonly queueCount: number;
   },
   strings: FieldOpsStrings["shell"] = EN_STRINGS.shell,
+  locale?: string,
 ): SyncBannerState {
   const count = Math.max(0, Math.floor(input.queueCount));
+  const shown = formatMobileV2Number(count, locale);
   if (count === 0) {
     return { visible: false, kind: "offline", count: 0, label: "" };
   }
@@ -63,7 +66,7 @@ export function resolveSyncBannerState(
       visible: true,
       kind: "syncing",
       count,
-      label: strings.syncingCount.replace("{count}", String(count)),
+      label: strings.syncingCount.replace("{count}", shown),
     };
   }
   if (!input.online) {
@@ -71,7 +74,7 @@ export function resolveSyncBannerState(
       visible: true,
       kind: "offline",
       count,
-      label: strings.pendingOffline.replace("{count}", String(count)),
+      label: strings.pendingOffline.replace("{count}", shown),
     };
   }
   // Online, queue exists, not actively syncing — show warning so the user
@@ -80,7 +83,7 @@ export function resolveSyncBannerState(
     visible: true,
     kind: "offline",
     count,
-    label: strings.pendingSync.replace("{count}", String(count)),
+    label: strings.pendingSync.replace("{count}", shown),
   };
 }
 

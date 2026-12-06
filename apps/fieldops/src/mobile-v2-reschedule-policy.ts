@@ -48,7 +48,8 @@ function parseCurrentWindowStart(value: string): { readonly hour: number; readon
   });
 }
 
-function readTimeZone(value: unknown): string | null {
+/** A zone name this device's Intl accepts, trimmed; null otherwise. */
+export function readTimeZone(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   if (trimmed.length === 0) return null;

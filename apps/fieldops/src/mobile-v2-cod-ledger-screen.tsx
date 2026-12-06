@@ -122,13 +122,15 @@ export function MobileV2CodLedgerScreen(
   const unrecordedPaid = props.hasUnrecordedCash === true || unrecorded.some((stop) => stop.state === "paid");
   const locale = resolveLocaleCode(props.locale);
   const strings = getStrings(locale);
-  const amount = (value: number) => formatMobileV2Amount(value, locale);
-  const money = (value: number, code: string | null | undefined, exact = false) => formatMobileV2CurrencyCompact(value, code, { locale, exact });
+  // Digits follow the full display locale (ar-AE Latin, ar-SA Arabic-Indic); the language picks only the catalog.
+  const displayLocale = props.locale ?? locale;
+  const amount = (value: number) => formatMobileV2Amount(value, displayLocale);
+  const money = (value: number, code: string | null | undefined, exact = false) => formatMobileV2CurrencyCompact(value, code, { locale: displayLocale, exact });
   const signed = (value: number, code?: string) =>
     (value > 0 ? "+" : "") + (code === undefined ? amount(value) : money(value, code));
   const copy = strings.codLedgerCard;
   const savedHandoff = lastHandoff === null ? null : resolveSavedCashDropLines(
-    lastHandoff, formatFieldOpsSubmittedTime(lastHandoff.submittedAt, locale, props.timeZone), locale,
+    lastHandoff, formatFieldOpsSubmittedTime(lastHandoff.submittedAt, displayLocale, props.timeZone), displayLocale,
   );
   // Variance compares against the *armed* expected (cash that completed
   // stops imply you should hold), not the route total. At day start the
@@ -307,7 +309,7 @@ export function MobileV2CodLedgerScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  {strings.codLedger.variance} {formatMobileV2Amount(lastHandoff.varianceSar, locale, { exact: true, signDisplay: "exceptZero" })}
+                  {strings.codLedger.variance} {formatMobileV2Amount(lastHandoff.varianceSar, displayLocale, { exact: true, signDisplay: "exceptZero" })}
                 </Text>
               </FxRow>
               <Text
@@ -376,7 +378,7 @@ export function MobileV2CodLedgerScreen(
                     {/* A sequence number is an identifier: app digits, no grouping. */}
                     {copy.stopRef
                       .replace("{id}", () => s.id)
-                      .replace("{seq}", () => formatMobileV2Amount(s.seq, locale, { useGrouping: false }))}
+                      .replace("{seq}", () => formatMobileV2Amount(s.seq, displayLocale, { useGrouping: false }))}
                   </Text>
                 </FxCol>
                 <FxCol gap={2} style={{ alignItems: "flex-end", flexShrink: 1 }}>

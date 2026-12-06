@@ -27,7 +27,6 @@ import {
 } from "@tanstack/react-query";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import type { LocaleCode } from "./i18n";
 import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
 
 import {
@@ -334,6 +333,7 @@ export interface MobileV2ProfileEnvelope {
 }
 import {
   deriveMobileV2TaskCodCurrency,
+  parseMobileV2StopCloseout,
   parseMobileV2TaskList,
   type MobileV2Task,
 } from "./mobile-v2-tasks-types";
@@ -1855,7 +1855,7 @@ export function useFieldopsLookupValues(
 export interface UseFieldopsRouteOptions {
   /** Fallback envelope in preview mode. */
   readonly fallback: MobileV2RouteEnvelope;
-  readonly locale?: LocaleCode;
+  readonly locale?: string;
   readonly timeZone?: string | null;
   readonly preferredTaskId?: string | null;
   readonly preferredRouteRunId?: string | null;
@@ -3609,7 +3609,9 @@ export function parseMobileV2StopDetailEnvelope(raw: unknown): MobileV2StopDetai
           } satisfies MobileV2StopPaymentCollection);
         })()
       : undefined;
+  const closeout = parseMobileV2StopCloseout(r.closeout);
   return Object.freeze({
+    ...(closeout === undefined ? {} : { closeout }),
     id,
     seq,
     customerInitials,

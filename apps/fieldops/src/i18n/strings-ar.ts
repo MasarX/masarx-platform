@@ -5,8 +5,6 @@ export const AR_STRINGS: FieldOpsStrings = {
     pending: "قيد المراجعة: {count}",
     loadFailed: "تعذّر تحميل قائمة الموافقات.",
     empty: "لا توجد موافقات للمراجعة.",
-    now: "الآن",
-    minutes: "{count} د",
     rowLabel: "{kind} من {driver}",
     rowStatusLabel: "{item}. {status}",
     reviewStates: {
@@ -388,6 +386,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     appName: "العمليات الميدانية",
     activeRole: "الدور النشط",
     closeMenu: "إغلاق القائمة",
+    lastSync: "آخر مزامنة: {time}",
   },
   tasks: {
     title: "المهام",
@@ -796,7 +795,6 @@ export const AR_STRINGS: FieldOpsStrings = {
     outboxInSync: "جميع التغييرات متزامنة مع السحابة.",
     outboxSyncing: "تجري مزامنة التغييرات الآن.",
     outboxWaiting: "ستُرسل التغييرات المنتظرة عند عودة الاتصال.",
-    outboxAge: "قبل {minutes} د",
     outboxStatus: { queued: "في الانتظار", inFlight: "قيد الإرسال", failed: "فشل" },
     shiftActiveSince: "الوردية نشطة منذ {time}",
     starting: "جارٍ البدء...",
@@ -1015,6 +1013,11 @@ export const AR_STRINGS: FieldOpsStrings = {
     deliveryCompleted: "اكتمل التسليم",
     deliveryFailed: "فشل التسليم",
     partialDeliveryRecorded: "تم تسجيل تسليم جزئي",
+    closeoutOpen: "مفتوحة",
+    closeoutHeld: "معلّقة",
+    closeoutReturned: "مرتجعة",
+    closeoutSkipped: "تم تخطيها",
+    closeoutCancelled: "ملغاة",
     actionLoggedOne: "تم تسجيل الإجراء: {status} - {count} تحديث",
     actionLoggedOther: "تم تسجيل الإجراء: {status} - {count} تحديثات",
     eta: "الوصول المتوقع",
@@ -1644,5 +1647,25 @@ export const AR_STRINGS: FieldOpsStrings = {
       scanner_unavailable: "الماسح غير متاح",
       barcode_unreadable: "الباركود غير مقروء",
     },
+  },
+  listFormat: {
+    locale: "ar",
+    pair: " و",
+    separator: "، و",
+  },
+  driverApplicationStatus: {
+    pending: "تحديث الحالة قيد الانتظار.",
+    approvedReady: "تمت الموافقة. ملفك الشخصي جاهز للتسليم. افتح بريد الدعوة، ثم سجّل الدخول.",
+    approvedPreparing: "تمت الموافقة. ما زلنا نجهّز الدعوة.",
+    rejected: "مرفوض. راجع تفاصيل القرار أدناه.",
+    documentsRequested: "طُلبت مستندات إضافية: {list}. راجع بريد طلبك.",
+    documentsRequestedUnnamed: "طُلبت مستندات إضافية. راجع بريد طلبك.",
+    underReview: "قيد المراجعة. يمكنك التحقق من الحالة مجددًا من هذه الشاشة.",
+  },
+  vehiclePhotos: {
+    missingAngles: "التقط الزوايا المطلوبة قبل الإرسال: {list}",
+  },
+  pushDigest: {
+    title: "تنبيهات جديدة: {count}",
   },
 };

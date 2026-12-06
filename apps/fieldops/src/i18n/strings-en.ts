@@ -4,8 +4,6 @@ export const EN_STRINGS = {
     pending: "{count} pending",
     loadFailed: "Unable to load the approvals queue.",
     empty: "No approvals to review.",
-    now: "Now",
-    minutes: "{count}m",
     rowLabel: "{kind} from {driver}",
     rowStatusLabel: "{item}. {status}",
     reviewStates: {
@@ -388,6 +386,7 @@ export const EN_STRINGS = {
     appName: "Field Ops",
     activeRole: "Active Role",
     closeMenu: "Close menu",
+    lastSync: "Last sync: {time}",
   },
   tasks: {
     title: "Tasks",
@@ -794,7 +793,6 @@ export const EN_STRINGS = {
     outboxInSync: "All writes in sync with the cloud.",
     outboxSyncing: "Writes are syncing now.",
     outboxWaiting: "Queued writes will flush on next online window.",
-    outboxAge: "{minutes}m ago",
     outboxStatus: { queued: "queued", inFlight: "in-flight", failed: "failed" },
     shiftActiveSince: "Shift active since {time}",
     starting: "Starting...",
@@ -1013,6 +1011,11 @@ export const EN_STRINGS = {
     deliveryCompleted: "Delivery completed",
     deliveryFailed: "Delivery failed",
     partialDeliveryRecorded: "Partial delivery recorded",
+    closeoutOpen: "Open",
+    closeoutHeld: "On hold",
+    closeoutReturned: "Returned",
+    closeoutSkipped: "Skipped",
+    closeoutCancelled: "Cancelled",
     actionLoggedOne: "Action logged: {status} - {count} update",
     actionLoggedOther: "Action logged: {status} - {count} updates",
     eta: "ETA",
@@ -1644,6 +1647,27 @@ export const EN_STRINGS = {
       scanner_unavailable: "Scanner unavailable",
       barcode_unreadable: "Barcode unreadable",
     },
+  },
+  // The Intl locale of visible lists, and the CLDR "unit" separators the web prints for it, used where Hermes has no Intl.ListFormat.
+  listFormat: {
+    locale: "en",
+    pair: ", ",
+    separator: ", ",
+  },
+  driverApplicationStatus: {
+    pending: "Status update pending.",
+    approvedReady: "Approved. Profile handoff is ready. Check your invite email, then sign in.",
+    approvedPreparing: "Approved. Invite handoff is still being prepared.",
+    rejected: "Rejected. Review the decision details below.",
+    documentsRequested: "More documents requested: {list}. Check your application email.",
+    documentsRequestedUnnamed: "More documents requested. Check your application email.",
+    underReview: "Under review. You can check this status again from this screen.",
+  },
+  vehiclePhotos: {
+    missingAngles: "Capture required angles before submit: {list}",
+  },
+  pushDigest: {
+    title: "{count} new alerts",
   },
 } as const;
 

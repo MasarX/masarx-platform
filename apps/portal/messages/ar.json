@@ -1,7 +1,7 @@
 {
   "app": {
     "title": "MasarX Portal",
-    "subtitle": "Workflow-first client portal",
+    "subtitle": "بوابة العملاء لإدارة التوصيل والشحنات",
     "loading": "Loading portal context.",
     "notFound": {
       "title": "Page not found",
@@ -20,8 +20,8 @@
   },
   "help": {
     "title": "المساعدة",
-    "intro": "Need help? This portal is workflow-first and driven by your organization configuration.",
-    "contact": "Contact your organization admin or operations team for access, troubleshooting, or label downloads."
+    "intro": "أدِر شحناتك، وتابع عمليات التوصيل، واطّلع على التحديثات المهيّأة لمؤسستك.",
+    "contact": "تواصل مع مسؤول مؤسستك أو فريق العمليات لطلب الوصول أو حل المشكلات أو تنزيل ملصقات الشحن."
   },
   "observability": {
     "trace": {

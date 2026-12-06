@@ -383,7 +383,7 @@ type StatusFilter = string | typeof STATUS_FILTER_ALL;
 export function ParticipantApplicationsModule() {
   const identity = useIdentity();
   const { scope } = identity;
-  const { t, fmtNumber, fmtDateTime } = useI18n();
+  const { t, fmtNumber, fmtDateTime, fmtList } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
   const queryClient = useQueryClient();
@@ -978,7 +978,7 @@ export function ParticipantApplicationsModule() {
           {
             key: 'requested_documents',
             label: t('participantApplications.field.requestedDocs'),
-            value: requestedDocumentLabels.length > 0 ? requestedDocumentLabels.join(', ') : '—',
+            value: requestedDocumentLabels.length > 0 ? fmtList(requestedDocumentLabels) : '—',
           },
           {
             key: 'request_docs_note',
@@ -1230,6 +1230,7 @@ export function ParticipantApplicationsModule() {
       participantDocKindRows,
       statusLookupRows,
       t,
+      fmtList,
     ]
   );
 

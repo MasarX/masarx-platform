@@ -58,7 +58,10 @@ async function seed(db, values, stage, browser) {
   const {
     createCrossSurfaceActors, seedRouteRunWorkflowForShipment, assignRouteRunToDriver, markRouteRunInProgress,
   } = require('../../tests/integration/helpers/cross-surface-utils');
-  const { createUser, setAuthContext, setServiceContext } = require('../../tests/integration/helpers/tenant-utils');
+  const {
+    createOrganization, createUser, setAuthContext, setFixtureUserPolicyCapabilities, setServiceContext,
+    withFixtureAdminContext,
+  } = require('../../tests/integration/helpers/tenant-utils');
   const { createPickupRequest } = require('../../tests/integration/helpers/pickup-utils');
   const service = createClient(values.SUPABASE_URL, values.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
@@ -168,6 +171,7 @@ async function seed(db, values, stage, browser) {
   let rider;
   let riderPickup;
   let otherPickup;
+  let supervisor;
   if (browser) {
     stage('seed generated rider role');
     rider = await createFieldOpsAccount(service, 'Synthetic Rider');
@@ -196,6 +200,27 @@ async function seed(db, values, stage, browser) {
     await createUser(db, organizationId, otherPickup.email, {
       id: otherPickup.id, userType: 'driver', rbacTemplateKey: 'driver', fullName: otherPickup.fullName,
     });
+
+    stage('seed generated supervisor role and isolated approvals');
+    const account = await createFieldOpsAccount(service, 'Synthetic Supervisor');
+    await createUser(db, organizationId, account.email, {
+      id: account.id, userType: 'driver', rbacTemplateKey: 'supervisor', fullName: account.fullName,
+    });
+    // Navigation evaluates the tenant access policy separately from the decision permission in RBAC.
+    await setFixtureUserPolicyCapabilities(db, organizationId, account.id,
+      ['tasks.read', 'routes.read', 'supervisor.home.read']);
+    const { id: controlOrganizationId } = await createOrganization(db, 'FieldOps CI Approval Control');
+    const routeRunId = randomUUID();
+    const controlRouteRunId = randomUUID();
+    await withFixtureAdminContext(db, async (adminDb) => {
+      const { rowCount } = await adminDb.query(
+        `INSERT INTO public.route_runs (id, organization_id, status)
+         VALUES ($1, $2, 'pending_review'), ($3, $4, 'pending_review')`,
+        [routeRunId, organizationId, controlRouteRunId, controlOrganizationId],
+      );
+      assert.equal(rowCount, 2);
+    });
+    supervisor = { ...account, routeRunId, controlRouteRunId, controlOrganizationId };
   }
 
   const assignedDrivers = browser ? [...drivers, rider, riderPickup, otherPickup] : drivers;
@@ -285,7 +310,7 @@ async function seed(db, values, stage, browser) {
   return {
     organizationId, branchId, operatorUserId, drivers: [driverA, driverB], policies, handoverMode,
     loader, warehouseLoader, otherLoader,
-    failedDeliveryDriver, damageHoldDriver, rider, riderPickup,
+    failedDeliveryDriver, damageHoldDriver, rider, riderPickup, supervisor,
     otherPickup: otherPickup ? { trackingNumber: otherPickup.trackingNumber, routeStopId: otherPickup.routeStopId } : undefined,
   };
 }

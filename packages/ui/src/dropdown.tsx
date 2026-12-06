@@ -2,10 +2,38 @@
 
 import * as React from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { guardHydratedTriggerChild, useHydrated } from "./hooks/use-hydrated";
 import { cn } from "./utils";
 
 export const Dropdown = DropdownMenu.Root;
-export const DropdownTrigger = DropdownMenu.Trigger;
+
+export const DropdownTrigger = React.forwardRef<
+  HTMLButtonElement,
+  React.ComponentPropsWithoutRef<typeof DropdownMenu.Trigger>
+>(function DropdownTrigger(
+  { asChild, children, disabled, "aria-busy": ariaBusy, ...props },
+  ref
+) {
+  const hydrated = useHydrated();
+  const resolvedDisabled = disabled || !hydrated;
+  const resolvedAriaBusy = ariaBusy ?? (!hydrated ? true : undefined);
+  return (
+    <DropdownMenu.Trigger
+      ref={ref}
+      asChild={asChild}
+      {...(resolvedDisabled
+        ? { disabled: true }
+        : disabled !== undefined
+          ? { disabled }
+          : {})}
+      {...(resolvedAriaBusy !== undefined ? { "aria-busy": resolvedAriaBusy } : {})}
+      {...props}
+    >
+      {guardHydratedTriggerChild(children, asChild, hydrated, ariaBusy)}
+    </DropdownMenu.Trigger>
+  );
+});
+DropdownTrigger.displayName = "DropdownTrigger";
 
 type DropdownContentProps = React.ComponentPropsWithoutRef<typeof DropdownMenu.Content>;
 
