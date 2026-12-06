@@ -70,6 +70,7 @@ import {
   isStatementTimeoutUiError,
 } from "./utils";
 import {
+  extractLookupLabelMaps,
   formatDisplayIdentifierValue,
   formatIdValue,
   formatReferenceValue,
@@ -736,13 +737,20 @@ export async function ResourcePage({
     );
     const lookups = new Map(await Promise.all([...categories].map(async (category) => {
       const rows = (await ui.listLookupValues(category).catch(() => [])) ?? [];
-      return [category, Object.fromEntries(rows.map(({ value, label }) => [value, label]))] as const;
+      return [category, extractLookupLabelMaps(rows)] as const;
     })));
     for (const column of columns) {
       const category = column.formatOptions?.lookup_category;
-      const labels = typeof category === "string" ? lookups.get(category) : undefined;
-      if (labels && !column.formatOptions?.lookup_labels) {
-        column.formatOptions = { ...column.formatOptions, lookup_labels: labels };
+      const maps = typeof category === "string" ? lookups.get(category) : undefined;
+      if (maps) {
+        const nextOptions: Record<string, unknown> = { ...column.formatOptions };
+        if (!nextOptions.lookup_labels) {
+          nextOptions.lookup_labels = maps.lookupLabels;
+        }
+        if (!nextOptions.lookup_labels_ar && Object.keys(maps.lookupLabelsAr).length > 0) {
+          nextOptions.lookup_labels_ar = maps.lookupLabelsAr;
+        }
+        column.formatOptions = nextOptions;
       }
     }
   }
