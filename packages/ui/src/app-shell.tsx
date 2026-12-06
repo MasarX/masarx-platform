@@ -3,9 +3,10 @@
 import * as React from "react";
 import { usePathname } from "next/navigation";
 import { getUiDefaults } from "@masarx/config";
-import { Drawer, DrawerClose, DrawerContent } from "./drawer";
+import { Drawer, DrawerClose, DrawerContent, DrawerTitle, DrawerTrigger } from "./drawer";
 import { createUiTranslator } from "./i18n";
 import { KeyboardShortcutsHelp } from "./keyboard-shortcuts-help";
+import { useHydrated } from "./hooks/use-hydrated";
 import { useKeyboardShortcuts, type ShortcutDef } from "./hooks/use-keyboard-shortcuts";
 import { formatReferenceValue } from "./resource-utils";
 import {
@@ -18,6 +19,7 @@ import { isActivePath, type NavigationItem, type NavigationSection } from "./nav
 import { useUiNavigation } from "./ui-navigation-context";
 import { normalizePath } from "./navigation-paths";
 import { reportUiEvent } from "./reporting";
+import { clearFormDrafts } from "./use-form-draft";
 import { cn } from "./utils";
 import { resolveSafeAppBasePath, resolveSafeHref, isTrustedUrl } from "./url-guard";
 
@@ -25,10 +27,16 @@ const uiDefaults = getUiDefaults();
 
 type AppShellLayout = "full" | "contained";
 
+type AppShellAccountMenu = {
+  label?: string | null;
+  content: React.ReactNode;
+};
+
 type AppShellProps = {
   appName: string;
   children: React.ReactNode;
   sidebar?: React.ReactNode;
+  accountMenu?: AppShellAccountMenu | null;
   layout?: AppShellLayout;
   layoutMaxWidth?: string;
   appKey?: string;
@@ -170,10 +178,61 @@ function AppShellBreadcrumbs() {
   );
 }
 
+function AppShellAccountMenuButton({
+  accountMenu,
+  testIdPrefix,
+}: {
+  accountMenu: AppShellAccountMenu;
+  testIdPrefix: string;
+}) {
+  const t = createUiTranslator("ui.appShell.userMenu");
+  const label = accountMenu.label?.trim() || null;
+  return (
+    <Drawer>
+      <DrawerTrigger asChild>
+        <button
+          type="button"
+          className="inline-flex min-h-[44px] min-w-0 max-w-[14rem] items-center rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 text-xs font-medium text-ui-ink transition hover:bg-ui-highlight disabled:opacity-100 lg:min-h-0 lg:py-1.5"
+          aria-label={label ? t("open", { user: label }) : t("title")}
+          data-testid={`${testIdPrefix}-app-shell-account-open`}
+        >
+          {label ? (
+            <span className="truncate" data-evidence-mask="context-identity">
+              {label}
+            </span>
+          ) : (
+            <span className="truncate">{t("title")}</span>
+          )}
+        </button>
+      </DrawerTrigger>
+      <DrawerContent
+        side="end"
+        className="max-w-sm"
+        aria-describedby={undefined}
+        data-testid={`${testIdPrefix}-app-shell-account-menu`}
+      >
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <DrawerTitle>{t("title")}</DrawerTitle>
+          <DrawerClose asChild>
+            <button
+              type="button"
+              className="rounded-md border border-ui-border px-3 py-1.5 text-xs font-medium text-ui-muted transition hover:text-ui-ink"
+            >
+              {t("close")}
+            </button>
+          </DrawerClose>
+        </div>
+        {accountMenu.content}
+      </DrawerContent>
+    </Drawer>
+  );
+}
+
 function AppShellLayout({
   appName,
   children,
   sidebar,
+  accountMenu,
   layout,
   layoutMaxWidth,
   appKey,
@@ -206,6 +265,7 @@ function AppShellLayout({
   const canToggleLayout = resolvedLayoutOptions.length > 1;
   const telemetryContext = appKey ?? appName;
   const testIdPrefix = appKey ?? "app";
+  const clientHydrated = useHydrated();
   const [mobileNavOpen, setMobileNavOpen] = React.useState(false);
   const layoutStyle = {
     "--ui-layout-max-width":
@@ -302,7 +362,9 @@ function AppShellLayout({
           <div className="text-sm font-semibold text-ui-ink">{appName}</div>
           <button
             type="button"
-            className="min-h-[44px] rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 text-xs font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink"
+            disabled={!clientHydrated}
+            aria-busy={!clientHydrated || undefined}
+            className="min-h-[44px] rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 text-xs font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink disabled:opacity-100"
             onClick={() => setMobileNavOpen(true)}
             aria-label={navT("openMobileAria")}
             data-testid={`${testIdPrefix}-app-shell-mobile-open`}
@@ -342,44 +404,55 @@ function AppShellLayout({
           id="main-content"
           tabIndex={-1}
           className={cn(
-            "flex-1 min-w-0 min-h-0 flex flex-col motion-safe:animate-fade-up sm:rounded-xl sm:bg-ui-surface sm:p-6 sm:shadow-soft lg:rounded-none lg:shadow-none lg:p-10"
+            "flex-1 min-w-0 min-h-0 flex flex-col motion-safe:animate-fade-up sm:rounded-xl sm:bg-ui-surface sm:p-6 sm:shadow-soft lg:rounded-none lg:shadow-none lg:p-10 lg:pb-0"
           )}
         >
           <div
             className={cn(
-              "mb-4 hidden shrink-0 items-center justify-between gap-3 rounded-lg bg-ui-highlight/30 border-b border-b-ui-accent/20 px-3 pb-3 pt-2 has-[nav]:flex",
+              "mb-4 shrink-0 items-center justify-between gap-3 rounded-lg bg-ui-highlight/30 border-b border-b-ui-accent/20 px-3 pb-3 pt-2 has-[nav]:flex",
+              accountMenu ? "flex" : "hidden",
               showMainToggles && "lg:flex"
             )}
             data-testid={`${testIdPrefix}-app-shell-toolbar`}
           >
             <AppShellBreadcrumbs />
-            {showMainToggles ? (
-              <div className="hidden items-center gap-2 lg:flex">
-                <button
-                  type="button"
-                  className="rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 py-1.5 text-xs font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink"
-                  onClick={handleSidebarToggle}
-                  aria-label={navToggleAria}
-                  data-testid={`${testIdPrefix}-app-shell-sidebar-toggle-main`}
-                >
-                  {navToggleLabel}
-                </button>
-                {canToggleLayout ? (
+            <div className="ms-auto flex min-w-0 items-center gap-2">
+              {showMainToggles ? (
+                <div className="hidden items-center gap-2 lg:flex">
                   <button
                     type="button"
-                    className="rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 py-1.5 text-xs font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink"
-                    onClick={handleLayoutToggle}
-                    aria-label={layoutToggleAria}
-                    data-testid={`${testIdPrefix}-app-shell-layout-toggle-main`}
+                    disabled={!clientHydrated}
+                    aria-busy={!clientHydrated || undefined}
+                    className="rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 py-1.5 text-xs font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink disabled:opacity-100"
+                    onClick={handleSidebarToggle}
+                    aria-label={navToggleAria}
+                    data-testid={`${testIdPrefix}-app-shell-sidebar-toggle-main`}
                   >
-                    {layoutToggleLabel}
+                    {navToggleLabel}
                   </button>
-                ) : null}
-              </div>
-            ) : null}
+                  {canToggleLayout ? (
+                    <button
+                      type="button"
+                      disabled={!clientHydrated}
+                      aria-busy={!clientHydrated || undefined}
+                      className="rounded-lg border border-ui-border/60 bg-ui-highlight/50 px-3 py-1.5 text-xs font-medium text-ui-muted transition hover:bg-ui-highlight hover:text-ui-ink disabled:opacity-100"
+                      onClick={handleLayoutToggle}
+                      aria-label={layoutToggleAria}
+                      data-testid={`${testIdPrefix}-app-shell-layout-toggle-main`}
+                    >
+                      {layoutToggleLabel}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              {accountMenu ? (
+                <AppShellAccountMenuButton accountMenu={accountMenu} testIdPrefix={testIdPrefix} />
+              ) : null}
+            </div>
           </div>
+          {/* At lg the scroll area runs to the window edge, so content is never clipped above it. */}
           <div
-            className="flex-1 min-w-0 min-h-0 overflow-x-clip lg:overflow-x-hidden lg:overflow-y-auto"
+            className="flex-1 min-w-0 min-h-0 overflow-x-clip lg:overflow-x-hidden lg:overflow-y-auto lg:pb-10"
             data-testid={`${testIdPrefix}-app-shell-content`}
           >
             {children}
@@ -397,6 +470,7 @@ export function AppShell({
   appName,
   children,
   sidebar,
+  accountMenu,
   layout,
   layoutMaxWidth,
   appKey = "app",
@@ -409,6 +483,10 @@ export function AppShell({
     ? uiDefaults.layout.modeOptions
     : [];
   const storageKey = buildNavigationStorageKey(appKey, userId);
+  React.useEffect(() => {
+    // A signed-out shell (explicit null user) drops drafts left by the previous session.
+    if (userId === null) clearFormDrafts();
+  }, [userId]);
   const legacyStorageKey = buildLegacyNavigationStorageKey(appKey, userId);
   return (
     <NavigationStateProvider
@@ -429,6 +507,7 @@ export function AppShell({
         appName={appName}
         children={children}
         sidebar={sidebar}
+        accountMenu={accountMenu}
         layout={resolvedLayout}
         layoutMaxWidth={resolvedLayoutMaxWidth}
         appKey={appKey}

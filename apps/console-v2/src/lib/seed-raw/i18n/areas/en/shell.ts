@@ -3,6 +3,8 @@
 const messages = {
   shell: {
     close: 'Close',
+    // {time} is the shared relative time (#1453): "3d ago", "yesterday" or a date.
+    expired: 'Expired {time}',
     notifications: 'Notifications',
     unknown: 'unknown',
     unknownError: 'unknown error',
@@ -30,12 +32,6 @@ const messages = {
       cozyLabel: 'Cozy',
       inherit: 'Inherit (global)',
       inheritShort: 'inherit',
-    },
-    time: {
-      justNow: 'just now',
-      minutesAgo: '{n} min ago',
-      hoursAgo: '{n} h ago',
-      daysAgo: '{n} d ago',
     },
     topbar: {
       navigation: 'Navigation',
@@ -66,7 +62,6 @@ const messages = {
       exceptions: '{ndr} NDR · {atRisk} at-risk',
       outboxTitle: 'Outbox / sync state',
       outbox: '{queued} queued · synced {synced}',
-      seconds: '{n}s',
       runsTitle: 'Background workflow runs · click to open log',
       runs: '{n} runs',
       evidenceTitle: 'Latest decision evidence · click to expand',
@@ -87,7 +82,6 @@ const messages = {
       decision: 'Decision',
       refreshed: 'Refreshed',
       telemetryToast: 'Provider telemetry · {state} · last readback {since}',
-      secondsAgo: '{n}s ago',
       notReceived: 'not received',
       tenantFallback: 'Tenant',
     },
@@ -204,10 +198,7 @@ const messages = {
       unknownModel: 'Unknown model',
       neverSeen: 'Never seen',
       seenUnknown: 'Last seen unknown',
-      seenJustNow: 'Seen just now',
-      seenMinutes: 'Seen {n} min ago',
-      seenHours: 'Seen {n} h ago',
-      seenDays: 'Seen {n} d ago',
+      seen: 'Seen {time}',
       revokedUnknown: 'Revoked timestamp unavailable',
       revokedAt: 'Revoked {time}',
       title: 'User devices',
@@ -280,6 +271,12 @@ const messages = {
       policySource: 'Policy source: Recorded',
       policySet: 'Policy set: Applied policy',
       policyRevision: 'Policy revision: Recorded',
+    },
+    // Scope ladder values (LadderViz): a list value, an object summary and a scope with no row.
+    ladder: {
+      inherit: 'inherit',
+      none: 'none',
+      policyFields: '{count} policy fields',
     },
     table: {
       section: {

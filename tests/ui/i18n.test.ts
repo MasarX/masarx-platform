@@ -3,6 +3,7 @@ import arMessages from "../../packages/config/messages/ar.json";
 import enMessages from "../../packages/config/messages/en.json";
 import portalEn from "../../apps/portal/messages/en.json";
 import portalAr from "../../apps/portal/messages/ar.json";
+import { messagePlaceholders } from "./icu-message-arguments";
 
 describe("createUiTranslator", () => {
   it("keeps report, print-source and Portal activity keys and placeholders aligned", () => {
@@ -256,13 +257,6 @@ function flattenMessageLeaves(
     flattenMessageLeaves(child, prefix ? `${prefix}.${key}` : key, leaves);
   }
   return leaves;
-}
-
-function messagePlaceholders(message: string): string[] {
-  return Array.from(
-    message.matchAll(/\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?=[,}])/g),
-    (match) => match[1]
-  ).sort();
 }
 
 describe("shared UI message catalog parity", () => {

@@ -1,4 +1,5 @@
 import { labelFromKey } from "../resource-query";
+import { resolveFieldLabel } from "../table/columns";
 import {
   formatResourceValue,
   formatDisplayIdentifierValue,
@@ -14,6 +15,8 @@ import { resolveSafeHref } from "../url-guard";
 export type ResourceDetailColumn = {
   key: string;
   label?: string | null;
+  label_ar?: string | null;
+  labelAr?: string | null;
   detailSection?: string | null;
   renderType?: string | null;
   formatOptions?: Record<string, unknown> | null;
@@ -42,12 +45,7 @@ export type ResourceDetailSection = {
 };
 
 const GENERAL_SECTION_ID = "general";
-
-function resolveColumnLabel(column: ResourceDetailColumn | undefined, key: string) {
-  const label = column?.label?.trim();
-  if (label) return label;
-  return labelFromKey(key);
-}
+const ARABIC_SCRIPT_RE = /[\u0600-\u06FF]/;
 
 function resolveSectionId(value: string | null | undefined) {
   const trimmed = value?.trim();
@@ -57,7 +55,7 @@ function resolveSectionId(value: string | null | undefined) {
 
 function resolveSectionLabel(value: string | null | undefined, fallback: string) {
   const trimmed = value?.trim();
-  if (!trimmed) return fallback;
+  if (!trimmed || trimmed.toLowerCase() === GENERAL_SECTION_ID) return fallback;
   return labelFromKey(trimmed);
 }
 
@@ -121,7 +119,8 @@ export function buildDetailSections(
   generalLabel: string,
   internalIdLabel: string,
   showInternalIdHints: boolean,
-  appBasePath?: string | null
+  appBasePath?: string | null,
+  locale?: string | null
 ): ResourceDetailSection[] {
   const columnMap = new Map<string, ResourceDetailColumn>();
   const orderMap = new Map<string, number>();
@@ -141,7 +140,16 @@ export function buildDetailSections(
       const textValue = formatResourceValue(value, {
         renderType: column?.renderType ?? (isLookup ? "lookup" : null),
         formatOptions: column?.formatOptions ?? null,
+        locale,
+        fieldKey: key,
       });
+      const preferLocalizedValue =
+        typeof locale === "string" &&
+        locale.toLowerCase().startsWith("ar") &&
+        Boolean(optionLabel) &&
+        !ARABIC_SCRIPT_RE.test(optionLabel ?? "") &&
+        ARABIC_SCRIPT_RE.test(textValue);
+      const resolvedOptionLabel = preferLocalizedValue ? null : optionLabel;
       const isIdKey = key === "id" || key.endsWith("_id");
       const isUuidLiteralValue = !isIdKey && typeof value === "string" && isUuidValue(value);
       const uuidReferenceValue = isUuidLiteralValue ? formatReferenceValue(String(value)) : null;
@@ -157,7 +165,7 @@ export function buildDetailSections(
       const compactDisplayIdentifier = displayIdentifier?.value
         ? formatDisplayIdentifierValue(displayIdentifier.value)
         : null;
-      const displayValue = optionLabel ?? (compactDisplayIdentifier
+      const displayValue = resolvedOptionLabel ?? (compactDisplayIdentifier
         ? compactDisplayIdentifier
         : isIdKey
           ? idFallbackValue ?? textValue
@@ -184,7 +192,7 @@ export function buildDetailSections(
       const sectionLabel = resolveSectionLabel(column?.detailSection, generalLabel);
       return {
         key,
-        label: resolveColumnLabel(column, key),
+        label: resolveFieldLabel(column, key, locale),
         displayValue,
         title,
         hint,

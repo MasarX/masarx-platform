@@ -24,7 +24,7 @@ import {
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
-import { formatHubPickupReleaseLabel, getStrings, type LocaleCode, type StringsSchema } from "./i18n";
+import { formatHubPickupReleaseLabel, getStrings, resolveLocaleCode, type StringsSchema } from "./i18n";
 import { formatMobileV2Amount, formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_FONT_MONO,
@@ -58,7 +58,7 @@ export interface MobileV2HubPickupQueueItem {
 
 export interface MobileV2HubPickupScreenProps {
   readonly theme: MobileV2Theme;
-  readonly locale?: LocaleCode;
+  readonly locale?: string;
   readonly queue: ReadonlyArray<MobileV2HubPickupQueueItem>;
   readonly activeId: string | null;
   readonly otp: string;
@@ -87,7 +87,7 @@ export function MobileV2HubPickupScreen(
   props: MobileV2HubPickupScreenProps,
 ): React.ReactElement {
   const { theme, queue, otp, locale = "en" } = props;
-  const strings = getStrings(locale).hubPickup;
+  const strings = getStrings(resolveLocaleCode(locale)).hubPickup;
   const countLabel = (label: string, count: number) => label.replace("{count}", formatMobileV2Amount(count, locale));
   const active =
     queue.find((q) => q.id === props.activeId) ?? (queue.length > 0 ? queue[0]! : null);

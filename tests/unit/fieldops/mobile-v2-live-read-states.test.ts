@@ -267,6 +267,7 @@ test("hub pickup release labels use localized plural forms without Intl.PluralRu
     expect(formatHubPickupReleaseLabel(1, "ar")).toBe("سلّم طردًا واحدًا (١)");
     expect(formatHubPickupReleaseLabel(2, "ar")).toBe("سلّم طردين (٢)");
     expect(formatHubPickupReleaseLabel(3, "ar")).toBe("سلّم ٣ طرود");
+    expect(formatHubPickupReleaseLabel(3, "ar-AE")).toBe("سلّم 3 طرود");
     expect(formatHubPickupReleaseLabel(11, "ar")).toBe("سلّم ١١ طردًا");
     expect(formatHubPickupReleaseLabel(103, "ar")).toBe("سلّم ١٠٣ طرود");
   } finally {

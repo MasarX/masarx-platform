@@ -72,7 +72,12 @@ const nextConfig = {
     return [
       {
         source: "/:path*",
-        headers: securityHeaders
+        headers: securityHeaders.filter(({ key }) => key !== "Referrer-Policy"),
+      },
+      {
+        // The invite confirmation handler sets the referrer policy for each response.
+        source: "/:path((?!auth/invite-confirm/?$).*)",
+        headers: securityHeaders.filter(({ key }) => key === "Referrer-Policy"),
       },
       ...(fieldopsDevHosting ? [{
         source: "/fieldops/:path*",

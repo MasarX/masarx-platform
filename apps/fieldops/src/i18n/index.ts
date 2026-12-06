@@ -1,3 +1,4 @@
+import { formatList } from "@masarx/config";
 import type { MobileLocaleMode } from "../mobile-shell-display";
 import { formatNumber, resolveNumberingSystem, STATIC_NUMERAL_SYSTEM } from "../numeral-system-policy";
 import { AR_STRINGS } from "./strings-ar";
@@ -22,7 +23,13 @@ export function getStrings(locale: LocaleCode): StringsSchema {
   return getFieldOpsStrings(locale);
 }
 
-export function formatHubPickupReleaseLabel(count: number, locale: LocaleCode): string {
+/** A visible list in the catalog's language, with the catalog's separators where Hermes has no Intl.ListFormat. */
+export function formatFieldOpsList(items: readonly string[], strings: FieldOpsStrings): string {
+  return formatList(items, strings.listFormat.locale, strings.listFormat);
+}
+
+export function formatHubPickupReleaseLabel(count: number, displayLocale: string): string {
+  const locale = resolveLocaleCode(displayLocale);
   const messages = getStrings(locale).hubPickup.releaseParcels;
   // Arabic uses the few form for whole counts ending in 03 through 10.
   const remainder = count % 100;
@@ -30,7 +37,7 @@ export function formatHubPickupReleaseLabel(count: number, locale: LocaleCode): 
     : locale === "ar" && count === 2 ? messages.two
     : locale === "ar" && remainder >= 3 && remainder <= 10 ? messages.few
     : messages.other;
-  return template.replace("{count}", formatNumber(STATIC_NUMERAL_SYSTEM, count, locale));
+  return template.replace("{count}", formatNumber(STATIC_NUMERAL_SYSTEM, count, displayLocale));
 }
 
 export function hubPickupCodeErrorMessage(error: Error, locale: LocaleCode): string {
@@ -46,7 +53,8 @@ export function resolveDirectionForLocale(locale: LocaleCode): "ltr" | "rtl" {
 }
 
 /** Use the organization zone returned by ui_me_v1, whose default is UTC. */
-export function createFieldOpsTimeFormatter(locale: LocaleCode, timeZone?: string | null, withDate = false) {
+export function createFieldOpsTimeFormatter(displayLocale: string, timeZone?: string | null, withDate = false) {
+  const locale = resolveLocaleCode(displayLocale);
   const zone = timeZone ?? "UTC";
   try {
     const clock = new Intl.DateTimeFormat(locale, {
@@ -56,7 +64,7 @@ export function createFieldOpsTimeFormatter(locale: LocaleCode, timeZone?: strin
       ...(withDate ? ({ year: "numeric", month: "short", day: "numeric" } as const) : {}),
       hour: "numeric",
       minute: "2-digit",
-      numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, locale),
+      numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, displayLocale),
     });
     return { timeZone: zone, format: (date: Date) => clock.format(date) };
   } catch (error) {
@@ -65,17 +73,18 @@ export function createFieldOpsTimeFormatter(locale: LocaleCode, timeZone?: strin
   }
 }
 
-export function formatFieldOpsSubmittedTime(value: string | null | undefined, locale: LocaleCode, timeZone?: string | null): string {
+/** Saved instants use the organization zone returned by ui_me_v1; digits follow the full display locale. */
+export function formatFieldOpsSubmittedTime(value: string | null | undefined, displayLocale: string, timeZone?: string | null): string {
   const date = value ? new Date(value) : null;
-  if (!date || Number.isNaN(date.getTime())) return getStrings(locale).eor.justNow;
-  return createFieldOpsTimeFormatter(locale, timeZone).format(date);
+  if (!date || Number.isNaN(date.getTime())) return getStrings(resolveLocaleCode(displayLocale)).eor.justNow;
+  return createFieldOpsTimeFormatter(displayLocale, timeZone).format(date);
 }
 
 /** For instants that may fall on another day, such as a shift start. */
-export function formatFieldOpsDateTime(value: string | null | undefined, locale: LocaleCode, timeZone?: string | null): string {
+export function formatFieldOpsDateTime(value: string | null | undefined, displayLocale: string, timeZone?: string | null): string {
   const date = value ? new Date(value) : null;
-  if (!date || Number.isNaN(date.getTime())) return getStrings(locale).shell.unavailable;
-  return createFieldOpsTimeFormatter(locale, timeZone, true).format(date);
+  if (!date || Number.isNaN(date.getTime())) return getStrings(resolveLocaleCode(displayLocale)).shell.unavailable;
+  return createFieldOpsTimeFormatter(displayLocale, timeZone, true).format(date);
 }
 
 export { EN_STRINGS, AR_STRINGS };

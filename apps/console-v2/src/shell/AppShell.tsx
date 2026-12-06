@@ -8,6 +8,7 @@
 //   console-v2.notifs-pinned — notifications panel pinned state.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useRouter } from '@tanstack/react-router';
+import { useIsFetching } from '@tanstack/react-query';
 import { Topbar } from './Topbar';
 import { Sidenav, SidenavFlyout } from './Sidenav';
 import { Statusbar } from './Statusbar';
@@ -425,6 +426,9 @@ export function AppShell({
   );
   const hasUnreadNotifs = notifications.some((n) => n.unread);
 
+  // Only reads with nothing to show yet count: a background refetch or poll of shown data never makes main busy.
+  const firstLoads = useIsFetching({ predicate: (query) => query.state.data === undefined });
+
   if (isConsoleAuthRoute(location.pathname)) {
     return <Outlet />;
   }
@@ -469,7 +473,8 @@ export function AppShell({
           />
         ) : null}
 
-        <main ref={mainRef} id="main" className="main" tabIndex={-1} aria-live="polite">
+        {/* Busy while a read with no data yet is in flight, so assistive tech waits for the loaded screen. */}
+        <main ref={mainRef} id="main" className="main" tabIndex={-1} aria-live="polite" aria-busy={firstLoads > 0}>
           <div className="main__inner">
             <Outlet />
             {legacyRecord ? (

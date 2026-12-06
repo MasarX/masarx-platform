@@ -25,15 +25,16 @@ type Driver = {
   recipientOtp?: string;
   parcels: { id: string; barcode: string }[];
 } & Credentials;
-type DriverSession = 'a' | 'b' | 'failed-delivery';
+type DriverSession = 'a' | 'b' | 'failed-delivery' | 'damage-hold';
 type Loader = Credentials & { bay: string };
+type Supervisor = Credentials & { routeRunId: string; controlRouteRunId: string; controlOrganizationId: string };
 type ParcelStatus = { code: string; status: string };
 type ProofCheckpoint = { key: string; label: string; status: 'pending' | 'done' };
 type HandoverMode = { id: string; label: string; value: string };
 type DriverTask = { task_id: string };
 type PolicyIds = { settings_id: string; settings_version_id: string };
 type PolicyIdentity = PolicyIds & { scope_type: string; scope_id: string };
-type RpcResult = { name: string; driver: DriverSession; status: number | null; code?: string; policy?: string;
+type RpcResult = { name: string; driver: DriverSession | 'rider' | 'supervisor'; status: number | null; code?: string; policy?: string;
   policyIdentity?: Partial<PolicyIdentity>; failure?: 'navigation-abort' | 'aborted' | 'network-error';
   scanRejection?: string };
 type CaseEvidence = {
@@ -45,6 +46,8 @@ type CaseEvidence = {
 };
 
 const proofRpc = 'submit_fieldops_proof_v1';
+const supervisorQueueRpc = 'resolve_fieldops_supervisor_queue_v1';
+const supervisorDecisionRpc = 'submit_fieldops_supervisor_decision_v1';
 const proofMethods: readonly string[] = [...proofEvidenceMethods, 'otp'];
 const proofCases = ['proof-denied', 'proof-identity-denied', 'proof-persist'] as const;
 const verifiedRecipientOtp = { entered: true, verified: true, code_length: 4 };
@@ -55,6 +58,7 @@ const observedRpcs = new Set([
   'resolve_fieldops_returns_v1', 'mark_fieldops_return_received_v1',
   'register_mobile_artifact_v1', proofRpc,
   'resolve_fieldops_onboarding_readback_v1', 'pass_fieldops_pre_shift_gate_v1',
+  'auth_get_active_role_v1', 'auth_set_active_role_v1', supervisorQueueRpc, supervisorDecisionRpc,
 ]);
 const observedPolicies = new Set([...policyCategories, 'mobile_attestation_policy']);
 const scanRejections = new Map([
@@ -83,8 +87,12 @@ function fixture(): {
   drivers: [Driver, Driver]; organizationId: string; policies: Record<string, PolicyIds>; handoverMode: HandoverMode;
   branchId: string; clientId: string; senderId: string;
   failedDeliveryDriver: Driver;
+  damageHoldDriver: Driver;
   loader: Loader;
   rider: Driver;
+  riderPickup: Driver;
+  otherPickup: Pick<Driver, 'trackingNumber' | 'routeStopId'>;
+  supervisor: Supervisor;
 } {
   return JSON.parse(readFileSync(join(fixtureDirectory(), 'fieldops-fixture.json'), 'utf8'));
 }
@@ -109,7 +117,7 @@ function requestPolicy(request: Request, name: string) {
   return observedPolicies.has(scoped) ? scoped : undefined;
 }
 
-function observeRpcs(page: Page, evidence: CaseEvidence, driver: DriverSession) {
+function observeRpcs(page: Page, evidence: CaseEvidence, driver: RpcResult['driver'] = 'a') {
   const origin = apiOrigin();
   const requests = new WeakMap<Request, { result: RpcResult; navigation: number }>();
   let navigation = 0;
@@ -302,9 +310,13 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
       if (project.name === 'desktop-light') {
         cases.push('today-navigation', 'today-isolation', 'manual-scan', 'handheld-scan', 'denied-scan',
           ...proofCases, 'failed-delivery');
+        recordCase(project.name, 'rider-pickup', 'BLOCKED', 'sign-in', undefined, 'rider');
         recordCase(project.name, 'rider-delivery', 'BLOCKED', 'sign-in', undefined, 'rider');
         for (const category of policyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
         recordCase(project.name, 'loader-session', 'BLOCKED', 'sign-in', undefined, 'loader');
+        for (const name of ['supervisor-sign-in', 'supervisor-decisions']) {
+          recordCase(project.name, name, 'BLOCKED', 'sign-in', undefined, 'supervisor');
+        }
       }
       for (const name of cases) recordCase(project.name, name, 'BLOCKED', 'sign-in');
     }
@@ -670,6 +682,180 @@ test.describe('warehouse loader', () => {
         }
       }
     }, { drivers, rpcs: [] }, 'loader');
+  });
+});
+
+test.describe('supervisor approvals', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('persist clarification and approval in the supervisor queue', { tag: [hosted, '@proof'] }, async ({ page }, info) => {
+    const { drivers, supervisor, organizationId } = fixture();
+    const { routeRunId, controlRouteRunId, controlOrganizationId } = supervisor;
+    const evidence: CaseEvidence = { drivers, rpcs: [] };
+    const itemId = `run:${routeRunId}`;
+    const reference = `RUN-${routeRunId.slice(0, 8)}`;
+    const clarificationReason = 'Confirm the scheduled departure time.';
+    const approvalReason = 'The scheduled departure time is confirmed.';
+    const more = page.getByRole('tab', { name: 'More', exact: true });
+    const supervisorRead = (name: string) => (response: Response) => rpc(name)(response)
+      && response.request().postDataJSON()?.p_active_role === 'supervisor';
+    const queueRead = supervisorRead(supervisorQueueRpc);
+    const tasksRead = supervisorRead('resolve_fieldops_tasks_v1');
+    const roleRead = rpc('auth_get_active_role_v1');
+
+    async function assertReads(queue: Response, tasks: Response, state: 'pending' | 'clarify' | 'approve') {
+      expect(queue.status(), 'supervisor queue read').toBe(200);
+      expect(await queue.json()).toMatchObject({
+        can_decide: true,
+        active_id: state === 'approve' ? null : itemId,
+        queue: state === 'approve' ? [] : [{ id: itemId, kind: 'route_change', ref: reference,
+          reviewState: state === 'clarify' ? 'clarify' : null }],
+      });
+      expect(tasks.status(), 'supervisor tasks read').toBe(200);
+      const entries: DriverTask[] = await tasks.json();
+      expect(entries.map(task => task.task_id)).toEqual(state === 'approve' ? [] : [itemId]);
+    }
+
+    async function openApprovals(locale: LocaleCode) {
+      const tab = locale === 'ar' ? 'رئيسية المشرف' : 'Supervisor Home';
+      const copy = (locale === 'ar' ? AR_STRINGS : EN_STRINGS).supervisorQueue;
+      await page.getByRole('tab', { name: tab, exact: true }).click();
+      await expect(page.getByText(copy.title, { exact: true })).toBeVisible();
+    }
+
+    async function reloadApprovals(locale: LocaleCode, state: 'pending' | 'clarify' | 'approve') {
+      // Wait for the new document so the submit-triggered refetch cannot satisfy these reads.
+      const navigation = page.waitForEvent('framenavigated', frame => frame === page.mainFrame());
+      const [role, queue, tasks] = await Promise.all([
+        navigation.then(() => page.waitForResponse(roleRead)),
+        navigation.then(() => page.waitForResponse(queueRead)),
+        navigation.then(() => page.waitForResponse(tasksRead)),
+        page.reload(),
+      ]);
+      expect(role.status(), 'persisted role read').toBe(200);
+      expect(await role.json()).toMatchObject({
+        active_role: 'supervisor', assigned_roles: ['supervisor'], organization_id: organizationId,
+      });
+      await assertReads(queue, tasks, state);
+      await openApprovals(locale);
+    }
+
+    async function decide(locale: LocaleCode, action: 'clarify' | 'approve', note: string): Promise<string> {
+      const copy = (locale === 'ar' ? AR_STRINGS : EN_STRINGS).supervisorQueue;
+      await page.getByRole('button', { name: copy.actions[action], exact: true }).click();
+      const save = page.getByRole('button', { name: copy.save, exact: true });
+      await expect(save).toBeDisabled();
+      await page.getByRole('textbox', { name: copy.reason, exact: true }).fill(note);
+      const [response] = await Promise.all([page.waitForResponse(rpc(supervisorDecisionRpc)), save.click()]);
+      expect(response.status(), `${action} decision write`).toBe(200);
+      const receipt = await response.json();
+      expect(receipt).toMatchObject({ item_id: itemId, action, decision_log_id: expect.stringMatching(opaqueId) });
+      await expect(page.getByText(copy.outcomes[action], { exact: true })).toBeVisible();
+      return receipt.decision_log_id;
+    }
+
+    observeRpcs(page, evidence, 'supervisor');
+    try {
+      await phase(info, 'supervisor-sign-in', async () => {
+        expect((await page.goto('/'))?.ok()).toBe(true);
+        const [registered] = await Promise.all([
+          page.waitForResponse(rpc('register_user_device_v1')), submitFixturePassword(page, supervisor),
+        ]);
+        expect(registered.status(), 'supervisor device registration').toBe(200);
+        expect(await responseRow(registered)).toMatchObject({ device_id: expect.stringMatching(opaqueId) });
+        await expect(more).toBeVisible();
+      }, evidence, 'supervisor');
+    } catch (error) {
+      recordCase(info.project.name, 'supervisor-decisions', 'BLOCKED', 'supervisor-sign-in', undefined, 'supervisor');
+      throw error;
+    }
+
+    await phase(info, 'supervisor-decisions', async () => {
+      await more.click();
+      const chooseSupervisor = page.getByRole('button', {
+        name: EN_STRINGS.more.switchRole.replace('{role}', 'supervisor'), exact: true,
+      });
+      const [selected, tasks] = await Promise.all([
+        page.waitForResponse(rpc('auth_set_active_role_v1')),
+        page.waitForResponse(tasksRead),
+        chooseSupervisor.click(),
+      ]);
+      expect(selected.status(), 'supervisor role selection').toBe(200);
+      expect(await selected.json()).toMatchObject({
+        ok: true, active_role: 'supervisor', previous_role: null, organization_id: organizationId,
+      });
+      expect(tasks.status(), 'supervisor tasks read').toBe(200);
+      await reloadApprovals('en', 'pending');
+      await expect(page.getByText(reference, { exact: true })).toBeVisible();
+      const clarificationId = await decide('en', 'clarify', clarificationReason);
+
+      mkdirSync(artifactDir(), { recursive: true });
+      for (const locale of ['en', 'ar'] as const) {
+        const copy = (locale === 'ar' ? AR_STRINGS : EN_STRINGS).supervisorQueue;
+        for (const theme of ['light', 'dark'] as const) {
+          await page.evaluate(({ keys, language, theme }) => {
+            window.localStorage.setItem(keys.locale, language);
+            window.localStorage.setItem(keys.theme, theme);
+          }, { keys: MOBILE_V2_KV_KEYS, language: locale === 'ar' ? 'ar-SA' : 'en-SA', theme });
+          await reloadApprovals(locale, 'clarify');
+          await expect(page.getByRole('button', { name: copy.actions.answer, exact: true })).toBeEnabled();
+          await expect(page.getByRole('tablist')).toHaveCSS('background-color',
+            theme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+          for (const project of info.config.projects.filter(project => project.use.colorScheme === theme)) {
+            const { viewport } = project.use;
+            if (!viewport) throw new Error(`Missing capture viewport for ${project.name}`);
+            await page.setViewportSize(viewport);
+            await expect(page.getByText(reference, { exact: true })).toBeInViewport();
+            await expect(page.getByText(copy.reviewStates.clarify, { exact: true }).first()).toBeInViewport();
+            await page.screenshot({
+              path: join(artifactDir(), `${project.name}-supervisor-decisions-${locale}.png`), animations: 'disabled',
+            });
+          }
+        }
+      }
+
+      const approvalId = await decide('ar', 'approve', approvalReason);
+      await reloadApprovals('ar', 'approve');
+      await expect(page.getByText(reference, { exact: true })).toHaveCount(0);
+      await expect(page.getByText(AR_STRINGS.supervisorQueue.empty, { exact: true })).toBeVisible();
+
+      const db = disposableDatabase();
+      const runIds = [routeRunId, controlRouteRunId];
+      await db.connect();
+      try {
+        const { rows: audit } = await db.query(
+          `SELECT id, organization_id, resource_id, decision_outcome, decision_reason,
+                  decision_inputs->>'actor_user_id' AS actor_user_id
+             FROM public.decision_log
+            WHERE resource_id = ANY($1::uuid[]) AND resource_type = 'route_run'
+              AND decision_category = 'fieldops_supervisor_decision'
+            ORDER BY decision_outcome`,
+          [runIds],
+        );
+        const subject = { organization_id: organizationId, resource_id: routeRunId, actor_user_id: supervisor.id };
+        expect(audit).toEqual([
+          { ...subject, id: approvalId, decision_outcome: 'approve', decision_reason: approvalReason },
+          { ...subject, id: clarificationId, decision_outcome: 'clarify', decision_reason: clarificationReason },
+        ]);
+        const { rows: state } = await db.query(
+          `SELECT r.id, r.organization_id, r.status, d.action, d.decision_log_id
+             FROM public.route_runs r LEFT JOIN public.fieldops_supervisor_decisions d
+               ON d.organization_id = r.organization_id AND d.resource_id = r.id AND d.resource_type = 'route_run'
+            WHERE r.id = ANY($1::uuid[])
+            ORDER BY array_position($1::uuid[], r.id)`,
+          [runIds],
+        );
+        expect(state).toEqual([
+          { id: routeRunId, organization_id: organizationId, status: 'pending_review',
+            action: 'approve', decision_log_id: approvalId },
+          { id: controlRouteRunId, organization_id: controlOrganizationId, status: 'pending_review',
+            action: null, decision_log_id: null },
+        ]);
+      } finally {
+        await db.end();
+      }
+      evidence.proof = { route_run_id: routeRunId, decision_log_id: approvalId };
+    }, evidence, 'supervisor');
   });
 });
 
@@ -1293,7 +1479,7 @@ test('failed delivery keeps the driver reason and audit record after reload', { 
             await expect(page.getByRole('tablist')).toHaveCSS(
               'background-color', colorScheme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)',
             );
-            const stopName = strings.route.stopA11y.replace('{seq}', '1').replace('{customer}', driver.trackingNumber);
+            const stopName = strings.route.stopA11y.replace('{seq}', locale === 'ar' ? '١' : '1').replace('{customer}', driver.trackingNumber);
             await readStop(page, driver, page.getByRole('button', { name: stopName, exact: true }));
             await expect(page.getByRole('button', { name: strings.stop.deliveryFailed, exact: true })).toBeVisible();
             mkdirSync(artifactDir(), { recursive: true });
@@ -1307,6 +1493,124 @@ test('failed delivery keeps the driver reason and audit record after reload', { 
       await context.close();
     }
   });
+
+test.describe('rider pickup', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('confirm the assigned pickup as a rider', { tag: [hosted, '@scan'] }, async ({ page }, info) => {
+    const { drivers, riderPickup: rider, otherPickup, organizationId } = fixture();
+    const evidence: CaseEvidence = { drivers, rpcs: [] };
+    observeRpcs(page, evidence, 'rider');
+    await phase(info, 'rider-pickup', async () => {
+      await page.goto('/');
+      await submitFixturePassword(page, rider);
+      await page.getByRole('tab', { name: 'More', exact: true }).click();
+      await expect(page.getByTestId('mobile-v2-start-driver-shift'), 'rider device is online and registered')
+        .toBeEnabled();
+      await expect(page.getByRole('button', { name: 'Switch to supervisor', exact: true })).toHaveCount(0);
+      const riderRead = (response: Response) => rpc('resolve_fieldops_pickups_v1')(response)
+        && response.request().postDataJSON().p_active_role === 'rider';
+      const [selected, initial] = await Promise.all([
+        page.waitForResponse(rpc('auth_set_active_role_v1')), page.waitForResponse(riderRead),
+        page.getByRole('button', { name: 'Switch to rider', exact: true }).click(),
+      ]);
+      expect(selected.ok(), 'rider role selection succeeded').toBe(true);
+      expect(await selected.json()).toMatchObject({ active_role: 'rider', organization_id: organizationId });
+      expect(initial.ok(), 'rider pickup read succeeded').toBe(true);
+      const initialRows = await initial.json();
+      expect(initialRows.map((item: { meta: { route_stop_id: string } }) => item.meta.route_stop_id))
+        .toEqual([rider.routeStopId]);
+
+      const openPickups = async (menu: string, label: string) => {
+        await page.getByRole('button', { name: menu, exact: true }).click();
+        await page.getByRole('link', { name: label, exact: true }).click();
+      };
+      const row = (routeStopId: string) => page.getByRole('button', { name: /^Open pickup / })
+        .filter({ has: page.getByText(routeStopId, { exact: true }) });
+      await openPickups(EN_STRINGS.shell.openMenu, 'Pickups');
+      await expect(row(rider.routeStopId)).toBeVisible();
+      await expect(row(otherPickup.routeStopId)).toHaveCount(0);
+      await row(rider.routeStopId).click();
+      await expect(page.getByText(rider.trackingNumber, { exact: true })).toBeVisible();
+
+      await page.getByRole('button', { name: EN_STRINGS.pickupDetail.scanParcelBarcode, exact: true }).click();
+      const scanner = page.getByTestId('mobile-v2-stop-scan-scanner-input');
+      await expect(scanner).toBeVisible();
+      await expect(scanner).toBeFocused();
+      const [scan] = await Promise.all([
+        page.waitForResponse(rpc('record_scan_event_v1')),
+        scanner.fill(rider.parcels[0].barcode).then(() => scanner.press('Enter')),
+      ]);
+      expect(scan.ok(), 'assigned pickup parcel scan succeeded').toBe(true);
+      expect(scan.request().postDataJSON().p_scan.barcode).toBe(rider.parcels[0].barcode);
+      await expect(page.getByTestId('mobile-v2-stop-scan-status')).toHaveText(
+        EN_STRINGS.pickupDetail.scanPicked.replace('{picked}', '1').replace('{expected}', '1'),
+      );
+      await scanSheet(page).click();
+      await page.getByTestId('mobile-action-tasks.complete').click();
+      await page.getByPlaceholder('Who received the pickup?').fill('Generated pickup contact');
+      const [closeout] = await Promise.all([
+        page.waitForResponse(rpc(proofRpc)),
+        page.getByTestId('mobile-action-composer-queue').click(),
+      ]);
+      expect(closeout.ok(), 'assigned pickup closeout succeeded').toBe(true);
+      const receipt = await responseRow(closeout);
+      expect(receipt).toMatchObject({
+        ok: true, stop_id: rider.routeStopId, task_event_id: expect.stringMatching(opaqueId),
+        workflow_run_id: expect.stringMatching(opaqueId), shipment_action_id: expect.stringMatching(opaqueId),
+      });
+      await expect(row(rider.routeStopId).getByText('Picked up', { exact: true })).toBeVisible();
+
+      const [persisted] = await Promise.all([page.waitForResponse(riderRead), page.reload()]);
+      expect(persisted.ok(), 'pickup reload read succeeded').toBe(true);
+      expect(await persisted.json()).toMatchObject([{
+        meta: {
+          route_stop_id: rider.routeStopId, pickup_status: 'completed', picked: 1,
+          task_event_id: receipt.task_event_id, workflow_run_id: receipt.workflow_run_id,
+          shipment_action_id: receipt.shipment_action_id,
+        },
+      }]);
+      const stored = await proofState(rider);
+      expect(stored).toMatchObject({
+        status: 'done', actor_user_id: rider.id, task_status: 'completed', task_event_id: receipt.task_event_id,
+      });
+      const scans = (await ledger(rider, drivers[0])).filter(scan => scan.route_stop_id === rider.routeStopId);
+      expect(scans).toEqual([expect.objectContaining({
+        actor_user_id: rider.id, barcode: rider.parcels[0].barcode, mode: 'scanner',
+      })]);
+
+      mkdirSync(artifactDir(), { recursive: true });
+      const desktop = page.viewportSize()!;
+      for (const [language, strings, label] of [
+        ['en', EN_STRINGS, 'Pickups'], ['ar', AR_STRINGS, 'الاستلامات'],
+      ] as const) {
+        for (const theme of ['light', 'dark'] as const) {
+          await page.evaluate(({ keys, locale, theme }) => {
+            window.localStorage.setItem(keys.locale, locale);
+            window.localStorage.setItem(keys.theme, theme);
+          }, { keys: MOBILE_V2_KV_KEYS, locale: language === 'en' ? 'en-SA' : 'ar-SA', theme });
+          await page.reload();
+          await openPickups(strings.shell.openMenu, label);
+          await page.getByRole('button', { name: 'Show completed pickups', exact: true }).click();
+          await expect(page.getByRole('tablist')).toHaveCSS('background-color',
+            theme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+          await row(rider.routeStopId).click();
+          const quantity = strings.pickupDetail.pickedOfExpected.replace('{picked}', language === 'ar' ? '١' : '1').replace('{expected}', language === 'ar' ? '١' : '1');
+          for (const [size, dimensions] of [['desktop', desktop], ['phone', { width: 390, height: 844 }]] as const) {
+            await page.setViewportSize(dimensions);
+            const complete = page.getByText(quantity, { exact: true });
+            await complete.scrollIntoViewIfNeeded();
+            await expect(complete).toBeInViewport();
+            await page.screenshot({
+              path: join(artifactDir(), `rider-pickup-${size}-${theme}-${language}.png`),
+              animations: 'disabled',
+            });
+          }
+        }
+      }
+    }, evidence, 'rider');
+  });
+});
 
 test.describe('rider delivery proof', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
@@ -1383,7 +1687,7 @@ test.describe('rider delivery proof', () => {
           }, { keys: MOBILE_V2_KV_KEYS, locale: language === 'en' ? 'en-SA' : 'ar-SA', theme });
           await page.reload();
           await page.getByRole('tab', { name: route, exact: true }).click();
-          const label = strings.route.stopA11y.replace('{seq}', '1').replace('{customer}', rider.trackingNumber);
+          const label = strings.route.stopA11y.replace('{seq}', language === 'ar' ? '١' : '1').replace('{customer}', rider.trackingNumber);
           await readStop(page, rider, page.getByRole('button', { name: label, exact: true }));
           await expect(page.getByRole('tablist')).toHaveCSS('background-color',
             theme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
@@ -1401,4 +1705,92 @@ test.describe('rider delivery proof', () => {
       }
     }, evidence, 'rider');
   });
+});
+
+async function damageHolds(driver: Driver) {
+  const db = disposableDatabase();
+  await db.connect();
+  try {
+    const { rows } = await db.query(
+      `SELECT h.id, h.parcel_id, h.organization_id, h.reported_by_user_id, h.status, h.decision_log_id,
+              d.organization_id AS decision_organization_id, d.decision_category, d.resource_type,
+              d.resource_id AS decision_resource_id, d.decision_outcome,
+              d.decision_inputs->>'actor_user_id' AS decision_actor_user_id,
+              d.decision_inputs->>'parcel_id' AS decision_parcel_id
+         FROM public.shipment_holds h
+         LEFT JOIN public.decision_log d ON d.id = h.decision_log_id
+        WHERE h.parcel_id = ANY($1::uuid[]) OR h.reported_by_user_id = $2
+        ORDER BY h.created_at, h.id`,
+      [driver.parcels.map(parcel => parcel.id), driver.id],
+    );
+    return rows;
+  } finally {
+    await db.end();
+  }
+}
+
+// #1718: the damage-hold driver holds the second parcel of a two-parcel stop; the hold names that parcel only.
+test('damage hold saves the picked second parcel', { tag: [hosted, '@damage'] }, async ({ browser, baseURL }, info) => {
+  const { drivers: [other], damageHoldDriver: driver, organizationId } = fixture();
+  const evidence: CaseEvidence = { drivers: [driver, other], rpcs: [] };
+  const { stop, damageHold: copy } = EN_STRINGS;
+  const { viewport, hasTouch, colorScheme } = info.project.use;
+  // The project's storageState is driver A's session and newContext inherits it; the damage-hold driver starts signed out.
+  const context = await browser.newContext({
+    baseURL, viewport, hasTouch, colorScheme, serviceWorkers: 'block', storageState: { cookies: [], origins: [] },
+  });
+  try {
+    const page = await context.newPage();
+    await phase(info, 'damage-hold', async () => {
+      expect(driver.parcels).toHaveLength(2);
+      const [first, second] = driver.parcels;
+      await signIn(page, baseURL!, driver, 'damage-hold');
+      await routeTab(page).click();
+      const before = await openStop(page, driver, routeStop(page, driver));
+      expect(before.map(parcel => parcel.status)).toEqual(['pending', 'pending']);
+      await visibleParcels(page, before);
+      expect(await damageHolds(driver)).toEqual([]);
+
+      const damageHold = page.getByRole('button', { name: stop.reportDamagedParcel, exact: true });
+      await damageHold.click();
+      await expect(page.getByText(stop.pickDamagedParcel, { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: `Parcel ${second.barcode} pending`, exact: true }).click();
+      await damageHold.click();
+      await expect(page.getByText(copy.subtitle.replace('{parcel}', () => second.barcode), { exact: true })).toBeVisible();
+      await page.getByPlaceholder(copy.notePlaceholder, { exact: true }).fill('Crushed corner');
+      await page.getByRole('button', { name: copy.capturePhoto, exact: true }).click();
+      await expect(page.locator('video')).toHaveJSProperty('readyState', 4);
+      // The open camera adds a second button with the same name after the photo card.
+      await registerProofArtifact(page, page.getByRole('button', { name: copy.capturePhoto, exact: true }).last());
+      await expect(page.getByRole('button', { name: copy.photoRetakeLabel, exact: true })).toBeVisible();
+      const [response] = await Promise.all([
+        page.waitForResponse(rpc('submit_fieldops_damage_hold_v1')),
+        page.getByRole('button', { name: copy.quarantineLabel, exact: true }).click(),
+      ]);
+      expect(response.request().postDataJSON().p_parcel_id).toBe(second.id);
+      expect(response.status()).toBe(200);
+      const result = await responseRow(response);
+      expect(result).toEqual(expect.objectContaining({
+        ok: true, state: 'open', parcel_id: second.id,
+        hold_id: expect.stringMatching(opaqueId), decision_log_id: expect.stringMatching(opaqueId),
+      }));
+      await expect(page.getByText(copy.queueConfirmed, { exact: true })).toBeVisible();
+
+      const after = await reloadStop(page, driver);
+      await visibleParcels(page, after);
+      expect(after.find(parcel => parcel.code === first.barcode)).toEqual({ code: first.barcode, status: 'pending' });
+      // The pick does not survive the reload: Damage hold asks again.
+      await damageHold.click();
+      await expect(page.getByText(stop.pickDamagedParcel, { exact: true })).toBeVisible();
+      expect(await damageHolds(driver)).toEqual([{
+        id: result.hold_id, parcel_id: second.id, organization_id: organizationId, reported_by_user_id: driver.id,
+        status: 'open', decision_log_id: result.decision_log_id,
+        decision_organization_id: organizationId, decision_category: 'fieldops_damage_hold',
+        resource_type: 'shipment_hold', decision_resource_id: result.hold_id, decision_outcome: 'open',
+        decision_actor_user_id: driver.id, decision_parcel_id: second.id,
+      }]);
+    }, evidence);
+  } finally {
+    await context.close();
+  }
 });

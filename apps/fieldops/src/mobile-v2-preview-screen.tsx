@@ -103,6 +103,11 @@ import {
 } from "./mobile-v2-tasks-types";
 import { MobileV2StopScreen, type MobileV2StopDetail } from "./mobile-v2-stop-screen";
 import {
+  resolveMobileV2SelectedStopParcelId,
+  resolveMobileV2StopParcelChoice,
+  type MobileV2StopParcelSelection,
+} from "./mobile-v2-stop-parcel-status";
+import {
   MobileV2PodScreen,
   type MobileV2PodScanParcel,
 } from "./mobile-v2-pod-screen";
@@ -288,6 +293,7 @@ import {
   formatMobileV2Amount,
   formatMobileV2Bay,
   formatMobileV2CurrencyCompact,
+  formatMobileV2Number,
   isolateFieldOpsValue,
   normalizeHubPickupCode,
   resolveMobileV2CodHandover,
@@ -521,8 +527,7 @@ import {
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
-import { getStrings, hubPickupCodeErrorMessage, resolveLocaleCode } from "./i18n";
-import { formatNumber, STATIC_NUMERAL_SYSTEM } from "./numeral-system-policy";
+import { formatFieldOpsList, getStrings, hubPickupCodeErrorMessage, resolveLocaleCode } from "./i18n";
 import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
 import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
 import { useMobileV2ScanPolicyControls } from "./mobile-v2-scan-policy-feedback";
@@ -762,7 +767,7 @@ interface PreviewBodyProps {
 
 function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const ctx = useMobileV2Theme();
-  // Digits follow the same resolved app language as the strings.
+  // The language picks the catalog; digits follow the full display locale (ctx.locale).
   const localeCode = resolveLocaleCode(ctx.locale);
   const strings = getStrings(localeCode);
   const mobileRpc = useMobileV2Rpc();
@@ -892,6 +897,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const [incidentStopId, setIncidentStopId] = React.useState<string | null>(null);
   const [damageHoldSheetOpen, setDamageHoldSheetOpen] = React.useState(false);
   const [damageHoldParcelId, setDamageHoldParcelId] = React.useState<string | null>(null);
+  // #1718: the parcel the driver tapped, keyed to its stop so a pick never carries to another stop.
+  const [stopParcelSelection, setStopParcelSelection] = React.useState<MobileV2StopParcelSelection | null>(null);
   const [damageHoldParcelLabel, setDamageHoldParcelLabel] = React.useState<string | null>(null);
   const [damageHoldSeverityId, setDamageHoldSeverityId] = React.useState<string | null>(null);
   const [damageHoldNote, setDamageHoldNote] = React.useState("");
@@ -970,7 +977,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     ? `stop:${activeStopId}`
     : activeStopId;
   // Live rows come from the resolver. The showcase projects synthetic instants through the same clock.
-  const routeLocale = resolveLocaleCode(ctx.locale);
+  const routeLocale = ctx.locale;
   const routeFallback = React.useMemo(() => {
     const route = buildMobileV2PreviewRoute(routeLocale, props.timeZone);
     return {
@@ -1666,7 +1673,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const supervisorDecision = useFieldopsSubmitSupervisorDecisionMutation();
   const liveSupervisorQueue = supervisorQueueRpc.data ?? EMPTY_MOBILE_V2_SUPERVISOR_QUEUE;
   const canDecideSupervisorApprovals = !isShowcase && supervisorQueueRpc.isSuccess && liveSupervisorQueue.canDecide;
-  const supervisorPendingCount = formatNumber(STATIC_NUMERAL_SYSTEM, liveSupervisorQueue.queue.length, localeCode);
+  const supervisorPendingCount = formatMobileV2Number(liveSupervisorQueue.queue.length, ctx.locale);
   const [supervisorActiveId, setSupervisorActiveId] = React.useState<string | null>(null);
 
   // E3 fix: shell-chrome identity (drawer header + More screen) is
@@ -1689,7 +1696,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         }
       : { kind: "loading", label: strings.liveReads.profileLoading };
   const ledgerAmount = (amount: number, currency: string | null) =>
-    [formatMobileV2Amount(amount, localeCode), currency].filter(Boolean).join(" ");
+    [formatMobileV2Amount(amount, ctx.locale), currency].filter(Boolean).join(" ");
   const liveCodLedgerExpectedLabel = liveCodLedgerMixed
     ? liveCodLedgerTotals.map((t) => ledgerAmount(t.expected, t.currency)).join(" · ")
     : ledgerAmount(liveCodLedgerExpected, liveCodLedgerCurrency);
@@ -1698,14 +1705,14 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const liveCodLedgerSubtitle = ledgerCurrencyUnrecorded
     ? strings.eor.cashUnassigned
     : strings.cashDrop.ledgerSubtitle
-        .replace("{count}", () => resolveFormattedNumber(liveCodLedgerStops.length, localeCode))
+        .replace("{count}", () => resolveFormattedNumber(liveCodLedgerStops.length, ctx.locale))
         .replace("{amount}", () => liveCodLedgerExpectedLabel);
   const liveCashDropHeaderLabel = liveCashDropCurrency === null
     ? liveCashDropMixed && !liveHasUnrecordedCash
       ? strings.eor.cashCurrencyUnavailable
       : strings.eor.cashUnassigned
     : strings.cashDrop.expectedAmount.replace("{amount}", () =>
-        isolateFieldOpsValue(formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: localeCode })),
+        isolateFieldOpsValue(formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: ctx.locale })),
       );
 
   // ---------------------------------------------------------------------
@@ -1842,14 +1849,16 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           isRetryable: isRetryableRpcError,
         });
       emitMobileV2TraceEvent("stop_scan.result", { outcome: outcome.kind, mode });
+      // `in` on the stop|pickup union leaves `picked` unknown; read it as a number once.
+      const picked = "picked" in outcome && typeof outcome.picked === "number" ? outcome.picked : null;
       setStopScanStatus(
         outcome.kind === "confirmed"
           ? {
             tone: "success",
-            text: pickup !== null && "picked" in outcome
+            text: pickup !== null && picked !== null
               ? strings.pickupDetail.scanPicked
-                .replace("{picked}", () => String(outcome.picked))
-                .replace("{expected}", () => String(pickup.expectedQty))
+                .replace("{picked}", () => formatMobileV2Number(picked, ctx.locale))
+                .replace("{expected}", () => formatMobileV2Number(pickup.expectedQty, ctx.locale))
               : copy.confirmed.replace("{code}", () => barcode),
           }
           : outcome.kind === "unconfirmed"
@@ -1865,6 +1874,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   }, [
     activeRouteDepartureOpsSessionId,
     activeStopTaskId,
+    ctx.locale,
     livePickups,
     pickupsRpc.refetch,
     recordStopParcelScanMutation.mutateAsync,
@@ -2915,18 +2925,24 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   }, [activeStopId, isShowcase, liveStop.customerName, liveStop.id, mobileRpc.policyContext, mobileRpc.supabase]);
 
   const openDamageHoldForActiveStop = React.useCallback((): void => {
-    const parcel =
-      liveStop.parcels.find((entry) => isMobileV2PersistedUuid(entry.id)) ??
-      liveStop.parcels[0] ??
-      null;
-    if (parcel === null) {
+    const choice = resolveMobileV2StopParcelChoice(activeStopId, liveStop.parcels, stopParcelSelection);
+    if (choice.kind === "none") {
       setToast({
         id: `damage-hold-no-parcel-${Date.now()}`,
-        message: "This stop has no parcel to hold",
+        message: strings.stop.noParcelToHold,
         kind: "warning",
       });
       return;
     }
+    if (choice.kind === "pick") {
+      setToast({
+        id: `damage-hold-pick-parcel-${Date.now()}`,
+        message: strings.stop.pickDamagedParcel,
+        kind: "warning",
+      });
+      return;
+    }
+    const { parcel } = choice;
     setDamageHoldParcelId(parcel.id);
     setDamageHoldParcelLabel(parcel.code.trim() !== "" ? parcel.code : parcel.id);
     setDamageHoldSeverityId(damageHoldPolicy.severities[0]?.id ?? null);
@@ -2935,7 +2951,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     setDamageHoldReadbackError(null);
     setDamageHoldVerifiedReadback(null);
     setDamageHoldSheetOpen(true);
-  }, [damageHoldPolicy.severities, liveStop.parcels]);
+  }, [activeStopId, damageHoldPolicy.severities, liveStop.parcels, stopParcelSelection, strings.stop]);
 
   const openRescheduleForActiveStop = React.useCallback((): void => {
     if (activeStopTerminalState !== null) {
@@ -3054,7 +3070,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         );
         return;
       }
-      setDamageHoldReadbackError("Use the device camera to capture damage evidence.");
+      setDamageHoldReadbackError(strings.damageHold.cameraRequired);
       return;
     }
     setDamageHoldCaptureBusy(true);
@@ -3077,13 +3093,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       setDamageHoldPhotoArtifact(artifact);
       setToast({
         id: `damage-hold-photo-${Date.now()}`,
-        message: "Damage photo registered",
+        message: strings.damageHold.photoRegistered,
         kind: "success",
       });
     } catch (error) {
-      setDamageHoldReadbackError(
-        formatMobileV2UserError(error, "Unable to register damage evidence."),
-      );
+      // Catalog copy only: server and storage errors are English and may name internals.
+      setDamageHoldReadbackError(strings.damageHold.photoRegisterFailed);
       throw error;
     } finally {
       setDamageHoldCaptureBusy(false);
@@ -3093,6 +3108,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     isShowcase,
     liveStop.trackingCode,
     registerPodArtifact,
+    strings.damageHold,
   ]);
 
   const handleSubmitDamageHold = React.useCallback((): void => {
@@ -3103,19 +3119,19 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     const note = damageHoldNote.trim();
     const photoPath = damageHoldPhotoArtifact?.storageKey ?? null;
     if (parcelId === null || (!isShowcase && !isMobileV2PersistedUuid(parcelId))) {
-      setDamageHoldReadbackError("Damage hold requires a parcel from the active stop.");
+      setDamageHoldReadbackError(strings.damageHold.parcelRequired);
       return;
     }
     if (severityId === null) {
-      setDamageHoldReadbackError("Select a damage category before submitting.");
+      setDamageHoldReadbackError(strings.damageHold.severityRequired);
       return;
     }
     if (note.length < 3) {
-      setDamageHoldReadbackError("Add a short damage note before submitting.");
+      setDamageHoldReadbackError(strings.damageHold.noteRequired);
       return;
     }
     if (!isShowcase && (photoPath === null || photoPath.trim() === "")) {
-      setDamageHoldReadbackError("Capture and register a damage photo before submitting.");
+      setDamageHoldReadbackError(strings.damageHold.photoRequired);
       return;
     }
     const submittedPhotoPath = photoPath ?? "preview/damage-hold.jpg";
@@ -3128,9 +3144,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       },
       {
         onSuccess: async (write) => {
+          // The held parcel's pick is spent; the next hold asks again.
+          setStopParcelSelection(null);
           setDamageHoldReadbackPending(true);
           try {
-            // The stop-detail refetch renders the parcel as damaged from the open hold.
+            // The stop-detail refetch reloads the stop, but parcel status comes only from
+            // shipment_boxes.status, so the open hold does not mark the parcel damaged (#1767).
             const [latestReadback] = await Promise.all([
               latestDamageHoldRpc.refetch(),
               holdRpc.refetch(),
@@ -3148,10 +3167,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 submittedPhotoPath,
               )
             ) {
-              setDamageHoldReadbackError("Damage hold saved, but confirmation did not match yet.");
+              setDamageHoldReadbackError(strings.damageHold.readbackMismatch);
               setToast({
                 id: `damage-hold-readback-err-${Date.now()}`,
-                message: "Damage hold confirmation did not match",
+                message: strings.damageHold.readbackMismatchToast,
                 kind: "danger",
               });
               return;
@@ -3170,22 +3189,21 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             );
             setToast({
               id: `damage-hold-${Date.now()}`,
-              message: "Damage hold confirmed",
+              message: strings.damageHold.holdConfirmed,
               kind: "success",
             });
-          } catch (error) {
-            setDamageHoldReadbackError(
-              formatMobileV2UserError(error, "Saved, but the screen did not refresh yet. Try again."),
-            );
+          } catch {
+            setDamageHoldReadbackError(strings.damageHold.refreshFailed);
           } finally {
             setDamageHoldReadbackPending(false);
           }
         },
-        onError: (error) => {
-          setDamageHoldReadbackError(formatMobileV2UserError(error, "Damage hold failed"));
+        onError: () => {
+          // Catalog copy only, as for the photo: the refusal text is English server copy.
+          setDamageHoldReadbackError(strings.damageHold.holdFailed);
           setToast({
             id: `damage-hold-err-${Date.now()}`,
-            message: formatMobileV2UserError(error, "Damage hold failed"),
+            message: strings.damageHold.holdFailed,
             kind: "danger",
           });
         },
@@ -3200,6 +3218,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     isShowcase,
     latestDamageHoldRpc,
     stopDetailRpc,
+    strings.damageHold,
     submitDamageHoldMutation,
   ]);
 
@@ -3963,7 +3982,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     }, {});
     const missing = requiredAngles.filter((angle) => anglePaths[angle] === undefined);
     if (missing.length > 0) {
-      setVehiclePhotosReadbackError(`Capture required angles before submit: ${missing.join(", ")}`);
+      setVehiclePhotosReadbackError(strings.vehiclePhotos.missingAngles.replace("{list}", () => formatFieldOpsList(missing, strings)));
       return;
     }
     submitVehiclePhotosMutation.mutate(
@@ -4026,6 +4045,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     latestVehiclePhotoReadback?.anglePaths,
     liveVehicleAngles,
     onboardingReadbackRpc,
+    strings,
     submitVehiclePhotosMutation,
     vehiclePhotoArtifacts,
   ]);
@@ -4442,7 +4462,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     ? (() => {
                         if (hubPickupRpc.data === undefined) return "";
                         const remaining = liveHubPickup.filter((q) => !hubPickupResolved.has(q.id)).length;
-                        return strings.hubPickup.waiting.replace("{count}", formatMobileV2Amount(remaining, localeCode));
+                        return strings.hubPickup.waiting.replace("{count}", formatMobileV2Number(remaining, ctx.locale));
                       })()
                     : activeTabId === "mobile-hold"
                       ? (() => {
@@ -4463,8 +4483,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                           ? (eorRpc.data === undefined ? "" : [
                               liveEor.routeLabel,
                               strings.eor.deliveryProgress
-                                .replace("{delivered}", () => resolveFormattedNumber(liveEor.summary.delivered, localeCode))
-                                .replace("{total}", () => resolveFormattedNumber(liveEor.summary.total, localeCode)),
+                                .replace("{delivered}", () => resolveFormattedNumber(liveEor.summary.delivered, ctx.locale))
+                                .replace("{total}", () => resolveFormattedNumber(liveEor.summary.total, ctx.locale)),
                             ].filter(Boolean).join(" · "))
                           : activeTabId === "mobile-trip-nav"
                             ? (() => {
@@ -4948,6 +4968,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             <MobileV2SupervisorScreen
               theme={ctx.theme}
               locale={ctx.locale}
+              timeZone={props.timeZone}
               supervisorName={liveSupervisorQueue.supervisorName}
               queue={liveSupervisorQueue.queue}
               activeId={supervisorActiveId ?? liveSupervisorQueue.activeId}
@@ -5234,7 +5255,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setToast({
                       id: `cod-handoff-${Date.now()}`,
                       message: strings.cashDrop.handoffSaved.replace("{amount}", () =>
-                        formatMobileV2CurrencyCompact(handoffAmount, handover.currency, { locale: localeCode })
+                        formatMobileV2CurrencyCompact(handoffAmount, handover.currency, { locale: ctx.locale })
                       ),
                       kind: "success",
                     });
@@ -5336,7 +5357,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setToast({
                       id: `cd-sub-${Date.now()}`,
                       message: strings.cashDrop.submitted.replace("{amount}", () =>
-                        isolateFieldOpsValue(formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency, { locale: localeCode }))
+                        isolateFieldOpsValue(formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency, { locale: ctx.locale }))
                       ),
                       kind: "success",
                     });
@@ -5405,7 +5426,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               >
               <MobileV2HubPickupScreen
                 theme={ctx.theme}
-                locale={localeCode}
+                locale={ctx.locale}
                 queue={remainingQueue}
                 activeId={activeId}
                 otp={hubPickupOtp}
@@ -5910,6 +5931,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           >
           <MobileV2LookupScreen
             theme={ctx.theme}
+            locale={ctx.locale}
+            timeZone={props.timeZone}
             records={liveLookup.records}
             recent={[...lookupRecentExtras, ...liveLookup.recent]}
             query={lookupQuery}
@@ -6813,6 +6836,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               setPodFailSheetOpen(false);
               setActiveTabId("mobile-pod");
             }}
+            selectedParcelId={resolveMobileV2SelectedStopParcelId(activeStopId, stopParcelSelection)}
+            onParcelPress={(parcelId) => setStopParcelSelection({ stopId: activeStopId, parcelId })}
             onDamageHold={openDamageHoldForActiveStop}
             onReschedule={openRescheduleForActiveStop}
             onProofPress={() => {
@@ -7025,7 +7050,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             precomputedGroups={tasksViewResult.groups}
             precomputedTasks={tasksViewResult.rows}
             filterLabel={
-              tasksFilterCount > 0 ? `${strings.tasksScreen.filters} · ${tasksFilterCount}` : strings.tasksScreen.filters
+              tasksFilterCount > 0 ? `${strings.tasksScreen.filters} · ${formatMobileV2Number(tasksFilterCount, ctx.locale)}` : strings.tasksScreen.filters
             }
             filterActive={tasksFilterCount > 0}
             groupLabel={`${strings.taskControls.group}: ${getMobileV2TaskGroupLabel(tasksGroupKey, strings)}`}

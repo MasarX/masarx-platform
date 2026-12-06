@@ -7,7 +7,10 @@ import { getStrings, resolveLocaleCode } from "./i18n";
 import { STATIC_NUMERAL_SYSTEM, formatNumber } from "./numeral-system-policy";
 
 export function normalizeHubPickupCode(value: string): string {
-  return value.replace(/[٠-٩۰-۹]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹".indexOf(digit) % 10));
+  return value.replace(/[٠-٩۰-۹]/g, (digit) => {
+    const zero = digit >= "۰" ? "۰" : "٠";
+    return String.fromCharCode("0".charCodeAt(0) + digit.charCodeAt(0) - zero.charCodeAt(0));
+  });
 }
 
 /**
@@ -101,6 +104,16 @@ export function formatMobileV2Amount(
 export function formatMobileV2UnrecordedCod(amount: number, locale = "en"): string {
   const status = getStrings(resolveLocaleCode(locale)).eor.cashUnassigned;
   return `${formatMobileV2Amount(amount, locale, { exact: true, useGrouping: false })} · ${status}`;
+}
+
+/**
+ * Every other number a FieldOps screen shows (counts, sequence numbers,
+ * distances, minutes): bare `ar` gives Arabic-Indic digits, `ar_AE` and `en`
+ * give Latin (#1761). Pass the raw display locale, not the catalog code, so
+ * the region policy applies. No grouping, like the `String()` it replaces.
+ */
+export function formatMobileV2Number(value: number, locale?: string, options?: Intl.NumberFormatOptions): string {
+  return formatNumber(STATIC_NUMERAL_SYSTEM, value, locale ?? "en", { useGrouping: false, ...options });
 }
 
 /**
@@ -229,8 +242,7 @@ export function formatMobileV2Eta(etaMin: number, locale?: string): string {
   const t = getStrings(resolveLocaleCode(locale)).trips;
   if (!Number.isFinite(etaMin) || etaMin <= 0) return t.etaNow;
   const total = Math.floor(etaMin);
-  const digits = (n: number): string =>
-    formatNumber(STATIC_NUMERAL_SYSTEM, n, locale ?? "en", { useGrouping: false });
+  const digits = (n: number): string => formatMobileV2Number(n, locale);
   const minutes = digits(total % 60);
   if (total < 60) return t.etaMinutes.replace("{minutes}", () => minutes);
   return t.etaDuration

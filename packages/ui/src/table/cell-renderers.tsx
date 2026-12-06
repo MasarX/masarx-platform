@@ -1,13 +1,47 @@
+import { getPublicConfig } from "@masarx/config";
 import { cn } from "../utils";
+import { formatResourceValue } from "../resource-utils";
 import { resolveTagColor } from "../tag-colors";
 import { resolveStatusIcon } from "../status-icon";
 import type { ResourceColumn } from "./columns";
 
-export function CellSelectTag({ value }: { value: string }) {
+type CellSelectTagProps = {
+  value: string;
+  fieldKey?: string | null;
+  formatOptions?: Record<string, unknown> | null;
+};
+
+export function CellSelectTag({
+  value,
+  fieldKey,
+  formatOptions,
+}: CellSelectTagProps) {
   if (!value) return null;
   const color = resolveTagColor(value);
   const statusIcon = resolveStatusIcon(value);
-  const label = value === "return_to_origin" ? "Return To Origin" : value;
+  let activeLocale = "en";
+  try {
+    activeLocale = getPublicConfig().locale || "en";
+  } catch {
+    activeLocale = "en";
+  }
+  const isArabic = activeLocale.toLowerCase().startsWith("ar");
+  const label = isArabic
+    ? formatResourceValue(value, {
+        fieldKey,
+        formatOptions: formatOptions ?? null,
+        locale: activeLocale,
+      })
+    : formatOptions?.lookup_labels || formatOptions?.lookupLabels
+      ? formatResourceValue(value, {
+          renderType: "lookup",
+          fieldKey,
+          formatOptions,
+          locale: activeLocale,
+        })
+      : value === "return_to_origin"
+        ? "Return To Origin"
+        : value;
   return (
     <span
       className={cn(
@@ -22,12 +56,25 @@ export function CellSelectTag({ value }: { value: string }) {
   );
 }
 
-export function CellMultiSelect({ values }: { values: string[] }) {
+export function CellMultiSelect({
+  values,
+  fieldKey,
+  formatOptions,
+}: {
+  values: string[];
+  fieldKey?: string | null;
+  formatOptions?: Record<string, unknown> | null;
+}) {
   if (!values.length) return null;
   return (
     <div className="flex flex-wrap gap-1">
       {values.map((v) => (
-        <CellSelectTag key={v} value={v} />
+        <CellSelectTag
+          key={v}
+          value={v}
+          fieldKey={fieldKey}
+          formatOptions={formatOptions}
+        />
       ))}
     </div>
   );

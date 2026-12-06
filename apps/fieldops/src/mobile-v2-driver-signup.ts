@@ -1,4 +1,5 @@
 import type { MobileV2SignupRoleOption } from "./mobile-v2-signup-screen";
+import { EN_STRINGS, formatFieldOpsList, type FieldOpsStrings } from "./i18n";
 
 export const MOBILE_V2_DRIVER_SIGNUP_LOCAL_TURNSTILE_TOKEN = "EXAMPLE_PASSWORD";
 
@@ -345,21 +346,24 @@ function parseStatusResult(body: JsonRecord): MobileV2DriverApplicationStatus {
   };
 }
 
+// The screen passes the device catalog; English is the default like resolveCommandInputFields in App.tsx.
 export function formatMobileV2DriverApplicationStatusCopy(
   status: MobileV2DriverApplicationStatus | null,
+  strings: FieldOpsStrings = EN_STRINGS,
 ): string {
-  if (!status) return "Status update pending.";
+  const copy = strings.driverApplicationStatus;
+  if (!status) return copy.pending;
   if (status.status === "approved") {
-    return status.profileHandoff.ready
-      ? "Approved. Profile handoff is ready. Check your invite email, then sign in."
-      : "Approved. Invite handoff is still being prepared.";
+    return status.profileHandoff.ready ? copy.approvedReady : copy.approvedPreparing;
   }
-  if (status.status === "rejected") return "Rejected. Review the decision details below.";
+  if (status.status === "rejected") return copy.rejected;
   if (status.applicationState === "additional_documents_requested") {
-    const docs = status.requestedDocuments.length ? `: ${status.requestedDocuments.join(", ")}` : "";
-    return `More documents requested${docs}. Check your application email.`;
+    const documents = status.requestedDocuments;
+    return documents.length
+      ? copy.documentsRequested.replace("{list}", () => formatFieldOpsList(documents, strings))
+      : copy.documentsRequestedUnnamed;
   }
-  return "Under review. You can check this status again from this screen.";
+  return copy.underReview;
 }
 
 export function buildMobileV2DriverApplicationFollowUp(

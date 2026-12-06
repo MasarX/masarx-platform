@@ -2,10 +2,39 @@
 
 import * as React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
+import { guardHydratedTriggerChild, useHydrated } from "./hooks/use-hydrated";
 import { cn } from "./utils";
 
 export const Drawer = Dialog.Root;
-export const DrawerTrigger = Dialog.Trigger;
+
+export const DrawerTrigger = React.forwardRef<
+  HTMLButtonElement,
+  React.ComponentPropsWithoutRef<typeof Dialog.Trigger>
+>(function DrawerTrigger(
+  { asChild, children, disabled, "aria-busy": ariaBusy, ...props },
+  ref
+) {
+  const hydrated = useHydrated();
+  const resolvedDisabled = disabled || !hydrated;
+  const resolvedAriaBusy = ariaBusy ?? (!hydrated ? true : undefined);
+  return (
+    <Dialog.Trigger
+      ref={ref}
+      asChild={asChild}
+      {...(resolvedDisabled
+        ? { disabled: true }
+        : disabled !== undefined
+          ? { disabled }
+          : {})}
+      {...(resolvedAriaBusy !== undefined ? { "aria-busy": resolvedAriaBusy } : {})}
+      {...props}
+    >
+      {guardHydratedTriggerChild(children, asChild, hydrated, ariaBusy)}
+    </Dialog.Trigger>
+  );
+});
+DrawerTrigger.displayName = "DrawerTrigger";
+
 export const DrawerClose = Dialog.Close;
 
 type DrawerContentProps = React.ComponentPropsWithoutRef<typeof Dialog.Content> & {

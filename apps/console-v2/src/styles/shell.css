@@ -3,7 +3,8 @@
 .app-shell {
   display: grid;
   grid-template-columns: var(--sidenav-w-rail) 1fr;
-  grid-template-rows: var(--topbar-h) 1fr var(--evidence-h);
+  /* The status bar grows instead of clipping when its evidence wraps (WCAG 1.4.12, #1330). */
+  grid-template-rows: var(--topbar-h) 1fr minmax(var(--evidence-h), auto);
   grid-template-areas:
     "topbar topbar"
     "sidenav main"
@@ -592,10 +593,11 @@
   font-family: var(--font-mono);
   font-size: 10.5px;
   z-index: var(--z-rail);
-  overflow: hidden;
+  /* Scrolls rather than clips when its segments outgrow a narrow screen (WCAG 1.4.10, 1.4.12). */
+  overflow-x: auto;
+  overflow-y: hidden;
   padding: 0;
 }
-.statusbar__spacer { flex: 1; }
 .status-seg {
   display: inline-flex;
   align-items: center;
@@ -660,10 +662,10 @@
   height: 100%;
   cursor: pointer;
   transition: background var(--dur-fast);
-  max-width: 36vw;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  /* Fills the space between the segments and wraps its text there, so no evidence is cut off (#1330). */
+  flex: 1 1 0;
+  min-width: 24ch;
+  justify-content: flex-end;
 }
 .status-evidence:hover { background: oklch(from var(--chrome) calc(l + 0.08) c h); }
 .status-evidence__dot {
@@ -678,8 +680,7 @@
   font-size: 10.5px;
   color: var(--chrome-ink);
   opacity: 0.85;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-align: end;
 }
 .status-evidence__text .ev-cat { color: oklch(from var(--accent) calc(l + 0.35) c h); font-weight: 600; }
 .status-evidence__text .ev-scope { color: var(--chrome-ink); opacity: 0.85; }

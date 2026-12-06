@@ -141,6 +141,8 @@ const messages: CatalogShape<typeof English> = {
       timeoutMs: 'المهلة {value} مللي ثانية',
       labelRendererProviderNeeds: 'مزوّد عرض الملصقات يحتاج إلى متابعة',
       labelRendererProviderIs: 'مزوّد عرض الملصقات مفقود أو غير نشط',
+      nothingMissing: 'لا يوجد نقص',
+      missingItems: 'الناقص: {list}',
       effectiveLabelPrintProfile: 'ملف طباعة الملصقات الفعلي',
       effectiveLabelRenderPolicy: 'سياسة عرض الملصقات الفعلية',
       printerCertificationReadiness: 'جاهزية اعتماد الطابعة',
