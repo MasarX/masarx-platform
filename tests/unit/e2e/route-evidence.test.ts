@@ -7,6 +7,7 @@ import {
   isFullyInView,
   readServedAppSha,
   validateRouteEvidenceOptions,
+  waitForDialogClose,
 } from "../../e2e/utils/evidence";
 
 jest.mock("@playwright/test", () => ({ expect: jest.fn(), test: { info: jest.fn() } }));
@@ -88,6 +89,28 @@ test("builds an entry with exactly the fields for its route", () => {
     });
 });
 
+test("requires focus restoration after the dialog detaches before continuing to capture", async () => {
+  const dialog = {} as Locator;
+  const trigger = {} as Locator;
+  const toHaveCount = jest.fn().mockResolvedValue(undefined);
+  const focusFailure = new Error("Focus has not returned to the trigger");
+  const toBeFocused = jest.fn(async () => {
+    expect(toHaveCount).toHaveBeenCalledWith(0);
+    throw focusFailure;
+  });
+  jest.mocked(browserExpect)
+    .mockImplementationOnce((target) => {
+      expect(target).toBe(dialog);
+      return { toHaveCount } as unknown as ReturnType<typeof browserExpect>;
+    })
+    .mockImplementationOnce((target) => {
+      expect(target).toBe(trigger);
+      return { toBeFocused } as unknown as ReturnType<typeof browserExpect>;
+    });
+
+  await expect(waitForDialogClose(dialog, trigger)).rejects.toBe(focusFailure);
+});
+
 test("requires a nonempty box fully inside the viewport and free of ancestor clipping", () => {
   expect(isFullyInView(viewport)).toBe(true);
   expect(isFullyInView({ ...viewport, ratio: 0.9 })).toBe(false);
@@ -109,13 +132,13 @@ test("captures allowlisted Portal shipment evidence and masks its reference", as
     toHaveCount: jest.fn(),
     toBeAttached: jest.fn(),
   } as unknown as ReturnType<typeof browserExpect>);
-  const assertedLocator = { evaluateAll: jest.fn().mockResolvedValue(viewport) };
+  const assertedLocator = { evaluateAll: jest.fn().mockResolvedValueOnce(viewport).mockResolvedValueOnce(null) };
   const sidebar = {
     locator: jest.fn(),
     getByTestId: () => ({ getByRole: () => ({ first: () => ({}) }) }),
   };
   const identityMask = { count: async () => 1 };
-  const mask = {};
+  const mask = { evaluateAll: jest.fn().mockResolvedValue(null) };
   const page = {
     locator: jest.fn((selector: string) => selector === "[data-evidence-mask]" ? mask : identityMask),
     getByTestId: jest.fn((id: string) => id === "portal-app-shell-sidebar" ? sidebar : {
@@ -173,6 +196,35 @@ test("captures allowlisted Portal shipment evidence and masks its reference", as
   });
 });
 
+test("writes the failed Portal case and measured box in the test output directory", async () => {
+  const outputPath = (name: string) => `/evidence/${name}`;
+  jest.mocked(browserTest.info).mockReturnValue({
+    project: { name: "desktop-dark" },
+    outputPath,
+  } as unknown as TestInfo);
+  jest.mocked(writeFileSync).mockClear();
+  const box = { viewportWidth: 1440, viewportHeight: 900, x: 725.25, y: 840.5, width: 268.75, height: 20, ratio: 0.999 };
+  const locator = { evaluateAll: jest.fn().mockResolvedValue(box) };
+  const page = { screenshot: jest.fn() };
+
+  await expect(captureRouteEvidence(page as unknown as Page, locator as unknown as Locator, {
+    role: "sender_user", route: "/resources/shipments", ledgerState: "empty",
+  })).rejects.toHaveProperty("message", "EVIDENCE_FAILED/NOT_IN_VIEW");
+
+  expect(page.screenshot).not.toHaveBeenCalled();
+  expect(writeFileSync).toHaveBeenCalledTimes(1);
+  const [[recordPath, recordJson]] = jest.mocked(writeFileSync).mock.calls;
+  expect(recordPath).toBe("/evidence/sender_user-portal-shipments-desktop-dark-not-in-view.json");
+  expect(JSON.parse(String(recordJson))).toStrictEqual({
+    role: "sender_user",
+    route: "portal-shipments",
+    ledgerState: "empty",
+    variant: "desktop-dark",
+    outcome: "NOT_IN_VIEW",
+    box,
+  });
+});
+
 test("fails before taking an image if a required mask is missing", async () => {
   jest.mocked(browserTest.info).mockReturnValue({ project: { name: "phone-dark" } } as TestInfo);
   const evaluateAll = jest.fn().mockResolvedValue(viewport);
@@ -187,6 +239,85 @@ test("fails before taking an image if a required mask is missing", async () => {
     .rejects.toHaveProperty("message", "EVIDENCE_FAILED/MASK_MISSING");
   expect(evaluateAll).toHaveBeenCalledTimes(1);
   expect(screenshot).not.toHaveBeenCalled();
+});
+
+function mockRouteCapture() {
+  jest.mocked(writeFileSync).mockClear();
+  jest.mocked(browserTest.info).mockReturnValue({
+    project: { name: "desktop-dark", use: { colorScheme: "dark" } },
+    outputPath: (name: string) => name,
+    attach: jest.fn(),
+  } as unknown as TestInfo);
+  jest.mocked(browserExpect).mockImplementation(
+    (target) => target as unknown as ReturnType<typeof browserExpect>,
+  );
+
+  const toHaveAttribute = jest.fn().mockResolvedValue(undefined);
+  const toHaveCount = jest.fn().mockResolvedValue(undefined);
+  const toBeAttached = jest.fn().mockResolvedValue(undefined);
+  const toBeVisible = jest.fn().mockResolvedValue(undefined);
+  const isMobileMenuVisible = jest.fn().mockResolvedValue(false);
+  const navigationList = {
+    getByRole: (role: string) => role === "link" ? { first: () => ({ toBeAttached, toBeVisible }) } : undefined,
+  };
+  const sidebar = {
+    locator: (selector: string) => selector === ":scope > .opacity-0" ? { toHaveCount } : undefined,
+    getByTestId: (id: string) => id === "navigation-list" ? navigationList : undefined,
+  };
+  const shellLocators = new Map<string, object>([
+    ["console-app-shell-sidebar", sidebar],
+    ["console-app-shell-mobile-open", { isVisible: isMobileMenuVisible }],
+  ]);
+  const screenshot = jest.fn();
+  const mask = { count: async () => 1, evaluateAll: jest.fn().mockResolvedValue(null) };
+  const page = {
+    locator: (selector: string) => selector === "html" ? { toHaveAttribute } : mask,
+    getByTestId: (id: string) => shellLocators.get(id),
+    screenshot,
+  };
+  const locator = { evaluateAll: jest.fn().mockResolvedValue(viewport) };
+
+  return {
+    capture: () => captureRouteEvidence(page as unknown as Page, locator as unknown as Locator, dashboard),
+    toHaveAttribute,
+    toHaveCount,
+    toBeAttached,
+    toBeVisible,
+    isMobileMenuVisible,
+    screenshot,
+  };
+}
+
+test("blocks image capture when the applied theme differs from the project", async () => {
+  const { capture, screenshot, toHaveAttribute } = mockRouteCapture();
+  toHaveAttribute.mockRejectedValue(new Error("Expected dark theme, received light. Sample page text."));
+
+  const result = capture();
+  await expect(result).rejects.toHaveProperty("message", "EVIDENCE_FAILED/THEME_MISMATCH");
+  await expect(result).rejects.not.toHaveProperty("cause");
+  expect(toHaveAttribute.mock.calls).toStrictEqual([["data-theme", "dark"]]);
+  expect(screenshot).not.toHaveBeenCalled();
+  expect(writeFileSync).not.toHaveBeenCalled();
+});
+
+test("blocks image capture when navigation is not ready", async () => {
+  for (const state of ["sidebar loading", "desktop link hidden", "mobile link missing"] as const) {
+    const { capture, screenshot, toHaveCount, toBeVisible, toBeAttached, isMobileMenuVisible } = mockRouteCapture();
+    isMobileMenuVisible.mockResolvedValue(state === "mobile link missing");
+    const navigationAssertion = {
+      "sidebar loading": toHaveCount,
+      "desktop link hidden": toBeVisible,
+      "mobile link missing": toBeAttached,
+    }[state];
+    navigationAssertion.mockRejectedValue(new Error(`${state}. Sample page text.`));
+
+    const result = capture();
+    await expect(result).rejects.toHaveProperty("message", "EVIDENCE_FAILED/NAVIGATION_NOT_READY");
+    await expect(result).rejects.not.toHaveProperty("cause");
+    expect(navigationAssertion.mock.calls).toStrictEqual([state === "sidebar loading" ? [0] : []]);
+    expect(screenshot).not.toHaveBeenCalled();
+    expect(writeFileSync).not.toHaveBeenCalled();
+  }
 });
 
 test("drops the runner error and exposes only the fixed failure code", async () => {

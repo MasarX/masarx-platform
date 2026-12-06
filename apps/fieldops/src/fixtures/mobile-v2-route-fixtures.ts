@@ -1,7 +1,6 @@
 // PREVIEW/DEV FIXTURE — DO NOT IMPORT IN PRODUCTION.
 // See ./README.md for the production cutover procedure.
 
-import type { LocaleCode } from "../i18n";
 import { createMobileV2RouteEta } from "../mobile-v2-tasks-views";
 import type { MobileV2RouteSavedView, MobileV2RouteStop } from "../mobile-v2-route-screen";
 import type { MobileV2MapAlert } from "../mobile-v2-map-screen";
@@ -33,6 +32,7 @@ const STOPS: ReadonlyArray<Omit<MobileV2RouteStop, "sla"> & { readonly etaIso: s
     etaIso: "2026-05-02T10:00:00Z",
     status: "done" as const,
     cod: 1840,
+    codCurrency: "SAR",
     fragile: false,
     attempts: 1,
   }),
@@ -44,6 +44,7 @@ const STOPS: ReadonlyArray<Omit<MobileV2RouteStop, "sla"> & { readonly etaIso: s
     etaIso: "2026-05-02T11:30:00Z",
     status: "current" as const,
     cod: 320,
+    codCurrency: "SAR",
     fragile: false,
     attempts: 1,
   }),
@@ -66,6 +67,7 @@ const STOPS: ReadonlyArray<Omit<MobileV2RouteStop, "sla"> & { readonly etaIso: s
     etaIso: "2026-05-02T11:45:00Z",
     status: "pending" as const,
     cod: 210,
+    codCurrency: "SAR",
     fragile: false,
     attempts: 1,
   }),
@@ -135,14 +137,14 @@ const ROUTE = {
   mapDistanceLeftKm: 38.4,
 };
 
-export function buildMobileV2PreviewRoute(locale: LocaleCode, timeZone?: string | null) {
+export function buildMobileV2PreviewRoute(locale: string, timeZone?: string | null) {
   const projectEta = createMobileV2RouteEta(locale, timeZone);
   const rows = Object.freeze(STOPS.map(({ etaIso, ...stop }) => Object.freeze({ ...stop, ...projectEta(etaIso) })));
   // The map artboard shows three stops, with the third stop active.
   const mapDistances = [-1.5, -2.4, 0];
   const mapUpcoming = Object.freeze(mapDistances.map((distanceKm, index) => {
-    const { id, seq, customer, address, sla, cod } = rows[index]!;
-    return Object.freeze({ id, seq, customer, address, sla, cod, etaMin: 0, distanceKm });
+    const { id, seq, customer, address, sla, cod, codCurrency } = rows[index]!;
+    return Object.freeze({ id, seq, customer, address, sla, cod, codCurrency, etaMin: 0, distanceKm });
   }));
   return Object.freeze({
     ...ROUTE,

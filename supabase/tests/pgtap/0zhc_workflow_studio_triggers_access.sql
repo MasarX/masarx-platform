@@ -6,7 +6,10 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(2);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
@@ -54,18 +57,21 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM ok(
+  RETURN NEXT ok(
     public.user_has_capability_v1('settings.read', 'client', v_client),
     'client_admin has settings.read'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     public.user_has_capability_v1('webhooks.read', 'client', v_client),
     'client_admin has webhooks.read'
   );
 
   EXECUTE 'RESET ROLE';
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

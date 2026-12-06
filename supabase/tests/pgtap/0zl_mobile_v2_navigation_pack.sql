@@ -508,7 +508,10 @@ SELECT ok(
 -- (so navigation reorders deterministically when the migration applies)
 -- ----------------------------------------------------------------------------
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_value JSONB;
   v_sections JSONB;
@@ -530,11 +533,14 @@ BEGIN
     IF v_section->>'id' = 'tools' THEN v_tools_idx := v_index; END IF;
     v_index := v_index + 1;
   END LOOP;
-  PERFORM ok(
+  RETURN NEXT ok(
     v_tools_idx >= 0 AND v_v2_home_idx > v_tools_idx,
     'v2-home section is ordered after the legacy tools section'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 -- Item count assertions per section
 SELECT ok(

@@ -30,7 +30,7 @@ import {
   type MobileMapPolicy,
 } from "./mobile-shell-policy";
 import { MobileV2FxMap } from "./mobile-v2-fx-map";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, formatMobileV2Number, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
 import {
   formatMobileV2MapLocationChipLabel,
   formatMobileV2MapLocationCoordinateLine,
@@ -44,6 +44,7 @@ import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
+  MOBILE_V2_TYPE_SIZES,
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
@@ -66,8 +67,8 @@ export interface MobileV2MapStop {
   readonly etaMin: number;
   readonly distanceKm: number;
   readonly cod: number;
-  /** #600: the stop's own COD currency; when absent the screen currency applies. */
-  readonly codCurrency?: string;
+  /** The server-resolved stop currency. Null means unrecorded. */
+  readonly codCurrency?: string | null;
   readonly latitude?: number | null;
   readonly longitude?: number | null;
   readonly accuracyM?: number | null;
@@ -103,7 +104,6 @@ export interface MobileV2MapScreenProps {
   readonly followEnabled: boolean;
   readonly trafficEnabled: boolean;
   readonly locationReadback?: MobileV2MapLocationReadback | null;
-  readonly currency?: string;
   /** Display locale for control names; defaults to English. */
   readonly locale?: string;
   readonly onToggleFollow?: () => void;
@@ -181,8 +181,8 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
   const strings = getStrings(resolveLocaleCode(props.locale));
   const a11y = strings.actionAccessibility;
   const formatEta = (etaMin: number): string =>
-    etaMin > 0 ? strings.stop.etaMinutes.replace("{n}", String(etaMin)) : strings.stop.etaNow;
-  const formatStopSeq = (seq: number): string => strings.stop.stopSeq.replace("{seq}", String(seq));
+    etaMin > 0 ? strings.stop.etaMinutes.replace("{n}", formatMobileV2Number(etaMin, props.locale)) : strings.stop.etaNow;
+  const formatStopSeq = (seq: number): string => strings.stop.stopSeq.replace("{seq}", formatMobileV2Number(seq, props.locale));
   // A function replacement keeps any "$" in a customer name literal.
   const withCustomer = (template: string, customer: string): string => template.replace("{name}", () => customer);
   const mapStops = props.mapStops ?? upcoming;
@@ -190,7 +190,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
   const providerLabel = formatMobileMapProviderLabel(mapPolicy);
   const stackLabel = formatMobileMapStackLabel(mapPolicy);
   const attributionLabel = mapPolicy.tileProvider.attributionLabel;
-  const currency = props.currency ?? "SAR";
+  const codCurrency = active?.codCurrency ?? null;
   const location = props.locationReadback ?? null;
   const readbackStop = resolveMobileV2RouteMapGeocodeReadbackStop(active, mapStops);
   const readbackCoordinateLine =
@@ -224,6 +224,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
         <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
           <MobileV2FxMap
             theme={theme}
+            locale={props.locale}
             mapPolicy={mapPolicy}
             stops={mapStops.map((s) => ({
               id: s.id,
@@ -356,7 +357,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                 key={s.id}
                 onPress={() => props.onSelectStop?.(s.id)}
                 accessibilityRole="button"
-                accessibilityLabel={withCustomer(a11y.stopCustomer.replace("{seq}", String(s.seq)), s.customer)}
+                accessibilityLabel={withCustomer(a11y.stopCustomer.replace("{seq}", formatMobileV2Number(s.seq, props.locale)), s.customer)}
                 style={{
                   // Design canvas FxMap carousel card uses content-box
                   // sizing with minWidth:128 + padding 10/10 + border 1/1,
@@ -402,7 +403,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                     fontFamily: MOBILE_V2_FONT_MONO,
                   }}
                 >
-                  {formatEta(s.etaMin)} · {strings.stop.distanceKm.replace("{km}", s.distanceKm.toFixed(1))}
+                  {formatEta(s.etaMin)} · {strings.stop.distanceKm.replace("{km}", formatMobileV2Number(s.distanceKm, props.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }))}
                 </Text>
               </Pressable>
             );
@@ -433,13 +434,11 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                 >
                   {formatStopSeq(active.seq)} · {active.sla}
                 </Text>
-                <FxRow gap={MOBILE_V2_SPACING.md}>
+                <FxRow gap={MOBILE_V2_SPACING.md} wrap style={{ flexShrink: 1 }}>
                   {active.cod > 0 ? (
-                    <FxChip theme={theme} tone="accent" icon="cash" dense mono>
-                      {/* Design ScrMap (flow-route.jsx:267) renders the
-                          active-stop COD chip as the raw value + ﷼
-                          (`{active.cod} ﷼`) — no thousands separator. */}
-                      {formatMobileV2CurrencyCompact(active.cod, active.codCurrency ?? currency, { grouped: false, locale: props.locale })}
+                    <FxChip theme={theme} tone={codCurrency === null ? "warning" : "accent"} icon="cash" dense mono>
+                      {codCurrency === null ? formatMobileV2UnrecordedCod(active.cod, props.locale)
+                        : formatMobileV2CurrencyCompact(active.cod, codCurrency, { grouped: false, locale: props.locale })}
                     </FxChip>
                   ) : null}
                   <FxChip theme={theme} dense mono>
@@ -447,6 +446,11 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                   </FxChip>
                 </FxRow>
               </FxRow>
+              {active.cod > 0 && codCurrency === null ? (
+                <Text style={{ color: theme.ink, fontSize: MOBILE_V2_TYPE_SIZES.body, marginTop: MOBILE_V2_SPACING.sm }}>
+                  {strings.pod.currencyRecovery}
+                </Text>
+              ) : null}
               <Text
                 style={{
                   fontSize: 15,

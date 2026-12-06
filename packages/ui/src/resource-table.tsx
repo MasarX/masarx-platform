@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import type { UiReadFilter } from "@masarx/api";
 import { getUiDefaults } from "@masarx/config";
+import { formatUiList } from "./i18n";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { formatResourceSearchValue } from "./resource-utils";
 import {
@@ -137,6 +138,7 @@ type ResourceTableProps = {
   clientPagination?: ClientPaginationConfig | null;
   onCreateRow?: () => void;
   toolbarAction?: React.ReactNode;
+  hideSearchDebounce?: boolean;
   /**
    * When provided, called instead of router.replace() for server-mode table
    * interactions (sort, filter, page size, pagination mode). This allows the
@@ -144,6 +146,8 @@ type ResourceTableProps = {
    * history.replaceState() instead of triggering full-page navigation.
    */
   onServerNavigate?: (href: string) => void;
+  /** Display time zone (IANA) for date cells: the organization zone (resolveUiTimeZone). */
+  timeZone?: string;
 };
 
 /**
@@ -174,7 +178,9 @@ export function ResourceTable({
   clientPagination,
   onCreateRow,
   toolbarAction,
+  hideSearchDebounce = false,
   onServerNavigate,
+  timeZone,
 }: ResourceTableProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -576,6 +582,7 @@ export function ResourceTable({
           formatResourceSearchValue(item[column.key] ?? "", {
             renderType: column.renderType ?? null,
             formatOptions: column.formatOptions ?? null,
+            fieldKey: column.key,
           }).toLowerCase()
         )
         .join("\n")
@@ -1069,7 +1076,7 @@ export function ResourceTable({
         : t("toolbar.directionDesc");
     return `${label} ${directionLabel}`;
   });
-  const sortLabel = sortLabelParts.join(", ");
+  const sortLabel = formatUiList(sortLabelParts);
   const primarySort = sortState[0] ?? null;
   const primarySortLabel = primarySort
     ? columnsByKey.has(primarySort.key)
@@ -1464,6 +1471,7 @@ export function ResourceTable({
           onSelectRow={handleRowSelection}
           onNavigate={handleRowNavigate}
           onContextMenu={handleContextMenu}
+          timeZone={timeZone}
         />
       );
     },
@@ -1498,6 +1506,7 @@ export function ResourceTable({
       resolveRowKey,
       resolvedGroupBy,
       safeColumnCount,
+      timeZone,
       selectedIds,
       selectionEnabled,
       showRowNumbers,
@@ -1624,6 +1633,7 @@ export function ResourceTable({
             variant="embedded"
             testIdPrefix={tableTestIdPrefix}
             actionSlot={toolbarAction}
+            hideSearchDebounce={hideSearchDebounce}
           />
         }
       />

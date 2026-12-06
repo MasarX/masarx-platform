@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createUiServerClient } from "@masarx/api/server";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, formatUiList } from "./i18n";
 import { PageHeader } from "./page-header";
 import { Section } from "./section";
 import {
@@ -72,7 +72,7 @@ export async function ServiceCatalogPage({ testIdPrefix }: ServiceCatalogPagePro
             {t("unavailable")}
           </p>
           <p className="text-xs text-ui-muted">
-            {t("failedReads", { reads: failedReads.join(", ") })}
+            {t("failedReads", { reads: formatUiList(failedReads) })}
           </p>
         </Section>
       </div>

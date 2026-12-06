@@ -16,6 +16,7 @@ import {
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { FxButton, FxCard, FxChip, FxChipButton, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -116,15 +117,15 @@ export interface MobileV2Trip {
   readonly manifest: ReadonlyArray<MobileV2TripManifestEntry>;
 }
 
-function formatEta(etaMin: number | null, t: FieldOpsStrings["trips"]): string {
+function formatEta(etaMin: number | null, t: FieldOpsStrings["trips"], locale?: string): string {
   if (etaMin === null) return "—";
   if (etaMin === 0) return t.etaNow;
   if (etaMin > 0) {
     return t.etaDuration
-      .replace("{hours}", () => String(Math.floor(etaMin / 60)))
-      .replace("{minutes}", () => String(etaMin % 60));
+      .replace("{hours}", () => formatMobileV2Number(Math.floor(etaMin / 60), locale))
+      .replace("{minutes}", () => formatMobileV2Number(etaMin % 60, locale));
   }
-  return t.etaLate.replace("{minutes}", () => String(Math.abs(etaMin)));
+  return t.etaLate.replace("{minutes}", () => formatMobileV2Number(Math.abs(etaMin), locale));
 }
 
 // ---------------------------------------------------------------------------
@@ -136,10 +137,12 @@ function TripCard({
   strings,
   trip,
   hero,
+  locale,
   onOpen,
 }: {
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
+  readonly locale?: string;
   readonly trip: MobileV2Trip;
   readonly hero?: boolean;
   readonly onOpen: () => void;
@@ -229,7 +232,7 @@ function TripCard({
                 color: heroFg,
               }}
             >
-              {formatEta(trip.etaMin, t)}
+              {formatEta(trip.etaMin, t, locale)}
             </Text>
           </FxCol>
         </FxRow>
@@ -375,7 +378,7 @@ function TripCard({
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
               }}
             >
-              {trip.scanned}/{trip.totalParcels}
+              {formatMobileV2Number(trip.scanned, locale)}/{formatMobileV2Number(trip.totalParcels, locale)}
             </Text>
           </FxCol>
           <FxCol gap={1}>
@@ -449,7 +452,7 @@ export function MobileV2TripsScreen(props: MobileV2TripsScreenProps): React.Reac
   const { theme } = props;
   const strings = getStrings(resolveLocaleCode(props.locale));
   const t = strings.trips;
-  const count = (template: string, n: number): string => template.replace("{count}", () => String(n));
+  const count = (template: string, n: number): string => template.replace("{count}", () => formatMobileV2Number(n, props.locale));
   const base = props.trips;
   const filtered =
     props.tab === "mine"
@@ -606,7 +609,7 @@ export function MobileV2TripsScreen(props: MobileV2TripsScreenProps): React.Reac
             >
               {t.myTrip}
             </Text>
-            <TripCard strings={strings} theme={theme} trip={mine} hero onOpen={() => props.onOpenTrip(mine)} />
+            <TripCard strings={strings} theme={theme} trip={mine} hero locale={props.locale} onOpen={() => props.onOpenTrip(mine)} />
           </>
         ) : null}
         {others.length > 0 ? (
@@ -626,7 +629,7 @@ export function MobileV2TripsScreen(props: MobileV2TripsScreenProps): React.Reac
               {t.network}
             </Text>
             {others.map((tr) => (
-              <TripCard strings={strings} key={tr.id} theme={theme} trip={tr} onOpen={() => props.onOpenTrip(tr)} />
+              <TripCard strings={strings} key={tr.id} theme={theme} trip={tr} locale={props.locale} onOpen={() => props.onOpenTrip(tr)} />
             ))}
           </>
         ) : null}
@@ -680,10 +683,10 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
               </Text>
               <View style={{ flexDirection: "row", alignItems: "baseline" }}>
                 <Text style={{ fontSize: 32, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome, letterSpacing: -1 }}>
-                  {idx + 1}
+                  {formatMobileV2Number(idx + 1, props.locale)}
                 </Text>
                 <Text style={{ fontSize: 32, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome, opacity: 0.45, letterSpacing: -1 }}>
-                  /{MOBILE_V2_TRIP_STEPS.length}
+                  /{formatMobileV2Number(MOBILE_V2_TRIP_STEPS.length, props.locale)}
                 </Text>
               </View>
               <Text style={{ fontSize: 12, color: theme.onChrome, opacity: 0.7, fontFamily: MOBILE_V2_FONT_SANS }}>
@@ -696,7 +699,7 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
                 {t.distance}
               </Text>
               <Text style={{ fontSize: 18, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome }}>
-                {t.distanceKm.replace("{distance}", () => String(trip.distance))}
+                {t.distanceKm.replace("{distance}", () => formatMobileV2Number(trip.distance, props.locale))}
               </Text>
               <Text style={{ fontSize: 11, color: theme.onChrome, opacity: 0.6, fontFamily: MOBILE_V2_FONT_SANS, marginTop: 2 }}>
                 {trip.driver}
@@ -793,14 +796,14 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
             <FxRow justify="space-between" style={{ paddingHorizontal: MOBILE_V2_SPACING["3xl"], paddingVertical: MOBILE_V2_SPACING["2xl"] }}>
               <FxCol gap={2}>
                 <Text style={{ fontSize: 13, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, color: theme.ink, fontFamily: MOBILE_V2_FONT_SANS }}>
-                  {t.manifestSummary.replace("{parcels}", () => String(trip.totalParcels)).replace("{manifests}", () => String(trip.manifest.length))}
+                  {t.manifestSummary.replace("{parcels}", () => formatMobileV2Number(trip.totalParcels, props.locale)).replace("{manifests}", () => formatMobileV2Number(trip.manifest.length, props.locale))}
                 </Text>
                 <Text style={{ fontSize: 11, color: theme.muted, fontFamily: MOBILE_V2_FONT_MONO }}>
-                  {t.scannedSummary.replace("{scanned}", () => String(trip.scanned)).replace("{total}", () => String(trip.totalParcels)).replace("{pct}", () => String(pct))}
+                  {t.scannedSummary.replace("{scanned}", () => formatMobileV2Number(trip.scanned, props.locale)).replace("{total}", () => formatMobileV2Number(trip.totalParcels, props.locale)).replace("{pct}", () => formatMobileV2Number(pct, props.locale))}
                 </Text>
               </FxCol>
               <FxChip theme={theme} tone={trip.scanned === trip.totalParcels ? "success" : "warning"} dense mono>
-                {pct}%
+                {formatMobileV2Number(pct, props.locale)}%
               </FxChip>
             </FxRow>
             <View style={{ height: 1, backgroundColor: theme.border }} />
@@ -824,7 +827,7 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
                     {m.wb}
                   </Text>
                   <Text style={{ fontSize: 11, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
-                    {t.manifestParcels.replace("{count}", () => String(m.count))}
+                    {t.manifestParcels.replace("{count}", () => formatMobileV2Number(m.count, props.locale))}
                   </Text>
                 </FxCol>
                 <FxIcon name="chevron-right" size={16} color={theme.muted} />
@@ -875,7 +878,7 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
           ) : null}
           {trip.stage === "loading" ? (
             <FxButton theme={theme} variant="primary" full size="lg" icon="shield" onPress={props.onScanSeal} disabled={stageActionBusy || trip.scanned < trip.totalParcels}>
-              {t.applySeal.replace("{scanned}", () => String(trip.scanned)).replace("{total}", () => String(trip.totalParcels))}
+              {t.applySeal.replace("{scanned}", () => formatMobileV2Number(trip.scanned, props.locale)).replace("{total}", () => formatMobileV2Number(trip.totalParcels, props.locale))}
             </FxButton>
           ) : null}
           {trip.stage === "sealed" ? (

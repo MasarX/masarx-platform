@@ -4,7 +4,9 @@ const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
 const { checkInstallPolicy } = require('../../../scripts/ci-hosted/install-policy.cjs');
-const { isPreviewOrigin, anonymousSpecs, checkPreviews, validateAnonymousReport } = require('../../../scripts/ci-hosted/dev-e2e-previews.cjs');
+const {
+  isPreviewOrigin, anonymousSpecs, checkPreviews, runPreviewCheck, validateAnonymousReport,
+} = require('../../../scripts/ci-hosted/dev-e2e-previews.cjs');
 const DevE2EReporter = require('../../../scripts/ci-hosted/dev-e2e-reporter.cjs');
 const { specs: journeySpecs, describeCase } = require('../../../scripts/ci-hosted/signed-in-journeys.cjs');
 
@@ -18,6 +20,36 @@ const job = workflow.jobs['e2e-report'];
 const consoleOrigin = 'https://fixture-console-a1b2c3d4e-example-team.vercel.app';
 const portalOrigin = 'https://fixture-portal-f5g6h7i8j-example-team.vercel.app';
 const previews = [consoleOrigin, portalOrigin];
+
+test.each([
+  [true, true, []],
+  [true, false, ['DEV_PORTAL_HEALTH_BYPASS']],
+  [false, true, ['DEV_CONSOLE_HEALTH_BYPASS']],
+  [false, false, ['DEV_CONSOLE_HEALTH_BYPASS', 'DEV_PORTAL_HEALTH_BYPASS']],
+])('requires both preview credentials (Console %s, Portal %s)', (console, portal, missing) => {
+  const step = job.steps.find(step => step.name === 'Require scoped DEV preview access');
+  expect(step.env).toEqual({
+    DEV_CONSOLE_HEALTH_BYPASS_CONFIGURED: "${{ secrets.DEV_CONSOLE_HEALTH_BYPASS != '' }}",
+    DEV_PORTAL_HEALTH_BYPASS_CONFIGURED: "${{ secrets.DEV_PORTAL_HEALTH_BYPASS != '' }}",
+  });
+  const dir = mkdtempSync(join(tmpdir(), 'dev-preview-access-'));
+  const summary = join(dir, 'summary');
+  try {
+    writeFileSync(summary, '');
+    const result = spawnSync('bash', ['--noprofile', '--norc', '-c', step.run], {
+      encoding: 'utf8',
+      env: {
+        ...process.env, GITHUB_STEP_SUMMARY: summary,
+        DEV_CONSOLE_HEALTH_BYPASS_CONFIGURED: String(console),
+        DEV_PORTAL_HEALTH_BYPASS_CONFIGURED: String(portal),
+      },
+    });
+    expect(result.status).toBe(missing.length ? 1 : 0);
+    expect(readFileSync(summary, 'utf8').match(/^DEV_\w+_HEALTH_BYPASS$/gm) ?? []).toEqual(missing);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('DEV browser report is non-blocking and depends on both deploy jobs on main', () => {
   expect(workflow.on.push).toEqual({ branches: ['main'] });
@@ -76,7 +108,6 @@ test('DEV browser report uses a separate queue and reads only the deploy outputs
     expect(deploy.run).toContain('printf \'%s\' "$url" | node scripts/ci-hosted/dev-e2e-previews.cjs capture');
   }
 });
-
 test('workflows avoid DEV base URL variables and checkout of a workflow_run head', () => {
   const files = readdirSync(join(root, workflowsDir)).filter(name => /\.ya?ml$/i.test(name));
   expect(files).not.toContain('dev-e2e-report.yml');
@@ -123,7 +154,7 @@ function fixtureEnv(dir) {
   };
 }
 
-function previewContexts(env, { redirect, sha = env.GITHUB_SHA, refuse = false } = {}) {
+function previewContexts(env, { redirect, sha = env.GITHUB_SHA, refuse = false, insecure = false } = {}) {
   const contexts = [];
   const requests = [];
   const newContext = jest.fn(async ({ storageState }) => {
@@ -136,7 +167,7 @@ function previewContexts(env, { redirect, sha = env.GITHUB_SHA, refuse = false }
         if (refuse) return { status: () => 401, headers: () => ({}) };
         context.cookies.push({
           name: 'fixture', value: 'synthetic-cookie', domain: '.' + target.hostname,
-          path: '/', secure: true, httpOnly: true, expires: -1, sameSite: 'Lax',
+          path: '/', secure: !insecure, httpOnly: true, expires: -1, sameSite: 'Lax',
         });
         return { status: () => 307, headers: () => ({ location: redirect || target.pathname }) };
       }
@@ -187,22 +218,52 @@ test('uses each bypass header once and verifies the same held publications on co
 });
 
 test.each([
-  [{ redirect: portalOrigin + '/login' }, 'Invalid DEV preview access redirect', 1],
-  [{ redirect: 'https://vercel.com/login?next=%2F' }, 'Invalid DEV preview access redirect', 1],
-  [{ refuse: true }, 'Invalid DEV preview access redirect', 1],
-  [{ sha: 'b'.repeat(40) }, 'DEV build marker mismatch', 2],
-])('holds the report on invalid protected publication (%j)', async (options, error, count) => {
+  [{ redirect: portalOrigin + '/login' }, 'Invalid DEV preview access redirect', 307, 1],
+  [{ redirect: 'https://vercel.com/login?next=%2F' }, 'Invalid DEV preview access redirect', 307, 1],
+  [{ refuse: true }, 'Invalid DEV preview access redirect', 401, 1],
+  [{ insecure: true }, 'Invalid DEV preview access cookie', 307, 1],
+  [{ sha: 'b'.repeat(40) }, 'DEV build marker mismatch', 200, 2],
+])('holds the report on invalid protected publication (%j)', async (options, error, status, count) => {
   const dir = mkdtempSync(join(tmpdir(), 'dev-preview-binding-'));
   const env = fixtureEnv(dir);
   const { newContext, requests } = previewContexts(env, options);
   try {
-    await expect(checkPreviews('prepare', env, newContext)).rejects.toThrow(error);
+    await expect(checkPreviews('prepare', env, newContext))
+      .rejects.toThrow(`${error} (preview=console, HTTP status=${status})`);
     expect(requests.map(([origin, request]) => [origin, request.maxRedirects]))
       .toEqual(Array.from({ length: count }, () => [consoleOrigin, 0]));
     expect(readdirSync(dir)).toEqual([]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('prints only the fixed preview reason, surface and status on a rejected bypass redirect', async () => {
+  const env = fixtureEnv(tmpdir());
+  const location = `${portalOrigin}/login?value=${env.DEV_CONSOLE_HEALTH_BYPASS}`;
+  const { newContext } = previewContexts(env, { redirect: location });
+  const log = { error: jest.fn() };
+  await expect(runPreviewCheck('prepare', env, newContext, log)).resolves.toBe(false);
+  expect(log.error.mock.calls).toEqual([[
+    'DEV preview binding failed. Invalid DEV preview access redirect (preview=console, HTTP status=307)',
+  ]]);
+  const [line] = log.error.mock.calls[0];
+  for (const value of [consoleOrigin, portalOrigin, location, env.DEV_CONSOLE_HEALTH_BYPASS, 'synthetic-cookie']) {
+    expect(line).not.toContain(value);
+  }
+});
+
+test('redacts provider errors while identifying the failed Portal preview', async () => {
+  const env = fixtureEnv(tmpdir());
+  const { newContext } = previewContexts(env);
+  const context = await newContext({ storageState: { cookies: [], origins: [] } });
+  newContext.mockResolvedValueOnce(context);
+  newContext.mockRejectedValueOnce(new Error(`${portalOrigin} ${env.DEV_PORTAL_HEALTH_BYPASS}`));
+  const log = { error: jest.fn() };
+  await expect(runPreviewCheck('prepare', env, newContext, log)).resolves.toBe(false);
+  expect(log.error.mock.calls).toEqual([[
+    'DEV preview binding failed. DEV preview request failed (preview=portal, HTTP status=unavailable)',
+  ]]);
 });
 
 test('requires five executed cases per fixed spec and accepts redacted failing-case counts', () => {
@@ -230,6 +291,7 @@ test('DEV browser report uses the locked install policy and uploads only the red
   });
   const stepIndex = name => job.steps.findIndex(step => step.name === name);
   expect(stepIndex('Require scoped DEV preview access')).toBeLessThan(stepIndex('Install locked dependencies'));
+  expect(stepIndex('Install lockfile-selected Chromium')).toBeLessThan(stepIndex('Verify and open the two DEV preview sessions'));
   expect(stepIndex('Verify and open the two DEV preview sessions')).toBeLessThan(stepIndex('Run anonymous Console and Portal specs'));
   expect(job.steps.find(step => step.id === 'report').if)
     .toBe("${{ !cancelled() && steps.previews.outcome == 'success' }}");
@@ -239,11 +301,16 @@ test('DEV browser report uses the locked install policy and uploads only the red
   expect(actions.map(step => step.uses)).toEqual([
     expect.stringMatching(/^actions\/checkout@[a-f0-9]{40}$/),
     expect.stringMatching(/^actions\/setup-node@[a-f0-9]{40}$/),
+    './.github/actions/ci-chromium-dependencies',
     expect.stringMatching(/^actions\/upload-artifact@[a-f0-9]{40}$/),
   ]);
   expect(actions[1].with).toEqual({ 'node-version-file': '.nvmrc', 'package-manager-cache': false });
-  expect(actions[2].if).toBe("${{ !cancelled() && steps.report.outcome == 'success' }}");
-  expect(actions[2].with).toEqual({
+  expect(actions[2]).toEqual({
+    name: 'Install lockfile-selected Chromium',
+    uses: './.github/actions/ci-chromium-dependencies',
+  });
+  expect(actions[3].if).toBe("${{ !cancelled() && steps.report.outcome == 'success' }}");
+  expect(actions[3].with).toEqual({
     name: 'dev-e2e-playwright-report',
     path: '${{ runner.temp }}/dev-e2e-report.json',
     'if-no-files-found': 'error',
@@ -448,3 +515,53 @@ test('the pinned Playwright worker reports known errors without forwarding priva
     rmSync(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test('Console V2 reporter emits one public-safe line per case and retains projected diagnostics', () => {
+  const {
+    describeCase: describeReadiness, projectShipmentTable, safeDiagnosticLine,
+  } = require('../../../scripts/ci-hosted/console-v2-readiness-report.cjs');
+  const dir = mkdtempSync(join(tmpdir(), 'console-readiness-report-'));
+  const reportPath = join(dir, 'report.json');
+  const summaryPath = join(dir, 'summary.md');
+  const spec = 'console.e2e.spec.ts';
+  const contact = 'Example Customer';
+  const token = ['example', 'opaque', 'token'].join('-');
+  const table = projectShipmentTable([[contact, '—', 'Test Recipient', token]], 'Test Recipient', token);
+  const browser = safeDiagnosticLine('Failed to load resource: the server responded with a status of 403 (Forbidden)');
+  const stdout = jest.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    const reporter = new DevE2EReporter({
+      specs: [spec], reportPath, summaryPath, casePrefix: 'CONSOLE_V2_CASE', describeCase: describeReadiness,
+    });
+    reporter.onBegin({}, { suites: [{ suites: [{
+      location: { file: spec },
+      allTests: () => [
+        { title: 'Pass', location: { line: 10 }, results: [{ status: 'passed' }] },
+        { title: 'Fail', location: { line: 20 }, results: [{ status: 'failed', errors: [{
+          message: `\u001b[31mError: expect(locator).toContainText(expected) failed\u001b[0m\nReceived: ${contact}`,
+          stack: `${spec}:24:5`,
+        }], attachments: [
+          { name: 'shipment-table-text', body: Buffer.from(table) },
+          { name: 'lifecycle-browser-errors', body: Buffer.from(`console: ${browser}\npageerror: ${safeDiagnosticLine(`TypeError: Failed to fetch ${token}`)}`) },
+        ] }] },
+      ],
+    }] }] });
+    expect(reporter.onEnd({ status: 'failed' })).toEqual({ status: 'failed' });
+    const [passed, failed] = JSON.parse(readFileSync(reportPath, 'utf8')).cases;
+    expect(stdout.mock.calls).toEqual([
+      [`CONSOLE_V2_CASE PASSED ${spec}:10 ${JSON.stringify(passed)}`],
+      [`CONSOLE_V2_CASE FAILED ${spec}:24 ${JSON.stringify(failed)}`],
+    ]);
+    expect(failed).toMatchObject({
+      firstErrorLine: 'Error: expect(locator).toContainText(expected) failed',
+      browserErrors: [`console: ${browser}`, 'pageerror: TypeError: Failed to fetch [redacted]'],
+      shipmentTableText: '1 rendered rows\n[redacted] | — | [test recipient] | [created shipment reference]',
+    });
+    expect(safeDiagnosticLine(`Log payload: ${contact} ${token}`)).toBe('[redacted]');
+    expect(JSON.stringify(failed)).not.toContain(contact);
+    expect(JSON.stringify(failed)).not.toContain(token);
+  } finally {
+    stdout.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

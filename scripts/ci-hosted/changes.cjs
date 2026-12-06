@@ -10,17 +10,25 @@ const sharedInputs = [
   /(?:^|\/)(?:[^/]+\.lock(?:\.[^/]+)?|(?:[^/]+-)?lock\.[^/]+|bun\.lockb|npm-shrinkwrap\.json|pnpm-workspace\.ya?ml)$/i,
   /(?:^|\/)(?:\.npmrc|\.yarnrc(?:\.[^/]+)?|\.pnpmfile\.[^/]+|\.gitattributes|cargo\.toml|pyproject\.toml|requirements[^/]*\.txt|gemfile|go\.(?:mod|sum))$/i,
 ];
+// These inputs under docs are also read by suites in the UI job.
+const uiTestInputs = new Set([
+  'docs/product/ux/wcag22-conformance.json', // Ui Jest conformance checks
+  'docs/marketing/landing-v2/app.css', // Console V2 Vitest locale-direction checks
+]);
+
 function select(files, event = 'pull_request') {
   if (!files || event !== 'pull_request') return state(true);
   const affected = state(false);
   for (const file of files) {
     if (sharedInputs.some(pattern => pattern.test(file))) return state(true);
-    if (file.startsWith('apps/')) affected.typecheck = affected.unit = affected.ui = true;
+    // App and shared packages import types and code directly from Edge functions.
+    if (/^(?:apps|supabase\/functions)\//.test(file)) return state(true);
     else if (file.startsWith('tests/speed-e2e/')) continue;
-    else if (/^tests\/unit\/app-[^/]+\.test\.tsx$/.test(file) || file.startsWith('tests/ui/')) {
+    else if (uiTestInputs.has(file) || /^tests\/unit\/app-[^/]+\.test\.tsx$/.test(file)
+      || file.startsWith('tests/ui/') || file.startsWith('supabase/')) {
       affected.unit = affected.ui = true;
     } else if (file.startsWith('tests/preview-sweep/')) affected.ui = true;
-    else if (/^(?:supabase|tests\/(?:unit|landing-e2e|fieldops-e2e|e2e\/fieldops-e2e-detox)|docs)\//.test(file) || /^[^/]+\.md$/i.test(file)
+    else if (/^(?:tests\/(?:unit|landing-e2e|fieldops-e2e|e2e\/fieldops-e2e-detox|load)|docs)\//.test(file) || /^[^/]+\.md$/i.test(file)
       || /^scripts\/frontend\/(?:design-speed-budgets\.cjs|(?:build|serve)-landing\.js)$/.test(file)
       || /^scripts\/qa\/verify-dev-edge-(?:startup|smoke)\.cjs$/.test(file)
       || file === 'playwright.landing.config.ts'
@@ -30,16 +38,16 @@ function select(files, event = 'pull_request') {
   return affected;
 }
 
-function selectCodeql(files, event = 'pull_request') {
-  if (!files || event !== 'pull_request' || files.some(file =>
-    /^(?:\.github\/(?:codeql\/|workflows\/codeql\.yml$)|scripts\/ci-hosted\/changes\.cjs$)/.test(file))) {
-    return { codeql_javascript: true, codeql_actions: true };
-  }
-  const actionYaml = /^(?:\.github\/workflows\/[^/]+\.ya?ml)$|(?:^|\/)action\.ya?ml$/i;
-  const javascript = files.some(file => !actionYaml.test(file) && !/\.(?:md|txt|sql)$/i.test(file));
-  const actions = files.some(file => file.startsWith('.github/') || actionYaml.test(file));
-  // Code scanning merge protection expects a real CodeQL result even on a non-code PR.
-  return { codeql_javascript: javascript, codeql_actions: actions || !javascript };
+function selectConsoleV2Vitest(files, event = 'pull_request') {
+  if (!files || event !== 'pull_request') return true;
+  // Keep the exclusion limited to the path classes in the measured FieldOps diff.
+  const isolatedPaths = [
+    /^apps\/fieldops\/src\/.+\.tsx?$/,
+    /^tests\/unit\/fieldops\/[^/]+\.test\.tsx?$/,
+    /^DESIGN\.md$/,
+  ];
+  return files.some(file => sharedInputs.some(pattern => pattern.test(file))
+    || !isolatedPaths.some(pattern => pattern.test(file)));
 }
 
 function changedPaths(base, read = execFileSync) {
@@ -57,9 +65,9 @@ if (require.main === module) {
   try { files = changedPaths(process.argv[2]); }
   catch { console.error('Changed paths unavailable; running all light checks.'); }
   const event = process.env.GITHUB_EVENT_NAME;
-  const selected = { ...select(files, event), ...selectCodeql(files, event) };
+  const selected = { ...select(files, event), console_v2_vitest: selectConsoleV2Vitest(files, event) };
   for (const [gate, enabled] of Object.entries(selected)) {
     console.log(`${gate}=${enabled}`);
   }
 }
-module.exports = { changedPaths, select, selectCodeql };
+module.exports = { changedPaths, select, selectConsoleV2Vitest };

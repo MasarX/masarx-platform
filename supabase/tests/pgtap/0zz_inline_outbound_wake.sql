@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(27);
+SELECT plan(30);
 
 CREATE TEMP TABLE inline_wake_fixture AS SELECT
   gen_random_uuid() AS org, gen_random_uuid() AS provider,
@@ -30,27 +30,52 @@ UPDATE public.cron_config SET enabled = true, last_run_at = clock_timestamp(),
 WHERE worker_name = 'outbound_wake_relay';
 
 CREATE FUNCTION pg_temp.inline_wake_dispatch(p_lane text)
-RETURNS jsonb LANGUAGE sql AS $fixture$
-  SELECT public.dispatch_outbound_call_inline(job, options)
+RETURNS jsonb LANGUAGE plpgsql AS $fixture$
+BEGIN
+  PERFORM set_config('response.headers', '[{"x-fixture-existing":"kept"}]', true);
+  RETURN public.dispatch_outbound_call_inline(job, options)
   FROM pg_temp.inline_wake_jobs CROSS JOIN pg_temp.inline_wake_fixture WHERE lane = p_lane;
+END;
 $fixture$;
 
-CREATE FUNCTION pg_temp.inline_wake_queue_count()
+CREATE FUNCTION pg_temp.inline_wake_has_hint()
+RETURNS boolean LANGUAGE sql AS $fixture$
+  SELECT current_setting('response.headers')::jsonb @> '[{"x-masarx-inline-outbound-wake":"1"}]'::jsonb;
+$fixture$;
+
+CREATE TEMP TABLE inline_wake_net_baseline AS SELECT count(*) AS total FROM net.http_request_queue;
+CREATE TEMP TABLE inline_wake_reservations (not_before timestamptz NOT NULL);
+
+CREATE FUNCTION pg_temp.record_inline_wake_reservation()
+RETURNS trigger LANGUAGE plpgsql AS $fixture$
+BEGIN
+  INSERT INTO pg_temp.inline_wake_reservations VALUES (NEW.inline_wake_not_before);
+  RETURN NULL;
+END;
+$fixture$;
+
+CREATE TRIGGER record_inline_wake_reservation
+AFTER UPDATE OF inline_wake_pending ON public.cron_config
+FOR EACH ROW WHEN (NEW.worker_name = 'outbound_wake_relay' AND NEW.inline_wake_pending)
+EXECUTE FUNCTION pg_temp.record_inline_wake_reservation();
+
+CREATE FUNCTION pg_temp.inline_wake_reservation_count()
 RETURNS bigint LANGUAGE sql AS $fixture$
-  SELECT count(*) FROM net.http_request_queue q CROSS JOIN pg_temp.inline_wake_fixture f
-  WHERE starts_with(q.url, f.origin);
+  SELECT count(*) FROM pg_temp.inline_wake_reservations;
 $fixture$;
 
 SELECT is(pg_temp.inline_wake_dispatch(lane),
   jsonb_build_object('status', 'pending', 'job_id', job, 'http_status', 202, 'completed', false),
   'inline wake preserves the successful handoff envelope') FROM inline_wake_jobs WHERE lane = 'first';
-SELECT is(pg_temp.inline_wake_queue_count(), 1::bigint, 'first inline handoff queues exactly one request');
-SELECT ok(EXISTS (
-  SELECT 1 FROM net.http_request_queue q CROSS JOIN inline_wake_fixture f
-  WHERE q.url = f.origin || '/functions/v1/outbound-wake?inline=1' AND q.method = 'POST'
-    AND q.headers - 'Content-Type' - 'content-type' = '{}'::jsonb
-    AND convert_from(q.body, 'UTF8')::jsonb = '{}'::jsonb
-), 'inline producer sends only the fixed signal and empty wake envelope');
+SELECT is(pg_temp.inline_wake_reservation_count(), 1::bigint, 'first inline handoff makes exactly one reservation');
+SELECT ok(c.inline_wake_pending AND c.inline_wake_not_before = r.not_before
+  AND o.status = 'pending_edge' AND o.edge_lease_token IS NULL AND o.lease_expires_at IS NULL
+  AND current_setting('response.headers')::jsonb = '[{"x-fixture-existing":"kept"},{"x-masarx-inline-outbound-wake":"1"}]'::jsonb
+  AND (SELECT count(*) FROM net.http_request_queue) = (SELECT total FROM inline_wake_net_baseline),
+  'inline producer records the reservation and claimable job without queuing HTTP')
+FROM public.cron_config c CROSS JOIN pg_temp.inline_wake_reservations r
+JOIN inline_wake_jobs j ON j.lane = 'first' JOIN public.outbound_calls o ON o.id = j.job
+WHERE c.worker_name = 'outbound_wake_relay';
 
 SELECT is(api.try_start_outbound_wake_v1(), false, 'inline fixture holds the ordinary sweep slot');
 WITH admission AS MATERIALIZED (SELECT api.try_start_inline_outbound_wake_v1() AS wait_ms)
@@ -65,18 +90,32 @@ SELECT ok(has_function_privilege('edge_api_caller_role', 'api.try_start_inline_o
   AND NOT has_function_privilege('edge_api_caller_role', 'public.try_post_inline_outbound_wake_v1()', 'EXECUTE'),
   'inline wake transport remains owner-only and admission is denied to browser roles');
 
+SELECT is(ARRAY(
+  SELECT acl.grantee FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) AS acl
+  WHERE p.oid = 'api.try_start_inline_outbound_wake_v1()'::regprocedure
+    AND acl.privilege_type = 'EXECUTE' AND acl.grantee <> p.proowner
+), ARRAY['edge_api_caller_role'::regrole::oid], 'only the Edge worker role has a direct inline admission grant');
+SELECT ok(NOT EXISTS (
+  SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) AS acl
+  WHERE p.oid IN ('public.post_outbound_wake_v1(text,boolean)'::regprocedure,
+                  'public.try_post_inline_outbound_wake_v1()'::regprocedure)
+    AND acl.privilege_type = 'EXECUTE' AND acl.grantee <> p.proowner
+), 'both wake producer helpers have owner-only direct grants');
+
 DO $$ BEGIN
   -- Set the age without relying on the test runner's wall time or sleeping.
   UPDATE public.cron_config SET inline_wake_not_before = clock_timestamp() + interval '2 seconds'
   WHERE worker_name = 'outbound_wake_relay';
   PERFORM pg_temp.inline_wake_dispatch('within');
 END $$;
-SELECT is(pg_temp.inline_wake_queue_count(), 1::bigint, 'a second inline handoff inside the window queues no extra signal');
+SELECT ok(pg_temp.inline_wake_reservation_count() = 1 AND NOT pg_temp.inline_wake_has_hint(),
+  'a second inline handoff inside the window makes no extra reservation or wake hint');
 
 UPDATE public.cron_config SET inline_wake_not_before = clock_timestamp() - interval '1 second'
 WHERE worker_name = 'outbound_wake_relay';
 DO $$ BEGIN PERFORM pg_temp.inline_wake_dispatch('after'); END $$;
-SELECT is(pg_temp.inline_wake_queue_count(), 2::bigint, 'an inline handoff after the window can queue a new signal');
+SELECT ok(pg_temp.inline_wake_reservation_count() = 2 AND pg_temp.inline_wake_has_hint(),
+  'an inline handoff after the window makes a new reservation and returns a new wake hint');
 
 UPDATE public.settings SET cached_value = jsonb_set(cached_value, '{enabled}', 'false')
 WHERE category = 'edge_dispatch_policy' AND scope_type = 'global' AND scope_id IS NULL;
@@ -84,12 +123,14 @@ SELECT is(api.try_start_inline_outbound_wake_v1(), NULL::integer, 'disabling dis
 UPDATE public.cron_config SET inline_wake_not_before = NULL
 WHERE worker_name = 'outbound_wake_relay';
 DO $$ BEGIN PERFORM pg_temp.inline_wake_dispatch('disabled'); END $$;
-SELECT is(pg_temp.inline_wake_queue_count(), 2::bigint, 'an inline handoff with dispatch disabled sends no signal');
+SELECT ok(pg_temp.inline_wake_reservation_count() = 2 AND NOT pg_temp.inline_wake_has_hint(),
+  'an inline handoff with dispatch disabled makes no reservation or wake hint');
 
 UPDATE public.settings s SET cached_value = s.cached_value || jsonb_build_object('enabled', true, 'endpoint_url', f.origin || '/other')
 FROM inline_wake_fixture f WHERE s.category = 'edge_dispatch_policy' AND s.scope_type = 'global' AND s.scope_id IS NULL;
 DO $$ BEGIN PERFORM pg_temp.inline_wake_dispatch('invalid'); END $$;
-SELECT is(pg_temp.inline_wake_queue_count(), 2::bigint, 'an inline handoff with a mismatched endpoint sends no signal');
+SELECT ok(pg_temp.inline_wake_reservation_count() = 2 AND NOT pg_temp.inline_wake_has_hint(),
+  'an inline handoff with a mismatched endpoint makes no reservation or wake hint');
 
 UPDATE public.settings s SET cached_value = jsonb_set(s.cached_value, '{endpoint_url}', to_jsonb(f.origin || '/functions/v1/api-caller'))
 FROM inline_wake_fixture f WHERE s.category = 'edge_dispatch_policy' AND s.scope_type = 'global' AND s.scope_id IS NULL;
@@ -115,6 +156,7 @@ DECLARE
 BEGIN
   SELECT job, org INTO STRICT v_job, v_org
   FROM pg_temp.inline_wake_jobs CROSS JOIN pg_temp.inline_wake_fixture WHERE lane = p_lane;
+  PERFORM set_config('response.headers', '[]', true);
   v_result := public.send_comms_reply(v_job, NULL, '{}'::jsonb, v_org);
   RETURN v_result IS NOT DISTINCT FROM jsonb_build_object(
     'queued', true, 'outbound_call_id', v_job, 'dispatch_mode', 'edge',
@@ -126,25 +168,27 @@ $fixture$;
 UPDATE public.cron_config SET inline_wake_not_before = NULL, inline_wake_pending = false
 WHERE worker_name = 'outbound_wake_relay';
 SELECT ok(pg_temp.inline_wake_reply_handed_off('reply-first'), 'edge-mode reply preserves its result and hands off the job');
-SELECT is((SELECT count(*) FROM net.http_request_queue q CROSS JOIN inline_wake_fixture f
-  WHERE q.url = f.origin || '/functions/v1/outbound-wake?inline=1'),
-  3::bigint, 'first edge-mode reply queues exactly one wake');
+SELECT ok(pg_temp.inline_wake_reservation_count() = 3 AND pg_temp.inline_wake_has_hint(),
+  'first edge-mode reply makes exactly one reservation and gives its caller a wake hint');
 
 UPDATE public.cron_config SET inline_wake_not_before = clock_timestamp() + interval '2 seconds'
 WHERE worker_name = 'outbound_wake_relay' AND inline_wake_not_before IS NOT NULL;
 SELECT ok(pg_temp.inline_wake_reply_handed_off('reply-within'), 'a coalesced edge-mode reply still hands off its job');
-SELECT is(pg_temp.inline_wake_queue_count(), 3::bigint, 'a second edge-mode reply inside the window queues no extra wake');
+SELECT ok(pg_temp.inline_wake_reservation_count() = 3 AND NOT pg_temp.inline_wake_has_hint(),
+  'a second edge-mode reply inside the window makes no extra reservation or wake hint');
 
 UPDATE public.cron_config SET inline_wake_not_before = NULL WHERE worker_name = 'outbound_wake_relay';
 UPDATE public.settings SET cached_value = jsonb_set(cached_value, '{enabled}', 'false')
 WHERE category = 'edge_dispatch_policy' AND scope_type = 'global' AND scope_id IS NULL;
 SELECT ok(pg_temp.inline_wake_reply_handed_off('reply-disabled'), 'edge-mode reply hands off its job with Edge dispatch disabled');
-SELECT is(pg_temp.inline_wake_queue_count(), 3::bigint, 'an edge-mode reply with dispatch disabled queues no wake');
+SELECT ok(pg_temp.inline_wake_reservation_count() = 3 AND NOT pg_temp.inline_wake_has_hint(),
+  'an edge-mode reply with dispatch disabled makes no reservation or wake hint');
 
 UPDATE public.settings s SET cached_value = s.cached_value || jsonb_build_object('enabled', true, 'endpoint_url', f.origin || '/other')
 FROM inline_wake_fixture f WHERE s.category = 'edge_dispatch_policy' AND s.scope_type = 'global' AND s.scope_id IS NULL;
 SELECT ok(pg_temp.inline_wake_reply_handed_off('reply-invalid'), 'edge-mode reply hands off its job with a mismatched endpoint');
-SELECT is(pg_temp.inline_wake_queue_count(), 3::bigint, 'an edge-mode reply with a mismatched endpoint queues no wake');
+SELECT ok(pg_temp.inline_wake_reservation_count() = 3 AND NOT pg_temp.inline_wake_has_hint(),
+  'an edge-mode reply with a mismatched endpoint makes no reservation or wake hint');
 
 UPDATE public.settings s SET cached_value = jsonb_set(s.cached_value, '{endpoint_url}', to_jsonb(f.origin || '/functions/v1/api-caller'))
 FROM inline_wake_fixture f WHERE s.category = 'edge_dispatch_policy' AND s.scope_type = 'global' AND s.scope_id IS NULL;
@@ -153,20 +197,28 @@ CREATE OR REPLACE FUNCTION public.post_outbound_wake_v1(p_endpoint text, p_inlin
 RETURNS void LANGUAGE plpgsql AS $fixture$
 BEGIN
   PERFORM nextval('pg_temp.inline_wake_failure_attempt');
-  RAISE EXCEPTION 'synthetic outbound wake transport failure';
+  UPDATE public.cron_config SET inline_wake_not_before = clock_timestamp(), inline_wake_pending = true
+  WHERE worker_name = 'outbound_wake_relay';
+  PERFORM set_config('response.headers', '[{"x-masarx-inline-outbound-wake":"1"}]', true);
+  RAISE EXCEPTION 'synthetic outbound wake reservation failure';
 END;
 $fixture$;
 SELECT is(pg_temp.inline_wake_dispatch(lane),
   jsonb_build_object('status', 'pending', 'job_id', job, 'http_status', 202, 'completed', false),
-  'a transport failure preserves the inline handoff envelope') FROM inline_wake_jobs WHERE lane = 'failure';
+  'a reservation failure preserves the inline handoff envelope') FROM inline_wake_jobs WHERE lane = 'failure';
 SELECT ok(is_called, 'the failing inline wake was attempted') FROM pg_temp.inline_wake_failure_attempt;
 SELECT ok(o.status = 'pending_edge' AND o.lease_expires_at IS NULL AND o.edge_lease_token IS NULL,
-  'wake failure leaves a claimable handoff for the minute sweep')
+  'wake failure leaves a claimable handoff for the scheduled ingress wake')
 FROM public.outbound_calls o JOIN inline_wake_jobs j ON j.job = o.id WHERE j.lane = 'failure';
-SELECT is(pg_temp.inline_wake_queue_count(), 3::bigint, 'the failed inline wake adds no queued request');
+SELECT ok(pg_temp.inline_wake_reservation_count() = 3 AND NOT pg_temp.inline_wake_has_hint(),
+  'the failed inline wake leaves no reservation or wake hint');
 SELECT ok(pg_temp.inline_wake_reply_handed_off('reply-failure'), 'wake failure preserves the edge-mode reply result and handoff');
 SELECT is(last_value, 2::bigint, 'the reply also attempted the failing wake') FROM pg_temp.inline_wake_failure_attempt;
-SELECT is(pg_temp.inline_wake_queue_count(), 3::bigint, 'the failed reply wake adds no queued request');
+SELECT ok(pg_temp.inline_wake_reservation_count() = 3 AND NOT pg_temp.inline_wake_has_hint(),
+  'the failed reply wake leaves no reservation or wake hint');
+
+SELECT is((SELECT count(*) FROM net.http_request_queue), (SELECT total FROM inline_wake_net_baseline),
+  'inline producers never add a legacy HTTP request across all fixture paths');
 
 SELECT * FROM finish();
 ROLLBACK;

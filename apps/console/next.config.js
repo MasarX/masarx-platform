@@ -2,8 +2,8 @@ const path = require("path");
 const { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD } = require("next/constants");
 const { availableParallelism } = require("node:os");
 const { loadPublicEnv } = require("../../scripts/utils/load-public-env");
-const { buildStaticSecurityHeaders, buildSecurityHeaders } = require("../shared/security-headers");
-const { isFieldopsDevHosting } = require("../../scripts/ops/vercel/fieldops-dev-hosting");
+const { buildStaticSecurityHeaders, buildFieldopsSecurityHeaders } = require("../shared/security-headers");
+const { isLegacyFieldopsDevHosting } = require("../../scripts/ops/vercel/fieldops-dev-hosting");
 const { resolveBundleAnalyzer } = require("../shared/next-bundle-analyzer");
 const { resolveAllowedDevOrigins } = require("../shared/next-dev-origins");
 
@@ -22,13 +22,11 @@ const publicEnv = {
   NEXT_PUBLIC_LOCALE: process.env.NEXT_PUBLIC_LOCALE
 };
 const securityHeaders = buildStaticSecurityHeaders();
-const fieldopsDevHosting = isFieldopsDevHosting({ env: process.env, workspace: "@masarx/console" });
-const fieldopsHeaders = fieldopsDevHosting ? buildSecurityHeaders({
+const fieldopsDevHosting = isLegacyFieldopsDevHosting(process.env);
+const legacyRedirectsEnabled = process.env.CONSOLE_V2_LEGACY_REDIRECTS === "true";
+const fieldopsHeaders = fieldopsDevHosting ? buildFieldopsSecurityHeaders({
   supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
-  nodeEnv: "production",
-}).map((header) => header.key === "Permissions-Policy"
-  ? { ...header, value: "camera=(self), microphone=(), geolocation=(self)" }
-  : header) : [];
+}) : [];
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -48,16 +46,24 @@ const nextConfig = {
     "@masarx/config"
   ],
   env: publicEnv,
+  ...(fieldopsDevHosting || legacyRedirectsEnabled ? {
+    async redirects() {
+      const legacyRedirects = legacyRedirectsEnabled
+        ? require("../console-v2/src/lib/legacy-routes.ts").buildLegacyConsoleHostRedirects(process.env.CONSOLE_V2_ORIGIN)
+        : [];
+      return [
+        ...(fieldopsDevHosting ? [
+          // Next permits an optional final slash; anchor the parameter to avoid redirecting /fieldops/ to itself.
+          { source: "/:path(fieldops$)", destination: "/fieldops/", permanent: false },
+          { source: "/:path((?!fieldops/$).+)/", destination: "/:path", permanent: true },
+        ] : []),
+        ...legacyRedirects,
+      ];
+    },
+  } : {}),
   ...(fieldopsDevHosting ? {
     // Preserve Next's canonical redirects except the directory used by the PWA scope.
     skipTrailingSlashRedirect: true,
-    async redirects() {
-      return [
-        // Next permits an optional final slash; anchor the parameter to avoid redirecting /fieldops/ to itself.
-        { source: "/:path(fieldops$)", destination: "/fieldops/", permanent: false },
-        { source: "/:path((?!fieldops/$).+)/", destination: "/:path", permanent: true },
-      ];
-    },
     async rewrites() {
       return { beforeFiles: [{ source: "/fieldops/", destination: "/fieldops/index.html" }] };
     },
@@ -66,11 +72,16 @@ const nextConfig = {
     return [
       {
         source: "/:path*",
-        headers: securityHeaders
+        headers: securityHeaders.filter(({ key }) => key !== "Referrer-Policy"),
+      },
+      {
+        // The invite confirmation handler sets the referrer policy for each response.
+        source: "/:path((?!auth/invite-confirm/?$).*)",
+        headers: securityHeaders.filter(({ key }) => key === "Referrer-Policy"),
       },
       ...(fieldopsDevHosting ? [{
         source: "/fieldops/:path*",
-        headers: [...fieldopsHeaders, { key: "Cache-Control", value: "public, max-age=0, must-revalidate" }],
+        headers: fieldopsHeaders,
       }] : [])
     ];
   }

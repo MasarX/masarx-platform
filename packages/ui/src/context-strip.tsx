@@ -152,7 +152,7 @@ const normalizeScopeOptions = (options?: UiScopeOption[] | null) => {
 };
 
 /**
- * Context strip showing user/org/scope metadata with optional sign-out link.
+ * Access details (user, org, scope), scope controls and sign-out, shown inside the app shell user menu.
  */
 export function ContextStrip({
   organizationId,
@@ -287,9 +287,6 @@ export function ContextStrip({
   );
   const safeScopeRequestHrefWithRequestId =
     safeScopeRequestNavigation?.href ?? null;
-  React.useEffect(() => {
-    if (userId === null && signOutHref === null) clearFormDrafts();
-  }, [userId, signOutHref]);
 
   const handleSignOut = React.useCallback(() => {
     if (!safeSignOutNavigation) {
@@ -404,12 +401,12 @@ export function ContextStrip({
   };
 
   return (
-    <div className="mb-6 flex flex-wrap items-center gap-2 rounded-lg bg-ui-highlight/40 px-3 py-2 text-sm text-ui-muted">
+    <div className="flex flex-col items-start gap-2 text-sm text-ui-muted">
       {entries.map((entry) => (
         <div
           key={entry.key}
           data-testid={`ui-context-strip-${entry.key}`}
-          className="inline-flex items-center gap-2 rounded-md bg-ui-surface/60 px-2 py-1 transition hover:bg-ui-highlight/70"
+          className="inline-flex max-w-full min-w-0 items-center gap-2 rounded-md bg-ui-surface/60 px-2 py-1 transition hover:bg-ui-highlight/70"
         >
           <span className="text-xs font-medium text-ui-muted">
             {entry.label}
@@ -421,7 +418,7 @@ export function ContextStrip({
                 : undefined
             }
             className={[
-              "text-ui-ink",
+              "min-w-0 break-all text-ui-ink",
               entry.tone === "accent" ? "font-medium" : "font-normal",
               entry.monospace ? "font-mono" : "",
             ]
@@ -432,14 +429,16 @@ export function ContextStrip({
             {entry.value}
           </span>
           {entry.copyValue ? (
-            <button
+            <Button
               type="button"
-              className="text-xs font-medium text-ui-muted underline underline-offset-4 transition hover:text-ui-ink"
+              variant="ghost"
+              size="sm"
+              className="min-w-[44px] text-xs underline underline-offset-4 sm:min-w-[36px]"
               aria-label={t("copyAria", { label: entry.label })}
               onClick={() => handleCopy(entry.copyValue ?? "", entry.label)}
             >
               {t("actions.copy")}
-            </button>
+            </Button>
           ) : null}
         </div>
       ))}
@@ -486,13 +485,16 @@ export function ContextStrip({
                         {detail.monospace ? formatReferenceValue(detail.value) : detail.value}
                       </dd>
                       {detail.copyValue ? (
-                        <button
+                        <Button
                           type="button"
-                          className="text-xs font-medium text-ui-ink underline underline-offset-4"
+                          variant="ghost"
+                          size="sm"
+                          className="min-w-[44px] text-xs text-ui-ink underline underline-offset-4 sm:min-w-[36px]"
+                          aria-label={t("copyAria", { label: t(detail.labelKey) })}
                           onClick={() => handleCopy(detail.copyValue ?? "", t(detail.labelKey))}
                         >
                           {t("actions.copy")}
-                        </button>
+                        </Button>
                       ) : null}
                     </div>
                   </div>
@@ -524,7 +526,7 @@ export function ContextStrip({
           href={safeSignOutHrefWithRequestId ?? safeSignOutHref ?? "#"}
           onClick={safeSignOutHrefWithRequestId ? handleSignOut : handleUnsafeLink}
           data-testid="ui-context-strip-sign-out"
-          className="ms-auto text-xs font-medium text-ui-ink underline underline-offset-4"
+          className="mt-2 text-xs font-medium text-ui-ink underline underline-offset-4"
         >
           {t("signOut")}
         </a>

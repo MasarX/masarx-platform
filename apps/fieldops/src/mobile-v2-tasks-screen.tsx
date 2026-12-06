@@ -58,6 +58,7 @@ import {
   type MobileV2Theme,
 } from "./mobile-v2-themes";
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -151,6 +152,7 @@ function resolveTypeIcon(type: string): "package" | "box" | "truck" | "split" | 
 // ---------------------------------------------------------------------------
 
 interface TaskRowProps {
+  readonly locale: string;
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
   readonly task: MobileV2Task;
@@ -163,12 +165,12 @@ interface TaskRowProps {
 // `chevron-right`. Priority/meta inputs are derived from the typed task
 // envelope (priority INT band + structured `meta`); there is no ETA
 // timestamp or CTA-text chip — those are not in the design.
-function TaskRow({ theme, strings, task, onPress }: TaskRowProps): React.ReactElement {
+function TaskRow({ theme, strings, task, locale, onPress }: TaskRowProps): React.ReactElement {
   const chipTone = toneToChipTone(task.tone);
   const icon = resolveTypeIcon(task.type);
   const disk = resolveTaskIconDisk(theme, task.tone);
   const highPriority = isMobileV2TaskHighPriority(task);
-  const metaLabel = deriveMobileV2TaskMetaLabel(task);
+  const metaLabel = deriveMobileV2TaskMetaLabel(task, locale);
   const showChipRow = highPriority || metaLabel !== null;
   // Urgent rows ("now" urgency + danger tone) get a danger-tinted full-row
   // fill and a 3px danger start border — design ScrTasks TaskRow.
@@ -437,9 +439,10 @@ interface KpiStatProps {
   readonly tone: "danger" | "warning" | "muted" | "accent";
   readonly first?: boolean;
   readonly last?: boolean;
+  readonly locale?: string;
 }
 
-function KpiStat({ theme, value, label, tone, first }: KpiStatProps): React.ReactElement {
+function KpiStat({ theme, value, label, tone, first, locale }: KpiStatProps): React.ReactElement {
   const color =
     tone === "danger"
       ? theme.danger
@@ -467,7 +470,7 @@ function KpiStat({ theme, value, label, tone, first }: KpiStatProps): React.Reac
           fontFamily: MOBILE_V2_FONT_MONO,
         }}
       >
-        {value}
+        {formatMobileV2Number(value, locale)}
       </Text>
       <Text
         style={{
@@ -493,16 +496,17 @@ function KpiStat({ theme, value, label, tone, first }: KpiStatProps): React.Reac
 // ---------------------------------------------------------------------------
 
 interface TaskCardProps {
+  readonly locale: string;
   readonly theme: MobileV2Theme;
   readonly task: MobileV2Task;
   readonly onPress: (task: MobileV2Task) => void;
 }
 
-function TaskCard({ theme, task, onPress }: TaskCardProps): React.ReactElement {
+function TaskCard({ theme, task, locale, onPress }: TaskCardProps): React.ReactElement {
   const disk = resolveTaskIconDisk(theme, task.tone);
   const icon = resolveTypeIcon(task.type);
   const chipTone = toneToChipTone(task.tone);
-  const metaLabel = deriveMobileV2TaskMetaLabel(task);
+  const metaLabel = deriveMobileV2TaskMetaLabel(task, locale);
   const showFooter = metaLabel !== null || task.code !== null;
   return (
     <Pressable
@@ -590,6 +594,7 @@ function TaskCard({ theme, task, onPress }: TaskCardProps): React.ReactElement {
 // ---------------------------------------------------------------------------
 
 interface TaskBoardProps {
+  readonly locale: string;
   readonly theme: MobileV2Theme;
   readonly groups: ReadonlyArray<{
     readonly key: string;
@@ -600,7 +605,7 @@ interface TaskBoardProps {
   readonly onTaskPress: (task: MobileV2Task) => void;
 }
 
-function TaskBoard({ theme, groups, onTaskPress }: TaskBoardProps): React.ReactElement {
+function TaskBoard({ theme, groups, locale, onTaskPress }: TaskBoardProps): React.ReactElement {
   return (
     <ScrollView
       horizontal
@@ -658,12 +663,12 @@ function TaskBoard({ theme, groups, onTaskPress }: TaskBoardProps): React.ReactE
                 </Text>
               </FxRow>
               <FxChip theme={theme} dense mono>
-                {String(group.count)}
+                {formatMobileV2Number(group.count, locale)}
               </FxChip>
             </FxRow>
             <View style={{ padding: MOBILE_V2_SPACING.md, rowGap: MOBILE_V2_SPACING.md }}>
               {group.tasks.map((task) => (
-                <TaskCard key={task.task_id} theme={theme} task={task} onPress={onTaskPress} />
+                <TaskCard key={task.task_id} theme={theme} locale={locale} task={task} onPress={onTaskPress} />
               ))}
             </View>
           </View>
@@ -680,6 +685,7 @@ function TaskBoard({ theme, groups, onTaskPress }: TaskBoardProps): React.ReactE
 // ---------------------------------------------------------------------------
 
 interface TaskMapProps {
+  readonly locale: string;
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
   readonly tasks: ReadonlyArray<MobileV2Task>;
@@ -699,7 +705,7 @@ function taskMapPinPos(s: string, salt: number): number {
   return Math.abs((h + salt) % 1000) / 1000;
 }
 
-function TaskMap({ theme, strings, tasks, onTaskPress }: TaskMapProps): React.ReactElement {
+function TaskMap({ theme, strings, tasks, locale, onTaskPress }: TaskMapProps): React.ReactElement {
   const byArea = React.useMemo(() => {
     const buckets = new Map<string, MobileV2Task[]>();
     for (const t of tasks) {
@@ -721,7 +727,7 @@ function TaskMap({ theme, strings, tasks, onTaskPress }: TaskMapProps): React.Re
           borderBottomWidth: 1,
         }}
       >
-        <MobileV2FxMap theme={theme} mini />
+        <MobileV2FxMap theme={theme} locale={locale} mini />
         {/* Per-area map pins — design TaskMap (flow-tasks.jsx:853-865):
             one pin per area, hash-positioned, with an area-name label
             chip above a count circle (danger when the area has a "now"
@@ -789,7 +795,7 @@ function TaskMap({ theme, strings, tasks, onTaskPress }: TaskMapProps): React.Re
                     fontFamily: MOBILE_V2_FONT_MONO,
                   }}
                 >
-                  {String(areaTasks.length)}
+                  {formatMobileV2Number(areaTasks.length, locale)}
                 </Text>
               </View>
             </View>
@@ -817,8 +823,8 @@ function TaskMap({ theme, strings, tasks, onTaskPress }: TaskMapProps): React.Re
             }}
           >
             {strings.tasksScreen.mapSummary
-              .replace("{areas}", () => String(byArea.length))
-              .replace("{tasks}", () => String(tasks.length))}
+              .replace("{areas}", () => formatMobileV2Number(byArea.length, locale))
+              .replace("{tasks}", () => formatMobileV2Number(tasks.length, locale))}
           </Text>
         </View>
       </View>
@@ -852,11 +858,11 @@ function TaskMap({ theme, strings, tasks, onTaskPress }: TaskMapProps): React.Re
                     {area}
                   </Text>
                   <FxChip theme={theme} dense mono>
-                    {String(areaTasks.length)}
+                    {formatMobileV2Number(areaTasks.length, locale)}
                   </FxChip>
                   {hot > 0 ? (
                     <FxChip theme={theme} dense tone="danger" icon="alert">
-                      {strings.tasksScreen.hotCount.replace("{count}", () => String(hot))}
+                      {strings.tasksScreen.hotCount.replace("{count}", () => formatMobileV2Number(hot, locale))}
                     </FxChip>
                   ) : null}
                 </FxRow>
@@ -868,7 +874,7 @@ function TaskMap({ theme, strings, tasks, onTaskPress }: TaskMapProps): React.Re
                 }}
               >
                 {areaTasks.map((task) => (
-                  <TaskRow key={task.task_id} theme={theme} strings={strings} task={task} onPress={onTaskPress} />
+                  <TaskRow key={task.task_id} theme={theme} strings={strings} task={task} locale={locale} onPress={onTaskPress} />
                 ))}
               </View>
             </View>
@@ -881,7 +887,8 @@ function TaskMap({ theme, strings, tasks, onTaskPress }: TaskMapProps): React.Re
 
 export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.ReactElement {
   const theme = props.theme;
-  const strings = getStrings(resolveLocaleCode(props.locale));
+  const locale = props.locale ?? "en";
+  const strings = getStrings(resolveLocaleCode(locale));
   const sortMode = props.sortMode ?? "smart";
   const grouped = props.grouped ?? true;
   const viewMode = props.viewMode ?? "list";
@@ -961,10 +968,10 @@ export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.Reac
         >
           <FxCard theme={theme} padding={14}>
             <FxRow gap={0} align="center">
-              <KpiStat theme={theme} value={kpiCounts.now} label={strings.taskControls.now} tone="danger" first />
-              <KpiStat theme={theme} value={kpiCounts.today} label={strings.taskControls.today} tone="warning" />
-              <KpiStat theme={theme} value={kpiCounts.later} label={strings.taskControls.later} tone="muted" />
-              <KpiStat theme={theme} value={kpiCounts.all} label={strings.taskControls.total} tone="accent" last />
+              <KpiStat theme={theme} value={kpiCounts.now} label={strings.taskControls.now} tone="danger" first locale={props.locale} />
+              <KpiStat theme={theme} value={kpiCounts.today} label={strings.taskControls.today} tone="warning" locale={props.locale} />
+              <KpiStat theme={theme} value={kpiCounts.later} label={strings.taskControls.later} tone="muted" locale={props.locale} />
+              <KpiStat theme={theme} value={kpiCounts.all} label={strings.taskControls.total} tone="accent" last locale={props.locale} />
             </FxRow>
           </FxCard>
         </View>
@@ -1201,9 +1208,9 @@ export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.Reac
           );
         })()
       ) : viewMode === "board" ? (
-        <TaskBoard theme={theme} groups={groups} onTaskPress={props.onTaskPress} />
+        <TaskBoard theme={theme} locale={locale} groups={groups} onTaskPress={props.onTaskPress} />
       ) : viewMode === "map" ? (
-        <TaskMap theme={theme} strings={strings} tasks={visibleTasks} onTaskPress={props.onTaskPress} />
+        <TaskMap theme={theme} locale={locale} strings={strings} tasks={visibleTasks} onTaskPress={props.onTaskPress} />
       ) : (
         <ScrollView
           contentContainerStyle={{
@@ -1264,7 +1271,7 @@ export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.Reac
                     mono
                     tone={urgencyMeta?.tone ?? undefined}
                   >
-                    {String(group.count)}
+                    {formatMobileV2Number(group.count, props.locale)}
                   </FxChip>
                 </FxRow>
                 <FxIcon name="chevron-down" size={16} color={theme.muted} />
@@ -1281,7 +1288,7 @@ export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.Reac
                 }}
               >
                 {group.tasks.map((task) => (
-                  <TaskRow key={task.task_id} theme={theme} strings={strings} task={task} onPress={props.onTaskPress} />
+                  <TaskRow key={task.task_id} theme={theme} strings={strings} task={task} locale={locale} onPress={props.onTaskPress} />
                 ))}
               </View>
             </View>

@@ -41,6 +41,9 @@ export interface MobileV2NoteSheetProps {
   readonly confirmLabel: string;
   /** When true, the confirm CTA renders in danger tone. */
   readonly destructive?: boolean;
+  readonly pending?: boolean;
+  readonly requiredMessage?: string;
+  readonly errorMessage?: string;
   /** Fires only when the note is non-empty. */
   readonly onConfirm: () => void;
   readonly style?: StyleProp<ViewStyle>;
@@ -66,9 +69,9 @@ export function MobileV2NoteSheet(
           full
           size="lg"
           icon="check"
-          disabled={!hasNote}
+          disabled={!hasNote || props.pending === true}
           onPress={() => {
-            if (hasNote) props.onConfirm();
+            if (hasNote && props.pending !== true) props.onConfirm();
           }}
           accessibilityLabel={props.confirmLabel}
         >
@@ -92,6 +95,7 @@ export function MobileV2NoteSheet(
         <TextInput
           value={props.value}
           onChangeText={props.onChangeValue}
+          editable={props.pending !== true}
           placeholder={props.placeholder ?? "Add a short note"}
           placeholderTextColor={theme.muted}
           multiline
@@ -110,16 +114,18 @@ export function MobileV2NoteSheet(
             textAlignVertical: "top",
           }}
         />
-        {!hasNote ? (
+        {!hasNote || props.errorMessage ? (
           <View>
             <Text
+              accessibilityLiveRegion={props.errorMessage ? "polite" : "none"}
               style={{
                 fontSize: MOBILE_V2_TYPE_SIZES.caption,
                 color: theme.muted,
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
             >
-              A note is required before this action can be recorded.
+              {props.errorMessage ?? props.requiredMessage
+                ?? "A note is required before this action can be recorded."}
             </Text>
           </View>
         ) : null}

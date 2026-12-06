@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(12);
+SELECT plan(15);
 
 SELECT is((SELECT proargnames[2:5] FROM pg_proc WHERE oid = 'api.pending_mid_route_stops_v1(uuid)'::regprocedure),
   ARRAY['stop_id', 'injected_at', 'position', 'reason']::text[],
@@ -13,6 +13,11 @@ SELECT ok(NOT has_table_privilege('authenticated', 'public.mid_route_stop_inject
   'an offer read does not grant route update authority');
 SELECT ok(NOT has_function_privilege('anon', 'api.pending_mid_route_stops_v1(uuid)', 'EXECUTE'),
   'anonymous callers cannot read route offers');
+-- The shared route helper also rejects foreign routes, masking removal of this predicate.
+SELECT ok(
+  pg_get_functiondef('api.pending_mid_route_stops_v1(uuid)'::regprocedure)
+    ~* '\m(and|where)[[:space:]]+r\.organization_id[[:space:]]*=[[:space:]]*public\.current_user_org_id[[:space:]]*\([[:space:]]*\)',
+  'pending mid-route offers explicitly require the route to belong to the caller tenant');
 
 CREATE FUNCTION pg_temp.check_mid_route_offers(p_actor uuid, p_route uuid, p_expected uuid[], p_case text)
 RETURNS text LANGUAGE plpgsql AS $$
@@ -100,6 +105,20 @@ BEGIN
   UPDATE public.users SET organization_id = v_foreign_org WHERE id = v_driver;
   RETURN NEXT pg_temp.check_mid_route_offers(v_driver, v_route, v_no_offers,
     'a driver whose assignment belongs to another tenant sees no offers');
+
+  -- Omit the optional organization claim to exercise the helper's tenant check.
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+  PERFORM set_config('request.jwt.claim.sub', v_driver::text, true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'sub', v_driver)::text, true);
+  SET LOCAL ROLE authenticated;
+  RETURN NEXT ok(
+    public.current_user_org_id() = v_foreign_org
+    AND public.current_user_scope_type() = 'tenant'
+    AND public.user_has_resource_capability_v1('routes', 'read'),
+    'the moved driver retains route read capability in the new tenant');
+  RETURN NEXT is(public.route_run_actor_can_read_v1(v_org, v_route, v_driver), false,
+    'the shared route helper denies the assigned driver from another tenant');
+  RESET ROLE;
 END;
 $$;
 

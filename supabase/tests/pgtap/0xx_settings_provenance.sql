@@ -45,7 +45,10 @@ SELECT ok(
 -- 4) Soft link only (FK omitted due to partitioning); skip FK assertion
 
 -- 5/6/7) Trigger linkage: insert webhook inbox + decision_log -> provenance row is created and linked
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
@@ -120,14 +123,14 @@ BEGIN
     p_decision_reason := 'pgTAP provenance linkage test'
   );
 
-  PERFORM ok(v_decision IS NOT NULL, 'log_decision returned an id');
+  RETURN NEXT ok(v_decision IS NOT NULL, 'log_decision returned an id');
 
   SELECT settings_resolution_id INTO v_prov
   FROM decision_log WHERE id = v_decision;
 
-  PERFORM ok(v_prov IS NOT NULL, 'decision_log row linked to settings_resolution_log');
+  RETURN NEXT ok(v_prov IS NOT NULL, 'decision_log row linked to settings_resolution_log');
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1 FROM settings_resolution_log
       WHERE id = v_prov AND category = 'webhook_ingest_policy'
@@ -135,7 +138,9 @@ BEGIN
     'settings_resolution_log row exists for webhook decision'
   );
 END;
-$$ LANGUAGE plpgsql;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT finish();
 

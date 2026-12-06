@@ -136,7 +136,8 @@ async function startFixture(credentials = {}) {
   });
   await new Promise((ready, reject) => server.once('error', reject).listen(ports.fixture, loopback, ready));
 
-  function session(role, state, email, accountScopeId = senderId, scopeLabel) {
+  // A generated example email unless the caller passes one, or null for an account with no email.
+  function session(role, state, email = `${randomUUID()}@example.invalid`, accountScopeId = senderId, scopeLabel) {
     const { required, optional, scope } = roles[role];
     const user = { id: randomUUID(), aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {},
       ...(email && { email }) };
@@ -152,7 +153,7 @@ async function startFixture(credentials = {}) {
       expires_at: expiresAt, expires_in: 1800, token_type: 'bearer', user,
     };
     const identity = {
-      user: { id: user.id, user_type: role, status: 'active' },
+      user: { id: user.id, ...(email && { email }), user_type: role, status: 'active' },
       org: { id: tenantId },
       access_scope: {
         scope_type: scope,

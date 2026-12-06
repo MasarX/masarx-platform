@@ -23,6 +23,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
   FxButton,
@@ -54,6 +55,7 @@ import type {
   MobileV2NavigationSection,
 } from "./mobile-v2-navigation";
 import { useMobileV2Theme } from "./mobile-v2-theme-context";
+import { FIELDOPS_WEB_MODAL_OVERLAY_STYLE, useWebModalFocus } from "./mobile-web-modal-focus";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -299,7 +301,7 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
     online: props.online,
     syncing: props.syncing,
     queueCount: props.queueCount,
-  }, shellStrings);
+  }, shellStrings, ctx.locale);
   if (!state.visible) return null;
   const bg = state.kind === "syncing" ? theme.infoSoft : theme.warningSoft;
   const fg = state.kind === "syncing" ? theme.info : theme.warning;
@@ -309,6 +311,8 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
       onPress={props.onPress}
       accessibilityRole="button"
       accessibilityLabel={state.label}
+      // A live region, not the status role, so the banner stays a button (#1346, SC 4.1.3).
+      accessibilityLiveRegion="polite"
       style={{
         backgroundColor: bg,
         paddingHorizontal: MOBILE_V2_SPACING["4xl"],
@@ -320,6 +324,7 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
         borderBottomColor: theme.border,
       }}
     >
+      <StatusAnnouncer message={state.label} />
       <FxIcon name={icon} size={16} color={fg} />
       <Text
         style={{
@@ -340,7 +345,7 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
           fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
         }}
       >
-        {shellStrings.queuedRequests.replace("{count}", String(state.count))}
+        {shellStrings.queuedRequests.replace("{count}", formatMobileV2Number(state.count, ctx.locale))}
       </Text>
     </Pressable>
   );
@@ -402,7 +407,7 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
             accessibilityRole="tab"
             accessibilityLabel={
               badgeCount > 0
-                ? shellStrings.tabPending.replace("{label}", () => tab.label).replace("{count}", String(badgeCount))
+                ? shellStrings.tabPending.replace("{label}", () => tab.label).replace("{count}", formatMobileV2Number(badgeCount, ctx.locale))
                 : tab.label
             }
             accessibilityState={{ selected: active }}
@@ -450,7 +455,7 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
                       lineHeight: 12,
                     }}
                   >
-                    {badgeCount > 99 ? "99+" : String(badgeCount)}
+                    {badgeCount > 99 ? `${formatMobileV2Number(99, ctx.locale)}+` : formatMobileV2Number(badgeCount, ctx.locale)}
                   </Text>
                 </View>
               ) : null}
@@ -501,23 +506,32 @@ export interface AppDrawerProps {
   readonly onSignOut?: () => void;
 }
 
-export function AppDrawer(props: AppDrawerProps): React.ReactElement {
+export function AppDrawer(props: AppDrawerProps): React.ReactElement | null {
   const ctx = useMobileV2ThemeOrFallback();
   const theme = props.theme ?? ctx.theme;
   const strings = getStrings(resolveLocaleCode(ctx.locale));
+  const { onClose, onSelectItem, onSelectRole, onSignOut } = props;
+  const isWeb = Platform.OS === "web";
+  const { panelRef, suppressRestoreFocus, allowRestoreFocus } = useWebModalFocus<React.ComponentRef<typeof View>>({
+    visible: isWeb && props.visible,
+    onClose,
+  });
+  const handleClose = React.useCallback(() => {
+    allowRestoreFocus();
+    onClose();
+  }, [allowRestoreFocus, onClose]);
   const composition = composeDrawer({
     allSections: props.allSections,
     context: { activeRole: props.activeRole, capabilities: props.capabilities },
   });
-  return (
-    <Modal
-      visible={props.visible}
-      transparent
-      animationType="slide"
-      onRequestClose={props.onClose}
-    >
+  if (isWeb && !props.visible) {
+    return null;
+  }
+  const drawerContent = (
       <View style={{ flex: 1, flexDirection: "row" }}>
         <View
+          ref={isWeb ? panelRef : undefined}
+          focusable={isWeb ? false : undefined}
           style={{
             width: "82%",
             maxWidth: 360,
@@ -590,7 +604,13 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement {
                         opacity: 1,
                       } as StyleProp<ViewStyle>}
                     >
-                      <Pressable onPress={() => props.onSelectRole(role)} hitSlop={4}>
+                      <Pressable
+                        onPress={() => {
+                          suppressRestoreFocus();
+                          onSelectRole(role);
+                        }}
+                        hitSlop={4}
+                      >
                         <Text>{role}</Text>
                       </Pressable>
                     </FxChip>
@@ -624,7 +644,10 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement {
                 {section.items.map((item) => (
                   <Pressable
                     key={item.id}
-                    onPress={() => props.onSelectItem(item)}
+                    onPress={() => {
+                      suppressRestoreFocus();
+                      onSelectItem(item);
+                    }}
                     accessibilityRole="link"
                     accessibilityLabel={item.label}
                     style={{
@@ -657,7 +680,7 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement {
             ))}
 
             {/* Sign out */}
-            {props.onSignOut !== undefined ? (
+            {onSignOut !== undefined ? (
               <View
                 style={{
                   padding: MOBILE_V2_SPACING["4xl"],
@@ -665,7 +688,16 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement {
                   borderTopColor: theme.border,
                 }}
               >
-                <FxButton theme={theme} variant="ghost" full onPress={props.onSignOut} icon="logout">
+                <FxButton
+                  theme={theme}
+                  variant="ghost"
+                  full
+                  onPress={() => {
+                    suppressRestoreFocus();
+                    onSignOut();
+                  }}
+                  icon="logout"
+                >
                   {strings.more.signOut}
                 </FxButton>
               </View>
@@ -676,10 +708,30 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement {
         {/* Scrim */}
         <Pressable
           style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.5)" }}
-          onPress={props.onClose}
+          onPress={handleClose}
           accessibilityLabel={strings.shell.closeMenu}
         />
       </View>
+  );
+  if (isWeb) {
+    return (
+      <View
+        {...({ role: "dialog", "aria-modal": true } as object)}
+        accessibilityLabel={strings.shell.menuToggle}
+        style={FIELDOPS_WEB_MODAL_OVERLAY_STYLE}
+      >
+        {drawerContent}
+      </View>
+    );
+  }
+  return (
+    <Modal
+      visible={props.visible}
+      transparent
+      animationType="slide"
+      onRequestClose={handleClose}
+    >
+      {drawerContent}
     </Modal>
   );
 }

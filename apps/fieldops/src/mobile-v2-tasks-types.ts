@@ -3,7 +3,8 @@
 // screen consumes these. Pure module so unit tests can cover ordering and
 // grouping without rendering JSX.
 
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatMobileV2CurrencyCompact, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
 
 export type MobileV2TaskUrgency = "now" | "today" | "later";
 
@@ -14,6 +15,34 @@ export type MobileV2TaskTone =
   | "info"
   | "neutral"
   | "success";
+
+const STOP_CLOSEOUT_LABELS = {
+  open: "closeoutOpen",
+  delivered: "deliveryCompleted",
+  failed: "deliveryFailed",
+  partial: "partialDeliveryRecorded",
+  held: "closeoutHeld",
+  returned: "closeoutReturned",
+  skipped: "closeoutSkipped",
+  cancelled: "closeoutCancelled",
+} as const;
+
+type MobileV2StopCloseoutState = keyof typeof STOP_CLOSEOUT_LABELS | "unknown";
+
+export function getMobileV2StopCloseoutStateLabel(state: MobileV2StopCloseoutState, strings: FieldOpsStrings): string {
+  return state === "unknown" ? strings.shell.unavailable : strings.stop[STOP_CLOSEOUT_LABELS[state]];
+}
+
+export interface MobileV2StopCloseout {
+  readonly state: MobileV2StopCloseoutState;
+  readonly reason_code: string | null;
+  readonly closed_at: string | null;
+  readonly allowed_actions: readonly string[];
+}
+
+type MobileV2TaskMeta = Readonly<Record<string, unknown>> & {
+  readonly closeout?: MobileV2StopCloseout;
+};
 
 export interface MobileV2Task {
   readonly task_id: string;
@@ -29,7 +58,7 @@ export interface MobileV2Task {
   readonly code: string | null;
   readonly action: string;
   readonly tone: MobileV2TaskTone;
-  readonly meta: Readonly<Record<string, unknown>>;
+  readonly meta: MobileV2TaskMeta;
 }
 
 export type MobileV2TaskCompletionState = "done" | "failed" | "partial";
@@ -80,11 +109,33 @@ function asUrgency(value: unknown): MobileV2TaskUrgency {
   return "later";
 }
 
-function asMeta(value: unknown): Readonly<Record<string, unknown>> {
+export function parseMobileV2StopCloseout(value: unknown): MobileV2StopCloseout | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const rawState = asString(record.state);
+  if (rawState === null) return undefined;
+  const state = Object.prototype.hasOwnProperty.call(STOP_CLOSEOUT_LABELS, rawState)
+    ? (rawState as keyof typeof STOP_CLOSEOUT_LABELS)
+    : "unknown";
+  return Object.freeze({
+    state,
+    reason_code: asString(record.reason_code),
+    closed_at: asString(record.closed_at),
+    allowed_actions: Object.freeze(
+      state !== "unknown" && Array.isArray(record.allowed_actions)
+        ? record.allowed_actions.filter((action): action is string => typeof action === "string")
+        : [],
+    ),
+  });
+}
+
+function asMeta(value: unknown): MobileV2TaskMeta {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return Object.freeze({});
   }
-  return Object.freeze({ ...(value as Record<string, unknown>) });
+  const { closeout: rawCloseout, ...meta } = value as Record<string, unknown>;
+  const closeout = parseMobileV2StopCloseout(rawCloseout);
+  return Object.freeze(closeout === undefined ? meta : { ...meta, closeout });
 }
 
 /** Parse one row of the resolve_fieldops_tasks_v1 RETURNS TABLE shape, defensively. */
@@ -183,9 +234,9 @@ function metaString(meta: Readonly<Record<string, unknown>>, key: string): strin
   return trimmed.length === 0 ? null : trimmed;
 }
 
-/** The task's COD currency; the resolvers default a missing `cod_currency` to SAR. */
-export function deriveMobileV2TaskCodCurrency(task: MobileV2Task): string {
-  return metaString(task.meta, "cod_currency") ?? "SAR";
+/** The server resolves the task's collection currency. Null means unrecorded. */
+export function deriveMobileV2TaskCodCurrency(task: MobileV2Task): string | null {
+  return metaString(task.meta, "cod_currency")?.toUpperCase() ?? null;
 }
 
 function normalizeMobileV2TaskCompletionState(
@@ -215,7 +266,7 @@ export function deriveMobileV2TaskCompletionState(
  * the screen suppresses the chip (design renders it only when `meta` is
  * truthy).
  */
-export function deriveMobileV2TaskMetaLabel(task: MobileV2Task): string | null {
+export function deriveMobileV2TaskMetaLabel(task: MobileV2Task, locale = "en"): string | null {
   const meta = task.meta;
   const completionState = deriveMobileV2TaskCompletionState(task);
   if (completionState === "done") return "Done";
@@ -223,7 +274,12 @@ export function deriveMobileV2TaskMetaLabel(task: MobileV2Task): string | null {
   if (completionState === "partial") return "Partial";
   const cod = metaNumber(meta, "cod_amount");
   if (cod !== null && cod > 0) {
-    return `${formatMobileV2CurrencyCompact(cod, deriveMobileV2TaskCodCurrency(task), { grouped: false })} COD`;
+    const strings = getStrings(resolveLocaleCode(locale));
+    const currency = deriveMobileV2TaskCodCurrency(task);
+    return currency === null
+      ? formatMobileV2UnrecordedCod(cod, locale)
+      : strings.taskControls.codAmount.replace("{amount}", () =>
+          formatMobileV2CurrencyCompact(cod, currency, { grouped: false, locale }));
   }
   const boxes = metaNumber(meta, "box_count");
   if (boxes !== null && boxes > 0) {

@@ -41,7 +41,10 @@ SELECT throws_ok(
   'ui read guard rejects non-security_invoker views'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_requester_org UUID := '70000000-0000-0000-0000-000000000001'::uuid;
   v_supplier_org UUID := '70000000-0000-0000-0000-000000000002'::uuid;
@@ -155,7 +158,7 @@ BEGIN
   );
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM ok(
+  RETURN NEXT ok(
     public.user_has_resource_capability_v1('marketplace_requests', 'read'),
     'fixture user has marketplace_requests.read capability'
   );
@@ -168,13 +171,13 @@ BEGIN
     NULL
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     jsonb_array_length(COALESCE(v_result->'items', '[]'::jsonb)),
     1,
     'ui_list_resource_v1 returns the marketplace private pool row'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     v_result#>>'{items,0,request_id}',
     v_request::text,
     'ui_list_resource_v1 exposes request_id from the security_invoker view'
@@ -182,7 +185,7 @@ BEGIN
 
   v_detail := public.ui_get_resource_v1('marketplace_private_pools', v_request);
 
-  PERFORM is(
+  RETURN NEXT is(
     v_detail->>'request_id',
     v_request::text,
     'ui_get_resource_v1 resolves detail rows for marketplace private pools'
@@ -194,7 +197,7 @@ BEGIN
     NULL
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (v_metrics->>'total')::int,
     1,
     'ui_resource_metrics_v1 counts security_invoker marketplace private pool rows'
@@ -207,11 +210,14 @@ BEGIN
     10
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_values @> jsonb_build_array(v_supplier_org::text),
     'ui_filter_distinct_values_v1 returns supplier organization values from the security_invoker view'
   );
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 

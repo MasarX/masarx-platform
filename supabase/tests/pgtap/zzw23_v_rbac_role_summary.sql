@@ -58,7 +58,10 @@ SELECT ok(
 );
 
 -- 7) Projection: insert role + permissions + active assignment, verify counts.
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '00000000-0000-0000-0000-00000023b000';
   v_user UUID := '00000000-0000-0000-0000-00000023b001';
@@ -146,7 +149,7 @@ BEGIN
     FROM public.v_rbac_role_summary
    WHERE id = v_role;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_perm_count >= 0
       AND v_assign_count = 1
       AND v_role_tier = 'admin'
@@ -156,8 +159,13 @@ BEGIN
 END;
 $$;
 
+SELECT * FROM pg_temp.run_checks();
+
 -- 8) Negative path: revoked assignments are excluded from active_assignment_count.
-DO $$
+CREATE FUNCTION pg_temp.run_checks_2()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := '00000000-0000-0000-0000-00000023b010';
   v_user UUID := '00000000-0000-0000-0000-00000023b011';
@@ -208,12 +216,14 @@ BEGIN
     FROM public.v_rbac_role_summary
    WHERE id = v_role;
 
-  PERFORM ok(
+  RETURN NEXT ok(
     v_active = 0 AND v_revoked = 1,
     'v_rbac_role_summary excludes revoked assignments from active_assignment_count and counts them in revoked_assignment_count'
   );
 END;
 $$;
+
+SELECT * FROM pg_temp.run_checks_2();
 
 SELECT * FROM finish();
 ROLLBACK;

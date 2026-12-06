@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { createServerClient, getVerifiedAccessToken, normalizeAppBasePath, resolveRedirectTarget } from "@masarx/auth";
+import { readInviteConsoleBase } from "../../../../shared/tenant-user-invite-origin";
 import { createTenantUserInviteProviderClient } from "../../../../shared/tenant-user-invite-provider";
 
 function redirect(target: URL) {
@@ -10,11 +11,11 @@ function redirect(target: URL) {
 }
 
 function landingTarget() {
-  const base = new URL(process.env.CONSOLE_BASE_URL || "");
-  if (base.protocol !== "https:" || base.username || base.password
-      || /^(localhost$|127\.|\[?::1\]?$)/i.test(base.hostname)) throw new Error("invalid_configuration");
+  const { url, disposableCallback } = readInviteConsoleBase();
   // Same house redirect normalization, but never take a landing URL from the invitation query.
-  return resolveRedirectTarget(base, null, normalizeAppBasePath(process.env.NEXT_PUBLIC_APP_BASE_PATH));
+  const target = resolveRedirectTarget(url, null, normalizeAppBasePath(process.env.NEXT_PUBLIC_APP_BASE_PATH));
+  if (disposableCallback && target.pathname !== "/") throw new Error("invalid_configuration");
+  return target;
 }
 
 function configurationUnavailable() {
@@ -36,18 +37,18 @@ export async function GET(request: Request) {
   let target: URL;
   try { target = landingTarget(); } catch { return configurationUnavailable(); }
   const query = new URL(request.url).searchParams;
-  const page = (body: string, nonce?: string) => new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+  const page = (body: string, referrerPolicy: "no-referrer" | "same-origin", nonce?: string) => new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Your MasarX invitation</title>
 </head><body><main>${body}</main></body></html>`, { headers: {
     "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
-    "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "x-robots-tag": "noindex, nofollow",
+    "referrer-policy": referrerPolicy, "x-content-type-options": "nosniff", "x-robots-tag": "noindex, nofollow",
     "content-security-policy": "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
       + (nonce ? `; script-src 'nonce-${nonce}'` : ""),
   } });
   if (query.size === 1 && query.getAll("support").length === 1 && query.get("support") === "1") {
     return page(`<h1>Contact your administrator or support</h1>
 <p>We could not complete this invitation automatically. Ask your administrator or MasarX support for help.</p>
-<p>This link does not confirm an account, change credentials, or grant tenant access.</p>`);
+<p>This link does not confirm an account, change credentials, or grant tenant access.</p>`, "no-referrer");
   }
   const requestId = query.get("request_id") || "";
   if (query.size !== 1 || query.getAll("request_id").length !== 1
@@ -59,6 +60,8 @@ export async function GET(request: Request) {
     .toString().replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   const nonce = randomBytes(18).toString("base64");
   // A link preview must not spend the bearer token or replace the visitor's session.
+  // Fetch preserves Origin on the same-origin form POST while omitting cross-origin Referer.
+  // https://fetch.spec.whatwg.org/#append-a-request-origin-header
   return page(`<h1>Accept your invitation</h1>
 <p>Continue only if you expected this MasarX invitation. If you already use MasarX, sign in to that same account first, then reopen this link. Your existing password and sessions will not change.</p>
 <form method="post" action="${action}"><input type="hidden" name="request_id" value="${requestId}">
@@ -84,7 +87,7 @@ export async function GET(request: Request) {
   document.getElementById("accept-invite").disabled = false;
   status.textContent = "The private link is ready. Review the form, then choose Accept invitation to continue.";
 })();</script>
-`, nonce);
+`, "same-origin", nonce);
 }
 
 export async function POST(request: Request) {

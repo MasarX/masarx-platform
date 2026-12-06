@@ -3,6 +3,11 @@ import * as path from "path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { isTruthy } from "./env";
 
+type MaskFault = "MASK_NOT_VISIBLE" | "MASK_NOT_IN_VIEW" | "MASK_COVERED";
+const { findUncoveredMaskFault } = require("./mask-coverage.cjs") as {
+  findUncoveredMaskFault: (elements: Element[], fullPage: boolean) => MaskFault | null;
+};
+
 const deterministicCss = `
   *,
   *::before,
@@ -111,6 +116,12 @@ export async function focusWithTab(page: Page, locator: Locator, maxTabs = 60) {
   return false;
 }
 
+export async function waitForDialogClose(dialog: Locator, trigger: Locator) {
+  await expect(dialog).toHaveCount(0);
+  // Radix restores focus after detaching the dialog, which can scroll the trigger into view.
+  await expect(trigger).toBeFocused();
+}
+
 const sweepRoles = new Set(Object.keys(require("../../../config/dev/sweep-roles.json")));
 const { origin, ports } = require("../../../scripts/ci-hosted/preview-sweep-fixture.cjs");
 const buildSha = /^[a-f0-9]{40}$/;
@@ -130,6 +141,7 @@ const routeKeys = new Map([
   ["/operations/pickups/requests", "pickup-requests"],
   ["/operations/routes", "dispatch"],
   ["/resources/shipments", "portal-shipments"],
+  ["/tracking", "portal-tracking"],
 ]);
 
 type RouteEvidenceOptions = {
@@ -153,6 +165,7 @@ type EvidenceFailure =
   | "BAD_ARGUMENT"
   | "NOT_IN_VIEW"
   | "MASK_MISSING"
+  | MaskFault
   | "THEME_MISMATCH"
   | "NAVIGATION_NOT_READY"
   | "CAPTURE_FAILED";
@@ -242,6 +255,15 @@ function measureViewport(elements: Element[]) {
   });
 }
 
+export function portalTrackingEvidenceMask(page: Page) {
+  return [
+    page.locator("[data-evidence-mask]"),
+    page.getByTestId("portal-tracking-input"),
+    page.getByTestId("portal-tracking-query-readback"),
+    page.locator('[data-column-key="tracking_number"], [data-column-key="id"], [data-column-key$="_id"]'),
+  ];
+}
+
 export async function captureRouteEvidence(
   page: Page,
   assertedLocator: Locator,
@@ -251,11 +273,13 @@ export async function captureRouteEvidence(
   try {
     const args = validateRouteEvidenceOptions(options);
     const info = test.info();
-    const entry = buildRouteEvidenceEntry(args, info.project.name);
-    const app = args.route === "portal-shipments" ? "portal" : "console";
+    const { image, ...entry } = buildRouteEvidenceEntry(args, info.project.name);
+    const app = args.route.startsWith("portal-") ? "portal" : "console";
     const box = await assertedLocator.evaluateAll(measureViewport);
     if (!isFullyInView(box)) {
       console.log([box.viewportWidth, box.viewportHeight, box.x, box.y, box.width, box.height, box.ratio].join(" "));
+      const recordPath = info.outputPath(image.replace(/\.png$/, "-not-in-view.json"));
+      fs.writeFileSync(recordPath, JSON.stringify({ ...entry, outcome: "NOT_IN_VIEW", box }));
       throw new EvidenceError("NOT_IN_VIEW");
     }
 
@@ -284,21 +308,29 @@ export async function captureRouteEvidence(
     }
 
     failure = "CAPTURE_FAILED";
-    const imagePath = info.outputPath(entry.image);
-    const mask = [page.locator("[data-evidence-mask]")];
+    const imagePath = info.outputPath(image);
+    const mask = args.route === "portal-tracking"
+      ? portalTrackingEvidenceMask(page)
+      : [page.locator("[data-evidence-mask]")];
     if (app === "portal" && args.ledgerState === "rows") mask.push(assertedLocator);
+    const fullPage = false;
+    for (const target of mask) {
+      const fault = await target.evaluateAll(findUncoveredMaskFault, fullPage);
+      if (fault) throw new EvidenceError(fault);
+    }
     await page.screenshot({
       path: imagePath,
       type: "png",
-      fullPage: false,
+      fullPage,
       animations: "disabled",
       mask,
       style: "nextjs-portal { display: none }",
     });
     await info.attach("route-evidence-image", { path: imagePath, contentType: "image/png" });
-    const recordPath = info.outputPath(entry.image.replace(/\.png$/, ".json"));
+    const recordPath = info.outputPath(image.replace(/\.png$/, ".json"));
     fs.writeFileSync(recordPath, JSON.stringify({
       ...entry,
+      image,
       routePath: options.route,
       checkoutSha: process.env.GITHUB_SHA,
       runId: process.env.GITHUB_RUN_ID,

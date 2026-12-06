@@ -39,6 +39,27 @@ test('checks only dev deployments from main, after every deploy job and the rend
   expect(Object.values(job.steps.at(-1).env)).not.toContain('${{ toJSON(needs) }}');
 });
 
+test('the DEV health job never receives a Supabase management credential', () => {
+  const job = deploy.jobs['dev-health'];
+  const bindings = JSON.stringify({ inheritedEnv: deploy.env, job });
+  expect(bindings.match(/\bSUPABASE_\w*(?:ACCESS|MANAGEMENT)\w*TOKEN\b/i)).toBeNull();
+  expect(bindings).not.toMatch(/toJSON\(\s*secrets\s*\)/i);
+});
+
+test('only the database receipt step binds the preview bypass in the database job', () => {
+  const database = deploy.jobs.database;
+  const producer = database.steps.find(step => step.id === 'database-receipt');
+  const consumer = deploy.jobs['dev-health'].steps.find(step => step.run === 'node scripts/deploy/dev-health.cjs check');
+  const secret = '${{ secrets.DEV_CONSOLE_HEALTH_BYPASS }}';
+  expect(producer.env.DEV_CONSOLE_HEALTH_BYPASS).toBe(secret);
+  expect(consumer.env.DEV_CONSOLE_HEALTH_BYPASS).toBe(secret);
+  expect(JSON.stringify({ env: database.env, steps: database.steps.filter(step => step !== producer) }))
+    .not.toContain('DEV_CONSOLE_HEALTH_BYPASS');
+  expect(producer.if).toContain("env.DEPLOY_ENV == 'dev'");
+  expect(database.outputs.publication).toBe('${{ steps.database-receipt.outputs.publication }}');
+  expect(consumer.env.DATABASE_PUBLICATION).toBe('${{ needs.database.outputs.publication }}');
+});
+
 test('DEV database jobs run in sequence, including when the label probe fails or skips', () => {
   const ordered = ['database', 'label-render-probe', 'console-v2', 'dev-health', 'api-caller-proof', 'signed-in-journeys'];
   for (const [index, job] of ordered.slice(1).entries()) {
@@ -83,7 +104,7 @@ test('the DEV Edge startup probe binds to the completed deploy while new pushes 
   expect(probe.run).toContain('runs?branch=main&event=push&status=completed&per_page=1');
 });
 
-test('grants issue writes only to the reporter for a failed or cancelled main push of the deploy workflow', () => {
+test('grants issue writes only to the reporter for a failed, timed-out or cancelled main push of the deploy workflow', () => {
   expect(reporter.on.workflow_run).toEqual({ workflows: ['Deploy dev'], branches: ['main'], types: ['completed'] });
   expect(reporter.permissions).toEqual({});
   expect(Object.keys(reporter.jobs)).toEqual(['report']);
@@ -92,7 +113,7 @@ test('grants issue writes only to the reporter for a failed or cancelled main pu
     "github.event.workflow_run.head_branch == 'main'",
     'github.event.workflow_run.head_repository.full_name == github.repository',
     "github.event.workflow_run.path == '.github/workflows/deploy.yml'",
-    "(github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')",
+    `contains(fromJSON('["failure", "timed_out", "cancelled"]'), github.event.workflow_run.conclusion)`,
   ].join(' && '));
   expect(reporter.jobs.report.permissions).toEqual({ actions: 'read', checks: 'read', issues: 'write' });
   expect(deploy.permissions).toEqual({ contents: 'read' });
@@ -164,6 +185,18 @@ test.each([
     details: 'Failure details unavailable in Actions',
   },
   {
+    name: 'a failed run when the jobs API returns HTTP 502',
+    conclusion: 'failure',
+    jobsReadFails: true,
+    details: 'Failure details unavailable in Actions',
+  },
+  {
+    name: 'a timed-out run when the jobs API is unavailable',
+    conclusion: 'timed_out',
+    jobsReadFails: true,
+    details: 'Failure details unavailable in Actions',
+  },
+  {
     name: 'a cancelled run with a timed-out job conclusion',
     conclusion: 'cancelled',
     jobs: [{ name: 'portal', conclusion: 'timed_out' }],
@@ -209,6 +242,38 @@ test.each([
   expect(result.status).toBe(0);
   expect(result.stdout).toContain('repos/owner/repository/issues\n');
   expect(result.stdout).toContain(details);
+});
+
+test('reports failed anonymous and signed-in DEV journeys', () => {
+  const result = runReporter({ conclusion: 'failure', jobs: [
+    { name: 'e2e-report', conclusion: 'failure',
+      steps: [{ name: 'Require scoped DEV preview access', number: 2, conclusion: 'failure' }] },
+    { name: 'signed-in-journeys', conclusion: 'timed_out' },
+  ] });
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('- `e2e-report` / step 2 (Require scoped DEV preview access)');
+  expect(result.stdout).toContain('- `signed-in-journeys` / step unavailable');
+});
+
+test('posts the DEV run and attempt when job formatting fails', () => {
+  const result = runReporter({ conclusion: 'failure', jobs: [
+    { name: 'database', conclusion: 'failure', steps: ['invalid-step'] },
+  ] });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('repos/owner/repository/issues\n');
+  expect(result.stdout).toContain('/actions/runs/17/attempts/2');
+  expect(result.stdout).toContain('Failure details unavailable in Actions');
+  expect(result.stdout).not.toContain('invalid-step');
+});
+
+test('updates the existing deploy Bug when a failed run has no job metadata', () => {
+  const issues = [{ user: { login: 'github-actions[bot]' }, body: '<!-- masarx-dev-deploy-failure -->', number: 1565 }];
+  const result = runReporter({ conclusion: 'failure', jobsReadFails: true, issues });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('repos/owner/repository/issues/1565/comments\n');
+  expect(result.stdout).toContain('/actions/runs/17/attempts/2');
+  expect(result.stdout).toContain('Failure details unavailable in Actions');
 });
 
 test('files nothing when a newer deploy only superseded the cancelled run', () => {
@@ -282,6 +347,66 @@ function publicationFixture(surface, publication, key = 'fixture-key') {
   }
 }
 
+test('the database handoff is encrypted and authenticated for the current run', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'dev-database-receipt-'));
+  const env = {
+    GITHUB_RUN_ID: '17',
+    GITHUB_RUN_ATTEMPT: '2',
+    DEV_CONSOLE_HEALTH_BYPASS: 'fixture-preview-bypass',
+  };
+  const projectRef = 'a'.repeat(20);
+  const apiKey = ['sb', 'publishable', 'fixture'].join('_');
+  const target = { origin: `https://${projectRef}.supabase.co`, path: '/auth/v1/health', apiKey };
+  const outputPath = join(directory, 'output');
+  try {
+    const producer = spawnSync(process.execPath, ['scripts/deploy/dev-health.cjs', 'database'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: {
+        ...env,
+        DEPLOY_ENV: 'dev',
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_OUTPUT: outputPath,
+        SUPABASE_PROJECT_REF: projectRef,
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: apiKey,
+      },
+    });
+    expect(producer).toMatchObject({ status: 0, stdout: '', stderr: '' });
+    const output = readFileSync(outputPath, 'utf8');
+    expect(output).toMatch(/^publication=2\.[\w-]+\n$/);
+    const receipt = output.trim().slice('publication='.length);
+    const [attempt, sealed] = receipt.split('.');
+    const envelope = Buffer.from(sealed, 'base64url');
+    const secret = env.DEV_CONSOLE_HEALTH_BYPASS;
+    for (const value of [secret, projectRef, apiKey]) {
+      expect(output).not.toContain(value);
+      expect(envelope.includes(value)).toBe(false);
+    }
+    expect(readPublication('database', receipt, secret, env)).toEqual(target);
+    expect(() => readPublication('database', receipt, secret, { ...env, GITHUB_RUN_ID: '18' })).toThrow();
+
+    const request = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('healthy'));
+    const log = { log: jest.fn(), error: jest.fn() };
+    await expect(runHealth({ ...env, DATABASE_PUBLICATION: receipt }, log)).resolves.toBe(true);
+    expect(request.mock.calls[0][0].href).toBe(target.origin + target.path);
+    expect(request.mock.calls[0][1].headers).toEqual({ apikey: apiKey });
+    expect(log.log.mock.calls).toEqual([['database health=passed']]);
+
+    envelope[envelope.length - 1] ^= 1;
+    const tampered = `${attempt}.${envelope.toString('base64url')}`;
+    await expect(runHealth({ ...env, DATABASE_PUBLICATION: tampered }, log)).resolves.toBe(false);
+    await expect(runHealth({ ...env, DATABASE_PUBLICATION: receipt, DEV_CONSOLE_HEALTH_BYPASS: 'wrong-key' }, log))
+      .resolves.toBe(false);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(log.error.mock.calls).toEqual([
+      ['database health=unreadable-publication'],
+      ['database health=unreadable-publication'],
+    ]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('logs only surface outcomes and skips publication receipts from other attempts', async () => {
   const key = 'fixture-key';
   const { env, receipt } = publicationFixture('landing', { origin }, key);
@@ -323,21 +448,41 @@ test.each([
   expect(log.log.mock.calls).toEqual([['landing rollback=unavailable']]);
 });
 
+const rollbackId = '10000000-0000-4000-8000-000000000003';
+const rollbackTraffic = versionId => [{ version_id: versionId, percentage: 100 }];
+
 test('restores the replaced Worker version only while the failed candidate is still active', async () => {
   const previous = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
   const candidate = previous.replaceAll('a', 'b');
   const version = version_id => ({ deployments: [{ versions: [{ version_id, percentage: 100 }] }] });
-  const cf = jest.fn().mockResolvedValueOnce(version(candidate)).mockResolvedValueOnce({})
-    .mockResolvedValueOnce(version(previous));
+  const cf = jest.fn().mockResolvedValueOnce(version(candidate)).mockResolvedValueOnce({ id: rollbackId })
+    .mockResolvedValueOnce({ id: rollbackId, versions: rollbackTraffic(previous) });
   await expect(restoreWorker({ previous, candidate }, cf)).resolves.toBe('restored');
   expect(cf.mock.calls).toEqual([
     ['/deployments'],
-    ['/deployments', { strategy: 'percentage', versions: [{ version_id: previous, percentage: 100 }] }],
-    ['/deployments'],
+    ['/deployments', { strategy: 'percentage', versions: rollbackTraffic(previous) }],
+    ['/deployments/' + rollbackId],
   ]);
   const different = jest.fn().mockResolvedValue(version(previous.replaceAll('a', 'c')));
   await expect(restoreWorker({ previous, candidate }, different)).rejects.toThrow('Active Worker version changed');
   expect(different).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['no deployment ID', null, false],
+  ['different deployment ID', '10000000-0000-4000-8000-000000000004', false],
+  ['different Worker version', rollbackId, true],
+])('fails closed when rollback returns %s', async (_case, readbackId, wrongVersion) => {
+  const previous = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
+  const candidate = previous.replaceAll('a', 'b');
+  const cf = jest.fn()
+    .mockResolvedValueOnce({ deployments: [{ versions: rollbackTraffic(candidate) }] })
+    .mockResolvedValueOnce(readbackId ? { id: rollbackId } : {})
+    .mockResolvedValueOnce({ id: readbackId, versions: rollbackTraffic(wrongVersion ? candidate : previous) });
+  await expect(restoreWorker({ previous, candidate }, cf)).rejects.toThrow('Could not confirm the restored Worker version');
+  const paths = ['/deployments', '/deployments'];
+  if (readbackId) paths.push('/deployments/' + rollbackId);
+  expect(cf.mock.calls.map(([path]) => path)).toEqual(paths);
 });
 
 test.each([
@@ -376,8 +521,8 @@ test.each([
     if (!otherVersionActive) {
       requests.push(
         [`${script}/schedules`, 'GET', response(schedules)],
-        [`${script}/deployments`, 'POST', response({})],
-        [`${script}/deployments`, 'GET', response(version(previous))],
+        [`${script}/deployments`, 'POST', response({ id: rollbackId })],
+        [`${script}/deployments/${rollbackId}`, 'GET', response({ id: rollbackId, versions: rollbackTraffic(previous) })],
       );
     }
   }
@@ -418,8 +563,8 @@ test.each([
     .mockResolvedValueOnce(response({ schedules: [{ cron: '* * * * *' }] }))
     .mockResolvedValueOnce(response({ schedules }))
     .mockResolvedValueOnce(response({ schedules: [...schedules].reverse() }))
-    .mockResolvedValueOnce(response({}))
-    .mockResolvedValueOnce(response(version(previous)));
+    .mockResolvedValueOnce(response({ id: rollbackId }))
+    .mockResolvedValueOnce(response({ id: rollbackId, versions: rollbackTraffic(previous) }));
   const log = { log: jest.fn(), error: jest.fn() };
   await expect(runHealth({
     ...env, INGRESS_PUBLICATION: receipt, DEPLOY_FAILED: 'true',
@@ -433,7 +578,7 @@ test.each([
     [prefix + '/schedules', 'PUT'],
     [prefix + '/schedules', 'GET'],
     [prefix + '/deployments', 'POST'],
-    [prefix + '/deployments', 'GET'],
+    [prefix + '/deployments/' + rollbackId, 'GET'],
   ]);
   expect(JSON.parse(request.mock.calls[3][1].body)).toEqual(schedules);
   expect(log.log).toHaveBeenCalledWith('ingress rollback=restored');

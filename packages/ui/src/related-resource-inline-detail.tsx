@@ -105,6 +105,7 @@ export function RelatedResourceInlineDetail({
             const fallbackDisplayValue = formatResourceValue(rawValue, {
               renderType: column.renderType ?? null,
               formatOptions: column.formatOptions ?? null,
+              fieldKey: key,
             });
             const displayValue = optionDisplayValue ?? fallbackDisplayValue;
             const label = resolveColumnLabel(column);

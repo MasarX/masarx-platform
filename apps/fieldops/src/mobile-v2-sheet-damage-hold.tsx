@@ -6,7 +6,6 @@
 // resolves the severities registry from `mobile_damage_severity_policy`.
 
 import * as React from "react";
-import { redactDisplayErrorText } from "./mobile-display-error";
 import {
   Pressable,
   Text as NativeText,
@@ -212,10 +211,8 @@ export function MobileV2DamageHoldSheet(
       }));
       setCameraOpen(false);
     } catch (error) {
-      setCameraError(redactDisplayErrorText(
-        error instanceof Error ? error.message : undefined,
-        copy.captureFailed,
-      ));
+      // Catalog copy only: native camera errors are English device text.
+      setCameraError(error instanceof Error && error.message === copy.captureNoData ? copy.captureNoData : copy.captureFailed);
     }
   }, [busy, copy, props]);
 

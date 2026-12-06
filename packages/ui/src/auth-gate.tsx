@@ -141,14 +141,29 @@ export function AuthGate({
     testIdPrefix,
     authRequired ? "auth-required" : "context-unavailable"
   );
-  const title = authRequired
-    ? t("authRequiredTitle", { appLabel })
-    : t("contextUnavailableTitle");
-  const diagnosis = authRequired ? t("authRequiredDiagnosis") : t("contextUnavailableDiagnosis");
-  const action = authRequired
-    ? t("authRequiredAction")
-    : resolveContextHint(contextMessage, t) ??
-      t("contextUnavailableAction");
+
+  if (authRequired) {
+    return (
+      <Section>
+        <div data-testid={testId} className="space-y-4">
+          <AuthSignIn
+            appLabel={appLabel}
+            methods={authMethods}
+            callbackPath={callbackPath}
+            appBasePath={appBasePath}
+            testIdPrefix={testId}
+          />
+          <p className="text-sm text-ui-muted">{t("authRequiredAction")}</p>
+        </div>
+      </Section>
+    );
+  }
+
+  const title = t("contextUnavailableTitle");
+  const diagnosis = t("contextUnavailableDiagnosis");
+  const action =
+    resolveContextHint(contextMessage, t) ??
+    t("contextUnavailableAction");
   const details = errorMessage;
 
   return (
@@ -161,27 +176,15 @@ export function AuthGate({
         <p className="text-xs text-ui-muted">
           {t("recommendedAction", { action })}
         </p>
-        {!authRequired && details ? (
+        {details ? (
           <p className="text-xs text-ui-muted">
             {t("details", { details })}
           </p>
         ) : null}
       </div>
-      {authRequired ? (
-        <div className="mt-6">
-          <AuthSignIn
-            appLabel={appLabel}
-            methods={authMethods}
-            callbackPath={callbackPath}
-            appBasePath={appBasePath}
-            testIdPrefix={testId}
-          />
-        </div>
-      ) : (
-        <div className="mt-6">
-          <ErrorReload />
-        </div>
-      )}
+      <div className="mt-6">
+        <ErrorReload />
+      </div>
     </Section>
   );
 }

@@ -14,6 +14,7 @@ jest.mock("@masarx/auth", () => ({
 }));
 jest.mock("../../apps/shared/tenant-user-invite-provider", () => ({ createTenantUserInviteProviderClient }));
 import { GET, POST } from "../../apps/console/app/auth/invite-confirm/route";
+import { inviteCallbackRefusalCases } from "./fixtures/tenant-user-invite-callback";
 
 const token = "a".repeat(64);
 const requestId = "10000000-0000-4000-8000-000000000001";
@@ -74,7 +75,7 @@ test("scanner GET renders a nonce-only bridge and manual form without exposing o
     `default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; script-src 'nonce-${nonce}'`);
   expect([...result.headers.values()].join(" ")).not.toContain(token);
   expect(result.headers.get("cache-control")).toBe("no-store");
-  expect(result.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(result.headers.get("referrer-policy")).toBe("same-origin");
   const secondHtml = await (await GET(request())).text();
   expect(secondHtml).not.toContain(`nonce="${nonce}"`);
   expect(createTenantUserInviteProviderClient).not.toHaveBeenCalled();
@@ -146,6 +147,7 @@ test.each([query, query + "#token=" + token, "request_id=" + requestId + "&other
   "legacy token query and unknown query fields are denied without reflecting the secret: %s", async (value) => {
     const response = await GET(request(value));
     expect(response.status).toBe(303);
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
     expect(response.headers.get("location")).toBe("https://console.example.test/?error=invite_confirmation_invalid");
     expect([...response.headers.values()].join(" ") + await response.text()).not.toContain(token);
     expect(createTenantUserInviteProviderClient).not.toHaveBeenCalled();
@@ -174,6 +176,7 @@ test("attested new account claim -> first known password -> DB acceptance -> rec
   expect(passwordOrder).toBeLessThan(acceptanceOrder);
   expect(acceptanceOrder).toBeLessThan(loginOrder);
   expect(result.status).toBe(303);
+  expect(result.headers.get("referrer-policy")).toBe("no-referrer");
   expect(result.headers.get("location")).toBe("https://console.example.test/?invite=accepted_pending_manager");
 });
 
@@ -315,15 +318,54 @@ test("configured nonlegacy app base is retained and URL query/hash discarded", a
 test.each(["", "http://console.example.test", "http://127.0.0.1:5175", "http://localhost:5175",
   (["https",":","/","/","user",":","pass","@","console.example.test"].join("")), "https://127.0.0.1"])("invalid configuration fails before reading or changing Auth: %s", async (base) => {
   process.env.CONSOLE_BASE_URL = base;
-  expect((await GET(request())).status).toBe(503);
-  expect((await POST(confirmRequest())).status).toBe(503);
+  const page = await GET(request());
+  const submission = await POST(confirmRequest());
+  expect(page.status).toBe(503);
+  expect(submission.status).toBe(503);
+  expect(page.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(submission.headers.get("referrer-policy")).toBe("no-referrer");
   expect(createTenantUserInviteProviderClient).not.toHaveBeenCalled();
+});
+
+describe("disposable CI confirmation", () => {
+  const savedEnv = process.env;
+  const origin = "http://127.0.0.1:5175";
+
+  beforeEach(() => {
+    process.env = { ...savedEnv, DEPLOY_ENV: "ci", GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted",
+      CI_INVITE_CALLBACK_ORIGIN: origin, CONSOLE_BASE_URL: origin, NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321" };
+    delete process.env.SUPABASE_INTERNAL_URL;
+  });
+
+  afterEach(() => { process.env = savedEnv; });
+
+  test("renders the configured form and accepts a same-origin submission", async () => {
+    const page = await GET(request());
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain(`action="${origin}/auth/invite-confirm"`);
+    expect(createTenantUserInviteProviderClient).not.toHaveBeenCalled();
+    const result = await POST(confirmRequest(body, origin));
+    expect(result.status).toBe(303);
+    expect(result.headers.get("location")).toBe(origin + "/?invite=accepted_pending_manager");
+  });
+
+  test.each(inviteCallbackRefusalCases)("refuses %s=%s for GET and POST before changing Auth", async (key, value) => {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+    expect((await GET(request())).status).toBe(503);
+    expect((await POST(confirmRequest(body, origin))).status).toBe(503);
+    expect(createTenantUserInviteProviderClient).not.toHaveBeenCalled();
+    expect(createServerClient).not.toHaveBeenCalled();
+  });
 });
 
 test.each([null, "null", "https://attacker.example.test", "https://console.example.test.attacker.test"])("untrusted Origin is rejected before body/Auth: %s (case %#)", async (origin) => {
   const req = confirmRequest(body, origin);
   const read = jest.spyOn(req.body!, "getReader");
-  expect((await POST(req)).status).toBe(403);
+  const response = await POST(req);
+  expect(response.status).toBe(403);
+  expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(await response.json()).toEqual({ ok: false, code: "invite_confirmation_untrusted_origin" });
   expect(read).not.toHaveBeenCalled();
   expect(rpc).not.toHaveBeenCalled();
 });
@@ -345,7 +387,9 @@ test("only form body is accepted, not query proof or JSON", async () => {
   const req = confirmRequest("");
   expect((await POST(new Request(req.url + "?" + query, { method: "POST", headers: req.headers, body: "" }))).headers.get("location")).toContain("invite_confirmation_invalid");
   req.headers.set("content-type", "application/json");
-  expect((await POST(new Request(req.url, { method: "POST", headers: req.headers, body: "{}" }))).status).toBe(415);
+  const response = await POST(new Request(req.url, { method: "POST", headers: req.headers, body: "{}" }));
+  expect(response.status).toBe(415);
+  expect(response.headers.get("referrer-policy")).toBe("no-referrer");
   expect(rpc).not.toHaveBeenCalled();
 });
 
@@ -357,6 +401,7 @@ test("chunked form is bounded despite false Content-Length", async () => {
     body: stream, duplex: "half",
   } as RequestInit));
   expect(result.status).toBe(413);
+  expect(result.headers.get("referrer-policy")).toBe("no-referrer");
   expect(cancel).toHaveBeenCalledTimes(1);
   expect(rpc).not.toHaveBeenCalled();
 });

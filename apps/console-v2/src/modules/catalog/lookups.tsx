@@ -218,7 +218,7 @@ function defaultLookupValueStatus(): string | undefined {
 }
 
 export function LookupsModule() {
-  const { t, fmtNumber } = useI18n();
+  const { t, fmtNumber, fmtList } = useI18n();
   const modal = useModal();
   const canRead = useCapability(CAP.LOOKUPS_READ);
   const createDefMut = useCreateLookupDefinition();
@@ -389,12 +389,10 @@ export function LookupsModule() {
         is_mutable: true,
       });
       if (ownerRoleMissing || approvalPolicyMissing) {
-        const missing = [
-          ownerRoleMissing ? 'owner_role' : null,
-          approvalPolicyMissing ? 'approval_policy' : null,
-        ]
-          .filter(Boolean)
-          .join(', ');
+        const missing = fmtList([
+          ...(ownerRoleMissing ? ['owner_role'] : []),
+          ...(approvalPolicyMissing ? ['approval_policy'] : []),
+        ]);
         return (
           <div>
             <StateView
