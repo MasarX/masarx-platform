@@ -430,6 +430,7 @@ const messages = {
       latency: 'Latency',
       when: 'When',
       note: 'Note',
+      providerLatencyUnavailable: 'Provider latency is not recorded for this request.',
       noNearbyProviderTiming: 'No nearby provider timing record is available.',
     },
     rateLimitTab: {
