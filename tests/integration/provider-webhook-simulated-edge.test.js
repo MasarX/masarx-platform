@@ -116,6 +116,15 @@ describe('Simulated provider webhook over Edge', () => {
     return rows;
   }
 
+  async function readInboxByCorrelation(correlationId) {
+    const { rows } = await db.query(`
+      SELECT id, idempotency_key, correlation_id, processing_status, workflow_run_id, raw_payload
+      FROM public.webhook_inbox
+      WHERE webhook_source_id = $1 AND correlation_id = $2
+    `, [sourceId, correlationId]);
+    return rows;
+  }
+
   async function readRuns(eventId) {
     const { rows } = await db.query(`
       SELECT run.id, template.name
@@ -169,7 +178,7 @@ describe('Simulated provider webhook over Edge', () => {
       ORDER BY decision_outcome
     `, [inbox[0].id]);
     expect(audit).toEqual([
-      { outcome: 'response_replayed', correlation_id: correlationId, hmac_status: null, http_status: 202 },
+      { outcome: 'response_replayed', correlation_id: correlationId, hmac_status: 'passed', http_status: 202 },
       { outcome: 'response_sent', correlation_id: correlationId, hmac_status: 'passed', http_status: 202 },
     ]);
   });
@@ -184,10 +193,15 @@ describe('Simulated provider webhook over Edge', () => {
     expect(rejection).toMatchObject({ message: 'HMAC signature mismatch', correlation_id: expect.any(String) });
     expect(correlationId).not.toBe(requestCorrelationId);
     expect(rejected.headers.get('x-correlation-id')).toBe(correlationId);
-    const inbox = await readInbox(eventId);
+    await expect(readInbox(eventId)).resolves.toEqual([]);
+    const inbox = await readInboxByCorrelation(correlationId);
     expect(inbox).toHaveLength(1);
     expect(inbox[0]).toMatchObject({
-      processing_status: 'failed', workflow_run_id: null, idempotency_key: eventId, correlation_id: correlationId,
+      processing_status: 'failed',
+      workflow_run_id: null,
+      idempotency_key: null,
+      correlation_id: correlationId,
+      raw_payload: {},
     });
     await expect(readRuns(eventId)).resolves.toEqual([]);
     const { rows: audit } = await db.query(`
@@ -216,6 +230,7 @@ describe('Simulated provider webhook over Edge', () => {
     expect(rejected.status).toBe(403);
     await expect(rejected.json()).resolves.toMatchObject({ code: 'cors_request_denied', correlation_id: correlationId });
     await expect(readInbox(eventId)).resolves.toEqual([]);
+    await expect(readInboxByCorrelation(correlationId)).resolves.toEqual([]);
     await expect(readRuns(eventId)).resolves.toEqual([]);
     await expect(readAuditCounts()).resolves.toEqual(auditBefore);
   });

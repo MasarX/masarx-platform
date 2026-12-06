@@ -239,7 +239,7 @@ request ID, scrubbed response and timestamped Edge Runtime and Kong logs under
 `labelRenderFailure` in pgtap-diagnostic.json. Match the request ID to Kong's
 access row to read the upstream status and response time.
 
-The [simulated provider webhook cases](../../tests/integration/provider-webhook-simulated.test.js)
+The [simulated provider webhook cases](../../tests/integration/provider-webhook-simulated-edge.test.js)
 send synthetic signed deliveries to the disposable Edge URL and check the
 persisted intake, workflow and audit outcomes. They require the disposable
 stack because signature rejection evidence is append-only. The
