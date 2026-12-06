@@ -85,15 +85,17 @@ function DefinitionRow({
           </Button>
         ) : null}
         {value && onCopy && copyLabel ? (
-          <button
+          <Button
             type="button"
-            className="text-xs font-medium text-ui-muted underline underline-offset-4 transition hover:text-ui-ink"
+            variant="ghost"
+            size="sm"
+            className="min-w-[44px] text-xs underline underline-offset-4 sm:min-w-[36px]"
             aria-label={`${copyLabel}: ${label}`}
             onClick={() => onCopy(value)}
             data-testid={copyTestId}
           >
             {copyLabel}
-          </button>
+          </Button>
         ) : null}
       </div>
     </div>

@@ -429,14 +429,16 @@ export function ContextStrip({
             {entry.value}
           </span>
           {entry.copyValue ? (
-            <button
+            <Button
               type="button"
-              className="text-xs font-medium text-ui-muted underline underline-offset-4 transition hover:text-ui-ink"
+              variant="ghost"
+              size="sm"
+              className="min-w-[44px] text-xs underline underline-offset-4 sm:min-w-[36px]"
               aria-label={t("copyAria", { label: entry.label })}
               onClick={() => handleCopy(entry.copyValue ?? "", entry.label)}
             >
               {t("actions.copy")}
-            </button>
+            </Button>
           ) : null}
         </div>
       ))}
@@ -483,13 +485,16 @@ export function ContextStrip({
                         {detail.monospace ? formatReferenceValue(detail.value) : detail.value}
                       </dd>
                       {detail.copyValue ? (
-                        <button
+                        <Button
                           type="button"
-                          className="text-xs font-medium text-ui-ink underline underline-offset-4"
+                          variant="ghost"
+                          size="sm"
+                          className="min-w-[44px] text-xs text-ui-ink underline underline-offset-4 sm:min-w-[36px]"
+                          aria-label={t("copyAria", { label: t(detail.labelKey) })}
                           onClick={() => handleCopy(detail.copyValue ?? "", t(detail.labelKey))}
                         >
                           {t("actions.copy")}
-                        </button>
+                        </Button>
                       ) : null}
                     </div>
                   </div>
