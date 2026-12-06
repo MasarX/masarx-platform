@@ -230,7 +230,11 @@ async function start(workdir, withDownloadSigner, edgeFunction) {
       const result = await fetch(`${SUPABASE_URL}/functions/v1/${downloadSigner}`, {
         method, redirect: 'error', signal: AbortSignal.timeout(5_000),
       });
-      assert(result.status === expectedStatus && (await result.json())[field] === value,
+      if (result.status !== expectedStatus) {
+        await result.body?.cancel();
+        throw new ClassifiedFailure('Download signer health check failed', `HTTP ${result.status}`);
+      }
+      assert((await result.json())?.[field] === value,
         'Download signer did not return its unauthenticated response');
       console.log('Download signer health: PASS');
     }
