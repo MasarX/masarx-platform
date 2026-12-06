@@ -819,7 +819,7 @@ test('the main-branch DEV workflow scopes deploy and readout secrets to their st
   const readout = job.steps.find(step => step.run === 'node scripts/deploy/console-v2-dev.mjs readout');
   expect(on).not.toHaveProperty('pull_request');
   expect(job.if).toContain("github.ref == 'refs/heads/main'");
-  expect(job.if).toContain("github.event_name == 'push' || github.event_name == 'workflow_dispatch'");
+  expect(job.if).toContain("inputs.environment == 'dev'");
   expect(job.environment).toBe('dev');
   expect(job.env).not.toHaveProperty('CLOUDFLARE_ACCOUNT_ID');
   expect(job.env).not.toHaveProperty('CLOUDFLARE_API_TOKEN');

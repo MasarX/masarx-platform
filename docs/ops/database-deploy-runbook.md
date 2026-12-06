@@ -1,12 +1,12 @@
 # DEV database apply and recovery
 
-Run [Deploy dev](../../.github/workflows/deploy.yml) from `main`. The [delivery policy](../../DELIVERY.md#deploys) defines the apply guards and approval requirements.
+Use [Deploy dev](../../.github/workflows/deploy.yml) for the dry run and [Nightly full suite](../../.github/workflows/nightly.yml) for promotion from `main`. The [delivery policy](../../DELIVERY.md#deploys) defines the apply guards and approval requirements.
 
 ## Dry run and apply
 
 1. Dispatch `mode=dry-run` with `environment=dev` and the approved DEV `project_ref`. If the environment has a configured project reference, the input must match it.
 2. Open the successful run summary and record its commit SHA. Verify the pending migration count and, when there are pending migrations, the first and last filenames. Require `order=none` and `over_<limit>_min=false` on the `dry-run:` log line. Stop if the workflow fails, the plan is unknown, or the order or time check fails. The time flag measures the link and dry run. Use the apply summary to measure the apply itself.
-3. Compare the dry-run SHA with the current remote `main` tip. If it moved, repeat the dry run and review the new plan. Dispatch `mode=deploy` with `environment=dev` and set `expected_sha` to the verified SHA. The apply guard refuses the run if `main` moves before it can apply.
+3. Compare the dry-run SHA with the current remote `main` tip. If it moved, repeat the dry run and review the new plan. Dispatch Nightly full suite from `main` with `expected_sha` set to the reviewed commit. The workflow passes its tested SHA to the apply guard, which refuses the run if `main` moves before it can apply.
 4. Wait for the deploy summary. Verify the database job and every configured downstream surface, and account for any skipped or failed job. Use the migration evidence in the database summary to confirm the apply. Follow recovery when the database job fails.
 
 ## Recover from an unsuccessful apply

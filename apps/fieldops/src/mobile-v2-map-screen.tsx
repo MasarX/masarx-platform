@@ -194,7 +194,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
   const location = props.locationReadback ?? null;
   const readbackStop = resolveMobileV2RouteMapGeocodeReadbackStop(active, mapStops);
   const readbackCoordinateLine =
-    readbackStop !== null ? formatMobileV2MapStopCoordinateLine(readbackStop, strings) : null;
+    readbackStop !== null ? formatMobileV2MapStopCoordinateLine(readbackStop, strings, props.locale) : null;
   const readbackGeocodeLine =
     readbackStop !== null ? formatMobileV2MapStopGeocodeLine(readbackStop, strings) : null;
   const readbackShortAddress =
@@ -532,7 +532,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                       marginTop: 2,
                     }}
                   >
-                    {formatMobileV2MapLocationIdentityLine(location, active.seq, strings)}
+                    {formatMobileV2MapLocationIdentityLine(location, active.seq, strings, props.locale)}
                   </Text>
                   <Text
                     style={{
@@ -542,7 +542,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                       marginTop: 2,
                     }}
                   >
-                    {formatMobileV2MapLocationCoordinateLine(location, strings)}
+                    {formatMobileV2MapLocationCoordinateLine(location, strings, props.locale)}
                   </Text>
                 </View>
               ) : null}
