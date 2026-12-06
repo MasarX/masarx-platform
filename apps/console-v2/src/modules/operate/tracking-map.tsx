@@ -724,6 +724,7 @@ export function TrackingMapModule() {
                 position: 'absolute',
                 bottom: '12px',
                 left: '12px',
+                maxWidth: 'calc(100% - 24px)',
                 background: 'var(--paper)',
                 border: '1px solid var(--line)',
                 borderRadius: '4px',

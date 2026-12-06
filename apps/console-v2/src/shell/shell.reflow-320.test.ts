@@ -58,12 +58,28 @@ describe('Console V2 WCAG 1.4.10 reflow-320 layout contracts (#1329)', () => {
 
   it('stacks dispatch three-pane, tracking map split and dashboard grid at narrow viewports', () => {
     expect(modulesCss).toMatch(/\.three-pane\s*\{[^}]*460px\s+minmax\(0,\s*1fr\)\s+380px;/);
-    expect(modulesCss).toMatch(/\.run-row__head\s*\{[^}]*flex-wrap:\s*wrap;/);
-    expect(modulesCss).toMatch(/\.tracking-map-layout\s*\{[^}]*minmax\(0,\s*1fr\)\s+380px;/);
+    expect(modulesCss).toMatch(/\.three-pane\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\);/);
+    expect(modulesCss).toMatch(/\.pane__body\s*\{[^}]*min-height:\s*0;/);
+    expect(modulesCss).not.toMatch(/\.run-row__head\s*\{\s*display:\s*flex;[^}]*flex-wrap:\s*wrap;/);
     expect(stackedModules).toMatch(/\.three-pane\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    expect(stackedModules).toMatch(/\.three-pane\s*\{[^}]*grid-template-rows:\s*auto;/);
+    expect(stackedModules).toMatch(/\.run-row__head\s*\{[^}]*flex-wrap:\s*wrap;/);
+
+    expect(modulesCss).toMatch(/\.tracking-map-layout\s*\{[^}]*minmax\(0,\s*1fr\)\s+380px;/);
+    expect(modulesCss).toMatch(/\.tracking-map-layout\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\);/);
+    expect(modulesCss).toMatch(/\.map-canvas\s*>\s*\.btn\s*\{[^}]*max-width:\s*calc\(100%\s*-\s*24px\);/);
+    expect(modulesCss).toMatch(/\.tracking-map__attribution\s*\{[^}]*max-width:\s*calc\(100%\s*-\s*24px\);/);
+    expect(modulesCss).toMatch(/\.tracking-map__attribution\s*\{[^}]*overflow-wrap:\s*anywhere;/);
     expect(stackedModules).toMatch(
       /\.tracking-map-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
     );
+    expect(stackedModules).toMatch(/\.tracking-map-layout\s*\{[^}]*grid-template-rows:\s*auto;/);
+    const stackedMap = stackedModules.match(/\.tracking-map-layout\s*>\s*\.map-canvas\s*\{[^}]*\}/)?.[0];
+    expect(stackedMap).toBeDefined();
+    expect(stackedMap).toMatch(/width:\s*100%;/);
+    expect(stackedMap).toMatch(/max-width:\s*100%;/);
+    expect(stackedMap).not.toMatch(/aspect-ratio:/);
+
     expect(modulesCss).toMatch(/\.dash-grid\s*\{[^}]*repeat\(12,\s*minmax\(0,\s*1fr\)\);/);
     expect(dashboardPhoneModules).toMatch(
       /\.dash-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
@@ -89,6 +105,18 @@ describe('Console V2 WCAG 1.4.10 reflow-320 layout contracts (#1329)', () => {
     expect(componentsCompactPos).toBeGreaterThan(lastBaseRuleIndex(componentsCss, /^\.kvgrid__row\s*\{/gm));
     expect(lastPhoneComponents).toMatch(/\.btn,\s*\.chip,\s*\.scope-pill\s*\{[^}]*white-space:\s*normal;/);
     expect(lastPhoneComponents).toMatch(/\.dt__table \.btn,[\s\S]*white-space:\s*nowrap;/);
+
+    const runRowMediaPos = modulesCss.indexOf('@media (max-width: 980px)');
+    expect(runRowMediaPos).toBeGreaterThan(lastBaseRuleIndex(modulesCss, /^\.run-row__head\s*\{/gm));
+    expect(runRowMediaPos).toBeGreaterThan(lastBaseRuleIndex(modulesCss, /^\.run-row__id\s*\{/gm));
+    expect(runRowMediaPos).toBeGreaterThan(lastBaseRuleIndex(modulesCss, /^\.run-row__driver\s*\{/gm));
+
+    const mapMediaPos = modulesCss.indexOf(
+      '@media (max-width: 980px)',
+      lastBaseRuleIndex(modulesCss, /^\.tracking-map__attribution\s*\{/gm),
+    );
+    expect(mapMediaPos).toBeGreaterThan(lastBaseRuleIndex(modulesCss, /^\.tracking-map-layout\s*\{/gm));
+    expect(mapMediaPos).toBeGreaterThan(lastBaseRuleIndex(modulesCss, /^\.map-canvas\s*\{/gm));
 
     const activityBasePos = lastBaseRuleIndex(modulesCss, /^\.activity-row\s*\{/gm);
     const activityPhonePos = modulesCss.indexOf('@media (max-width: 720px)', activityBasePos);
