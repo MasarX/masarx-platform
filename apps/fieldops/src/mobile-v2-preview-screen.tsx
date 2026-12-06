@@ -2508,14 +2508,14 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // it stays a preview no-op toast.
   const handleManualSync = React.useCallback((): void => {
     if (props.onManualSync !== undefined) {
-      setToast({ id: `sync-${Date.now()}`, message: "Syncing queued writes…", kind: "info" });
+      setToast({ id: `sync-${Date.now()}`, message: strings.outbox.syncingToast, kind: "info" });
       void Promise.resolve(props.onManualSync()).catch(() => {
-        setToast({ id: `sync-err-${Date.now()}`, message: "Sync failed — will retry", kind: "danger" });
+        setToast({ id: `sync-err-${Date.now()}`, message: strings.outbox.syncFailedToast, kind: "danger" });
       });
       return;
     }
-    setToast({ id: `sync-${Date.now()}`, message: "Manual sync triggered", kind: "info" });
-  }, [props]);
+    setToast({ id: `sync-${Date.now()}`, message: strings.outbox.manualSyncTriggeredToast, kind: "info" });
+  }, [props, strings]);
 
   // E12: POD proof writes target a real `route_stops` UUID — the
   // persisted key is `activeStopId`, which onTaskPress sets to the
@@ -4380,7 +4380,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                                           : activeTabId === "mobile-trip-nav"
                                             ? (liveTrips.find((tr) => tr.id === activeTripId)?.dest.name ?? "Live nav")
                                             : activeTabId === "mobile-outbox"
-                                              ? "Outbox"
+                                              ? strings.outbox.title
                                               : activeTabId === "mobile-more"
                                               ? "More"
                                               // F1: loader / rider / supervisor home tabs.
@@ -4511,7 +4511,13 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                                     : activeTabId === "mobile-outbox"
                                       ? deviceStateUnknown
                                         ? strings.liveReads.deviceStateUnknown
-                                        : `${outboxEntries.length > 0 ? `${outboxEntries.length} active` : `${queueCount} queued`} · ${online ? "online" : "offline"}`
+                                        : strings.outbox.subtitle
+                                            .replace("{summary}", () =>
+                                              outboxEntries.length > 0
+                                                ? strings.outbox.activeCount.replace("{count}", () => formatMobileV2Number(outboxEntries.length, ctx.locale))
+                                                : strings.outbox.queuedCount.replace("{count}", () => formatMobileV2Number(queueCount, ctx.locale)),
+                                            )
+                                            .replace("{connectivity}", () => strings.outbox.connectivity[syncQueueConnectivity])
                                       : activeTabId === "mobile-more"
                                       ? "Settings · support tools"
                                       // F1: loader / rider / supervisor home subtitles.
@@ -4839,6 +4845,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         ) : activeTabId === "mobile-outbox" ? (
           <MobileV2SyncQueueScreen
             theme={ctx.theme}
+            locale={ctx.locale}
+            timeZone={props.timeZone}
             queue={syncQueueEntries}
             connectivity={syncQueueConnectivity}
             lastSyncMs={props.lastSyncMs ?? (isShowcase ? MOBILE_V2_PREVIEW_SYNC_QUEUE.lastSyncMs : null)}
