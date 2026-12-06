@@ -1,0 +1,57 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+// #1329 (WCAG 2.2 AA 1.4.10 Reflow): shell, shared components and multi-pane module layouts
+// shrink cleanly to 320px without page-level horizontal scroll or viewport text clipping.
+// Rendered browser conformance is verified in tests/a11y/core-screens.conformance.a11y.spec.ts.
+const TEST_DIR = dirname(fileURLToPath(import.meta.url));
+const shellCss = readFileSync(resolve(TEST_DIR, '../styles/shell.css'), 'utf8');
+const componentsCss = readFileSync(resolve(TEST_DIR, '../styles/components.css'), 'utf8');
+const modulesCss = readFileSync(resolve(TEST_DIR, '../styles/modules.css'), 'utf8');
+const trackingMapTsx = readFileSync(resolve(TEST_DIR, '../modules/operate/tracking-map.tsx'), 'utf8');
+
+const phoneShell = shellCss.slice(shellCss.indexOf('@media (max-width: 720px)'));
+const compactKpi = componentsCss.slice(componentsCss.indexOf('@media (max-width: 480px)'));
+const stackedModules = modulesCss.slice(modulesCss.indexOf('@media (max-width: 980px)'));
+const phoneModules = modulesCss.slice(modulesCss.indexOf('@media (max-width: 720px)'));
+
+describe('Console V2 WCAG 1.4.10 reflow-320 layout contracts (#1329)', () => {
+  it('uses minmax(0, 1fr) for the shell main column and avoids 100vw overflow', () => {
+    expect(shellCss).toMatch(/grid-template-columns:\s*var\(--sidenav-w-rail\)\s+minmax\(0,\s*1fr\);/);
+    expect(shellCss).not.toMatch(/width:\s*100vw;/);
+    expect(phoneShell).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    expect(phoneShell).toMatch(/grid-template-rows:\s*minmax\(var\(--topbar-h\),\s*auto\)/);
+  });
+
+  it('reflows topbar, breadcrumbs, search trigger and statusbar cleanly at phone width', () => {
+    expect(phoneShell).toMatch(/\.topbar\s*\{[^}]*flex-wrap:\s*wrap;/);
+    expect(phoneShell).toMatch(/\.topbar__crumbs\s*\{[^}]*flex-wrap:\s*wrap;[^}]*overflow:\s*visible;/);
+    expect(phoneShell).toMatch(/\.cmd-trigger\s*\{[^}]*min-width:\s*0;/);
+    expect(phoneShell).toMatch(/\.statusbar\s*\{[^}]*flex-wrap:\s*wrap;[^}]*overflow:\s*visible;/);
+    expect(phoneShell).toMatch(/\.status-evidence\s*\{[^}]*min-width:\s*0;/);
+  });
+
+  it('constrains page containers, KPI strips and horizontal table wrappers', () => {
+    expect(componentsCss).toMatch(/\.page\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/);
+    expect(componentsCss).toMatch(/\.dt-wrap\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/);
+    expect(componentsCss).toMatch(/\.dt\s*\{[^}]*overflow:\s*auto;[^}]*min-width:\s*0;/);
+    expect(compactKpi).toMatch(/\.kpi-strip\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+  });
+
+  it('stacks dispatch three-pane, tracking map split and dashboard grid at narrow viewports', () => {
+    expect(modulesCss).toMatch(/\.three-pane\s*\{[^}]*460px\s+minmax\(0,\s*1fr\)\s+380px;/);
+    expect(modulesCss).toMatch(/\.run-row__head\s*\{[^}]*flex-wrap:\s*wrap;/);
+    expect(modulesCss).toMatch(/\.tracking-map-layout\s*\{[^}]*minmax\(0,\s*1fr\)\s+380px;/);
+    expect(stackedModules).toMatch(/\.three-pane\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    expect(stackedModules).toMatch(
+      /\.tracking-map-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
+    );
+    expect(modulesCss).toMatch(/\.dash-grid\s*\{[^}]*repeat\(12,\s*minmax\(0,\s*1fr\)\);/);
+    expect(phoneModules).toMatch(/\.dash-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    expect(trackingMapTsx).toContain('className="tracking-map-layout"');
+    expect(trackingMapTsx).toContain('className="tracking-map-sidebar"');
+    expect(trackingMapTsx).not.toMatch(/gridTemplateColumns:\s*'1fr 380px'/);
+  });
+});

@@ -124,7 +124,7 @@ describe('AppShell at phone width', () => {
   it('collapses the shell to one column and shows the sidenav only as a drawer', () => {
     const css = readFileSync(resolve(TEST_DIR, '../styles/shell.css'), 'utf8');
     const phone = css.slice(css.indexOf('@media (max-width: 720px)'));
-    expect(phone).toMatch(/grid-template-columns:\s*1fr;/);
+    expect(phone).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
     expect(phone).toMatch(/\.app-shell \.sidenav \{ display: none; \}/);
     expect(phone).toMatch(/\.app-shell\[data-nav-pinned="true"\] \.sidenav \{[^}]*position: fixed;[^}]*inset-inline-start: 0;/);
     expect(phone).toMatch(/\.topbar \.topbar__nav-toggle \{ display: inline-flex; \}/);
