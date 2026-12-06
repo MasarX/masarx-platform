@@ -146,7 +146,6 @@ describe("MobileV2StopScreen closed/failed stop UI (#1775)", () => {
   ] as const)(
     "failed stop shows outcome panel, localized reason and org-timezone time without open proof/scan prompts in %s",
     (locale, strings, dir, expectedClock, expectArabicDigits) => {
-      Platform.OS = "ios";
       const stop = buildStop({
         closeout: {
           state: "failed",
@@ -158,6 +157,7 @@ describe("MobileV2StopScreen closed/failed stop UI (#1775)", () => {
       const view = renderStop(locale, stop);
 
       expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
+      expect(document.documentElement.dir).toBe(dir);
 
       const panel = screen.getByTestId("mobile-v2-stop-closeout-panel");
       expect(within(panel).getByText(strings.stop.deliveryFailed)).toBeTruthy();
@@ -176,9 +176,6 @@ describe("MobileV2StopScreen closed/failed stop UI (#1775)", () => {
       const statusNode = screen.getByTestId("mobile-v2-stop-closeout-status");
       expect(statusNode.getAttribute("role")).toBe("status");
       expect(statusNode.getAttribute("aria-live")).toBe("polite");
-      expect(announce).toHaveBeenCalledTimes(1);
-      expect(announce.mock.calls[0][0]).toContain(strings.stop.deliveryFailed);
-      expect(announce.mock.calls[0][0]).toContain(strings.pod.reasonRecipientUnavailable);
 
       // Open-work proof & scan prompts must not appear on a closed stop.
       expect(screen.queryByText(strings.stop.requiredProof)).toBeNull();
@@ -207,6 +204,46 @@ describe("MobileV2StopScreen closed/failed stop UI (#1775)", () => {
         const english = visibleTextAndLabels().filter((text) => /[A-Za-z]{2,}/.test(text));
         expect(english).toEqual([]);
       }
+    },
+  );
+
+  test.each([
+    ["en-SA", EN_STRINGS],
+    ["ar-SA", AR_STRINGS],
+  ] as const)(
+    "announces the closed-stop outcome once on iOS and does not repeat on unchanged rerender (%s)",
+    (locale, strings) => {
+      Platform.OS = "ios";
+      const stop = buildStop({
+        closeout: {
+          state: "failed",
+          reason_code: "recipient_unavailable",
+          closed_at: CLOSED_AT,
+          allowed_actions: [],
+        },
+      });
+      const view = renderStop(locale, stop);
+      expect(announce).toHaveBeenCalledTimes(1);
+      expect(announce.mock.calls[0][0]).toContain(strings.stop.deliveryFailed);
+      expect(announce.mock.calls[0][0]).toContain(strings.pod.reasonRecipientUnavailable);
+
+      view.rerender(
+        React.createElement(MobileV2ThemeProvider, {
+          storage,
+          initialPrefs: {
+            ...MOBILE_V2_DEFAULT_DISPLAY_PREFS,
+            locale,
+            direction: localeDirectionDefault(locale),
+          },
+          children: React.createElement(MobileV2StopScreen, {
+            theme,
+            locale,
+            timeZone: TIME_ZONE,
+            stop,
+          }),
+        }),
+      );
+      expect(announce).toHaveBeenCalledTimes(1);
     },
   );
 

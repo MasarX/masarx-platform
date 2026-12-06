@@ -135,18 +135,8 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
   };
 
-  return (
-    <Pressable
-      onPress={isVisuallyDisabled ? undefined : props.onPress}
-      disabled={isDisabled}
-      accessibilityRole="button"
-      accessibilityLabel={props.accessibilityLabel}
-      accessibilityHint={props.accessibilityHint}
-      accessibilityState={{ disabled: isVisuallyDisabled }}
-      {...(props.describedById !== undefined ? ({ "aria-describedby": props.describedById } as object) : {})}
-      testID={props.testID}
-      style={[containerStyle, props.style]}
-    >
+  const content = (
+    <>
       {props.icon !== undefined ? (
         <FxIcon name={props.icon} size={geom.iconSize} color={colors.foreground} />
       ) : null}
@@ -154,6 +144,47 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
       {props.iconRight !== undefined ? (
         <FxIcon name={props.iconRight} size={geom.iconSize} color={colors.foreground} />
       ) : null}
+    </>
+  );
+
+  // react-native-web's Pressable maps `disabled={false}` to `aria-disabled={false}`
+  // (overriding accessibilityState.disabled) and strips tabIndex when `disabled={true}`.
+  // Render a focusable button-role View for temporarily unavailable allowed actions so
+  // keyboard users can focus it and hear aria-disabled + aria-describedby.
+  if (isAriaDisabled && !isDisabled) {
+    return (
+      <View
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={props.accessibilityLabel}
+        accessibilityHint={props.accessibilityHint}
+        accessibilityState={{ disabled: true }}
+        {...({
+          "aria-disabled": true,
+          tabIndex: 0,
+          ...(props.describedById !== undefined ? { "aria-describedby": props.describedById } : {}),
+        } as object)}
+        testID={props.testID}
+        style={[containerStyle, props.style]}
+      >
+        {content}
+      </View>
+    );
+  }
+
+  return (
+    <Pressable
+      onPress={isDisabled ? undefined : props.onPress}
+      disabled={isDisabled}
+      accessibilityRole="button"
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityHint={props.accessibilityHint}
+      accessibilityState={{ disabled: isDisabled }}
+      {...(props.describedById !== undefined ? ({ "aria-describedby": props.describedById } as object) : {})}
+      testID={props.testID}
+      style={[containerStyle, props.style]}
+    >
+      {content}
     </Pressable>
   );
 }
