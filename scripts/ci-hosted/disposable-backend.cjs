@@ -69,6 +69,7 @@ function disposableAuthConfig(workdir, jwtSecret) {
   ];
   if (!callback) return auth;
 
+  auth.push('additional_redirect_urls = ' + JSON.stringify([callback.href]));
   const templatePath = 'supabase/templates/recovery.html';
   const template = fs.readFileSync(templatePath, 'utf8');
   const marker = '{{ $ciInviteCallback := "" }}';
