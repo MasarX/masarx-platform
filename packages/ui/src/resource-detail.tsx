@@ -256,6 +256,8 @@ function buildDetailSections(
       const textValue = formatResourceValue(value, {
         renderType: column?.renderType ?? (inferredLookup ? "lookup" : null),
         formatOptions: column?.formatOptions ?? null,
+        locale,
+        fieldKey: key,
       });
       const isIdKey = key === "id" || key.endsWith("_id");
       const isUuidLiteralValue =
