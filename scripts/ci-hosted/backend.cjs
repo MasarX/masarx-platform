@@ -13,7 +13,7 @@ const { captureDatabaseLog, captureIntegrationEdge, captureLabelRenderLogs, inte
   isHostedPgtap, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
 const { shardFiles, shardEnvironment, shardResults, hostedBatches, pgtapDeadline } = require('./pgtap.cjs');
 const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardFiles, integrationCoverage,
-  exceptionFile, restoreIntegrationDatabase, runIntegration } = require('./integration.cjs');
+  exceptionFile, restoreIntegrationDatabase, runIntegration, hostedQaShard, runHostedQa } = require('./integration.cjs');
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 const { rollbackDir, containerDir, rollbackBatches, runRollbackSuite } = require('./rollback.cjs');
 const { migrationDigest, writeManifest, verifyReplayArtifact, exportReplayVolume, restoreReplayVolume,
@@ -968,12 +968,16 @@ async function qualify(diagnostic) {
           return milliseconds;
         };
         const integrationAdmin = (...commands) => stackAdminFor('postgres', Math.min(15000, remaining()), ...commands);
+        await timed('integration-database-activate', () => activateIntegrationDatabase(templateAdmin, integrationOid));
+        await integrationAdmin("NOTIFY pgrst, 'reload schema'");
+        // Run smoke against the replayed inventory before enabling background jobs.
+        if (Number(shard.split('/')[0]) === hostedQaShard) {
+          await timed('edge-smoke-and-qa-cases', () => runHostedQa(env, withDatabase, checked, remaining));
+        }
         summary.integrationDatabase = await timed('integration-database-restore', async () => {
-          await activateIntegrationDatabase(templateAdmin, integrationOid);
           const settings = await restoreIntegrationDatabase(integrationAdmin);
           return { ...settings, origin: 'pristine-migrated-snapshot' };
         });
-        await integrationAdmin("NOTIFY pgrst, 'reload schema'");
         await timed(`integration:${shard}`, async () => {
           const chosen = integrationShardFiles(shard);
           const files = await runIntegration(chosen, { ...env, LABEL_RENDER_FAILURE_FILE: labelRenderFailureFile },

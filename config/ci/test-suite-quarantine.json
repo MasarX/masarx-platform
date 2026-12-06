@@ -47,14 +47,5 @@
     "owner": "MasarX Design",
     "reason": "Visual baseline comparison requires an audited fixture, browser and reference-image setup. The regeneration workflow is opt-in and has separate prerequisites (#683).",
     "expires": "2026-12-18"
-  },
-  {
-    "match": [
-      "package.json#test:edge-smoke*",
-      "package.json#test:qa:cases*"
-    ],
-    "owner": "MasarX QA",
-    "reason": "These entry points require deployed Edge functions, service credentials and isolated QA case fixtures (#686).",
-    "expires": "2026-12-15"
   }
 ]
