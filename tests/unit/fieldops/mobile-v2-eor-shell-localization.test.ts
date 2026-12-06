@@ -370,6 +370,7 @@ describe("FieldOps EOR checklist row localization (#1964)", () => {
     const tree = MobileV2EorScreen({
       theme: MOBILE_V2_THEMES.light,
       locale,
+      timeZone: null,
       summary: { delivered: 19, total: 24, failed: 2 },
       checklist: rpcChecklist,
       checked: new Set<string>(),
@@ -434,6 +435,7 @@ describe("FieldOps EOR checklist row localization (#1964)", () => {
     const tree = MobileV2EorScreen({
       theme: MOBILE_V2_THEMES.light,
       locale,
+      timeZone: null,
       currency: "SAR",
       summary: MOBILE_V2_PREVIEW_EOR.summary,
       checklist: MOBILE_V2_PREVIEW_EOR.checklist,
@@ -454,6 +456,7 @@ describe("FieldOps EOR checklist row localization (#1964)", () => {
     const tree = MobileV2EorScreen({
       theme: MOBILE_V2_THEMES.light,
       locale: "ar-SA",
+      timeZone: null,
       summary: { delivered: 9, total: 10, failed: 1 },
       checklist: [
         { id: "parcels", icon: "package", label: "Returned undelivered parcels", sub: "1 parcels in vehicle" },

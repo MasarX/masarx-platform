@@ -101,9 +101,9 @@ test.each([
   ["ar-SA", "١٬٢٣٤"],
   ["ar-AE", "1,234"],
 ])("the ledger and End of Route show the same digits for app locale %s", (locale, digits) => {
-  const ledger = render(React.createElement(MobileV2CodLedgerScreen, { theme, locale, collected: 1234, expected: 0, stops: [] }));
+  const ledger = render(React.createElement(MobileV2CodLedgerScreen, { theme, locale, timeZone: null, collected: 1234, expected: 0, stops: [] }));
   const eor = render(React.createElement(MobileV2EorScreen, {
-    theme, locale, summary, checklist: [], checked: new Set<string>(), onToggle: () => {},
+    theme, locale, timeZone: null, summary, checklist: [], checked: new Set<string>(), onToggle: () => {},
     lastRecon: { decisionLogId: "test-recon", state: "clean", submittedAt: null, parcelsCount: 1234, mismatchCount: 0,
       cashDeclared: 0, cashCounted: 0, cashVariance: 0, walletStatus: "synced" },
   }));
@@ -113,7 +113,7 @@ test.each([
 
 test("the Arabic ledger card and reconciliation show catalog text and an ungrouped stop number", () => {
   const ledger = render(React.createElement(MobileV2CodLedgerScreen, {
-    theme, locale: "ar", collected: 0, expected: 0,
+    theme, locale: "ar", timeZone: null, collected: 0, expected: 0,
     stops: [{ id: "S-1", seq: 1234, customer: "Sample", amount: 5, state: "paid" as const }],
     lastHandoff: { decisionLogId: "test-handoff", state: "balanced", submittedAt: null, currency: "SAR", actualSar: 5, expectedSar: 5, varianceSar: 0 },
   }));
@@ -129,14 +129,14 @@ test("the Arabic ledger card and reconciliation show catalog text and an ungroup
   expect(ledger.container.innerHTML).not.toContain("Hand over");
 
   const unknown = render(React.createElement(MobileV2CodLedgerScreen, {
-    theme, locale: "ar", collected: 0, expected: 0, stops: [],
+    theme, locale: "ar", timeZone: null, collected: 0, expected: 0, stops: [],
     lastHandoff: { decisionLogId: "test-handoff", state: "requested", submittedAt: null, currency: "SAR", actualSar: 5, expectedSar: 5, varianceSar: 0 },
   }));
   expect(unknown.container.textContent).toContain("تم الحفظ");
   expect(unknown.container.textContent).not.toContain("Requested");
 
   const eor = render(React.createElement(MobileV2EorScreen, {
-    theme, locale: "ar", summary, checklist: [], checked: new Set<string>(), onToggle: () => {},
+    theme, locale: "ar", timeZone: null, summary, checklist: [], checked: new Set<string>(), onToggle: () => {},
     lastRecon: { decisionLogId: "test-recon", state: "with_variances", submittedAt: null, parcelsCount: 1, mismatchCount: 0,
       cashDeclared: 0, cashCounted: 0, cashVariance: 0, walletStatus: "synced" },
   }));
@@ -148,7 +148,7 @@ test("the Arabic ledger card and reconciliation show catalog text and an ungroup
 
 test("an English stop number is not grouped", () => {
   const ledger = render(React.createElement(MobileV2CodLedgerScreen, {
-    theme, locale: "en", collected: 0, expected: 0,
+    theme, locale: "en", timeZone: null, collected: 0, expected: 0,
     stops: [{ id: "S-1", seq: 1234, customer: "Sample", amount: 5, state: "pending" as const }],
   }));
   expect(ledger.container.textContent).toContain("S-1 · stop 1234");

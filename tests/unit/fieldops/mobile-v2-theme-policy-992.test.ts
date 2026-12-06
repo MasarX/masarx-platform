@@ -90,6 +90,7 @@ function displayOptions(ctx: ThemeContext): MobileV2ThemeKey[] {
   const tree = MobileV2MoreScreen({
     theme: ctx.theme,
     locale: "en",
+    timeZone: null,
     activeThemeKey: ctx.themeKey,
     // The binding the V2 shell uses (pinned below).
     availableThemeKeys: ctx.availableThemeKeys ?? MOBILE_V2_THEME_KEYS,
