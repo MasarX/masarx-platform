@@ -1008,15 +1008,15 @@ async function main() {
       runner = require('../tests/run-pgtap-cloud.js');
     } finally { Module._load = originalLoad; }
     for (const [status, combined] of [[3, 'NOTICE: synthetic\nERROR: synthetic SQL error'], [0, '1..1\nnot ok 1 - synthetic assertion']]) {
-      assert.throws(() => runner.runPsqlWithCandidateFallback([{ name: 'synthetic', dsn: testEnv.DATABASE_URL }], [], 'one.sql', {
+      assert.throws(() => runner.runPsqlForCandidate({ name: 'synthetic', dsn: testEnv.DATABASE_URL }, [], 'one.sql', {
         runPsqlCaptureFn: () => ({ status, combined }),
       }), error => error.message.includes(combined.split('\n')[1]));
     }
     const acceptedOutput = `1..1\nnot ok 1 - ${exception.assertion}\n# Looks like you failed 1 test of 1`;
     const options = { runPsqlCaptureFn: () => ({ status: 0, combined: acceptedOutput }),
       assessResult: result => assessFile(exception.file, result, [exception], '2026-11-17') };
-    assert.equal(runner.runPsqlWithCandidateFallback([{ name: 'synthetic', dsn: testEnv.DATABASE_URL }], [], exception.file, options).assessment.accepted.length, 1);
-    assert.throws(() => runner.runPsqlWithCandidateFallback([{ name: 'synthetic', dsn: testEnv.DATABASE_URL }], [], exception.file,
+    assert.equal(runner.runPsqlForCandidate({ name: 'synthetic', dsn: testEnv.DATABASE_URL }, [], exception.file, options).accepted.length, 1);
+    assert.throws(() => runner.runPsqlForCandidate({ name: 'synthetic', dsn: testEnv.DATABASE_URL }, [], exception.file,
       { ...options, runPsqlCaptureFn: () => ({ status: 3, combined: `${acceptedOutput}\nERROR: synthetic abort` }) }), /ERROR: synthetic abort/);
     const adversarial = '/images/a'.repeat(100000) + '/json';
     const parseStart = performance.now();
