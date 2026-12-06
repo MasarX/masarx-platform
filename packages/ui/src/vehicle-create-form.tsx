@@ -1,9 +1,19 @@
 "use client";
 
 import * as React from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "./button";
+import { ErrorState } from "./error-state";
 import { createUiTranslator } from "./i18n";
 import { JsonSchemaForm } from "./json-schema-form";
+
+export function VehicleCreateReadError({ message }: { message: string }) {
+  const router = useRouter();
+  const handleRetry = React.useCallback(() => {
+    router.refresh();
+  }, [router]);
+  return <ErrorState title={message} onAction={handleRetry} variant="page" />;
+}
 
 type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue =>

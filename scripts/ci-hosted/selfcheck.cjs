@@ -329,6 +329,10 @@ for (const file of ['.github/actions/ci-pgtap-images/action.yml', 'tests/fixture
   assert.deepEqual(affected([file]), allLightChecks, file);
   assert.deepEqual(select([file], 'merge_group'), select(), file);
 }
+const webhookSigningFixture = 'tests/fixtures/builders/webhook.js';
+assert.deepEqual(affected([webhookSigningFixture]), []);
+assert.deepEqual(select([webhookSigningFixture], 'merge_group'), select());
+assert.ok(resolveImpactSelectionForPaths(impactRegistry, [webhookSigningFixture]).selectedSuites.includes('integration'));
 for (const file of [
   'tests/integration/edge/api-caller-native-jwt.test.js',
   'tests/integration/fieldops/fieldops-driver-go-live.test.js',
