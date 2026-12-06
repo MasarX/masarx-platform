@@ -460,6 +460,15 @@ export interface MobileV2RpcContext {
    */
   readonly readSyncPolicy?: MobileV2ReadSyncPolicy;
   /**
+   * #991: optional observer invoked after an outbox entry replays and succeeds
+   * so incident receipts persist server-accepted readbacks on both automatic
+   * reconnect drains and manual syncs.
+   */
+  readonly onOutboxEntrySucceeded?: (
+    entry: MobileV2OutboxEntryView,
+    result: unknown,
+  ) => Promise<void>;
+  /**
    * #1030: the device store that keeps the last good lookup lists, so a
    * proof opened offline still offers the handover modes. The native shell
    * wires the app's cache store; preview and gallery omit it.
@@ -1033,7 +1042,9 @@ export function useMobileV2OutboxDrainer(params: {
   const ctx = useMobileV2Rpc();
   const queryClient = useQueryClient();
   const outbox = params.outbox;
-  const onSucceeded = params.onSucceeded;
+  const effectiveOnSucceeded = params.onSucceeded ?? ctx.onOutboxEntrySucceeded;
+  const onSucceededRef = React.useRef(effectiveOnSucceeded);
+  onSucceededRef.current = effectiveOnSucceeded;
   const tickMs = params.tickMs ?? 30_000;
   const readSyncPolicy = params.readSyncPolicy ?? ctx.readSyncPolicy;
   const onlineRef = React.useRef<boolean | undefined>(params.online);
@@ -1056,7 +1067,7 @@ export function useMobileV2OutboxDrainer(params: {
           supabase: ctx.supabase,
           outbox,
           attestRpc: ctx.attestRpc,
-          onSucceeded,
+          onSucceeded: onSucceededRef.current,
           trigger,
           readSyncPolicy,
         });
@@ -1100,7 +1111,7 @@ export function useMobileV2OutboxDrainer(params: {
       clearInterval(interval);
       eventTarget?.removeEventListener?.("online", onlineHandler);
     };
-  }, [outbox, onSucceeded, ctx.supabase, ctx.attestRpc, readSyncPolicy, queryClient, tickMs]);
+  }, [outbox, ctx.supabase, ctx.attestRpc, readSyncPolicy, queryClient, tickMs]);
 
   const prevOnlineRef = React.useRef<boolean | undefined>(params.online);
   React.useEffect(() => {

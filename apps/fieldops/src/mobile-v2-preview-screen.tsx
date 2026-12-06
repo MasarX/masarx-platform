@@ -508,7 +508,6 @@ import {
   type MobileV2OnboardingPreShiftReadback,
   type MobileV2OnboardingVehiclePhotosReadback,
   type MobileV2OutboxDrainBundle,
-  type MobileV2OutboxEntryView,
   type MobileV2OutboxDrainResult,
   type MobileV2ReadSyncPolicy,
   type MobileV2Role,
@@ -8330,7 +8329,6 @@ function MobileV2NativeShellBody(props: {
   readonly onActiveRoleChange: (role: MobileV2Role) => void;
   readonly localStores: MobileV2LocalStores;
   readonly incidentCacheStore: KeyValueStore | null;
-  readonly onOutboxEntrySucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void>;
 }): React.ReactElement {
   const rpcCtx = useMobileV2Rpc();
   const queryClient = useQueryClient();
@@ -8453,11 +8451,7 @@ function MobileV2NativeShellBody(props: {
     [networkState, queueCountQuery.data, syncing],
   );
 
-  useMobileV2OutboxDrainer({
-    outbox,
-    online: connectivity.online,
-    onSucceeded: props.onOutboxEntrySucceeded,
-  });
+  useMobileV2OutboxDrainer({ outbox, online: connectivity.online });
 
   const pushDeviceEligible = isMobilePushDeviceEligible({
     platform: Platform.OS,
@@ -8705,7 +8699,7 @@ function MobileV2NativeShellBody(props: {
         force: true,
         trigger: "manual",
         attestRpc: rpcCtx.attestRpc,
-        onSucceeded: props.onOutboxEntrySucceeded,
+        onSucceeded: rpcCtx.onOutboxEntrySucceeded,
         readSyncPolicy: rpcCtx.readSyncPolicy,
       });
       if (result.skippedByPolicy === true) return result;
@@ -8717,7 +8711,7 @@ function MobileV2NativeShellBody(props: {
       void queueCountQuery.refetch();
       void outboxRowsQuery.refetch();
     }
-  }, [outbox, props.onOutboxEntrySucceeded, rpcCtx.supabase, rpcCtx.attestRpc, rpcCtx.readSyncPolicy, queryClient, queueCountQuery, outboxRowsQuery]);
+  }, [outbox, rpcCtx.onOutboxEntrySucceeded, rpcCtx.supabase, rpcCtx.attestRpc, rpcCtx.readSyncPolicy, queryClient, queueCountQuery, outboxRowsQuery]);
 
   const handleStartDriverShift = React.useCallback((): void => {
     if (shiftMutationInFlightRef.current || activeDriverShift !== null) {
@@ -8969,9 +8963,19 @@ export function MobileV2NativeShell(
       outbox: observableOutbox,
       attestRpc,
       readSyncPolicy,
+      onOutboxEntrySucceeded: incidentOutboxObserver,
       lookupCache: props.lookupCache,
     }),
-    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc, readSyncPolicy, props.lookupCache],
+    [
+      props.supabase,
+      activeRole,
+      props.policyContext,
+      observableOutbox,
+      attestRpc,
+      readSyncPolicy,
+      incidentOutboxObserver,
+      props.lookupCache,
+    ],
   );
   return (
     <SafeAreaProvider style={{ backgroundColor: props.themeTokens?.color.pageBg }}>
@@ -8987,7 +8991,6 @@ export function MobileV2NativeShell(
               onActiveRoleChange={setActiveRole}
               localStores={props.localStores}
               incidentCacheStore={incidentCacheStore}
-              onOutboxEntrySucceeded={incidentOutboxObserver}
             />
           </MobileV2ThemeProvider>
         </MobileV2RpcProvider>

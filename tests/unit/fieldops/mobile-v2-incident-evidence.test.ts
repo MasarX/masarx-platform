@@ -6,6 +6,8 @@
 
 import { dirname } from "node:path";
 import * as React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
 import { createOutbox, type KeyValueStore } from "@masarx/mobile-core";
 
 import { createMemoryOutboxStore } from "../mobile-core/memory-outbox-fixture";
@@ -35,8 +37,10 @@ import {
 } from "../../../apps/fieldops/src/mobile-v2-incident-evidence";
 import { createMobileV2IncidentOutboxObserver } from "../../../apps/fieldops/src/mobile-v2-stop-incident-hook";
 import {
+  MobileV2RpcProvider,
   drainMobileV2Outbox,
   mobileV2IncidentMatchesWrite,
+  useMobileV2OutboxDrainer,
   type MobileV2SupabaseClient,
 } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
@@ -610,6 +614,95 @@ describe("FieldOps V2 stop incident history, multi-report, pending & leave/reope
     expect(verifiedAfterDrain?.[0]?.state).toBe("verified");
     expect(verifiedAfterDrain?.[0]?.proof?.incidentTaskId).toBe(REVIEW_TASK_1);
     expect(verifiedAfterDrain?.[0]?.proof?.artifactIds).toEqual([ARTIFACT_1]);
+  });
+
+  test("useMobileV2OutboxDrainer invokes MobileV2RpcContext.onOutboxEntrySucceeded when params.onSucceeded is omitted", async () => {
+    const cacheStore = createMemoryKv();
+    const outbox = createOutbox({ store: createMemoryOutboxStore() });
+    const proof = makeProof({
+      sourceTaskId: TASK_A_ID,
+      routeStopId: STOP_A_ID,
+      incidentTaskId: REVIEW_TASK_1,
+      incidentTaskStatus: "open",
+      taskEventId: EVENT_1,
+      incidentType: "incident",
+      summary: "Road flooded near dropoff",
+      artifactIds: [ARTIFACT_1],
+    });
+    const apiRpc = jest.fn((name: string) => {
+      const response = Promise.resolve(
+        name === "ui_me_v1"
+          ? { data: { user_id: ACTOR_ID, organization_id: ORG_ID }, error: null }
+          : name === MOBILE_V2_INCIDENT_REPORT_RPC || name === MOBILE_V2_INCIDENT_READBACK_RPC
+            ? { data: proof, error: null }
+            : { data: null, error: null },
+      );
+      return Object.assign(response, { abortSignal: () => response });
+    });
+    const supabase = {
+      auth: { getUser: jest.fn(async () => ({ data: { user: { id: ACTOR_ID } }, error: null })) },
+      schema: () => ({ rpc: apiRpc }),
+    } as unknown as MobileV2SupabaseClient;
+
+    await submitMobileV2RouteStopIncident({
+      supabase,
+      outbox,
+      cacheStore,
+      online: false,
+      scope: SCOPE,
+      sourceTaskId: TASK_A_ID,
+      routeStopId: STOP_A_ID,
+      incidentType: "incident",
+      summary: "Road flooded near dropoff",
+      artifactIds: [ARTIFACT_1],
+      queueId: "queue-context-observer-1",
+      readScope: async () => SCOPE,
+    });
+
+    const observer = createMobileV2IncidentOutboxObserver(cacheStore, supabase);
+    expect(observer).toBeDefined();
+    const onOutboxEntrySucceeded = jest.fn(observer!);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { readonly children: React.ReactNode }) =>
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(MobileV2RpcProvider, {
+          value: {
+            supabase,
+            activeRole: "driver",
+            policyContext: {},
+            outbox,
+            onOutboxEntrySucceeded,
+          },
+          children,
+        }),
+      );
+
+    const { unmount } = renderHook(
+      () => useMobileV2OutboxDrainer({ outbox, online: true, tickMs: 60_000 }),
+      { wrapper },
+    );
+    try {
+      await waitFor(() => expect(onOutboxEntrySucceeded).toHaveBeenCalledTimes(1));
+      await waitFor(async () => {
+        const verified = await readMobileV2StopIncidentHistory({
+          supabase,
+          cacheStore,
+          online: true,
+          actor: SCOPE.actor,
+          scope: SCOPE.scope,
+          sourceTaskId: TASK_A_ID,
+          routeStopId: STOP_A_ID,
+          readScope: async () => SCOPE,
+        });
+        expect(verified?.[0]?.state).toBe("verified");
+        expect(verified?.[0]?.proof?.incidentTaskId).toBe(REVIEW_TASK_1);
+      });
+    } finally {
+      unmount();
+      queryClient.clear();
+    }
   });
 
   test("removes unqueued draft on non-retryable server refusal and fails closed when scope authority changes", async () => {
