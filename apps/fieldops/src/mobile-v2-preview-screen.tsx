@@ -514,6 +514,7 @@ import {
   resolveMobileV2IncidentTypesState,
   type MobileV2IncidentType,
 } from "./mobile-v2-sheet-incident";
+import { MobileV2IncidentCameraCapture } from "./mobile-v2-incident-camera";
 import {
   MOBILE_V2_INCIDENT_EVIDENCE_MAX_ITEMS,
   resolveMobileV2IncidentCacheStore,
@@ -7396,7 +7397,20 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         )}
         selectedTypeId={incidentTypeId}
         photoCaptured={incidentPhoto || incidentEvidenceArtifacts.length > 0}
-        requireCameraCapture={!isShowcase}
+        photoCaptureElement={
+          !isShowcase ? (
+            <MobileV2IncidentCameraCapture
+              theme={ctx.theme}
+              copy={strings.incident}
+              direction={ctx.direction}
+              photoCaptured={incidentPhoto || incidentEvidenceArtifacts.length > 0}
+              canAddMore={incidentEvidenceArtifacts.length < MOBILE_V2_INCIDENT_EVIDENCE_MAX_ITEMS}
+              busy={submitIncidentMutation.isPending || incidentReadbackPending || incidentCaptureBusy}
+              captureError={incidentCaptureError}
+              onCapture={handleIncidentPhotoCapture}
+            />
+          ) : undefined
+        }
         captureBusy={incidentCaptureBusy}
         captureError={incidentCaptureError}
         evidenceArtifacts={incidentEvidenceArtifacts}
@@ -8239,7 +8253,7 @@ export type SupabaseLikeClient = NonNullable<
 
 function MobileV2OutboxDrainerMount(props: {
   readonly outbox: MobileV2OutboxDrainBundle | undefined;
-  readonly onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void> | void;
+  readonly onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void>;
 }): null {
   useMobileV2OutboxDrainer({ outbox: props.outbox, onSucceeded: props.onSucceeded });
   return null;
@@ -8264,7 +8278,7 @@ function MobileV2NativeShellBody(props: {
   readonly onActiveRoleChange: (role: MobileV2Role) => void;
   readonly localStores: MobileV2LocalStores;
   readonly incidentCacheStore: KeyValueStore | null;
-  readonly onOutboxEntrySucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void> | void;
+  readonly onOutboxEntrySucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void>;
 }): React.ReactElement {
   const rpcCtx = useMobileV2Rpc();
   const queryClient = useQueryClient();

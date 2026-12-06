@@ -153,10 +153,6 @@ beforeAll(() => {
     // Hoisted dependency is already covered by the module-name mock.
   }
   jest.doMock("../../../apps/fieldops/src/mobile-v2-icon", () => ({ FxIcon: () => null }));
-  jest.doMock(require.resolve("expo-camera", { paths: [fieldopsDir] }), () => ({
-    CameraView: "CameraView",
-    useCameraPermissions: () => [{ granted: true }, jest.fn()],
-  }));
 });
 
 beforeEach(async () => {
@@ -513,21 +509,24 @@ describe("FieldOps V2 stop incident history, multi-report, pending & leave/reope
       artifactIds: [ARTIFACT_1],
     });
 
-    const apiRpc = jest.fn(async (name: string) => {
-      if (name === "ui_me_v1") {
-        return {
-          data: {
-            user: { id: ACTOR_ID },
-            org: { id: ORG_ID },
-            access_scope: { scope_type: "tenant", scope_id: null },
-          },
-          error: null,
-        };
-      }
-      if (name === MOBILE_V2_INCIDENT_REPORT_RPC || name === MOBILE_V2_INCIDENT_READBACK_RPC) {
-        return { data: proof, error: null };
-      }
-      return { data: null, error: null };
+    const apiRpc = jest.fn((name: string) => {
+      const response = (async () => {
+        if (name === "ui_me_v1") {
+          return {
+            data: {
+              user: { id: ACTOR_ID },
+              org: { id: ORG_ID },
+              access_scope: { scope_type: "tenant", scope_id: null },
+            },
+            error: null,
+          };
+        }
+        if (name === MOBILE_V2_INCIDENT_REPORT_RPC || name === MOBILE_V2_INCIDENT_READBACK_RPC) {
+          return { data: proof, error: null };
+        }
+        return { data: null, error: null };
+      })();
+      return Object.assign(response, { abortSignal: () => response });
     });
     const supabase = {
       auth: { getUser: jest.fn(async () => ({ data: { user: { id: ACTOR_ID } }, error: null })) },

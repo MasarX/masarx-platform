@@ -236,7 +236,7 @@ export async function uploadAndRegisterMobileV2IncidentPhoto(params: {
     extension: params.capture.extension ?? (mimeType.includes("png") ? "png" : "jpg"),
   });
 
-  const storageClient = (params.supabase as unknown as {
+  const storage = (params.supabase as unknown as {
     storage?: {
       from: (bucket: string) => {
         upload: (
@@ -247,10 +247,10 @@ export async function uploadAndRegisterMobileV2IncidentPhoto(params: {
       };
     };
   }).storage;
-  if (storageClient === undefined) {
+  if (storage === undefined) {
     throw new Error("incident_storage_unavailable");
   }
-  const upload = await storageClient
+  const upload = await storage
     .from(MOBILE_V2_INCIDENT_EVIDENCE_BUCKET)
     .upload(storageKey, bytes, { contentType: mimeType, upsert: false });
   if (upload.error !== null && upload.error !== undefined) {
@@ -410,7 +410,7 @@ export function mapRouteStopIncidentLookupToTypes(
         : id === "package_damage"
           ? "alert"
           : "flag";
-    const severityRaw = asNonEmptyText(meta.severity)?.toLowerCase();
+    const severityRaw = asNonEmptyText(meta.severity)?.toLowerCase() ?? null;
     const severity: MobileV2IncidentSeverity =
       severityRaw !== null && SEVERITY_SET.has(severityRaw)
         ? (severityRaw as MobileV2IncidentSeverity)

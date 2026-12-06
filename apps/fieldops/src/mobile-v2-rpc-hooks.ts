@@ -878,7 +878,7 @@ export interface MobileV2OutboxDrainBundle extends MobileV2OutboxHandle {
       limit?: number;
       force?: boolean;
       shouldRetry?: (error: unknown) => boolean;
-      onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void> | void;
+      onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void>;
     },
   ) => Promise<MobileV2OutboxDrainResult>;
   readonly countPending: () => Promise<number>;
@@ -907,7 +907,7 @@ export async function drainMobileV2Outbox(params: {
   readonly force?: boolean;
   /** Re-attests each replayed write: challenges are single-use and short-lived, so queued args never carry one. */
   readonly attestRpc?: MobileV2AttestRpc;
-  readonly onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void> | void;
+  readonly onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void>;
 }): Promise<MobileV2OutboxDrainResult> {
   const { supabase, outbox, limit, force, attestRpc, onSucceeded } = params;
   if (supabase === null) {
@@ -968,7 +968,7 @@ export async function refreshMobileV2QueriesAfterOutboxDrain(params: {
 export function useMobileV2OutboxDrainer(params: {
   readonly outbox?: MobileV2OutboxDrainBundle;
   readonly tickMs?: number;
-  readonly onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void> | void;
+  readonly onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void>;
 }): void {
   const ctx = useMobileV2Rpc();
   const queryClient = useQueryClient();
