@@ -39,6 +39,27 @@ test('checks only dev deployments from main, after every deploy job and the rend
   expect(Object.values(job.steps.at(-1).env)).not.toContain('${{ toJSON(needs) }}');
 });
 
+test('the DEV health job never receives a Supabase management credential', () => {
+  const job = deploy.jobs['dev-health'];
+  const bindings = JSON.stringify({ inheritedEnv: deploy.env, job });
+  expect(bindings.match(/\bSUPABASE_\w*(?:ACCESS|MANAGEMENT)\w*TOKEN\b/i)).toBeNull();
+  expect(bindings).not.toMatch(/toJSON\(\s*secrets\s*\)/i);
+});
+
+test('only the database receipt step binds the preview bypass in the database job', () => {
+  const database = deploy.jobs.database;
+  const producer = database.steps.find(step => step.id === 'database-receipt');
+  const consumer = deploy.jobs['dev-health'].steps.find(step => step.run === 'node scripts/deploy/dev-health.cjs check');
+  const secret = '${{ secrets.DEV_CONSOLE_HEALTH_BYPASS }}';
+  expect(producer.env.DEV_CONSOLE_HEALTH_BYPASS).toBe(secret);
+  expect(consumer.env.DEV_CONSOLE_HEALTH_BYPASS).toBe(secret);
+  expect(JSON.stringify({ env: database.env, steps: database.steps.filter(step => step !== producer) }))
+    .not.toContain('DEV_CONSOLE_HEALTH_BYPASS');
+  expect(producer.if).toContain("env.DEPLOY_ENV == 'dev'");
+  expect(database.outputs.publication).toBe('${{ steps.database-receipt.outputs.publication }}');
+  expect(consumer.env.DATABASE_PUBLICATION).toBe('${{ needs.database.outputs.publication }}');
+});
+
 test('DEV database jobs run in sequence, including when the label probe fails or skips', () => {
   const ordered = ['database', 'label-render-probe', 'console-v2', 'dev-health', 'api-caller-proof', 'signed-in-journeys'];
   for (const [index, job] of ordered.slice(1).entries()) {
@@ -325,6 +346,66 @@ function publicationFixture(surface, publication, key = 'fixture-key') {
     rmSync(directory, { recursive: true, force: true });
   }
 }
+
+test('the database handoff is encrypted and authenticated for the current run', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'dev-database-receipt-'));
+  const env = {
+    GITHUB_RUN_ID: '17',
+    GITHUB_RUN_ATTEMPT: '2',
+    DEV_CONSOLE_HEALTH_BYPASS: 'fixture-preview-bypass',
+  };
+  const projectRef = 'a'.repeat(20);
+  const apiKey = ['sb', 'publishable', 'fixture'].join('_');
+  const target = { origin: `https://${projectRef}.supabase.co`, path: '/auth/v1/health', apiKey };
+  const outputPath = join(directory, 'output');
+  try {
+    const producer = spawnSync(process.execPath, ['scripts/deploy/dev-health.cjs', 'database'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: {
+        ...env,
+        DEPLOY_ENV: 'dev',
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_OUTPUT: outputPath,
+        SUPABASE_PROJECT_REF: projectRef,
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: apiKey,
+      },
+    });
+    expect(producer).toMatchObject({ status: 0, stdout: '', stderr: '' });
+    const output = readFileSync(outputPath, 'utf8');
+    expect(output).toMatch(/^publication=2\.[\w-]+\n$/);
+    const receipt = output.trim().slice('publication='.length);
+    const [attempt, sealed] = receipt.split('.');
+    const envelope = Buffer.from(sealed, 'base64url');
+    const secret = env.DEV_CONSOLE_HEALTH_BYPASS;
+    for (const value of [secret, projectRef, apiKey]) {
+      expect(output).not.toContain(value);
+      expect(envelope.includes(value)).toBe(false);
+    }
+    expect(readPublication('database', receipt, secret, env)).toEqual(target);
+    expect(() => readPublication('database', receipt, secret, { ...env, GITHUB_RUN_ID: '18' })).toThrow();
+
+    const request = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('healthy'));
+    const log = { log: jest.fn(), error: jest.fn() };
+    await expect(runHealth({ ...env, DATABASE_PUBLICATION: receipt }, log)).resolves.toBe(true);
+    expect(request.mock.calls[0][0].href).toBe(target.origin + target.path);
+    expect(request.mock.calls[0][1].headers).toEqual({ apikey: apiKey });
+    expect(log.log.mock.calls).toEqual([['database health=passed']]);
+
+    envelope[envelope.length - 1] ^= 1;
+    const tampered = `${attempt}.${envelope.toString('base64url')}`;
+    await expect(runHealth({ ...env, DATABASE_PUBLICATION: tampered }, log)).resolves.toBe(false);
+    await expect(runHealth({ ...env, DATABASE_PUBLICATION: receipt, DEV_CONSOLE_HEALTH_BYPASS: 'wrong-key' }, log))
+      .resolves.toBe(false);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(log.error.mock.calls).toEqual([
+      ['database health=unreadable-publication'],
+      ['database health=unreadable-publication'],
+    ]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test('logs only surface outcomes and skips publication receipts from other attempts', async () => {
   const key = 'fixture-key';

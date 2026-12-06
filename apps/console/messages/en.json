@@ -1,7 +1,7 @@
 {
   "app": {
     "title": "MasarX Console",
-    "subtitle": "Workflow-first admin console",
+    "subtitle": "Operations and delivery admin console",
     "loading": "Loading console context.",
     "notFound": {
       "title": "Page not found",

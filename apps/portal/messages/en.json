@@ -1,7 +1,7 @@
 {
   "app": {
     "title": "MasarX Portal",
-    "subtitle": "Workflow-first client portal",
+    "subtitle": "Client delivery and shipment portal",
     "loading": "Loading portal context.",
     "notFound": {
       "title": "Page not found",
@@ -20,7 +20,7 @@
   },
   "help": {
     "title": "Help",
-    "intro": "Need help? This portal is workflow-first and driven by your organization configuration.",
+    "intro": "Manage your shipments, track deliveries, and view updates configured for your organization.",
     "contact": "Contact your organization admin or operations team for access, troubleshooting, or label downloads."
   },
   "observability": {

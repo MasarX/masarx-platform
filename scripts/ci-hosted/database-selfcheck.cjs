@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { isBuiltin, createRequire } = require('node:module');
 const { randomBytes } = require('node:crypto');
+const { format } = require('node:util');
 const { runInNewContext } = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { retry, run, stage, lines, writeReport } = require('./process.cjs');
@@ -14,6 +15,7 @@ const { seconds } = require('./pgtap-timings.json');
 const { checkInstallPolicy } = require('./install-policy.cjs');
 const { loadExceptions, assessFile, exceptionEvidence } = require('./pgtap-exceptions.cjs');
 const { prepareImages } = require('./images.cjs');
+const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
 const { imageRequest, rewrite } = require('./docker-images.cjs');
 const { captureDatabaseLog, captureLabelRenderLogs, collectStackDiagnostics, belongsToStack, imagePrefix, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
 const { checkTransport } = require('./docker-selfcheck.cjs');
@@ -407,7 +409,7 @@ async function checkDisposableFailures(inChild = false) {
   const fixtureEnv = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_TEMP: '/fixture',
     FIXTURE_VALUE: secret };
   const fixtureFs = {
-    mkdirSync() {}, writeFileSync() {}, rmdirSync() {}, symlinkSync() {}, existsSync: () => false, readdirSync: () => [],
+    mkdirSync() {}, writeFileSync() {}, rmdirSync() {}, symlinkSync() {}, cpSync() {}, existsSync: () => false, readdirSync: () => [],
     readFileSync(file) {
       if (file.endsWith('project')) return 'journey-' + '0'.repeat(16);
       if (file.endsWith('connection.env')) return Object.entries(values).map(([key, value]) => `${key}=${value}`).join('\n');
@@ -426,6 +428,7 @@ async function checkDisposableFailures(inChild = false) {
     readSupabaseConfig: () => ({ major: 17 }) };
   const stack = { stackEnvironment: data => data, checkDockerBindings() {} };
   const cliRun = async (_command, args) => args[0] === 'status' ? JSON.stringify(values) : '';
+  const edgeJwt = require('../ops/workspace/edge-db-jwt.js');
   class Client {
     async connect() {}
     async query(sql) {
@@ -434,29 +437,34 @@ async function checkDisposableFailures(inChild = false) {
     }
     async end() {}
   }
-  function evaluate(file, command, { dependencies = {}, fetch = fetchOk, useProcess = false } = {}) {
+  function evaluate(file, command, { args = [], dependencies = {}, fetch = fetchOk, useProcess = false } = {}) {
     const filename = path.join(__dirname, file);
     const fallback = createRequire(filename);
     const module = { exports: {} };
-    const processStub = { cwd: process.cwd, argv: ['node', filename, command], platform: 'linux', env: { ...fixtureEnv } };
+    const processStub = { cwd: process.cwd, argv: ['node', filename, command, ...args], platform: 'linux', env: { ...fixtureEnv } };
     const errors = [];
+    const logs = [];
     const requires = { 'node:fs': fixtureFs, './backend.cjs': backend, './images.cjs': { prepareImages: async () => {} },
       './process.cjs': { run: cliRun }, '../ci/nightly-local.cjs': stack, '../ops/ci/cloud-pool-db-local.js': settings,
-      '../ops/workspace/edge-db-jwt.js': { isJwtSignedWithSecret: () => true }, pg: { Client }, ...dependencies };
+      '../ops/workspace/edge-db-jwt.js': { ...edgeJwt, isJwtSignedWithSecret: () => true }, pg: { Client }, ...dependencies };
     const requireStub = id => Object.hasOwn(requires, id) ? requires[id] : fallback(id);
     if (command) requireStub.main = module;
     if (useProcess) process.argv = processStub.argv;
     const run = runInNewContext(fs.readFileSync(filename, 'utf8'), {
       module, require: requireStub, process: useProcess ? process : processStub, Buffer, URL, AbortSignal, fetch, __dirname,
-      console: useProcess ? console : { log() {}, error(line) { errors.push(line); } },
+      console: useProcess ? console : {
+        log(...args) { logs.push(format(...args)); },
+        error(...args) { errors.push(format(...args)); },
+      },
     }, { filename });
-    return { run, errors, processStub, exports: module.exports };
+    return { run, errors, logs, processStub, exports: module.exports };
   }
   async function expectFailure(file, command, expected, options) {
-    const { run, errors, processStub } = evaluate(file, command, options);
+    const { run, errors, logs, processStub } = evaluate(file, command, options);
     await run;
     assert.equal(processStub.exitCode, 1);
     assert.equal(errors.some(line => [secret, derived, '?value=', 'fixture output from'].some(value => line.includes(value))), false);
+    assert.equal(logs.some(line => [secret, derived, '?value=', 'fixture output from'].some(value => line.includes(value))), false);
     const prefix = file === 'disposable-backend.cjs' ? 'Disposable backend: ' : 'FieldOps fixture: ';
     assert.deepEqual(errors, expected.map(line => prefix + line));
   }
@@ -466,7 +474,7 @@ async function checkDisposableFailures(inChild = false) {
     return cliRun(command, args);
   } } });
   const installer = fetch => evaluate('backend.cjs', null, { fetch }).exports.installHostedCli;
-  const pins = require('../../config/ci/hosted-supabase-images.json').concat(require('../../config/ci/hosted-integration-images.json'));
+  const pins = require('../../config/ci/hosted-supabase-images.json').concat(readHostedIntegrationPins());
   const [first, second] = pins;
   const prepare = {
     './images.cjs': { prepareImages },
@@ -527,6 +535,141 @@ async function checkDisposableFailures(inChild = false) {
   ]) {
     await expectFailure('disposable-backend.cjs', 'start', [`${step} failed: ${cause}`], options);
   }
+
+  const signer = 'ui-resource-download';
+  const renderer = 'label-renderer';
+  const designer = 'label-designer-assets';
+  const signerArgs = ['--download-signer'];
+  const rendererArgs = [...signerArgs, designer, renderer];
+  const signerUrl = `${values.SUPABASE_URL}/functions/v1/${signer}`;
+  const rendererUrl = `${values.SUPABASE_URL}/functions/v1/${renderer}`;
+  const { dev_smoke: { [signer]: smoke, [renderer]: rendererSmoke } } = require('../../config/edge/functions.json');
+  const { exclude } = loadLaneConfig();
+  const signerPins = pins.filter(pin => pin.role !== 'mailpit');
+  const signerHealth = () => Response.json({ [smoke.field]: smoke.value }, { status: smoke.status });
+  async function startWithEdge(args) {
+    const observed = { prepared: [], guarded: [], config: [], starts: [], copied: [], health: [] };
+    const startup = evaluate('disposable-backend.cjs', 'start', {
+      args,
+      dependencies: {
+        ...withBackend({
+          writeHostedStackConfig(_workdir, _project, _ports, _major, config) {
+            observed.config.push(...config);
+          },
+          async imageGuard(requested, _file, env) {
+            observed.guarded.push(...requested);
+            observed.env = env;
+            const guard = await backend.imageGuard();
+            return { ...guard, env };
+          },
+        }),
+        ...withRun((_, args, options) => {
+          if (args[0] !== 'start') return;
+          observed.starts.push(args[args.indexOf('-x') + 1].split(','));
+          assert.equal(options.env.EDGE_SUPABASE_URL, 'http://kong:8000');
+          assert.equal(options.env.EDGE_PUBLIC_SUPABASE_URL, values.SUPABASE_URL);
+        }),
+        './images.cjs': { async prepareImages(requested) { observed.prepared.push(...requested); } },
+        '../ops/ci/cloud-pool-db-local.js': { ...settings, loadLaneConfig },
+        'node:fs': {
+          ...fixtureFs,
+          cpSync(source) { observed.copied.push(source); },
+          writeFileSync(file, contents) {
+            if (file.endsWith('connection.env')) observed.connection = contents;
+          },
+        },
+      },
+      async fetch(url, options) {
+        observed.health.push(url);
+        if (url === rendererUrl) {
+          assert.equal(options.method, rendererSmoke.method);
+          assert.equal(options.redirect, 'error');
+          assert(options.headers.authorization === `Bearer ${observed.env.LABEL_RENDERER_GATEWAY_JWT}`);
+          assert(options.headers.apikey === values.SUPABASE_ANON_KEY);
+          assert.equal(options.headers['x-masarx-renderer-token'], undefined);
+          assert.equal(observed.connection, undefined);
+          return Response.json({ [rendererSmoke.field]: rendererSmoke.value }, { status: rendererSmoke.status });
+        }
+        if (url !== signerUrl) return fetchOk();
+        assert.equal(options.method, smoke.method);
+        assert.equal(options.redirect, 'error');
+        return signerHealth();
+      },
+    });
+    await startup.run;
+    return { ...observed, logs: startup.logs, errors: startup.errors };
+  }
+  const observed = await startWithEdge(signerArgs);
+  assert.equal(observed.errors.length, 0, 'Signer-enabled disposable backend should start');
+  assert(signerPins.some(pin => pin.role === 'edge-runtime'));
+  assert(signerPins.some(pin => pin.role === 'storage'));
+  assert.deepEqual(observed.prepared, signerPins);
+  assert.deepEqual(observed.guarded, signerPins);
+  assert.deepEqual(observed.starts, [exclude, exclude.filter(service => !['postgrest', 'edge-runtime'].includes(service))]);
+  assert.deepEqual(observed.copied, ['_shared', signer].map(name => path.join('supabase', 'functions', name)));
+  const config = observed.config.join('\n');
+  assert(/^\[edge_runtime\]\nenabled = true\n/m.test(config), 'Edge Runtime must be enabled');
+  assert(/^\[edge_runtime\.secrets\]\nEDGE_SUPABASE_URL = "env\(EDGE_SUPABASE_URL\)"\nEDGE_PUBLIC_SUPABASE_URL = "env\(EDGE_PUBLIC_SUPABASE_URL\)"\n/m.test(config),
+    'Edge Runtime must receive both gateway URLs');
+  assert(/^\[functions\.ui-resource-download\]\nverify_jwt = false$/m.test(config), 'Signer must handle its own JWT validation');
+  assert.deepEqual(observed.health, [values.SUPABASE_URL + '/auth/v1/health', values.SUPABASE_URL + '/rest/v1/', signerUrl]);
+  assert(observed.logs.includes('Disposable backend ready'));
+  assert.equal(observed.logs.some(line => [secret, derived].some(value => line.includes(value))), false);
+
+  for (const [response, cause] of [
+    [() => new Response(hidden, { status: 502 }), 'HTTP 502'],
+    [() => Response.json({ [smoke.field]: hidden }, { status: smoke.status }), 'validation failed'],
+  ]) {
+    await expectFailure('disposable-backend.cjs', 'start', [`start: download signer health failed: ${cause}`], {
+      args: signerArgs, fetch: async url => url === signerUrl ? response() : fetchOk(),
+    });
+  }
+  console.log('PASS: disposable signer uses pinned Edge and Storage images, shares the browser gateway, and reports redacted health failures');
+
+  const rendered = await startWithEdge(rendererArgs);
+  assert.deepEqual(rendered.errors, []);
+  assert.deepEqual(rendered.starts, observed.starts);
+  assert.deepEqual(rendered.copied, ['_shared', signer, designer, renderer].map(name => path.join('supabase', 'functions', name)));
+  const rendererConfig = rendered.config.join('\n');
+  assert(/^\[functions\.label-designer-assets\]\nverify_jwt = false$/m.test(rendererConfig));
+  assert(/^\[functions\.label-renderer\]\nverify_jwt = true$/m.test(rendererConfig));
+  assert.equal(rendered.env.EDGE_REQUIRE_DB_JWT, '1');
+  const stackSecret = JSON.parse(rendered.config.find(line => line.startsWith('jwt_secret = ')).slice('jwt_secret = '.length));
+  const rendererKey = rendered.env.LABEL_RENDERER_SIGNING_KEY;
+  assert(/^[a-f0-9]{64}$/.test(rendererKey) && rendererKey !== stackSecret);
+  for (const [name, role] of [
+    ['LABEL_RENDERER_GATEWAY_JWT', 'edge_renderer_gateway_role'],
+    ['LABEL_RENDERER_DB_JWT', 'edge_label_renderer_role'],
+  ]) {
+    const jwt = rendered.env[name];
+    assert(edgeJwt.isJwtSignedWithSecret(jwt, stackSecret));
+    const claims = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url'));
+    assert.equal(claims.role, role);
+    assert.equal(claims.exp - claims.iat, 3600);
+    assert(!rendered.connection.includes(jwt) && !rendered.logs.some(line => line.includes(jwt)));
+  }
+  for (const name of ['LABEL_RENDERER_SIGNING_KEY', 'LABEL_RENDERER_GATEWAY_JWT', 'LABEL_RENDERER_DB_JWT', 'EDGE_REQUIRE_DB_JWT']) {
+    assert(rendered.config.includes(`${name} = "env(${name})"`));
+    assert(!Object.hasOwn(observed.env, name));
+  }
+  assert(!rendered.connection.includes(rendererKey) && !rendered.logs.some(line => line.includes(rendererKey)));
+  assert.deepEqual(rendered.health, [...observed.health, rendererUrl]);
+  assert(rendered.logs.includes('Label renderer health: PASS'));
+  assert(rendered.logs.includes('Disposable backend ready'));
+  for (const [response, cause] of [
+    [() => new Response(hidden, { status: 502 }), 'HTTP 502'],
+    [() => Response.json({ [rendererSmoke.field]: hidden }, { status: rendererSmoke.status }), 'validation failed'],
+  ]) {
+    await expectFailure('disposable-backend.cjs', 'start', [`start: label renderer health failed: ${cause}`], {
+      args: rendererArgs,
+      fetch: async url => url === rendererUrl ? response() : url === signerUrl ? signerHealth() : fetchOk(),
+    });
+  }
+  await expectFailure('disposable-backend.cjs', 'start', ['prepare: configuration failed: validation failed'], {
+    args: [renderer, 'unregistered-function'],
+  });
+  console.log('PASS: disposable renderer keeps gateway verification, uses scoped credentials and reports redacted health failures');
+
   await expectFailure('fieldops-fixture.cjs', 'seed', ['seed: connect to disposable fixture failed: ECONNREFUSED'], {
     dependencies: { pg: { Client: class extends Client { async connect() { throw fault({ code: 'ECONNREFUSED' }); } } } },
   });

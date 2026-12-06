@@ -31,6 +31,20 @@ npm run test:e2e -- --project=portal tests/e2e/portal-help-flow.spec.ts
 
 For the Playwright example, follow the [Next.js E2E setup](#nextjs-console-and-portal-e2e). The root config starts the app servers in local mode and uses the configured origins in strict mode.
 
+### Replay generated property tests
+
+Unit Jest runs a small, fixed sample by default. The [nightly suite](../../scripts/ci/nightly-suites.sh)
+runs an extended sample with a seed derived from the tested commit and records both values in its log.
+On an authorized test runner, substitute the seed and run count from the nightly log or a failed
+property's message. The message also reports the one-based case index and input.
+
+```bash
+PROPERTY_TEST_SEED=914 PROPERTY_TEST_RUNS=2048 npm run test:unit -- \
+  --runInBand --runTestsByPath tests/unit/ops/nightly-calendar-properties.test.js tests/unit/property-contracts.test.js
+```
+
+Both settings take decimal integers. See the [settings](../../tests/utils/seeded-properties.js) for the defaults and valid ranges.
+
 ## Hosted suite coverage
 
 The [delivery checks](../../DELIVERY.md#checks) describe the ready-PR light gate and the events that run the full suite, including database tests, builds and browsers. The command references for affected and full verification are `npm run ci:local:impact -- --base-ref origin/main` and `npm run ci:local:strict`, respectively. Follow the [workstation verification rules](../../AGENTS.md#commands).
@@ -91,9 +105,10 @@ quarantine and before the first production release.
 
 The [CI workflow](../../.github/workflows/public-ci.yml) calls
 [Android Detox](../../.github/workflows/fieldops-android-detox.yml) for both jobs in the
-[full suite](../../DELIVERY.md#checks). Both jobs feed `ci-gate` and use KVM-backed emulators and the root
-workspace Detox and Jest dependencies. A successful manual signed build on `main`
-also runs the smoke against that build's artifact.
+[full suite](../../DELIVERY.md#checks). Both jobs feed `ci-gate` and use KVM-backed emulators.
+A successful scheduled or manual signed build on `main` also runs the smoke against that build's artifact.
+Both jobs install the root workspace Detox and Jest dependencies through the
+[shared CI dependency action](../../.github/actions/ci-workspace-dependencies/action.yml).
 
 Both jobs verify the pinned Emulator and system-image archives against Google's
 published checksums before unpacking them. The persisted-writes job uses the same
@@ -367,7 +382,15 @@ The hosted browser job adds `--download-signer` to start the pinned Edge Runtime
 with the checkout's `ui-resource-download` function. The function calls Storage
 through the stack's internal gateway and returns signed URLs through the same
 loopback gateway the browser uses for Supabase. Startup verifies that the signer
-answers through that gateway before publishing the connection file.
+answers through that gateway before publishing the connection file. If the probe
+gets an unexpected HTTP status, startup reports the status and discards the
+response body.
+
+The same job starts `label-designer-assets` and `label-renderer` for Console.
+The renderer keeps Supabase JWT verification enabled. Each backend run generates
+its own renderer signing key and scoped JWTs and keeps them out of the browser
+connection file. Before publishing that file, startup uses the gateway JWT to
+check that the renderer rejects a request without a signed invocation token.
 
 The Portal shipment detail case uses this backend in the signed-in browser job
 during full CI, including merge groups and pushes to main. A generated sender
@@ -390,20 +413,31 @@ and artifacts.
 For a tenant invite journey, set the job's deployment identity to
 `DEPLOY_ENV=ci` and set `CI_INVITE_CALLBACK_ORIGIN` to the canonical
 loopback origin of the root-served Console before starting the disposable
-backend. The backend supplies that origin to Supabase Auth and writes
-a copy of the recovery template scoped to that callback.
-Start the Console with the same settings and use that origin as
-`CONSOLE_BASE_URL`. Use the disposable connection file's `SUPABASE_URL`
-for `NEXT_PUBLIC_SUPABASE_URL`. The hosted runner identity and loopback
-Auth endpoint are required for the Console to use the CI origin.
+backend. The backend supplies that origin to Supabase Auth, writes a copy of
+the recovery template scoped to that callback and starts pinned Mailpit on
+loopback. It verifies mailbox readiness before adding `CI_INVITE_MAILBOX_URL`
+to the disposable connection file.
+
+In full CI, the [signed-in browser job](../../.github/workflows/signed-in-browser.yml)
+uses the existing Console build and Chromium to run `npm run test:e2e:tenant-invite`.
+The dedicated Playwright configuration starts Console at the callback origin
+with the disposable Auth endpoint. The browser tests generate accounts at
+runtime, check that mailbox acceptance creates an Auth session while tenant
+access awaits manager confirmation, then verify the recipient's tenant
+identity after confirmation. A second case verifies that an already accepted
+link is refused and the fresh browser remains signed out. The invite step
+logs result counts and redacted failure messages. Screenshots, video and
+traces are disabled. [Mailpit API](https://mailpit.axllent.org/docs/api-v1/)
 
 After startup, the Android Detox job runs `node scripts/ci-hosted/fieldops-fixture.cjs seed`
 to create a synthetic tenant and drivers A and B with separate assigned stops
 and parcels. The signed-in browser job runs
 `node scripts/ci-hosted/fieldops-fixture.cjs seed browser` to also create a
 dedicated failed-delivery driver and a rider, each with an in-progress route,
-assigned stop and parcels. Both modes also provision a warehouse operator with
-a generated bay in the same disposable tenant for the loader session case, and
+assigned stop and parcels. The browser seed also provisions a supervisor with
+access to the Supervisor Home tab and a pending route review. A second generated
+tenant has its own pending review for the isolation check. Both modes provision
+a warehouse operator with a generated bay in the fixture tenant, and
 verify the effective stop scan policy for every driver they create in the
 generated shipment's sender, client and branch context. The seed prints only
 opaque IDs. Test harnesses read sign-in inputs and parcel barcodes from the
@@ -486,6 +520,15 @@ event and delivered shipment after reload. The saved proof records the
 verification result without storing the entered code. The case captures the
 completed delivery at desktop and phone widths in light and dark, in English
 and Arabic.
+
+The supervisor decisions case selects Supervisor in More and opens Approvals
+from the Supervisor Home tab. It verifies that Approvals and Tasks show only
+the signed-in tenant's pending review. After the supervisor requests
+clarification, the case reloads and captures the pending review in English and
+Arabic at desktop and phone widths in light and dark. It then approves the
+review, reloads to verify both pending lists are empty, and matches both
+decision receipts to the stored reasons and supervisor actor in the disposable
+database.
 
 [Public CI](../../.github/workflows/public-ci.yml) calls the signed-in workflow
 in the [full suite](../../DELIVERY.md#checks), where `ci-gate` requires the journey

@@ -14,6 +14,7 @@ import { assertMobileCommandSelection, hasMobileCommandDisabledState, validateMo
   isMobileOutboxSyncBatchSuccessful, describeMobileActionReceiptStatus, formatMobileActionReceipt,
   describeMobileOutboxEntry, type MobileActionReceipt } from "./src/mobile-action-feedback";
 import { normalizeOutboxDisplay } from "@masarx/mobile-core";
+import { formatRelativeAge } from "./src/mobile-outbox-aging";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
@@ -252,7 +253,7 @@ import {
 } from "./src/mobile-theme";
 import { ThemeProvider, useTheme, type ThemeContextValue } from "./src/mobile-theme-context";
 import { FieldOpsDrawerCloseButton } from "./src/mobile-drawer-close-button";
-import { EN_STRINGS, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
+import { EN_STRINGS, formatFieldOpsList, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
 import { isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
 import { mobileActionAccessibility, mobileSyncAccessibility } from "./src/mobile-action-accessibility";
 import { buildSignaturePdf } from "./src/mobile-signature-pdf";
@@ -947,7 +948,7 @@ function resolveCommandInputFields(
     const defaultValue = coerceValueText((rawField as Record<string, unknown>).default_value);
     const allowedMethodsLabel =
       stopSnapshot?.allowedMethods.length
-        ? stopSnapshot.allowedMethods.map((method) => formatKeyLabel(method)).join(", ")
+        ? formatFieldOpsList(stopSnapshot.allowedMethods.map((method) => formatKeyLabel(method)), strings)
         : null;
 
     let resolvedLabel = label;
@@ -1263,13 +1264,15 @@ function formatConnectivitySummary(input: {
   reasons: string[];
   outboxCount: number;
   lastSyncSuccessAt: string | null;
+  locale: MobileLocaleMode;
+  timeZone: string | null | undefined;
 }): string {
   if (input.status === "online") {
     if (!input.lastSyncSuccessAt) return "Healthy connection";
     const lastSyncMs = Date.parse(input.lastSyncSuccessAt);
     if (!Number.isFinite(lastSyncMs)) return "Healthy connection";
-    const minutes = Math.max(0, Math.round((Date.now() - lastSyncMs) / 60_000));
-    return minutes <= 1 ? "Synced just now" : `Last sync ${minutes}m ago`;
+    const time = formatRelativeAge(Date.now() - lastSyncMs, input.locale, input.timeZone);
+    return getFieldOpsStrings(input.locale).shell.lastSync.replace("{time}", () => time);
   }
   if (input.status === "offline") {
     return input.outboxCount > 0
@@ -1975,12 +1978,12 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
 
   const syncMutation = useMutation({
     mutationFn: () =>
-      syncCompletionOutbox(outbox, async (rpc, args) => {
+      syncCompletionOutbox(outbox, async (rpc, args, transport) => {
         if (Platform.OS === "web") {
           if (!webStoreScope) throw new Error("Authenticated offline storage is not ready.");
           await webStoreScope.assertCurrent();
         }
-        return executor(rpc, args);
+        return executor(rpc, args, transport);
       }, cacheStore, () => resolveVerifiedCompletionScope(client), {
         shouldRetry: (error) =>
           isRetriableNetworkError(error) || isRetriableSupabaseError(error),
@@ -2853,6 +2856,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   );
   const effectiveOnline = connectivitySnapshot.effectiveOnline;
   const connectivityStatus = connectivitySnapshot.status;
+  const selectedLocaleMode = React.useMemo<MobileLocaleMode>(
+    () => resolveEffectiveLocale({ storedValue: localeModeQuery.data, policy: displayPolicy }),
+    [displayPolicy, localeModeQuery.data]
+  );
   const connectivitySummary = React.useMemo(
     () =>
       formatConnectivitySummary({
@@ -2860,16 +2867,14 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
         reasons: connectivitySnapshot.reasons,
         outboxCount,
         lastSyncSuccessAt,
+        locale: selectedLocaleMode,
+        timeZone: ctx.me.timezone,
       }),
-    [connectivitySnapshot.reasons, connectivityStatus, lastSyncSuccessAt, outboxCount]
+    [connectivitySnapshot.reasons, connectivityStatus, ctx.me.timezone, lastSyncSuccessAt, outboxCount, selectedLocaleMode]
   );
   const shouldShowConnectivityBanner =
     connectivityStatus === "offline" ||
     (connectivityStatus === "degraded" && mobileSyncPolicy.showDegradedBanner);
-  const selectedLocaleMode = React.useMemo<MobileLocaleMode>(
-    () => resolveEffectiveLocale({ storedValue: localeModeQuery.data, policy: displayPolicy }),
-    [displayPolicy, localeModeQuery.data]
-  );
   const selectedDirectionMode = React.useMemo<MobileDirectionMode>(
     () =>
       resolveEffectiveDirection({
@@ -9593,19 +9598,18 @@ function routeManifestSnapshot(manifest: unknown) {
   const routeDepartureConfirmedAt = coerceValueText(routeDeparture.confirmed_at);
   const routeDepartureConfirmedBy = coerceValueText(routeDeparture.confirmed_by_user_id);
   const routeLoadScannedAt = coerceValueText(scanOut.last_load_scanned_at);
-  const unexpectedBarcodeSummary = Array.isArray(scanOut.unexpected_barcodes)
+  const unexpectedBarcodes = Array.isArray(scanOut.unexpected_barcodes)
     ? scanOut.unexpected_barcodes
         .map((value) => coerceValueText(value))
         .filter((value): value is string => Boolean(value))
         .slice(0, 3)
-        .join(", ")
-    : null;
-  return { expectedStopCount, scannedStopCount, missingStopCount, unexpectedScanCount, duplicateScanCount, isRouteDepartureReady, routeDepartureConfirmedAt, routeDepartureConfirmedBy, routeLoadScannedAt, unexpectedBarcodeSummary };
+    : [];
+  return { expectedStopCount, scannedStopCount, missingStopCount, unexpectedScanCount, duplicateScanCount, isRouteDepartureReady, routeDepartureConfirmedAt, routeDepartureConfirmedBy, routeLoadScannedAt, unexpectedBarcodes };
 }
 
 function RouteManifestReadback({ manifest, strings }: { manifest: unknown; strings: FieldOpsStrings }) {
   const styles = useFieldOpsStyles();
-  const { expectedStopCount, scannedStopCount, missingStopCount, unexpectedScanCount, duplicateScanCount, isRouteDepartureReady, routeDepartureConfirmedAt, routeDepartureConfirmedBy, routeLoadScannedAt, unexpectedBarcodeSummary } = routeManifestSnapshot(manifest);
+  const { expectedStopCount, scannedStopCount, missingStopCount, unexpectedScanCount, duplicateScanCount, isRouteDepartureReady, routeDepartureConfirmedAt, routeDepartureConfirmedBy, routeLoadScannedAt, unexpectedBarcodes } = routeManifestSnapshot(manifest);
   return (
     <>
       <Text style={styles.noticeText}>{strings.routeStopDetail.scanOutTitle}</Text>
@@ -9628,9 +9632,9 @@ function RouteManifestReadback({ manifest, strings }: { manifest: unknown; strin
               {strings.routeStopDetail.lastScan.replace("{time}", () => String(routeLoadScannedAt))}
             </Text>
           ) : null}
-          {unexpectedBarcodeSummary ? (
+          {unexpectedBarcodes.length ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              {strings.routeStopDetail.unexpectedBarcodes.replace("{barcodes}", () => String(unexpectedBarcodeSummary))}
+              {strings.routeStopDetail.unexpectedBarcodes.replace("{barcodes}", () => formatFieldOpsList(unexpectedBarcodes, strings))}
             </Text>
           ) : null}
           {routeDepartureConfirmedAt ? (
@@ -9834,7 +9838,7 @@ function RouteSurfaceDetailExtensions({
         ? String(stop.proofArtifactIds.length)
         : null;
   const allowedMethodsLabel = stop.allowedMethods.length
-    ? stop.allowedMethods.map((method) => formatKeyLabel(method)).join(", ")
+    ? formatFieldOpsList(stop.allowedMethods.map((method) => formatKeyLabel(method)), strings)
     : null;
   const showPaymentCollectionCard = Boolean(
     expectedCodLabel ||

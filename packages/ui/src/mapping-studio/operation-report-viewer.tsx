@@ -7,7 +7,7 @@ import type { MappingOperationReport } from "@masarx/api";
 import { Badge } from "../badge";
 import { Button } from "../button";
 import { copyTextToClipboard } from "../clipboard";
-import { createUiTranslator } from "../i18n";
+import { createUiTranslator, formatUiList } from "../i18n";
 import { sanitizeUiError } from "../utils";
 import { formatJsonForUi } from "../workflow-run-logs-model";
 import { buildDownloadBlob, buildReportFilename } from "./utils";
@@ -64,7 +64,7 @@ export function OperationReportViewer({
     `${t("artifact")}: ${report.artifact_type || t("notAvailable")}`,
     `${t("activityReference")}: ${report.correlation_id || reportId || t("notAvailable")}`,
     `${t("primaryResource")}: ${primaryType || t("notAvailable")}${primaryId ? ` (${primaryId})` : ""}`,
-    ...(nextSteps.length ? [`${t("nextSteps")}: ${nextSteps.join("; ")}`] : []),
+    ...(nextSteps.length ? [`${t("nextSteps")}: ${formatUiList(nextSteps)}`] : []),
   ].join("\n");
   const reportJson = formatJsonForUi(report) ?? "null";
   const reportHref =

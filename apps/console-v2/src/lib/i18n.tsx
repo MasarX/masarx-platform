@@ -2,6 +2,8 @@
 // missing keys return the path so they're easy to spot in screenshots.
 import { Fragment, createContext, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { NextIntlClientProvider } from 'next-intl';
+import { formatRelativeTime } from '@masarx/config';
+import { formatList, joinFields } from '@masarx/config/list-format';
 import { formatDateTimeRange } from '@masarx/ui/pickup-operations-utils';
 import { useIdentity } from './identity';
 import { useResolveSettings } from './queries';
@@ -16,6 +18,9 @@ export function fillNodes(template: string, values: Record<string, ReactNode>): 
     index % 2 === 0 ? part : <Fragment key={index}>{part in values ? values[part] : `{${part}}`}</Fragment>,
   );
 }
+
+/** Formats a visible list in the app locale; helpers take it as a required argument so no call can fall back to English. */
+export type FmtList = (items: readonly string[]) => string;
 
 interface I18nCtx {
   locale: Locale;
@@ -34,8 +39,10 @@ interface I18nCtx {
   fmtCurrency: (amount: number, currency?: string) => string;
   fmtNumber: (n: number, opts?: Intl.NumberFormatOptions) => string;
   tCount: (path: string, count: number) => string;
-  /** Time from now in the app locale, such as "5m ago" or "in 2h", in the largest whole unit up to days. */
+  /** Time since an instant through the shared rule (#1453): now, minutes, hours or days in the app locale; a date from 7 days on. */
   fmtRelative: (iso: string | number | Date | null | undefined, now?: number) => string;
+  /** A visible list in the app locale ("a, b, c"; Arabic uses "،" and "و"). */
+  fmtList: FmtList;
 }
 
 // Display zone, decided here only: the tenant's `tenant_default_timezone.iana`
@@ -152,16 +159,12 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const fmtRelative = useCallback(
     (iso: string | number | Date | null | undefined, now = Date.now()) => {
       if (iso == null || iso === '') return '—';
-      const ms = new Date(iso).getTime();
-      if (Number.isNaN(ms)) return '—';
-      const s = Math.trunc((ms - now) / 1000);
-      const abs = Math.abs(s);
-      const [value, unit]: [number, Intl.RelativeTimeFormatUnit] =
-        abs < 60 ? [s, 'second'] : abs < 3600 ? [Math.trunc(s / 60), 'minute'] : abs < 86400 ? [Math.trunc(s / 3600), 'hour'] : [Math.trunc(s / 86400), 'day'];
-      return new Intl.RelativeTimeFormat(intlLocale, { style: 'narrow' }).format(value, unit);
+      return formatRelativeTime(new Date(iso).getTime(), now, intlLocale, timeZone) ?? '—';
     },
-    [intlLocale]
+    [intlLocale, timeZone]
   );
+
+  const fmtList = useCallback((items: readonly string[]) => formatList(items, intlLocale), [intlLocale]);
 
   // Keeps the current language on screen until the next catalog has loaded.
   const setLocale = useCallback((next: Locale) => {
@@ -193,9 +196,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       fmtCurrency,
       fmtNumber,
       fmtRelative,
+      fmtList,
       tCount,
     }),
-    [locale, dir, setLocale, t, timeZone, fmtDateTime, fmtTime, fmtTimeRange, fmtCurrency, fmtNumber, fmtRelative, tCount]
+    [locale, dir, setLocale, t, timeZone, fmtDateTime, fmtTime, fmtTimeRange, fmtCurrency, fmtNumber, fmtRelative, fmtList, tCount]
   );
 
   // After every hook, so the hook order is the same on every render.
@@ -218,6 +222,20 @@ export function useI18n() {
 /** Shared components use the active locale or the preloaded English catalog. */
 export function useT(): I18nCtx['t'] {
   return useContext(Ctx)?.t ?? englishT;
+}
+
+/** English list for callers outside a component or provider, like `englishT`. */
+export const englishFmtList: I18nCtx['fmtList'] = (items) => formatList(items, 'en');
+
+/** The list formatter that goes with `useT`. */
+export function useFmtList(): I18nCtx['fmtList'] {
+  return useContext(Ctx)?.fmtList ?? englishFmtList;
+}
+
+/** Joins distinct fields of one record, such as "engine / router", in the active locale (see joinFields). */
+export function useFmtFields(): (fields: readonly string[], separator: string) => string {
+  const locale = useContext(Ctx)?.locale ?? 'en';
+  return useCallback((fields: readonly string[], separator: string) => joinFields(fields, separator, locale), [locale]);
 }
 
 /**

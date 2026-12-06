@@ -293,6 +293,7 @@ import {
   formatMobileV2Amount,
   formatMobileV2Bay,
   formatMobileV2CurrencyCompact,
+  formatMobileV2Number,
   isolateFieldOpsValue,
   resolveMobileV2CodHandover,
 } from "./mobile-v2-ops-helpers";
@@ -524,8 +525,7 @@ import {
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
-import { getStrings, resolveLocaleCode } from "./i18n";
-import { formatNumber, STATIC_NUMERAL_SYSTEM } from "./numeral-system-policy";
+import { formatFieldOpsList, getStrings, resolveLocaleCode } from "./i18n";
 import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
 import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
 import { useMobileV2ScanPolicyControls } from "./mobile-v2-scan-policy-feedback";
@@ -765,7 +765,7 @@ interface PreviewBodyProps {
 
 function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const ctx = useMobileV2Theme();
-  // Digits follow the same resolved app language as the strings.
+  // The language picks the catalog; digits follow the full display locale (ctx.locale).
   const localeCode = resolveLocaleCode(ctx.locale);
   const strings = getStrings(localeCode);
   const mobileRpc = useMobileV2Rpc();
@@ -975,7 +975,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     ? `stop:${activeStopId}`
     : activeStopId;
   // Live rows come from the resolver. The showcase projects synthetic instants through the same clock.
-  const routeLocale = resolveLocaleCode(ctx.locale);
+  const routeLocale = ctx.locale;
   const routeFallback = React.useMemo(() => {
     const route = buildMobileV2PreviewRoute(routeLocale, props.timeZone);
     return {
@@ -1671,7 +1671,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const supervisorDecision = useFieldopsSubmitSupervisorDecisionMutation();
   const liveSupervisorQueue = supervisorQueueRpc.data ?? EMPTY_MOBILE_V2_SUPERVISOR_QUEUE;
   const canDecideSupervisorApprovals = !isShowcase && supervisorQueueRpc.isSuccess && liveSupervisorQueue.canDecide;
-  const supervisorPendingCount = formatNumber(STATIC_NUMERAL_SYSTEM, liveSupervisorQueue.queue.length, localeCode);
+  const supervisorPendingCount = formatMobileV2Number(liveSupervisorQueue.queue.length, ctx.locale);
   const [supervisorActiveId, setSupervisorActiveId] = React.useState<string | null>(null);
 
   // E3 fix: shell-chrome identity (drawer header + More screen) is
@@ -1694,7 +1694,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         }
       : { kind: "loading", label: strings.liveReads.profileLoading };
   const ledgerAmount = (amount: number, currency: string | null) =>
-    [formatMobileV2Amount(amount, localeCode), currency].filter(Boolean).join(" ");
+    [formatMobileV2Amount(amount, ctx.locale), currency].filter(Boolean).join(" ");
   const liveCodLedgerExpectedLabel = liveCodLedgerMixed
     ? liveCodLedgerTotals.map((t) => ledgerAmount(t.expected, t.currency)).join(" · ")
     : ledgerAmount(liveCodLedgerExpected, liveCodLedgerCurrency);
@@ -1703,14 +1703,14 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const liveCodLedgerSubtitle = ledgerCurrencyUnrecorded
     ? strings.eor.cashUnassigned
     : strings.cashDrop.ledgerSubtitle
-        .replace("{count}", () => resolveFormattedNumber(liveCodLedgerStops.length, localeCode))
+        .replace("{count}", () => resolveFormattedNumber(liveCodLedgerStops.length, ctx.locale))
         .replace("{amount}", () => liveCodLedgerExpectedLabel);
   const liveCashDropHeaderLabel = liveCashDropCurrency === null
     ? liveCashDropMixed && !liveHasUnrecordedCash
       ? strings.eor.cashCurrencyUnavailable
       : strings.eor.cashUnassigned
     : strings.cashDrop.expectedAmount.replace("{amount}", () =>
-        isolateFieldOpsValue(formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: localeCode })),
+        isolateFieldOpsValue(formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: ctx.locale })),
       );
 
   // ---------------------------------------------------------------------
@@ -1846,14 +1846,16 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           isRetryable: isRetryableRpcError,
         });
       emitMobileV2TraceEvent("stop_scan.result", { outcome: outcome.kind, mode });
+      // `in` on the stop|pickup union leaves `picked` unknown; read it as a number once.
+      const picked = "picked" in outcome && typeof outcome.picked === "number" ? outcome.picked : null;
       setStopScanStatus(
         outcome.kind === "confirmed"
           ? {
             tone: "success",
-            text: pickup !== null && "picked" in outcome
+            text: pickup !== null && picked !== null
               ? strings.pickupDetail.scanPicked
-                .replace("{picked}", () => String(outcome.picked))
-                .replace("{expected}", () => String(pickup.expectedQty))
+                .replace("{picked}", () => formatMobileV2Number(picked, ctx.locale))
+                .replace("{expected}", () => formatMobileV2Number(pickup.expectedQty, ctx.locale))
               : copy.confirmed.replace("{code}", () => barcode),
           }
           : outcome.kind === "unconfirmed"
@@ -1869,6 +1871,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   }, [
     activeRouteDepartureOpsSessionId,
     activeStopTaskId,
+    ctx.locale,
     livePickups,
     pickupsRpc.refetch,
     recordStopParcelScanMutation.mutateAsync,
@@ -3976,7 +3979,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     }, {});
     const missing = requiredAngles.filter((angle) => anglePaths[angle] === undefined);
     if (missing.length > 0) {
-      setVehiclePhotosReadbackError(`Capture required angles before submit: ${missing.join(", ")}`);
+      setVehiclePhotosReadbackError(strings.vehiclePhotos.missingAngles.replace("{list}", () => formatFieldOpsList(missing, strings)));
       return;
     }
     submitVehiclePhotosMutation.mutate(
@@ -4039,6 +4042,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     latestVehiclePhotoReadback?.anglePaths,
     liveVehicleAngles,
     onboardingReadbackRpc,
+    strings,
     submitVehiclePhotosMutation,
     vehiclePhotoArtifacts,
   ]);
@@ -4168,12 +4172,28 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     fallback: MOBILE_V2_PREVIEW_INCIDENT_TYPES,
   });
   const incidentTypes = incidentTypesRpc.data ?? EMPTY_MOBILE_V2_INCIDENT_TYPES;
+  const [incidentReadbackPending, setIncidentReadbackPending] = React.useState(false);
   const [incidentReadbackError, setIncidentReadbackError] = React.useState<string | null>(null);
   const [incidentVerifiedReadback, setIncidentVerifiedReadback] =
     React.useState<MobileV2IncidentReadback | null>(null);
+  // #1963: load the caller's latest saved incident whenever the sheet is open in live mode.
   const latestIncidentRpc = useFieldopsLatestIncidentRpc({
-    enabled: false,
+    enabled: !isShowcase && incidentSheetOpen,
   });
+  const openIncidentSheet = React.useCallback((stopId: string | null = null): void => {
+    setIncidentStopId(stopId);
+    setIncidentTypeId(null);
+    setIncidentPhoto(false);
+    setIncidentStatement("");
+    setIncidentReadbackError(null);
+    setIncidentVerifiedReadback(null);
+    setIncidentSheetOpen(true);
+  }, []);
+  const visibleLatestIncident = isShowcase
+    ? null
+    : incidentReadbackError !== null || submitIncidentMutation.isPending || incidentReadbackPending
+      ? null
+      : (incidentVerifiedReadback ?? (latestIncidentRpc.isError ? null : latestIncidentRpc.data ?? null));
   const handleActiveRoleChange = React.useCallback(
     (role: string): void => {
       const nextRole = normalizeMobileV2Role(role);
@@ -4476,8 +4496,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                           ? (eorRpc.data === undefined ? "" : [
                               liveEor.routeLabel,
                               strings.eor.deliveryProgress
-                                .replace("{delivered}", () => resolveFormattedNumber(liveEor.summary.delivered, localeCode))
-                                .replace("{total}", () => resolveFormattedNumber(liveEor.summary.total, localeCode)),
+                                .replace("{delivered}", () => resolveFormattedNumber(liveEor.summary.delivered, ctx.locale))
+                                .replace("{total}", () => resolveFormattedNumber(liveEor.summary.total, ctx.locale)),
                             ].filter(Boolean).join(" · "))
                           : activeTabId === "mobile-trip-nav"
                             ? (() => {
@@ -4803,15 +4823,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             onSyncNow={handleManualSync}
             driverShift={moreDriverShift}
             loaderSession={loaderSessionPanel}
-            onOpenIncident={() => {
-              setIncidentStopId(null);
-              setIncidentTypeId(null);
-              setIncidentPhoto(false);
-              setIncidentStatement("");
-              setIncidentReadbackError(null);
-              setIncidentVerifiedReadback(null);
-              setIncidentSheetOpen(true);
-            }}
+            onOpenIncident={() => openIncidentSheet(null)}
             onOpenDiagnostics={() => {
               // Route to the More-screen diagnostics surface. The
               // dedicated /mobile/diagnostics route is registered in
@@ -4961,6 +4973,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             <MobileV2SupervisorScreen
               theme={ctx.theme}
               locale={ctx.locale}
+              timeZone={props.timeZone}
               supervisorName={liveSupervisorQueue.supervisorName}
               queue={liveSupervisorQueue.queue}
               activeId={supervisorActiveId ?? liveSupervisorQueue.activeId}
@@ -5025,18 +5038,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     success: `Routing to ${tr.dest.name} hub`,
                   })
                 }
-                onReportIncident={() => {
-                  // B1 fix: open the real incident report sheet (was a
-                  // "(preview)" toast stub). The trip leg has no stop id,
-                  // so the report is filed as a standalone incident.
-                  setIncidentStopId(null);
-                  setIncidentTypeId(null);
-                  setIncidentPhoto(false);
-                  setIncidentStatement("");
-                  setIncidentReadbackError(null);
-                  setIncidentVerifiedReadback(null);
-                  setIncidentSheetOpen(true);
-                }}
+                onReportIncident={() => openIncidentSheet(null)}
                 onArrived={() => {
                   // F6 fix: "Arrived" is a real trip-lifecycle write —
                   // advance the trip to `arrived` via
@@ -5247,7 +5249,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setToast({
                       id: `cod-handoff-${Date.now()}`,
                       message: strings.cashDrop.handoffSaved.replace("{amount}", () =>
-                        formatMobileV2CurrencyCompact(handoffAmount, handover.currency, { locale: localeCode })
+                        formatMobileV2CurrencyCompact(handoffAmount, handover.currency, { locale: ctx.locale })
                       ),
                       kind: "success",
                     });
@@ -5349,7 +5351,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setToast({
                       id: `cd-sub-${Date.now()}`,
                       message: strings.cashDrop.submitted.replace("{amount}", () =>
-                        isolateFieldOpsValue(formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency, { locale: localeCode }))
+                        isolateFieldOpsValue(formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency, { locale: ctx.locale }))
                       ),
                       kind: "success",
                     });
@@ -5918,6 +5920,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           >
           <MobileV2LookupScreen
             theme={ctx.theme}
+            locale={ctx.locale}
+            timeZone={props.timeZone}
             records={liveLookup.records}
             recent={[...lookupRecentExtras, ...liveLookup.recent]}
             query={lookupQuery}
@@ -6109,17 +6113,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   });
                 }}
                 onLiveNav={() => setActiveTabId("mobile-trip-nav")}
-                onReportIncident={() => {
-                  // B1 fix: open the real incident report sheet (was a
-                  // "(preview)" toast stub).
-                  setIncidentStopId(null);
-                  setIncidentTypeId(null);
-                  setIncidentPhoto(false);
-                  setIncidentStatement("");
-                  setIncidentReadbackError(null);
-                  setIncidentVerifiedReadback(null);
-                  setIncidentSheetOpen(true);
-                }}
+                onReportIncident={() => openIncidentSheet(null)}
                 onClose={() => setActiveTabId("mobile-trips")}
               />
             );
@@ -7035,7 +7029,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             precomputedGroups={tasksViewResult.groups}
             precomputedTasks={tasksViewResult.rows}
             filterLabel={
-              tasksFilterCount > 0 ? `${strings.tasksScreen.filters} · ${tasksFilterCount}` : strings.tasksScreen.filters
+              tasksFilterCount > 0 ? `${strings.tasksScreen.filters} · ${formatMobileV2Number(tasksFilterCount, ctx.locale)}` : strings.tasksScreen.filters
             }
             filterActive={tasksFilterCount > 0}
             groupLabel={`${strings.taskControls.group}: ${getMobileV2TaskGroupLabel(tasksGroupKey, strings)}`}
@@ -7219,6 +7213,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       <MobileV2IncidentSheet
         theme={ctx.theme}
         locale={ctx.locale}
+        timeZone={props.timeZone}
         visible={incidentSheetOpen}
         onClose={() => {
           setIncidentSheetOpen(false);
@@ -7238,8 +7233,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         selectedTypeId={incidentTypeId}
         photoCaptured={incidentPhoto}
         statement={incidentStatement}
-        submitting={submitIncidentMutation.isPending}
-        latestIncident={incidentVerifiedReadback}
+        submitting={submitIncidentMutation.isPending || incidentReadbackPending}
+        latestIncident={visibleLatestIncident}
         readbackError={incidentReadbackError}
         onSelectType={setIncidentTypeId}
         onTogglePhoto={() => setIncidentPhoto((p) => !p)}
@@ -7249,6 +7244,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           if (picked === undefined) return;
           setIncidentReadbackError(null);
           setIncidentVerifiedReadback(null);
+          setIncidentReadbackPending(true);
           void (async () => {
             try {
               const write = await submitIncidentMutation.mutateAsync({
@@ -7277,7 +7273,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   incidentStatement,
                 )
               ) {
-                const message = "Incident saved, but latest confirmation did not match yet";
+                const message = strings.incident.readbackMismatch;
                 setIncidentVerifiedReadback(null);
                 setIncidentReadbackError(message);
                 setToast({
@@ -7291,8 +7287,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 id: `inc-${Date.now()}`,
                 message:
                   picked.severity === "high"
-                    ? "Incident filed - dispatcher paged"
-                    : "Incident report filed",
+                    ? strings.incident.filedHighToast
+                    : strings.incident.filedToast,
                 kind: picked.severity === "high" ? "danger" : "success",
               });
               setIncidentVerifiedReadback(isShowcase ? null : matchedReadback);
@@ -7301,7 +7297,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               setIncidentStatement("");
               setIncidentStopId(null);
             } catch (err) {
-              const message = redactDisplayErrorText(err instanceof Error ? err.message : undefined, "Incident report failed");
+              const message = redactDisplayErrorText(err instanceof Error ? err.message : undefined, strings.incident.submitFailed);
               setIncidentVerifiedReadback(null);
               setIncidentReadbackError(message);
               setToast({
@@ -7309,6 +7305,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 message,
                 kind: "danger",
               });
+            } finally {
+              setIncidentReadbackPending(false);
             }
           })();
         }}

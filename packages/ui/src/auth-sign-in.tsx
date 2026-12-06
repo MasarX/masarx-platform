@@ -334,10 +334,7 @@ export function AuthSignIn({
     >
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <div className="text-sm uppercase tracking-[0.25em] text-ui-muted">
-            {t("workflowFirst")}
-          </div>
-          <h1 className="mt-2 text-3xl font-semibold text-ui-ink">
+          <h1 className="text-3xl font-semibold text-ui-ink">
             {t("title", { appLabel })}
           </h1>
           <p className="mt-2 text-base text-ui-muted">

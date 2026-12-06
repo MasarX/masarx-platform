@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+
+# The upstream CLI is linked against glibc. The Storage migration modules use musl.
+lib=/usr/local/lib/supabase-cli
+exec "$lib/ld-linux-x86-64.so.2" --library-path "$lib" "$lib/supabase" "$@"

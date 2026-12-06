@@ -23,7 +23,7 @@ import { StatusText } from "./mobile-status-announcement";
 import { FxButton, FxChip, FxChipButton, FxRow, FxStatusDot } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
-import { formatMobileV2CurrencyCompact, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, formatMobileV2Number, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
@@ -170,7 +170,7 @@ function StopRow(props: {
     <Pressable
       onPress={props.onPress}
       accessibilityRole="button"
-      accessibilityLabel={strings.route.stopA11y.replace("{seq}", String(stop.seq)).replace("{customer}", stop.customer)}
+      accessibilityLabel={strings.route.stopA11y.replace("{seq}", formatMobileV2Number(stop.seq, props.locale)).replace("{customer}", stop.customer)}
       style={{
         backgroundColor: isCurrent ? t.accentSoft : t.surface,
         paddingHorizontal: 16,
@@ -191,7 +191,7 @@ function StopRow(props: {
               lineHeight: compact ? 14 : 18,
             }}
           >
-            {String(stop.seq).padStart(2, "0")}
+            {formatMobileV2Number(stop.seq, props.locale, { minimumIntegerDigits: 2 })}
           </Text>
           {!compact ? (
             <View style={{ marginTop: MOBILE_V2_SPACING["4xl"] }}>
@@ -256,7 +256,7 @@ function StopRow(props: {
               ) : null}
               {stop.attempts > 1 ? (
                 <FxChip theme={t} tone="warning" icon="refresh" dense mono>
-                  {strings.route.attempt.replace("{count}", String(stop.attempts))}
+                  {strings.route.attempt.replace("{count}", formatMobileV2Number(stop.attempts, props.locale))}
                 </FxChip>
               ) : null}
             </FxRow>
@@ -512,7 +512,7 @@ export function MobileV2RouteScreen(
             <FxChipButton
               theme={theme}
               icon="filter"
-              label={filterCount > 0 ? s.filtersCount.replace("{count}", String(filterCount)) : strings.tasksScreen.filters}
+              label={filterCount > 0 ? s.filtersCount.replace("{count}", formatMobileV2Number(filterCount, props.locale)) : strings.tasksScreen.filters}
               active={filterCount > 0}
               onPress={props.onOpenFilters}
               accessibilityLabel={s.openFilters}
@@ -631,7 +631,7 @@ export function MobileV2RouteScreen(
                       {group.label}
                     </Text>
                     <FxChip theme={theme} dense mono>
-                      {String(group.rows.length)}
+                      {formatMobileV2Number(group.rows.length, props.locale)}
                     </FxChip>
                   </FxRow>
                   <FxIcon name="chevron-down" size={16} color={theme.muted} />
@@ -640,7 +640,7 @@ export function MobileV2RouteScreen(
                   theme={theme}
                   stops={group.rows}
                   compact={compact}
-                  locale={locale}
+                  locale={props.locale}
                   strings={strings}
                   onSelectStop={props.onSelectStop}
                 />
@@ -652,7 +652,7 @@ export function MobileV2RouteScreen(
             theme={theme}
             stops={rows}
             compact={compact}
-            locale={locale}
+            locale={props.locale}
             strings={strings}
             onSelectStop={props.onSelectStop}
           />

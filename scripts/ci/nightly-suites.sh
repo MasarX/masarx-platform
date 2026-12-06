@@ -165,12 +165,15 @@ if ! run_suite 'Available local fixture ports' error '' node scripts/ci/nightly-
 if ! run_suite 'Locked dependency install' error '' npm ci --ignore-scripts --no-audit --no-fund; then exit 1; fi
 mkdir -p ci-reports
 
+property_seed=$((16#${sha:0:8}))
+property_runs=4096
+printf '[nightly] property settings PROPERTY_TEST_SEED=%s PROPERTY_TEST_RUNS=%s\n' "$property_seed" "$property_runs" | tee -a nightly.log
+run_suite 'Calendar properties and production contracts' red '' env \
+  PROPERTY_TEST_SEED="$property_seed" PROPERTY_TEST_RUNS="$property_runs" \
+  npm run test:unit -- --runInBand --reporters=default --runTestsByPath \
+  tests/unit/ops/nightly-calendar-properties.test.js tests/unit/property-contracts.test.js || :
+
 if [[ $hosted == 1 ]]; then
-  seed=${sha:0:8}
-  cases=4096
-  run_suite "Calendar properties (seed $seed, $cases cases)" red '' env NIGHTLY_PROPERTY_SEED="$seed" \
-    NIGHTLY_PROPERTY_CASES="$cases" npm run test:unit -- --runInBand --reporters=default \
-    --runTestsByPath tests/unit/ops/nightly-calendar-properties.test.js || :
   if ! run_suite 'Disposable loopback fixture network' error '' create_fixture_network; then exit 1; fi
 else
 edge_lock_env="$NIGHTLY_JOB/edge-lock.env"
@@ -251,10 +254,11 @@ if run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
       run_browser 'FieldOps PWA' fieldops-pwa env FIELDOPS_PWA_SMOKE=1 FIELDOPS_WEB_EXPORT_DIR="$stack/fieldops-web" \
         npm run test:e2e:fieldops -- || :
     fi
-    E2E_CONSOLE_LIVE=1 run_browser 'Console V2 backend E2E' console-v2-backend console_v2 false test:e2e:console:live -- || :
+    run_browser 'Console V2 backend E2E' console-v2-backend env E2E_CONSOLE_LIVE=1 VITE_USE_SEED=false \
+      npm run test:e2e:console:live --workspace @masarx/console-v2 -- || :
   fi
   if [[ $hosted != 1 ]]; then
-    run_browser 'Console V2 seed E2E' console-v2-seed console_v2 true test:e2e:console:seed -- || :
+    run_browser 'Console V2 seed E2E' console-v2-seed npm run test:e2e:console:seed --workspace @masarx/console-v2 -- || :
     run_browser 'Console V2 accessibility' console-v2-a11y console_v2 true test:a11y -- || :
   fi
   run_browser 'Console V2 visual' console-v2-visual console_v2 true test:visual -- || :

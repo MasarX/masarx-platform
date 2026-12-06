@@ -22,10 +22,10 @@ import {
   type ViewStyle,
 } from "react-native";
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
-import { formatNumber, STATIC_NUMERAL_SYSTEM } from "./numeral-system-policy";
 import { MobileV2NoteSheet } from "./mobile-v2-sheet-note";
 import { newIdempotencyKey } from "./mobile-v2-rpc-hooks";
 import { createFieldOpsText } from "./mobile-v2-text";
+import { formatRelativeAge } from "./mobile-outbox-aging";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
@@ -79,6 +79,8 @@ export interface MobileV2SupervisorScreenProps {
    * explicitly to avoid relying on the runtime window.
    */
   readonly forceLayout?: "stack" | "split";
+  /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
+  readonly timeZone?: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -361,11 +363,7 @@ export function MobileV2SupervisorScreen(
   }
 
   function formatAge(atMs: number) {
-    if (!Number.isFinite(atMs)) return "—";
-    const elapsed = Date.now() - atMs;
-    if (elapsed < 60_000) return copy.now;
-    const minutes = formatNumber(STATIC_NUMERAL_SYSTEM, Math.floor(elapsed / 60_000), locale);
-    return copy.minutes.replace("{count}", minutes);
+    return Number.isFinite(atMs) ? formatRelativeAge(Date.now() - atMs, props.locale, props.timeZone) : "—";
   }
 
   const { width } = useWindowDimensions();
