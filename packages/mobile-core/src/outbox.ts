@@ -1,3 +1,5 @@
+import { formatRelativeTimeFromTemplates, resolveUiMessages, type RelativeTimeTemplates } from "@masarx/config";
+
 export type OutboxDisplay = {
   actionLabel?: string | null;
   targetLabel?: string | null;
@@ -929,9 +931,11 @@ export function pickDeadEntriesForPurge<T extends OutboxAgingEntry>(
     .map(item => item.entry);
 }
 
-export function formatRelativeAge(agoMs: number): string {
-  if (!Number.isFinite(agoMs) || agoMs < AGING_MINUTE_MS) return "just now";
-  if (agoMs < AGING_HOUR_MS) return `${Math.floor(agoMs / AGING_MINUTE_MS)}m ago`;
-  if (agoMs < AGING_DAY_MS) return `${Math.floor(agoMs / AGING_HOUR_MS)}h ago`;
-  return `${Math.floor(agoMs / AGING_DAY_MS)}d ago`;
+/**
+ * How long ago an entry was queued, through the shared relative-time rule (#1453); a non-finite or negative age reads as now.
+ * `locale` is an Intl tag and carries the caller's digits (`-u-nu-`); from 7 days on it is a date in `timeZone`.
+ */
+export function formatRelativeAge(agoMs: number, locale: string, nowMs: number, timeZone: string): string {
+  const templates = (resolveUiMessages(locale).ui as { relativeTime: RelativeTimeTemplates }).relativeTime;
+  return formatRelativeTimeFromTemplates(nowMs - (Number.isFinite(agoMs) ? agoMs : 0), nowMs, locale, templates, timeZone) ?? "";
 }

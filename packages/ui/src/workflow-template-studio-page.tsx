@@ -2,7 +2,7 @@ import "server-only";
 
 import { createUiServerClient } from "@masarx/api/server";
 import type { UiReadRegistry, UiResourceList } from "@masarx/api";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, resolveUiTimeZone } from "./i18n";
 import { PageHeader } from "./page-header";
 import { HashTabs } from "./hash-tabs";
 import { ResourceDetail } from "./resource-detail";
@@ -141,6 +141,7 @@ export async function WorkflowTemplateStudioPage({
 
   let registry: UiReadRegistry | null = null;
   let userCapabilities: string[] | null = null;
+  let timeZone = resolveUiTimeZone(null);
   let detail: Record<string, unknown> | null = null;
   let detailError: string | null = null;
   let stepsList: UiResourceList | null = null;
@@ -183,6 +184,7 @@ export async function WorkflowTemplateStudioPage({
   try {
     const me = await ui.me();
     userCapabilities = Array.isArray(me?.capabilities) ? me.capabilities : null;
+    timeZone = resolveUiTimeZone(me);
   } catch (_error) {
     userCapabilities = null;
   }
@@ -628,6 +630,7 @@ export async function WorkflowTemplateStudioPage({
                       idKey="id"
                       baseHref={stepsHref ?? ""}
                       appBasePath={appBasePath}
+                      timeZone={timeZone}
                       emptyMessage={t("steps.empty")}
                       reorder={null}
                       capabilities={userCapabilities}
@@ -718,6 +721,7 @@ export async function WorkflowTemplateStudioPage({
                   idKey="id"
                   baseHref={runsHref ?? ""}
                   appBasePath={appBasePath}
+                  timeZone={timeZone}
                   emptyMessage={t("runs.empty")}
                   capabilities={userCapabilities}
                   capabilityWrite={runsResource?.capability_write ?? null}

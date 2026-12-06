@@ -11,6 +11,7 @@ const {
   installHostedCli, migrationInventory, verifyHostedDatabaseInit, writeHostedStackConfig,
 } = require('./backend.cjs');
 const { prepareImages } = require('./images.cjs');
+const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
 const { integrationEdgeEnvironment } = require('./integration.cjs');
 const { run } = require('./process.cjs');
 const { assertLoopbackOnly, loadLaneConfig, readSupabaseConfig } = require('../ops/ci/cloud-pool-db-local.js');
@@ -164,7 +165,7 @@ async function rehearse(report, persist, scratch) {
   const vars = { ...process.env, SUPABASE_HOME: path.join(scratch, 'supabase-home'),
     SUPABASE_AUTH_JWT_SECRET: edge.jwtSecret };
   const pins = [...require('../../config/ci/hosted-supabase-images.json'),
-    ...require('../../config/ci/hosted-integration-images.json').filter(pin => pin.role !== 'mailpit')];
+    ...readHostedIntegrationPins().filter(pin => pin.role !== 'mailpit')];
   const runtimePin = pins.find(pin => pin.role === 'edge-runtime');
 
   let guard;

@@ -91,7 +91,7 @@ const PENDING: Readonly<Record<string, { readonly max: number; readonly item: st
   "src/mobile-display-error.ts": { max: 1, item: "#1191 numeric error text" },
   "src/mobile-format-duration.ts": { max: 7, item: "#1191 relative duration text" },
   "src/mobile-lookup-labels.ts": { max: 1, item: "#1191 numeric lookup labels" },
-  "src/mobile-outbox-aging.ts": { max: 6, item: "#1191 outbox banners and relative ages" },
+  "src/mobile-outbox-aging.ts": { max: 3, item: "#1191 outbox banners" },
   "src/mobile-shell-surface-helpers.ts": { max: 5, item: "#1191 money, value, ETA and priority labels" },
   "src/mobile-ui-event-log.ts": { max: 1, item: "guard limit: machine event type returned by exported firstMobileUiEventType (#1850)" },
   "src/mobile-v2-driver-signup.ts": { max: 1, item: "#1191 signup error fallback text" },

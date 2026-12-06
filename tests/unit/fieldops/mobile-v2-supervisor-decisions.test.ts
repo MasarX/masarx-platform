@@ -158,8 +158,19 @@ test("allows another clarification after reload and records a received answer", 
 test("formats the queue age with Arabic-Indic digits", () => {
   const clock = jest.spyOn(Date, "now").mockReturnValue(now);
   try {
-    render(React.createElement(MobileV2SupervisorScreen, { ...fixture, locale: "ar-SA" }));
-    expect(screen.getAllByText("٢ د")).toHaveLength(2);
+    const { rerender } = render(
+      React.createElement(MobileV2SupervisorScreen, { ...fixture, locale: "ar-SA", timeZone: "Asia/Riyadh" }),
+    );
+    expect(screen.getAllByText("قبل دقيقتين")).toHaveLength(2);
+    rerender(
+      React.createElement(MobileV2SupervisorScreen, {
+        ...fixture,
+        locale: "ar-SA",
+        timeZone: "Asia/Riyadh",
+        queue: [{ ...item, atMs: now - 180_000 }],
+      }),
+    );
+    expect(screen.getAllByText("قبل ٣ دقائق")).toHaveLength(2);
   } finally {
     clock.mockRestore();
   }
