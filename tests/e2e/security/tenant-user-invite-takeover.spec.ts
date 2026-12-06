@@ -5,7 +5,35 @@ import { createClient } from "@supabase/supabase-js";
 import { Pool, type PoolClient } from "pg";
 import { seedBrowserAuthSession } from "../utils/browser-auth";
 import { getDatabaseUrl, getSupabaseAnonKey, getSupabaseUrl } from "../utils/env";
-import { readInviteFromLocalMailbox, requireLoopbackTestUrl } from "../utils/tenant-user-invite-mail";
+import {
+  readInviteFromLocalMailbox, requireLoopbackTestUrl, type InviteMailboxFailureReason,
+} from "../utils/tenant-user-invite-mail";
+
+const mailboxErrorMessages: Record<InviteMailboxFailureReason, string> = {
+  "no matching message": "Tenant invite: recipient mailbox had no matching message",
+  "received default password reset email": "Tenant invite: recipient mailbox received default password reset email",
+  "received support only email": "Tenant invite: recipient mailbox received support only email",
+  "confirmation email missing valid bound link": "Tenant invite: recipient mailbox confirmation email missing valid bound link",
+  "received unrecognized html": "Tenant invite: recipient mailbox received unrecognized html",
+};
+
+async function readInviteProviderState(database: URL, requestId: string): Promise<"accepted" | "failed" | "unknown" | "unexpected"> {
+  const pool = new Pool({ connectionString: database.href, connectionTimeoutMillis: 5_000, query_timeout: 5_000 });
+  try {
+    const { withFixtureAdminContext } = await import("../../integration/helpers/tenant-utils.js");
+    const state = await withFixtureAdminContext(pool, async (db: PoolClient) => {
+      const { rows } = await db.query(
+        "SELECT provider_state FROM public.tenant_user_invite_requests WHERE id = $1",
+        [requestId],
+      );
+      return rows[0]?.provider_state;
+    });
+    if (state === "accepted" || state === "failed" || state === "unknown") return state;
+    return "unexpected";
+  } finally {
+    await pool.end();
+  }
+}
 
 const inviteRoute = "/api/tenant-user-invite";
 const inviteeType = "account_manager";
@@ -78,6 +106,8 @@ async function issueInvitation(manager: Page, baseURL: string | undefined) {
   await seedBrowserAuthSession({ page: manager, surfaceOrigin: consoleUrl.origin, email, password, label: "invite manager" })
     .catch(() => { throw new Error("Tenant invite: generated manager sign-in failed"); });
   await manager.goto("/");
+  await expect(manager.locator('[data-navigation-registry-state="ready"]'),
+    "Tenant invite: manager navigation registry did not load").toBeVisible();
   await manager.getByTestId("console-navigation-expand-all").click();
   const users = manager.getByTestId("navigation-list").getByTestId("navigation-item-console-users").getByRole("link", { name: "Users", exact: true });
   await expect(users, "Tenant invite: manager cannot see Users in the navigation").toBeVisible();
@@ -93,9 +123,21 @@ async function issueInvitation(manager: Page, baseURL: string | undefined) {
   await form.getByLabel("User type").selectOption(inviteeType);
   await form.getByLabel("Tenant role").selectOption(roleId);
   const requestId = await submitInvite(manager, consoleUrl.origin, form.getByRole("button", { name: "Invite user" }));
+  const providerState = await readInviteProviderState(database, requestId);
+  if (providerState !== "accepted") {
+    throw new Error(`Tenant invite: provider dispatch returned ${providerState}`);
+  }
   const callback = new URL("/auth/invite-confirm", consoleUrl);
   const link = await readInviteFromLocalMailbox({ mailbox, email: recipient, callback, requestId })
-    .catch(() => { throw new Error("Tenant invite: recipient mailbox did not supply the bound confirmation link"); });
+    .catch((error: unknown) => {
+      const reason = error && typeof error === "object" && "mailboxReason" in error
+        ? (error as { mailboxReason?: unknown }).mailboxReason
+        : undefined;
+      const message = typeof reason === "string" && Object.prototype.hasOwnProperty.call(mailboxErrorMessages, reason)
+        ? mailboxErrorMessages[reason as InviteMailboxFailureReason]
+        : "Tenant invite: recipient mailbox did not supply the bound confirmation link";
+      throw new Error(message);
+    });
   return { link, form, consoleUrl, supabase, recipient, organizationId, requestId };
 }
 

@@ -216,6 +216,7 @@ test.each(['ci', 'dev', 'stg', 'prod', undefined])('only the disposable CI stack
       expect(fs.readFileSync(destination, 'utf8')).toBe(
         template.replace(marker, `{{ $ciInviteCallback := "${origin}/auth/invite-confirm" }}`),
       );
+      expect(fs.statSync(destination).mode & 0o777).toBe(0o644);
     } else {
       expect(auth.join('\n')).not.toContain(origin);
       expect(auth).not.toContain('[auth.email.template.recovery]');

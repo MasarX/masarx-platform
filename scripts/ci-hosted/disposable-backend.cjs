@@ -77,7 +77,7 @@ function disposableAuthConfig(workdir, jwtSecret) {
   const destination = path.join(workdir, templatePath);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   fs.writeFileSync(destination, template.replace(marker, '{{ $ciInviteCallback := ' + JSON.stringify(callback.href) + ' }}'),
-    { mode: 0o600, flag: 'wx' });
+    { mode: 0o644, flag: 'wx' });
   return [...auth, '[auth.email.template.recovery]', 'content_path = "./' + templatePath + '"'];
 }
 
