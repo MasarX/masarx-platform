@@ -367,6 +367,11 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
 
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
 assert.equal(prAdmission.planned, 10);
+for (const event of ['workflow_dispatch', 'schedule']) {
+  const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
+  assert.equal(signing.planned, 2, event);
+  assert.deepEqual(signing.downstream, ['./.github/workflows/fieldops-android-detox.yml'], event);
+}
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/deploy.yml': 5,
   './.github/workflows/codeql.yml': 2,
