@@ -12,13 +12,40 @@ import {
   resolveDirectionForLocale,
   resolveLocaleCode,
 } from "../../../apps/fieldops/src/i18n";
+import { MOBILE_V2_PREVIEW_NAV_PAYLOAD } from "../../../apps/fieldops/src/fixtures/mobile-v2-nav-fixtures";
 import type { MobileV2LocaleCode } from "../../../apps/fieldops/src/mobile-v2-display-prefs";
+import { parseMobileV2NavigationPayload } from "../../../apps/fieldops/src/mobile-v2-navigation";
 import type { MobileV2Connectivity, MobileV2OutboxDisplayEntry } from "../../../apps/fieldops/src/mobile-v2-connectivity";
 import type { MobileV2SyncQueueScreenProps } from "../../../apps/fieldops/src/mobile-v2-sync-queue-screen";
 
+const rpcModule = "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 const previewModule = "../../../apps/fieldops/src/mobile-v2-preview-screen";
 const shellModule = "../../../apps/fieldops/src/mobile-v2-shell";
 const themeContextModule = "../../../apps/fieldops/src/mobile-v2-theme-context";
+
+const NAV_WITH_OUTBOX = parseMobileV2NavigationPayload({
+  apps: {
+    mobile: {
+      sections: [
+        ...MOBILE_V2_PREVIEW_NAV_PAYLOAD.apps.mobile.sections,
+        {
+          id: "v2-outbox-test",
+          label: "Outbox",
+          items: [
+            {
+              id: "mobile-outbox",
+              label: "Outbox",
+              label_ar: "صندوق الصادر",
+              href: "/mobile/outbox",
+              capability: "tasks.read",
+              icon: "sync",
+            },
+          ],
+        },
+      ],
+    },
+  },
+});
 
 type NavItem = { readonly id: string; readonly label: string };
 type ShellProps = {
@@ -90,6 +117,16 @@ beforeAll(() => {
   jest.doMock("../../../apps/fieldops/src/mobile-storage", () => ({
     createFieldOpsStorage: () => ({ getItem: async () => null, setItem: async () => undefined }),
   }));
+  jest.doMock(rpcModule, () => {
+    const actual = jest.requireActual(rpcModule) as typeof import("../../../apps/fieldops/src/mobile-v2-rpc-hooks");
+    return {
+      ...actual,
+      useFieldopsNavigationRpc: (options: Parameters<typeof actual.useFieldopsNavigationRpc>[0]) => ({
+        ...actual.useFieldopsNavigationRpc(options),
+        data: NAV_WITH_OUTBOX,
+      }),
+    };
+  });
   jest.doMock(themeContextModule, () => {
     const actual = jest.requireActual(themeContextModule) as typeof import("../../../apps/fieldops/src/mobile-v2-theme-context");
     const { MOBILE_V2_THEMES } = jest.requireActual("../../../apps/fieldops/src/mobile-v2-themes") as typeof import("../../../apps/fieldops/src/mobile-v2-themes");

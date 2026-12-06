@@ -144,7 +144,8 @@ describe("FieldOps V2 Outbox / Sync Queue screen localization (#1968)", () => {
   ] as const)(
     "renders all write kinds, statuses, retry counts and times in %s",
     (locale, copy, retry2, retry47, expectedTime, assertNoLatin, assertLatinDigits) => {
-      const entries = buildEntries(assertNoLatin ? "١٠" : "STP");
+      // Numeric stop prefix keeps zero Latin letters in Arabic checks and zero Arabic-Indic digits in ar-AE.
+      const entries = buildEntries(assertNoLatin ? "10" : "STP");
       renderIn(
         locale,
         React.createElement(MobileV2SyncQueueScreen, {
