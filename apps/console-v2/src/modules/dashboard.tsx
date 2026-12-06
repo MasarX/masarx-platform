@@ -742,7 +742,7 @@ function DecisionLogFeed({ limit, fmtDateTime }: { limit: number; fmtDateTime: F
             {fmtDateTime(String(d.timestamp ?? '')).split(',').pop()?.trim()}
           </span>
           <Chip size="xs" kind="info" label={d.decision_category} />
-          <span style={{ fontSize: '11px', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          <span style={{ fontSize: '11px', flex: '1 1 80px', minWidth: 0, overflowWrap: 'anywhere' }}>
             {humanizeKey(d.resource_type)}
           </span>
           <span style={{ fontSize: '10px', color: 'var(--ink-3)' }}>{decisionScopeLabel(d.resolved_from, t)}</span>
