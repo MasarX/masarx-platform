@@ -1313,8 +1313,13 @@ unzip() { printf 'unpacked\n'; }
     ['e2e'],
   ])('sets %s job and step limits from the measured completion-delay sample', (jobId, sampleId = jobId, stepNames) => {
     const { jobs, completion_delay_allowance: allowance } = require('../../../.github/ci-timings.json');
+    const sample = jobs[sampleId];
     const { merge_group, pull_request, step_p95_seconds } = allowance.jobs[sampleId];
-    const runtimeP95 = Math.max(merge_group?.runtime_p95_seconds ?? 0, pull_request.runtime_p95_seconds);
+    const runtimeP95 = Math.max(
+      sample.runtime_p95_seconds ?? 0,
+      merge_group?.runtime_p95_seconds ?? 0,
+      pull_request.runtime_p95_seconds,
+    );
     const runtimeMinutes = runtimeP95 / 60;
     const lint = allowance.jobs.lint;
     let projectedMinutes = runtimeMinutes;
@@ -1326,8 +1331,8 @@ unzip() { printf 'unpacked\n'; }
         + Math.max(lintRuntime, unit.standalone_lint_sample.p95_minutes);
     }
     const p95 = Math.max(
-      jobs[sampleId].p95_minutes ?? 0,
-      jobs[sampleId].completion_delay_sample?.p95_minutes ?? 0,
+      sample.p95_minutes ?? 0,
+      sample.completion_delay_sample?.p95_minutes ?? 0,
       (merge_group?.elapsed_p95_seconds ?? 0) / 60,
       pull_request.elapsed_p95_seconds / 60,
       projectedMinutes + allowance.max_delay_seconds / 60,
@@ -1350,7 +1355,8 @@ unzip() { printf 'unpacked\n'; }
     expect(measuredSteps.length).toBeGreaterThan(0);
     for (const name of measuredSteps) {
       const step = job.steps.find(candidate => candidate.name === name);
-      const stepLimit = Math.ceil(step_p95_seconds[name] * 1.25 / 60);
+      const stepP95 = Math.max(step_p95_seconds[name], sample.steps?.[step.id]?.p95_seconds ?? 0);
+      const stepLimit = Math.ceil(stepP95 * 1.25 / 60);
       expect(step['timeout-minutes']).toBe(jobId === 'unit' && name === 'Run subject'
         ? mergeGroupLimit(singleShard.step_p95_seconds[name], stepLimit)
         : stepLimit);
@@ -1807,8 +1813,8 @@ unzip() { printf 'unpacked\n'; }
     const consoleSeed = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs console-seed');
     const screen = steps.find(step => step.name === 'Screen Playwright failure output');
     const upload = steps.find(step => step.name === 'Upload Playwright failure output');
-    // Same limit the completion-delay test derives from .github/ci-timings.json (#1483).
-    expect(timeout).toBe(12);
+    // Same limit the completion-delay test derives from .github/ci-timings.json (#1305, #1483).
+    expect(timeout).toBe(14);
     expect(landing.id).toBe('landing_e2e');
     expect(landing['timeout-minutes']).toBe(3);
     expect(consoleSeed.id).toBe('console_seed_e2e');
