@@ -6,6 +6,8 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 .page--split-table {
   overflow: hidden;
@@ -48,6 +50,7 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ink-3);
+  overflow-wrap: anywhere;
 }
 .page-header__title {
   font-family: var(--font-display);
@@ -89,6 +92,12 @@
   .page-header__actions {
     flex: 1 1 100%;
     margin-inline-start: 0;
+    max-width: 100%;
+  }
+  .page-header__pills > span,
+  .page-header__actions > span {
+    max-width: 100%;
+    min-width: 0;
   }
   .page-header__title {
     font-size: var(--text-lg);
@@ -101,7 +110,7 @@
 /* ---------- KPI strip ---------- */
 .kpi-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
   background: var(--paper);
   border-bottom: 1px solid var(--line);
 }
@@ -109,6 +118,7 @@
   padding: 10px 14px;
   border-inline-end: 1px solid var(--line);
   position: relative;
+  min-width: 0;
 }
 .kpi:last-child { border-inline-end: none; }
 .kpi__label {
@@ -118,12 +128,15 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ink-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .kpi__value-row {
   margin-top: 6px;
   display: flex;
   align-items: baseline;
   gap: 8px;
+  min-width: 0;
 }
 .kpi__value {
   font-family: var(--font-display);
@@ -133,6 +146,8 @@
   color: var(--ink);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.025em;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .kpi--good .kpi__value { color: var(--good-ink); }
 .kpi--warn .kpi__value { color: var(--warn-ink); }
@@ -143,6 +158,8 @@
   font-size: 10.5px;
   color: var(--ink-3);
   margin-top: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .kpi__sparkline {
   position: absolute;
@@ -309,6 +326,7 @@
 .new-rows {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding-block: 6px;
   padding-inline: 14px;
@@ -408,6 +426,8 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
   background: var(--paper);
   outline: none;
 }
@@ -423,6 +443,8 @@
   border-bottom: 1px solid var(--line);
   background: var(--paper);
   min-height: 36px;
+  min-width: 0;
+  max-width: 100%;
   flex-wrap: wrap;
 }
 .dt-tb-spacer { flex: 1; min-width: 8px; }
@@ -569,6 +591,7 @@
 .dt-bulkbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 8px 12px;
   background: var(--accent);
@@ -596,6 +619,8 @@
 .dt {
   flex: 1;
   overflow: auto;
+  min-width: 0;
+  max-width: 100%;
   background: var(--paper);
   position: relative;
 }
@@ -800,11 +825,13 @@
   font-size: var(--text-lg);
   letter-spacing: -0.015em;
   color: var(--ink);
+  overflow-wrap: anywhere;
 }
 .state__hint {
   color: var(--ink-2);
   font-size: 12.5px;
-  max-width: 360px;
+  max-width: min(360px, 100%);
+  overflow-wrap: anywhere;
 }
 .state--denied .state__title { color: var(--warn-ink); }
 .state--error .state__title { color: var(--danger-ink); }
@@ -888,7 +915,7 @@
 }
 .kvgrid__row {
   display: grid;
-  grid-template-columns: 160px 1fr;
+  grid-template-columns: 160px minmax(0, 1fr);
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
@@ -1204,6 +1231,8 @@
   font-size: 12.5px;
   color: var(--ink);
   font-family: var(--font-ui);
+  min-width: 0;
+  max-width: 100%;
   outline: none;
   transition: border-color var(--dur-fast);
 }
@@ -1218,6 +1247,8 @@
   border: 1px solid var(--line);
   border-radius: var(--r-3);
   padding: 14px;
+  min-width: 0;
+  max-width: 100%;
 }
 .card--raise { box-shadow: var(--shadow-soft); }
 
@@ -1238,4 +1269,62 @@
   text-transform: uppercase;
   color: var(--ink-3);
   padding: 14px 16px 6px;
+}
+
+/* ---------- Responsive reflow overrides (WCAG 1.4.10, #1329) ---------- */
+/* Declared after all base component rules so responsive rules win the cascade. */
+@media (max-width: 720px) {
+  /* Reflow controls and pills at phone widths without horizontal overflow; tables keep compact cells inside .dt (#1329). */
+  .btn,
+  .chip,
+  .scope-pill {
+    white-space: normal;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .dt__table .btn,
+  .dt__table .chip,
+  .dt__table .scope-pill {
+    white-space: nowrap;
+    max-width: none;
+  }
+  .live-chip {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .search-input,
+  .dt-tb-search {
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 160px;
+  }
+  .dt-tb-spacer {
+    display: none;
+  }
+  .dt-tb-view,
+  .dt-tb-view-tab,
+  .dt-tb-count {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .page > .state__hint {
+    padding-inline: 12px;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 480px) {
+  .kpi-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kpi {
+    border-inline-end: none;
+    border-bottom: 1px solid var(--line);
+  }
+  .kpi:last-child { border-bottom: none; }
+  .kvgrid__row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
 }

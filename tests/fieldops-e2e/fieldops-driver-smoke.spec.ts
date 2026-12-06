@@ -29,6 +29,14 @@ type DriverSession = 'a' | 'b' | 'failed-delivery' | 'damage-hold';
 type Loader = Credentials & { bay: string };
 type Supervisor = Credentials & { routeRunId: string; controlRouteRunId: string; controlOrganizationId: string };
 type ParcelStatus = { code: string; status: string };
+type StopDetailParcel = ParcelStatus & {
+  id?: string;
+  state?: string;
+  reason_code?: string | null;
+  closed_at?: string | null;
+  hold_id?: string | null;
+  hold_status?: string | null;
+};
 type ProofCheckpoint = { key: string; label: string; status: 'pending' | 'done' };
 type HandoverMode = { id: string; label: string; value: string };
 type DriverTask = { task_id: string };
@@ -252,7 +260,7 @@ async function readStop(page: Page, driver: Driver, row: Locator) {
   expect(detail.parcels.map((parcel: ParcelStatus) => parcel.code).sort())
     .toEqual(driver.parcels.map(parcel => parcel.barcode).sort());
   return detail as {
-    parcels: ParcelStatus[];
+    parcels: StopDetailParcel[];
     proofChecklist: ProofCheckpoint[];
     closeout?: {
       state: string;
@@ -1771,12 +1779,58 @@ test('damage hold saves the picked second parcel', { tag: [hosted, '@damage'] },
       }));
       await expect(page.getByText(copy.queueConfirmed, { exact: true })).toBeVisible();
 
-      const after = await reloadStop(page, driver);
-      await visibleParcels(page, after);
-      expect(after.find(parcel => parcel.code === first.barcode)).toEqual({ code: first.barcode, status: 'pending' });
+      await page.reload();
+      await routeTab(page).click();
+      const afterDetail = await readStop(page, driver, routeStop(page, driver));
+      const firstAfter = afterDetail.parcels.find(parcel => parcel.code === first.barcode);
+      const secondAfter = afterDetail.parcels.find(parcel => parcel.code === second.barcode);
+      expect(firstAfter).toEqual(expect.objectContaining({
+        id: first.id, code: first.barcode, status: 'pending', state: 'pending', reason_code: null,
+      }));
+      expect(firstAfter?.hold_id).toBeUndefined();
+      expect(secondAfter).toEqual(expect.objectContaining({
+        id: second.id, code: second.barcode, status: 'damaged', state: 'held',
+        reason_code: 'crushed', hold_id: result.hold_id, hold_status: 'open',
+      }));
+      await visibleParcels(page, [{ code: first.barcode, status: 'pending' }]);
+      await expect(page.getByRole('button', {
+        name: stop.parcelA11yWithReason
+          .replace('{code}', () => second.barcode)
+          .replace('{status}', () => stop.parcelStatus.held)
+          .replace('{reason}', () => copy.severity.crushed),
+        exact: true,
+      })).toBeVisible();
+      await expect(page.getByTestId(`mobile-v2-stop-parcel-hold-reason-${second.id}`)).toHaveText(
+        stop.parcelHoldReason.replace('{reason}', () => copy.severity.crushed),
+      );
       // The pick does not survive the reload: Damage hold asks again.
       await damageHold.click();
       await expect(page.getByText(stop.pickDamagedParcel, { exact: true })).toBeVisible();
+
+      // Verify the same server hold contract renders in Arabic after reload with no client inference.
+      await page.evaluate((key) => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
+      await page.reload();
+      await page.getByRole('tab', { name: 'المسار', exact: true }).click();
+      const arStopName = AR_STRINGS.route.stopA11y
+        .replace('{seq}', '١')
+        .replace('{customer}', driver.trackingNumber);
+      await readStop(page, driver, page.getByRole('button', { name: arStopName, exact: true }));
+      await expect(page.getByRole('button', {
+        name: AR_STRINGS.stop.parcelA11y
+          .replace('{code}', () => first.barcode)
+          .replace('{status}', () => AR_STRINGS.stop.parcelStatus.pending),
+        exact: true,
+      })).toBeVisible();
+      await expect(page.getByRole('button', {
+        name: AR_STRINGS.stop.parcelA11yWithReason
+          .replace('{code}', () => second.barcode)
+          .replace('{status}', () => AR_STRINGS.stop.parcelStatus.held)
+          .replace('{reason}', () => AR_STRINGS.damageHold.severity.crushed),
+        exact: true,
+      })).toBeVisible();
+      await expect(page.getByTestId(`mobile-v2-stop-parcel-hold-reason-${second.id}`)).toHaveText(
+        AR_STRINGS.stop.parcelHoldReason.replace('{reason}', () => AR_STRINGS.damageHold.severity.crushed),
+      );
       expect(await damageHolds(driver)).toEqual([{
         id: result.hold_id, parcel_id: second.id, organization_id: organizationId, reported_by_user_id: driver.id,
         status: 'open', decision_log_id: result.decision_log_id,

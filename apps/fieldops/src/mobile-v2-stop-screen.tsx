@@ -44,6 +44,7 @@ import {
 import {
   countMobileV2ResolvedScannedParcels,
   resolveMobileV2StopParcelDisplayState,
+  resolveMobileV2StopParcelHoldReasonLabel,
   type MobileV2StopParcelDisplayState,
 } from "./mobile-v2-stop-parcel-status";
 import {
@@ -83,6 +84,8 @@ export interface MobileV2StopParcel {
   readonly state?: string;
   readonly reason_code?: string | null;
   readonly closed_at?: string | null;
+  readonly hold_id?: string | null;
+  readonly hold_status?: string | null;
   /**
    * Optional human-readable description / service-class line, e.g.
    * "Standard · ~1.2 kg". Renders as a muted sub-line beneath the parcel
@@ -157,7 +160,7 @@ export interface MobileV2StopScreenProps {
   readonly timeZone?: string | null;
   /** Policy fail reasons so tenant-defined reason codes render with their configured labels. */
   readonly failReasons?: ReadonlyArray<MobileV2PodFailReason>;
-  /** Policy damage-hold severities so tenant-defined severity codes render with their configured labels. */
+  /** Policy damage-hold severities so tenant-configured severity and hold reason codes render with their policy labels. */
   readonly damageSeverities?: ReadonlyArray<MobileV2DamageSeverity>;
   readonly locationReadback?: MobileV2StopLocationReadback | null;
   readonly terminalState?: "done" | "failed" | "partial" | null;
@@ -1079,9 +1082,19 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
           <FxCol gap={MOBILE_V2_SPACING.md}>
             {stop.parcels.map((p) => {
               const parcelMeta = resolveParcelMeta(p);
-              const parcelA11y = strings.stop.parcelA11y
-                .replace("{code}", () => p.code)
-                .replace("{status}", () => parcelMeta.label);
+              const holdReasonLabel = resolveMobileV2StopParcelHoldReasonLabel(
+                p,
+                strings,
+                props.damageSeverities,
+              );
+              const parcelA11y = holdReasonLabel !== null
+                ? strings.stop.parcelA11yWithReason
+                    .replace("{code}", () => p.code)
+                    .replace("{status}", () => parcelMeta.label)
+                    .replace("{reason}", () => holdReasonLabel)
+                : strings.stop.parcelA11y
+                    .replace("{code}", () => p.code)
+                    .replace("{status}", () => parcelMeta.label);
               const selected = canSelectParcel && p.id === props.selectedParcelId;
               const rowStyle = {
                 backgroundColor: theme.surface,
@@ -1132,6 +1145,20 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                         }}
                       >
                         {p.description}
+                      </Text>
+                    ) : null}
+                    {holdReasonLabel !== null ? (
+                      <Text
+                        testID={`mobile-v2-stop-parcel-hold-reason-${p.id}`}
+                        style={{
+                          fontFamily: MOBILE_V2_FONT_SANS,
+                          color: theme.warning,
+                          fontSize: 11,
+                          fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                          writingDirection,
+                        }}
+                      >
+                        {strings.stop.parcelHoldReason.replace("{reason}", () => holdReasonLabel)}
                       </Text>
                     ) : null}
                   </FxCol>

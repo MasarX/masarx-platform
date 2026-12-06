@@ -1,0 +1,105 @@
+name: Publish DEV container images
+
+'on':
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: dev-container-images-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  ci-gate:
+    name: ci-gate
+    if: ${{ github.repository == 'MasarX/masarx-platform' && github.ref == 'refs/heads/main' && github.ref_protected }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    outputs:
+      attempt: ${{ steps.exact.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/deploy/require-ci-gate.sh
+          sparse-checkout-cone-mode: false
+      - name: Require successful Tier 3 for the exact commit
+        id: exact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash scripts/deploy/require-ci-gate.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" gh
+          printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: publish / Image digest manifest
+    needs: ci-gate
+    if: ${{ github.event_name == 'push' && needs.ci-gate.outputs.attempt == github.run_attempt }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    environment: dev-container-images
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Build, test and read back image digests
+        env:
+          GATE_ATTEMPT: ${{ needs.ci-gate.outputs.attempt }}
+          GHCR_TOKEN: ${{ github.token }}
+          DEV_RUNTIME_BROWSER_PROFILE: ${{ secrets.DEV_RUNTIME_BROWSER_PROFILE }}
+          DEV_RUNTIME_TURNSTILE_SITE_KEY: ${{ secrets.DEV_RUNTIME_TURNSTILE_SITE_KEY }}
+          NEXT_PUBLIC_APP_NAME: ${{ vars.NEXT_PUBLIC_APP_NAME }}
+          NEXT_PUBLIC_AUTH_METHODS: ${{ vars.NEXT_PUBLIC_AUTH_METHODS }}
+          NEXT_PUBLIC_LOCALE: ${{ vars.NEXT_PUBLIC_LOCALE }}
+        run: bash config/ops/images/dev-runtime/publish.sh
+      - name: Attest image digests
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/dev-container-images/image-checksums.txt
+          create-storage-record: false
+      - name: Attest the manifest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/dev-container-images/images-manifest.json
+          create-storage-record: false
+      - name: Upload images-manifest
+        id: manifest
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-manifest
+          path: ${{ runner.temp }}/dev-container-images/images-manifest.json
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: error
+          include-hidden-files: false
+      - name: Require the release manifest
+        if: ${{ steps.manifest.outcome != 'success' }}
+        run: |
+          printf '%s\n' '::error::The release manifest upload did not succeed.'
+          exit 1

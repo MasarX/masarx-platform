@@ -154,13 +154,6 @@ DECLARE
   v_org_slug TEXT := 'onboard-ready-org-' || left(replace(v_org::text, '-', ''), 12);
   v_client_slug TEXT := 'onboard-ready-client-' || left(replace(v_client::text, '-', ''), 12);
 
-  v_have_request_role_helper BOOLEAN := to_regprocedure('public.request_role_is_service_v1()') IS NOT NULL;
-  v_have_plugin_bootstrap BOOLEAN :=
-    to_regprocedure('public.bootstrap_integration_plugin_defaults_v1(text,uuid,text)') IS NOT NULL;
-  v_have_snapshot BOOLEAN := to_regprocedure('public.onboarding_readiness_snapshot_v1(text,uuid)') IS NOT NULL;
-  v_have_ui_public BOOLEAN := to_regprocedure('public.ui_get_onboarding_readiness_v1(text,uuid)') IS NOT NULL;
-  v_have_ui_api BOOLEAN := to_regprocedure('api.ui_get_onboarding_readiness_v1(text,uuid)') IS NOT NULL;
-
   v_tenant_bootstrap JSONB := NULL;
   v_tenant_bootstrap_error TEXT := NULL;
   v_client_bootstrap JSONB := NULL;
@@ -409,226 +402,192 @@ BEGIN
     END;
   END IF;
 
-  IF v_have_request_role_helper THEN
-    PERFORM set_config('request.jwt.claim.sub', v_user::text, TRUE);
-    PERFORM set_config('request.jwt.claim.role', 'authenticated', TRUE);
-    PERFORM set_config(
-      'request.jwt.claims',
-      json_build_object('sub', v_user::text, 'role', 'authenticated')::text,
-      TRUE
-    );
-    EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('request.jwt.claim.sub', v_user::text, TRUE);
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', TRUE);
+  PERFORM set_config(
+    'request.jwt.claims',
+    json_build_object('sub', v_user::text, 'role', 'authenticated')::text,
+    TRUE
+  );
+  EXECUTE 'SET LOCAL ROLE authenticated';
 
+  BEGIN
+    v_service_detected_authenticated := public.request_role_is_service_v1();
+  EXCEPTION WHEN OTHERS THEN
+    v_service_detected_authenticated := NULL;
+  END;
+
+  PERFORM set_config('request.jwt.claim.role', '', TRUE);
+  PERFORM set_config('request.jwt.claims', '', TRUE);
+
+  BEGIN
+    v_service_detected_authenticated_role_only := public.request_role_is_service_v1();
+  EXCEPTION WHEN OTHERS THEN
+    v_service_detected_authenticated_role_only := NULL;
+  END;
+
+  PERFORM set_config('request.jwt.claim.sub', '', TRUE);
+  PERFORM set_config('request.jwt.claim.role', 'service_role', TRUE);
+  PERFORM set_config(
+    'request.jwt.claims',
+    json_build_object('role', 'service_role')::text,
+    TRUE
+  );
+  EXECUTE 'SET LOCAL ROLE service_role';
+
+  BEGIN
+    v_service_detected_service := public.request_role_is_service_v1();
+  EXCEPTION WHEN OTHERS THEN
+    v_service_detected_service := NULL;
+  END;
+
+  EXECUTE 'SET LOCAL ROLE postgres';
+
+  PERFORM set_config('request.jwt.claim.sub', '', TRUE);
+  PERFORM set_config('request.jwt.claim.role', 'service_role', TRUE);
+  PERFORM set_config(
+    'request.jwt.claims',
+    json_build_object('role', 'service_role')::text,
+    TRUE
+  );
+  EXECUTE 'SET LOCAL ROLE service_role';
+
+  BEGIN
+    v_plugin_bootstrap_first := public.bootstrap_integration_plugin_defaults_v1('tenant', v_org);
+  EXCEPTION WHEN OTHERS THEN
+    v_plugin_bootstrap_first_error := SQLERRM;
+  END;
+
+  SELECT COUNT(*)::INT
+    INTO v_plugin_binding_count_after_first
+    FROM public.integration_plugin_bindings b
+    WHERE b.organization_id = v_org
+      AND b.scope_type = 'tenant'
+      AND b.scope_id = v_org;
+
+  SELECT item.value->>'status',
+         COALESCE((item.value->>'pending_task_exists')::boolean, FALSE)
+    INTO v_pending_plugin_status, v_pending_plugin_task_exists
+    FROM jsonb_array_elements(COALESCE(v_plugin_bootstrap_first->'items', '[]'::jsonb)) AS item(value)
+   WHERE item.value->>'plugin_key' = 'default-provider-credentials-handoff'
+   LIMIT 1;
+
+  BEGIN
+    v_plugin_bootstrap_second := public.bootstrap_integration_plugin_defaults_v1('tenant', v_org, 'pgtap:onboarding-readiness-repeat');
+  EXCEPTION WHEN OTHERS THEN
+    v_plugin_bootstrap_second_error := SQLERRM;
+  END;
+
+  SELECT COUNT(*)::INT
+    INTO v_plugin_binding_count_after_second
+    FROM public.integration_plugin_bindings b
+    WHERE b.organization_id = v_org
+      AND b.scope_type = 'tenant'
+      AND b.scope_id = v_org;
+
+  EXECUTE 'SET LOCAL ROLE postgres';
+
+  PERFORM set_config('request.jwt.claim.sub', '', TRUE);
+  PERFORM set_config('request.jwt.claim.role', 'service_role', TRUE);
+  PERFORM set_config(
+    'request.jwt.claims',
+    json_build_object('role', 'service_role')::text,
+    TRUE
+  );
+  EXECUTE 'SET LOCAL ROLE service_role';
+
+  BEGIN
+    v_snapshot := public.onboarding_readiness_snapshot_v1('tenant', v_org);
+  EXCEPTION WHEN OTHERS THEN
+    v_snapshot_error := SQLERRM;
+  END;
+
+  v_snapshot_scope_type := NULLIF(
+    COALESCE(
+      v_snapshot ->> 'scope_type',
+      v_snapshot #>> '{scope,scope_type}',
+      v_snapshot #>> '{snapshot,scope_type}'
+    ),
+    ''
+  );
+  v_snapshot_plugin_status := NULLIF(v_snapshot #>> '{integration_plugins,status}', '');
+
+  BEGIN
+    v_client_snapshot := public.onboarding_readiness_snapshot_v1('client', v_client);
+  EXCEPTION WHEN OTHERS THEN
+    v_client_snapshot_error := SQLERRM;
+  END;
+
+  v_client_snapshot_scope_type := NULLIF(
+    COALESCE(
+      v_client_snapshot ->> 'scope_type',
+      v_client_snapshot #>> '{scope,scope_type}',
+      v_client_snapshot #>> '{snapshot,scope_type}'
+    ),
+    ''
+  );
+
+  IF v_sender IS NOT NULL THEN
     BEGIN
-      EXECUTE 'SELECT public.request_role_is_service_v1()'
-        INTO v_service_detected_authenticated;
+      v_sender_snapshot := public.onboarding_readiness_snapshot_v1('sender', v_sender);
     EXCEPTION WHEN OTHERS THEN
-      v_service_detected_authenticated := NULL;
+      v_sender_snapshot_error := SQLERRM;
     END;
 
-    PERFORM set_config('request.jwt.claim.role', '', TRUE);
-    PERFORM set_config('request.jwt.claims', '', TRUE);
-
-    BEGIN
-      EXECUTE 'SELECT public.request_role_is_service_v1()'
-        INTO v_service_detected_authenticated_role_only;
-    EXCEPTION WHEN OTHERS THEN
-      v_service_detected_authenticated_role_only := NULL;
-    END;
-
-    PERFORM set_config('request.jwt.claim.sub', '', TRUE);
-    PERFORM set_config('request.jwt.claim.role', 'service_role', TRUE);
-    PERFORM set_config(
-      'request.jwt.claims',
-      json_build_object('role', 'service_role')::text,
-      TRUE
-    );
-    EXECUTE 'SET LOCAL ROLE service_role';
-
-    BEGIN
-      EXECUTE 'SELECT public.request_role_is_service_v1()'
-        INTO v_service_detected_service;
-    EXCEPTION WHEN OTHERS THEN
-      v_service_detected_service := NULL;
-    END;
-
-    EXECUTE 'SET LOCAL ROLE postgres';
-  END IF;
-
-  IF v_have_plugin_bootstrap THEN
-    PERFORM set_config('request.jwt.claim.sub', '', TRUE);
-    PERFORM set_config('request.jwt.claim.role', 'service_role', TRUE);
-    PERFORM set_config(
-      'request.jwt.claims',
-      json_build_object('role', 'service_role')::text,
-      TRUE
-    );
-    EXECUTE 'SET LOCAL ROLE service_role';
-
-    BEGIN
-      EXECUTE 'SELECT public.bootstrap_integration_plugin_defaults_v1($1::text, $2::uuid)'
-        INTO v_plugin_bootstrap_first
-        USING 'tenant', v_org;
-    EXCEPTION WHEN OTHERS THEN
-      v_plugin_bootstrap_first_error := SQLERRM;
-    END;
-
-    SELECT COUNT(*)::INT
-      INTO v_plugin_binding_count_after_first
-      FROM public.integration_plugin_bindings b
-      WHERE b.organization_id = v_org
-        AND b.scope_type = 'tenant'
-        AND b.scope_id = v_org;
-
-    SELECT item.value->>'status',
-           COALESCE((item.value->>'pending_task_exists')::boolean, FALSE)
-      INTO v_pending_plugin_status, v_pending_plugin_task_exists
-      FROM jsonb_array_elements(COALESCE(v_plugin_bootstrap_first->'items', '[]'::jsonb)) AS item(value)
-     WHERE item.value->>'plugin_key' = 'default-provider-credentials-handoff'
-     LIMIT 1;
-
-    BEGIN
-      EXECUTE 'SELECT public.bootstrap_integration_plugin_defaults_v1($1::text, $2::uuid, $3::text)'
-        INTO v_plugin_bootstrap_second
-        USING 'tenant', v_org, 'pgtap:onboarding-readiness-repeat';
-    EXCEPTION WHEN OTHERS THEN
-      v_plugin_bootstrap_second_error := SQLERRM;
-    END;
-
-    SELECT COUNT(*)::INT
-      INTO v_plugin_binding_count_after_second
-      FROM public.integration_plugin_bindings b
-      WHERE b.organization_id = v_org
-        AND b.scope_type = 'tenant'
-        AND b.scope_id = v_org;
-
-    EXECUTE 'SET LOCAL ROLE postgres';
-  END IF;
-
-  IF v_have_snapshot THEN
-    PERFORM set_config('request.jwt.claim.sub', '', TRUE);
-    PERFORM set_config('request.jwt.claim.role', 'service_role', TRUE);
-    PERFORM set_config(
-      'request.jwt.claims',
-      json_build_object('role', 'service_role')::text,
-      TRUE
-    );
-    EXECUTE 'SET LOCAL ROLE service_role';
-
-    BEGIN
-      EXECUTE 'SELECT public.onboarding_readiness_snapshot_v1($1::text, $2::uuid)'
-        INTO v_snapshot
-        USING 'tenant', v_org;
-    EXCEPTION WHEN OTHERS THEN
-      v_snapshot_error := SQLERRM;
-    END;
-
-    v_snapshot_scope_type := NULLIF(
+    v_sender_snapshot_scope_type := NULLIF(
       COALESCE(
-        v_snapshot ->> 'scope_type',
-        v_snapshot #>> '{scope,scope_type}',
-        v_snapshot #>> '{snapshot,scope_type}'
+        v_sender_snapshot ->> 'scope_type',
+        v_sender_snapshot #>> '{scope,scope_type}',
+        v_sender_snapshot #>> '{snapshot,scope_type}'
       ),
       ''
     );
-    v_snapshot_plugin_status := NULLIF(v_snapshot #>> '{integration_plugins,status}', '');
-
-    BEGIN
-      EXECUTE 'SELECT public.onboarding_readiness_snapshot_v1($1::text, $2::uuid)'
-        INTO v_client_snapshot
-        USING 'client', v_client;
-    EXCEPTION WHEN OTHERS THEN
-      v_client_snapshot_error := SQLERRM;
-    END;
-
-    v_client_snapshot_scope_type := NULLIF(
-      COALESCE(
-        v_client_snapshot ->> 'scope_type',
-        v_client_snapshot #>> '{scope,scope_type}',
-        v_client_snapshot #>> '{snapshot,scope_type}'
-      ),
-      ''
-    );
-
-    IF v_sender IS NOT NULL THEN
-      BEGIN
-        EXECUTE 'SELECT public.onboarding_readiness_snapshot_v1($1::text, $2::uuid)'
-          INTO v_sender_snapshot
-          USING 'sender', v_sender;
-      EXCEPTION WHEN OTHERS THEN
-        v_sender_snapshot_error := SQLERRM;
-      END;
-
-      v_sender_snapshot_scope_type := NULLIF(
-        COALESCE(
-          v_sender_snapshot ->> 'scope_type',
-          v_sender_snapshot #>> '{scope,scope_type}',
-          v_sender_snapshot #>> '{snapshot,scope_type}'
-        ),
-        ''
-      );
-    END IF;
-
-    EXECUTE 'SET LOCAL ROLE postgres';
   END IF;
 
-  IF v_have_ui_public OR v_have_ui_api THEN
-    PERFORM set_config('request.jwt.claim.sub', v_user::text, TRUE);
-    PERFORM set_config('request.jwt.claim.role', 'authenticated', TRUE);
-    PERFORM set_config(
-      'request.jwt.claims',
-      json_build_object('sub', v_user::text, 'role', 'authenticated')::text,
-      TRUE
-    );
-    EXECUTE 'SET LOCAL ROLE authenticated';
+  EXECUTE 'SET LOCAL ROLE postgres';
 
-    IF v_have_ui_public THEN
-      BEGIN
-        EXECUTE 'SELECT public.ui_get_onboarding_readiness_v1($1::text, $2::uuid)'
-          INTO v_ui_public
-          USING 'tenant', v_org;
-      EXCEPTION WHEN OTHERS THEN
-        v_ui_public_error := SQLERRM;
-      END;
+  PERFORM set_config('request.jwt.claim.sub', v_user::text, TRUE);
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', TRUE);
+  PERFORM set_config(
+    'request.jwt.claims',
+    json_build_object('sub', v_user::text, 'role', 'authenticated')::text,
+    TRUE
+  );
+  EXECUTE 'SET LOCAL ROLE authenticated';
 
-      v_ui_public_scope_type := NULLIF(
-        COALESCE(
-          v_ui_public ->> 'scope_type',
-          v_ui_public #>> '{scope,scope_type}',
-          v_ui_public #>> '{snapshot,scope_type}'
-        ),
-        ''
-      );
-    END IF;
+  BEGIN
+    v_ui_public := public.ui_get_onboarding_readiness_v1('tenant', v_org);
+  EXCEPTION WHEN OTHERS THEN
+    v_ui_public_error := SQLERRM;
+  END;
 
-    IF v_have_ui_api THEN
-      BEGIN
-        EXECUTE 'SELECT api.ui_get_onboarding_readiness_v1($1::text, $2::uuid)'
-          INTO v_ui_api
-          USING 'tenant', v_org;
-      EXCEPTION WHEN OTHERS THEN
-        v_ui_api_error := SQLERRM;
-      END;
+  v_ui_public_scope_type := NULLIF(
+    COALESCE(
+      v_ui_public ->> 'scope_type',
+      v_ui_public #>> '{scope,scope_type}',
+      v_ui_public #>> '{snapshot,scope_type}'
+    ),
+    ''
+  );
 
-      v_ui_api_scope_type := NULLIF(
-        COALESCE(
-          v_ui_api ->> 'scope_type',
-          v_ui_api #>> '{scope,scope_type}',
-          v_ui_api #>> '{snapshot,scope_type}'
-        ),
-        ''
-      );
-    END IF;
+  BEGIN
+    v_ui_api := api.ui_get_onboarding_readiness_v1('tenant', v_org);
+  EXCEPTION WHEN OTHERS THEN
+    v_ui_api_error := SQLERRM;
+  END;
 
-    EXECUTE 'SET LOCAL ROLE postgres';
-  END IF;
+  v_ui_api_scope_type := NULLIF(
+    COALESCE(
+      v_ui_api ->> 'scope_type',
+      v_ui_api #>> '{scope,scope_type}',
+      v_ui_api #>> '{snapshot,scope_type}'
+    ),
+    ''
+  );
+
+  EXECUTE 'SET LOCAL ROLE postgres';
 
   RETURN jsonb_build_object(
-    'have_request_role_helper', v_have_request_role_helper,
-    'have_plugin_bootstrap', v_have_plugin_bootstrap,
-    'have_snapshot', v_have_snapshot,
-    'have_ui_public', v_have_ui_public,
-    'have_ui_api', v_have_ui_api,
     'workflow_binding_seeded_before', v_workflow_binding_seeded_before,
     'workflow_binding_seeded_after_tenant_bootstrap', v_workflow_binding_seeded_after_tenant_bootstrap,
     'default_sender_exists_before', v_default_sender_exists_before,
@@ -674,37 +633,22 @@ $function$;
 CREATE TEMP TABLE pg_temp.onboarding_readiness_plugin_defaults_result AS
 SELECT pg_temp.exercise_onboarding_readiness_plugin_defaults_v1() AS payload;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_request_role_helper')::boolean, FALSE) THEN
-    ok(
-      COALESCE((payload->>'service_detected_authenticated')::boolean, TRUE) IS FALSE,
-      'authenticated request context is not treated as service'
-    )
-  ELSE
-    skip('public.request_role_is_service_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE((payload->>'service_detected_authenticated')::boolean, TRUE) IS FALSE,
+  'authenticated request context is not treated as service'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_request_role_helper')::boolean, FALSE) THEN
-    ok(
-      COALESCE((payload->>'service_detected_authenticated_role_only')::boolean, TRUE) IS FALSE,
-      'authenticated SET ROLE context without JWT role is not treated as service'
-    )
-  ELSE
-    skip('public.request_role_is_service_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE((payload->>'service_detected_authenticated_role_only')::boolean, TRUE) IS FALSE,
+  'authenticated SET ROLE context without JWT role is not treated as service'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_request_role_helper')::boolean, FALSE) THEN
-    ok(
-      COALESCE((payload->>'service_detected_service')::boolean, FALSE),
-      'service_role request context is treated as service'
-    )
-  ELSE
-    skip('public.request_role_is_service_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE((payload->>'service_detected_service')::boolean, FALSE),
+  'service_role request context is treated as service'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
 SELECT ok(
@@ -767,303 +711,168 @@ SELECT ok(
 )
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_plugin_bootstrap')::boolean, FALSE) THEN
-    ok(
-      NULLIF(payload->>'plugin_bootstrap_first_error', '') IS NULL,
-      'plugin baseline bootstrap first call returns without error'
-    )
-  ELSE
-    skip('public.bootstrap_integration_plugin_defaults_v1 not installed yet', 1)
-END
+SELECT ok(
+  NULLIF(payload->>'plugin_bootstrap_first_error', '') IS NULL,
+  'plugin baseline bootstrap first call returns without error'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_plugin_bootstrap')::boolean, FALSE) THEN
-    ok(
-      COALESCE((payload #>> '{plugin_bootstrap_first,ok}')::boolean, FALSE),
-      'plugin baseline bootstrap first call returns ok=true'
-    )
-  ELSE
-    skip('public.bootstrap_integration_plugin_defaults_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE((payload #>> '{plugin_bootstrap_first,ok}')::boolean, FALSE),
+  'plugin baseline bootstrap first call returns ok=true'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_plugin_bootstrap')::boolean, FALSE) THEN
-    ok(
-      NULLIF(payload->>'plugin_bootstrap_second_error', '') IS NULL,
-      'plugin baseline bootstrap second call returns without error'
-    )
-  ELSE
-    skip('public.bootstrap_integration_plugin_defaults_v1 not installed yet', 1)
-END
+SELECT ok(
+  NULLIF(payload->>'plugin_bootstrap_second_error', '') IS NULL,
+  'plugin baseline bootstrap second call returns without error'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_plugin_bootstrap')::boolean, FALSE) THEN
-    ok(
-      COALESCE((payload->>'plugin_binding_count_after_first')::int, -1) =
-      COALESCE((payload->>'plugin_binding_count_after_second')::int, -2),
-      'plugin baseline bootstrap is idempotent on tenant binding count'
-    )
-  ELSE
-    skip('public.bootstrap_integration_plugin_defaults_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE((payload->>'plugin_binding_count_after_first')::int, -1) =
+  COALESCE((payload->>'plugin_binding_count_after_second')::int, -2),
+  'plugin baseline bootstrap is idempotent on tenant binding count'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_plugin_bootstrap')::boolean, FALSE) THEN
-    ok(
-      COALESCE((payload #>> '{plugin_bootstrap_first,pending_credentials_count}')::int, 0) > 0,
-      'plugin baseline bootstrap records pending-credentials follow-up work'
-    )
-  ELSE
-    skip('public.bootstrap_integration_plugin_defaults_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE((payload #>> '{plugin_bootstrap_first,pending_credentials_count}')::int, 0) > 0,
+  'plugin baseline bootstrap records pending-credentials follow-up work'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_plugin_bootstrap')::boolean, FALSE) THEN
-    ok(
-      COALESCE(payload->>'pending_plugin_status', '') = 'pending_credentials'
-      AND COALESCE((payload->>'pending_plugin_task_exists')::boolean, FALSE),
-      'pending-credentials baseline plugin stays pending and task-backed after bootstrap'
-    )
-  ELSE
-    skip('public.bootstrap_integration_plugin_defaults_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE(payload->>'pending_plugin_status', '') = 'pending_credentials'
+  AND COALESCE((payload->>'pending_plugin_task_exists')::boolean, FALSE),
+  'pending-credentials baseline plugin stays pending and task-backed after bootstrap'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_snapshot')::boolean, FALSE) THEN
-    ok(
-      NULLIF(payload->>'readiness_snapshot_error', '') IS NULL,
-      'onboarding readiness snapshot returns without error'
-    )
-  ELSE
-    skip('public.onboarding_readiness_snapshot_v1 not installed yet', 1)
-END
+SELECT ok(
+  NULLIF(payload->>'readiness_snapshot_error', '') IS NULL,
+  'onboarding readiness snapshot returns without error'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_snapshot')::boolean, FALSE) THEN
-    ok(
-      COALESCE(jsonb_typeof(payload->'readiness_snapshot') = 'object', FALSE),
-      'onboarding readiness snapshot returns a JSON object'
-    )
-  ELSE
-    skip('public.onboarding_readiness_snapshot_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE(jsonb_typeof(payload->'readiness_snapshot') = 'object', FALSE),
+  'onboarding readiness snapshot returns a JSON object'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_snapshot')::boolean, FALSE) THEN
-    ok(
-      COALESCE(payload->>'readiness_snapshot_scope_type', '') = 'tenant',
-      'onboarding readiness snapshot resolves tenant scope'
-    )
-  ELSE
-    skip('public.onboarding_readiness_snapshot_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE(payload->>'readiness_snapshot_scope_type', '') = 'tenant',
+  'onboarding readiness snapshot resolves tenant scope'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_snapshot')::boolean, FALSE) THEN
-    ok(
-      COALESCE(payload->>'readiness_snapshot_plugin_status', '') = 'pending_credentials',
-      'onboarding readiness snapshot surfaces pending-credentials plugin state'
-    )
-  ELSE
-    skip('public.onboarding_readiness_snapshot_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE(payload->>'readiness_snapshot_plugin_status', '') = 'pending_credentials',
+  'onboarding readiness snapshot surfaces pending-credentials plugin state'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_snapshot')::boolean, FALSE) THEN
-    ok(
-      NULLIF(payload #>> '{readiness_snapshot,generated_at}', '') IS NOT NULL,
-      'onboarding readiness snapshot returns a generated_at timestamp'
-    )
-  ELSE
-    skip('public.onboarding_readiness_snapshot_v1 not installed yet', 1)
-END
+SELECT ok(
+  NULLIF(payload #>> '{readiness_snapshot,generated_at}', '') IS NOT NULL,
+  'onboarding readiness snapshot returns a generated_at timestamp'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_snapshot')::boolean, FALSE) THEN
-    ok(
-      COALESCE(payload #>> '{readiness_snapshot,workflow_bindings,status}', '') = 'healthy',
-      'tenant onboarding readiness snapshot surfaces healthy workflow bindings'
-    )
-  ELSE
-    skip('public.onboarding_readiness_snapshot_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE(payload #>> '{readiness_snapshot,workflow_bindings,status}', '') = 'healthy',
+  'tenant onboarding readiness snapshot surfaces healthy workflow bindings'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_snapshot')::boolean, FALSE) THEN
-    ok(
-      COALESCE((payload #>> '{readiness_snapshot,workflow_bindings,required_count}')::int, 0) > 0,
-      'tenant onboarding readiness snapshot reports required workflow bindings'
-    )
-  ELSE
-    skip('public.onboarding_readiness_snapshot_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE((payload #>> '{readiness_snapshot,workflow_bindings,required_count}')::int, 0) > 0,
+  'tenant onboarding readiness snapshot reports required workflow bindings'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_snapshot')::boolean, FALSE) THEN
-    ok(
-      NULLIF(payload->>'client_snapshot_error', '') IS NULL,
-      'client onboarding readiness snapshot returns without error'
-    )
-  ELSE
-    skip('public.onboarding_readiness_snapshot_v1 not installed yet', 1)
-END
+SELECT ok(
+  NULLIF(payload->>'client_snapshot_error', '') IS NULL,
+  'client onboarding readiness snapshot returns without error'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_snapshot')::boolean, FALSE) THEN
-    ok(
-      COALESCE(payload->>'client_snapshot_scope_type', '') = 'client',
-      'client onboarding readiness snapshot resolves client scope'
-    )
-  ELSE
-    skip('public.onboarding_readiness_snapshot_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE(payload->>'client_snapshot_scope_type', '') = 'client',
+  'client onboarding readiness snapshot resolves client scope'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_snapshot')::boolean, FALSE) THEN
-    ok(
-      COALESCE(payload #>> '{client_snapshot,workflow_bindings,status}', '') = 'healthy',
-      'client onboarding readiness snapshot surfaces healthy workflow bindings'
-    )
-  ELSE
-    skip('public.onboarding_readiness_snapshot_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE(payload #>> '{client_snapshot,workflow_bindings,status}', '') = 'healthy',
+  'client onboarding readiness snapshot surfaces healthy workflow bindings'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_snapshot')::boolean, FALSE) THEN
-    ok(
-      COALESCE((payload #>> '{client_snapshot,workflow_bindings,required_count}')::int, 0) > 0,
-      'client onboarding readiness snapshot reports required workflow bindings'
-    )
-  ELSE
-    skip('public.onboarding_readiness_snapshot_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE((payload #>> '{client_snapshot,workflow_bindings,required_count}')::int, 0) > 0,
+  'client onboarding readiness snapshot reports required workflow bindings'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_snapshot')::boolean, FALSE) THEN
-    ok(
-      NULLIF(payload->>'sender_snapshot_error', '') IS NULL,
-      'sender onboarding readiness snapshot returns without error'
-    )
-  ELSE
-    skip('public.onboarding_readiness_snapshot_v1 not installed yet', 1)
-END
+SELECT ok(
+  NULLIF(payload->>'sender_snapshot_error', '') IS NULL,
+  'sender onboarding readiness snapshot returns without error'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_snapshot')::boolean, FALSE) THEN
-    ok(
-      COALESCE(payload #>> '{sender_snapshot,workflow_bindings,status}', '') = 'healthy',
-      'sender onboarding readiness snapshot surfaces healthy workflow bindings'
-    )
-  ELSE
-    skip('public.onboarding_readiness_snapshot_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE(payload #>> '{sender_snapshot,workflow_bindings,status}', '') = 'healthy',
+  'sender onboarding readiness snapshot surfaces healthy workflow bindings'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_snapshot')::boolean, FALSE) THEN
-    ok(
-      COALESCE((payload #>> '{sender_snapshot,workflow_bindings,required_count}')::int, 0) > 0,
-      'sender onboarding readiness snapshot reports required workflow bindings'
-    )
-  ELSE
-    skip('public.onboarding_readiness_snapshot_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE((payload #>> '{sender_snapshot,workflow_bindings,required_count}')::int, 0) > 0,
+  'sender onboarding readiness snapshot reports required workflow bindings'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_snapshot')::boolean, FALSE) THEN
-    ok(
-      COALESCE(payload->>'sender_snapshot_scope_type', '') = 'sender',
-      'sender onboarding readiness snapshot resolves sender scope'
-    )
-  ELSE
-    skip('public.onboarding_readiness_snapshot_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE(payload->>'sender_snapshot_scope_type', '') = 'sender',
+  'sender onboarding readiness snapshot resolves sender scope'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_ui_public')::boolean, FALSE) THEN
-    ok(
-      NULLIF(payload->>'ui_public_error', '') IS NULL,
-      'public.ui_get_onboarding_readiness_v1 returns without error'
-    )
-  ELSE
-    skip('public.ui_get_onboarding_readiness_v1 not installed yet', 1)
-END
+SELECT ok(
+  NULLIF(payload->>'ui_public_error', '') IS NULL,
+  'public.ui_get_onboarding_readiness_v1 returns without error'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_ui_public')::boolean, FALSE) THEN
-    ok(
-      COALESCE(jsonb_typeof(payload->'ui_public') = 'object', FALSE),
-      'public.ui_get_onboarding_readiness_v1 returns a JSON object'
-    )
-  ELSE
-    skip('public.ui_get_onboarding_readiness_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE(jsonb_typeof(payload->'ui_public') = 'object', FALSE),
+  'public.ui_get_onboarding_readiness_v1 returns a JSON object'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_ui_public')::boolean, FALSE) THEN
-    ok(
-      COALESCE(payload->>'ui_public_scope_type', '') = 'tenant',
-      'public.ui_get_onboarding_readiness_v1 resolves tenant scope'
-    )
-  ELSE
-    skip('public.ui_get_onboarding_readiness_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE(payload->>'ui_public_scope_type', '') = 'tenant',
+  'public.ui_get_onboarding_readiness_v1 resolves tenant scope'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_ui_api')::boolean, FALSE) THEN
-    ok(
-      NULLIF(payload->>'ui_api_error', '') IS NULL,
-      'api.ui_get_onboarding_readiness_v1 returns without error'
-    )
-  ELSE
-    skip('api.ui_get_onboarding_readiness_v1 not installed yet', 1)
-END
+SELECT ok(
+  NULLIF(payload->>'ui_api_error', '') IS NULL,
+  'api.ui_get_onboarding_readiness_v1 returns without error'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_ui_api')::boolean, FALSE) THEN
-    ok(
-      COALESCE(jsonb_typeof(payload->'ui_api') = 'object', FALSE),
-      'api.ui_get_onboarding_readiness_v1 returns a JSON object'
-    )
-  ELSE
-    skip('api.ui_get_onboarding_readiness_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE(jsonb_typeof(payload->'ui_api') = 'object', FALSE),
+  'api.ui_get_onboarding_readiness_v1 returns a JSON object'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
-SELECT CASE
-  WHEN COALESCE((payload->>'have_ui_api')::boolean, FALSE) THEN
-    ok(
-      COALESCE(payload->>'ui_api_scope_type', '') = 'tenant',
-      'api.ui_get_onboarding_readiness_v1 resolves tenant scope'
-    )
-  ELSE
-    skip('api.ui_get_onboarding_readiness_v1 not installed yet', 1)
-END
+SELECT ok(
+  COALESCE(payload->>'ui_api_scope_type', '') = 'tenant',
+  'api.ui_get_onboarding_readiness_v1 resolves tenant scope'
+)
 FROM pg_temp.onboarding_readiness_plugin_defaults_result;
 
 SELECT * FROM finish();

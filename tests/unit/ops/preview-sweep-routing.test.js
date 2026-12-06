@@ -1,3 +1,4 @@
+const { execFileSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { resolve } = require('node:path');
@@ -133,24 +134,74 @@ test('requires full CI and an installed workspace for preview capture', () => {
     .toBe("${{ !cancelled() && steps.chromium.outcome == 'success' }}");
 });
 
+function parseSedArgs(run) {
+  const commands = [...run.matchAll(/^[ \t]*sed(?=[ \t\\]|$)/gm)];
+  if (commands.length !== 1) {
+    throw new Error('Expected one sed command in the preview sweep step');
+  }
+
+  const [command] = commands;
+  const argsSource = run.slice(command.index + command[0].length);
+  // A shell line continuation disappears, so a separator still needs a space or tab.
+  const whitespace = String.raw`(?:[ \t]|\\\n)*`;
+  const separator = String.raw`(?:\\\n)*[ \t]${whitespace}`;
+  const expression = String.raw`(-e)${separator}'([^'\n]*)'`;
+  const argsPattern = new RegExp(
+    String.raw`^${separator}(-u)${separator}(-nE)((?:${separator}${expression})+)${whitespace}(?=\n|$)`,
+  );
+  const args = argsSource.match(argsPattern);
+  if (!args) {
+    throw new Error('Expected sed -u -nE with only single-quoted -e arguments in the preview sweep step');
+  }
+
+  const [, unbuffered, quietExtendedRegex, expressions] = args;
+  const expressionArgs = [...expressions.matchAll(new RegExp(expression, 'g'))]
+    .flatMap(([, flag, script]) => [flag, script]);
+  return [unbuffered, quietExtendedRegex, ...expressionArgs];
+}
+
+function previewSweepSedArgs() {
+  const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8'));
+  const { run } = jobs.ui.steps.find(step => step.id === 'preview-sweep');
+  return parseSedArgs(run);
+}
+
+function filterPreviewLog(args, lines) {
+  return execFileSync('sed', args, {
+    encoding: 'utf8',
+    input: lines.join('\n') + '\n',
+    shell: false,
+  });
+}
+
 test('admits only fixed cell keys and numeric geometry in the preview workflow log', () => {
-  const workflow = readFileSync(resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8');
-  const [, pattern] = workflow.match(/-e '\/(\^SWEEP-GEOM .+\$)\/p'/);
-  const filter = new RegExp(pattern);
   const line = 'SWEEP-GEOM console-v2 ar dark phone empty 390 844 -42.125 100.000 960.000 60.000 0.406250000';
-  expect(line).toMatch(filter);
-  expect(line.replace('0.406250000', '1.000000000')).toMatch(filter);
-  for (const rejected of [
+  const accepted = [line, line.replace('0.406250000', '1.000000000')];
+  const lines = [
+    ...accepted,
     line + ' extra',
     line.replace('console-v2', 'custom'),
     line.replace('390', 'https://example.com'),
     line.replace('0.406250000', '1.100000000'),
-  ]) expect(rejected).not.toMatch(filter);
+  ];
+  expect(filterPreviewLog(previewSweepSedArgs(), lines)).toEqual(accepted.join('\n') + '\n');
+});
+
+test('admits only fixed checkpoints and failure stages in the preview workflow log', () => {
+  const checkpoint = 'SWEEP portal en light desktop complete';
+  const failure = 'SWEEP-FAIL console ar dark phone loading marker-in-view';
+  const lines = [
+    checkpoint,
+    checkpoint.replace('complete', 'unexpected-stage'),
+    failure,
+    failure.replace('marker-in-view', 'unexpected-stage'),
+  ];
+  expect(filterPreviewLog(previewSweepSedArgs(), lines)).toEqual(`${checkpoint}\n${failure}\n`);
 });
 
 test('keeps marker failure reasons while dropping DOM details and call logs', () => {
-  const workflow = readFileSync(resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8');
-  const rules = [...workflow.matchAll(/-e 's\/(\^SWEEP-ERROR [^/]+)\/([^/]+)\/p'/g)];
+  const args = previewSweepSedArgs();
+  const pageText = 'SWEEP-ERROR Unexpected <p>Synthetic recipient</p>';
   const messages = [
     'expect(locator).toBeVisible() failed',
     'Error: strict mode violation: getByTestId("portal-resource-error") resolved to 2 elements:',
@@ -159,15 +210,18 @@ test('keeps marker failure reasons while dropping DOM details and call logs', ()
     '  - Target page, context or browser has been closed',
     '  - waiting for getByText("Synthetic recipient")',
     'Received: <element(s) not found>',
+    'Received: hidden',
   ];
-  const output = messages.flatMap(message => rules.flatMap(([, pattern, replacement]) => {
-    const match = new RegExp(pattern).exec('SWEEP-ERROR ' + message);
-    return match ? [replacement.replace(/\\([0-9])/g, (_, group) => match[Number(group)])] : [];
-  }));
-  expect(output).toEqual([
+  const lines = [...messages.map(message => 'SWEEP-ERROR ' + message), pageText];
+  const expected = [
     'SWEEP-ERROR expect(locator).toBeVisible() failed',
     'SWEEP-ERROR strict mode violation: resolved to 2 elements',
     'SWEEP-ERROR Timeout:  15000ms',
     'SWEEP-ERROR Target page, context or browser has been closed',
-  ]);
+  ].join('\n') + '\n';
+  expect(filterPreviewLog(args, lines)).toEqual(expected);
+
+  const broadOutput = filterPreviewLog([...args, '-e', '/^SWEEP-ERROR .*/p'], lines);
+  expect(broadOutput.split('\n')).toContain(pageText);
+  expect(broadOutput).not.toEqual(expected);
 });

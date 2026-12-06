@@ -303,6 +303,50 @@ test('nightly TERM during Supabase startup preserves captured setup output', () 
   expect(result.suites).toContainEqual(expect.objectContaining({ name: 'Nightly interrupted', status: 'error' }));
 });
 
+test('hosted nightly runs both property files with the recorded seed and extended case count', () => {
+  const npmFixture = [
+    'if [[ "$1 $2" == "run test:unit" ]]; then',
+    '  printf "%s\\n" "$PROPERTY_TEST_SEED" "$PROPERTY_TEST_RUNS" "$@" > property-invocation',
+    'fi',
+  ].join('\n');
+  const run = runNightlyShell(':', ':', { hosted: true, npmFixture });
+
+  expect(run.error).toBeUndefined();
+  const [seed, runs, ...args] = fs.readFileSync(path.join(root, 'property-invocation'), 'utf8').trim().split(/\r?\n/);
+  expect(seed).toBe(String(Number.parseInt(sha.slice(0, 8), 16)));
+  expect(runs).toMatch(/^[1-9][0-9]*$/);
+  expect(Number(runs)).toBeGreaterThanOrEqual(1000);
+  expect(args).toContain('--runTestsByPath');
+  expect(args.slice(args.indexOf('--runTestsByPath') + 1)).toEqual([
+    'tests/unit/ops/nightly-calendar-properties.test.js',
+    'tests/unit/property-contracts.test.js',
+  ]);
+  const name = 'Calendar properties and production contracts';
+  const settingsLine = `[nightly] property settings PROPERTY_TEST_SEED=${seed} PROPERTY_TEST_RUNS=${runs}\n`;
+  const log = fs.readFileSync(path.join(root, 'nightly.log'), 'utf8');
+  expect(safeLabel(name)).toBe(name);
+  expect(log).toContain(settingsLine);
+  expect(run.stdout).toContain(settingsLine);
+  expect(log).toContain(`[nightly] start ${name}\n`);
+  expect(run.stdout).toContain(`[nightly] green ${name}\n`);
+
+  const suite = { name, status: 'red', failed_tests: ['outbox limit normalization rejects non-positive input'] };
+  const secondDay = path.join(root, '2026-01-02');
+  fs.mkdirSync(secondDay);
+  fs.writeFileSync(path.join(daily, 'nightly.log'), `[nightly] red ${name}\n`);
+  fs.writeFileSync(path.join(secondDay, 'nightly.log'), `[nightly] red ${name}\n`);
+  writeResult(path.join(daily, 'result.json'), { ...opts, sha: 'a'.repeat(40), code: '1', suites: [suite] });
+  writeResult(path.join(secondDay, 'result.json'), {
+    sha: 'b'.repeat(40), started: '2026-01-02T00:30:00.000Z', finished: '2026-01-02T01:00:00.000Z', code: '1', suites: [suite],
+  });
+  const firstIssue = issueForDay(daily, day, now);
+  const secondIssue = issueForDay(secondDay, '2026-01-02', new Date('2026-01-02T06:00:00.000Z'));
+  expect(firstIssue?.body).toContain(name);
+  expect(firstIssue?.body).toContain(`[nightly] red ${name}`);
+  expect(firstIssue?.signature).toBeTruthy();
+  expect(secondIssue?.signature).toBe(firstIssue?.signature);
+});
+
 test('hosted nightly reports bounded, redacted output for every failed extended suite', () => {
   const bearer = Buffer.from('synthetic nightly fixture').toString('base64');
   const fixtureValue = ['disposable', 'suite', 'value'].join('-');
