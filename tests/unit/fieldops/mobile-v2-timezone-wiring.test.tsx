@@ -97,14 +97,41 @@ beforeAll(() => {
   } catch {
     // The module-name mock covers hoisted installs.
   }
-  for (const name of ["expo-camera", "expo-device", "expo-location", "react-native-svg"]) {
-    jest.doMock(require.resolve(name, { paths }), () => ({}));
-  }
+  const cameraMock = () => ({
+    CameraView: () => null,
+    useCameraPermissions: () => [{ granted: false }, jest.fn()],
+  });
+  jest.doMock("expo-camera", cameraMock);
+  jest.doMock(require.resolve("expo-camera", { paths }), cameraMock);
+
+  const svgMock = () => {
+    const Shape = () => null;
+    return { __esModule: true, default: Shape, Circle: Shape, Defs: Shape, G: Shape, Path: Shape, Pattern: Shape, Rect: Shape, Text: Shape };
+  };
+  jest.doMock("react-native-svg", svgMock);
+  jest.doMock(require.resolve("react-native-svg", { paths }), svgMock);
+
+  const deviceMock = () => ({ isDevice: false });
+  jest.doMock("expo-device", deviceMock);
+  jest.doMock(require.resolve("expo-device", { paths }), deviceMock);
+
+  const locationMock = () => ({
+    Accuracy: { Balanced: 3 },
+    getForegroundPermissionsAsync: jest.fn(async () => ({ status: "denied" })),
+    requestForegroundPermissionsAsync: jest.fn(async () => ({ status: "denied" })),
+    getCurrentPositionAsync: jest.fn(async () => null),
+    getLastKnownPositionAsync: jest.fn(async () => null),
+  });
+  jest.doMock("expo-location", locationMock);
+  jest.doMock(require.resolve("expo-location", { paths }), locationMock);
+
+  jest.doMock("expo-status-bar", () => ({ StatusBar: () => null }));
   jest.doMock(require.resolve("expo-status-bar", { paths }), () => ({ StatusBar: () => null }));
   jest.doMock("expo-constants", () => ({ __esModule: true, default: {} }));
   jest.doMock("expo-crypto", () => ({
     CryptoDigestAlgorithm: { SHA256: "SHA-256" },
     digestStringAsync: jest.fn().mockResolvedValue("a".repeat(64)),
+    randomUUID: () => "00000000-0000-4000-8000-000000001855",
   }));
   jest.doMock("expo-network", () => ({
     getNetworkStateAsync: async () => ({ isConnected: true, isInternetReachable: true }),
