@@ -1208,10 +1208,28 @@ unzip() { printf 'unpacked\n'; }
     const { steps } = signedIn.jobs.fieldops;
     const backendIndex = steps.findIndex(step => step.id === 'backend');
     const consoleIndex = steps.findIndex(step => step.id === 'console_readiness');
+    const labelIndex = steps.findIndex(step => step.id === 'console-label-print');
     expect(shellLines(steps[backendIndex].run)).toContain(
-      'node scripts/ci-hosted/disposable-backend.cjs start --download-signer label-designer-assets label-renderer',
+      'node scripts/ci-hosted/disposable-backend.cjs start --download-signer label-designer-assets label-renderer api-caller',
     );
     expect(consoleIndex).toBeGreaterThan(backendIndex);
+    expect(labelIndex).toBeGreaterThan(steps.findIndex(step => step.id === 'shipment_build'));
+    expect(labelIndex).toBeGreaterThan(backendIndex);
+    const journey = steps[labelIndex];
+    expect(journey.env.SWEEP_CONSOLE_LABEL_PRINT).toBe('1');
+    expect(journey.if).toBe("${{ !cancelled() && steps.backend.outcome == 'success' && steps.shipment_build.outcome == 'success' }}");
+    const lines = shellLines(journey.run);
+    expect(lines.indexOf('node scripts/ci-hosted/console-label-print-fixture.cjs')).toBeGreaterThan(-1);
+    expect(lines.indexOf('unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY'))
+      .toBeGreaterThan(lines.indexOf('node scripts/ci-hosted/console-label-print-fixture.cjs'));
+    expect(lines.findIndex(line => line.includes('node_modules/@playwright/test/cli.js')))
+      .toBeGreaterThan(lines.indexOf('unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY'));
+    const evidence = steps.find(step => step.name === 'Upload Console label print evidence');
+    expect(evidence.if).toBe("${{ !cancelled() && steps.console-label-print.outcome == 'success' }}");
+    expect(evidence.with.path.trim().split('\n')).toEqual([
+      '${{ runner.temp }}/console-label-print-results/*/ops_admin-console-label-print-*.png',
+      '${{ runner.temp }}/console-label-print-results/*/ops_admin-console-label-print-*.json',
+    ]);
   });
 
   test('requires Chromium before running browser steps and reports installation failures', () => {

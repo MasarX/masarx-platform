@@ -63,6 +63,12 @@ test.each(["console", "portal"] as const)("requires a served SHA outside the %s 
   }
 });
 
+test("accepts the generated operator on the Console shipment route", () => {
+  const operator = { role: "ops_admin", route: "/resources/shipments" };
+  expect(validateRouteEvidenceOptions(operator)).toStrictEqual({ role: "ops_admin", route: "console-label-print" });
+  expect(() => validateRouteEvidenceOptions({ ...operator, route: "/" })).toThrow(badArgument);
+});
+
 test("rejects unknown roles and routes", () => {
   expect(() => validateRouteEvidenceOptions({ ...dashboard, role: "unknown" })).toThrow(badArgument);
   expect(() => validateRouteEvidenceOptions({ ...dashboard, route: "/unknown" })).toThrow(badArgument);
