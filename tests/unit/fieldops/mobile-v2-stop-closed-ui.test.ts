@@ -281,11 +281,11 @@ describe("MobileV2StopScreen closed/failed stop UI (#1775)", () => {
 
       // Already-captured proof renders as a non-interactive read-only row (not a button); pending proof and "required" do not.
       expect(screen.getByText(EN_STRINGS.stop.capturedProof)).toBeTruthy();
-      const capturedRow = screen.getByLabelText(`Parcel photo, ${EN_STRINGS.home.counter_done}`);
+      const capturedRow = screen.getByLabelText(`${EN_STRINGS.stop.proofItem.photo}, ${EN_STRINGS.home.counter_done}`);
       expect(capturedRow).toBeTruthy();
       expect(capturedRow.getAttribute("role")).toBeNull();
-      expect(screen.queryByRole("button", { name: `Parcel photo, ${EN_STRINGS.home.counter_done}` })).toBeNull();
-      expect(screen.queryByText("Customer signature")).toBeNull();
+      expect(screen.queryByRole("button", { name: `${EN_STRINGS.stop.proofItem.photo}, ${EN_STRINGS.home.counter_done}` })).toBeNull();
+      expect(screen.queryByText(EN_STRINGS.stop.proofItem.sig)).toBeNull();
       expect(screen.queryByText(EN_STRINGS.stop.requiredProof)).toBeNull();
       expect(screen.queryByText(EN_STRINGS.stop.proofRequired)).toBeNull();
       expect(screen.queryByText(EN_STRINGS.stop.scanToVerify)).toBeNull();
