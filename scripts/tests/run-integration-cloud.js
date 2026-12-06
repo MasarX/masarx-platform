@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { loadEnv } = require('../utils/load-env');
+const { dev_smoke: edgeSmoke } = require('../../config/edge/functions.json');
 
 function isTruthy(value) {
   return /^(1|true|yes)$/i.test(String(value || '').trim());
@@ -38,14 +39,14 @@ function resolveIntegrationEdgeAuthAliases(env = process.env) {
   return nextEnv;
 }
 
-const EDGE_DEPENDENT_IGNORE_PATTERNS = [
-  'tests/integration/geocoding\\.webhook-receiver-edge\\.test\\.js',
-  'tests/integration/label/',
-  'tests/integration/label-designer/',
-  'tests/integration/label-renderer-edge\\.test\\.js',
-  'tests/integration/observability/label-renderer-observability\\.test\\.js',
-  'tests/integration/workflows/labels-print-webhook-edge\\.test\\.js',
-  'tests/integration/edge/',
+const EDGE_DEPENDENT_SPECS = [
+  /^edge\//,
+  /-edge\.test\.js$/,
+  /^(api-gateway-ingest|outbound-queue|webhook-ingest|webhook-replay-stress)\.test\.js$/,
+  /^integrations\/studio-server-native\.test\.js$/,
+  /^label\/(arabic-render|label-renderer-[^/]+|shipments-print-cloud-benchmark)\.test\.js$/,
+  /^label-designer\/label-designer\.e2e\.test\.js$/,
+  /^providers\/importer-(auto-gen|explicit)\.test\.js$/,
 ];
 
 function resolveJestBin() {
@@ -83,22 +84,6 @@ function resolveIntegrationJestMaxWorkers(env = process.env, runtime = {}) {
   return raw;
 }
 
-function resolveIntegrationRetryCount(env = process.env) {
-  const raw = String(env.INTEGRATION_JEST_RETRY_COUNT || '').trim();
-  if (!raw) return 1;
-  const parsed = Number.parseInt(raw, 10);
-  if (!Number.isFinite(parsed) || parsed < 0) return 1;
-  return parsed;
-}
-
-function resolveIntegrationRetryFastFailMs(env = process.env) {
-  const raw = String(env.INTEGRATION_JEST_RETRY_FAST_FAIL_MS || '').trim();
-  if (!raw) return 300000;
-  const parsed = Number.parseInt(raw, 10);
-  if (!Number.isFinite(parsed) || parsed < 1) return 300000;
-  return parsed;
-}
-
 function runNodeScript(scriptPath, { env, label }) {
   const args = [scriptPath];
   const res = spawnSync(process.execPath, args, { stdio: 'inherit', env });
@@ -111,27 +96,13 @@ function runNodeScript(scriptPath, { env, label }) {
   }
 }
 
-function shouldRetryAfterFailure({ status, attempt, maxAttempts, durationMs, fastFailMs }) {
-  if (status === 0) return false;
-  if (attempt >= maxAttempts) return false;
-  return durationMs <= fastFailMs;
-}
-
-function resolveEdgeDependentIgnorePatterns(env = process.env) {
-  const edgeDeploySkipped = isTruthy(env.EDGE_DEPLOY_SKIP) || isTruthy(env.VERIFY_SKIP_EDGE_DEPLOY);
-  if (!edgeDeploySkipped) return [];
-  if (isTruthy(env.INTEGRATION_INCLUDE_EDGE_DEPENDENT)) return [];
-  return EDGE_DEPENDENT_IGNORE_PATTERNS;
-}
-
 function resolveTestPathIgnorePatterns(env = process.env) {
   const configuredPatterns = String(env.INTEGRATION_JEST_TEST_PATH_IGNORE || '')
     .trim()
     .split(',')
     .map((entry) => entry.trim())
     .filter(Boolean);
-  const defaults = resolveEdgeDependentIgnorePatterns(env);
-  return Array.from(new Set([...configuredPatterns, ...defaults]));
+  return Array.from(new Set(configuredPatterns));
 }
 
 function normalizePathSlashes(value) {
@@ -145,11 +116,11 @@ function parseRunTestsByPathArgs(argv = []) {
   for (let i = 0; i < args.length; i += 1) {
     const arg = String(args[i] || '').trim();
     if (!arg) continue;
-    if (arg === '--runTestsByPath') {
+    if (arg === '--runTestsByPath' || arg === '--runTestsByPath=true') {
       capture = true;
       continue;
     }
-    if (capture && arg.startsWith('--')) {
+    if (capture && arg.startsWith('-')) {
       capture = false;
       continue;
     }
@@ -158,6 +129,53 @@ function parseRunTestsByPathArgs(argv = []) {
     }
   }
   return list;
+}
+
+function integrationSpecPath(arg) {
+  return /^tests\/integration\/(.+\.test\.js)$/.exec(
+    normalizePathSlashes(path.relative(process.cwd(), path.resolve(normalizePathSlashes(arg)))),
+  )?.[1];
+}
+
+function needsEdge(argv) {
+  const selected = parseRunTestsByPathArgs(argv);
+  const pathModeDisabled = argv.includes('--no-runTestsByPath') || argv.includes('--runTestsByPath=false');
+  if (pathModeDisabled || !selected.length || selected.some((arg) => !integrationSpecPath(arg))) return true;
+
+  // Jest also accepts positional paths before the flag and after other options.
+  return argv
+    .filter((arg) => !arg.startsWith('-'))
+    .map(integrationSpecPath)
+    .some((file) => file && EDGE_DEPENDENT_SPECS.some((pattern) => pattern.test(file)));
+}
+
+async function checkEdgeReadiness(env, argv) {
+  if (!needsEdge(argv)) return;
+
+  const skipFlags = ['EDGE_DEPLOY_SKIP', 'VERIFY_SKIP_EDGE_DEPLOY'].filter((flag) => isTruthy(env[flag]));
+  if (skipFlags.length) {
+    throw new Error(`Edge deployment was skipped (${skipFlags.join(', ')}) and Edge-dependent specs are in scope. Deploy Edge or select only non-Edge specs with --runTestsByPath.`);
+  }
+
+  const baseUrl = firstNonEmpty([env.SUPABASE_URL, env.EDGE_SUPABASE_URL]);
+  if (!baseUrl) throw new Error('SUPABASE_URL or EDGE_SUPABASE_URL is required for Edge-dependent specs.');
+
+  // The tokenless GET checks that the request reached the handler without dispatching work.
+  const { status, field, value } = edgeSmoke['api-gateway'];
+  let response;
+  try {
+    response = await fetch(`${baseUrl.replace(/\/+$/, '')}/functions/v1/api-gateway`, {
+      method: 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    throw new Error('Edge readiness probe could not reach api-gateway.');
+  }
+  const body = await response.json().catch(() => null);
+  if (response.status !== status || response.headers.has('sb-error-code') || body?.[field] !== value) {
+    throw new Error(`Edge readiness probe received an unexpected api-gateway response (HTTP ${response.status}).`);
+  }
 }
 
 function extractTrueEnvFlagsFromTestFile(filePath) {
@@ -236,7 +254,7 @@ function buildJestArgs({ configPath, env, argv }) {
   return args;
 }
 
-function main() {
+async function prepareIntegration() {
   const callerRunFlags = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => /^RUN_[A-Z0-9_]+$/.test(key)),
   );
@@ -248,7 +266,7 @@ function main() {
     ? {}
     : resolveRequiredTestToggles({ argv: extraArgs, env: runtimeEnv });
   // Child scripts load the file again, so keep the runner's resolved values authoritative.
-  const executionEnv = { ...runtimeEnv, ...requiredToggles, ENV_FILE_OVERRIDE: '0' };
+  const executionEnv = { ...runtimeEnv, ...requiredToggles, ENV_FILE_OVERRIDE: '0', JEST_RETRY_TIMES: '0' };
   if (Object.keys(requiredToggles).length > 0) {
     console.log(
       `[integration] Auto-enabled test toggles for selected paths: ${Object.keys(requiredToggles)
@@ -256,6 +274,7 @@ function main() {
         .join(', ')}`,
     );
   }
+  await checkEdgeReadiness(executionEnv, extraArgs);
   if (!isTruthy(executionEnv.INTEGRATION_SKIP_EDGE_SHARED_SYNC)) {
     runNodeScript(path.join('scripts', 'edge', 'sync-shared.js'), {
       env: executionEnv,
@@ -281,52 +300,39 @@ function main() {
 
   const configPath = path.join('config', 'tooling', 'jest.config.js');
   const jestBin = resolveJestBin();
-  const retryCount = resolveIntegrationRetryCount(executionEnv);
-  const fastFailMs = resolveIntegrationRetryFastFailMs(executionEnv);
-  const maxAttempts = retryCount + 1;
-
   const args = ['--experimental-vm-modules', jestBin, ...buildJestArgs({ configPath, env: executionEnv, argv: extraArgs })];
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const startedAt = Date.now();
-    const res = spawnSync(process.execPath, args, { stdio: 'inherit', env: executionEnv });
-    const durationMs = Date.now() - startedAt;
+  return { args, executionEnv };
+}
 
-    if (res.error) {
-      console.error(`[integration] Failed to run jest: ${res.error.message}`);
-      process.exit(1);
-    }
-
-    const status = typeof res.status === 'number' ? res.status : 1;
-    if (status === 0) {
-      process.exit(0);
-    }
-
-    if (!shouldRetryAfterFailure({ status, attempt, maxAttempts, durationMs, fastFailMs })) {
-      process.exit(status);
-    }
-
-    console.warn(
-      `[integration] Jest failed quickly after ${durationMs}ms (attempt ${attempt}/${maxAttempts}). Retrying for transient network stability...`,
-    );
+async function main() {
+  let setup;
+  try {
+    setup = await prepareIntegration();
+  } catch (error) {
+    console.error(`[integration] Setup failure: ${error.message}`);
+    return 1;
   }
+
+  const { args, executionEnv } = setup;
+  const result = spawnSync(process.execPath, args, { stdio: 'inherit', env: executionEnv });
+  if (result.error || result.signal) {
+    console.error(`[integration] Jest process failure: ${result.error?.message || result.signal}`);
+  } else if (result.status !== 0) {
+    console.error(`[integration] Test failure: Jest exited with code ${result.status}`);
+  }
+  return result.status ?? 1;
 }
 
 if (require.main === module) {
-  try {
-    main();
-  } catch (e) {
-    console.error(`[integration] ${e.message}`);
-    process.exit(1);
-  }
+  main().then((status) => {
+    process.exitCode = status;
+  });
 }
 
 module.exports = {
   buildJestArgs,
-  resolveEdgeDependentIgnorePatterns,
   resolveAutoMaxWorkers,
   resolveIntegrationJestMaxWorkers,
-  resolveIntegrationRetryCount,
-  resolveIntegrationRetryFastFailMs,
   resolveIntegrationEdgeAuthAliases,
   normalizePathSlashes,
   parseRunTestsByPathArgs,
@@ -335,5 +341,4 @@ module.exports = {
   runNodeScript,
   resolveJestBin,
   resolveTestPathIgnorePatterns,
-  shouldRetryAfterFailure,
 };
