@@ -237,15 +237,25 @@ describe.each(locales)('service catalog and vehicle create copy in $name', ({ lo
       failed: vc('labels.failed'), denied: vc('labels.denied'),
     });
 
+    const retryLabel = text(catalog.ui.feedback, 'error.action');
+    const expectReadError = async (expectedMessage: string) => {
+      const view = render(await page());
+      expect(screen.getByTestId('vehicle-error')).toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent(expectedMessage);
+      expect(screen.getByRole('button', { name: retryLabel })).toBeInTheDocument();
+      if (locale === 'ar') expectNoEnglish(view.container);
+      view.unmount();
+    };
+
     ui.listResource.mockResolvedValueOnce({ items: [] });
-    expect((await page()).props.children).toBe(vc('page.schemaUnavailable'));
+    await expectReadError(vc('page.schemaUnavailable'));
     ui.listResource.mockRejectedValueOnce(new Error('down'));
-    expect((await page()).props.children).toBe(vc('page.schemaLoadFailed'));
+    await expectReadError(vc('page.schemaLoadFailed'));
     ui.commandRegistry.mockResolvedValueOnce({ commands: [] });
-    expect((await page()).props.children).toBe(vc('page.notConfigured'));
+    await expectReadError(vc('page.notConfigured'));
     ui.me.mockResolvedValueOnce({ ...identity, capabilities: [] });
     expect((await page()).props.children).toBe(vc('page.blocked'));
     ui.me.mockRejectedValueOnce(new Error('down'));
-    expect((await page()).props.children).toBe(vc('page.unavailableRetry'));
+    await expectReadError(vc('page.unavailableRetry'));
   });
 });
