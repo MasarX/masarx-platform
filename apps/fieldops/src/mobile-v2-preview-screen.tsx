@@ -55,6 +55,17 @@ import {
 import { createFieldOpsStorage } from "./mobile-storage";
 import { createMobileAttestRpc } from "./mobile-attestation-envelope";
 import { resolvePolicyRow } from "./mobile-policy-row";
+import {
+  MOBILE_SYNC_POLICY_STALE_TIME_MS,
+  readMobileSyncPolicy,
+} from "./mobile-sync-policy";
+import { normalizeMobilePushPolicy, normalizePushToken } from "./mobile-push-policy";
+import {
+  buildMobilePushTokenSyncedEvent,
+  isMobilePushDeviceEligible,
+  shouldSyncMobilePushToken,
+  useMobilePushTokenLifecycle,
+} from "./mobile-push-registration";
 import { signOutMobileV2, type MobileV2LocalStores } from "./mobile-v2-sign-out";
 import {
   MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY,
@@ -107,6 +118,10 @@ import {
   resolveMobileV2StopParcelChoice,
   type MobileV2StopParcelSelection,
 } from "./mobile-v2-stop-parcel-status";
+import {
+  resolveContactlessSigningTaskId,
+  useContactlessSigning,
+} from "./mobile-contactless-signing";
 import {
   MobileV2PodScreen,
   type MobileV2PodScanParcel,
@@ -494,6 +509,8 @@ import {
   type MobileV2OnboardingVehiclePhotosReadback,
   type MobileV2OutboxDrainBundle,
   type MobileV2OutboxEntryView,
+  type MobileV2OutboxDrainResult,
+  type MobileV2ReadSyncPolicy,
   type MobileV2Role,
   type MobileV2AttestRpc,
   withMobileV2Attestation,
@@ -724,7 +741,7 @@ function buildMobileV2CodLedgerStops(
 }
 
 interface PreviewBodyProps {
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   /**
    * Connectivity snapshot for the shell's "online · N queued" indicator.
    * Engineering audit B3 (BLOCKER): when omitted the body falls back to
@@ -759,7 +776,7 @@ interface PreviewBodyProps {
    * the `?v2=preview` showcase omits it (no live outbox) so the sync
    * action stays a preview no-op toast.
    */
-  readonly onManualSync?: () => void | Promise<void>;
+  readonly onManualSync?: () => void | Promise<MobileV2OutboxDrainResult | void | undefined>;
   /**
    * Real driver shift state/action for the native shell. Omitted by the
    * showcase so preview remains visual-only.
@@ -781,7 +798,7 @@ interface PreviewBodyProps {
   readonly incidentCacheStore?: KeyValueStore | null;
 }
 
-function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
+function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const ctx = useMobileV2Theme();
   // The language picks the catalog; digits follow the full display locale (ctx.locale).
   const localeCode = resolveLocaleCode(ctx.locale);
@@ -2530,14 +2547,21 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // it stays a preview no-op toast.
   const handleManualSync = React.useCallback((): void => {
     if (props.onManualSync !== undefined) {
-      setToast({ id: `sync-${Date.now()}`, message: "Syncing queued writes…", kind: "info" });
-      void Promise.resolve(props.onManualSync()).catch(() => {
-        setToast({ id: `sync-err-${Date.now()}`, message: "Sync failed — will retry", kind: "danger" });
-      });
+      const toastId = `sync-${Date.now()}`;
+      setToast({ id: toastId, message: "Syncing queued writes…", kind: "info" });
+      void Promise.resolve(props.onManualSync())
+        .then((result) => {
+          if (result && result.skippedByPolicy === true) {
+            setToast({ id: toastId, message: strings.actionAccessibility.syncPolicy, kind: "warning" });
+          }
+        })
+        .catch(() => {
+          setToast({ id: `sync-err-${Date.now()}`, message: "Sync failed — will retry", kind: "danger" });
+        });
       return;
     }
     setToast({ id: `sync-${Date.now()}`, message: "Manual sync triggered", kind: "info" });
-  }, [props]);
+  }, [props, strings.actionAccessibility.syncPolicy]);
 
   // E12: POD proof writes target a real `route_stops` UUID — the
   // persisted key is `activeStopId`, which onTaskPress sets to the
@@ -3167,8 +3191,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           setStopParcelSelection(null);
           setDamageHoldReadbackPending(true);
           try {
-            // The stop-detail refetch reloads the stop, but parcel status comes only from
-            // shipment_boxes.status, so the open hold does not mark the parcel damaged (#1767).
+            // Refetch the stop detail so the shared server stop-state projection
+            // surfaces the open hold state and reason on the held parcel (#1767).
             const [latestReadback] = await Promise.all([
               latestDamageHoldRpc.refetch(),
               holdRpc.refetch(),
@@ -4422,6 +4446,40 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // contract and disagreed with V1's safer 8kph baseline.
   const lockThresholdKph = DEFAULT_MOBILE_DRIVER_SAFETY_POLICY.lockThresholdKph;
   const drivingLocked = drivingLockKph >= lockThresholdKph;
+
+  const contactlessTenantId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id");
+  const contactlessUserId = readMobileV2PolicyContextId(mobileRpc.policyContext, "user_id");
+  const contactlessPodDeliveryActive =
+    !isShowcase &&
+    activeTabId === "mobile-pod" &&
+    online &&
+    !drivingLocked &&
+    isMobileV2PersistedUuid(activeStopId) &&
+    activeStopTerminalState === null &&
+    (stopDetailRpc.data?.stopKind ?? stopDetailRpc.data?.stopType) === "delivery";
+  const contactlessTaskIdQuery = useQuery<string | null>({
+    queryKey: ["mobile-v2", "contactless-signing-task", contactlessTenantId, contactlessUserId, activeStopId],
+    enabled:
+      contactlessPodDeliveryActive &&
+      mobileRpc.supabase !== null &&
+      contactlessTenantId !== null &&
+      contactlessUserId !== null,
+    retry: false,
+    queryFn: async () => {
+      if (mobileRpc.supabase === null || contactlessUserId === null) return null;
+      return resolveContactlessSigningTaskId(mobileRpc.supabase, activeStopId, contactlessUserId);
+    },
+  });
+  const contactlessSigning = useContactlessSigning({
+    client: mobileRpc.supabase,
+    online,
+    drivingModeLocked: drivingLocked,
+    active: contactlessPodDeliveryActive,
+    userId: contactlessUserId,
+    tenantId: contactlessTenantId,
+    taskId: contactlessTaskIdQuery.data ?? null,
+    strings: strings.customerSigning,
+  });
 
   if (drivingLocked) {
     return (
@@ -6773,6 +6831,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             onRetryHandoverModes={() => { void handoverModeRows.refetch(); }}
             // Showcase stops carry only the mapped stopType.
             stopKind={liveStop.stopKind ?? liveStop.stopType}
+            contactlessSigning={contactlessSigning}
             failSheetOpen={podFailSheetOpen}
             onCloseFailSheet={() => setPodFailSheetOpen(false)}
             onExit={() => setActiveTabId("mobile-stop")}
@@ -6855,6 +6914,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           <MobileV2StopScreen
             theme={ctx.theme}
             locale={ctx.locale}
+            damageSeverities={damageHoldPolicy.severities}
             stop={liveStop}
             locationReadback={activeStopLocationReadback}
             terminalState={activeStopTerminalState}
@@ -8146,10 +8206,10 @@ export function MobileV2PreviewScreen(): React.ReactElement {
           <MobileV2ThemeProvider storage={storage}>
             {startAtLogin ? (
               <PreviewLoginGate>
-                <PreviewBody />
+                <PreviewBody timeZone={null} />
               </PreviewLoginGate>
             ) : (
-              <PreviewBody />
+              <PreviewBody timeZone={null} />
             )}
           </MobileV2ThemeProvider>
         </MobileV2RpcProvider>
@@ -8180,14 +8240,14 @@ export function MobileV2PreviewScreen(): React.ReactElement {
 //
 // Outbox drainer
 // --------------
-// `useMobileV2OutboxDrainer` is mounted at the shell root via the
-// internal `MobileV2OutboxDrainerMount` shim so queued mutations drain
-// on connectivity restore and on a low-frequency tick. The drainer is a
-// no-op when `outbox` is undefined.
+// `useMobileV2OutboxDrainer` is mounted at the shell root inside
+// `MobileV2NativeShellBody` so queued mutations drain on connectivity
+// restore and on a low-frequency tick while honoring mobile_sync_policy.
+// The drainer is a no-op when `outbox` is undefined.
 // ---------------------------------------------------------------------------
 
 export interface MobileV2NativeShellProps {
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   /** Live supabase client (created via createMobileClient). */
   readonly supabase: SupabaseLikeClient;
   /** App-level registered device id from the canonical Mobile shell. */
@@ -8251,14 +8311,6 @@ export type SupabaseLikeClient = NonNullable<
   React.ComponentProps<typeof MobileV2RpcProvider>["value"]["supabase"]
 >;
 
-function MobileV2OutboxDrainerMount(props: {
-  readonly outbox: MobileV2OutboxDrainBundle | undefined;
-  readonly onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void>;
-}): null {
-  useMobileV2OutboxDrainer({ outbox: props.outbox, onSucceeded: props.onSucceeded });
-  return null;
-}
-
 /**
  * Production-shell body. Runs INSIDE the V2 providers so it can read the
  * live supabase client + outbox from the RPC context and feed
@@ -8271,7 +8323,7 @@ function MobileV2OutboxDrainerMount(props: {
  * supabase auth session.
  */
 function MobileV2NativeShellBody(props: {
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly outbox: MobileV2OutboxDrainBundle | undefined;
   readonly activeRole: MobileV2Role;
   readonly deviceId?: string | null;
@@ -8288,10 +8340,27 @@ function MobileV2NativeShellBody(props: {
   const deviceId = resolveMobileV2NativeShellDeviceId(props.deviceId, storedDeviceId);
   const [deviceRegistrationFailed, setDeviceRegistrationFailed] = React.useState(false);
   const deviceRegistrationAttemptedRef = React.useRef(false);
+  const [deviceRegistrationInFlight, setDeviceRegistrationInFlight] = React.useState(false);
+  const deviceRegistrationInFlightRef = React.useRef(false);
+  const syncedPushTokenRef = React.useRef<string | null>(null);
+  const failedPushTokenRef = React.useRef<string | null>(null);
+  const isMountedRef = React.useRef(true);
   const [activeDriverShift, setActiveDriverShift] = React.useState<MobileV2ActiveDriverShift | null>(null);
   const [shiftMutating, setShiftMutating] = React.useState(false);
   const [shiftErrorCode, setShiftErrorCode] = React.useState<MobileV2SessionMessageCode | null>(null);
   const shiftMutationInFlightRef = React.useRef(false);
+
+  React.useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  React.useEffect(() => {
+    syncedPushTokenRef.current = null;
+    failedPushTokenRef.current = null;
+  }, [rpcCtx.supabase]);
 
   React.useEffect(() => {
     let mounted = true;
@@ -8384,27 +8453,60 @@ function MobileV2NativeShellBody(props: {
     [networkState, queueCountQuery.data, syncing],
   );
 
-  React.useEffect(() => {
-    let mounted = true;
-    if (rpcCtx.supabase === null) return;
-    if (!connectivity.online) {
-      deviceRegistrationAttemptedRef.current = false;
-      return;
-    }
-    if (deviceId !== null) {
-      setDeviceRegistrationFailed(false);
-      return;
-    }
-    if (deviceRegistrationAttemptedRef.current) return;
-    deviceRegistrationAttemptedRef.current = true;
+  useMobileV2OutboxDrainer({
+    outbox,
+    online: connectivity.online,
+    onSucceeded: props.onOutboxEntrySucceeded,
+  });
 
-    void (async () => {
-      const stored = normalizeMobileV2DeviceId(await storage.getItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY));
-      if (stored !== null) {
-        if (mounted) setStoredDeviceId(stored);
-        return;
+  const pushDeviceEligible = isMobilePushDeviceEligible({
+    platform: Platform.OS,
+    isDevice: Boolean(Device.isDevice),
+  });
+  const pushPolicyContext = rpcCtx.policyContext ?? ({} as Record<string, unknown>);
+  const mobilePushPolicyQuery = useQuery({
+    queryKey: ["mobile-v2", "native-shell", "mobile-push-policy", pushPolicyContext],
+    queryFn: () => {
+      if (rpcCtx.supabase === null) return null;
+      return resolvePolicyRow(rpcCtx.supabase, "resolve_mobile_push_policy", pushPolicyContext);
+    },
+    enabled: rpcCtx.supabase !== null && connectivity.online && pushDeviceEligible,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const mobilePushPolicy = React.useMemo(() => {
+    const row = mobilePushPolicyQuery.data;
+    const value =
+      row !== null && typeof row === "object" && !Array.isArray(row) && "value" in row
+        ? (row as { value?: unknown }).value
+        : null;
+    return normalizeMobilePushPolicy(value ?? null);
+  }, [mobilePushPolicyQuery.data]);
+  const expoPushToken = useMobilePushTokenLifecycle({
+    enabledSession: rpcCtx.supabase !== null,
+    online: connectivity.online,
+    policy: mobilePushPolicy,
+    platform: Platform.OS,
+    isDevice: Boolean(Device.isDevice),
+    constants: Constants,
+    onError: logDebugFailure,
+  });
+  const mobilePushPolicyRef = React.useRef(mobilePushPolicy);
+  mobilePushPolicyRef.current = mobilePushPolicy;
+  const expoPushTokenRef = React.useRef<string | null>(expoPushToken);
+  expoPushTokenRef.current = expoPushToken;
+
+  const registerNativeDevice = React.useCallback(
+    async (input: {
+      readonly pushToken: string | null;
+      readonly reason: "startup" | "push_token_sync";
+    }): Promise<string> => {
+      if (rpcCtx.supabase === null) {
+        throw new Error("Device registration requires a live session.");
       }
-
+      const existingId = normalizeMobileV2DeviceId(
+        await storage.getItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY),
+      );
       let installId = normalizeMobileV2DeviceId(
         await storage.getItem(MOBILE_V2_DEVICE_INSTALL_ID_STORAGE_KEY),
       );
@@ -8421,6 +8523,7 @@ function MobileV2NativeShellBody(props: {
         typeof (Constants as unknown as { deviceName?: unknown }).deviceName === "string"
           ? ((Constants as unknown as { deviceName: string }).deviceName.trim() || null)
           : null;
+      const normalizedPushToken = normalizePushToken(input.pushToken);
       const { data, error } = await (rpcCtx.supabase as unknown as {
         rpc: (
           name: string,
@@ -8431,6 +8534,7 @@ function MobileV2NativeShellBody(props: {
           deviceIdentifierSha256,
           platform: Platform.OS,
           deviceLabel,
+          pushToken: normalizedPushToken,
           appVersion: Constants.expoConfig?.version ?? null,
           osVersion: String(Platform.Version),
           expoSdk: Constants.expoConfig?.sdkVersion ?? null,
@@ -8452,20 +8556,130 @@ function MobileV2NativeShellBody(props: {
       if (nextDeviceId === null) {
         throw new Error("Device registration did not return a device id.");
       }
-      await storage.setItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY, nextDeviceId);
-      if (mounted) {
+      if (existingId !== nextDeviceId) {
+        await storage.setItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY, nextDeviceId);
+      }
+      if (normalizedPushToken !== null) {
+        syncedPushTokenRef.current = normalizedPushToken;
+        failedPushTokenRef.current = null;
+        const activePushPolicy = mobilePushPolicyRef.current;
+        if (activePushPolicy.emitLogEvents && outbox !== undefined) {
+          await outbox
+            .enqueue({
+              rpc: "ui_log_events_v1",
+              args: {
+                p_events: [
+                  buildMobilePushTokenSyncedEvent({
+                    platform: Platform.OS,
+                    deviceId: nextDeviceId,
+                    provider: activePushPolicy.provider,
+                    reason: input.reason,
+                  }),
+                ],
+                p_app: "mobile",
+              },
+            })
+            .catch((enqueueError: unknown) => {
+              logDebugFailure("failed to log push token sync", enqueueError);
+            });
+        }
+      }
+      return nextDeviceId;
+    },
+    [
+      outbox,
+      rpcCtx.attestRpc,
+      rpcCtx.supabase,
+      storage,
+    ],
+  );
+
+  React.useEffect(() => {
+    if (rpcCtx.supabase === null) return;
+    if (!connectivity.online) {
+      deviceRegistrationAttemptedRef.current = false;
+      failedPushTokenRef.current = null;
+      return;
+    }
+    if (deviceId !== null) {
+      setDeviceRegistrationFailed(false);
+      return;
+    }
+    if (deviceRegistrationInFlightRef.current) return;
+    if (deviceRegistrationAttemptedRef.current) return;
+    deviceRegistrationAttemptedRef.current = true;
+    deviceRegistrationInFlightRef.current = true;
+    setDeviceRegistrationInFlight(true);
+
+    void (async () => {
+      const stored = normalizeMobileV2DeviceId(await storage.getItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY));
+      if (stored !== null) {
+        if (isMountedRef.current) setStoredDeviceId(stored);
+        return;
+      }
+
+      const nextDeviceId = await registerNativeDevice({
+        pushToken: expoPushTokenRef.current,
+        reason: "startup",
+      });
+      if (isMountedRef.current) {
         setStoredDeviceId(nextDeviceId);
         setDeviceRegistrationFailed(false);
       }
-    })().catch(() => {
-      deviceRegistrationAttemptedRef.current = false;
-      if (mounted) setDeviceRegistrationFailed(true);
-    });
+    })()
+      .catch(() => {
+        deviceRegistrationAttemptedRef.current = false;
+        if (isMountedRef.current) setDeviceRegistrationFailed(true);
+      })
+      .finally(() => {
+        deviceRegistrationInFlightRef.current = false;
+        if (isMountedRef.current) setDeviceRegistrationInFlight(false);
+      });
+  }, [connectivity.online, deviceId, registerNativeDevice, rpcCtx.supabase, storage]);
 
-    return () => {
-      mounted = false;
-    };
-  }, [connectivity.online, deviceId, rpcCtx.attestRpc, rpcCtx.supabase, storage]);
+  React.useEffect(() => {
+    if (!connectivity.online) {
+      failedPushTokenRef.current = null;
+      return;
+    }
+    if (
+      !shouldSyncMobilePushToken({
+        ready: rpcCtx.supabase !== null,
+        online: connectivity.online,
+        deviceId,
+        pushToken: expoPushToken,
+        syncedPushToken: syncedPushTokenRef.current,
+        failedPushToken: failedPushTokenRef.current,
+        isPending: deviceRegistrationInFlight || deviceRegistrationInFlightRef.current,
+      })
+    ) {
+      return;
+    }
+    const tokenToSync = expoPushToken;
+    if (tokenToSync === null) return;
+    deviceRegistrationInFlightRef.current = true;
+    setDeviceRegistrationInFlight(true);
+
+    void registerNativeDevice({
+      pushToken: tokenToSync,
+      reason: "push_token_sync",
+    })
+      .catch((error: unknown) => {
+        failedPushTokenRef.current = tokenToSync;
+        logDebugFailure("failed to sync push token", error);
+      })
+      .finally(() => {
+        deviceRegistrationInFlightRef.current = false;
+        if (isMountedRef.current) setDeviceRegistrationInFlight(false);
+      });
+  }, [
+    connectivity.online,
+    deviceId,
+    deviceRegistrationInFlight,
+    expoPushToken,
+    registerNativeDevice,
+    rpcCtx.supabase,
+  ]);
 
   // Real sign-out: the shared FieldOps lifecycle clears this driver's local data, then ends the local session.
   const localStores = props.localStores;
@@ -8481,25 +8695,29 @@ function MobileV2NativeShellBody(props: {
   }, [localStores, queryClient, rpcCtx.supabase, storage]);
 
   // Real manual sync — drain the offline outbox through the live client.
-  const handleManualSync = React.useCallback(async (): Promise<void> => {
-    if (outbox === undefined || rpcCtx.supabase === null) return;
+  const handleManualSync = React.useCallback(async (): Promise<MobileV2OutboxDrainResult | undefined> => {
+    if (outbox === undefined || rpcCtx.supabase === null) return undefined;
     setSyncing(true);
     try {
       const result = await drainMobileV2Outbox({
         supabase: rpcCtx.supabase,
         outbox,
         force: true,
+        trigger: "manual",
         attestRpc: rpcCtx.attestRpc,
         onSucceeded: props.onOutboxEntrySucceeded,
+        readSyncPolicy: rpcCtx.readSyncPolicy,
       });
+      if (result.skippedByPolicy === true) return result;
       await refreshMobileV2QueriesAfterOutboxDrain({ queryClient, result, force: true });
       if (result.succeeded > 0) setLastSyncMs(Date.now());
+      return result;
     } finally {
       setSyncing(false);
       void queueCountQuery.refetch();
       void outboxRowsQuery.refetch();
     }
-  }, [outbox, props.onOutboxEntrySucceeded, rpcCtx.supabase, rpcCtx.attestRpc, queryClient, queueCountQuery, outboxRowsQuery]);
+  }, [outbox, props.onOutboxEntrySucceeded, rpcCtx.supabase, rpcCtx.attestRpc, rpcCtx.readSyncPolicy, queryClient, queueCountQuery, outboxRowsQuery]);
 
   const handleStartDriverShift = React.useCallback((): void => {
     if (shiftMutationInFlightRef.current || activeDriverShift !== null) {
@@ -8731,6 +8949,18 @@ export function MobileV2NativeShell(
     () => createMobileV2IncidentOutboxObserver(incidentCacheStore, props.supabase),
     [incidentCacheStore, props.supabase],
   );
+  // #990: share the mobile_sync_policy reader across both shells so V2
+  // reconnect drains and manual sync follow the tenant policy.
+  const readSyncPolicy = React.useCallback<MobileV2ReadSyncPolicy>(() => {
+    const supabase = props.supabase;
+    const policyContext = props.policyContext ?? ({} as Record<string, unknown>);
+    return queryClient.fetchQuery({
+      queryKey: ["mobile-v2", "native-shell", "mobile-sync-policy", policyContext],
+      queryFn: () => readMobileSyncPolicy(supabase, policyContext),
+      staleTime: MOBILE_SYNC_POLICY_STALE_TIME_MS,
+      retry: false,
+    });
+  }, [props.supabase, props.policyContext, queryClient]);
   const rpcContext = React.useMemo(
     () => ({
       supabase: props.supabase,
@@ -8738,9 +8968,10 @@ export function MobileV2NativeShell(
       policyContext: props.policyContext ?? ({} as Record<string, unknown>),
       outbox: observableOutbox,
       attestRpc,
+      readSyncPolicy,
       lookupCache: props.lookupCache,
     }),
-    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc, props.lookupCache],
+    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc, readSyncPolicy, props.lookupCache],
   );
   return (
     <SafeAreaProvider style={{ backgroundColor: props.themeTokens?.color.pageBg }}>
@@ -8748,7 +8979,6 @@ export function MobileV2NativeShell(
         <MobileV2RpcProvider value={rpcContext}>
           <MobileV2ThemeProvider storage={storage} displayPolicy={props.displayPolicy}>
             <MobileV2NativeStatusBar selectedThemeMode={props.selectedThemeMode} appliedTheme={props.appliedTheme} />
-            <MobileV2OutboxDrainerMount outbox={observableOutbox} onSucceeded={incidentOutboxObserver} />
             <MobileV2NativeShellBody
               timeZone={props.timeZone}
               outbox={observableOutbox}

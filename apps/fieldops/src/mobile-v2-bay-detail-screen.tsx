@@ -122,31 +122,31 @@ export function MobileV2BayDetailScreen(
               >
                 Inducted into bay
               </Text>
-              <View style={{ flexDirection: "row", alignItems: "baseline" }}>
+              {/* Single LTR-pinned fraction run so Arabic RTL keeps
+                  count/capacity order instead of mirroring a split flex row (#1960). */}
+              <Text
+                // @ts-expect-error — `dir` is a valid RN-Web Text prop.
+                dir="ltr"
+                style={{
+                  fontSize: 36,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                  fontFamily: MOBILE_V2_FONT_MONO,
+                  color: theme.onChrome,
+                  letterSpacing: -1,
+                  writingDirection: "ltr",
+                  alignSelf: "flex-start",
+                }}
+              >
+                {props.count}
                 <Text
                   style={{
-                    fontSize: 36,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    color: theme.onChrome,
-                    letterSpacing: -1,
-                  }}
-                >
-                  {props.count}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 36,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    fontFamily: MOBILE_V2_FONT_MONO,
                     color: theme.onChrome,
                     opacity: 0.45,
-                    letterSpacing: -1,
                   }}
                 >
                   /{props.capacity}
                 </Text>
-              </View>
+              </Text>
               <Text
                 style={{
                   fontSize: 12,

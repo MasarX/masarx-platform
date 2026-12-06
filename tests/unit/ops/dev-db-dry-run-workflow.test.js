@@ -16,10 +16,17 @@ const fixtureRef = 'abcdefghijklmnopqrst';
 const tenantStates = ['ready', 'placeholder_url', 'missing_url', 'missing_secret_ref', 'secret_unreadable', 'pin_mismatch', 'placeholder_secret'];
 
 test('runs one manual dry-run job in dev with only read access and pinned GitHub actions', () => {
-  expect(workflow.on.push).toEqual({ branches: ['main'] });
+  expect(workflow.on.push).toBeUndefined();
   expect(job.if).toBe("github.event_name == 'workflow_dispatch' && inputs.mode == 'dry-run'");
   const inputs = workflow.on.workflow_dispatch.inputs;
-  expect(inputs.mode).toMatchObject({ type: 'choice', required: true, default: 'deploy', options: ['deploy', 'dry-run', 'api-schemas'] });
+  expect(inputs.mode).toMatchObject({ type: 'choice', required: true, default: 'dry-run', options: ['dry-run', 'api-schemas'] });
+  expect(inputs.expected_sha).toBeUndefined();
+  expect(workflow.on.workflow_call.inputs.expected_sha).toEqual({ type: 'string' });
+  expect(workflow.jobs.database.if).toBe(
+    "inputs.mode == 'deploy' && (inputs.environment == 'stg' || "
+    + "(inputs.environment == 'dev' && github.ref == 'refs/heads/main' && "
+    + "github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository)))",
+  );
   expect(inputs.project_ref).toMatchObject({ type: 'string' });
   expect(workflow.permissions).toEqual({ contents: 'read' });
   expect(Object.keys(workflow.jobs).sort()).toEqual([
@@ -57,8 +64,7 @@ test('runs the API proof only after successful DEV health and Edge publication f
   expect(proof.needs).toEqual(['database', 'dev-health']);
   expect(proof.environment).toEqual({ name: 'dev', deployment: false });
   expect(proof.if.trim()).toBe([
-    "(inputs.environment || 'dev') == 'dev' && github.ref == 'refs/heads/main'",
-    "(github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy'))",
+    "inputs.environment == 'dev' && github.ref == 'refs/heads/main'",
     "needs.dev-health.result == 'success' && needs.database.result == 'success'",
     "needs.database.outputs.edge_deployed == 'true'",
   ].join(' && '));
@@ -320,10 +326,8 @@ test('reads egress mode from deployed settings and fails closed on an absent or 
   expect(readDeployedMode([dev, ...proxy.slice(0, 2), { ...proxy[2], value: 'invalid' }])).toBeNull();
 });
 
-test('keeps deploy and its summary on push and on the normal dispatch mode', () => {
-  const deployCondition = "github.event_name == 'push' || inputs.mode == 'deploy'";
-  expect(workflow.jobs.database.if).toBe(deployCondition);
-  expect(workflow.jobs.summary.if).toBe(`\${{ always() && (${deployCondition}) }}`);
+test('reports deployment outcomes on the reusable deploy path', () => {
+  expect(workflow.jobs.summary.if).toBe("${{ always() && inputs.mode == 'deploy' }}");
   for (const target of ['console', 'console-v2', 'portal', 'landing', 'ingress']) {
     const expectedNeeds = target === 'console-v2' ? ['database', 'label-render-probe'] : 'database';
     expect(workflow.jobs[target].needs).toEqual(expectedNeeds);
@@ -468,7 +472,7 @@ test('prints the validated renderer readout before the claims gate and any resol
 });
 
 test('deploy offers no renderer invocation token mint mode or signing step', () => {
-  expect(Object.keys(workflow.on.workflow_dispatch.inputs).sort()).toEqual(['environment', 'expected_sha', 'mode', 'project_ref']);
+  expect(Object.keys(workflow.on.workflow_dispatch.inputs).sort()).toEqual(['environment', 'mode', 'project_ref']);
   expect(workflow.jobs).not.toHaveProperty('renderer-jwt-mint');
   const steps = Object.values(workflow.jobs).flatMap(job => job.steps || []);
   expect(steps.map(step => step.name)).not.toContain('Rotate the DEV renderer invoke credential');

@@ -2,6 +2,13 @@ import { StatusText } from "./src/mobile-status-announcement";
 import { createPendingEvidence, encodeEvidenceBytes, handoffPendingEvidence, clearEvidenceLocalState, replaceEvidenceManagerAfterClear, type PendingEvidence, type EvidenceScope } from "./src/mobile-pending-evidence";
 import { MobileRealMap } from "./src/mobile-real-map";
 import { ContactlessPodQR } from "./src/components/ContactlessPodQR";
+import {
+  CONTACTLESS_SIGNING_POLL_INTERVAL_MS,
+  buildContactlessSigningScope,
+  fetchContactlessSigningAvailable,
+  fetchContactlessSigningResult,
+  useContactlessSigningLinkController,
+} from "./src/mobile-contactless-signing";
 import { normalizeHapticEventPolicy } from "./src/haptic-event-policy";
 import { emitSensoryFeedback } from "./src/mobile-sensory-feedback";
 import { ShiftSummaryScreen } from "./src/screens/ShiftSummaryScreen";
@@ -35,7 +42,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -96,7 +102,12 @@ import {
   type MobileAttestationEnvelopeInput,
 } from "./src/mobile-attestation-envelope";
 import { normalizeMobileLocationTrackingPolicy } from "./src/mobile-location-policy";
-import { normalizeMobileSyncPolicy } from "./src/mobile-sync-policy";
+import {
+  canRunMobileSync,
+  MOBILE_SYNC_POLICY_STALE_TIME_MS,
+  normalizeMobileSyncPolicyRow,
+  readMobileSyncPolicyRow,
+} from "./src/mobile-sync-policy";
 import { resolvePolicyRow } from "./src/mobile-policy-row";
 import { boundedMobileRead } from "./src/mobile-request-timeout";
 import {
@@ -115,8 +126,13 @@ import { StopAddressActions } from "./src/mobile-address-actions-controls";
 import { normalizeMobileAttestationPolicy } from "./src/mobile-attestation-policy";
 import {
   normalizeMobilePushPolicy,
-  resolveExpoProjectIdFromConstants,
+  normalizePushToken,
 } from "./src/mobile-push-policy";
+import {
+  buildMobilePushTokenSyncedEvent,
+  shouldSyncMobilePushToken,
+  useMobilePushTokenLifecycle,
+} from "./src/mobile-push-registration";
 import {
   type AuthMethod,
   normalizeAuthEmail,
@@ -697,18 +713,6 @@ async function getStoredDeviceId(storage: MobileStorageAdapter) {
 
 async function setStoredDeviceId(storage: MobileStorageAdapter, deviceId: string) {
   await storage.setItem(STORAGE_KEYS.deviceId, deviceId);
-}
-
-function normalizePushToken(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed ? trimmed : null;
-}
-
-function getExpoPushTokenData(value: unknown): string | null {
-  if (!value || typeof value !== "object") return null;
-  const tokenData = (value as { data?: unknown }).data;
-  return normalizePushToken(tokenData);
 }
 
 function readContextId(
@@ -2225,7 +2229,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           activeRole={normalizeMobileV2Role(ctxQuery.data.me.user?.user_type) ?? undefined}
           outbox={outbox}
           policyContext={mobileShellPolicyContext}
-          timeZone={ctxQuery.data.me.timezone}
+          timeZone={ctxQuery.data.me.timezone ?? null}
           selectedThemeMode={selectedThemeMode}
           themeTokens={themeTokens}
           appliedTheme={appliedTheme}
@@ -2703,9 +2707,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
 
   const mobileSyncPolicyQuery = useQuery({
     queryKey: ["policy", "mobile_sync_policy", stableStringify(policyContext)],
-    queryFn: () => resolvePolicyRow(client, "resolve_mobile_sync_policy", policyContext),
+    queryFn: () => readMobileSyncPolicyRow(client, policyContext),
     enabled: Boolean(me?.user?.id),
-    staleTime: 60_000,
+    staleTime: MOBILE_SYNC_POLICY_STALE_TIME_MS,
   });
 
   const diagnosticsToggleQuery = useQuery({
@@ -2828,7 +2832,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     return diagnosticsDefaultOn;
   }, [diagnosticsAllowToggle, diagnosticsDefaultOn, diagnosticsPolicy.enabled, diagnosticsToggleQuery.data]);
   const mobileSyncPolicy = React.useMemo(
-    () => normalizeMobileSyncPolicy((mobileSyncPolicyQuery.data as Record<string, unknown> | null)?.value ?? null),
+    () => normalizeMobileSyncPolicyRow(mobileSyncPolicyQuery.data),
     [mobileSyncPolicyQuery.data]
   );
   const connectivitySnapshot = React.useMemo(
@@ -3108,81 +3112,22 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     [attestationEnvelopeBuilder, client, mobileAttestationPolicy, effectiveOnline, policyContext]
   );
 
-  const [expoPushToken, setExpoPushToken] = React.useState<string | null>(null);
-  const pushTokenFetchAttemptedRef = React.useRef(false);
+  const expoPushToken = useMobilePushTokenLifecycle({
+    enabledSession: Boolean(sessionUserId),
+    online: effectiveOnline,
+    policy: mobilePushPolicy,
+    platform: Platform.OS,
+    isDevice: Boolean(Device.isDevice),
+    constants: Constants,
+    onError: logDebugFailure,
+  });
 
+  const syncedPushTokenRef = React.useRef<string | null>(null);
+  const failedPushTokenRef = React.useRef<string | null>(null);
   React.useEffect(() => {
-    let cancelled = false;
-
-    if (!sessionUserId) {
-      pushTokenFetchAttemptedRef.current = false;
-      setExpoPushToken(null);
-      return;
-    }
-    if (!effectiveOnline) {
-      pushTokenFetchAttemptedRef.current = false;
-      return;
-    }
-    if (!mobilePushPolicy.enabled) {
-      pushTokenFetchAttemptedRef.current = false;
-      setExpoPushToken(null);
-      return;
-    }
-    if (!mobilePushPolicy.registerOnStartup) return;
-    if (mobilePushPolicy.provider !== "expo") return;
-    if (Platform.OS === "web" || !Device.isDevice) return;
-    if (pushTokenFetchAttemptedRef.current) return;
-
-    pushTokenFetchAttemptedRef.current = true;
-
-    const fetchExpoPushToken = async () => {
-      const Notifications = await import("expo-notifications");
-      if (Platform.OS === "android") {
-        await Notifications.setNotificationChannelAsync(mobilePushPolicy.defaultChannelId, {
-          name: mobilePushPolicy.defaultChannelName,
-          importance: Notifications.AndroidImportance.DEFAULT,
-        });
-      }
-
-      let permissions = await Notifications.getPermissionsAsync();
-      const hadPermission = permissions.granted === true || permissions.status === "granted";
-      if (!hadPermission && mobilePushPolicy.requestPermission) {
-        permissions = await Notifications.requestPermissionsAsync();
-      }
-
-      const granted = permissions.granted === true || permissions.status === "granted";
-      if (!granted) {
-        if (!cancelled) setExpoPushToken(null);
-        return;
-      }
-
-      const projectId = resolveExpoProjectIdFromConstants(Constants);
-      if (!projectId) return;
-
-      const tokenResult = await Notifications.getExpoPushTokenAsync({ projectId });
-      const token = getExpoPushTokenData(tokenResult);
-      if (!cancelled) setExpoPushToken(token);
-    };
-
-    fetchExpoPushToken().catch((error) => {
-      if (cancelled) return;
-      pushTokenFetchAttemptedRef.current = false;
-      logDebugFailure("failed to fetch expo push token", error);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    sessionUserId,
-    mobilePushPolicy.defaultChannelId,
-    mobilePushPolicy.defaultChannelName,
-    mobilePushPolicy.enabled,
-    mobilePushPolicy.provider,
-    mobilePushPolicy.registerOnStartup,
-    mobilePushPolicy.requestPermission,
-    effectiveOnline,
-  ]);
+    syncedPushTokenRef.current = null;
+    failedPushTokenRef.current = null;
+  }, [sessionUserId]);
 
   const deviceIdQuery = useQuery({
     queryKey: ["device", "id"],
@@ -3249,18 +3194,19 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           });
         }
 
-        if (pushToken && mobilePushPolicy.emitLogEvents) {
-          events.push({
-            event_type: "mobile_push_token_synced",
-            captured_at: new Date().toISOString(),
-            metadata: {
-              app: "fieldops",
-              platform: Platform.OS,
-              device_id: deviceId,
-              provider: mobilePushPolicy.provider,
-              reason: input?.reason ?? "startup",
-            },
-          });
+        if (pushToken) {
+          syncedPushTokenRef.current = pushToken;
+          failedPushTokenRef.current = null;
+          if (mobilePushPolicy.emitLogEvents) {
+            events.push(
+              buildMobilePushTokenSyncedEvent({
+                platform: Platform.OS,
+                deviceId,
+                provider: mobilePushPolicy.provider,
+                reason: input?.reason ?? "startup",
+              }),
+            );
+          }
         }
 
         if (events.length > 0 && outboxInitSuccess) {
@@ -3316,26 +3262,37 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       showMobileNotice("Work mode unavailable", formatUnknownError(error));
     },
   });
-  const syncedPushTokenRef = React.useRef<string | null>(null);
-  React.useEffect(() => {
-    syncedPushTokenRef.current = null;
-  }, [sessionUserId]);
 
   React.useEffect(() => {
-    if (!outboxInitSuccess) return;
-    if (!effectiveOnline) return;
-    if (!deviceId) return;
-    if (!expoPushToken) return;
-    if (registerDeviceMutation.isPending) return;
-    if (syncedPushTokenRef.current === expoPushToken) return;
+    if (!effectiveOnline) {
+      failedPushTokenRef.current = null;
+      return;
+    }
+    if (
+      !shouldSyncMobilePushToken({
+        ready: outboxInitSuccess,
+        online: effectiveOnline,
+        deviceId,
+        pushToken: expoPushToken,
+        syncedPushToken: syncedPushTokenRef.current,
+        failedPushToken: failedPushTokenRef.current,
+        isPending: registerDeviceMutation.isPending,
+      })
+    ) {
+      return;
+    }
+    const tokenToSync = expoPushToken;
+    if (!tokenToSync) return;
 
     registerDeviceMutation
-      .mutateAsync({ pushToken: expoPushToken, reason: "push_token_sync" })
+      .mutateAsync({ pushToken: tokenToSync, reason: "push_token_sync" })
       .then((nextDeviceId) => {
         if (!nextDeviceId) return;
-        syncedPushTokenRef.current = expoPushToken;
+        syncedPushTokenRef.current = tokenToSync;
+        failedPushTokenRef.current = null;
       })
       .catch((error) => {
+        failedPushTokenRef.current = tokenToSync;
         logDebugFailure("failed to sync push token", error);
       });
   }, [
@@ -3376,15 +3333,14 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     if (!effectiveOnline) return;
     if (wasOnline) return;
     if (!outboxInitSuccess) return;
-    if (!mobileSyncPolicy.enabled || !mobileSyncPolicy.autoSyncOnReconnect) return;
+    if (!canRunMobileSync(mobileSyncPolicy, "reconnect")) return;
     if (syncMutation.isPending) return;
     if (outboxCount <= 0) return;
 
     syncMutation.mutate();
   }, [
     effectiveOnline,
-    mobileSyncPolicy.autoSyncOnReconnect,
-    mobileSyncPolicy.enabled,
+    mobileSyncPolicy,
     outboxCount,
     outboxInitSuccess,
     syncMutation,
@@ -3768,66 +3724,34 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   const composerSubmitInFlight = React.useRef(false);
   React.useEffect(() => { composerCaptureEpoch.current += 1; }, [composerCommand, selectedResourceId, sessionUserId]);
   const signingTenantId = me?.access_scope?.scope_type === "tenant" ? me.access_scope.scope_id : null;
-  const signingScope = effectiveOnline && !drivingModeLocked && composerCommand?.key === "tasks.complete" &&
-    sessionUserId && signingTenantId && selectedResourceId
-    ? JSON.stringify([sessionUserId, signingTenantId, selectedResourceId]) : null;
-  const signingScopeRef = React.useRef(signingScope);
-  React.useLayoutEffect(() => { signingScopeRef.current = signingScope; }, [signingScope]);
-  const signingInFlight = React.useRef(false);
-  const [issuedSigningLink, setSigningLink] = React.useState<{ scope: string; url: string; expiresAt: number } | null>(null);
-  const signingLink = issuedSigningLink?.scope === signingScope ? issuedSigningLink : null;
-  React.useEffect(() => {
-    setSigningLink(null);
-  }, [signingScope]);
-  React.useEffect(() => {
-    if (!signingLink) return;
-    const timer = setTimeout(() => setSigningLink(null), Math.max(0, signingLink.expiresAt - Date.now()));
-    return () => clearTimeout(timer);
-  }, [signingLink]);
+  const signingScope = buildContactlessSigningScope({
+    online: effectiveOnline,
+    drivingModeLocked,
+    active: composerCommand?.key === "tasks.complete",
+    userId: sessionUserId,
+    tenantId: signingTenantId,
+    taskId: selectedResourceId,
+  });
   const contactlessSigningAvailable = useQuery({
     queryKey: ["contactless-signing", signingTenantId, sessionUserId, selectedResourceId],
     enabled: Boolean(signingScope),
     retry: false,
-    queryFn: async () => {
-      const { data, error } = await client.rpc("contactless_pod_link_available_v1", { p_task_id: selectedResourceId });
-      return !error && data === true;
-    },
+    queryFn: () => fetchContactlessSigningAvailable(client, selectedResourceId ?? ""),
   });
   const customerSigningResults = useQuery({
     queryKey: ["contactless-signing-result", signingTenantId, sessionUserId, selectedResourceId],
     enabled: Boolean(signingScope) && contactlessSigningAvailable.data === true,
     retry: false,
-    refetchInterval: 8_000,
-    queryFn: async () => {
-      const { data, error } = await client.rpc("pending_customer_sign_events_v1", { p_driver_id: sessionUserId });
-      return !error && Array.isArray(data) && data.some((event) => asRecord(event).task_id === selectedResourceId);
-    },
+    refetchInterval: CONTACTLESS_SIGNING_POLL_INTERVAL_MS,
+    // Delegates to api.pending_customer_sign_events_v1 via the shared contactless signing helper.
+    queryFn: () => fetchContactlessSigningResult(client, sessionUserId ?? "", selectedResourceId ?? ""),
   });
-  const openContactlessSigning = useMutation({
-    mutationFn: async ({ taskId, share }: { taskId: string; share: boolean }) => {
-      if (!signingScope || signingScope !== signingScopeRef.current || signingInFlight.current) return;
-      signingInFlight.current = true;
-      const epoch = composerCaptureEpoch.current;
-      try {
-        const expiresAt = Date.now() + 14 * 60_000;
-        const { data, error } = signingLink && signingLink.expiresAt > Date.now()
-          ? { data: signingLink.url, error: null }
-          : await client.rpc("mint_contactless_pod_token_v1", { p_task_id: taskId });
-        if (epoch !== composerCaptureEpoch.current || signingScope !== signingScopeRef.current) return;
-        if (error || typeof data !== "string") {
-          setComposerError(strings.customerSigning.unavailable);
-          return;
-        }
-        if (!signingLink || signingLink.expiresAt <= Date.now()) setSigningLink({ scope: signingScope, url: data, expiresAt });
-        if (share) await Share.share({ message: data });
-      } catch {
-        if (epoch === composerCaptureEpoch.current && signingScope === signingScopeRef.current) {
-          setComposerError(strings.customerSigning.openFailed);
-        }
-      } finally {
-        signingInFlight.current = false;
-      }
-    },
+  const { signingLink, openContactlessSigning } = useContactlessSigningLinkController({
+    client,
+    signingScope,
+    strings: strings.customerSigning,
+    captureEpochRef: composerCaptureEpoch,
+    onError: setComposerError,
   });
   const composerPodPolicyContext = React.useMemo(() => {
     if (!composerSupportsPod) return null;

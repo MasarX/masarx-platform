@@ -12,8 +12,7 @@ import {
 
 // Runtime evidence for the WCAG 2.2 AA criteria axe cannot check on landing and public tracking (#301 slice 9).
 // Each test measures its criterion, logs the evidence as JSON and must match its record in
-// docs/product/ux/wcag22-conformance.json: a recorded fail stays tied to its issue, and a fix or a
-// new failure on a passing record both break the test until the record changes.
+// docs/product/ux/wcag22-conformance.json. A recorded fail matches only its listed failure IDs.
 const RECORDS = JSON.parse(readFileSync(join(__dirname, "../../docs/product/ux/wcag22-conformance.json"), "utf8"));
 type ScreenId = "landing" | "public-tracking";
 type Stage = "page" | "lookup" | "results";
@@ -51,12 +50,11 @@ const TRACKING = {
 };
 
 function expectRecorded(screenId: ScreenId, criterion: string, failures: ConformanceFailures, evidence: unknown) {
+  const conformance = `${screenId}/${criterion}`;
   const record = RECORDS.screens[screenId].records[criterion];
-  const { report, actual, expected } = buildConformanceReport(
-    `${screenId}/${criterion}`, record.status, failures, evidence,
-  );
+  const { report, actual, expected } = buildConformanceReport(conformance, record, failures, evidence);
   console.log(JSON.stringify(report));
-  expect(actual).toEqual(expected);
+  expect(actual, `${conformance} must match the recorded status and failure IDs`).toEqual(expected);
 }
 
 async function mockTracking(page: Page) {

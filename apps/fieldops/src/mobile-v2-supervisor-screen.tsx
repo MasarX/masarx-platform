@@ -80,7 +80,7 @@ export interface MobileV2SupervisorScreenProps {
    */
   readonly forceLayout?: "stack" | "split";
   /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
 

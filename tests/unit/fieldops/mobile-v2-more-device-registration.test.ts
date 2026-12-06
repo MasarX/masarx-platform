@@ -131,6 +131,7 @@ describe("Mobile V2 More device registration", () => {
       .mockResolvedValueOnce({ data: null, error: { message: "Device registration refused" } });
 
     render(React.createElement(MobileV2NativeShell, {
+      timeZone: null,
       supabase: { rpc } as React.ComponentProps<typeof MobileV2NativeShell>["supabase"],
       localStores: {
         outboxStore: { clear: jest.fn() },

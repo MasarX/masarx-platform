@@ -842,6 +842,7 @@ describe("FieldOps V2 stop incident history UI copy & Arabic/English localizatio
     const tree = MobileV2IncidentSheet({
       theme: MOBILE_V2_THEMES.light,
       locale: "ar-SA",
+      timeZone: "UTC",
       visible: true,
       onClose: () => undefined,
       types: stopTypes,

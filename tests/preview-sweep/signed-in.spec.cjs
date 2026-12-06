@@ -91,6 +91,57 @@ for (const app of ['console', 'console-v2', 'portal']) {
           }
         }
 
+        async function assertHeaderActionsInView(page) {
+          const actions = page.locator('.page-header__actions');
+          const buttons = actions.locator('.btn');
+          const locks = actions.locator('.cap-lock');
+          await expect(buttons.first()).toBeVisible();
+          await expect(locks.first()).toBeVisible();
+          await page.evaluate(() => document.fonts.ready);
+          const issues = await actions.evaluate(container => {
+            const vw = window.innerWidth;
+            const header = container.closest('.page-header');
+            const headerRect = header ? header.getBoundingClientRect() : null;
+            const problems = [];
+            const checkNode = (label, node) => {
+              const rect = node.getBoundingClientRect();
+              if (rect.width <= 0 || rect.height <= 0) {
+                problems.push(`${label} has empty box (${rect.width.toFixed(1)}x${rect.height.toFixed(1)})`);
+                return;
+              }
+              if (rect.left < -1 || rect.right > vw + 1) {
+                problems.push(`${label} overflows viewport [${rect.left.toFixed(1)}, ${rect.right.toFixed(1)}] of 0..${vw}`);
+              }
+              if (headerRect && (rect.left < headerRect.left - 1 || rect.right > headerRect.right + 1)) {
+                problems.push(
+                  `${label} overflows page header [${rect.left.toFixed(1)}, ${rect.right.toFixed(1)}] ` +
+                    `of [${headerRect.left.toFixed(1)}, ${headerRect.right.toFixed(1)}]`,
+                );
+              }
+              if (getComputedStyle(node).display !== 'inline' && node.scrollWidth > node.clientWidth + 2) {
+                problems.push(`${label} clips internally (scrollWidth=${node.scrollWidth} > clientWidth=${node.clientWidth})`);
+              }
+            };
+            const buttonNodes = [...container.querySelectorAll('.btn')];
+            const lockNodes = [...container.querySelectorAll('.cap-lock')];
+            if (buttonNodes.length === 0) problems.push('no page-header action buttons found');
+            if (lockNodes.length === 0) problems.push('no page-header capability lock notes found');
+            buttonNodes.forEach((btn, i) => {
+              checkNode(`button[${i}]`, btn);
+              btn.querySelectorAll(':scope > span').forEach((span, j) => checkNode(`button[${i}].span[${j}]`, span));
+            });
+            lockNodes.forEach((lock, i) => {
+              checkNode(`cap-lock[${i}]`, lock);
+              lock.querySelectorAll(':scope > span').forEach((span, j) => checkNode(`cap-lock[${i}].span[${j}]`, span));
+            });
+            return problems;
+          });
+          expect(
+            issues,
+            'Every Console V2 page header action and lock note must fit inside the phone viewport',
+          ).toEqual([]);
+        }
+
         async function screenshot(page, state, container, marker = container.locator(
           v2 ? 'h3.state__title' : ':scope > p:first-child',
         )) {
@@ -109,6 +160,9 @@ for (const app of ['console', 'console-v2', 'portal']) {
             console.log('\nSWEEP-GEOM', app, locale, theme, size, state, vw, vh,
               ...[x, y, width, height].map(value => value.toFixed(3)), ratio.toFixed(9));
             await expect(marker).toBeInViewport({ ratio: 1 });
+            if (v2 && size === 'phone' && (state === 'loading' || state === 'empty')) {
+              await assertHeaderActionsInView(page);
+            }
           });
           const root = page.locator('html');
           await check(state, 'language', () => expect(root).toHaveAttribute('lang', locale));

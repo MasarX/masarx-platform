@@ -13,8 +13,9 @@ import { Pressable, ScrollView, StyleSheet, Text as NativeText, View } from "rea
 import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "react-native-svg";
 
-import { EN_STRINGS, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { EN_STRINGS, getStrings, resolveDirectionForLocale, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { formatMobileV2Amount, formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import type { MobileV2DamageSeverity } from "./mobile-v2-sheet-damage-hold";
 import { StatusText } from "./mobile-status-announcement";
 import { MobileV2ScanPolicyFeedback, type MobileV2ScanPolicyNotice } from "./mobile-v2-scan-policy-feedback";
 import { FxIcon } from "./mobile-v2-icon";
@@ -41,7 +42,9 @@ import {
 } from "./mobile-v2-themes";
 import {
   countMobileV2ResolvedScannedParcels,
-  resolveMobileV2StopParcelStatus,
+  resolveMobileV2StopParcelDisplayStatus,
+  resolveMobileV2StopParcelHoldReasonLabel,
+  type MobileV2StopParcelDisplayStatus,
 } from "./mobile-v2-stop-parcel-status";
 import { getMobileV2StopCloseoutStateLabel, type MobileV2StopCloseout } from "./mobile-v2-tasks-types";
 import type { MobileV2StopLocationReadback } from "./mobile-v2-route-map-location";
@@ -72,6 +75,8 @@ export interface MobileV2StopParcel {
   readonly state?: string;
   readonly reason_code?: string | null;
   readonly closed_at?: string | null;
+  readonly hold_id?: string | null;
+  readonly hold_status?: string | null;
   /**
    * Optional human-readable description / service-class line, e.g.
    * "Standard · ~1.2 kg". Renders as a muted sub-line beneath the parcel
@@ -142,6 +147,8 @@ export interface MobileV2StopScreenProps {
   readonly stop: MobileV2StopDetail;
   /** Display locale for stop text and accessibility labels; defaults to English. */
   readonly locale?: string;
+  /** Policy damage-hold severities so tenant-configured hold reason codes render with their policy labels. */
+  readonly damageSeverities?: ReadonlyArray<MobileV2DamageSeverity>;
   readonly locationReadback?: MobileV2StopLocationReadback | null;
   readonly terminalState?: "done" | "failed" | "partial" | null;
   readonly intentReadback?: {
@@ -391,7 +398,9 @@ function StopStat({
 
 export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactElement {
   const { theme, stop } = props;
-  const strings = getStrings(resolveLocaleCode(props.locale));
+  const localeCode = resolveLocaleCode(props.locale);
+  const writingDirection = resolveDirectionForLocale(localeCode);
+  const strings = getStrings(localeCode);
   const locationReadback = props.locationReadback ?? null;
   const terminalState = props.terminalState ?? null;
   const isTerminal = terminalState !== null;
@@ -429,8 +438,8 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
       : (intentReadback.eventCount === 1 ? strings.stop.actionLoggedOne : strings.stop.actionLoggedOther)
           .replace("{status}", () => intentReadback.status.replace(/_/g, " "))
           .replace("{count}", () => String(intentReadback.eventCount));
-  const resolveParcelStatus = (parcel: MobileV2StopParcel): MobileV2StopParcel["status"] =>
-    resolveMobileV2StopParcelStatus(parcel, stop.proofChecklist, stop.parcels);
+  const resolveParcelDisplayStatus = (parcel: MobileV2StopParcel): MobileV2StopParcelDisplayStatus =>
+    resolveMobileV2StopParcelDisplayStatus(parcel, stop.proofChecklist, stop.parcels);
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -846,7 +855,23 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
             <MobileV2ScanPolicyFeedback theme={theme} locale={props.locale} notice={props.scanPolicyNotice} />
           ) : null}
           <FxCol gap={MOBILE_V2_SPACING.md}>
-            {stop.parcels.map((p) => (
+            {stop.parcels.map((p) => {
+              const parcelStatus = resolveParcelDisplayStatus(p);
+              const statusLabel = strings.stop.parcelStatus[parcelStatus];
+              const holdReasonLabel = resolveMobileV2StopParcelHoldReasonLabel(
+                p,
+                strings,
+                props.damageSeverities,
+              );
+              const parcelA11y = holdReasonLabel !== null
+                ? strings.stop.parcelA11yWithReason
+                    .replace("{code}", () => p.code)
+                    .replace("{status}", () => statusLabel)
+                    .replace("{reason}", () => holdReasonLabel)
+                : strings.stop.parcelA11y
+                    .replace("{code}", () => p.code)
+                    .replace("{status}", () => statusLabel);
+              return (
               <Pressable
                 key={p.id}
                 onPress={
@@ -855,9 +880,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                     : undefined
                 }
                 accessibilityRole="button"
-                accessibilityLabel={strings.stop.parcelA11y
-                  .replace("{code}", () => p.code)
-                  .replace("{status}", () => strings.stop.parcelStatus[resolveParcelStatus(p)])}
+                accessibilityLabel={parcelA11y}
                 accessibilityState={{ disabled: isTerminal, selected: p.id === props.selectedParcelId }}
                 disabled={isTerminal}
                 style={{
@@ -881,15 +904,32 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                     width: 28,
                     height: 28,
                     borderRadius: 7,
-                    backgroundColor: resolveParcelStatus(p) === "scanned" ? theme.successSoft : theme.surfaceAlt,
+                    backgroundColor:
+                      parcelStatus === "scanned"
+                        ? theme.successSoft
+                        : parcelStatus === "held"
+                          ? theme.warningSoft
+                          : theme.surfaceAlt,
                     alignItems: "center",
                     justifyContent: "center",
                   }}
                 >
                   <FxIcon
-                    name={resolveParcelStatus(p) === "scanned" ? "check" : "package"}
+                    name={
+                      parcelStatus === "scanned"
+                        ? "check"
+                        : parcelStatus === "held"
+                          ? "alert"
+                          : "package"
+                    }
                     size={14}
-                    color={resolveParcelStatus(p) === "scanned" ? theme.success : theme.muted}
+                    color={
+                      parcelStatus === "scanned"
+                        ? theme.success
+                        : parcelStatus === "held"
+                          ? theme.warning
+                          : theme.muted
+                    }
                   />
                 </View>
                 <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
@@ -907,24 +947,39 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                       {p.description}
                     </Text>
                   ) : null}
+                  {holdReasonLabel !== null ? (
+                    <Text
+                      testID={`mobile-v2-stop-parcel-hold-reason-${p.id}`}
+                      style={{
+                        fontFamily: MOBILE_V2_FONT_SANS,
+                        color: theme.warning,
+                        fontSize: 11,
+                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                        writingDirection,
+                      }}
+                    >
+                      {strings.stop.parcelHoldReason.replace("{reason}", () => holdReasonLabel)}
+                    </Text>
+                  ) : null}
                 </FxCol>
                 <FxChip
                   theme={theme}
                   tone={
-                    resolveParcelStatus(p) === "scanned"
+                    parcelStatus === "scanned"
                       ? "success"
-                      : resolveParcelStatus(p) === "missing"
+                      : parcelStatus === "missing"
                         ? "danger"
-                        : resolveParcelStatus(p) === "damaged"
+                        : parcelStatus === "damaged" || parcelStatus === "held"
                           ? "warning"
                           : "info"
                   }
                   dense
                 >
-                  {resolveParcelStatus(p) === "pending" ? strings.stop.scanToVerify : strings.stop.parcelStatus[resolveParcelStatus(p)]}
+                  {parcelStatus === "pending" ? strings.stop.scanToVerify : statusLabel}
                 </FxChip>
               </Pressable>
-            ))}
+              );
+            })}
           </FxCol>
           {props.onDamageHold !== undefined ? (
             <FxButton

@@ -3,6 +3,7 @@ import "server-only";
 import { createUiServerClient } from "@masarx/api/server";
 import { Button } from "./button";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
+import { createUiTranslator } from "./i18n";
 import { ResourcePage } from "./resource-page";
 import { findRegistryResource } from "./ui-registry-utils";
 
@@ -30,13 +31,15 @@ export async function WarehouseTransferResourcePage({
     Boolean(transfersResource?.capability_write) &&
     hasCapability(capabilitySet, transfersResource?.capability_write ?? null);
 
+  const t = createUiTranslator("ui.transferManifestCreate.page");
+
   const headerActions = canCreate ? (
     <Button asChild size="sm">
       <a
         href={`${appBasePath}/resources/warehouse_transfers/new?return_to=${encodeURIComponent(`${appBasePath}/resources/warehouse_transfers`)}`}
         data-testid={`${testIdPrefix}-create-action`}
       >
-        Create transfer manifest
+        {t("title")}
       </a>
     </Button>
   ) : null;

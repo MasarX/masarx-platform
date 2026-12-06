@@ -50,6 +50,8 @@
       "id": "ci",
       "include_re": [
         "^scripts/deploy/apply-guard\\.cjs$",
+        "^scripts/deploy/check-code-scanning-gate\\.cjs$",
+        "^scripts/deploy/require-ci-gate\\.sh$",
         "^\\.github/",
         "^config/ci/",
         "^scripts/ci-hosted/review-verdict\\.cjs$",
@@ -260,7 +262,8 @@
     {
       "id": "integration",
       "include_re": [
-        "^tests/integration/"
+        "^tests/integration/",
+        "^tests/fixtures/builders/webhook\\.js$"
       ],
       "exclude_re": [],
       "required_suites": [
