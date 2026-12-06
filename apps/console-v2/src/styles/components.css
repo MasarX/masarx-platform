@@ -105,44 +105,6 @@
   .page-header__spacer {
     display: none;
   }
-  /* Reflow controls and pills at phone widths without horizontal overflow; tables keep compact cells inside .dt (#1329). */
-  .btn,
-  .chip,
-  .scope-pill {
-    white-space: normal;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-  }
-  .dt__table .btn,
-  .dt__table .chip,
-  .dt__table .scope-pill {
-    white-space: nowrap;
-    max-width: none;
-  }
-  .live-chip {
-    flex-wrap: wrap;
-    max-width: 100%;
-  }
-  .search-input,
-  .dt-tb-search {
-    min-width: 0;
-    max-width: 100%;
-    flex: 1 1 160px;
-  }
-  .dt-tb-spacer {
-    display: none;
-  }
-  .dt-tb-view,
-  .dt-tb-view-tab,
-  .dt-tb-count {
-    max-width: 100%;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .page > .state__hint {
-    padding-inline: 12px;
-    max-width: 100%;
-  }
 }
 
 /* ---------- KPI strip ---------- */
@@ -206,16 +168,6 @@
   width: 64px;
   height: 22px;
   opacity: 0.65;
-}
-@media (max-width: 480px) {
-  .kpi-strip {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .kpi {
-    border-inline-end: none;
-    border-bottom: 1px solid var(--line);
-  }
-  .kpi:last-child { border-bottom: none; }
 }
 
 /* ---------- View bar ---------- */
@@ -970,12 +922,6 @@
   border-bottom: 1px solid var(--line);
   font-size: 12px;
 }
-@media (max-width: 480px) {
-  .kvgrid__row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-  }
-}
 .kvgrid__row:last-child { border-bottom: none; }
 .kvgrid__key {
   font-size: 10.5px;
@@ -1323,4 +1269,62 @@
   text-transform: uppercase;
   color: var(--ink-3);
   padding: 14px 16px 6px;
+}
+
+/* ---------- Responsive reflow overrides (WCAG 1.4.10, #1329) ---------- */
+/* Declared after all base component rules so responsive rules win the cascade. */
+@media (max-width: 720px) {
+  /* Reflow controls and pills at phone widths without horizontal overflow; tables keep compact cells inside .dt (#1329). */
+  .btn,
+  .chip,
+  .scope-pill {
+    white-space: normal;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .dt__table .btn,
+  .dt__table .chip,
+  .dt__table .scope-pill {
+    white-space: nowrap;
+    max-width: none;
+  }
+  .live-chip {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .search-input,
+  .dt-tb-search {
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 160px;
+  }
+  .dt-tb-spacer {
+    display: none;
+  }
+  .dt-tb-view,
+  .dt-tb-view-tab,
+  .dt-tb-count {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .page > .state__hint {
+    padding-inline: 12px;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 480px) {
+  .kpi-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kpi {
+    border-inline-end: none;
+    border-bottom: 1px solid var(--line);
+  }
+  .kpi:last-child { border-bottom: none; }
+  .kvgrid__row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
 }

@@ -110,6 +110,7 @@ export function AppShell({
   const router = useRouter();
   const { pathname, searchStr, hash } = location;
   const legacyRecord = readLegacyRecord(new URLSearchParams(searchStr), pathname);
+  const shellRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const [navPinned, setNavPinned] = useState<boolean>(() => readBoolFromStorage(NAV_PIN_KEY, false));
   // Phone drawer state is view-only, so a narrow window never rewrites the desktop pin preference.
@@ -179,6 +180,34 @@ export function AppShell({
   useEffect(() => {
     setPhoneNavOpen(false);
   }, [location.pathname]);
+
+  // Sync --topbar-h to the wrapped phone topbar so scroll-padding-top (WCAG 2.4.11)
+  // and overlays (.sidenav, .notifs-panel) stay aligned below it (#1329).
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!isPhone) {
+      root.style.removeProperty('--topbar-h');
+      return;
+    }
+    const topbar = shellRef.current?.querySelector<HTMLElement>('.topbar');
+    if (!topbar) return;
+    const sync = () => {
+      const height = Math.ceil(topbar.getBoundingClientRect().height);
+      if (height > 0) root.style.setProperty('--topbar-h', `${height}px`);
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        root.style.removeProperty('--topbar-h');
+      };
+    }
+    const observer = new ResizeObserver(sync);
+    observer.observe(topbar);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--topbar-h');
+    };
+  }, [isPhone]);
 
   // Persist pin states.
   useEffect(() => {
@@ -440,6 +469,7 @@ export function AppShell({
       </a>
 
       <div
+        ref={shellRef}
         id="app"
         className="app-shell"
         aria-busy="false"

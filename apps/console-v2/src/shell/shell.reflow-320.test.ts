@@ -13,16 +13,31 @@ const modulesCss = readFileSync(resolve(TEST_DIR, '../styles/modules.css'), 'utf
 const trackingMapTsx = readFileSync(resolve(TEST_DIR, '../modules/operate/tracking-map.tsx'), 'utf8');
 
 const phoneShell = shellCss.slice(shellCss.indexOf('@media (max-width: 720px)'));
-const compactKpi = componentsCss.slice(componentsCss.indexOf('@media (max-width: 480px)'));
+const lastPhoneComponents = componentsCss.slice(componentsCss.lastIndexOf('@media (max-width: 720px)'));
+const compactComponents = componentsCss.slice(componentsCss.lastIndexOf('@media (max-width: 480px)'));
 const stackedModules = modulesCss.slice(modulesCss.indexOf('@media (max-width: 980px)'));
-const phoneModules = modulesCss.slice(modulesCss.indexOf('@media (max-width: 720px)'));
+const dashboardPhoneModules = modulesCss.slice(modulesCss.indexOf('.activity-row:hover'));
+
+/** Returns the offset in `css` of the last base (non-@media) declaration for a selector. */
+function lastBaseRuleIndex(css: string, selectorPattern: RegExp): number {
+  const mask = (text: string) => text.replace(/[^\n]/g, ' ');
+  const masked = css
+    .replace(/\/\*[\s\S]*?\*\//g, mask)
+    .replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, mask);
+  let last = -1;
+  for (const match of masked.matchAll(selectorPattern)) {
+    if (match.index !== undefined) last = match.index;
+  }
+  return last;
+}
 
 describe('Console V2 WCAG 1.4.10 reflow-320 layout contracts (#1329)', () => {
   it('uses minmax(0, 1fr) for the shell main column and avoids 100vw overflow', () => {
     expect(shellCss).toMatch(/grid-template-columns:\s*var\(--sidenav-w-rail\)\s+minmax\(0,\s*1fr\);/);
     expect(shellCss).not.toMatch(/width:\s*100vw;/);
     expect(phoneShell).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
-    expect(phoneShell).toMatch(/grid-template-rows:\s*minmax\(var\(--topbar-h\),\s*auto\)/);
+    expect(phoneShell).toMatch(/grid-template-rows:\s*auto\s+1fr\s+minmax\(var\(--evidence-h\),\s*auto\);/);
+    expect(phoneShell).toMatch(/\.topbar\s*\{[^}]*min-height:\s*44px;/);
   });
 
   it('reflows topbar, breadcrumbs, search trigger and statusbar cleanly at phone width', () => {
@@ -37,7 +52,8 @@ describe('Console V2 WCAG 1.4.10 reflow-320 layout contracts (#1329)', () => {
     expect(componentsCss).toMatch(/\.page\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/);
     expect(componentsCss).toMatch(/\.dt-wrap\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/);
     expect(componentsCss).toMatch(/\.dt\s*\{[^}]*overflow:\s*auto;[^}]*min-width:\s*0;/);
-    expect(compactKpi).toMatch(/\.kpi-strip\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    expect(compactComponents).toMatch(/\.kpi-strip\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    expect(compactComponents).toMatch(/\.kvgrid__row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
   });
 
   it('stacks dispatch three-pane, tracking map split and dashboard grid at narrow viewports', () => {
@@ -49,9 +65,40 @@ describe('Console V2 WCAG 1.4.10 reflow-320 layout contracts (#1329)', () => {
       /\.tracking-map-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
     );
     expect(modulesCss).toMatch(/\.dash-grid\s*\{[^}]*repeat\(12,\s*minmax\(0,\s*1fr\)\);/);
-    expect(phoneModules).toMatch(/\.dash-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    expect(dashboardPhoneModules).toMatch(
+      /\.dash-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
+    );
     expect(trackingMapTsx).toContain('className="tracking-map-layout"');
     expect(trackingMapTsx).toContain('className="tracking-map-sidebar"');
     expect(trackingMapTsx).not.toMatch(/gridTemplateColumns:\s*'1fr 380px'/);
+  });
+
+  it('declares responsive @media reflow overrides after base rules to avoid cascade shadowing', () => {
+    const componentsMediaPos = componentsCss.lastIndexOf('@media (max-width: 720px)');
+    const componentsCompactPos = componentsCss.lastIndexOf('@media (max-width: 480px)');
+    expect(componentsMediaPos).toBeGreaterThan(lastBaseRuleIndex(componentsCss, /^\.btn\s*\{/gm));
+    expect(componentsMediaPos).toBeGreaterThan(lastBaseRuleIndex(componentsCss, /^\.chip\s*\{/gm));
+    expect(componentsMediaPos).toBeGreaterThan(lastBaseRuleIndex(componentsCss, /^\.scope-pill\s*\{/gm));
+    expect(componentsMediaPos).toBeGreaterThan(lastBaseRuleIndex(componentsCss, /^\.live-chip\s*\{/gm));
+    expect(componentsMediaPos).toBeGreaterThan(lastBaseRuleIndex(componentsCss, /^\.search-input\s*\{/gm));
+    expect(componentsMediaPos).toBeGreaterThan(lastBaseRuleIndex(componentsCss, /^\.dt-tb-search\s*\{/gm));
+    expect(componentsMediaPos).toBeGreaterThan(lastBaseRuleIndex(componentsCss, /^\.dt-tb-count\s*\{/gm));
+    expect(componentsMediaPos).toBeGreaterThan(lastBaseRuleIndex(componentsCss, /^\.dt-tb-view-tab\s*\{/gm));
+    expect(componentsCompactPos).toBeGreaterThan(componentsMediaPos);
+    expect(componentsCompactPos).toBeGreaterThan(lastBaseRuleIndex(componentsCss, /^\.kpi-strip\s*\{/gm));
+    expect(componentsCompactPos).toBeGreaterThan(lastBaseRuleIndex(componentsCss, /^\.kvgrid__row\s*\{/gm));
+    expect(lastPhoneComponents).toMatch(/\.btn,\s*\.chip,\s*\.scope-pill\s*\{[^}]*white-space:\s*normal;/);
+    expect(lastPhoneComponents).toMatch(/\.dt__table \.btn,[\s\S]*white-space:\s*nowrap;/);
+
+    const activityBasePos = lastBaseRuleIndex(modulesCss, /^\.activity-row\s*\{/gm);
+    const activityPhonePos = modulesCss.indexOf('@media (max-width: 720px)', activityBasePos);
+    expect(activityBasePos).toBeGreaterThan(-1);
+    expect(activityPhonePos).toBeGreaterThan(activityBasePos);
+    expect(modulesCss.slice(activityPhonePos)).toMatch(/\.activity-row\s*\{[^}]*flex-wrap:\s*wrap;/);
+
+    const shellPhonePos = shellCss.indexOf('@media (max-width: 720px)');
+    expect(shellPhonePos).toBeGreaterThan(lastBaseRuleIndex(shellCss, /^\.topbar\s*\{/gm));
+    expect(shellPhonePos).toBeGreaterThan(lastBaseRuleIndex(shellCss, /^\.topbar__crumbs\s*\{/gm));
+    expect(shellPhonePos).toBeGreaterThan(lastBaseRuleIndex(shellCss, /^\.statusbar\s*\{/gm));
   });
 });

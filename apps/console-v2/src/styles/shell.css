@@ -797,7 +797,7 @@
 @media (max-width: 720px) {
   .app-shell[data-nav-pinned][data-notifs-pinned] {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(var(--topbar-h), auto) 1fr minmax(var(--evidence-h), auto);
+    grid-template-rows: auto 1fr minmax(var(--evidence-h), auto);
     grid-template-areas:
       "topbar"
       "main"
@@ -813,6 +813,7 @@
   .app-shell .main__inner { overflow: visible; overscroll-behavior: auto; }
   /* Reflow top bar and status bar to fit 320px without horizontal page overflow or clipped text (WCAG 1.4.10, #1329). */
   .topbar {
+    min-height: 44px;
     flex-wrap: wrap;
     row-gap: 4px;
     column-gap: 6px;

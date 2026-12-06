@@ -129,4 +129,54 @@ describe('AppShell at phone width', () => {
     expect(phone).toMatch(/\.app-shell\[data-nav-pinned="true"\] \.sidenav \{[^}]*position: fixed;[^}]*inset-inline-start: 0;/);
     expect(phone).toMatch(/\.topbar \.topbar__nav-toggle \{ display: inline-flex; \}/);
   });
+
+  it('syncs --topbar-h to the wrapped phone topbar height and resets on desktop and unmount', () => {
+    let topbarHeight = 88;
+    const callbacks: Array<() => void> = [];
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          callbacks.push(cb);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect = disconnect;
+      },
+    );
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const height = this.classList.contains('topbar') ? topbarHeight : 0;
+      return {
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 320,
+        bottom: height,
+        width: 320,
+        height,
+        toJSON: () => ({}),
+      } as DOMRect;
+    });
+
+    const phoneView = renderShell();
+    expect(document.documentElement.style.getPropertyValue('--topbar-h')).toBe('88px');
+
+    topbarHeight = 112;
+    callbacks.forEach((cb) => cb());
+    expect(document.documentElement.style.getPropertyValue('--topbar-h')).toBe('112px');
+
+    phoneView.unmount();
+    expect(disconnect).toHaveBeenCalled();
+    expect(document.documentElement.style.getPropertyValue('--topbar-h')).toBe('');
+
+    media.phone = false;
+    const desktopView = renderShell();
+    expect(document.documentElement.style.getPropertyValue('--topbar-h')).toBe('');
+    desktopView.unmount();
+    rectSpy.mockRestore();
+  });
 });
