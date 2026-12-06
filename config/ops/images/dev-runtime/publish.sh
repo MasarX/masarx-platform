@@ -19,8 +19,8 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readProfile } from './config/ops/images/dev-runtime/profile.mjs';
 
-const profile = readProfile(process.env.SELF_HOSTED_DEV_BROWSER_PROFILE);
-const siteKey = process.env.SELF_HOSTED_DEV_TURNSTILE_SITE_KEY;
+const profile = readProfile(process.env.DEV_RUNTIME_BROWSER_PROFILE);
+const siteKey = process.env.DEV_RUNTIME_TURNSTILE_SITE_KEY;
 if (!/^[A-Za-z0-9_-]{20,128}$/.test(siteKey ?? '') || /^[12]x0{31}AA$/.test(siteKey)) {
   throw new Error('Approved Turnstile site key is required');
 }
@@ -32,7 +32,7 @@ const dir = join(process.env.RUNNER_TEMP, 'dev-container-images');
 writeFileSync(join(dir, 'profile.json'), profile.bytes, { mode: 0o600 });
 writeFileSync(join(dir, 'turnstile-site-key'), siteKey, { mode: 0o600 });
 NODE
-unset SELF_HOSTED_DEV_BROWSER_PROFILE SELF_HOSTED_DEV_TURNSTILE_SITE_KEY
+unset DEV_RUNTIME_BROWSER_PROFILE DEV_RUNTIME_TURNSTILE_SITE_KEY
 trap 'rm -f "$dir/profile.json" "$dir/turnstile-site-key" "$dir/digests-next.json"; docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
 
 for service in "${products[@]}"; do
@@ -65,7 +65,8 @@ for service in "${products[@]}"; do
     --label "org.opencontainers.image.revision=$sha" --tag "$image:$sha" .
 done
 
-bash "$here/smoke-frontends.sh" "$registry/masarx-platform" "$sha"
+console_v2_origin="$(jq -er '.hosts["console-v2"] | "https://\(.)"' "$dir/profile.json")"
+bash "$here/smoke-frontends.sh" "$registry/masarx-platform" "$sha" "$console_v2_origin"
 bash "$here/smoke-migrate.sh" "$registry/masarx-platform-migrate:$sha" "$sha"
 
 printf '%s' "${GHCR_TOKEN:?}" | docker login ghcr.io --username "${GITHUB_ACTOR:?}" --password-stdin

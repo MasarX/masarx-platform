@@ -10,11 +10,22 @@ const common = [
   'SUPABASE_ANON_KEY', 'EDGE_ENVIRONMENT', 'EDGE_REQUIRE_DB_JWT', 'EDGE_ALLOW_SERVICE_ROLE_FALLBACK',
 ];
 const serviceRole = 'SUPABASE_SERVICE_ROLE_KEY';
+const marketingFallbacks = {
+  DRIVER_SIGNUP_CORS_ALLOW_ORIGINS: 'MARKETING_CORS_ALLOW_ORIGINS',
+  DRIVER_SIGNUP_IP_HASH_SALT: 'MARKETING_IP_HASH_SALT',
+  DRIVER_SIGNUP_TURNSTILE_SECRET_KEY: 'MARKETING_TURNSTILE_SECRET_KEY',
+  PUBLIC_TRACKING_CORS_ALLOW_ORIGINS: 'MARKETING_CORS_ALLOW_ORIGINS',
+  PUBLIC_TRACKING_IP_HASH_SALT: 'MARKETING_IP_HASH_SALT',
+  PUBLIC_TRACKING_TURNSTILE_SECRET_KEY: 'MARKETING_TURNSTILE_SECRET_KEY',
+  TENANT_SIGNUP_CORS_ALLOW_ORIGINS: 'MARKETING_CORS_ALLOW_ORIGINS',
+  TENANT_SIGNUP_IP_HASH_SALT: 'MARKETING_IP_HASH_SALT',
+  TENANT_SIGNUP_TURNSTILE_SECRET_KEY: 'MARKETING_TURNSTILE_SECRET_KEY',
+};
 const workerKeys = {
   'api-caller': ['API_CALLER_DB_JWT', 'EDGE_INTERNAL_CALLER_ROLES', 'LABEL_RENDERER_SIGNING_KEY',
     'LABEL_RENDERER_GATEWAY_JWT', ...guardedEgress],
   'api-gateway': ['API_GATEWAY_DB_JWT', 'API_GATEWAY_CORS_ALLOW_ORIGINS'],
-  'contactless-pod-intake': ['CONTACTLESS_POD_DB_JWT', 'CONTACTLESS_POD_SIGNING_ORIGIN'],
+  'contactless-pod-intake': [serviceRole, 'CONTACTLESS_POD_DB_JWT', 'CONTACTLESS_POD_SIGNING_ORIGIN'],
   'driver-application-documents': [serviceRole, 'DRIVER_SIGNUP_CORS_ALLOW_ORIGINS'],
   'driver-application-status': [serviceRole, 'DRIVER_SIGNUP_CORS_ALLOW_ORIGINS'],
   'driver-signup-intake': [serviceRole, 'DRIVER_SIGNUP_CORS_ALLOW_ORIGINS', 'DRIVER_SIGNUP_IP_HASH_SALT',
@@ -30,7 +41,7 @@ const workerKeys = {
     'MARKETING_TURNSTILE_SECRET_KEY'],
   'marketplace-participant-review': [serviceRole],
   'metrics-echo-test': ['METRICS_ECHO_TEST_ENABLED'],
-  'organization-profile': ['API_GATEWAY_CORS_ALLOW_ORIGINS'],
+  'organization-profile': [serviceRole, 'API_GATEWAY_CORS_ALLOW_ORIGINS'],
   'outbound-probe-ack': [],
   'outbound-wake': ['API_CALLER_DB_JWT'],
   'public-shipment-tracking': [serviceRole, 'PUBLIC_TRACKING_CORS_ALLOW_ORIGINS',
@@ -72,19 +83,13 @@ async function bearerClaims(request, signingKey, now) {
 }
 
 function workerEnv(name, env) {
-  const vars = new Map([...common, ...workerKeys[name]].filter(key => env[key] !== undefined)
-    .map(key => [key, env[key]]));
-  if (workerKeys[name].includes('DRIVER_SIGNUP_CORS_ALLOW_ORIGINS')) {
-    if (env.DRIVER_SIGNUP_CORS_ALLOW_ORIGINS === undefined) {
-      vars.set('DRIVER_SIGNUP_CORS_ALLOW_ORIGINS', env.MARKETING_CORS_ALLOW_ORIGINS);
-    }
-  }
-  const turnstile = workerKeys[name].find(key => key.endsWith('_TURNSTILE_SECRET_KEY'));
-  if (turnstile && env[turnstile] === undefined) vars.set(turnstile, env.MARKETING_TURNSTILE_SECRET_KEY);
-  if (name === 'tenant-signup-intake' && env.TENANT_SIGNUP_CORS_ALLOW_ORIGINS === undefined) {
-    vars.set('TENANT_SIGNUP_CORS_ALLOW_ORIGINS', env.MARKETING_CORS_ALLOW_ORIGINS);
-  }
-  return [...vars].filter(([, value]) => value !== undefined);
+  return [...common, ...workerKeys[name]]
+    .map(key => {
+      const explicit = env[key];
+      const fallback = marketingFallbacks[key];
+      return [key, fallback && !explicit?.trim() ? env[fallback] : explicit];
+    })
+    .filter(([, value]) => value !== undefined);
 }
 
 export async function createDispatcher({ rawRegistry, release, env, start, now = () => Math.floor(Date.now() / 1000) }) {

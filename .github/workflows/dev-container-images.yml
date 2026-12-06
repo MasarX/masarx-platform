@@ -71,8 +71,8 @@ jobs:
         env:
           GATE_ATTEMPT: ${{ needs.ci-gate.outputs.attempt }}
           GHCR_TOKEN: ${{ github.token }}
-          SELF_HOSTED_DEV_BROWSER_PROFILE: ${{ secrets.SELF_HOSTED_DEV_BROWSER_PROFILE }}
-          SELF_HOSTED_DEV_TURNSTILE_SITE_KEY: ${{ secrets.SELF_HOSTED_DEV_TURNSTILE_SITE_KEY }}
+          DEV_RUNTIME_BROWSER_PROFILE: ${{ secrets.DEV_RUNTIME_BROWSER_PROFILE }}
+          DEV_RUNTIME_TURNSTILE_SITE_KEY: ${{ secrets.DEV_RUNTIME_TURNSTILE_SITE_KEY }}
           NEXT_PUBLIC_APP_NAME: ${{ vars.NEXT_PUBLIC_APP_NAME }}
           NEXT_PUBLIC_AUTH_METHODS: ${{ vars.NEXT_PUBLIC_AUTH_METHODS }}
           NEXT_PUBLIC_LOCALE: ${{ vars.NEXT_PUBLIC_LOCALE }}

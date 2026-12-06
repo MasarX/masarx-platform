@@ -46,6 +46,11 @@ test('only protected main push can publish and reruns must repeat the gate', () 
     permissions: { contents: 'read', packages: 'write', 'id-token': 'write', attestations: 'write' },
   });
   expect(publish.if).toContain("github.event_name == 'push' && needs.ci-gate.outputs.attempt == github.run_attempt");
+  const build = publish.steps.find(step => step.run === 'bash config/ops/images/dev-runtime/publish.sh');
+  for (const name of ['DEV_RUNTIME_BROWSER_PROFILE', 'DEV_RUNTIME_TURNSTILE_SITE_KEY']) {
+    expect(build.env[name]).toBe('${{ secrets.' + name + ' }}');
+    expect(image('publish.sh')).toContain('process.env.' + name);
+  }
   const actions = [gate, publish].flatMap(job => job.steps).filter(step => step.uses);
   for (const { uses } of actions) expect(uses).toMatch(/@[0-9a-f]{40}$/);
   expect(actions.filter(step => step.uses.startsWith('actions/attest-build-provenance@')).map(step => step.with))
@@ -198,6 +203,32 @@ test.each(['console-v2', 'landing'])('%s serves a release health response and th
   }
 });
 
+test('Console enables the same legacy redirects in hosted and standalone builds', async () => {
+  const originalEnv = process.env;
+  const origin = 'https://next.example.test';
+  process.env = { ...originalEnv, CONSOLE_V2_LEGACY_REDIRECTS: 'true', CONSOLE_V2_ORIGIN: origin };
+  delete process.env.NEXT_OUTPUT_STANDALONE;
+  try {
+    const { PHASE_PRODUCTION_SERVER } = require('next/constants');
+    const loadConfig = async () => {
+      jest.resetModules();
+      return require('../../../apps/console/next.config.js')(PHASE_PRODUCTION_SERVER, {});
+    };
+    const hostedRedirects = await (await loadConfig()).redirects();
+    expect(hostedRedirects).toContainEqual({
+      source: '/', destination: origin + '/', permanent: false, basePath: false,
+    });
+
+    process.env.NEXT_OUTPUT_STANDALONE = '1';
+    const standaloneRedirects = await (await loadConfig()).redirects();
+    expect(standaloneRedirects).toEqual(hostedRedirects);
+    expect(standaloneRedirects.some(({ source }) => source === '/__masarx_health')).toBe(false);
+  } finally {
+    process.env = originalEnv;
+    jest.resetModules();
+  }
+});
+
 test('Edge authenticates the release and JWT routes and scopes worker environment', async () => {
   const { createDispatcher } = await import('../../../config/ops/images/dev-runtime/edge-dispatcher.mjs');
   global.crypto ??= webcrypto;
@@ -237,6 +268,126 @@ test('Edge authenticates the release and JWT routes and scopes worker environmen
   await expect(createDispatcher({ ...options, rawRegistry: Buffer.from('{}') })).rejects.toThrow(/binding/);
   const guarded = await createDispatcher({ ...options, env: { ...env, API_CALLER_GUARDED_EGRESS_PROXY_URL: '' } });
   expect((await guarded(request('/release-info', token(key, claims)))).status).toBe(503);
+});
+
+async function captureWorkerEnvironments(settings) {
+  const { createDispatcher } = await import('../../../config/ops/images/dev-runtime/edge-dispatcher.mjs');
+  global.crypto ??= webcrypto;
+  const inventory = sha256(inventoryBytes);
+  const workers = {};
+  const dispatch = await createDispatcher({
+    rawRegistry: inventoryBytes,
+    release: { commit, inventory },
+    env: {
+      ...settings,
+      JWT_SECRET: randomBytes(32).toString('hex'),
+      MASARX_RELEASE_SHA: commit,
+      MASARX_EDGE_FUNCTIONS_SHA256: inventory,
+      EDGE_ENVIRONMENT: 'dev',
+      EDGE_REQUIRE_DB_JWT: '1',
+      EDGE_ALLOW_SERVICE_ROLE_FALLBACK: '0',
+    },
+    start: (name, pairs) => {
+      workers[name] = Object.fromEntries(pairs);
+      return new Response(null, { status: 204 });
+    },
+  });
+  const enabled = JSON.parse(inventoryBytes).functions
+    .filter(row => row.enabled && (!row.environments || row.environments.includes('dev')));
+  for (const { name } of enabled) {
+    const request = new Request('https://gateway.example.test/functions/v1/' + name, { method: 'OPTIONS' });
+    expect((await dispatch(request)).status).toBe(204);
+  }
+  return workers;
+}
+
+test('every enabled DEV Edge worker receives only its scoped runtime settings', async () => {
+  const serviceRole = 'SUPABASE_SERVICE_ROLE_KEY';
+  const driverCors = 'DRIVER_SIGNUP_CORS_ALLOW_ORIGINS';
+  const gatewayCors = 'API_GATEWAY_CORS_ALLOW_ORIGINS';
+  const callerJwt = 'API_CALLER_DB_JWT';
+  const rendererSigning = ['LABEL_RENDERER_SIGNING_KEY', 'LABEL_RENDERER_GATEWAY_JWT'];
+  const ingressSettings = prefix => [
+    prefix + '_CORS_ALLOW_ORIGINS', prefix + '_IP_HASH_SALT', prefix + '_TURNSTILE_SECRET_KEY',
+  ];
+  // Gateway, webhook and marketing use scoped DB JWTs in DEV.
+  const scopedKeys = {
+    'api-caller': [callerJwt, 'EDGE_INTERNAL_CALLER_ROLES', ...rendererSigning,
+      'API_CALLER_GUARDED_EGRESS_PROXY_URL', 'API_CALLER_GUARDED_EGRESS_PROXY_USERNAME',
+      'API_CALLER_GUARDED_EGRESS_PROXY_PASSWORD'],
+    'api-gateway': ['API_GATEWAY_DB_JWT', gatewayCors],
+    'contactless-pod-intake': [serviceRole, 'CONTACTLESS_POD_DB_JWT', 'CONTACTLESS_POD_SIGNING_ORIGIN'],
+    'driver-application-documents': [serviceRole, driverCors],
+    'driver-application-status': [serviceRole, driverCors],
+    'driver-signup-intake': [serviceRole, ...ingressSettings('DRIVER_SIGNUP')],
+    'fieldops-android-integrity-submit': [serviceRole],
+    'fieldops-android-integrity-verify': [serviceRole, 'FIELDOPS_PLAY_INTEGRITY_CREDENTIALS'],
+    'fieldops-reassignment-request': [serviceRole],
+    'integration-plugin-studio': [serviceRole],
+    'label-designer-assets': [serviceRole],
+    'label-renderer': [serviceRole, 'LABEL_RENDERER_CORS_ALLOW_ORIGINS', 'LABEL_RENDERER_DB_JWT', ...rendererSigning],
+    'marketing-lead-intake': ['MARKETING_DB_JWT', ...ingressSettings('MARKETING')],
+    'marketplace-participant-review': [serviceRole],
+    'metrics-echo-test': ['METRICS_ECHO_TEST_ENABLED'],
+    'organization-profile': [serviceRole, gatewayCors],
+    'outbound-probe-ack': [],
+    'outbound-wake': [callerJwt],
+    'public-shipment-tracking': [serviceRole, ...ingressSettings('PUBLIC_TRACKING')],
+    'resource-import-studio': [serviceRole],
+    'tenant-signup-console-request': [serviceRole],
+    'tenant-signup-intake': [serviceRole, ...ingressSettings('TENANT_SIGNUP')],
+    'tenant-signup-review': [serviceRole],
+    'tenant-user-invite': [serviceRole],
+    'ui-resource-download': [serviceRole],
+    'webhook-receiver': ['WEBHOOK_DB_JWT', 'CONSOLE_WEBHOOK_TESTER_ORIGIN'],
+  };
+  const common = {
+    SUPABASE_URL: 'https://gateway.example.test',
+    EDGE_SUPABASE_URL: 'https://gateway-internal.example.test',
+    EDGE_PUBLIC_SUPABASE_URL: 'https://gateway.example.test',
+    SUPABASE_ANON_KEY: 'sample-anon',
+    EDGE_ENVIRONMENT: 'dev',
+    EDGE_REQUIRE_DB_JWT: '1',
+    EDGE_ALLOW_SERVICE_ROLE_FALLBACK: '0',
+  };
+  const values = keys => Object.fromEntries(keys.map(key => [key, 'sample-' + key]));
+  const workers = await captureWorkerEnvironments({
+    ...common, ...values(Object.values(scopedKeys).flat()),
+    EDGE_SUPABASE_SERVICE_ROLE_KEY: 'sample-service-alias',
+    EDGE_SMOKE_ALLOW: 'sample-smoke-only',
+  });
+  expect(workers).toEqual(Object.fromEntries(Object.entries(scopedKeys)
+    .map(([name, keys]) => [name, { ...common, ...values(keys) }])));
+});
+
+test.each(['absent', 'blank', 'explicit'])('Edge resolves %s public ingress settings against shared marketing values', async mode => {
+  const ingress = [
+    ['driver-signup-intake', 'DRIVER_SIGNUP'],
+    ['public-shipment-tracking', 'PUBLIC_TRACKING'],
+    ['tenant-signup-intake', 'TENANT_SIGNUP'],
+  ];
+  const shared = {
+    CORS_ALLOW_ORIGINS: 'https://landing.example.test',
+    IP_HASH_SALT: 'sample-shared-salt',
+    TURNSTILE_SECRET_KEY: 'sample-shared-secret',
+  };
+  const settings = Object.fromEntries(Object.entries(shared).map(([suffix, value]) => ['MARKETING_' + suffix, value]));
+  if (mode !== 'absent') {
+    for (const [, prefix] of ingress) {
+      for (const suffix of Object.keys(shared)) {
+        const name = prefix + '_' + suffix;
+        settings[name] = mode === 'blank' ? '  ' : 'sample-' + name;
+      }
+    }
+  }
+  const workers = await captureWorkerEnvironments(settings);
+  for (const [name, prefix] of ingress) {
+    for (const [suffix, value] of Object.entries(shared)) {
+      const key = prefix + '_' + suffix;
+      expect(workers[name][key]).toBe(mode === 'explicit' ? settings[key] : value);
+      expect(workers[name]).not.toHaveProperty('MARKETING_' + suffix);
+    }
+  }
 });
 
 test('migration refuses incorrect targets, partial runs and rollback without a known, approved prefix', async () => {

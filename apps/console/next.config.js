@@ -59,7 +59,7 @@ const nextConfig = {
           { source: "/:path(fieldops$)", destination: "/fieldops/", permanent: false },
           { source: "/:path((?!fieldops/$).+)/", destination: "/:path", permanent: true },
         ] : []),
-        ...legacyRedirects.filter(({ source }) => !standalone || source !== "/"),
+        ...legacyRedirects,
       ];
     },
   } : {}),
