@@ -114,7 +114,7 @@ const PENDING: Readonly<Record<string, { readonly max: number; readonly item: st
   "src/mobile-v2-stop-screen.tsx": { max: 1, item: "#1758 action readback count, pinned in Latin by a trunk test" },
   "src/mobile-status-announcement.tsx": { max: 1, item: "#1191 iOS status text assembled from numeric children" },
   "src/mobile-v2-cash-drop-screen.tsx": { max: 1, item: "#1653 device-locale time" },
-  "src/mobile-v2-loader-today-screen.tsx": { max: 8, item: "#1191 English-only screen" },
+  "src/mobile-v2-loader-today-screen.tsx": { max: 6, item: "#1191 English-only screen" },
   "src/mobile-v2-settlements-screen.tsx": { max: 2, item: "#1191 English-only screen (1), #1653 device-locale time (1)" },
   "src/mobile-v2-wallet-screen.tsx": { max: 4, item: "#1191 English-only screen (3), #1653 device-locale date (1)" },
   "src/mobile-v2-sheet-damage-hold.tsx": { max: 1, item: "#1653 device-locale time" },

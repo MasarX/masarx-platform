@@ -139,11 +139,14 @@ export function MobileV2EODReconSheet(
                 {row.label}
               </Text>
               <Text
+                // @ts-expect-error — `dir` is a valid RN-Web Text prop.
+                dir="ltr"
                 style={{
                   fontSize: 14,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   color: fg,
                   fontFamily: MOBILE_V2_FONT_MONO,
+                  writingDirection: "ltr",
                 }}
               >
                 {row.count}
