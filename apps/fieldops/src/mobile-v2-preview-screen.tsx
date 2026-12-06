@@ -4172,12 +4172,28 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     fallback: MOBILE_V2_PREVIEW_INCIDENT_TYPES,
   });
   const incidentTypes = incidentTypesRpc.data ?? EMPTY_MOBILE_V2_INCIDENT_TYPES;
+  const [incidentReadbackPending, setIncidentReadbackPending] = React.useState(false);
   const [incidentReadbackError, setIncidentReadbackError] = React.useState<string | null>(null);
   const [incidentVerifiedReadback, setIncidentVerifiedReadback] =
     React.useState<MobileV2IncidentReadback | null>(null);
+  // #1963: load the caller's latest saved incident whenever the sheet is open in live mode.
   const latestIncidentRpc = useFieldopsLatestIncidentRpc({
-    enabled: false,
+    enabled: !isShowcase && incidentSheetOpen,
   });
+  const openIncidentSheet = React.useCallback((stopId: string | null = null): void => {
+    setIncidentStopId(stopId);
+    setIncidentTypeId(null);
+    setIncidentPhoto(false);
+    setIncidentStatement("");
+    setIncidentReadbackError(null);
+    setIncidentVerifiedReadback(null);
+    setIncidentSheetOpen(true);
+  }, []);
+  const visibleLatestIncident = isShowcase
+    ? null
+    : incidentReadbackError !== null || submitIncidentMutation.isPending || incidentReadbackPending
+      ? null
+      : (incidentVerifiedReadback ?? (latestIncidentRpc.isError ? null : latestIncidentRpc.data ?? null));
   const handleActiveRoleChange = React.useCallback(
     (role: string): void => {
       const nextRole = normalizeMobileV2Role(role);
@@ -4807,15 +4823,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             onSyncNow={handleManualSync}
             driverShift={moreDriverShift}
             loaderSession={loaderSessionPanel}
-            onOpenIncident={() => {
-              setIncidentStopId(null);
-              setIncidentTypeId(null);
-              setIncidentPhoto(false);
-              setIncidentStatement("");
-              setIncidentReadbackError(null);
-              setIncidentVerifiedReadback(null);
-              setIncidentSheetOpen(true);
-            }}
+            onOpenIncident={() => openIncidentSheet(null)}
             onOpenDiagnostics={() => {
               // Route to the More-screen diagnostics surface. The
               // dedicated /mobile/diagnostics route is registered in
@@ -5029,18 +5037,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     success: `Routing to ${tr.dest.name} hub`,
                   })
                 }
-                onReportIncident={() => {
-                  // B1 fix: open the real incident report sheet (was a
-                  // "(preview)" toast stub). The trip leg has no stop id,
-                  // so the report is filed as a standalone incident.
-                  setIncidentStopId(null);
-                  setIncidentTypeId(null);
-                  setIncidentPhoto(false);
-                  setIncidentStatement("");
-                  setIncidentReadbackError(null);
-                  setIncidentVerifiedReadback(null);
-                  setIncidentSheetOpen(true);
-                }}
+                onReportIncident={() => openIncidentSheet(null)}
                 onArrived={() => {
                   // F6 fix: "Arrived" is a real trip-lifecycle write —
                   // advance the trip to `arrived` via
@@ -6113,17 +6110,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   });
                 }}
                 onLiveNav={() => setActiveTabId("mobile-trip-nav")}
-                onReportIncident={() => {
-                  // B1 fix: open the real incident report sheet (was a
-                  // "(preview)" toast stub).
-                  setIncidentStopId(null);
-                  setIncidentTypeId(null);
-                  setIncidentPhoto(false);
-                  setIncidentStatement("");
-                  setIncidentReadbackError(null);
-                  setIncidentVerifiedReadback(null);
-                  setIncidentSheetOpen(true);
-                }}
+                onReportIncident={() => openIncidentSheet(null)}
                 onClose={() => setActiveTabId("mobile-trips")}
               />
             );
@@ -7223,6 +7210,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       <MobileV2IncidentSheet
         theme={ctx.theme}
         locale={ctx.locale}
+        timeZone={props.timeZone}
         visible={incidentSheetOpen}
         onClose={() => {
           setIncidentSheetOpen(false);
@@ -7242,8 +7230,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         selectedTypeId={incidentTypeId}
         photoCaptured={incidentPhoto}
         statement={incidentStatement}
-        submitting={submitIncidentMutation.isPending}
-        latestIncident={incidentVerifiedReadback}
+        submitting={submitIncidentMutation.isPending || incidentReadbackPending}
+        latestIncident={visibleLatestIncident}
         readbackError={incidentReadbackError}
         onSelectType={setIncidentTypeId}
         onTogglePhoto={() => setIncidentPhoto((p) => !p)}
@@ -7253,6 +7241,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           if (picked === undefined) return;
           setIncidentReadbackError(null);
           setIncidentVerifiedReadback(null);
+          setIncidentReadbackPending(true);
           void (async () => {
             try {
               const write = await submitIncidentMutation.mutateAsync({
@@ -7281,7 +7270,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   incidentStatement,
                 )
               ) {
-                const message = "Incident saved, but latest confirmation did not match yet";
+                const message = strings.incident.readbackMismatch;
                 setIncidentVerifiedReadback(null);
                 setIncidentReadbackError(message);
                 setToast({
@@ -7295,8 +7284,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 id: `inc-${Date.now()}`,
                 message:
                   picked.severity === "high"
-                    ? "Incident filed - dispatcher paged"
-                    : "Incident report filed",
+                    ? strings.incident.filedHighToast
+                    : strings.incident.filedToast,
                 kind: picked.severity === "high" ? "danger" : "success",
               });
               setIncidentVerifiedReadback(isShowcase ? null : matchedReadback);
@@ -7305,7 +7294,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               setIncidentStatement("");
               setIncidentStopId(null);
             } catch (err) {
-              const message = redactDisplayErrorText(err instanceof Error ? err.message : undefined, "Incident report failed");
+              const message = redactDisplayErrorText(err instanceof Error ? err.message : undefined, strings.incident.submitFailed);
               setIncidentVerifiedReadback(null);
               setIncidentReadbackError(message);
               setToast({
@@ -7313,6 +7302,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 message,
                 kind: "danger",
               });
+            } finally {
+              setIncidentReadbackPending(false);
             }
           })();
         }}

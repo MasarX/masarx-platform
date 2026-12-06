@@ -4279,7 +4279,8 @@ export function useFieldopsLatestIncidentRpc(
   options: UseFieldopsLatestIncidentOptions = {},
 ): UseQueryResult<MobileV2IncidentReadback | null, Error> {
   const ctx = useMobileV2Rpc();
-  const enabled = options.enabled ?? true;
+  const previewMode = isPreviewMode(ctx.supabase);
+  const enabled = !previewMode && (options.enabled ?? true);
   return useQuery<MobileV2IncidentReadback | null, Error>({
     queryKey: ["mobile-v2", "latest-incident", ctx.activeRole, ctx.policyContext ?? null],
     queryFn: async () => {
@@ -4293,6 +4294,7 @@ export function useFieldopsLatestIncidentRpc(
       return mapFieldopsLatestIncidentEnvelope(raw);
     },
     enabled,
+    staleTime: previewMode ? Infinity : 0,
   });
 }
 
