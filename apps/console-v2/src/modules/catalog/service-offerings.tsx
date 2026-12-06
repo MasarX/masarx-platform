@@ -24,6 +24,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
 import { KPICard } from '@/components/KPICard';
@@ -1397,6 +1398,8 @@ export function ServiceOfferingsModule() {
     });
   }
 
+  const openOfferingDrawerStable = useLatestCallback(openOfferingDrawer);
+
   useEffect(() => {
     if (!focusParam) {
       openedFocusRef.current = null;
@@ -1405,13 +1408,11 @@ export function ServiceOfferingsModule() {
     if (openedFocusRef.current === focusParam) return undefined;
     if (!focusTarget) return undefined;
     const frame = window.requestAnimationFrame(() => {
-      openOfferingDrawer(focusTarget);
+      openOfferingDrawerStable(focusTarget);
       openedFocusRef.current = focusParam;
     });
     return () => window.cancelAnimationFrame(frame);
-    // openOfferingDrawer closes over current catalog indexes; the next frame follows grid layout.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusParam, focusTarget]);
+  }, [focusParam, focusTarget, openOfferingDrawerStable]);
 
   function renderDrawerBody(
     offering: ServiceOfferingRow,

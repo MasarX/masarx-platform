@@ -30,6 +30,7 @@ import { DataTable, type DataTableColumn, type DataTableAction } from '@/compone
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { pushToast } from '@/components/toastStore';
 import {
   useArchiveWebhookSource,
@@ -1304,6 +1305,8 @@ export function SourcesModule() {
     });
   }
 
+  const openSourceDrawerStable = useLatestCallback(openSourceDrawer);
+
   // Deep-link: open drawer if URL has ?focus=<id>.
   // Cycle E P2 #16 closure (AGENTS.md §2 ZERO HARDCODING): defer drawer open
   // to the next animation frame instead of a magic-number `setTimeout(100)`.
@@ -1312,15 +1315,14 @@ export function SourcesModule() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const focus = params.get('focus');
-    if (!focus || !sources.length) return;
+    if (!focus || !sources.length) return undefined;
     const target = sources.find((s) => s.id === focus || s.source_identifier === focus);
     if (target) {
-      const handle = window.requestAnimationFrame(() => openSourceDrawer(target));
+      const handle = window.requestAnimationFrame(() => openSourceDrawerStable(target));
       return () => window.cancelAnimationFrame(handle);
     }
     return undefined;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sources]);
+  }, [sources, openSourceDrawerStable]);
 
   const COLUMNS: Array<DataTableColumn<WebhookSourceRow>> = [
     { key: 'name', label: t('integrationsSources.sourcesModule.name'), sortable: true },

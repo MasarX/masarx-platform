@@ -23,6 +23,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
 import { useDrawer } from '@/hooks/useOverlay';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { pushToast } from '@/components/toastStore';
 import {
   useTasks,
@@ -299,6 +300,7 @@ export function AmendCancelModule() {
     });
   }
 
+  const openAmendDrawerStable = useLatestCallback(openAmendDrawer);
   const urlSource = useUrlSource();
   const focusParam = readUrlParam('focus', urlSource);
   useEffect(() => {
@@ -307,8 +309,8 @@ export function AmendCancelModule() {
     const match = queue.find((row) => row.id === focus || row.task_id === focus || row.shipment_id === focus);
     if (!match) return;
     openedFocusRef.current = focus;
-    openAmendDrawer(match);
-  }, [focusParam, isLoading, queue]);
+    openAmendDrawerStable(match);
+  }, [focusParam, isLoading, queue, openAmendDrawerStable]);
 
   // Drawer body — runs the dry-run on mount and renders the live diff +
   // resolved policy values from the response. No hardcoded values.
@@ -323,24 +325,36 @@ export function AmendCancelModule() {
     } | null>(null);
     const [error, setError] = useState<string | null>(null);
 
-    // Fire dry-run once on mount via useMemo([]) (component instance fresh per drawer.open).
+    const runDryRun = useLatestCallback(async (targetTask: AmendTaskRow) => {
+      const args = buildAmendMutationArgs(targetTask, true);
+      if (!args) return { skipped: true as const };
+      const res = await amend.mutateAsync(args);
+      return { skipped: false as const, res: res as typeof preview };
+    });
+    const formatPreviewError = useLatestCallback(() => t('amendCancel.drawer.previewError'));
+
+    // Fire dry-run once per mounted task via useEffect (with cancellation guard).
     // W54-C — only fire dry-run when canonical metadata.requested_op is
     // present. NO inference fallback.
-    useMemo(() => {
-      if (!op) return null;
+    useEffect(() => {
+      if (!op) return undefined;
+      let cancelled = false;
       void (async () => {
         try {
-          const args = buildAmendMutationArgs(task, true);
-          if (!args) return;
-          const res = await amend.mutateAsync(args);
-          setPreview(res as typeof preview);
+          const result = await runDryRun(task);
+          if (!cancelled && !result.skipped) {
+            setPreview(result.res);
+          }
         } catch {
-          setError(t('amendCancel.drawer.previewError'));
+          if (!cancelled) {
+            setError(formatPreviewError());
+          }
         }
       })();
-      return null;
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+      return () => {
+        cancelled = true;
+      };
+    }, [op, task, runDryRun, formatPreviewError]);
 
     if (!op) {
       return (

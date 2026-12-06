@@ -38,6 +38,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/Button';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { Chip } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
@@ -1543,6 +1544,8 @@ export function ShipmentsModule() {
     );
   }, [canWrite, reg, t]);
 
+  const openShipmentDrawerStable = useLatestCallback(openShipmentDrawer);
+
   // Deep-link: open drawer if the URL has /operate/shipments?focus=<id|tracking>.
   useEffect(() => {
     if (!focusParam) {
@@ -1554,12 +1557,11 @@ export function ShipmentsModule() {
     const target = focusedShipmentFromList ?? focusedShipmentFromLookup;
     if (!target) return undefined;
     const id = window.setTimeout(() => {
-      openShipmentDrawer(target, focusTabParam);
+      openShipmentDrawerStable(target, focusTabParam);
       openedFocusRef.current = focusKey;
     }, 100);
     return () => window.clearTimeout(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusParam, focusTabParam, focusedShipmentFromList, focusedShipmentFromLookup]);
+  }, [focusParam, focusTabParam, focusedShipmentFromList, focusedShipmentFromLookup, openShipmentDrawerStable]);
 
   function findVisibleShipmentForFocus(focus: string | null | undefined): Shipment | undefined {
     const key = String(focus ?? '').trim();

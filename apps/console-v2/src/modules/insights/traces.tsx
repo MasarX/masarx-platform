@@ -279,11 +279,10 @@ export function TracesModule() {
 
   // Sync URL → state if the user pastes a different ?cor= or uses back/forward.
   useEffect(() => {
-    if (search.cor && search.cor !== activeId) {
+    if (search.cor) {
       setActiveId(search.cor);
       setDraftId(search.cor);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search.cor]);
 
   const { data: trace, isLoading, isError } = useTrace(activeId);
