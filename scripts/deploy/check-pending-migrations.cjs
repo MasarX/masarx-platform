@@ -104,7 +104,7 @@ function alterTableActions(tokens) {
 
 function addedColumns(actions) {
   const columns = new Set();
-  const conditional = new Set();
+  const excluded = new Set();
   for (const action of actions) {
     const next = keyword(action[1]);
     if (keyword(action[0]) !== 'add' || addedConstraintKinds.has(next)) continue;
@@ -116,11 +116,13 @@ function addedColumns(actions) {
     }
     const name = identifier(action[index]);
     if (name && identifier(action[index + 1])) {
-      (ifNotExists ? conditional : columns).add(name);
+      const generated = tokensAtLevel(action.slice(index + 1)).some(token => keyword(token) === 'generated');
+      (ifNotExists || generated ? excluded : columns).add(name);
     }
   }
   // A conditional addition can run first and leave a pre-existing column in place.
-  for (const name of conditional) columns.delete(name);
+  // A generated expression can read pre-existing columns.
+  for (const name of excluded) columns.delete(name);
   return columns;
 }
 
@@ -130,10 +132,20 @@ const checkOperators = new Set((
 ).split(' '));
 const queryWords = new Set(['select', 'table', 'values', 'do', 'exists', 'insert', 'update', 'delete']);
 
+function startsUnicodeQuote(tokens, index) {
+  const prefix = tokens[index];
+  if (keyword(prefix) !== 'u') return false;
+  const ampersand = tokens[index + 1];
+  const quoted = tokens[index + 2];
+  // PostgreSQL reads adjacent U& plus a quote as one token.
+  return symbol(ampersand) === '&' && ['quoted_identifier', 'string'].includes(quoted?.type) &&
+    prefix.end === ampersand.start && ampersand.end === quoted.start;
+}
+
 // Parse the expression forms we can screen without a catalog. SQL words such as
 // "time" can be column names, so syntax consumes them only in its own context.
 function checkUsesAddedColumns(tokens, columns) {
-  if (tokens.some(token => queryWords.has(keyword(token)))) return false;
+  if (tokens.some((token, index) => queryWords.has(keyword(token)) || startsUnicodeQuote(tokens, index))) return false;
   let index = 0;
   let referencesColumn = false;
   const word = () => keyword(tokens[index]);
