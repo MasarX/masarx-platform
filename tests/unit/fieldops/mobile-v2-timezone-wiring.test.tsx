@@ -13,6 +13,8 @@ import type { MobileV2OutboxDrainBundle } from "../../../apps/fieldops/src/mobil
 import type { ScreenShellProps } from "../../../apps/fieldops/src/mobile-v2-shell";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
 
+jest.mock("react-native", () => jest.requireActual("react-native-web"));
+
 const previewModule = "../../../apps/fieldops/src/mobile-v2-preview-screen";
 const inboxModule = "../../../apps/fieldops/src/mobile-v2-inbox-screen";
 
@@ -87,18 +89,43 @@ const rpcData: Record<string, unknown> = {
   },
 };
 
+const mockedSpecifiers: string[] = [];
+
 beforeAll(() => {
   const paths = [dirname(require.resolve(previewModule))];
   const mockFieldopsModule = (specifier: string, factory: () => unknown) => {
-    jest.doMock(specifier, factory, { virtual: true });
+    let rootResolved: string | null = null;
     try {
-      jest.doMock(require.resolve(specifier, { paths }), factory);
+      rootResolved = require.resolve(specifier);
     } catch {
-      // The virtual bare mock covers packages not installed under apps/fieldops/node_modules.
+      // Not hoisted into root node_modules; register a virtual bare mock.
+    }
+    if (rootResolved !== null) {
+      jest.doMock(specifier, factory);
+    } else {
+      jest.doMock(specifier, factory, { virtual: true });
+    }
+    mockedSpecifiers.push(specifier);
+    try {
+      const fieldopsResolved = require.resolve(specifier, { paths });
+      if (fieldopsResolved !== rootResolved) {
+        jest.doMock(fieldopsResolved, factory);
+        mockedSpecifiers.push(fieldopsResolved);
+      }
+    } catch {
+      // The bare mock above covers packages not installed under apps/fieldops/node_modules.
     }
   };
   jest.doMock(require.resolve("react", { paths }), () => jest.requireActual("react"));
-  mockFieldopsModule("react-native", () => jest.requireActual("react-native-web"));
+  try {
+    const fieldopsRn = require.resolve("react-native", { paths });
+    if (fieldopsRn !== require.resolve("react-native")) {
+      jest.doMock(fieldopsRn, () => jest.requireActual("react-native-web"));
+      mockedSpecifiers.push(fieldopsRn);
+    }
+  } catch {
+    // The top-level jest.mock("react-native", ...) covers hoisted installs.
+  }
   mockFieldopsModule("expo-camera", () => ({
     CameraView: () => null,
     useCameraPermissions: () => [{ granted: false }, jest.fn()],
@@ -168,6 +195,12 @@ beforeAll(() => {
       },
     };
   });
+});
+
+afterAll(() => {
+  for (const specifier of mockedSpecifiers) {
+    jest.dontMock(specifier);
+  }
 });
 
 async function openScreen(label: string) {
