@@ -582,6 +582,7 @@ export function ResourceTable({
           formatResourceSearchValue(item[column.key] ?? "", {
             renderType: column.renderType ?? null,
             formatOptions: column.formatOptions ?? null,
+            fieldKey: column.key,
           }).toLowerCase()
         )
         .join("\n")

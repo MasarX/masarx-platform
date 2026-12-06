@@ -1080,6 +1080,7 @@ function IncidentSheetDemo({
     <MobileV2IncidentSheet
       theme={theme}
       locale={locale}
+      timeZone={null}
       visible={visible}
       onClose={onClose}
       types={MOBILE_V2_PREVIEW_INCIDENT_TYPES}

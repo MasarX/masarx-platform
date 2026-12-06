@@ -535,6 +535,7 @@ describe("FieldOps read-state renders (#600 slice 4)", () => {
     const sheetProps = {
       theme: THEME,
       locale: "en",
+      timeZone: null,
       visible: true,
       onClose: () => undefined,
       selectedTypeId: null,
