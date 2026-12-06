@@ -4,25 +4,27 @@ const { defineConfig } = require('@playwright/test');
 const { join, resolve } = require('node:path');
 const { randomBytes } = require('node:crypto');
 const { loopback, ports, origin } = require('./preview-sweep-fixture.cjs');
-const { testMatch, projects } = require('./signed-in-journeys.cjs');
+const { testMatch, projects, consoleLabelPrintSpec } = require('./signed-in-journeys.cjs');
 
 const root = resolve(__dirname, '../..');
 const { GITHUB_ACTIONS, GITHUB_EVENT_NAME, RUNNER_ENVIRONMENT, RUNNER_TEMP, SWEEP_LOCALE } = process.env;
 const consoleJourneys = process.env.SWEEP_CONSOLE_JOURNEYS === '1';
 const portalJourneys = process.env.SWEEP_PORTAL_JOURNEYS === '1';
 const portalDetail = process.env.SWEEP_PORTAL_DETAIL === '1';
+const consoleLabelPrint = process.env.SWEEP_CONSOLE_LABEL_PRINT === '1';
 const disposablePortal = portalJourneys || portalDetail;
+const disposableBackend = disposablePortal || consoleLabelPrint;
 if (GITHUB_ACTIONS !== 'true' || RUNNER_ENVIRONMENT !== 'github-hosted' || !RUNNER_TEMP ||
     !['merge_group', 'push', 'schedule', 'workflow_dispatch'].includes(GITHUB_EVENT_NAME) ||
     !['en', 'ar'].includes(SWEEP_LOCALE)) {
   throw new Error('Preview sweep requires a GitHub-hosted full CI job with an en or ar locale');
 }
-if ([consoleJourneys, portalJourneys, portalDetail].filter(Boolean).length > 1) {
+if ([consoleJourneys, portalJourneys, portalDetail, consoleLabelPrint].filter(Boolean).length > 1) {
   throw new Error('Preview sweep modes are mutually exclusive');
 }
 
-const fixtureUrl = disposablePortal ? process.env.SUPABASE_URL : origin(ports.fixture);
-const fixtureKey = disposablePortal ? process.env.SUPABASE_ANON_KEY : randomBytes(24).toString('hex');
+const fixtureUrl = disposableBackend ? process.env.SUPABASE_URL : origin(ports.fixture);
+const fixtureKey = disposableBackend ? process.env.SUPABASE_ANON_KEY : randomBytes(24).toString('hex');
 if (portalDetail) {
   const backend = new URL(fixtureUrl);
   if (backend.protocol !== 'http:' || backend.hostname !== loopback || !backend.port ||
@@ -40,7 +42,7 @@ const nextEnv = {
   NEXT_PUBLIC_SUPABASE_ANON_KEY: fixtureKey,
   NEXT_PUBLIC_LOCALE: SWEEP_LOCALE,
   MASARX_RPC_RETRIES: '0',
-  ...(disposablePortal && { NEXT_PUBLIC_AUTH_METHODS: 'password' }),
+  ...(disposableBackend && { NEXT_PUBLIC_AUTH_METHODS: 'password' }),
 };
 const server = (command, readiness, env) => ({
   command, ...readiness, env, cwd: root, reuseExistingServer: false, timeout: 120_000,
@@ -49,6 +51,11 @@ const server = (command, readiness, env) => ({
 const consoleServer = server(
   'npm run dev --workspace @masarx/console -- --hostname ' + loopback,
   consoleJourneys ? { url: origin(ports.console) + '/operations/routes' } : { port: ports.console },
+  nextEnv,
+);
+const consoleLabelPrintServer = server(
+  'npm run start --workspace @masarx/console -- --hostname ' + loopback,
+  { url: origin(ports.console) + '/signin' },
   nextEnv,
 );
 const portalServer = server(
@@ -61,6 +68,15 @@ if (portalJourneys) {
   process.env.PORTAL_BASE_URL = origin(ports.portal);
   process.env.E2E_STRICT_ALLOW_EXPLICIT_LOCALHOST = '1';
 }
+if (consoleLabelPrint) {
+  const backend = new URL(fixtureUrl);
+  if (backend.protocol !== 'http:' || !backend.port || backend.href !== backend.origin + '/' || SWEEP_LOCALE !== 'en') {
+    throw new Error('Console label print requires the English disposable backend');
+  }
+  process.env.CONSOLE_BASE_URL = origin(ports.console);
+  process.env.E2E_EXPECTED_AUTH_ORIGIN = backend.origin;
+  process.env.E2E_STRICT_ALLOW_EXPLICIT_LOCALHOST = '1';
+}
 if (consoleJourneys) {
   process.env.E2E_SWEEP_CREDENTIALS_FILE = credentialsFile;
   process.env.CONSOLE_BASE_URL = origin(ports.console);
@@ -69,9 +85,10 @@ if (consoleJourneys) {
 }
 
 module.exports = defineConfig({
-  testDir: join(root, consoleJourneys || disposablePortal ? 'tests/e2e' : 'tests/preview-sweep'),
+  testDir: join(root, consoleJourneys || disposableBackend ? 'tests/e2e' : 'tests/preview-sweep'),
   ...(portalJourneys && { testMatch: '**/portal-tracking-flow.spec.ts', projects }),
   ...(consoleJourneys && { testMatch, projects }),
+  ...(consoleLabelPrint && { testMatch: consoleLabelPrintSpec, projects }),
   ...(portalDetail && { testMatch: /(^|[\\\/])sender-shipment-detail\.spec\.ts$/, projects }),
   forbidOnly: true,
   retries: 0,
@@ -87,7 +104,7 @@ module.exports = defineConfig({
   },
   webServer: [
     server('node scripts/ci-hosted/deny-egress.cjs', { port: ports.proxy }),
-    ...(disposablePortal ? [portalServer] : consoleJourneys ? [
+    ...(consoleLabelPrint ? [consoleLabelPrintServer] : disposablePortal ? [portalServer] : consoleJourneys ? [
       server('node scripts/ci-hosted/preview-sweep-fixture.cjs', { port: ports.fixture }, {
         E2E_SWEEP_CREDENTIALS_FILE: credentialsFile,
       }),

@@ -51,6 +51,25 @@ test.each(['merge_group', 'push', 'schedule', 'workflow_dispatch'])(
       expect(config.testMatch).toBe('**/portal-tracking-flow.spec.ts');
       expect(config.projects).toHaveLength(4);
     });
+    loadSweepConfig(event, {
+      SWEEP_CONSOLE_LABEL_PRINT: '1',
+      SUPABASE_URL: backendUrl,
+      SUPABASE_ANON_KEY: 'listing-only',
+    }, load => {
+      const config = load();
+      expect(config.testDir).toBe(resolve(__dirname, '../../../tests/e2e'));
+      expect(config.testMatch).toBe('**/operator-label-print.spec.ts');
+      expect(config.retries).toBe(0);
+      expect(config.projects.map(project => project.name)).toEqual([
+        'desktop-light', 'desktop-dark', 'phone-light', 'phone-dark',
+      ]);
+      expect(config.webServer).toHaveLength(2);
+      expect(config.webServer[1]).toMatchObject({
+        command: 'npm run start --workspace @masarx/console -- --hostname ' + loopback,
+        env: { NEXT_PUBLIC_SUPABASE_URL: backendUrl, NEXT_PUBLIC_AUTH_METHODS: 'password' },
+      });
+      expect(process.env.E2E_EXPECTED_AUTH_ORIGIN).toBe(backendUrl);
+    });
   },
 );
 

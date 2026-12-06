@@ -276,6 +276,7 @@ for (const [expected, files] of [
     'scripts/ci-hosted/preview-sweep-fixture.cjs',
     'scripts/ci-hosted/signed-in-journeys.cjs',
     'scripts/ci-hosted/portal-shipment-detail-fixture.cjs', 'tests/e2e/sender-shipment-detail.spec.ts',
+    'scripts/ci-hosted/console-label-print-fixture.cjs', 'tests/e2e/operator-label-print.spec.ts',
     '.gitattributes', '.nvmrc', '.npmrc',
     'package-lock.json', 'config/synthetic.json', 'config/edge/functions.json', 'docs/synthetic/manifest.yaml',
     'packages/config/messages/ar.json', 'tests/fixtures/loopback-hostname-contract.json',
