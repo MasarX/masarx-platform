@@ -8,13 +8,13 @@
 // MobileV2StopDetail). No hardcoded customer / address / chip text in
 // the renderer; it's a pure function of theme + stop.
 
-import { formatMobileV2Amount } from "./mobile-v2-ops-helpers";
 import * as React from "react";
 import { Pressable, ScrollView, StyleSheet, Text as NativeText, View } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "react-native-svg";
 
 import { EN_STRINGS, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatMobileV2Amount, formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { StatusText } from "./mobile-status-announcement";
 import { MobileV2ScanPolicyFeedback, type MobileV2ScanPolicyNotice } from "./mobile-v2-scan-policy-feedback";
 import { FxIcon } from "./mobile-v2-icon";
@@ -232,9 +232,11 @@ function formatPaymentMethod(value: string | null, strings: FieldOpsStrings = EN
 function StopAddressMiniMap({
   theme,
   stopSeq,
+  locale,
 }: {
   readonly theme: MobileV2Theme;
   readonly stopSeq: number;
+  readonly locale?: string;
 }): React.ReactElement {
   const stroke = theme.border;
   return (
@@ -270,7 +272,7 @@ function StopAddressMiniMap({
           fill={theme.ink}
           fontFamily={MOBILE_V2_FONT_MONO}
         >
-          {stopSeq}
+          {formatMobileV2Number(stopSeq, locale)}
         </SvgText>
       </G>
     </Svg>
@@ -451,7 +453,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                         fontFamily: MOBILE_V2_FONT_SANS,
                       }}
                     >
-                      {strings.stop.stopSeq.replace("{seq}", () => String(stop.seq))}
+                      {strings.stop.stopSeq.replace("{seq}", formatMobileV2Number(stop.seq, props.locale))}
                     </Text>
                     <Text
                       style={{
@@ -605,14 +607,14 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
           <StopStat
             theme={theme}
             label={strings.stop.eta}
-            value={stop.etaMinutes > 0 ? strings.stop.etaMinutes.replace("{n}", () => String(stop.etaMinutes)) : strings.stop.etaNow}
+            value={stop.etaMinutes > 0 ? strings.stop.etaMinutes.replace("{n}", () => formatMobileV2Number(stop.etaMinutes, props.locale)) : strings.stop.etaNow}
             icon="clock"
             tone={stop.etaMinutes > 0 && stop.window < "12:00" ? "warning" : "accent"}
           />
           <StopStat
             theme={theme}
             label={strings.stop.distance}
-            value={strings.stop.distanceKm.replace("{km}", () => stop.distanceKm.toFixed(1))}
+            value={strings.stop.distanceKm.replace("{km}", () => formatMobileV2Number(stop.distanceKm, props.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }))}
             icon="route"
             tone="muted"
           />
@@ -637,7 +639,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
               position: "relative",
             }}
           >
-            <StopAddressMiniMap theme={theme} stopSeq={stop.seq ?? 1} />
+            <StopAddressMiniMap theme={theme} stopSeq={stop.seq ?? 1} locale={props.locale} />
             {/* Gradient overlay: in RN web this needs an explicit gradient
                 layer; for now we fake the fade with a faded surface band
                 at the bottom 30px so the address text reads cleanly. */}
@@ -812,7 +814,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   }}
                 >
-                  {stop.parcelsTotalLabel ?? `${parcelDoneCount}/${stop.parcels.length}`}
+                  {stop.parcelsTotalLabel ?? `${formatMobileV2Number(parcelDoneCount, props.locale)}/${formatMobileV2Number(stop.parcels.length, props.locale)}`}
                 </Text>
                 <Pressable
                   onPress={scanDisabled ? undefined : props.onScanParcel}
@@ -1035,7 +1037,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                 }}
               >
-                {`${podDoneCount}/${stop.proofChecklist.length}`}
+                {`${formatMobileV2Number(podDoneCount, props.locale)}/${formatMobileV2Number(stop.proofChecklist.length, props.locale)}`}
               </Text>
             }
           />
@@ -1148,7 +1150,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                             fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                           }}
                         >
-                          {String(idx + 1).padStart(2, "0")}
+                          {formatMobileV2Number(idx + 1, props.locale, { minimumIntegerDigits: 2 })}
                         </Text>
                       )}
                     </View>
@@ -1206,8 +1208,8 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
           >
             {podDoneCount > 0
               ? strings.stop.resumeDelivery
-                  .replace("{done}", () => String(podDoneCount))
-                  .replace("{total}", () => String(stop.proofChecklist.length))
+                  .replace("{done}", () => formatMobileV2Number(podDoneCount, props.locale))
+                  .replace("{total}", () => formatMobileV2Number(stop.proofChecklist.length, props.locale))
               : strings.stop.startDelivery}
           </FxButton>
           </FxRow>

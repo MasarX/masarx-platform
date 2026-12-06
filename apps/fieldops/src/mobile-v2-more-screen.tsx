@@ -10,6 +10,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 
 import { StatusAnnouncer, StatusText, statusAnnouncementProps } from "./mobile-status-announcement";
 import { formatFieldOpsDateTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
 import {
@@ -129,9 +130,9 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
   const inFlightCount = props.outbox.filter((o) => o.status === "in-flight").length;
   const failedCount = props.outbox.filter((o) => o.status === "failed").length;
   const outboxSegments = [
-    queuedCount > 0 ? t.outboxQueued.replace("{count}", String(queuedCount)) : null,
-    inFlightCount > 0 ? t.outboxInFlight.replace("{count}", String(inFlightCount)) : null,
-    failedCount > 0 ? t.outboxFailed.replace("{count}", String(failedCount)) : null,
+    queuedCount > 0 ? t.outboxQueued.replace("{count}", formatMobileV2Number(queuedCount, props.locale)) : null,
+    inFlightCount > 0 ? t.outboxInFlight.replace("{count}", formatMobileV2Number(inFlightCount, props.locale)) : null,
+    failedCount > 0 ? t.outboxFailed.replace("{count}", formatMobileV2Number(failedCount, props.locale)) : null,
   ].filter((segment): segment is string => segment !== null);
   const outboxLabel = props.deviceStateUnknownLabel
     ?? (outboxSegments.length > 0 ? outboxSegments.join(" · ") : t.outboxClear);
@@ -298,7 +299,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                       fontFamily: MOBILE_V2_FONT_MONO,
                     }}
                   >
-                    {t.outboxAge.replace("{minutes}", String(o.ageMin))}
+                    {t.outboxAge.replace("{minutes}", formatMobileV2Number(o.ageMin, props.locale))}
                   </Text>
                 </FxCol>
                 <FxChip
@@ -330,7 +331,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                     >
                       {props.driverShift.activeOpsSessionId !== null
                         ? shiftOpenedAt
-                          ? t.shiftActiveSince.replace("{time}", () => formatFieldOpsDateTime(shiftOpenedAt, locale, props.timeZone))
+                          ? t.shiftActiveSince.replace("{time}", () => formatFieldOpsDateTime(shiftOpenedAt, props.locale ?? locale, props.timeZone))
                           : t.activeShift
                         : t.noActiveShift}
                     </Text>
@@ -617,7 +618,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  {t.capabilities.replace("{count}", String(props.capabilities.length))}
+                  {t.capabilities.replace("{count}", formatMobileV2Number(props.capabilities.length, props.locale))}
                 </Text>
                 <FxRow gap={6} wrap>
                   {props.capabilities.map((c) => (
