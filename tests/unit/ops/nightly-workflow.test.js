@@ -12,13 +12,21 @@ const performance = workflow('load-performance.yml');
 const reporter = workflow('nightly-bug.yml');
 
 test('runs only on schedule or dispatch from main, with the complete hosted suite', () => {
-  expect(nightly.on).toEqual({ schedule: [{ cron: '17 2 * * *' }], workflow_dispatch: null });
+  expect(nightly.on).toEqual({
+    schedule: [{ cron: '17 */6 * * *' }],
+    workflow_dispatch: { inputs: { expected_sha: {
+      description: 'Bind promotion to a reviewed main commit (optional)', type: 'string',
+    } } },
+  });
   expect(nightly.permissions).toEqual({});
+  expect(nightly.concurrency).toEqual({ group: 'tier3-main', 'cancel-in-progress': false });
   for (const job of Object.values(nightly.jobs)) {
     expect(job.if).toBe("github.ref == 'refs/heads/main'");
     expect(job.secrets).toBeUndefined();
     expect(job.permissions.contents).toBe('read');
-    for (const permission of Object.values(job.permissions)) expect(permission).toBe('read');
+    if (job !== nightly.jobs.codeql) {
+      for (const permission of Object.values(job.permissions)) expect(permission).toBe('read');
+    }
   }
   expect(nightly.jobs['hosted-ci'].uses).toBe('./.github/workflows/public-ci.yml');
   expect(nightly.jobs['hosted-ci'].permissions.actions).toBe('read');
@@ -26,7 +34,8 @@ test('runs only on schedule or dispatch from main, with the complete hosted suit
   expect(publicCi.jobs['append-only'].steps.find(step => step.id === 'changes').if)
     .toBe("github.event_name == 'pull_request'");
   expect(publicCi.jobs['signed-in-browser'].uses).toBe('./.github/workflows/signed-in-browser.yml');
-  expect(Object.values(nightly.jobs).map(job => job.uses).filter(Boolean)).toEqual(['./.github/workflows/public-ci.yml']);
+  expect(Object.values(nightly.jobs).map(job => job.uses).filter(Boolean))
+    .toEqual(['./.github/workflows/public-ci.yml', './.github/workflows/codeql.yml', './.github/workflows/deploy.yml']);
   expect(rehearsal.on.schedule).toEqual([{ cron: '37 0 * * *' }]);
   expect(rehearsal.jobs.rehearsal.if).toBe(
     "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && "
@@ -40,6 +49,27 @@ test('runs only on schedule or dispatch from main, with the complete hosted suit
   for (const job of Object.keys(nightly.jobs)) expect(mergeGate.needs).not.toContain(job);
   expect(Object.keys(nightly.jobs)).not.toContain('ci-gate');
   expect(Object.values(nightly.jobs).map(job => job.name)).not.toContain('ci-gate');
+});
+
+test('requires the hosted suite, extended tests and exact-commit CodeQL before DEV promotion', () => {
+  expect(nightly.jobs.codeql.permissions).toEqual({ actions: 'write', contents: 'read', 'security-events': 'write' });
+  const gate = nightly.jobs['code-scanning-gate'];
+  expect(gate.needs).toEqual(['hosted-ci', 'extended-tests', 'codeql']);
+  expect(gate.permissions).toEqual({ contents: 'read', 'security-events': 'read' });
+  expect(gate.steps[0].with).toEqual({ ref: '${{ github.sha }}', 'persist-credentials': false });
+  expect(gate.steps.at(-1)).toMatchObject({
+    env: { GH_TOKEN: '${{ github.token }}', EXPECTED_SHA: '${{ inputs.expected_sha }}' },
+    run: 'node scripts/deploy/check-code-scanning-gate.cjs',
+  });
+  expect(nightly.jobs['promote-dev']).toEqual({
+    needs: ['hosted-ci', 'extended-tests', 'code-scanning-gate'],
+    if: "github.ref == 'refs/heads/main'",
+    permissions: { actions: 'read', checks: 'read', contents: 'read' },
+    uses: './.github/workflows/deploy.yml',
+    with: { environment: 'dev', mode: 'deploy', expected_sha: '${{ github.sha }}' },
+  });
+  expect(publicCi.jobs['database-pgtap'].strategy.matrix.shard).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(publicCi.jobs['ci-gate'].needs).toContain('database-pgtap');
 });
 
 test('runs full lint on a schedule without needing an event base SHA', () => {
@@ -165,6 +195,29 @@ test.each([[false, '/issues'], [true, '/issues/90/comments']])('publishes a boun
   expect(result.stdout).toContain('`Job #92` (timed_out)');
   expect(result.stdout).not.toMatch(/example\.invalid|Skipped job/);
   expect(result.stdout.includes('labels[]=bug')).toBe(!exists);
+});
+
+test('leaves scheduled promotion-only failures to the DEV reporter', () => {
+  const result = reportScheduledFailure('.github/workflows/nightly.yml', { jobs: [
+    { name: 'code-scanning-gate', conclusion: 'success' },
+    { name: 'promote-dev / database', conclusion: 'failure' },
+    { name: 'promote-dev / dev-health', conclusion: 'skipped' },
+  ] }, []);
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe('');
+});
+
+test('records scheduled Tier 3 prerequisite failures in the QA Bug', () => {
+  const result = reportScheduledFailure('.github/workflows/nightly.yml', { jobs: [
+    { name: 'code-scanning-gate', conclusion: 'failure' },
+    { name: 'promote-dev / database', conclusion: 'skipped' },
+  ] }, []);
+  expect(result.stderr).toBe('');
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('Owner: MasarX QA');
+  expect(result.stdout).toContain('`code-scanning-gate` (failure)');
+  expect(result.stdout).not.toContain('promote-dev');
 });
 
 test.each([

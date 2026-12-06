@@ -681,14 +681,26 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
               <Text style={{ fontSize: 11, color: theme.onChrome, opacity: 0.7, letterSpacing: 0.6, textTransform: "uppercase", fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, fontFamily: MOBILE_V2_FONT_SANS }}>
                 {t.progress}
               </Text>
-              <View style={{ flexDirection: "row", alignItems: "baseline" }}>
-                <Text style={{ fontSize: 32, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome, letterSpacing: -1 }}>
-                  {formatMobileV2Number(idx + 1, props.locale)}
-                </Text>
-                <Text style={{ fontSize: 32, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome, opacity: 0.45, letterSpacing: -1 }}>
+              {/* Single LTR-pinned fraction run so Arabic RTL keeps
+                  step/total order instead of mirroring a split flex row (#1960). */}
+              <Text
+                // @ts-expect-error — `dir` is a valid RN-Web Text prop.
+                dir="ltr"
+                style={{
+                  fontSize: 32,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                  fontFamily: MOBILE_V2_FONT_MONO,
+                  color: theme.onChrome,
+                  letterSpacing: -1,
+                  writingDirection: "ltr",
+                  alignSelf: "flex-start",
+                }}
+              >
+                {formatMobileV2Number(idx + 1, props.locale)}
+                <Text style={{ color: theme.onChrome, opacity: 0.45 }}>
                   /{formatMobileV2Number(MOBILE_V2_TRIP_STEPS.length, props.locale)}
                 </Text>
-              </View>
+              </Text>
               <Text style={{ fontSize: 12, color: theme.onChrome, opacity: 0.7, fontFamily: MOBILE_V2_FONT_SANS }}>
                 {t.stage[trip.stage]}
                 {nextStep !== null ? ` · ${t.next.replace("{step}", () => t.stepLabel[nextStep.stage])}` : ""}

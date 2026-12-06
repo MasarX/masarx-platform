@@ -127,6 +127,7 @@ function supervisorSelectedRow(locale: Locale): HTMLElement {
     locale,
     React.createElement(MobileV2SupervisorScreen, {
       theme,
+      timeZone: null,
       supervisorName: "Supervisor 1",
       queue: [{ id: "item-1", kind: "incident", driver: "Driver 7", ref: "REF-971", atMs: Date.now(), detail: "Synthetic detail" }],
       activeId: "item-1",

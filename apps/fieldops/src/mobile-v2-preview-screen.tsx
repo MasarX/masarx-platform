@@ -56,6 +56,10 @@ import { createFieldOpsStorage } from "./mobile-storage";
 import { createMobileAttestRpc } from "./mobile-attestation-envelope";
 import { useMobileBackgroundLocationTracking } from "./mobile-background-location-lifecycle";
 import { resolvePolicyRow } from "./mobile-policy-row";
+import {
+  MOBILE_SYNC_POLICY_STALE_TIME_MS,
+  readMobileSyncPolicy,
+} from "./mobile-sync-policy";
 import { normalizeMobilePushPolicy, normalizePushToken } from "./mobile-push-policy";
 import {
   buildMobilePushTokenSyncedEvent,
@@ -115,6 +119,10 @@ import {
   resolveMobileV2StopParcelChoice,
   type MobileV2StopParcelSelection,
 } from "./mobile-v2-stop-parcel-status";
+import {
+  resolveContactlessSigningTaskId,
+  useContactlessSigning,
+} from "./mobile-contactless-signing";
 import {
   MobileV2PodScreen,
   type MobileV2PodScanParcel,
@@ -501,6 +509,8 @@ import {
   type MobileV2OnboardingPreShiftReadback,
   type MobileV2OnboardingVehiclePhotosReadback,
   type MobileV2OutboxDrainBundle,
+  type MobileV2OutboxDrainResult,
+  type MobileV2ReadSyncPolicy,
   type MobileV2Role,
   type MobileV2AttestRpc,
   withMobileV2Attestation,
@@ -716,7 +726,7 @@ function buildMobileV2CodLedgerStops(
 }
 
 interface PreviewBodyProps {
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   /**
    * Connectivity snapshot for the shell's "online · N queued" indicator.
    * Engineering audit B3 (BLOCKER): when omitted the body falls back to
@@ -751,7 +761,7 @@ interface PreviewBodyProps {
    * the `?v2=preview` showcase omits it (no live outbox) so the sync
    * action stays a preview no-op toast.
    */
-  readonly onManualSync?: () => void | Promise<void>;
+  readonly onManualSync?: () => void | Promise<MobileV2OutboxDrainResult | void | undefined>;
   /**
    * Real driver shift state/action for the native shell. Omitted by the
    * showcase so preview remains visual-only.
@@ -771,7 +781,7 @@ interface PreviewBodyProps {
   readonly deviceId?: string | null;
 }
 
-function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
+function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const ctx = useMobileV2Theme();
   // The language picks the catalog; digits follow the full display locale (ctx.locale).
   const localeCode = resolveLocaleCode(ctx.locale);
@@ -2516,14 +2526,21 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // it stays a preview no-op toast.
   const handleManualSync = React.useCallback((): void => {
     if (props.onManualSync !== undefined) {
-      setToast({ id: `sync-${Date.now()}`, message: "Syncing queued writes…", kind: "info" });
-      void Promise.resolve(props.onManualSync()).catch(() => {
-        setToast({ id: `sync-err-${Date.now()}`, message: "Sync failed — will retry", kind: "danger" });
-      });
+      const toastId = `sync-${Date.now()}`;
+      setToast({ id: toastId, message: "Syncing queued writes…", kind: "info" });
+      void Promise.resolve(props.onManualSync())
+        .then((result) => {
+          if (result && result.skippedByPolicy === true) {
+            setToast({ id: toastId, message: strings.actionAccessibility.syncPolicy, kind: "warning" });
+          }
+        })
+        .catch(() => {
+          setToast({ id: `sync-err-${Date.now()}`, message: "Sync failed — will retry", kind: "danger" });
+        });
       return;
     }
     setToast({ id: `sync-${Date.now()}`, message: "Manual sync triggered", kind: "info" });
-  }, [props]);
+  }, [props, strings.actionAccessibility.syncPolicy]);
 
   // E12: POD proof writes target a real `route_stops` UUID — the
   // persisted key is `activeStopId`, which onTaskPress sets to the
@@ -4287,6 +4304,40 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // contract and disagreed with V1's safer 8kph baseline.
   const lockThresholdKph = DEFAULT_MOBILE_DRIVER_SAFETY_POLICY.lockThresholdKph;
   const drivingLocked = drivingLockKph >= lockThresholdKph;
+
+  const contactlessTenantId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id");
+  const contactlessUserId = readMobileV2PolicyContextId(mobileRpc.policyContext, "user_id");
+  const contactlessPodDeliveryActive =
+    !isShowcase &&
+    activeTabId === "mobile-pod" &&
+    online &&
+    !drivingLocked &&
+    isMobileV2PersistedUuid(activeStopId) &&
+    activeStopTerminalState === null &&
+    (stopDetailRpc.data?.stopKind ?? stopDetailRpc.data?.stopType) === "delivery";
+  const contactlessTaskIdQuery = useQuery<string | null>({
+    queryKey: ["mobile-v2", "contactless-signing-task", contactlessTenantId, contactlessUserId, activeStopId],
+    enabled:
+      contactlessPodDeliveryActive &&
+      mobileRpc.supabase !== null &&
+      contactlessTenantId !== null &&
+      contactlessUserId !== null,
+    retry: false,
+    queryFn: async () => {
+      if (mobileRpc.supabase === null || contactlessUserId === null) return null;
+      return resolveContactlessSigningTaskId(mobileRpc.supabase, activeStopId, contactlessUserId);
+    },
+  });
+  const contactlessSigning = useContactlessSigning({
+    client: mobileRpc.supabase,
+    online,
+    drivingModeLocked: drivingLocked,
+    active: contactlessPodDeliveryActive,
+    userId: contactlessUserId,
+    tenantId: contactlessTenantId,
+    taskId: contactlessTaskIdQuery.data ?? null,
+    strings: strings.customerSigning,
+  });
 
   if (drivingLocked) {
     return (
@@ -6638,6 +6689,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             onRetryHandoverModes={() => { void handoverModeRows.refetch(); }}
             // Showcase stops carry only the mapped stopType.
             stopKind={liveStop.stopKind ?? liveStop.stopType}
+            contactlessSigning={contactlessSigning}
             failSheetOpen={podFailSheetOpen}
             onCloseFailSheet={() => setPodFailSheetOpen(false)}
             onExit={() => setActiveTabId("mobile-stop")}
@@ -7912,10 +7964,10 @@ export function MobileV2PreviewScreen(): React.ReactElement {
           <MobileV2ThemeProvider storage={storage}>
             {startAtLogin ? (
               <PreviewLoginGate>
-                <PreviewBody />
+                <PreviewBody timeZone={null} />
               </PreviewLoginGate>
             ) : (
-              <PreviewBody />
+              <PreviewBody timeZone={null} />
             )}
           </MobileV2ThemeProvider>
         </MobileV2RpcProvider>
@@ -7946,14 +7998,14 @@ export function MobileV2PreviewScreen(): React.ReactElement {
 //
 // Outbox drainer
 // --------------
-// `useMobileV2OutboxDrainer` is mounted at the shell root via the
-// internal `MobileV2OutboxDrainerMount` shim so queued mutations drain
-// on connectivity restore and on a low-frequency tick. The drainer is a
-// no-op when `outbox` is undefined.
+// `useMobileV2OutboxDrainer` is mounted at the shell root inside
+// `MobileV2NativeShellBody` so queued mutations drain on connectivity
+// restore and on a low-frequency tick while honoring mobile_sync_policy.
+// The drainer is a no-op when `outbox` is undefined.
 // ---------------------------------------------------------------------------
 
 export interface MobileV2NativeShellProps {
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   /** Live supabase client (created via createMobileClient). */
   readonly supabase: SupabaseLikeClient;
   /** App-level registered device id from the canonical Mobile shell. */
@@ -8015,13 +8067,6 @@ export type SupabaseLikeClient = NonNullable<
   React.ComponentProps<typeof MobileV2RpcProvider>["value"]["supabase"]
 >;
 
-function MobileV2OutboxDrainerMount(props: {
-  readonly outbox: MobileV2OutboxDrainBundle | undefined;
-}): null {
-  useMobileV2OutboxDrainer({ outbox: props.outbox });
-  return null;
-}
-
 /**
  * Production-shell body. Runs INSIDE the V2 providers so it can read the
  * live supabase client + outbox from the RPC context and feed
@@ -8034,7 +8079,7 @@ function MobileV2OutboxDrainerMount(props: {
  * supabase auth session.
  */
 function MobileV2NativeShellBody(props: {
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly outbox: MobileV2OutboxDrainBundle | undefined;
   readonly activeRole: MobileV2Role;
   readonly deviceId?: string | null;
@@ -8167,6 +8212,8 @@ function MobileV2NativeShellBody(props: {
       }),
     [networkState, queueCountQuery.data, syncing],
   );
+
+  useMobileV2OutboxDrainer({ outbox, online: connectivity.online });
 
   const pushDeviceEligible = isMobilePushDeviceEligible({
     platform: Platform.OS,
@@ -8404,24 +8451,28 @@ function MobileV2NativeShellBody(props: {
   }, [localStores, queryClient, rpcCtx.supabase, storage]);
 
   // Real manual sync — drain the offline outbox through the live client.
-  const handleManualSync = React.useCallback(async (): Promise<void> => {
-    if (outbox === undefined || rpcCtx.supabase === null) return;
+  const handleManualSync = React.useCallback(async (): Promise<MobileV2OutboxDrainResult | undefined> => {
+    if (outbox === undefined || rpcCtx.supabase === null) return undefined;
     setSyncing(true);
     try {
       const result = await drainMobileV2Outbox({
         supabase: rpcCtx.supabase,
         outbox,
         force: true,
+        trigger: "manual",
         attestRpc: rpcCtx.attestRpc,
+        readSyncPolicy: rpcCtx.readSyncPolicy,
       });
+      if (result.skippedByPolicy === true) return result;
       await refreshMobileV2QueriesAfterOutboxDrain({ queryClient, result, force: true });
       if (result.succeeded > 0) setLastSyncMs(Date.now());
+      return result;
     } finally {
       setSyncing(false);
       void queueCountQuery.refetch();
       void outboxRowsQuery.refetch();
     }
-  }, [outbox, rpcCtx.supabase, rpcCtx.attestRpc, queryClient, queueCountQuery, outboxRowsQuery]);
+  }, [outbox, rpcCtx.supabase, rpcCtx.attestRpc, rpcCtx.readSyncPolicy, queryClient, queueCountQuery, outboxRowsQuery]);
 
   const handleStartDriverShift = React.useCallback((): void => {
     if (shiftMutationInFlightRef.current || activeDriverShift !== null) {
@@ -8639,6 +8690,18 @@ export function MobileV2NativeShell(
       fallbackResourceId: readMobileV2PolicyContextId(policyContext, "resource_id"),
     });
   }, [props.supabase, props.policyContext, queryClient, storage]);
+  // #990: share the mobile_sync_policy reader across both shells so V2
+  // reconnect drains and manual sync follow the tenant policy.
+  const readSyncPolicy = React.useCallback<MobileV2ReadSyncPolicy>(() => {
+    const supabase = props.supabase;
+    const policyContext = props.policyContext ?? ({} as Record<string, unknown>);
+    return queryClient.fetchQuery({
+      queryKey: ["mobile-v2", "native-shell", "mobile-sync-policy", policyContext],
+      queryFn: () => readMobileSyncPolicy(supabase, policyContext),
+      staleTime: MOBILE_SYNC_POLICY_STALE_TIME_MS,
+      retry: false,
+    });
+  }, [props.supabase, props.policyContext, queryClient]);
   const rpcContext = React.useMemo(
     () => ({
       supabase: props.supabase,
@@ -8646,9 +8709,10 @@ export function MobileV2NativeShell(
       policyContext: props.policyContext ?? ({} as Record<string, unknown>),
       outbox: observableOutbox,
       attestRpc,
+      readSyncPolicy,
       lookupCache: props.lookupCache,
     }),
-    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc, props.lookupCache],
+    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc, readSyncPolicy, props.lookupCache],
   );
   return (
     <SafeAreaProvider style={{ backgroundColor: props.themeTokens?.color.pageBg }}>
@@ -8656,7 +8720,6 @@ export function MobileV2NativeShell(
         <MobileV2RpcProvider value={rpcContext}>
           <MobileV2ThemeProvider storage={storage} displayPolicy={props.displayPolicy}>
             <MobileV2NativeStatusBar selectedThemeMode={props.selectedThemeMode} appliedTheme={props.appliedTheme} />
-            <MobileV2OutboxDrainerMount outbox={observableOutbox} />
             <MobileV2NativeShellBody
               timeZone={props.timeZone}
               outbox={observableOutbox}

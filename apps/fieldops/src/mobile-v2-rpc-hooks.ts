@@ -34,6 +34,12 @@ import {
   emitMobileV2TraceEvent,
   newMobileV2TraceContext,
 } from "./mobile-v2-trace-context";
+import {
+  canRunMobileSync,
+  resolveMobileSyncOutboxOptions,
+  type MobileSyncPolicy,
+  type MobileSyncTrigger,
+} from "./mobile-sync-policy";
 
 import {
   type MobileV2Pickup,
@@ -447,6 +453,12 @@ export interface MobileV2RpcContext {
    */
   readonly attestRpc?: MobileV2AttestRpc;
   /**
+   * #990: resolves the tenant's mobile_sync_policy through the shared
+   * FieldOps policy reader so automatic reconnect drains and manual sync
+   * follow the same policy contract as the older shell.
+   */
+  readonly readSyncPolicy?: MobileV2ReadSyncPolicy;
+  /**
    * #1030: the device store that keeps the last good lookup lists, so a
    * proof opened offline still offers the handover modes. The native shell
    * wires the app's cache store; preview and gallery omit it.
@@ -464,6 +476,8 @@ export type MobileV2AttestRpc = (
   rpc: string,
   params: Record<string, unknown>,
 ) => Promise<Record<string, unknown>>;
+
+export type MobileV2ReadSyncPolicy = () => Promise<MobileSyncPolicy>;
 
 /** Attests params for V2 calls that use the raw client instead of callRpc. */
 export async function withMobileV2Attestation(
@@ -873,7 +887,13 @@ export interface MobileV2OutboxDrainBundle extends MobileV2OutboxHandle {
       args: Record<string, unknown>,
       transport?: MobileV2OutboxTransport,
     ) => Promise<unknown>,
-    options?: { limit?: number; force?: boolean; shouldRetry?: (error: unknown) => boolean },
+    options?: {
+      limit?: number;
+      force?: boolean;
+      shouldRetry?: (error: unknown) => boolean;
+      backoff?: { base: number; max: number };
+      maxAttempts?: number;
+    },
   ) => Promise<MobileV2OutboxDrainResult>;
   readonly countPending: () => Promise<number>;
   /**
@@ -892,6 +912,8 @@ export interface MobileV2OutboxDrainResult {
   readonly succeeded: number;
   readonly failed: number;
   readonly dead: number;
+  /** True when the resolved tenant mobile_sync_policy disallowed this drain. */
+  readonly skippedByPolicy?: boolean;
 }
 
 export async function drainMobileV2Outbox(params: {
@@ -901,15 +923,49 @@ export async function drainMobileV2Outbox(params: {
   readonly force?: boolean;
   /** Re-attests each replayed write: challenges are single-use and short-lived, so queued args never carry one. */
   readonly attestRpc?: MobileV2AttestRpc;
+  /** #990: what initiated this drain; defaults to "manual" when force=true, else "auto". */
+  readonly trigger?: MobileSyncTrigger;
+  /** #990: pre-resolved tenant mobile_sync_policy (skips calling readSyncPolicy when supplied). */
+  readonly syncPolicy?: MobileSyncPolicy;
+  /** #990: shared policy reader invoked before draining when syncPolicy is omitted. Errors propagate (fail-closed). */
+  readonly readSyncPolicy?: MobileV2ReadSyncPolicy;
 }): Promise<MobileV2OutboxDrainResult> {
-  const { supabase, outbox, limit, force, attestRpc } = params;
+  const { supabase, outbox, limit, force, attestRpc, syncPolicy, readSyncPolicy } = params;
   if (supabase === null) {
     // No client — drain is impossible. Caller should re-invoke once
     // the client is connected.
     return { attempted: 0, succeeded: 0, failed: 0, dead: 0 };
   }
+  const trigger: MobileSyncTrigger = params.trigger ?? (force === true ? "manual" : "auto");
+  let resolvedPolicy: MobileSyncPolicy | undefined = syncPolicy;
+  if (resolvedPolicy === undefined && readSyncPolicy !== undefined) {
+    try {
+      resolvedPolicy = await readSyncPolicy();
+    } catch (error) {
+      emitMobileV2TraceEvent("rpc.outbox.drain.policy_error", {
+        trigger,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
+  }
+  if (resolvedPolicy !== undefined && !canRunMobileSync(resolvedPolicy, trigger)) {
+    emitMobileV2TraceEvent("rpc.outbox.drain.skipped_policy", {
+      trigger,
+      enabled: resolvedPolicy.enabled,
+      autoSyncOnReconnect: resolvedPolicy.autoSyncOnReconnect,
+    });
+    return { attempted: 0, succeeded: 0, failed: 0, dead: 0, skippedByPolicy: true };
+  }
+  const policyOptions =
+    resolvedPolicy !== undefined ? resolveMobileSyncOutboxOptions(resolvedPolicy) : undefined;
+  const effectiveLimit = limit ?? policyOptions?.limit ?? 25;
   const executeTransport = createSupabaseExecutor(supabase);
-  emitMobileV2TraceEvent("rpc.outbox.drain.start", { limit: limit ?? null, force: force === true });
+  emitMobileV2TraceEvent("rpc.outbox.drain.start", {
+    limit: limit ?? policyOptions?.limit ?? null,
+    force: force === true,
+    trigger,
+  });
   try {
     const result = await outbox.sync(
       async (rpc, args, transport = "rpc") => {
@@ -918,7 +974,14 @@ export async function drainMobileV2Outbox(params: {
         }
         return await executeTransport(rpc, args, transport);
       },
-      { limit: limit ?? 25, force: force === true, shouldRetry: isRetryableRpcError },
+      {
+        limit: effectiveLimit,
+        force: force === true,
+        shouldRetry: isRetryableRpcError,
+        ...(policyOptions !== undefined
+          ? { backoff: policyOptions.backoff, maxAttempts: policyOptions.maxAttempts }
+          : {}),
+      },
     );
     emitMobileV2TraceEvent("rpc.outbox.drain.end", {
       attempted: result.attempted,
@@ -949,54 +1012,97 @@ export async function refreshMobileV2QueriesAfterOutboxDrain(params: {
 
 /**
  * React hook that drains the outbox on a low-frequency tick plus
- * whenever the device transitions to online. Mount once at the V2
- * shell root so it survives screen changes. No-op when `outbox` is
- * absent (preview mode) or `supabase` is null (boot phase).
+ * whenever the device transitions to online, honoring the tenant's
+ * mobile_sync_policy (#990). Mount once at the V2 shell root so it
+ * survives screen changes. No-op when `outbox` is absent (preview mode)
+ * or `supabase` is null (boot phase).
  */
 export function useMobileV2OutboxDrainer(params: {
   readonly outbox?: MobileV2OutboxDrainBundle;
   readonly tickMs?: number;
+  /** Live device online state (e.g. from expo-network); false->true triggers a reconnect drain. */
+  readonly online?: boolean;
+  /** Optional policy reader override; defaults to MobileV2RpcContext.readSyncPolicy. */
+  readonly readSyncPolicy?: MobileV2ReadSyncPolicy;
 }): void {
   const ctx = useMobileV2Rpc();
   const queryClient = useQueryClient();
   const outbox = params.outbox;
   const tickMs = params.tickMs ?? 30_000;
+  const readSyncPolicy = params.readSyncPolicy ?? ctx.readSyncPolicy;
+  const onlineRef = React.useRef<boolean | undefined>(params.online);
+  onlineRef.current = params.online;
+  const runRef = React.useRef<((trigger: MobileSyncTrigger) => Promise<void>) | null>(null);
+
   React.useEffect(() => {
-    if (outbox === undefined || ctx.supabase === null) return undefined;
+    if (outbox === undefined || ctx.supabase === null) {
+      runRef.current = null;
+      return undefined;
+    }
     let cancelled = false;
-    const run = async () => {
-      if (cancelled) return;
+    let inFlight = false;
+    const run = async (trigger: MobileSyncTrigger) => {
+      if (cancelled || inFlight) return;
+      if (trigger === "auto" && onlineRef.current === false) return;
+      inFlight = true;
       try {
-        const result = await drainMobileV2Outbox({ supabase: ctx.supabase, outbox, attestRpc: ctx.attestRpc });
+        const result = await drainMobileV2Outbox({
+          supabase: ctx.supabase,
+          outbox,
+          attestRpc: ctx.attestRpc,
+          trigger,
+          readSyncPolicy,
+        });
         await refreshMobileV2QueriesAfterOutboxDrain({ queryClient, result });
       } catch {
-        /* drain errors are emitted via trace; no re-throw */
+        /* drain/policy errors are emitted via trace; fail closed with no re-throw */
+      } finally {
+        inFlight = false;
       }
     };
+    runRef.current = run;
     // Initial drain on mount (when there's already a connected client
     // we may have queued entries from a previous offline run).
-    void run();
+    void run("auto");
     const interval = setInterval(() => {
-      void run();
+      void run("auto");
     }, Math.max(5_000, tickMs));
-    // Online event triggers an immediate drain — most browsers/native
+    // Online event triggers an immediate reconnect drain — most browsers/native
     // emit the event before reconnect-dependent React-query refetches.
-    const onlineHandler = () => void run();
-    if (typeof globalThis !== "undefined" && typeof (globalThis as { addEventListener?: unknown }).addEventListener === "function") {
-      (globalThis as unknown as {
-        addEventListener: (e: string, h: () => void) => void;
-      }).addEventListener("online", onlineHandler);
-    }
+    const onlineHandler = () => void run("reconnect");
+    const eventTarget =
+      typeof globalThis !== "undefined" &&
+      typeof (globalThis as { addEventListener?: unknown }).addEventListener === "function"
+        ? (globalThis as unknown as {
+            addEventListener: (e: string, h: () => void) => void;
+            removeEventListener?: (e: string, h: () => void) => void;
+          })
+        : typeof globalThis !== "undefined" &&
+            typeof (globalThis as { window?: { addEventListener?: unknown } }).window?.addEventListener === "function"
+          ? ((globalThis as unknown as {
+              window: {
+                addEventListener: (e: string, h: () => void) => void;
+                removeEventListener?: (e: string, h: () => void) => void;
+              };
+            }).window)
+          : null;
+    eventTarget?.addEventListener("online", onlineHandler);
     return () => {
       cancelled = true;
+      runRef.current = null;
       clearInterval(interval);
-      if (typeof globalThis !== "undefined" && typeof (globalThis as { removeEventListener?: unknown }).removeEventListener === "function") {
-        (globalThis as unknown as {
-          removeEventListener: (e: string, h: () => void) => void;
-        }).removeEventListener("online", onlineHandler);
-      }
+      eventTarget?.removeEventListener?.("online", onlineHandler);
     };
-  }, [outbox, ctx.supabase, ctx.attestRpc, queryClient, tickMs]);
+  }, [outbox, ctx.supabase, ctx.attestRpc, readSyncPolicy, queryClient, tickMs]);
+
+  const prevOnlineRef = React.useRef<boolean | undefined>(params.online);
+  React.useEffect(() => {
+    const wasOnline = prevOnlineRef.current;
+    prevOnlineRef.current = params.online;
+    if (params.online !== true || wasOnline !== false) return;
+    if (runRef.current === null) return;
+    void runRef.current("reconnect");
+  }, [params.online]);
 }
 
 /**
@@ -1151,7 +1257,7 @@ export function useFieldopsTasksRpc(
 export function mapMobileV2TaskToRouteStop(
   task: MobileV2Task,
   index: number,
-  projectEta = createMobileV2RouteEta(),
+  projectEta = createMobileV2RouteEta("en", null),
 ): MobileV2RouteStop {
   const meta = task.meta;
   const seqRaw = meta.sequence_order;
@@ -1879,7 +1985,7 @@ export interface UseFieldopsRouteOptions {
   /** Fallback envelope in preview mode. */
   readonly fallback: MobileV2RouteEnvelope;
   readonly locale?: string;
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly preferredTaskId?: string | null;
   readonly preferredRouteRunId?: string | null;
   readonly query?: Omit<UseQueryOptions<MobileV2RouteEnvelope, Error>, "queryKey" | "queryFn">;
@@ -1894,7 +2000,7 @@ export function fieldopsRouteQuery(
   ctx: Pick<MobileV2RpcContext, "supabase" | "activeRole" | "policyContext">,
   options: Pick<UseFieldopsRouteOptions, "fallback" | "preferredTaskId" | "preferredRouteRunId" | "locale" | "timeZone">,
 ) {
-  const { locale = "en", timeZone = null } = options;
+  const { locale = "en", timeZone } = options;
   return {
     queryKey: [
       "mobile-v2",

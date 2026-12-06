@@ -2,6 +2,7 @@
 
 const crypto = require('crypto');
 const { loadEnv } = require('../utils/load-env');
+const { signedRendererHeaders } = require('../../tests/integration/helpers/renderer-request');
 
 const invocationLocalEdgeEnabled = process.env.RUN_LOCAL_EDGE_TESTS === 'true';
 const invocationEdgeSmokeRequired = process.env.EDGE_SMOKE_REQUIRED === '1';
@@ -39,7 +40,7 @@ async function fetchWithRetries(url, init) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetchImpl(url, { ...(init || {}), signal: controller.signal });
+      const res = await fetchImpl(url, { ...(init || {}), redirect: 'error', signal: controller.signal });
       if (!isRetryableEdgeStatus(res.status) || attempt === retries) return res;
       try { await res.arrayBuffer(); } catch (_) {}
       console.warn(
@@ -224,6 +225,7 @@ const run = async () => {
       body: JSON.stringify(buildWebhookSmokePayload()),
     });
     assertStatus(res.status, smokeAllow ? [202] : [200, 202], 'webhook-receiver authenticated');
+    assertHandlerReached(res, 'webhook-receiver authenticated');
     results.push({ name: 'webhook-receiver-auth', status: res.status, body: await toJson(res) });
   }
 
@@ -300,12 +302,16 @@ const run = async () => {
   }
 
   if (labelRendererDbJwt && edgeRequireDbJwt) {
-    const res = await fetchWithRetries(`${functionsBase}/label-renderer`, {
+    const url = `${functionsBase}/label-renderer`;
+    const authHeaders = process.env.LABEL_RENDERER_SIGNING_KEY || process.env.LABEL_RENDERER_GATEWAY_JWT
+      ? await signedRendererHeaders(url)
+      : { authorization: `Bearer ${labelRendererDbJwt}` };
+    const res = await fetchWithRetries(url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         'x-smoke-test': 'edge-allow',
-        authorization: `Bearer ${labelRendererDbJwt}`,
+        ...authHeaders,
       },
       body: JSON.stringify({}),
     });

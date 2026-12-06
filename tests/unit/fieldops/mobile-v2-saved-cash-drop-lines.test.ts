@@ -27,7 +27,7 @@ function renderBoth(locale: string, state: string) {
     onCountedChange: jest.fn(), onSupervisorChange: jest.fn(),
   }));
   const ledger = render(React.createElement(MobileV2CodLedgerScreen, {
-    theme, locale, collected: 0, expected: 0, stops: [], lastHandoff: drop,
+    theme, locale, timeZone: null, collected: 0, expected: 0, stops: [], lastHandoff: drop,
   }));
   return { cashDrop: cashDrop.container.textContent ?? "", ledger: ledger.container.textContent ?? "" };
 }

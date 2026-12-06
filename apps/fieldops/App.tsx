@@ -2,6 +2,13 @@ import { StatusText } from "./src/mobile-status-announcement";
 import { createPendingEvidence, encodeEvidenceBytes, handoffPendingEvidence, clearEvidenceLocalState, replaceEvidenceManagerAfterClear, type PendingEvidence, type EvidenceScope } from "./src/mobile-pending-evidence";
 import { MobileRealMap } from "./src/mobile-real-map";
 import { ContactlessPodQR } from "./src/components/ContactlessPodQR";
+import {
+  CONTACTLESS_SIGNING_POLL_INTERVAL_MS,
+  buildContactlessSigningScope,
+  fetchContactlessSigningAvailable,
+  fetchContactlessSigningResult,
+  useContactlessSigningLinkController,
+} from "./src/mobile-contactless-signing";
 import { normalizeHapticEventPolicy } from "./src/haptic-event-policy";
 import { emitSensoryFeedback } from "./src/mobile-sensory-feedback";
 import { ShiftSummaryScreen } from "./src/screens/ShiftSummaryScreen";
@@ -35,7 +42,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -95,7 +101,12 @@ import {
   type MobileAttestationEnvelope,
   type MobileAttestationEnvelopeInput,
 } from "./src/mobile-attestation-envelope";
-import { normalizeMobileSyncPolicy } from "./src/mobile-sync-policy";
+import {
+  canRunMobileSync,
+  MOBILE_SYNC_POLICY_STALE_TIME_MS,
+  normalizeMobileSyncPolicyRow,
+  readMobileSyncPolicyRow,
+} from "./src/mobile-sync-policy";
 import { resolvePolicyRow } from "./src/mobile-policy-row";
 import { boundedMobileRead } from "./src/mobile-request-timeout";
 import {
@@ -2212,7 +2223,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           activeRole={normalizeMobileV2Role(ctxQuery.data.me.user?.user_type) ?? undefined}
           outbox={outbox}
           policyContext={mobileShellPolicyContext}
-          timeZone={ctxQuery.data.me.timezone}
+          timeZone={ctxQuery.data.me.timezone ?? null}
           selectedThemeMode={selectedThemeMode}
           themeTokens={themeTokens}
           appliedTheme={appliedTheme}
@@ -2690,9 +2701,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
 
   const mobileSyncPolicyQuery = useQuery({
     queryKey: ["policy", "mobile_sync_policy", stableStringify(policyContext)],
-    queryFn: () => resolvePolicyRow(client, "resolve_mobile_sync_policy", policyContext),
+    queryFn: () => readMobileSyncPolicyRow(client, policyContext),
     enabled: Boolean(me?.user?.id),
-    staleTime: 60_000,
+    staleTime: MOBILE_SYNC_POLICY_STALE_TIME_MS,
   });
 
   const diagnosticsToggleQuery = useQuery({
@@ -2815,7 +2826,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     return diagnosticsDefaultOn;
   }, [diagnosticsAllowToggle, diagnosticsDefaultOn, diagnosticsPolicy.enabled, diagnosticsToggleQuery.data]);
   const mobileSyncPolicy = React.useMemo(
-    () => normalizeMobileSyncPolicy((mobileSyncPolicyQuery.data as Record<string, unknown> | null)?.value ?? null),
+    () => normalizeMobileSyncPolicyRow(mobileSyncPolicyQuery.data),
     [mobileSyncPolicyQuery.data]
   );
   const connectivitySnapshot = React.useMemo(
@@ -3316,15 +3327,14 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     if (!effectiveOnline) return;
     if (wasOnline) return;
     if (!outboxInitSuccess) return;
-    if (!mobileSyncPolicy.enabled || !mobileSyncPolicy.autoSyncOnReconnect) return;
+    if (!canRunMobileSync(mobileSyncPolicy, "reconnect")) return;
     if (syncMutation.isPending) return;
     if (outboxCount <= 0) return;
 
     syncMutation.mutate();
   }, [
     effectiveOnline,
-    mobileSyncPolicy.autoSyncOnReconnect,
-    mobileSyncPolicy.enabled,
+    mobileSyncPolicy,
     outboxCount,
     outboxInitSuccess,
     syncMutation,
@@ -3708,66 +3718,34 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   const composerSubmitInFlight = React.useRef(false);
   React.useEffect(() => { composerCaptureEpoch.current += 1; }, [composerCommand, selectedResourceId, sessionUserId]);
   const signingTenantId = me?.access_scope?.scope_type === "tenant" ? me.access_scope.scope_id : null;
-  const signingScope = effectiveOnline && !drivingModeLocked && composerCommand?.key === "tasks.complete" &&
-    sessionUserId && signingTenantId && selectedResourceId
-    ? JSON.stringify([sessionUserId, signingTenantId, selectedResourceId]) : null;
-  const signingScopeRef = React.useRef(signingScope);
-  React.useLayoutEffect(() => { signingScopeRef.current = signingScope; }, [signingScope]);
-  const signingInFlight = React.useRef(false);
-  const [issuedSigningLink, setSigningLink] = React.useState<{ scope: string; url: string; expiresAt: number } | null>(null);
-  const signingLink = issuedSigningLink?.scope === signingScope ? issuedSigningLink : null;
-  React.useEffect(() => {
-    setSigningLink(null);
-  }, [signingScope]);
-  React.useEffect(() => {
-    if (!signingLink) return;
-    const timer = setTimeout(() => setSigningLink(null), Math.max(0, signingLink.expiresAt - Date.now()));
-    return () => clearTimeout(timer);
-  }, [signingLink]);
+  const signingScope = buildContactlessSigningScope({
+    online: effectiveOnline,
+    drivingModeLocked,
+    active: composerCommand?.key === "tasks.complete",
+    userId: sessionUserId,
+    tenantId: signingTenantId,
+    taskId: selectedResourceId,
+  });
   const contactlessSigningAvailable = useQuery({
     queryKey: ["contactless-signing", signingTenantId, sessionUserId, selectedResourceId],
     enabled: Boolean(signingScope),
     retry: false,
-    queryFn: async () => {
-      const { data, error } = await client.rpc("contactless_pod_link_available_v1", { p_task_id: selectedResourceId });
-      return !error && data === true;
-    },
+    queryFn: () => fetchContactlessSigningAvailable(client, selectedResourceId ?? ""),
   });
   const customerSigningResults = useQuery({
     queryKey: ["contactless-signing-result", signingTenantId, sessionUserId, selectedResourceId],
     enabled: Boolean(signingScope) && contactlessSigningAvailable.data === true,
     retry: false,
-    refetchInterval: 8_000,
-    queryFn: async () => {
-      const { data, error } = await client.rpc("pending_customer_sign_events_v1", { p_driver_id: sessionUserId });
-      return !error && Array.isArray(data) && data.some((event) => asRecord(event).task_id === selectedResourceId);
-    },
+    refetchInterval: CONTACTLESS_SIGNING_POLL_INTERVAL_MS,
+    // Delegates to api.pending_customer_sign_events_v1 via the shared contactless signing helper.
+    queryFn: () => fetchContactlessSigningResult(client, sessionUserId ?? "", selectedResourceId ?? ""),
   });
-  const openContactlessSigning = useMutation({
-    mutationFn: async ({ taskId, share }: { taskId: string; share: boolean }) => {
-      if (!signingScope || signingScope !== signingScopeRef.current || signingInFlight.current) return;
-      signingInFlight.current = true;
-      const epoch = composerCaptureEpoch.current;
-      try {
-        const expiresAt = Date.now() + 14 * 60_000;
-        const { data, error } = signingLink && signingLink.expiresAt > Date.now()
-          ? { data: signingLink.url, error: null }
-          : await client.rpc("mint_contactless_pod_token_v1", { p_task_id: taskId });
-        if (epoch !== composerCaptureEpoch.current || signingScope !== signingScopeRef.current) return;
-        if (error || typeof data !== "string") {
-          setComposerError(strings.customerSigning.unavailable);
-          return;
-        }
-        if (!signingLink || signingLink.expiresAt <= Date.now()) setSigningLink({ scope: signingScope, url: data, expiresAt });
-        if (share) await Share.share({ message: data });
-      } catch {
-        if (epoch === composerCaptureEpoch.current && signingScope === signingScopeRef.current) {
-          setComposerError(strings.customerSigning.openFailed);
-        }
-      } finally {
-        signingInFlight.current = false;
-      }
-    },
+  const { signingLink, openContactlessSigning } = useContactlessSigningLinkController({
+    client,
+    signingScope,
+    strings: strings.customerSigning,
+    captureEpochRef: composerCaptureEpoch,
+    onError: setComposerError,
   });
   const composerPodPolicyContext = React.useMemo(() => {
     if (!composerSupportsPod) return null;

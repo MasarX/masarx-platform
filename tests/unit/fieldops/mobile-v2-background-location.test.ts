@@ -261,6 +261,7 @@ function renderV2Shell(params: {
   };
   const view = render(
     React.createElement(MobileV2NativeShell, {
+      timeZone: null,
       supabase,
       deviceId: params.deviceId,
       policyContext: params.policyContext ?? { organization_id: ORG_ID, user_id: USER_ID },
@@ -572,6 +573,7 @@ describe("FieldOps V2 policy-driven background location (#988)", () => {
       useStopBackgroundLocationOnSessionLoss({ ready: true, hasSession: signedIn });
       if (!signedIn) return null;
       return React.createElement(MobileV2NativeShell, {
+        timeZone: null,
         supabase,
         policyContext: { organization_id: ORG_ID, user_id: USER_ID },
         queryClient,

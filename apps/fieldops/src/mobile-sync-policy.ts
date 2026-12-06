@@ -1,3 +1,19 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { resolvePolicyRow } from "./mobile-policy-row";
+
+export const MOBILE_SYNC_POLICY_RPC = "resolve_mobile_sync_policy" as const;
+export const MOBILE_SYNC_POLICY_STALE_TIME_MS = 60_000;
+
+export type MobileSyncPolicyClient = Pick<SupabaseClient<any, any, any, any, any>, "rpc">;
+
+export type MobileSyncTrigger = "auto" | "reconnect" | "manual";
+
+export type MobileSyncOutboxOptions = {
+  limit: number;
+  maxAttempts: number;
+  backoff: { base: number; max: number };
+};
+
 export type MobileSyncPolicy = {
   enabled: boolean;
   degradedPendingThreshold: number;
@@ -74,5 +90,51 @@ export function normalizeMobileSyncPolicy(value: unknown): MobileSyncPolicy {
       input.show_degraded_banner,
       DEFAULT_MOBILE_SYNC_POLICY.showDegradedBanner
     ),
+  };
+}
+
+export function normalizeMobileSyncPolicyRow(row: unknown): MobileSyncPolicy {
+  return normalizeMobileSyncPolicy(asRecord(row).value ?? null);
+}
+
+export async function readMobileSyncPolicyRow(
+  client: MobileSyncPolicyClient,
+  policyContext: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown> | null> {
+  const row = await resolvePolicyRow(client, MOBILE_SYNC_POLICY_RPC, policyContext, signal);
+  return row && typeof row === "object" && !Array.isArray(row)
+    ? (row as Record<string, unknown>)
+    : null;
+}
+
+export async function readMobileSyncPolicy(
+  client: MobileSyncPolicyClient,
+  policyContext: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<MobileSyncPolicy> {
+  const row = await readMobileSyncPolicyRow(client, policyContext, signal);
+  return normalizeMobileSyncPolicyRow(row);
+}
+
+export function canRunMobileSync(
+  policy: MobileSyncPolicy,
+  trigger: MobileSyncTrigger = "manual",
+): boolean {
+  if (!policy.enabled) return false;
+  if (trigger === "reconnect" || trigger === "auto") {
+    return policy.autoSyncOnReconnect;
+  }
+  return true;
+}
+
+export function resolveMobileSyncOutboxOptions(policy: MobileSyncPolicy): MobileSyncOutboxOptions {
+  return {
+    limit: policy.syncBatchSize,
+    maxAttempts: policy.maxRetryAttempts,
+    backoff: {
+      base: policy.retryBaseDelaySeconds * 1_000,
+      max: policy.retryMaxDelaySeconds * 1_000,
+    },
   };
 }

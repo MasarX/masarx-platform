@@ -141,7 +141,7 @@ describe("FieldOps end-of-route cash by currency", () => {
       },
     }), FIXTURE);
     const screen = MobileV2EorScreen({
-      theme: MOBILE_V2_THEMES.light, locale, checklist, summary, lastRecon,
+      theme: MOBILE_V2_THEMES.light, locale, timeZone: null, checklist, summary, lastRecon,
       cashByCurrency: recon?.cashByCurrency, checked: new Set(), onToggle: () => {},
     });
     function findCashText(node: unknown): { children: string; style: { writingDirection: string } } | undefined {
@@ -172,7 +172,7 @@ describe("FieldOps end-of-route cash by currency", () => {
       recon: { ...rawRecon, cash_by_currency: null },
     }), FIXTURE);
     const blocked = MobileV2EorScreen({
-      theme: MOBILE_V2_THEMES.light, locale, checklist, summary,
+      theme: MOBILE_V2_THEMES.light, locale, timeZone: null, checklist, summary,
       cashByCurrency: missingCurrency?.cashByCurrency,
       checked: new Set(checklist.map(({ id }) => id)), onToggle: () => {},
     });
@@ -191,7 +191,7 @@ describe("FieldOps end-of-route cash by currency", () => {
       },
     }), FIXTURE);
     const historicalScreen = MobileV2EorScreen({
-      theme: MOBILE_V2_THEMES.light, locale, checklist, summary, lastRecon: historicalReadback,
+      theme: MOBILE_V2_THEMES.light, locale, timeZone: null, checklist, summary, lastRecon: historicalReadback,
       cashByCurrency: historical?.cashByCurrency, legacyCashCounted: historical?.legacyCashCounted,
       checked: new Set(checklist.map(({ id }) => id)), onToggle: () => {},
     });

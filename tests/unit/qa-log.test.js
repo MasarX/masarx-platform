@@ -81,6 +81,16 @@ describe('qa-log utilities', () => {
     process.env.DATABASE_URL = previous;
   });
 
+  test.each(['3F000', 'ECONNREFUSED'])('required QA logging fails immediately on %s', async code => {
+    const error = Object.assign(new Error('synthetic logging failure'), { code });
+    __query.mockRejectedValueOnce(error);
+    const qa = createQaLogger({ env: { DATABASE_URL: 'postgres://example' }, required: true });
+
+    await expect(qa.startRun('test-run')).rejects.toBe(error);
+    expect(__query).toHaveBeenCalledTimes(1);
+    await qa.close();
+  });
+
   test('createQaLogger disables on background pool termination error', async () => {
     __query.mockResolvedValueOnce({ rows: [{ run_id: 'run_123' }] });
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});

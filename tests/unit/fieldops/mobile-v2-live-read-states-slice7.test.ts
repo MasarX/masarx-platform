@@ -223,6 +223,7 @@ describe("FieldOps COD per currency on the map and the ledger (#600 slice 7)", (
     const text = collectText(
       MobileV2CodLedgerScreen({
         theme: THEME,
+        timeZone: null,
         collected: 0,
         expected: 0,
         codTotals: projectMobileV2CodLedgerTotals(MIXED_LEDGER, "SAR"),
@@ -249,6 +250,7 @@ describe("FieldOps COD per currency on the map and the ledger (#600 slice 7)", (
     const screen = MobileV2CodLedgerScreen({
       theme: THEME,
       locale,
+      timeZone: null,
       collected: 0,
       expected: 0,
       codTotals: projectMobileV2CodLedgerTotals(MIXED_LEDGER, "SAR"),
@@ -266,6 +268,7 @@ describe("FieldOps COD per currency on the map and the ledger (#600 slice 7)", (
     const total = projectMobileV2CodLedgerTotals(stops, "SAR")[0]!;
     const screen = MobileV2CodLedgerScreen({
       theme: THEME,
+      timeZone: null,
       collected: total.collected,
       expected: total.expected,
       armedExpected: total.armedExpected,
@@ -291,6 +294,7 @@ describe("FieldOps COD per currency on the map and the ledger (#600 slice 7)", (
     const ledgerText = collectText(
       MobileV2CodLedgerScreen({
         theme: THEME,
+        timeZone: null,
         collected: ledger.collected,
         expected: ledger.expected,
         stops: ledger.stops,
