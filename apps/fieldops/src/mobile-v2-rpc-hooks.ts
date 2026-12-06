@@ -109,7 +109,7 @@ import {
 } from "./mobile-v2-incident-types";
 
 /** Any schema: the live client is built with `db.schema` "api" (`createMobileClient`), not the default "public". */
-type MobileV2SupabaseClient = SupabaseClient<any, any, any, any, any>;
+export type MobileV2SupabaseClient = SupabaseClient<any, any, any, any, any>;
 
 export interface MobileV2CashDropEnvelope {
   readonly expectedSar: number;
@@ -419,8 +419,9 @@ export type MobileV2OutboxTransport = "rpc" | "edge";
 
 export interface MobileV2OutboxHandle {
   readonly enqueue: (
-    input: { rpc: string; args: Record<string, unknown>; transport?: MobileV2OutboxTransport },
+    input: { id?: string; rpc: string; args: Record<string, unknown>; transport?: MobileV2OutboxTransport },
   ) => Promise<unknown>;
+  readonly get?: (id: string) => Promise<MobileV2OutboxEntryView | null>;
 }
 
 export interface MobileV2RpcContext {
@@ -873,7 +874,12 @@ export interface MobileV2OutboxDrainBundle extends MobileV2OutboxHandle {
       args: Record<string, unknown>,
       transport?: MobileV2OutboxTransport,
     ) => Promise<unknown>,
-    options?: { limit?: number; force?: boolean; shouldRetry?: (error: unknown) => boolean },
+    options?: {
+      limit?: number;
+      force?: boolean;
+      shouldRetry?: (error: unknown) => boolean;
+      onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void> | void;
+    },
   ) => Promise<MobileV2OutboxDrainResult>;
   readonly countPending: () => Promise<number>;
   /**
@@ -901,8 +907,9 @@ export async function drainMobileV2Outbox(params: {
   readonly force?: boolean;
   /** Re-attests each replayed write: challenges are single-use and short-lived, so queued args never carry one. */
   readonly attestRpc?: MobileV2AttestRpc;
+  readonly onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void> | void;
 }): Promise<MobileV2OutboxDrainResult> {
-  const { supabase, outbox, limit, force, attestRpc } = params;
+  const { supabase, outbox, limit, force, attestRpc, onSucceeded } = params;
   if (supabase === null) {
     // No client — drain is impossible. Caller should re-invoke once
     // the client is connected.
@@ -918,7 +925,12 @@ export async function drainMobileV2Outbox(params: {
         }
         return await executeTransport(rpc, args, transport);
       },
-      { limit: limit ?? 25, force: force === true, shouldRetry: isRetryableRpcError },
+      {
+        limit: limit ?? 25,
+        force: force === true,
+        shouldRetry: isRetryableRpcError,
+        ...(onSucceeded !== undefined ? { onSucceeded } : {}),
+      },
     );
     emitMobileV2TraceEvent("rpc.outbox.drain.end", {
       attempted: result.attempted,
@@ -956,10 +968,12 @@ export async function refreshMobileV2QueriesAfterOutboxDrain(params: {
 export function useMobileV2OutboxDrainer(params: {
   readonly outbox?: MobileV2OutboxDrainBundle;
   readonly tickMs?: number;
+  readonly onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void> | void;
 }): void {
   const ctx = useMobileV2Rpc();
   const queryClient = useQueryClient();
   const outbox = params.outbox;
+  const onSucceeded = params.onSucceeded;
   const tickMs = params.tickMs ?? 30_000;
   React.useEffect(() => {
     if (outbox === undefined || ctx.supabase === null) return undefined;
@@ -967,7 +981,12 @@ export function useMobileV2OutboxDrainer(params: {
     const run = async () => {
       if (cancelled) return;
       try {
-        const result = await drainMobileV2Outbox({ supabase: ctx.supabase, outbox, attestRpc: ctx.attestRpc });
+        const result = await drainMobileV2Outbox({
+          supabase: ctx.supabase,
+          outbox,
+          attestRpc: ctx.attestRpc,
+          onSucceeded,
+        });
         await refreshMobileV2QueriesAfterOutboxDrain({ queryClient, result });
       } catch {
         /* drain errors are emitted via trace; no re-throw */
@@ -996,7 +1015,7 @@ export function useMobileV2OutboxDrainer(params: {
         }).removeEventListener("online", onlineHandler);
       }
     };
-  }, [outbox, ctx.supabase, ctx.attestRpc, queryClient, tickMs]);
+  }, [outbox, onSucceeded, ctx.supabase, ctx.attestRpc, queryClient, tickMs]);
 }
 
 /**
@@ -4287,17 +4306,21 @@ export function mobileV2IncidentMatchesWrite(
   typeId: string,
   severity: string,
   statement: string,
+  photoPath?: string | null,
 ): boolean {
   if (latestIncident === null || latestIncident === undefined) return false;
   const incidentId = typeof write.incident_id === "string" ? write.incident_id : null;
   const expectedStatement = statement.trim();
   const latestStatement = latestIncident.statement?.trim() ?? "";
+  const expectedPhotoPath = photoPath === undefined ? undefined : (photoPath?.trim() || null);
+  const latestPhotoPath = latestIncident.photoPath?.trim() || null;
   return (
     latestIncident.decisionLogId === write.decision_log_id &&
     (incidentId === null || latestIncident.incidentId === incidentId) &&
     latestIncident.typeId === typeId &&
     latestIncident.severity === severity &&
-    latestStatement === expectedStatement
+    latestStatement === expectedStatement &&
+    (expectedPhotoPath === undefined || latestPhotoPath === expectedPhotoPath)
   );
 }
 
