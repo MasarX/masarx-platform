@@ -222,6 +222,7 @@ const mainPushWorkflows = {
   [workflowPath('main-fast-guard')]: [],
 };
 const deployFailureWorkflow = workflowPath('dev-deploy-bug');
+const devImagePublisher = workflowPath('dev-container-images');
 
 function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   function width(source, path, sourceEvent, excluded) {
@@ -232,6 +233,10 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   const reserve = Object.fromEntries(Object.entries(mainPushWorkflows).map(([path, excluded]) => [
     path, width(reserveWorkflows, path, 'push', excluded),
   ]));
+  // PR admission can read a main revision that predates the publisher.
+  if (Object.hasOwn(reserveWorkflows, devImagePublisher)) {
+    reserve[devImagePublisher] = width(reserveWorkflows, devImagePublisher, 'push');
+  }
   reserve[deployFailureWorkflow] = width(reserveWorkflows, deployFailureWorkflow, 'workflow_run');
   const mergeGroupWorkflows = Object.fromEntries(Object.entries(reserveWorkflows)
     .filter(([, workflow]) => matchesAdmissionEvent(workflow, 'merge_group'))
