@@ -82,6 +82,27 @@ SELECT ok(NOT has_function_privilege(role, 'public.outbound_call_status_read_v1(
   role || ' cannot execute the Console status function')
 FROM unnest(ARRAY['anon','authenticated']) role;
 
+SELECT ok((
+  SELECT value ?& ARRAY['predecessor_seal','plan_before','plan_after']
+    AND value->'removed' = jsonb_build_object('object_kind','relation','object_id','public.outbound_calls'::regclass::oid,
+      'privilege','SELECT','column_name',NULL)
+    AND value->'added' = jsonb_build_object('object_kind','function','object_id','public.outbound_call_status_read_v1()'::regprocedure::oid,
+      'privilege','EXECUTE','column_name',NULL)
+  FROM public.webhook_followup_readback_state_v1 WHERE key='outbound_status_readback_v1'
+), 'webhook follow-up receipt records the exact outbound privilege replacement');
+SELECT is(
+  obj_description('public.webhook_followup_readback_state_v1'::regclass, 'pg_class'),
+  (SELECT 'webhook_followup_readback_state_v1:sha256:' ||
+      encode(pg_catalog.sha256(convert_to(jsonb_object_agg(key,value ORDER BY key)::text,'UTF8')),'hex')
+    FROM public.webhook_followup_readback_state_v1),
+  'webhook follow-up receipt has a valid successor seal'
+);
+SELECT ok(
+  (SELECT jsonb_agg(to_jsonb(p)) FROM public.ui_rpc_executor_privilege_plan_v1() p) @>
+    (SELECT value FROM public.webhook_followup_readback_state_v1 WHERE key='plan_after'),
+  'live executor plan contains the updated webhook follow-up plan'
+);
+
 SELECT ok(has_sequence_privilege(proowner, 'public.outbound_request_id_seq', 'USAGE'),
   'dispatcher owner retains nextval on the project request ID sequence')
 FROM pg_proc WHERE oid='public.dispatch_api_request_v1(text,text,jsonb,jsonb,integer)'::regprocedure;

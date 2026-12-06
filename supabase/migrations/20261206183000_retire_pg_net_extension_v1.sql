@@ -405,7 +405,7 @@ CREATE OR REPLACE VIEW public.command_comms_attempt_directory_v1 WITH (security_
 
 REVOKE ALL ON public.outbound_calls FROM ui_rpc_executor;
 
--- Carry the exact dependency replacement into both sides of the sealed executor plan.
+-- Carry the exact dependency replacement into both snapshots of each sealed executor receipt.
 DO $receipt$
 DECLARE
   v_seal text;
@@ -413,6 +413,10 @@ DECLARE
   v_before jsonb;
   v_after jsonb;
   v_current jsonb;
+  v_wf_seal text;
+  v_wf_before jsonb;
+  v_wf_after jsonb;
+  v_wf_expected jsonb;
   v_old jsonb := jsonb_build_object('object_kind','relation','object_id','public.outbound_calls'::regclass::oid,
     'privilege','SELECT','column_name',NULL);
   v_new jsonb := jsonb_build_object('object_kind','function','object_id','public.outbound_call_status_read_v1()'::regprocedure::oid,
@@ -458,6 +462,53 @@ BEGIN
     INTO v_digest FROM public.marketplace_review_readback_state_v1;
   EXECUTE format('COMMENT ON TABLE public.marketplace_review_readback_state_v1 IS %L',
     'marketplace_review_readback_state_v1:sha256:' || v_digest);
+
+  LOCK TABLE public.webhook_followup_readback_state_v1 IN EXCLUSIVE MODE;
+  IF (SELECT relowner FROM pg_class WHERE oid='public.webhook_followup_readback_state_v1'::regclass)
+      IS DISTINCT FROM current_user::regrole::oid THEN
+    RAISE EXCEPTION 'Outbound readback receipt extension requires the existing webhook receipt owner';
+  END IF;
+
+  v_wf_seal := obj_description('public.webhook_followup_readback_state_v1'::regclass, 'pg_class');
+  SELECT encode(pg_catalog.sha256(convert_to(jsonb_object_agg(key,value ORDER BY key)::text,'UTF8')),'hex')
+    INTO v_digest FROM public.webhook_followup_readback_state_v1;
+  IF v_digest IS NULL OR v_wf_seal IS DISTINCT FROM 'webhook_followup_readback_state_v1:sha256:' || v_digest THEN
+    RAISE EXCEPTION 'Webhook follow-up predecessor receipt integrity mismatch';
+  END IF;
+
+  SELECT value INTO STRICT v_wf_before FROM public.webhook_followup_readback_state_v1 WHERE key='plan_before';
+  SELECT value INTO STRICT v_wf_after FROM public.webhook_followup_readback_state_v1 WHERE key='plan_after';
+  IF (v_wf_before @> jsonb_build_array(v_old) AND v_wf_after @> jsonb_build_array(v_old)
+    AND NOT v_wf_before @> jsonb_build_array(v_new) AND NOT v_wf_after @> jsonb_build_array(v_new)
+    AND NOT v_current @> jsonb_build_array(v_old) AND v_current @> jsonb_build_array(v_new)) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Unexpected webhook follow-up privilege plan delta for outbound readback';
+  END IF;
+
+  INSERT INTO public.webhook_followup_readback_state_v1(key,value)
+  VALUES ('outbound_status_readback_v1', jsonb_build_object(
+    'predecessor_seal',v_wf_seal,'plan_before',v_wf_before,'plan_after',v_wf_after,'removed',v_old,'added',v_new));
+
+  SELECT jsonb_object_agg(prior.key, replacement.value)
+    INTO v_wf_expected
+  FROM (VALUES ('plan_before',v_wf_before),('plan_after',v_wf_after)) prior(key,value)
+  CROSS JOIN LATERAL (
+    SELECT jsonb_agg(entry ORDER BY entry->>'object_kind',(entry->>'object_id')::oid,
+      entry->>'privilege',entry->>'column_name') AS value
+    FROM jsonb_array_elements(prior.value || jsonb_build_array(v_new)) entry WHERE entry <> v_old
+  ) replacement;
+  UPDATE public.webhook_followup_readback_state_v1
+  SET value = v_wf_expected->key WHERE key IN ('plan_before','plan_after');
+
+  IF (SELECT jsonb_object_agg(key,value) FROM public.webhook_followup_readback_state_v1
+      WHERE key IN ('plan_before','plan_after')) IS DISTINCT FROM v_wf_expected
+    OR (v_current @> (SELECT value FROM public.webhook_followup_readback_state_v1
+      WHERE key='plan_after')) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Outbound readback webhook follow-up receipt mismatch';
+  END IF;
+  SELECT encode(pg_catalog.sha256(convert_to(jsonb_object_agg(key,value ORDER BY key)::text,'UTF8')),'hex')
+    INTO v_digest FROM public.webhook_followup_readback_state_v1;
+  EXECUTE format('COMMENT ON TABLE public.webhook_followup_readback_state_v1 IS %L',
+    'webhook_followup_readback_state_v1:sha256:' || v_digest);
 END;
 $receipt$;
 
