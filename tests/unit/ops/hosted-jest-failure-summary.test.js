@@ -50,8 +50,14 @@ test('the hosted Jest result preserves measured timings and uses null when unava
 });
 
 test.each([
-  [12, 12], [0, 0], [null, null], [undefined, null], [NaN, null], [Infinity, null], ['12', null],
-])('the hosted Jest result normalizes raw suite and assertion timings (%s)', (value, expected) => {
+  ['a positive number', 12, 12],
+  ['zero', 0, 0],
+  ['null', null, null],
+  ['undefined', undefined, null],
+  ['NaN', NaN, null],
+  ['Infinity', Infinity, null],
+  ['a numeric string', '12', null],
+])('the hosted Jest result normalizes raw suite and assertion timings for %s', (_label, value, expected) => {
   const report = { testResults: [{
     name: path.join(root, 'tests/unit/example.test.js'), status: 'passed',
     perfStats: { runtime: value },
