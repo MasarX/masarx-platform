@@ -526,7 +526,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
       )
     : null;
   const closedAtFormatted = isClosed
-    ? formatMobileV2StopClosedAt(stop.closeout?.closed_at, displayLocale, props.timeZone)
+    ? formatMobileV2StopClosedAt(stop.closeout?.closed_at, displayLocale, props.timeZone ?? null)
     : null;
   const closedAtLine = closedAtFormatted !== null
     ? strings.stop.closedAt.replace("{time}", () => closedAtFormatted)

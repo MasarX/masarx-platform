@@ -113,7 +113,7 @@ export function resolveMobileV2StopCloseoutReasonLabel(
 export function formatMobileV2StopClosedAt(
   closedAt: string | null | undefined,
   displayLocale: string,
-  timeZone?: string | null,
+  timeZone: string | null = null,
 ): string | null {
   const trimmed = asString(closedAt);
   if (trimmed === null) return null;
