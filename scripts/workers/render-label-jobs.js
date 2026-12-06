@@ -3,7 +3,8 @@
 // Usage: ENV_FILE=config/env/.env.cloud node scripts/workers/render-label-jobs.js [--limit 5]
 
 const { PDFDocument, rgb, StandardFonts, degrees } = require('pdf-lib');
-const fontkit = require('@pdf-lib/fontkit');
+const { create } = require('fontkit');
+const { createPdfFontkit } = require('../../supabase/functions/_shared/pdf-fontkit.mjs');
 const { createClient } = require('@supabase/supabase-js');
 const { Client } = require('pg');
 const bwipjs = require('bwip-js');
@@ -277,7 +278,7 @@ const renderTemplate = async (payload, snapshot, jobOrgId, sharedAssetCache) => 
 
   const ensureFontkitRegistered = () => {
     if (fontkitRegistered) return;
-    pdfDoc.registerFontkit(fontkit);
+    pdfDoc.registerFontkit(createPdfFontkit(create));
     fontkitRegistered = true;
   };
 

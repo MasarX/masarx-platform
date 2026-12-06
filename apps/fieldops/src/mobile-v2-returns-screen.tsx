@@ -54,7 +54,7 @@ export interface MobileV2ReturnsScreenProps {
   readonly returningStopId?: string | null;
   /** Amount of cash collected today (raw number). Currency-agnostic. */
   readonly codCollected: number;
-  /** ISO currency code, defaults to "SAR". Resolved upstream via policy. */
+  /** Recorded ISO currency code, if present. */
   readonly currency?: string;
   readonly onMarkReturned: (stopId: string) => void;
   readonly onScanPress?: () => void;
@@ -423,7 +423,7 @@ export function MobileV2ReturnsScreen(
           onPress={props.onCashDropPress}
           accessibilityLabel="Open cash drop"
         >
-          Cash drop · {formatMobileV2CurrencyCompact(props.codCollected, props.currency ?? "SAR")}
+          Cash drop · {formatMobileV2CurrencyCompact(props.codCollected, props.currency)}
         </FxButton>
       </ScrollView>
     </View>

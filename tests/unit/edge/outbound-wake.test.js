@@ -13,6 +13,45 @@ test('deploys the relay without JWT verification and keeps api-caller JWT-protec
   expect(withJwt.some(entry => entry.name === 'api-caller')).toBe(true);
 });
 
+describe('post-commit Edge RPC wake', () => {
+  const rpc = baseUrl + '/rest/v1/rpc/fixture';
+
+  test.each([
+    ['successful producer RPC', rpc, 200, false, '1', true],
+    ['missing reservation', rpc, 200, false, null, false],
+    ['failed RPC', rpc, 400, false, '1', false],
+    ['redirected RPC', rpc, 200, true, '1', false],
+    ['storage response', baseUrl + '/storage/v1/object/fixture', 200, false, '1', false],
+    ['other origin', 'https://other.example.test/rest/v1/rpc/fixture', 200, false, '1', false],
+  ])('signals only from a trusted committed producer response (%s)', async (_name, url, status, redirected, hint, signal) => {
+    const { createInlineWakeRpcFetch } = await import(pathToFileURL(path.resolve(
+      __dirname, '../../../supabase/functions/_shared/inline-outbound-wake.mjs'
+    )).href);
+    const rpcResponse = Response.json({ status: 'settled' }, {
+      status, headers: hint ? { 'x-masarx-inline-outbound-wake': hint } : {},
+    });
+    Object.defineProperties(rpcResponse, { url: { value: url }, redirected: { value: redirected } });
+    const fetchImpl = jest.fn().mockResolvedValueOnce(rpcResponse).mockResolvedValueOnce(new Response(null, { status: 202 }));
+    const fetchRpc = createInlineWakeRpcFetch(baseUrl, 'fixture-service', fetchImpl);
+    const init = { method: 'POST', headers: { authorization: `Bearer ${dbJwt}` }, body: '{}' };
+
+    const result = await fetchRpc(rpc, init);
+
+    expect(result).toBe(rpcResponse);
+    expect(await result.json()).toEqual({ status: 'settled' });
+    expect(fetchImpl.mock.calls[0]).toEqual([rpc, init]);
+    expect(fetchImpl).toHaveBeenCalledTimes(signal ? 2 : 1);
+    if (signal) {
+      expect(fetchImpl.mock.calls[1]).toEqual([
+        baseUrl + '/functions/v1/outbound-wake?inline=1',
+        expect.objectContaining({
+          method: 'POST', redirect: 'error', body: '{}', headers: { 'content-type': 'application/json' },
+        }),
+      ]);
+    }
+  });
+});
+
 describe('outbound wake relay', () => {
   let createOutboundWakeHandler;
 
@@ -119,6 +158,68 @@ describe('outbound wake relay', () => {
     await Promise.all(tasks);
     expect(tasks).toHaveLength(2);
     expect(fetchImpl).toHaveBeenCalledTimes(admitted ? 4 : 2);
+  });
+
+  test.each([true, false])('an ingress cron tick invokes the leased worker only when due = %s', async (due) => {
+    const { default: ingress } = await import(pathToFileURL(path.resolve(
+      __dirname, '../../../tooling/apps/api-ingress-worker/src/index.mjs'
+    )).href);
+    const fetchImpl = jest.fn()
+      .mockResolvedValueOnce(Response.json(due))
+      .mockResolvedValueOnce(new Response());
+    const { handler, tasks } = setup(fetchImpl);
+    const scheduledFetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) =>
+      handler(new Request(url, init))
+    );
+    try {
+      await ingress.scheduled({}, { UPSTREAM_ORIGIN: baseUrl });
+      await Promise.all(tasks);
+      expect(scheduledFetch).toHaveBeenCalledTimes(1);
+      expect(scheduledFetch).toHaveBeenCalledWith(
+        new URL(baseUrl + '/functions/v1/outbound-wake'),
+        expect.objectContaining({ method: 'POST', redirect: 'error', signal: expect.any(AbortSignal) })
+      );
+      expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+        baseUrl + '/rest/v1/rpc/try_start_outbound_wake_v1',
+        ...(due ? [baseUrl + '/functions/v1/api-caller'] : []),
+      ]);
+    } finally {
+      scheduledFetch.mockRestore();
+    }
+  });
+
+  test('spends one committed inline reservation and drains again at its coalescing deadline', async () => {
+    const fetchImpl = jest.fn()
+      .mockResolvedValueOnce(Response.json(2_000))
+      .mockResolvedValueOnce(Response.json({ summary: { claimed: 1 } }))
+      .mockResolvedValueOnce(Response.json(null))
+      .mockResolvedValueOnce(Response.json({ summary: { claimed: 0 } }));
+    const first = setup(fetchImpl);
+    const second = setup(fetchImpl);
+    const signal = () => new Request(baseUrl + '/functions/v1/outbound-wake?inline=1', {
+      method: 'POST', headers: { authorization: 'fixture-ignored' }, body: '{"batch":99}',
+    });
+
+    expect(first.handler(signal()).status).toBe(202);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(second.handler(signal()).status).toBe(202);
+    await Promise.all(second.tasks);
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+      baseUrl + '/rest/v1/rpc/try_start_inline_outbound_wake_v1',
+      baseUrl + '/functions/v1/api-caller',
+      baseUrl + '/rest/v1/rpc/try_start_inline_outbound_wake_v1',
+    ]);
+    await jest.advanceTimersByTimeAsync(1_999);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    await jest.advanceTimersByTimeAsync(1);
+    await Promise.all(first.tasks);
+    expect(fetchImpl.mock.calls[3]).toEqual([
+      baseUrl + '/functions/v1/api-caller',
+      expect.objectContaining({
+        method: 'POST', redirect: 'error', body: '{"batch":10}',
+        headers: { authorization: `Bearer ${dbJwt}`, 'content-type': 'application/json' },
+      }),
+    ]);
   });
 
   test('ignores non-POST requests without changing the response', async () => {

@@ -16,7 +16,6 @@ const intake = {
   LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT: `${devUrl}/status`,
   LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: `${devUrl}/documents`,
   LANDING_TRACKING_ENDPOINT: `${devUrl}/tracking`,
-  LANDING_CLIENTS_ENDPOINT: `${devUrl}/marketing-lead-intake/clients`,
 };
 
 // Expected <form> count per landing route; track/ also has the delivery-options form.
@@ -66,13 +65,24 @@ for (const env of ["dev", "stg", "prod"]) {
           assert.equal(html.includes('<meta name="robots" content="noindex, nofollow">'), expected);
           const forms = [...html.matchAll(/<form\b/g)];
           const notices = [...html.matchAll(
-            /<p id="(dev-form-notice-\d+)" class="dev-form-notice" data-i18n="dev_form_notice">([^<]+)<\/p>\s*<form\b[^>]*aria-describedby="\1"/g
+            /<div class="dev-form-wrap">\s*<p id="(dev-form-notice-\d+)" class="dev-form-notice" data-i18n="dev_form_notice">([^<]+)<\/p>\s*<form\b[^>]*aria-describedby="\1"[^>]*>[\s\S]*?<\/form>\s*<\/div>/g
           )];
           assert.equal(forms.length, formCounts[route]);
           assert.equal(notices.length, expected ? forms.length : 0);
+          assert.equal(html.includes("dev-form-wrap"), expected);
+          assert.equal(html.includes("dev-form-notice"), expected);
           assert.equal(html.includes("dev_form_notice"), expected);
           assert.ok(!html.includes("dev-form-disabled"));
           for (const [, , text] of notices) assert.equal(text, notice);
+
+          const stylesheet = html.match(/<link rel="stylesheet" href="\/(app\.[a-f0-9]{8}\.css)"/);
+          assert.ok(stylesheet, `Missing Landing stylesheet on /${prefix}${route}`);
+          const css = read(stylesheet[1]);
+          if (expected) {
+            assert.match(css, /\.dev-form-wrap:has\(\s*>\s*form\[hidden\]\s*\)\s*\{\s*display:\s*none\s*;?\s*\}/);
+          } else {
+            assert.doesNotMatch(css, /\.dev-form-wrap\b/);
+          }
         }
       }
       assert.equal(read("404.html").includes('<meta name="robots" content="noindex, nofollow">'), expected);

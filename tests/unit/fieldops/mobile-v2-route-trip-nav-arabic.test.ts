@@ -102,7 +102,6 @@ function routeProps(overrides: Partial<MobileV2RouteScreenProps>): MobileV2Route
     groupLabel: AR_STRINGS.taskViews.groupNone,
     filterCount: 2,
     dirty: true,
-    currency: "SAR",
     onSearchChange: noop,
     onOpenFilters: noop,
     onOpenGroup: noop,

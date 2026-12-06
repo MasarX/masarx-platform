@@ -34,7 +34,7 @@ import {
 import { useIdentity, useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import { getLookups, lookupRow, open_ops_session_v1, progress_workflow_run_until_wait_v1 } from '@/lib/api';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import type { ChipKind } from '@/components/Chip';
 import {
   listSavedViews,
@@ -49,7 +49,7 @@ import {
   type DurationFormatPolicy,
   type SavedView,
 } from './_review-queue/views';
-import { fill, useI18n } from '@/lib/i18n';
+import { fill, useI18n, type FmtList, type Translate } from '@/lib/i18n';
 
 type FilterId = 'mine' | 'queue' | 'all' | 'breach' | 'snoozed';
 type SortMode = 'sla_due' | 'priority' | 'created';
@@ -456,11 +456,11 @@ function auditPkId(row: AuditTableChangeRow): string | null {
   return typeof id === 'string' ? id : null;
 }
 
-function auditChangedKeys(row: AuditTableChangeRow): string {
+export function auditChangedKeys(row: AuditTableChangeRow, t: Translate, fmtList: FmtList): string {
   const before = recordOf(row.row_old) ?? {};
   const after = recordOf(row.row_new) ?? {};
   const keys = Array.from(new Set([...Object.keys(before), ...Object.keys(after)]));
-  return keys.length ? keys.slice(0, 4).join(', ') : 'row metadata';
+  return keys.length ? fmtList(keys.slice(0, 4)) : t('workflowReviewQueue.auditActivityPanel.rowMetadata');
 }
 
 function taskAuditCorrelationIds(task: Task, linkedRun: WorkflowRun | false | null | undefined): Set<string> {
@@ -557,7 +557,7 @@ function AuditActivityPanel({
   rows: AuditTableChangeRow[];
   taskEvents: TaskEventRow[];
 }) {
-  const { t } = useI18n();
+  const { t, fmtList } = useI18n();
   if (!canReadAuditLog && !canReadTaskEvents) {
     return (
       <div className="timeline" data-testid="wf-rq-audit-activity" style={{ padding: '0 14px 14px' }}>
@@ -616,7 +616,7 @@ function AuditActivityPanel({
           <div className="timeline__body">
             <div className="timeline__action">{`${auditActionLabel(row.op)} - ${auditSubjectLabel(row.table_name)}`}</div>
             <div className="timeline__detail mono">
-              {fill(t('workflowReviewQueue.auditActivityPanel.actorRecord'), { value: String(compactActivityReference(row.changed_by)), value2: String(compactActivityReference(auditPkId(row))), value3: String(auditChangedKeys(row)) })}
+              {fill(t('workflowReviewQueue.auditActivityPanel.actorRecord'), { value: String(compactActivityReference(row.changed_by)), value2: String(compactActivityReference(auditPkId(row))), value3: auditChangedKeys(row, t, fmtList) })}
             </div>
             {row.correlation_id ? <div className="timeline__detail mono">{t('workflowReviewQueue.auditActivityPanel.activityReferenceRecorded')}</div> : null}
           </div>
@@ -838,8 +838,10 @@ export function ReviewQueueModule() {
     }
   }, [filteredTasks, activeTaskId]);
 
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('focus', urlSource) ?? readUrlParam('task', urlSource);
   useEffect(() => {
-    const focus = readUrlParam('focus') ?? readUrlParam('task');
+    const focus = focusParam;
     if (!focus) return;
     if (focusedTaskParamRef.current === focus) return;
     const match = allTasks.find((task) => task.id === focus || task.task_id === focus);
@@ -849,7 +851,7 @@ export function ReviewQueueModule() {
     setSearch('');
     setActiveFilter('all');
     setActiveTaskId(match.id);
-  }, [allTasks, activeTaskId]);
+  }, [focusParam, allTasks, activeTaskId]);
 
   const activeTask = useMemo(
     () => filteredTasks.find((taskRow) => taskRow.id === activeTaskId) || null,

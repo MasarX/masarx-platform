@@ -46,8 +46,8 @@ test.describe("FieldOps mobile accessibility", () => {
 
   test("every tab surfaces an accessible name", async ({ page }) => {
     const tabs = page.getByRole("tab");
+    await expect(tabs.nth(5), "Bottom tab bar should expose at least 6 role=tab nodes").toBeAttached();
     const count = await tabs.count();
-    expect(count, "Bottom tab bar should expose at least 6 role=tab nodes").toBeGreaterThanOrEqual(6);
     for (let index = 0; index < count; index += 1) {
       const tab = tabs.nth(index);
       const name = await tab.getAttribute("aria-label");

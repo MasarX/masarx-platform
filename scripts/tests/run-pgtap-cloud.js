@@ -77,10 +77,10 @@ function resolveNodeFileDbReadyTimeoutSeconds(env = process.env) {
 }
 
 const repoRoot = path.resolve(__dirname, '..', '..');
-const testsDir = path.join(repoRoot, 'supabase', 'tests', 'pgtap');
+const defaultTestsDir = path.join(repoRoot, 'supabase', 'tests', 'pgtap');
 
-if (!fs.existsSync(testsDir)) {
-  console.error(`[pgTAP] Tests directory not found: ${testsDir}`);
+if (!fs.existsSync(defaultTestsDir)) {
+  console.error(`[pgTAP] Tests directory not found: ${defaultTestsDir}`);
   process.exit(1);
 }
 
@@ -1031,7 +1031,7 @@ async function main() {
   return runSuite(dbCandidates);
 }
 
-async function runSuite(dbCandidates, fullLocal = false, env = process.env, reporter) {
+async function runSuite(dbCandidates, fullLocal = false, env = process.env, reporter, testsDir = defaultTestsDir) {
   if (dbCandidates.length === 0) {
     console.error('[pgTAP] Missing DATABASE_URL/DATABASE_URL_DIRECT/DATABASE_URL_POOLER. Configure a verified, isolated test database.');
     exitRunner(1);

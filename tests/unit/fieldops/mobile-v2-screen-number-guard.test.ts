@@ -25,7 +25,9 @@
 // - URL templates with a scheme and whitespace-free literals. The guard
 //   traces through encodeURIComponent and counts text= and body= values.
 // - Non-decimal numeric radix encodings, Intl resolvedOptions, discarded
-//   Intl format results and Intl formatToParts in explicitly string-free returns.
+//   Intl format results, Intl formatToParts in explicitly string-free returns
+//   or parsed only into numbers, and local Intl formatters whose every use
+//   is machine-only.
 // - Arguments to console methods, log[A-Z]\w* calls and *Breadcrumb calls.
 // - The English-only catalog and the numeral-policy formatter itself.
 // A syntax scan adds bare length counts. On main, the Today screen alone
@@ -55,6 +57,8 @@ const COLLECTION_KEY_METHOD = /^(?:get|set|has|delete|add)$/;
 const NUMBER_TO_TEXT = /^(?:toString|toFixed|toPrecision)$/;
 const LOCALE_TEXT = /^toLocale(?:Date|Time)?String$/;
 const DATE_TEXT = /^(?:toString|toDateString|toTimeString|toUTCString)$/;
+const NUMERIC_PARSE = /^(?:Number|parseInt|parseFloat)$/;
+const PARTS_LOOKUP = /^(?:find|at|trim)$/;
 const COMPARISON = new Set<ts.SyntaxKind>([
   ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken,
   ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.LessThanToken, ts.SyntaxKind.GreaterThanToken,
@@ -87,7 +91,6 @@ const PENDING: Readonly<Record<string, { readonly max: number; readonly item: st
   "src/mobile-format-duration.ts": { max: 7, item: "#1191 relative duration text" },
   "src/mobile-lookup-labels.ts": { max: 1, item: "#1191 numeric lookup labels" },
   "src/mobile-outbox-aging.ts": { max: 6, item: "#1191 outbox banners and relative ages" },
-  "src/mobile-push-batching.ts": { max: 1, item: "#1191 push digest title" },
   "src/mobile-shell-surface-helpers.ts": { max: 5, item: "#1191 money, value, ETA and priority labels" },
   "src/mobile-ui-event-log.ts": { max: 1, item: "guard limit: machine event type returned by exported firstMobileUiEventType (#1850)" },
   "src/mobile-v2-connectivity.ts": { max: 1, item: "#1191 cash drop outbox amount label" },
@@ -97,14 +100,15 @@ const PENDING: Readonly<Record<string, { readonly max: number; readonly item: st
   "src/mobile-v2-ops-helpers.ts": { max: 3, item: "#1191 distance and speed labels" },
   "src/mobile-v2-reschedule-policy.ts": { max: 2, item: "#1191 reschedule labels" },
   "src/mobile-v2-route-map-location.ts": { max: 9, item: "#1758 route stop sequences, coordinates and accuracy" },
-  "src/mobile-v2-rpc-hooks.ts": { max: 7, item: "#1191 SLA time and scan-out labels" },
+  "src/mobile-v2-rpc-hooks.ts": { max: 5, item: "#1191 scan-out labels" },
   "src/mobile-v2-tasks-types.ts": { max: 2, item: "#1191 task meta counts" },
   "src/mobile-wallet.ts": { max: 1, item: "#1806 wallet balance amounts shown at App.tsx:8670-8673" },
-  "src/mobile-v2-preview-screen.tsx": { max: 53, item: "#1760 header subtitles (25), #1191 English toasts, cards, outbox lines, handoff quantity, cleaning cadence and earnings statement (24), #1653 clock (4)" },
+  "src/mobile-v2-preview-screen.tsx": { max: 52, item: "#1760 header subtitles (24), #1191 English toasts, cards, outbox lines, handoff quantity, cleaning cadence and earnings statement (24), #1653 clock (4)" },
   "src/mobile-v2-stop-screen.tsx": { max: 1, item: "#1758 action readback count, pinned in Latin by a trunk test" },
   "src/mobile-status-announcement.tsx": { max: 1, item: "#1191 iOS status text assembled from numeric children" },
-  "src/mobile-v2-cash-drop-screen.tsx": { max: 7, item: "#1191 English-only screen (6), #1653 device-locale time (1)" },
+  "src/mobile-v2-cash-drop-screen.tsx": { max: 1, item: "#1653 device-locale time" },
   "src/mobile-v2-loader-today-screen.tsx": { max: 8, item: "#1191 English-only screen" },
+  "src/mobile-v2-settlements-screen.tsx": { max: 2, item: "#1191 English-only screen (1), #1653 device-locale time (1)" },
   "src/mobile-v2-wallet-screen.tsx": { max: 4, item: "#1191 English-only screen (3), #1653 device-locale date (1)" },
   "src/mobile-v2-sheet-damage-hold.tsx": { max: 1, item: "#1653 device-locale time" },
   "src/mobile-v2-sheet-incident.tsx": { max: 1, item: "#1653 device-locale time" },
@@ -432,20 +436,67 @@ function hasNoStringPart(checker: ts.TypeChecker, typeNode: ts.TypeNode): boolea
   return visit(checker.getTypeFromTypeNode(typeNode));
 }
 
-function isMachineIntl(checker: ts.TypeChecker, formatter: ts.Node): boolean {
-  while (ts.isParenthesizedExpression(formatter.parent)) formatter = formatter.parent;
-  const access = formatter.parent;
-  if (!ts.isPropertyAccessExpression(access) || access.expression !== formatter
-    || !ts.isCallExpression(access.parent) || access.parent.expression !== access) return false;
-  if (access.name.text === "resolvedOptions") return true;
-  if (access.name.text === "format") {
-    let result: ts.Node = access.parent;
-    while (ts.isParenthesizedExpression(result.parent)) result = result.parent;
-    return ts.isExpressionStatement(result.parent);
+function isMachinePartsResult(checker: ts.TypeChecker, node: ts.Node, depth = 0): boolean {
+  let child: ts.Node = node;
+  let parent = node.parent;
+  for (;;) {
+    if (ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent) || ts.isAsExpression(parent)
+      || (ts.isElementAccessExpression(parent) && parent.expression === child)
+      || (ts.isConditionalExpression(parent) && parent.condition !== child)) {
+      [child, parent] = [parent, parent.parent];
+      continue;
+    }
+    if (ts.isPropertyAccessExpression(parent) && parent.expression === child) {
+      if (ts.isCallExpression(parent.parent) && parent.parent.expression === parent) {
+        if (!PARTS_LOOKUP.test(parent.name.text)) return false;
+        [child, parent] = [parent.parent, parent.parent.parent];
+        continue;
+      }
+      if (parent.name.text !== "value") return false;
+      [child, parent] = [parent, parent.parent];
+      continue;
+    }
+    break;
   }
-  if (access.name.text !== "formatToParts") return false;
-  const type = ts.findAncestor(access.parent, ts.isFunctionLike)?.type;
-  return type !== undefined && hasNoStringPart(checker, type);
+  if (ts.isIfStatement(parent) && parent.expression === child) return true;
+  if (ts.isConditionalExpression(parent) && parent.condition === child) return true;
+  if (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) return true;
+  if (ts.isBinaryExpression(parent) && COMPARISON.has(parent.operatorToken.kind)) return true;
+  if (ts.isCallExpression(parent) && ts.isIdentifier(parent.expression)
+    && NUMERIC_PARSE.test(parent.expression.text) && parent.arguments[0] === child) return true;
+  if (depth < TRACE_LIMIT && ts.isVariableDeclaration(parent) && parent.initializer === child && ts.isIdentifier(parent.name)) {
+    const uses = references(checker, parent.name);
+    return uses.length > 0 && uses.every((use) => isMachinePartsResult(checker, use, depth + 1));
+  }
+  return false;
+}
+
+function isMachineIntl(checker: ts.TypeChecker, formatter: ts.Node, depth = 0): boolean {
+  let current: ts.Node = formatter;
+  while (ts.isParenthesizedExpression(current.parent)) current = current.parent;
+  const access = current.parent;
+  if (ts.isPropertyAccessExpression(access) && access.expression === current
+    && ts.isCallExpression(access.parent) && access.parent.expression === access) {
+    if (access.name.text === "resolvedOptions") return true;
+    if (access.name.text === "format") {
+      let result: ts.Node = access.parent;
+      while (ts.isParenthesizedExpression(result.parent)) result = result.parent;
+      return ts.isExpressionStatement(result.parent);
+    }
+    if (access.name.text !== "formatToParts") return false;
+    const type = ts.findAncestor(access.parent, ts.isFunctionLike)?.type;
+    return (type !== undefined && hasNoStringPart(checker, type)) || isMachinePartsResult(checker, access.parent, depth);
+  }
+  if (depth >= TRACE_LIMIT) return false;
+  let child: ts.Node = current;
+  let parent = current.parent;
+  while (ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent) || ts.isAsExpression(parent)
+    || (ts.isConditionalExpression(parent) && parent.condition !== child)) {
+    [child, parent] = [parent, parent.parent];
+  }
+  if (!ts.isVariableDeclaration(parent) || parent.initializer !== child || !ts.isIdentifier(parent.name)) return false;
+  const uses = references(checker, parent.name);
+  return uses.length > 0 && uses.every((use) => isMachineIntl(checker, use, depth + 1));
 }
 
 // A file reads the display locale through a theme hook, a `locale` property or a destructured `locale`.
@@ -582,6 +633,8 @@ const FAILING = [
   "share(`at ${props.done}`);",
   TWO_NUMBER_LABEL,
   "<Text>{`total: ${props.done} stops`}</Text>;",
+  'const cachedFormat = new Intl.DateTimeFormat("en"); share(cachedFormat.format(0));',
+  'const cachedParts = props.done > 0 ? null : new Intl.DateTimeFormat("en"); const badPart = cachedParts?.formatToParts(0).find((p) => p.type === "hour"); share(badPart?.value ?? "");',
 ];
 const PASSING = [
   "<Text>{format(props.done)}</Text>;",
@@ -634,6 +687,7 @@ const PASSING = [
   'declare function logDebugFailure(label: string, message: string, namespace: string): void; logDebugFailure("x", `${props.left ?? "?"}`, "ns");',
   "console.info(`${props.done} stops`);",
   "declare function addBreadcrumb(message: string): void; addBreadcrumb(`${props.done} stops`);",
+  'const hourClock = props.done > 0 ? null : new Intl.DateTimeFormat("en", { hour: "numeric" }); const hourPart = hourClock?.formatToParts(0).find((p) => p.type === "hour"); const localHour = hourPart ? Number(hourPart.value) : null;',
 ];
 const FIXTURES: Readonly<Record<string, string>> = {
   [`${FIXTURE_DIR}/failing.tsx`]: FIXTURE_HEADER + FAILING.join("\n"),

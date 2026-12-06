@@ -121,6 +121,7 @@ test('gates all production apply blocks and stops on command failure', () => {
   expect(applyBlocks).toHaveLength(3);
   for (const lines of applyBlocks) {
     expect(lines[0]).toBe('set -euo pipefail');
+    expect(lines[1]).toBe('set +x');
     for (const [index, line] of lines.entries()) {
       if (line === '(') expect(lines[index + 1].trim()).toBe('set -euo pipefail');
     }
@@ -149,15 +150,17 @@ test('checks the exact commit and a clean checkout before each apply block', () 
 
 test('checks credential files and reads their values before exporting them', () => {
   const scopes = applyBlocks.flatMap(lines => lines.join('\n').split(/\n\(\n/).slice(1));
-  expect(scopes).toHaveLength(4);
+  expect(scopes).toHaveLength(5);
   for (const [index, scope] of scopes.entries()) {
     const names = [
       ['SUPABASE_ACCESS_TOKEN', 'SUPABASE_DB_PASSWORD'],
       ['SUPABASE_ACCESS_TOKEN', 'SUPABASE_DB_PASSWORD'],
+      ['SUPABASE_ACCESS_TOKEN'],
       ['VERCEL_TOKEN'],
       ['CLOUDFLARE_API_TOKEN'],
     ][index];
     const lines = scope.split('\n').map(line => line.trim());
+    expect(lines[1]).toBe('set +x');
     expect(lines.slice(2, 5 + names.length)).toEqual([
       `[[ ${names.map(name => `-s "$${name}_FILE"`).join(' && ')} ]]`,
       ...names.map(name => `${name}=$(< "$${name}_FILE")`),
@@ -166,6 +169,21 @@ test('checks credential files and reads their values before exporting them', () 
     ]);
     expect(lines.findIndex(line => providerCommand.test(line))).toBeGreaterThan(4 + names.length);
   }
+});
+
+test('deploys the verified frozen Edge artifact to production inside the Supabase token scope', () => {
+  const edgeBlocks = applyBlocks.filter(lines => lines.some(line => line.includes('deploy-frozen-edge.cjs')));
+  expect(edgeBlocks).toHaveLength(1);
+  const scopes = edgeBlocks[0].join('\n').split(/\n\(\n/).slice(1);
+  const edgeScope = scopes.find(scope => scope.includes('deploy-frozen-edge.cjs'));
+  expect(edgeScope).toBeDefined();
+  expect(edgeScope.split('\n').slice(5, 10)).toEqual([
+    '  export SUPABASE_ACCESS_TOKEN',
+    '  node scripts/edge/deploy-frozen-edge.cjs --env prod ' + '\\',
+    '    --workdir "$EDGE_FROZEN_WORKDIR" --manifest-digest "$EDGE_MANIFEST_SHA256" ' + '\\',
+    '    --project-ref "$SUPABASE_PROJECT_REF" --supabase-cli "$SUPABASE_CLI"',
+    ')',
+  ]);
 });
 
 const source = readFileSync(resolve(__dirname, '../../../.github/workflows/production-preflight.yml'), 'utf8');

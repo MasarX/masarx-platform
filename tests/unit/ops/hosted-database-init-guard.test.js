@@ -7,6 +7,7 @@ const database = { role: 'database', image: 'supabase/postgres', digest: `sha256
 
 test.each([
   ['the hosted from-zero build', { ...hosted, GITHUB_JOB: 'database-build' }, true],
+  ['the hosted replay benchmark build', { ...hosted, GITHUB_JOB: 'database-replay-build' }, true],
   ['a hosted pgTAP shard', { ...hosted, GITHUB_JOB: 'database-pgtap', PGTAP_SHARD: '2/6' }, true],
   ['an unrelated hosted job', { ...hosted, GITHUB_JOB: 'lint' }, false],
   ['a build without the hosted runner marker', { GITHUB_ACTIONS: 'true', GITHUB_JOB: 'database-build' }, false],

@@ -413,7 +413,7 @@ export function ConfigModule() {
           // HARDCODING) + §4 (SSOT).
           allowedScopes={selected.scopes ?? canonicalScopeOrder}
           defaultScopeType={requestedScope?.scopeType as ScopeType | undefined}
-          initialValue={resolution?.value}
+          initialValue={resolution?.value_redacted ? undefined : resolution?.value}
           canAutoApply={!selected.approval_required}
           onClose={() => modal.close()}
           onSubmit={async ({ scopeType, value, justification, dryRun }) => {
@@ -585,7 +585,7 @@ export function ConfigModule() {
               <div className="card">
                 <div className="eyebrow">{t('platformConfig.configModule.setting')}</div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px', flexWrap: 'wrap' }}>
-                  <span
+                  <h2
                     style={{
                       fontFamily: 'var(--font-display)',
                       fontWeight: 600,
@@ -594,7 +594,7 @@ export function ConfigModule() {
                     }}
                   >
                     {selected.category}
-                  </span>
+                  </h2>
                   <span className="chip chip--xs mono" title={t('platformConfig.configModule.schemaIdServerSide')}>{selected.schema_id}</span>
                   {selected.approval_required ? (
                     <span className="chip chip--info chip--xs">{t('platformConfig.configModule.approvalRequired')}</span>
@@ -651,16 +651,16 @@ export function ConfigModule() {
                     {fill(t('platformConfig.configModule.overrideReplaces'), { resolved_from: String(resolution.resolved_from), override_of: String(resolution.override_of) })}
                   </div>
                 ) : null}
-                <h4 className="eyebrow" style={{ marginTop: '12px' }}>
+                <h3 className="eyebrow" style={{ marginTop: '12px' }}>
                   {t('platformConfig.configModule.resolvedValue')}
-                </h4>
+                </h3>
                 <ResolvedValuePanel value={resolution.value} />
               </div>
 
-              <div className="eyebrow">{t('platformConfig.configModule.scopeLadder')}</div>
+              <h2 className="eyebrow">{t('platformConfig.configModule.scopeLadder')}</h2>
               <LadderViz resolution={resolution} />
 
-              <div className="eyebrow">{t('platformConfig.configModule.relatedWorkflows')}</div>
+              <h2 className="eyebrow">{t('platformConfig.configModule.relatedWorkflows')}</h2>
               <div className="card mono" style={{ fontSize: '11px' }}>
                 {fill(t('platformConfig.configModule.resolvesAtTheScope'), { value: String(humanizeToken(selected.category, 'Selected policy')), resolved_from: String(resolution.resolved_from) })}
               </div>

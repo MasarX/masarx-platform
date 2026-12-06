@@ -69,8 +69,12 @@ test.describe("console super admin read registry readiness", () => {
       }
 
       await expectSignedIn(page, superAdmin.email, superAdmin.scope_type);
-      const capabilitiesBadge = page.getByTestId("ui-context-strip-capabilities");
+      const accountMenu = page.getByTestId("console-app-shell-account-menu");
+      await page.getByTestId("console-app-shell-account-open").click();
+      const capabilitiesBadge = accountMenu.getByTestId("ui-context-strip-capabilities");
       await expect(capabilitiesBadge).toContainText("*");
+      await page.keyboard.press("Escape");
+      await expect(accountMenu).toHaveCount(0);
       await assertSingleAppShellSidebar(page, "console");
       await waitForAppShellHydrated(page, "console");
       await assertNoAppErrorReload(page);

@@ -21,7 +21,7 @@ import { formatUiError, UiMessageError } from "./utils";
 import { isTimeoutError, resolveUiRpcTimeoutMs, withTimeout } from "./promise-timeout";
 import { useUnsavedChangesGuard } from "./use-unsaved-changes";
 import { resolveBaseOrigin, resolveSafeHref } from "./url-guard";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, joinUiFields } from "./i18n";
 
 type ManifestTranslator = ReturnType<typeof createUiTranslator>;
 const plannedTimestamp = z.iso.datetime({ offset: true });
@@ -108,7 +108,7 @@ async function fetchManifestOptions(resource: "branches" | "shipments", key: str
     if (!value) return [];
     const labels = labelKeys.map((field) => typeof item[field] === "string" ? String(item[field]).trim() : "")
       .filter((label) => label && label !== value);
-    return [{ value, label: [...new Set(labels)].join(" | ") || formatReferenceValue(value) }];
+    return [{ value, label: joinUiFields([...new Set(labels)], " | ") || formatReferenceValue(value) }];
   });
 }
 

@@ -13,29 +13,30 @@ const saltBytes = 16;
 const headerBytes = saltBytes + 12;
 const tagBytes = 16;
 
-function receiptCipher(surface, token, env, header, create) {
-  if (!token) throw new Error('Missing deployment credential');
-  const key = scryptSync(token, header.subarray(0, saltBytes), 32);
-  return create('aes-256-gcm', key, header.subarray(saltBytes))
-    .setAAD(Buffer.from(`dev-health:${surface}:${env.GITHUB_RUN_ID}:${env.GITHUB_RUN_ATTEMPT}`));
+function receiptCipher(surface, secret, env, header, create) {
+  if (!secret) throw new Error('Missing receipt secret');
+  const context = Buffer.from(`dev-health:${surface}:${env.GITHUB_RUN_ID}:${env.GITHUB_RUN_ATTEMPT}`);
+  const salt = Buffer.concat([header.subarray(0, saltBytes), context]);
+  const key = scryptSync(secret, salt, 32);
+  return create('aes-256-gcm', key, header.subarray(saltBytes)).setAAD(context);
 }
 
-function recordPublication(surface, publication, token, env = process.env) {
+function recordPublication(surface, publication, secret, env = process.env) {
   const header = randomBytes(headerBytes);
-  const cipher = receiptCipher(surface, token, env, header, createCipheriv);
+  const cipher = receiptCipher(surface, secret, env, header, createCipheriv);
   const data = Buffer.concat([cipher.update(JSON.stringify(publication)), cipher.final()]);
   const sealed = Buffer.concat([header, cipher.getAuthTag(), data]).toString('base64url');
   // Actions logs step inputs. Only authenticated ciphertext leaves the publishing job.
   appendFileSync(env.GITHUB_OUTPUT, `publication=${env.GITHUB_RUN_ATTEMPT}.${sealed}\n`);
 }
 
-function readPublication(surface, receipt, token, env) {
+function readPublication(surface, receipt, secret, env) {
   const [attempt, sealed] = receipt.split('.');
   // A failed-job rerun can inherit outputs from jobs that did not run in this attempt.
   if (attempt !== env.GITHUB_RUN_ATTEMPT) return null;
   const data = Buffer.from(sealed, 'base64url');
   const ciphertextOffset = headerBytes + tagBytes;
-  const decipher = receiptCipher(surface, token, env, data.subarray(0, headerBytes), createDecipheriv)
+  const decipher = receiptCipher(surface, secret, env, data.subarray(0, headerBytes), createDecipheriv)
     .setAuthTag(data.subarray(headerBytes, ciphertextOffset));
   return JSON.parse(Buffer.concat([decipher.update(data.subarray(ciphertextOffset)), decipher.final()]));
 }
@@ -87,10 +88,10 @@ function workerApi(name, account, token, request = fetch) {
   if (!/^[a-z0-9-]+$/.test(name) || !/^[a-f0-9]{32}$/.test(account) || !token) {
     throw new Error('Invalid Worker deployment configuration');
   }
-  return async (path, payload) => {
+  return async (path, payload, method = payload === undefined ? 'GET' : 'POST') => {
     try {
       const response = await request(`${cloudflareApi}/accounts/${account}/workers/scripts/${name}${path}`, {
-        method: payload ? 'POST' : 'GET',
+        method,
         redirect: 'error',
         signal: AbortSignal.timeout(10_000),
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -117,28 +118,90 @@ async function activeWorkerVersion(cf) {
   throw new Error('Expected one active Worker version');
 }
 
-async function restoreWorker({ previous, candidate, tag }, cf) {
+function isWorkerId(value) {
+  return typeof value === 'string' && workerVersion.test(value);
+}
+
+async function readWorkerDeploymentVersion(cf, deploymentId) {
+  if (!isWorkerId(deploymentId)) return null;
+  const deployment = await cf('/deployments/' + deploymentId);
+  const versions = deployment?.versions;
+  const version = versions?.[0];
+  if (deployment?.id !== deploymentId || !Array.isArray(versions) || versions.length !== 1 ||
+      version?.percentage !== 100 || !isWorkerId(version.version_id)) return null;
+  return version.version_id;
+}
+
+async function workerCrons(cf) {
+  const { schedules } = await cf('/schedules');
+  if (!Array.isArray(schedules) || schedules.some(schedule => typeof schedule?.cron !== 'string' || !schedule.cron.trim())) {
+    throw new Error('Invalid Worker cron schedules');
+  }
+  return schedules.map(({ cron }) => cron).sort();
+}
+
+async function checkIngressSchedules({ candidate, expectedCrons }, cf) {
+  if (!workerVersion.test(candidate) || !expectedCrons?.length) {
+    throw new HealthCheckFailure('missing-ingress-schedule-evidence');
+  }
+  let active;
+  let crons;
+  try {
+    active = await activeWorkerVersion(cf);
+    crons = await workerCrons(cf);
+  } catch {
+    throw new HealthCheckFailure('ingress-schedule-readback-failed');
+  }
+  if (active !== candidate) throw new HealthCheckFailure('ingress-version-mismatch');
+  if (JSON.stringify(crons) !== JSON.stringify(expectedCrons)) {
+    throw new HealthCheckFailure('ingress-schedule-mismatch');
+  }
+}
+
+async function restoreWorker({ previous, candidate, tag, previousCrons }, cf) {
   const active = await activeWorkerVersion(cf);
-  if (active === previous) return 'unchanged';
-  const matches = active && (candidate
-    ? active === candidate
-    : tag && (await cf(`/versions/${active}`)).annotations?.['workers/tag'] === tag);
-  if (!matches) throw new Error('Active Worker version changed or was not recorded');
+  if (active !== previous) {
+    const matches = active && (candidate
+      ? active === candidate
+      : tag && (await cf(`/versions/${active}`)).annotations?.['workers/tag'] === tag);
+    if (!matches) throw new Error('Active Worker version changed or was not recorded');
+  }
+
+  // Cron schedules belong to the script and do not follow version rollbacks.
+  let schedulesRestored = false;
+  if (active && previousCrons && JSON.stringify(await workerCrons(cf)) !== JSON.stringify(previousCrons)) {
+    await cf('/schedules', previousCrons.map(cron => ({ cron })), 'PUT');
+    if (JSON.stringify(await workerCrons(cf)) !== JSON.stringify(previousCrons)) {
+      throw new Error('Could not confirm the restored Worker cron schedules');
+    }
+    schedulesRestored = true;
+  }
+  if (active === previous) return schedulesRestored ? 'restored' : 'unchanged';
   if (!workerVersion.test(previous)) throw new Error('No previous Worker version to restore');
-  await cf('/deployments', { strategy: 'percentage', versions: [{ version_id: previous, percentage: 100 }] });
-  if (await activeWorkerVersion(cf) !== previous) throw new Error('Could not confirm the restored Worker version');
+  const deployment = await cf('/deployments', {
+    strategy: 'percentage', versions: [{ version_id: previous, percentage: 100 }],
+  });
+  if (await readWorkerDeploymentVersion(cf, deployment?.id) !== previous) {
+    throw new Error('Could not confirm the restored Worker version');
+  }
   return 'restored';
 }
 
 async function publishIngress(env) {
   const config = 'tooling/apps/api-ingress-worker/deploy.json';
-  const { name } = JSON.parse(readFileSync(config, 'utf8'));
+  const { name, triggers } = JSON.parse(readFileSync(config, 'utf8'));
+  const expectedCrons = [...triggers.crons].sort();
   if (!name.endsWith('-dev')) throw new Error('Expected dev ingress Worker');
   const token = env.CLOUDFLARE_API_TOKEN;
-  const previous = await activeWorkerVersion(workerApi(name, env.CLOUDFLARE_ACCOUNT_ID, token));
-  recordPublication('ingress', { name, previous }, token);
+  const cf = workerApi(name, env.CLOUDFLARE_ACCOUNT_ID, token);
+  const previous = await activeWorkerVersion(cf);
+  const previousCrons = previous ? await workerCrons(cf) : [];
+  // Wrangler emits the deploy record after attaching triggers. The tag covers a partial publish.
+  const tag = `dev-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`;
+  const publication = { name, previous, previousCrons, tag };
+  recordPublication('ingress', publication, token, env);
   const output = join(env.RUNNER_TEMP, 'ingress-deploy.ndjson');
-  const deploy = spawnSync('tooling/apps/deploy/node_modules/.bin/wrangler', ['deploy', '--config', config], {
+  const deploy = spawnSync('tooling/apps/deploy/node_modules/.bin/wrangler', ['deploy', '--config', config, '--tag', tag], {
     env: { ...env, WRANGLER_OUTPUT_FILE_PATH: output },
     stdio: 'ignore',
     timeout: 45_000,
@@ -148,7 +211,9 @@ async function publishIngress(env) {
     .map(line => JSON.parse(line)).find(entry => entry.type === 'deploy' && entry.worker_name === name);
   const origin = record?.targets?.find(target => /^https:\/\/[a-z0-9.-]+\.workers\.dev$/.test(target));
   if (workerVersion.test(record?.version_id)) {
-    recordPublication('ingress', { name, previous, candidate: record.version_id, origin, path: '/healthz' }, token);
+    recordPublication('ingress', {
+      ...publication, candidate: record.version_id, origin, path: '/healthz', expectedCrons,
+    }, token, env);
   }
   if (deploy.status !== 0 || !origin || !workerVersion.test(record?.version_id)) {
     throw new Error('Dev ingress publication failed');
@@ -168,7 +233,7 @@ async function runHealth(env = process.env, log = console) {
     'console-v2': [workers['console-v2'][0], publication => restoreWorker(publication, workerApi(publication.name, workers['console-v2'][1], workers['console-v2'][0]))],
     landing: [cloudflare],
     ingress: [cloudflare, publication => restoreWorker(publication, workerApi(publication.name, workers.ingress[1], cloudflare))],
-    database: [env.SUPABASE_ACCESS_TOKEN],
+    database: [env.DEV_CONSOLE_HEALTH_BYPASS],
   };
   const deployFailed = env.DEPLOY_FAILED === 'true';
   let failed = deployFailed;
@@ -188,6 +253,10 @@ async function runHealth(env = process.env, log = console) {
     rollback.push({ surface, publication, restore });
     if (deployFailed) return;
     try {
+      if (surface === 'ingress') {
+        await checkIngressSchedules(publication, workerApi(publication.name, workers.ingress[1], token));
+        log.log('ingress cron-schedules=verified');
+      }
       await checkHealth(publication);
       log.log(`${surface} health=passed`);
     } catch (error) {
@@ -224,7 +293,7 @@ async function main() {
       origin: `https://${env.SUPABASE_PROJECT_REF}.supabase.co`,
       path: '/auth/v1/health',
       apiKey: env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-    }, env.SUPABASE_ACCESS_TOKEN);
+    }, env.DEV_CONSOLE_HEALTH_BYPASS);
   } else if (process.argv[2] === 'ingress') {
     await publishIngress(env);
   } else if (process.argv[2] === 'check' && !await runHealth()) {
@@ -237,4 +306,7 @@ if (require.main === module) main().catch(() => {
   process.exitCode = 1;
 });
 
-module.exports = { activeWorkerVersion, checkHealth, readPublication, recordPublication, restoreWorker, runHealth };
+module.exports = {
+  activeWorkerVersion, checkHealth, isWorkerId, readPublication, readWorkerDeploymentVersion,
+  recordPublication, restoreWorker, runHealth,
+};

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import readinessReport from '../../../../scripts/ci-hosted/console-v2-readiness-report.cjs';
 import {
   expectToastWithRpc,
   gotoSurfaceBySidebar,
@@ -77,11 +78,22 @@ test('Lifecycle edge - Provider credential editor rejects invalid JSON before li
 test('Lifecycle edge @live-readiness - Release proof and onboarding readiness expose zero-gap governance paths', async ({
   page,
 }) => {
+  // Keep the production build's optional font request inside the offline browser fixture.
+  await page.route(/^https:\/\/fonts\.googleapis\.com\/css2\?/, (route) =>
+    route.fulfill({ contentType: 'text/css', body: '' }),
+  );
   const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  const settingsRpc = 'resolve_console_settings_v1';
+  const settingsFailures = new Set<number>();
+  page.on('pageerror', (error) => errors.push(`pageerror: ${readinessReport.safeDiagnosticLine(error.toString())}`));
   page.on('console', (message) => {
     if (message.type() === 'error' && !/\[vite\]|\[HMR\]/i.test(message.text())) {
-      errors.push(message.text());
+      errors.push(`console: ${readinessReport.safeDiagnosticLine(message.text())}`);
+    }
+  });
+  page.on('response', (response) => {
+    if (response.status() >= 400 && new URL(response.url()).pathname === `/rest/v1/rpc/${settingsRpc}`) {
+      settingsFailures.add(response.status());
     }
   });
 
@@ -99,14 +111,22 @@ test('Lifecycle edge @live-readiness - Release proof and onboarding readiness ex
   await expect(page.locator('[data-testid="release-proof-kpis"]')).toBeVisible();
   await expect(page.locator('main')).toContainText(/Evidence gaps/i);
 
-  expect(errors, `Unexpected lifecycle edge browser errors:\n${errors.join('\n')}`).toHaveLength(0);
+  try {
+    expect(errors, `Unexpected lifecycle edge browser errors:\n${errors.join('\n')}`).toHaveLength(0);
+  } catch (error) {
+    const rpcFailures = [...settingsFailures].map((status) => `RPC ${settingsRpc}: HTTP ${status}`);
+    await test.info().attach('lifecycle-browser-errors', {
+      body: [...errors, ...rpcFailures].join('\n'), contentType: 'text/plain',
+    });
+    throw error;
+  }
 });
 
 test('Lifecycle edge @live-readiness - API Gateway shipment tester seeds payload from route policy', async ({
   page,
 }) => {
   const routeRead = waitForLiveResourceList(page, 'api_routes');
-  await gotoSurfaceBySidebar(page, /API gateway/i, '/insights/api-gateway');
+  await gotoSurfaceBySidebar(page, /^API request intake$/, '/insights/api-gateway');
   await routeRead;
 
   await page.locator('button', { hasText: /^Test shipment API$/ }).click();

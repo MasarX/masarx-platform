@@ -14,6 +14,7 @@ import {
   resolveTraceContext,
 } from "./_shared/mod.mjs";
 import { applyCorsHeaders, resolveCorsPolicy } from "./_shared/cors.mjs";
+import { hasReservedInlineOutboundWake, signalInlineOutboundWake } from "./_shared/inline-outbound-wake.mjs";
 import { assertApiCallerAccepted } from "./api-caller-response.mjs";
 
 type JsonRecord = Record<string, unknown>;
@@ -30,8 +31,10 @@ const WEBHOOK_CORS_HEADERS = [
   "x-client-info",
   "x-correlation-id",
   "x-request-id",
+  "x-signature",
   "x-webhook-token",
 ];
+const CONSOLE_WEBHOOK_TESTER_ORIGIN = readEnv("CONSOLE_WEBHOOK_TESTER_ORIGIN");
 const PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS = readEnv(
   "PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS",
 );
@@ -192,7 +195,7 @@ const invokeApiCaller = async (
 Deno.serve(async (req: Request): Promise<Response> => {
   const correlationId = resolveCorrelationId(req);
   const corsPolicy = resolveCorsPolicy(req, {
-    hostedAllowedOrigins: "",
+    hostedAllowedOrigins: CONSOLE_WEBHOOK_TESTER_ORIGIN,
     localAllowedOrigins: PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS,
     allowedMethods: WEBHOOK_CORS_METHODS,
     allowedHeaders: WEBHOOK_CORS_HEADERS,
@@ -439,11 +442,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     // Post-intake low-latency edge dispatch (policy-driven via DB rows).
     // This is best-effort and MUST NOT block the provider webhook ack.
-    if (INTERNAL_JWT && typeof data?.webhook_id === "string" && data.webhook_id.length > 0) {
-      const webhookId = data.webhook_id;
+    const webhookId = typeof data?.webhook_id === "string" ? data.webhook_id : "";
+    const wakeReserved = hasReservedInlineOutboundWake(rpcResult.response);
+    if ((INTERNAL_JWT && webhookId) || wakeReserved) {
       const edgeRuntime = (globalThis as any).EdgeRuntime;
       const task = (async () => {
-        const jobs = await resolveEdgeDispatchJobs(webhookId, rpcAuthAttempts);
+        const jobs = INTERNAL_JWT && webhookId ? await resolveEdgeDispatchJobs(webhookId, rpcAuthAttempts) : [];
         for (const job of jobs) {
           const jobId = typeof job?.job_id === "string" ? job.job_id : "";
           if (!jobId) continue;
@@ -457,7 +461,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
             trace.span_id,
           );
         }
-      })();
+      })().finally(async () => {
+        // A reply may reserve an inline wake without appearing in the immediate-job lookup.
+        if (wakeReserved) await signalInlineOutboundWake(SUPABASE_URL, SERVICE_NAME);
+      });
 
       if (edgeRuntime && typeof edgeRuntime.waitUntil === "function") {
         edgeRuntime.waitUntil(task);

@@ -59,13 +59,13 @@ import {
   type ResourceColumn,
 } from "./resource-page-utils";
 import { DEFAULT_LIMIT, resolvePaginationDisplay, resolvePaginationSettings } from "./pagination-utils";
-import { createUiTranslator, resolveRowDisplayText } from "./i18n";
+import { createUiTranslator, formatUiList, resolveRowDisplayText } from "./i18n";
 import { buildTestId } from "./test-ids";
 import {
   cn,
-  extractCapabilityDeniedKey,
   formatUiError,
-  isCapabilityDeniedMessage,
+  getCapabilityDenial,
+  isolateForLocale,
   isAuthorizationUiError,
   isStatementTimeoutUiError,
 } from "./utils";
@@ -391,6 +391,7 @@ export async function ResourcePage({
   let isAuthorizationError = false;
   let resourceKeySuggestions: string[] = [];
   let deniedMessage: string | null = null;
+  let capabilityDenial: ReturnType<typeof getCapabilityDenial> = null;
   let detailError: string | null = null;
   let detailRequestIssued = false;
   let metricsError: string | null = null;
@@ -443,7 +444,7 @@ export async function ResourcePage({
         resourceKeySuggestions.length > 0
           ? t("errors.resourceNotRegisteredSuggested", {
               resourceKey,
-              suggestions: resourceKeySuggestions.join(", "),
+              suggestions: formatUiList(resourceKeySuggestions),
             })
           : t("errors.resourceNotRegistered", { resourceKey });
     }
@@ -451,6 +452,7 @@ export async function ResourcePage({
     isTimeoutError = isStatementTimeoutUiError(registryResult.reason);
     isAuthorizationError = isAuthorizationUiError(registryResult.reason);
     errorMessage = formatUiError(registryResult.reason, t("errors.loadRegistry"));
+    capabilityDenial = getCapabilityDenial(registryResult.reason);
   }
 
   if (meResult.status === "fulfilled") {
@@ -655,7 +657,8 @@ export async function ResourcePage({
         defaultMode: resolvedPagingMode as "client" | "server",
         modeOptions: pagingOptions as Array<"client" | "server">,
         searchDebounceMs,
-        searchDebounceOptions,
+        searchDebounceOptions:
+          appKey === "portal" ? [searchDebounceMs] : searchDebounceOptions,
       };
 
       const metricColumns = analyticsEnabled
@@ -703,10 +706,11 @@ export async function ResourcePage({
       isTimeoutError = isStatementTimeoutUiError(error);
       isAuthorizationError = isAuthorizationUiError(error);
       errorMessage = formatUiError(error, t("errors.loadResourceList"));
+      capabilityDenial = getCapabilityDenial(error);
     }
   }
 
-  if (errorMessage && isCapabilityDeniedMessage(errorMessage)) {
+  if (errorMessage && capabilityDenial) {
     deniedMessage = errorMessage;
     errorMessage = null;
   }
@@ -1033,7 +1037,10 @@ export async function ResourcePage({
     resourceKey,
     commands: actionCommands,
   });
-  const commandsBaseHref = resolveSafeHref(appBasePath, "/commands");
+  const showCommandCatalogLink = appKey !== "portal";
+  const commandsBaseHref = showCommandCatalogLink
+    ? resolveSafeHref(appBasePath, "/commands")
+    : null;
   const commandCatalogHref = commandCategory
     ? (commandsBaseHref
         ? buildHref(commandsBaseHref, { category: commandCategory })
@@ -1100,7 +1107,7 @@ export async function ResourcePage({
     resource && !importConfigured
       ? t("actions.importDisabled")
       : resource && importCapability && !hasCapability(capabilitySet, importCapability)
-        ? t("actions.importRequiresCapability", { capability: importCapability })
+        ? t("actions.importRequiresCapability", { capability: isolateForLocale(importCapability) })
         : null;
   const importReturnHref = buildHref(safeBaseHref, (() => {
     const params = new URLSearchParams();
@@ -1163,6 +1170,7 @@ export async function ResourcePage({
             ) : (
               <ResourceDetail
                 appBasePath={appBasePath}
+                locale={locale}
                 title={detailTitle}
                 data={detail}
                 emptyMessage={detailError ?? t("detail.notFound")}
@@ -1323,10 +1331,10 @@ export async function ResourcePage({
     return <ContextNoticeDiagnostics entries={entries} testId={testId} />;
   };
 
-  const capabilityDeniedKey = extractCapabilityDeniedKey(deniedMessage);
+  const capabilityDeniedKey = capabilityDenial?.capability ?? null;
   const blockedDetail = capabilityDeniedKey
     ? t("diagnostics.blockedDetailWithCapability", {
-        capability: capabilityDeniedKey,
+        capability: isolateForLocale(capabilityDeniedKey),
       })
     : deniedMessage;
   const blockedDetailNode = buildNoticeDiagnostics({
@@ -1529,6 +1537,7 @@ export async function ResourcePage({
                 testIdPrefix={testIdPrefix}
                 appBasePath={appBasePath}
                 toolbarAction={importAction}
+                hideSearchDebounce={appKey === "portal"}
                 serverFetch={{
                   resourceKey,
                   baseHref: safeBaseHref,

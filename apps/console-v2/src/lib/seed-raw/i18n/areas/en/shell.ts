@@ -136,6 +136,10 @@ const messages = {
       pin: 'Pin sidebar open',
       pinTitle: 'Pin (⌘\\)',
     },
+    shortcuts: {
+      toggleNav: 'Pin or unpin the sidebar',
+      help: 'Show keyboard shortcuts',
+    },
     drawer: {
       newTab: 'Open in new tab',
       newTabTitle: 'Open in new tab (⌘/Ctrl + click on expand)',
@@ -276,6 +280,12 @@ const messages = {
       policySource: 'Policy source: Recorded',
       policySet: 'Policy set: Applied policy',
       policyRevision: 'Policy revision: Recorded',
+    },
+    // Scope ladder values (LadderViz): a list value, an object summary and a scope with no row.
+    ladder: {
+      inherit: 'inherit',
+      none: 'none',
+      policyFields: '{count} policy fields',
     },
     table: {
       section: {

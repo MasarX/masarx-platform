@@ -6,7 +6,10 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(11);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
@@ -54,21 +57,21 @@ BEGIN
   -- ops_admin can read shipments by default
   PERFORM set_config('request.jwt.claim.sub', v_user_ops::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM ok(public.user_has_capability_v1('shipments.read', 'tenant', v_org), 'ops_admin has shipments.read');
-  PERFORM ok(public.user_has_capability_v1('workflow_runs.write', 'tenant', v_org), 'ops_admin has workflow_runs.write');
-  PERFORM ok(public.user_has_capability_v1('pickups.read', 'tenant', v_org), 'ops_admin has pickups.read');
-  PERFORM ok(public.user_has_capability_v1('warehouse.scan', 'tenant', v_org), 'ops_admin has warehouse.scan');
-  PERFORM ok(public.user_has_capability_v1('labels.reprint', 'tenant', v_org), 'ops_admin has labels.reprint');
+  RETURN NEXT ok(public.user_has_capability_v1('shipments.read', 'tenant', v_org), 'ops_admin has shipments.read');
+  RETURN NEXT ok(public.user_has_capability_v1('workflow_runs.write', 'tenant', v_org), 'ops_admin has workflow_runs.write');
+  RETURN NEXT ok(public.user_has_capability_v1('pickups.read', 'tenant', v_org), 'ops_admin has pickups.read');
+  RETURN NEXT ok(public.user_has_capability_v1('warehouse.scan', 'tenant', v_org), 'ops_admin has warehouse.scan');
+  RETURN NEXT ok(public.user_has_capability_v1('labels.reprint', 'tenant', v_org), 'ops_admin has labels.reprint');
   EXECUTE 'RESET ROLE';
 
   -- client_admin can read shipments by default
   PERFORM set_config('request.jwt.claim.sub', v_user_client::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM ok(public.user_has_capability_v1('shipments.read', 'client', v_client), 'client_admin has shipments.read');
-  PERFORM ok(NOT public.user_has_capability_v1('manual_review.read', 'client', v_client), 'client_admin lacks manual_review.read');
-  PERFORM ok(NOT public.user_has_capability_v1('warehouse.scan', 'client', v_client), 'client_admin lacks warehouse.scan');
-  PERFORM ok(NOT public.user_has_capability_v1('labels.reprint', 'client', v_client), 'client_admin lacks labels.reprint');
-  PERFORM ok(public.user_has_capability_v1('workflow_runs.write', 'client', v_client), 'client_admin has workflow_runs.write');
+  RETURN NEXT ok(public.user_has_capability_v1('shipments.read', 'client', v_client), 'client_admin has shipments.read');
+  RETURN NEXT ok(NOT public.user_has_capability_v1('manual_review.read', 'client', v_client), 'client_admin lacks manual_review.read');
+  RETURN NEXT ok(NOT public.user_has_capability_v1('warehouse.scan', 'client', v_client), 'client_admin lacks warehouse.scan');
+  RETURN NEXT ok(NOT public.user_has_capability_v1('labels.reprint', 'client', v_client), 'client_admin lacks labels.reprint');
+  RETURN NEXT ok(public.user_has_capability_v1('workflow_runs.write', 'client', v_client), 'client_admin has workflow_runs.write');
   EXECUTE 'RESET ROLE';
 
   -- insert client-level deny override
@@ -88,9 +91,12 @@ BEGIN
   -- client deny should block shipments.read
   PERFORM set_config('request.jwt.claim.sub', v_user_client::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM ok(NOT public.user_has_capability_v1('shipments.read', 'client', v_client), 'client deny override blocks shipments.read');
+  RETURN NEXT ok(NOT public.user_has_capability_v1('shipments.read', 'client', v_client), 'client deny override blocks shipments.read');
   EXECUTE 'RESET ROLE';
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

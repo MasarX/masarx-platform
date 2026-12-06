@@ -184,6 +184,17 @@ describe("FieldOps stop detail parse contract (#600 slice 5)", () => {
     expect(stop.customerName).not.toBe(MOBILE_V2_PREVIEW_STOP.customerName);
   });
 
+  test("preserves unrecorded currency in COD and collection readback", () => {
+    const stop = parseMobileV2StopDetailEnvelope({
+      ...livePayload(),
+      cod: { amount: 42.5, currency: null },
+      paymentCollection: { expectedAmount: 42.5, collectedAmount: 42.5 },
+    });
+
+    expect(stop.cod).toEqual({ amount: 42.5, currency: null });
+    expect(stop.paymentCollection).toMatchObject({ collectedAmount: 42.5, currency: null });
+  });
+
   test.each(REQUIRED_KEYS)("a payload missing the required key %s is malformed", (key) => {
     const raw = livePayload();
     delete raw[key];

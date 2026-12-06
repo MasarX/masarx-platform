@@ -1,7 +1,9 @@
 import type { Preview } from "@storybook/react";
-import { NextIntlClientProvider } from "next-intl";
-import messages from "../packages/config/messages/en.json";
+import { NextIntlClientProvider, type AbstractIntlMessages } from "next-intl";
+import { resolveUiMessages } from "@masarx/config";
 import "./storybook.css";
+
+const messages = resolveUiMessages("en") as AbstractIntlMessages;
 
 const preview: Preview = {
   decorators: [

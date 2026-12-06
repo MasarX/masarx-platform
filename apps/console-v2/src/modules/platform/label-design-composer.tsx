@@ -1,14 +1,15 @@
-import { useEffect, useMemo, useState, type DragEvent as ReactDragEvent } from 'react';
+import { useEffect, useId, useMemo, useState, type DragEvent as ReactDragEvent } from 'react';
 import { createUiTranslator } from '@masarx/ui/i18n';
 import { DraftWorkflow } from '@masarx/ui/label-designer/draft-workflow';
 import { PreviewPanel } from '@masarx/ui/label-designer/preview-panel';
 import type { DraftRow, ShipmentBoxOption, ShipmentOption } from '@masarx/ui/label-designer/types';
+import { draftStatusName } from '@masarx/ui/label-designer/utils';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
 import type { LabelDesignDraft, LabelDesignScopeType } from '@/lib/api';
-import { fillNodes, useI18n } from '@/lib/i18n';
+import { fillNodes, resolveIntlLocale, useFmtList, useI18n } from '@/lib/i18n';
 import {
   useCreateLabelDesignDraft,
   useDeleteLabelDesignerAsset,
@@ -28,7 +29,8 @@ import {
   type LabelTypeOption,
   nonEmptyString,
   objectRecord,
-  operatorTokenLabel,
+  labelDesignDefaultDraftName,
+  labelDesignScopeName,
   specDisplayName,
   pageFromSpec,
   blocksFromSpec,
@@ -241,8 +243,10 @@ export function LabelDesignComposer({
   canWrite: boolean;
   onClose: () => void;
 }) {
-  const { locale } = useI18n();
-  const t = createUiTranslator('ui.labelDesigner.studio', { locale });
+  const fieldId = useId();
+  const { locale, t: appT, fmtNumber } = useI18n();
+  const t = createUiTranslator('ui.labelDesigner.studio', { locale: resolveIntlLocale(locale) });
+  const fmtList = useFmtList();
   const createDraft = useCreateLabelDesignDraft();
   const updateDraft = useUpdateLabelDesignDraft();
   const validateDraft = useValidateLabelDesignDraft();
@@ -262,7 +266,7 @@ export function LabelDesignComposer({
   const initialLabelType = defaultLabelTypeValue(availableLabelTypes);
   const initialDraftLabelType = initialDraft?.label_type ?? initialLabelType;
   const [draftName, setDraftName] = useState(
-    initialDraft?.draft_name ?? `${baseSpec ? specDisplayName(baseSpec) : (initialDraftLabelType || 'label')} active design`,
+    () => initialDraft?.draft_name ?? labelDesignDefaultDraftName(appT, baseSpec ? specDisplayName(baseSpec) : initialDraftLabelType),
   );
   const [labelType, setLabelType] = useState(initialDraftLabelType);
   const [currentDraft, setCurrentDraft] = useState<LabelDesignDraft | null>(initialDraft ?? null);
@@ -273,7 +277,7 @@ export function LabelDesignComposer({
     scopeId?: string | null;
     version?: number | null;
   } | null>(null);
-  const [changeReason, setChangeReason] = useState(`Activate ${scopeType} label design from Console V2`);
+  const [changeReason, setChangeReason] = useState(() => appT(`platformLabels.labelDesign.changeReason.${scopeType}`));
   const [draftText, setDraftText] = useState(() => (
     initialDraft
       ? formatJson(initialDraft.draft_value)
@@ -311,7 +315,8 @@ export function LabelDesignComposer({
   const canMutateDesign = canWrite && hasLabelTypes;
   const writeDeniedMessage = t('writeDenied');
   const availableAssets = assetsQuery.data?.assets ?? [];
-  const assetReadbackConfirmed = assetReadback
+  // A failed catalog read cannot confirm an upload or a removal.
+  const assetReadbackConfirmed = assetReadback && !assetsQuery.isError
     ? assetReadback.action === 'deleted'
       ? !availableAssets.some((asset) => asset.path === assetReadback.path)
       : availableAssets.some((asset) => asset.path === assetReadback.path)
@@ -352,8 +357,8 @@ export function LabelDesignComposer({
     if (!baseSpec && nextLabelType) {
       setDraftText(formatJson(labelDesignValueFromSpec(undefined, nextLabelType)));
       setDraftName((current) => (
-        current.trim() === '' || current === `${labelType || 'label'} active design`
-          ? `${nextLabelType} active design`
+        current.trim() === '' || current === labelDesignDefaultDraftName(appT, labelType)
+          ? labelDesignDefaultDraftName(appT, nextLabelType)
           : current
       ));
     }
@@ -517,7 +522,7 @@ export function LabelDesignComposer({
       });
 
     if (!result.ok || !result.draft?.id) {
-      setError(describeDraftError(result.error));
+      setError(describeDraftError(appT, result.error));
       return null;
     }
 
@@ -536,8 +541,8 @@ export function LabelDesignComposer({
     const validation = await validateDraft.mutateAsync(savedDraft.id);
     if (!validation.ok) {
       const detail = validation.errors.length
-        ? validation.errors.map((item) => item.message ?? item.code).join('; ')
-        : describeDraftError(validation.error);
+        ? fmtList(validation.errors.map((item) => String(item.message ?? item.code ?? '')))
+        : describeDraftError(appT, validation.error);
       setError(t('validationFailed', { detail }));
       return;
     }
@@ -550,8 +555,8 @@ export function LabelDesignComposer({
     });
     if (!published.ok) {
       const detail = published.validation_errors?.length
-        ? published.validation_errors.map((item) => item.message ?? item.code).join('; ')
-        : describeDraftError(published.error);
+        ? fmtList(published.validation_errors.map((item) => String(item.message ?? item.code ?? '')))
+        : describeDraftError(appT, published.error);
       setError(t('publishFailed', { detail }));
       return;
     }
@@ -586,7 +591,7 @@ export function LabelDesignComposer({
         shipment_box_id: selectedPreviewShipmentBoxId || null,
       });
       if (!result.ok || !result.payload) {
-        setError(t('sampleFailed', { detail: describeDraftError(result.error) }));
+        setError(t('sampleFailed', { detail: describeDraftError(appT, result.error) }));
         return;
       }
       setSamplePayloadText(formatJson(result.payload));
@@ -613,7 +618,7 @@ export function LabelDesignComposer({
       });
       setPreviewResponseText(formatJson(result));
       if (!result.ok) {
-        setError(t('previewFailed', { detail: describeDraftError(result.error) }));
+        setError(t('previewFailed', { detail: describeDraftError(appT, result.error) }));
         return;
       }
       pushToast(t('previewRendered', { id: savedDraft.id }), 'good');
@@ -700,8 +705,8 @@ export function LabelDesignComposer({
     const validation = await validateDraft.mutateAsync(savedDraft.id);
     if (!validation.ok) {
       const detail = validation.errors.length
-        ? validation.errors.map((item) => item.message ?? item.code).join('; ')
-        : describeDraftError(validation.error);
+        ? fmtList(validation.errors.map((item) => String(item.message ?? item.code ?? '')))
+        : describeDraftError(appT, validation.error);
       setError(t('validationFailed', { detail }));
       return;
     }
@@ -717,19 +722,19 @@ export function LabelDesignComposer({
         <div className="dt-toolbar" data-testid="label-design-save-readback" style={{ marginBottom: '8px' }}>
           <span className="eyebrow">{t('draftConfirmation')}</span>
           <Chip label={t('draftId', { id: lastSavedDraftId })} size="xs" kind="good" />
-          <Chip label={t('draftStatus', { status: currentDraft?.status ?? 'draft' })} size="xs" />
+          <Chip label={t('draftStatus', { status: draftStatusName(currentDraft?.status ?? 'draft', locale) })} size="xs" />
           {publishedReadback ? (
             <>
               <Chip label={t('settingsVersion', { version: publishedReadback.settingsVersionId ?? '-' })} size="xs" kind="good" />
               <Chip
                 label={fillNodes(t.raw('scope'), {
-                  type: <bdi>{operatorTokenLabel(publishedReadback.scopeType ?? scopeType)}</bdi>,
+                  type: <bdi>{labelDesignScopeName(appT, publishedReadback.scopeType ?? scopeType)}</bdi>,
                   id: <bdi>{publishedReadback.scopeId ?? scopeId}</bdi>,
                 })}
                 size="xs"
               />
               {publishedReadback.version ? (
-                <Chip label={t('version', { version: publishedReadback.version })} size="xs" />
+                <Chip label={t('version', { version: fmtNumber(publishedReadback.version) })} size="xs" />
               ) : null}
             </>
           ) : null}
@@ -743,9 +748,9 @@ export function LabelDesignComposer({
         />
       ) : null}
       <div className="field">
-        <label className="field__label">{t('changeReason')}</label>
+        <label htmlFor={`${fieldId}-change-reason`} className="field__label">{t('changeReason')}</label>
         <input
-          aria-label={t('changeReason')}
+          id={`${fieldId}-change-reason`}
           type="text"
           value={changeReason}
           disabled={!canWrite || isBusy}
@@ -761,12 +766,14 @@ export function LabelDesignComposer({
           {visualSummary ? (
             <>
               <Chip label={t('template', { key: visualSummary.templateKey })} size="xs" />
-              <Chip label={t('blocks', { count: visualSummary.blocks.length })} size="xs" />
-              <Chip label={t('assets', { count: visualSummary.assetsCount })} size="xs" />
+              <Chip label={t('blocks', { count: fmtNumber(visualSummary.blocks.length) })} size="xs" />
+              <Chip label={t('assets', { count: fmtNumber(visualSummary.assetsCount) })} size="xs" />
             </>
           ) : null}
         </div>
-        {!fieldCatalogQuery.isLoading && fieldCatalogCount === 0 ? (
+        {fieldCatalogQuery.isError ? (
+          <StateView kind="error" onRetry={() => { void fieldCatalogQuery.refetch(); }} />
+        ) : !fieldCatalogQuery.isLoading && fieldCatalogCount === 0 ? (
           <StateView
             kind="error"
             title={t('missingFields')}
@@ -791,6 +798,7 @@ export function LabelDesignComposer({
           draftEditorError={error}
           fieldCatalogJson={fieldCatalogJson}
           assets={availableAssets}
+          formatNumber={fmtNumber}
           onDraftSelection={selectSharedDraft}
           onDraftNameChange={setDraftName}
           onLabelTypeChange={changeLabelType}
@@ -834,8 +842,9 @@ export function LabelDesignComposer({
           </div>
           <div className="form-grid form-grid--2">
             <div className="field">
-              <label className="field__label">{t('imageUpload')}</label>
+              <label htmlFor={`${fieldId}-image-upload`} className="field__label">{t('imageUpload')}</label>
               <input
+                id={`${fieldId}-image-upload`}
                 aria-label={t('uploadLabelAsset')}
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
@@ -848,18 +857,22 @@ export function LabelDesignComposer({
             </div>
             <div className="field">
               <label className="field__label">{t('assetCatalog')}</label>
-              <div className="state__hint mono" style={{ fontSize: 11, overflowWrap: 'anywhere' }}>
-                {assetsQuery.isLoading
-                  ? t('loadingAssets')
-                  : t('assetsAvailable', { count: availableAssets.length })}
-              </div>
+              {assetsQuery.isError ? (
+                <StateView kind="error" onRetry={() => { void assetsQuery.refetch(); }} />
+              ) : (
+                <div className="state__hint mono" style={{ fontSize: 11, overflowWrap: 'anywhere' }}>
+                  {assetsQuery.isLoading
+                    ? t('loadingAssets')
+                    : t('assetsAvailable', { count: availableAssets.length })}
+                </div>
+              )}
             </div>
           </div>
           <div className="form-grid form-grid--2" style={{ marginTop: '8px' }}>
             <div className="field">
-              <label className="field__label">{t('pastedFileName')}</label>
+              <label htmlFor={`${fieldId}-pasted-file-name`} className="field__label">{t('pastedFileName')}</label>
               <input
-                aria-label={t('pastedFileName')}
+                id={`${fieldId}-pasted-file-name`}
                 type="text"
                 value={pastedAssetName}
                 onChange={(event) => setPastedAssetName(event.target.value)}
@@ -867,9 +880,9 @@ export function LabelDesignComposer({
               />
             </div>
             <div className="field">
-              <label className="field__label">{t('pastedDataUrl')}</label>
+              <label htmlFor={`${fieldId}-pasted-data-url`} className="field__label">{t('pastedDataUrl')}</label>
               <textarea
-                aria-label={t('pastedDataUrl')}
+                id={`${fieldId}-pasted-data-url`}
                 rows={3}
                 value={pastedAssetDataUrl}
                 onChange={(event) => setPastedAssetDataUrl(event.target.value)}
@@ -958,6 +971,15 @@ export function LabelDesignComposer({
         </div>
       </div>
       <div data-testid="label-design-preview-workbench" style={{ marginBottom: '10px' }}>
+        {shipmentQuery.isError || boxQuery.isError ? (
+          <StateView
+            kind="error"
+            onRetry={() => {
+              if (shipmentQuery.isError) void shipmentQuery.refetch();
+              if (boxQuery.isError) void boxQuery.refetch();
+            }}
+          />
+        ) : null}
         <PreviewPanel
           prefix="label-design-shared-preview"
           isBusy={isBusy}
@@ -985,48 +1007,52 @@ export function LabelDesignComposer({
             <Chip label={currentDraft?.id ? t('draftId', { id: currentDraft.id }) : t('saveBeforePreview')} size="xs" kind={currentDraft?.id ? 'good' : 'warn'} />
             <Chip label={selectedPreviewShipmentId ? t('shipmentId', { id: selectedPreviewShipmentId }) : t('shipmentRequired')} size="xs" kind={selectedPreviewShipmentId ? 'good' : 'warn'} />
           </div>
-          <div className="form-grid form-grid--2" style={{ marginTop: '8px' }}>
-            <div className="field">
-              <label className="field__label">{t('effectiveDesign')}</label>
-              <textarea
-                aria-label={t('effectiveDesign')}
-                className="mono"
-                rows={8}
-                readOnly
-                value={formatJson(effectiveConfigQuery.data?.design?.value ?? {})}
-              />
+          {effectiveConfigQuery.isError ? (
+            <StateView kind="error" onRetry={() => { void effectiveConfigQuery.refetch(); }} />
+          ) : (
+            <div className="form-grid form-grid--2" style={{ marginTop: '8px' }}>
+              <div className="field">
+                <label htmlFor={`${fieldId}-effective-design`} className="field__label">{t('effectiveDesign')}</label>
+                <textarea
+                  id={`${fieldId}-effective-design`}
+                  className="mono"
+                  rows={8}
+                  readOnly
+                  value={formatJson(effectiveConfigQuery.data?.design?.value ?? {})}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={`${fieldId}-effective-render-policy`} className="field__label">{t('effectiveRenderPolicy')}</label>
+                <textarea
+                  id={`${fieldId}-effective-render-policy`}
+                  className="mono"
+                  rows={8}
+                  readOnly
+                  value={formatJson(effectiveConfigQuery.data?.renderPolicy?.value ?? {})}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={`${fieldId}-effective-print-profile`} className="field__label">{t('effectivePrintProfile')}</label>
+                <textarea
+                  id={`${fieldId}-effective-print-profile`}
+                  className="mono"
+                  rows={8}
+                  readOnly
+                  value={formatJson(effectiveConfigQuery.data?.printProfile?.value ?? {})}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={`${fieldId}-effective-media-catalog`} className="field__label">{t('effectiveMediaCatalog')}</label>
+                <textarea
+                  id={`${fieldId}-effective-media-catalog`}
+                  className="mono"
+                  rows={8}
+                  readOnly
+                  value={formatJson(effectiveConfigQuery.data?.mediaCatalog?.value ?? {})}
+                />
+              </div>
             </div>
-            <div className="field">
-              <label className="field__label">{t('effectiveRenderPolicy')}</label>
-              <textarea
-                aria-label={t('effectiveRenderPolicy')}
-                className="mono"
-                rows={8}
-                readOnly
-                value={formatJson(effectiveConfigQuery.data?.renderPolicy?.value ?? {})}
-              />
-            </div>
-            <div className="field">
-              <label className="field__label">{t('effectivePrintProfile')}</label>
-              <textarea
-                aria-label={t('effectivePrintProfile')}
-                className="mono"
-                rows={8}
-                readOnly
-                value={formatJson(effectiveConfigQuery.data?.printProfile?.value ?? {})}
-              />
-            </div>
-            <div className="field">
-              <label className="field__label">{t('effectiveMediaCatalog')}</label>
-              <textarea
-                aria-label={t('effectiveMediaCatalog')}
-                className="mono"
-                rows={8}
-                readOnly
-                value={formatJson(effectiveConfigQuery.data?.mediaCatalog?.value ?? {})}
-              />
-            </div>
-          </div>
+          )}
         </div>
       </div>
       {error ? (

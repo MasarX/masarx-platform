@@ -32,6 +32,7 @@ import { MOBILE_V2_PREVIEW_PROFILE } from "../../../apps/fieldops/src/fixtures/m
 import { MobileV2ProfileScreen } from "../../../apps/fieldops/src/mobile-v2-profile-screen";
 import { MobileV2RiderTodayScreen } from "../../../apps/fieldops/src/mobile-v2-rider-today-screen";
 import { MobileV2RouteScreen } from "../../../apps/fieldops/src/mobile-v2-route-screen";
+import { fieldopsRouteQuery, projectMobileV2TodaySummary } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import { BottomTabs, SyncBanner } from "../../../apps/fieldops/src/mobile-v2-shell";
 import { MobileV2StopScreen } from "../../../apps/fieldops/src/mobile-v2-stop-screen";
 import { MobileV2TasksScreen } from "../../../apps/fieldops/src/mobile-v2-tasks-screen";
@@ -102,12 +103,46 @@ const TODAY_LOCALES = [
 
 afterEach(cleanup);
 
+test("Route and Today ETAs keep Latin digits and a separate cache key in ar-AE", async () => {
+  const tasks = ["2026-05-17T11:05:00Z", "2026-05-17T21:15:00Z"].map((eta, index) => ({
+    task_id: `stop:test-${index}`,
+    title: `Test stop ${index}`,
+    route: `/mobile/stop/test-${index}`,
+    urgency: "today",
+    eta_iso: eta,
+    meta: { route_run_id: "test-route", sequence_order: index + 1, route_stop_status: "pending" },
+  }));
+  const ctx: Parameters<typeof fieldopsRouteQuery>[0] = {
+    supabase: {
+      rpc: async () => ({ data: tasks, error: null }),
+      schema: () => ({ rpc: async () => ({ data: [], error: null }) }),
+    } as unknown as Parameters<typeof fieldopsRouteQuery>[0]["supabase"],
+    activeRole: "driver",
+  };
+  const options = {
+    timeZone: "Asia/Riyadh",
+    fallback: {
+      rows: [], totalStops: 0, routeId: null, routeRunId: null, manifestSummary: null,
+      today: projectMobileV2TodaySummary([]),
+    },
+  };
+  // This covers the query key and its ETA projection for the locale it receives.
+  const uaeArabic = fieldopsRouteQuery(ctx, { ...options, locale: "ar-AE" });
+  const bareArabic = fieldopsRouteQuery(ctx, { ...options, locale: "ar" });
+  const result = await uaeArabic.queryFn();
+
+  expect(result.rows.map(({ sla }) => sla)).toEqual(["2:05 م", "12:15 ص"]);
+  expect(result.today.activeStop?.sla).toBe("2:05 م");
+  expect(result.today.etaFinish).toBe("12:15 ص");
+  expect(uaeArabic.queryKey).not.toEqual(bareArabic.queryKey);
+});
+
 test.each(TODAY_LOCALES)("today shows every count and the distance in %s digits", (locale, strings, d) => {
   renderIn(locale, React.createElement(MobileV2TodayScreen, {
     theme, locale, done: 3, total: 8, pending: 4, failed: 1, slaRisk: 2, etaFinish: "17:40", distanceKm: 12,
     codExpected: 150, codCurrency: "SAR",
     blockers: ["A", "B", "C", "D", "E", "F"].map((key) => ({ key, title: `Check ${key}` })),
-    activeStop: { id: "stop-1", seq: 5, customer: "Test Recipient", address: "Test Address", sla: "10:30", cod: 50, fragile: false, parcels: 47 },
+    activeStop: { id: "stop-1", seq: 5, customer: "Test Recipient", address: "Test Address", sla: "10:30", cod: 50, codCurrency: "SAR", fragile: false, parcels: 47 },
     onOpenPreShift: noop, onOptimizeRoute: noop, onContinueStop: noop,
   }));
   const text = shown();
@@ -206,14 +241,14 @@ const SCREENS: ReadonlyArray<readonly [string, (locale: string) => React.ReactEl
   })],
   ["map (active stop)", (locale) => React.createElement(MobileV2MapScreen, {
     theme, locale, routeId: route.mapRouteId, pendingCount: route.mapPendingCount, distanceLeftKm: route.mapDistanceLeftKm,
-    alerts: [], upcoming: [], active: { ...route.mapActive, seq: 47 }, followEnabled: true, trafficEnabled: true, currency: route.currency,
+    alerts: [], upcoming: [], active: { ...route.mapActive, seq: 47 }, followEnabled: true, trafficEnabled: true,
     onToggleFollow: noop, onToggleTraffic: noop, onOptimize: noop, onOpenList: noop, onSelectStop: noop,
     onCallActive: noop, onMessageActive: noop, onOpenActive: noop,
   })],
   ["route (stop number)", (locale) => React.createElement(MobileV2RouteScreen, {
     theme, locale, activeView: route.activeView, views: route.views, rows: [{ ...route.rows[0]!, seq: 47 }], totalStops: 1,
     searchValue: "", density: route.density, sortLabel: route.sortLabel, groupLabel: route.groupLabel, filterCount: 0, dirty: false,
-    currency: route.currency, onSearchChange: noop, onOpenViews: noop, onOpenFilters: noop, onOpenGroup: noop, onOpenSort: noop,
+    onSearchChange: noop, onOpenViews: noop, onOpenFilters: noop, onOpenGroup: noop, onOpenSort: noop,
     onToggleDensity: noop, onSaveView: noop, onOpenMap: noop, onOpenScan: noop, onSelectStop: noop, onClearFilters: noop,
   })],
   ["trips (scanned parcels)", (locale) => React.createElement(MobileV2TripsScreen, {

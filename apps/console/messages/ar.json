@@ -1,7 +1,7 @@
 {
   "app": {
     "title": "MasarX Console",
-    "subtitle": "Workflow-first admin console",
+    "subtitle": "لوحة إدارة العمليات والتوصيل",
     "loading": "Loading console context.",
     "notFound": {
       "title": "Page not found",
@@ -215,7 +215,9 @@
   },
   "webhookTester": {
     "title": "اختبار Webhook",
-    "description": "إرسال حمولات Webhook تجريبية وفحص الاستجابات"
+    "description": "إرسال حمولات Webhook تجريبية وفحص الاستجابات",
+    "previewStatus": "معاينة فقط",
+    "previewBody": "إرسال Webhook غير متاح في هذه الصفحة. لم يُرسَل أي طلب."
   },
   "integrationHealth": {
     "title": "صحة التكامل",

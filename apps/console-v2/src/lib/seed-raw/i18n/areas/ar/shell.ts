@@ -136,6 +136,10 @@ const messages: CatalogShape<typeof English> = {
       pin: 'تثبيت الشريط الجانبي مفتوحًا',
       pinTitle: 'تثبيت (⌘\\)',
     },
+    shortcuts: {
+      toggleNav: 'تثبيت الشريط الجانبي أو إلغاء تثبيته',
+      help: 'عرض اختصارات لوحة المفاتيح',
+    },
     drawer: {
       newTab: 'فتح في علامة تبويب جديدة',
       newTabTitle: 'فتح في علامة تبويب جديدة (⌘/Ctrl + نقر على التوسيع)',
@@ -275,6 +279,12 @@ const messages: CatalogShape<typeof English> = {
       policySource: 'مصدر السياسة: مسجّل',
       policySet: 'مجموعة السياسات: السياسة المطبّقة',
       policyRevision: 'مراجعة السياسة: مسجّلة',
+    },
+    // Scope ladder values (LadderViz): a list value, an object summary and a scope with no row.
+    ladder: {
+      inherit: 'موروث',
+      none: 'لا شيء',
+      policyFields: 'حقول السياسة: {count}',
     },
     table: {
       section: {
