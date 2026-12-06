@@ -298,12 +298,13 @@ function checkExceptions(temp) {
   return entry;
 }
 async function checkImages(pins) {
-  const calls = []; const delays = [];
+  const calls = [];
   const summary = { stages: [] };
   const [pin] = pins;
   const databaseRef = `${pin.mirror}/${pin.image}@${pin.digest}`;
+  const fallbackRef = `public.ecr.aws/${pin.image}@${pin.digest}`;
   const pullRefs = () => calls.filter(([command]) => command === 'pull').map(args => args.at(-1));
-  const timeout = Object.assign(new Error('Process exceeded 180000ms'), { failure: { timeout: true } });
+  const timeout = Object.assign(new Error('Process exceeded 125000ms'), { failure: { timeout: true } });
   let pullErrors = [];
   const checked = async (_command, args) => {
     calls.push(args);
@@ -312,7 +313,7 @@ async function checkImages(pins) {
     if (args[0] === 'image') return pins.find(p => reference.split('/').slice(1).join('/') === p.image + '@' + p.digest).image_id;
     return '';
   };
-  const options = { env: {}, checked, timed: (name, action) => stage(summary, name, action), summary, wait: async ms => delays.push(ms) };
+  const options = { env: {}, checked, timed: (name, action) => stage(summary, name, action), summary };
   const pulling = prepareImages(pins.map(p => ({ ...p })), options);
   assert.equal(pullRefs().length, pins.length, 'every pull starts before the first pull completes');
   await pulling;
@@ -322,26 +323,37 @@ async function checkImages(pins) {
   calls.length = 0;
   pullErrors = [timeout];
   await prepareImages([{ ...pin }], options);
-  assert.deepEqual(pullRefs(), [databaseRef, databaseRef]);
-  assert.deepEqual(delays.splice(0), [5000]);
+  assert.deepEqual(pullRefs(), [databaseRef, fallbackRef]);
+  assert.equal(summary.images[0].served, 'public.ecr.aws');
   assert.deepEqual(calls.at(-1), ['tag', pin.image_id, `public.ecr.aws/${pin.image}:${pin.cli_tag}`]);
+
+  calls.length = 0;
+  pullErrors = [Object.assign(new Error('docker pull failed'), { failure: { output: 'TLS handshake timeout' } })];
+  await prepareImages([{ ...pin }], options);
+  assert.deepEqual(pullRefs(), [databaseRef, fallbackRef]);
 
   calls.length = 0;
   pullErrors = [timeout, timeout];
   await assert.rejects(prepareImages([{ ...pin }], options), /Process exceeded/);
-  assert.deepEqual(pullRefs(), [databaseRef, databaseRef]);
+  assert.deepEqual(pullRefs(), [databaseRef, fallbackRef]);
   assert.equal(calls.length, 2);
-  assert.deepEqual(delays.splice(0), [5000]);
 
   calls.length = 0;
   pullErrors = [new Error('failed to resolve reference: manifest unknown')];
   await assert.rejects(prepareImages([{ ...pin }], options), /manifest unknown/);
   assert.deepEqual(pullRefs(), [databaseRef]);
-  assert.deepEqual(delays, []);
 
   calls.length = 0;
   await assert.rejects(prepareImages([{ ...pin, image_id: 'sha256:wrong' }], options), /Reviewed image ID mismatch/);
   assert.deepEqual(pullRefs(), [databaseRef]);
+  assert.equal(calls.some(([command]) => command === 'tag'), false);
+
+  calls.length = 0;
+  pullErrors = [timeout];
+  await assert.rejects(prepareImages([{ ...pin, image_id: 'sha256:wrong' }], options), {
+    message: /Reviewed image ID mismatch/, classification: 'image ID mismatch',
+  });
+  assert.deepEqual(pullRefs(), [databaseRef, fallbackRef]);
   assert.equal(calls.some(([command]) => command === 'tag'), false);
 
   let finishLastPull;
@@ -377,7 +389,7 @@ async function checkImages(pins) {
   }
   assert.throws(() => create('ghcr.io/' + pin.image + '@sha256:' + '0'.repeat(64)));
   assert.throws(() => create(pin.image_id, [{ ...bound[0], runtimeId: 'sha256:' + '0'.repeat(64) }]));
-  console.log('PASS: exact registry hosts, bounded same-registry digest pulls and verified image IDs');
+  console.log('PASS: exact registry hosts, bounded digest pull fallback and verified image IDs');
 }
 
 async function checkDisposableFailures(inChild = false) {
