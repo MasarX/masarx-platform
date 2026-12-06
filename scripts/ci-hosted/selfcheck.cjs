@@ -285,6 +285,7 @@ for (const [expected, files] of [
   [['unit', 'ui'], [
     'tests/ui/synthetic.test.tsx', 'tests/unit/app-synthetic.test.tsx', 'supabase/migrations/synthetic.sql',
     'supabase/config.toml', 'docs/product/ux/wcag22-conformance.json', 'docs/marketing/landing-v2/app.css',
+    'tests/landing-e2e/conformance-report.ts',
   ]],
   [['ui'], ['tests/preview-sweep/synthetic.spec.ts']],
   [[], [

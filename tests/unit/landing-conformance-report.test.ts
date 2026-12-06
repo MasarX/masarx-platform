@@ -84,3 +84,8 @@ test.each<[string, { failures?: unknown }]>([
   expect(() => buildConformanceReport(conformance, { ...record, status: "fail" }, [hiddenFocus], {}))
     .toThrow(`${conformance}: a fail record needs a non-empty "failures" array of failure IDs`);
 });
+
+test.each<["pass" | "na"]>([["pass"], ["na"]])("rejects a %s baseline carrying failure IDs", (status) => {
+  expect(() => buildConformanceReport(conformance, { status, failures: [hiddenFocus] }, [], {}))
+    .toThrow(`${conformance}: only a fail record carries "failures"`);
+});

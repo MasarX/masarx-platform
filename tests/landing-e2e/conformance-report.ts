@@ -12,7 +12,12 @@ function sortedFailureIds(failures: readonly string[]): string[] {
 }
 
 function recordedFailureIds(conformance: string, baseline: ConformanceBaseline): string[] {
-  if (baseline.status !== "fail") return [];
+  if (baseline.status !== "fail") {
+    if (baseline.failures !== undefined) {
+      throw new Error(`${conformance}: only a fail record carries "failures"`);
+    }
+    return [];
+  }
 
   const { failures } = baseline;
   if (!Array.isArray(failures) || failures.length === 0 ||

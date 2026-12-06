@@ -1,5 +1,5 @@
 {
-  "about": "WCAG 2.2 AA conformance records for the criteria axe cannot check (#301). Each core screen and criterion has a status of pass, fail or na and evidence. Each fail also has an issue link and a non-empty 'failures' array of stable failure identifiers. Landing and Console V2 browser checks compare the recorded and observed failure sets. tests/unit/wcag22-conformance-records.test.js lists the required screens and criteria. Records whose evidence starts with 'ci:' are asserted by that spec in CI. The other records are manual reviews.",
+  "about": "WCAG 2.2 AA conformance records for the criteria axe cannot check (#301). Each core screen and criterion has a status of pass, fail or na and evidence. Each fail also has an issue link and a non-empty 'failures' array of stable failure identifiers. Landing, Console V2, and UI conformance checks compare the recorded and observed failure sets. tests/unit/wcag22-conformance-records.test.js lists the required screens and criteria. Records whose evidence starts with 'ci:' are asserted by that spec in CI. The other records are manual reviews.",
   "screens": {
     "landing": {
       "name": "Landing (docs/marketing/landing-v2/index.html), EN and AR",

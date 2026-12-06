@@ -14,6 +14,7 @@ const sharedInputs = [
 const uiTestInputs = new Set([
   'docs/product/ux/wcag22-conformance.json', // Ui Jest conformance checks
   'docs/marketing/landing-v2/app.css', // Console V2 Vitest locale-direction checks
+  'tests/landing-e2e/conformance-report.ts', // Ui Jest conformance helper
 ]);
 
 function select(files, event = 'pull_request') {

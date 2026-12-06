@@ -49,6 +49,7 @@ function conformanceProblems(doc, required, root) {
       if (typeof record.evidence !== "string" || record.evidence.trim().length < 10) problems.push(`${at}: blank evidence`);
       if (record.status === "fail" && !ISSUE_URL.test(record.issue || "")) problems.push(`${at}: a fail needs its issue link`);
       if (record.status !== "fail" && record.issue !== undefined) problems.push(`${at}: only a fail carries an issue`);
+      if (record.status !== "fail" && record.failures !== undefined) problems.push(`${at}: only a fail carries failures`);
       if (record.status === "fail" && (
         !Array.isArray(record.failures) || record.failures.length === 0 ||
         record.failures.some((id) => typeof id !== "string" || !id.trim())
@@ -86,5 +87,20 @@ test("the record check fails on a missing record or a blank criterion", () => {
     'fieldops-trips/reduced-motion: a fail needs a non-empty "failures" array of failure IDs',
     "fieldops-stop: missing screen",
     "fieldops-pod/reflow-320: missing record",
+  ]);
+});
+
+test("the record check rejects empty, blank, non-string, and non-fail failure lists", () => {
+  const broken = JSON.parse(JSON.stringify(doc));
+  const issue = "https://github.com/MasarX/masarx-platform/issues/1276";
+  broken.screens.landing.records["reflow-320"].failures = ["stale-failure"];
+  broken.screens["fieldops-trips"].records["reduced-motion"] = { status: "fail", issue, evidence: "manual check found looping motion", failures: [] };
+  broken.screens["fieldops-trips"].records["text-spacing"] = { status: "fail", issue, evidence: "manual check found clipped text", failures: [" "] };
+  broken.screens["fieldops-trips"].records["reflow-320"] = { status: "fail", issue, evidence: "manual check found overflow", failures: [42] };
+  expect(conformanceProblems(broken, REQUIRED, root)).toEqual([
+    "landing/reflow-320: only a fail carries failures",
+    'fieldops-trips/reflow-320: a fail needs a non-empty "failures" array of failure IDs',
+    'fieldops-trips/text-spacing: a fail needs a non-empty "failures" array of failure IDs',
+    'fieldops-trips/reduced-motion: a fail needs a non-empty "failures" array of failure IDs',
   ]);
 });
