@@ -1,0 +1,307 @@
+const { createHash, createHmac, randomBytes, webcrypto } = require('node:crypto');
+const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join, resolve } = require('node:path');
+const { once } = require('node:events');
+const { parse } = require('yaml');
+
+const repo = resolve(__dirname, '../../..');
+const imageDir = join(repo, 'config/ops/images/dev-runtime');
+const commit = 'a'.repeat(40);
+const next = 'b'.repeat(40);
+const sha256 = value => 'sha256:' + createHash('sha256').update(value).digest('hex');
+const image = name => readFileSync(join(imageDir, name), 'utf8');
+const inventoryBytes = readFileSync(join(repo, 'config/edge/functions.json'));
+const products = ['console', 'console-v2', 'portal', 'landing', 'migrate'];
+const temporary = [];
+
+function directory() {
+  const path = mkdtempSync(join(tmpdir(), 'dev-container-images-'));
+  temporary.push(path);
+  return path;
+}
+
+function token(key, claims, header = { alg: 'HS256', typ: 'JWT' }) {
+  const encode = json => Buffer.from(JSON.stringify(json)).toString('base64url');
+  const body = [encode(header), encode(claims)].join('.');
+  return body + '.' + createHmac('sha256', key).update(body).digest('base64url');
+}
+
+afterEach(() => {
+  for (const path of temporary.splice(0)) rmSync(path, { recursive: true, force: true });
+});
+
+test('only protected main push can publish and reruns must repeat the gate', () => {
+  const workflow = parse(readFileSync(join(repo, '.github/workflows/dev-container-images.yml'), 'utf8'));
+  expect(workflow.on).toEqual({ push: { branches: ['main'] }, workflow_dispatch: null });
+  expect(workflow.permissions).toEqual({});
+  const { 'ci-gate': gate, publish } = workflow.jobs;
+  expect(gate.if).toContain("github.ref == 'refs/heads/main' && github.ref_protected");
+  expect(gate.permissions).toEqual({ actions: 'read', checks: 'read', contents: 'read' });
+  expect(gate.steps[1].run).toContain('require-ci-gate.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" gh');
+  expect(publish).toMatchObject({
+    name: 'publish / Image digest manifest',
+    needs: 'ci-gate',
+    environment: 'dev-container-images',
+    permissions: { contents: 'read', packages: 'write', 'id-token': 'write', attestations: 'write' },
+  });
+  expect(publish.if).toContain("github.event_name == 'push' && needs.ci-gate.outputs.attempt == github.run_attempt");
+  const actions = [gate, publish].flatMap(job => job.steps).filter(step => step.uses);
+  for (const { uses } of actions) expect(uses).toMatch(/@[0-9a-f]{40}$/);
+  expect(actions.filter(step => step.uses.startsWith('actions/attest-build-provenance@')).map(step => step.with))
+    .toEqual([
+      { 'subject-checksums': '${{ runner.temp }}/dev-container-images/image-checksums.txt', 'create-storage-record': false },
+      { 'subject-path': '${{ runner.temp }}/dev-container-images/images-manifest.json', 'create-storage-record': false },
+    ]);
+  expect(actions.at(-1)).toMatchObject({
+    id: 'manifest',
+    'continue-on-error': true,
+    with: {
+      name: 'images-manifest', path: '${{ runner.temp }}/dev-container-images/images-manifest.json',
+      'retention-days': 3, overwrite: true, 'if-no-files-found': 'error',
+    },
+  });
+  expect(publish.steps.at(-1)).toMatchObject({ if: "${{ steps.manifest.outcome != 'success' }}" });
+  expect(publish.steps.at(-1).run).toContain('exit 1');
+  expect(image('publish.sh')).toContain('docker buildx imagetools inspect "$image@$digest" --raw');
+});
+
+test('manifest contains exactly the release identity, seven digest references and independent input seals', async () => {
+  const { makeManifest } = await import('../../../config/ops/images/dev-runtime/manifest.mjs');
+  const now = Math.floor(Date.now() / 1000);
+  const key = token(randomBytes(32), { role: 'anon', exp: now + 7200 });
+  const hosts = { console: 'console.example.test', 'console-v2': 'next.example.test',
+    kong: 'gateway.example.test', landing: 'landing.example.test', portal: 'portal.example.test' };
+  const profile = JSON.stringify({ hosts: Object.fromEntries(Object.entries(hosts).reverse()), anon_key: key });
+  const env = { GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: 'MasarX/masarx-platform',
+    GITHUB_EVENT_NAME: 'push', GITHUB_SHA: commit, GITHUB_RUN_ID: '21', GITHUB_RUN_ATTEMPT: '2' };
+  const digest = sha256('synthetic image');
+  const digests = Object.fromEntries(products.map(name => [name, digest]));
+  const args = { env, digests, profile, edgeInventory: inventoryBytes };
+  const manifest = makeManifest(args);
+  const edge = JSON.parse(image('edge-images.json'));
+  expect(manifest).toEqual({
+    schema_version: 1, kind: 'dev-runtime', repository: env.GITHUB_REPOSITORY, ref: env.GITHUB_REF,
+    platform: 'linux/amd64', commit, run_id: 21, run_attempt: 2,
+    public_config_sha256: sha256(JSON.stringify({ anon_key: key, hosts }, null, 2) + '\n'),
+    edge_inventory_sha256: sha256(inventoryBytes),
+    images: {
+      ...Object.fromEntries(products.map(name => [name, {
+        digest, reference: `ghcr.io/masarx/masarx-platform-${name}@${digest}`,
+      }])),
+      ...Object.fromEntries(Object.entries(edge).map(([name, reference]) => [name, {
+        digest: reference.split('@')[1], reference,
+      }])),
+    },
+  });
+  expect(Object.keys(edge).sort()).toEqual(['caddy', 'tailscale']);
+  expect(() => makeManifest({ ...args, env: { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' } })).toThrow(/identity/);
+  expect(() => makeManifest({ ...args, env: { ...env, GITHUB_RUN_ATTEMPT: '01' } })).toThrow(/identity/);
+  expect(() => makeManifest({ ...args, digests: { ...digests, portal: 'latest' } })).toThrow(/digest/);
+  expect(() => makeManifest({ ...args, profile: JSON.stringify({ hosts, anon_key: token(randomBytes(32), {
+    role: 'service_role', exp: now + 7200,
+  }) }) })).toThrow(/anon key/);
+});
+
+test.each(products)('%s uses pinned stage bases and a locked, fileless npm build', service => {
+  const dockerfile = image(service + '.Dockerfile');
+  const bases = dockerfile.match(/^FROM .+$/gm);
+  expect(bases.length).toBeGreaterThan(1);
+  for (const base of bases) expect(base).toMatch(/^FROM [\w./:-]+@sha256:[0-9a-f]{64}(?: AS [a-z-]+)?$/);
+  const version = readFileSync(join(repo, '.nvmrc'), 'utf8').trim();
+  expect(bases.some(base => base.includes(`/node:${version}-`))).toBe(true);
+  expect(dockerfile).toContain('npm ci --ignore-scripts');
+  expect(dockerfile).not.toMatch(/^COPY\s+\.\s|^COPY .*\b(?:\.env|secrets|credentials)\b/m);
+  const ignore = readFileSync(join(repo, '.dockerignore'), 'utf8');
+  for (const line of ['.git', '**/.env*', '**/secrets', '**/test-results']) expect(ignore.split('\n')).toContain(line);
+  if (service === 'migrate') {
+    expect(dockerfile).toContain('CMD ["/usr/local/bin/masarx-migrate"]');
+    expect(dockerfile).not.toContain('browser_profile');
+  } else {
+    expect(dockerfile).toMatch(/^USER node$/m);
+    expect(dockerfile).toContain('id=browser_profile,required=true');
+  }
+});
+
+test.each(['console', 'portal'])('%s opts into standalone and the health headers per image build', async service => {
+  const { PHASE_PRODUCTION_SERVER } = require('next/constants');
+  const path = `../../../apps/${service}/next.config.js`;
+  const config = require(path);
+  const original = process.env.NEXT_OUTPUT_STANDALONE;
+  try {
+    delete process.env.NEXT_OUTPUT_STANDALONE;
+    const hosted = await config(PHASE_PRODUCTION_SERVER, {});
+    expect(hosted.output).toBeUndefined();
+    expect((await hosted.headers()).find(row => row.source === '/__masarx_health')).toBeUndefined();
+    process.env.NEXT_OUTPUT_STANDALONE = '1';
+    jest.resetModules();
+    const standalone = await require(path)(PHASE_PRODUCTION_SERVER, {});
+    expect(standalone.output).toBe('standalone');
+    expect((await standalone.headers()).find(row => row.source === '/__masarx_health')).toEqual({
+      source: '/__masarx_health',
+      headers: [
+        { key: 'Cache-Control', value: 'no-store' },
+        { key: 'Content-Type', value: 'application/json; charset=utf-8' },
+      ],
+    });
+    expect(image('build-frontend.mjs')).toContain('writeFileSync(`apps/${service}/public/__masarx_health`, JSON.stringify(marker))');
+  } finally {
+    if (original === undefined) delete process.env.NEXT_OUTPUT_STANDALONE;
+    else process.env.NEXT_OUTPUT_STANDALONE = original;
+    jest.resetModules();
+  }
+});
+
+test.each(['console-v2', 'landing'])('%s serves a release health response and the exact static routing rules', async service => {
+  const { createStaticServer } = await import('../../../config/ops/images/dev-runtime/static-server.mjs');
+  const root = directory();
+  mkdirSync(join(root, 'ar/track'), { recursive: true });
+  mkdirSync(join(root, 'ar/drivers/status'), { recursive: true });
+  writeFileSync(join(root, 'index.html'), '<script nonce="MASARX_CSP_NONCE" src="/assets/index.js"></script>');
+  writeFileSync(join(root, 'ar/track/index.html'), 'ar');
+  writeFileSync(join(root, 'ar/drivers/status/index.html'), 'status');
+  writeFileSync(join(root, '_headers'), '/*\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n');
+  const server = createStaticServer({ root, commit, service, gateway: 'https://gateway.example.test' });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const request = (path, options) => fetch(`http://127.0.0.1:${server.address().port}${path}`, options);
+  try {
+    const marker = await request('/__masarx_health', { redirect: 'error' });
+    expect(marker.status).toBe(200);
+    expect(marker.headers.get('Cache-Control')).toBe('no-store');
+    expect(await marker.json()).toEqual({ commit, service });
+    expect((await request('/__masarx_health', { method: 'POST' })).status).toBe(405);
+    expect((await request('/assets/missing.js', { headers: { Accept: 'text/html' } })).status).toBe(404);
+    expect((await request('/missing.js', { headers: { Accept: 'text/html' } })).status).toBe(404);
+    expect((await request('/broken/%ff')).status).toBe(400);
+    if (service === 'landing') {
+      const localized = await request('/ar/track/');
+      expect(await localized.text()).toBe('ar');
+      expect(localized.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      expect(await (await request('/ar/drivers/status/synthetic')).text()).toBe('status');
+      expect((await request('/_headers')).status).toBe(404);
+      expect((await request('/ar/track?status=pending', { redirect: 'manual' })).headers.get('Location'))
+        .toBe('/ar/track/?status=pending');
+    } else {
+      const open = () => request('/auth/callback', { headers: { Accept: 'text/html' } });
+      const first = await open();
+      const second = await open();
+      const csp = first.headers.get('Content-Security-Policy');
+      const nonce = /'nonce-([^']+)'/.exec(csp)[1];
+      expect(first.status).toBe(200);
+      expect(first.headers.get('X-Frame-Options')).toBe('DENY');
+      expect(await first.text()).toContain(`nonce="${nonce}"`);
+      expect(second.headers.get('Content-Security-Policy')).not.toContain(nonce);
+    }
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('Edge authenticates the release and JWT routes and scopes worker environment', async () => {
+  const { createDispatcher } = await import('../../../config/ops/images/dev-runtime/edge-dispatcher.mjs');
+  global.crypto ??= webcrypto;
+  const key = randomBytes(32).toString('hex');
+  const now = 140000;
+  const claims = { role: 'edge_api_caller_role', aud: 'authenticated', sub: 'edge-function',
+    iss: 'supabase', exp: now + 300 };
+  const env = { JWT_SECRET: key, MASARX_EDGE_FUNCTIONS_SHA256: sha256(inventoryBytes),
+    MASARX_RELEASE_SHA: commit, EDGE_ENVIRONMENT: 'dev', EDGE_REQUIRE_DB_JWT: '1',
+    EDGE_ALLOW_SERVICE_ROLE_FALLBACK: '0', API_CALLER_DB_JWT: 'scoped', SUPABASE_SERVICE_ROLE_KEY: 'internal',
+    MARKETING_CORS_ALLOW_ORIGINS: 'https://landing.example.test' };
+  const start = jest.fn(() => new Response(null, { status: 204 }));
+  const options = { rawRegistry: inventoryBytes, release: { commit, inventory: sha256(inventoryBytes) },
+    env, start, now: () => now };
+  const dispatch = await createDispatcher(options);
+  const request = (path, bearer, method = 'GET') => new Request('https://gateway.example.test' + path, {
+    method, headers: bearer ? { Authorization: 'Bearer ' + bearer } : {},
+  });
+  const release = '/functions/v1/release-info';
+  expect((await dispatch(request(release))).status).toBe(401);
+  expect((await dispatch(request(release, token(key, { ...claims, exp: now })))).status).toBe(401);
+  expect((await dispatch(request(release, token(randomBytes(32), claims)))).status).toBe(401);
+  expect((await dispatch(request(release, token(key, { ...claims, sub: 'browser' })))).status).toBe(403);
+  expect((await dispatch(request(release, token(key, claims), 'POST'))).status).toBe(405);
+  const response = await dispatch(request(release, token(key, claims)));
+  expect(response.headers.get('Cache-Control')).toBe('no-store');
+  expect(await response.json()).toEqual({ commit, api_caller_egress_mode: 'dev_direct' });
+  expect((await dispatch(request('/api-caller', undefined, 'POST'))).status).toBe(401);
+  expect((await dispatch(request('/absent'))).status).toBe(404);
+  expect((await dispatch(request('/outbound-probe-ack'))).status).toBe(204);
+  expect((await dispatch(request('/api-caller', token(key, claims), 'POST'))).status).toBe(204);
+  expect(Object.fromEntries(start.mock.lastCall[1])).toEqual({
+    EDGE_ENVIRONMENT: 'dev', EDGE_REQUIRE_DB_JWT: '1', EDGE_ALLOW_SERVICE_ROLE_FALLBACK: '0', API_CALLER_DB_JWT: 'scoped',
+  });
+  expect((await dispatch(request('/driver-signup-intake', undefined, 'OPTIONS'))).status).toBe(204);
+  expect(Object.fromEntries(start.mock.lastCall[1]).DRIVER_SIGNUP_CORS_ALLOW_ORIGINS).toBe(env.MARKETING_CORS_ALLOW_ORIGINS);
+  await expect(createDispatcher({ ...options, rawRegistry: Buffer.from('{}') })).rejects.toThrow(/binding/);
+  const guarded = await createDispatcher({ ...options, env: { ...env, API_CALLER_GUARDED_EGRESS_PROXY_URL: '' } });
+  expect((await guarded(request('/release-info', token(key, claims)))).status).toBe(503);
+});
+
+test('migration refuses incorrect targets, partial runs and rollback without a known, approved prefix', async () => {
+  const { target, migrationPlan, buckets } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const env = { PGHOST: 'db', PGPORT: '5432', PGDATABASE: 'postgres', PGUSER: 'supabase_admin',
+    PGPASSWORD: randomBytes(32).toString('hex'), MASARX_DEPLOY_TARGET: 'dev-runtime' };
+  expect(target(env)).toMatchObject({ database: 'postgres', port: 5432 });
+  for (const option of Object.keys(env)) expect(() => target({ ...env, [option]: 'refused' })).toThrow(/target/);
+  const applied = { version: '20261201000000', file: 'first.sql', digest: sha256('first') };
+  const queued = { version: '20261202000000', file: 'second.sql', digest: sha256('second') };
+  const state = { current_commit: commit, in_progress: null };
+  const current = { expected: [applied, queued], ledger: [applied], history: [applied.version], state };
+  expect(migrationPlan({ ...current, ledger: [], history: [], state: {} })).toBe('bootstrap');
+  expect(migrationPlan(current)).toBe('advance');
+  expect(() => migrationPlan({ ...current, expected: [applied], priorRelease: true })).toThrow(/rollback/);
+  expect(() => migrationPlan({ ...current, state: { ...state, in_progress: next } })).toThrow(/Partial/);
+  expect(() => migrationPlan({ ...current, history: [queued.version] })).toThrow(/history/);
+  expect(() => migrationPlan({ ...current, ledger: [queued], history: [queued.version] })).toThrow(/out-of-order/);
+  const rollback = { ...current, expected: [applied], ledger: [applied, queued],
+    history: [applied.version, queued.version] };
+  expect(() => migrationPlan(rollback)).toThrow(/rollback/);
+  expect(migrationPlan({
+    ...rollback, rollback: { inventory: sha256(JSON.stringify([applied])), migration_count: 1 },
+  })).toBe('rollback');
+  const storage = readFileSync(join(repo, 'supabase/config.toml'), 'utf8');
+  expect(buckets(storage).map(bucket => bucket.name)).toEqual(['labels', 'label-render-assets', 'fieldops-evidence']);
+  expect(() => buckets(storage.replace('public = false', 'public = true'))).toThrow(/bucket policy/);
+  expect(image('enroll.sql')).toMatch(/slot_id uuid PRIMARY KEY[\s\S]*system_identifier text NOT NULL/);
+  expect(image('enroll.sql')).toContain('LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS');
+  expect(image('migrate.mjs')).toContain('pg_try_advisory_lock');
+});
+
+test('Edge bundle promotion verifies the checksum and retains an existing release', async () => {
+  const { installBundle } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const root = directory();
+  const source = directory();
+  const raw = JSON.stringify({ functions: [{ name: 'api-caller', enabled: true }] });
+  const digest = sha256(raw);
+  const writeBundle = sourceCommit => {
+    mkdirSync(join(source, 'main'), { recursive: true });
+    mkdirSync(join(source, 'functions/api-caller'), { recursive: true });
+    const files = {
+      'functions.json': raw, 'main/release.json': JSON.stringify({ commit: sourceCommit, inventory: digest }),
+      'main/index.ts': 'entrypoint', 'main/edge-dispatcher.mjs': 'dispatcher', 'functions/api-caller/index.ts': 'worker',
+    };
+    for (const [path, body] of Object.entries(files)) writeFileSync(join(source, path), body);
+    writeFileSync(join(source, 'SHA256SUMS'), Object.entries(files).map(([path, body]) =>
+      `${sha256(body).slice(7)}  ${path}`).join('\n') + '\n');
+  };
+  writeBundle(commit);
+  installBundle(root, source, commit, digest);
+  installBundle(root, source, commit, digest);
+  writeBundle(next);
+  writeFileSync(join(source, 'main/index.ts'), 'tampered');
+  expect(() => installBundle(root, source, next, digest)).toThrow(/checksum/);
+  writeBundle(next);
+  installBundle(root, source, next, digest);
+  expect(readFileSync(join(root, commit, 'main/index.ts'), 'utf8')).toBe('entrypoint');
+  expect(readFileSync(join(root, next, 'main/index.ts'), 'utf8')).toBe('entrypoint');
+});
+
+test('the historical migration replay prefix matches the reviewed file bytes', async () => {
+  const { inventory } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const baseline = JSON.parse(image('migration-baseline.json'));
+  const prefix = inventory(join(repo, 'supabase/migrations')).filter(row => row.version <= baseline.revision);
+  expect(prefix.at(-1).version).toBe(baseline.revision);
+  expect(sha256(JSON.stringify(prefix))).toBe(baseline.inventory_sha256);
+});

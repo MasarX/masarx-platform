@@ -23,6 +23,7 @@ const publicEnv = {
 };
 const securityHeaders = buildStaticSecurityHeaders();
 const fieldopsDevHosting = isLegacyFieldopsDevHosting(process.env);
+const standalone = process.env.NEXT_OUTPUT_STANDALONE === "1";
 const legacyRedirectsEnabled = process.env.CONSOLE_V2_LEGACY_REDIRECTS === "true";
 const fieldopsHeaders = fieldopsDevHosting ? buildFieldopsSecurityHeaders({
   supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -32,6 +33,7 @@ const fieldopsHeaders = fieldopsDevHosting ? buildFieldopsSecurityHeaders({
 const nextConfig = {
   experimental: { cpus: availableParallelism() },
   outputFileTracingRoot: monorepoRoot,
+  ...(standalone ? { output: "standalone" } : {}),
   serverExternalPackages: ["exceljs", "jszip"],
   allowedDevOrigins: resolveAllowedDevOrigins(),
   ...(process.env.SWEEP_CONSOLE_JOURNEYS === "1" ? { devIndicators: false } : {}),
@@ -57,7 +59,7 @@ const nextConfig = {
           { source: "/:path(fieldops$)", destination: "/fieldops/", permanent: false },
           { source: "/:path((?!fieldops/$).+)/", destination: "/:path", permanent: true },
         ] : []),
-        ...legacyRedirects,
+        ...legacyRedirects.filter(({ source }) => !standalone || source !== "/"),
       ];
     },
   } : {}),
@@ -70,6 +72,13 @@ const nextConfig = {
   } : {}),
   async headers() {
     return [
+      ...(standalone ? [{
+        source: "/__masarx_health",
+        headers: [
+          { key: "Cache-Control", value: "no-store" },
+          { key: "Content-Type", value: "application/json; charset=utf-8" },
+        ],
+      }] : []),
       {
         source: "/:path*",
         headers: securityHeaders.filter(({ key }) => key !== "Referrer-Policy"),
