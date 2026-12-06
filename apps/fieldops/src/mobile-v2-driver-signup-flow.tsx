@@ -18,6 +18,7 @@ import {
 } from "./mobile-v2-signup-screen";
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
+import { formatFieldOpsList, getStrings, resolveLocaleCode } from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -63,6 +64,7 @@ export function MobileV2DriverSignupFlow(
   const [applicationStatus, setApplicationStatus] =
     React.useState<MobileV2DriverApplicationStatus | null>(null);
   const applicationFollowUp = buildMobileV2DriverApplicationFollowUp(applicationStatus);
+  const strings = getStrings(resolveLocaleCode(props.locale));
 
   React.useEffect(() => {
     setSelectedRoleIds((current) => {
@@ -249,7 +251,7 @@ export function MobileV2DriverSignupFlow(
                   {applicationStatus?.status ?? signupResult.status}
                 </Text>
                 <Text style={{ color: props.theme.muted, fontSize: 12, fontFamily: MOBILE_V2_FONT_SANS }}>
-                  {formatMobileV2DriverApplicationStatusCopy(applicationStatus)}
+                  {formatMobileV2DriverApplicationStatusCopy(applicationStatus, strings)}
                 </Text>
               </FxCol>
 
@@ -317,7 +319,7 @@ export function MobileV2DriverSignupFlow(
                         fontFamily: MOBILE_V2_FONT_MONO,
                       }}
                     >
-                      {applicationFollowUp.requestedDocuments.join(", ")}
+                      {formatFieldOpsList(applicationFollowUp.requestedDocuments, strings)}
                     </Text>
                   ) : null}
                 </FxCol>

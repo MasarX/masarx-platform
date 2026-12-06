@@ -124,6 +124,9 @@ describe('cloud-db-bootstrap', () => {
     expect(result.selectedCandidateName).toBe('pooler');
     expect(result.bootstrapped).toBe(true);
     expect(result.bootstrapReason).toBe('baseline_missing');
+    expect(mockClientInstances[0].query).toHaveBeenCalledWith('select to_regclass($1) as reg', [
+      'public.scope_type_registry',
+    ]);
     expect(mockSpawnSync).toHaveBeenCalledTimes(1);
     const [cmd, args, options] = mockSpawnSync.mock.calls[0];
     expect(cmd).toBe(process.execPath);

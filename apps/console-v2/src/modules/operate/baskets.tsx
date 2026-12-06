@@ -6,7 +6,7 @@
 //   - public.basket_transitions
 //   - public.ui_update_basket_state_v1(p_args jsonb)
 
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
@@ -17,6 +17,8 @@ import { StateView } from '@/components/StateView';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
+import { readLegacyResourceFocus } from '@/lib/legacy-routes';
+import { useUrlSource } from '@/lib/url-params';
 import {
   useCreateBasket,
   useProposeSettingsChange,
@@ -76,12 +78,6 @@ interface ShipmentRow extends Record<string, unknown> {
   id: string;
   tracking_number?: string;
   client_reference_number?: string;
-}
-
-type BasketLegacyFocusResource = 'basket_items' | 'basket_transitions';
-
-function legacyBasketFocusResource(raw: string | null): BasketLegacyFocusResource | null {
-  return raw === 'basket_items' || raw === 'basket_transitions' ? raw : null;
 }
 
 function queryErrorMessage(error: unknown, fallback: string): string {
@@ -921,6 +917,7 @@ function BasketDrawerContent({
 }
 
 export function BasketsModule() {
+  const fieldId = useId();
   const { t, fmtDateTime } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
@@ -948,14 +945,13 @@ export function BasketsModule() {
 
   const rows = useMemo(() => basketsQuery.data?.rows ?? [], [basketsQuery.data]);
   const zones = useMemo(() => zonesQuery.data?.rows ?? [], [zonesQuery.data]);
-  const searchParams = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search);
-  const focusParam = searchParams?.get('focus') ?? null;
-  const legacyFocusResource = legacyBasketFocusResource(searchParams?.get('legacy_resource') ?? null);
-  const legacyFocusParam = legacyFocusResource ? (searchParams?.get('legacy_focus') ?? focusParam) : null;
-  const directBasketFocusParam = legacyFocusResource ? null : focusParam;
+  const urlSource = useUrlSource();
+  const searchParams = new URLSearchParams(urlSource.search ?? '');
+  const legacyFocus = readLegacyResourceFocus(searchParams, '/operate/baskets');
+  const directBasketFocusParam = legacyFocus ? null : searchParams.get('focus');
   const legacyFocusQuery = useResource<BasketItemRow | BasketTransitionRow>(
-    legacyFocusResource ?? 'basket_items',
-    legacyFocusResource && legacyFocusParam ? legacyFocusParam : undefined,
+    legacyFocus?.resource ?? 'basket_items',
+    legacyFocus?.id,
   );
   const legacyBasketFocusParam =
     typeof legacyFocusQuery.data?.basket_id === 'string' && legacyFocusQuery.data.basket_id.trim()
@@ -1072,10 +1068,10 @@ export function BasketsModule() {
           <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: 10, alignItems: 'center', marginTop: 8 }}>
             <label className="mono">{t('baskets.fields.current')}</label>
             <Chip label={stateLabel(row.state)} kind={stateTone(row.state)} size="xs" />
-            <label className="mono">{t('baskets.fields.nextState')}</label>
+            <label htmlFor={`${fieldId}-next-state`} className="mono">{t('baskets.fields.nextState')}</label>
             <select
+              id={`${fieldId}-next-state`}
               className="dt-inline-input"
-              aria-label={t('baskets.fields.nextState')}
               defaultValue={nextState}
               disabled={nextStates.length === 0}
               onChange={(event) => {
@@ -1088,8 +1084,9 @@ export function BasketsModule() {
                 </option>
               ))}
             </select>
-            <label className="mono">{t('baskets.fields.reason')}</label>
+            <label htmlFor={`${fieldId}-reason`} className="mono">{t('baskets.fields.reason')}</label>
             <input
+              id={`${fieldId}-reason`}
               className="dt-inline-input"
               aria-label={t('baskets.aria.transitionReason')}
               placeholder={t('baskets.values.optional')}

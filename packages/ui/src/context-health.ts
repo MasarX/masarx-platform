@@ -72,7 +72,7 @@ t: ContextHealthTranslator): ContextHealthCheck[] {
       status: me?.user?.id ? "ok" : "error",
       detail: me?.user?.email ?? me?.user?.id
         ? t("healthChecks.identity.detail", {
-            user: me?.user?.email ?? me?.user?.id ?? t("unknown"),
+            user: me?.user?.email ?? t("unknown"),
           })
         : t("healthChecks.identity.missing"),
     },

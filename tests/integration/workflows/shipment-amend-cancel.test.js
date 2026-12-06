@@ -368,7 +368,9 @@ describe('shipment amend/cancel workflow engine contract', () => {
             notes,
             action_data->>'idempotency_key' AS action_data_idempotency_key,
             action_data #>> '{audit_actor,source}' AS audit_actor_source,
-            action_data #>> '{audit_actor,surface}' AS audit_actor_surface
+            action_data #>> '{audit_actor,surface}' AS audit_actor_surface,
+            action_data #>> '{audit_actor,user_id}' AS audit_actor_user_id,
+            action_data #>> '{audit_actor,scope_type}' AS audit_actor_scope_type
           FROM shipment_actions
           WHERE id = $1::uuid
         `,
@@ -379,6 +381,8 @@ describe('shipment amend/cancel workflow engine contract', () => {
       expect(actionRows[0]?.action_data_idempotency_key).toBeTruthy();
       expect(actionRows[0]?.audit_actor_source).toBe('console.shipment_amend_cancel');
       expect(actionRows[0]?.audit_actor_surface).toBe('console');
+      expect(actionRows[0]?.audit_actor_user_id).toBe(fixture.userId);
+      expect(actionRows[0]?.audit_actor_scope_type).toBe('tenant');
     });
   });
 
@@ -431,7 +435,9 @@ describe('shipment amend/cancel workflow engine contract', () => {
           SELECT
             performed_by_system,
             action_data #>> '{audit_actor,source}' AS audit_actor_source,
-            action_data #>> '{audit_actor,surface}' AS audit_actor_surface
+            action_data #>> '{audit_actor,surface}' AS audit_actor_surface,
+            action_data #>> '{audit_actor,user_id}' AS audit_actor_user_id,
+            action_data #>> '{audit_actor,scope_type}' AS audit_actor_scope_type
           FROM shipment_actions
           WHERE id = $1::uuid
         `,
@@ -440,6 +446,8 @@ describe('shipment amend/cancel workflow engine contract', () => {
       expect(actionRows[0]?.performed_by_system).toBe('portal.shipment_amend_cancel');
       expect(actionRows[0]?.audit_actor_source).toBe('portal.shipment_amend_cancel');
       expect(actionRows[0]?.audit_actor_surface).toBe('portal');
+      expect(actionRows[0]?.audit_actor_user_id).toBe(fixture.userId);
+      expect(actionRows[0]?.audit_actor_scope_type).toBe('tenant');
     });
   });
 

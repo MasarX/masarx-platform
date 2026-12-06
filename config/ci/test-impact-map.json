@@ -90,6 +90,19 @@
       "propagates_to": []
     },
     {
+      "id": "load-performance",
+      "include_re": [
+        "^tests/load/",
+        "^scripts/qa/run-load-test\\.js$",
+        "^scripts/ci-hosted/load-performance\\.cjs$",
+        "^config/ci/load-performance\\.json$",
+        "^\\.github/workflows/load-performance\\.yml$"
+      ],
+      "exclude_re": [],
+      "required_suites": ["load_performance"],
+      "propagates_to": []
+    },
+    {
       "id": "console",
       "include_re": [
         "^apps/console/",
@@ -114,6 +127,19 @@
       "required_suites": [
         "test_ui",
         "test_unit"
+      ],
+      "propagates_to": []
+    },
+    {
+      "id": "console-v2-browser",
+      "include_re": [
+        "^apps/console-v2/",
+        "^scripts/ci-hosted/(?:console-v2-readiness-(?:fixture|report)|playwright\\.console-(?:hosted|live\\.config)|dev-e2e-reporter|deny-egress|disposable-backend)\\.cjs$",
+        "^\\.github/workflows/signed-in-browser\\.yml$"
+      ],
+      "exclude_re": [],
+      "required_suites": [
+        "browser_e2e"
       ],
       "propagates_to": []
     },
@@ -293,6 +319,7 @@
         "^scripts/ops/verify-cloud-ui\\.js$",
         "^tests/e2e/gate/portal-gate-smoke\\.spec\\.ts$",
         "^tests/e2e/portal.*\\.spec\\.ts$",
+        "^tests/e2e/sender-shipment-detail\\.spec\\.ts$",
         "^playwright\\.config\\.ts$",
         "^tests/fixtures/loopback-hostname-contract\\.json$",
         "^tests/e2e/utils/",
@@ -372,6 +399,19 @@
         "mobile",
         "portal"
       ]
+    },
+    {
+      "id": "ui-jest",
+      "include_re": [
+        "^\\.github/workflows/public-ci\\.yml$",
+        "^config/tooling/jest\\.(?:config\\.ui\\.js|ui-progress-runner\\.cjs)$",
+        "^scripts/ci-hosted/(?:jest|suite-coverage)\\.cjs$"
+      ],
+      "exclude_re": [],
+      "required_suites": [
+        "test_ui"
+      ],
+      "propagates_to": []
     }
   ]
 }

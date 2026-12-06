@@ -56,6 +56,8 @@ export interface MobileV2StopParcelScanSheetProps {
   /** #678: the pickup detail reuses this sheet with its own title and, for "Add manually", manual entry. */
   readonly title?: string;
   readonly initialMode?: MobileScanEntryMode;
+  /** #678/#1892: identifies the scan target so local state resets without remounting the sheet. */
+  readonly sessionKey?: string;
   readonly onClose: () => void;
 }
 
@@ -76,11 +78,35 @@ export function MobileV2StopParcelScanSheet(
       allowedModes: props.modes.filter((option): option is MobileScanInputMode => option !== "manual_entry"),
     }) ?? (manualAllowed ? "manual_entry" : null);
   const [scannerText, setScannerText] = React.useState("");
+  const scannerTextRef = React.useRef("");
+  const scannerInputRef = React.useRef<TextInput>(null);
   const [manualCode, setManualCode] = React.useState("");
   const [pickedReason, setPickedReason] = React.useState<string | null>(null);
   const reasonCode = props.reasons.some((reason) => reason.code === pickedReason) ? pickedReason : null;
   const [permission, requestPermission] = useCameraPermissions();
   const lastCameraScan = React.useRef<{ data: string; at: number } | null>(null);
+
+  // #678/#1892: reset local input/mode state when opening or switching targets
+  // without remounting MobileV2BottomSheet. Never reset while closing so an
+  // active 200 ms exit slide does not flip mode or steal focus back.
+  React.useEffect(() => {
+    if (!props.visible) return;
+    scannerTextRef.current = "";
+    lastCameraScan.current = null;
+    scannerInputRef.current?.clear();
+    setScannerText("");
+    setManualCode("");
+    setPickedReason(null);
+    setPickedMode(props.initialMode ?? null);
+  }, [props.visible, props.sessionKey, props.initialMode]);
+
+  // Keep handheld-scanner focus active when the sheet opens or switches back to
+  // scanner mode while already mounted.
+  React.useEffect(() => {
+    if (props.visible && mode === "scanner") {
+      scannerInputRef.current?.focus();
+    }
+  }, [props.visible, mode, props.sessionKey]);
 
   // The next parcel starts from an empty code once the stop confirms this one.
   React.useEffect(() => {
@@ -201,10 +227,23 @@ export function MobileV2StopParcelScanSheet(
           <FxCol gap={MOBILE_V2_SPACING.md}>
             <Text style={textStyle}>{copy.scannerHint}</Text>
             <TextInput
+              ref={scannerInputRef}
               value={scannerText}
-              onChangeText={setScannerText}
-              onSubmitEditing={() => { submit(scannerText, "scanner"); setScannerText(""); }}
-              autoFocus
+              onChangeText={(next) => {
+                scannerTextRef.current = next;
+                setScannerText(next);
+              }}
+              onSubmitEditing={(event) => {
+                const eventText = event?.nativeEvent?.text;
+                const raw = typeof eventText === "string" && eventText.trim().length > 0
+                  ? eventText
+                  : (scannerTextRef.current || scannerText);
+                submit(raw, "scanner");
+                scannerTextRef.current = "";
+                scannerInputRef.current?.clear();
+                setScannerText("");
+              }}
+              autoFocus={props.visible}
               blurOnSubmit={false}
               showSoftInputOnFocus={false}
               autoCapitalize="none"

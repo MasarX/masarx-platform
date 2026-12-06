@@ -7,6 +7,7 @@ import {
   isFullyInView,
   readServedAppSha,
   validateRouteEvidenceOptions,
+  waitForDialogClose,
 } from "../../e2e/utils/evidence";
 
 jest.mock("@playwright/test", () => ({ expect: jest.fn(), test: { info: jest.fn() } }));
@@ -88,6 +89,28 @@ test("builds an entry with exactly the fields for its route", () => {
     });
 });
 
+test("requires focus restoration after the dialog detaches before continuing to capture", async () => {
+  const dialog = {} as Locator;
+  const trigger = {} as Locator;
+  const toHaveCount = jest.fn().mockResolvedValue(undefined);
+  const focusFailure = new Error("Focus has not returned to the trigger");
+  const toBeFocused = jest.fn(async () => {
+    expect(toHaveCount).toHaveBeenCalledWith(0);
+    throw focusFailure;
+  });
+  jest.mocked(browserExpect)
+    .mockImplementationOnce((target) => {
+      expect(target).toBe(dialog);
+      return { toHaveCount } as unknown as ReturnType<typeof browserExpect>;
+    })
+    .mockImplementationOnce((target) => {
+      expect(target).toBe(trigger);
+      return { toBeFocused } as unknown as ReturnType<typeof browserExpect>;
+    });
+
+  await expect(waitForDialogClose(dialog, trigger)).rejects.toBe(focusFailure);
+});
+
 test("requires a nonempty box fully inside the viewport and free of ancestor clipping", () => {
   expect(isFullyInView(viewport)).toBe(true);
   expect(isFullyInView({ ...viewport, ratio: 0.9 })).toBe(false);
@@ -109,13 +132,13 @@ test("captures allowlisted Portal shipment evidence and masks its reference", as
     toHaveCount: jest.fn(),
     toBeAttached: jest.fn(),
   } as unknown as ReturnType<typeof browserExpect>);
-  const assertedLocator = { evaluateAll: jest.fn().mockResolvedValue(viewport) };
+  const assertedLocator = { evaluateAll: jest.fn().mockResolvedValueOnce(viewport).mockResolvedValueOnce(null) };
   const sidebar = {
     locator: jest.fn(),
     getByTestId: () => ({ getByRole: () => ({ first: () => ({}) }) }),
   };
   const identityMask = { count: async () => 1 };
-  const mask = {};
+  const mask = { evaluateAll: jest.fn().mockResolvedValue(null) };
   const page = {
     locator: jest.fn((selector: string) => selector === "[data-evidence-mask]" ? mask : identityMask),
     getByTestId: jest.fn((id: string) => id === "portal-app-shell-sidebar" ? sidebar : {

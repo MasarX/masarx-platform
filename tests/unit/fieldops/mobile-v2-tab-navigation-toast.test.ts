@@ -9,6 +9,15 @@ import { dirname } from "node:path";
 import * as React from "react";
 import { act, render } from "@testing-library/react";
 
+import { MOBILE_V2_PREVIEW_NAV } from "../../../apps/fieldops/src/fixtures/mobile-v2-nav-fixtures";
+import type { MobileV2CashDropScreenProps } from "../../../apps/fieldops/src/mobile-v2-cash-drop-screen";
+import type {
+  MobileV2CashDropEnvelope,
+  MobileV2RouteEnvelope,
+  MobileV2RpcContext,
+} from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
+
+const rpcModule = "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 const previewModule = "../../../apps/fieldops/src/mobile-v2-preview-screen";
 const shellModule = "../../../apps/fieldops/src/mobile-v2-shell";
 const themeContextModule = "../../../apps/fieldops/src/mobile-v2-theme-context";
@@ -28,6 +37,15 @@ type DrawerProps = { readonly onSelectItem: (item: NavItem) => void };
 type AnyElement = React.ReactElement<Record<string, unknown>>;
 
 const mockTrees: AnyElement[] = [];
+let liveCashDrop: {
+  readonly context: MobileV2RpcContext;
+  readonly route: MobileV2RouteEnvelope;
+  readonly cashDrop: MobileV2CashDropEnvelope;
+} | undefined;
+
+afterEach(() => {
+  liveCashDrop = undefined;
+});
 
 const mockNative = () => ({
   Platform: { OS: "android", Version: 35 },
@@ -73,6 +91,28 @@ beforeAll(() => {
   jest.doMock("../../../apps/fieldops/src/mobile-storage", () => ({
     createFieldOpsStorage: () => ({ getItem: async () => null, setItem: async () => undefined }),
   }));
+  jest.doMock(rpcModule, () => {
+    const actual = jest.requireActual(rpcModule) as typeof import("../../../apps/fieldops/src/mobile-v2-rpc-hooks");
+    return {
+      ...actual,
+      useMobileV2Rpc: () => {
+        const context = actual.useMobileV2Rpc();
+        return liveCashDrop?.context ?? context;
+      },
+      useFieldopsNavigationRpc: (options: Parameters<typeof actual.useFieldopsNavigationRpc>[0]) => {
+        const result = actual.useFieldopsNavigationRpc(options);
+        return liveCashDrop === undefined ? result : { ...result, data: MOBILE_V2_PREVIEW_NAV };
+      },
+      useFieldopsRouteRpc: (options: Parameters<typeof actual.useFieldopsRouteRpc>[0]) => {
+        const result = actual.useFieldopsRouteRpc(options);
+        return liveCashDrop === undefined ? result : { ...result, data: liveCashDrop.route };
+      },
+      useFieldopsCashDropRpc: (options: Parameters<typeof actual.useFieldopsCashDropRpc>[0]) => {
+        const result = actual.useFieldopsCashDropRpc(options);
+        return liveCashDrop === undefined ? result : { ...result, data: liveCashDrop.cashDrop };
+      },
+    };
+  });
   jest.doMock(themeContextModule, () => {
     const actual = jest.requireActual(themeContextModule) as typeof import("../../../apps/fieldops/src/mobile-v2-theme-context");
     const { MOBILE_V2_THEMES } = jest.requireActual("../../../apps/fieldops/src/mobile-v2-themes") as typeof import("../../../apps/fieldops/src/mobile-v2-themes");
@@ -173,4 +213,92 @@ describe("FieldOps V2 tab navigation feedback", () => {
     expect(latestShell().toast).toMatchObject({ message: "Manual sync triggered", kind: "info" });
     view.unmount();
   });
+});
+
+function findCashDrop(node: React.ReactNode): MobileV2CashDropScreenProps | undefined {
+  for (const child of React.Children.toArray(node)) {
+    if (!React.isValidElement<Record<string, unknown>>(child)) continue;
+    if (typeof child.type === "function" && child.type.name === "MobileV2CashDropScreen") {
+      return child.props as unknown as MobileV2CashDropScreenProps;
+    }
+    const match = findCashDrop(child.props.children as React.ReactNode);
+    if (match !== undefined) return match;
+  }
+  return undefined;
+}
+
+test("registers cash-drop evidence for an all-unrecorded route with no count entered", async () => {
+  const { mapFieldopsCashDropEnvelope, projectMobileV2TodaySummary } = jest.requireActual(rpcModule) as typeof import("../../../apps/fieldops/src/mobile-v2-rpc-hooks");
+  const routeRunId = "10000000-0000-4000-8000-000000000001";
+  const routeStopIds = ["20000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000002"];
+  const organizationId = "30000000-0000-4000-8000-000000000001";
+  const artifactId = "40000000-0000-4000-8000-000000000001";
+  const capture = {
+    base64: "dGVzdA==",
+    mimeType: "image/jpeg",
+    extension: "jpg",
+    capturedAt: "2026-12-04T12:00:00.000Z",
+  } as const;
+  const rows = routeStopIds.map((id, index) => ({
+    id: `stop:${id}`,
+    seq: index + 1,
+    customer: "Test customer",
+    address: "Test address",
+    sla: "10:00",
+    status: "done" as const,
+    cod: 42.5,
+    codCurrency: null,
+    fragile: false,
+    attempts: 1,
+  }));
+  const upload = jest.fn().mockResolvedValue({ error: null });
+  const rpc = jest.fn().mockResolvedValue({ data: { artifact_id: artifactId }, error: null });
+  const schema = jest.fn().mockReturnValue({ rpc });
+  liveCashDrop = {
+    context: {
+      activeRole: "driver",
+      policyContext: { organization_id: organizationId },
+      supabase: { schema, storage: { from: () => ({ upload }) } } as unknown as MobileV2RpcContext["supabase"],
+    },
+    route: {
+      rows, totalStops: rows.length, routeId: "TEST-ROUTE", routeRunId, manifestSummary: null,
+      today: projectMobileV2TodaySummary(rows),
+    },
+    cashDrop: mapFieldopsCashDropEnvelope({
+      expected_sar: 0,
+      expected_currency: null,
+      route_cash_totals: [{ currency: null, collected_amount: 85 }],
+      safe_location: "Test safe",
+      latest_drop: null,
+    }),
+  };
+
+  const view = renderPreview();
+  const { tabs } = latestShell();
+  const item = tabs.visibleSections.flatMap((section) => section.items).find(({ id }) => id === "mobile-cash-drop");
+  if (item === undefined) throw new Error("Expected Cash Drop in FieldOps navigation");
+  act(() => tabs.onPressTab(item));
+  const cashDrop = findCashDrop(latestChildren());
+  const onCapturePhoto = cashDrop?.onCapturePhoto;
+  if (onCapturePhoto === undefined) throw new Error("Expected Cash Drop evidence capture");
+  expect(cashDrop).toMatchObject({ countedSar: null, currency: null, hasUnrecordedCash: true });
+  await act(async () => { await onCapturePhoto(capture); });
+
+  expect(upload).toHaveBeenCalledTimes(1);
+  expect(schema).toHaveBeenCalledWith("api");
+  expect(rpc).toHaveBeenCalledTimes(1);
+  expect(rpc.mock.calls[0][0]).toBe("register_mobile_artifact_v1");
+  expect(rpc.mock.calls[0][1].p_artifact.metadata).toStrictEqual({
+    app: "fieldops",
+    surface: "mobile_v2_cash_drop",
+    active_role: "driver",
+    route_run_id: routeRunId,
+    route_stop_ids: routeStopIds,
+    currency: null,
+    proof_type: "cash_drop_envelope",
+    artifact_kind: "cash_drop_envelope",
+    captured_at: capture.capturedAt,
+  });
+  expect(findCashDrop(latestChildren())?.photoArtifactId).toBe(artifactId);
+  view.unmount();
 });

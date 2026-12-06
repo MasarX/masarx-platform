@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(38);
+SELECT plan(39);
 
 SELECT ok(EXISTS (
   SELECT 1 FROM cron.job j
@@ -76,6 +76,13 @@ SELECT is(count(*), 0::bigint, 'matching policy emits no blocked signal')
 FROM public.ops_alerts WHERE alert_type = 'outbound_wake_relay_blocked';
 SELECT is(count(*), 0::bigint, 'a fresh recovery admission emits no scheduler signal with due work')
 FROM public.ops_alerts WHERE alert_type = 'outbound_wake_scheduler_stale';
+
+DO $$ BEGIN
+  PERFORM public.post_outbound_wake_v1(origin || '/functions/v1/api-caller', false) FROM wake_fixture;
+END $$;
+SELECT is(count(*), 0::bigint, 'the legacy non-inline helper queues no database recovery wake')
+FROM net.http_request_queue q CROSS JOIN wake_fixture f WHERE starts_with(q.url, f.origin);
+
 SELECT ok(NOT EXISTS (
   SELECT 1 FROM public.claim_pending_jobs(1) c WHERE c.job_id = f.job
 ), 'explicitly enabled Edge dispatch keeps the due pending_edge job off the SQL claim')

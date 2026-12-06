@@ -10153,8 +10153,8 @@ export async function progress_workflow_run_until_wait_v1(
   ok: true;
   workflow_run_id: string;
   workflow_status: 'completed' | 'failed' | 'in_progress' | 'pending' | 'paused';
-  duration_ms: number;
-  steps: SyntheticRunStep[];
+  duration_ms: number | null;
+  steps: SyntheticRunStep[] | null;
   payload?: unknown;
 }> {
   const { progress_workflow_run_until_wait_v1 } = await loadWorkflowsAdapter();

@@ -70,9 +70,7 @@ jobs:
             printf 'Authorization: Bearer %s\n' "$SUPABASE_ACCESS_TOKEN" |
               curl --fail --silent --max-time 20 --header @- \
                 "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/config/database/pooler" |
-              jq -ers 'select(length == 1) | .[0] | map(select(.database_type == "PRIMARY"))
-                | select(length == 1) | .[0].db_host | strings
-                | select(test("\\Aaws-[0-9]+-[a-z0-9-]+\\.pooler\\.supabase\\.com\\z"))' 2>/dev/null
+              node scripts/utils/supabase-pooler.js primary
           )" || unreadable pooler
           ca_file=config/certs/supabase-prod-ca-2021.crt
           printf '700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7  %s\n' "$ca_file" |

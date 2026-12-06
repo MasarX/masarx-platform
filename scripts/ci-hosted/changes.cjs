@@ -10,17 +10,25 @@ const sharedInputs = [
   /(?:^|\/)(?:[^/]+\.lock(?:\.[^/]+)?|(?:[^/]+-)?lock\.[^/]+|bun\.lockb|npm-shrinkwrap\.json|pnpm-workspace\.ya?ml)$/i,
   /(?:^|\/)(?:\.npmrc|\.yarnrc(?:\.[^/]+)?|\.pnpmfile\.[^/]+|\.gitattributes|cargo\.toml|pyproject\.toml|requirements[^/]*\.txt|gemfile|go\.(?:mod|sum))$/i,
 ];
+// These inputs under docs are also read by suites in the UI job.
+const uiTestInputs = new Set([
+  'docs/product/ux/wcag22-conformance.json', // Ui Jest conformance checks
+  'docs/marketing/landing-v2/app.css', // Console V2 Vitest locale-direction checks
+]);
+
 function select(files, event = 'pull_request') {
   if (!files || event !== 'pull_request') return state(true);
   const affected = state(false);
   for (const file of files) {
     if (sharedInputs.some(pattern => pattern.test(file))) return state(true);
-    if (file.startsWith('apps/')) affected.typecheck = affected.unit = affected.ui = true;
+    // App and shared packages import types and code directly from Edge functions.
+    if (/^(?:apps|supabase\/functions)\//.test(file)) return state(true);
     else if (file.startsWith('tests/speed-e2e/')) continue;
-    else if (/^tests\/unit\/app-[^/]+\.test\.tsx$/.test(file) || file.startsWith('tests/ui/')) {
+    else if (uiTestInputs.has(file) || /^tests\/unit\/app-[^/]+\.test\.tsx$/.test(file)
+      || file.startsWith('tests/ui/') || file.startsWith('supabase/')) {
       affected.unit = affected.ui = true;
     } else if (file.startsWith('tests/preview-sweep/')) affected.ui = true;
-    else if (/^(?:supabase|tests\/(?:unit|landing-e2e|fieldops-e2e|e2e\/fieldops-e2e-detox)|docs)\//.test(file) || /^[^/]+\.md$/i.test(file)
+    else if (/^(?:tests\/(?:unit|landing-e2e|fieldops-e2e|e2e\/fieldops-e2e-detox|load)|docs)\//.test(file) || /^[^/]+\.md$/i.test(file)
       || /^scripts\/frontend\/(?:design-speed-budgets\.cjs|(?:build|serve)-landing\.js)$/.test(file)
       || /^scripts\/qa\/verify-dev-edge-(?:startup|smoke)\.cjs$/.test(file)
       || file === 'playwright.landing.config.ts'

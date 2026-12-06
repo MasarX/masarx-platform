@@ -13,7 +13,7 @@ import {
   ShipmentCurrentValues,
 } from "./shipment-amend-cancel-form";
 import { Button } from "./button";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, formatUiList } from "./i18n";
 import { buildLookupFriendlyLabel } from "./lookup-friendly-label";
 import { formatUiError } from "./utils";
 import { getShipmentModifyAllowedFields } from "./shipment-amend-cancel-policy";
@@ -224,7 +224,7 @@ export async function ShipmentAmendCancelPage({
         const allowedFields = getShipmentModifyAllowedFields(actionOptions);
         const forbidden = Object.keys(changes).filter((field) => !allowedFields.has(field));
         if (forbidden.length) {
-          return { status: "error", message: t("modifyFieldsNotAllowed", { fields: forbidden.join(", ") }) };
+          return { status: "error", message: t("modifyFieldsNotAllowed", { fields: formatUiList(forbidden) }) };
         }
         input.changes = changes;
       } else if (operation === "reschedule") {
