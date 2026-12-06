@@ -14,6 +14,7 @@ const { seconds } = require('./pgtap-timings.json');
 const { checkInstallPolicy } = require('./install-policy.cjs');
 const { loadExceptions, assessFile, exceptionEvidence } = require('./pgtap-exceptions.cjs');
 const { prepareImages } = require('./images.cjs');
+const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
 const { imageRequest, rewrite } = require('./docker-images.cjs');
 const { captureDatabaseLog, captureLabelRenderLogs, collectStackDiagnostics, belongsToStack, imagePrefix, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
 const { checkTransport } = require('./docker-selfcheck.cjs');
@@ -466,7 +467,7 @@ async function checkDisposableFailures(inChild = false) {
     return cliRun(command, args);
   } } });
   const installer = fetch => evaluate('backend.cjs', null, { fetch }).exports.installHostedCli;
-  const pins = require('../../config/ci/hosted-supabase-images.json').concat(require('../../config/ci/hosted-integration-images.json'));
+  const pins = require('../../config/ci/hosted-supabase-images.json').concat(readHostedIntegrationPins());
   const [first, second] = pins;
   const prepare = {
     './images.cjs': { prepareImages },
