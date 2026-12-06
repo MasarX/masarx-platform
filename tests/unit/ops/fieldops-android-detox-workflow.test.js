@@ -7,13 +7,34 @@ const yaml = require('yaml');
 
 const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
 const root = path.resolve(__dirname, '../../..');
-const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/fieldops-android-detox.yml'), 'utf8'));
+const source = fs.readFileSync(path.join(root, '.github/workflows/fieldops-android-detox.yml'), 'utf8');
+const workflow = yaml.parse(source);
 const image = workflow.env.FIELDOPS_ANDROID_SYSTEM_IMAGE;
 const install = workflow.jobs.detox.steps.find(step => step.name === 'Install verified Android emulator packages');
 const buildTools = workflow.jobs['fixture-detox'].env.ANDROID_BUILD_TOOLS;
 
 const digest = text => createHash('sha1').update(text).digest('hex');
 const smokePackages = ['EMULATOR', 'SYSTEM_IMAGE'];
+
+test.each([
+  ['detox', 'Run the native Detox suite'],
+  ['fixture-detox', 'Start and seed the disposable backend while the emulator boots'],
+])('%s installs the locked workspace through the shared action', (jobId, consumerName) => {
+  const { steps } = workflow.jobs[jobId];
+  const setupNode = steps.find(step => step.uses?.startsWith('actions/setup-node@'));
+  const installs = steps.filter(step => step.uses === './.github/actions/ci-workspace-dependencies');
+  expect(installs).toHaveLength(1);
+  const [workspaceInstall] = installs;
+  expect(setupNode?.with).toMatchObject({ 'node-version-file': '.nvmrc', 'package-manager-cache': false });
+  expect(workspaceInstall.if).toBeUndefined();
+  expect(workspaceInstall.with).toBeUndefined();
+  expect(steps.indexOf(setupNode)).toBeLessThan(steps.indexOf(workspaceInstall));
+  expect(steps.indexOf(workspaceInstall)).toBeLessThan(steps.findIndex(step => step.name === consumerName));
+});
+
+test('the Detox workflow has no direct npm ci command', () => {
+  expect(source).not.toMatch(/\bnpm\s+ci\b/);
+});
 
 test('both Detox legs restore exact shared SDK pins and save verified misses only from trusted main runs', () => {
   const packages = [...smokePackages, 'PLATFORM', 'BUILD_TOOLS', 'NDK', 'CMAKE'];
