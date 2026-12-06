@@ -1360,7 +1360,7 @@ test.describe('rider pickup', () => {
           await expect(page.getByRole('tablist')).toHaveCSS('background-color',
             theme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
           await row(rider.routeStopId).click();
-          const quantity = strings.pickupDetail.pickedOfExpected.replace('{picked}', '1').replace('{expected}', '1');
+          const quantity = strings.pickupDetail.pickedOfExpected.replace('{picked}', language === 'ar' ? '١' : '1').replace('{expected}', language === 'ar' ? '١' : '1');
           for (const [size, dimensions] of [['desktop', desktop], ['phone', { width: 390, height: 844 }]] as const) {
             await page.setViewportSize(dimensions);
             const complete = page.getByText(quantity, { exact: true });
