@@ -2,7 +2,7 @@ import "server-only";
 
 import { createUiServerClient } from "@masarx/api/server";
 import type { UiResourceList } from "@masarx/api";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, formatUiNumber, resolveUiLocale } from "./i18n";
 import { isAccessRefusalUiError } from "./utils";
 import { PageHeader } from "./page-header";
 import { Button } from "./button";
@@ -94,9 +94,10 @@ export async function CodReconciliationPage({ appBasePath, searchParams = {}, te
     return unavailable(query ? baseHref + "?" + query : baseHref);
   }
 
+  const locale = resolveUiLocale();
   const rows = list.items.map((row) => ({ row, amounts: readCodAmounts(row) }));
   const totals = totalCodAmounts(rows.map(({ amounts }) => amounts));
-  const money = (value: bigint | null, currency: string | null) => formatCodMinor(value, currency) ?? t("unknown");
+  const money = (value: bigint | null, currency: string | null) => formatCodMinor(value, currency, locale) ?? t("unknown");
   const href = (nextPage: number) => {
     const query = new URLSearchParams({ ...filters, limit: String(limit), page: String(nextPage) });
     return baseHref + "?" + query.toString();
@@ -123,7 +124,7 @@ export async function CodReconciliationPage({ appBasePath, searchParams = {}, te
           : key === "variance" && group.variance !== null && group.variance < 0n
             ? "rounded-lg border border-[rgb(var(--ui-warning)/0.35)] bg-[rgb(var(--ui-warning)/0.06)] p-3"
             : "rounded-lg border border-ui-border p-3"}>
-          <dt>{t(key)} ({group.currency})</dt><dd><bdi>{money(group[key], group.currency)}</bdi></dd>
+          <dt>{t(key)} (<bdi>{group.currency}</bdi>)</dt><dd><bdi>{money(group[key], group.currency)}</bdi></dd>
         </div>)}
       </dl>)}
     </section>
@@ -148,7 +149,7 @@ export async function CodReconciliationPage({ appBasePath, searchParams = {}, te
     </div>}
     <nav aria-label={t("pagination")} className="flex items-center gap-3">
       {page > 1 ? <Button asChild variant="ghost"><a href={href(page - 1)}>{t("previous")}</a></Button> : null}
-      <span>{t("page", { page: String(page) })}</span>
+      <span>{t("page", { page: formatUiNumber(page) })}</span>
       {next && Number.isSafeInteger(page * limit) ? <Button asChild variant="ghost"><a href={href(page + 1)}>{t("next")}</a></Button> : null}
     </nav>
   </div>;
