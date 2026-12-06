@@ -7,12 +7,9 @@ import * as React from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
-import { AR_STRINGS, EN_STRINGS } from "../../../apps/fieldops/src/i18n";
+import { AR_STRINGS, EN_STRINGS, resolveDirectionForLocale, resolveLocaleCode } from "../../../apps/fieldops/src/i18n";
 import { MOBILE_V2_PREVIEW_STOP } from "../../../apps/fieldops/src/fixtures/mobile-v2-stop-fixtures";
-import {
-  MOBILE_V2_DEFAULT_DISPLAY_PREFS,
-  localeDirectionDefault,
-} from "../../../apps/fieldops/src/mobile-v2-display-prefs";
+import { MOBILE_V2_DEFAULT_DISPLAY_PREFS } from "../../../apps/fieldops/src/mobile-v2-display-prefs";
 import { parseMobileV2StopDetailEnvelope } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import {
   MobileV2StopScreen,
@@ -105,7 +102,7 @@ function renderStop(
       initialPrefs: {
         ...MOBILE_V2_DEFAULT_DISPLAY_PREFS,
         locale,
-        direction: localeDirectionDefault(locale),
+        direction: resolveDirectionForLocale(resolveLocaleCode(locale)),
       },
       children: React.createElement(MobileV2StopScreen, {
         theme,
@@ -233,7 +230,7 @@ describe("MobileV2StopScreen closed/failed stop UI (#1775)", () => {
           initialPrefs: {
             ...MOBILE_V2_DEFAULT_DISPLAY_PREFS,
             locale,
-            direction: localeDirectionDefault(locale),
+            direction: resolveDirectionForLocale(resolveLocaleCode(locale)),
           },
           children: React.createElement(MobileV2StopScreen, {
             theme,
