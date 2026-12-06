@@ -88,6 +88,18 @@ test('the target guard rejects a stale function replacement from a depth-two PR 
 });
 
 test.each([
+  ['integer', 'SELECT 1; END IMMUTABLE;'],
+  ['void', 'END;'],
+  ['void', 'END IMMUTABLE;'],
+])('rejects a stale replacement after a helper returning %s with BEGIN ATOMIC %s', (type, body) => {
+  const helper = `CREATE FUNCTION public.helper() RETURNS ${type} LANGUAGE sql BEGIN ATOMIC ${body}`;
+  const result = runGuard(`${helper}\n${definition(staleBody)}`, { useTargetCode: true });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(`${migrations}/${pending}: public.fixture(int4)`);
+  expect(result.stderr).toContain(`updated on the target by ${landed}`);
+});
+
+test.each([
   ['a rebuilt definition with an independent edit', definition(rebuiltBody, 'fixture', '$$')],
   ['a rebuilt definition with an adjacent addition', definition(currentBody.replace("  PERFORM 'stable';", "  PERFORM 'extra';\n  PERFORM 'stable';"))],
   ['a reviewed directive naming the current target migration', `-- reconcile-function: ${landed}\n${definition(staleBody)}`],
@@ -157,6 +169,23 @@ test('extracts inline SQL bodies without absorbing the next declaration', () => 
   `);
   expect(functions.map(entry => entry.signature)).toEqual(['public.fixture()', 'public.fixture(text)']);
   expect(functions.map(entry => entry.body.length)).toEqual([2, 1]);
+});
+
+test('keeps nested SQL blocks and CASE expressions inside the enclosing function', () => {
+  const functions = functionDefinitions(`
+    CREATE FUNCTION public.outer_fixture() RETURNS integer LANGUAGE sql BEGIN ATOMIC
+      CREATE PROCEDURE public.empty_fixture() LANGUAGE sql BEGIN ATOMIC END;
+      CREATE FUNCTION public.inner_fixture() RETURNS integer LANGUAGE sql BEGIN ATOMIC
+        SELECT CASE WHEN true THEN CASE WHEN false THEN 1 ELSE 2 END ELSE 3 END;
+      END;
+      CREATE FUNCTION public.quoted_fixture() RETURNS integer LANGUAGE plpgsql
+        AS $$ BEGIN RETURN 1; END; $$;
+      SELECT begin atomic FROM (VALUES (4)) AS alias(begin);
+    END;
+    CREATE FUNCTION public.next_fixture() RETURNS integer LANGUAGE sql RETURN 5;
+  `);
+  expect(functions.map(entry => entry.signature)).toEqual(['public.outer_fixture()', 'public.next_fixture()']);
+  expect(functions.map(entry => entry.body.length)).toEqual([5, 1]);
 });
 
 test('a rebuilt body must also preserve target deletions and the order of target edits', () => {

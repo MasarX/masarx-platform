@@ -9,6 +9,8 @@ const { findMatchingCloseParen, lexSqlForIsolation, splitTopLevelSqlStatements }
 const word = (token, value) => token?.type === 'identifier' && token.value === value;
 const symbol = (token, value) => token?.type === 'symbol' && token.value === value;
 const identifier = token => token?.identifier ?? (token?.type === 'identifier' ? token.value : null);
+const literal = token => token?.type === 'dollar_body' || token?.type === 'string';
+const routineKindIndex = tokens => word(tokens[1], 'or') && word(tokens[2], 'replace') ? 3 : 1;
 const modes = new Set(['in', 'out', 'inout', 'variadic']);
 const typeAliases = new Map(Object.entries({
   int: 'int4', integer: 'int4', smallint: 'int2', bigint: 'int8',
@@ -94,6 +96,28 @@ function bodyStatements(tokens, sql) {
   })));
 }
 
+function routineBodyStart(tokens, start) {
+  let depth = 0;
+  for (let i = start; i < tokens.length; i++) {
+    const token = tokens[i];
+    const next = tokens[i + 1];
+    if (symbol(token, '(')) depth++;
+    if (symbol(token, ')')) depth--;
+    if (depth) continue;
+    if ((word(token, 'as') && literal(next)) || word(token, 'return') ||
+        (word(token, 'begin') && word(next, 'atomic'))) return i;
+  }
+  return -1;
+}
+
+function opensNestedAtomicBody(tokens) {
+  if (!word(tokens[0], 'create')) return false;
+  const kind = routineKindIndex(tokens);
+  if (!word(tokens[kind], 'function') && !word(tokens[kind], 'procedure')) return false;
+  const start = routineBodyStart(tokens, kind + 1);
+  return word(tokens[start], 'begin') && !word(tokens[start + 2], 'end');
+}
+
 function functionDefinitions(sql, wanted) {
   if (!/\bfunction\b/i.test(sql)) return [];
   const lexed = lexSqlForIsolation(sql);
@@ -103,8 +127,7 @@ function functionDefinitions(sql, wanted) {
   for (let i = 0; i < statements.length; i++) {
     const { tokens, start } = statements[i];
     if (!word(tokens[0], 'create')) continue;
-    const replace = word(tokens[1], 'or') && word(tokens[2], 'replace');
-    const kind = replace ? 3 : 1;
+    const kind = routineKindIndex(tokens);
     if (!word(tokens[kind], 'function')) continue;
     const qualified = symbol(tokens[kind + 2], '.');
     const schema = qualified ? identifier(tokens[kind + 1]) : 'public';
@@ -118,43 +141,42 @@ function functionDefinitions(sql, wanted) {
     const signature = `${displayIdentifier(schema)}.${displayIdentifier(name)}(${types.join(', ')})`;
     const include = !wanted || wanted.has(signature);
     let body = null;
-    let depth = 0;
-    for (let j = close + 1; j < tokens.length; j++) {
-      const token = tokens[j];
-      const next = tokens[j + 1];
-      if (symbol(token, '(')) depth++;
-      if (symbol(token, ')')) depth--;
-      if (depth) continue;
-      if (word(token, 'as') && ['dollar_body', 'string'].includes(next?.type)) {
-        // Retain escaped and concatenated literals exactly. Their decoding is
-        // unnecessary for recognizing an unchanged body.
-        if (!include) break;
-        if (next.escaped || tokens[j + 2]?.type === 'string' || symbol(tokens[j + 2], ',')) {
-          const literals = [next];
-          for (let k = j + 2; k < tokens.length; k++) {
-            if (symbol(tokens[k], ',')) continue;
-            if (!['string', 'dollar_body'].includes(tokens[k].type)) break;
-            literals.push(tokens[k]);
-          }
-          body = literals.map(part => JSON.stringify(sql.slice(part.start, part.end)));
-        } else {
-          const source = next.body ?? next.literal;
-          body = bodyStatements(lexSqlForIsolation(source).tokens, source);
+    const bodyAt = routineBodyStart(tokens, close + 1);
+    const bodyToken = tokens[bodyAt];
+    if (word(bodyToken, 'begin')) {
+      if (include) body = [];
+      let part = tokens.slice(bodyAt + 2);
+      let nested = 0;
+      for (;;) {
+        // CASE expressions end inside their statement. A block's END begins
+        // a new part, or follows BEGIN ATOMIC immediately for an empty body.
+        if (word(part[0], 'end')) {
+          if (nested === 0) break;
+          nested--;
+        } else if (opensNestedAtomicBody(part)) {
+          nested++;
         }
-        break;
+        if (include) body.push(...bodyStatements(part, sql));
+        if (i + 1 === statements.length) break;
+        part = statements[++i].tokens;
       }
-      if (word(token, 'return')) {
-        if (include) body = bodyStatements(tokens.slice(j), sql);
-        break;
-      }
-      if (word(token, 'begin') && word(next, 'atomic')) {
-        if (include) body = bodyStatements(tokens.slice(j + 2), sql);
-        while (i + 1 < statements.length) {
-          const part = statements[++i].tokens;
-          if (part.length === 1 && word(part[0], 'end')) break;
-          if (include) body.push(...bodyStatements(part, sql));
+    } else if (include && word(bodyToken, 'return')) {
+      body = bodyStatements(tokens.slice(bodyAt), sql);
+    } else if (include && word(bodyToken, 'as')) {
+      const value = tokens[bodyAt + 1];
+      // Retain escaped and concatenated literals exactly. Their decoding is
+      // unnecessary for recognizing an unchanged body.
+      if (value.escaped || tokens[bodyAt + 2]?.type === 'string' || symbol(tokens[bodyAt + 2], ',')) {
+        const literals = [value];
+        for (let k = bodyAt + 2; k < tokens.length; k++) {
+          if (symbol(tokens[k], ',')) continue;
+          if (!literal(tokens[k])) break;
+          literals.push(tokens[k]);
         }
-        break;
+        body = literals.map(part => JSON.stringify(sql.slice(part.start, part.end)));
+      } else {
+        const source = value.body ?? value.literal;
+        body = bodyStatements(lexSqlForIsolation(source).tokens, source);
       }
     }
     if (!include) continue;
