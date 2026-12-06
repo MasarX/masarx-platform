@@ -372,6 +372,12 @@ answers through that gateway before publishing the connection file. If the probe
 gets an unexpected HTTP status, startup reports the status and discards the
 response body.
 
+The same job starts `label-designer-assets` and `label-renderer` for Console.
+The renderer keeps Supabase JWT verification enabled. Each backend run generates
+its own renderer signing key and scoped JWTs and keeps them out of the browser
+connection file. Before publishing that file, startup uses the gateway JWT to
+check that the renderer rejects a request without a signed invocation token.
+
 The Portal shipment detail case uses this backend in the signed-in browser job
 during full CI, including merge groups and pushes to main. A generated sender
 reads the seeded timeline in order and sees a refusal for a shipment belonging

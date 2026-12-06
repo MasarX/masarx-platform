@@ -35,7 +35,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           printf 'Tested commit: %s\n' "$GITHUB_SHA"
-          node scripts/ci-hosted/disposable-backend.cjs start --download-signer label-designer-assets
+          node scripts/ci-hosted/disposable-backend.cjs start --download-signer label-designer-assets label-renderer
       - name: Install lockfile-selected Chromium
         id: chromium
         uses: ./.github/actions/ci-chromium
