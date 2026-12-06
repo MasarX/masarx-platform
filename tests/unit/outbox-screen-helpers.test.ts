@@ -148,7 +148,7 @@ describe("deriveEntryDiagnostics — full per-entry surface", () => {
       created_at: new Date(NOW - 17 * MINUTE).toISOString(),
       last_error: "RPC timed out after 3 attempts",
     };
-    const diagnostics = deriveEntryDiagnostics(entry, NOW);
+    const diagnostics = deriveEntryDiagnostics(entry, NOW, "en", "Asia/Riyadh");
     expect(diagnostics.idempotencyKeyShort).toBe("23456789");
     expect(diagnostics.idempotencyKeyShort).toHaveLength(
       IDEMPOTENCY_KEY_TAIL_LENGTH
@@ -170,55 +170,55 @@ describe("deriveEntryDiagnostics — full per-entry surface", () => {
         created_at: NOW,
         last_error: null,
       },
-      NOW
+      NOW, "en", "Asia/Riyadh"
     );
     expect(diagnostics.idempotencyKeyShort).toBeNull();
     expect(diagnostics.rowKey).toBe("row-2");
     expect(diagnostics.lastErrorTruncated).toBeNull();
-    expect(diagnostics.createdAtRelative).toBe("just now");
+    expect(diagnostics.createdAtRelative).toBe("now");
   });
 
   test("formats relative time across minute / hour / day boundaries", () => {
     expect(
       deriveEntryDiagnostics(
         { id: "a", created_at: NOW - 30 * MINUTE },
-        NOW
+        NOW, "en", "Asia/Riyadh"
       ).createdAtRelative
     ).toBe("30m ago");
     expect(
       deriveEntryDiagnostics(
         { id: "b", created_at: NOW - 2 * HOUR },
-        NOW
+        NOW, "en", "Asia/Riyadh"
       ).createdAtRelative
     ).toBe("2h ago");
     expect(
       deriveEntryDiagnostics(
         { id: "c", created_at: NOW - 3 * DAY },
-        NOW
+        NOW, "en", "Asia/Riyadh"
       ).createdAtRelative
     ).toBe("3d ago");
   });
 
   test("normalizes invalid attempt_count values to 0", () => {
     expect(
-      deriveEntryDiagnostics({ id: "a", attempt_count: -7 }, NOW).attemptCount
+      deriveEntryDiagnostics({ id: "a", attempt_count: -7 }, NOW, "en", "Asia/Riyadh").attemptCount
     ).toBe(0);
     expect(
-      deriveEntryDiagnostics({ id: "b", attempt_count: Number.NaN }, NOW)
+      deriveEntryDiagnostics({ id: "b", attempt_count: Number.NaN }, NOW, "en", "Asia/Riyadh")
         .attemptCount
     ).toBe(0);
     expect(
-      deriveEntryDiagnostics({ id: "c", attempt_count: 4.7 }, NOW).attemptCount
+      deriveEntryDiagnostics({ id: "c", attempt_count: 4.7 }, NOW, "en", "Asia/Riyadh").attemptCount
     ).toBe(4);
   });
 
   test("returns null createdAtRelative when created_at is unparseable", () => {
     expect(
-      deriveEntryDiagnostics({ id: "a", created_at: "not-a-date" }, NOW)
+      deriveEntryDiagnostics({ id: "a", created_at: "not-a-date" }, NOW, "en", "Asia/Riyadh")
         .createdAtRelative
     ).toBeNull();
     expect(
-      deriveEntryDiagnostics({ id: "b", created_at: null }, NOW)
+      deriveEntryDiagnostics({ id: "b", created_at: null }, NOW, "en", "Asia/Riyadh")
         .createdAtRelative
     ).toBeNull();
   });
@@ -227,7 +227,7 @@ describe("deriveEntryDiagnostics — full per-entry surface", () => {
     const longError = "boom! ".repeat(40);
     const diagnostics = deriveEntryDiagnostics(
       { id: "a", last_error: longError },
-      NOW
+      NOW, "en", "Asia/Riyadh"
     );
     expect(diagnostics.lastErrorTruncated).not.toBeNull();
     expect((diagnostics.lastErrorTruncated ?? "").length).toBe(

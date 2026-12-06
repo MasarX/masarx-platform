@@ -5,6 +5,7 @@ const meta: Meta<typeof NotificationCenter> = {
   title: "Feedback/NotificationCenter",
   component: NotificationCenter,
   tags: ["autodocs"],
+  args: { timeZone: "UTC" },
   parameters: {
     docs: {
       description: {
