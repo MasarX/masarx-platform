@@ -58,6 +58,7 @@ import { useDecisionLog, useResolveSettings, useResourceList } from '@/lib/queri
 import * as api from '@/lib/api';
 import { useDrawer } from '@/hooks/useOverlay';
 import { useCapability } from '@/lib/identity';
+import { useI18n } from '@/lib/i18n';
 import { CAP } from '@/lib/capabilities';
 import { getSupabaseClient } from '@/lib/supabase';
 import type { DecisionLogEntry } from '@/types/domain';
@@ -128,15 +129,10 @@ function buildCategoryOptions(): Array<{ value: string; label: string }> {
 function decisionDrawerBodyWithDirectory(
   d: DecisionRow,
   directoryRow: DecisionLogDirectoryRow | undefined,
+  fmtRelative: (at: number) => string,
 ): ReactNode {
   const ageSeconds = directoryRow?.age_seconds ?? null;
-  const ageLabel = ageSeconds == null
-    ? '—'
-    : ageSeconds < 60
-      ? `${ageSeconds}s ago`
-      : ageSeconds < 3600
-        ? `${Math.floor(ageSeconds / 60)}m ago`
-        : `${Math.floor(ageSeconds / 3600)}h ${Math.floor((ageSeconds % 3600) / 60)}m ago`;
+  const ageLabel = ageSeconds == null ? '—' : fmtRelative(Date.now() - ageSeconds * 1000);
 
   return (
     <div data-testid="decisions-drawer-body">
@@ -168,6 +164,7 @@ function decisionDrawerBodyWithDirectory(
 
 export function DecisionsModule() {
   const navigate = useNavigate();
+  const { fmtRelative } = useI18n();
   const drawer = useDrawer();
   const search = useInsightsSearch();
   const updateSearch = useUpdateSearch();
@@ -338,10 +335,10 @@ export function DecisionsModule() {
       drawer.open({
         title: `Decision · ${d.id}`,
         size: 'lg',
-        body: decisionDrawerBodyWithDirectory(d, directoryRow),
+        body: decisionDrawerBodyWithDirectory(d, directoryRow, fmtRelative),
       });
     },
-    [drawer, directoryById],
+    [drawer, directoryById, fmtRelative],
   );
 
   const onCategoryChange = (next: string) => {

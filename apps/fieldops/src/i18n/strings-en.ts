@@ -4,8 +4,6 @@ export const EN_STRINGS = {
     pending: "{count} pending",
     loadFailed: "Unable to load the approvals queue.",
     empty: "No approvals to review.",
-    now: "Now",
-    minutes: "{count}m",
     rowLabel: "{kind} from {driver}",
     rowStatusLabel: "{item}. {status}",
     reviewStates: {
@@ -388,6 +386,7 @@ export const EN_STRINGS = {
     appName: "Field Ops",
     activeRole: "Active Role",
     closeMenu: "Close menu",
+    lastSync: "Last sync: {time}",
   },
   tasks: {
     title: "Tasks",
@@ -794,7 +793,6 @@ export const EN_STRINGS = {
     outboxInSync: "All writes in sync with the cloud.",
     outboxSyncing: "Writes are syncing now.",
     outboxWaiting: "Queued writes will flush on next online window.",
-    outboxAge: "{minutes}m ago",
     outboxStatus: { queued: "queued", inFlight: "in-flight", failed: "failed" },
     shiftActiveSince: "Shift active since {time}",
     starting: "Starting...",
