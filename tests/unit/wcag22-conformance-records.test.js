@@ -49,6 +49,12 @@ function conformanceProblems(doc, required, root) {
       if (typeof record.evidence !== "string" || record.evidence.trim().length < 10) problems.push(`${at}: blank evidence`);
       if (record.status === "fail" && !ISSUE_URL.test(record.issue || "")) problems.push(`${at}: a fail needs its issue link`);
       if (record.status !== "fail" && record.issue !== undefined) problems.push(`${at}: only a fail carries an issue`);
+      if (record.status === "fail" && (
+        !Array.isArray(record.failures) || record.failures.length === 0 ||
+        record.failures.some((id) => typeof id !== "string" || !id.trim())
+      )) {
+        problems.push(`${at}: a fail needs a non-empty "failures" array of failure IDs`);
+      }
       const spec = /^ci: (\S+)/.exec(record.evidence || "");
       if (spec && !fs.existsSync(path.join(root, spec[1]))) problems.push(`${at}: evidence spec ${spec[1]} not found`);
     }
@@ -77,6 +83,7 @@ test("the record check fails on a missing record or a blank criterion", () => {
     "landing/text-spacing: blank evidence",
     "portal-tracking/status-messages: status must be pass, fail or na",
     "fieldops-trips/reduced-motion: a fail needs its issue link",
+    'fieldops-trips/reduced-motion: a fail needs a non-empty "failures" array of failure IDs',
     "fieldops-stop: missing screen",
     "fieldops-pod/reflow-320: missing record",
   ]);
