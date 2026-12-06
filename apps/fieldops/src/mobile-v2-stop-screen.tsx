@@ -14,7 +14,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "react-native-svg";
 
 import { EN_STRINGS, getStrings, resolveDirectionForLocale, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
-import { formatMobileV2Amount, formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import type { MobileV2PodFailReason } from "./mobile-v2-pod-policy";
 import type { MobileV2DamageSeverity } from "./mobile-v2-sheet-damage-hold";
 import { StatusText } from "./mobile-status-announcement";
@@ -328,6 +328,57 @@ function resolveParcelDisplayMeta(
 }
 
 /**
+ * App-bar title and subtitle of the stop tab (#1758), from the catalog. Numbers
+ * follow the display locale; the window is the resolver's clock text.
+ */
+export function formatMobileV2StopHeader(
+  stop: Pick<MobileV2StopDetail, "seq" | "window" | "etaMinutes">,
+  totalStops: number,
+  locale?: string,
+): { readonly title: string; readonly sub: string } {
+  const header = getStrings(resolveLocaleCode(locale)).header;
+  const n = (value: number): string => formatMobileV2Number(value, locale);
+  const eta = stop.etaMinutes > 0 ? header.arrivesIn.replace("{minutes}", () => n(stop.etaMinutes)) : header.arrivingNow;
+  return {
+    title: header.stopTitle.replace("{seq}", () => n(stop.seq ?? 1)).replace("{total}", () => n(totalStops)),
+    sub: header.stopSub.replace("{window}", () => stop.window).replace("{eta}", () => eta),
+  };
+}
+
+// resolve_fieldops_stop_detail_v1 sends hazard chips as fixed English labels with no key (#1758).
+// shortcut: matches the resolver's labels; read a hazard key instead once the resolver sends one.
+const HAZARD_LABEL_KEYS: Readonly<Record<string, "otpRequired" | "fragile" | "hazmat">> = {
+  "OTP required": "otpRequired",
+  Fragile: "fragile",
+  Hazmat: "hazmat",
+};
+
+function formatStopCod(stop: MobileV2StopDetail, locale?: string): string | null {
+  return stop.cod && stop.cod.currency !== null
+    ? formatMobileV2CurrencyCompact(stop.cod.amount, stop.cod.currency, { locale })
+    : null;
+}
+
+function formatStopHazardLabel(hazard: MobileV2StopHazardChip, stop: MobileV2StopDetail, strings: FieldOpsStrings, locale?: string): string {
+  const cod = formatStopCod(stop, locale);
+  if (hazard.key === "cod" || hazard.label.startsWith("Collect ")) {
+    return cod !== null ? strings.stop.hazard.collect.replace("{amount}", () => cod) : strings.stop.codCollection;
+  }
+  const key = Object.hasOwn(HAZARD_LABEL_KEYS, hazard.label) ? HAZARD_LABEL_KEYS[hazard.label] : undefined;
+  return key === undefined ? hazard.label : strings.stop.hazard[key];
+}
+
+// Proof rows are named by their key. An unknown key keeps the resolver's label: it is still a required step.
+function formatStopProofLabel(item: MobileV2StopProofCheckpoint, stop: MobileV2StopDetail, strings: FieldOpsStrings, locale?: string): string {
+  const labels = strings.stop.proofItem;
+  if (item.key === "cod") {
+    const cod = formatStopCod(stop, locale);
+    return cod === null ? strings.stop.codCollection : labels.cod.replace("{amount}", () => cod);
+  }
+  return item.key === "scan" || item.key === "photo" || item.key === "sig" || item.key === "otp" ? labels[item.key] : item.label;
+}
+
+/**
  * Stylized mini-map for the address card header. Pixel-faithful port of
  * the design canvas `FxMap mini` SVG (see _kit.jsx): grid background +
  * two thick road strokes + a dashed route line ending in a labelled
@@ -542,12 +593,14 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
         .filter((part): part is string => part !== null && part.length > 0)
         .join(" · ");
   const intentReadback = props.intentReadback ?? null;
+  const actionStatus: Readonly<Record<string, string>> = strings.stop.actionStatus;
   const actionLoggedText =
     intentReadback === null
       ? ""
       : (intentReadback.eventCount === 1 ? strings.stop.actionLoggedOne : strings.stop.actionLoggedOther)
-          .replace("{status}", () => intentReadback.status.replace(/_/g, " "))
-          .replace("{count}", () => String(intentReadback.eventCount));
+          // An unknown server status shows the review label, never the raw value.
+          .replace("{status}", () => (Object.hasOwn(actionStatus, intentReadback.status) ? actionStatus[intentReadback.status] : strings.stop.actionStatus.readback_mismatch))
+          .replace("{count}", () => formatMobileV2Number(intentReadback.eventCount, props.locale));
   const resolveParcelMeta = (parcel: MobileV2StopParcel) =>
     resolveParcelDisplayMeta(
       resolveMobileV2StopParcelDisplayState(parcel, stop.proofChecklist, stop.parcels, closeoutState),
@@ -557,7 +610,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
   const renderProofRow = (c: MobileV2StopProofCheckpoint, readOnly: boolean): React.ReactElement => {
     const done = c.status === "done";
     const proofIcon = done ? "check" : resolveProofIcon(c.key);
-    const proofLabel = c.key === "cod" ? strings.stop.codCollection : c.label;
+    const proofLabel = formatStopProofLabel(c, stop, strings, props.locale);
     const proofA11y = `${proofLabel}, ${done ? strings.home.counter_done : strings.home.counter_pending}`;
     const rowStyle = {
       flexDirection: "row" as const,
@@ -807,7 +860,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                           letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.chip,
                         }}
                       >
-                        {h.key === "cod" ? strings.stop.codCollection : h.label}
+                        {formatStopHazardLabel(h, stop, strings, props.locale)}
                       </Text>
                     </View>
                   );

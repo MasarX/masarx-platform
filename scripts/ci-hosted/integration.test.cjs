@@ -181,7 +181,7 @@ test('counts suite-level teardown failures from the single cloud wrapper attempt
   const invoke = () => runIntegration([file], {}, async (command, args, env, timeout) => {
     assert.equal(command, process.execPath);
     assert.deepEqual(args, ['scripts/tests/run-integration-cloud.js', '--json', '--outputFile=' + raw, '--runTestsByPath', file]);
-    assert.equal(env.INTEGRATION_JEST_RETRY_COUNT, '0');
+    assert.equal(env.JEST_RETRY_TIMES, '0');
     assert.equal(env.INTEGRATION_AUTO_ENABLE_TEST_TOGGLES, '0');
     assert.equal(env.RUN_LIVE_3PL_TESTS, 'false');
     assert.equal(timeout, 1234);

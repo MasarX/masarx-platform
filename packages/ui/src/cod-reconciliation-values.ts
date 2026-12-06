@@ -1,6 +1,9 @@
+import { resolveUiLocale } from "./i18n";
+
 // Local COD presentation only: never infer collection from shipment state.
 const currencies = new Set(Intl.supportedValuesOf("currency"));
 const maximumMinor = BigInt(Number.MAX_SAFE_INTEGER);
+type DecimalStringNumberFormat = { format(value: string): string };
 export type CodAmounts = {
   currency: string | null;
   expected: bigint | null;
@@ -51,14 +54,23 @@ export function readCodAmounts(row: Record<string, unknown>): CodAmounts {
   return { currency, expected, collected, variance, state: snapshot.outcome };
 }
 
-// Exact decimal text avoids Intl/Number silently rounding a safe integer's major-unit conversion.
-export function formatCodMinor(value: bigint | null, currency: string | null): string | null {
+// Pass exact decimal text to Intl.NumberFormat so large safe-integer minor units never round via Number.
+export function formatCodMinor(
+  value: bigint | null,
+  currency: string | null,
+  locale?: string | null,
+): string | null {
   if (value === null || !currency) return null;
   const digits = new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits;
   if (digits === undefined) return null;
   const absolute = (value < 0n ? -value : value).toString().padStart(digits + 1, "0");
-  const amount = digits ? absolute.slice(0, -digits) + "." + absolute.slice(-digits) : absolute;
-  return (value < 0n ? "-" : "") + amount + " " + currency;
+  const decimal = (value < 0n ? "-" : "") + (digits ? absolute.slice(0, -digits) + "." + absolute.slice(-digits) : absolute);
+  const formatter = new Intl.NumberFormat(resolveUiLocale(locale?.trim()), {
+    useGrouping: false,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }) as unknown as DecimalStringNumberFormat;
+  return formatter.format(decimal) + " " + currency;
 }
 
 export function totalCodAmounts(rows: CodAmounts[]) {
