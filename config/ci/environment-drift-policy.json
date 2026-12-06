@@ -66,8 +66,7 @@
         "PORTAL_BASE_URL",
         "RUN_EDGE_E2E",
         "RUN_MATRIX_E2E",
-        "RUN_RLS_INTEGRATION_TESTS",
-        "VERIFY_CORE_ALLOW_EXTENDED_SUITES"
+        "RUN_RLS_INTEGRATION_TESTS"
       ]
     },
     {

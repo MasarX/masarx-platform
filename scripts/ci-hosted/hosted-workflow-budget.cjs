@@ -21,7 +21,10 @@ function matrixAxisWidth(matrix, id, event) {
 }
 
 const conditionText = condition => String(condition ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
-const booleanInput = condition => /^github\.event_name [!=]= '[a-z_]+' && (!?)inputs\.([a-z_]+)$/.exec(conditionText(condition));
+const conjunctionTail = String.raw`(?: && (?:[^|()]|\([^()]*\))+)?$`;
+const leadingEvent = new RegExp(String.raw`^github\.event_name (==|!=) '([a-z_]+)'` + conjunctionTail);
+const leadingBooleanInput = new RegExp(String.raw`^github\.event_name [!=]= '[a-z_]+' && (!?)inputs\.([a-z_]+)` + conjunctionTail);
+const booleanInput = condition => leadingBooleanInput.exec(conditionText(condition));
 
 function maxDispatchCases(jobs, event, callInputs, measure) {
   if (event !== 'workflow_dispatch' || callInputs) return measure({});
@@ -40,7 +43,7 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs
   for (const [id, job] of Object.entries(jobs)) {
     const condition = conditionText(job.if);
     // Count branch-dependent jobs conservatively. Only a top-level event guard can exclude a job.
-    const eventGuard = /^github\.event_name (==|!=) '([a-z_]+)'(?: && (?:(?:[^|()]|\(\))+|\([^()]+\)))?$/.exec(condition);
+    const eventGuard = leadingEvent.exec(condition);
     if (eventGuard && (eventGuard[1] === '==' ? eventGuard[2] !== event : eventGuard[2] === event)) continue;
     const guard = booleanInput(condition);
     if (guard) {
