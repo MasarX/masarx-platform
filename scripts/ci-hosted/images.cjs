@@ -9,10 +9,17 @@ const { environmentSecrets, outputTail, sanitize, ClassifiedFailure } = require(
 const { TRANSIENT_PULL_ERROR, FINAL_PULL_ERROR } = require('../ops/ci/cloud-pool-db-local.js');
 
 const PULL_IDLE_MS = 120000;
-const PULL_BUDGET_MS = 600000;
-const PULL_ATTEMPTS = 2;
+// The mirror's observed p95 was 90s, and the source deadline leaves 5s past the idle limit.
+const PULL_SOURCE_MS = 125000;
 const PULL_STATUS = /^(?:[a-f0-9]+:\s+(?:Downloading|Download complete|Extracting|Pull complete|Verifying Checksum|Already exists)\b|(?:Digest|Status):)/i;
-const alias = pin => `public.ecr.aws/${pin.image}:${pin.cli_tag}`;
+const ecrOrigin = 'public.ecr.aws';
+const registryEndpoint = (pin, registry) => `https://${registry}/v2/${pin.image}/manifests/${pin.tag}`;
+const alias = pin => `${ecrOrigin}/${pin.image}:${pin.cli_tag}`;
+
+function transientPullFailure(error) {
+  const output = `${error.message}\n${error.failure?.output || ''}`;
+  return !FINAL_PULL_ERROR.test(output) && (error.failure?.timeout || TRANSIENT_PULL_ERROR.test(output));
+}
 
 const imageCachePrefix = 'hosted-pgtap-image-';
 const imageCacheKey = pin => imageCachePrefix + 'v2-linux-amd64-' + pin.role + '-' + pin.digest.replace(':', '-');
@@ -150,41 +157,45 @@ async function prepareImages(pins, { env, checked, timed, summary, wait, dockerR
       }
       if (id) return accept(pin, id, 'cache');
     }
-    const served = pin.mirror;
-    const reference = `${served}/${pin.image}@${pin.digest}`;
-    const label = `image-pull:${pin.role}:${served}`;
-    const deadline = Date.now() + PULL_BUDGET_MS;
-    const budgetMessage = `Image pull ${pin.image} exceeded its ${PULL_BUDGET_MS / 1000}s overall budget`;
-    await timed(label, () => retry(label, async attempt => {
-      const timeout = deadline - Date.now();
-      if (timeout <= 0) throw new ClassifiedFailure(budgetMessage, 'timeout');
-      let stalled = false;
-      try {
-        await checked('docker', ['pull', '--platform', runtimePlatform, reference], env, timeout, {
-          logPrefix: `[${label}] `, idleMs: PULL_IDLE_MS, subscribeProgress, onLine: line => PULL_STATUS.test(line),
-          idleMessage: elapsed => {
-            stalled = true;
-            return `Image pull ${pin.image} stalled after ${Math.floor(elapsed / 1000)}s without progress (attempt ${attempt}/${PULL_ATTEMPTS})`;
-          },
-        });
-      } catch (error) {
-        if (!error.failure?.timeout) throw error;
-        if (!stalled && Date.now() >= deadline) {
-          const budgetError = new Error(`${budgetMessage} (attempt ${attempt}/${PULL_ATTEMPTS})`, { cause: error });
-          budgetError.failure = error.failure;
-          error = budgetError;
+    const hasFallback = pin.mirror !== ecrOrigin && pin.registry_endpoint === registryEndpoint(pin, ecrOrigin);
+    const pullFrom = async (source, retrySource = false) => {
+      const reference = `${source}/${pin.image}@${pin.digest}`;
+      const label = `image-pull:${pin.role}:${source}`;
+      await timed(label, async () => {
+        const deadline = Date.now() + PULL_SOURCE_MS;
+        const pull = async () => {
+          const timeout = deadline - Date.now();
+          if (timeout <= 0) throw new ClassifiedFailure(`Image pull ${pin.image} exceeded its ${PULL_SOURCE_MS / 1000}s source budget`, 'timeout');
+          try {
+            await checked('docker', ['pull', '--platform', runtimePlatform, reference], env, timeout, {
+              logPrefix: `[${label}] `, idleMs: PULL_IDLE_MS, subscribeProgress, onLine: line => PULL_STATUS.test(line),
+              idleMessage: elapsed => `Image pull ${pin.image} stalled after ${Math.floor(elapsed / 1000)}s without progress`,
+            });
+          } catch (error) {
+            if (error.failure?.timeout && !quiet && logFile) await capturePullDiagnostics(env, logFile, label, error.message);
+            throw error;
+          }
+        };
+        if (retrySource) {
+          await retry(label, pull, wait, {
+            attempts: 2, quiet, retryable: error => !error.failure?.timeout && Date.now() < deadline && transientPullFailure(error),
+          });
+        } else {
+          await pull();
         }
-        if (!quiet && logFile) await capturePullDiagnostics(env, logFile, label, error.message);
-        throw error;
-      }
-    }, wait, {
-      attempts: PULL_ATTEMPTS,
-      quiet,
-      retryable(error) {
-        const output = `${error.message}\n${error.failure?.output || ''}`;
-        return Date.now() < deadline && !FINAL_PULL_ERROR.test(output) && (error.failure?.timeout || TRANSIENT_PULL_ERROR.test(output));
-      },
-    }));
+      });
+      return reference;
+    };
+    let served = pin.mirror;
+    let reference;
+    try {
+      reference = await pullFrom(served, !hasFallback);
+    } catch (error) {
+      if (!hasFallback || !transientPullFailure(error)) throw error;
+      if (!quiet) console.warn(`[image-pull:${pin.role}:${served}] ${sanitize(error.message, environmentSecrets(env))}; falling back to ${ecrOrigin}`);
+      served = ecrOrigin;
+      reference = await pullFrom(served);
+    }
     return accept(pin, await inspect(reference, pin), served);
   }));
   summary.images = results.filter(result => result.status === 'fulfilled').map(result => result.value);
@@ -196,4 +207,4 @@ async function prepareImages(pins, { env, checked, timed, summary, wait, dockerR
     throw failed.reason;
   }
 }
-module.exports = { imageCachePrefix, imageCacheKey, prepareImages, warmImageArchive };
+module.exports = { ecrOrigin, registryEndpoint, imageCachePrefix, imageCacheKey, prepareImages, warmImageArchive };

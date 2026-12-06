@@ -145,7 +145,7 @@ function buildTimelineFacts(event: UiShipmentTimelineEvent, t: ReturnType<typeof
   return facts.slice(0, 4);
 }
 
-function renderShipmentTimelineSection(params: {
+export function renderShipmentTimelineSection(params: {
   appBasePath: string;
   canViewTrace: boolean;
   locale?: string | null;
@@ -269,7 +269,7 @@ function buildShipmentPodAssetDownloadHref(params: {
   return `${params.appBasePath}/api/resource-download?resource=shipment_pod_asset&id=${encodeURIComponent(params.artifactId)}&shipment_id=${encodeURIComponent(params.shipmentId)}`;
 }
 
-function renderShipmentPodAssetSection(params: {
+export function renderShipmentPodAssetSection(params: {
   appBasePath: string;
   assets: UiShipmentPodAsset[];
   assetsError: string | null;

@@ -561,15 +561,7 @@ jobs:
       - name: Check changed Console V2 formatting
         id: console_v2_format
         if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}
-        run: |
-          git diff --name-only --no-renames --diff-filter=AMT -z "$LOCAL_GATE_BASE_SHA" HEAD -- \
-            ':(glob)apps/console-v2/src/**/*.ts' ':(glob)apps/console-v2/src/**/*.tsx' \
-            ':(glob)apps/console-v2/src/**/*.css' ':(glob)apps/console-v2/src/**/*.json' \
-            > "$RUNNER_TEMP/console-v2-format-paths"
-          mapfile -d '' -t files < "$RUNNER_TEMP/console-v2-format-paths"
-          if ((${#files[@]})); then
-            node node_modules/prettier/bin/prettier.cjs --check -- "${files[@]}"
-          fi
+        run: node scripts/ci-hosted/console-v2-format.cjs "$LOCAL_GATE_BASE_SHA" HEAD
       - name: Require CI coverage or an active quarantine for every test suite
         id: suite_coverage
         if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}

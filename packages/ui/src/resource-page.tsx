@@ -657,7 +657,8 @@ export async function ResourcePage({
         defaultMode: resolvedPagingMode as "client" | "server",
         modeOptions: pagingOptions as Array<"client" | "server">,
         searchDebounceMs,
-        searchDebounceOptions,
+        searchDebounceOptions:
+          appKey === "portal" ? [searchDebounceMs] : searchDebounceOptions,
       };
 
       const metricColumns = analyticsEnabled
@@ -1036,7 +1037,10 @@ export async function ResourcePage({
     resourceKey,
     commands: actionCommands,
   });
-  const commandsBaseHref = resolveSafeHref(appBasePath, "/commands");
+  const showCommandCatalogLink = appKey !== "portal";
+  const commandsBaseHref = showCommandCatalogLink
+    ? resolveSafeHref(appBasePath, "/commands")
+    : null;
   const commandCatalogHref = commandCategory
     ? (commandsBaseHref
         ? buildHref(commandsBaseHref, { category: commandCategory })
@@ -1533,6 +1537,7 @@ export async function ResourcePage({
                 testIdPrefix={testIdPrefix}
                 appBasePath={appBasePath}
                 toolbarAction={importAction}
+                hideSearchDebounce={appKey === "portal"}
                 serverFetch={{
                   resourceKey,
                   baseHref: safeBaseHref,
