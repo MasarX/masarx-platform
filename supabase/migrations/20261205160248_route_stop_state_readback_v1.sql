@@ -84,7 +84,7 @@ BEGIN
           OR sa.action_type = 'exception' THEN 'failed' END
         ELSE sa.delivery_attempt_outcome
       END AS outcome, sa.dispatch_exception_reason, sa.delivery_attempt_reason,
-      sa.action_data, sa.delivery_attempted_at
+      sa.action_data, sa.delivery_attempted_at, sa.timestamp AS action_timestamp
     INTO attempt
     FROM public.shipment_actions sa
     WHERE sa.organization_id = stop.organization_id AND sa.client_id = stop.client_id
@@ -104,17 +104,20 @@ BEGIN
     IF state IN ('delivered', 'failed', 'partial') AND proof->>'outcome' = state THEN
       reason_code := COALESCE(NULLIF(proof #>> '{evidence,reason_code}', ''),
         NULLIF(proof #>> '{evidence,status_reason}', ''));
-      closed_at := proof->>'submitted_at';
+      closed_at := NULLIF(btrim(proof->>'submitted_at'), '');
     END IF;
     IF state IN ('delivered', 'partial') THEN
-      closed_at := COALESCE(closed_at, stop.metadata #>> '{delivery_completion,completed_at}');
+      closed_at := COALESCE(closed_at, NULLIF(btrim(stop.metadata #>> '{delivery_completion,completed_at}'), ''));
       reason_code := COALESCE(reason_code, stop.metadata #>> '{delivery_completion,status_reason}');
     END IF;
     IF state IN ('delivered', 'failed', 'partial')
        AND state IN (attempt.outcome, attempt.action_data->>'outcome') THEN
       reason_code := COALESCE(reason_code, attempt.dispatch_exception_reason, attempt.delivery_attempt_reason);
-      closed_at := COALESCE(closed_at, attempt.action_data #>> '{delivery_completion,completed_at}',
-        to_jsonb(attempt.delivery_attempted_at) #>> '{}');
+      closed_at := COALESCE(closed_at,
+        NULLIF(btrim(attempt.action_data #>> '{delivery_completion,completed_at}'), ''),
+        to_jsonb(attempt.delivery_attempted_at) #>> '{}',
+        NULLIF(btrim(attempt.action_data #>> '{delivery_attempt,attempted_at}'), ''),
+        to_jsonb(attempt.action_timestamp) #>> '{}');
     END IF;
   ELSIF state = 'returned' THEN
     SELECT to_jsonb(d.timestamp) #>> '{}' INTO closed_at
@@ -128,6 +131,9 @@ BEGIN
 
   IF reason_code !~ '^[a-z0-9][a-z0-9_-]{0,63}$' THEN
     reason_code := NULL;
+  END IF;
+  IF closed_at IS NOT NULL AND NOT pg_input_is_valid(closed_at, 'timestamp with time zone') THEN
+    closed_at := NULL;
   END IF;
 
   IF state IN ('open', 'held', 'failed', 'partial', 'skipped') THEN
@@ -187,7 +193,7 @@ BEGIN
   RETURN jsonb_build_object(
     'state', state,
     'reason_code', reason_code,
-    'closed_at', CASE WHEN pg_input_is_valid(closed_at, 'timestamp with time zone') THEN closed_at END,
+    'closed_at', closed_at,
     'allowed_actions', actions
   ) || CASE WHEN p_include_parcels THEN jsonb_build_object('parcels', parcels) ELSE '{}'::jsonb END;
 END;
