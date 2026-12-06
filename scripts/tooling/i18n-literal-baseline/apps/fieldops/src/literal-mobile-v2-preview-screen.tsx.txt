@@ -1,1 +1,1 @@
-apps/fieldops/src/mobile-v2-preview-screen.tsx 220
+apps/fieldops/src/mobile-v2-preview-screen.tsx 186

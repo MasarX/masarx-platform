@@ -373,8 +373,10 @@ import {
   countMobileV2TaskFilters,
   getMobileV2RouteGroupLabel,
   getMobileV2RouteSortLabel,
+  getMobileV2RouteViewName,
   getMobileV2TaskGroupLabel,
   getMobileV2TaskSortLabel,
+  getMobileV2TaskViewName,
   projectMobileV2RouteMap,
   type MobileV2TaskFilterState,
   type MobileV2TaskBoardSavedView,
@@ -4344,75 +4346,83 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               // bar `Stop <seq> of <total>` (e.g. "Stop 3 of 12"). The
               // sequence + route total are resolver-driven (liveStop.seq +
               // routeTotalStops), never hardcoded.
-              stopDetailRpc.data === undefined ? "" : `Stop ${liveStop.seq ?? 1} of ${routeTotalStops}`
+              stopDetailRpc.data === undefined
+                ? ""
+                : strings.shell.screenTitles.stopOfTotal
+                    .replace("{seq}", () => formatMobileV2Number(liveStop.seq ?? 1, ctx.locale))
+                    .replace("{total}", () => formatMobileV2Number(routeTotalStops, ctx.locale))
             : activeTabId === "mobile-pod"
-              ? stopDetailRpc.data === undefined ? "" : `POD · ${liveStop.trackingCode}`
+              ? stopDetailRpc.data === undefined
+                ? ""
+                : strings.shell.screenTitles.pod.replace("{code}", () => liveStop.trackingCode)
               : activeTabId === "mobile-loader-scan" || activeTabId === "mobile-scan"
-                ? "Loader · Scan"
+                ? strings.shell.screenTitles.loaderScan
                 : activeTabId === "mobile-route"
-                  ? "My route"
+                  ? getMobileV2RouteViewName(routeActiveView.id, routeActiveView.name, strings)
                   : activeTabId === "mobile-map"
-                    ? "Live route"
+                    ? strings.shell.screenTitles.liveRoute
                     : activeTabId === "mobile-pickups"
-                  ? "Pickups"
-                  : activeTabId === "mobile-pickup-detail"
-                    ? (livePickups.find((p) => p.id === activePickupId)?.merchant ?? "Pickup")
-                    : activeTabId === "mobile-trips"
-                      ? "Trips"
-                      : activeTabId === "mobile-trip-detail"
-                        ? (liveTrips.find((tr) => tr.id === activeTripId)?.leg ?? "Trip")
-                        : activeTabId === "mobile-sortation"
-                          ? "Sortation"
-                            : activeTabId === "mobile-lookup"
-                              ? "Track shipment"
-                            : activeTabId === "mobile-today"
-                              ? (profile.name.length === 0 ? "" : `Hello, ${profile.name.split(" ")[0] ?? profile.name}`)
-                              : activeTabId === "mobile-pre-shift"
-                                ? "Before you start"
-                                : activeTabId === "mobile-cleaning"
-                                  ? "Vehicle cleaning"
-                                  : activeTabId === "mobile-kyc-id"
-                                    ? "Identity & documents"
-                                    : activeTabId === "mobile-kyc-vehicle"
-                                      ? "Vehicle registration"
-                                      : activeTabId === "mobile-kyc-vehicle-photos"
-                                        ? "Vehicle photos"
-                              : activeTabId === "mobile-wallet"
-                                ? "Wallet"
-                                : activeTabId === "mobile-returns"
-                                  ? "Returns to hub"
-                                  : activeTabId === "mobile-hub-pickup"
-                                    ? "Hub pickup desk"
-                                    : activeTabId === "mobile-hold"
-                                      ? "Hold queue"
-                                      : activeTabId === "mobile-cash-drop"
-                                        ? "Cash drop"
-                                        : activeTabId === "mobile-cod-ledger"
-                                          ? "COD ledger"
-                                        : activeTabId === "mobile-settlements"
-                                          ? "Settlements"
-                                        : activeTabId === "mobile-eor"
-                                          ? "End of route"
-                                          : activeTabId === "mobile-trip-nav"
-                                            ? (liveTrips.find((tr) => tr.id === activeTripId)?.dest.name ?? "Live nav")
-                                            : activeTabId === "mobile-outbox"
-                                              ? "Outbox"
-                                              : activeTabId === "mobile-more"
-                                              ? "More"
-                                              // F1: loader / rider / supervisor home tabs.
-                                              : activeTabId === "mobile-loader-today"
-                                                ? `Hello, ${liveLoaderToday.greetingName}`
-                                                : activeTabId === "mobile-rider-today"
-                                                  ? (riderTodayRpc.data === undefined ? "" : `Hello, ${liveRiderToday.greetingName}`)
-                                                  : activeTabId === "mobile-supervisor-today"
-                                                    ? strings.supervisorQueue.title
-                                                    // Design ScrTasks (flow-tasks.jsx:486-490) renders the
-                                                    // ACTIVE task-view name in the app bar (F8/F10): the
-                                                    // emoji + name are the saved-view picker; titleEmoji +
-                                                    // onTitlePress below open the Saved Views sheet.
-                                                    : activeTabId === "mobile-route"
-                                                      ? routeActiveView.name
-                                                      : tasksActiveView.name
+                      ? strings.shell.screenTitles.pickups
+                      : activeTabId === "mobile-pickup-detail"
+                        ? (livePickups.find((p) => p.id === activePickupId)?.merchant ?? strings.shell.screenTitles.pickup)
+                        : activeTabId === "mobile-trips"
+                          ? strings.shell.screenTitles.trips
+                          : activeTabId === "mobile-trip-detail"
+                            ? (liveTrips.find((tr) => tr.id === activeTripId)?.leg ?? strings.shell.screenTitles.trip)
+                            : activeTabId === "mobile-sortation"
+                              ? strings.shell.screenTitles.sortation
+                              : activeTabId === "mobile-lookup"
+                                ? strings.shell.screenTitles.trackShipment
+                                : activeTabId === "mobile-today"
+                                  ? (profile.name.length === 0
+                                      ? ""
+                                      : strings.shell.screenTitles.greeting.replace("{name}", () => profile.name.split(" ")[0] ?? profile.name))
+                                  : activeTabId === "mobile-pre-shift"
+                                    ? strings.shell.screenTitles.preShift
+                                    : activeTabId === "mobile-cleaning"
+                                      ? strings.shell.screenTitles.cleaning
+                                      : activeTabId === "mobile-kyc-id"
+                                        ? strings.shell.screenTitles.kycId
+                                        : activeTabId === "mobile-kyc-vehicle"
+                                          ? strings.selfKyc.vehicle_registration
+                                          : activeTabId === "mobile-kyc-vehicle-photos"
+                                            ? strings.selfKyc.vehicle_photos
+                                            : activeTabId === "mobile-wallet"
+                                              ? strings.shell.screenTitles.wallet
+                                              : activeTabId === "mobile-returns"
+                                                ? strings.shell.screenTitles.returns
+                                                : activeTabId === "mobile-hub-pickup"
+                                                  ? strings.shell.screenTitles.hubPickup
+                                                  : activeTabId === "mobile-hold"
+                                                    ? strings.shell.screenTitles.hold
+                                                    : activeTabId === "mobile-cash-drop"
+                                                      ? strings.shell.screenTitles.cashDrop
+                                                      : activeTabId === "mobile-cod-ledger"
+                                                        ? strings.shell.screenTitles.codLedger
+                                                        : activeTabId === "mobile-settlements"
+                                                          ? strings.settlements.title
+                                                          : activeTabId === "mobile-eor"
+                                                            ? strings.shell.screenTitles.eor
+                                                            : activeTabId === "mobile-trip-nav"
+                                                              ? (liveTrips.find((tr) => tr.id === activeTripId)?.dest.name ?? strings.shell.screenTitles.liveNav)
+                                                              : activeTabId === "mobile-outbox"
+                                                                ? strings.outbox.title
+                                                                : activeTabId === "mobile-more"
+                                                                  ? strings.more.title
+                                                                  // F1: loader / rider / supervisor home tabs.
+                                                                  : activeTabId === "mobile-loader-today"
+                                                                    ? strings.shell.screenTitles.greeting.replace("{name}", () => liveLoaderToday.greetingName)
+                                                                    : activeTabId === "mobile-rider-today"
+                                                                      ? (riderTodayRpc.data === undefined
+                                                                          ? ""
+                                                                          : strings.shell.screenTitles.greeting.replace("{name}", () => liveRiderToday.greetingName))
+                                                                      : activeTabId === "mobile-supervisor-today"
+                                                                        ? strings.supervisorQueue.title
+                                                                        // Design ScrTasks (flow-tasks.jsx:486-490) renders the
+                                                                        // ACTIVE task-view name in the app bar (F8/F10): the
+                                                                        // emoji + name are the saved-view picker; titleEmoji +
+                                                                        // onTitlePress below open the Saved Views sheet.
+                                                                        : getMobileV2TaskViewName(tasksActiveView.id, tasksActiveView.name, strings)
         }
         // F8/F10 app-bar title affordances — Tasks / Route render the
         // saved-view EMOJI glyph INLINE with the name (no icon-disk box),
@@ -5072,7 +5082,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 locale={ctx.locale}
                 isLoading={isMobileV2ListLoading(eorRpc)}
                 isError={eorRpc.isError}
-                errorMessage={formatMobileV2UserError(eorRpc.error, "Unable to load end-of-route checklist")}
+                errorMessage={strings.eor.loadFailed}
                 onRetry={() => { void eorRpc.refetch(); }}
               >
               <MobileV2EorScreen
@@ -5115,7 +5125,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   if (!eorAllDone) {
                     setToast({
                       id: `eor-${Date.now()}`,
-                      message: "Complete all checklist items first",
+                      message: strings.eor.completeAllFirst,
                       kind: "warning",
                     });
                     return;
@@ -5124,8 +5134,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   if (recon === null) {
                     setToast({
                       id: `eor-${Date.now()}`,
-                      message:
-                        "Hand-back checklist complete — end-of-day reconciliation isn't available on this device yet.",
+                      message: strings.eor.reconUnavailable,
                       kind: "info",
                     });
                     return;
@@ -5137,15 +5146,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                       onSuccess: () => {
                         setToast({
                           id: `eor-${Date.now()}`,
-                          message: "Shift ended · vehicle handed back",
+                          message: strings.eor.submitSuccess,
                           kind: "success",
                         });
                         void eorRpc.refetch();
                       },
-                      onError: (err) => {
+                      onError: () => {
                         setToast({
                           id: `eor-err-${Date.now()}`,
-                          message: formatMobileV2UserError(err, "End-of-route update failed"),
+                          message: strings.eor.submitFailed,
                           kind: "danger",
                         });
                       },
@@ -5179,7 +5188,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             locale={ctx.locale}
             isLoading={isMobileV2ListLoading(cashDropRpc) || isMobileV2ListLoading(routeRpc)}
             isError={cashDropRpc.isError || routeRpc.isError}
-            errorMessage={formatMobileV2UserError(cashDropRpc.error ?? routeRpc.error, "Unable to load COD ledger")}
+            errorMessage={strings.codLedgerCard.loadFailed}
             onRetry={() => {
               void cashDropRpc.refetch();
               void routeRpc.refetch();
@@ -5241,7 +5250,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     ) {
                       setToast({
                         id: `cod-handoff-readback-err-${Date.now()}`,
-                        message: "COD handoff saved, but confirmation did not match yet",
+                        message: strings.cashDrop.handoffConfirmationMismatch,
                         kind: "danger",
                       });
                       return;
@@ -5249,15 +5258,15 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     setToast({
                       id: `cod-handoff-${Date.now()}`,
                       message: strings.cashDrop.handoffSaved.replace("{amount}", () =>
-                        formatMobileV2CurrencyCompact(handoffAmount, handover.currency, { locale: ctx.locale })
+                        isolateFieldOpsValue(formatMobileV2CurrencyCompact(handoffAmount, handover.currency, { locale: ctx.locale }))
                       ),
                       kind: "success",
                     });
                   },
-                  onError: (err) => {
+                  onError: () => {
                     setToast({
                       id: `cod-handoff-err-${Date.now()}`,
-                      message: formatMobileV2UserError(err, "COD handoff failed"),
+                      message: strings.cashDrop.handoffFailed,
                       kind: "danger",
                     });
                   },
