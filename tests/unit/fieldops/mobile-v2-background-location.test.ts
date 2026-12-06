@@ -109,21 +109,13 @@ const mockStorage = {
 };
 
 function mockPackage(specifier: string, factory: () => unknown, searchPaths: string[]): void {
-  let rootPath: string | null = null;
   try {
-    rootPath = require.resolve(specifier);
+    jest.doMock(require.resolve(specifier, { paths: searchPaths }), factory);
+    return;
   } catch {
-    rootPath = null;
+    // Only use a virtual mock when the package is absent from both app and root node_modules.
   }
-  jest.doMock(specifier, factory, rootPath ? undefined : { virtual: true });
-  try {
-    const appPath = require.resolve(specifier, { paths: searchPaths });
-    if (appPath !== rootPath) {
-      jest.doMock(appPath, factory);
-    }
-  } catch {
-    // Package is hoisted or virtual-only in this environment.
-  }
+  jest.doMock(specifier, factory, { virtual: true });
 }
 
 beforeAll(() => {
