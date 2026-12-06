@@ -89,55 +89,44 @@ const rpcData: Record<string, unknown> = {
 
 beforeAll(() => {
   const paths = [dirname(require.resolve(previewModule))];
+  const mockFieldopsModule = (specifier: string, factory: () => unknown) => {
+    jest.doMock(specifier, factory, { virtual: true });
+    try {
+      jest.doMock(require.resolve(specifier, { paths }), factory);
+    } catch {
+      // The virtual bare mock covers packages not installed under apps/fieldops/node_modules.
+    }
+  };
   jest.doMock(require.resolve("react", { paths }), () => jest.requireActual("react"));
-  const native = () => jest.requireActual("react-native-web");
-  jest.doMock("react-native", native);
-  try {
-    jest.doMock(require.resolve("../../../apps/fieldops/node_modules/react-native"), native);
-  } catch {
-    // The module-name mock covers hoisted installs.
-  }
-  const cameraMock = () => ({
+  mockFieldopsModule("react-native", () => jest.requireActual("react-native-web"));
+  mockFieldopsModule("expo-camera", () => ({
     CameraView: () => null,
     useCameraPermissions: () => [{ granted: false }, jest.fn()],
-  });
-  jest.doMock("expo-camera", cameraMock);
-  jest.doMock(require.resolve("expo-camera", { paths }), cameraMock);
-
-  const svgMock = () => {
+  }));
+  mockFieldopsModule("react-native-svg", () => {
     const Shape = () => null;
     return { __esModule: true, default: Shape, Circle: Shape, Defs: Shape, G: Shape, Path: Shape, Pattern: Shape, Rect: Shape, Text: Shape };
-  };
-  jest.doMock("react-native-svg", svgMock);
-  jest.doMock(require.resolve("react-native-svg", { paths }), svgMock);
-
-  const deviceMock = () => ({ isDevice: false });
-  jest.doMock("expo-device", deviceMock);
-  jest.doMock(require.resolve("expo-device", { paths }), deviceMock);
-
-  const locationMock = () => ({
+  });
+  mockFieldopsModule("expo-device", () => ({ isDevice: false }));
+  mockFieldopsModule("expo-location", () => ({
     Accuracy: { Balanced: 3 },
     getForegroundPermissionsAsync: jest.fn(async () => ({ status: "denied" })),
     requestForegroundPermissionsAsync: jest.fn(async () => ({ status: "denied" })),
     getCurrentPositionAsync: jest.fn(async () => null),
     getLastKnownPositionAsync: jest.fn(async () => null),
-  });
-  jest.doMock("expo-location", locationMock);
-  jest.doMock(require.resolve("expo-location", { paths }), locationMock);
-
-  jest.doMock("expo-status-bar", () => ({ StatusBar: () => null }));
-  jest.doMock(require.resolve("expo-status-bar", { paths }), () => ({ StatusBar: () => null }));
-  jest.doMock("expo-constants", () => ({ __esModule: true, default: {} }));
-  jest.doMock("expo-crypto", () => ({
+  }));
+  mockFieldopsModule("expo-status-bar", () => ({ StatusBar: () => null }));
+  mockFieldopsModule("expo-constants", () => ({ __esModule: true, default: {} }));
+  mockFieldopsModule("expo-crypto", () => ({
     CryptoDigestAlgorithm: { SHA256: "SHA-256" },
     digestStringAsync: jest.fn().mockResolvedValue("a".repeat(64)),
     randomUUID: () => "00000000-0000-4000-8000-000000001855",
   }));
-  jest.doMock("expo-network", () => ({
+  mockFieldopsModule("expo-network", () => ({
     getNetworkStateAsync: async () => ({ isConnected: true, isInternetReachable: true }),
     addNetworkStateListener: () => ({ remove: jest.fn() }),
   }));
-  jest.doMock("react-native-safe-area-context", () => ({
+  mockFieldopsModule("react-native-safe-area-context", () => ({
     SafeAreaProvider: ({ children }: React.PropsWithChildren) => children,
     useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
   }));
