@@ -13,6 +13,7 @@ name: Renderer upgrade rehearsal
       - 'config/ci/hosted-integration-images.json'
       - 'scripts/edge/runtime-image-contract.cjs'
       - 'scripts/ci-hosted/renderer-upgrade-rehearsal.cjs'
+      - 'supabase/migrations/*_retire_pg_net_extension_v1.sql'
 
 permissions:
   contents: read
@@ -42,7 +43,7 @@ jobs:
       - name: Rehearse tagged renderer upgrade
         id: rehearse
         env:
-          REHEARSAL_MAIN_SHA: ${{ github.event.pull_request.base.sha }}
+          REHEARSAL_MAIN_SHA: ${{ github.event_name == 'pull_request' && github.sha || '' }}
         run: node scripts/ci-hosted/renderer-upgrade-rehearsal.cjs
       - name: Retain rehearsal evidence
         if: ${{ !cancelled() && steps.rehearse.outcome != 'skipped' }}

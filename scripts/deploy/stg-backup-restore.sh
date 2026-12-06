@@ -66,13 +66,21 @@ rm -f -- "$scratch/staging.dump" "$scratch/roles.sql"
 "${gpg_command[@]}" --decrypt "$archive" 3<<< "$STG_BACKUP_PASSPHRASE" 2>/dev/null |
   tar -C "$scratch" -xf - staging.dump roles.sql 2>/dev/null || fail 'backup decryption'
 
+# The archive determines whether the isolated server needs the historical HTTP extension.
+docker run --rm -i --network none "$client" pg_restore --list \
+  < "$scratch/staging.dump" > "$scratch/restore.list" 2>/dev/null || fail 'restore inventory'
+preload=pg_cron,pg_stat_statements
+if awk '/ EXTENSION - pg_net[[:blank:]]*$/ { found=1 } END { exit !found }' "$scratch/restore.list"; then
+  preload+=,pg_net
+fi
+
 # The restore server listens only on a Unix socket and cannot reach the network.
 container=$(docker run --detach --network none --user postgres --entrypoint /bin/bash "$server" -ec '
   export PATH=/usr/lib/postgresql/17/bin:$PATH
   initdb --pgdata=/tmp/rehearsal --auth-local=trust --auth-host=reject >/dev/null
-  exec postgres -D /tmp/rehearsal -h "" -k /tmp -c shared_preload_libraries=pg_cron,pg_net,pg_stat_statements \
+  exec postgres -D /tmp/rehearsal -h "" -k /tmp -c "shared_preload_libraries=$1" \
     -c cron.launch_active_jobs=off
-' 2>/dev/null) || fail 'isolated database startup'
+' bash "$preload" 2>/dev/null) || fail 'isolated database startup'
 timeout 60s docker exec "$container" bash -ec '
   until pg_isready -q -h /tmp -U postgres -d postgres; do sleep 1; done
 ' >/dev/null 2>&1 || fail 'isolated database readiness'

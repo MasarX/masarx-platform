@@ -23,7 +23,16 @@ case "$1" in
         [[ $FAIL_STAGE != dump && -f "$RUNNER_TEMP/fixture-ready" ]] || exit 1
         printf 'synthetic dump' ;;
       *pg_catalog.pg_roles*) printf 'CREATE ROLE fixture NOLOGIN;\\n' ;;
-      *' --network none '*) printf 'fixture-container' ;;
+      *' pg_restore --list '*)
+        [[ $(cat) == 'synthetic dump' && $FAIL_STAGE != inventory ]] || exit 1
+        if [[ $LEGACY_DUMP == true ]]; then printf '1; 0 0 EXTENSION - pg_net \\n'; fi ;;
+      *' --network none '*)
+        if [[ $LEGACY_DUMP == true ]]; then
+          [[ " $* " == *' pg_cron,pg_stat_statements,pg_net ' ]] || exit 2
+        else
+          [[ " $* " == *' pg_cron,pg_stat_statements ' ]] || exit 2
+        fi
+        printf 'fixture-container' ;;
       *) exit 2 ;;
     esac ;;
   exec)
@@ -97,14 +106,7 @@ test.each([true, false])('validates the annotated candidate before backup with m
   }
 });
 
-test.each([
-  ['', undefined],
-  ['configuration', 'configuration', poolerHost.replace('aws-0-fixture', 'nonregional')],
-  ['provision', 'synthetic fixture provisioning'],
-  ['dump', 'logical dump'],
-  ['restore', 'database restore'],
-  ['checksum', 'restored fixture count or checksum'],
-])('runs the isolated synthetic restore with failure at %j', (failStage, failure, host = poolerHost) => {
+function runRestoreRehearsalCase(failStage, failure, host = poolerHost, legacyDump = 'false') {
   const directory = mkdtempSync(join(tmpdir(), 'stg-rehearsal-'));
   const summary = join(directory, 'summary');
   const archive = join(directory, 'stg-backup.tar.gpg');
@@ -130,6 +132,7 @@ test.each([
         STG_BACKUP_DB_PASSWORD: 'fixture',
         STG_BACKUP_PASSPHRASE: 'a'.repeat(64),
         FAIL_STAGE: failStage,
+        LEGACY_DUMP: legacyDump,
       },
     });
     expect(result.error).toBeUndefined();
@@ -151,4 +154,20 @@ test.each([
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+}
+
+test.each([
+  ['', undefined],
+  ['configuration', 'configuration', poolerHost.replace('aws-0-fixture', 'nonregional')],
+  ['provision', 'synthetic fixture provisioning'],
+  ['dump', 'logical dump'],
+  ['inventory', 'restore inventory'],
+  ['restore', 'database restore'],
+  ['checksum', 'restored fixture count or checksum'],
+])('runs the isolated synthetic restore with failure at %j', (failStage, failure, host = poolerHost) => {
+  runRestoreRehearsalCase(failStage, failure, host, 'false');
+});
+
+test('runs the isolated synthetic restore for a legacy pg_net dump', () => {
+  runRestoreRehearsalCase('', undefined, poolerHost, 'true');
 });
