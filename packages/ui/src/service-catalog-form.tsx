@@ -75,24 +75,31 @@ export function ServiceCatalogForm({
     capabilityWrite?.trim() && hasCapability(capabilitySet, capabilityWrite.trim())
   );
 
-  const [levelName, setLevelName] = React.useState("");
-  const [levelKey, setLevelKey] = React.useState("");
-  const [levelDescription, setLevelDescription] = React.useState("");
-  const [offeringLevelId, setOfferingLevelId] = React.useState("");
   const [branchId, setBranchId] = React.useState("");
-  const [zoneId, setZoneId] = React.useState("");
-  const [displayName, setDisplayName] = React.useState("");
-  const [priority, setPriority] = React.useState("0");
   const [pending, setPending] = React.useState<"level" | "offering" | null>(null);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
+  const branchSelectRef = React.useRef<HTMLSelectElement>(null);
+  const zoneSelectRef = React.useRef<HTMLSelectElement>(null);
 
   const branchZones = zones.filter((zone) => zone.branchId === branchId);
 
-  const createLevel = async (event: React.FormEvent) => {
+  const syncPreHydratedBranch = () => {
+    const domBranchId = branchSelectRef.current?.value ?? "";
+    if (domBranchId && domBranchId !== branchId) {
+      setBranchId(domBranchId);
+    }
+  };
+
+  const createLevel = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setErrorMessage(null);
-    const resolvedKey = levelKey.trim() || keyFromName(levelName);
-    if (!organizationId || !levelName.trim() || !resolvedKey) {
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    const levelName = String(formData.get("level_name") ?? "").trim();
+    const levelKey = String(formData.get("level_key") ?? "").trim();
+    const levelDescription = String(formData.get("level_description") ?? "").trim();
+    const resolvedKey = levelKey || keyFromName(levelName);
+    if (!organizationId || !levelName || !resolvedKey) {
       setErrorMessage(t("errors.levelRequired"));
       return;
     }
@@ -106,12 +113,10 @@ export function ServiceCatalogForm({
       await createUiClient().createServiceLevel({
         organizationId,
         key: resolvedKey,
-        name: levelName.trim(),
-        description: levelDescription.trim() || null,
+        name: levelName,
+        description: levelDescription || null,
       });
-      setLevelName("");
-      setLevelKey("");
-      setLevelDescription("");
+      form.reset();
       toast({ tone: "success", title: t("toast.levelCreated") });
       router.refresh();
     } catch (error) {
@@ -123,11 +128,18 @@ export function ServiceCatalogForm({
     }
   };
 
-  const createOffering = async (event: React.FormEvent) => {
+  const createOffering = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setErrorMessage(null);
-    const resolvedPriority = Number(priority);
-    if (!organizationId || !offeringLevelId || !branchId || !displayName.trim()) {
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    const offeringLevelId = String(formData.get("offering_level_id") ?? "").trim();
+    const submittedBranchId = String(formData.get("branch_id") ?? "").trim();
+    const submittedZoneId = String(formData.get("zone_id") ?? "").trim();
+    const displayName = String(formData.get("display_name") ?? "").trim();
+    const rawPriority = String(formData.get("priority") ?? "").trim();
+    const resolvedPriority = Number(rawPriority);
+    if (!organizationId || !offeringLevelId || !submittedBranchId || !displayName) {
       setErrorMessage(t("errors.offeringRequired"));
       return;
     }
@@ -145,16 +157,13 @@ export function ServiceCatalogForm({
       await createUiClient().createServiceOffering({
         organizationId,
         serviceLevelId: offeringLevelId,
-        branchId,
-        zoneId: zoneId || null,
+        branchId: submittedBranchId,
+        zoneId: submittedZoneId || null,
         priority: resolvedPriority,
-        metadata: { display: { name: displayName.trim() } },
+        metadata: { display: { name: displayName } },
       });
-      setOfferingLevelId("");
+      form.reset();
       setBranchId("");
-      setZoneId("");
-      setDisplayName("");
-      setPriority("0");
       toast({ tone: "success", title: t("toast.offeringCreated") });
       router.refresh();
     } catch (error) {
@@ -178,22 +187,22 @@ export function ServiceCatalogForm({
         <form className="space-y-4 rounded-2xl border border-ui-border p-4" onSubmit={createLevel}>
           <h3 className="text-base font-semibold text-ui-ink">{t("form.addLevel")}</h3>
           <Input
-            value={levelName}
-            onChange={(event) => setLevelName(event.target.value)}
+            name="level_name"
+            defaultValue=""
             placeholder={t("form.levelName")}
             disabled={pending !== null}
             data-testid="service-catalog-level-name"
           />
           <Input
-            value={levelKey}
-            onChange={(event) => setLevelKey(event.target.value)}
+            name="level_key"
+            defaultValue=""
             placeholder={t("form.levelKey")}
             disabled={pending !== null}
             data-testid="service-catalog-level-key"
           />
           <Input
-            value={levelDescription}
-            onChange={(event) => setLevelDescription(event.target.value)}
+            name="level_description"
+            defaultValue=""
             placeholder={t("form.levelDescription")}
             disabled={pending !== null}
             data-testid="service-catalog-level-description"
@@ -203,11 +212,15 @@ export function ServiceCatalogForm({
           </Button>
         </form>
 
-        <form className="space-y-4 rounded-2xl border border-ui-border p-4" onSubmit={createOffering}>
+        <form
+          className="space-y-4 rounded-2xl border border-ui-border p-4"
+          onFocusCapture={syncPreHydratedBranch}
+          onSubmit={createOffering}
+        >
           <h3 className="text-base font-semibold text-ui-ink">{t("form.addOffering")}</h3>
           <Select
-            value={offeringLevelId}
-            onChange={(event) => setOfferingLevelId(event.target.value)}
+            name="offering_level_id"
+            defaultValue=""
             disabled={pending !== null}
             data-testid="service-catalog-offering-level"
           >
@@ -217,12 +230,19 @@ export function ServiceCatalogForm({
             ))}
           </Select>
           <Select
-            value={branchId}
+            ref={branchSelectRef}
+            name="branch_id"
+            defaultValue=""
             onChange={(event) => {
               const nextBranchId = event.target.value;
               setBranchId(nextBranchId);
-              if (!zones.some((zone) => zone.id === zoneId && zone.branchId === nextBranchId)) {
-                setZoneId("");
+              const currentZoneId = zoneSelectRef.current?.value ?? "";
+              if (
+                zoneSelectRef.current &&
+                currentZoneId &&
+                !zones.some((zone) => zone.id === currentZoneId && zone.branchId === nextBranchId)
+              ) {
+                zoneSelectRef.current.value = "";
               }
             }}
             disabled={pending !== null}
@@ -234,8 +254,9 @@ export function ServiceCatalogForm({
             ))}
           </Select>
           <Select
-            value={zoneId}
-            onChange={(event) => setZoneId(event.target.value)}
+            ref={zoneSelectRef}
+            name="zone_id"
+            defaultValue=""
             disabled={pending !== null || !branchId}
             data-testid="service-catalog-offering-zone"
           >
@@ -245,18 +266,18 @@ export function ServiceCatalogForm({
             ))}
           </Select>
           <Input
-            value={displayName}
-            onChange={(event) => setDisplayName(event.target.value)}
+            name="display_name"
+            defaultValue=""
             placeholder={t("form.displayName")}
             disabled={pending !== null}
             data-testid="service-catalog-offering-name"
           />
           <Input
+            name="priority"
             type="number"
             min="0"
             step="1"
-            value={priority}
-            onChange={(event) => setPriority(event.target.value)}
+            defaultValue="0"
             placeholder={t("form.priority")}
             disabled={pending !== null}
             data-testid="service-catalog-offering-priority"

@@ -3,6 +3,11 @@ import * as path from "path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { isTruthy } from "./env";
 
+type MaskFault = "MASK_NOT_VISIBLE" | "MASK_NOT_IN_VIEW" | "MASK_COVERED";
+const { findUncoveredMaskFault } = require("./mask-coverage.cjs") as {
+  findUncoveredMaskFault: (elements: Element[], fullPage: boolean) => MaskFault | null;
+};
+
 const deterministicCss = `
   *,
   *::before,
@@ -160,6 +165,7 @@ type EvidenceFailure =
   | "BAD_ARGUMENT"
   | "NOT_IN_VIEW"
   | "MASK_MISSING"
+  | MaskFault
   | "THEME_MISMATCH"
   | "NAVIGATION_NOT_READY"
   | "CAPTURE_FAILED";
@@ -307,10 +313,15 @@ export async function captureRouteEvidence(
       ? portalTrackingEvidenceMask(page)
       : [page.locator("[data-evidence-mask]")];
     if (app === "portal" && args.ledgerState === "rows") mask.push(assertedLocator);
+    const fullPage = false;
+    for (const target of mask) {
+      const fault = await target.evaluateAll(findUncoveredMaskFault, fullPage);
+      if (fault) throw new EvidenceError(fault);
+    }
     await page.screenshot({
       path: imagePath,
       type: "png",
-      fullPage: false,
+      fullPage,
       animations: "disabled",
       mask,
       style: "nextjs-portal { display: none }",
