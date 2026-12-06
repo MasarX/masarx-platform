@@ -24,6 +24,7 @@ let modules;
 
 beforeAll(async () => {
   modules = {
+    './_shared/inline-outbound-wake.mjs': await import('../../../supabase/functions/_shared/inline-outbound-wake.mjs'),
     './egress.mjs': await import('../../../supabase/functions/api-caller/egress.mjs'),
     './invocation.mjs': await import('../../../supabase/functions/api-caller/invocation.mjs'),
     './proxy.mjs': await import('../../../supabase/functions/api-caller/proxy.mjs'),

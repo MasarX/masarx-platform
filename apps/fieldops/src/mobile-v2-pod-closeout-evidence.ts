@@ -142,7 +142,7 @@ export function buildMobileV2PodCloseoutEvidence(
   const tenderedAmount = finitePositiveNumber(input.cod?.tenderedAmount) ?? amount;
   const changeDue = Math.max(tenderedAmount - amount, 0);
   const method = input.cod?.method?.trim().toLowerCase() || "cash";
-  const currency = input.cod?.currency?.trim().toUpperCase() || "SAR";
+  const currency = input.cod?.currency?.trim().toUpperCase();
   const receiptContext = input.cod?.receiptContext?.trim() || "fieldops_mobile_v2_pod";
 
   return {
@@ -158,7 +158,7 @@ export function buildMobileV2PodCloseoutEvidence(
       collected_amount: amount,
       tendered_amount: tenderedAmount,
       change_due_amount: changeDue,
-      currency,
+      ...(currency ? { currency } : {}),
       receipt_context: receiptContext,
     },
   };

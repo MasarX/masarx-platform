@@ -1,7 +1,9 @@
 "use client";
 
 import * as React from "react";
+import { Button } from "./button";
 import { copyTextToClipboard } from "./clipboard";
+import { focusRingClasses } from "./form-classes";
 import { createUiTranslator } from "./i18n";
 import { cn } from "./utils";
 
@@ -73,7 +75,12 @@ export function ContextNoticeDiagnostics({
       )}
       data-testid={testId}
     >
-      <summary className="cursor-pointer select-none text-xs font-medium text-ui-ink">
+      <summary
+        className={cn(
+          "cursor-pointer select-none rounded-md py-1.5 text-xs font-medium text-ui-ink",
+          focusRingClasses
+        )}
+      >
         {t("title")}
       </summary>
       <dl className="mt-3 space-y-2">
@@ -83,7 +90,7 @@ export function ContextNoticeDiagnostics({
           return (
             <div
               key={`${entry.label}:${entry.value}`}
-              className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] items-start gap-3"
+              className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] items-center gap-3"
             >
               <dt className="text-xs tracking-wide text-ui-muted">
                 {entry.label}
@@ -98,14 +105,16 @@ export function ContextNoticeDiagnostics({
                 {entry.value}
               </dd>
               {copyValue ? (
-                <button
+                <Button
                   type="button"
-                  className="text-xs font-medium text-ui-ink underline underline-offset-4"
+                  variant="ghost"
+                  size="sm"
+                  className="min-w-[44px] text-xs text-ui-ink underline underline-offset-4 sm:min-w-[36px]"
                   onClick={() => onCopy(copyValue, entry.label)}
                   aria-label={t("copyAria", { label: entry.label })}
                 >
                   {copyLabel}
-                </button>
+                </Button>
               ) : (
                 <span />
               )}

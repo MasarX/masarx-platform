@@ -30,7 +30,7 @@ import {
   type MobileMapPolicy,
 } from "./mobile-shell-policy";
 import { MobileV2FxMap } from "./mobile-v2-fx-map";
-import { formatMobileV2CurrencyCompact, formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, formatMobileV2Number, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
 import {
   formatMobileV2MapLocationChipLabel,
   formatMobileV2MapLocationCoordinateLine,
@@ -44,6 +44,7 @@ import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
+  MOBILE_V2_TYPE_SIZES,
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
@@ -66,8 +67,8 @@ export interface MobileV2MapStop {
   readonly etaMin: number;
   readonly distanceKm: number;
   readonly cod: number;
-  /** #600: the stop's own COD currency; when absent the screen currency applies. */
-  readonly codCurrency?: string;
+  /** The server-resolved stop currency. Null means unrecorded. */
+  readonly codCurrency?: string | null;
   readonly latitude?: number | null;
   readonly longitude?: number | null;
   readonly accuracyM?: number | null;
@@ -103,7 +104,6 @@ export interface MobileV2MapScreenProps {
   readonly followEnabled: boolean;
   readonly trafficEnabled: boolean;
   readonly locationReadback?: MobileV2MapLocationReadback | null;
-  readonly currency?: string;
   /** Display locale for control names; defaults to English. */
   readonly locale?: string;
   readonly onToggleFollow?: () => void;
@@ -190,11 +190,11 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
   const providerLabel = formatMobileMapProviderLabel(mapPolicy);
   const stackLabel = formatMobileMapStackLabel(mapPolicy);
   const attributionLabel = mapPolicy.tileProvider.attributionLabel;
-  const currency = props.currency ?? "SAR";
+  const codCurrency = active?.codCurrency ?? null;
   const location = props.locationReadback ?? null;
   const readbackStop = resolveMobileV2RouteMapGeocodeReadbackStop(active, mapStops);
   const readbackCoordinateLine =
-    readbackStop !== null ? formatMobileV2MapStopCoordinateLine(readbackStop, strings) : null;
+    readbackStop !== null ? formatMobileV2MapStopCoordinateLine(readbackStop, strings, props.locale) : null;
   const readbackGeocodeLine =
     readbackStop !== null ? formatMobileV2MapStopGeocodeLine(readbackStop, strings) : null;
   const readbackShortAddress =
@@ -224,6 +224,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
         <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
           <MobileV2FxMap
             theme={theme}
+            locale={props.locale}
             mapPolicy={mapPolicy}
             stops={mapStops.map((s) => ({
               id: s.id,
@@ -433,13 +434,11 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                 >
                   {formatStopSeq(active.seq)} · {active.sla}
                 </Text>
-                <FxRow gap={MOBILE_V2_SPACING.md}>
+                <FxRow gap={MOBILE_V2_SPACING.md} wrap style={{ flexShrink: 1 }}>
                   {active.cod > 0 ? (
-                    <FxChip theme={theme} tone="accent" icon="cash" dense mono>
-                      {/* Design ScrMap (flow-route.jsx:267) renders the
-                          active-stop COD chip as the raw value + ﷼
-                          (`{active.cod} ﷼`) — no thousands separator. */}
-                      {formatMobileV2CurrencyCompact(active.cod, active.codCurrency ?? currency, { grouped: false, locale: props.locale })}
+                    <FxChip theme={theme} tone={codCurrency === null ? "warning" : "accent"} icon="cash" dense mono>
+                      {codCurrency === null ? formatMobileV2UnrecordedCod(active.cod, props.locale)
+                        : formatMobileV2CurrencyCompact(active.cod, codCurrency, { grouped: false, locale: props.locale })}
                     </FxChip>
                   ) : null}
                   <FxChip theme={theme} dense mono>
@@ -447,6 +446,11 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                   </FxChip>
                 </FxRow>
               </FxRow>
+              {active.cod > 0 && codCurrency === null ? (
+                <Text style={{ color: theme.ink, fontSize: MOBILE_V2_TYPE_SIZES.body, marginTop: MOBILE_V2_SPACING.sm }}>
+                  {strings.pod.currencyRecovery}
+                </Text>
+              ) : null}
               <Text
                 style={{
                   fontSize: 15,
@@ -538,7 +542,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                       marginTop: 2,
                     }}
                   >
-                    {formatMobileV2MapLocationCoordinateLine(location, strings)}
+                    {formatMobileV2MapLocationCoordinateLine(location, strings, props.locale)}
                   </Text>
                 </View>
               ) : null}

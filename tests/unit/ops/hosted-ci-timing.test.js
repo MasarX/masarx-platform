@@ -23,6 +23,7 @@ test('the timing action registers an always-running post and the Jest workflow m
 
 test.each([
   ['hit', 'database-build', 'backend.json', null],
+  ['hit', 'database-replay-build', 'backend.json', null],
   ['miss', 'database-pgtap', 'pgtap.json', 3.25],
 ])('records cache %s and stage timings through the %s post action', (cache, job, report, testSeconds) => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-timing-test-'));

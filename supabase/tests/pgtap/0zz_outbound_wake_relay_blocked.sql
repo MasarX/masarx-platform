@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(31);
+SELECT plan(34);
 
 SELECT ok(EXISTS (
   SELECT 1 FROM cron.job j
@@ -188,6 +188,25 @@ SELECT * FROM pg_temp.check_edge_dispatch_disabled('missing enabled key');
 UPDATE public.settings SET cached_value = cached_value || jsonb_build_object('enabled', 'maybe')
 WHERE category = 'edge_dispatch_policy' AND scope_type = 'global' AND scope_id IS NULL;
 SELECT * FROM pg_temp.check_edge_dispatch_disabled('malformed enabled value');
+
+-- The scheduler's HTTP signal reaches this admission RPC directly, without a SQL wake.
+DO $$ BEGIN
+  PERFORM public.upsert_settings_value_v1('edge_dispatch_policy', 'global', NULL,
+    jsonb_build_object('endpoint_url', origin || '/functions/v1/api-caller', 'enabled', true),
+    1, 'external scheduler fixture')
+  FROM wake_fixture;
+END $$;
+UPDATE public.cron_config SET enabled = true, last_run_at = NULL
+WHERE worker_name = 'outbound_wake_relay';
+
+SELECT is(api.try_start_outbound_wake_v1(), true, 'the external wake admits existing due work');
+SELECT ok(EXISTS (
+  SELECT FROM api.claim_pending_edge_job_ids_v1(1) AS claim
+  JOIN wake_fixture f ON f.job = claim.job_id
+  WHERE claim.lease_token IS NOT NULL
+), 'the resulting claim leases the exact fixture job');
+SELECT is(count(*), 1::bigint, 'admission and claim add no extra HTTP wake to the legacy queue')
+FROM net.http_request_queue q CROSS JOIN wake_fixture f WHERE starts_with(q.url, f.origin);
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -15,7 +15,7 @@
 // All mutations go through TanStack Query mutation hooks (cache invalidation,
 // retry policy, devtools), never directly through `api.*`.
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
@@ -1002,6 +1002,7 @@ function RoutePlanDrawerFooter({
 }
 
 export function RoutePlansModule() {
+  const fieldId = useId();
   const { t } = useI18n();
   const { scope, currentTenantId } = useIdentity();
   const canRead = useCapability(CAP.ROUTE_PLANS_READ);
@@ -1417,8 +1418,9 @@ export function RoutePlansModule() {
             </div>
           ) : null}
           <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: '8px', alignItems: 'center', padding: '4px 4px' }}>
-            <label className="mono">{t('routePlans.form.hub')}</label>
+            <label htmlFor={`${fieldId}-hub`} className="mono">{t('routePlans.form.hub')}</label>
             <button
+              id={`${fieldId}-hub`}
               type="button"
               className="dt-inline-input"
               style={{ textAlign: 'left' }}
@@ -1427,7 +1429,7 @@ export function RoutePlansModule() {
             >
               {hub ? <bdi>{hubDisplay(hub)}</bdi> : t('routePlans.form.pickHubPlaceholder')}
             </button>
-            <label className="mono">{t('routePlans.form.wave')}</label>
+            <label htmlFor={`${fieldId}-wave`} className="mono">{t('routePlans.form.wave')}</label>
             {wavePresetsEmpty ? (
               <StateView
                 kind="error"
@@ -1436,6 +1438,7 @@ export function RoutePlansModule() {
               />
             ) : (
               <button
+                id={`${fieldId}-wave`}
                 type="button"
                 className="dt-inline-input"
                 style={{ textAlign: 'left' }}
@@ -1445,8 +1448,9 @@ export function RoutePlansModule() {
                 {wave?.label ? <bdi>{wave.label}</bdi> : t('routePlans.form.pickWavePlaceholder')}
               </button>
             )}
-            <label className="mono">{t('routePlans.form.date')}</label>
+            <label htmlFor={`${fieldId}-date`} className="mono">{t('routePlans.form.date')}</label>
             <input
+              id={`${fieldId}-date`}
               className="dt-inline-input"
               type="date"
               value={date}
@@ -1456,7 +1460,7 @@ export function RoutePlansModule() {
             />
           </div>
           <div className="field" style={{ marginTop: '12px' }}>
-            <label className="field__label">{fill(t('routePlans.form.shipmentsToPlan'), { n: selectedStops.length })}</label>
+            <label id={`${fieldId}-shipments-to-plan`} className="field__label">{fill(t('routePlans.form.shipmentsToPlan'), { n: selectedStops.length })}</label>
             {focusedCandidateUnavailable ? (
               <div style={{ display: 'grid', gap: 8, marginBottom: 10 }}>
                 <StateView
@@ -1511,6 +1515,8 @@ export function RoutePlansModule() {
               />
             ) : (
               <div
+                role="group"
+                aria-labelledby={`${fieldId}-shipments-to-plan`}
                 className="dt"
                 style={{
                   maxHeight: '260px',
@@ -1522,7 +1528,9 @@ export function RoutePlansModule() {
                 <table className="dt__table" style={{ width: '100%' }}>
                   <thead>
                     <tr>
-                      <th aria-label={t('routePlans.form.colSelect')}>{}</th>
+                      <th>
+                        <span className="sr-only">{t('routePlans.form.colSelect')}</span>
+                      </th>
                       <th>{t('routePlans.form.colCandidate')}</th>
                       <th>{t('routePlans.form.colPromise')}</th>
                       <th>{t('routePlans.form.colPlanning')}</th>
@@ -1810,8 +1818,10 @@ export function RoutePlansModule() {
             {t('routePlans.rebalance.intro')}
           </p>
           <div className="field" style={{ marginTop: '10px' }}>
-            <label className="field__label">{fill(t('routePlans.rebalance.stopsToMove'), { n: selected.size })}</label>
+            <label id={`${fieldId}-stops-to-move`} className="field__label">{fill(t('routePlans.rebalance.stopsToMove'), { n: selected.size })}</label>
             <div
+              role="group"
+              aria-labelledby={`${fieldId}-stops-to-move`}
               className="dt"
               style={{
                 maxHeight: '220px',
@@ -1823,7 +1833,9 @@ export function RoutePlansModule() {
               <table className="dt__table" style={{ width: '100%' }}>
                 <thead>
                   <tr>
-                    <th aria-label={t('routePlans.form.colSelect')}>{}</th>
+                    <th>
+                      <span className="sr-only">{t('routePlans.form.colSelect')}</span>
+                    </th>
                     <th>#</th>
                     <th>{t('routePlans.rebalance.colShipment')}</th>
                     <th>{t('routePlans.rebalance.colSla')}</th>
@@ -1908,8 +1920,9 @@ export function RoutePlansModule() {
             </div>
           </div>
           <div className="field" style={{ marginTop: '10px' }}>
-            <label className="field__label">{t('routePlans.rebalance.moveToPlan')}</label>
+            <label htmlFor={`${fieldId}-move-to-plan`} className="field__label">{t('routePlans.rebalance.moveToPlan')}</label>
             <button
+              id={`${fieldId}-move-to-plan`}
               type="button"
               className="dt-inline-input"
               style={{ textAlign: 'left', width: '100%' }}

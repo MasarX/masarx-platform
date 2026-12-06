@@ -60,7 +60,10 @@ SELECT ok(
   'pricing_policy global settings default present'
 );
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_user UUID := gen_random_uuid();
@@ -185,7 +188,7 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_res.scope_type, 'sender', 'resolve_pricing_policy prefers sender override');
+  RETURN NEXT is(v_res.scope_type, 'sender', 'resolve_pricing_policy prefers sender override');
 
   SELECT *
     INTO v_res
@@ -197,7 +200,7 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_res.scope_type, 'client', 'resolve_pricing_policy falls back to client when sender missing');
+  RETURN NEXT is(v_res.scope_type, 'client', 'resolve_pricing_policy falls back to client when sender missing');
 
   SELECT *
     INTO v_res
@@ -208,7 +211,7 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_res.scope_type, 'tenant', 'resolve_pricing_policy falls back to tenant when client/sender missing');
+  RETURN NEXT is(v_res.scope_type, 'tenant', 'resolve_pricing_policy falls back to tenant when client/sender missing');
 
   SELECT *
     INTO v_res
@@ -232,8 +235,8 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_quote.currency, 'SAR', 'compute_pricing_quote_v1 returns configured currency');
-  PERFORM is(v_quote.total_amount::NUMERIC, 16::NUMERIC, 'compute_pricing_quote_v1 computes flat + per-km');
+  RETURN NEXT is(v_quote.currency, 'SAR', 'compute_pricing_quote_v1 returns configured currency');
+  RETURN NEXT is(v_quote.total_amount::NUMERIC, 16::NUMERIC, 'compute_pricing_quote_v1 computes flat + per-km');
 
   SELECT *
     INTO v_quote
@@ -246,7 +249,7 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM ok(v_quote.total_amount IS NULL, 'compute_pricing_quote_v1 returns NULL when no rule matches');
+  RETURN NEXT ok(v_quote.total_amount IS NULL, 'compute_pricing_quote_v1 returns NULL when no rule matches');
 
   -- Tiered match: box_count_min + cod_amount_min (tests v2 matcher fields).
   SELECT *
@@ -282,7 +285,7 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_quote.total_amount::NUMERIC, 26::NUMERIC, 'compute_pricing_quote_v1 supports box_count + cod_pct with tiered match');
+  RETURN NEXT is(v_quote.total_amount::NUMERIC, 26::NUMERIC, 'compute_pricing_quote_v1 supports box_count + cod_pct with tiered match');
 
   SELECT *
     INTO v_quote
@@ -315,7 +318,7 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM ok(v_quote.total_amount IS NULL, 'compute_pricing_quote_v1 respects box_count_min match');
+  RETURN NEXT ok(v_quote.total_amount IS NULL, 'compute_pricing_quote_v1 respects box_count_min match');
 
   SELECT *
     INTO v_quote
@@ -348,7 +351,7 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM ok(v_quote.total_amount IS NULL, 'compute_pricing_quote_v1 respects cod_amount_min match');
+  RETURN NEXT ok(v_quote.total_amount IS NULL, 'compute_pricing_quote_v1 respects cod_amount_min match');
 
   -- Enterprise components: multiplier (with included) + pct_total (VAT/surcharge) (tests v3 component types).
   SELECT *
@@ -378,7 +381,7 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_quote.total_amount::NUMERIC, 16.1::NUMERIC, 'compute_pricing_quote_v1 supports multiplier(included) + pct_total');
+  RETURN NEXT is(v_quote.total_amount::NUMERIC, 16.1::NUMERIC, 'compute_pricing_quote_v1 supports multiplier(included) + pct_total');
 
   SELECT *
     INTO v_quote
@@ -405,8 +408,11 @@ BEGIN
     )
    LIMIT 1;
 
-  PERFORM is(v_quote.total_amount::NUMERIC, 10::NUMERIC, 'compute_pricing_quote_v1 supports pct_of(key)');
-END $$;
+  RETURN NEXT is(v_quote.total_amount::NUMERIC, 10::NUMERIC, 'compute_pricing_quote_v1 supports pct_of(key)');
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 

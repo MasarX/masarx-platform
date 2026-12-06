@@ -27,7 +27,10 @@ SELECT ok(
   'tenant bootstrap invokes geography defaults before readiness snapshot'
 );
 
-DO $do$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $do$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_result JSONB;
@@ -41,12 +44,12 @@ BEGIN
     'pgtap'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     COALESCE((v_result->>'cities_created_or_found')::INT, 0) > 0,
     'geography bootstrap creates or finds tenant cities'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM public.canonical_districts d
@@ -60,6 +63,8 @@ BEGIN
   );
 END;
 $do$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 

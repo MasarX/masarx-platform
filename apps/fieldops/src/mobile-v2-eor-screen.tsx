@@ -18,7 +18,7 @@ import { FxButton, FxCard, FxCol, FxMetric, FxRow, FxSectionHead } from "./mobil
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { resolveFormattedNumber } from "./mobile-rtl-numerals";
-import { formatMobileV2Amount, formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Amount, formatMobileV2CurrencyCompact, isolateFieldOpsValue } from "./mobile-v2-ops-helpers";
 import { formatFieldOpsSubmittedTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import {
   MOBILE_V2_FONT_SANS,
@@ -107,9 +107,11 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
       : walletStatus === "offline" ? copy.walletOffline
         : copy.cashUnavailable;
   const formatCash = (amount: number, code: string) =>
-    `\u2068${resolveFormattedNumber(amount, displayLocale, undefined, { style: "currency", currency: code, currencyDisplay: "code" })}\u2069`;
+    isolateFieldOpsValue(resolveFormattedNumber(amount, displayLocale, undefined, {
+      style: "currency", currency: code, currencyDisplay: "code",
+    }));
   const formatLegacyCount = (amount: number) =>
-    copy.legacyCashCounted.replace("{amount}", () => "\u2068" + formatMobileV2Amount(amount, displayLocale, { exact: true }) + "\u2069");
+    copy.legacyCashCounted.replace("{amount}", () => isolateFieldOpsValue(formatMobileV2Amount(amount, displayLocale, { exact: true })));
   const cashSubtitle = cashByCurrency === null
     ? copy.cashCurrencyUnavailable
     : cashByCurrency?.length === 0
@@ -192,6 +194,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                 accessibilityLabel={label}
                 accessibilityHint={cash ? subtitle : undefined}
                 accessibilityState={{ checked: on }}
+                aria-checked={on}
                 style={{
                   backgroundColor: theme.surface,
                   paddingHorizontal: 16,

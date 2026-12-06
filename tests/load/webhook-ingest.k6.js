@@ -6,12 +6,14 @@ import { check, sleep } from 'k6';
 import { Trend, Counter } from 'k6/metrics';
 import sql from 'k6/x/sql';
 import postgres from 'k6/x/sql/driver/postgres';
+import { deleteFixtureOrganization } from './helpers/delete-fixture-organization.js';
 
 const DB_URL =
   __ENV.DATABASE_URL ||
   (['postgres',":","/","/",'postgres',":",'postgres',"@",'localhost',":",'54322',"/",'postgres',"?",'sslmode=disable'].join(""));
 
 const connections = new Map();
+const providerType = 'observability';
 
 const insertDuration = new Trend('webhook_ingest_insert_duration_ms', true);
 const duplicateConflicts = new Counter('webhook_ingest_duplicate_conflicts');
@@ -81,7 +83,7 @@ export function setup() {
         $1::uuid,
         $2,
         'Load Test Webhook Source',
-        'load_test',
+        $5,
         $3,
         $4::uuid,
         25000,
@@ -91,7 +93,8 @@ export function setup() {
     organizationId,
     `loadtest-${Math.random().toString(36).slice(2, 10)}`,
     `token-${Math.random().toString(36).slice(2, 16)}`,
-    mappingConfigId
+    mappingConfigId,
+    providerType
   );
   const webhookSourceId = sourceResult[0].id;
 
@@ -101,7 +104,7 @@ export function setup() {
     organizationId,
     mappingConfigId,
     webhookSourceId,
-    providerType: 'load_test'
+    providerType
   };
 }
 
@@ -183,17 +186,22 @@ export default function ingestLoop(fixture) {
     'duplicate prevented by unique constraint': () => prevented
   });
 
+  // eslint-disable-next-line no-restricted-syntax -- Pace the dedicated webhook load workload between iterations.
   sleep(0.05);
 }
 
 export function teardown(fixture) {
   if (__ENV.PRESERVE_LOAD_TEST_DATA !== '1') {
     const db = sql.open(postgres, DB_URL);
-    db.query('DELETE FROM webhook_inbox WHERE webhook_source_id = $1::uuid', fixture.webhookSourceId);
-    db.query('DELETE FROM webhook_sources WHERE id = $1::uuid', fixture.webhookSourceId);
-    db.query('DELETE FROM mapping_configs WHERE id = $1::uuid', fixture.mappingConfigId);
-    db.query('DELETE FROM organizations WHERE id = $1::uuid', fixture.organizationId);
-    db.close();
+    try {
+      db.query('DELETE FROM webhook_inbox WHERE webhook_source_id = $1::uuid', fixture.webhookSourceId);
+      db.query('DELETE FROM webhook_sources WHERE id = $1::uuid', fixture.webhookSourceId);
+      db.query('DELETE FROM mapping_configs WHERE id = $1::uuid', fixture.mappingConfigId);
+      const deleted = db.query(deleteFixtureOrganization, fixture.organizationId);
+      if (deleted.length !== 1) throw new Error('Webhook fixture organization was not deleted');
+    } finally {
+      db.close();
+    }
   } else {
     console.log(
       '[load-test] Preserving webhook ingest fixtures. Cleanup manually when finished.'

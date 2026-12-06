@@ -16,16 +16,24 @@ stack=
 network=
 interrupted=0
 step_output="$NIGHTLY_JOB/step-output"
+# A signal trap can run while a shell function's stderr is still redirected.
+exec {diagnostic_stderr}>&2
 
 flush_step_output() {
   cat -- "$step_output" >> nightly.log && rm -- "$step_output"
 }
 
+report_step_failure() {
+  node scripts/ci/nightly-result.cjs failure-output "$step_output" "$1" "$2" ||
+    printf '[nightly] could not report output for %s\n' "$1" >&2
+} 2>&"$diagnostic_stderr"
+
 finish() {
   local code=$?
   trap - EXIT
   if [[ $interrupted -ne 0 && -f $step_output ]]; then
-    flush_step_output || printf '[nightly] could not preserve interrupted setup output\n' >&2
+    report_step_failure 'Nightly interrupted' "$code"
+    flush_step_output || printf '[nightly] could not preserve interrupted suite output\n' >&2
   fi
   if [[ -n $stack && -f $stack/supabase/config.toml ]] &&
      ! run_suite 'Stop local Supabase' error '' supabase stop --workdir "$stack" --no-backup; then
@@ -50,24 +58,23 @@ export NPM_CONFIG_IGNORE_SCRIPTS=true NPM_CONFIG_FETCH_RETRIES=0 JEST_RETRY_TIME
 export EXPO_NO_DOTENV=1 EXPO_NO_TELEMETRY=1
 
 run_suite() {
-  local name=$1 status=$2 report=$3
+  local name=$1 status=$2 report=$3 code=0
   shift 3
   printf '[nightly] start %s\n' "$name" >> nightly.log
-  if [[ $status == error ]]; then
-    if "$@" > "$step_output" 2>&1; then
-      status=green
-    else
-      node scripts/ci/nightly-result.cjs failure-output "$step_output" "$name" "$?" ||
-        printf '[nightly] could not report output for %s\n' "$name" >&2
-    fi
-    flush_step_output
-  elif "$@" >> nightly.log 2>&1; then
+  if "$@" > "$step_output" 2>&1; then
     status=green
+  else
+    code=$?
   fi
   if ! status=$(node scripts/ci/nightly-result.cjs record "$journal" "$name" "$status" "$report"); then
+    flush_step_output
     echo 'Nightly could not record suite status.' >&2
     exit 1
   fi
+  if [[ $status != green ]]; then
+    report_step_failure "$name" "$code"
+  fi
+  flush_step_output
   printf '[nightly] %s %s\n' "$status" "$name" | tee -a nightly.log
   if [[ $status != green ]]; then result=1; fi
   [[ $status == green ]]
@@ -102,6 +109,8 @@ create_fixture_network() {
 
 start_local_stack() {
   local settings setting project
+  # The isolated npm environment disables lifecycle hooks that copy shared Edge modules.
+  npm run edge:sync-shared || return
   stack=$(mktemp -d) || return 1
   project=$(node scripts/ci/nightly-local.cjs prepare "$stack") || return 1
   node scripts/ci/nightly-local.cjs network "$network" || return 1
@@ -137,10 +146,13 @@ if [[ $hosted == 1 ]]; then
     echo 'Extended tests checked out a different commit from the scheduled run.' >&2
     exit 1
   fi
-elif ! node scripts/ci/nightly-local.cjs fresh-main "$sha" >> "$journal.preflight" 2>&1; then
+elif node scripts/ci/nightly-local.cjs fresh-main "$sha" > "$step_output" 2>&1; then
+  rm -- "$step_output"
+else
+  report_step_failure 'Fresh public main checkout' "$?"
   node scripts/ci/nightly-result.cjs record "$journal" 'Fresh public main checkout' error >/dev/null
   printf '[nightly] error Fresh public main checkout\n' > nightly.log
-  cat "$journal.preflight" >> nightly.log
+  flush_step_output
   result=1
   exit 1
 fi
@@ -161,6 +173,13 @@ if [[ $hosted == 1 ]]; then
     --runTestsByPath tests/unit/ops/nightly-calendar-properties.test.js || :
   if ! run_suite 'Disposable loopback fixture network' error '' create_fixture_network; then exit 1; fi
 else
+edge_lock_env="$NIGHTLY_JOB/edge-lock.env"
+if ! run_suite 'Frozen Edge lock fixture' error '' env \
+  RUNNER_TEMP="$NIGHTLY_JOB/tmp" GITHUB_ENV="$edge_lock_env" \
+  bash scripts/edge/prepare-frozen-lock-fixture.sh; then exit 1; fi
+IFS= read -r edge_lock_setting < "$edge_lock_env"
+export "$edge_lock_setting"
+
 # nightly-covers: test:unit test:ui test:ui:fieldops
 run_suite 'Jest unit' red ci-reports/jest-results.unit.json node scripts/ci-hosted/jest.cjs unit || :
 run_suite 'Jest UI' red ci-reports/jest-results.ui.json node scripts/ci-hosted/jest.cjs ui || :
@@ -218,6 +237,8 @@ if run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
   # nightly-covers: test:e2e playwright.config.ts test:e2e:fieldops playwright.fieldops.config.ts
   # nightly-covers: test:e2e:fieldops-mobile tests/e2e/fieldops-mobile/playwright.config.ts
   # nightly-covers: test:e2e:console test:e2e:console:seed test:e2e:console:live test:e2e:console:live:local apps/console-v2/playwright.e2e.config.ts
+  # The hosted config and the workspace live command select the same @live-readiness specs.
+  # nightly-covers: scripts/ci-hosted/playwright.console-live.config.cjs
   # nightly-covers: test:a11y test:visual apps/console-v2/playwright.a11y.config.ts apps/console-v2/playwright.visual.config.ts
   # nightly-covers: test:e2e:landing playwright.landing.config.ts scripts/ci-hosted/playwright.landing.config.cjs
   if [[ $stack_ready -eq 1 ]]; then
@@ -239,7 +260,9 @@ if run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
   run_browser 'Console V2 visual' console-v2-visual console_v2 true test:visual -- || :
   if [[ $hosted != 1 ]]; then
     if run_suite 'Landing build' error '' node scripts/ci-hosted/tasks.cjs build landing; then
-      run_browser 'Landing E2E' landing npm exec --offline -- playwright test -c scripts/ci-hosted/playwright.landing.config.cjs || :
+      landing_report=ci-reports/landing.json
+      PLAYWRIGHT_JSON_OUTPUT_NAME="$PWD/$landing_report" run_suite 'Landing E2E' red "$landing_report" \
+        npm exec --offline -- playwright test -c scripts/ci-hosted/playwright.landing.config.cjs --forbid-only --retries=0 || :
     fi
   fi
 fi

@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(34);
+SELECT plan(37);
 
 SELECT ok(
   has_function_privilege('authenticated', to_regprocedure('public.sign_fieldops_cash_drop_v2(integer,integer,text,uuid,text,uuid,uuid)'), 'EXECUTE')
@@ -28,8 +28,24 @@ SELECT is(
    AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) acl WHERE acl.grantee = 0)),
   2::bigint, 'both v2 signer functions revoke PUBLIC access'
 );
+SELECT ok(
+  NOT has_function_privilege('anon', to_regprocedure('public.fieldops_cash_drop_route_totals_v1(uuid,uuid)'), 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', to_regprocedure('public.fieldops_cash_drop_route_totals_v1(uuid,uuid)'), 'EXECUTE')
+  AND NOT has_function_privilege('service_role', to_regprocedure('public.fieldops_cash_drop_route_totals_v1(uuid,uuid)'), 'EXECUTE'),
+  'anon, authenticated and service_role cannot execute fieldops_cash_drop_route_totals_v1'
+);
+SELECT is(
+  (SELECT count(*) FROM pg_proc p
+   WHERE p.oid = to_regprocedure('public.fieldops_cash_drop_route_totals_v1(uuid,uuid)')
+     AND p.proacl IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) acl WHERE acl.grantee = 0)),
+  1::bigint, 'fieldops_cash_drop_route_totals_v1 revokes PUBLIC EXECUTE'
+);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_driver UUID := gen_random_uuid();
@@ -107,29 +123,29 @@ BEGIN
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_driver, 'role', 'authenticated')::text, true);
 
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT api.sign_fieldops_cash_drop_v2(100, 100, %L, %L::uuid, NULL, NULL, gen_random_uuid())', 'SAR', v_route),
     '22023', 'cash_drop_currency_mismatch', 'v2 refuses the wrong currency for an AED route'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT api.sign_fieldops_cash_drop_v2(100, 100, %L, %L::uuid, NULL, NULL, gen_random_uuid())', 'ZZZ', v_route),
     '22023', 'cash_drop_currency_invalid', 'v2 rejects a currency absent from the existing policy'
   );
 
   v_write := api.sign_fieldops_cash_drop_v2(100, 80, 'AED', v_route, 'Fixture supervisor', v_artifact, v_key);
-  PERFORM is(v_write->>'currency', 'AED', 'v2 signer returns AED');
+  RETURN NEXT is(v_write->>'currency', 'AED', 'v2 signer returns AED');
   SELECT decision_inputs INTO v_stored
   FROM public.decision_log WHERE organization_id = v_org AND id = (v_write->>'decision_log_id')::uuid;
-  PERFORM ok(v_stored @> '{"expected_sar":100,"actual_sar":80,"variance_sar":-20,"currency":"AED"}'
+  RETURN NEXT ok(v_stored @> '{"expected_sar":100,"actual_sar":80,"variance_sar":-20,"currency":"AED"}'
     AND NOT (v_stored ?| ARRAY['expected_amount', 'actual_amount', 'variance_amount']),
     'v2 stores AED amounts under the existing decision keys');
-  PERFORM ok(api.resolve_fieldops_cash_drop_v1('driver', v_context)->'latest_drop' @>
+  RETURN NEXT ok(api.resolve_fieldops_cash_drop_v1('driver', v_context)->'latest_drop' @>
     jsonb_build_object('decision_log_id', v_write->>'decision_log_id', 'actual_sar', 80, 'currency', 'AED'),
     'the existing resolver returns the stored currency and legacy amount fields');
-  PERFORM ok(api.resolve_fieldops_eor_v1('driver', v_context)->'recon' @>
+  RETURN NEXT ok(api.resolve_fieldops_eor_v1('driver', v_context)->'recon' @>
     '{"cash_declared":100,"cash_counted":80,"wallet_status":"stale"}'::jsonb,
     'end-of-route reconciliation sees an AED shortfall');
-  PERFORM is(
+  RETURN NEXT is(
     api.sign_fieldops_cash_drop_v2(100, 80, 'AED', v_route, 'Fixture supervisor', v_artifact, v_key)->>'decision_log_id',
     v_write->>'decision_log_id', 'replay returns the original currency-bound decision'
   );
@@ -147,16 +163,16 @@ BEGIN
       jsonb_build_object('payment_collection', jsonb_build_object('collected_amount', 50, 'currency', 'SAR'))),
     now()
   );
-  PERFORM isnt(api.resolve_fieldops_cash_drop_v1('driver', v_context)->>'expected_sar', '150',
+  RETURN NEXT isnt(api.resolve_fieldops_cash_drop_v1('driver', v_context)->>'expected_sar', '150',
     'the resolver never combines AED and SAR into its legacy total');
-  PERFORM results_eq(
+  RETURN NEXT results_eq(
     format('SELECT * FROM public.fieldops_cash_drop_route_totals_v1(%L::uuid, %L::uuid) ORDER BY currency', v_org, v_route),
     $expected$VALUES ('AED'::text, 100::numeric), ('SAR'::text, 50::numeric)$expected$,
     'mixed-route collections are totalled in separate currency buckets'
   );
 
   v_sar_write := api.sign_fieldops_cash_drop_v2(50, 50, 'SAR', v_route, NULL, NULL, gen_random_uuid());
-  PERFORM is(
+  RETURN NEXT is(
     (SELECT jsonb_object_agg(decision_inputs->>'currency', decision_inputs->'route_run_id')
        FROM public.decision_log
       WHERE organization_id = v_org
@@ -164,29 +180,29 @@ BEGIN
     jsonb_build_object('AED', v_route, 'SAR', v_route),
     'both signed handovers store their currency and route run'
   );
-  PERFORM is(
+  RETURN NEXT is(
     api.resolve_fieldops_eor_v1('driver', v_context) #> '{recon,cash_by_currency}',
     '[{"currency":"AED","declared":100,"counted":80},{"currency":"SAR","declared":50,"counted":50}]'::jsonb,
     'end-of-route reconciliation reads each signed amount in its own currency'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     api.sign_fieldops_cash_drop_v2(100, 100, 'AED', v_route, NULL, NULL, gen_random_uuid())->>'currency',
     'AED', 'v2 accepts AED for a mixed route'
   );
-  PERFORM is(
+  RETURN NEXT is(
     api.sign_fieldops_cash_drop_v2(50, 50, 'SAR', v_route, NULL, NULL, gen_random_uuid())->>'currency',
     'SAR', 'v2 accepts SAR for the same mixed route'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT api.sign_fieldops_cash_drop_v2(50, 50, %L, %L::uuid, NULL, NULL, gen_random_uuid())', 'KWD', v_route),
     '22023', 'cash_drop_currency_mismatch', 'v2 refuses a supported currency absent from the mixed route'
   );
-  PERFORM is(
+  RETURN NEXT is(
     api.sign_fieldops_cash_drop_v2(0, 0, 'AED', v_empty_route, NULL, NULL, gen_random_uuid())->>'currency',
     'AED', 'the signer uses the configured default on a route without COD'
   );
-  PERFORM throws_ok(
+  RETURN NEXT throws_ok(
     format('SELECT api.sign_fieldops_cash_drop_v2(0, 0, %L, %L::uuid, NULL, NULL, gen_random_uuid())', 'SAR', v_empty_route),
     '22023', 'cash_drop_currency_mismatch', 'a route without COD refuses a currency other than the configured default'
   );
@@ -229,7 +245,7 @@ BEGIN
   UPDATE public.shipment_actions
      SET action_data = action_data || '{"task_event_payload":{"payment_collection":{"currency":"KWD"}}}'::jsonb
    WHERE organization_id = v_org AND shipment_id = v_unrecorded_shipment;
-  PERFORM is(api.resolve_fieldops_cash_drop_v1('driver', v_context)->'route_cash_totals',
+  RETURN NEXT is(api.resolve_fieldops_cash_drop_v1('driver', v_context)->'route_cash_totals',
     current_setting('pgtap.cash_drop_mixed')::jsonb->'route_cash_totals',
     'a task-event currency without an amount cannot label a different collection');
 
@@ -237,7 +253,7 @@ BEGIN
      SET action_data = (action_data - 'delivery_completion') ||
        '{"task_event_payload":{"payment_collection":{"collected_amount":17.375,"currency":"KWD"}}}'::jsonb
    WHERE organization_id = v_org AND shipment_id = v_unrecorded_shipment;
-  PERFORM results_eq(
+  RETURN NEXT results_eq(
     format('SELECT * FROM public.fieldops_cash_drop_route_totals_v1(%L::uuid, %L::uuid) ORDER BY currency', v_org, v_route),
     $expected$VALUES ('AED'::text, 100::numeric), ('KWD'::text, 17.375::numeric), ('SAR'::text, 50::numeric)$expected$,
     'a task-event collection with its own amount and currency counts once'
@@ -262,15 +278,19 @@ BEGIN
   v_write := api.sign_fieldops_cash_drop_v1(25, 25, NULL, NULL, gen_random_uuid());
   SELECT decision_inputs INTO v_stored
   FROM public.decision_log WHERE organization_id = v_org AND id = (v_write->>'decision_log_id')::uuid;
-  PERFORM ok(v_write->>'state' = 'balanced' AND v_stored @> '{"expected_sar":25,"actual_sar":25}'
+  RETURN NEXT ok(v_write->>'state' = 'balanced' AND v_stored @> '{"expected_sar":25,"actual_sar":25}'
     AND NOT v_stored ? 'currency', 'the v1 signer still writes its legacy shape');
-  PERFORM is(api.resolve_fieldops_cash_drop_v1()->'latest_drop'->>'currency', 'SAR',
+  RETURN NEXT is(api.resolve_fieldops_cash_drop_v1()->'latest_drop'->>'currency', 'SAR',
     'old rows without a currency read back as SAR');
 END;
 $$;
 
+SELECT * FROM pg_temp.run_checks();
+
 SELECT is(current_setting('pgtap.cash_drop_empty')::jsonb->'route_cash_totals',
   '[]'::jsonb, 'an empty route has no cash-drop collection buckets');
+SELECT is(current_setting('pgtap.cash_drop_empty')::jsonb->>'expected_currency',
+  'AED', 'the cash-drop readback uses the configured handover currency when the route has no COD');
 SELECT is(current_setting('pgtap.eor_cash_empty')::jsonb #> '{recon,route_cash_totals}',
   '[]'::jsonb, 'end-of-route totals exclude collections from a different route');
 SELECT is(current_setting('pgtap.cash_drop_mixed')::jsonb->'route_cash_totals',

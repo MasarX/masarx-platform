@@ -45,7 +45,7 @@ describe.each(['en', 'ar'] as const)('LiveChip (%s)', (locale) => {
     else expect(retry).toBeNull();
     if (state === 'live') {
       const label = chip.querySelector('[title]');
-      expect(label).toHaveAttribute('title', expect.stringMatching(locale === 'ar' ? /^متصل\. آخر تغيير قبل / : /^Connected\. Last change /));
+      expect(label).toHaveAttribute('title', expect.stringMatching(locale === 'ar' ? /^متصل\. آخر تغيير / : /^Connected\. Last change /));
       expect(label?.getAttribute('title')).not.toContain('{age}');
       expect(label?.querySelector('bdi')).toBeInTheDocument();
     }

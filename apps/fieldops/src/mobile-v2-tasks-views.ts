@@ -17,7 +17,7 @@ import type {
 } from "./mobile-v2-tasks-types";
 import type { MobileV2RouteStop } from "./mobile-v2-route-screen";
 import type { MobileV2MapAlert, MobileV2MapStop } from "./mobile-v2-map-screen";
-import { EN_STRINGS, type FieldOpsStrings } from "./i18n";
+import { createFieldOpsTimeFormatter, EN_STRINGS, type FieldOpsStrings } from "./i18n";
 
 // ===========================================================================
 // Label keys — every visible label resolves from `strings.taskViews` so
@@ -609,17 +609,34 @@ export interface MobileV2RouteViewResult {
   }>;
 }
 
-/**
- * Bucket a stop's SLA window (an "HH:MM" string) into a coarse time
- * band — mirrors app-store.jsx STOP_GROUPS `window` group. An
- * unparseable / empty SLA lands in the "No window" bucket.
- */
+export function createMobileV2RouteEta(locale: string = "en", timeZone?: string | null) {
+  const displayClock = createFieldOpsTimeFormatter(locale, timeZone);
+  // The time-window group needs a numeric local hour independent of the display language.
+  const localHourClock = displayClock.timeZone === null ? null : new Intl.DateTimeFormat("en", {
+    timeZone: displayClock.timeZone,
+    hour: "numeric",
+    hourCycle: "h23",
+  });
+  return (value: string | null) => {
+    const instant = value ? new Date(value) : null;
+    if (!instant || Number.isNaN(instant.getTime())) {
+      return { sla: "—", etaTimestamp: null, etaLocalHour: null };
+    }
+    const hourPart = localHourClock?.formatToParts(instant).find(({ type }) => type === "hour");
+    return {
+      sla: displayClock.format(instant),
+      etaTimestamp: instant.getTime(),
+      etaLocalHour: hourPart ? Number(hourPart.value) : null,
+    };
+  };
+}
+
+/** Group by the display-zone hour. A missing hour lands in "No window". */
 export function mobileV2RouteWindowBucket(
-  sla: string,
+  hour: number | null | undefined,
   strings: FieldOpsStrings = EN_STRINGS,
 ): string {
-  const hour = Number.parseInt(sla.split(":")[0] ?? "", 10);
-  if (!Number.isFinite(hour)) return strings.taskViews.windowNone;
+  if (hour == null) return strings.taskViews.windowNone;
   if (hour < 11) return strings.taskViews.windowMorning;
   if (hour < 14) return strings.taskViews.windowMidday;
   return strings.taskViews.windowAfternoon;
@@ -661,7 +678,9 @@ export function applyMobileV2RouteView(
   });
   const sorted = [...rows];
   if (view.sort === "sla") {
-    sorted.sort((a, b) => a.sla.localeCompare(b.sla));
+    sorted.sort((a, b) =>
+      (a.etaTimestamp ?? Number.MAX_SAFE_INTEGER) - (b.etaTimestamp ?? Number.MAX_SAFE_INTEGER)
+    );
   } else if (view.sort === "cod-desc") {
     sorted.sort((a, b) => b.cod - a.cod);
   } else if (view.sort === "name") {
@@ -680,7 +699,7 @@ export function applyMobileV2RouteView(
   const buckets = new Map<string, MobileV2RouteStop[]>();
   const order: string[] = [];
   for (const s of rows) {
-    const key = view.group === "window" ? mobileV2RouteWindowBucket(s.sla, strings) : s.status;
+    const key = view.group === "window" ? mobileV2RouteWindowBucket(s.etaLocalHour, strings) : s.status;
     if (!buckets.has(key)) {
       buckets.set(key, []);
       order.push(key);

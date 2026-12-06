@@ -66,6 +66,7 @@ export function MobileV2PreShiftChecklistScreen(
                 onPress={() => props.onToggle(i.id)}
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: on }}
+                aria-checked={on}
                 accessibilityLabel={`${i.label} — ${i.sub}`}
                 style={{
                   backgroundColor: theme.surface,

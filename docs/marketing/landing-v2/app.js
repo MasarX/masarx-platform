@@ -1,5 +1,4 @@
 (() => {
-  const CLIENT_FETCH_TIMEOUT_MS = 10_000;
   const DRIVER_STATUS_TOKEN_STORAGE_KEY = 'masarx_driver_status_token_v1';
 
   const cfg = window.MASARX_LANDING;
@@ -195,7 +194,6 @@
   const runtimeHrefEls = [...document.querySelectorAll('[data-runtime-href]')];
   const trackHrefEls = [...document.querySelectorAll('[data-track-href]')];
   const homeHrefEls = [...document.querySelectorAll('[data-home-href]')];
-  const clientsRow = document.querySelector('[data-clients-row]');
   const contactForm = document.querySelector('[data-contact-form]');
   const contactStatus = document.querySelector('[data-contact-status]');
   const tenantSignupStatus = document.querySelector('[data-tenant-signup-status]');
@@ -356,8 +354,6 @@
       driver: { widgetId: null, token: '' },
       tracking: { widgetId: null, token: '' },
     },
-    latestClients: [],
-    clientsStateKey: '',
     contactInFlight: false,
     driverSignupInFlight: false,
     driverStatusLookupInFlight: false,
@@ -368,6 +364,7 @@
     trackingReference: '',
     trackingSessionToken: '',
     trackingPayload: null,
+    trackingRequestBanner: null,
     trackingLookupInFlight: false,
     trackingVerifyInFlight: false,
     trackingRequestInFlight: {
@@ -392,6 +389,7 @@
     mapOverlayTrigger: null,
     mapLocateInFlight: false,
     mapLocateSeq: 0,
+    mapStatus: { key: '', tone: 'neutral', raw: false },
     liveDelivery: { view: 'none', data: null, timer: null, lastFetchAt: 0, map: null, rect: null },
     proof: { view: 'none', data: null, items: [], dialogIndex: -1 },
     options: { view: 'none', data: null },
@@ -433,13 +431,13 @@
     const statusEl = request?.statusEl;
     if (!statusEl || statusEl.dataset.trackingRequestOwner !== request.id) return;
     delete statusEl.dataset.trackingRequestOwner;
-    setTrackingStatus(statusEl, '');
+    setFormStatus(statusEl, '');
   }
 
   function claimTrackingRequestLoadingStatus(request) {
     if (!isCurrentTrackingRequest(request) || !request.statusEl) return;
     request.statusEl.dataset.trackingRequestOwner = request.id;
-    setTrackingStatus(request.statusEl, 'track_status_loading');
+    setFormStatus(request.statusEl, 'track_status_loading');
   }
 
   function setOwnedTrackingRequestStatus(request, key, tone) {
@@ -447,7 +445,7 @@
     if (request.statusEl.dataset.trackingRequestOwner === request.id) {
       delete request.statusEl.dataset.trackingRequestOwner;
     }
-    setTrackingStatus(request.statusEl, key, tone);
+    setFormStatus(request.statusEl, key, tone);
   }
 
   function invalidateTrackingRequests(requestKeys = Object.keys(state.trackingRequestSlots)) {
@@ -614,7 +612,7 @@
 
     if (next === 'off') {
       // Entrance animations run once; show their targets so a later resume never leaves them hidden.
-      document.querySelectorAll('[data-reveal]').forEach((el) => el.classList.add('is-inview'));
+      document.querySelectorAll('.reveal, [data-reveal]').forEach((el) => el.classList.add('is-inview'));
       document.querySelectorAll('.compare-card, .cap-card, .grid-2 .card').forEach((el) => el.classList.add('is-card-visible'));
       document.querySelectorAll('.step-card').forEach((el) => el.classList.add('is-step-visible'));
       document.querySelectorAll('.step-connector').forEach((el) => el.classList.add('is-connector-drawn'));
@@ -658,187 +656,6 @@
     });
   }
 
-  // --- Client logos ---
-
-  function installClientLogoFallbacks(scope = document) {
-    const logoEls = [...scope.querySelectorAll('img.client-logo')];
-    if (!logoEls.length) return;
-
-    const lang = root.lang || 'en';
-    const logoSuffix = getText('logos_logo_suffix', lang) || 'logo';
-
-    logoEls.forEach((img) => {
-      if (img.dataset.fallbackBound === '1') return;
-      img.dataset.fallbackBound = '1';
-
-      img.addEventListener('error', () => {
-        const fallbackLabel = String(
-          img.dataset.fallback
-          || img.alt
-          || 'Client'
-        )
-          .replace(/\s+logo$/i, '')
-          .trim() || 'Client';
-
-        const fallback = document.createElement('div');
-        fallback.className = 'client-logo client-logo-fallback';
-        fallback.setAttribute('role', 'img');
-        fallback.setAttribute('aria-label', `${fallbackLabel} ${logoSuffix}`.trim());
-        fallback.textContent = fallbackLabel;
-
-        img.replaceWith(fallback);
-      }, { once: true });
-    });
-  }
-
-  function normalizeClientLogoUrl(value) {
-    const raw = typeof value === 'string' ? value.trim() : '';
-    if (!raw) return '';
-    if (raw.startsWith('/')) return raw;
-    try {
-      const parsed = new URL(raw);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.toString();
-    } catch {
-      // ignore
-    }
-    return '';
-  }
-
-  function parseClientRecords(value) {
-    if (!Array.isArray(value)) return [];
-    const seen = new Set();
-    const out = [];
-
-    value.forEach((item) => {
-      if (!item || typeof item !== 'object') return;
-      const name = String(item.name || '').trim();
-      if (!name) return;
-      const key = name.toLowerCase();
-      if (seen.has(key)) return;
-      seen.add(key);
-
-      out.push({
-        name,
-        logoUrl: normalizeClientLogoUrl(item.logo_url || item.logoUrl),
-      });
-    });
-
-    return out;
-  }
-
-  function renderClientsState(key) {
-    if (!clientsRow) return;
-    state.clientsStateKey = key;
-    clientsRow.innerHTML = '';
-
-    const pill = document.createElement('div');
-    pill.className = 'logo-pill logos-state';
-    pill.textContent = getText(key, root.lang || 'en') || '';
-    clientsRow.appendChild(pill);
-  }
-
-  function buildClientCard(client, hidden = false) {
-    const card = document.createElement('article');
-    card.className = 'client-ref';
-    card.setAttribute('title', client.name);
-    if (hidden) card.setAttribute('aria-hidden', 'true');
-
-    if (client.logoUrl) {
-      const img = document.createElement('img');
-      img.className = 'client-logo';
-      img.src = client.logoUrl;
-      img.alt = `${client.name} logo`;
-      img.dataset.fallback = client.name;
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      card.appendChild(img);
-    } else {
-      const fallback = document.createElement('div');
-      fallback.className = 'client-logo client-logo-fallback';
-      fallback.setAttribute('role', 'img');
-      fallback.setAttribute('aria-label', `${client.name} ${(getText('logos_logo_suffix', root.lang || 'en') || 'logo')}`.trim());
-      fallback.textContent = client.name;
-      card.appendChild(fallback);
-    }
-
-    return card;
-  }
-
-  function renderClientsRow(clients) {
-    if (!clientsRow) return;
-    clientsRow.innerHTML = '';
-
-    if (!Array.isArray(clients) || !clients.length) {
-      renderClientsState('logos_unavailable');
-      return;
-    }
-
-    // C6: Build as infinite marquee when enough clients
-    if (clients.length >= 3 && isMotionOn()) {
-      const marquee = document.createElement('div');
-      marquee.className = 'logos-marquee';
-      const track = document.createElement('div');
-      track.className = 'logos-track';
-      // Duration scales with number of items
-      const dur = Math.max(20, clients.length * 5);
-      track.style.setProperty('--marquee-dur', `${dur}s`);
-
-      // Duplicate cards for seamless loop
-      for (let copy = 0; copy < 2; copy++) {
-        clients.forEach((client) => track.appendChild(buildClientCard(client, copy > 0)));
-      }
-
-      marquee.appendChild(track);
-      clientsRow.appendChild(marquee);
-    } else {
-      const frag = document.createDocumentFragment();
-      clients.forEach((client) => frag.appendChild(buildClientCard(client)));
-      clientsRow.appendChild(frag);
-    }
-
-    installClientLogoFallbacks(clientsRow);
-  }
-
-  function refreshClientsUiForLang() {
-    if (!clientsRow) return;
-    if (state.latestClients.length) {
-      renderClientsRow(state.latestClients);
-      return;
-    }
-    if (state.clientsStateKey) renderClientsState(state.clientsStateKey);
-  }
-
-  function resolveClientsEndpoint() {
-    const explicit = typeof runtime.clientsEndpoint === 'string' ? runtime.clientsEndpoint.trim() : '';
-    if (explicit) return explicit;
-
-    const contactEndpoint = resolveContactEndpoint();
-    if (!contactEndpoint) return '';
-
-    if (contactEndpoint.startsWith('/')) {
-      const pathname = contactEndpoint.split(/[?#]/, 1)[0];
-      return `${pathname.replace(/\/+$/g, '')}/clients`;
-    }
-    try {
-      const url = new URL(contactEndpoint);
-      url.pathname = `${url.pathname.replace(/\/+$/g, '')}/clients`;
-      return url.toString();
-    } catch {
-      return '';
-    }
-  }
-
-  function resolveClientsRequestUrl(endpoint, lang) {
-    try {
-      const url = endpoint.startsWith('http') ? new URL(endpoint) : new URL(endpoint, window.location.origin);
-      if (!url.searchParams.has('locale')) url.searchParams.set('locale', lang);
-      if (!endpoint.startsWith('http') && endpoint.startsWith('/')) return `${url.pathname}${url.search}`;
-      return url.toString();
-    } catch {
-      return endpoint;
-    }
-  }
-
   async function readJsonSafe(res) {
     if (!res) return null;
     try {
@@ -866,51 +683,6 @@
     return headers;
   }
 
-  async function loadClients() {
-    if (!clientsRow) return;
-
-    const endpoint = resolveClientsEndpoint();
-    if (!endpoint) {
-      state.latestClients = [];
-      renderClientsState('logos_unavailable');
-      return;
-    }
-
-    renderClientsState('logos_loading');
-
-    const ctrl = new AbortController();
-    const timeoutId = window.setTimeout(() => ctrl.abort(), CLIENT_FETCH_TIMEOUT_MS);
-
-    try {
-      const lang = root.lang || 'en';
-      const response = await fetch(resolveClientsRequestUrl(endpoint, lang), {
-        method: 'GET',
-        mode: 'cors',
-        credentials: 'omit',
-        headers: withPublicEdgeHeaders({
-          accept: 'application/json',
-        }),
-        signal: ctrl.signal,
-      });
-
-      if (!response.ok) {
-        state.latestClients = [];
-        renderClientsState('logos_unavailable');
-        return;
-      }
-
-      const payload = await readJsonSafe(response);
-      const clients = parseClientRecords(payload?.clients);
-      state.latestClients = clients;
-      renderClientsRow(clients);
-    } catch {
-      state.latestClients = [];
-      renderClientsState('logos_unavailable');
-    } finally {
-      window.clearTimeout(timeoutId);
-    }
-  }
-
   // --- Contact form ---
 
   function getMarketingParams() {
@@ -931,13 +703,20 @@
     return params;
   }
 
-  function setIntakeStatus(formKey, key, tone) {
-    const config = getIntakeConfig(formKey);
-    if (!config || !config.status) return;
+  function setFormStatus(el, key, tone) {
+    // setLang owns the fixed unavailable message. A reset or request result must leave it in place.
+    if (!el || el.hasAttribute('data-i18n')) return;
     const lang = root.lang || 'en';
-    config.status.textContent = key ? (getText(key, lang) || '') : '';
-    config.status.classList.toggle('is-success', tone === 'success');
-    config.status.classList.toggle('is-error', tone === 'error');
+    if (key) el.dataset.statusKey = key;
+    else delete el.dataset.statusKey;
+    delete el.dataset.statusReference;
+    el.textContent = key ? (getText(key, lang) || '') : '';
+    el.classList.toggle('is-success', tone === 'success');
+    el.classList.toggle('is-error', tone === 'error');
+  }
+
+  function setIntakeStatus(formKey, key, tone) {
+    setFormStatus(getIntakeConfig(formKey)?.status, key, tone);
   }
 
   function resolveIntakeErrorKey(code, prefix) {
@@ -980,8 +759,22 @@
 
   function appendBackendReference(element, reference) {
     if (!element || !reference) return;
+    element.dataset.statusReference = reference;
     const label = getText('intake_receipt_reference', root.lang || 'en');
     element.textContent += ' ' + label.replace('{reference}', reference);
+  }
+
+  function refreshFormStatusesForLang(lang) {
+    document.querySelectorAll('[data-status-key]').forEach((el) => {
+      if (el.hasAttribute('data-i18n')) return;
+      const key = el.dataset.statusKey;
+      el.textContent = key ? (getText(key, lang) || '') : '';
+      const reference = el.dataset.statusReference;
+      if (reference) {
+        const label = getText('intake_receipt_reference', lang);
+        el.textContent += ' ' + label.replace('{reference}', reference);
+      }
+    });
   }
 
   function contactReceiptStatus(data, deduped) {
@@ -1005,9 +798,30 @@
   let driverDocumentsPending = false;
   let driverDocumentsPayload = null;
   let driverDocumentsInFlight = false;
+  let driverDocumentsStatusKey = '';
 
   function setDriverDocumentsStatus(key) {
-    if (driverDocumentsStatus) driverDocumentsStatus.textContent = getText(key, root.lang || 'en') || '';
+    driverDocumentsStatusKey = key || '';
+    if (driverDocumentsStatus) driverDocumentsStatus.textContent = key ? (getText(key, root.lang || 'en') || '') : '';
+  }
+  function resolveDriverDocumentLabel(type, index, lang) {
+    if (!type) return getText('driver_documents_file', lang);
+    const labelType = type === 'license' ? 'driver_license' : type.trim();
+    return getText(`driver_documents_label_${labelType}`, lang)
+      || getText('driver_documents_file_numbered', lang)
+        .replace('{number}', new Intl.NumberFormat(lang).format(index + 1));
+  }
+  function refreshDriverDocumentsUiForLang() {
+    if (!driverDocumentsForm || !driverDocumentsFields) return;
+    const lang = root.lang || 'en';
+    driverDocumentsFields.querySelectorAll('input[type="file"]').forEach((input, index) => {
+      const title = input.closest('label')?.querySelector('span');
+      if (!title) return;
+      title.textContent = resolveDriverDocumentLabel(input.dataset.documentType || '', index, lang);
+    });
+    if (driverDocumentsStatusKey) {
+      setDriverDocumentsStatus(driverDocumentsStatusKey);
+    }
   }
   function lockDriverDocumentPayload() {
     const abandon = driverDocumentsForm?.querySelector('[data-driver-documents-abandon]');
@@ -1033,15 +847,19 @@
     const types = [...new Set(Array.isArray(data.requested_documents) ? data.requested_documents : [])]
       .filter(type => typeof type === 'string' && type.trim());
     const review = JSON.stringify([data.document_review_revision, data.reviewed_at, types]);
-    if (driverDocumentsToken === token && driverDocumentsReview === review) return;
+    if (driverDocumentsToken === token && driverDocumentsReview === review) {
+      refreshDriverDocumentsUiForLang();
+      return;
+    }
     clearDriverDocuments();
     driverDocumentsToken = token;
     driverDocumentsReview = review;
     driverDocumentsForm.hidden = false;
+    const lang = root.lang || 'en';
     const addFile = (type, index) => {
       const label = document.createElement('label');
       const title = document.createElement('span');
-      title.textContent = type || getText('driver_documents_file', root.lang || 'en');
+      title.textContent = resolveDriverDocumentLabel(type, index, lang);
       const input = document.createElement('input');
       input.type = 'file'; input.name = 'document_file_' + index; input.id = 'driver-return-file-' + index;
       input.required = true; input.dataset.documentType = type;
@@ -1052,7 +870,8 @@
     if (!types.length) {
       const label = document.createElement('label');
       const title = document.createElement('span');
-      title.textContent = getText('driver_documents_type', root.lang || 'en');
+      title.dataset.i18n = 'driver_documents_type';
+      title.textContent = getText('driver_documents_type', lang);
       const input = document.createElement('input');
       input.name = 'document_type'; input.id = 'driver-return-type'; input.required = true; input.maxLength = 100;
       label.htmlFor = input.id; label.append(title, input); driverDocumentsFields.append(label);
@@ -1065,6 +884,11 @@
       setDriverDocumentsStatus('driver_documents_pending');
     }
     lockDriverDocumentPayload();
+    // The documents step has its own endpoint; without it the step shows as unavailable.
+    if (!String(runtime.driverApplicationDocumentsEndpoint || '').trim()) {
+      driverDocumentsForm.querySelectorAll('input, textarea, button').forEach((control) => { control.disabled = true; });
+      setDriverDocumentsStatus('driver_status_missing_endpoint');
+    }
   }
   async function submitDriverDocuments(mode = 'submit') {
     if (!driverDocumentsForm || driverDocumentsInFlight || state.driverSignupInFlight || state.driverStatusLookupInFlight || !driverDocumentsToken) return;
@@ -1154,11 +978,7 @@
   }
 
   function setDriverStatusLookup(key, tone) {
-    if (!driverStatusLookup) return;
-    const lang = root.lang || 'en';
-    driverStatusLookup.textContent = key ? (getText(key, lang) || '') : '';
-    driverStatusLookup.classList.toggle('is-success', tone === 'success');
-    driverStatusLookup.classList.toggle('is-error', tone === 'error');
+    setFormStatus(driverStatusLookup, key, tone);
   }
 
   function setDriverReviewNote(note) {
@@ -1184,7 +1004,14 @@
     }
     if (driverStatusTokenNote) {
       const lang = root.lang || 'en';
-      driverStatusTokenNote.textContent = getText('driver_status_token_saved', lang) || normalized;
+      const savedText = getText('driver_status_token_saved', lang);
+      if (savedText) {
+        driverStatusTokenNote.dataset.i18n = 'driver_status_token_saved';
+        driverStatusTokenNote.textContent = savedText;
+      } else {
+        delete driverStatusTokenNote.dataset.i18n;
+        driverStatusTokenNote.textContent = normalized;
+      }
     }
   }
 
@@ -1775,20 +1602,20 @@
 
     if (trackLookupForm) {
       if (clearReference) trackLookupForm.reset();
-      setTrackingStatus(trackLookupStatus, '');
+      setFormStatus(trackLookupStatus, '');
     }
     if (trackVerifyForm) {
       trackVerifyForm.reset();
-      setTrackingStatus(trackVerifyStatus, '');
+      setFormStatus(trackVerifyStatus, '');
     }
     if (trackRescheduleForm) {
       trackRescheduleForm.reset();
-      setTrackingStatus(trackRescheduleStatus, '');
+      setFormStatus(trackRescheduleStatus, '');
       delete trackRescheduleForm.dataset.available;
     }
     if (trackLocationForm) {
       trackLocationForm.reset();
-      setTrackingStatus(trackLocationStatus, '');
+      setFormStatus(trackLocationStatus, '');
     }
 
     resetMapPin();
@@ -1801,14 +1628,6 @@
     }
     if (!movedFocus) focusTrackingReferenceInput({ preventScroll: Boolean(scrollTarget) });
     return true;
-  }
-
-  function setTrackingStatus(el, key, tone) {
-    if (!el) return;
-    const lang = root.lang || 'en';
-    el.textContent = key ? (getText(key, lang) || '') : '';
-    el.classList.toggle('is-success', tone === 'success');
-    el.classList.toggle('is-error', tone === 'error');
   }
 
   function resolveTrackingErrorKey(code) {
@@ -1831,15 +1650,22 @@
   }
 
   function clearTrackingRequestBanner() {
+    state.trackingRequestBanner = null;
     if (!trackRequestBanner) return;
     trackRequestBanner.hidden = true;
     delete trackRequestBanner.dataset.tone;
     if (trackRequestBannerBadge) trackRequestBannerBadge.textContent = '';
     if (trackRequestBannerText) trackRequestBannerText.textContent = '';
-    if (trackRequestBannerCase) { trackRequestBannerCase.textContent = ''; trackRequestBannerCase.hidden = true; }
+    if (trackRequestBannerCase) {
+      delete trackRequestBannerCase.dataset.statusReference;
+      trackRequestBannerCase.textContent = '';
+      trackRequestBannerCase.hidden = true;
+    }
   }
 
   function setTrackingRequestBanner(outcome, data) {
+    const reference = typeof data?.support_case_id === 'string' ? data.support_case_id.trim() : '';
+    state.trackingRequestBanner = { outcome, support_case_id: reference };
     if (!trackRequestBanner || !trackRequestBannerBadge || !trackRequestBannerText) return;
     const normalized = typeof outcome === 'string' ? outcome.trim().toLowerCase() : '';
     const tone = normalized === 'applied' ? 'success' : normalized === 'rejected' ? 'danger' : 'warning';
@@ -1858,7 +1684,7 @@
     trackRequestBannerBadge.textContent = getText(badgeKey, root.lang || 'en') || '';
     trackRequestBannerText.textContent = getText(textKey, root.lang || 'en') || '';
     if (trackRequestBannerCase) {
-      const reference = typeof data?.support_case_id === 'string' ? data.support_case_id.trim() : '';
+      delete trackRequestBannerCase.dataset.statusReference;
       trackRequestBannerCase.textContent = '';
       trackRequestBannerCase.hidden = !reference;
       appendBackendReference(trackRequestBannerCase, reference);
@@ -1908,22 +1734,16 @@
   }
 
   function formatDateRange(startAt, endAt, fallbackDate) {
-    if (!startAt && !endAt && !fallbackDate) return getText('track_not_available', root.lang || 'en') || '';
-    if (!startAt && !endAt) return formatDate(fallbackDate);
-    try {
-      const formatter = new Intl.DateTimeFormat(root.lang || 'en', {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      });
-      const startLabel = startAt ? formatter.format(new Date(startAt)) : '';
-      const endLabel = endAt ? formatter.format(new Date(endAt)) : '';
-      return [startLabel, endLabel].filter(Boolean).join(' - ');
-    } catch {
-      return formatDate(fallbackDate || startAt || endAt);
-    }
+    const label = formatTrackingTimeRange(startAt || endAt, endAt || startAt, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      calendar: 'gregory',
+      hour12: true,
+    });
+    return label || formatDate(fallbackDate || startAt || endAt);
   }
 
   function saveTrackingSession(token) {
@@ -1951,12 +1771,12 @@
     trackRescheduleForm.dataset.available = isAvailable ? '1' : '0';
 
     if (!isAvailable) {
-      if (!preserveCurrentStatus) setTrackingStatus(trackRescheduleStatus, 'track_reschedule_unavailable');
+      if (!preserveCurrentStatus) setFormStatus(trackRescheduleStatus, 'track_reschedule_unavailable');
       return;
     }
 
     if (!preserveCurrentStatus && !trackRescheduleStatus?.classList.contains('is-success')) {
-      setTrackingStatus(trackRescheduleStatus, '');
+      setFormStatus(trackRescheduleStatus, '');
     }
   }
 
@@ -1973,10 +1793,11 @@
     );
   }
 
-  function renderTrackingDates(rescheduleAction) {
+  function renderTrackingDates(rescheduleAction, { preserveStatus = false } = {}) {
     if (!trackDateSelect) return;
     const reschedule = rescheduleAction && typeof rescheduleAction === 'object' ? rescheduleAction : {};
     const dates = Array.isArray(reschedule.available_dates) ? reschedule.available_dates.filter(Boolean) : [];
+    const selected = trackDateSelect.value;
     const placeholder = getText('track_reschedule_placeholder', root.lang || 'en') || '';
     trackDateSelect.innerHTML = '';
     const emptyOption = document.createElement('option');
@@ -1991,7 +1812,11 @@
       trackDateSelect.appendChild(option);
     });
 
-    setRescheduleAvailability(dates, reschedule.enabled);
+    if (selected && dates.some((date) => String(date || '') === selected)) {
+      trackDateSelect.value = selected;
+    }
+
+    setRescheduleAvailability(dates, reschedule.enabled, { preserveStatus });
   }
 
   function renderTrackingTimeline(items) {
@@ -2020,7 +1845,7 @@
     });
   }
 
-  function renderTrackingPayload(payload) {
+  function renderTrackingPayload(payload, { preserveLanguageSwitchState = false } = {}) {
     state.trackingPayload = payload;
     const tracking = payload && typeof payload === 'object' ? payload.tracking || payload : null;
     const shipment = tracking?.shipment || {};
@@ -2036,13 +1861,11 @@
     if (trackShipmentCarrierRef) trackShipmentCarrierRef.textContent = shipment.carrier_reference_number || (getText('track_not_available', root.lang || 'en') || '');
     if (trackShipmentStatus) trackShipmentStatus.textContent = resolveTrackingValueLabel('status', shipment.status);
     if (trackShipmentService) trackShipmentService.textContent = shipment.service_type ? resolveTrackingValueLabel('service', shipment.service_type) : (getText('track_not_available', root.lang || 'en') || '');
-    if (trackShipmentPromise) {
-      trackShipmentPromise.textContent = formatDateRange(
-        shipment.promised_window_start_at,
-        shipment.promised_window_end_at,
-        shipment.promised_delivery_date
-      );
-    }
+    setBdiText(trackShipmentPromise, formatDateRange(
+      shipment.promised_window_start_at,
+      shipment.promised_window_end_at,
+      shipment.promised_delivery_date
+    ));
     if (trackShipmentCreated) trackShipmentCreated.textContent = formatDate(shipment.created_at);
     if (trackRecipientName) trackRecipientName.textContent = recipient.name || '';
     if (trackRecipientPhone) trackRecipientPhone.textContent = recipient.phone || '';
@@ -2052,10 +1875,12 @@
     if (trackAddressShort) trackAddressShort.textContent = address.short_national_address || (getText('track_not_available', root.lang || 'en') || '');
 
     renderTrackingTimeline(timeline);
-    renderTrackingDates(actions?.reschedule || {});
+    renderTrackingDates(actions?.reschedule || {}, { preserveStatus: preserveLanguageSwitchState });
     const request = tracking?.request;
     if (typeof request?.outcome === 'string' && request.outcome.trim()) {
       setTrackingRequestBanner(request.outcome, request);
+    } else if (preserveLanguageSwitchState && state.trackingRequestBanner) {
+      setTrackingRequestBanner(state.trackingRequestBanner.outcome, state.trackingRequestBanner);
     } else {
       clearTrackingRequestBanner();
     }
@@ -2141,9 +1966,7 @@
     if (!startAt || !endAt || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return '';
     try {
       const formatter = new Intl.DateTimeFormat(root.lang || 'en', options);
-      return typeof formatter.formatRange === 'function'
-        ? formatter.formatRange(start, end)
-        : `${formatter.format(start)} – ${formatter.format(end)}`;
+      return formatter.formatRange(start, end);
     } catch {
       return '';
     }
@@ -2305,7 +2128,7 @@
     }
 
     if (trackCourierFormStatus) {
-      setTrackingStatus(
+      setFormStatus(
         trackCourierFormStatus,
         view === 'loading' ? 'track_courier_loading' : view === 'error' ? 'track_courier_error_status' : '',
         view === 'error' ? 'error' : undefined
@@ -2916,7 +2739,7 @@
     if (trackOptionStatus && trackOptionStatus.getAttribute('role') === 'alert') {
       trackOptionStatus.removeAttribute('role');
       trackOptionStatus.setAttribute('aria-live', 'polite');
-      setTrackingStatus(trackOptionStatus, '');
+      setFormStatus(trackOptionStatus, '');
     }
   }
 
@@ -2926,7 +2749,7 @@
       return true;
     }
     // The button stays enabled; a missing consent is explained here and tied to the checkbox.
-    setTrackingStatus(trackOptionStatus, 'track_option_consent_required', 'error');
+    setFormStatus(trackOptionStatus, 'track_option_consent_required', 'error');
     trackOptionStatus.setAttribute('role', 'alert');
     trackOptionStatus.removeAttribute('aria-live');
     trackOptionConsent.setAttribute('aria-invalid', 'true');
@@ -2976,7 +2799,7 @@
     invalidateTrackingRequests(['options']);
     if (trackOptionForm) trackOptionForm.reset();
     clearOptionConsentError();
-    setTrackingStatus(trackOptionStatus, '');
+    setFormStatus(trackOptionStatus, '');
     state.options.data = null;
     setOptionView('none');
   }
@@ -3079,12 +2902,14 @@
       container: trackMapPicker,
       map: null,
       marker: null,
+      zoomControl: null,
     },
     expanded: {
       key: 'expanded',
       container: trackMapDialogPicker,
       map: null,
       marker: null,
+      zoomControl: null,
     },
   };
 
@@ -3093,11 +2918,12 @@
     return maybeLeaflet && typeof maybeLeaflet.map === 'function' ? maybeLeaflet : null;
   }
 
-  function formatMapCoord(value) {
-    return asFiniteNumber(value, 0).toFixed(5);
-  }
-
   function setMapStatus(keyOrText = '', tone = 'neutral', options = {}) {
+    state.mapStatus = {
+      key: String(keyOrText || ''),
+      tone,
+      raw: Boolean(options.raw),
+    };
     if (!trackMapStatus) return;
     const lang = root.lang || 'en';
     const text = options.raw ? String(keyOrText || '') : (getText(keyOrText, lang) || String(keyOrText || ''));
@@ -3147,12 +2973,60 @@
     );
   }
 
+  function syncTrackingMapLocale(controller) {
+    if (!controller?.map) return;
+    const L = getLeaflet();
+    const lang = root.lang || 'en';
+    const position = root.dir === 'rtl' ? 'topright' : 'topleft';
+    const zoomInTitle = getText('track_location_map_zoom_in', lang);
+    const zoomOutTitle = getText('track_location_map_zoom_out', lang);
+
+    if (controller.zoomControl) {
+      if (controller.zoomControl.options) {
+        controller.zoomControl.options.zoomInTitle = zoomInTitle;
+        controller.zoomControl.options.zoomOutTitle = zoomOutTitle;
+      }
+      const currentPosition = typeof controller.zoomControl.getPosition === 'function'
+        ? controller.zoomControl.getPosition()
+        : controller.zoomControl.options?.position;
+      if (currentPosition !== position) {
+        if (typeof controller.zoomControl.setPosition === 'function') {
+          controller.zoomControl.setPosition(position);
+        } else if (L && typeof controller.zoomControl.remove === 'function') {
+          controller.zoomControl.remove();
+          controller.zoomControl = L.control.zoom({
+            position,
+            zoomInTitle,
+            zoomOutTitle,
+          }).addTo(controller.map);
+        }
+      }
+    }
+
+    const zoomContainer = typeof controller.zoomControl?.getContainer === 'function'
+      ? controller.zoomControl.getContainer()
+      : controller.container;
+    const zoomInBtn = zoomContainer?.querySelector('.leaflet-control-zoom-in');
+    if (zoomInBtn && zoomInTitle) {
+      zoomInBtn.setAttribute('title', zoomInTitle);
+      zoomInBtn.setAttribute('aria-label', zoomInTitle);
+    }
+    const zoomOutBtn = zoomContainer?.querySelector('.leaflet-control-zoom-out');
+    if (zoomOutBtn && zoomOutTitle) {
+      zoomOutBtn.setAttribute('title', zoomOutTitle);
+      zoomOutBtn.setAttribute('aria-label', zoomOutTitle);
+    }
+  }
+
   function ensureTrackingMap(key) {
     const controller = mapControllers[key];
     const container = controller?.container;
     const L = getLeaflet();
     if (!controller || !container || !L) return controller;
-    if (controller.map) return controller;
+    if (controller.map) {
+      syncTrackingMapLocale(controller);
+      return controller;
+    }
 
     const map = L.map(container, {
       zoomControl: false,
@@ -3170,7 +3044,12 @@
     }).addTo(map);
 
     // Leaflet corners are physical; keep zoom at inline-start so the map toggle (inline-end) never covers it in RTL.
-    L.control.zoom({ position: root.dir === 'rtl' ? 'topright' : 'topleft' }).addTo(map);
+    const lang = root.lang || 'en';
+    const zoomControl = L.control.zoom({
+      position: root.dir === 'rtl' ? 'topright' : 'topleft',
+      zoomInTitle: getText('track_location_map_zoom_in', lang),
+      zoomOutTitle: getText('track_location_map_zoom_out', lang),
+    }).addTo(map);
     map.attributionControl.setPrefix(false);
     map.setView([mapRuntime.defaultLat, mapRuntime.defaultLng], mapRuntime.defaultZoom);
     map.on('click', (event) => {
@@ -3180,11 +3059,13 @@
     });
 
     controller.map = map;
+    controller.zoomControl = zoomControl;
     controller.marker = L.marker([mapRuntime.defaultLat, mapRuntime.defaultLng], {
       icon: buildMapIcon(L),
       keyboard: false,
     });
 
+    syncTrackingMapLocale(controller);
     syncMapMarker(controller);
     invalidateMap(controller);
     return controller;
@@ -3204,13 +3085,8 @@
     trackMapConfirmEls.forEach((btn) => {
       btn.hidden = !pin;
       btn.disabled = !pin;
+      // Command button: keeps its data-i18n name and no aria-pressed; the map status announces success (#1621).
       btn.classList.toggle('is-confirmed', Boolean(pin && state.mapPinConfirmed));
-      btn.setAttribute('aria-pressed', pin && state.mapPinConfirmed ? 'true' : 'false');
-      const lang = root.lang || 'en';
-      btn.textContent = getText(
-        pin && state.mapPinConfirmed ? 'track_location_map_confirmed_cta' : 'track_location_map_confirm',
-        lang
-      ) || '';
     });
     trackMapLocateEls.forEach((btn) => {
       btn.disabled = state.mapLocateInFlight;
@@ -3222,9 +3098,14 @@
         trackMapValue.textContent = getText('track_location_map_empty', lang) || '';
       } else {
         const template = getText('track_location_map_value', lang) || 'Pin: {lat}, {lng}';
-        trackMapValue.textContent = template
-          .replace('{lat}', formatMapCoord(pin.lat))
-          .replace('{lng}', formatMapCoord(pin.lng));
+        const formatter = new Intl.NumberFormat(lang, { minimumFractionDigits: 5, maximumFractionDigits: 5 });
+        const coordinates = { '{lat}': formatter.format(pin.lat), '{lng}': formatter.format(pin.lng) };
+        trackMapValue.replaceChildren(...template.split(/(\{lat\}|\{lng\})/).map((part) => {
+          if (!Object.hasOwn(coordinates, part)) return part;
+          const bdi = document.createElement('bdi');
+          bdi.textContent = coordinates[part];
+          return bdi;
+        }));
       }
     }
     Object.values(mapControllers).forEach((controller) => {
@@ -3418,11 +3299,17 @@
     if (trackMapDialogPicker) {
       trackMapDialogPicker.setAttribute('aria-label', getText('track_location_map_aria_expanded', lang) || 'Expanded shipment location map');
     }
-    if (state.trackingPayload) renderTrackingPayload(state.trackingPayload);
+    if (state.trackingPayload) renderTrackingPayload(state.trackingPayload, { preserveLanguageSwitchState: true });
     renderLiveDeliveryCard();
     renderProofCard();
     renderOptionCard();
     syncMapPinUi();
+    Object.values(mapControllers).forEach((controller) => {
+      syncTrackingMapLocale(controller);
+    });
+    if (state.mapStatus.key) {
+      setMapStatus(state.mapStatus.key, state.mapStatus.tone, { raw: state.mapStatus.raw });
+    }
   }
 
   function focusMapConfirmButton() {
@@ -3455,7 +3342,7 @@
       if (!response.ok || !data || data.ok === false) {
         saveTrackingSession('');
         setTrackingStage('lookup');
-        setTrackingStatus(trackLookupStatus, 'track_status_invalid_session', 'error');
+        setFormStatus(trackLookupStatus, 'track_status_invalid_session', 'error');
         focusTrackingReferenceInput();
         return;
       }
@@ -3483,7 +3370,7 @@
     }
     const turnstileToken = getTurnstileToken();
     if (hasTurnstile() && !turnstileToken) {
-      setTrackingStatus(trackLookupStatus, 'track_status_turnstile_required', 'error');
+      setFormStatus(trackLookupStatus, 'track_status_turnstile_required', 'error');
       return;
     }
 
@@ -3516,7 +3403,7 @@
       }
       const movedFocus = setTrackingStage('verify');
       setOwnedTrackingRequestStatus(request, '');
-      setTrackingStatus(trackVerifyStatus, '');
+      setFormStatus(trackVerifyStatus, '');
       const input = trackVerifyForm && trackVerifyForm.querySelector('input[name="phone_last3"]');
       if (!movedFocus && input) input.focus();
     } catch (error) {
@@ -3542,7 +3429,7 @@
     }
     const turnstileToken = getTurnstileToken();
     if (hasTurnstile() && !turnstileToken) {
-      setTrackingStatus(trackVerifyStatus, 'track_status_turnstile_required', 'error');
+      setFormStatus(trackVerifyStatus, 'track_status_turnstile_required', 'error');
       return;
     }
 
@@ -3605,16 +3492,16 @@
       return;
     }
     if (!state.trackingSessionToken) {
-      setTrackingStatus(statusEl, 'track_status_invalid_session', 'error');
+      setFormStatus(statusEl, 'track_status_invalid_session', 'error');
       return;
     }
     if (kind === 'location_change' && !state.mapPin) {
-      setTrackingStatus(statusEl, 'track_status_invalid_request', 'error');
+      setFormStatus(statusEl, 'track_status_invalid_request', 'error');
       setMapStatus('track_location_map_empty', 'error');
       return;
     }
     if (kind === 'location_change' && !state.mapPinConfirmed) {
-      setTrackingStatus(statusEl, 'track_status_invalid_request', 'error');
+      setFormStatus(statusEl, 'track_status_invalid_request', 'error');
       setMapStatus('track_location_map_pending_confirm', 'error');
       focusMapConfirmButton();
       return;
@@ -3697,7 +3584,7 @@
         if (data?.error?.code === 'invalid_session') {
           saveTrackingSession('');
           resetTrackingFlow({ clearReference: false });
-          setTrackingStatus(trackLookupStatus, 'track_status_invalid_session', 'error');
+          setFormStatus(trackLookupStatus, 'track_status_invalid_session', 'error');
           return;
         }
         if (kind === 'delivery_option' && data?.error?.code === 'changes_closed') {
@@ -3765,6 +3652,12 @@
       else el.textContent = value;
     });
 
+    document.querySelectorAll('[data-i18n-meta]').forEach((el) => {
+      const key = el.dataset.i18nMeta;
+      const value = getText(key, next);
+      if (value) el.setAttribute('content', value);
+    });
+
     document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
       const key = el.dataset.i18nPlaceholder;
       const value = getText(key, next);
@@ -3777,11 +3670,12 @@
       if (value) el.setAttribute('aria-label', value);
     });
 
+    refreshFormStatusesForLang(next);
     applyTrackLinks();
     applyHomeLinks();
-    refreshClientsUiForLang();
     refreshTrackingUiForLang();
     refreshTrackingRequestsLinks();
+    refreshDriverDocumentsUiForLang();
     setDriverReviewNote(state.driverReviewNote);
 
     if (isMotionOn()) applyWordReveal();
@@ -3869,9 +3763,29 @@
     langToggle.addEventListener('click', () => {
       if (hasTrackingMutationInFlight()) return;
       const next = root.lang === 'ar' ? 'en' : 'ar';
-      navigateTo(buildLangHref(next));
+      const href = buildLangHref(next);
+      if (typeof runtime.navigate === 'function') {
+        navigateTo(href);
+        return;
+      }
+      invalidateTrackingRequests();
+      if (window.history && typeof window.history.pushState === 'function') {
+        try {
+          window.history.pushState(null, '', href);
+          setLang(next);
+          return;
+        } catch {
+          // Fall back to full navigation if History API rejects the URL.
+        }
+      }
+      window.location.assign(href);
     });
   }
+
+  window.addEventListener('popstate', () => {
+    const next = getPathLang();
+    if (next !== (root.lang || 'en')) setLang(next);
+  });
 
   if (themeToggle) {
     themeToggle.addEventListener('click', () => setTheme(isDarkTheme() ? 'light' : 'dark'));
@@ -3927,6 +3841,30 @@
     if (reducedMotionQuery.addEventListener) reducedMotionQuery.addEventListener('change', onReducedMotionChange);
     else if (reducedMotionQuery.addListener) reducedMotionQuery.addListener(onReducedMotionChange);
   }
+
+  // A form whose own endpoint is unset shows its unavailable message on load and cannot be used.
+  function disableFormWithoutEndpoint(form, statusEl, messageKey) {
+    // The DEV build already disables every form and shows its notice when no endpoint is set.
+    if (!form || form.querySelector('.dev-form-disabled')) return;
+    form.querySelectorAll('input, select, textarea, button').forEach((control) => { control.disabled = true; });
+    if (!statusEl) return;
+    statusEl.dataset.i18n = messageKey; // setLang renders it now and again on each language switch.
+    statusEl.classList.add('is-error');
+  }
+  // The contact form also carries tenant signup, so it is unavailable only when neither endpoint is set.
+  if (!resolveContactEndpoint() && !String(runtime.tenantSignupEndpoint || '').trim()) {
+    disableFormWithoutEndpoint(contactForm, contactStatus, 'form_status_missing_endpoint');
+  }
+  if (!resolveDriverSignupEndpoint()) {
+    disableFormWithoutEndpoint(driverForm, driverStatus, 'driver_form_status_missing_endpoint');
+  }
+  if (!resolveDriverStatusEndpoint()) {
+    disableFormWithoutEndpoint(driverStatusForm, driverStatusLookup, 'driver_status_missing_endpoint');
+  }
+  if (!resolveTrackingEndpoint()) {
+    disableFormWithoutEndpoint(trackLookupForm, trackLookupStatus, 'track_status_missing_endpoint');
+    disableFormWithoutEndpoint(trackVerifyForm, trackVerifyStatus, 'track_status_missing_endpoint');
+  }
   setLang(initialLang);
 
   applyRuntimeLinks();
@@ -3938,8 +3876,6 @@
     if (key === 'docsUrl' || key === 'appUrl') el.style.display = 'none';
   });
 
-  installClientLogoFallbacks(document);
-  loadClients();
   ensureTurnstile();
 
   if (contactForm) {
@@ -4001,7 +3937,7 @@
         invalidateTrackingRequests(['session', 'lookup', 'verify']);
         state.trackingReference = '';
         saveTrackingSession('');
-        setTrackingStatus(trackLookupStatus, '');
+        setFormStatus(trackLookupStatus, '');
       });
     }
 
@@ -4012,7 +3948,7 @@
       });
       trackVerifyForm.addEventListener('input', () => {
         invalidateTrackingRequests('verify');
-        setTrackingStatus(trackVerifyStatus, '');
+        setFormStatus(trackVerifyStatus, '');
       });
     }
 
@@ -4020,7 +3956,7 @@
       trackBackBtn.addEventListener('click', () => {
         invalidateTrackingRequests(['session', 'lookup', 'verify']);
         const movedFocus = setTrackingStage('lookup');
-        setTrackingStatus(trackVerifyStatus, '');
+        setFormStatus(trackVerifyStatus, '');
         resetTurnstile();
         if (!movedFocus) focusTrackingReferenceInput();
       });
@@ -4046,7 +3982,7 @@
         submitTrackingRequest('reschedule_date');
       });
       trackRescheduleForm.addEventListener('input', () => {
-        if (!state.trackingRequestInFlight.reschedule_date) setTrackingStatus(trackRescheduleStatus, '');
+        if (!state.trackingRequestInFlight.reschedule_date) setFormStatus(trackRescheduleStatus, '');
       });
     }
 
@@ -4056,7 +3992,7 @@
         submitTrackingRequest('location_change');
       });
       trackLocationForm.addEventListener('input', () => {
-        if (!state.trackingRequestInFlight.location_change) setTrackingStatus(trackLocationStatus, '');
+        if (!state.trackingRequestInFlight.location_change) setFormStatus(trackLocationStatus, '');
       });
     }
 
@@ -4067,7 +4003,7 @@
       });
       trackOptionForm.addEventListener('input', (e) => {
         if (!state.trackingRequestInFlight.delivery_option) clearOptionConsentError();
-        if (!state.trackingRequestInFlight.delivery_option) setTrackingStatus(trackOptionStatus, '');
+        if (!state.trackingRequestInFlight.delivery_option) setFormStatus(trackOptionStatus, '');
         if (e.target === trackOptionInstruction) renderOptionCounter();
       });
       trackOptionForm.addEventListener('change', (e) => {
@@ -4183,19 +4119,61 @@
 
   // --- Scroll reveal ---
 
+  let revealObserver = null;
+  const focusRevealObservers = [];
+
+  function unobserveFocusRevealed(el) {
+    if (!el) return;
+    if (revealObserver) revealObserver.unobserve(el);
+    focusRevealObservers.forEach(({ observer, target }) => {
+      if (target === el || el.contains(target)) observer.unobserve(target);
+    });
+  }
+
+  // Keyboard focus inside any reveal container marks it revealed at once and keeps it shown after focus leaves (#1888).
+  function revealForFocus(target) {
+    if (!(target instanceof Element)) return;
+    for (
+      let node = target.closest('.reveal, [data-reveal]');
+      node;
+      node = node.parentElement ? node.parentElement.closest('.reveal, [data-reveal]') : null
+    ) {
+      node.classList.add('is-inview', 'is-focus-revealed');
+      node.querySelectorAll('.compare-card, .cap-card, .grid-2 .card').forEach((card) => {
+        card.classList.add('is-card-visible', 'is-focus-revealed');
+      });
+      node.querySelectorAll('.step-card').forEach((step) => {
+        step.classList.add('is-step-visible', 'is-focus-revealed');
+      });
+      node.querySelectorAll('.step-connector').forEach((conn) => {
+        conn.classList.add('is-connector-drawn');
+      });
+      unobserveFocusRevealed(node);
+    }
+    const card = target.closest('.compare-card, .step-card, .cap-card, .grid-2 .card');
+    if (card) {
+      card.classList.add(card.classList.contains('step-card') ? 'is-step-visible' : 'is-card-visible', 'is-focus-revealed');
+    }
+  }
+
   if (isMotionOn() && 'IntersectionObserver' in window) {
-    const revealEls = document.querySelectorAll('[data-reveal]');
-    const obs = new IntersectionObserver((entries) => {
+    const revealEls = document.querySelectorAll('.reveal, [data-reveal]');
+    revealObserver = new IntersectionObserver((entries) => {
       entries.forEach((e) => {
         if (!e.isIntersecting) return;
         e.target.classList.add('is-inview');
-        obs.unobserve(e.target);
+        revealObserver.unobserve(e.target);
       });
     }, { threshold: 0.14 });
-    revealEls.forEach((el) => obs.observe(el));
+    revealEls.forEach((el) => revealObserver.observe(el));
   } else {
-    document.querySelectorAll('[data-reveal]').forEach((el) => el.classList.add('is-inview'));
+    document.querySelectorAll('.reveal, [data-reveal]').forEach((el) => el.classList.add('is-inview'));
   }
+
+  document.addEventListener('focusin', (e) => {
+    revealForFocus(e.target);
+  });
+  if (document.activeElement) revealForFocus(document.activeElement);
 
   // --- Smooth scroll with header offset ---
 
@@ -4225,6 +4203,11 @@
     const top = target.getBoundingClientRect().top + window.scrollY - offset;
     window.scrollTo({ top, behavior: isMotionOn() ? 'smooth' : 'auto' });
     history.pushState(null, '', `#${id}`);
+    // preventDefault drops the native move of the Tab starting point to the target, so focus the target and Tab continues from it (#1618).
+    // A target script already focused (a tracking stage heading or a form field) keeps that focus.
+    if (target.contains(document.activeElement)) return;
+    if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+    target.focus({ preventScroll: true });
   });
 
   // --- Active section indicator in nav ---
@@ -4358,10 +4341,16 @@
 
     function typewriterMeta(el, text) {
       return new Promise((resolve) => {
+        const startLang = root.lang || 'en';
         el.textContent = '';
         el.setAttribute('data-typing', '');
         let i = 0;
         const step = () => {
+          if ((root.lang || 'en') !== startLang) {
+            el.removeAttribute('data-typing');
+            resolve();
+            return;
+          }
           if (i < text.length && isMotionOn()) {
             el.textContent += text[i];
             i++;
@@ -4429,14 +4418,17 @@
       if (!isMotionOn()) {
         compareCards.forEach((card) => card.classList.add('is-card-visible'));
       } else {
-        const compareObs = new IntersectionObserver((entries) => {
-          entries.forEach((e) => {
-            if (!e.isIntersecting) return;
-            compareCards.forEach((card) => card.classList.add('is-card-visible'));
-            compareObs.unobserve(e.target);
-          });
-        }, { threshold: 0.12 });
-        compareObs.observe(compareSection);
+        if (!compareSection.classList.contains('is-focus-revealed')) {
+          const compareObs = new IntersectionObserver((entries) => {
+            entries.forEach((e) => {
+              if (!e.isIntersecting) return;
+              compareCards.forEach((card) => card.classList.add('is-card-visible'));
+              compareObs.unobserve(e.target);
+            });
+          }, { threshold: 0.12 });
+          compareObs.observe(compareSection);
+          focusRevealObservers.push({ observer: compareObs, target: compareSection });
+        }
       }
     }
   }
@@ -4455,18 +4447,21 @@
         stepCards.forEach((s) => s.classList.add('is-step-visible'));
         stepConnectors.forEach((c) => c.classList.add('is-connector-drawn'));
       } else {
-        const stepObs = new IntersectionObserver((entries) => {
-          entries.forEach((e) => {
-            if (!e.isIntersecting) return;
-            stepCards.forEach((card) => card.classList.add('is-step-visible'));
-            // C5: draw connector lines after step cards appear
-            stepConnectors.forEach((conn, ci) => {
-              setTimeout(() => conn.classList.add('is-connector-drawn'), (ci + 1) * 200 + 300);
+        if (!stepsContainer.closest('.is-focus-revealed')) {
+          const stepObs = new IntersectionObserver((entries) => {
+            entries.forEach((e) => {
+              if (!e.isIntersecting) return;
+              stepCards.forEach((card) => card.classList.add('is-step-visible'));
+              // C5: draw connector lines after step cards appear
+              stepConnectors.forEach((conn, ci) => {
+                setTimeout(() => conn.classList.add('is-connector-drawn'), (ci + 1) * 200 + 300);
+              });
+              stepObs.unobserve(e.target);
             });
-            stepObs.unobserve(e.target);
-          });
-        }, { threshold: 0.12 });
-        stepObs.observe(stepsContainer);
+          }, { threshold: 0.12 });
+          stepObs.observe(stepsContainer);
+          focusRevealObservers.push({ observer: stepObs, target: stepsContainer });
+        }
       }
     }
   }
@@ -4482,14 +4477,17 @@
       if (!isMotionOn()) {
         capCards.forEach((card) => card.classList.add('is-card-visible'));
       } else {
-        const capObs = new IntersectionObserver((entries) => {
-          entries.forEach((e) => {
-            if (!e.isIntersecting) return;
-            capCards.forEach((card) => card.classList.add('is-card-visible'));
-            capObs.unobserve(e.target);
-          });
-        }, { threshold: 0.12 });
-        capObs.observe(capSection);
+        if (!capSection.classList.contains('is-focus-revealed')) {
+          const capObs = new IntersectionObserver((entries) => {
+            entries.forEach((e) => {
+              if (!e.isIntersecting) return;
+              capCards.forEach((card) => card.classList.add('is-card-visible'));
+              capObs.unobserve(e.target);
+            });
+          }, { threshold: 0.12 });
+          capObs.observe(capSection);
+          focusRevealObservers.push({ observer: capObs, target: capSection });
+        }
       }
     }
   }
@@ -4514,8 +4512,9 @@
     }, { threshold: 0.12 });
 
     document.querySelectorAll('.section.reveal').forEach((s) => {
-      if (s.querySelectorAll('.grid-2 .card').length) {
+      if (!s.classList.contains('is-focus-revealed') && s.querySelectorAll('.grid-2 .card').length) {
         cardObs.observe(s);
+        focusRevealObservers.push({ observer: cardObs, target: s });
       }
     });
   }

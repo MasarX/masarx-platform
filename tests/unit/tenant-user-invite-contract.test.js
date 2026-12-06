@@ -1,5 +1,7 @@
 const fs = jest.requireActual('fs');
 const path = jest.requireActual('path');
+const os = jest.requireActual('os');
+const { disposableAuthConfig } = require('../../scripts/ci-hosted/disposable-backend.cjs');
 const root = path.resolve(__dirname, '../..');
 const read = (name) => fs.readFileSync(path.join(root, name), 'utf8');
 const sql = read('supabase/migrations/202610201230_tenant_user_invite_v1.sql');
@@ -189,4 +191,37 @@ test('local recovery template carries the invite-bound RedirectTo only on canoni
   expect(confirm).toContain('tenant_user_invite_mailbox_accept_v1');
   expect(confirm).not.toContain('verifyOtp');
   expect(confirm).not.toMatch(/console\.(?:log|info|warn|error)|searchParams\.get\("next"\)/);
+});
+
+test.each(['ci', 'dev', 'stg', 'prod', undefined])('only the disposable CI stack materializes the invite recovery template (%s)', (deployment) => {
+  const savedEnv = process.env;
+  const workdir = fs.mkdtempSync(path.join(os.tmpdir(), 'invite-recovery-'));
+  const origin = 'http://127.0.0.1:5175';
+  const templatePath = 'supabase/templates/recovery.html';
+  const destination = path.join(workdir, templatePath);
+  const marker = '{{ $ciInviteCallback := "" }}';
+  try {
+    process.env = { ...savedEnv, GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', CI_INVITE_CALLBACK_ORIGIN: origin };
+    if (deployment === undefined) delete process.env.DEPLOY_ENV;
+    else process.env.DEPLOY_ENV = deployment;
+    const template = read(templatePath);
+    expect(template).toContain(marker);
+    expect(template).not.toContain(origin);
+    const auth = disposableAuthConfig(workdir, 'synthetic');
+    if (deployment === 'ci') {
+      expect(auth).toContain(`site_url = "${origin}"`);
+      expect(auth).toContain('[auth.email.template.recovery]');
+      expect(auth).toContain(`content_path = "./${templatePath}"`);
+      expect(fs.readFileSync(destination, 'utf8')).toBe(
+        template.replace(marker, `{{ $ciInviteCallback := "${origin}/auth/invite-confirm" }}`),
+      );
+    } else {
+      expect(auth.join('\n')).not.toContain(origin);
+      expect(auth).not.toContain('[auth.email.template.recovery]');
+      expect(fs.existsSync(destination)).toBe(false);
+    }
+  } finally {
+    process.env = savedEnv;
+    fs.rmSync(workdir, { recursive: true, force: true });
+  }
 });

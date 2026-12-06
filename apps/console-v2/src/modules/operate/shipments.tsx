@@ -67,17 +67,18 @@ import {
   refreshShipmentOperationReadModels,
 } from '@/lib/queries';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { englishT, fill, useI18n, useT, type Translate } from '@/lib/i18n';
+import { englishT, fill, useFmtList, useI18n, useT, type FmtList, type Translate } from '@/lib/i18n';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useHeldRows } from './live-rows';
 import { LiveChip, NewRowsStrip, StaleBanner, StaleLabel, useWritePause } from '@/components/LiveStatus';
 import * as api from '@/lib/api';
 import { getLookups, lookupRow } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
+import { readLegacyResourceFocus } from '@/lib/legacy-routes';
 import { humanizeToken } from '@/lib/display-text';
 import { normalizeShipmentTimelineRows } from '@/lib/shipment-timeline';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { defaultLabelReprintReason } from '@/lib/label-reprint';
 import { e164PhoneError, isE164PhoneNumber, normalizePhoneForMatch } from '@/lib/phone';
 import { todayDateInputValue } from '@/lib/date-input';
@@ -168,7 +169,8 @@ function operationGuardStringArray(value: unknown): string[] {
 function policyBlockedReasonText(
   guard: api.ShipmentOperationGuardState | null,
   actionLabel: string,
-  t: Translate = englishT,
+  t: Translate,
+  fmtList: FmtList,
 ): string {
   const reason = typeof guard?.reason === 'string' && guard.reason.trim()
     ? humanizeToken(guard.reason)
@@ -176,7 +178,7 @@ function policyBlockedReasonText(
   const allowedStatuses = operationGuardStringArray(guard?.allowed_statuses);
   const allowedText = allowedStatuses.length
     ? fill(t('shipments.policy.allowedStatuses'), {
-      statuses: allowedStatuses.map((status) => humanizeToken(status)).join(', '),
+      statuses: fmtList(allowedStatuses.map((status) => humanizeToken(status))),
     })
     : '';
   return fill(t('shipments.policy.blocksAction'), {
@@ -191,13 +193,14 @@ function operationDisabledReason(
   state: { isLoading: boolean; hasError: boolean },
   operation: ShipmentOperationName,
   actionLabel: string,
-  t: Translate = englishT,
+  t: Translate,
+  fmtList: FmtList,
 ): string | undefined {
   if (state.isLoading) return t('shipments.policy.checkingShipmentPolicy');
   if (state.hasError || !options) return t('shipments.policy.shipmentPolicyUnavailable');
   const guard = operationGuard(options, operation);
   if (guard?.allowed === true) return undefined;
-  return policyBlockedReasonText(guard, actionLabel, t);
+  return policyBlockedReasonText(guard, actionLabel, t, fmtList);
 }
 
 function anyOperationDisabledReason(
@@ -205,12 +208,13 @@ function anyOperationDisabledReason(
   state: { isLoading: boolean; hasError: boolean },
   operations: ShipmentOperationName[],
   actionLabel: string,
-  t: Translate = englishT,
+  t: Translate,
+  fmtList: FmtList,
 ): string | undefined {
   if (state.isLoading) return t('shipments.policy.checkingShipmentPolicy');
   if (state.hasError || !options) return t('shipments.policy.shipmentPolicyUnavailable');
   if (operations.some((operation) => operationGuard(options, operation)?.allowed === true)) return undefined;
-  return policyBlockedReasonText(operationGuard(options, operations[0]), actionLabel, t);
+  return policyBlockedReasonText(operationGuard(options, operations[0]), actionLabel, t, fmtList);
 }
 
 
@@ -1301,7 +1305,7 @@ function ShipmentFooterReprintLabelButton({
   );
 }
 
-function ShipmentDrawerFooter({
+export function ShipmentDrawerFooter({
   shipment,
   onResort,
   onOpenReschedule,
@@ -1317,6 +1321,7 @@ function ShipmentDrawerFooter({
   onOpenAmend: () => void;
 }) {
   const t = useT();
+  const fmtList = useFmtList();
   const [isResortSubmitting, setIsResortSubmitting] = useState(false);
   const operationOptionsQuery = useShipmentOperationOptions(shipment.id);
   const policyState = {
@@ -1329,6 +1334,7 @@ function ShipmentDrawerFooter({
     'reschedule',
     t('shipments.policy.actionReschedule'),
     t,
+    fmtList,
   );
   const cancelDisabledReason = operationDisabledReason(
     operationOptionsQuery.data,
@@ -1336,6 +1342,7 @@ function ShipmentDrawerFooter({
     'cancel',
     t('shipments.policy.actionCancel'),
     t,
+    fmtList,
   );
   const amendDisabledReason = anyOperationDisabledReason(
     operationOptionsQuery.data,
@@ -1343,6 +1350,7 @@ function ShipmentDrawerFooter({
     ['modify', 'address'],
     t('shipments.policy.actionAmend'),
     t,
+    fmtList,
   );
 
   return (
@@ -1397,7 +1405,7 @@ function ShipmentDrawerFooter({
 }
 
 export function ShipmentsModule() {
-  const { t, fmtCurrency, fmtDateTime } = useI18n();
+  const { t, fmtCurrency, fmtDateTime, fmtList } = useI18n();
   const { scope, currentTenantId } = useIdentity();
   const queryClient = useQueryClient();
   const go = useConsoleNavigator();
@@ -1407,9 +1415,10 @@ export function ShipmentsModule() {
   const modal = useModal();
 
   const tenantId = scope.tenant?.id ?? currentTenantId() ?? null;
-  const clientParam = readUrlParam('client');
-  const senderParam = readUrlParam('sender');
-  const recipientParam = readUrlParam('recipient');
+  const urlSource = useUrlSource();
+  const clientParam = readUrlParam('client', urlSource);
+  const senderParam = readUrlParam('sender', urlSource);
+  const recipientParam = readUrlParam('recipient', urlSource);
   const shipmentListOpts = useMemo(() => {
     const filter: Record<string, string> = {};
     if (tenantId) filter.organization_id = tenantId;
@@ -1480,12 +1489,15 @@ export function ShipmentsModule() {
     }
     return map;
   }, [shipmentLabelsReadbackQuery.data]);
-  const focusParam = typeof window === 'undefined'
-    ? null
-    : resolveShipmentFocus(window.location.search, window.location.hash);
-  const focusTabParam = typeof window === 'undefined'
-    ? 'timeline'
-    : new URLSearchParams(window.location.search).get('tab') ?? 'timeline';
+  const searchParams = new URLSearchParams(urlSource.search ?? '');
+  const legacyFocus = readLegacyResourceFocus(searchParams, '/operate/shipments');
+  const legacyShipmentChild = useResource<{ shipment_id?: string | null }>(
+    legacyFocus?.resource ?? 'shipment_boxes',
+    canRead ? legacyFocus?.id : undefined,
+  );
+  const directFocus = resolveShipmentFocus(urlSource.search ?? '', urlSource.hash ?? '');
+  const focusParam = legacyFocus ? firstText(legacyShipmentChild.data?.shipment_id) : directFocus;
+  const focusTabParam = searchParams.get('tab') ?? 'timeline';
   const focusedShipmentFromList = focusParam
     ? shipments.find((shipment) => shipment.id === focusParam || shipment.tracking_number === focusParam)
     : undefined;
@@ -1608,9 +1620,11 @@ export function ShipmentsModule() {
   function clearFocusedShipmentContext() {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
-    if (!params.has('focus') && !params.has('tab')) return;
+    if (!params.has('focus') && !params.has('tab') && !readLegacyResourceFocus(params, '/operate/shipments')) return;
     params.delete('focus');
     params.delete('tab');
+    params.delete('legacy_resource');
+    params.delete('legacy_focus');
     openedFocusRef.current = null;
     const nextSearch = params.toString();
     const nextUrl = nextSearch ? `/operate/shipments?${nextSearch}` : '/operate/shipments';
@@ -2771,8 +2785,14 @@ export function ShipmentsModule() {
         if (typeof window === 'undefined') return;
         const params = new URLSearchParams(window.location.search);
         const currentFocus = params.get('focus');
-        if (currentFocus !== s.id && currentFocus !== s.tracking_number) return;
-        clearFocusedShipmentContext();
+        const currentLegacyFocus = readLegacyResourceFocus(params, '/operate/shipments');
+        const matchesLegacyFocus = legacyFocus?.id && currentLegacyFocus
+          && currentLegacyFocus.id === legacyFocus.id
+          && currentLegacyFocus.resource === legacyFocus.resource
+          && s.id === legacyShipmentChild.data?.shipment_id;
+        if (currentFocus === s.id || currentFocus === s.tracking_number || matchesLegacyFocus) {
+          clearFocusedShipmentContext();
+        }
       },
       body: <ShipmentDetail shipment={s} initialTab={initialTab} />,
       footer: (
@@ -3210,6 +3230,7 @@ export function ShipmentsModule() {
         operations,
         actionLabel,
         t,
+        fmtList,
       );
       if (disabledReason) {
         pushToast(disabledReason, 'danger');

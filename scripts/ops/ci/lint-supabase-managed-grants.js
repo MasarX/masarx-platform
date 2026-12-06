@@ -148,8 +148,11 @@ function main(argv = process.argv.slice(2)) {
   if (full) {
     files = listAllActiveMigrations({ rootDir: path.join(root, 'supabase', 'migrations') });
   } else {
-    const event = index < 0 && process.env.GITHUB_EVENT_PATH
-      ? JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')) : {};
+    // The workflow's verified base can differ from the PR payload in a shallow merge checkout.
+    const eventPath = process.env.GITHUB_EVENT_PATH;
+    const workflowBase = process.env.LOCAL_GATE_BASE_SHA?.trim();
+    const event = index < 0 && !workflowBase && eventPath
+      ? JSON.parse(fs.readFileSync(eventPath, 'utf8')) : {};
     const eventBase = eventBaseSha(event);
     const baseRef = index >= 0 ? argv[index + 1] : resolveBaseRef(eventBase ? { baseArg: eventBase } : {});
     if (!baseRef) throw new Error('A proven PR/base ref is required; pass --base for a local check.');

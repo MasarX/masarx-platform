@@ -3,6 +3,7 @@ import arMessages from "../../packages/config/messages/ar.json";
 import enMessages from "../../packages/config/messages/en.json";
 import portalEn from "../../apps/portal/messages/en.json";
 import portalAr from "../../apps/portal/messages/ar.json";
+import { messagePlaceholders } from "./icu-message-arguments";
 
 describe("createUiTranslator", () => {
   it("keeps report, print-source and Portal activity keys and placeholders aligned", () => {
@@ -73,7 +74,7 @@ describe("createUiTranslator", () => {
       ["commandCatalog.filters.accessMissing", "صلاحية مفقودة"],
       ["commandCatalog.filters.accessNone", "لا تتطلب صلاحية"],
       ["commandCatalog.summary.available", "الأوامر المتاحة: 3"],
-      ["commandCatalog.summary.filtered", "عرض 3 من أصل 5 أمرًا"],
+      ["commandCatalog.summary.filtered", "عرض 3 من أصل 5 أوامر"],
       ["commandCatalog.summary.filteredEmpty", "لا تطابق أي أوامر المرشحات الحالية."],
       ["commandCatalog.summary.capabilityBlocked", "تتطلب جميع الأوامر صلاحيات غير متاحة في هذا النطاق."],
       ["commandCatalog.fields.requiredCapability", "الصلاحية المطلوبة"],
@@ -153,7 +154,7 @@ describe("createUiTranslator", () => {
       expect(t(key)).toBe(expected);
       expect(t(key)).not.toMatch(/\uFFFD|\?{2,}/);
     }
-    expect(t("searchResultsLabel", { count: 3 })).toBe("3 نتيجة");
+    expect(t("searchResultsLabel", { count: 3 })).toBe("3 نتائج");
     expect(t("collapseSectionAria", { section: "الإعدادات" })).toBe("طي قسم الإعدادات");
     expect(t("expandSectionAria", { section: "الإعدادات" })).toBe("توسيع قسم الإعدادات");
   });
@@ -256,13 +257,6 @@ function flattenMessageLeaves(
     flattenMessageLeaves(child, prefix ? `${prefix}.${key}` : key, leaves);
   }
   return leaves;
-}
-
-function messagePlaceholders(message: string): string[] {
-  return Array.from(
-    message.matchAll(/\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?=[,}])/g),
-    (match) => match[1]
-  ).sort();
 }
 
 describe("shared UI message catalog parity", () => {

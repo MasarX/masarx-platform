@@ -14,6 +14,7 @@ import { assertMobileCommandSelection, hasMobileCommandDisabledState, validateMo
   isMobileOutboxSyncBatchSuccessful, describeMobileActionReceiptStatus, formatMobileActionReceipt,
   describeMobileOutboxEntry, type MobileActionReceipt } from "./src/mobile-action-feedback";
 import { normalizeOutboxDisplay } from "@masarx/mobile-core";
+import { formatRelativeAge } from "./src/mobile-outbox-aging";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
@@ -191,6 +192,9 @@ import {
   extractSettlementSnapshot,
   extractTaskCardSnapshot,
   formatMoneyLabel,
+  formatSettlementAmount,
+  formatSettlementLabels,
+  formatSettlementState,
 } from "./src/mobile-shell-surface-helpers";
 import { buildRouteMapModel } from "./src/mobile-shell-route-map";
 import {
@@ -225,6 +229,7 @@ import {
   resolveConnectivitySnapshot,
 } from "./src/mobile-shell-connectivity";
 import { MobileV2NativeShell } from "./src/mobile-v2-preview-screen";
+import { MobileWebThemeColorHost } from "./src/mobile-web-theme-color";
 import { normalizeMobileV2Role } from "./src/mobile-v2-rpc-hooks";
 import {
   type MobileDisplayPolicy,
@@ -248,7 +253,8 @@ import {
 } from "./src/mobile-theme";
 import { ThemeProvider, useTheme, type ThemeContextValue } from "./src/mobile-theme-context";
 import { FieldOpsDrawerCloseButton } from "./src/mobile-drawer-close-button";
-import { EN_STRINGS, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
+import { EN_STRINGS, formatFieldOpsList, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
+import { isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
 import { mobileActionAccessibility, mobileSyncAccessibility } from "./src/mobile-action-accessibility";
 import { buildSignaturePdf } from "./src/mobile-signature-pdf";
 import { resolveComposerEvidence, composerRetryArgs, buildComposerEvidenceMap, normalizeSelfKycFields, validateSelfKycFields } from "./src/mobile-composer-evidence";
@@ -942,7 +948,7 @@ function resolveCommandInputFields(
     const defaultValue = coerceValueText((rawField as Record<string, unknown>).default_value);
     const allowedMethodsLabel =
       stopSnapshot?.allowedMethods.length
-        ? stopSnapshot.allowedMethods.map((method) => formatKeyLabel(method)).join(", ")
+        ? formatFieldOpsList(stopSnapshot.allowedMethods.map((method) => formatKeyLabel(method)), strings)
         : null;
 
     let resolvedLabel = label;
@@ -1258,13 +1264,15 @@ function formatConnectivitySummary(input: {
   reasons: string[];
   outboxCount: number;
   lastSyncSuccessAt: string | null;
+  locale: MobileLocaleMode;
+  timeZone: string | null | undefined;
 }): string {
   if (input.status === "online") {
     if (!input.lastSyncSuccessAt) return "Healthy connection";
     const lastSyncMs = Date.parse(input.lastSyncSuccessAt);
     if (!Number.isFinite(lastSyncMs)) return "Healthy connection";
-    const minutes = Math.max(0, Math.round((Date.now() - lastSyncMs) / 60_000));
-    return minutes <= 1 ? "Synced just now" : `Last sync ${minutes}m ago`;
+    const time = formatRelativeAge(Date.now() - lastSyncMs, input.locale, input.timeZone);
+    return getFieldOpsStrings(input.locale).shell.lastSync.replace("{time}", () => time);
   }
   if (input.status === "offline") {
     return input.outboxCount > 0
@@ -2282,7 +2290,10 @@ function MobileThemeBoot({ cacheStore, cacheReady, displayPolicy, children }: Mo
   return (
     <FieldOpsStylesContext.Provider value={styles}>
       <ThemeProvider value={themeContextValue}>
-        {children({ selectedThemeMode, themeTokens: themeContextValue.tokens, appliedTheme })}
+        {/* #1440: the one web theme-color writer: the app theme, or the V2 theme while the V2 status bar reports it. */}
+        <MobileWebThemeColorHost appThemeColor={themeContextValue.tokens.color.pageBg}>
+          {children({ selectedThemeMode, themeTokens: themeContextValue.tokens, appliedTheme })}
+        </MobileWebThemeColorHost>
       </ThemeProvider>
     </FieldOpsStylesContext.Provider>
   );
@@ -2845,6 +2856,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   );
   const effectiveOnline = connectivitySnapshot.effectiveOnline;
   const connectivityStatus = connectivitySnapshot.status;
+  const selectedLocaleMode = React.useMemo<MobileLocaleMode>(
+    () => resolveEffectiveLocale({ storedValue: localeModeQuery.data, policy: displayPolicy }),
+    [displayPolicy, localeModeQuery.data]
+  );
   const connectivitySummary = React.useMemo(
     () =>
       formatConnectivitySummary({
@@ -2852,16 +2867,14 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
         reasons: connectivitySnapshot.reasons,
         outboxCount,
         lastSyncSuccessAt,
+        locale: selectedLocaleMode,
+        timeZone: ctx.me.timezone,
       }),
-    [connectivitySnapshot.reasons, connectivityStatus, lastSyncSuccessAt, outboxCount]
+    [connectivitySnapshot.reasons, connectivityStatus, ctx.me.timezone, lastSyncSuccessAt, outboxCount, selectedLocaleMode]
   );
   const shouldShowConnectivityBanner =
     connectivityStatus === "offline" ||
     (connectivityStatus === "degraded" && mobileSyncPolicy.showDegradedBanner);
-  const selectedLocaleMode = React.useMemo<MobileLocaleMode>(
-    () => resolveEffectiveLocale({ storedValue: localeModeQuery.data, policy: displayPolicy }),
-    [displayPolicy, localeModeQuery.data]
-  );
   const selectedDirectionMode = React.useMemo<MobileDirectionMode>(
     () =>
       resolveEffectiveDirection({
@@ -6589,6 +6602,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   {isSettlementsSurface ? (
                     <SettlementSurfaceDetailExtensions
                       strings={strings}
+                      locale={selectedLocaleMode}
                       detail={detailQuery.data.detail}
                       fallbackId={selectedResourceId}
                       diagnosticsEnabled={diagnosticsEnabled}
@@ -6602,7 +6616,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                       <Text style={styles.noticeSubtext}>{completionReadbackVerified
                         ? (completionReadbackQuery.data?.kind === "financial_amount_v1" ? strings.financialTasks.accepted : strings.actionFeedback.verifiedReadback) : strings.actionFeedback.pendingReadback}</Text>
                       {completionReadbackVerified && completionReadbackQuery.data?.settlementStatus ?
-                        <Text style={styles.noticeSubtext}>{strings.financialTasks.settlementStatus}: {completionReadbackQuery.data.settlementStatus}</Text> : null}
+                        <Text style={styles.noticeSubtext}>{strings.financialTasks.settlementStatus}: {formatSettlementState(completionReadbackQuery.data.settlementStatus, strings.settlements)}</Text> : null}
                       <Pressable accessibilityRole="button"
                         onPress={() => { void completionReadbackQuery.refetch(); }}>
                         <Text>{strings.actionFeedback.refreshReadback}</Text>
@@ -6753,7 +6767,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   baseFilters={listFilters} baseSort={listSort} theme={themeTokens} strings={strings}
                   interactionLocked={drivingModeLocked} cache={cacheInitSuccess ? cacheStore : null}
                   renderPage={({ list, source, refreshing, onRefresh }) => (
-                    <ResourceListView strings={strings} list={list} source={source} displayMode="list"
+                    <ResourceListView strings={strings} locale={selectedLocaleMode} list={list} source={source} displayMode="list"
                       surfaceKind="tasks" refreshing={refreshing} onRefresh={onRefresh}
                       interactionLocked={drivingModeLocked}
                       onSelectItem={(item) => {
@@ -6783,6 +6797,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   ) : null}
                   <ResourceListView
                       strings={strings}
+                      locale={selectedLocaleMode}
                     list={isRouteSurface && displayedRouteList ? displayedRouteList : listQuery.data.list}
                     source={listQuery.data.source}
                     displayMode={resourceDisplayMode}
@@ -6930,6 +6945,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               displayPolicy={displayPolicy}
               strings={strings}
               activeDriverShift={activeDriverShift}
+              timeZone={me.timezone}
               canStartShift={Boolean(deviceId && effectiveOnline)}
               isMutatingDriverShift={isMutatingDriverShift}
               onSetDiagnostics={async (next) => {
@@ -8738,6 +8754,7 @@ function MoreScreen({
   displayPolicy,
   strings,
   activeDriverShift,
+  timeZone,
   canStartShift,
   isMutatingDriverShift,
   onSetDiagnostics,
@@ -8801,6 +8818,7 @@ function MoreScreen({
     openedAt: string | null;
     branchId: string | null;
   } | null;
+  timeZone: string | null | undefined;
   canStartShift: boolean;
   isMutatingDriverShift: boolean;
   onSetDiagnostics: (next: boolean) => Promise<void>;
@@ -8945,7 +8963,7 @@ function MoreScreen({
 
       <View style={styles.noticeCard}>
         <Text style={styles.noticeText}>{strings.more.driverShift}</Text>
-        <ShiftSummaryScreen shift={activeDriverShift}
+        <ShiftSummaryScreen shift={activeDriverShift} locale={selectedLocaleMode} timeZone={timeZone}
           activeLabel={strings.more.activeShift} inactiveLabel={strings.more.noActiveShift}
           openedLabel={strings.more.shiftOpenedAt} textStyle={styles.noticeSubtext} />
         <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
@@ -9580,19 +9598,18 @@ function routeManifestSnapshot(manifest: unknown) {
   const routeDepartureConfirmedAt = coerceValueText(routeDeparture.confirmed_at);
   const routeDepartureConfirmedBy = coerceValueText(routeDeparture.confirmed_by_user_id);
   const routeLoadScannedAt = coerceValueText(scanOut.last_load_scanned_at);
-  const unexpectedBarcodeSummary = Array.isArray(scanOut.unexpected_barcodes)
+  const unexpectedBarcodes = Array.isArray(scanOut.unexpected_barcodes)
     ? scanOut.unexpected_barcodes
         .map((value) => coerceValueText(value))
         .filter((value): value is string => Boolean(value))
         .slice(0, 3)
-        .join(", ")
-    : null;
-  return { expectedStopCount, scannedStopCount, missingStopCount, unexpectedScanCount, duplicateScanCount, isRouteDepartureReady, routeDepartureConfirmedAt, routeDepartureConfirmedBy, routeLoadScannedAt, unexpectedBarcodeSummary };
+    : [];
+  return { expectedStopCount, scannedStopCount, missingStopCount, unexpectedScanCount, duplicateScanCount, isRouteDepartureReady, routeDepartureConfirmedAt, routeDepartureConfirmedBy, routeLoadScannedAt, unexpectedBarcodes };
 }
 
 function RouteManifestReadback({ manifest, strings }: { manifest: unknown; strings: FieldOpsStrings }) {
   const styles = useFieldOpsStyles();
-  const { expectedStopCount, scannedStopCount, missingStopCount, unexpectedScanCount, duplicateScanCount, isRouteDepartureReady, routeDepartureConfirmedAt, routeDepartureConfirmedBy, routeLoadScannedAt, unexpectedBarcodeSummary } = routeManifestSnapshot(manifest);
+  const { expectedStopCount, scannedStopCount, missingStopCount, unexpectedScanCount, duplicateScanCount, isRouteDepartureReady, routeDepartureConfirmedAt, routeDepartureConfirmedBy, routeLoadScannedAt, unexpectedBarcodes } = routeManifestSnapshot(manifest);
   return (
     <>
       <Text style={styles.noticeText}>{strings.routeStopDetail.scanOutTitle}</Text>
@@ -9615,9 +9632,9 @@ function RouteManifestReadback({ manifest, strings }: { manifest: unknown; strin
               {strings.routeStopDetail.lastScan.replace("{time}", () => String(routeLoadScannedAt))}
             </Text>
           ) : null}
-          {unexpectedBarcodeSummary ? (
+          {unexpectedBarcodes.length ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              {strings.routeStopDetail.unexpectedBarcodes.replace("{barcodes}", () => String(unexpectedBarcodeSummary))}
+              {strings.routeStopDetail.unexpectedBarcodes.replace("{barcodes}", () => formatFieldOpsList(unexpectedBarcodes, strings))}
             </Text>
           ) : null}
           {routeDepartureConfirmedAt ? (
@@ -9821,7 +9838,7 @@ function RouteSurfaceDetailExtensions({
         ? String(stop.proofArtifactIds.length)
         : null;
   const allowedMethodsLabel = stop.allowedMethods.length
-    ? stop.allowedMethods.map((method) => formatKeyLabel(method)).join(", ")
+    ? formatFieldOpsList(stop.allowedMethods.map((method) => formatKeyLabel(method)), strings)
     : null;
   const showPaymentCollectionCard = Boolean(
     expectedCodLabel ||
@@ -10426,6 +10443,7 @@ function RouteSurfaceDetailExtensions({
 
 function SettlementSurfaceDetailExtensions({
   strings,
+  locale,
   detail,
   fallbackId,
   diagnosticsEnabled,
@@ -10434,6 +10452,7 @@ function SettlementSurfaceDetailExtensions({
   onSubmitCount,
 }: {
   strings: FieldOpsStrings;
+  locale: MobileLocaleMode;
   detail: Record<string, unknown>;
   fallbackId: string;
   diagnosticsEnabled: boolean;
@@ -10445,6 +10464,7 @@ function SettlementSurfaceDetailExtensions({
   }) => Promise<void>;
 }) {
   const styles = useFieldOpsStyles();
+  const copy = strings.settlements;
   const settlement = React.useMemo(
     () => extractSettlementSnapshot(detail, fallbackId),
     [detail, fallbackId]
@@ -10467,20 +10487,24 @@ function SettlementSurfaceDetailExtensions({
   const previewVariance =
     parsedIsValid && settlement.expected != null ? parsedCounted - settlement.expected : null;
 
+  const isolate = (value: string) => locale === "ar" ? isolateFieldOpsValue(value) : value;
+  const amountLabel = (value: number) => formatSettlementAmount(settlement.currency, value, locale);
+  const labels = formatSettlementLabels(settlement, copy, locale);
+
   const submitCount = React.useCallback(() => {
     if (isSubmittingCountRef.current) return;
     if (interactionLocked) {
-      Alert.alert(strings.alerts.drivingLockedTitle, "Stop moving before submitting counts.");
+      Alert.alert(strings.alerts.drivingLockedTitle, copy.drivingLockedSubmit);
       return;
     }
     if (!parsedIsValid) {
-      Alert.alert("Invalid amount", "Enter a valid counted amount.");
+      Alert.alert(copy.invalidAmountTitle, copy.invalidAmountMessage);
       return;
     }
 
     if (requiresDoubleTap && !confirmArmed) {
       setConfirmArmed(true);
-      Alert.alert("Confirm count", "Tap Submit count again to confirm.");
+      Alert.alert(copy.confirmCountTitle, copy.confirmCountMessage);
       return;
     }
 
@@ -10493,13 +10517,14 @@ function SettlementSurfaceDetailExtensions({
       })
       .catch((error) => {
         logDebugFailure("failed to queue settlement count", error);
-        Alert.alert("Queue failed", "Unable to queue settlement count.");
+        Alert.alert(copy.countQueueFailedTitle, copy.countQueueFailedMessage);
       })
       .finally(() => {
         isSubmittingCountRef.current = false;
         setIsSubmittingCount(false);
       });
   }, [strings,
+    copy,
     confirmArmed,
     interactionLocked,
     onSubmitCount,
@@ -10512,31 +10537,31 @@ function SettlementSurfaceDetailExtensions({
   return (
     <>
       <View style={[styles.noticeCard, { marginTop: 12 }]}>
-        <Text style={styles.noticeText}>Settlement summary</Text>
+        <Text style={styles.noticeText}>{copy.summaryTitle}</Text>
         <View style={styles.detailRow}>
-          <Text style={styles.detailKey}>Settlement</Text>
-          <Text style={styles.detailValue}>{settlement.title}</Text>
+          <Text style={styles.detailKey}>{copy.settlement}</Text>
+          <Text style={styles.detailValue}>{labels.title}</Text>
         </View>
         <View style={styles.detailRow}>
-          <Text style={styles.detailKey}>Status</Text>
-          <Text style={styles.detailValue}>{settlement.status}</Text>
+          <Text style={styles.detailKey}>{copy.status}</Text>
+          <Text style={styles.detailValue}>{labels.status}</Text>
         </View>
         <View style={styles.detailRow}>
-          <Text style={styles.detailKey}>Expected</Text>
+          <Text style={styles.detailKey}>{strings.codLedger.expected}</Text>
           <Text style={styles.detailValue}>
-            {settlement.expected == null ? "-" : `${settlement.currency} ${settlement.expected}`}
+            {settlement.expected == null ? "-" : amountLabel(settlement.expected)}
           </Text>
         </View>
         <View style={styles.detailRow}>
-          <Text style={styles.detailKey}>Counted</Text>
+          <Text style={styles.detailKey}>{strings.cashDrop.counted}</Text>
           <Text style={styles.detailValue}>
-            {settlement.counted == null ? "-" : `${settlement.currency} ${settlement.counted}`}
+            {settlement.counted == null ? "-" : amountLabel(settlement.counted)}
           </Text>
         </View>
         <View style={styles.detailRow}>
-          <Text style={styles.detailKey}>Variance</Text>
+          <Text style={styles.detailKey}>{strings.codLedger.variance}</Text>
           <Text style={styles.detailValue}>
-            {settlement.variance == null ? "-" : `${settlement.currency} ${settlement.variance}`}
+            {settlement.variance == null ? "-" : amountLabel(settlement.variance)}
           </Text>
         </View>
         <View style={styles.detailRow}>
@@ -10550,36 +10575,36 @@ function SettlementSurfaceDetailExtensions({
       </View>
 
       <View style={[styles.noticeCard, { marginTop: 12 }]}>
-        <Text style={styles.noticeText}>Cashier action</Text>
+        <Text style={styles.noticeText}>{copy.cashierAction}</Text>
         {interactionLocked ? (
-          <Text style={styles.noticeSubtext}>Driving lock is active. Stop moving to submit.</Text>
+          <Text style={styles.noticeSubtext}>{copy.drivingLockedNotice}</Text>
         ) : null}
         <TextInput
           value={countedText}
           onChangeText={setCountedText}
           keyboardType="decimal-pad"
-          placeholder="Enter counted amount"
+          placeholder={copy.countedPlaceholder}
           editable={!interactionLocked}
           style={[styles.input, { marginTop: 10 }]}
         />
         <Text style={[styles.noticeSubtext, { marginTop: 8 }]}>
           {previewVariance == null
-            ? "Variance preview unavailable until amount is entered."
-            : `Preview variance: ${settlement.currency} ${previewVariance}`}
+            ? copy.previewVarianceUnavailable
+            : copy.previewVariance.replace("{amount}", () => amountLabel(previewVariance))}
         </Text>
         {requiresDoubleTap ? (
           <Text style={[styles.noticeSubtext, { marginTop: 6 }]}>
-            Confirmation rule: double tap required.
-            {confirmArmed ? " Tap submit again now." : ""}
+            {confirmArmed ? copy.doubleTapArmed : copy.doubleTapRequired}
           </Text>
         ) : null}
         {diagnosticsEnabled ? (
           <Text style={[styles.mono, { textAlign: "left", marginTop: 8 }]}>
-            settlement_id:{settlement.id}
+            {copy.diagnosticId.replace("{id}", () => isolate(settlement.id))}
           </Text>
         ) : null}
         <View style={[styles.screenActionsRow, { marginTop: 10 }]}>
           <Pressable
+            accessibilityRole="button"
             onPress={submitCount}
             disabled={interactionLocked || isSubmittingCount}
             style={({ pressed }) => [
@@ -10589,7 +10614,7 @@ function SettlementSurfaceDetailExtensions({
             ]}
           >
             <Text style={styles.actionButtonText}>
-              {isSubmittingCount ? "Submitting..." : "Submit count"}
+              {isSubmittingCount ? copy.submittingCount : copy.submitCount}
             </Text>
           </Pressable>
         </View>
@@ -10600,6 +10625,7 @@ function SettlementSurfaceDetailExtensions({
 
 function ResourceListView({
   strings,
+  locale,
   list,
   source,
   displayMode,
@@ -10611,6 +10637,7 @@ function ResourceListView({
   onSelectItem,
 }: {
   strings: FieldOpsStrings;
+  locale: MobileLocaleMode;
   list: UiResourceList;
   source: "network" | "cache";
   displayMode?: "list" | "orders_map";
@@ -10899,28 +10926,26 @@ function ResourceListView({
             if (surfaceKind === "settlements") {
               const fallbackId = pickResourceId(item, list.keys) ?? `settlement-${index + 1}`;
               const settlement = extractSettlementSnapshot(item, fallbackId);
-              const statusBadge = settlement.status || "open";
-              const expectedBadge =
-                settlement.expected == null
-                  ? "Expected -"
-                  : `Expected ${settlement.currency} ${settlement.expected}`;
-              const countedBadge =
-                settlement.counted == null
-                  ? "Needs count"
-                  : `Counted ${settlement.currency} ${settlement.counted}`;
+              const labels = formatSettlementLabels(settlement, strings.settlements, locale);
+              const { currency, expected, counted } = settlement;
+              const expectedBadge = strings.settlements.expectedBadge.replace("{amount}", () =>
+                expected == null ? "-" : formatSettlementAmount(currency, expected, locale));
+              const countedBadge = counted == null
+                ? strings.settlements.needsCount
+                : strings.settlements.countedBadge.replace("{amount}", () => formatSettlementAmount(currency, counted, locale));
 
               return (
                 <Pressable
                   onPress={() => openItem(item)}
                   style={({ pressed }) => [styles.card, pressed && styles.navItemPressed]}
                 >
-                  <Text style={styles.cardTitle}>{settlement.title}</Text>
+                  <Text style={styles.cardTitle}>{labels.title}</Text>
                   <Text style={styles.cardSubtitle}>{settlement.id}</Text>
                   <Text style={styles.cardSubtitle}>{strings.settlements.windowStart}: {settlement.windowStartAt ?? "-"}</Text>
                   <Text style={styles.cardSubtitle}>{strings.settlements.windowEnd}: {settlement.windowEndAt ?? "-"}</Text>
                   <View style={styles.cardChips}>
                     <View style={styles.chip}>
-                      <Text style={styles.chipText}>{statusBadge}</Text>
+                      <Text style={styles.chipText}>{labels.status}</Text>
                     </View>
                     <View style={styles.chip}>
                       <Text style={styles.chipText}>{expectedBadge}</Text>

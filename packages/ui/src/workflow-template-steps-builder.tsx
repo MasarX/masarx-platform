@@ -6,7 +6,7 @@ import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { UiReadReorder } from "@masarx/api";
 import { createUiClient } from "@masarx/api";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, formatUiList, formatUiNumber } from "./i18n";
 import { Badge } from "./badge";
 import { Button } from "./button";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
@@ -35,7 +35,7 @@ import {
 import { Select } from "./select";
 import { Textarea } from "./textarea";
 import { moveItem } from "./table/list-utils";
-import { cn, formatUiError, normalizeLower, stableStringify } from "./utils";
+import { cn, formatUiError, isolateForLocale, normalizeLower, stableStringify } from "./utils";
 import { useToast } from "./use-toast";
 import { formatIdValue } from "./resource-utils";
 import { labelFromKey } from "./resource-query";
@@ -1214,7 +1214,7 @@ export function WorkflowTemplateStepsBuilder({
       if (resolution.status === "ambiguous") {
         return {
           hint: t("steps.builder.editor.routing.hints.nextOperationMultiple", {
-            indexes: resolution.indexes.map((index) => String(index + 1)).join(", "),
+            indexes: formatUiList(resolution.indexes.map((index) => formatUiNumber(index + 1))),
           }),
           tone: "warning" as const,
         };
@@ -3356,9 +3356,8 @@ export function WorkflowTemplateStepsBuilder({
                             data-testid={stepEditorRoutingNextOperationHintTestId}
                           >
                             {t("steps.builder.editor.routing.hints.nextOperationMultiple", {
-                              indexes: routingNextOperationTargets.matched
-                                .map((match) => match.index + 1)
-                                .join(", "),
+                              indexes: formatUiList(routingNextOperationTargets.matched
+                                .map((match) => formatUiNumber(match.index + 1))),
                             })}
                           </div>
                         ) : (
@@ -3966,7 +3965,7 @@ export function WorkflowTemplateStepsBuilder({
 
             {webhookTriggersDeniedReason ? (
               <p className="mt-4 text-sm text-ui-muted">
-                {t("triggers.webhooks.denied", { capability: webhookTriggersDeniedReason })}
+                {t("triggers.webhooks.denied", { capability: isolateForLocale(webhookTriggersDeniedReason) })}
               </p>
             ) : webhookTriggersError ? (
               <div className="mt-4 space-y-2 rounded-xl border border-ui-border bg-ui-paper/60 p-3 text-sm text-ui-muted">
@@ -5302,7 +5301,7 @@ export function WorkflowTemplateStepsBuilder({
                               tone="warning"
                               className="px-2 py-0.5 text-xs"
                             >
-                              {t("overlaps.badge", { count: String(resolvedOverlapCount) })}
+                              {t("overlaps.badge", { count: resolvedOverlapCount })}
                             </Badge>
                           </a>
                         ) : (
@@ -5310,7 +5309,7 @@ export function WorkflowTemplateStepsBuilder({
                             tone="warning"
                             className="px-2 py-0.5 text-xs"
                           >
-                            {t("overlaps.badge", { count: String(resolvedOverlapCount) })}
+                            {t("overlaps.badge", { count: resolvedOverlapCount })}
                           </Badge>
                         )
                       ) : null}

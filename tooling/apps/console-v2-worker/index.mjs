@@ -1,6 +1,6 @@
 import securityHeaders from '../../../apps/shared/security-headers.js';
 
-const { buildSecurityHeaders } = securityHeaders;
+const { buildFieldopsSecurityHeaders, buildSecurityHeaders } = securityHeaders;
 
 export default {
   async fetch(request, env) {
@@ -8,6 +8,24 @@ export default {
     if (url.origin !== env.DEV_ORIGIN) return new Response(null, { status: 404 });
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
+    }
+
+    const fieldops = env.FIELDOPS_BASE_PATH;
+    if (fieldops && url.pathname === fieldops) {
+      return new Response(null, { status: 307, headers: { Location: `${fieldops}/${url.search}` } });
+    }
+    if (fieldops && url.pathname.startsWith(`${fieldops}/`)) {
+      if (url.pathname === `${fieldops}/`) url.pathname += 'index.html';
+      const asset = await env.ASSETS.fetch(new Request(url, { method: request.method }));
+      const response = new Response(asset.body, asset);
+      for (const { key, value } of buildFieldopsSecurityHeaders({
+        supabaseUrl: env.SUPABASE_URL,
+        trustedExternalDataOrigins: env.TRUSTED_EXTERNAL_DATA_ORIGINS,
+        mapTileOrigins: env.MAP_TILE_ORIGINS,
+      })) {
+        response.headers.set(key, value);
+      }
+      return response;
     }
 
     // Keep SPA fallback to documents so missing scripts and deploy markers return 404.

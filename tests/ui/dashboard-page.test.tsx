@@ -186,7 +186,7 @@ describe("DashboardPage", () => {
     );
     expect(screen.getAllByText("12 records").length).toBeGreaterThan(0);
     expect(screen.getAllByText("3 records").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("1/1 commands").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("1/1 command").length).toBeGreaterThan(0);
     expect(
       screen.getByRole("link", { name: "Open lane: Shipment queue" }),
     ).toHaveAttribute("href", "/console/resources/shipments");
@@ -397,7 +397,7 @@ describe("DashboardPage", () => {
     expect(screen.getAllByRole("link", { name: "Start request" })).toHaveLength(
       5,
     );
-    expect(screen.getAllByText("1/1 commands")).toHaveLength(1);
+    expect(screen.getAllByText("1/1 command")).toHaveLength(1);
     expect(
       screen.getByRole("link", { name: "Open commands: Shipment queue" }),
     ).toHaveAttribute(
@@ -700,7 +700,7 @@ describe("DashboardPage", () => {
     expect(
       screen.queryByText("0 restricted for this session."),
     ).not.toBeInTheDocument();
-    expect(screen.queryByText("1/1 commands")).not.toBeInTheDocument();
+    expect(screen.queryByText("1/1 command")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("link", { name: "Open commands" }),
     ).not.toBeInTheDocument();
@@ -1014,7 +1014,7 @@ describe("DashboardPage", () => {
     expect(
       screen.queryByRole("link", { name: "Open lane" }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByText("0/1 commands")).not.toBeInTheDocument();
+    expect(screen.queryByText("0/1 command")).not.toBeInTheDocument();
     expect(screen.queryByText("0/0 commands")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("link", { name: "Open commands" }),

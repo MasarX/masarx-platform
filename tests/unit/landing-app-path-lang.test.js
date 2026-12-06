@@ -51,19 +51,6 @@ const LANDING_CONTACT_ENDPOINT_MOCK = "/__landing-contact";
 describe('landing app language routing', () => {
 
 
-  test('hides only duplicate marquee cards from assistive technology', async () => {
-    const fetchMock = jest.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify({
-      ok: true, clients: ['A', 'B', 'C'].map((name) => ({ name, logo_url: null })),
-    }) });
-    loadLandingApp({ url: 'http://localhost/?motion=on', runtime: { clientsEndpoint: '/clients' },
-      fetchImpl: fetchMock, extraHtml: '<div data-clients-row></div>' });
-    await waitFor(() => expect(document.querySelectorAll('.client-ref')).toHaveLength(6));
-    const cards = [...document.querySelectorAll('.client-ref')];
-    expect(cards).toHaveLength(6);
-    expect(cards.slice(0, 3).every((card) => !card.hasAttribute('aria-hidden'))).toBe(true);
-    expect(cards.slice(3).every((card) => card.getAttribute('aria-hidden') === 'true')).toBe(true);
-  });
-
   test.each(['contact', 'tenant'])('shows bounded timeout feedback for %s without resetting identity', async (action) => {
     const fetchMock = jest.fn().mockRejectedValue(Object.assign(new Error('timeout'), { name: 'AbortError' }));
     loadLandingApp({ url: 'http://localhost/', runtime: { contactEndpoint: '/contact', tenantSignupEndpoint: '/tenant' },
@@ -330,6 +317,7 @@ describe('landing app language routing', () => {
     try {
       loadLandingApp({
         url: 'http://localhost/drivers/apply?motion=off',
+        runtime: { driverSignupEndpoint: '/driver' },
         extraHtml: '<section id="drivers"><form data-driver-form>'
           + '<input name="full_name"><input name="email" type="email"></form></section>',
         beforeLoad() {
@@ -932,23 +920,6 @@ describe('landing app language routing', () => {
     expect(replace.mock.calls[0][0]).toBe('/landing/?utm_source=test');
   });
 
-  test('replaces broken client logos with an accessible fallback label', () => {
-    loadLandingApp({
-      url: 'http://localhost/',
-      htmlLang: 'en',
-      extraHtml: '<img class="client-logo" data-fallback="MasarX" alt="MasarX logo" src="/missing-logo.png" />',
-    });
-
-    const logo = document.querySelector('img.client-logo');
-    expect(logo).not.toBeNull();
-    logo.dispatchEvent(new Event('error'));
-
-    const fallback = document.querySelector('.client-logo-fallback');
-    expect(fallback).not.toBeNull();
-    expect(fallback.textContent).toBe('MasarX');
-    expect(fallback.getAttribute('aria-label')).toBe('MasarX logo');
-  });
-
   test('localizes monthly volume select options', () => {
     loadLandingApp({
       url: 'http://localhost/ar/',
@@ -957,34 +928,6 @@ describe('landing app language routing', () => {
     });
 
     expect(document.querySelector('option').textContent).toBe('اختر حجم الشحنات الشهري');
-  });
-
-  test('loads dynamic client references and falls back to name when logo is missing', async () => {
-    const fetchMock = jest.fn().mockResolvedValue({
-      ok: true,
-      text: async () => JSON.stringify({
-        ok: true,
-        clients: [
-          { name: 'MasarX', logo_url: 'https://cdn.example/masarx.svg' },
-          { name: 'No Logo Client', logo_url: null },
-        ],
-      }),
-    });
-
-    loadLandingApp({
-      url: 'http://localhost/',
-      htmlLang: 'en',
-      runtime: { clientsEndpoint: '/api/clients' },
-      fetchImpl: fetchMock,
-      extraHtml: '<div data-clients-row></div>',
-    });
-
-    await waitFor(() => expect(document.querySelectorAll('.client-ref')).toHaveLength(2));
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(document.querySelectorAll('.client-ref').length).toBe(2);
-    expect(document.querySelector('img.client-logo')?.getAttribute('src')).toBe('https://cdn.example/masarx.svg');
-    expect(document.querySelector('.client-logo-fallback')?.textContent).toBe('No Logo Client');
   });
 
   test('contact form blocks submit when runtime endpoint is unset', async () => {
@@ -1183,26 +1126,6 @@ describe('landing app language routing', () => {
     expect(link.style.display).not.toBe('none');
   });
 
-  test.each([
-    ['/contact?campaign=one#contact', '', 'en', '/contact/clients?locale=en'],
-    ['/contact/#contact', '', 'ar', '/contact/clients?locale=ar'],
-    ['/contact?campaign=one', '/feed?campaign=two#clients', 'en', '/feed?campaign=two&locale=en'],
-    ['/contact', '/feed?locale=ar', 'en', '/feed?locale=ar'],
-  ])('joins derived feed paths before query/fragment without rewriting explicit feeds (%s, %s, %s)',
-    (contactEndpoint, clientsEndpoint, lang, expected) => {
-      const fetchMock = jest.fn().mockResolvedValue({
-        ok: true,
-        text: async () => JSON.stringify({ ok: true, clients: [] }),
-      });
-      loadLandingApp({
-        url: `http://localhost/${lang === 'ar' ? 'ar/' : ''}`,
-        runtime: { contactEndpoint, clientsEndpoint },
-        fetchImpl: fetchMock,
-        extraHtml: '<div data-clients-row></div>',
-      });
-      expect(fetchMock.mock.calls[0][0]).toBe(expected);
-    });
-
   test.each(['en', 'ar'])('renders only the public reviewer note as text and clears stale results (%s)', async (lang) => {
     let resolveNext;
     const note = '<img src=x onerror="alert(1)"> Please renew your license.';
@@ -1330,6 +1253,7 @@ describe('landing app language routing', () => {
       });
       loadLandingApp({
         url: 'http://localhost/track/',
+        runtime: { trackingEndpoint: '/tracking' },
         extraHtml: '<header class="header"></header><main data-public-tracking-page>'
           + '<section data-track-stage="lookup"><form data-track-lookup-form>'
           + '<input name="reference" value="REF"></form></section>'

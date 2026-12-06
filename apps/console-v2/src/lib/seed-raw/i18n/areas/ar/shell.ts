@@ -5,6 +5,7 @@ import type English from '../en/shell';
 const messages: CatalogShape<typeof English> = {
   shell: {
     close: 'إغلاق',
+    expired: 'انتهى {time}',
     notifications: 'الإشعارات',
     unknown: 'غير معروف',
     unknownError: 'خطأ غير معروف',
@@ -30,12 +31,6 @@ const messages: CatalogShape<typeof English> = {
       cozyLabel: 'واسعة',
       inherit: 'موروثة (عامة)',
       inheritShort: 'موروثة',
-    },
-    time: {
-      justNow: 'الآن',
-      minutesAgo: 'قبل {n} دقيقة',
-      hoursAgo: 'قبل {n} ساعة',
-      daysAgo: 'قبل {n} يوم',
     },
     topbar: {
       navigation: 'التنقل',
@@ -66,7 +61,6 @@ const messages: CatalogShape<typeof English> = {
       exceptions: '{ndr} تعذّر تسليم · {atRisk} معرّضة للخطر',
       outboxTitle: 'صندوق الصادر / حالة المزامنة',
       outbox: '{queued} في الانتظار · آخر مزامنة {synced}',
-      seconds: '{n} ث',
       runsTitle: 'تشغيلات سير العمل في الخلفية · انقر لفتح السجل',
       runs: '{n} تشغيل',
       evidenceTitle: 'أحدث دليل قرار · انقر للتوسيع',
@@ -87,7 +81,6 @@ const messages: CatalogShape<typeof English> = {
       decision: 'قرار',
       refreshed: 'تم التحديث',
       telemetryToast: 'قياسات المزوّد · {state} · آخر قراءة {since}',
-      secondsAgo: 'قبل {n} ث',
       notReceived: 'لم تُستلم',
       tenantFallback: 'المستأجر',
     },
@@ -135,6 +128,10 @@ const messages: CatalogShape<typeof English> = {
       unpin: 'إلغاء تثبيت الشريط الجانبي',
       pin: 'تثبيت الشريط الجانبي مفتوحًا',
       pinTitle: 'تثبيت (⌘\\)',
+    },
+    shortcuts: {
+      toggleNav: 'تثبيت الشريط الجانبي أو إلغاء تثبيته',
+      help: 'عرض اختصارات لوحة المفاتيح',
     },
     drawer: {
       newTab: 'فتح في علامة تبويب جديدة',
@@ -200,10 +197,7 @@ const messages: CatalogShape<typeof English> = {
       unknownModel: 'طراز غير معروف',
       neverSeen: 'لم يظهر قط',
       seenUnknown: 'آخر ظهور غير معروف',
-      seenJustNow: 'ظهر الآن',
-      seenMinutes: 'ظهر قبل {n} دقيقة',
-      seenHours: 'ظهر قبل {n} ساعة',
-      seenDays: 'ظهر قبل {n} يوم',
+      seen: 'ظهر {time}',
       revokedUnknown: 'وقت الإلغاء غير متاح',
       revokedAt: 'أُلغي {time}',
       title: 'أجهزة المستخدم',
@@ -275,6 +269,12 @@ const messages: CatalogShape<typeof English> = {
       policySource: 'مصدر السياسة: مسجّل',
       policySet: 'مجموعة السياسات: السياسة المطبّقة',
       policyRevision: 'مراجعة السياسة: مسجّلة',
+    },
+    // Scope ladder values (LadderViz): a list value, an object summary and a scope with no row.
+    ladder: {
+      inherit: 'موروث',
+      none: 'لا شيء',
+      policyFields: 'حقول السياسة: {count}',
     },
     table: {
       section: {

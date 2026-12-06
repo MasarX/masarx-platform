@@ -35,10 +35,13 @@
 }
 
 html[lang="ar"] { --font-sans: var(--font-sans-ar); }
+/* Never track Arabic text (DESIGN.md section 9): joined letters pull apart. Overrides every Latin letter-spacing. */
+:lang(ar) { letter-spacing: normal !important; }
 
 html {
   --bg: rgb(var(--ui-paper));
   --text: rgb(var(--ui-ink));
+  --focus-ring: rgb(var(--ui-accent));
 }
 
 html[data-variant="ai"] {
@@ -294,7 +297,7 @@ html[data-theme="dark"] .brand-mark { filter: brightness(0) invert(1); }
 .btn:hover { text-decoration: none; }
 html[data-motion="on"] .btn:hover { transform: translateY(-1px); }
 html[data-motion="on"] .btn:active { transform: translateY(0); }
-.btn:focus-visible { outline: 3px solid color-mix(in srgb, var(--brand) 55%, transparent); outline-offset: 3px; }
+.btn:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
 .btn:disabled {
   cursor: not-allowed;
   opacity: 0.58;
@@ -394,6 +397,14 @@ html.js[data-motion="on"] .reveal {
   transition: opacity 600ms var(--ease), transform 600ms var(--ease);
 }
 html.js[data-motion="on"] .reveal.is-inview { opacity: 1; transform: translateY(0); }
+/* Keyboard focus inside a reveal section shows it at once, with no fade (WCAG 2.4.7 / 2.4.11, #1888). */
+html.js[data-motion="on"] .reveal:focus-within,
+html.js[data-motion="on"] .reveal.is-focus-revealed {
+  opacity: 1;
+  transform: none;
+  transition: none;
+  animation: none;
+}
 
 /* --- Hero --- */
 .hero {
@@ -427,7 +438,7 @@ html.js[data-motion="on"] .reveal.is-inview { opacity: 1; transform: translateY(
   background: linear-gradient(135deg, var(--brand), var(--accent-2));
   opacity: 0.9;
 }
-html[lang="ar"] .eyebrow { letter-spacing: 0.02em; text-transform: none; }
+html[lang="ar"] .eyebrow { text-transform: none; }
 
 .hero h1 {
   margin: 0;
@@ -514,6 +525,13 @@ html.js[data-motion="on"] .hero.is-inview .badge:nth-child(1) { animation-delay:
 html.js[data-motion="on"] .hero.is-inview .badge:nth-child(2) { animation-delay: 170ms; }
 html.js[data-motion="on"] .hero.is-inview .badge:nth-child(3) { animation-delay: 230ms; }
 html.js[data-motion="on"] .hero.is-inview .badge:nth-child(4) { animation-delay: 290ms; }
+html.js[data-motion="on"] .hero.is-inview .hero-ctas a:focus,
+html.js[data-motion="on"] .hero.is-inview .hero-ctas a:focus-visible {
+  opacity: 1;
+  transform: none;
+  transition: none;
+  animation: none;
+}
 
 /* Hero visual card entrance */
 html.js[data-motion="on"] .hero.is-inview .hero-visual {
@@ -700,6 +718,15 @@ html.js[data-motion="on"] .compare-card.is-card-visible {
   animation: rise 560ms var(--ease) both;
   animation-delay: calc(var(--card-i, 0) * 120ms);
 }
+html.js[data-motion="on"] .compare .compare-card:focus-within,
+html.js[data-motion="on"] .compare .compare-card.is-focus-revealed,
+html.js[data-motion="on"] .reveal:focus-within .compare-card,
+html.js[data-motion="on"] .reveal.is-focus-revealed .compare-card {
+  opacity: 1;
+  transform: none;
+  transition: none;
+  animation: none;
+}
 
 /* X-mark icon for "old way" list */
 .x-mark {
@@ -723,50 +750,6 @@ html.js[data-motion="on"] .compare-card.is-card-visible {
 }
 .x-mark::before { transform: rotate(45deg); }
 .x-mark::after { transform: rotate(-45deg); }
-
-/* --- Logos / Clients --- */
-.logos-row {
-  margin-top: 14px;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 12px;
-  align-items: stretch;
-}
-.client-ref {
-  min-height: 84px;
-  border-radius: 16px;
-  border: 1px solid var(--border);
-  background: var(--surface-strong);
-  padding: 16px 14px;
-  box-shadow: var(--shadow-sm);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.client-ref .client-logo {
-  width: auto;
-  max-width: 100%;
-  height: 34px;
-  object-fit: contain;
-}
-.client-ref .client-logo-fallback {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  min-height: 40px;
-  font-size: 16px;
-  font-weight: 900;
-  letter-spacing: -0.01em;
-  color: var(--text);
-}
-.logo-pill { display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--tint-1); color: var(--muted); font-size: 13px; font-weight: 800; }
-.logos-state {
-  grid-column: 1 / -1;
-  justify-self: center;
-  min-height: 42px;
-  padding-inline: 16px;
-}
 
 /* --- How It Works (3-step horizontal) --- */
 .steps-three {
@@ -829,6 +812,15 @@ html.js[data-motion="on"] .steps-three .step-card {
 html.js[data-motion="on"] .step-card.is-step-visible {
   animation: rise 560ms var(--ease) both;
   animation-delay: calc(var(--step-i, 0) * 150ms);
+}
+html.js[data-motion="on"] .steps-three .step-card:focus-within,
+html.js[data-motion="on"] .steps-three .step-card.is-focus-revealed,
+html.js[data-motion="on"] .reveal:focus-within .step-card,
+html.js[data-motion="on"] .reveal.is-focus-revealed .step-card {
+  opacity: 1;
+  transform: none;
+  transition: none;
+  animation: none;
 }
 
 /* --- Capability Progressive Disclosure Cards --- */
@@ -897,6 +889,15 @@ html.js[data-motion="on"] .cap-card.is-card-visible {
   animation: rise 560ms var(--ease) both;
   animation-delay: calc(var(--cap-i, 0) * 80ms);
 }
+html.js[data-motion="on"] .cap-grid .cap-card:focus-within,
+html.js[data-motion="on"] .cap-grid .cap-card.is-focus-revealed,
+html.js[data-motion="on"] .reveal:focus-within .cap-card,
+html.js[data-motion="on"] .reveal.is-focus-revealed .cap-card {
+  opacity: 1;
+  transform: none;
+  transition: none;
+  animation: none;
+}
 
 /* --- Grids --- */
 .grid-2 { margin-top: 22px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
@@ -909,6 +910,15 @@ html.js[data-motion="on"] .section.reveal .grid-2 .card {
 html.js[data-motion="on"] .card.is-card-visible {
   animation: rise 560ms var(--ease) both;
   animation-delay: calc(var(--card-i, 0) * 90ms);
+}
+html.js[data-motion="on"] .section.reveal .grid-2 .card:focus-within,
+html.js[data-motion="on"] .section.reveal .grid-2 .card.is-focus-revealed,
+html.js[data-motion="on"] .section.reveal:focus-within .grid-2 .card,
+html.js[data-motion="on"] .section.reveal.is-focus-revealed .grid-2 .card {
+  opacity: 1;
+  transform: none;
+  transition: none;
+  animation: none;
 }
 
 /* --- Lists --- */
@@ -995,11 +1005,14 @@ select:disabled {
 }
 textarea { min-height: 98px; resize: vertical; }
 
-/* Form focus glow (indigo) */
+/* High-contrast form focus indicator (WCAG 1.4.11 >= 3:1 in light and dark, #1959). */
 input:focus, textarea:focus, select:focus {
-  border-color: color-mix(in srgb, var(--brand) 55%, var(--border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 12%, transparent);
-  outline: none;
+  border-color: var(--focus-ring);
+}
+input:focus-visible, textarea:focus-visible, select:focus-visible {
+  border-color: var(--focus-ring);
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 input:user-valid:not(:placeholder-shown) {
   border-color: color-mix(in srgb, var(--accent-2) 50%, var(--border));
@@ -1134,33 +1147,10 @@ html.js[data-motion="on"] .step-connector::after {
 html.js[data-motion="on"] .step-connector.is-connector-drawn::after {
   background-size: 100% 100%;
 }
-
-/* --- Infinite logo marquee (C6) --- */
-.logos-marquee {
-  overflow: hidden;
-  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
-  margin-top: 14px;
-}
-.logos-track {
-  display: flex;
-  gap: 12px;
-  width: max-content;
-}
-html[data-motion="on"] .logos-track {
-  animation: marquee var(--marquee-dur, 30s) linear infinite;
-}
-html[dir="rtl"][data-motion="on"] .logos-track {
-  animation-name: marquee-rtl;
-}
-.logos-marquee:hover .logos-track { animation-play-state: paused; }
-@keyframes marquee {
-  0% { transform: translateX(0); }
-  100% { transform: translateX(-50%); }
-}
-@keyframes marquee-rtl {
-  0% { transform: translateX(0); }
-  100% { transform: translateX(50%); }
+html.js[data-motion="on"] .reveal:focus-within .step-connector::after,
+html.js[data-motion="on"] .reveal.is-focus-revealed .step-connector::after {
+  background-size: 100% 100%;
+  transition: none;
 }
 
 /* --- Typewriter lifecycle replay (C7) --- */
@@ -1336,8 +1326,6 @@ html[data-motion="off"], html[data-motion="off"] *, html[data-motion="off"] *::b
   .badge-row .badge:nth-child(n+3) { display: none; }
   .proof-grid { grid-template-columns: 1fr 1fr; gap: 16px; }
   .footer-bottom { flex-direction: column; gap: 4px; }
-  .client-ref { min-height: 72px; padding: 14px 12px; border-radius: 14px; }
-  .client-ref .client-logo { height: 28px; }
 }
 
 .track-hero {
@@ -1603,7 +1591,7 @@ html[data-motion="off"], html[data-motion="off"] *, html[data-motion="off"] *::b
 }
 
 .track-map-picker:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--brand) 55%, transparent);
+  outline: 3px solid var(--focus-ring);
   outline-offset: 4px;
 }
 
@@ -1777,7 +1765,7 @@ html[data-motion="on"] .track-map-confirm:hover:not(:disabled) {
 }
 
 .track-map-confirm:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--btn-primary-text) 78%, transparent);
+  outline: 3px solid var(--focus-ring);
   outline-offset: 3px;
 }
 
@@ -1822,7 +1810,7 @@ html[data-motion="on"] .track-map-toggle:hover {
 }
 
 .track-map-toggle:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--btn-primary-text) 78%, transparent);
+  outline: 3px solid var(--focus-ring);
   outline-offset: 3px;
 }
 
@@ -2229,7 +2217,7 @@ button.pod-thumb {
 }
 
 .pod-thumb:focus-visible .pod-tile {
-  outline: 3px solid color-mix(in srgb, var(--brand) 55%, transparent);
+  outline: 3px solid var(--focus-ring);
   outline-offset: 3px;
 }
 
@@ -2392,7 +2380,7 @@ button.pod-thumb {
 }
 
 .choice:has(input:focus-visible) {
-  outline: 3px solid var(--brand);
+  outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -2402,20 +2390,12 @@ button.pod-thumb {
 
 /* Tracking stage headings take script focus when a stage change hides the focused control (#1274). */
 [data-track-stage] h2[tabindex="-1"]:focus-visible {
-  outline: 3px solid var(--brand);
+  outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
-}
-
-[data-theme="dark"] [data-track-stage] h2[tabindex="-1"]:focus-visible {
-  outline-color: var(--accent);
 }
 
 [data-theme="dark"] .choice:has(input:checked) {
   border-color: var(--accent);
-}
-
-[data-theme="dark"] .choice:has(input:focus-visible) {
-  outline-color: var(--accent);
 }
 
 .track-option-detail {

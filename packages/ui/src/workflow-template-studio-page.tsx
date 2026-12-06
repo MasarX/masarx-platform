@@ -2,7 +2,7 @@ import "server-only";
 
 import { createUiServerClient } from "@masarx/api/server";
 import type { UiReadRegistry, UiResourceList } from "@masarx/api";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, resolveUiTimeZone } from "./i18n";
 import { PageHeader } from "./page-header";
 import { HashTabs } from "./hash-tabs";
 import { ResourceDetail } from "./resource-detail";
@@ -14,7 +14,7 @@ import { WorkflowTemplateStepsBuilder } from "./workflow-template-steps-builder"
 import { WorkflowScheduleTriggersPanel } from "./workflow-schedule-triggers-panel";
 import { WorkflowRunTriggersPanel } from "./workflow-run-triggers-panel";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
-import { formatUiError } from "./utils";
+import { formatUiError, isolateForLocale } from "./utils";
 import { resolvePaginationSettings } from "./pagination-utils";
 import { resolveColumns } from "./resource-page-utils";
 import { listAllResources } from "./resource-list-utils";
@@ -141,6 +141,7 @@ export async function WorkflowTemplateStudioPage({
 
   let registry: UiReadRegistry | null = null;
   let userCapabilities: string[] | null = null;
+  let timeZone = resolveUiTimeZone(null);
   let detail: Record<string, unknown> | null = null;
   let detailError: string | null = null;
   let stepsList: UiResourceList | null = null;
@@ -183,6 +184,7 @@ export async function WorkflowTemplateStudioPage({
   try {
     const me = await ui.me();
     userCapabilities = Array.isArray(me?.capabilities) ? me.capabilities : null;
+    timeZone = resolveUiTimeZone(me);
   } catch (_error) {
     userCapabilities = null;
   }
@@ -628,6 +630,7 @@ export async function WorkflowTemplateStudioPage({
                       idKey="id"
                       baseHref={stepsHref ?? ""}
                       appBasePath={appBasePath}
+                      timeZone={timeZone}
                       emptyMessage={t("steps.empty")}
                       reorder={null}
                       capabilities={userCapabilities}
@@ -718,6 +721,7 @@ export async function WorkflowTemplateStudioPage({
                   idKey="id"
                   baseHref={runsHref ?? ""}
                   appBasePath={appBasePath}
+                  timeZone={timeZone}
                   emptyMessage={t("runs.empty")}
                   capabilities={userCapabilities}
                   capabilityWrite={runsResource?.capability_write ?? null}
@@ -851,7 +855,7 @@ export async function WorkflowTemplateStudioPage({
                     {webhookTriggersDeniedReason ? (
                       <div className="mt-4 rounded-xl border border-ui-border bg-ui-paper/60 p-3 text-xs text-ui-muted">
                         {t("triggers.webhooks.denied", {
-                          capability: webhookTriggersDeniedReason,
+                          capability: isolateForLocale(webhookTriggersDeniedReason),
                         })}
                       </div>
                     ) : webhookTriggersError ? (
@@ -958,7 +962,7 @@ export async function WorkflowTemplateStudioPage({
           <div className="space-y-3">
             <div className="space-y-1 text-xs text-ui-muted">
               <div>
-                {t("overlaps.badge", { count: String(overlapsCount) })}
+                {t("overlaps.badge", { count: overlapsCount })}
               </div>
               {detail?.steps_checksum ? (
                 <div>{t("overlaps.source", { value: String(detail.steps_checksum) })}</div>

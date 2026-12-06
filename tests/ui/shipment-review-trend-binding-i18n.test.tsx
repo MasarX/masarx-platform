@@ -109,7 +109,7 @@ describe("Customer shipment change review form text", () => {
       fill(text.readbackStatus, { value: "created" }),
       fill(text.readbackDelivery, { value: "2026-12-03" }),
       fill(text.readbackCase, { value: "case-1" }),
-    ].join("; ");
+    ].join(locale === "ar" ? "، و" : ", ");
     expect(await screen.findByTestId("review-success")).toHaveTextContent(
       fill(text.readbackMessage, { message: text.outcomeApplied, facts }),
     );

@@ -6,7 +6,10 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(12);
 
-DO $$
+CREATE FUNCTION pg_temp.run_checks()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
@@ -60,7 +63,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
-  PERFORM is(
+  RETURN NEXT is(
     COALESCE((
       SELECT value->>'relation'
       FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
@@ -71,7 +74,7 @@ BEGIN
     'schema_registry reads through scoped catalog projection'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     COALESCE((
       SELECT value#>>'{scope_columns,client}'
       FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
@@ -82,7 +85,7 @@ BEGIN
     'schema_registry declares client scope column'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     COALESCE((
       SELECT value->>'write_relation'
       FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
@@ -93,7 +96,7 @@ BEGIN
     'schema_registry writes through canonical schema table'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     COALESCE((
       SELECT value#>>'{scope_columns,sender}'
       FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
@@ -113,12 +116,12 @@ BEGIN
     NULL
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     jsonb_typeof(v_result->'items') = 'array' AND jsonb_array_length(v_result->'items') >= 1,
     'schema_registry has workflow_step_start_workflow_metadata v1 active'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     COALESCE((
       SELECT
         schema->'x-masarx'->>'extends' = 'workflow_template_step_metadata'
@@ -139,7 +142,7 @@ BEGIN
     NULL
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     jsonb_typeof(v_result->'items') = 'array' AND jsonb_array_length(v_result->'items') >= 1,
     'schema_registry has workflow_step_wait_workflow_metadata v1 active'
   );
@@ -153,12 +156,12 @@ BEGIN
     NULL
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     jsonb_typeof(v_result->'items') = 'array' AND jsonb_array_length(v_result->'items') = 1,
     'operation_handlers returns start_workflow'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (v_result->'items'->0->>'config_schema_category'),
     'workflow_step_start_workflow_metadata',
     'start_workflow config_schema_category points to workflow_step_start_workflow_metadata'
@@ -172,18 +175,18 @@ BEGIN
     NULL
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     jsonb_typeof(v_result->'items') = 'array' AND jsonb_array_length(v_result->'items') = 1,
     'operation_handlers returns wait_workflow'
   );
 
-  PERFORM is(
+  RETURN NEXT is(
     (v_result->'items'->0->>'config_schema_category'),
     'workflow_step_wait_workflow_metadata',
     'wait_workflow config_schema_category points to workflow_step_wait_workflow_metadata'
   );
 
-  PERFORM ok(
+  RETURN NEXT ok(
     COALESCE((
       SELECT schema->'properties'->'operation_template_id'->'x-ui'->>'widget' = 'resource_select'
       FROM public.schema_registry
@@ -194,7 +197,10 @@ BEGIN
   );
 
   EXECUTE 'RESET ROLE';
-END $$;
+END;
+$$;
+
+SELECT * FROM pg_temp.run_checks();
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -7,7 +7,7 @@ Production remains paused under [#152](https://github.com/MasarX/masarx-platform
 1. After approving the cost, the owner opens the correct organization's Billing page. Review the Pro estimate, compute for each active project, and any add-ons before confirming. The owner enters payment details. Verify that the organization shows Pro. [Supabase pricing](https://supabase.com/pricing)
 2. In that same organization, create a separate, empty production project in the approved region and compute tier. Record its reference, URL, public API key and operator credentials in the private target configuration. Verify the production project reference differs from both DEV and staging. Keep production data out of both.
 3. The operator populates the approved settings packet from the private target configuration. Use the existing variable names in [Deploy DEV](../../.github/workflows/deploy.yml) for the project reference, CORS, web projects and public client configuration. The operator's copies of database, provider and signing credentials stay on the operator machine. Keep production CORS scoped to the approved HTTPS origins. Confirm the guarded egress and Edge dispatch settings before applying or serving traffic. See [#211](https://github.com/MasarX/masarx-platform/issues/211).
-4. Record automatic backup coverage and a current quarterly restore rehearsal in [DELIVERY.md](../../DELIVERY.md#deploys). A Supabase database backup covers database metadata for Storage. Back up the Storage objects separately and test their recovery. A new project may need to wait for its first completed daily backup. [Supabase backups](https://supabase.com/docs/guides/platform/backups)
+4. Record automatic backup coverage in [DELIVERY.md](../../DELIVERY.md#deploys), and link the latest release candidate's successful [staging backup and restore rehearsal](../../DELIVERY.md#staging-backup-and-restore-rehearsal) run. A Supabase database backup covers database metadata for Storage. Back up the Storage objects separately and test their recovery. A new project may need to wait for its first completed daily backup. [Supabase backups](https://supabase.com/docs/guides/platform/backups)
 
 ## Tag and admit v0.2.0
 
@@ -114,7 +114,22 @@ node scripts/deploy/check-supabase-backup.cjs < "$BACKUP_READ_TOKEN_FILE" || exi
 )
 ```
 
-Recheck production admission and the backup before promoting the verified Edge, ingress and web artifacts. For Edge and ingress, run the checks below before using the exact verified bundle upload commands recorded by the staging rehearsal. For web, extract the verified artifacts using the release manifest. Each Vercel directory must contain the production `.vercel/output` layout. Set the project selectors from the private target configuration, point CLI credentials at the correct account, and disable CLI telemetry on the operator machine.
+### Promote frozen Edge Functions
+
+Take the frozen Edge workdir and the SHA-256 of its `SHA256SUMS` file from the verified main-build artifact and release record. Keep the extracted workdir unchanged for the entire command. The [frozen builder](../../scripts/edge/verify-frozen-lock.cjs) records the bundled entries, Supabase config and release lock in that manifest. The [deployment command](../../scripts/edge/deploy-frozen-edge.cjs) checks the manifest digest, the exact file set, each file's SHA-256, offline imports and the match to the release checkout's `deno.lock` before the first upload.
+
+Run the dry run for both targets and retain the JSON with the release evidence. The manifest and entry digests must match for the same artifact. The [Edge registry](../../config/edge/functions.json) provides the environment inventory and gateway JWT flags.
+
+```bash
+for edge_env in stg prod; do
+  node scripts/edge/deploy-frozen-edge.cjs --env "$edge_env" \
+    --workdir "$EDGE_FROZEN_WORKDIR" --manifest-digest "$EDGE_MANIFEST_SHA256" --dry-run
+done
+```
+
+For the staging rehearsal, use the same deployment command with `--env stg`, the approved staging project reference and a staging-scoped Supabase access token. Use the qualified CLI for both targets. [Supabase CLI deploy reference](https://supabase.com/docs/reference/cli/supabase-functions-deploy)
+
+After the production database apply, recheck production admission and the backup before promoting the verified Edge, ingress and web artifacts. Use the frozen Edge workdir and manifest digest verified in the staging rehearsal. For ingress, run the checks below before using the exact verified bundle upload commands recorded by the staging rehearsal. For web, extract the verified artifacts using the release manifest. Each Vercel directory must contain the production `.vercel/output` layout. Set the project selectors from the private target configuration, point CLI credentials at the correct account, and disable CLI telemetry on the operator machine.
 
 ```bash
 set -euo pipefail
@@ -126,6 +141,17 @@ release_status=$(git status --porcelain --untracked-files=all)
 node scripts/deploy/require-production-preflight.cjs "$APP_RUN" "$repo" "$tag" "$RELEASE_SHA" || exit 1
 node scripts/deploy/check-supabase-backup.cjs < "$BACKUP_READ_TOKEN_FILE" || exit 1
 export VERCEL_ORG_ID VERCEL_TELEMETRY_DISABLED=1 CLOUDFLARE_ACCOUNT_ID
+(
+  set -euo pipefail
+  set +x
+  [[ -s "$SUPABASE_ACCESS_TOKEN_FILE" ]]
+  SUPABASE_ACCESS_TOKEN=$(< "$SUPABASE_ACCESS_TOKEN_FILE")
+  [[ -n "$SUPABASE_ACCESS_TOKEN" ]]
+  export SUPABASE_ACCESS_TOKEN
+  node scripts/edge/deploy-frozen-edge.cjs --env prod \
+    --workdir "$EDGE_FROZEN_WORKDIR" --manifest-digest "$EDGE_MANIFEST_SHA256" \
+    --project-ref "$SUPABASE_PROJECT_REF" --supabase-cli "$SUPABASE_CLI"
+)
 (
   set -euo pipefail
   set +x

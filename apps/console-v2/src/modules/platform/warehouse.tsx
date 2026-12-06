@@ -2,7 +2,7 @@
 // Transfer kanban (planned → in transit → received → reconciled) +
 // item manifest vs receive count + checkpoint scan sequence + exception holds.
 
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { PageHeader } from '@/components/PageHeader';
@@ -29,7 +29,7 @@ import {
 } from '@/lib/api';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
 
 // W11-3 schema-drift remediation (PLATFORM §10) — TransferRow is now backed
@@ -643,6 +643,7 @@ function WarehouseActionReadbackPanel({ readback }: { readback: WarehouseActionR
 }
 
 export function WarehouseModule() {
+  const fieldId = useId();
   const { t } = useI18n();
   const transferTableColumns = useMemo(() => transferColumns(t), [t]);
   const itemTableColumns = useMemo(() => itemColumns(t), [t]);
@@ -1281,8 +1282,9 @@ export function WarehouseModule() {
             {t('platformWarehouse.warehouseModule.runsTheDestinationReconciliation')}
           </p>
           <div className="field">
-            <label className="field__label">{t('platformWarehouse.warehouseModule.receivedShipmentCount')}</label>
+            <label htmlFor={`${fieldId}-received-shipment-count`} className="field__label">{t('platformWarehouse.warehouseModule.receivedShipmentCount')}</label>
             <input
+              id={`${fieldId}-received-shipment-count`}
               data-testid="warehouse-reconcile-received"
               type="number"
               min="0"
@@ -1293,8 +1295,9 @@ export function WarehouseModule() {
             />
           </div>
           <div className="field">
-            <label className="field__label">{t('platformWarehouse.warehouseModule.damagedShipmentCount')}</label>
+            <label htmlFor={`${fieldId}-damaged-shipment-count`} className="field__label">{t('platformWarehouse.warehouseModule.damagedShipmentCount')}</label>
             <input
+              id={`${fieldId}-damaged-shipment-count`}
               data-testid="warehouse-reconcile-damaged"
               type="number"
               min="0"
@@ -1305,8 +1308,9 @@ export function WarehouseModule() {
             />
           </div>
           <div className="field">
-            <label className="field__label">{t('platformWarehouse.warehouseModule.missingShipmentCount')}</label>
+            <label htmlFor={`${fieldId}-missing-shipment-count`} className="field__label">{t('platformWarehouse.warehouseModule.missingShipmentCount')}</label>
             <input
+              id={`${fieldId}-missing-shipment-count`}
               data-testid="warehouse-reconcile-missing"
               type="number"
               min="0"
@@ -1317,8 +1321,9 @@ export function WarehouseModule() {
             />
           </div>
           <div className="field">
-            <label className="field__label">{t('platformWarehouse.warehouseModule.unmanifestedShipmentCount')}</label>
+            <label htmlFor={`${fieldId}-unmanifested-shipment-count`} className="field__label">{t('platformWarehouse.warehouseModule.unmanifestedShipmentCount')}</label>
             <input
+              id={`${fieldId}-unmanifested-shipment-count`}
               data-testid="warehouse-reconcile-unmanifested"
               type="number"
               min="0"
@@ -1329,8 +1334,9 @@ export function WarehouseModule() {
             />
           </div>
           <div className="field">
-            <label className="field__label">{t('platformWarehouse.warehouseModule.reconcileNotes')}</label>
+            <label htmlFor={`${fieldId}-reconcile-notes`} className="field__label">{t('platformWarehouse.warehouseModule.reconcileNotes')}</label>
             <textarea
+              id={`${fieldId}-reconcile-notes`}
               rows={3}
               data-testid="warehouse-reconcile-notes"
               onChange={(e) => {
@@ -1426,8 +1432,9 @@ export function WarehouseModule() {
             </table>
           </div>
           <div className="field" style={{ marginTop: 10 }}>
-            <label className="field__label">{t('platformWarehouse.warehouseModule.reconcileNotes')}</label>
+            <label htmlFor={`${fieldId}-reconcile-notes-2`} className="field__label">{t('platformWarehouse.warehouseModule.reconcileNotes')}</label>
             <textarea
+              id={`${fieldId}-reconcile-notes-2`}
               rows={3}
               data-testid="warehouse-bulk-reconcile-notes"
               onChange={(e) => {
@@ -1728,9 +1735,9 @@ export function WarehouseModule() {
 
           {holds.length ? (
             <>
-              <h4 className="eyebrow" style={{ marginTop: '14px' }}>
+              <h3 className="eyebrow" style={{ marginTop: '14px' }}>
                 {t('platformWarehouse.warehouseModule.exceptionHolds')}
-              </h4>
+              </h3>
               {holds.map((h) => (
                 <div key={h.id} className="card" style={{ marginTop: '6px' }}>
                   <div className="mono" style={{ fontSize: '11px' }}>
@@ -1746,9 +1753,9 @@ export function WarehouseModule() {
             </>
           ) : null}
 
-          <h4 className="eyebrow" style={{ marginTop: '14px' }}>
+          <h3 className="eyebrow" style={{ marginTop: '14px' }}>
             {t('platformWarehouse.warehouseModule.itemsManifestVsReceived')}
-          </h4>
+          </h3>
           <div style={{ maxHeight: '200px', overflow: 'auto' }}>
             <DataTable<TransferItem & Record<string, unknown>>
               columns={itemTableColumns}
@@ -1758,9 +1765,9 @@ export function WarehouseModule() {
             />
           </div>
 
-          <h4 className="eyebrow" style={{ marginTop: '14px' }}>
+          <h3 className="eyebrow" style={{ marginTop: '14px' }}>
             {t('platformWarehouse.warehouseModule.checkpointScansSequenceEnforced')}
-          </h4>
+          </h3>
           <div style={{ maxHeight: '200px', overflow: 'auto' }}>
             <DataTable<CheckpointScan & Record<string, unknown>>
               columns={scanTableColumns}
@@ -1907,8 +1914,10 @@ export function WarehouseModule() {
     });
   };
 
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('task', urlSource) ?? readUrlParam('focus', urlSource);
   useEffect(() => {
-    const focus = readUrlParam('task') ?? readUrlParam('focus');
+    const focus = focusParam;
     if (!focus || transfersQuery.isLoading || openedFocusRef.current === focus) return;
     const hold = seed?.warehouse_exception_hold.find(
       (row) => row.supervisor_approval_task_id === focus || row.id === focus,
@@ -1923,7 +1932,7 @@ export function WarehouseModule() {
     if (!transfer) return;
     openedFocusRef.current = focus;
     openTransferDrawer(transfer);
-  }, [seed, transfers, transfersQuery.isLoading]);
+  }, [focusParam, seed, transfers, transfersQuery.isLoading]);
 
   useEffect(() => {
     if (!openTransferId || !drawer.isOpen) return;

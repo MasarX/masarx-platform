@@ -164,7 +164,7 @@ import {
   MOBILE_V2_PREVIEW_MANIFEST_DETAIL,
   MOBILE_V2_PREVIEW_SYNC_QUEUE,
   MOBILE_V2_PREVIEW_COD_LEDGER,
-  MOBILE_V2_PREVIEW_ROUTE,
+  buildMobileV2PreviewRoute,
   MOBILE_V2_PREVIEW_INBOX,
   MOBILE_V2_PREVIEW_SETTINGS,
   MOBILE_V2_PREVIEW_RIDER_TODAY,
@@ -724,12 +724,13 @@ const MORE_DEMO_THEMES: ReadonlyArray<MobileV2ThemeKey> = Object.freeze(["light"
 const MORE_DEMO_ROLES: ReadonlyArray<string> = Object.freeze(["driver", "loader", "rider", "supervisor"]);
 const MORE_DEMO_CAPS: ReadonlyArray<string> = Object.freeze(["scan", "pod", "route", "outbox"]);
 
-function MoreDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactElement {
+function MoreDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
   const [activeThemeKey, setActiveThemeKey] = React.useState<MobileV2ThemeKey>("hivis");
   const [activeRole, setActiveRole] = React.useState("driver");
   return (
     <MobileV2MoreScreen
       theme={theme}
+      locale={locale}
       activeThemeKey={activeThemeKey}
       availableThemeKeys={MORE_DEMO_THEMES}
       onSelectTheme={setActiveThemeKey}
@@ -808,7 +809,7 @@ function TasksDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactEle
 }
 
 function RouteDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
-  const seed = MOBILE_V2_PREVIEW_ROUTE;
+  const seed = React.useMemo(() => buildMobileV2PreviewRoute(locale), [locale]);
   const [search, setSearch] = React.useState(seed.searchValue);
   return (
     <MobileV2RouteScreen
@@ -824,7 +825,6 @@ function RouteDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly 
       groupLabel={seed.groupLabel}
       filterCount={seed.filterCount}
       dirty={seed.dirty}
-      currency={seed.currency}
       onSearchChange={setSearch}
       onOpenViews={() => {
         /* no-op */
@@ -864,7 +864,7 @@ function MapDemo({
   theme,
   locale,
 }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
-  const seed = MOBILE_V2_PREVIEW_ROUTE;
+  const seed = React.useMemo(() => buildMobileV2PreviewRoute(locale), [locale]);
   const [follow, setFollow] = React.useState(true);
   const [traffic, setTraffic] = React.useState(true);
   return (
@@ -878,7 +878,6 @@ function MapDemo({
       active={seed.mapActive}
       followEnabled={follow}
       trafficEnabled={traffic}
-      currency={seed.currency}
       locale={locale}
       // The active-stop COD chip renders `<amount> ﷼` via
       // `formatMobileV2CurrencyCompact` (SAR → U+FDFC) — the canonical
@@ -909,12 +908,13 @@ function MapDemo({
   );
 }
 
-function InboxDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactElement {
+function InboxDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
   const seed = MOBILE_V2_PREVIEW_INBOX;
   const [tab, setTab] = React.useState<MobileV2InboxTab>(seed.activeTab);
   return (
     <MobileV2InboxScreen
       theme={theme}
+      locale={locale}
       activeTab={tab}
       notifications={seed.notifications}
       chat={seed.chat}
@@ -969,7 +969,8 @@ function RiderTodayDemo({
 
 function SupervisorDemo({
   theme,
-}: { readonly theme: MobileV2Theme }): React.ReactElement {
+  locale,
+}: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
   const seed = MOBILE_V2_PREVIEW_SUPERVISOR_QUEUE;
   const [activeId, setActiveId] = React.useState<string | null>(seed.activeId);
   // Design canvas sh-supervisor (sv-q artboard) is the two-column split
@@ -980,20 +981,13 @@ function SupervisorDemo({
   return (
     <MobileV2SupervisorScreen
       theme={theme}
+      locale={locale}
       supervisorName={seed.supervisorName}
       queue={seed.queue}
       activeId={activeId}
       forceLayout="split"
       onSelectItem={setActiveId}
-      onApprove={() => {
-        /* no-op */
-      }}
-      onClarify={() => {
-        /* no-op */
-      }}
-      onReject={() => {
-        /* no-op */
-      }}
+      showDemoActions
     />
   );
 }
@@ -1491,6 +1485,7 @@ function CashDropSheetDemo(p: SheetDemoChild): React.ReactElement {
       visible={p.visible}
       onClose={p.onClose}
       expectedSar={0}
+      currency={MOBILE_V2_PREVIEW_COD_LEDGER.currency}
       countedValue={counted}
       onCountedChange={setCounted}
       requirePhoto
@@ -1615,14 +1610,14 @@ const GALLERY_ENTRIES: ReadonlyArray<GalleryEntry> = Object.freeze([
   // items already seeded in the supervisor fixture). Earlier copy
   // ("5 pending · Mansour Al-Khaldi") drifted from the design's
   // count + supervisor identity.
-  { id: "supervisor", section: "Supervisor", label: "Supervisor queue", title: "Approvals", sub: "4 pending · Omar Al-Saadi", menu: true, tabRoot: true, activeTabId: "mobile-hold", role: "supervisor", rightChip: "4", rightChipTone: "warning", rightChipIcon: "alert", render: (t) => <SupervisorDemo theme={t} /> },
+  { id: "supervisor", section: "Supervisor", label: "Supervisor queue", title: "Approvals", sub: "4 pending · Omar Al-Saadi", menu: true, tabRoot: true, activeTabId: "mobile-hold", role: "supervisor", rightChip: "4", rightChipTone: "warning", rightChipIcon: "alert", render: (t, l) => <SupervisorDemo theme={t} locale={l} /> },
   // System screens — back chevron, no bottom tabs.
   // Design SSOT ScrInbox (flow-extras.jsx:806) renders sub as
   // `{state.inbox.filter(n=>!n.read).length} unread` — count-driven.
   // Fixture seeds 2 unread notifications (n-1 route, n-2 sla).
-  { id: "inbox", section: "System", label: "Inbox", title: "Inbox", sub: "2 unread", back: true, render: (t) => <InboxDemo theme={t} /> },
+  { id: "inbox", section: "System", label: "Inbox", title: "Inbox", sub: "2 unread", back: true, render: (t, l) => <InboxDemo theme={t} locale={l} /> },
   { id: "sync-queue", section: "System", label: "Sync queue", title: "Sync queue", sub: "Pending writes · outbox", back: true, render: (t) => <SyncQueueDemo theme={t} /> },
-  { id: "more", section: "System", label: "More", title: "More", sub: "Theme · roles · support tools · sign out", back: true, render: (t) => <MoreDemo theme={t} /> },
+  { id: "more", section: "System", label: "More", title: "More", sub: "Theme · roles · support tools · sign out", back: true, render: (t, l) => <MoreDemo theme={t} locale={l} /> },
   // Sub omitted to match design canvas s-settings artboard (no AppBar sub).
   { id: "settings", section: "System", label: "Settings", title: "Settings", back: true, render: (t) => <SettingsDemo theme={t} /> },
   { id: "profile", section: "System", label: "Profile", title: "Me", sub: "DRV-2041 · Driver · RYD-4421", back: true, rightAction: { icon: "settings", label: (s) => s.actionAccessibility.openSettings }, render: (t) => <ProfileDemo theme={t} /> },

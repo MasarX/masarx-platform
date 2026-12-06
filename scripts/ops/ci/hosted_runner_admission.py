@@ -1,6 +1,7 @@
 """Wait for capacity before starting a hosted workflow operation."""
 
 import argparse
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime
 import errno
@@ -149,19 +150,33 @@ def reserved_workflow(run, cap_repository, default_branch):
     if run["repository"] != cap_repository:
         return None
     if run["event"] == "merge_group":
-        return run["workflow"]
+        return "merge_group", run["workflow"]
     if run["branch"] == default_branch and run["event"] in ("push", "workflow_run"):
-        return run["workflow"]
+        return "main_push_wave", run["workflow"]
     return None
 
 
 def projected_load(snapshot, reserve, merge_group, cap_repository, default_branch, outstanding, planned):
     runs = snapshot["runs"]
     running = sum(run["running"] for run in runs)
-    widths = {**reserve, merge_group["workflow"]: snapshot["merge_builds"] * merge_group["perBuild"]}
-    unused = sum(max(0, width - sum(
-        run["running"] for run in runs if reserved_workflow(run, cap_repository, default_branch) == path
-    )) for path, width in widths.items())
+    occupied = Counter()
+    active_builds = 0
+    build_key = ("merge_group", merge_group["buildWorkflow"])
+    for run in runs:
+        key = reserved_workflow(run, cap_repository, default_branch)
+        if key is None:
+            continue
+        occupied[key] += run["running"]
+        if key == build_key:
+            active_builds += 1
+
+    build_slots = min(snapshot["merge_builds"], active_builds + 1)
+    widths = {("merge_group", path): build_slots * width
+              for path, width in merge_group["workflows"].items()}
+    # Only the merge queue can introduce a main push.
+    if active_builds or any(("main_push_wave", path) in occupied for path in reserve):
+        widths.update({("main_push_wave", path): width for path, width in reserve.items()})
+    unused = sum(max(0, width - occupied[key]) for key, width in widths.items())
     return running + unused + outstanding + planned
 
 

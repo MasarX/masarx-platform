@@ -46,7 +46,9 @@ export type OutboxEntryDiagnostics = {
 
 export function deriveEntryDiagnostics(
   entry: OutboxEntryDiagnosticsInput,
-  now: number = Date.now()
+  now: number,
+  locale: string,
+  timeZone: string | null
 ): OutboxEntryDiagnostics {
   const idempotencyKeyShort = shortIdempotencyKey(entry.idempotency_key);
   const attemptCount =
@@ -55,7 +57,7 @@ export function deriveEntryDiagnostics(
       : 0;
   const createdMs = toEpochMsLoose(entry.created_at);
   const createdAtRelative =
-    createdMs === null ? null : formatRelativeAge(Math.max(0, now - createdMs));
+    createdMs === null ? null : formatRelativeAge(now - createdMs, locale, timeZone, now);
   const lastErrorTruncated = truncateError(entry.last_error);
   const rowKey = idempotencyKeyShort ?? entry.id;
   return {

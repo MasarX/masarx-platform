@@ -25,7 +25,7 @@
 // org-scoped). The literal IS canonical per-module; the `scopeId` value
 // remains identity-derived (`scope.tenant?.id`).
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { Chip } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
@@ -264,6 +264,7 @@ function RequestParticipantDocsModalBody({
   onCancel: () => void;
   onSubmit: (documents: string[], note: string) => Promise<void>;
 }) {
+  const fieldId = useId();
   const defaultDocKind = (docKinds.find((doc) => doc.is_default) ?? docKinds[0])?.value;
   const [documents, setDocuments] = useState<string[]>(defaultDocKind ? [defaultDocKind] : []);
   const [note, setNote] = useState('');
@@ -299,8 +300,8 @@ function RequestParticipantDocsModalBody({
       </p>
 
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('participantApplications.docs.documents')}</label>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        <label id={`${fieldId}-documents`} className="field__label">{t('participantApplications.docs.documents')}</label>
+        <div role="group" aria-labelledby={`${fieldId}-documents`} style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {docKinds.map((doc) => {
             const selected = documents.includes(doc.value);
             return (
@@ -324,8 +325,9 @@ function RequestParticipantDocsModalBody({
       </div>
 
       <div className="field" style={{ marginTop: 12 }}>
-        <label className="field__label">{t('participantApplications.docs.note')}</label>
+        <label htmlFor={`${fieldId}-note`} className="field__label">{t('participantApplications.docs.note')}</label>
         <textarea
+          id={`${fieldId}-note`}
           value={note}
           onChange={(event) => setNote(event.target.value)}
           rows={3}
@@ -381,7 +383,7 @@ type StatusFilter = string | typeof STATUS_FILTER_ALL;
 export function ParticipantApplicationsModule() {
   const identity = useIdentity();
   const { scope } = identity;
-  const { t, fmtNumber, fmtDateTime } = useI18n();
+  const { t, fmtNumber, fmtDateTime, fmtList } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
   const queryClient = useQueryClient();
@@ -976,7 +978,7 @@ export function ParticipantApplicationsModule() {
           {
             key: 'requested_documents',
             label: t('participantApplications.field.requestedDocs'),
-            value: requestedDocumentLabels.length > 0 ? requestedDocumentLabels.join(', ') : '—',
+            value: requestedDocumentLabels.length > 0 ? fmtList(requestedDocumentLabels) : '—',
           },
           {
             key: 'request_docs_note',
@@ -1228,6 +1230,7 @@ export function ParticipantApplicationsModule() {
       participantDocKindRows,
       statusLookupRows,
       t,
+      fmtList,
     ]
   );
 

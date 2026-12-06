@@ -1,4 +1,6 @@
 const fs = require('node:fs');
+const os = require('node:os');
+const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const yaml = require('yaml');
 
@@ -25,24 +27,52 @@ test('installs the root lockfile with scripts disabled before preparing deploy e
 });
 
 test('runs the deploy edge commands after locked dependencies are ready in CI lint', () => {
-  const steps = ci.jobs.lint.steps;
+  const steps = ci.jobs.unit.steps;
   const install = steps.find(step => step.id === 'install');
   const detect = steps.find(step => step.id === 'edge_prep_inputs');
   const deno = steps.find(step => step.name === 'Install pinned Deno');
   const check = steps.find(step => step.name === 'Check deploy edge preparation');
   const prepare = deploy.jobs.database.steps.find(step => step.name === 'Prepare edge packages and pinned CLI');
   expect(install.uses).toBe('./.github/actions/ci-workspace-dependencies');
-  expect(detect.if).toBe(install.if);
+  expect(detect.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
   expect(detect.run).toContain('.github/actions/pinned-deno');
-  expect(deno.if).toBe("steps.edge_prep_inputs.outputs.changed == 'true'");
+  expect(deno.if).toBe("${{ !cancelled() && steps.install.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}");
   expect(deno.uses).toBe('./.github/actions/pinned-deno');
   expect(deno.with).toBeUndefined();
-  expect(check.if).toBe(deno.if);
+  expect(check.if).toBe("${{ !cancelled() && steps.deno.outcome == 'success' && steps.edge_prep_inputs.outputs.changed == 'true' }}");
   expect(ci.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
   expect(steps.indexOf(install)).toBeLessThan(steps.indexOf(detect));
   expect(steps.indexOf(detect)).toBeLessThan(steps.indexOf(deno));
   expect(steps.indexOf(deno)).toBeLessThan(steps.indexOf(check));
   expect(edgeCommands(check)).toEqual(edgeCommands(prepare));
+});
+
+test.each([
+  ['.github/actions/ci-verified-cache/action.yml', 'changed=true\n'],
+  ['fixture.txt', ''],
+])('selects deploy Edge preparation for the shared cache action (%s)', (file, expected) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-prep-inputs-'));
+  try {
+    const git = (...args) => execFileSync('git', [
+      '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.test', ...args,
+    ], { cwd, encoding: 'utf8' }).trim();
+    git('init', '--quiet', '--template=');
+    git('commit', '--quiet', '--allow-empty', '-m', 'baseline');
+    const base = git('rev-parse', 'HEAD');
+    fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+    fs.writeFileSync(path.join(cwd, file), 'fixture\n');
+    git('add', '--', file);
+    git('commit', '--quiet', '-m', 'isolated change');
+    const output = path.join(cwd, 'output');
+    fs.writeFileSync(output, '');
+    const detect = ci.jobs.unit.steps.find(step => step.id === 'edge_prep_inputs');
+    execFileSync('bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', detect.run], {
+      cwd, env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request', LOCAL_GATE_BASE_SHA: base, GITHUB_OUTPUT: output },
+    });
+    expect(fs.readFileSync(output, 'utf8')).toBe(expected);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
 });
 
 test.each([

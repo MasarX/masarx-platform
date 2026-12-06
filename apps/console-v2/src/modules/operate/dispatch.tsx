@@ -16,6 +16,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -81,7 +82,7 @@ import {
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useI18n, type Translate } from '@/lib/i18n';
+import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useFmtList, useI18n, type FmtList, type Translate } from '@/lib/i18n';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useEditConflict, useHeldRows } from './live-rows';
 import {
@@ -95,7 +96,7 @@ import {
   type RouteStopReassignTarget,
 } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
-import { readUrlParam } from '@/lib/url-params';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { registerConsoleProofArtifact } from '@/lib/proof-artifacts';
 
 // W14-1 (OPERATIONS schema-drift cascade closeout) — RouteRunRow + RouteStopRow
@@ -140,6 +141,12 @@ interface RouteRunRow extends Record<string, unknown> {
   updated_at?: string;
 }
 
+interface RouteStopReadbackState {
+  state: string;
+  reason_code: string | null;
+  closed_at: string | null;
+}
+
 interface RouteStopRow extends Record<string, unknown> {
   id: string;
   organization_id?: string;
@@ -153,7 +160,10 @@ interface RouteStopRow extends Record<string, unknown> {
   load_scan_count?: number | string | null;
   load_scan_status?: string | null;
   last_load_scanned_at?: string | null;
-  metadata?: Record<string, unknown>;
+  metadata?: Record<string, unknown> & {
+    closeout?: RouteStopReadbackState & { allowed_actions: readonly string[] };
+    parcel_states?: ReadonlyArray<RouteStopReadbackState & { id: string }>;
+  };
   created_at?: string;
   updated_at?: string;
 }
@@ -216,6 +226,7 @@ interface DispatchRefreshSnapshot {
 export function routeStopLoadScanStatus(
   stop: Pick<RouteStopRow, 'load_scan_count' | 'load_scan_status' | 'last_load_scanned_at'>,
   t: Translate = englishT,
+  tCount: ReturnType<typeof useI18n>['tCount'] = (path, count) => fill(t(`${path}.other`), { count }),
 ): { label: string; tone: ChipKind; scannedAt: string | null } {
   const count = Number(stop.load_scan_count ?? 0);
   const rawStatus = String(stop.load_scan_status ?? '').trim().toLowerCase();
@@ -223,10 +234,10 @@ export function routeStopLoadScanStatus(
   const last = stop.last_load_scanned_at ?? null;
 
   if (rawStatus.includes('duplicate')) {
-    return { label: count > 1 ? fill(t('dispatch.loadScan.duplicateCount'), { n: count }) : t('dispatch.loadScan.duplicate'), tone: 'warn', scannedAt: last };
+    return { label: count > 1 ? tCount('dispatch.loadScan.duplicateCount', count) : t('dispatch.loadScan.duplicate'), tone: 'warn', scannedAt: last };
   }
   if (rawStatus.includes('scanned') || rawStatus.includes('clear') || count > 0) {
-    return { label: count > 1 ? fill(t('dispatch.loadScan.scannedCount'), { n: count }) : t('dispatch.loadScan.scanned'), tone: 'good', scannedAt: last };
+    return { label: count > 1 ? tCount('dispatch.loadScan.scannedCount', count) : t('dispatch.loadScan.scanned'), tone: 'good', scannedAt: last };
   }
   if (rawStatus.includes('unexpected')) {
     return { label: t('dispatch.loadScan.unexpected'), tone: 'danger', scannedAt: last };
@@ -1240,24 +1251,24 @@ function dispatchReadErrorMessage(reason: unknown, t: Translate = englishT): str
     : t('dispatch.readError');
 }
 
-function dispatchMutationErrorMessage(reason: unknown, fallback: string, t: Translate = englishT): string {
+function dispatchMutationErrorMessage(reason: unknown, fallback: string, t: Translate, fmtList: FmtList): string {
   const message = reason instanceof Error ? reason.message : String(reason ?? '');
-  const departureScanOutMessage = dispatchDepartureScanOutErrorMessage(message, t);
+  const departureScanOutMessage = dispatchDepartureScanOutErrorMessage(message, t, fmtList);
   if (departureScanOutMessage) return departureScanOutMessage;
   return reason instanceof Error && reason.message
     ? reason.message
     : fallback;
 }
 
-function dispatchDepartureScanOutErrorMessage(message: string, t: Translate = englishT): string | null {
+function dispatchDepartureScanOutErrorMessage(message: string, t: Translate, fmtList: FmtList): string | null {
   const missing = dispatchBracketedValues(message, 'missing_route_stop_ids');
   const duplicate = dispatchBracketedValues(message, 'duplicate_route_stop_ids');
   const unexpected = dispatchBracketedValues(message, 'unexpected_barcodes');
   if (!missing.length && !duplicate.length && !unexpected.length) return null;
   const details = [
-    missing.length ? fill(t('dispatch.departureBlocked.missingStops'), { ids: missing.join(', ') }) : null,
-    duplicate.length ? fill(t('dispatch.departureBlocked.duplicateStops'), { ids: duplicate.join(', ') }) : null,
-    unexpected.length ? fill(t('dispatch.departureBlocked.unexpectedBarcodes'), { ids: unexpected.join(', ') }) : null,
+    missing.length ? fill(t('dispatch.departureBlocked.missingStops'), { ids: fmtList(missing) }) : null,
+    duplicate.length ? fill(t('dispatch.departureBlocked.duplicateStops'), { ids: fmtList(duplicate) }) : null,
+    unexpected.length ? fill(t('dispatch.departureBlocked.unexpectedBarcodes'), { ids: fmtList(unexpected) }) : null,
   ].filter(Boolean);
   return fill(t('dispatch.departureBlocked.message'), { details: details.join(t('dispatch.departureBlocked.separator')) });
 }
@@ -1312,8 +1323,10 @@ const NO_RUNS: RouteRunRow[] = [];
 const NO_STOPS: RouteStopRow[] = [];
 
 export function DispatchModule() {
-  const { t, fmtCurrency, fmtDateTime, fmtTime } = useI18n();
+  const fieldId = useId();
+  const { t, tCount, fmtCurrency, fmtDateTime, fmtTime, fmtTimeRange } = useI18n();
   const { scope, user } = useIdentity();
+  const fmtList = useFmtList();
   const queryClient = useQueryClient();
   const canRead = useCapability(CAP.ROUTES_READ);
   const canWriteRoutes = useCapability(CAP.ROUTES_WRITE);
@@ -1679,15 +1692,17 @@ export function DispatchModule() {
     [assignmentByRunId],
   );
 
+  const urlSource = useUrlSource();
+  const focusParam = readUrlParam('route_stop', urlSource) ?? readUrlParam('focus', urlSource);
   useEffect(() => {
-    const focus = readUrlParam('route_stop') ?? readUrlParam('focus');
+    const focus = focusParam;
     if (!focus || focusedRouteStopRef.current === focus) return;
     const stop = stops.find((row) => row.id === focus || row.shipment_id === focus);
     if (!stop) return;
     focusedRouteStopRef.current = focus;
     setActiveRunId(stop.route_run_id);
     setSelectedStops(new Set([stop.id]));
-  }, [stops]);
+  }, [focusParam, stops]);
 
   // No active run until both core reads are in, so no action or restriction shows early.
   const activeRun = runsLoading || stopsLoading ? undefined : runs.find((r) => r.id === activeRunId);
@@ -2274,7 +2289,7 @@ export function DispatchModule() {
         'good',
       );
     } catch (err) {
-      pushToast(dispatchMutationErrorMessage(err, t('dispatch.toast.departureFailed'), t), 'danger');
+      pushToast(dispatchMutationErrorMessage(err, t('dispatch.toast.departureFailed'), t, fmtList), 'danger');
     }
   }
 
@@ -2468,7 +2483,7 @@ export function DispatchModule() {
         void refreshDispatchFromCanonical({ throwOnError: false });
       });
     } catch (err) {
-      pushToast(dispatchMutationErrorMessage(err, t('dispatch.toast.driverAssignFailed'), t), 'danger');
+      pushToast(dispatchMutationErrorMessage(err, t('dispatch.toast.driverAssignFailed'), t, fmtList), 'danger');
     }
   }
 
@@ -2697,7 +2712,7 @@ export function DispatchModule() {
           .sort((a, b) => a.sequence_order - b.sequence_order)
           .map((stop) => {
             const shipment = activeShipmentCodById.get(stop.shipment_id);
-            const scan = routeStopLoadScanStatus(stop, t);
+            const scan = routeStopLoadScanStatus(stop, t, tCount);
             return (
               <div
                 key={stop.id}
@@ -3060,8 +3075,9 @@ export function DispatchModule() {
             {podPolicyQuery.isLoading ? t('dispatch.pod.loading') : podProofRequirements.label}
           </p>
           <div className="field">
-            <label className="field__label">{t('dispatch.closeout.completionKind')}</label>
+            <label htmlFor={`${fieldId}-completion-kind`} className="field__label">{t('dispatch.closeout.completionKind')}</label>
             <select
+              id={`${fieldId}-completion-kind`}
               data-testid="route-stop-completion-kind"
               defaultValue={completionKind}
               onChange={(e) => {
@@ -3074,8 +3090,9 @@ export function DispatchModule() {
             </select>
           </div>
           <div className="field">
-            <label className="field__label">{t('dispatch.closeout.failureReason')}</label>
+            <label htmlFor={`${fieldId}-failure-reason`} className="field__label">{t('dispatch.closeout.failureReason')}</label>
             <select
+              id={`${fieldId}-failure-reason`}
               data-testid="route-stop-failure-reason"
               defaultValue=""
               onChange={(e) => {
@@ -3117,8 +3134,9 @@ export function DispatchModule() {
           </div>
           {handoverModeOptions.length ? (
             <div className="field">
-              <label className="field__label">{t('dispatch.closeout.handoverMode')}</label>
+              <label htmlFor={`${fieldId}-handover-mode`} className="field__label">{t('dispatch.closeout.handoverMode')}</label>
               <select
+                id={`${fieldId}-handover-mode`}
                 data-testid="route-stop-handover-mode"
                 defaultValue={handoverMode}
                 onChange={(e) => {
@@ -3138,8 +3156,9 @@ export function DispatchModule() {
             />
           )}
           <div className="field">
-            <label className="field__label">{t('dispatch.closeout.deliveredBoxes')}</label>
+            <label htmlFor={`${fieldId}-delivered-boxes`} className="field__label">{t('dispatch.closeout.deliveredBoxes')}</label>
             <input
+              id={`${fieldId}-delivered-boxes`}
               data-testid="route-stop-delivered-boxes"
               placeholder="1 2"
               onChange={(e) => {
@@ -3161,8 +3180,9 @@ export function DispatchModule() {
           {hasExpectedCod ? (
             <>
               <div className="field">
-                <label className="field__label">{t('dispatch.closeout.paymentOutcome')}</label>
+                <label htmlFor={`${fieldId}-payment-outcome`} className="field__label">{t('dispatch.closeout.paymentOutcome')}</label>
                 <select
+                  id={`${fieldId}-payment-outcome`}
                   data-testid="route-stop-payment-outcome"
                   defaultValue={paymentOutcome}
                   onChange={(e) => {
@@ -3177,8 +3197,9 @@ export function DispatchModule() {
                 </select>
               </div>
               <div className="field">
-                <label className="field__label">{t('dispatch.closeout.paymentMethod')}</label>
+                <label htmlFor={`${fieldId}-payment-method`} className="field__label">{t('dispatch.closeout.paymentMethod')}</label>
                 <select
+                  id={`${fieldId}-payment-method`}
                   data-testid="route-stop-payment-method"
                   defaultValue={paymentMethod}
                   onChange={(e) => {
@@ -3191,8 +3212,9 @@ export function DispatchModule() {
                 </select>
               </div>
               <div className="field">
-                <label className="field__label">{t('dispatch.closeout.collectedAmount')}</label>
+                <label htmlFor={`${fieldId}-collected-amount`} className="field__label">{t('dispatch.closeout.collectedAmount')}</label>
                 <input
+                  id={`${fieldId}-collected-amount`}
                   data-testid="route-stop-payment-amount"
                   inputMode="decimal"
                   pattern="^[0-9]+([.][0-9]{1,2})?$"
@@ -3204,8 +3226,9 @@ export function DispatchModule() {
                 />
               </div>
               <div className="field">
-                <label className="field__label">{t('dispatch.closeout.receiptContext')}</label>
+                <label htmlFor={`${fieldId}-receipt-context`} className="field__label">{t('dispatch.closeout.receiptContext')}</label>
                 <input
+                  id={`${fieldId}-receipt-context`}
                   data-testid="route-stop-payment-receipt"
                   placeholder={t('dispatch.closeout.receiptPlaceholder')}
                   onChange={(e) => {
@@ -3217,8 +3240,9 @@ export function DispatchModule() {
             </>
           ) : null}
           <div className="field">
-            <label className="field__label">{t('dispatch.closeout.recipientName')}</label>
+            <label htmlFor={`${fieldId}-recipient-name`} className="field__label">{t('dispatch.closeout.recipientName')}</label>
             <input
+              id={`${fieldId}-recipient-name`}
               data-testid="route-stop-recipient-name"
               placeholder={t('dispatch.closeout.recipientNamePlaceholder')}
               onChange={(e) => {
@@ -3227,8 +3251,9 @@ export function DispatchModule() {
             />
           </div>
           <div className="field">
-            <label className="field__label">{t('dispatch.closeout.recipientClass')}</label>
+            <label htmlFor={`${fieldId}-recipient-class`} className="field__label">{t('dispatch.closeout.recipientClass')}</label>
             <input
+              id={`${fieldId}-recipient-class`}
               data-testid="route-stop-recipient-class"
               placeholder={t('dispatch.closeout.recipientClassPlaceholder')}
               onChange={(e) => {
@@ -3238,8 +3263,9 @@ export function DispatchModule() {
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
             <div className="field">
-              <label className="field__label">{t('dispatch.closeout.identityType')}</label>
+              <label htmlFor={`${fieldId}-identity-type`} className="field__label">{t('dispatch.closeout.identityType')}</label>
               <input
+                id={`${fieldId}-identity-type`}
                 data-testid="route-stop-identity-kind"
                 placeholder={'national_id' /* i18n-literal-ok: identity kind token */}
                 onChange={(e) => {
@@ -3248,8 +3274,9 @@ export function DispatchModule() {
               />
             </div>
             <div className="field">
-              <label className="field__label">{t('dispatch.closeout.identityLast4')}</label>
+              <label htmlFor={`${fieldId}-identity-last4`} className="field__label">{t('dispatch.closeout.identityLast4')}</label>
               <input
+                id={`${fieldId}-identity-last4`}
                 data-testid="route-stop-identity-last4"
                 inputMode="text"
                 maxLength={12}
@@ -3262,8 +3289,9 @@ export function DispatchModule() {
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
             <div className="field">
-              <label className="field__label">{t('dispatch.closeout.otpLast4')}</label>
+              <label htmlFor={`${fieldId}-otp-last4`} className="field__label">{t('dispatch.closeout.otpLast4')}</label>
               <input
+                id={`${fieldId}-otp-last4`}
                 data-testid="route-stop-otp-last4"
                 inputMode="text"
                 maxLength={12}
@@ -3274,7 +3302,7 @@ export function DispatchModule() {
               />
             </div>
             <div className="field">
-              <label className="field__label">{t('dispatch.closeout.signatureProof')}</label>
+              <label htmlFor={`${fieldId}-signature-proof`} className="field__label">{t('dispatch.closeout.signatureProof')}</label>
               <div
                 data-testid="route-stop-signature-proof-dropzone"
                 role="button"
@@ -3292,6 +3320,7 @@ export function DispatchModule() {
                 }}
               >
                 <input
+                  id={`${fieldId}-signature-proof`}
                   data-testid="route-stop-signature-file"
                   type="file"
                   accept="image/*,application/pdf"
@@ -3313,7 +3342,7 @@ export function DispatchModule() {
             </div>
           </div>
           <div className="field">
-            <label className="field__label">{t('dispatch.closeout.photoProof')}</label>
+            <label htmlFor={`${fieldId}-photo-proof`} className="field__label">{t('dispatch.closeout.photoProof')}</label>
             <div
               data-testid="route-stop-photo-proof-dropzone"
               role="button"
@@ -3331,6 +3360,7 @@ export function DispatchModule() {
               }}
             >
               <input
+                id={`${fieldId}-photo-proof`}
                 data-testid="route-stop-photo-file"
                 type="file"
                 accept="image/*,application/pdf"
@@ -3352,8 +3382,9 @@ export function DispatchModule() {
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
             <div className="field">
-              <label className="field__label">{t('dispatch.closeout.latitude')}</label>
+              <label htmlFor={`${fieldId}-latitude`} className="field__label">{t('dispatch.closeout.latitude')}</label>
               <input
+                id={`${fieldId}-latitude`}
                 data-testid="route-stop-proof-latitude"
                 type="number"
                 step="0.000001"
@@ -3364,8 +3395,9 @@ export function DispatchModule() {
               />
             </div>
             <div className="field">
-              <label className="field__label">{t('dispatch.closeout.longitude')}</label>
+              <label htmlFor={`${fieldId}-longitude`} className="field__label">{t('dispatch.closeout.longitude')}</label>
               <input
+                id={`${fieldId}-longitude`}
                 data-testid="route-stop-proof-longitude"
                 type="number"
                 step="0.000001"
@@ -3376,8 +3408,9 @@ export function DispatchModule() {
               />
             </div>
             <div className="field">
-              <label className="field__label">{t('dispatch.closeout.accuracy')}</label>
+              <label htmlFor={`${fieldId}-accuracy`} className="field__label">{t('dispatch.closeout.accuracy')}</label>
               <input
+                id={`${fieldId}-accuracy`}
                 data-testid="route-stop-proof-accuracy"
                 type="number"
                 min="0"
@@ -3390,8 +3423,9 @@ export function DispatchModule() {
             </div>
           </div>
           <div className="field">
-            <label className="field__label">{t('dispatch.closeout.notes')}</label>
+            <label htmlFor={`${fieldId}-notes`} className="field__label">{t('dispatch.closeout.notes')}</label>
             <textarea
+              id={`${fieldId}-notes`}
               rows={3}
               data-testid="route-stop-closeout-notes"
               onChange={(e) => {
@@ -4064,7 +4098,9 @@ export function DispatchModule() {
                     <table className="dt__table" style={{ width: '100%' }}>
                       <thead>
                         <tr>
-                          <th aria-label={t('dispatch.stops.colSelect')}>{}</th>
+                          <th>
+                            <span className="sr-only">{t('dispatch.stops.colSelect')}</span>
+                          </th>
                           <th>#</th>
                           <th>{t('dispatch.stops.colShipment')}</th>
                           <th>{t('dispatch.stops.colKind')}</th>
@@ -4087,14 +4123,8 @@ export function DispatchModule() {
                             departureConfirmedAt: activeDepartureConfirmedAt,
                             pending: transitionTaskMutation.isPending,
                           }, t);
-                          const loadScan = routeStopLoadScanStatus(s, t);
+                          const loadScan = routeStopLoadScanStatus(s, t, tCount);
                           const deliveryOption = routeStopDeliveryOption(s, t);
-                          const start = s.planned_window_start_at
-                            ? fmtTime(s.planned_window_start_at, HOUR_MINUTE)
-                            : '—';
-                          const end = s.planned_window_end_at
-                            ? fmtTime(s.planned_window_end_at, HOUR_MINUTE)
-                            : '—';
                           return (
                             <tr
                               key={s.id}
@@ -4153,7 +4183,9 @@ export function DispatchModule() {
                                   </div>
                                 ) : null}
                               </td>
-                              <td className="mono">{`${start}–${end}`}</td>
+                              <td className="mono">
+                                <bdi>{fmtTimeRange(s.planned_window_start_at, s.planned_window_end_at)}</bdi>
+                              </td>
                               <td className="cell-num mono">{stopCod != null ? fmtCurrency(stopCod) : '—'}</td>
                               <td>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
+import { guardHydratedTriggerChild, useHydrated } from "./hooks/use-hydrated";
 import { cn } from "./utils";
 
 export const Tabs = TabsPrimitive.Root;
@@ -25,17 +26,34 @@ export function TabsList({
 }
 
 export function TabsTrigger({
+  asChild,
+  children,
   className,
+  disabled,
+  "aria-busy": ariaBusy,
   ...props
 }: React.ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger>) {
+  const hydrated = useHydrated();
+  const resolvedDisabled = disabled || !hydrated;
+  const resolvedAriaBusy = ariaBusy ?? (!hydrated ? true : undefined);
   return (
     <TabsPrimitive.Trigger
+      asChild={asChild}
       className={cn(
         "-mb-px border-b-2 border-transparent px-3 py-2 text-xs font-medium text-ui-muted transition hover:text-ui-ink data-[state=active]:border-ui-ink data-[state=active]:text-ui-ink",
+        !hydrated && "disabled:opacity-100",
         className
       )}
+      {...(resolvedDisabled
+        ? { disabled: true }
+        : disabled !== undefined
+          ? { disabled }
+          : {})}
+      {...(resolvedAriaBusy !== undefined ? { "aria-busy": resolvedAriaBusy } : {})}
       {...props}
-    />
+    >
+      {guardHydratedTriggerChild(children, asChild, hydrated, ariaBusy)}
+    </TabsPrimitive.Trigger>
   );
 }
 

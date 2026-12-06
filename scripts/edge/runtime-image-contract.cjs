@@ -1,12 +1,23 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const runtimePlatform = 'linux/amd64';
 const sha256 = /^sha256:[a-f0-9]{64}$/;
 
 const EDGE_RUNTIME_IMAGE_PATTERN = /^public\.ecr\.aws\/supabase\/edge-runtime:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/;
+const registryEndpoint = (pin, registry) => `https://${registry}/v2/${pin.image}/manifests/${pin.tag}`;
+
+function readHostedIntegrationPins(repoRoot = path.resolve(__dirname, '../..'), fsImpl = fs) {
+  const pins = JSON.parse(fsImpl.readFileSync(path.join(repoRoot, 'config', 'ci', 'hosted-integration-images.json'), 'utf8'));
+  if (!Array.isArray(pins)) throw new Error('Expected an array of hosted integration image pins.');
+  // The Edge Runtime release already identifies its mirror manifest by image and tag.
+  return pins.map(pin => pin?.role === 'edge-runtime'
+    ? { registry_endpoint: registryEndpoint(pin, pin.mirror), ...pin }
+    : pin);
+}
 
 function verifiedManifest(bytes, digest) {
   if ('sha256:' + createHash('sha256').update(bytes).digest('hex') !== digest) {
@@ -43,13 +54,28 @@ function resolveEdgeRuntimeCacheImage(repoRoot, runtimeEnv, fsImpl, options = {}
   const supabase = Array.isArray(contract?.tools)
     ? contract.tools.find((tool) => tool?.tool_id === 'supabase')
     : null;
-  const image = String(
-    supabase?.local_runtime_images_by_version?.[cliVersion]?.edge_runtime || '',
-  ).trim();
-  if (!EDGE_RUNTIME_IMAGE_PATTERN.test(image)) {
+  const runtime = supabase?.local_edge_runtime;
+  if (!Array.isArray(runtime?.cli_versions) || !runtime.cli_versions.includes(cliVersion)) {
     throw new Error(`Edge runtime cache has no exact image contract for Supabase CLI ${cliVersion}.`);
   }
-  return image;
+
+  let pins;
+  try {
+    pins = readHostedIntegrationPins(repoRoot, fsImpl);
+  } catch (error) {
+    throw new Error(`Edge runtime release record is unreadable: ${error.message}`);
+  }
+  const releases = pins.filter((pin) => pin?.role === 'edge-runtime');
+  const { image, tag, digest } = releases[0] ?? {};
+  const reference = `${runtime.registry}/${image}:${tag}@${digest}`;
+  if (releases.length !== 1 || ![runtime.registry, image, tag, digest].every((value) => typeof value === 'string')
+    || !EDGE_RUNTIME_IMAGE_PATTERN.test(reference)) {
+    throw new Error('Expected exactly one valid Edge Runtime release in hosted-integration-images.json.');
+  }
+  return reference;
 }
 
-module.exports = { EDGE_RUNTIME_IMAGE_PATTERN, resolveEdgeRuntimeCacheImage, runtimePlatform, runtimePlatformDigest, verifiedManifest };
+module.exports = {
+  EDGE_RUNTIME_IMAGE_PATTERN, readHostedIntegrationPins, registryEndpoint, resolveEdgeRuntimeCacheImage,
+  runtimePlatform, runtimePlatformDigest, verifiedManifest,
+};

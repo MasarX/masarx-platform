@@ -14,10 +14,12 @@ const tokenFrom = (dispatch) => dispatch.headers['x-masarx-renderer-token'];
 const decode = (part) => JSON.parse(Buffer.from(part, 'base64url').toString());
 let authorizeRendererSend;
 let invocation;
+let inlineWake;
 
 beforeAll(async () => {
   ({ authorizeRendererSend } = await import('../../../supabase/functions/api-caller/renderer-auth.mjs'));
   invocation = await import('../../../supabase/functions/api-caller/invocation.mjs');
+  inlineWake = await import('../../../supabase/functions/_shared/inline-outbound-wake.mjs');
 });
 
 test('signs a distinct renderer JWT for each send with a 60-second lifetime', async () => {
@@ -83,6 +85,7 @@ function loadWorker({ stale = false, responseStatus = 200 } = {}) {
     [supabaseImport.fileName]: { createClient: () => ({ rpc }) },
     './auth.mjs': {},
     './invocation.mjs': invocation,
+    './_shared/inline-outbound-wake.mjs': inlineWake,
     './proxy.mjs': { createGuardedProxyFetch: () => undefined },
     './renderer-auth.mjs': {
       RENDERER_TOKEN_HEADER: 'x-masarx-renderer-token',

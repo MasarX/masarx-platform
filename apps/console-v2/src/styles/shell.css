@@ -3,7 +3,8 @@
 .app-shell {
   display: grid;
   grid-template-columns: var(--sidenav-w-rail) 1fr;
-  grid-template-rows: var(--topbar-h) 1fr var(--evidence-h);
+  /* The status bar grows instead of clipping when its evidence wraps (WCAG 1.4.12, #1330). */
+  grid-template-rows: var(--topbar-h) 1fr minmax(var(--evidence-h), auto);
   grid-template-areas:
     "topbar topbar"
     "sidenav main"
@@ -592,10 +593,11 @@
   font-family: var(--font-mono);
   font-size: 10.5px;
   z-index: var(--z-rail);
-  overflow: hidden;
+  /* Scrolls rather than clips when its segments outgrow a narrow screen (WCAG 1.4.10, 1.4.12). */
+  overflow-x: auto;
+  overflow-y: hidden;
   padding: 0;
 }
-.statusbar__spacer { flex: 1; }
 .status-seg {
   display: inline-flex;
   align-items: center;
@@ -660,10 +662,10 @@
   height: 100%;
   cursor: pointer;
   transition: background var(--dur-fast);
-  max-width: 36vw;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  /* Fills the space between the segments and wraps its text there, so no evidence is cut off (#1330). */
+  flex: 1 1 0;
+  min-width: 24ch;
+  justify-content: flex-end;
 }
 .status-evidence:hover { background: oklch(from var(--chrome) calc(l + 0.08) c h); }
 .status-evidence__dot {
@@ -678,8 +680,7 @@
   font-size: 10.5px;
   color: var(--chrome-ink);
   opacity: 0.85;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-align: end;
 }
 .status-evidence__text .ev-cat { color: oklch(from var(--accent) calc(l + 0.35) c h); font-weight: 600; }
 .status-evidence__text .ev-scope { color: var(--chrome-ink); opacity: 0.85; }
@@ -802,6 +803,13 @@
       "rail";
   }
   .app-shell[data-notifs-pinned="true"] .main { padding-right: 0; } /* physical: resets the right-side notifications panel offset on phones */
+  /* The document scrolls, not an inner box (#433). The top bar stays in view; the status bar ends the page, so it never covers page content (WCAG 2.5.8). */
+  .app-shell { height: auto; min-height: 100dvh; width: 100%; overflow: visible; }
+  .app-shell .topbar { position: sticky; top: 0; }
+  html:has(.app-shell) { scroll-padding-top: var(--topbar-h); } /* focus and anchor scrolls clear the sticky top bar (WCAG 2.4.11) */
+  .drawer-root, .toast-root, .notifs-panel, .app-shell .sidenav { --evidence-h: 0px; } /* overlays reach the viewport bottom: no status bar is pinned there */
+  .app-shell .main,
+  .app-shell .main__inner { overflow: visible; overscroll-behavior: auto; }
   .topbar .topbar__nav-toggle { display: inline-flex; }
   .app-shell .sidenav { display: none; }
   .app-shell[data-nav-pinned="true"] .sidenav {
