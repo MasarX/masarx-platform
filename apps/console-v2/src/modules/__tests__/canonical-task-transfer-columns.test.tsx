@@ -4,7 +4,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { migrateViewStashColumnKeys } from '@/components/DataTable';
 import * as ds from '@/lib/data-source';
 // @ts-expect-error - seed-raw/*.js has no declaration file by design
-import { resource_registry as SEED_RESOURCE_REGISTRY } from '@/lib/seed-raw/registry.js';
+import { ui_read_registry as SEED_RESOURCE_REGISTRY } from '@/lib/seed-raw/registry.js';
 // @ts-expect-error - seed-raw/*.js has no declaration file by design
 import { warehouse_transfers as SEED_WAREHOUSE_TRANSFERS } from '@/lib/seed-raw/warehouse.js';
 import { TasksTab } from '@/modules/operate/shipment-tabs';
