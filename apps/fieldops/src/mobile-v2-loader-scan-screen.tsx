@@ -30,6 +30,7 @@ import { formatMobileV2Bay } from "./mobile-v2-ops-helpers";
 import { normalizeMobileV2LoaderBarcodeInput } from "./mobile-v2-loader-scan-input";
 import { buildMobileV2LoaderSubmitControlState } from "./mobile-v2-loader-submit-control";
 import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -111,7 +112,7 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
   const submitLabel = allVisibleScansConfirmed
     ? copy.scansConfirmed
     : (willConfirmBulk ? copy.confirmScans : pendingScanCount === 1 ? copy.submitScanOne : copy.submitScanOther)
-        .replace("{count}", () => String(pendingScanCount));
+        .replace("{count}", () => formatMobileV2Number(pendingScanCount, props.locale));
   const barcodeReady =
     onBarcodeEntry !== undefined && normalizeMobileV2LoaderBarcodeInput(barcodeValue).length > 0;
   const submitTouchHandledRef = React.useRef(false);
@@ -173,7 +174,7 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
       >
         {/* Mode segmented control */}
         <FxCol gap={MOBILE_V2_SPACING.lg}>
-          <FxSectionHead theme={theme} label={copy.modeHeading.replace("{count}", () => String(policy.scanModes.length))} />
+          <FxSectionHead theme={theme} label={copy.modeHeading.replace("{count}", () => formatMobileV2Number(policy.scanModes.length, props.locale))} />
           <FxRow gap={MOBILE_V2_SPACING.md}>
             {policy.scanModes.map((m) => {
               const active = m === props.mode;
@@ -249,8 +250,8 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
           <FxSectionHead
             theme={theme}
             label={copy.actionsHeading
-              .replace("{enabled}", () => String(enabledActions.length))
-              .replace("{total}", () => String(policy.actions.length))}
+              .replace("{enabled}", () => formatMobileV2Number(enabledActions.length, props.locale))
+              .replace("{total}", () => formatMobileV2Number(policy.actions.length, props.locale))}
           />
           <FxRow gap={MOBILE_V2_SPACING.md} wrap>
             {enabledActions.map((action) => {
@@ -388,9 +389,9 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
             label={
               confirmedScanCount > 0
                 ? copy.confirmedHeading
-                    .replace("{confirmed}", () => String(confirmedScanCount))
-                    .replace("{total}", () => String(scanCount))
-                : copy.recentHeading.replace("{count}", () => String(scanCount))
+                    .replace("{confirmed}", () => formatMobileV2Number(confirmedScanCount, props.locale))
+                    .replace("{total}", () => formatMobileV2Number(scanCount, props.locale))
+                : copy.recentHeading.replace("{count}", () => formatMobileV2Number(scanCount, props.locale))
             }
             right={
               props.onUndoLast !== undefined && scanCount > 0 && !allVisibleScansConfirmed ? (
@@ -469,9 +470,9 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
         theme={theme}
         sub={`${copy.stickySub
           .replace("{mode}", () => (props.mode === "bulk" ? copy.modeBulkLower : copy.modeSingleLower))
-          .replace("{pending}", () => String(pendingScanCount))
-          .replace("{actions}", () => String(enabledActions.length))}${
-          willConfirmBulk ? copy.stickyConfirmAbove.replace("{threshold}", () => String(policy.confirmThreshold)) : ""
+          .replace("{pending}", () => formatMobileV2Number(pendingScanCount, props.locale))
+          .replace("{actions}", () => formatMobileV2Number(enabledActions.length, props.locale))}${
+          willConfirmBulk ? copy.stickyConfirmAbove.replace("{threshold}", () => formatMobileV2Number(policy.confirmThreshold, props.locale)) : ""
         }${allVisibleScansConfirmed ? copy.stickySaved : ""}`}
       >
         <FxRow gap={MOBILE_V2_SPACING.lg}>

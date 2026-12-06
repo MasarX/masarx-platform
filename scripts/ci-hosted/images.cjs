@@ -4,7 +4,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { performance } = require('node:perf_hooks');
 const { retry, run } = require('./process.cjs');
-const { runtimePlatform, runtimePlatformDigest, verifiedManifest } = require('../edge/runtime-image-contract.cjs');
+const { registryEndpoint, runtimePlatform, runtimePlatformDigest, verifiedManifest } = require('../edge/runtime-image-contract.cjs');
 const { environmentSecrets, outputTail, sanitize, ClassifiedFailure } = require('./diagnostics.cjs');
 const { TRANSIENT_PULL_ERROR, FINAL_PULL_ERROR } = require('../ops/ci/cloud-pool-db-local.js');
 
@@ -13,7 +13,6 @@ const PULL_IDLE_MS = 120000;
 const PULL_SOURCE_MS = 125000;
 const PULL_STATUS = /^(?:[a-f0-9]+:\s+(?:Downloading|Download complete|Extracting|Pull complete|Verifying Checksum|Already exists)\b|(?:Digest|Status):)/i;
 const ecrOrigin = 'public.ecr.aws';
-const registryEndpoint = (pin, registry) => `https://${registry}/v2/${pin.image}/manifests/${pin.tag}`;
 const alias = pin => `${ecrOrigin}/${pin.image}:${pin.cli_tag}`;
 
 function transientPullFailure(error) {

@@ -146,6 +146,8 @@ type ResourceTableProps = {
    * history.replaceState() instead of triggering full-page navigation.
    */
   onServerNavigate?: (href: string) => void;
+  /** Display time zone (IANA) for date cells: the organization zone (resolveUiTimeZone). */
+  timeZone?: string;
 };
 
 /**
@@ -178,6 +180,7 @@ export function ResourceTable({
   toolbarAction,
   hideSearchDebounce = false,
   onServerNavigate,
+  timeZone,
 }: ResourceTableProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -579,6 +582,7 @@ export function ResourceTable({
           formatResourceSearchValue(item[column.key] ?? "", {
             renderType: column.renderType ?? null,
             formatOptions: column.formatOptions ?? null,
+            fieldKey: column.key,
           }).toLowerCase()
         )
         .join("\n")
@@ -1467,6 +1471,7 @@ export function ResourceTable({
           onSelectRow={handleRowSelection}
           onNavigate={handleRowNavigate}
           onContextMenu={handleContextMenu}
+          timeZone={timeZone}
         />
       );
     },
@@ -1501,6 +1506,7 @@ export function ResourceTable({
       resolveRowKey,
       resolvedGroupBy,
       safeColumnCount,
+      timeZone,
       selectedIds,
       selectionEnabled,
       showRowNumbers,

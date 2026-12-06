@@ -7,6 +7,7 @@ const { createRequire } = require('node:module');
 const { runInNewContext } = require('node:vm');
 const { evaluate, identity, parseList, resultDetails, relativeFile } = require('./jest.cjs');
 const { bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch } = require('./backend.cjs');
+const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
 const { handleRequest, handleConnect } = require('./deny-egress.cjs');
 const { exceptions, assess, objectsAt, outOfOrder, orderFloor } = require('./migrations.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
@@ -192,7 +193,7 @@ assert.equal(completePins(pins), true); assert.equal(completePins(pins.slice(1))
 assert.equal(completePins(pins.slice(0, 4)), false);
 assert.equal(completePins([...pins, pins[4]]), false);
 assert.equal(completePins([{ ...pins[0], registry_endpoint: 'https://example.com/v2/synthetic' }, ...pins.slice(1)]), false);
-const integrationPins = require('../../config/ci/hosted-integration-images.json');
+const integrationPins = readHostedIntegrationPins();
 assert.equal(completePins([...pins, ...integrationPins], true), true);
 assert.equal(completePins([...pins, ...integrationPins.slice(1), {
   ...integrationPins[0],
@@ -212,9 +213,13 @@ const baseReads = [];
 const readBase = (args, encoding) => { baseReads.push(args); return args[0] === 'ls-tree' ? `100644 blob ${base}\tfile\0` : Buffer.from('reviewed base code'); };
 for (const entry of ['migrations.cjs', 'jest.cjs', 'install-policy.cjs']) {
   const plan = guardPlan(entry, base, readBase);
-  assert.deepEqual(plan.map(row => row.name), [entry, 'target-policy.cjs', ...(entry === 'jest.cjs' ? ['diagnostics.cjs'] : [])]);
+  const dependencies = { 'migrations.cjs': ['migration-functions.cjs', 'sql-lexer.cjs'], 'jest.cjs': ['diagnostics.cjs'] };
+  assert.deepEqual(plan.map(row => row.name), [entry, 'target-policy.cjs', ...(dependencies[entry] ?? [])]);
   assert.equal(plan.every(row => row.content.toString() === 'reviewed base code'), true);
 }
+const preFunctionGuard = guardPlan('migrations.cjs', base, (args, encoding) =>
+  args[4] === 'scripts/ci-hosted/migration-functions.cjs' ? '' : readBase(args, encoding));
+assert.deepEqual(preFunctionGuard.map(row => row.name), ['migrations.cjs', 'target-policy.cjs']);
 assert.equal(baseReads.every(args => args[0] === 'ls-tree' ? args[2] === base : args[1].startsWith(base + ':')), true);
 assert.throws(() => guardPlan('candidate.js', base, readBase));
 assert.throws(() => guardPlan('jest.cjs', 'HEAD', readBase));
@@ -254,6 +259,8 @@ for (const [expected, files] of [
     '.github/workflows/public-ci.yml', '.github/workflows/fieldops-android-ci.yml',
     '.github/workflows/fieldops-android-detox.yml', '.github/workflows/deploy.yml',
     '.github/workflows/release-on-tag.yml', '.github/actions/ci-workspace-dependencies/synthetic.js',
+    'playwright.tenant-invite.config.ts', 'tests/e2e/security/tenant-user-invite-takeover.spec.ts',
+    'tests/e2e/utils/tenant-user-invite-mail.ts', '.github/workflows/signed-in-browser.yml',
     'tests/e2e/console-shipment-amend-cancel.spec.ts', 'tests/e2e/portal-shipment-amend-cancel.spec.ts',
     'scripts/ci-hosted/deny-egress.cjs', 'scripts/ci-hosted/shipment-browser-evidence.py',
     'packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs',
@@ -362,12 +369,18 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
 
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
 assert.equal(prAdmission.planned, 10);
+for (const event of ['workflow_dispatch', 'schedule']) {
+  const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
+  assert.equal(signing.planned, 2, event);
+  assert.deepEqual(signing.downstream, ['./.github/workflows/fieldops-android-detox.yml'], event);
+}
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/deploy.yml': 5,
   './.github/workflows/codeql.yml': 2,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
   './.github/workflows/main-fast-guard.yml': 4,
   './.github/workflows/dev-deploy-bug.yml': 1,
+  './.github/workflows/dev-container-images.yml': 1,
 });
 assert.deepEqual(prAdmission.mergeGroup, {
   buildWorkflow: './.github/workflows/public-ci.yml',

@@ -21,6 +21,7 @@ const { migrationDigest, writeManifest, verifyReplayArtifact, exportReplayVolume
   require('./database-replay.cjs');
 
 const { ecrOrigin, registryEndpoint, imageCachePrefix, imageCacheKey, prepareImages, warmImageArchive } = require('./images.cjs');
+const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
 const { install } = require('./tasks.cjs');
 const { buildSupabaseCliAsset } = require('../ops/ci/supabase-cli-asset.js');
 const { templateCopyMs } = require('../../config/ci/hosted-database-command-limits.json');
@@ -577,7 +578,7 @@ function hostedServicePins() {
   return JSON.parse(fs.readFileSync('config/ci/hosted-supabase-images.json', 'utf8'));
 }
 function hostedPgtapPins(pins) {
-  const all = [...pins, ...JSON.parse(fs.readFileSync('config/ci/hosted-integration-images.json', 'utf8'))];
+  const all = [...pins, ...readHostedIntegrationPins()];
   if (!completePins(all, true)) throw new Error('PIN_NEEDED: hosted integration requires every reviewed service image');
   return all;
 }

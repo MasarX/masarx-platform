@@ -10,15 +10,18 @@ const {
   installHostedCli, migrationInventory, verifyHostedDatabaseInit, writeHostedStackConfig,
 } = require('./backend.cjs');
 const { prepareImages } = require('./images.cjs');
-const { integrationFunctionConfig } = require('./integration.cjs');
+const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
+const { functionsForDeploy, loadRegistry } = require('../edge/functions-registry.js');
+const { rendererInvocationEnvironment } = require('./integration.cjs');
 const { run } = require('./process.cjs');
 const { ClassifiedFailure, failureClass } = require('./diagnostics.cjs');
 const { checkDockerBindings, stackEnvironment } = require('../ci/nightly-local.cjs');
 const { loadLaneConfig, readSupabaseConfig } = require('../ops/ci/cloud-pool-db-local.js');
 const { readDisposableInviteCallback } = require('../../apps/shared/tenant-user-invite-origin');
-const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
+const { createEdgeDbJwt, isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 
 const downloadSigner = 'ui-resource-download';
+const labelRenderer = 'label-renderer';
 const env = {
   PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'C.UTF-8',
   DOCKER_HOST: 'unix:///var/run/docker.sock', SUPABASE_TELEMETRY_DISABLED: 'true',
@@ -69,6 +72,7 @@ function disposableAuthConfig(workdir, jwtSecret) {
   ];
   if (!callback) return auth;
 
+  auth.push('additional_redirect_urls = ' + JSON.stringify([callback.href]));
   const templatePath = 'supabase/templates/recovery.html';
   const template = fs.readFileSync(templatePath, 'utf8');
   const marker = '{{ $ciInviteCallback := "" }}';
@@ -76,27 +80,42 @@ function disposableAuthConfig(workdir, jwtSecret) {
   const destination = path.join(workdir, templatePath);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   fs.writeFileSync(destination, template.replace(marker, '{{ $ciInviteCallback := ' + JSON.stringify(callback.href) + ' }}'),
-    { mode: 0o600, flag: 'wx' });
+    { mode: 0o644, flag: 'wx' });
   return [...auth, '[auth.email.template.recovery]', 'content_path = "./' + templatePath + '"'];
 }
 
-async function start(workdir, withDownloadSigner, edgeFunction) {
+async function checkEdgeHealth(url, name, headers) {
+  const { dev_smoke: smoke } = require('../../config/edge/functions.json');
+  const { method, status: expectedStatus, field, value } = smoke[name];
+  const result = await fetch(`${url}/functions/v1/${name}`, {
+    method, headers, redirect: 'error', signal: AbortSignal.timeout(5_000),
+  });
+  if (result.status !== expectedStatus) {
+    await result.body?.cancel();
+    throw new ClassifiedFailure('Edge function health check failed', `HTTP ${result.status}`);
+  }
+  assert((await result.json())?.[field] === value, 'Unexpected Edge function health response');
+}
+
+async function start(workdir, withDownloadSigner, requestedFunctions) {
   let guard;
   let step = 'prepare: configuration';
   try {
     const dbPins = require('../../config/ci/hosted-supabase-images.json');
     assert(completePins(dbPins), 'Database image pins are incomplete');
-    const edgeFunctions = withDownloadSigner ? [downloadSigner] : [];
-    if (edgeFunction && !edgeFunctions.includes(edgeFunction)) edgeFunctions.push(edgeFunction);
+    const edgeFunctions = [...new Set(withDownloadSigner ? [downloadSigner, ...requestedFunctions] : requestedFunctions)];
+    const registry = functionsForDeploy(loadRegistry(undefined, { strict: true }), 'dev');
     const edgeConfig = edgeFunctions.flatMap(name => {
-      assert.match(name, /^[a-z0-9_-]+$/);
-      const config = integrationFunctionConfig(name);
-      assert(config.length, 'Invalid disposable Edge function');
-      return config;
+      const entry = registry.find(entry => entry.name === name);
+      assert(entry, 'Invalid disposable Edge function');
+      return [`[functions.${name}]`, `verify_jwt = ${entry.authMode === 'supabase_jwt'}`];
     });
     const withEdgeRuntime = edgeFunctions.length > 0;
+    const withLabelRenderer = edgeFunctions.includes(labelRenderer);
     const services = withEdgeRuntime ? ['postgrest', 'edge-runtime'] : ['postgrest'];
-    const integrationPins = require('../../config/ci/hosted-integration-images.json');
+    const withInviteMailbox = Boolean(readDisposableInviteCallback());
+    if (withInviteMailbox) services.push('mailpit');
+    const integrationPins = readHostedIntegrationPins();
     const pins = [...dbPins, ...services.map(role => {
       const matchingPins = integrationPins.filter(row => row.role === role);
       assert(matchingPins.length, `Image pin is missing for ${role}`);
@@ -116,7 +135,7 @@ async function start(workdir, withDownloadSigner, edgeFunction) {
     const cli = path.join(bin, 'supabase');
     const databaseContainer = 'supabase_db_' + project;
     step = 'prepare: ports';
-    const ports = await hostedStackPorts();
+    const ports = await hostedStackPorts(undefined, withInviteMailbox);
     step = 'prepare: Docker data root';
     const dockerRoot = (await quiet('docker', ['info', '--format', '{{.DockerRootDir}}'])).trim();
     const imageFailures = [];
@@ -141,10 +160,18 @@ async function start(workdir, withDownloadSigner, edgeFunction) {
     const edgeEnv = withEdgeRuntime ? {
       EDGE_SUPABASE_URL: 'http://kong:8000',
       EDGE_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${ports.apiPort}`,
+      ...(withLabelRenderer ? {
+        ...rendererInvocationEnvironment(jwtSecret),
+        LABEL_RENDERER_DB_JWT: createEdgeDbJwt({
+          secret: jwtSecret, role: 'edge_label_renderer_role', ttlSec: 3600,
+        }),
+        EDGE_REQUIRE_DB_JWT: '1',
+      } : {}),
     } : {};
     const cliBaseEnv = { ...env, ...edgeEnv, SUPABASE_HOME: path.join(workdir, 'supabase-home') };
     writeHostedStackConfig(workdir, project, ports, major, [
       ...disposableAuthConfig(workdir, jwtSecret),
+      ...(withInviteMailbox ? ['[local_smtp]', 'enabled = true', `port = ${ports.mailPort}`] : []),
       ...(withEdgeRuntime ? [
         '[edge_runtime]', 'enabled = true', 'policy = "per_worker"', 'deno_version = 2',
         '[edge_runtime.secrets]', ...Object.keys(edgeEnv).map(name => `${name} = "env(${name})"`),
@@ -153,7 +180,7 @@ async function start(workdir, withDownloadSigner, edgeFunction) {
     ]);
     if (withEdgeRuntime) {
       step = 'start: Edge preparation';
-      if (edgeFunction) await quiet('npm', ['run', 'edge:sync-shared']);
+      if (requestedFunctions.length) await quiet('npm', ['run', 'edge:sync-shared']);
       for (const entry of ['_shared', ...edgeFunctions]) {
         fs.cpSync(path.join('supabase', 'functions', entry),
           path.join(workdir, 'supabase', 'functions', entry), { recursive: true });
@@ -203,7 +230,7 @@ async function start(workdir, withDownloadSigner, edgeFunction) {
     } finally {
       await db.end();
     }
-    step = withDownloadSigner ? 'start: PostgREST and download signer stack' : 'start: PostgREST stack';
+    step = withEdgeRuntime ? 'start: PostgREST and Edge stack' : 'start: PostgREST stack';
     await cliRun(['stop'], 120_000);
     await launch(exclude.filter(service => !services.includes(service)));
     checkDockerBindings(project, dockerQuery);
@@ -223,20 +250,26 @@ async function start(workdir, withDownloadSigner, edgeFunction) {
       await result.body?.cancel();
       if (!result.ok) throw new ClassifiedFailure('Supabase health check failed', `HTTP ${result.status}`);
     }
+    if (withInviteMailbox) {
+      step = 'start: invite mailbox health';
+      const mailbox = `http://127.0.0.1:${ports.mailPort}`;
+      const result = await fetch(`${mailbox}/readyz`, { redirect: 'error', signal: AbortSignal.timeout(5_000) });
+      await result.body?.cancel();
+      if (!result.ok) throw new ClassifiedFailure('Invite mailbox health check failed', `HTTP ${result.status}`);
+      values.CI_INVITE_MAILBOX_URL = mailbox;
+    }
     if (withDownloadSigner) {
       step = 'start: download signer health';
-      const { dev_smoke: smoke } = require('../../config/edge/functions.json');
-      const { method, status: expectedStatus, field, value } = smoke[downloadSigner];
-      const result = await fetch(`${SUPABASE_URL}/functions/v1/${downloadSigner}`, {
-        method, redirect: 'error', signal: AbortSignal.timeout(5_000),
-      });
-      if (result.status !== expectedStatus) {
-        await result.body?.cancel();
-        throw new ClassifiedFailure('Download signer health check failed', `HTTP ${result.status}`);
-      }
-      assert((await result.json())?.[field] === value,
-        'Download signer did not return its unauthenticated response');
+      await checkEdgeHealth(SUPABASE_URL, downloadSigner);
       console.log('Download signer health: PASS');
+    }
+    if (withLabelRenderer) {
+      step = 'start: label renderer health';
+      // The gateway accepts this JWT. The worker must reject the missing invocation token.
+      await checkEdgeHealth(SUPABASE_URL, labelRenderer, {
+        apikey: SUPABASE_ANON_KEY, authorization: `Bearer ${edgeEnv.LABEL_RENDERER_GATEWAY_JWT}`,
+      });
+      console.log('Label renderer health: PASS');
     }
     step = 'start: connection binding';
     const lines = Object.entries(values).map(([key, value]) => {
@@ -262,12 +295,12 @@ async function main() {
   const workdir = path.join(RUNNER_TEMP, 'disposable-backend');
   const [command, ...options] = process.argv.slice(2);
   const withDownloadSigner = options[0] === '--download-signer';
-  const [edgeFunction, ...extra] = withDownloadSigner ? options.slice(1) : options;
-  if (command === 'start' && extra.length === 0 && !edgeFunction?.startsWith('-')) {
-    if (!await start(workdir, withDownloadSigner, edgeFunction)) process.exitCode = 1;
+  const edgeFunctions = withDownloadSigner ? options.slice(1) : options;
+  if (command === 'start' && edgeFunctions.every(name => !name.startsWith('-'))) {
+    if (!await start(workdir, withDownloadSigner, edgeFunctions)) process.exitCode = 1;
   } else if (command === 'stop' && options.length === 0) await stop(workdir);
   else {
-    const usage = 'start [--download-signer] [edge-function] or stop';
+    const usage = 'start [--download-signer] [edge-function ...] or stop';
     throw new ClassifiedFailure(`Expected ${usage}`, `expected ${usage}`);
   }
 }

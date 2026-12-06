@@ -12,6 +12,8 @@
 //   - settlement_policy.locking.max_variance_amount
 //   - cod_policy.handover.window_hours
 
+import { formatRelativeUnit } from '@masarx/config';
+
 // ---------------------------------------------------------------------------
 // Bank statement match
 // ---------------------------------------------------------------------------
@@ -247,6 +249,14 @@ export function agingBucket(
   const label = fmtNumber(value, { style: 'unit', unit, unitDisplay: 'narrow' });
 
   return { hours, tone, label };
+}
+
+/**
+ * An invoice due date as signed whole days from now ("in 3d", "today", "2d ago").
+ * The one exception to the past-only relative-time rule (#1453): a due date keeps its sign.
+ */
+export function formatDueDays(dueMs: number, nowMs: number, intlLocale: string): string {
+  return formatRelativeUnit(Math.round((dueMs - nowMs) / 86_400_000), 'day', intlLocale);
 }
 
 // ---------------------------------------------------------------------------

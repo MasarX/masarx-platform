@@ -4,6 +4,12 @@
       "trace": "Activity: {id}",
       "policy": "Policy resolution: {id}"
     },
+    "relativeTime": {
+      "now": "now",
+      "minute": "{count}m ago",
+      "hour": "{count}h ago",
+      "day": "{count, plural, one {yesterday} other {#d ago}}"
+    },
     "automationMarketplace": {
       "activationHint": "Automations that require secret placeholders cannot activate in this release. Keep them as drafts; secret connection setup will be available in a later release. Other automations can activate after local connection checks, which do not verify the remote provider.",
       "localCheckHint": "This local check verifies stored credentials, configuration and expiry only. It does not contact or verify the remote provider.",
@@ -1013,9 +1019,13 @@
         "carrier_reference_number": "Carrier reference",
         "lmd_system_reference": "System reference",
         "service_type": "Service",
+        "shipment_type": "Shipment type",
         "service": "Service",
         "service_level": "Service level",
         "service_offering_id": "Service offering",
+        "payment_method": "Payment method",
+        "payment_type": "Payment type",
+        "delivery_option": "Delivery option",
         "status": "Status",
         "status_updated_at": "Status updated at",
         "box_count": "Boxes",
@@ -1063,6 +1073,81 @@
         "postal_code": "Postal code",
         "enabled": "Enabled",
         "active": "Active"
+      },
+      "values": {
+        "generic_status": {
+          "completed": "Completed",
+          "approved": "Approved",
+          "rejected": "Rejected"
+        },
+        "service_type": {
+          "delivery": "Delivery",
+          "pickup": "Pickup",
+          "return": "Return",
+          "swap": "Swap",
+          "rto": "Return to origin",
+          "return_to_origin": "Return to origin",
+          "cod": "Cash on delivery",
+          "inter_hub": "Inter-hub transfer",
+          "inter_hub_transfer": "Inter-hub transfer",
+          "regular": "Regular",
+          "standard": "Standard",
+          "express": "Express",
+          "same_day": "Same day",
+          "next_day": "Next day"
+        },
+        "service_level": {
+          "economy": "Economy",
+          "standard": "Standard",
+          "premium": "Premium",
+          "express": "Express",
+          "same_day": "Same day",
+          "next_day": "Next day"
+        },
+        "payment_method": {
+          "cash": "Cash",
+          "card": "Card",
+          "cod": "Cash on delivery",
+          "prepaid": "Prepaid",
+          "online": "Online",
+          "wallet": "Wallet",
+          "bank_transfer": "Bank transfer",
+          "pos": "Point of sale"
+        },
+        "delivery_option": {
+          "home_delivery": "Home delivery",
+          "branch_pickup": "Branch pickup",
+          "safe_place": "Safe place",
+          "neighbor": "Neighbor",
+          "reception": "Reception",
+          "security": "Security",
+          "other": "Other"
+        },
+        "location_type": {
+          "warehouse": "Warehouse",
+          "hub": "Hub",
+          "branch": "Branch",
+          "vehicle": "Vehicle",
+          "courier": "Courier",
+          "driver": "Driver",
+          "customer": "Customer",
+          "sender": "Sender",
+          "recipient": "Recipient",
+          "in_transit": "In transit",
+          "origin": "Origin",
+          "destination": "Destination"
+        },
+        "priority": {
+          "urgent": "Urgent",
+          "high": "High",
+          "medium": "Medium",
+          "normal": "Normal",
+          "low": "Low"
+        },
+        "box_status": {
+          "scanned": "Scanned",
+          "missing": "Missing"
+        }
       },
       "media": {
         "openImage": "Open image {index}",
@@ -2827,11 +2912,6 @@
         "unpin": "Unpin column",
         "autoWidth": "Auto width"
       },
-      "cell": {
-        "today": "Today",
-        "yesterday": "Yesterday",
-        "daysAgo": "{days}d ago"
-      },
       "conditionalFormatting": {
         "title": "Conditional formatting",
         "addRule": "+ Add rule",
@@ -2975,8 +3055,14 @@
         "created": "Created",
         "draft": "Draft",
         "pending": "Pending",
+        "pending_dispatch": "Pending dispatch",
         "confirmed": "Confirmed",
         "processing": "Processing",
+        "scheduled": "Scheduled",
+        "in_progress": "In progress",
+        "pickup_requested": "Pickup requested",
+        "pickup_scheduled": "Pickup scheduled",
+        "pickup_failed": "Pickup failed",
         "in_warehouse": "In warehouse",
         "picked_up": "Picked up",
         "pickup_complete": "Picked up",
@@ -2987,12 +3073,18 @@
         "with_courier": "Out for delivery",
         "delivery_attempted": "Delivery attempted",
         "delivery_failed": "Delivery failed",
+        "failed": "Failed",
         "exception": "Exception",
         "on_hold": "On hold",
+        "hold_at_branch": "Hold at branch",
+        "rescheduled": "Rescheduled",
         "delivered": "Delivered",
         "completed": "Delivered",
         "cancelled": "Cancelled",
+        "return_to_origin": "Return to origin",
         "returned": "Returned",
+        "returned_to_branch": "Returned to branch",
+        "returned_to_sender": "Returned to sender",
         "lost": "Lost"
       }
     },

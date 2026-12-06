@@ -256,11 +256,6 @@ const messages: CatalogShape<typeof English> = {
       aging: 'التقادم',
     },
     missing: '{ref} (مفقود)',
-    due: {
-      today: 'اليوم',
-      inDays: 'بعد {n} يوم',
-      daysAgo: 'منذ {n} يوم',
-    },
     aging: {
       chip: 'متأخرة {age}',
       title: 'متأخرة بمقدار {age}؛ سياسة تقادم المتأخرات {days} يوم',
@@ -686,7 +681,7 @@ const messages: CatalogShape<typeof English> = {
     drawer: {
       title: 'نزاع · {id}',
       aging: 'العمر {age}',
-      agingTitle: 'قُدّم منذ {age} · المهلة {hours} ساعة',
+      agingTitle: 'قُدّم {time} · المهلة {hours} ساعة',
       escalatedCount: 'صُعّد ×{n}',
       lastEscalation: 'آخر تصعيد {at}',
       escalatedForReview: 'صُعّد للمراجعة',

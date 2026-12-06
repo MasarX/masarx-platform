@@ -192,6 +192,7 @@ export function buildCsv(rows: Record<string, unknown>[], columns: ResourceColum
       formatResourceValue(item[column.key] ?? "", {
         renderType: column.renderType ?? null,
         formatOptions: column.formatOptions ?? null,
+        fieldKey: column.key,
       })
     );
     lines.push(toCsvRow(values));

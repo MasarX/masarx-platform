@@ -201,6 +201,16 @@ function ciCoverage(files, quarantine) {
     covered.add(config);
   }
   const signedInBrowser = workflow('signed-in-browser');
+  const inviteConfig = 'playwright.tenant-invite.config.ts';
+  const inviteScript = 'test:e2e:tenant-invite';
+  const invite = ciStep(signedInBrowser, 'fieldops', `npm run ${inviteScript} 2>&1 |`);
+  assert.equal(readJson('package.json').scripts[inviteScript], `playwright test -c ${inviteConfig} --project console`);
+  addFiles(covered, playwrightFiles(inviteConfig, {
+    ...sweepEnv, ...signedInBrowser.env, ...signedInBrowser.jobs.fieldops.env, ...invite.env,
+  }));
+  covered.add(inviteConfig);
+  addScripts('package.json', [inviteScript]);
+
   const portalConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
   const portalJourney = ciStep(signedInBrowser, 'fieldops',
     'node node_modules/@playwright/test/cli.js test -c ' + portalConfig + ' 2>&1 |');

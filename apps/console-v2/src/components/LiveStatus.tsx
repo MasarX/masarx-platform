@@ -40,7 +40,7 @@ function fillIsolated(message: string, key: string, value: string): ReactNode {
   );
 }
 
-/** Short duration in the user's locale, e.g. "4s", "2m". */
+/** Short duration in the user's locale, e.g. "4s", "2m": the polling interval. Time since the last sync goes through fmtRelative (#1453). */
 export function useFmtAge() {
   const { fmtNumber } = useI18n();
   return (ms: number) => {
@@ -61,23 +61,23 @@ function useNow(active: boolean) {
 }
 
 export function LiveChip({ live }: { live: LiveConnection }) {
-  const { t, fmtTime } = useI18n();
+  const { t, fmtTime, fmtRelative } = useI18n();
   const liveT = scopeT(t, 'live');
   const fmtAge = useFmtAge();
   const { state, syncedAt } = live;
   const now = useNow(state === 'live' || state === 'reconnecting');
-  const age = fmtAge(now - syncedAt);
+  const since = fmtRelative(syncedAt, now);
   const missingConfig = state === 'not-configured';
   const title = state === 'live'
-    ? fill(liveT('connectedTitle'), { age })
+    ? fill(liveT('connectedTitle'), { time: since })
     : missingConfig
       ? fill(liveT('missingPolicyTitle'), { key: 'ui_presentation_policy.live_refresh' })
       : undefined;
   const detail =
     state === 'live'
-      ? <bdi>{age}</bdi>
+      ? <bdi>{since}</bdi>
       : state === 'reconnecting' && syncedAt > 0
-        ? fillIsolated(liveT('lastUpdate'), 'age', age)
+        ? fillIsolated(liveT('lastUpdate'), 'time', since)
         : state === 'offline' && syncedAt > 0
           ? fillIsolated(liveT('dataFrom'), 'time', fmtTime(syncedAt))
           : state === 'polling' && live.pollMs !== null

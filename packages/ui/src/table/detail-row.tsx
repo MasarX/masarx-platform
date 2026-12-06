@@ -39,6 +39,7 @@ export function TableDetailRow({
     value: formatResourceValue(row.item[column.key], {
       renderType: column.renderType ?? null,
       formatOptions: column.formatOptions ?? null,
+      fieldKey: column.key,
     }),
   }));
 

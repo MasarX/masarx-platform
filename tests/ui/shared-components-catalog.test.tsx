@@ -51,8 +51,7 @@ jest.mock('@masarx/api', () => ({
 const NEW_KEYS = [
   'skeleton.loading', 'skeleton.loadingMetrics', 'skeleton.loadingDetails',
   'skeleton.loadingTable', 'mutationToast.success', 'mutationToast.failed', 'mutationToast.retry',
-  'recordNavigation.previous', 'recordNavigation.next', 'resourceTable.cell.today', 'resourceTable.cell.yesterday',
-  'resourceTable.cell.daysAgo', 'resourceTable.columns.widthPx', 'workflowStudio.steps.flow.canvas.nodes.insertStep',
+  'recordNavigation.previous', 'recordNavigation.next', 'resourceTable.columns.widthPx', 'workflowStudio.steps.flow.canvas.nodes.insertStep',
   'workflowStudio.steps.flow.canvas.nodes.trigger', 'workflowStudio.steps.flow.canvas.nodes.stepOff',
   'workflowStudio.steps.flow.canvas.nodes.stepFallback', 'workflowStudio.steps.flow.canvas.nodes.quickAdd',
   ...['client', 'noClient', 'sender', 'noSender', 'serviceType', 'noServiceType', 'loading', 'loadFailed'].map((k) => `workflowStudio.triggers.contextPatch.${k}`),
@@ -112,7 +111,7 @@ describe.each([
   });
 
   test('notification bell, record navigation and route error action', () => {
-    render(<NotificationCenter notifications={[]} unreadCount={3} />);
+    render(<NotificationCenter notifications={[]} unreadCount={3} timeZone="Asia/Riyadh" />);
     expect(screen.getByRole('button', { name: s('notificationCenter.ariaUnread', { count: 3 }) })).toBeInTheDocument();
     render(<ResourceDetailNavigation prevHref="/a" nextHref="/b" />);
     expect(screen.getByRole('button', { name: s('recordNavigation.previous') })).toHaveAttribute('title', s('recordNavigation.previous'));
@@ -161,9 +160,8 @@ describe.each([
     const day = 86_400_000;
     const cell = (offset: number) => render(<>{renderTypedCell({ key: 'd', label: 'D', renderType: 'date' }, new Date(Date.now() - offset).toISOString(), { primary: '' }, false)}</>)
       .container.querySelector('span');
-    expect(cell(0)).toHaveAttribute('title', s('resourceTable.cell.today'));
-    expect(cell(day)).toHaveAttribute('title', s('resourceTable.cell.yesterday'));
-    // Arabic needs the "few" plural form here; the UI Jest next-intl mock formats only one/other until #1424 (PR #1435).
+    expect(cell(0)).toHaveAttribute('title', locale === 'ar' ? 'الآن' : 'now');
+    expect(cell(day)).toHaveAttribute('title', locale === 'ar' ? 'أمس' : 'yesterday');
     expect(cell(3 * day)).toHaveAttribute('title', locale === 'ar' ? 'قبل 3 أيام' : '3d ago');
   });
 
