@@ -80,6 +80,8 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 @media (max-width: 720px) {
@@ -418,6 +420,55 @@
   color: var(--ink-3);
   border: 1px solid var(--line);
   cursor: help;
+}
+
+/* Phone page-header actions and capability locks wrap inside the viewport (#728). */
+@media (max-width: 720px) {
+  .page-header {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .page-header__actions {
+    align-items: stretch;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .page-header__actions > span {
+    display: flex;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .page-header__actions .btn {
+    flex-wrap: wrap;
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+  .page-header__actions .btn > span {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .page-header__actions .write-off {
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+  .cap-lock {
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+  .cap-lock > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* ---------- Tables (Notion-style) ---------- */

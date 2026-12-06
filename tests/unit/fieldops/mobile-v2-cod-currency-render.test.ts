@@ -219,7 +219,7 @@ test.each(localeCases)("COD ledger excludes an unrecorded collection from handov
   ]);
   const onHandOver = jest.fn();
   render(React.createElement(MobileV2CodLedgerScreen, {
-    theme, locale, stops, collected: 0, expected: 70, currency: "BHD", onHandOver,
+    theme, locale, timeZone: null, stops, collected: 0, expected: 70, currency: "BHD", onHandOver,
   }));
   expect(screen.getByText(status)).toBeTruthy();
   expect(screen.getByText(amount)).toBeTruthy();
@@ -297,7 +297,7 @@ test.each([
   const stops = [{ ...unrecorded, amount: unrecorded.cod, currency: null, state: "paid" as const }];
   expect(projectMobileV2CodLedgerTotals(stops, null)).toEqual([]);
   render(React.createElement(MobileV2CodLedgerScreen, {
-    theme, locale, stops, collected: 0, expected: 0, currency: null, hasUnrecordedCash: true, onHandOver: jest.fn(),
+    theme, locale, timeZone: null, stops, collected: 0, expected: 0, currency: null, hasUnrecordedCash: true, onHandOver: jest.fn(),
   }));
   expect(screen.getByText(status)).toBeTruthy();
   expect(screen.getByText((value) => value.includes(recovery))).toBeTruthy();

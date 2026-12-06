@@ -93,7 +93,7 @@ function loadLedger() {
 
 function renderSummary(theme: MobileV2Theme, locale: string, extra: Partial<MobileV2CodLedgerScreenProps>) {
   const { MobileV2CodLedgerScreen } = loadLedger();
-  return textElements(MobileV2CodLedgerScreen({ theme, locale, collected: 0, expected: 0, stops: [], currency: "SAR", ...extra }));
+  return textElements(MobileV2CodLedgerScreen({ theme, locale, collected: 0, expected: 0, stops: [], currency: "SAR", ...extra, timeZone: extra.timeZone ?? null }));
 }
 
 function findValue(elements: ReadonlyArray<ShallowElement>, text: string): ShallowElement {

@@ -14,6 +14,7 @@ import Svg, { Circle } from "react-native-svg";
 
 import { FxIcon } from "./mobile-v2-icon";
 import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { MobileV2ListStateView } from "./mobile-v2-list-state-view";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -140,31 +141,31 @@ export function MobileV2LoaderTodayScreen(
               >
                 Wave progress
               </Text>
-              <View style={{ flexDirection: "row", alignItems: "baseline" }}>
+              {/* Single LTR-pinned fraction run so Arabic RTL keeps
+                  scanned/total order instead of mirroring a split flex row (#1960). */}
+              <Text
+                // @ts-expect-error — `dir` is a valid RN-Web Text prop.
+                dir="ltr"
+                style={{
+                  fontSize: 32,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                  fontFamily: MOBILE_V2_FONT_MONO,
+                  color: theme.onChrome,
+                  letterSpacing: -1,
+                  writingDirection: "ltr",
+                  alignSelf: "flex-start",
+                }}
+              >
+                {formatMobileV2Number(props.scannedParcels, props.locale)}
                 <Text
                   style={{
-                    fontSize: 32,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    color: theme.onChrome,
-                    letterSpacing: -1,
-                  }}
-                >
-                  {props.scannedParcels}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 32,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    fontFamily: MOBILE_V2_FONT_MONO,
                     color: theme.onChrome,
                     opacity: 0.5,
-                    letterSpacing: -1,
                   }}
                 >
-                  /{props.totalParcels}
+                  /{formatMobileV2Number(props.totalParcels, props.locale)}
                 </Text>
-              </View>
+              </Text>
               <Text
                 style={{
                   fontSize: 12,

@@ -711,12 +711,33 @@ export function FxMetric(props: FxMetricProps): React.ReactElement {
     fontFamily: MOBILE_V2_FONT_MONO,
     fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
   };
+  // Pure numeric fraction denominators (e.g. "/21", "/٢١") stay LTR beside
+  // their numerator so RTL mirroring does not flip them into "/21 17" (#1960).
+  // Localized word units (e.g. "/١٢ غير مطابق") keep the surrounding direction.
+  const isFractionUnit =
+    typeof props.unit === "string" && /^\/[\d٠-٩.,٬٫]+$/.test(props.unit);
   return (
     <View style={[{ flexDirection: "column", rowGap: MOBILE_V2_SPACING.xs }, props.style]}>
       <Text style={labelStyle}>{props.label}</Text>
-      <View style={{ flexDirection: "row", alignItems: "baseline", columnGap: MOBILE_V2_SPACING.sm }}>
+      <View
+        {...(isFractionUnit ? ({ dir: "ltr" } as object) : {})}
+        style={{
+          flexDirection: "row",
+          alignItems: "baseline",
+          columnGap: MOBILE_V2_SPACING.sm,
+          ...(isFractionUnit ? { direction: "ltr", alignSelf: "flex-start" } : {}),
+        }}
+      >
         <Text style={valueStyle}>{props.value}</Text>
-        {props.unit !== undefined ? <Text style={unitStyle}>{props.unit}</Text> : null}
+        {props.unit !== undefined ? (
+          <Text
+            // @ts-expect-error — `dir` is a valid RN-Web Text prop.
+            dir={isFractionUnit ? "ltr" : undefined}
+            style={isFractionUnit ? { ...unitStyle, writingDirection: "ltr" } : unitStyle}
+          >
+            {props.unit}
+          </Text>
+        ) : null}
       </View>
     </View>
   );

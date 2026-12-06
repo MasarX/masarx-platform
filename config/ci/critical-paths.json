@@ -191,6 +191,7 @@
       "scripts/ops/ci/**",
       "scripts/ops/github-actions-vars.js",
       "scripts/ops/vercel/validate-build.js",
+      "scripts/qa/run-qa-cases.js",
       "scripts/qa/smoke-edge.js",
       "scripts/tests/bootstrap/seed-integration-fixtures.js",
       "scripts/tests/bootstrap/seed-pgtap-fixtures.js",
