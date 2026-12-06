@@ -9,6 +9,10 @@ const quarantine = require('../../../config/ci/test-suite-quarantine.json');
 const manifest = require('../../../package.json');
 const fixtures = require('../../integration/helpers/tenant-utils.js');
 
+jest.mock('../../../supabase/functions/_shared/turnstile-local-test.mjs', () => ({
+  LOCAL_MARKETING_TURNSTILE_TEST_SECRET: jest.requireActual('node:crypto').randomBytes(24).toString('hex'),
+}));
+
 jest.mock('../../integration/helpers/tenant-utils.js', () => ({
   withFixtureAdminContext: jest.fn((client, fn) => fn(client)),
   createOrganization: jest.fn(async () => ({ id: 'org' })),
