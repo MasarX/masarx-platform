@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import * as React from "react";
 import { act, render, waitFor } from "@testing-library/react";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import {
   MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY,
@@ -614,5 +614,110 @@ describe("FieldOps V2 policy-driven background location (#988)", () => {
 
     expect(v2Source).toContain("useMobileBackgroundLocationTracking");
     expect(v2Source).not.toContain('"resolve_location_tracking_policy"');
+  });
+
+  test("logDebugFailure does not throw when global __DEV__ is undefined", () => {
+    const actualDebug = jest.requireActual(
+      "../../../apps/fieldops/src/mobile-debug",
+    ) as typeof import("../../../apps/fieldops/src/mobile-debug");
+    const globalEnv = globalThis as { __DEV__?: boolean };
+    const hadDev = Object.prototype.hasOwnProperty.call(globalEnv, "__DEV__");
+    const originalDev = globalEnv.__DEV__;
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    delete globalEnv.__DEV__;
+    try {
+      expect(() =>
+        actualDebug.logDebugFailure(
+          "synthetic background sync failure",
+          new Error("synthetic error"),
+          "fieldops:background-location",
+        ),
+      ).not.toThrow();
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      if (hadDev) {
+        globalEnv.__DEV__ = originalDev;
+      } else {
+        delete globalEnv.__DEV__;
+      }
+      warnSpy.mockRestore();
+    }
+  });
+
+  test("degrades cleanly without logging errors when background location runtime exports are absent", async () => {
+    const partialStopMock = jest.fn();
+    const rootReactQuery = require("@tanstack/react-query");
+    let isolatedLifecycle!: typeof import("../../../apps/fieldops/src/mobile-background-location-lifecycle");
+
+    try {
+      jest.isolateModules(() => {
+        jest.doMock("react", () => React);
+        jest.doMock("@tanstack/react-query", () => rootReactQuery);
+        jest.doMock("../../../apps/fieldops/src/mobile-background-location", () => ({
+          stopBackgroundLocationTracking: partialStopMock,
+        }));
+        isolatedLifecycle = require(lifecycleModule) as typeof import("../../../apps/fieldops/src/mobile-background-location-lifecycle");
+      });
+    } finally {
+      jest.dontMock("../../../apps/fieldops/src/mobile-background-location");
+    }
+
+    const queryClient = createTestQueryClient();
+    const rpc = jest.fn(async () => ({
+      data: [{ value: { enabled: true, background_enabled: true } }],
+      error: null,
+    }));
+    const client = { rpc } as unknown as Parameters<typeof isolatedLifecycle.useMobileBackgroundLocationTracking>[0]["client"];
+    const stateRef: {
+      current: ReturnType<typeof isolatedLifecycle.useMobileBackgroundLocationTracking> | null;
+    } = { current: null };
+
+    function RuntimeAbsentHarness(props: { readonly hasSession: boolean }) {
+      stateRef.current = isolatedLifecycle.useMobileBackgroundLocationTracking({
+        client,
+        policyContext: { organization_id: ORG_ID },
+        deviceId: DEVICE_ID,
+        enabled: true,
+        hydrateInitialState: true,
+      });
+      isolatedLifecycle.useStopBackgroundLocationOnSessionLoss({
+        ready: true,
+        hasSession: props.hasSession,
+      });
+      return null;
+    }
+
+    const view = render(
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(RuntimeAbsentHarness, { hasSession: true }),
+      ),
+    );
+
+    await waitFor(() => {
+      expect(stateRef.current?.trackingPolicyLoaded).toBe(true);
+    });
+    expect(stateRef.current?.backgroundTracking).toEqual({
+      running: false,
+      reason: "disabled_by_policy_or_device",
+    });
+    expect(stateRef.current?.backgroundSyncing).toBe(false);
+    expect(mockLogDebugFailure).not.toHaveBeenCalled();
+
+    view.rerender(
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(RuntimeAbsentHarness, { hasSession: false }),
+      ),
+    );
+
+    await waitFor(() => {
+      expect(partialStopMock).toHaveBeenCalledTimes(1);
+    });
+    expect(mockLogDebugFailure).not.toHaveBeenCalled();
+    view.unmount();
   });
 });

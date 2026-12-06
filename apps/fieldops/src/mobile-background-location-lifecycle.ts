@@ -150,10 +150,10 @@ export function useMobileBackgroundLocationTracking(
     }
 
     if (!queryEnabled) {
-      if (hasSyncedRef.current) {
+      if (hasSyncedRef.current && typeof stopBackgroundLocationTracking === "function") {
         hasSyncedRef.current = false;
         setBackgroundSyncing(true);
-        void stopBackgroundLocationTracking()
+        void Promise.resolve(stopBackgroundLocationTracking())
           .catch((error) => {
             logDebugFailure("failed to stop background location tracking", error, "fieldops:background-location");
           })
@@ -164,6 +164,7 @@ export function useMobileBackgroundLocationTracking(
             }
           });
       } else {
+        hasSyncedRef.current = false;
         setBackgroundTracking(DEFAULT_BACKGROUND_TRACKING_RESULT);
         setBackgroundSyncing(false);
       }
@@ -174,6 +175,15 @@ export function useMobileBackgroundLocationTracking(
     }
 
     if (!policyReady) {
+      return () => {
+        cancelled = true;
+        backgroundPolicyGenerationRef.current += 1;
+      };
+    }
+
+    if (typeof syncBackgroundLocationTracking !== "function") {
+      setBackgroundTracking(DEFAULT_BACKGROUND_TRACKING_RESULT);
+      setBackgroundSyncing(false);
       return () => {
         cancelled = true;
         backgroundPolicyGenerationRef.current += 1;
@@ -219,6 +229,7 @@ export function useMobileBackgroundLocationTracking(
         cancelled = true;
       };
     }
+    if (typeof getBackgroundLocationTrackingState !== "function") return;
     getBackgroundLocationTrackingState()
       .then((current) => {
         if (cancelled) return;
@@ -263,8 +274,9 @@ export function useStopBackgroundLocationOnSessionLoss(params: {
     if (!params.ready) return;
     if (params.hasSession) return;
     if (Platform.OS === "web") return;
+    if (typeof stopBackgroundLocationTracking !== "function") return;
 
-    stopBackgroundLocationTracking().catch((error) => {
+    void Promise.resolve(stopBackgroundLocationTracking()).catch((error) => {
       logDebugFailure("failed to stop background location tracking after session loss", error);
     });
   }, [params.ready, params.hasSession]);
