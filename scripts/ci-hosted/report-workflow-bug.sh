@@ -5,9 +5,14 @@ set -euo pipefail
 repo="repos/$GITHUB_REPOSITORY"
 run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT"
 jobs_endpoint="$repo/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100"
-if ! jobs="$(timeout 20s bash -c 'gh "$@"' _ api --paginate --slurp "$jobs_endpoint")"; then
-  # The completed workflow event confirms failure even if GitHub cannot list jobs.
-  jobs='[]'
+dev_prefix='promote-dev / '
+if ! jobs="$(timeout 20s bash -c 'gh "$@"' _ api --paginate --slurp "$jobs_endpoint" | jq -ce '
+  if type == "array" and length > 0 and all(.[]; (.jobs | type) == "array")
+    and all(.[].jobs[]; (.name | type) == "string" and (.conclusion | type) == "string")
+  then [.[].jobs[]]
+  else empty end
+')"; then
+  jobs=
 fi
 
 case "${1:-}" in
@@ -15,21 +20,19 @@ case "${1:-}" in
     title='Dev deployment failed'
     marker='<!-- masarx-dev-deploy-failure -->'
     owner='MasarX Delivery'
+    if [[ -z "$jobs" ]]; then
+      printf '%s\n' 'Could not determine whether DEV promotion failed from the workflow job list.' >&2
+      exit 1
+    fi
+    jobs="$(jq -c --arg prefix "$dev_prefix" 'map(select(.name | startswith($prefix)))' <<< "$jobs")"
     cancellation_details=
     timeout_job_id=
     if [[ "${RUN_CONCLUSION:-}" == cancelled ]]; then
-      if ! reportable="$(jq -er '
-        if type == "array" and length > 0 and all(.[]; (.jobs | type) == "array")
-          and all(.[].jobs[]; (.conclusion | type) == "string")
-        then
-          any(.[].jobs[]; .conclusion == "timed_out" or (.name == "dev-health" and .conclusion == "failure"))
-          | tostring
-        else empty end
-      ' <<< "$jobs")"; then
-        cancellation_details='Cancellation cause unavailable: could not read workflow job conclusions.'
-      elif [[ "$reportable" == false ]]; then
+      if ! jq -e --arg health "${dev_prefix}dev-health" '
+        any(.[]; .conclusion == "timed_out" or (.name == $health and .conclusion == "failure"))
+      ' <<< "$jobs" > /dev/null; then
         # GitHub can mark a timed-out job cancelled and record the reason on its check run.
-        cancelled_ids="$(jq -r '.[].jobs[] | select(.conclusion == "cancelled") | .id | @json' <<< "$jobs")"
+        cancelled_ids="$(jq -r '.[] | select(.conclusion == "cancelled") | .id | @json' <<< "$jobs")"
         while IFS= read -r job_id && [[ -n "$job_id" ]]; do
           if [[ ! "$job_id" =~ ^[1-9][0-9]*$ ]] ||
             ! timed_out="$(gh api --paginate --slurp "$repo/check-runs/$job_id/annotations?per_page=100" |
@@ -50,16 +53,17 @@ case "${1:-}" in
         done <<< "$cancelled_ids"
         [[ -n "$timeout_job_id$cancellation_details" ]] || exit 0
       fi
+    elif ! jq -e 'any(.[]; .conclusion | IN("failure", "timed_out"))' <<< "$jobs" > /dev/null; then
+      exit 0
     fi
 
     if [[ -n "$cancellation_details" ]]; then
       failures="$cancellation_details"
     else
       failures="$(jq -r --arg timeout_job_id "$timeout_job_id" '
-        .[].jobs[]
+        .[]
         | select(.conclusion == "failure" or .conclusion == "timed_out" or (.id | tostring) == $timeout_job_id)
-        | select(.name | IN("database","label-render-probe","console","console-v2","portal","landing","ingress","dev-health","api-caller-proof","summary","e2e-report","signed-in-journeys"))
-        | .name as $job
+        | (if (.name | test("^[A-Za-z0-9 _(),/-]{1,160}$")) then .name else "DEV promotion job" end) as $job
         | [.steps[]? | select(.conclusion == "failure" or .conclusion == "timed_out")] as $steps
         | if (.id | tostring) == $timeout_job_id then "- `\($job)` / job timed out"
           elif ($steps | length) == 0 then "- `\($job)` / step unavailable"
@@ -87,11 +91,21 @@ case "${1:-}" in
     esac
     owner='MasarX QA'
     [[ "${RUN_CREATED_AT:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
-    failures="$(jq -r '
-      .[].jobs[] | select(.conclusion | IN("failure", "timed_out", "cancelled"))
-      | (if (.name | test("^[A-Za-z0-9 _(),/-]{1,160}$")) then .name else "Job #\(.id)" end) as $job
-      | "- `\($job)` (\(.conclusion))"
-    ' <<< "$jobs")" || failures=
+    if [[ -n "$jobs" ]]; then
+      failures="$(jq -r --arg prefix "$dev_prefix" --arg workflow "$WORKFLOW_RUN_PATH" '
+        map(select(.conclusion | IN("failure", "timed_out", "cancelled"))) |
+        if length == 0 then "Failure details unavailable in Actions"
+        else
+          .[]
+          | select($workflow != ".github/workflows/nightly.yml" or (.name | startswith($prefix) | not))
+          | (if (.name | test("^[A-Za-z0-9 _(),/-]{1,160}$")) then .name else "Job #\(.id)" end) as $job
+          | "- `\($job)` (\(.conclusion))"
+        end
+      ' <<< "$jobs")"
+      [[ -n "$failures" ]] || exit 0
+    else
+      failures=
+    fi
     ;;
   *) exit 2 ;;
 esac
