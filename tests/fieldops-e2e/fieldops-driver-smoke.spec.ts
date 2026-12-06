@@ -87,7 +87,10 @@ function fixture(): {
   drivers: [Driver, Driver]; organizationId: string; policies: Record<string, PolicyIds>; handoverMode: HandoverMode;
   failedDeliveryDriver: Driver;
   damageHoldDriver: Driver;
+  branchId: string;
   loader: Loader;
+  warehouseLoader: Credentials & { deviceId: string };
+  otherLoader: Credentials;
   rider: Driver;
   riderPickup: Driver;
   otherPickup: Pick<Driver, 'trackingNumber' | 'routeStopId'>;
@@ -175,6 +178,7 @@ async function submitFixturePassword(page: Page, user: Credentials, onSubmit?: (
     submit.click(),
   ]);
   expect(auth.ok(), 'password sign-in succeeded').toBe(true);
+  return auth;
 }
 
 async function signIn(page: Page, baseURL: string, driver: Driver, label: DriverSession) {
@@ -313,6 +317,7 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
         recordCase(project.name, 'rider-delivery', 'BLOCKED', 'sign-in', undefined, 'rider');
         for (const category of policyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
         recordCase(project.name, 'loader-session', 'BLOCKED', 'sign-in', undefined, 'loader');
+        recordCase(project.name, 'loader-load-reload', 'BLOCKED', 'sign-in', undefined, 'loader');
         for (const name of ['supervisor-sign-in', 'supervisor-decisions']) {
           recordCase(project.name, name, 'BLOCKED', 'sign-in', undefined, 'supervisor');
         }
@@ -533,6 +538,123 @@ function disposableDatabase() {
     connectionString: connection().DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000,
   });
 }
+
+test.describe('warehouse parcel load confirmation', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('reads the loaded parcels and their warehouse scope after reload', {
+    tag: [hosted, '@scan'],
+  }, async ({ page, baseURL }, info) => {
+    const { drivers, warehouseLoader: loader, otherLoader, organizationId, branchId } = fixture();
+    const [driver, otherDriver] = drivers;
+    const { SUPABASE_ANON_KEY: apiKey } = connection();
+    const recordLoad = 'record_scan_event_v1';
+    const name = 'loader-load-reload';
+    const db = disposableDatabase();
+
+    try {
+      await allowFixtureOrigins(page, baseURL!);
+      await page.goto('/');
+      const auth = await submitFixturePassword(page, loader);
+      const { access_token: loaderToken } = await auth.json();
+      await page.getByRole('tab', { name: 'More', exact: true }).click();
+      const [selected] = await Promise.all([
+        page.waitForResponse(rpc('auth_set_active_role_v1')),
+        page.getByRole('button', { name: 'Switch to loader', exact: true }).click(),
+      ]);
+      expect(selected.ok()).toBe(true);
+      expect(await selected.json()).toMatchObject({ active_role: 'loader', organization_id: organizationId });
+
+      const api = (token: string, rpcName: string, data: object) => page.request.post(
+        `${apiOrigin()}/rest/v1/rpc/${rpcName}`, {
+          data,
+          headers: { apikey: apiKey, Authorization: `Bearer ${token}`, 'Content-Profile': 'api' },
+          maxRedirects: 0,
+        },
+      );
+      const manifest = async () => {
+        const response = await api(loaderToken, 'ui_route_run_execution_manifest_v1', { p_route_run_id: driver.routeRunId });
+        expect(response.ok(), 'warehouse manifest read succeeded').toBe(true);
+        return response.json();
+      };
+      const scan = (barcode: string) => ({
+        organization_id: organizationId, branch_id: branchId, route_run_id: driver.routeRunId,
+        route_stop_id: driver.routeStopId, scan_type: 'load', barcode,
+        idempotency_key: `warehouse-load-${driver.routeRunId}-${barcode}`,
+      });
+      const loadRows = async () => (await db.query(
+        `SELECT id, actor_user_id, organization_id, branch_id, route_stop_id, barcode
+         FROM public.scan_events WHERE route_run_id = $1 AND scan_type = 'load' ORDER BY barcode`,
+        [driver.routeRunId],
+      )).rows;
+
+      await db.connect();
+      const before = await manifest();
+      expect(before.load_manifest.parcels.map((parcel: ParcelStatus) => parcel.status))
+        .toEqual(driver.parcels.map(() => 'pending'));
+      await test.step('Out-of-scope actors cannot add a scan', async () => {
+        const beforeDenied = await loadRows();
+        for (const actor of [otherDriver, otherLoader]) {
+          const deniedActorAuth = await page.request.post(`${apiOrigin()}/auth/v1/token?grant_type=password`, {
+            data: { email: actor.email, password: actor.password },
+            headers: { apikey: apiKey },
+            maxRedirects: 0,
+          });
+          expect(deniedActorAuth.ok(), 'generated denied actor signed in').toBe(true);
+          const { access_token: token } = await deniedActorAuth.json();
+          const denied = await api(token, recordLoad, { p_scan: scan(driver.parcels[0].barcode) });
+          expect(denied.status()).toBe(403);
+          expect(await denied.json()).toMatchObject({
+            code: '42501', message: 'Route load scan requires an active warehouse assignment',
+          });
+        }
+        expect(await loadRows()).toEqual(beforeDenied);
+      });
+
+      const receipts = [];
+      for (const parcel of driver.parcels) {
+        const response = await api(loaderToken, recordLoad, {
+          p_scan: { ...scan(parcel.barcode), device_id: loader.deviceId },
+        });
+        expect(response.ok(), 'warehouse parcel load write succeeded').toBe(true);
+        const [row] = await response.json();
+        expect(row).toMatchObject({ created: true, scan_event_id: expect.stringMatching(opaqueId) });
+        receipts.push({
+          id: row.scan_event_id, actor_user_id: loader.id, organization_id: organizationId,
+          branch_id: branchId, route_stop_id: driver.routeStopId, barcode: parcel.barcode,
+        });
+      }
+      await test.step('Reload and read both the manifest and persisted scan rows', async () => {
+        const [reloaded] = await Promise.all([
+          page.waitForResponse(rpc('resolve_fieldops_loader_today_v1')),
+          page.reload(),
+        ]);
+        expect(reloaded.ok(), 'loader role read succeeded after reload').toBe(true);
+        const readback = await manifest();
+        expect(readback).toMatchObject({
+          organization_id: organizationId, branch_id: branchId, route_run_id: driver.routeRunId,
+          scan_out: { ready_for_departure: true },
+        });
+        expect(readback.load_manifest.parcels).toHaveLength(driver.parcels.length);
+        expect(readback.load_manifest.parcels).toEqual(expect.arrayContaining(driver.parcels.map(parcel =>
+          expect.objectContaining({ shipment_box_id: parcel.id, barcode: parcel.barcode, status: 'scanned' }),
+        )));
+        expect(await loadRows()).toEqual(receipts.sort((left, right) => left.barcode.localeCompare(right.barcode)));
+      });
+      writeCase(artifactDir(), info.project.name, name, 'PASS', undefined, {
+        proof: { organizationId, branchId, actorUserId: loader.id, routeRunId: driver.routeRunId,
+          confirmedParcels: receipts.length, deniedActors: 2 },
+      }, 'loader');
+    } catch (error) {
+      writeCase(artifactDir(), info.project.name, name, 'FAIL', undefined, {
+        failure: failureEvidence(error, drivers),
+      }, 'loader');
+      throw error;
+    } finally {
+      await db.end();
+    }
+  });
+});
 
 test.describe('warehouse loader', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
