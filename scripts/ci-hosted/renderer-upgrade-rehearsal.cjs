@@ -20,8 +20,6 @@ const tagged = 'ed381a7ceb304152abe16a6e438e5cf861b08045';
 const holdCommit = '7f62c1d05179bd127148f1a319f21a1a5a7a0069';
 const holdPath = 'scripts/deploy/hold-renderer-upgrade-jobs.sql';
 const beforeTransportGate = '20261124055620';
-const beforePgNetRetirement = '20261205161000';
-const pgNetRetirement = '20261205162000_retire_pg_net_extension_v1.sql';
 const workers = ['api-caller', 'outbound-wake', 'label-renderer'];
 const phases = ['tagged_stack', 'original_receipts', 'migration_hold_and_upgrade', 'mixed_versions', 'rollback_and_reapply'];
 const bridgeUrl = 'http://rehearsal-edge:9000';
@@ -73,6 +71,18 @@ Deno.serve(async request => {
   }
 });
 `;
+
+function findPgNetRetirement(files) {
+  const migrations = files.filter(file => file.endsWith('.sql')).sort();
+  const matches = migrations.filter(file => file.endsWith('_retire_pg_net_extension_v1.sql'));
+  assert(matches.length <= 1, 'Multiple pg_net retirement migrations');
+  if (matches.length === 0) return undefined;
+
+  const [migration] = matches;
+  const index = migrations.indexOf(migration);
+  assert(index > 0, 'pg_net retirement migration has no predecessor');
+  return { migration, previousVersion: migrationInventory(migrations)[index - 1] };
+}
 
 async function waitFor(check, message, timeout = 30_000) {
   const deadline = Date.now() + timeout;
@@ -176,6 +186,7 @@ async function rehearse(report, persist, scratch) {
   let status;
   let active;
   let watermark;
+  let pgNetRetirement;
   let inProgress;
   const receipts = [];
   const artifactDigests = new Map();
@@ -216,7 +227,6 @@ async function rehearse(report, persist, scratch) {
       await response.body?.cancel();
     }
   };
-  const retiresPgNet = () => fs.existsSync(path.join(chosen[main], 'supabase/migrations', pgNetRetirement));
   const migrate = async (source, last) => {
     const sourceDir = path.join(source, 'supabase/migrations');
     const target = path.join(stack, 'supabase/migrations');
@@ -303,6 +313,7 @@ async function rehearse(report, persist, scratch) {
         await git(['worktree', 'add', '--detach', source, sha]);
         await runQuiet(process.execPath, [path.join(source, 'scripts/edge/sync-shared.js')]);
       }
+      pgNetRetirement = findPgNetRetirement(fs.readdirSync(path.join(chosen[main], 'supabase/migrations')));
       inProgress.operation = 'pinned_tools_and_images';
       report.cliSha256 = await installHostedCli(runQuiet, vars, scratch, bin);
       const checked = (command, args, env, timeout) => runQuiet(command, args, env, timeout);
@@ -399,7 +410,7 @@ async function rehearse(report, persist, scratch) {
       await dispatch(leased, 'job_not_claimable');
 
       inProgress.operation = 'replay_remaining_migrations';
-      await migrate(chosen[main], retiresPgNet() ? beforePgNetRetirement : undefined);
+      await migrate(chosen[main], pgNetRetirement?.previousVersion);
       assert((await db.query("SELECT to_regprocedure('public.hold_renderer_upgrade_job_v1()') IS NULL AS released")).rows[0].released,
         'The release migration did not remove the hold');
       await dispatch(leased, 'job_spec_invalid');
@@ -419,7 +430,7 @@ async function rehearse(report, persist, scratch) {
       legacy.forEach(work => { work.phase = 'complete'; });
       const legacyIds = legacy.map(work => work.requestId);
       const settled = await checkpoint('tagged_pg_net_receipts_settled', legacyIds);
-      if (retiresPgNet()) {
+      if (pgNetRetirement) {
         // Age only the synthetic receipts. The ordinary purge then makes the retirement safe.
         const { rows: [fresh] } = await db.query("SELECT public.purge_log_retention_v1()->'net._http_response' AS result");
         assert.equal(fresh.result?.deleted, 0, 'The retention job removed a fresh legacy result');
@@ -430,6 +441,9 @@ async function rehearse(report, persist, scratch) {
         const { rows: [purge] } = await db.query("SELECT public.purge_log_retention_v1()->'net._http_response' AS result");
         assert.equal(purge.result?.deleted, legacyIds.length, 'Expected the retention job to purge the expired legacy results');
         assert.deepEqual(purge.result?.errors, [], 'Legacy response retention failed');
+        inProgress.pgNetRetirement = {
+          ...pgNetRetirement, freshDeleted: fresh.result.deleted, expiredDeleted: purge.result.deleted,
+        };
         for (const work of settled.filter(work => legacyIds.includes(work.requestId))) {
           retiredReceipts.set(work.requestId, work.receipt);
         }
@@ -514,4 +528,8 @@ async function main() {
   }
 }
 
-main().catch(() => { console.error('Rehearsal could not initialize evidence on a disposable runner'); process.exitCode = 1; });
+if (require.main === module) {
+  main().catch(() => { console.error('Rehearsal could not initialize evidence on a disposable runner'); process.exitCode = 1; });
+}
+
+module.exports = { findPgNetRetirement };

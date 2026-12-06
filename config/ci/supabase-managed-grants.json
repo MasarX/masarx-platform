@@ -301,7 +301,7 @@
     },
     {
       "file": "supabase/migrations/20261205162000_retire_pg_net_extension_v1.sql",
-      "sha256": "49dba751d1abb8cf5d54bee2af891f281da02abd27a090e111a33423d9120216",
+      "sha256": "f28474c58c92a09512d126750a1302224a799c73109f7ca469d20f5d4b96eab6",
       "reason": "Retires pg_net after the legacy queue and receipts drain. Restrictive drops remove the extension and an empty net schema. The managed extension and schema guards still apply to every other migration."
     }
   ]

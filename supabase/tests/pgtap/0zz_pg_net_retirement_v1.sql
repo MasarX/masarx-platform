@@ -68,21 +68,19 @@ SELECT ok(NOT has_table_privilege(role, 'public.outbound_calls',
   role || ' cannot read or mutate the queue, results or request IDs')
 FROM unnest(ARRAY['anon','authenticated','ui_rpc_executor']) role;
 
+SELECT is(to_regclass('public.outbound_call_status_read_v1'), NULL::regclass,
+  'Console status projection has no definer-rights view');
 SELECT is(
-  (SELECT array_agg(attname::text ORDER BY attnum) FROM pg_attribute
-   WHERE attrelid='public.outbound_call_status_read_v1'::regclass AND attnum>0 AND NOT attisdropped),
-  ARRAY['id','shipment_id','target_id','call_type','template_id','status','response_status_code','error_message'],
+  (SELECT pg_get_function_result(oid) FROM pg_proc WHERE oid='public.outbound_call_status_read_v1()'::regprocedure),
+  'TABLE(id uuid, shipment_id uuid, target_id uuid, call_type text, template_id text, status text, response_status_code integer, error_message text)',
   'Console projection exposes only the previously used status fields');
-SELECT ok(
-  has_table_privilege('ui_rpc_executor', 'public.outbound_call_status_read_v1', 'SELECT')
-  AND NOT has_table_privilege('ui_rpc_executor', 'public.outbound_call_status_read_v1',
-    'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
-  AND NOT has_any_column_privilege('ui_rpc_executor', 'public.outbound_call_status_read_v1', 'INSERT,UPDATE,REFERENCES')
-  AND NOT has_table_privilege('anon', 'public.outbound_call_status_read_v1', 'SELECT')
-  AND NOT has_table_privilege('authenticated', 'public.outbound_call_status_read_v1', 'SELECT')
-  AND (SELECT reloptions @> ARRAY['security_barrier=true'] FROM pg_class
-    WHERE oid='public.outbound_call_status_read_v1'::regclass),
-  'Console status remains a protected read-only projection');
+SELECT ok(p.prosecdef AND p.provolatile='s' AND p.proowner='postgres'::regrole
+  AND p.proconfig @> ARRAY['search_path=pg_catalog, pg_temp'],
+  'Console status function is stable and uses a postgres definer with a fixed search path')
+FROM pg_proc p WHERE p.oid='public.outbound_call_status_read_v1()'::regprocedure;
+SELECT ok(NOT has_function_privilege(role, 'public.outbound_call_status_read_v1()', 'EXECUTE'),
+  role || ' cannot execute the Console status function')
+FROM unnest(ARRAY['anon','authenticated']) role;
 
 SELECT ok(has_sequence_privilege(proowner, 'public.outbound_request_id_seq', 'USAGE'),
   'dispatcher owner retains nextval on the project request ID sequence')
@@ -93,6 +91,8 @@ WITH routines(signature, allowed_roles) AS (VALUES
   ('public.call_api(text,text,jsonb,jsonb,integer)', ARRAY['service_role']),
   ('public.call_api_wait(text,text,jsonb,jsonb,integer,integer)', ARRAY['service_role','edge_label_renderer_role']),
   ('public.check_async_response(bigint)', ARRAY['service_role']),
+  ('public.purge_log_retention_v1(jsonb,integer)', ARRAY['service_role']),
+  ('public.outbound_call_status_read_v1()', ARRAY['ui_rpc_executor','service_role']),
   ('public.dispatch_outbound_call_inline(uuid,jsonb)', ARRAY['service_role']),
   ('public.claim_pending_edge_job_ids_v1(integer)', ARRAY['service_role','edge_api_caller_role']),
   ('public.claim_edge_job_by_id_v1(uuid)', ARRAY['service_role','edge_api_caller_role']),
@@ -116,7 +116,7 @@ SELECT ok(p.oid IS NOT NULL
   )
   AND NOT EXISTS (
     SELECT FROM unnest(ARRAY['anon','authenticated','ui_rpc_executor']) role
-    WHERE has_function_privilege(role,p.oid,'EXECUTE')
+    WHERE NOT role=ANY(allowed_roles) AND has_function_privilege(role,p.oid,'EXECUTE')
   )
   AND NOT EXISTS (
     SELECT FROM unnest(allowed_roles) role WHERE NOT has_function_privilege(role,p.oid,'EXECUTE')

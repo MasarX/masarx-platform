@@ -763,11 +763,15 @@ unzip() { printf 'unpacked\n'; }
     );
   });
 
-  test('runs the renderer driver from the workflow tree', () => {
-    const { steps } = readWorkflow('renderer-upgrade-rehearsal.yml').jobs.rehearsal;
+  test('rehearses the candidate migrations and bundles on renderer and pg_net retirement PRs', () => {
+    const rehearsal = readWorkflow('renderer-upgrade-rehearsal.yml');
+    const { steps } = rehearsal.jobs.rehearsal;
+    expect(rehearsal.on.pull_request.paths).toContain('supabase/migrations/*_retire_pg_net_extension_v1.sql');
     expect(steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref).toBeUndefined();
-    // sync-shared.js and worker bundles from the tagged release and base are subjects of the upgrade rehearsal.
-    expect(steps.find(step => step.id === 'rehearse').run).toBe('node scripts/ci-hosted/renderer-upgrade-rehearsal.cjs');
+    expect(steps.find(step => step.id === 'rehearse')).toMatchObject({
+      env: { REHEARSAL_MAIN_SHA: "${{ github.event_name == 'pull_request' && github.sha || '' }}" },
+      run: 'node scripts/ci-hosted/renderer-upgrade-rehearsal.cjs',
+    });
   });
 
   test('screens the exact proposed range with target-base privacy code', () => {

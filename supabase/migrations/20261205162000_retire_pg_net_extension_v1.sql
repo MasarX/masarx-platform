@@ -139,24 +139,34 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.purge_log_retention_v1(jsonb, integer) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.purge_log_retention_v1(jsonb, integer) FROM PUBLIC, anon, authenticated, ui_rpc_executor;
 GRANT EXECUTE ON FUNCTION public.purge_log_retention_v1(jsonb, integer) TO service_role;
 
 COMMENT ON FUNCTION public.purge_log_retention_v1(jsonb, integer) IS
   'Returns one object per target with deleted and skipped_fk counts plus an errors array of sqlstate/message objects; target failures do not abort other targets.';
 
--- The Console's existing invoker views need status, not direct access to worker requests or results.
-CREATE VIEW public.outbound_call_status_read_v1 WITH (security_barrier = true) AS
-SELECT id, shipment_id, target_id, call_type, context->>'template_id' AS template_id,
-  status, response_status_code, error_message
-FROM public.outbound_calls
-WHERE CASE current_user
-  WHEN 'ui_rpc_executor' THEN public.is_platform_user() OR public.ui_rpc_request_is_service_v1()
-  ELSE current_user IN ('postgres', 'service_role')
-END;
+-- Give the Console's invoker views only the worker status fields they use.
+CREATE FUNCTION public.outbound_call_status_read_v1()
+RETURNS TABLE (
+  id uuid, shipment_id uuid, target_id uuid, call_type text, template_id text,
+  status text, response_status_code integer, error_message text
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path TO pg_catalog, pg_temp
+AS $status$
+  SELECT oc.id, oc.shipment_id, oc.target_id, oc.call_type, oc.context->>'template_id',
+    oc.status, oc.response_status_code, oc.error_message
+  FROM public.outbound_calls oc
+  -- In a definer function current_user is the owner. Read the session role and the request scope.
+  WHERE COALESCE(NULLIF(current_setting('role', true), 'none'), session_user::text) IN ('postgres', 'service_role')
+     OR public.is_platform_user() OR public.ui_rpc_request_is_service_v1();
+$status$;
 
-REVOKE ALL ON public.outbound_call_status_read_v1 FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
-GRANT SELECT ON public.outbound_call_status_read_v1 TO ui_rpc_executor, service_role;
+ALTER FUNCTION public.outbound_call_status_read_v1() OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.outbound_call_status_read_v1() FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION public.outbound_call_status_read_v1() TO ui_rpc_executor, service_role;
 
 CREATE OR REPLACE VIEW public.v_shipment_directory WITH (security_invoker = true) AS
  WITH box_counts AS (
@@ -180,7 +190,7 @@ CREATE OR REPLACE VIEW public.v_shipment_directory WITH (security_invoker = true
          SELECT oc.shipment_id,
             count(*)::integer AS comms_attempt_count
            FROM public.comms_attempts ca
-             JOIN public.outbound_call_status_read_v1 oc ON oc.id = ca.outbound_call_id
+             JOIN public.outbound_call_status_read_v1() oc ON oc.id = ca.outbound_call_id
           WHERE oc.shipment_id IS NOT NULL
           GROUP BY oc.shipment_id
         ), active_tasks AS (
@@ -322,7 +332,7 @@ CREATE OR REPLACE VIEW public.v_api_gateway_request_directory WITH (security_inv
      LEFT JOIN public.webhook_sources ws ON ws.id = agr.source_id
      LEFT JOIN public.clients c ON c.id = agr.client_id
      LEFT JOIN public.senders snd ON snd.id = agr.sender_id
-     LEFT JOIN public.outbound_call_status_read_v1 oc ON oc.id = agr.outbound_call_id
+     LEFT JOIN public.outbound_call_status_read_v1() oc ON oc.id = agr.outbound_call_id
      LEFT JOIN LATERAL ( SELECT COALESCE(ar.policy -> 'request_mapping'::text, ar.policy #> '{mapping_studio,request_mapping}'::text[], ar.policy #> '{mapping_studio,request_config,request_mapping}'::text[], '{}'::jsonb) AS policy) req_map ON true
      LEFT JOIN LATERAL ( SELECT dl.id,
             dl.decision_inputs
@@ -389,7 +399,7 @@ CREATE OR REPLACE VIEW public.command_comms_attempt_directory_v1 WITH (security_
     ca.created_at,
     ca.updated_at
    FROM public.comms_attempts ca
-     LEFT JOIN public.outbound_call_status_read_v1 oc ON oc.id = ca.outbound_call_id
+     LEFT JOIN public.outbound_call_status_read_v1() oc ON oc.id = ca.outbound_call_id
      LEFT JOIN public.shipments s ON s.id = oc.shipment_id
   WHERE public.is_platform_user() OR s.id IS NOT NULL AND (public.current_user_scope_type() = 'tenant'::text AND s.organization_id = public.current_user_org_id() OR public.current_user_scope_type() = 'client'::text AND s.client_id = public.current_user_scope_id() OR public.current_user_scope_type() = 'sender'::text AND s.sender_id = public.current_user_scope_id());
 
@@ -405,8 +415,8 @@ DECLARE
   v_current jsonb;
   v_old jsonb := jsonb_build_object('object_kind','relation','object_id','public.outbound_calls'::regclass::oid,
     'privilege','SELECT','column_name',NULL);
-  v_new jsonb := jsonb_build_object('object_kind','relation','object_id','public.outbound_call_status_read_v1'::regclass::oid,
-    'privilege','SELECT','column_name',NULL);
+  v_new jsonb := jsonb_build_object('object_kind','function','object_id','public.outbound_call_status_read_v1()'::regprocedure::oid,
+    'privilege','EXECUTE','column_name',NULL);
 BEGIN
   LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
   IF (SELECT relowner FROM pg_class WHERE oid='public.marketplace_review_readback_state_v1'::regclass)
