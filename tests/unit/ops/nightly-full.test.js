@@ -303,6 +303,30 @@ test('nightly TERM during Supabase startup preserves captured setup output', () 
   expect(result.suites).toContainEqual(expect.objectContaining({ name: 'Nightly interrupted', status: 'error' }));
 });
 
+test('hosted nightly runs both property files with the recorded seed and extended case count', () => {
+  const npmFixture = [
+    'if [[ "$1 $2" == "run test:unit" ]]; then',
+    '  printf "%s\\n" "$PROPERTY_TEST_SEED" "$PROPERTY_TEST_RUNS" "$@" > property-invocation',
+    'fi',
+  ].join('\n');
+  const run = runNightlyShell(':', ':', { hosted: true, npmFixture });
+
+  expect(run.error).toBeUndefined();
+  const [seed, runs, ...args] = fs.readFileSync(path.join(root, 'property-invocation'), 'utf8').trim().split(/\r?\n/);
+  expect(seed).toBe(String(Number.parseInt(sha.slice(0, 8), 16)));
+  expect(runs).toMatch(/^[1-9][0-9]*$/);
+  expect(Number(runs)).toBeGreaterThanOrEqual(1000);
+  expect(args).toContain('--runTestsByPath');
+  expect(args.slice(args.indexOf('--runTestsByPath') + 1)).toEqual([
+    'tests/unit/ops/nightly-calendar-properties.test.js',
+    'tests/unit/property-contracts.test.js',
+  ]);
+  const name = `Calendar properties and production contracts (seed ${seed}, ${runs} cases per property)`;
+  const log = fs.readFileSync(path.join(root, 'nightly.log'), 'utf8');
+  expect(log).toContain(`[nightly] start ${name}\n`);
+  expect(run.stdout).toContain(`[nightly] green ${name}\n`);
+});
+
 test('hosted nightly reports bounded, redacted output for every failed extended suite', () => {
   const bearer = Buffer.from('synthetic nightly fixture').toString('base64');
   const fixtureValue = ['disposable', 'suite', 'value'].join('-');
