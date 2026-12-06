@@ -300,7 +300,7 @@
       "reason": "Partition retention quotes identifiers for catalog-selected public children of configured public parents. The archive destination is the literal archive schema. The function executes no dynamic grants and targets no managed schema."
     },
     {
-      "file": "supabase/migrations/20261205162000_retire_pg_net_extension_v1.sql",
+      "file": "supabase/migrations/20261206183000_retire_pg_net_extension_v1.sql",
       "sha256": "f28474c58c92a09512d126750a1302224a799c73109f7ca469d20f5d4b96eab6",
       "reason": "Retires pg_net after the legacy queue and receipts drain. Restrictive drops remove the extension and an empty net schema. The managed extension and schema guards still apply to every other migration."
     }

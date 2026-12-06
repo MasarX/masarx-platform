@@ -67,7 +67,7 @@ test('pgTAP requires absence of the retired extension and keeps unmasked executo
 
 test('the retirement drops pg_net and later migrations cannot restore it', () => {
   const migrations = 'supabase/migrations';
-  const retirement = '20261205162000_retire_pg_net_extension_v1.sql';
+  const retirement = '20261206183000_retire_pg_net_extension_v1.sql';
   expect(read(path.join(migrations, retirement))).toMatch(/DROP EXTENSION IF EXISTS pg_net;/i);
   expect(read(path.join(migrations, retirement))).toMatch(/DROP SCHEMA IF EXISTS net;/i);
   for (const file of fs.readdirSync(path.join(root, migrations)).filter(file => file.endsWith('.sql') && file > retirement)) {
