@@ -10,6 +10,7 @@ for (const state of ["rows", "other-rows", "empty"] as const) {
   test(`Portal sender sees the loaded shipment list (${state})`, async ({ context }) => {
     const servedSha = readServedAppSha("portal");
     const { page, scopeId, reference, excludedReference } = await strictPortalSenderSignIn(context, state);
+    const accountMenu = page.getByTestId("portal-app-shell-account-menu");
     const assertSenderScope = async () => {
       const trigger = page.getByTestId("ui-context-strip-details-trigger");
       const details = page.getByTestId("ui-context-strip-details-modal");
@@ -17,12 +18,15 @@ for (const state of ["rows", "other-rows", "empty"] as const) {
         has: page.locator("dt").and(page.getByText(label, { exact: true })),
       }).locator("dd");
 
+      await page.getByTestId("portal-app-shell-account-open").click();
       await trigger.click();
       await expect(details).toBeVisible();
       await expect(valueFor("Scope type")).toHaveText("sender");
       expect((await valueFor("Scope id").getAttribute("title")) === scopeId).toBe(true);
       await details.getByRole("button", { name: "Close", exact: true }).click();
       await waitForDialogClose(details, trigger);
+      await page.keyboard.press("Escape");
+      await expect(accountMenu).toHaveCount(0);
     };
     const ready = page.getByRole("main").getByTestId("portal-resource-ready");
     const references = ready.locator('[data-column-key="tracking_number"]');

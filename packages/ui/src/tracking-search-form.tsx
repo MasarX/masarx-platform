@@ -39,8 +39,15 @@ export function TrackingSearchForm({
   testIdPrefix,
 }: TrackingSearchFormProps) {
   const router = useRouter();
-  const [value, setValue] = React.useState(defaultValue ?? "");
+  const normalizedDefaultValue = defaultValue ?? "";
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const prevDefaultValueRef = React.useRef(normalizedDefaultValue);
   const [emptySearch, setEmptySearch] = React.useState(false);
+  const [syncedDefaultValue, setSyncedDefaultValue] = React.useState(normalizedDefaultValue);
+  if (syncedDefaultValue !== normalizedDefaultValue) {
+    setSyncedDefaultValue(normalizedDefaultValue);
+    setEmptySearch(false);
+  }
   const errorId = React.useId();
   const resolvedEmptySearchMessage = emptySearchMessage ?? t("form.emptySearch");
   const testId = testIdPrefix ? `${testIdPrefix}-form` : undefined;
@@ -50,10 +57,23 @@ export function TrackingSearchForm({
   const resolvedClearLabel = clearLabel ?? t("form.clear");
   const resolvedTestIdPrefix = testIdPrefix?.trim() || "";
 
+  React.useEffect(() => {
+    if (prevDefaultValueRef.current === normalizedDefaultValue) return;
+    prevDefaultValueRef.current = normalizedDefaultValue;
+    if (inputRef.current) {
+      inputRef.current.value = normalizedDefaultValue;
+    }
+  }, [normalizedDefaultValue]);
+
   const handleSubmit = React.useCallback(
-    (event: React.FormEvent) => {
+    (event: React.FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      const trimmed = value.trim();
+      const formValue = new FormData(event.currentTarget).get(paramKey);
+      const rawValue =
+        typeof formValue === "string"
+          ? formValue
+          : (inputRef.current?.value ?? "");
+      const trimmed = rawValue.trim();
       if (!trimmed) {
         setEmptySearch(true);
         return;
@@ -63,11 +83,13 @@ export function TrackingSearchForm({
       const nextUrl = `${actionHref}${separator}${encodeURIComponent(paramKey)}=${encodeURIComponent(trimmed)}`;
       router.push(nextUrl);
     },
-    [actionHref, paramKey, router, value]
+    [actionHref, paramKey, router]
   );
 
   const handleClear = React.useCallback(() => {
-    setValue("");
+    if (inputRef.current) {
+      inputRef.current.value = "";
+    }
     setEmptySearch(false);
     router.push(actionHref);
   }, [actionHref, router]);
@@ -88,10 +110,13 @@ export function TrackingSearchForm({
           {resolvedLabel}
         </span>
         <Input
+          ref={inputRef}
           type="search"
           name={paramKey}
-          value={value}
-          onChange={(event) => { setValue(event.target.value); setEmptySearch(false); }}
+          defaultValue={normalizedDefaultValue}
+          onChange={() => {
+            if (emptySearch) setEmptySearch(false);
+          }}
           aria-invalid={emptySearch || undefined}
           aria-describedby={emptySearch ? errorId : undefined}
           placeholder={resolvedPlaceholder}
@@ -110,16 +135,17 @@ export function TrackingSearchForm({
           {resolvedSearchLabel}
         </Button>
         {defaultValue ? (
-          <button
+          <Button
             type="button"
-            className="text-xs text-ui-muted hover:text-ui-ink"
+            variant="ghost"
+            className="min-w-[44px]"
             onClick={handleClear}
             data-testid={
               resolvedTestIdPrefix ? `${resolvedTestIdPrefix}-clear` : undefined
             }
           >
             {resolvedClearLabel}
-          </button>
+          </Button>
         ) : null}
       </div>
       {emptySearch ? <p id={errorId} role="alert" className="text-sm text-ui-danger">{resolvedEmptySearchMessage}</p> : null}

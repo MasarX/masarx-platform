@@ -473,6 +473,12 @@ persisted status, outcome, reason code and reattempt flag. The record omits
 the note text. The case captures the failed stop in English and Arabic on
 desktop and phone in light and dark.
 
+The rider pickup case uses separate same-tenant pickup assignments. It
+checks that Rider can open only the assigned pickup, scan its parcel and
+confirm handoff. After reload it checks the saved scan, completion event
+and workflow and shipment-action IDs. It captures the completed pickup
+detail at desktop and phone widths in light and dark, in English and Arabic.
+
 The rider delivery case signs in a generated rider with a separate assigned
 stop and recipient code. It selects Rider in More, checks that the same-tenant
 drivers' stops are absent, and verifies the rider's delivery proof, completion
@@ -508,6 +514,20 @@ requires HTTP 200 and the seeded tenant's policy and version IDs. The
 artifact keeps the RPC outcome and opaque IDs without the policy values.
 
 #### Console V2 readiness
+
+The [signed-in browser workflow](../../.github/workflows/signed-in-browser.yml)
+runs the `@live-readiness` cases in the [full suite](../../DELIVERY.md#checks).
+Console V2 uses a live-mode production build with the shared disposable
+Supabase stack and a generated platform operator. The fixture adds a shipment
+route policy and checks the Label Designer asset function against the job-owned
+storage before the browser runs. The cases cover onboarding
+readiness, shipment dry-run and creation, the release-proof read, API Gateway
+payload generation, and the Label Designer workbench and asset upload. The
+readiness step prints one `CONSOLE_V2_CASE` line per case, with its status,
+source location, and first error line when it fails. The `console-v2-readiness`
+artifact records the same results, with redacted lifecycle browser messages and
+shipment table text on the corresponding failures. This is CI coverage against
+synthetic data.
 
 - For a local Console V2 server, use `npm run dev:console:v2 -- --port <leased-port>`. [Local setup](LOCAL_SETUP.md)
 - For Console V2 production-readiness checks, navigate to each target through visible app controls first: sidebar/shell navigation, command palette, breadcrumbs, row actions, drawer actions, or other in-app links. Direct URL entry is a separate deep-link/legacy-redirect assertion and cannot be the only proof that the route is navigable.

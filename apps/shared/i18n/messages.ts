@@ -1,19 +1,14 @@
 import type { AbstractIntlMessages } from "next-intl";
+import { unwrapMessagesImport, type IntlMessages } from "@masarx/config";
 
 export type MessagesImport =
   | AbstractIntlMessages
   | { default: AbstractIntlMessages };
 
 export function unwrapMessages(messages: MessagesImport): AbstractIntlMessages {
-  let current: unknown = messages;
-  while (current && typeof current === "object" && "default" in current) {
-    const next = (current as { default?: unknown }).default;
-    if (!next || typeof next !== "object") break;
-    current = next;
-  }
-  return (current && typeof current === "object"
-    ? (current as AbstractIntlMessages)
-    : {}) as AbstractIntlMessages;
+  return unwrapMessagesImport(
+    messages as IntlMessages | { default: IntlMessages }
+  ) as AbstractIntlMessages;
 }
 
 type PlainObject = Record<string, unknown>;

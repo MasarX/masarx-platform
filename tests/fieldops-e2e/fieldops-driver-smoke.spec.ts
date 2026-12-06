@@ -25,7 +25,7 @@ type Driver = {
   recipientOtp?: string;
   parcels: { id: string; barcode: string }[];
 } & Credentials;
-type DriverSession = 'a' | 'b' | 'failed-delivery';
+type DriverSession = 'a' | 'b' | 'failed-delivery' | 'damage-hold';
 type Loader = Credentials & { bay: string };
 type ParcelStatus = { code: string; status: string };
 type ProofCheckpoint = { key: string; label: string; status: 'pending' | 'done' };
@@ -33,7 +33,7 @@ type HandoverMode = { id: string; label: string; value: string };
 type DriverTask = { task_id: string };
 type PolicyIds = { settings_id: string; settings_version_id: string };
 type PolicyIdentity = PolicyIds & { scope_type: string; scope_id: string };
-type RpcResult = { name: string; driver: DriverSession; status: number | null; code?: string; policy?: string;
+type RpcResult = { name: string; driver: DriverSession | 'rider'; status: number | null; code?: string; policy?: string;
   policyIdentity?: Partial<PolicyIdentity>; failure?: 'navigation-abort' | 'aborted' | 'network-error';
   scanRejection?: string };
 type CaseEvidence = {
@@ -82,8 +82,14 @@ const apiOrigin = () => new URL(connection().SUPABASE_URL).origin;
 function fixture(): {
   drivers: [Driver, Driver]; organizationId: string; policies: Record<string, PolicyIds>; handoverMode: HandoverMode;
   failedDeliveryDriver: Driver;
-  branchId: string; loader: Loader; warehouseLoader: Credentials & { deviceId: string }; otherLoader: Credentials;
+  damageHoldDriver: Driver;
+  branchId: string;
+  loader: Loader;
+  warehouseLoader: Credentials & { deviceId: string };
+  otherLoader: Credentials;
   rider: Driver;
+  riderPickup: Driver;
+  otherPickup: Pick<Driver, 'trackingNumber' | 'routeStopId'>;
 } {
   return JSON.parse(readFileSync(join(fixtureDirectory(), 'fieldops-fixture.json'), 'utf8'));
 }
@@ -108,7 +114,7 @@ function requestPolicy(request: Request, name: string) {
   return observedPolicies.has(scoped) ? scoped : undefined;
 }
 
-function observeRpcs(page: Page, evidence: CaseEvidence, driver: DriverSession) {
+function observeRpcs(page: Page, evidence: CaseEvidence, driver: RpcResult['driver'] = 'a') {
   const origin = apiOrigin();
   const requests = new WeakMap<Request, { result: RpcResult; navigation: number }>();
   let navigation = 0;
@@ -302,6 +308,7 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
       if (project.name === 'desktop-light') {
         cases.push('today-navigation', 'today-isolation', 'manual-scan', 'handheld-scan', 'denied-scan',
           ...proofCases, 'failed-delivery');
+        recordCase(project.name, 'rider-pickup', 'BLOCKED', 'sign-in', undefined, 'rider');
         recordCase(project.name, 'rider-delivery', 'BLOCKED', 'sign-in', undefined, 'rider');
         for (const category of policyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
         recordCase(project.name, 'loader-session', 'BLOCKED', 'sign-in', undefined, 'loader');
@@ -1374,6 +1381,124 @@ test('failed delivery keeps the driver reason and audit record after reload', { 
     }
   });
 
+test.describe('rider pickup', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('confirm the assigned pickup as a rider', { tag: [hosted, '@scan'] }, async ({ page }, info) => {
+    const { drivers, riderPickup: rider, otherPickup, organizationId } = fixture();
+    const evidence: CaseEvidence = { drivers, rpcs: [] };
+    observeRpcs(page, evidence, 'rider');
+    await phase(info, 'rider-pickup', async () => {
+      await page.goto('/');
+      await submitFixturePassword(page, rider);
+      await page.getByRole('tab', { name: 'More', exact: true }).click();
+      await expect(page.getByTestId('mobile-v2-start-driver-shift'), 'rider device is online and registered')
+        .toBeEnabled();
+      await expect(page.getByRole('button', { name: 'Switch to supervisor', exact: true })).toHaveCount(0);
+      const riderRead = (response: Response) => rpc('resolve_fieldops_pickups_v1')(response)
+        && response.request().postDataJSON().p_active_role === 'rider';
+      const [selected, initial] = await Promise.all([
+        page.waitForResponse(rpc('auth_set_active_role_v1')), page.waitForResponse(riderRead),
+        page.getByRole('button', { name: 'Switch to rider', exact: true }).click(),
+      ]);
+      expect(selected.ok(), 'rider role selection succeeded').toBe(true);
+      expect(await selected.json()).toMatchObject({ active_role: 'rider', organization_id: organizationId });
+      expect(initial.ok(), 'rider pickup read succeeded').toBe(true);
+      const initialRows = await initial.json();
+      expect(initialRows.map((item: { meta: { route_stop_id: string } }) => item.meta.route_stop_id))
+        .toEqual([rider.routeStopId]);
+
+      const openPickups = async (menu: string, label: string) => {
+        await page.getByRole('button', { name: menu, exact: true }).click();
+        await page.getByRole('link', { name: label, exact: true }).click();
+      };
+      const row = (routeStopId: string) => page.getByRole('button', { name: /^Open pickup / })
+        .filter({ has: page.getByText(routeStopId, { exact: true }) });
+      await openPickups(EN_STRINGS.shell.openMenu, 'Pickups');
+      await expect(row(rider.routeStopId)).toBeVisible();
+      await expect(row(otherPickup.routeStopId)).toHaveCount(0);
+      await row(rider.routeStopId).click();
+      await expect(page.getByText(rider.trackingNumber, { exact: true })).toBeVisible();
+
+      await page.getByRole('button', { name: EN_STRINGS.pickupDetail.scanParcelBarcode, exact: true }).click();
+      const scanner = page.getByTestId('mobile-v2-stop-scan-scanner-input');
+      await expect(scanner).toBeVisible();
+      await expect(scanner).toBeFocused();
+      const [scan] = await Promise.all([
+        page.waitForResponse(rpc('record_scan_event_v1')),
+        scanner.fill(rider.parcels[0].barcode).then(() => scanner.press('Enter')),
+      ]);
+      expect(scan.ok(), 'assigned pickup parcel scan succeeded').toBe(true);
+      expect(scan.request().postDataJSON().p_scan.barcode).toBe(rider.parcels[0].barcode);
+      await expect(page.getByTestId('mobile-v2-stop-scan-status')).toHaveText(
+        EN_STRINGS.pickupDetail.scanPicked.replace('{picked}', '1').replace('{expected}', '1'),
+      );
+      await scanSheet(page).click();
+      await page.getByTestId('mobile-action-tasks.complete').click();
+      await page.getByPlaceholder('Who received the pickup?').fill('Generated pickup contact');
+      const [closeout] = await Promise.all([
+        page.waitForResponse(rpc(proofRpc)),
+        page.getByTestId('mobile-action-composer-queue').click(),
+      ]);
+      expect(closeout.ok(), 'assigned pickup closeout succeeded').toBe(true);
+      const receipt = await responseRow(closeout);
+      expect(receipt).toMatchObject({
+        ok: true, stop_id: rider.routeStopId, task_event_id: expect.stringMatching(opaqueId),
+        workflow_run_id: expect.stringMatching(opaqueId), shipment_action_id: expect.stringMatching(opaqueId),
+      });
+      await expect(row(rider.routeStopId).getByText('Picked up', { exact: true })).toBeVisible();
+
+      const [persisted] = await Promise.all([page.waitForResponse(riderRead), page.reload()]);
+      expect(persisted.ok(), 'pickup reload read succeeded').toBe(true);
+      expect(await persisted.json()).toMatchObject([{
+        meta: {
+          route_stop_id: rider.routeStopId, pickup_status: 'completed', picked: 1,
+          task_event_id: receipt.task_event_id, workflow_run_id: receipt.workflow_run_id,
+          shipment_action_id: receipt.shipment_action_id,
+        },
+      }]);
+      const stored = await proofState(rider);
+      expect(stored).toMatchObject({
+        status: 'done', actor_user_id: rider.id, task_status: 'completed', task_event_id: receipt.task_event_id,
+      });
+      const scans = (await ledger(rider, drivers[0])).filter(scan => scan.route_stop_id === rider.routeStopId);
+      expect(scans).toEqual([expect.objectContaining({
+        actor_user_id: rider.id, barcode: rider.parcels[0].barcode, mode: 'scanner',
+      })]);
+
+      mkdirSync(artifactDir(), { recursive: true });
+      const desktop = page.viewportSize()!;
+      for (const [language, strings, label] of [
+        ['en', EN_STRINGS, 'Pickups'], ['ar', AR_STRINGS, 'الاستلامات'],
+      ] as const) {
+        for (const theme of ['light', 'dark'] as const) {
+          await page.evaluate(({ keys, locale, theme }) => {
+            window.localStorage.setItem(keys.locale, locale);
+            window.localStorage.setItem(keys.theme, theme);
+          }, { keys: MOBILE_V2_KV_KEYS, locale: language === 'en' ? 'en-SA' : 'ar-SA', theme });
+          await page.reload();
+          await openPickups(strings.shell.openMenu, label);
+          await page.getByRole('button', { name: 'Show completed pickups', exact: true }).click();
+          await expect(page.getByRole('tablist')).toHaveCSS('background-color',
+            theme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+          await row(rider.routeStopId).click();
+          const quantity = strings.pickupDetail.pickedOfExpected.replace('{picked}', '1').replace('{expected}', '1');
+          for (const [size, dimensions] of [['desktop', desktop], ['phone', { width: 390, height: 844 }]] as const) {
+            await page.setViewportSize(dimensions);
+            const complete = page.getByText(quantity, { exact: true });
+            await complete.scrollIntoViewIfNeeded();
+            await expect(complete).toBeInViewport();
+            await page.screenshot({
+              path: join(artifactDir(), `rider-pickup-${size}-${theme}-${language}.png`),
+              animations: 'disabled',
+            });
+          }
+        }
+      }
+    }, evidence, 'rider');
+  });
+});
+
 test.describe('rider delivery proof', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -1467,4 +1592,92 @@ test.describe('rider delivery proof', () => {
       }
     }, evidence, 'rider');
   });
+});
+
+async function damageHolds(driver: Driver) {
+  const db = disposableDatabase();
+  await db.connect();
+  try {
+    const { rows } = await db.query(
+      `SELECT h.id, h.parcel_id, h.organization_id, h.reported_by_user_id, h.status, h.decision_log_id,
+              d.organization_id AS decision_organization_id, d.decision_category, d.resource_type,
+              d.resource_id AS decision_resource_id, d.decision_outcome,
+              d.decision_inputs->>'actor_user_id' AS decision_actor_user_id,
+              d.decision_inputs->>'parcel_id' AS decision_parcel_id
+         FROM public.shipment_holds h
+         LEFT JOIN public.decision_log d ON d.id = h.decision_log_id
+        WHERE h.parcel_id = ANY($1::uuid[]) OR h.reported_by_user_id = $2
+        ORDER BY h.created_at, h.id`,
+      [driver.parcels.map(parcel => parcel.id), driver.id],
+    );
+    return rows;
+  } finally {
+    await db.end();
+  }
+}
+
+// #1718: the damage-hold driver holds the second parcel of a two-parcel stop; the hold names that parcel only.
+test('damage hold saves the picked second parcel', { tag: [hosted, '@damage'] }, async ({ browser, baseURL }, info) => {
+  const { drivers: [other], damageHoldDriver: driver, organizationId } = fixture();
+  const evidence: CaseEvidence = { drivers: [driver, other], rpcs: [] };
+  const { stop, damageHold: copy } = EN_STRINGS;
+  const { viewport, hasTouch, colorScheme } = info.project.use;
+  // The project's storageState is driver A's session and newContext inherits it; the damage-hold driver starts signed out.
+  const context = await browser.newContext({
+    baseURL, viewport, hasTouch, colorScheme, serviceWorkers: 'block', storageState: { cookies: [], origins: [] },
+  });
+  try {
+    const page = await context.newPage();
+    await phase(info, 'damage-hold', async () => {
+      expect(driver.parcels).toHaveLength(2);
+      const [first, second] = driver.parcels;
+      await signIn(page, baseURL!, driver, 'damage-hold');
+      await routeTab(page).click();
+      const before = await openStop(page, driver, routeStop(page, driver));
+      expect(before.map(parcel => parcel.status)).toEqual(['pending', 'pending']);
+      await visibleParcels(page, before);
+      expect(await damageHolds(driver)).toEqual([]);
+
+      const damageHold = page.getByRole('button', { name: stop.reportDamagedParcel, exact: true });
+      await damageHold.click();
+      await expect(page.getByText(stop.pickDamagedParcel, { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: `Parcel ${second.barcode} pending`, exact: true }).click();
+      await damageHold.click();
+      await expect(page.getByText(copy.subtitle.replace('{parcel}', () => second.barcode), { exact: true })).toBeVisible();
+      await page.getByPlaceholder(copy.notePlaceholder, { exact: true }).fill('Crushed corner');
+      await page.getByRole('button', { name: copy.capturePhoto, exact: true }).click();
+      await expect(page.locator('video')).toHaveJSProperty('readyState', 4);
+      // The open camera adds a second button with the same name after the photo card.
+      await registerProofArtifact(page, page.getByRole('button', { name: copy.capturePhoto, exact: true }).last());
+      await expect(page.getByRole('button', { name: copy.photoRetakeLabel, exact: true })).toBeVisible();
+      const [response] = await Promise.all([
+        page.waitForResponse(rpc('submit_fieldops_damage_hold_v1')),
+        page.getByRole('button', { name: copy.quarantineLabel, exact: true }).click(),
+      ]);
+      expect(response.request().postDataJSON().p_parcel_id).toBe(second.id);
+      expect(response.status()).toBe(200);
+      const result = await responseRow(response);
+      expect(result).toEqual(expect.objectContaining({
+        ok: true, state: 'open', parcel_id: second.id,
+        hold_id: expect.stringMatching(opaqueId), decision_log_id: expect.stringMatching(opaqueId),
+      }));
+      await expect(page.getByText(copy.queueConfirmed, { exact: true })).toBeVisible();
+
+      const after = await reloadStop(page, driver);
+      await visibleParcels(page, after);
+      expect(after.find(parcel => parcel.code === first.barcode)).toEqual({ code: first.barcode, status: 'pending' });
+      // The pick does not survive the reload: Damage hold asks again.
+      await damageHold.click();
+      await expect(page.getByText(stop.pickDamagedParcel, { exact: true })).toBeVisible();
+      expect(await damageHolds(driver)).toEqual([{
+        id: result.hold_id, parcel_id: second.id, organization_id: organizationId, reported_by_user_id: driver.id,
+        status: 'open', decision_log_id: result.decision_log_id,
+        decision_organization_id: organizationId, decision_category: 'fieldops_damage_hold',
+        resource_type: 'shipment_hold', decision_resource_id: result.hold_id, decision_outcome: 'open',
+        decision_actor_user_id: driver.id, decision_parcel_id: second.id,
+      }]);
+    }, evidence);
+  } finally {
+    await context.close();
+  }
 });

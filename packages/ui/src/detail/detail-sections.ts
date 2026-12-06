@@ -1,4 +1,5 @@
 import { labelFromKey } from "../resource-query";
+import { resolveFieldLabel } from "../table/columns";
 import {
   formatResourceValue,
   formatDisplayIdentifierValue,
@@ -14,6 +15,8 @@ import { resolveSafeHref } from "../url-guard";
 export type ResourceDetailColumn = {
   key: string;
   label?: string | null;
+  label_ar?: string | null;
+  labelAr?: string | null;
   detailSection?: string | null;
   renderType?: string | null;
   formatOptions?: Record<string, unknown> | null;
@@ -43,12 +46,6 @@ export type ResourceDetailSection = {
 
 const GENERAL_SECTION_ID = "general";
 
-function resolveColumnLabel(column: ResourceDetailColumn | undefined, key: string) {
-  const label = column?.label?.trim();
-  if (label) return label;
-  return labelFromKey(key);
-}
-
 function resolveSectionId(value: string | null | undefined) {
   const trimmed = value?.trim();
   if (!trimmed) return GENERAL_SECTION_ID;
@@ -57,7 +54,7 @@ function resolveSectionId(value: string | null | undefined) {
 
 function resolveSectionLabel(value: string | null | undefined, fallback: string) {
   const trimmed = value?.trim();
-  if (!trimmed) return fallback;
+  if (!trimmed || trimmed.toLowerCase() === GENERAL_SECTION_ID) return fallback;
   return labelFromKey(trimmed);
 }
 
@@ -121,7 +118,8 @@ export function buildDetailSections(
   generalLabel: string,
   internalIdLabel: string,
   showInternalIdHints: boolean,
-  appBasePath?: string | null
+  appBasePath?: string | null,
+  locale?: string | null
 ): ResourceDetailSection[] {
   const columnMap = new Map<string, ResourceDetailColumn>();
   const orderMap = new Map<string, number>();
@@ -184,7 +182,7 @@ export function buildDetailSections(
       const sectionLabel = resolveSectionLabel(column?.detailSection, generalLabel);
       return {
         key,
-        label: resolveColumnLabel(column, key),
+        label: resolveFieldLabel(column, key, locale),
         displayValue,
         title,
         hint,
