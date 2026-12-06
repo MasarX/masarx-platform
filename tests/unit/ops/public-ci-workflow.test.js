@@ -11,6 +11,7 @@ const {
 } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
 const { select, selectConsoleV2Vitest } = require('../../../scripts/ci-hosted/changes.cjs');
+const { matchesCriticalPath, readPolicy } = require('../../../scripts/ci-hosted/review-verdict.cjs');
 
 const body = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8');
 const workflow = yaml.parse(body);
@@ -24,6 +25,39 @@ const checkout = /^actions\/checkout@/i;
 const downloadArtifact = /^actions\/download-artifact@/i;
 const sameRun = '${{ github.run_id }}';
 const sameRepository = '${{ github.repository }}';
+
+test('literal hosted workflow inputs and their root npm script targets are covered by the verdict policy', () => {
+  const root = path.resolve(__dirname, '../../..');
+  const policy = readPolicy(require('../../../config/ci/critical-paths.json'));
+  const npmScripts = require('../../../package.json').scripts;
+  const tracked = new Set(execFileSync('git', ['ls-files', '-z', '--', 'scripts', 'config'], {
+    cwd: root, encoding: 'utf8',
+  }).split('\0'));
+  const workflowSteps = [...readWorkflows().values()].flatMap(({ jobs }) =>
+    Object.values(jobs).flatMap(job => job.steps ?? []));
+  const actionSteps = fs.globSync('.github/actions/*/action.{yml,yaml}', { cwd: root })
+    .flatMap(file => yaml.parse(fs.readFileSync(path.join(root, file), 'utf8')).runs.steps ?? []);
+  const commands = [...workflowSteps, ...actionSteps]
+    .flatMap(step => [step.run, step.with?.script]).filter(command => typeof command === 'string');
+  const seen = new Set();
+  const missing = new Set();
+
+  // Inspect literal repository paths and npm commands without evaluating shell or workflow expressions.
+  for (const command of commands) {
+    if (seen.has(command)) continue;
+    seen.add(command);
+    for (const [reference] of command.matchAll(/\b(?:scripts|config)\/[\w./-]+/g)) {
+      const file = ['', '.js', '.cjs', '.mjs'].map(extension => reference + extension)
+        .find(candidate => tracked.has(candidate));
+      if (file && !matchesCriticalPath(policy, file)) missing.add(file);
+    }
+    for (const [, name] of command.matchAll(/\bnpm\s+(?:run|run-script)\s+(?:--silent\s+)?([\w:-]+)/g)) {
+      if (npmScripts[name]) commands.push(npmScripts[name]);
+    }
+  }
+
+  expect([...missing].sort()).toEqual([]);
+});
 
 const readyTypes = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
 const fullJobs = [
