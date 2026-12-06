@@ -1,5 +1,6 @@
 import { EN_STRINGS, type FieldOpsStrings } from "./i18n";
 import { redactDisplayErrorText } from "./mobile-display-error";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import type {
   MobileV2MapLocationReadback,
   MobileV2MapStop,
@@ -84,10 +85,11 @@ export function formatMobileV2SaveLocationMessage(
 export function formatMobileV2SaveLocationToast(
   stop: Pick<MobileV2MapStop, "seq" | "customer"> | null,
   strings: FieldOpsStrings,
+  locale?: string,
 ): string {
   if (stop === null) return strings.routeMap.routeLocationSaved;
   // shortcut: the stop label has no bidi isolation because FieldOps has no isolation helper yet; add one when a second caller needs it.
-  const label = formatMobileV2SavedStopLabel(stop, strings);
+  const label = formatMobileV2SavedStopLabel(stop, strings, locale);
   return strings.routeMap.locationSavedForStop.replace("{stop}", () => label);
 }
 
@@ -185,6 +187,7 @@ export function resolveMobileV2RouteMapGeocodeReadbackStop(
 export function formatMobileV2MapStopCoordinateLine(
   stop: MobileV2MapStop,
   strings: FieldOpsStrings = EN_STRINGS,
+  locale?: string,
 ): string | null {
   if (
     typeof stop.latitude !== "number" ||
@@ -194,11 +197,14 @@ export function formatMobileV2MapStopCoordinateLine(
   ) {
     return null;
   }
+  const accuracyM = stop.accuracyM;
   const accuracy =
-    typeof stop.accuracyM === "number" && Number.isFinite(stop.accuracyM)
-      ? ` - ${strings.routeMap.accuracyRange.replace("{m}", String(Math.round(stop.accuracyM)))}`
+    typeof accuracyM === "number" && Number.isFinite(accuracyM)
+      ? ` - ${strings.routeMap.accuracyRange.replace("{m}", () => formatMobileV2Number(Math.round(accuracyM), locale))}`
       : "";
-  return `${stop.latitude.toFixed(5)}, ${stop.longitude.toFixed(5)}${accuracy}`;
+  const lat = formatMobileV2Number(stop.latitude, locale, { minimumFractionDigits: 5, maximumFractionDigits: 5 });
+  const lng = formatMobileV2Number(stop.longitude, locale, { minimumFractionDigits: 5, maximumFractionDigits: 5 });
+  return `${lat}, ${lng}${accuracy}`;
 }
 
 function normalizeMobileV2GeocodeToken(value: string | null | undefined): string | null {
@@ -292,10 +298,11 @@ export function buildMobileV2StopLocationReadback(
     | "geocodingMatch"
   > | null,
   strings: FieldOpsStrings = EN_STRINGS,
+  locale?: string,
 ): MobileV2StopLocationReadback | null {
   if (stop === null) return null;
   const shortAddress = formatMobileV2MapStopShortAddress(stop as MobileV2MapStop);
-  const coordinateLine = formatMobileV2MapStopCoordinateLine(stop as MobileV2MapStop, strings);
+  const coordinateLine = formatMobileV2MapStopCoordinateLine(stop as MobileV2MapStop, strings, locale);
   const geocodeLine = formatMobileV2MapStopGeocodeLine(stop as MobileV2MapStop, strings);
   if (shortAddress === null && coordinateLine === null && geocodeLine === null) return null;
   return Object.freeze({
@@ -421,9 +428,10 @@ export function formatMobileV2MapLocationChipLabel(
 function formatMobileV2SavedStopLabel(
   stop: Pick<MobileV2MapStop, "seq" | "customer">,
   strings: FieldOpsStrings,
+  locale?: string,
 ): string {
   return strings.routeMap.savedStop
-    .replace("{seq}", () => String(stop.seq))
+    .replace("{seq}", () => formatMobileV2Number(stop.seq, locale))
     .replace("{name}", () => stop.customer);
 }
 
@@ -431,21 +439,28 @@ export function formatMobileV2MapLocationIdentityLine(
   location: MobileV2MapLocationReadback,
   fallbackStopSeq: number,
   strings: FieldOpsStrings = EN_STRINGS,
+  locale?: string,
 ): string {
   const stop = location.routeStop;
-  if (stop) return formatMobileV2SavedStopLabel(stop, strings);
-  return location.routeStopLabel ?? strings.stop.stopSeq.replace("{seq}", () => String(fallbackStopSeq));
+  if (stop) return formatMobileV2SavedStopLabel(stop, strings, locale);
+  return location.routeStopLabel ?? strings.stop.stopSeq.replace("{seq}", () => formatMobileV2Number(fallbackStopSeq, locale));
 }
 
 export function formatMobileV2MapLocationCoordinateLine(
   location: MobileV2MapLocationReadback,
   strings: FieldOpsStrings = EN_STRINGS,
+  locale?: string,
 ): string {
-  const lat = location.latitude?.toFixed(5) ?? "?";
-  const lng = location.longitude?.toFixed(5) ?? "?";
+  const formatCoord = (value: number | null): string =>
+    value === null
+      ? "?"
+      : formatMobileV2Number(value, locale, { minimumFractionDigits: 5, maximumFractionDigits: 5 });
+  const lat = formatCoord(location.latitude);
+  const lng = formatCoord(location.longitude);
+  const accuracyM = location.accuracyM;
   const accuracy =
-    location.accuracyM !== null
-      ? ` - ${strings.routeMap.accuracyMeters.replace("{m}", String(Math.round(location.accuracyM)))}`
+    accuracyM !== null
+      ? ` - ${strings.routeMap.accuracyMeters.replace("{m}", () => formatMobileV2Number(Math.round(accuracyM), locale))}`
       : "";
   return `${lat}, ${lng}${accuracy}`;
 }
