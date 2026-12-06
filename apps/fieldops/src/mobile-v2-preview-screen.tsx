@@ -2951,7 +2951,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   }, [activeStopId, damageHoldPolicy.severities, liveStop.parcels, stopParcelSelection, strings.stop]);
 
   const openRescheduleForActiveStop = React.useCallback((): void => {
-    if (activeStopTerminalState !== null) {
+    const rescheduleBlocked = liveStop.closeout !== undefined
+      ? !liveStop.closeout.allowed_actions.includes("reschedule_stop")
+      : activeStopTerminalState !== null;
+    if (rescheduleBlocked) {
       setToast({
         id: `reschedule-terminal-${Date.now()}`,
         message: "Completed stops cannot be rescheduled",
@@ -2972,7 +2975,63 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     setRescheduleReadbackError(null);
     setRescheduleVerifiedReadback(null);
     setRescheduleSheetOpen(true);
-  }, [activeStopId, activeStopTerminalState, isShowcase, rescheduleWindows]);
+  }, [activeStopId, activeStopTerminalState, isShowcase, liveStop.closeout, rescheduleWindows]);
+
+  const markReturnReceivedForActiveStop = React.useCallback((): void => {
+    if (returningStopId === activeStopId) return;
+    if (liveStop.closeout !== undefined && !liveStop.closeout.allowed_actions.includes("mark_return_received")) return;
+    if (!isShowcase && !isMobileV2PersistedUuid(activeStopId)) return;
+    const stopId = activeStopId;
+    setReturningStopId(stopId);
+    markReturnReceivedMutation.mutate(
+      { p_stop_id: stopId },
+      {
+        onSuccess: async () => {
+          try {
+            const [stopReadback] = await Promise.all([
+              stopDetailRpc.refetch(),
+              routeRpc.refetch(),
+              tasksRpc.refetch(),
+              returnsRpc.refetch(),
+            ]);
+            const confirmed = isShowcase || stopReadback.data?.closeout?.state === "returned";
+            setToast({
+              id: `stop-rto-${Date.now()}`,
+              message: confirmed ? strings.stop.returnRecorded : strings.stop.returnConfirmationPending,
+              kind: confirmed ? "success" : "warning",
+            });
+          } catch {
+            setToast({
+              id: `stop-rto-err-${Date.now()}`,
+              message: strings.stop.returnConfirmationPending,
+              kind: "warning",
+            });
+          } finally {
+            setReturningStopId(null);
+          }
+        },
+        onError: () => {
+          setReturningStopId(null);
+          setToast({
+            id: `stop-rto-fail-${Date.now()}`,
+            message: strings.stop.returnRecordFailed,
+            kind: "danger",
+          });
+        },
+      },
+    );
+  }, [
+    activeStopId,
+    isShowcase,
+    liveStop.closeout,
+    markReturnReceivedMutation,
+    returningStopId,
+    returnsRpc,
+    routeRpc,
+    stopDetailRpc,
+    strings.stop,
+    tasksRpc,
+  ]);
 
   const handleSubmitReschedule = React.useCallback((): void => {
     setRescheduleReadbackError(null);
@@ -6725,6 +6784,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           <MobileV2StopScreen
             theme={ctx.theme}
             locale={ctx.locale}
+            timeZone={props.timeZone}
+            failReasons={podPolicy.failReasons}
             stop={liveStop}
             locationReadback={activeStopLocationReadback}
             terminalState={activeStopTerminalState}
@@ -6832,6 +6893,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             onParcelPress={(parcelId) => setStopParcelSelection({ stopId: activeStopId, parcelId })}
             onDamageHold={openDamageHoldForActiveStop}
             onReschedule={openRescheduleForActiveStop}
+            onMarkReturnReceived={markReturnReceivedForActiveStop}
+            unavailableActions={
+              returningStopId === activeStopId
+                ? { mark_return_received: strings.stop.markingReturnReceived }
+                : undefined
+            }
             onProofPress={() => {
               setPodFailSheetOpen(false);
               setActiveTabId("mobile-pod");

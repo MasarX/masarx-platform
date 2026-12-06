@@ -251,7 +251,16 @@ async function readStop(page: Page, driver: Driver, row: Locator) {
   }));
   expect(detail.parcels.map((parcel: ParcelStatus) => parcel.code).sort())
     .toEqual(driver.parcels.map(parcel => parcel.barcode).sort());
-  return detail as { parcels: ParcelStatus[]; proofChecklist: ProofCheckpoint[] };
+  return detail as {
+    parcels: ParcelStatus[];
+    proofChecklist: ProofCheckpoint[];
+    closeout?: {
+      state: string;
+      reason_code: string | null;
+      closed_at: string | null;
+      allowed_actions: string[];
+    };
+  };
 }
 
 async function openStop(page: Page, driver: Driver, row: Locator): Promise<ParcelStatus[]> {
@@ -1427,8 +1436,34 @@ test('failed delivery keeps the driver reason and audit record after reload', { 
               'background-color', colorScheme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)',
             );
             const stopName = strings.route.stopA11y.replace('{seq}', locale === 'ar' ? '١' : '1').replace('{customer}', driver.trackingNumber);
-            await readStop(page, driver, page.getByRole('button', { name: stopName, exact: true }));
+            const closedDetail = await readStop(page, driver, page.getByRole('button', { name: stopName, exact: true }));
             await expect(page.getByRole('button', { name: strings.stop.deliveryFailed, exact: true })).toBeVisible();
+            expect(closedDetail.closeout).toEqual(expect.objectContaining({
+              state: 'failed',
+              reason_code: 'recipient_unavailable',
+              closed_at: expect.any(String),
+            }));
+            const outcomePanel = page.getByTestId('mobile-v2-stop-closeout-panel');
+            await expect(outcomePanel).toBeVisible();
+            await expect(outcomePanel).toContainText(strings.stop.deliveryFailed);
+            await expect(outcomePanel).toContainText(strings.pod.reasonRecipientUnavailable);
+            const closedTime = page.getByTestId('mobile-v2-stop-closeout-time');
+            await expect(closedTime).toBeVisible();
+            if (locale === 'ar') {
+              await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+              await expect(closedTime).toHaveText(/[٠-٩]/);
+            }
+            await expect(page.getByText(strings.stop.requiredProof, { exact: true })).toHaveCount(0);
+            await expect(page.getByText(strings.stop.proofRequired, { exact: true })).toHaveCount(0);
+            await expect(page.getByText(strings.stop.scanToVerify, { exact: true })).toHaveCount(0);
+            await expect(page.getByTestId('mobile-v2-stop-scan-parcel')).toHaveCount(0);
+            const allowedActions = new Set(closedDetail.closeout?.allowed_actions ?? []);
+            await expect(page.getByRole('button', { name: strings.stop.reportDamagedParcel, exact: true }))
+              .toHaveCount(allowedActions.has('flag_damage_hold') ? 1 : 0);
+            await expect(page.getByRole('button', { name: strings.stop.rescheduleDelivery, exact: true }))
+              .toHaveCount(allowedActions.has('reschedule_stop') ? 1 : 0);
+            await expect(page.getByRole('button', { name: strings.stop.markReturnReceived, exact: true }))
+              .toHaveCount(allowedActions.has('mark_return_received') ? 1 : 0);
             mkdirSync(artifactDir(), { recursive: true });
             await page.screenshot({
               path: join(artifactDir(), `${project.name}-failed-delivery-${locale}.png`), animations: 'disabled',

@@ -3,8 +3,17 @@
 // screen consumes these. Pure module so unit tests can cover ordering and
 // grouping without rendering JSX.
 
-import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsDateTime, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import {
+  MOBILE_V2_DAMAGE_HOLD_DEFAULT_CATEGORIES,
+  damageSeverityLabel,
+} from "./mobile-v2-damage-hold-policy";
 import { formatMobileV2CurrencyCompact, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
+import {
+  MOBILE_V2_POD_DEFAULT_POLICY,
+  resolveMobileV2PodFailReasonLabel,
+  type MobileV2PodFailReason,
+} from "./mobile-v2-pod-policy";
 
 export type MobileV2TaskUrgency = "now" | "today" | "later";
 
@@ -27,10 +36,82 @@ const STOP_CLOSEOUT_LABELS = {
   cancelled: "closeoutCancelled",
 } as const;
 
-type MobileV2StopCloseoutState = keyof typeof STOP_CLOSEOUT_LABELS | "unknown";
+export type MobileV2StopCloseoutState = keyof typeof STOP_CLOSEOUT_LABELS | "unknown";
+
+export type MobileV2StopAllowedAction =
+  | "reschedule_stop"
+  | "flag_damage_hold"
+  | "mark_return_received";
 
 export function getMobileV2StopCloseoutStateLabel(state: MobileV2StopCloseoutState, strings: FieldOpsStrings): string {
   return state === "unknown" ? strings.shell.unavailable : strings.stop[STOP_CLOSEOUT_LABELS[state]];
+}
+
+export function isMobileV2StopClosedState(state: MobileV2StopCloseoutState): boolean {
+  return state !== "open";
+}
+
+export function resolveMobileV2StopCloseoutState(
+  closeout: MobileV2StopCloseout | undefined,
+  legacyTerminalState?: "done" | "failed" | "partial" | null,
+): MobileV2StopCloseoutState {
+  if (closeout !== undefined) return closeout.state;
+  if (legacyTerminalState === "done") return "delivered";
+  if (legacyTerminalState === "failed") return "failed";
+  if (legacyTerminalState === "partial") return "partial";
+  return "open";
+}
+
+export function resolveMobileV2StopAllowedActions(
+  closeout: MobileV2StopCloseout | undefined,
+  legacyTerminalState?: "done" | "failed" | "partial" | null,
+): ReadonlySet<string> {
+  if (closeout !== undefined) {
+    if (closeout.state === "unknown") return new Set();
+    return new Set(closeout.allowed_actions);
+  }
+  if (legacyTerminalState !== undefined && legacyTerminalState !== null) {
+    return new Set();
+  }
+  return new Set(["flag_damage_hold", "reschedule_stop"]);
+}
+
+export function resolveMobileV2StopCloseoutReasonLabel(
+  reasonCode: string | null | undefined,
+  strings: FieldOpsStrings,
+  failReasons?: ReadonlyArray<MobileV2PodFailReason>,
+): string | null {
+  const code = asString(reasonCode);
+  if (code === null) return null;
+  const policyMatch = failReasons?.find((entry) => entry.code === code);
+  if (policyMatch !== undefined) {
+    return resolveMobileV2PodFailReasonLabel(policyMatch, strings);
+  }
+  const defaultPodMatch = MOBILE_V2_POD_DEFAULT_POLICY.failReasons.find((entry) => entry.code === code);
+  if (defaultPodMatch !== undefined) {
+    return resolveMobileV2PodFailReasonLabel(defaultPodMatch, strings);
+  }
+  const damageMatch = MOBILE_V2_DAMAGE_HOLD_DEFAULT_CATEGORIES.find((entry) => entry.id === code);
+  if (damageMatch !== undefined) {
+    return damageSeverityLabel(damageMatch, strings);
+  }
+  if (Object.prototype.hasOwnProperty.call(strings.pickupDetail.failureReasons, code)) {
+    return strings.pickupDetail.failureReasons[code as keyof typeof strings.pickupDetail.failureReasons];
+  }
+  if (Object.prototype.hasOwnProperty.call(strings.stop.closeoutReasons, code)) {
+    return strings.stop.closeoutReasons[code as keyof typeof strings.stop.closeoutReasons];
+  }
+  return code.replace(/[_-]+/g, " ");
+}
+
+export function formatMobileV2StopClosedAt(
+  closedAt: string | null | undefined,
+  displayLocale: string,
+  timeZone?: string | null,
+): string | null {
+  const trimmed = asString(closedAt);
+  if (trimmed === null) return null;
+  return formatFieldOpsDateTime(trimmed, displayLocale, timeZone);
 }
 
 export interface MobileV2StopCloseout {
