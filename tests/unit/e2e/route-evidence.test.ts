@@ -241,6 +241,85 @@ test("fails before taking an image if a required mask is missing", async () => {
   expect(screenshot).not.toHaveBeenCalled();
 });
 
+function mockRouteCapture() {
+  jest.mocked(writeFileSync).mockClear();
+  jest.mocked(browserTest.info).mockReturnValue({
+    project: { name: "desktop-dark", use: { colorScheme: "dark" } },
+    outputPath: (name: string) => name,
+    attach: jest.fn(),
+  } as unknown as TestInfo);
+  jest.mocked(browserExpect).mockImplementation(
+    (target) => target as unknown as ReturnType<typeof browserExpect>,
+  );
+
+  const toHaveAttribute = jest.fn().mockResolvedValue(undefined);
+  const toHaveCount = jest.fn().mockResolvedValue(undefined);
+  const toBeAttached = jest.fn().mockResolvedValue(undefined);
+  const toBeVisible = jest.fn().mockResolvedValue(undefined);
+  const isMobileMenuVisible = jest.fn().mockResolvedValue(false);
+  const navigationList = {
+    getByRole: (role: string) => role === "link" ? { first: () => ({ toBeAttached, toBeVisible }) } : undefined,
+  };
+  const sidebar = {
+    locator: (selector: string) => selector === ":scope > .opacity-0" ? { toHaveCount } : undefined,
+    getByTestId: (id: string) => id === "navigation-list" ? navigationList : undefined,
+  };
+  const shellLocators = new Map<string, object>([
+    ["console-app-shell-sidebar", sidebar],
+    ["console-app-shell-mobile-open", { isVisible: isMobileMenuVisible }],
+  ]);
+  const screenshot = jest.fn();
+  const mask = { count: async () => 1, evaluateAll: jest.fn().mockResolvedValue(null) };
+  const page = {
+    locator: (selector: string) => selector === "html" ? { toHaveAttribute } : mask,
+    getByTestId: (id: string) => shellLocators.get(id),
+    screenshot,
+  };
+  const locator = { evaluateAll: jest.fn().mockResolvedValue(viewport) };
+
+  return {
+    capture: () => captureRouteEvidence(page as unknown as Page, locator as unknown as Locator, dashboard),
+    toHaveAttribute,
+    toHaveCount,
+    toBeAttached,
+    toBeVisible,
+    isMobileMenuVisible,
+    screenshot,
+  };
+}
+
+test("blocks image capture when the applied theme differs from the project", async () => {
+  const { capture, screenshot, toHaveAttribute } = mockRouteCapture();
+  toHaveAttribute.mockRejectedValue(new Error("Expected dark theme, received light. Sample page text."));
+
+  const result = capture();
+  await expect(result).rejects.toHaveProperty("message", "EVIDENCE_FAILED/THEME_MISMATCH");
+  await expect(result).rejects.not.toHaveProperty("cause");
+  expect(toHaveAttribute.mock.calls).toStrictEqual([["data-theme", "dark"]]);
+  expect(screenshot).not.toHaveBeenCalled();
+  expect(writeFileSync).not.toHaveBeenCalled();
+});
+
+test("blocks image capture when navigation is not ready", async () => {
+  for (const state of ["sidebar loading", "desktop link hidden", "mobile link missing"] as const) {
+    const { capture, screenshot, toHaveCount, toBeVisible, toBeAttached, isMobileMenuVisible } = mockRouteCapture();
+    isMobileMenuVisible.mockResolvedValue(state === "mobile link missing");
+    const navigationAssertion = {
+      "sidebar loading": toHaveCount,
+      "desktop link hidden": toBeVisible,
+      "mobile link missing": toBeAttached,
+    }[state];
+    navigationAssertion.mockRejectedValue(new Error(`${state}. Sample page text.`));
+
+    const result = capture();
+    await expect(result).rejects.toHaveProperty("message", "EVIDENCE_FAILED/NAVIGATION_NOT_READY");
+    await expect(result).rejects.not.toHaveProperty("cause");
+    expect(navigationAssertion.mock.calls).toStrictEqual([state === "sidebar loading" ? [0] : []]);
+    expect(screenshot).not.toHaveBeenCalled();
+    expect(writeFileSync).not.toHaveBeenCalled();
+  }
+});
+
 test("drops the runner error and exposes only the fixed failure code", async () => {
   jest.mocked(browserTest.info).mockReturnValue({ project: { name: "phone-dark" } } as TestInfo);
   const syntheticAddress = ["fixture-user", "example.test"].join("@");
