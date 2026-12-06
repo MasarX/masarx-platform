@@ -350,11 +350,12 @@ for (const file of edgeVerifierPaths) {
 const hostedJobLimit = 20;
 
 const {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
-  const count = countHostedJobs(jobs, event, readWorkflow);
+  // The Tier 3 suite and subsequent DEV promotion occupy separate runner waves.
+  const count = (file === './.github/workflows/nightly.yml' ? peakHostedJobs : countHostedJobs)(jobs, event, readWorkflow);
   assert.ok(count <= hostedJobLimit,
     `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})${file ? ` in ${file}` : ''}`);
 }
@@ -375,11 +376,9 @@ for (const event of ['workflow_dispatch', 'schedule']) {
   assert.deepEqual(signing.downstream, ['./.github/workflows/fieldops-android-detox.yml'], event);
 }
 assert.deepEqual(prAdmission.reserve, {
-  './.github/workflows/deploy.yml': 5,
   './.github/workflows/codeql.yml': 2,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
   './.github/workflows/main-fast-guard.yml': 4,
-  './.github/workflows/dev-deploy-bug.yml': 1,
   './.github/workflows/dev-container-images.yml': 1,
 });
 assert.deepEqual(prAdmission.mergeGroup, {

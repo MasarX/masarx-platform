@@ -29,8 +29,7 @@ test('checks only dev deployments from main, after every deploy job and the rend
   const job = deploy.jobs['dev-health'];
   expect(job.environment).toEqual({ name: 'dev', deployment: false });
   expect(job.needs).toEqual(['database', 'label-render-probe', 'console', 'console-v2', 'portal', 'landing', 'ingress']);
-  expect(job.if).toContain("(inputs.environment || 'dev') == 'dev' && github.ref == 'refs/heads/main'");
-  expect(job.if).toContain("github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy')");
+  expect(job.if).toContain("inputs.environment == 'dev' && github.ref == 'refs/heads/main'");
   for (const name of job.needs.filter(name => name !== 'label-render-probe')) {
     expect(job.if).toContain(`needs.${name}.outputs.publication != ''`);
   }
@@ -98,10 +97,11 @@ test('DEV apply, diagnostics and manual database jobs share the non-cancelling r
     });
 });
 
-test('the DEV Edge startup probe binds to the completed deploy while new pushes wait', () => {
+test('the DEV Edge startup probe binds to the completed Tier 3 deploy', () => {
   const workflow = parse(readFileSync(join(workflows, 'dev-edge-startup.yml'), 'utf8'));
   const probe = workflow.jobs.startup.steps.find(step => step.run?.includes('verify-dev-edge-startup.cjs'));
-  expect(probe.run).toContain('runs?branch=main&event=push&status=completed&per_page=1');
+  expect(probe.run).toContain('workflows/nightly.yml/runs?branch=main&status=completed&per_page=1');
+  expect(probe.run).toContain('.name == "promote-dev / database"');
 });
 
 test('grants issue writes only to the reporter for a failed, timed-out or cancelled main push of the deploy workflow', () => {

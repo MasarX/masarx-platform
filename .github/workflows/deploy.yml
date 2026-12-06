@@ -1,8 +1,6 @@
 name: Deploy dev
 
 'on':
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       environment:
@@ -14,11 +12,8 @@ name: Deploy dev
         description: Operation to run
         type: choice
         required: true
-        default: deploy
-        options: [deploy, dry-run, api-schemas]
-      expected_sha:
-        description: Full main commit SHA (required in deploy mode)
-        type: string
+        default: dry-run
+        options: [dry-run, api-schemas]
       project_ref:
         description: DEV Supabase project ref (required in dry-run mode before the deploy variable is set)
         type: string
@@ -543,7 +538,10 @@ jobs:
           printf 'edge_status_60m=%s\n' "$counts" | tee -a "$GITHUB_STEP_SUMMARY"
 
   database:
-    if: github.event_name == 'push' || inputs.mode == 'deploy'
+    if: >-
+      inputs.mode == 'deploy' && (inputs.environment == 'stg' ||
+      (inputs.environment == 'dev' && github.ref == 'refs/heads/main' &&
+      github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository)))
     runs-on: ubuntu-24.04
     env:
       EDGE_FROZEN_WORKDIR: &edge-frozen-workdir .edge-frozen
@@ -1186,7 +1184,7 @@ jobs:
   console-v2:
     # Let the label probe finish using the DEV database before the live dispatcher read.
     needs: [database, label-render-probe]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && needs.database.outputs.configured == 'true' }}
+    if: ${{ !cancelled() && inputs.environment == 'dev' && github.ref == 'refs/heads/main' && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && needs.database.outputs.configured == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: dev
@@ -1416,8 +1414,7 @@ jobs:
   e2e-report:
     needs: [console, portal]
     if: >-
-      success() && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy'))
+      success() && inputs.environment == 'dev' && github.ref == 'refs/heads/main'
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -1785,8 +1782,7 @@ jobs:
   dev-health:
     needs: [database, label-render-probe, console, console-v2, portal, landing, ingress]
     if: >-
-      !cancelled() && (inputs.environment || 'dev') == 'dev' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy')) &&
+      !cancelled() && inputs.environment == 'dev' && github.ref == 'refs/heads/main' &&
       (needs.database.outputs.publication != '' || needs.console.outputs.publication != '' ||
       needs.console-v2.outputs.publication != '' || needs.portal.outputs.publication != '' ||
       needs.landing.outputs.publication != '' || needs.ingress.outputs.publication != '')
@@ -1823,8 +1819,7 @@ jobs:
   api-caller-proof:
     needs: [database, dev-health]
     if: >-
-      (inputs.environment || 'dev') == 'dev' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy')) &&
+      inputs.environment == 'dev' && github.ref == 'refs/heads/main' &&
       needs.dev-health.result == 'success' && needs.database.result == 'success' &&
       needs.database.outputs.edge_deployed == 'true'
     runs-on: ubuntu-24.04
@@ -1870,9 +1865,8 @@ jobs:
   signed-in-journeys:
     needs: [console, portal, dev-health, api-caller-proof]
     if: >-
-      ${{ !cancelled() && (inputs.environment || 'dev') == 'dev' &&
+      ${{ !cancelled() && inputs.environment == 'dev' &&
       github.repository == 'MasarX/masarx-platform' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy')) &&
       needs.dev-health.result == 'success' && needs.console.result == 'success' && needs.portal.result == 'success' &&
       (needs.api-caller-proof.result == 'success' || needs.api-caller-proof.result == 'skipped') &&
       needs.console.outputs.served_build_marker != '' && needs.portal.outputs.served_build_marker != '' }}
@@ -1951,7 +1945,7 @@ jobs:
 
   summary:
     needs: [database, label-render-probe, console, console-v2, console-v2-stg, portal, landing, landing-stg, ingress, api-caller-proof, stg-release-journeys]
-    if: ${{ always() && (github.event_name == 'push' || inputs.mode == 'deploy') }}
+    if: ${{ always() && inputs.mode == 'deploy' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.environment == 'stg' && 5 || 1 }}
     steps:

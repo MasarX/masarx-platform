@@ -16,21 +16,32 @@ if ! suites="$("${gh_cli[@]}" api --paginate --slurp \
   | jq -c --arg sha "$sha" '[.[].workflow_runs[]
     | select(.head_sha == $sha and (.check_suite_id | type == "number"))
     | select((.event == "merge_group" and (.head_branch // "" | startswith("gh-readonly-queue/main/")))
-      or (.event == "push" and .head_branch == "main"))
+      or ((.event | IN("push", "schedule", "workflow_dispatch")) and .head_branch == "main"))
+    | .check_suite_id]')" ||
+   ! tier3_suites="$("${gh_cli[@]}" api --paginate --slurp \
+  "repos/$repo/actions/workflows/nightly.yml/runs?head_sha=$sha&per_page=100" \
+  | jq -c --arg sha "$sha" '[.[].workflow_runs[]
+    | select(.head_sha == $sha and (.check_suite_id | type == "number"))
+    | select((.event | IN("schedule", "workflow_dispatch")) and .head_branch == "main")
     | .check_suite_id]')" ||
    ! checks="$("${gh_cli[@]}" api --paginate --slurp \
-  "repos/$repo/commits/$sha/check-runs?check_name=ci-gate&filter=all&per_page=100")"; then
+  "repos/$repo/commits/$sha/check-runs?check_name=ci-gate&filter=all&per_page=100")" ||
+   ! tier3_checks="$("${gh_cli[@]}" api --paginate --slurp \
+  "repos/$repo/commits/$sha/check-runs?check_name=code-scanning-gate&filter=all&per_page=100")"; then
   printf '%s\n' 'Could not read CI check evidence for the release commit.' >&2
   exit 1
 fi
 
-if ! jq -e --arg sha "$sha" --argjson suites "$suites" '
-  [.[].check_runs[]
-    | select(.name == "ci-gate" and .head_sha == $sha and .app.slug == "github-actions")
-    | select(.check_suite.id as $suite | $suites | index($suite))]
+if ! jq -se --arg sha "$sha" --argjson suites "$suites" --argjson tier3_suites "$tier3_suites" '
+  def evidence($name; $suites):
+    .[].check_runs[]
+    | select(.name == $name and .head_sha == $sha and .app.slug == "github-actions")
+    | select(.check_suite.id as $suite | $suites | index($suite));
+  # Nightly check suites belong to the caller. Its scanning gate also requires the reusable CI and extended jobs.
+  [ (.[0] | evidence("ci-gate"; $suites)), (.[1] | evidence("code-scanning-gate"; $tier3_suites)) ]
   | max_by(.id)
   | .status == "completed" and .conclusion == "success"
-' <<< "$checks" > /dev/null; then
+' <<< "$checks"$'\n'"$tier3_checks" > /dev/null; then
   printf '%s\n' 'Release requires a successful ci-gate from the latest qualifying public CI evidence on the exact SHA.' >&2
   exit 1
 fi

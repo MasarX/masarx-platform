@@ -52,13 +52,10 @@ test.each([
 });
 
 test('DEV browser report is non-blocking and depends on both deploy jobs on main', () => {
-  expect(workflow.on.push).toEqual({ branches: ['main'] });
+  expect(workflow.on.push).toBeUndefined();
   expect(job.needs).toEqual(['console', 'portal']);
   expect(job['continue-on-error']).toBe(true);
-  expect(job.if).toBe([
-    "success() && github.ref == 'refs/heads/main' &&",
-    "(github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy'))",
-  ].join(' '));
+  expect(job.if).toBe("success() && inputs.environment == 'dev' && github.ref == 'refs/heads/main'");
   expect(job.steps[0].with).toMatchObject({
     ref: '${{ github.sha }}',
     'persist-credentials': false,
