@@ -12,6 +12,7 @@ const messages: CatalogShape<typeof English> = {
       noMatchingTaskSubject: 'لا يتوفر نشاط مطابق للمهمة أو الموضوع أو التتبع لهذه المراجعة.',
       unknown: 'غير معروف',
       actorRecord: 'المنفّذ {value} - السجل {value2} - {value3}',
+      rowMetadata: 'بيانات الصف',
       activityReferenceRecorded: 'سُجّل مرجع النشاط',
     },
     reviewQueueModule: {

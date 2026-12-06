@@ -486,9 +486,8 @@
     },
     "auth": {
       "signIn": {
-        "workflowFirst": "قائم على سير العمل",
         "title": "تسجيل الدخول إلى {appLabel}",
-        "description": "تحقّق من هويتك لتحميل سياق سير العمل الخاص بك.",
+        "description": "سجّل الدخول ببريدك الإلكتروني للوصول إلى حسابك.",
         "methodLabel": "طريقة تسجيل الدخول",
         "emailLabel": "البريد الإلكتروني",
         "emailPlaceholder": "account@example.com",
@@ -532,9 +531,7 @@
       },
       "gate": {
         "contextError": "تعذّر تحميل سياق الواجهة.",
-        "authRequiredTitle": "يتطلب الوصول إلى {appLabel} المصادقة.",
         "contextUnavailableTitle": "سياق الواجهة غير متاح.",
-        "authRequiredDiagnosis": "المصادقة مطلوبة.",
         "contextUnavailableDiagnosis": "تعذّر تحميل سياق الواجهة.",
         "authRequiredAction": "سجّل الدخول للمتابعة أو اطلب الوصول من مسؤول مؤسستك.",
         "contextUnavailableAction": "تأكد من تجهيز RPC قراءة الواجهة وسياسات RLS.",
@@ -1184,7 +1181,7 @@
         "loadRegistry": "تعذر تحميل سجل قراءة لوحة التحكم."
       },
       "title": "نظرة عامة على {appLabel}",
-      "subtitle": "لوحة معلومات قائمة على سير العمل ومبنية على سجلات الواجهة.",
+      "subtitle": "نظرة عامة على عملياتك ونشاط مساحة العمل.",
       "sections": {
         "overviewTitle": "نظرة عامة على الهوية"
       },
@@ -1996,6 +1993,7 @@
           "editTitle": "تعديل محفز الجدولة",
           "timezoneDefault": "المنطقة الزمنية الافتراضية",
           "unknownTime": "وقت غير معروف",
+          "weekdaysMore": "{list} +{count}",
           "shipmentGuide": {
             "title": "الشحنات المتكررة",
             "reserveDescription": "يحجز هذا القالب معرف الشحنة ورقم التتبع قبل تشغيل خطوة create_shipment.",

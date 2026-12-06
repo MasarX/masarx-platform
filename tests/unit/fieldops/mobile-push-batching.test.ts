@@ -177,7 +177,7 @@ describe("enqueuePush batching", () => {
     const digest = result.emit![0]!;
     expect(digest.id).toBe("digest-3000");
     expect(digest.title).toBe("3 new alerts");
-    expect(digest.body).toBe("First; Second; Third");
+    expect(digest.body).toBe("First, Second, Third");
     const data = digest.data as { kind: string; items: PushPayload[] };
     expect(data.kind).toBe("digest");
     expect(data.items).toHaveLength(3);
@@ -204,7 +204,7 @@ describe("enqueuePush batching", () => {
       2_000
     );
     const digest = result.emit![0]!;
-    expect(digest.body).toBe("T1; T2; T3");
+    expect(digest.body).toBe("T1, T2, T3");
     const data = digest.data as { kind: string; items: PushPayload[] };
     expect(data.items).toHaveLength(5);
   });
@@ -240,7 +240,7 @@ describe("flushPushBatch", () => {
     expect(result.digest).not.toBeNull();
     expect(result.digest!.id).toBe("digest-500");
     expect(result.digest!.title).toBe("2 new alerts");
-    expect(result.digest!.body).toBe("A; B");
+    expect(result.digest!.body).toBe("A, B");
     expect(result.nextState.pending).toHaveLength(0);
     expect(result.nextState.lastFlushAt).toBe(500);
   });

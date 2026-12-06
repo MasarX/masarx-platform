@@ -486,9 +486,8 @@
     },
     "auth": {
       "signIn": {
-        "workflowFirst": "Workflow-first",
         "title": "{appLabel} sign-in",
-        "description": "Authenticate to load your workflow context.",
+        "description": "Sign in with your email to access your account.",
         "methodLabel": "Sign-in method",
         "emailLabel": "Email",
         "emailPlaceholder": "account@example.com",
@@ -532,9 +531,7 @@
       },
       "gate": {
         "contextError": "Failed to load UI context.",
-        "authRequiredTitle": "{appLabel} access requires authentication.",
         "contextUnavailableTitle": "UI context unavailable.",
-        "authRequiredDiagnosis": "Authentication required.",
         "contextUnavailableDiagnosis": "UI context could not be loaded.",
         "authRequiredAction": "Sign in to continue or request access from your organization admin.",
         "contextUnavailableAction": "Confirm the UI read RPCs and RLS policies are provisioned.",
@@ -1184,7 +1181,7 @@
         "loadRegistry": "Unable to load dashboard read registry."
       },
       "title": "{appLabel} overview",
-      "subtitle": "Workflow-first dashboard built from UI registries.",
+      "subtitle": "Overview of your operations and workspace activity.",
       "sections": {
         "overviewTitle": "Identity overview"
       },
@@ -1996,6 +1993,7 @@
           "editTitle": "Edit schedule trigger",
           "timezoneDefault": "default timezone",
           "unknownTime": "unknown time",
+          "weekdaysMore": "{list} +{count}",
           "shipmentGuide": {
             "title": "Recurring shipments",
             "reserveDescription": "This workflow template already reserves a shipment id and tracking number before create_shipment runs.",

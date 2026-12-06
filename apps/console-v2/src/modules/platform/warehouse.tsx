@@ -1735,9 +1735,9 @@ export function WarehouseModule() {
 
           {holds.length ? (
             <>
-              <h4 className="eyebrow" style={{ marginTop: '14px' }}>
+              <h3 className="eyebrow" style={{ marginTop: '14px' }}>
                 {t('platformWarehouse.warehouseModule.exceptionHolds')}
-              </h4>
+              </h3>
               {holds.map((h) => (
                 <div key={h.id} className="card" style={{ marginTop: '6px' }}>
                   <div className="mono" style={{ fontSize: '11px' }}>
@@ -1753,9 +1753,9 @@ export function WarehouseModule() {
             </>
           ) : null}
 
-          <h4 className="eyebrow" style={{ marginTop: '14px' }}>
+          <h3 className="eyebrow" style={{ marginTop: '14px' }}>
             {t('platformWarehouse.warehouseModule.itemsManifestVsReceived')}
-          </h4>
+          </h3>
           <div style={{ maxHeight: '200px', overflow: 'auto' }}>
             <DataTable<TransferItem & Record<string, unknown>>
               columns={itemTableColumns}
@@ -1765,9 +1765,9 @@ export function WarehouseModule() {
             />
           </div>
 
-          <h4 className="eyebrow" style={{ marginTop: '14px' }}>
+          <h3 className="eyebrow" style={{ marginTop: '14px' }}>
             {t('platformWarehouse.warehouseModule.checkpointScansSequenceEnforced')}
-          </h4>
+          </h3>
           <div style={{ maxHeight: '200px', overflow: 'auto' }}>
             <DataTable<CheckpointScan & Record<string, unknown>>
               columns={scanTableColumns}

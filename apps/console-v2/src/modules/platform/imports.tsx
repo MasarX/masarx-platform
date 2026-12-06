@@ -67,7 +67,7 @@ import {
   type WorkflowRunDomainEvent,
 } from '@/modules/workflows/workflow-run-context';
 import { ImportCancelReasonForm } from './imports-cancel';
-import { englishT, fill, useI18n, type Translate } from '@/lib/i18n';
+import { englishT, fill, useFmtList, useI18n, type Translate } from '@/lib/i18n';
 
 type FormatNumber = ReturnType<typeof useI18n>['fmtNumber'];
 
@@ -1002,6 +1002,7 @@ function ImportSubmitPanel({
   const fieldId = useId();
   const { t, fmtNumber } = useI18n();
   const [kind, setKind] = useState('shipments');
+  const fmtList = useFmtList();
   const [source, setSource] = useState(defaultImportSource);
   const [writeMode, setWriteMode] = useState<'create' | 'upsert'>(() => defaultImportWriteMode('shipments'));
   const [file, setFile] = useState<File | null>(null);
@@ -1170,7 +1171,7 @@ function ImportSubmitPanel({
         fill(t('platformImports.importSubmitPanel.fileTypeNotAccepted'), {
           extension: extension || t('shell.unknown'),
           kind,
-          formats: acceptedFormats.join(', '),
+          formats: fmtList(acceptedFormats),
         }),
       );
       setLocalPrepareError(error);
@@ -1628,7 +1629,7 @@ function ImportSubmitPanel({
         >
           {preparedUnresolvedTargets.length > 0 ? (
             <div data-testid="resource-import-studio-unresolved-targets">
-              <strong>{t('platformImports.importSubmitPanel.unresolvedTargets')}</strong> {preparedUnresolvedTargets.join(', ')}
+              <strong>{t('platformImports.importSubmitPanel.unresolvedTargets')}</strong> {fmtList(preparedUnresolvedTargets)}
             </div>
           ) : null}
           {preparedBlockingDiagnostics.length > 0 ? (
