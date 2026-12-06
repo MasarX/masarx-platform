@@ -146,7 +146,7 @@ async function confirmInvitation(page: Page, link: URL) {
   // Playwright's action errors can include the fragment or password. Keep only the checkpoint.
   const response = await page.goto(link.href).catch(() => null);
   expect(response?.status(), "Tenant invite: confirmation page did not load").toBe(200);
-  expect(response?.headers()["referrer-policy"], "Tenant invite: confirmation page did not suppress referrers").toBe("no-referrer");
+  expect(response?.headers()["referrer-policy"], "Tenant invite: confirmation page did not restrict referrers to same-origin").toBe("same-origin");
   expect(response?.headers()["content-security-policy"], "Tenant invite: confirmation page lost its route policy").toContain("default-src 'none'");
   const accept = page.getByRole("button", { name: "Accept invitation" });
   await expect(accept, "Tenant invite: browser did not enable confirmation from the mailbox link").toBeEnabled();
@@ -158,6 +158,7 @@ async function confirmInvitation(page: Page, link: URL) {
     accept.click(),
   ]).catch(() => { throw new Error("Tenant invite: confirmation form did not submit to Console"); });
   expect(submission.status(), "Tenant invite: confirmation did not return a server redirect").toBe(303);
+  expect(submission.headers()["referrer-policy"], "Tenant invite: confirmation redirect did not suppress referrers").toBe("no-referrer");
   return submission.headers().location;
 }
 
