@@ -20,6 +20,8 @@ jobs:
     name: FieldOps driver journey
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      CI_INVITE_CALLBACK_ORIGIN: http://127.0.0.1:3001
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,6 +34,8 @@ jobs:
       - uses: ./.github/actions/ci-workspace-dependencies
       - name: Start the disposable backend
         id: backend
+        env:
+          DEPLOY_ENV: ci
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           printf 'Tested commit: %s\n' "$GITHUB_SHA"
@@ -189,6 +193,28 @@ jobs:
           export NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_URL"
           export NEXT_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
           node node_modules/@playwright/test/cli.js test -c playwright.fieldops.config.ts
+      - name: Run the Console tenant invite journeys
+        id: tenant_invite
+        if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' && steps.shipment_build.outcome == 'success' }}
+        env:
+          DEPLOY_ENV: ci
+          E2E_SUPABASE_SIGNIN_ATTEMPTS: '1'
+          NEXT_PUBLIC_AUTH_METHODS: password
+          NEXT_PUBLIC_LOCALE: en
+          NEXT_TELEMETRY_DISABLED: '1'
+          FORCE_COLOR: '0'
+        run: |
+          set -a
+          source "$RUNNER_TEMP/disposable-backend/connection.env"
+          set +a
+          printf '::add-mask::%s\n' "$SUPABASE_ANON_KEY" "$SUPABASE_SERVICE_ROLE_KEY" "$DATABASE_URL" "$DATABASE_URL_DIRECT"
+          export NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_URL"
+          export NEXT_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+          npm run test:e2e:tenant-invite 2>&1 |
+            sed -u -nE \
+              -e '/^Running [0-9]+ tests? using [0-9]+ workers?$/p' \
+              -e '/^  [0-9]+ (passed|failed)( \([0-9.ms]+\))?$/p' \
+              -e '/^    Error: Tenant invite: [A-Za-z ]+$/p'
       - name: Run Console V2 live-readiness and Label Designer
         id: console_readiness
         if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}

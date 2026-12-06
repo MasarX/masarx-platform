@@ -72,6 +72,7 @@ function disposableAuthConfig(workdir, jwtSecret) {
   ];
   if (!callback) return auth;
 
+  auth.push('additional_redirect_urls = ' + JSON.stringify([callback.href]));
   const templatePath = 'supabase/templates/recovery.html';
   const template = fs.readFileSync(templatePath, 'utf8');
   const marker = '{{ $ciInviteCallback := "" }}';
@@ -79,7 +80,7 @@ function disposableAuthConfig(workdir, jwtSecret) {
   const destination = path.join(workdir, templatePath);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   fs.writeFileSync(destination, template.replace(marker, '{{ $ciInviteCallback := ' + JSON.stringify(callback.href) + ' }}'),
-    { mode: 0o600, flag: 'wx' });
+    { mode: 0o644, flag: 'wx' });
   return [...auth, '[auth.email.template.recovery]', 'content_path = "./' + templatePath + '"'];
 }
 
@@ -112,6 +113,8 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
     const withEdgeRuntime = edgeFunctions.length > 0;
     const withLabelRenderer = edgeFunctions.includes(labelRenderer);
     const services = withEdgeRuntime ? ['postgrest', 'edge-runtime'] : ['postgrest'];
+    const withInviteMailbox = Boolean(readDisposableInviteCallback());
+    if (withInviteMailbox) services.push('mailpit');
     const integrationPins = readHostedIntegrationPins();
     const pins = [...dbPins, ...services.map(role => {
       const matchingPins = integrationPins.filter(row => row.role === role);
@@ -132,7 +135,7 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
     const cli = path.join(bin, 'supabase');
     const databaseContainer = 'supabase_db_' + project;
     step = 'prepare: ports';
-    const ports = await hostedStackPorts();
+    const ports = await hostedStackPorts(undefined, withInviteMailbox);
     step = 'prepare: Docker data root';
     const dockerRoot = (await quiet('docker', ['info', '--format', '{{.DockerRootDir}}'])).trim();
     const imageFailures = [];
@@ -168,6 +171,7 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
     const cliBaseEnv = { ...env, ...edgeEnv, SUPABASE_HOME: path.join(workdir, 'supabase-home') };
     writeHostedStackConfig(workdir, project, ports, major, [
       ...disposableAuthConfig(workdir, jwtSecret),
+      ...(withInviteMailbox ? ['[local_smtp]', 'enabled = true', `port = ${ports.mailPort}`] : []),
       ...(withEdgeRuntime ? [
         '[edge_runtime]', 'enabled = true', 'policy = "per_worker"', 'deno_version = 2',
         '[edge_runtime.secrets]', ...Object.keys(edgeEnv).map(name => `${name} = "env(${name})"`),
@@ -245,6 +249,14 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
       });
       await result.body?.cancel();
       if (!result.ok) throw new ClassifiedFailure('Supabase health check failed', `HTTP ${result.status}`);
+    }
+    if (withInviteMailbox) {
+      step = 'start: invite mailbox health';
+      const mailbox = `http://127.0.0.1:${ports.mailPort}`;
+      const result = await fetch(`${mailbox}/readyz`, { redirect: 'error', signal: AbortSignal.timeout(5_000) });
+      await result.body?.cancel();
+      if (!result.ok) throw new ClassifiedFailure('Invite mailbox health check failed', `HTTP ${result.status}`);
+      values.CI_INVITE_MAILBOX_URL = mailbox;
     }
     if (withDownloadSigner) {
       step = 'start: download signer health';
