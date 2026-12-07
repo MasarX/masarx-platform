@@ -331,7 +331,9 @@ describe('UiEventsModule EN/AR localization (#302)', () => {
     expect(within(titleHeading).getByText('ue-1').tagName.toLowerCase()).toBe('bdi');
 
     const dialog = screen.getByRole('dialog');
-    const drawerRef = within(dialog).getAllByText('ue-1').find((el) => el.closest('p'));
+    const drawerRef = within(dialog)
+      .getAllByText('ue-1')
+      .find((el) => el.closest('p'));
     expect(drawerRef).toBeDefined();
     expect(drawerRef!.tagName.toLowerCase()).toBe('bdi');
     expect(drawerRef!.parentElement).toHaveTextContent(expected.refLine);
