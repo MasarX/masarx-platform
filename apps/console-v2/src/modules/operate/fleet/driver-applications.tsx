@@ -709,7 +709,8 @@ export function DriverApplicationsModule() {
     );
   }
 
-  if (applicationsQ.isLoading) return <StateView kind="loading" hint={t('fleetApplications.loading')} />;
+  if (applicationsQ.isLoading || driverKpiPolicy.isLoading)
+    return <StateView kind="loading" hint={t('fleetApplications.loading')} />;
   if (applicationsQ.isError)
     return <StateView kind="error" hint={t('fleetApplications.loadError')} />;
 

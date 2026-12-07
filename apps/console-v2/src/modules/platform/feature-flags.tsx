@@ -1229,6 +1229,20 @@ export function FeatureFlagsModule() {
     );
   }
 
+  if (featureFlagsPolicy.isLoading) {
+    return (
+      <div className="page">
+        <PageHeader
+          moduleKey="feature-flags"
+          eyebrow={t('platformFeatureFlags.featureFlagsModule.platform')}
+          titleAccent={t('platformFeatureFlags.featureFlagsModule.titleAccent')}
+          titlePlain={t('platformFeatureFlags.featureFlagsModule.titlePlain')}
+        />
+        <StateView kind="loading" />
+      </div>
+    );
+  }
+
   if (completePct == null) {
     return (
       <div className="page">
