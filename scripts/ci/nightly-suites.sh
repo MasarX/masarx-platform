@@ -154,6 +154,16 @@ console_v2() (
   npm run "$script" --workspace @masarx/console-v2 "$@"
 )
 
+has_console_v2_visual_specs() {
+  [[ -d apps/console-v2/tests/visual ]] &&
+    [[ -n $(find apps/console-v2/tests/visual -type f \
+      \( -name '*.spec.ts' -o -name '*.spec.tsx' -o -name '*.spec.js' -o -name '*.spec.jsx' \
+         -o -name '*.spec.mjs' -o -name '*.spec.cjs' -o -name '*.spec.mts' -o -name '*.spec.cts' \
+         -o -name '*.test.ts' -o -name '*.test.tsx' -o -name '*.test.js' -o -name '*.test.jsx' \
+         -o -name '*.test.mjs' -o -name '*.test.cjs' -o -name '*.test.mts' -o -name '*.test.cts' \) \
+      -print -quit) ]]
+}
+
 # Keep the log inside the job folder until the clean-checkout check completes.
 if [[ $hosted == 1 ]]; then
   if [[ $sha != "$NIGHTLY_EXPECTED_SHA" ]]; then
@@ -268,13 +278,15 @@ if run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
   if [[ $stack_ready -eq 1 ]]; then
     run_browser 'Console Portal shared and accessibility E2E' console-portal env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
       E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated npm run test:e2e -- || :
-    run_browser 'FieldOps E2E' fieldops npm run test:e2e:fieldops -- || :
     run_browser 'FieldOps mobile web E2E' fieldops-mobile env RUN_FIELDOPS_E2E=1 npm run test:e2e:fieldops-mobile -- || :
     if run_suite 'Build local FieldOps web export' error '' npm exec --offline --workspace @masarx/fieldops -- \
-      expo export --platform web --output-dir "$stack/fieldops-web" &&
-      run_suite 'Install locked WebKit for FieldOps PWA' error '' "${webkit[@]}"; then
-      run_browser 'FieldOps PWA' fieldops-pwa env FIELDOPS_PWA_SMOKE=1 FIELDOPS_WEB_EXPORT_DIR="$stack/fieldops-web" \
+      expo export --platform web --output-dir "$stack/fieldops-web"; then
+      run_browser 'FieldOps E2E' fieldops env FIELDOPS_WEB_EXPORT_DIR="$stack/fieldops-web" \
         npm run test:e2e:fieldops -- || :
+      if run_suite 'Install locked WebKit for FieldOps PWA' error '' "${webkit[@]}"; then
+        run_browser 'FieldOps PWA' fieldops-pwa env FIELDOPS_PWA_SMOKE=1 FIELDOPS_WEB_EXPORT_DIR="$stack/fieldops-web" \
+          npm run test:e2e:fieldops -- || :
+      fi
     fi
     console_auth_manifest="$NIGHTLY_JOB/console-v2-readiness-auth.json"
     if run_suite 'Seed Console V2 live-readiness fixture' error '' \
@@ -287,7 +299,12 @@ if run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
     run_browser 'Console V2 seed E2E' console-v2-seed npm run test:e2e:console:seed --workspace @masarx/console-v2 -- || :
     run_browser 'Console V2 accessibility' console-v2-a11y console_v2 true test:a11y -- || :
   fi
-  run_browser 'Console V2 visual' console-v2-visual console_v2 true test:visual -- || :
+  if has_console_v2_visual_specs; then
+    run_browser 'Console V2 visual' console-v2-visual console_v2 true test:visual -- || :
+  else
+    printf '[nightly] skip Console V2 visual (no visual spec files under apps/console-v2/tests/visual; #683)\n' | tee -a nightly.log
+    record_suite_summary skip 'Console V2 visual' 0
+  fi
   if [[ $hosted != 1 ]]; then
     if run_suite 'Landing build' error '' node scripts/ci-hosted/tasks.cjs build landing; then
       landing_report=ci-reports/landing.json
