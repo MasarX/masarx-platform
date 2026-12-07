@@ -318,13 +318,13 @@ describe("MobileV2PreShiftGateScreen localization (#302)", () => {
     },
   ];
 
-  const arBlockers: ReadonlyArray<MobileV2PreShiftBlocker> = [
+  const buildArBlockers = (locale: string): ReadonlyArray<MobileV2PreShiftBlocker> => [
     {
       id: "photos",
       icon: "camera",
       title: "تحديث صور المركبة",
-      sub: "آخر مجموعة منذ ٨ أيام · تُحدّث أسبوعيًا",
-      cta: "التقاط ٤ صور جديدة",
+      sub: `آخر مجموعة منذ ${formatMobileV2Number(8, locale)} أيام · تُحدّث أسبوعيًا`,
+      cta: `التقاط ${formatMobileV2Number(4, locale)} صور جديدة`,
       severity: "med",
       route: "kyc-vehicle-photos",
     },
@@ -356,7 +356,7 @@ describe("MobileV2PreShiftGateScreen localization (#302)", () => {
     "renders blocked pre-shift gate with localized copy, digits, badges, and a11y labels in %s",
     (locale, copy, dir, assertNoLatin, assertLatinDigits, expectedDays, expectedRemaining) => {
       const cleaningLabel = assertNoLatin ? "في كل وردية" : "every shift";
-      const blockers = assertNoLatin ? arBlockers : enBlockers;
+      const blockers = assertNoLatin ? buildArBlockers(locale) : enBlockers;
       const view = renderIn(
         locale,
         React.createElement(MobileV2PreShiftGateScreen, {
