@@ -12,7 +12,7 @@ import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow, FxSectionHead } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
-import { formatMobileV2CurrencyCompact, formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, formatMobileV2Number, resolveMobileV2CurrencySymbol } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -96,7 +96,7 @@ export function MobileV2RiderTodayScreen(
   // — the canonical FieldOps Mobile V2 design symbol. No per-screen
   // currency-word override; production cutover keeps it row-driven via
   // `mobile_wallet_locale_policy`.
-  const currencyLabel = formatMobileV2CurrencyCompact(0, currency).split(" ")[1] ?? currency;
+  const currencyLabel = resolveMobileV2CurrencySymbol(currency);
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>

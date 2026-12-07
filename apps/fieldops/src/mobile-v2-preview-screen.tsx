@@ -310,6 +310,7 @@ import {
 import {
   formatMobileV2Amount,
   formatMobileV2Bay,
+  formatMobileV2CodLedgerSubtitle,
   formatMobileV2CurrencyCompact,
   formatMobileV2Number,
   isolateFieldOpsValue,
@@ -1750,7 +1751,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         }
       : { kind: "loading", label: strings.liveReads.profileLoading };
   const ledgerAmount = (amount: number, currency: string | null) =>
-    [formatMobileV2Amount(amount, ctx.locale), currency].filter(Boolean).join(" ");
+    formatMobileV2CurrencyCompact(amount, currency, { locale: ctx.locale, currencyDisplay: "code" });
   const liveCodLedgerExpectedLabel = liveCodLedgerMixed
     ? liveCodLedgerTotals.map((t) => ledgerAmount(t.expected, t.currency)).join(" · ")
     : ledgerAmount(liveCodLedgerExpected, liveCodLedgerCurrency);
@@ -1758,9 +1759,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     (liveHasUnrecordedCash && !liveCodLedgerMixed && liveCodLedgerCurrency === null);
   const liveCodLedgerSubtitle = ledgerCurrencyUnrecorded
     ? strings.eor.cashUnassigned
-    : strings.cashDrop.ledgerSubtitle
-        .replace("{count}", () => formatMobileV2Number(liveCodLedgerStops.length, ctx.locale))
-        .replace("{amount}", () => liveCodLedgerExpectedLabel);
+    : formatMobileV2CodLedgerSubtitle(liveCodLedgerStops.length, liveCodLedgerExpectedLabel, ctx.locale);
   const liveCashDropHeaderLabel = liveCashDropCurrency === null
     ? liveCashDropMixed && !liveHasUnrecordedCash
       ? strings.eor.cashCurrencyUnavailable
