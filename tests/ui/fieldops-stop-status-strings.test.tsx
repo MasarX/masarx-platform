@@ -32,8 +32,8 @@ jest.mock("react-native-svg", () => {
 const CASES = [
   {
     locale: "en-SA",
-    codHazard: "Collect 320 ﷼",
-    codProof: "Collect COD 320 ﷼",
+    codHazard: "Collect 320 SAR",
+    codProof: "Collect COD 320 SAR",
     otp: "OTP required",
     scan: "Scan all parcels",
     readback: "Action logged: synced - 2 updates",
@@ -44,8 +44,8 @@ const CASES = [
   },
   {
     locale: "ar-SA",
-    codHazard: "تحصيل ٣٢٠ ﷼",
-    codProof: "تحصيل الدفع عند الاستلام ٣٢٠ ﷼",
+    codHazard: "تحصيل ٣٢٠ SAR",
+    codProof: "تحصيل الدفع عند الاستلام ٣٢٠ SAR",
     otp: "رمز التحقق مطلوب",
     scan: "مسح جميع الطرود",
     readback: "تم تسجيل الإجراء: تمت المزامنة - ٢ تحديثات",
@@ -56,8 +56,8 @@ const CASES = [
   },
   {
     locale: "ar-AE",
-    codHazard: "تحصيل 320 ﷼",
-    codProof: "تحصيل الدفع عند الاستلام 320 ﷼",
+    codHazard: "تحصيل 320 SAR",
+    codProof: "تحصيل الدفع عند الاستلام 320 SAR",
     otp: "رمز التحقق مطلوب",
     scan: "مسح جميع الطرود",
     readback: "تم تسجيل الإجراء: تمت المزامنة - 2 تحديثات",

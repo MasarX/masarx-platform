@@ -5,8 +5,8 @@ import { formatMobileV2CurrencyCompact } from "../mobile-v2-ops-helpers";
 import type { MobileV2StopDetail } from "../mobile-v2-stop-screen";
 
 // COD amount/currency for this fixture stop. The proof-checklist `cod`
-// label and the `cod` summary are both derived from these so the rial
-// symbol (﷼) stays the single source — never a hardcoded `SAR` word.
+// label and the `cod` summary are both derived via formatMobileV2CurrencyCompact
+// so the resolved currency display stays single-source (#2063).
 const STOP_COD_AMOUNT = 320;
 const STOP_COD_CURRENCY = "SAR";
 
@@ -25,11 +25,13 @@ export const MOBILE_V2_PREVIEW_STOP: MobileV2StopDetail = Object.freeze({
   trackingCode: "STP-003",
   stopType: "delivery" as const,
   hazards: Object.freeze([
-    // COD hazard chip renders `Collect <amount> ﷼` — the canonical
-    // FieldOps Mobile V2 design symbol (`flow-route.jsx` ScrStopDetail
-    // hazard ribbon renders `Collect {s.cod} ﷼`). Production cutover
-    // resolves this label via `mobile_wallet_locale_policy`.
-    Object.freeze({ key: "cod", label: "Collect 320 ﷼", tone: "accent" as const, icon: "shield" as const }),
+    // COD hazard chip label derived via formatMobileV2CurrencyCompact (#2063).
+    Object.freeze({
+      key: "cod",
+      label: `Collect ${formatMobileV2CurrencyCompact(STOP_COD_AMOUNT, STOP_COD_CURRENCY)}`,
+      tone: "accent" as const,
+      icon: "shield" as const,
+    }),
     Object.freeze({ label: "OTP required", tone: "info" as const, icon: "shield" as const }),
   ]),
   etaMinutes: 0,

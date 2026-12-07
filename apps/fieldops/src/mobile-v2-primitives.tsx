@@ -20,7 +20,7 @@ import {
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
-import { formatMobileV2Amount } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Amount, resolveMobileV2CurrencySymbol } from "./mobile-v2-ops-helpers";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -61,20 +61,30 @@ const Text = createFieldOpsText(NativeText);
 // FxLtrText — left-to-right text run for numbers, amounts, fractions and codes
 // ---------------------------------------------------------------------------
 
-type FxWebLtrTextProps = TextProps & { readonly dir?: "ltr" };
-const WebLtrText: React.ComponentType<FxWebLtrTextProps> = Text;
+type FxWebDirTextProps = TextProps & { readonly dir?: "ltr" | "rtl" };
+const WebDirText: React.ComponentType<FxWebDirTextProps> = Text;
 const LTR_TEXT_STYLE: TextStyle = { writingDirection: "ltr" };
+const RTL_TEXT_STYLE: TextStyle = { writingDirection: "rtl" };
+
+// Matches chip labels that begin with an Arabic letter (after optional
+// whitespace or bidi control characters) — e.g. "المبلغ المتوقع: ⁨١٬٢٤٠ SAR⁩".
+// Numeric/amount-first runs like "١٢٠ د.إ" or "+١٨ SAR" start with a digit or
+// sign and stay pinned LTR so trailing symbols never flip ahead of the digits.
+const LEADING_ARABIC_LETTER = /^[\s\u200e\u200f\u061c\u2066-\u2069]*[ؠ-ٟٮ-ۓە-ۯۺ-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-ﻼ]/;
 
 export interface FxLtrTextProps extends TextProps {
   /** Optional explicit LTR marker; web always emits dir="ltr" and native sets writingDirection: "ltr". */
   readonly dir?: "ltr";
 }
 
-function resolveFxLtrTextStyle(style: StyleProp<TextStyle>): StyleProp<TextStyle> {
-  if (!style) return LTR_TEXT_STYLE;
-  if (Array.isArray(style)) return [...style, LTR_TEXT_STYLE];
-  if (typeof style === "object") return { ...(style as TextStyle), ...LTR_TEXT_STYLE };
-  return [style, LTR_TEXT_STYLE];
+function resolveFxDirectionalTextStyle(
+  style: StyleProp<TextStyle>,
+  dirStyle: TextStyle,
+): StyleProp<TextStyle> {
+  if (!style) return dirStyle;
+  if (Array.isArray(style)) return [...style, dirStyle];
+  if (typeof style === "object") return { ...(style as TextStyle), ...dirStyle };
+  return [style, dirStyle];
 }
 
 function isWebPlatform(): boolean {
@@ -82,11 +92,22 @@ function isWebPlatform(): boolean {
   return typeof Platform !== "undefined" && Platform !== null && Platform.OS === "web";
 }
 
+export function resolveFxChipDirection(
+  children: React.ReactNode,
+  explicitDir?: "ltr" | "rtl",
+): "ltr" | "rtl" {
+  if (explicitDir !== undefined) return explicitDir;
+  const text = React.Children.toArray(children)
+    .filter((child): child is string | number => typeof child === "string" || typeof child === "number")
+    .join("");
+  return LEADING_ARABIC_LETTER.test(text) ? "rtl" : "ltr";
+}
+
 export function FxLtrText(props: FxLtrTextProps): React.ReactElement {
   const { style, dir, ...rest } = props;
-  const ltrStyle = resolveFxLtrTextStyle(style);
+  const ltrStyle = resolveFxDirectionalTextStyle(style, LTR_TEXT_STYLE);
   if (isWebPlatform()) {
-    return <WebLtrText {...rest} dir={dir ?? "ltr"} style={ltrStyle} />;
+    return <WebDirText {...rest} dir={dir ?? "ltr"} style={ltrStyle} />;
   }
   return <Text {...rest} style={ltrStyle} />;
 }
@@ -274,6 +295,8 @@ export interface FxChipProps {
   readonly icon?: MobileV2IconName;
   readonly dense?: boolean;
   readonly mono?: boolean;
+  /** Optional explicit text direction for the chip label. When omitted, Arabic-leading prose renders RTL and numeric/amount runs stay LTR. */
+  readonly dir?: "ltr" | "rtl";
   readonly children?: React.ReactNode;
   readonly style?: StyleProp<ViewStyle>;
 }
@@ -282,6 +305,7 @@ export function FxChip(props: FxChipProps): React.ReactElement {
   const tone: FxChipTone = props.tone ?? "neutral";
   const colors = resolveFxChipColors(props.theme, tone);
   const typo = resolveFxChipTypography({ dense: props.dense, mono: props.mono });
+  const chipDir = resolveFxChipDirection(props.children, props.dir);
   const containerStyle: ViewStyle = {
     backgroundColor: colors.background,
     borderColor: colors.border,
@@ -302,15 +326,26 @@ export function FxChip(props: FxChipProps): React.ReactElement {
     letterSpacing: typo.letterSpacing,
     fontFamily: typo.fontFamily,
   };
+  const rtlTextStyle = resolveFxDirectionalTextStyle(textStyle, RTL_TEXT_STYLE);
   return (
     <View style={[containerStyle, props.style]}>
       {props.icon !== undefined ? (
         <FxIcon name={props.icon} size={typo.fontSize + 2} color={colors.foreground} />
       ) : null}
       {props.children !== undefined ? (
-        // Pin chip text LTR so a trailing strong-RTL currency glyph (e.g. ﷼)
-        // cannot flip the amount to symbol-first on web or native.
-        <FxLtrText style={textStyle}>{props.children}</FxLtrText>
+        chipDir === "rtl" ? (
+          // Arabic-leading prose chips (e.g. "المبلغ المتوقع: ⁨١٬٢٤٠ SAR⁩") keep
+          // RTL paragraph direction so colons and isolated values stay in order (#2063).
+          isWebPlatform() ? (
+            <WebDirText dir="rtl" style={rtlTextStyle}>{props.children}</WebDirText>
+          ) : (
+            <Text style={rtlTextStyle}>{props.children}</Text>
+          )
+        ) : (
+          // Pin numeric/amount-first chip text LTR so a trailing strong-RTL
+          // currency glyph (e.g. د.إ) cannot flip the amount to symbol-first.
+          <FxLtrText style={textStyle}>{props.children}</FxLtrText>
+        )
       ) : null}
     </View>
   );
@@ -429,8 +464,8 @@ export interface FxNumberPadProps {
   readonly onChange: (next: string) => void;
   /**
    * Trailing currency/unit label shown after the amount. Defaults to the
-   * rial sign ﷼ (U+FDFC) — the FieldOps Mobile V2 design `FxNumberPad`
-   * default (`suffix='﷼'`). Callers pass a policy-resolved symbol.
+   * resolved SAR display symbol (`SAR`) via `resolveMobileV2CurrencySymbol`.
+   * Callers pass a policy-resolved symbol.
    */
   readonly suffix?: string;
 }
@@ -454,7 +489,7 @@ export function FxNumberPad(props: FxNumberPadProps): React.ReactElement {
   const labels = useFxControlStrings();
   const locale = useFxDisplayLocale();
   const value = props.value;
-  const suffix = props.suffix ?? "﷼";
+  const suffix = props.suffix ?? resolveMobileV2CurrencySymbol("SAR");
   const tap = (k: string): void => {
     if (k === "del") {
       props.onChange(value.slice(0, -1) || "0");

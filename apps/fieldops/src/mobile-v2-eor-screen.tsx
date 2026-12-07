@@ -143,7 +143,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
     const suffixMatch = /\s+collected$/i.exec(trimmed);
     if (suffixMatch !== null) {
       const body = trimmed.slice(0, suffixMatch.index).trim();
-      const parts = body.split(",").map((part) => part.trim());
+      const parts = body.split(/,\s+/).map((part) => part.trim());
       const currencyEntries = parts.map((part) => /^(-?\d+(?:,\d+)*(?:\.\d+)?)\s+([A-Z]{3})$/.exec(part));
       if (currencyEntries.length > 0 && currencyEntries.every((entry): entry is RegExpExecArray => entry !== null)) {
         return currencyEntries

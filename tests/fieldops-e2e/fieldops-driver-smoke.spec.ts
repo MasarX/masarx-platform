@@ -2180,7 +2180,7 @@ test.describe('Arabic COD closeout', () => {
       const amount = 1240;
       const currency = 'SAR';
       const localizedAmount = new Intl.NumberFormat(locale, { numberingSystem: 'arab' }).format(amount);
-      const compactAmount = `${localizedAmount} ﷼`;
+      const compactAmount = `${localizedAmount} SAR`;
       const isolatedAmount = `\u2068${compactAmount}\u2069`;
       const reconciliationAmount = new Intl.NumberFormat(locale, {
         numberingSystem: 'arab', style: 'currency', currency, currencyDisplay: 'code',

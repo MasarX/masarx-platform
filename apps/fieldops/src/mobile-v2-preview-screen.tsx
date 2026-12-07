@@ -5005,7 +5005,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
               {ledgerCurrencyUnrecorded
                 ? strings.eor.cashUnassigned
-                : strings.cashDrop.expectedAmount.replace("{amount}", () => liveCodLedgerExpectedLabel)}
+                : strings.cashDrop.expectedAmount.replace("{amount}", () => isolateFieldOpsValue(liveCodLedgerExpectedLabel))}
             </FxChip>
           ) : activeTabId === "mobile-settlements" ? (
             <FxChip theme={ctx.theme} tone={liveSettlements.summary.varianceAmount === 0 ? "success" : "warning"} icon="cash" dense mono>
