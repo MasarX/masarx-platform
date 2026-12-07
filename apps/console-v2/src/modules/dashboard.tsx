@@ -561,7 +561,20 @@ function TasksQueueBody({ filter, limit }: { filter: Parameters<typeof useTasks>
   return (
     <DataTable
       columns={[
-        { key: 'task_id', label: t('dashboard.col.task'), mono: true, sortable: false, filterable: false },
+        {
+          key: 'id',
+          label: t('dashboard.col.task'),
+          mono: true,
+          sortable: false,
+          filterable: false,
+          render: (raw, row) =>
+            String(
+              (row as { reference?: unknown }).reference ??
+                (row as { task_id?: unknown }).task_id ??
+                raw ??
+                '—',
+            ),
+        },
         { key: 'task_type', label: t('dashboard.col.type'), lookup: 'task_type', sortable: false, filterable: false },
         { key: 'subject', label: t('dashboard.col.subject'), sortable: false, filterable: false },
         { key: 'status', label: t('dashboard.col.status'), lookup: 'task_status', sortable: false, filterable: false },
@@ -569,7 +582,7 @@ function TasksQueueBody({ filter, limit }: { filter: Parameters<typeof useTasks>
       rows={(data ?? []).slice(0, limit) as Array<Record<string, unknown>>}
       allowSelection={false}
       onRowClick={(row) => {
-        const id = String(row.task_id ?? row.id ?? '').trim();
+        const id = String(row.id ?? '').trim();
         go(id ? `/workflows/review-queue?focus=${encodeURIComponent(id)}` : '/workflows/review-queue');
       }}
     />

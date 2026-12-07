@@ -15,6 +15,7 @@ import { DataTable, type DataTableColumn, type DataTableAction } from '@/compone
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import { readLegacyResourceFocus } from '@/lib/legacy-routes';
@@ -1036,6 +1037,8 @@ export function BasketsModule() {
     ];
   }, [rows, t]);
 
+  const openBasketDrawerStable = useLatestCallback(openBasketDrawer);
+
   useEffect(() => {
     if (!basketFocusParam) {
       openedFocusRef.current = null;
@@ -1045,13 +1048,11 @@ export function BasketsModule() {
     const target = focusedRowFromList ?? focusedBasketQuery.data;
     if (!target) return undefined;
     const timer = window.setTimeout(() => {
-      openBasketDrawer(target);
+      openBasketDrawerStable(target);
       openedFocusRef.current = basketFocusParam;
     }, 100);
     return () => window.clearTimeout(timer);
-    // openBasketDrawer closes over current query data and drawer state; focus target is the trigger.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [basketFocusParam, focusedRowFromList, focusedBasketQuery.data]);
+  }, [basketFocusParam, focusedRowFromList, focusedBasketQuery.data, openBasketDrawerStable]);
 
   function openTransitionModal(row: BasketRow) {
     const nextStates = nextStatesFor(row);

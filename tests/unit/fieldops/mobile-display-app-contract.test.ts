@@ -204,9 +204,16 @@ describe("FieldOps display integration contract", () => {
     expect(source).not.toContain("const FIELDOPS_TOKENS =");
   });
 
-  test("applies RTL without a restart-only native force", () => {
-    expect(source).toContain("doc.documentElement.dir = selectedDirectionMode");
+  test("applies web RTL once in MobileV2ThemeProvider without a duplicate App.tsx document write or restart-only native force", () => {
+    const v2ThemeContext = fs.readFileSync(
+      path.resolve("apps/fieldops/src/mobile-v2-theme-context.tsx"),
+      "utf8"
+    );
+    expect(source).not.toContain("documentElement.dir");
+    expect(source).not.toContain("documentElement.lang");
     expect(source).not.toContain("I18nManager.forceRTL");
+    expect(v2ThemeContext).toContain("root.dir = direction;");
+    expect(v2ThemeContext).toContain("root.lang = locale;");
   });
 
   test.each([
@@ -280,5 +287,41 @@ describe("FieldOps display integration contract", () => {
     expect(source).toContain("Alert.alert(strings.alerts.drivingLockedTitle, strings.alerts.drivingLockedMessage)");
     expect(source).toContain("[drivingSafetyState, navBlockedWhileDriving, navigationItems, selectedId, strings.alerts.drivingLockedTitle]");
     expect(source).toContain("{strings.detail[channel]}");
+  });
+});
+
+describe("current connectivity banner accessibility", () => {
+  test("exposes its localized title and summary as a polite alert", () => {
+    const ts = require("typescript");
+    const vm = require("node:vm");
+    const source = fs.readFileSync(path.resolve(__dirname, "../../../apps/fieldops/App.tsx"), "utf8");
+    const parsed = ts.createSourceFile("App.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const banners: any[] = [];
+    function visit(node: any) {
+      if (ts.isJsxOpeningElement(node) && node.tagName.getText(parsed) === "View") {
+        const style = node.attributes.properties.find((prop: any) => prop.name?.getText(parsed) === "style");
+        if (style?.getText(parsed).includes("styles.connectivityBanner,")) banners.push(node);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(parsed);
+    expect(banners).toHaveLength(1);
+    const props = banners[0].attributes.properties;
+    const attr = (name: string) => props.find((prop: any) => prop.name?.getText(parsed) === name);
+    expect(attr("accessible")).toBeDefined();
+    expect(attr("accessible").initializer).toBeUndefined();
+    expect(attr("accessibilityRole").initializer.text).toBe("alert");
+    expect(attr("accessibilityLiveRegion").initializer.text).toBe("polite");
+    const expression = attr("accessibilityLabel").initializer.expression.getText(parsed);
+    for (const shell of [
+      { offlineMode: "Offline mode", degradedTitle: "Connectivity degraded" },
+      { offlineMode: "وضع عدم الاتصال", degradedTitle: "الاتصال ضعيف" },
+    ]) {
+      for (const connectivityStatus of ["offline", "degraded"]) {
+        const connectivitySummary = "3 pending";
+        const label = vm.runInNewContext(expression, { connectivityStatus, connectivitySummary, strings: { shell } });
+        expect(label).toBe((connectivityStatus === "offline" ? shell.offlineMode : shell.degradedTitle) + ". " + connectivitySummary);
+      }
+    }
   });
 });

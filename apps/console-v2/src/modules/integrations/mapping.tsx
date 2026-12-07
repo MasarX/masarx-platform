@@ -15,6 +15,7 @@ import { ScopePill } from '@/components/ScopePill';
 import { StateView } from '@/components/StateView';
 import { DataTable, type DataTableColumn, type DataTableAction, type DataTableBulkAction } from '@/components/DataTable';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { pushToast } from '@/components/toastStore';
 import {
   useResourceList,
@@ -1244,21 +1245,29 @@ export function MappingModule() {
     });
   }
 
+  const openMappingDrawerStable = useLatestCallback(openMappingDrawer);
+
   useEffect(() => {
     const focus = focusedMappingIdFromUrl;
-    if (!focus || !rows.length) return;
-    if (focusedInboxIdFromUrl && focusedInboxQuery.isLoading) return;
+    if (!focus || !rows.length) return undefined;
+    if (focusedInboxIdFromUrl && focusedInboxQuery.isLoading) return undefined;
     const target = rows.find((row) => row.id === focus || row.mapping_key === focus);
-    if (!target) return;
+    if (!target) return undefined;
     const focusKey = `${focus}:${focusedInboxIdFromUrl ?? ''}:${focusedInboxContext?.id ?? 'no-inbox'}`;
-    if (openedFocusRef.current === focusKey) return;
+    if (openedFocusRef.current === focusKey) return undefined;
     const handle = window.setTimeout(() => {
       openedFocusRef.current = focusKey;
-      openMappingDrawer(target);
+      openMappingDrawerStable(target);
     }, 0);
     return () => window.clearTimeout(handle);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusedInboxContext, focusedInboxIdFromUrl, focusedInboxQuery.isLoading, focusedMappingIdFromUrl, rows]);
+  }, [
+    focusedInboxContext,
+    focusedInboxIdFromUrl,
+    focusedInboxQuery.isLoading,
+    focusedMappingIdFromUrl,
+    rows,
+    openMappingDrawerStable,
+  ]);
 
   function openMappingBodyEditor(row: MappingConfig) {
     let mappingBody = JSON.stringify(mappingConfigBody(row), null, 2);

@@ -59,6 +59,49 @@ async function checkReplayArtifact(temp) {
   console.log('PASS: database replay rejects missing files and mismatched commit, run, image, migrations and archive bytes');
 }
 
+async function checkIntegrationImageGuard() {
+  const filename = require.resolve('./backend.cjs');
+  const load = createRequire(filename);
+  const source = fs.readFileSync(filename, 'utf8');
+  const hosted = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted' };
+  const stop = new Error('Synthetic stop at the image guard');
+  for (const [lane, settings, logRequests] of [
+    ['database-build', { LOAD_PERFORMANCE_REQUESTED: 'true' }, true],
+    ['database-replay-build', { LOAD_PERFORMANCE_REQUESTED: 'true' }, true],
+    ['database-pgtap', { PGTAP_SHARD: shardId(2) }, true],
+    ['database-build', {}, false],
+  ]) {
+    const writes = new Map();
+    let kongEnv;
+    const requires = {
+      'node:fs': {
+        readFileSync: fs.readFileSync, readdirSync: fs.readdirSync, existsSync: () => false,
+        statfsSync: () => ({ bavail: 8 * 2 ** 20, bsize: 1024 }), mkdtempSync: () => '/fixture',
+        chmodSync() {}, mkdirSync() {}, rmSync() {}, writeFileSync: (file, data) => writes.set(file, data),
+      },
+      'node:child_process': { fork(script, [file, , , database, gateway]) {
+        assert.equal(script, require.resolve('./docker-images.cjs'));
+        assert.match(database, /^supabase_db_hosted-[a-f0-9]{16}$/);
+        const name = database.replace('supabase_db_', 'supabase_kong_');
+        const body = Buffer.from(JSON.stringify({ Image: 'supabase/kong:2.8.1', Env: ['KONG_DATABASE=off'] }));
+        kongEnv = JSON.parse(rewrite('POST', '/containers/create?name=' + name, body, JSON.parse(writes.get(file)), database, gateway).body).Env;
+        throw stop;
+      } },
+      './process.cjs': { run: async () => '/fixture', stage: (_summary, _name, action) => action(), writeReport() {} },
+      './images.cjs': { ...load('./images.cjs'), prepareImages: async () => {} },
+      './tasks.cjs': { install: async () => {} },
+    };
+    const requireStub = id => Object.hasOwn(requires, id) ? requires[id] : load(id);
+    await assert.rejects(runInNewContext(source + '\nqualify({});', {
+      require: requireStub, module: { exports: {} }, __dirname,
+      process: { argv: ['node', filename], cwd: process.cwd, platform: 'linux', env: { ...hosted, GITHUB_JOB: lane, ...settings } },
+    }, { filename }), error => error === stop);
+    assert.equal(kongEnv.some(value => value.startsWith('KONG_NGINX_HTTP_LOG_FORMAT=ci_label ')), logRequests, lane);
+    assert.equal(kongEnv.includes('KONG_NGINX_PROXY_ACCESS_LOG=/dev/stdout ci_label if=$http_x_masarx_test_request_id'), logRequests, lane);
+  }
+  console.log('PASS: Kong records tagged requests on both hosted build jobs and pgTAP integration shards');
+}
+
 async function checkDatabaseLog(temp) {
   const workflow = fs.readFileSync('.github/workflows/public-ci.yml', 'utf8').replace(/\r\n/g, '\n');
   assert.match(workflow, /^  merge_group:\n    types: \[checks_requested\]/m, 'the merge queue runs the full database suite');
@@ -94,7 +137,7 @@ async function checkDatabaseLog(temp) {
     /const useDatabaseInit\s*=\s*!pinState\.qualificationOnly\s*&&\s*\(performance\s*\|\|\s*needsHostedDatabaseInit\(process\.env\)\);/,
     'pinned performance and classified hosted database jobs enable database init');
   assert.match(qualify,
-    /guard\s*=\s*await imageGuard\(pins,\s*path\.join\(temp,\s*'runtime-image-pins\.json'\),\s*env,\s*useDatabaseInit\s*\?\s*databaseContainer\s*:\s*undefined\);/,
+    /guard\s*=\s*await imageGuard\(pins,\s*path\.join\(temp,\s*'runtime-image-pins\.json'\),\s*env,\s*useDatabaseInit\s*\?\s*databaseContainer\s*:\s*undefined,\s*\{/,
     'the classifier controls the init container passed to the image guard');
   assert.match(qualify,
     /if\s*\(useDatabaseInit\)\s*\{\s*summary\.databasePid1\s*=\s*await timed\('database-init',\s*\(\)\s*=>\s*verifyHostedDatabaseInit\(checked,\s*env,\s*databaseContainer\)\);\s*\}/,
@@ -109,6 +152,15 @@ async function checkDatabaseLog(temp) {
   const performanceIndex = qualify.indexOf("await timed('performance'");
   assert(replayExportIndex !== -1 && replayExportIndex < performanceIndex,
     'seal the replay artifact before the performance run writes fixtures');
+  const buildReboundIndex = qualify.indexOf("throw new Error('Disposable performance stack changed connection binding')");
+  const buildSnapshotIndex = qualify.indexOf('integrationOid = await snapshotForIntegration()', buildReboundIndex);
+  const integrationActivationIndex = qualify.indexOf("await timed('integration-database-activate'");
+  assert(replayExportIndex < buildReboundIndex && buildReboundIndex < buildSnapshotIndex
+    && buildSnapshotIndex < performanceIndex && performanceIndex < integrationActivationIndex,
+    'the build snapshots after the restart and connection check, then activates the copy after k6');
+  assert.match(qualify.slice(buildReboundIndex, buildSnapshotIndex),
+    /if \(integrationPartition\) \{\s*await timed\('integration-database-init', \(\) => verifyHostedDatabaseInit\(checked, env, databaseContainer\)\);/,
+    'the build verifies database init after the restart and before the snapshot');
   let previousIndex = -1;
   for (const step of [
     "await timed('database-replay-verify'",
@@ -548,7 +600,7 @@ async function checkDisposableFailures(inChild = false) {
   const signerPins = pins.filter(pin => pin.role !== 'mailpit');
   const signerHealth = () => Response.json({ [smoke.field]: smoke.value }, { status: smoke.status });
   async function startWithEdge(args) {
-    const observed = { prepared: [], guarded: [], config: [], starts: [], copied: [], health: [] };
+    const observed = { prepared: [], guarded: [], config: [], starts: [], copied: [], health: [], database: [] };
     const startup = evaluate('disposable-backend.cjs', 'start', {
       args,
       dependencies: {
@@ -564,6 +616,7 @@ async function checkDisposableFailures(inChild = false) {
           },
         }),
         ...withRun((_, args, options) => {
+          if (args[0] === 'exec') observed.database.push(args.at(-1));
           if (args[0] !== 'start') return;
           observed.starts.push(args[args.indexOf('-x') + 1].split(','));
           assert.equal(options.env.EDGE_SUPABASE_URL, 'http://kong:8000');
@@ -571,11 +624,19 @@ async function checkDisposableFailures(inChild = false) {
         }),
         './images.cjs': { async prepareImages(requested) { observed.prepared.push(...requested); } },
         '../ops/ci/cloud-pool-db-local.js': { ...settings, loadLaneConfig },
+        pg: { Client: class extends Client {
+          query(sql, bindings) {
+            if (sql.includes('upsert_label_provider_settings_v1')) observed.providerBindings = bindings;
+            if (sql.includes('resolve_label_renderer_edge_config_v1')) return { rows: [{ state: 'ready' }] };
+            return super.query(sql);
+          }
+        } },
         'node:fs': {
           ...fixtureFs,
           cpSync(source) { observed.copied.push(source); },
-          writeFileSync(file, contents) {
+          writeFileSync(file, contents, options) {
             if (file.endsWith('connection.env')) observed.connection = contents;
+            if (file.endsWith('label-worker.jwt')) observed.workerCredential = { contents, options };
           },
         },
       },
@@ -670,6 +731,26 @@ async function checkDisposableFailures(inChild = false) {
   });
   console.log('PASS: disposable renderer keeps gateway verification, uses scoped credentials and reports redacted health failures');
 
+  const worker = await startWithEdge([...rendererArgs, 'api-caller']);
+  assert.deepEqual(worker.errors, []);
+  const invokeUrl = 'http://kong:8000/functions/v1/label-renderer';
+  assert(worker.database.includes(`ALTER DATABASE postgres SET app.local_label_renderer_url = '${invokeUrl}'`));
+  assert.equal(worker.providerBindings[0], invokeUrl);
+  assert(worker.providerBindings[1] === worker.env.LABEL_RENDERER_GATEWAY_JWT);
+  assert.match(worker.config.join('\n'), /^\[functions\.api-caller\]\nverify_jwt = true$/m);
+  assert.equal(worker.env.EDGE_ENVIRONMENT, 'local');
+  assert.equal(worker.env.EDGE_INTERNAL_CALLER_ROLES, 'edge_api_caller_role');
+  const workerJwt = worker.env.API_CALLER_DB_JWT;
+  const workerStackSecret = JSON.parse(worker.config.find(line => line.startsWith('jwt_secret = ')).slice('jwt_secret = '.length));
+  assert(edgeJwt.isJwtSignedWithSecret(workerJwt, workerStackSecret));
+  assert.equal(JSON.parse(Buffer.from(workerJwt.split('.')[1], 'base64url')).role, 'edge_api_caller_role');
+  assert(worker.workerCredential.contents === workerJwt);
+  assert.equal(worker.workerCredential.options.mode, 0o600);
+  assert.equal(worker.workerCredential.options.flag, 'wx');
+  assert.equal(rendered.workerCredential, undefined);
+  assert(!worker.connection.includes(workerJwt) && !worker.logs.some(line => line.includes(workerJwt)));
+  console.log('PASS: disposable API Caller uses the exact local renderer target and keeps its JWT out of browser configuration');
+
   await expectFailure('fieldops-fixture.cjs', 'seed', ['seed: connect to disposable fixture failed: ECONNREFUSED'], {
     dependencies: { pg: { Client: class extends Client { async connect() { throw fault({ code: 'ECONNREFUSED' }); } } } },
   });
@@ -686,6 +767,7 @@ async function main() {
   await assert.rejects(waitForCronPause({ query: async () => ({ rows: [] }) }), /Missing reloadable/);
   await assert.rejects(waitForCronPause({ query: async () => ({ rows: [{ setting: 'on', context: 'sighup' }] }) }, async () => {}), /did not acknowledge/);
   checkDatabaseInputs();
+  await checkIntegrationImageGuard();
   await checkTransport();
   const installer = fs.readFileSync('scripts/ci-hosted/tasks.cjs', 'utf8');
   assert.equal(checkInstallPolicy(new Map([['scripts/ci-hosted/tasks.cjs', installer]])).length, 0);
@@ -1019,12 +1101,32 @@ async function main() {
     fixture('build/backend.json', built);
     for (const index of shardIndices) fixture(`shards/pgtap-summary-${index}-123-1/pgtap.json`, shardReports[index - 1]);
     const aggregateSummary = path.join(temp, 'aggregate.md');
-    const aggregate = () => spawnSync(process.execPath, [path.resolve('scripts/ci-hosted/database-result.cjs')], {
-      cwd: aggregateDir, env: { ...process.env, ...aggregateEnv, GITHUB_STEP_SUMMARY: aggregateSummary }, encoding: 'utf8', timeout: 5000,
+    const aggregate = (env = {}) => spawnSync(process.execPath, [path.resolve('scripts/ci-hosted/database-result.cjs')], {
+      cwd: aggregateDir, env: { ...process.env, ...aggregateEnv, GITHUB_STEP_SUMMARY: aggregateSummary, ...env },
+      encoding: 'utf8', timeout: 5000,
     });
     const flat = aggregate();
     assert.equal(flat.status, 0, flat.error?.message || flat.stderr);
     assert.equal(flat.stdout.includes('| 2324 | 0 | 0 |'), true);
+    const integrationDir = path.join(aggregateDir, 'tests/integration');
+    fs.mkdirSync(integrationDir, { recursive: true });
+    fs.writeFileSync(path.join(aggregateDir, 'config/ci/hosted-integration-exceptions.json'), '[]');
+    const integrationReport = name => {
+      const file = `${name}.test.js`;
+      fs.writeFileSync(path.join(integrationDir, file), '');
+      return { integration: 'passed', integrationFiles: [{ file: `tests/integration/${file}`, passed: 1, failed: 0, skipped: 0 }] };
+    };
+    const integrationEnv = { HOSTED_INTEGRATION_REQUIRED: 'true' };
+    for (const index of shardIndices) {
+      fixture(`shards/pgtap-summary-${index}-123-1/pgtap.json`, { ...shardReports[index - 1], ...integrationReport(`shard-${index}`) });
+    }
+    const buildWithIntegration = { ...built, ...integrationReport('build') };
+    assert.equal(aggregate(integrationEnv).status, 1, 'the build partition is required');
+    fixture('build/backend.json', buildWithIntegration);
+    assert.equal(aggregate(integrationEnv).status, 0, 'the build and six shards cover the integration inventory');
+    fixture('build/backend.json', { ...built, ...integrationReport('shard-1') });
+    assert.equal(aggregate(integrationEnv).status, 1, 'duplicate integration results fail the gate');
+    fixture('build/backend.json', built);
     const missingPath = 'shards/pgtap-summary-1-123-1/pgtap.json';
     fs.unlinkSync(path.join(aggregateDir, 'ci-reports/database-result', missingPath));
     const missingShard = aggregate();

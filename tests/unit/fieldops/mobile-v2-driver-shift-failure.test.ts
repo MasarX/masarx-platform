@@ -72,7 +72,8 @@ beforeAll(() => {
     SafeAreaProvider: ({ children }: React.PropsWithChildren) => children,
   }));
   jest.doMock("../../../apps/fieldops/src/mobile-background-location", () => ({
-    stopBackgroundLocationTracking: jest.fn(),
+    stopBackgroundLocationTracking: jest.fn().mockResolvedValue(undefined),
+    syncBackgroundLocationTracking: jest.fn().mockResolvedValue({ running: false, reason: "disabled_by_policy_or_device" }),
   }));
   jest.doMock("../../../apps/fieldops/src/mobile-crash-reporting", () => ({
     setMobileCrashReportingUser: jest.fn(),

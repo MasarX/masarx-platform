@@ -1,15 +1,6 @@
 [
   {
     "match": [
-      "tests/integration/workflows/communications.test.js",
-      "tests/integration/workflows/outbound-3pl.test.js"
-    ],
-    "owner": "MasarX QA",
-    "reason": "Live communications and third-party logistics adapter certification requires isolated provider sandbox accounts and credentials (#134).",
-    "expires": "2026-12-11"
-  },
-  {
-    "match": [
       "playwright.config.ts",
       "package.json#test:e2e",
       "tests/e2e/**/*.spec.ts"

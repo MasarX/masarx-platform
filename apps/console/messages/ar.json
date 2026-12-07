@@ -1,59 +1,59 @@
 {
   "app": {
-    "title": "MasarX Console",
+    "title": "لوحة تحكم MasarX",
     "subtitle": "لوحة إدارة العمليات والتوصيل",
-    "loading": "Loading console context.",
+    "loading": "جارٍ تحميل سياق لوحة التحكم.",
     "notFound": {
-      "title": "Page not found",
-      "description": "This console route does not exist or is not available for your scope.",
-      "hint": "Check the URL or return to the main console overview.",
-      "action": "Go to {appLabel}"
+      "title": "الصفحة غير موجودة",
+      "description": "مسار لوحة التحكم هذا غير موجود أو غير متاح لنطاقك.",
+      "hint": "تحقّق من الرابط أو عُد إلى النظرة العامة للوحة التحكم الرئيسية.",
+      "action": "الانتقال إلى {appLabel}"
     },
     "configMissing": {
-      "title": "Console config missing",
-      "description": "Set the required public env values and restart the dev server.",
-      "required": "Required: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, and NEXT_PUBLIC_APP_NAME (or NEXT_PUBLIC_APP_NAME_CONSOLE/PORTAL).",
-      "optional": "Optional: NEXT_PUBLIC_AUTH_METHODS, NEXT_PUBLIC_LOCALE.",
-      "errorLabel": "Error: {error}",
-      "errorFallback": "Missing required public configuration."
+      "title": "تهيئة لوحة التحكم مفقودة",
+      "description": "اضبط قيم البيئة العامة المطلوبة وأعد تشغيل خادم التطوير.",
+      "required": "المطلوب: NEXT_PUBLIC_SUPABASE_URL وNEXT_PUBLIC_SUPABASE_ANON_KEY وNEXT_PUBLIC_APP_NAME (أو NEXT_PUBLIC_APP_NAME_CONSOLE/PORTAL).",
+      "optional": "اختياري: NEXT_PUBLIC_AUTH_METHODS وNEXT_PUBLIC_LOCALE.",
+      "errorLabel": "خطأ: {error}",
+      "errorFallback": "التهيئة العامة المطلوبة مفقودة."
     }
   },
   "observability": {
     "domainEvent": {
-      "description": "Domain event detail with trace context.",
+      "description": "تفاصيل حدث النطاق مع سياق التتبع.",
       "relatedTitle": "روابط ذات صلة",
-      "viewTrace": "View trace",
-      "viewWorkflowRun": "View workflow run"
+      "viewTrace": "عرض التتبع",
+      "viewWorkflowRun": "عرض تشغيل سير العمل"
     },
     "trace": {
-      "title": "Trace timeline",
-      "description": "Unified observability view for domain events and workflow runs.",
-      "unavailable": "Trace data unavailable.",
-      "correlationLabel": "Correlation id: {id}",
+      "title": "الخط الزمني للتتبع",
+      "description": "عرض مراقبة موحّد لأحداث النطاق وعمليات تشغيل سير العمل.",
+      "unavailable": "بيانات التتبع غير متاحة.",
+      "correlationLabel": "معرّف الارتباط: {id}",
       "errors": {
-        "load": "Unable to load trace data."
+        "load": "تعذّر تحميل بيانات التتبع."
       },
       "sections": {
         "summary": "ملخص التتبع",
-        "observability": "Observability events",
-        "domain": "Domain events",
-        "workflowRuns": "Workflow runs"
+        "observability": "أحداث المراقبة",
+        "domain": "أحداث النطاق",
+        "workflowRuns": "عمليات تشغيل سير العمل"
       },
       "empty": {
-        "observability": "No observability events recorded for this trace.",
-        "domain": "No domain events recorded for this trace.",
-        "workflowRuns": "No workflow runs recorded for this trace."
+        "observability": "لم تُسجَّل أي أحداث مراقبة لهذا التتبع.",
+        "domain": "لم تُسجَّل أي أحداث نطاق لهذا التتبع.",
+        "workflowRuns": "لم تُسجَّل أي عمليات تشغيل سير عمل لهذا التتبع."
       }
     },
     "workflowRun": {
-      "title": "Workflow run",
+      "title": "تشغيل سير العمل",
       "detailTitle": "تفاصيل التشغيل",
-      "description": "Execution detail and step timeline for a single workflow run.",
-      "unavailable": "Workflow run detail unavailable.",
-      "notFound": "Workflow run not found.",
-      "viewTrace": "View trace timeline",
-      "noCorrelation": "No correlation id found for this workflow run.",
-      "openTemplate": "Open workflow template",
+      "description": "تفاصيل التنفيذ والخط الزمني للخطوات لتشغيل سير عمل واحد.",
+      "unavailable": "تفاصيل تشغيل سير العمل غير متاحة.",
+      "notFound": "لم يتم العثور على تشغيل سير العمل.",
+      "viewTrace": "عرض الخط الزمني للتتبع",
+      "noCorrelation": "لم يتم العثور على معرّف ارتباط لتشغيل سير العمل هذا.",
+      "openTemplate": "فتح قالب سير العمل",
       "summary": {
         "duration": "المدة",
         "steps": "الخطوات",
@@ -68,12 +68,12 @@
         "triggeredVia": "تم التشغيل عبر",
         "sources": {
           "manual": "يدوي",
-          "webhook": "Webhook",
+          "webhook": "ويب هوك (Webhook)",
           "schedule": "جدولة",
           "scheduleManual": "جدولة (يدوي)",
           "workflowRunTrigger": "مشغّل تشغيل سير عمل",
           "unknown": "غير معروف",
-          "api": "API",
+          "api": "واجهة برمجة التطبيقات (API)",
           "worker": "عامل",
           "task": "مهمة"
         },
@@ -117,7 +117,13 @@
           "issuesLabel": "الأخطاء"
         },
         "controls": {
-          "issuesOnly": "الأخطاء فقط"
+          "issuesOnly": "الأخطاء فقط",
+          "replayLabel": "خيارات إعادة التشغيل",
+          "replayLatestIssue": "إعادة أحدث خطأ",
+          "replayFirstIssue": "إعادة أول خطأ",
+          "replayAllIssues": "إعادة كل الأخطاء",
+          "replayModalTitle": "إعادة تشغيل سير العمل",
+          "replayModalDescription": "ابدأ تشغيلًا جديدًا وأرفق سياق الإعادة للخطوات المحددة التي تحتوي على أخطاء."
         },
         "tabs": {
           "simple": "بسيط",
@@ -171,16 +177,16 @@
         }
       },
       "errors": {
-        "loadDetail": "Unable to load workflow run detail.",
-        "loadSteps": "Unable to load workflow run steps."
+        "loadDetail": "تعذّر تحميل تفاصيل تشغيل سير العمل.",
+        "loadSteps": "تعذّر تحميل خطوات تشغيل سير العمل."
       },
       "steps": {
-        "title": "Run steps",
-        "unavailable": "Workflow run steps unavailable.",
-        "count": "Steps loaded: {count}",
-        "countWithTotal": "Steps loaded: {count} of {total}",
-        "empty": "No workflow run steps were recorded.",
-        "openFullView": "Open steps in full view"
+        "title": "خطوات التشغيل",
+        "unavailable": "خطوات تشغيل سير العمل غير متاحة.",
+        "count": "الخطوات المحمّلة: {count}",
+        "countWithTotal": "الخطوات المحمّلة: {count} من {total}",
+        "empty": "لم تُسجَّل أي خطوات لتشغيل سير العمل.",
+        "openFullView": "فتح الخطوات في العرض الكامل"
       }
     }
   },

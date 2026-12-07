@@ -82,12 +82,10 @@ export function ResolutionsModule() {
   const [range, setRange] = useState<RangeKey>(search.range ?? 'all');
 
   useEffect(() => {
-    if (search.scope && search.scope !== scope) setScope(search.scope);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (search.scope) setScope(search.scope);
   }, [search.scope]);
   useEffect(() => {
-    if (search.range && search.range !== range) setRange(search.range);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (search.range) setRange(search.range);
   }, [search.range]);
 
   const { data, isLoading, isError } = useResolutionLog();

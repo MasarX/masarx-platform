@@ -50,10 +50,11 @@ function isPasswordGrant(request: Request) {
 // Use a fresh test context with automatic recording disabled before loading credentials.
 export async function strictConsoleSignIn(
   context: BrowserContext,
-  role: SweepRole,
+  account: SweepRole | Credentials,
   route: string,
 ) {
-  return strictSignIn(context, readCredentials(role), "console", route);
+  const credentials = typeof account === "string" ? readCredentials(account) : account;
+  return strictSignIn(context, credentials, "console", route);
 }
 
 export async function strictPortalSenderSignIn(context: BrowserContext, state: PortalCase) {

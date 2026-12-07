@@ -17,18 +17,23 @@
 /* Lifecycle stepper reverses arrow */
 [dir="rtl"] .lifecycle__step::after { content: '←'; }
 
+/* Directional icons mirror horizontally under RTL */
+[dir="rtl"] .icon--rtl-mirror {
+  transform: scaleX(-1);
+}
+
 /* Kanban scrolls naturally; nothing to flip beyond CSS Grid auto-flip */
 
-/* Numerics, IDs, monospace stay LTR even in RTL — handled via .mono containers */
+/* Numerics, IDs, monospace stay LTR even in RTL — handled via .mono containers.
+   Mixed-direction containers (.run-row__meta, .scope-pill) hold localized Arabic
+   text and isolate individual LTR tokens with <bdi>. */
 [dir="rtl"] .mono,
 [dir="rtl"] .tnum,
 [dir="rtl"] .cell-id,
 [dir="rtl"] .run-row__id,
-[dir="rtl"] .run-row__meta,
 [dir="rtl"] .kanban__card-id,
 [dir="rtl"] .kanban__card-meta,
 [dir="rtl"] .ladder__id,
-[dir="rtl"] .scope-pill,
 [dir="rtl"] .scope-pill__sub,
 [dir="rtl"] .timeline__time,
 [dir="rtl"] .kbd {
@@ -36,7 +41,7 @@
   unicode-bidi: isolate;
 }
 
-/* Arabic typography — IBM Plex Sans Arabic, no italic */
+/* Arabic typography — IBM Plex Sans Arabic, no italic or letter tracking */
 [dir="rtl"] .serif,
 [dir="rtl"] .page-header__title,
 [dir="rtl"] .kpi__value,
@@ -48,4 +53,20 @@
   font-style: normal;
   font-weight: 600;
   letter-spacing: 0;
+}
+
+[dir="rtl"] .eyebrow,
+[dir="rtl"] .page-header__eyebrow,
+[dir="rtl"] .pane__title,
+[dir="rtl"] .insight-card__label,
+[dir="rtl"] .field__label,
+[dir="rtl"] .kpi__label,
+[dir="rtl"] .status-seg__label,
+[dir="rtl"] .dispatch-tab__label,
+[dir="rtl"] .stop-card__eyebrow,
+[dir="rtl"] .dispatch-kpi-disclosure > summary,
+[dir="rtl"] .dispatch-disclosure > summary {
+  font-family: 'IBM Plex Sans Arabic', var(--font-ui);
+  letter-spacing: 0;
+  text-transform: none;
 }

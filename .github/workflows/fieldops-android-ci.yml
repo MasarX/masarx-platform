@@ -54,6 +54,7 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
       - uses: ./.github/actions/fieldops-gradle-cache
+        id: gradle_cache
       - name: Install locked dependencies and Android toolchain
         run: bash scripts/ops/mobile/fieldops-android-ci.sh install
       - name: Read the disposable Supabase fixture key
@@ -110,6 +111,7 @@ jobs:
           SENTRY_DISABLE_AUTO_UPLOAD: 'true'
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ steps.fixture.outputs.anon_key }}
           FIELDOPS_ANDROID_NATIVE_BUILD_ROOT: ${{ runner.temp }}/fieldops-native
+          FIELDOPS_GRADLE_CACHE_HIT: ${{ steps.gradle_cache.outputs.cache-hit }}
         run: |
           detox_archive=$(node ../../scripts/ops/mobile/fieldops-detox-archive.cjs --json)
           DETOX_VERSION=$(jq -er .version <<< "$detox_archive")
@@ -131,7 +133,12 @@ jobs:
             "$DETOX_ARCHIVE_URL" --output "$archive"
           printf '%s  %s\n' "$DETOX_ARCHIVE_SHA512" "$archive" | sha512sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP" package/Detox-android
-          android/gradlew -p android --no-daemon --init-script "$DETOX_PROJECT/android.init.gradle" \
+          gradle_args=()
+          if [[ "$FIELDOPS_GRADLE_CACHE_HIT" == true ]]; then
+            gradle_args+=(--offline)
+            echo 'Verified Gradle cache hit. Gradle dependency resolution is offline.'
+          fi
+          android/gradlew -p android --no-daemon "${gradle_args[@]}" --init-script "$DETOX_PROJECT/android.init.gradle" \
             -Pandroid.builder.sdkDownload=false -PreactNativeArchitectures=arm64-v8a,x86_64 \
             :app:assembleRelease :app:assembleAndroidTest
 
