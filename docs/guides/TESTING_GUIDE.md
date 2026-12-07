@@ -410,7 +410,8 @@ connection file. Before publishing that file, startup uses the gateway JWT to
 check that the renderer rejects a request without a signed invocation token.
 
 The Console operator label print journey uses the real shipment command and a
-generated operator, shipment and tenant-scoped shipping template. The runner
+generated operator, shipment and synthetic shipping template bound across
+tenant, client and sender scopes. The runner
 starts the leased API Caller for the print workflow's committed renderer job
 because disposable databases pause cron. Console signs the output via
 `ui-resource-download` and downloads it in the shipment page. The journey checks

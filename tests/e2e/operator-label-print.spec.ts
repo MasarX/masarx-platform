@@ -138,11 +138,16 @@ test("operator prints and downloads a shipment label", async ({ context }, info)
                 version.version_number, version.version_status, version.barcode, version.file_url,
                 version.file_size_bytes, label.active_version_id = version.id AS is_current
          FROM public.label_jobs AS job
-         JOIN public.workflow_run_steps AS step ON step.id = job.workflow_run_step_id
+         JOIN public.workflow_run_steps AS step
+           ON step.workflow_run_id = $1 AND step.handler_key = 'label_print_execute'
+          AND COALESCE(
+                NULLIF(step.operation_result #>> '{bundle,file_path}', ''),
+                NULLIF(step.operation_result #>> '{execute,bundle,file_path}', '')
+              ) = job.output_file_url
          LEFT JOIN public.label_versions AS version ON version.label_job_id = job.id
            AND version.organization_id = job.organization_id AND version.shipment_id = job.shipment_id
          LEFT JOIN public.labels AS label ON label.id = version.label_id AND label.shipment_id = job.shipment_id
-         WHERE step.workflow_run_id = $1 AND job.organization_id = $2 AND job.shipment_id = $3`,
+         WHERE job.organization_id = $2 AND job.shipment_id = $3`,
         [runId, fixture.organizationId, fixture.shipmentId],
       );
       expect(rows).toHaveLength(1);
