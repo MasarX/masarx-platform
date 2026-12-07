@@ -215,7 +215,7 @@ describe('AuditModule EN/AR rendering (#302)', () => {
 
     fireEvent.click(await screen.findByText('route_runs'));
 
-    expect(await screen.findByText('نشاط التدقيق')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'نشاط التدقيق' })).toBeInTheDocument();
     expect(screen.getByText('ملخص التغيير')).toBeInTheDocument();
     expect(screen.getByText(/التغيير: إدراج/)).toBeInTheDocument();
     expect(screen.getByText(/عُدِّل بواسطة: مسجّل/)).toBeInTheDocument();
