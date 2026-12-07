@@ -358,6 +358,7 @@ test('follows workspace npm commands through local modules and file reads', () =
 });
 
 const readyTypes = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
+const publicCiPrTypes = [...readyTypes, 'edited'];
 const fullJobs = [
   'database-build', 'database-pgtap', 'build-console', 'build-portal-landing', 'e2e',
   'signed-in-browser', 'fieldops-android-detox',
@@ -376,7 +377,7 @@ const fullOnlyConditions = [fullEvent, fullAfterPreflight, coldBuildEvent, repla
 describe('public CI workflow contract', () => {
   test('validates pull requests and merge groups with read-only permissions', () => {
     expect(workflow.name).toBe('ci');
-    expect(workflow.on.pull_request.types).toEqual(readyTypes);
+    expect(workflow.on.pull_request.types).toEqual(publicCiPrTypes);
     expect(workflow.on.merge_group.types).toEqual(['checks_requested']);
     expect(workflow.on.push).toBeUndefined();
     expect(Object.hasOwn(workflow.on, 'workflow_call')).toBe(true);
@@ -471,6 +472,7 @@ describe('public CI workflow contract', () => {
     expect(checks.run).toContain('node scripts/ci-hosted/selfcheck.cjs');
     expect(checks.run).toContain('node scripts/ci-hosted/shard-selfcheck.cjs');
     expect(checks.run).toContain('node scripts/ci-hosted/database-selfcheck.cjs');
+    expect(checks.run).toContain('node scripts/ci-hosted/pr-metadata-check.cjs --self-check');
   });
 
   test('a shared Edge Runtime release change selects the hosted checks and cache warmer', () => {
@@ -759,7 +761,7 @@ unzip() { printf 'unpacked\n'; }
     expect(pullRequestWorkflows.sort()).toEqual(Object.keys(draftGuards).sort());
     for (const [file, guards] of Object.entries(draftGuards)) {
       const definition = readWorkflow(file);
-      expect(definition.on.pull_request.types).toEqual(readyTypes);
+      expect(definition.on.pull_request.types).toEqual(file === 'public-ci.yml' ? publicCiPrTypes : readyTypes);
       for (const id of guards) expect(definition.jobs[id].if).toContain('!github.event.pull_request.draft');
     }
     for (const id of ['unit', 'ui']) {
@@ -933,6 +935,10 @@ unzip() { printf 'unpacked\n'; }
       // The target base owns the scanner. Its dependency list stays in the extraction loop.
       'public-ci.yml/append-only/Check candidate commits and added content': [
         'git show "$PRIVACY_BASE:scripts/ci-hosted/$file" > "$scanner/$file"',
+      ],
+      // First-rollout fallback before the base branch contains the PR metadata checker.
+      'public-ci.yml/ci-gate/pr-metadata': [
+        'git show "$GITHUB_SHA:scripts/ci-hosted/pr-metadata-check.cjs" > "$RUNNER_TEMP/pr-metadata-check.cjs"',
       ],
     };
     const checkouts = {};
@@ -1369,6 +1375,7 @@ unzip() { printf 'unpacked\n'; }
       for (const [filename, source] of Object.entries({
         '.github/workflows/other.yml': 'name: Example\n',
         'config/ci/critical-paths.json': '{}\n',
+        'scripts/ci-hosted/pr-metadata-check.cjs': '// Changed PR metadata checker\n',
         'scripts/ci-hosted/review-verdict.cjs': '// Changed verdict helper\n',
         'AGENTS.md': '# Changed critical-path documentation\n',
       })) {
@@ -2140,6 +2147,7 @@ unzip() { printf 'unpacked\n'; }
     const gate = workflow.jobs['ci-gate'];
     const base = gate.steps.find(step => step.id === 'verdict-base');
     const baseCheckout = gate.steps.find(step => step.id === 'verdict-checkout');
+    const metadata = gate.steps.find(step => step.id === 'pr-metadata');
     const checkout = gate.steps.find(step => step.id === 'database-checkout');
     const verdict = gate.steps.find(step => step.id === 'review-verdict');
     expect(gate.permissions).toEqual({ contents: 'read', 'pull-requests': 'read' });
@@ -2160,6 +2168,12 @@ unzip() { printf 'unpacked\n'; }
     expect(verdict.run).toContain('jq --arg base "$VERDICT_BASE" \'.pull_request.base.sha = $base\'');
     expect(verdict.run.trimEnd().split('\n').at(-1)).toBe('node scripts/ci-hosted/review-verdict.cjs');
     expect(baseCheckout.if).toBe('${{ !cancelled() && steps.verdict-base.outcome == \'success\' }}');
+    expect(metadata.if).toBe('${{ !cancelled() && github.event_name == \'pull_request\' && steps.verdict-checkout.outcome == \'success\' }}');
+    expect(metadata['continue-on-error']).toBeUndefined();
+    expect(metadata.run).toContain('if [[ -f scripts/ci-hosted/pr-metadata-check.cjs ]]; then');
+    expect(metadata.run).toContain('node scripts/ci-hosted/pr-metadata-check.cjs');
+    expect(gate.steps.indexOf(metadata)).toBeGreaterThan(gate.steps.indexOf(baseCheckout));
+    expect(gate.steps.indexOf(metadata)).toBeLessThan(gate.steps.indexOf(checkout));
     expect(verdict.if).toBe('${{ !cancelled() && steps.verdict-checkout.outcome == \'success\' }}');
     expect(gate.steps.indexOf(checkout)).toBeGreaterThan(gate.steps.indexOf(verdict));
     expect(gate.steps.some(step => /^actions\/cache[/@]/.test(step.uses ?? ''))).toBe(false);
