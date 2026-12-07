@@ -53,7 +53,7 @@ test('registers all aliases with the gated pgTAP producer and removes their quar
   expect(active).toBeGreaterThan(-1);
   expect(smoke).toBeGreaterThan(active);
   expect(restore).toBeGreaterThan(smoke);
-  expect(backend.slice(active, smoke)).toContain("if (Number(shard.split('/')[0]) === hostedQaShard)");
+  expect(backend.slice(active, smoke)).toContain('if (shard?.startsWith(`${hostedQaShard}/`))');
 
   expect(() => hostedQaCoverage(ci, { ...manifest.scripts, 'test:qa:cases:cloud': 'node other.js' })).toThrow('Incorrect hosted');
   const matrix = ci.jobs['database-pgtap'].strategy.matrix;
