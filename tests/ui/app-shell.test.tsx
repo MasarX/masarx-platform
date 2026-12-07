@@ -15,6 +15,7 @@ test("app shell exposes a skip-to-content link", () => {
 
   const skipLink = screen.getByText("Skip to content");
   expect(skipLink).toHaveAttribute("href", "#main-content");
+  expect(skipLink).toHaveClass("sr-only", "focus:not-sr-only", "focus:z-50");
 });
 
 test("app shell anchors the main content target", () => {
