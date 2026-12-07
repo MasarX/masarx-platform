@@ -71,7 +71,10 @@ end
 
 # 3. Create or recreate the UI testing bundle target.
 existing = project.targets.find { |t| t.name == test_target_name }
-existing&.remove_from_project
+if existing
+  project.root_object.attributes['TargetAttributes']&.delete(existing.uuid)
+  existing.remove_from_project
+end
 
 test_source_dir = File.join(ios_dir, test_target_name)
 FileUtils.mkdir_p(test_source_dir)
@@ -81,14 +84,26 @@ FileUtils.cp(swift_source, swift_dest)
 test_target = project.new_target(:ui_test_bundle, test_target_name, :ios, options[:min_ios])
 test_target.add_dependency(app_target)
 
+project.root_object.attributes['TargetAttributes'] ||= {}
+project.root_object.attributes['TargetAttributes'][test_target.uuid] = {
+  'TestTargetID' => app_target.uuid
+}
+
 test_group = project.main_group[test_target_name] || project.main_group.new_group(test_target_name, test_target_name)
 swift_ref = test_group.files.find { |f| f.path == File.basename(swift_source) } ||
             test_group.new_file(File.basename(swift_source))
 test_target.source_build_phase.add_file_reference(swift_ref)
 
 test_target.build_configurations.each do |config|
+  config.build_settings['PRODUCT_NAME'] = '$(TARGET_NAME)'
+  config.build_settings['PRODUCT_MODULE_NAME'] = test_target_name
+  config.build_settings['WRAPPER_EXTENSION'] = 'xctest'
+  config.build_settings['USES_XCTRUNNER'] = 'YES'
+  config.build_settings['BUNDLE_LOADER'] = ''
   config.build_settings['SWIFT_VERSION'] = '5.0'
   config.build_settings['GENERATE_INFOPLIST_FILE'] = 'YES'
+  config.build_settings['MARKETING_VERSION'] = '1.0'
+  config.build_settings['CURRENT_PROJECT_VERSION'] = '1'
   config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = options[:min_ios]
   config.build_settings['TEST_TARGET_NAME'] = app_name
   config.build_settings['PRODUCT_BUNDLE_IDENTIFIER'] = "#{bundle_id}.uitests"
@@ -97,6 +112,11 @@ test_target.build_configurations.each do |config|
   config.build_settings['CODE_SIGN_IDENTITY'] = '-'
   config.build_settings['DEVELOPMENT_TEAM'] = ''
   config.build_settings['TARGETED_DEVICE_FAMILY'] = '1,2'
+  config.build_settings['LD_RUNPATH_SEARCH_PATHS'] = [
+    '$(inherited)',
+    '@executable_path/Frameworks',
+    '@loader_path/Frameworks'
+  ]
 end
 
 project.save
