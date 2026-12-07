@@ -1,5 +1,6 @@
 'use strict';
 const { isUtf8 } = require('node:buffer');
+const { spawnSync } = require('node:child_process');
 const { globSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } = require('node:fs');
 const { isIPv4 } = require('node:net');
 const { dirname, join, resolve } = require('node:path');
@@ -27,9 +28,9 @@ function contentRules(text) {
 }
 
 // The NUL-delimited raw records carry paths even for binary and mode-only changes.
-function scanPatch(base, parent, sha, report) {
-  const diff = git([`--attr-source=${base}`, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames',
-    '--raw', '-z', '--patch', '--unified=0', '--diff-filter=AMT', parent, sha, '--']);
+function scanPatch(attrSource, parent, sha, report) {
+  const diff = git(['-c', 'core.attributesFile=', `--attr-source=${attrSource}`, 'diff', '--no-ext-diff', '--no-textconv',
+    '--no-color', '--no-renames', '--raw', '-z', '--patch', '--unified=0', '--diff-filter=AMT', parent, sha, '--']);
   if (!diff) return;
   const separator = diff.indexOf('\0\0');
   if (separator === -1) throw new Error('Invalid patch metadata');
@@ -110,33 +111,146 @@ function stageArtifacts(output, patterns) {
   }
 }
 
-function main() {
-  const [base, head] = process.argv.slice(2);
-  const event = process.env.GITHUB_EVENT_NAME;
-  const isSha = value => /^[a-f0-9]{40}$/.test(value || '');
-  if (!['pull_request', 'merge_group'].includes(event) || !isSha(base) || !isSha(head) || base === head ||
-      git(['rev-parse', 'HEAD']).trim() !== head || git(['rev-parse', '--is-shallow-repository']).trim() !== 'false') {
-    throw new Error('Invalid candidate range');
-  }
-  if (event === 'merge_group') git(['merge-base', '--is-ancestor', base, head]);
-  const commits = git(['rev-list', '--parents', '--reverse', '--topo-order', `${base}..${head}`, '--']).trim();
-  if (!commits) throw new Error('Empty candidate range');
-  const rows = commits.split('\n').map(line => line.split(' '));
-  const candidateShas = new Set(rows.map(([sha]) => sha));
-  for (const [sha, ...parents] of rows) {
-    scanCommit(sha, report);
-    // Prefer a base-side parent when a merge brings the target branch into the PR.
-    const parent = parents.find(parentSha => !candidateShas.has(parentSha)) || parents[0];
-    if (!parent) throw new Error('Candidate commit has no parent');
-    scanPatch(base, parent, sha, report);
+const zero = '0'.repeat(40);
+const isSha = value => /^[a-f0-9]{40}$/.test(value || '');
+let cachedEmptyTree;
+
+function emptyTree() {
+  cachedEmptyTree ??= git(['hash-object', '-t', 'tree', '--stdin'], 'utf8', '').trim();
+  return cachedEmptyTree;
+}
+
+function requireFullHistory() {
+  if (git(['rev-parse', '--is-shallow-repository']).trim() !== 'false') {
+    throw new Error('Incomplete history');
   }
 }
 
-const [mode, output, ...patterns] = process.argv.slice(2);
+function isAncestor(ancestor, descendant) {
+  const result = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', 'merge-base', '--is-ancestor', ancestor, descendant], {
+    encoding: 'utf8',
+    timeout: 120000,
+  });
+  if (result.error || (result.status !== 0 && result.status !== 1)) {
+    throw new Error('Git ancestry check failed');
+  }
+  return result.status === 0;
+}
+
+function scanRange(head, { exclusions = [], attrSource, defaultBase = '', push = false } = {}) {
+  const stops = [...new Set(exclusions.filter(Boolean))];
+  const commits = git(['rev-list', '--parents', '--reverse', '--topo-order', head, ...stops.map(sha => `^${sha}`), '--']).trim();
+  if (!commits) {
+    if (push) return;
+    throw new Error('Empty candidate range');
+  }
+  const rows = commits.split('\n').map(line => line.split(' '));
+  const candidateShas = new Set(rows.map(([sha]) => sha));
+  const attributes = attrSource || emptyTree();
+  for (const [sha, ...parents] of rows) {
+    scanCommit(sha, report);
+    let parent;
+    if (parents.length > 1 && defaultBase) {
+      // Prefer a default-branch-side parent when a merge brings already-published default history into the branch.
+      parent = parents.find(parentSha => !candidateShas.has(parentSha) && isAncestor(parentSha, defaultBase));
+    }
+    if (!parent) {
+      // Prefer a base-side parent when a merge brings the target branch or prior tip into the candidate range.
+      parent = parents.find(parentSha => !candidateShas.has(parentSha)) || parents[0];
+    }
+    if (!parent && !push) throw new Error('Candidate commit has no parent');
+    scanPatch(attributes, parent || emptyTree(), sha, report);
+  }
+}
+
+function checkRef(ref) {
+  if (!ref?.startsWith('refs/')) throw new Error('Missing destination ref');
+  git(['check-ref-format', ref]);
+  for (const rule of contentRules(ref)) report(rule, 'ref', 1);
+}
+
+function resolveCommit(sha) {
+  return git(['rev-parse', '--verify', `${sha}^{commit}`]).trim();
+}
+
+function ensureCommit(remote, sha, ref) {
+  try {
+    return resolveCommit(sha);
+  } catch {
+    try {
+      git(['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--', remote, sha], 'utf8', undefined, 15000);
+    } catch {
+      if (!ref) throw new Error('Unable to fetch remote commit');
+      git(['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--', remote, ref], 'utf8', undefined, 15000);
+    }
+    return resolveCommit(sha);
+  }
+}
+
+function screenPush(before, head, ref, defaultBase = '') {
+  checkRef(ref);
+  if (!isSha(head) || head === zero || resolveCommit(head) !== head ||
+      (before && (!isSha(before) || before === zero || resolveCommit(before) !== before)) ||
+      (defaultBase && (!isSha(defaultBase) || defaultBase === zero || resolveCommit(defaultBase) !== defaultBase))) {
+    throw new Error('Invalid push range');
+  }
+  requireFullHistory();
+  scanRange(head, {
+    exclusions: [before, defaultBase],
+    attrSource: emptyTree(),
+    defaultBase,
+    push: true,
+  });
+}
+
+function prePush(remote) {
+  if (!remote) throw new Error('Missing push remote');
+  const updates = readFileSync(0, 'utf8').trimEnd();
+  if (!updates) return;
+  let defaultBase;
+  for (const update of updates.split(/\r?\n/)) {
+    const [source, after, ref, before, ...extra] = update.split(' ');
+    if (!source || !isSha(after) || !ref?.startsWith('refs/') || !isSha(before) || extra.length) {
+      throw new Error('Invalid push update');
+    }
+    if (after === zero) continue;
+
+    if (defaultBase === undefined) {
+      const advertised = git(['ls-remote', '--', remote, 'HEAD'], 'utf8', undefined, 15000).trim();
+      const match = /^([a-f0-9]{40})\tHEAD$/.exec(advertised);
+      if (advertised && !match) throw new Error('Invalid remote default tip');
+      defaultBase = match ? ensureCommit(remote, match[1], 'HEAD') : '';
+    }
+    const oldTip = before === zero ? '' : ensureCommit(remote, before, ref);
+    screenPush(oldTip, resolveCommit(after), ref, defaultBase);
+  }
+}
+
+function main(base, head) {
+  const event = process.env.GITHUB_EVENT_NAME;
+  if (!['pull_request', 'merge_group'].includes(event) || !isSha(base) || !isSha(head) || base === head ||
+      git(['rev-parse', 'HEAD']).trim() !== head) {
+    throw new Error('Invalid candidate range');
+  }
+  requireFullHistory();
+  if (event === 'merge_group') git(['merge-base', '--is-ancestor', base, head]);
+  scanRange(head, { exclusions: [base], attrSource: base, defaultBase: base });
+}
+
+const [mode, first, ...args] = process.argv.slice(2);
 const stagingArtifacts = mode === '--stage-artifacts';
 try {
-  if (stagingArtifacts) stageArtifacts(output, patterns);
-  else main();
+  process.env.GIT_NO_REPLACE_OBJECTS = '1';
+  if (stagingArtifacts) stageArtifacts(first, args);
+  else if (mode === '--pre-push' && args.length === 1) prePush(args[0]);
+  else if (mode === '--push' && args.length === 3) {
+    const [head, ref, defaultBase] = args;
+    if (!isSha(first) || !isSha(head) || head === zero || !isSha(defaultBase) || defaultBase === zero ||
+        !ref?.startsWith('refs/heads/')) {
+      throw new Error('Invalid push event');
+    }
+    screenPush(first === zero ? '' : first, head, ref, defaultBase);
+  } else main(mode, first);
 } catch {
   if (stagingArtifacts) report('privacy-artifact', 'artifact', 1);
   else report('privacy-range', 'range', 1);

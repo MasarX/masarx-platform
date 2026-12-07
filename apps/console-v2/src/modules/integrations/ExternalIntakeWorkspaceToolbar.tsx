@@ -1,6 +1,7 @@
 import { Button } from '@/components/Button';
 import { CAP } from '@/lib/capabilities';
 import type { ExternalIntakeTokenTarget } from '@/lib/external-intake-token-handoff';
+import { fill, useT } from '@/lib/i18n';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 
 export function externalIntakeTargetPath(target: ExternalIntakeTokenTarget): string {
@@ -9,22 +10,23 @@ export function externalIntakeTargetPath(target: ExternalIntakeTokenTarget): str
 
 const EXTERNAL_INTAKE_WORKSPACE_GROUPS = [
   {
-    label: 'Setup',
+    id: 'setup',
+    labelKey: 'integrationsIntake.workspaceToolbar.groups.setup',
     actions: [
       {
-        label: 'Sources & tokens',
+        labelKey: 'routes.titles./integrations/sources',
         iconName: 'plug',
         href: '/integrations/sources',
         capability: CAP.WEBHOOKS_READ,
       },
       {
-        label: 'Provider credentials',
+        labelKey: 'routes.titles./integrations/credentials',
         iconName: 'key',
         href: '/integrations/credentials',
         capability: CAP.PROVIDER_AUTH_READ,
       },
       {
-        label: 'Intake mappings',
+        labelKey: 'routes.titles./integrations/mapping',
         iconName: 'git',
         href: '/integrations/mapping',
         capability: CAP.MAPPINGS_READ,
@@ -32,16 +34,17 @@ const EXTERNAL_INTAKE_WORKSPACE_GROUPS = [
     ],
   },
   {
-    label: 'Test',
+    id: 'test',
+    labelKey: 'integrationsIntake.workspaceToolbar.groups.test',
     actions: [
       {
-        label: 'Test webhook intake',
+        labelKey: 'routes.titles./integrations/webhook-tester',
         iconName: 'webhook',
         href: '/integrations/webhook-tester',
         capability: CAP.WEBHOOKS_READ,
       },
       {
-        label: 'API request intake',
+        labelKey: 'routes.titles./insights/api-gateway',
         iconName: 'gauge',
         href: '/insights/api-gateway',
         capability: CAP.API_GATEWAY_READ,
@@ -49,22 +52,23 @@ const EXTERNAL_INTAKE_WORKSPACE_GROUPS = [
     ],
   },
   {
-    label: 'Review',
+    id: 'review',
+    labelKey: 'integrationsIntake.workspaceToolbar.groups.review',
     actions: [
       {
-        label: 'Inbox failures & replay',
+        labelKey: 'integrationsIntake.workspaceToolbar.actions.inboxFailuresReplay',
         iconName: 'download',
         href: '/integrations/intake',
         capability: CAP.WEBHOOKS_READ,
       },
       {
-        label: 'API requests & replay',
+        labelKey: 'integrationsIntake.workspaceToolbar.actions.apiRequestsReplay',
         iconName: 'list',
         href: '/insights/api-gateway?view=requests',
         capability: CAP.API_GATEWAY_READ,
       },
       {
-        label: 'API auth failures',
+        labelKey: 'integrationsIntake.workspaceToolbar.actions.apiAuthFailures',
         iconName: 'shield',
         href: '/insights/api-gateway?view=auth',
         capability: CAP.API_GATEWAY_READ,
@@ -75,37 +79,47 @@ const EXTERNAL_INTAKE_WORKSPACE_GROUPS = [
 
 export function ExternalIntakeWorkspaceToolbar({ activePath }: { activePath?: string }) {
   const go = useConsoleNavigator();
+  const t = useT();
   const navigateToWorkspaceTarget = (href: string) => {
     go(href);
   };
   const isActiveAction = (href: string) => activePath === href;
+  const workspaceLabel = t('integrationsIntake.workspaceToolbar.workspace');
 
   return (
     <>
-      <div className="section-eyebrow">External Intake workspace</div>
-      <div className="dash-toolbar" role="toolbar" aria-label="External Intake workspace">
-        {EXTERNAL_INTAKE_WORKSPACE_GROUPS.map((group) => (
-          <div
-            key={group.label}
-            className="dash-toolbar__group external-intake-toolbar__group"
-            role="group"
-            aria-label={`${group.label} intake actions`}
-          >
-            <span className="external-intake-toolbar__group-label">{group.label}</span>
-            {group.actions.map((action) => (
-              <Button
-                key={action.href}
-                kind={isActiveAction(action.href) ? 'primary' : 'ghost'}
-                size="sm"
-                iconName={action.iconName}
-                label={action.label}
-                capability={action.capability}
-                ariaLabel={`Open ${action.label}`}
-                onClick={() => navigateToWorkspaceTarget(action.href)}
-              />
-            ))}
-          </div>
-        ))}
+      <div className="section-eyebrow">{workspaceLabel}</div>
+      <div className="dash-toolbar" role="toolbar" aria-label={workspaceLabel}>
+        {EXTERNAL_INTAKE_WORKSPACE_GROUPS.map((group) => {
+          const groupLabel = t(group.labelKey);
+          return (
+            <div
+              key={group.id}
+              className="dash-toolbar__group external-intake-toolbar__group"
+              role="group"
+              aria-label={fill(t('integrationsIntake.workspaceToolbar.groupAria'), { group: groupLabel })}
+            >
+              <span className="external-intake-toolbar__group-label">{groupLabel}</span>
+              {group.actions.map((action) => {
+                const actionLabel = t(action.labelKey);
+                return (
+                  <Button
+                    key={action.href}
+                    kind={isActiveAction(action.href) ? 'primary' : 'ghost'}
+                    size="sm"
+                    iconName={action.iconName}
+                    label={actionLabel}
+                    capability={action.capability}
+                    ariaLabel={fill(t('integrationsIntake.workspaceToolbar.openActionAria'), {
+                      action: actionLabel,
+                    })}
+                    onClick={() => navigateToWorkspaceTarget(action.href)}
+                  />
+                );
+              })}
+            </div>
+          );
+        })}
       </div>
     </>
   );
