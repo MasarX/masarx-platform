@@ -387,7 +387,7 @@ test('screens every branch push with one unprivileged job and its own event rang
   expect(scan.run).toContain('node scripts/ci-hosted/privacy-check.cjs --push "$PRIVACY_BEFORE" "$PRIVACY_AFTER" "$GITHUB_REF" "$default_base"');
   const policy = readPolicy(require('../../../config/ci/critical-paths.json'));
   for (const file of [
-    '.githooks/pre-push', '.github/workflows/privacy-on-push.yml',
+    'scripts/ci-hosted/hooks/pre-push', '.github/workflows/privacy-on-push.yml',
     'scripts/ci-hosted/install-privacy-hook.cjs', 'scripts/ci-hosted/privacy-check.cjs',
     'scripts/ci-hosted/target-policy.cjs',
   ]) {

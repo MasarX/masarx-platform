@@ -8,7 +8,7 @@ const git = args => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignor
 const hook = 'pre-push';
 const files = new Map([
   // Git for Windows invokes this snapshot with a POSIX shell.
-  [hook, Buffer.from(readFileSync(join(__dirname, '../../.githooks', hook), 'utf8').replace(/\r\n/g, '\n'))],
+  [hook, Buffer.from(readFileSync(join(__dirname, 'hooks', hook), 'utf8').replace(/\r\n/g, '\n'))],
   ...['privacy-check.cjs', 'target-policy.cjs'].map(file => [file, readFileSync(join(__dirname, file))]),
 ]);
 
