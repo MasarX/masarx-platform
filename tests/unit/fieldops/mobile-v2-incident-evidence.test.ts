@@ -618,7 +618,7 @@ describe("FieldOps V2 stop incident history, multi-report, pending & leave/reope
 
   test("useMobileV2OutboxDrainer invokes MobileV2RpcContext.onOutboxEntrySucceeded when params.onSucceeded is omitted", async () => {
     const cacheStore = createMemoryKv();
-    const outbox = createOutbox({ store: createMemoryOutboxStore() });
+    const outbox = createOutbox(createMemoryOutboxStore());
     const proof = makeProof({
       sourceTaskId: TASK_A_ID,
       routeStopId: STOP_A_ID,
@@ -630,13 +630,22 @@ describe("FieldOps V2 stop incident history, multi-report, pending & leave/reope
       artifactIds: [ARTIFACT_1],
     });
     const apiRpc = jest.fn((name: string) => {
-      const response = Promise.resolve(
-        name === "ui_me_v1"
-          ? { data: { user_id: ACTOR_ID, organization_id: ORG_ID }, error: null }
-          : name === MOBILE_V2_INCIDENT_REPORT_RPC || name === MOBILE_V2_INCIDENT_READBACK_RPC
-            ? { data: proof, error: null }
-            : { data: null, error: null },
-      );
+      const response = (async () => {
+        if (name === "ui_me_v1") {
+          return {
+            data: {
+              user: { id: ACTOR_ID },
+              org: { id: ORG_ID },
+              access_scope: { scope_type: "tenant", scope_id: null },
+            },
+            error: null,
+          };
+        }
+        if (name === MOBILE_V2_INCIDENT_REPORT_RPC || name === MOBILE_V2_INCIDENT_READBACK_RPC) {
+          return { data: proof, error: null };
+        }
+        return { data: null, error: null };
+      })();
       return Object.assign(response, { abortSignal: () => response });
     });
     const supabase = {
