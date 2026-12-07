@@ -2882,18 +2882,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       }),
     [directionModeQuery.data, displayPolicy, selectedLocaleMode]
   );
-  React.useEffect(() => {
-    if (Platform.OS !== "web") return;
-    const doc = globalThis.document;
-    if (!doc?.documentElement) return;
-
-    try {
-      doc.documentElement.dir = selectedDirectionMode === "rtl" ? "rtl" : "ltr";
-      doc.documentElement.lang = String(selectedLocaleMode || "");
-    } catch (error) {
-      logDebugFailure("failed to update document direction/locale", error);
-    }
-  }, [selectedDirectionMode, selectedLocaleMode]);
   const styles = useFieldOpsStyles();
   const { setMode: setThemeMode } = useTheme();
   const strings = React.useMemo(() => getFieldOpsStrings(selectedLocaleMode), [selectedLocaleMode]);

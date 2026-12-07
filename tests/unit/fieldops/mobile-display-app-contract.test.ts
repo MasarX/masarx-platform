@@ -204,9 +204,16 @@ describe("FieldOps display integration contract", () => {
     expect(source).not.toContain("const FIELDOPS_TOKENS =");
   });
 
-  test("applies RTL without a restart-only native force", () => {
-    expect(source).toContain("doc.documentElement.dir = selectedDirectionMode");
+  test("applies web RTL once in MobileV2ThemeProvider without a duplicate App.tsx document write or restart-only native force", () => {
+    const v2ThemeContext = fs.readFileSync(
+      path.resolve("apps/fieldops/src/mobile-v2-theme-context.tsx"),
+      "utf8"
+    );
+    expect(source).not.toContain("documentElement.dir");
+    expect(source).not.toContain("documentElement.lang");
     expect(source).not.toContain("I18nManager.forceRTL");
+    expect(v2ThemeContext).toContain("root.dir = direction;");
+    expect(v2ThemeContext).toContain("root.lang = locale;");
   });
 
   test.each([
