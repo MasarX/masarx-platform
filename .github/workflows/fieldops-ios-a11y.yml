@@ -22,7 +22,7 @@ env:
 jobs:
   ios-a11y-audit:
     name: FieldOps iOS Simulator Accessibility Audit
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     permissions:
       contents: read
