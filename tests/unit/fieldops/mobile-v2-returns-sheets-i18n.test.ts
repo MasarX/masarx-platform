@@ -119,8 +119,12 @@ describe("FieldOps i18n catalog parity for Returns and Return/Cash-Drop sheets (
       const ar = AR_STRINGS[section] as Readonly<Record<string, string>>;
       expect(Object.keys(ar).sort()).toEqual(Object.keys(en).sort());
       for (const [key, value] of Object.entries(ar)) {
+        const enValue = en[key] ?? "";
         expect(value.trim().length).toBeGreaterThan(0);
-        expect(value).not.toMatch(/[A-Za-z]{2,}/);
+        const enPlaceholders = [...enValue.matchAll(/\{[A-Za-z0-9_]+\}/g)].map((m) => m[0]).sort();
+        const arPlaceholders = [...value.matchAll(/\{[A-Za-z0-9_]+\}/g)].map((m) => m[0]).sort();
+        expect(arPlaceholders).toEqual(enPlaceholders);
+        expect(value.replace(/\{[A-Za-z0-9_]+\}/g, "")).not.toMatch(/[A-Za-z]{2,}/);
         expect(key.length).toBeGreaterThan(0);
       }
     },
