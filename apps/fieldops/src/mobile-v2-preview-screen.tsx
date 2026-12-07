@@ -54,6 +54,7 @@ import {
 } from "./mobile-v2-navigation";
 import { createFieldOpsStorage } from "./mobile-storage";
 import { createMobileAttestRpc } from "./mobile-attestation-envelope";
+import { useMobileBackgroundLocationTracking } from "./mobile-background-location-lifecycle";
 import { resolvePolicyRow } from "./mobile-policy-row";
 import {
   MOBILE_SYNC_POLICY_STALE_TIME_MS,
@@ -2541,7 +2542,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const handleManualSync = React.useCallback((): void => {
     if (props.onManualSync !== undefined) {
       const toastId = `sync-${Date.now()}`;
-      setToast({ id: toastId, message: "Syncing queued writes…", kind: "info" });
+      setToast({ id: toastId, message: strings.outbox.syncingToast, kind: "info" });
       void Promise.resolve(props.onManualSync())
         .then((result) => {
           if (result && result.skippedByPolicy === true) {
@@ -2549,12 +2550,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           }
         })
         .catch(() => {
-          setToast({ id: `sync-err-${Date.now()}`, message: "Sync failed — will retry", kind: "danger" });
+          setToast({ id: `sync-err-${Date.now()}`, message: strings.outbox.syncFailedToast, kind: "danger" });
         });
       return;
     }
-    setToast({ id: `sync-${Date.now()}`, message: "Manual sync triggered", kind: "info" });
-  }, [props, strings.actionAccessibility.syncPolicy]);
+    setToast({ id: `sync-${Date.now()}`, message: strings.outbox.manualSyncTriggeredToast, kind: "info" });
+  }, [props, strings]);
 
   // E12: POD proof writes target a real `route_stops` UUID — the
   // persisted key is `activeStopId`, which onTaskPress sets to the
@@ -4551,7 +4552,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                           : activeTabId === "mobile-trip-nav"
                                             ? (liveTrips.find((tr) => tr.id === activeTripId)?.dest.name ?? "Live nav")
                                             : activeTabId === "mobile-outbox"
-                                              ? "Outbox"
+                                              ? strings.outbox.title
                                               : activeTabId === "mobile-more"
                                               ? "More"
                                               // F1: loader / rider / supervisor home tabs.
@@ -5009,6 +5010,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         ) : activeTabId === "mobile-outbox" ? (
           <MobileV2SyncQueueScreen
             theme={ctx.theme}
+            locale={ctx.locale}
+            timeZone={props.timeZone}
             queue={syncQueueEntries}
             connectivity={syncQueueConnectivity}
             lastSyncMs={props.lastSyncMs ?? (isShowcase ? MOBILE_V2_PREVIEW_SYNC_QUEUE.lastSyncMs : null)}
@@ -8213,6 +8216,12 @@ function MobileV2NativeShellBody(props: {
   const storage = React.useMemo(() => createFieldOpsStorage(), []);
   const [storedDeviceId, setStoredDeviceId] = React.useState<string | null>(null);
   const deviceId = resolveMobileV2NativeShellDeviceId(props.deviceId, storedDeviceId);
+  useMobileBackgroundLocationTracking({
+    client: rpcCtx.supabase,
+    policyContext: rpcCtx.policyContext,
+    deviceId,
+    enabled: Platform.OS !== "web" && deviceId !== null,
+  });
   const [deviceRegistrationFailed, setDeviceRegistrationFailed] = React.useState(false);
   const deviceRegistrationAttemptedRef = React.useRef(false);
   const [deviceRegistrationInFlight, setDeviceRegistrationInFlight] = React.useState(false);
