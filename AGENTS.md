@@ -68,7 +68,7 @@ Owner approval is required only for: production deploys, moving a release date l
 - Safety-critical rules until e2e tests cover every rule; each new safety rule requires review until its e2e test lands ([Issue #558](https://github.com/MasarX/masarx-platform/issues/558)).
 - Public repo, package or bucket visibility and new public endpoints.
 - Hosts, servers, DNS and firewalls: public ingress routes, CORS, token rules, rewrites, egress proxies and allowlists.
-- Repo settings, rulesets and release gates: privacy screening, CI config, scripts run by CI/deploy workflows directly or via `package.json`, deleting/skipping/weakening tests (including pgTAP authorization/contract tests), changing the test-file guard allowlist, or doc changes altering a manual/automated merge or deploy gate or who must review or approve a change.
+- Repo settings, rulesets and release gates: privacy screening, CI config, quarantine and accepted-failure lists, scripts run by CI/deploy workflows directly or via `package.json`, deleting/skipping/weakening tests (including pgTAP authorization/contract tests), changing the test-file guard allowlist, or doc changes altering a manual/automated merge or deploy gate or who must review or approve a change.
 
 **Not critical on their own.** Dependencies and lockfiles, internal tools under `/tooling/` outside the public ingress worker, money rules, and added or changed tests preserving existing checks.
 
