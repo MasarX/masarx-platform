@@ -1,5 +1,5 @@
 // Mobile V2 pickup policy helpers. The production reason taxonomy comes from
-// pickup_policy.failure.*_reasons through resolve_settings_row_from_policy_context_v1.
+// pickup_policy.failure.*_reasons in the value returned by api.resolve_pickup_policy(p_context).
 
 import { EN_STRINGS } from "./i18n";
 

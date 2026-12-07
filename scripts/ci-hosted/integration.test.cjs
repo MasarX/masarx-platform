@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { integrationCoverage, integrationFunctionConfig, integrationInventory, integrationShards,
+const { integrationCoverage, integrationFunctionConfig, integrationInventory, integrationShardFiles, integrationShards,
   restoreIntegrationDatabase, runIntegration } = require('./integration.cjs');
 const { loadRegistry, planDeploy } = require('../edge/functions-registry.js');
 const { pgtapDeadline } = require('./pgtap.cjs');
@@ -83,7 +83,7 @@ test('assigns all discovered files once using stable duration-weighted shards', 
   assert.deepEqual(integrationShards([...inventory].reverse()), shards);
 
   const files = ['slow.test.js', 'quick.test.js', 'new.test.js'];
-  const sample = { ...timing, seconds: { 'slow.test.js': 100, 'quick.test.js': 1 },
+  const sample = { fallbackSeconds: timing.fallbackSeconds, seconds: { 'slow.test.js': 100, 'quick.test.js': 1 },
     jobs: [{ baseSeconds: 90, overheadSeconds: 0 }, { baseSeconds: 10, overheadSeconds: 0 }] };
   assert.deepEqual(integrationShards(files, sample), [['new.test.js', 'quick.test.js'], ['slow.test.js']]);
 });
@@ -100,8 +100,85 @@ test('reserves at least 15% of the remaining deadline on every integration shard
   }
 });
 
+test('records the hosted integration sample consistently in both timing files', () => {
+  const recorded = require('../../.github/ci-timings.json').jobs['database-pgtap'];
+  const { sample } = timing;
+  assert.deepEqual(recorded.shard_sample, sample);
+  assert.equal(recorded.runs, sample.report_runs);
+  assert.ok(sample.run_ids.length >= 20);
+  assert.equal(sample.run_ids.length, sample.report_runs);
+  assert.deepEqual(sample.run_ids, [...new Set(sample.run_ids)].sort((a, b) => a - b));
+  assert.equal(sample.first_run, sample.run_ids[0]);
+  assert.equal(sample.last_run, sample.run_ids.at(-1));
+  assert.deepEqual(timing.source.map(url => Number(new URL(url).pathname.split('/').at(-3))), sample.run_ids);
+
+  const start = Date.parse(sample.scan_start);
+  const end = Date.parse(sample.scan_end);
+  assert.equal((end - start) / 86_400_000, 14);
+  assert.ok(start <= Date.parse(sample.first_created_at));
+  assert.ok(Date.parse(sample.last_created_at) <= end);
+});
+
+test('reproduces the cold-plan shortfall under the measured slow-runner conditions', () => {
+  const { late_start_seconds, integration_factor, workload_deadline_seconds, minimum_headroom_percent,
+    required_file_seconds, available_file_seconds, minimum_mean_setup_savings_seconds } = timing.sample.stress;
+  const inventory = integrationInventory();
+  const jobStart = 1800000000;
+  const withHeadroom = 1 - minimum_headroom_percent / 100;
+  const historicalSkips = new Set(timing.sample.build_partition.fully_skipped_files);
+  const historicalWeight = file => historicalSkips.has(file) ? timing.fallbackSeconds : timing.seconds[file];
+  const coldJobs = timing.jobs.slice(0, -1);
+  const required = inventory.reduce((total, file) => total + (historicalWeight(file) ?? timing.fallbackSeconds), 0)
+    * integration_factor;
+  const available = coldJobs.reduce((total, { baseSeconds, overheadSeconds }) => {
+    const stageStart = (jobStart + baseSeconds + late_start_seconds) * 1000;
+    const deadline = pgtapDeadline(stageStart, jobStart);
+    assert.equal(deadline, (jobStart + workload_deadline_seconds) * 1000);
+    return total + withHeadroom * (deadline - stageStart) / 1000 - overheadSeconds * integration_factor;
+  }, 0);
+  const toMilliseconds = seconds => Math.round(seconds * 1000);
+  assert.equal(toMilliseconds(required), toMilliseconds(required_file_seconds));
+  assert.equal(toMilliseconds(available), toMilliseconds(available_file_seconds));
+  assert.equal(toMilliseconds((required - available) / (withHeadroom * coldJobs.length)),
+    toMilliseconds(minimum_mean_setup_savings_seconds));
+  assert.ok(required > available, 'The measured cold plan needs a setup or pgTAP speedup');
+});
+
+test('keeps 15% headroom on every partition with the observed late start and integration slowdown', () => {
+  const inventory = integrationInventory();
+  const partitions = integrationShards(inventory);
+  const { build_partition: build, stress } = timing.sample;
+  const last = partitions.length - 1;
+  assert.deepEqual(integrationShardFiles('build', inventory), partitions[last]);
+  assert.equal(timing.jobs[last].baseSeconds, build.planning_base_seconds);
+  assert.equal(timing.jobs[last].overheadSeconds, build.overhead_seconds);
+  assert.equal(build.cold_projected_base_seconds, Math.ceil(build.build_to_performance_end_p95_seconds
+    + build.pristine_snapshot_max_seconds + build.activation_to_integration_max_seconds + build.partition_lookback_max_seconds));
+  assert.equal(build.planning_base_seconds, build.cold_projected_base_seconds + build.replay_export_reserve_seconds);
+  assert.ok(build.replay_benchmark.export_seconds <= build.replay_export_reserve_seconds);
+  assert.equal(stress.late_start_seconds, 167);
+  assert.equal(stress.integration_factor, 1.11);
+  assert.equal(stress.minimum_headroom_percent, 15);
+  for (const file of build.fully_skipped_files) assert.equal(timing.seconds[file], 1);
+
+  const jobStart = 1800000000;
+  const headroom = [];
+  for (const [index, files] of partitions.entries()) {
+    if (index < last) assert.deepEqual(integrationShardFiles(`${index + 1}/${last}`, inventory), files);
+    const { baseSeconds, overheadSeconds } = timing.jobs[index];
+    const stageStart = (jobStart + baseSeconds + stress.late_start_seconds) * 1000;
+    const available = (pgtapDeadline(stageStart, jobStart) - stageStart) / 1000;
+    const workload = files.reduce((total, file) => total + (timing.seconds[file] ?? timing.fallbackSeconds), overheadSeconds);
+    assert.ok(workload * stress.integration_factor <= available * (1 - stress.minimum_headroom_percent / 100),
+      `integration partition ${index + 1} must keep ${stress.minimum_headroom_percent}% headroom`);
+    headroom.push(Number((100 * (1 - workload * stress.integration_factor / available)).toFixed(2)));
+  }
+  assert.deepEqual(headroom, build.projected_headroom_percent_by_partition);
+  assert.throws(() => integrationShards(inventory, { ...timing, jobs: timing.jobs.slice(0, -1) }), /15% integration shard headroom/);
+});
+
 test('fails closed when the remaining shard time cannot leave 15% headroom', () => {
-  const sample = { ...timing, jobs: [{ baseSeconds: 980, overheadSeconds: 10 }] };
+  const sample = { fallbackSeconds: timing.fallbackSeconds, jobs: [{ baseSeconds: 980, overheadSeconds: 10 }] };
   const files = ['slow.test.js', 'quick.test.js'];
   assert.deepEqual(integrationShards(files, { ...sample, seconds: { 'slow.test.js': 74, 'quick.test.js': 1 } }), [
     ['quick.test.js', 'slow.test.js'],
