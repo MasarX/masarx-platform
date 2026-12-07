@@ -74,8 +74,12 @@ export function isFieldOpsIosA11yHarnessEnabled(): boolean {
   return process.env.EXPO_PUBLIC_FIELDOPS_IOS_A11Y_HARNESS === "1";
 }
 
-function useRecordedIosAnnouncements(): ReadonlyArray<string> {
+function useRecordedIosAnnouncements(): {
+  readonly announcements: ReadonlyArray<string>;
+  readonly ready: boolean;
+} {
   const [announcements, setAnnouncements] = React.useState<ReadonlyArray<string>>([]);
+  const [ready, setReady] = React.useState(false);
 
   React.useLayoutEffect(() => {
     const target = AccessibilityInfo as {
@@ -91,17 +95,18 @@ function useRecordedIosAnnouncements(): ReadonlyArray<string> {
       }
     };
     target.announceForAccessibility = intercepted;
+    setReady(true);
     return () => {
       target.announceForAccessibility = original;
     };
   }, []);
 
-  return announcements;
+  return { announcements, ready };
 }
 
 export function MobileIosA11yHarness(): React.ReactElement {
   const strings = React.useMemo(() => getStrings(resolveLocaleCode(HARNESS_LOCALE)), []);
-  const announcements = useRecordedIosAnnouncements();
+  const { announcements, ready: recorderReady } = useRecordedIosAnnouncements();
   const [scenarioIndex, setScenarioIndex] = React.useState(0);
   const [sheetDismissed, setSheetDismissed] = React.useState(false);
 
@@ -254,6 +259,7 @@ export function MobileIosA11yHarness(): React.ReactElement {
         return (
           <View style={styles.stageFill}>
             <MobileV2StopParcelScanSheet
+              key="scan_reasons_error"
               theme={HARNESS_THEME}
               visible={!sheetDismissed}
               locale={HARNESS_LOCALE}
@@ -273,6 +279,7 @@ export function MobileIosA11yHarness(): React.ReactElement {
         return (
           <View style={styles.stageFill}>
             <MobileV2StopParcelScanSheet
+              key="scan_submit_error"
               theme={HARNESS_THEME}
               visible={!sheetDismissed}
               locale={HARNESS_LOCALE}
@@ -321,6 +328,7 @@ export function MobileIosA11yHarness(): React.ReactElement {
                 testID="fieldops-ios-a11y-announcement-log"
                 accessibilityLabel={strings.shell.appName}
                 accessibilityValue={{ text: announcementSummary }}
+                aria-valuetext={announcementSummary}
                 style={styles.logText}
               >
                 {formatMobileV2Number(announcements.length, HARNESS_LOCALE)}
@@ -336,7 +344,7 @@ export function MobileIosA11yHarness(): React.ReactElement {
               <Text style={styles.nextButtonText}>{strings.stopScan.done}</Text>
             </Pressable>
           </View>
-          <View style={styles.stageFill}>{renderScenario()}</View>
+          <View style={styles.stageFill}>{recorderReady ? renderScenario() : null}</View>
         </View>
       </MobileV2ThemeProvider>
     </SafeAreaProvider>
