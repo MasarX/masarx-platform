@@ -31,7 +31,7 @@ import { Chip } from '@/components/Chip';
 import { KPICard, type KPITone } from '@/components/KPICard';
 import { StateView } from '@/components/StateView';
 import { useDashboardKpis, useKpiRollup, useResourceList } from '@/lib/queries';
-import { useI18n } from '@/lib/i18n';
+import { fill, useI18n, type Translate } from '@/lib/i18n';
 import { useIdentity, useCapability } from '@/lib/identity';
 import type { KpiRollupResolution } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
@@ -117,7 +117,7 @@ interface KpiRollupCardProps {
  * one rollup (e.g. a worker job rolling forward) doesn't refetch the others.
  */
 function KpiRollupCard({ definition_key, scopeOrgId }: KpiRollupCardProps): ReactElement {
-  const { fmtNumber } = useI18n();
+  const { t, fmtNumber } = useI18n();
   const { data, isLoading, isError } = useKpiRollup(definition_key, {
     scope: { organization_id: scopeOrgId },
   });
@@ -125,7 +125,7 @@ function KpiRollupCard({ definition_key, scopeOrgId }: KpiRollupCardProps): Reac
     <div data-testid={`kpi-card-${definition_key}`} style={{ display: 'contents' }}>
       <KPICard
         label={data?.label ?? definition_key}
-        value={renderKpiValue(data, isLoading, isError, fmtNumber)}
+        value={renderKpiValue(data, isLoading, isError, fmtNumber, t)}
         tone={resolveTone(data, isLoading, isError)}
         delta={data?.delta ?? undefined}
       />
@@ -144,6 +144,7 @@ function renderKpiValue(
   isLoading: boolean,
   isError: boolean,
   fmtNumber: (n: number) => string,
+  t: Translate,
 ): string {
   if (isLoading) return '…';
   if (isError || !data || data.value_num === null) return '—';
@@ -161,7 +162,13 @@ function renderKpiValue(
     decimals == null
       ? fmtNumber(Math.round(data.value_num))
       : fmtNumber(roundTo(data.value_num, decimals));
-  return `${formatted}${meta.suffix ?? ''}`;
+  if (!meta.suffix) return formatted;
+  const formatKey = `insightsReporting.format.${data.format}`;
+  const template = t(formatKey);
+  if (template !== formatKey) {
+    return fill(template, { value: formatted });
+  }
+  return `${formatted}${meta.suffix}`;
 }
 
 function resolveTone(
@@ -180,7 +187,7 @@ function roundTo(value: number, decimals: number): number {
 }
 
 export function ReportingModule(): ReactElement {
-  const { fmtNumber } = useI18n();
+  const { t, fmtNumber, tCount } = useI18n();
   const { user, currentTenantId } = useIdentity();
   const scopeOrgId = currentTenantId() ?? user?.organization_id ?? null;
   const canRead = useCapability(CAP.INSIGHTS_READ);
@@ -245,29 +252,43 @@ export function ReportingModule(): ReactElement {
     return groupsOut;
   }, [definitions, groupOrder]);
 
-  // W50 — Group labels resolve via canonical `kpi_group` lookup. Returns the
-  // raw key (with first-letter uppercase fallback) when the canonical row is
-  // missing so the operator sees the gap rather than a silent neutral default.
+  // W50 — Group labels resolve via canonical `kpi_group` lookup with locale
+  // catalog translation. Returns the raw key (with first-letter uppercase
+  // fallback) when the canonical row is missing so the operator sees the gap
+  // rather than a silent neutral default.
   function groupLabel(group: string): string {
-    const row = lookupRow('kpi_group', group);
-    if (row?.label) return row.label;
     if (!group) return '—';
-    return group.charAt(0).toUpperCase() + group.slice(1);
+    const row = lookupRow('kpi_group', group);
+    const fallback = row?.label || group.charAt(0).toUpperCase() + group.slice(1);
+    return t(`insightsReporting.groups.${group}`, fallback);
   }
+
+  const freshnessLabel =
+    directoryStats.stale > 0
+      ? fill(t('insightsReporting.pills.freshnessWithStale'), {
+          fresh: fmtNumber(directoryStats.fresh),
+          total: fmtNumber(directoryStats.total),
+          stale: tCount('insightsReporting.pills.staleCount', directoryStats.stale),
+        })
+      : fill(t('insightsReporting.pills.freshness'), {
+          fresh: fmtNumber(directoryStats.fresh),
+          total: fmtNumber(directoryStats.total),
+        });
+
+  const freshnessTitle = fill(t('insightsReporting.pills.freshnessTitle'), {
+    fresh: fmtNumber(directoryStats.fresh),
+    withRollup: fmtNumber(directoryStats.withRollup),
+    active: fmtNumber(directoryStats.active),
+  });
 
   if (!canRead) {
     return (
       <div className="page">
-        <PageHeader
-          moduleKey="reporting"
-          eyebrow="Insights"
-          titleAccent="Reporting"
-          titlePlain="— operational summary"
-        />
+        <PageHeader moduleKey="reporting" />
         <StateView
           kind="denied"
           capability={CAP.INSIGHTS_READ}
-          hint="You do not have permission to view reporting projections (insights.read)."
+          hint={t('insightsReporting.states.deniedHint')}
         />
       </div>
     );
@@ -277,17 +298,14 @@ export function ReportingModule(): ReactElement {
     <div className="page">
       <PageHeader
         moduleKey="reporting"
-        eyebrow="Insights"
-        titleAccent="Reporting"
-        titlePlain="— operational summary"
         pills={[
           <Chip
             key="src"
-            label="kpi_rollups_daily"
+            label={t('insightsReporting.pills.sourceLabel')}
             kind="good"
             size="xs"
             className="mono"
-            title="All cards backed by the canonical kpi_definitions + kpi_rollups_daily projection"
+            title={t('insightsReporting.pills.sourceTitle')}
           />,
           // W30 — Freshness summary pill, sourced from
           // `public.v_kpi_rollup_directory` (joined kpi_definitions +
@@ -296,12 +314,12 @@ export function ReportingModule(): ReactElement {
           directoryStats.total > 0 ? (
             <Chip
               key="freshness"
-              label={`fresh ${directoryStats.fresh}/${directoryStats.total}${directoryStats.stale > 0 ? ` · ${directoryStats.stale} stale` : ''}`}
+              label={freshnessLabel}
               kind={directoryStats.stale > 0 ? 'warn' : 'good'}
               size="xs"
               className="mono"
               data-testid="kpi-freshness-pill"
-              title={`v_kpi_rollup_directory: ${directoryStats.fresh} fresh (<24h), ${directoryStats.withRollup} with rollups, ${directoryStats.active} active definitions`}
+              title={freshnessTitle}
             />
           ) : null,
         ]}
@@ -309,9 +327,9 @@ export function ReportingModule(): ReactElement {
       />
 
       {isError ? (
-        <StateView kind="error" hint="Could not load dashboard projections." />
+        <StateView kind="error" hint={t('insightsReporting.states.errorHint')} />
       ) : isLoading || !kpis ? (
-        <StateView kind="loading" hint="Loading projections…" />
+        <StateView kind="loading" hint={t('insightsReporting.states.loadingHint')} />
       ) : (
         <>
           <div className="kpi-strip" data-testid="kpi-strip-canonical">
@@ -339,11 +357,11 @@ export function ReportingModule(): ReactElement {
                   >
                     <span>{groupLabel(groupKey)}</span>
                     <Chip
-                      label="kpi_rollups_daily"
+                      label={t('insightsReporting.pills.sourceLabel')}
                       kind="good"
                       size="xs"
                       className="mono"
-                      title="Backed by canonical kpi_definitions + kpi_rollups_daily projection"
+                      title={t('insightsReporting.pills.groupSourceTitle')}
                     />
                   </div>
                   {cards.map((c) => (
