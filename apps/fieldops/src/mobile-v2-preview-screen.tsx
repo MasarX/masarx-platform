@@ -634,8 +634,8 @@ import {
   buildMobileV2PreviewLookupRecent,
 } from "./fixtures";
 
-// Sample navigation payload that mirrors the post-Phase-2 SSOT registration.
-// In production this comes from resolve_settings_row_from_policy_context_v1.
+// Sample navigation payload for the preview shell.
+// The authenticated V2 shell reads navigation from api.ui_navigation_v1 with p_app set to "mobile".
 
 // Local aliases for fixture exports — keeps the rest of the file readable
 // without the long MOBILE_V2_PREVIEW_* identifiers. Delete this block on
