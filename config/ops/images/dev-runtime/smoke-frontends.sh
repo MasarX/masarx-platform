@@ -23,8 +23,8 @@ for service in console console-v2 portal landing; do
     -D "$directory/headers" -o "$directory/health.json" -w '%{http_code}' "$url/__masarx_health")"
   [[ "$status" == 200 ]]
   jq -e --arg sha "$sha" --arg svc "$service" '. == {commit: $sha, service: $svc}' "$directory/health.json" >/dev/null
-  rg -qi '^cache-control: no-store\s*$' "$directory/headers"
-  rg -qi '^content-type: application/json([;[:space:]]|$)' "$directory/headers"
+  grep -Eqi '^cache-control: no-store[[:space:]]*$' "$directory/headers"
+  grep -Eqi '^content-type: application/json([;[:space:]]|$)' "$directory/headers"
   if [[ "$service" == console ]]; then
     redirect="$(curl -fsS -H 'Accept: text/html' --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' "$url/")"
     [[ "$redirect" == "307 $console_v2_origin/" ]]
