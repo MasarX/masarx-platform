@@ -20,7 +20,7 @@
 //   channel, quiet hours) via a capability-gated drawer; the SPLIT chip is preserved to
 //   document that *self-edit* is still future work.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
@@ -37,6 +37,7 @@ import {
   useResolveSettings,
 } from '@/lib/queries';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { pushToast } from '@/components/toastStore';
 import { useIdentity, useCapability } from '@/lib/identity';
 import { getLookups, lookupRow } from '@/lib/api';
@@ -292,7 +293,7 @@ export function RecipientsModule() {
   const { data, isLoading, error: recipientsError } = recipientsQuery;
   const { data: clientsData, error: clientsError } = clientsQuery;
   const { data: directoryData, error: directoryError } = directoryQuery;
-  const rows = data?.rows ?? [];
+  const rows = useMemo(() => data?.rows ?? [], [data?.rows]);
   const clients = useMemo(() => clientsData?.rows ?? [], [clientsData]);
   const clientById = useMemo(() => new Map<string, ClientRow>(clients.map((c) => [c.id, c])), [clients]);
   const clientLabel = (clientId: unknown): string => {
@@ -803,27 +804,30 @@ export function RecipientsModule() {
     modal.open({ title: fill(t('recipients.correctionTitle'), { name: r.name }), body: <CorrectionForm /> });
   }
 
-  function recipientDrawerSignature(r: RecipientRow): string {
-    const directory = directoryById.get(r.id);
-    return JSON.stringify({
-      id: r.id,
-      name: r.name,
-      client_id: r.client_id ?? null,
-      external_id: r.external_id ?? null,
-      email: r.email ?? null,
-      phone_number: r.phone_number ?? null,
-      phone_validation_status: r.phone_validation_status ?? null,
-      preferred_language: r.preferred_language ?? null,
-      preferred_comm_channel: r.preferred_comm_channel ?? null,
-      quiet_hours_start: r.quiet_hours_start ?? null,
-      quiet_hours_end: r.quiet_hours_end ?? null,
-      communication_preferences: r.communication_preferences ?? null,
-      directory_total_shipments: directory?.total_shipments ?? null,
-      directory_last_shipment_status: directory?.last_shipment_status ?? null,
-      directory_has_quiet_hours: directory?.has_quiet_hours ?? null,
-      related_shipments: openRecipientShipmentSignature,
-    });
-  }
+  const recipientDrawerSignature = useCallback(
+    (r: RecipientRow): string => {
+      const directory = directoryById.get(r.id);
+      return JSON.stringify({
+        id: r.id,
+        name: r.name,
+        client_id: r.client_id ?? null,
+        external_id: r.external_id ?? null,
+        email: r.email ?? null,
+        phone_number: r.phone_number ?? null,
+        phone_validation_status: r.phone_validation_status ?? null,
+        preferred_language: r.preferred_language ?? null,
+        preferred_comm_channel: r.preferred_comm_channel ?? null,
+        quiet_hours_start: r.quiet_hours_start ?? null,
+        quiet_hours_end: r.quiet_hours_end ?? null,
+        communication_preferences: r.communication_preferences ?? null,
+        directory_total_shipments: directory?.total_shipments ?? null,
+        directory_last_shipment_status: directory?.last_shipment_status ?? null,
+        directory_has_quiet_hours: directory?.has_quiet_hours ?? null,
+        related_shipments: openRecipientShipmentSignature,
+      });
+    },
+    [directoryById, openRecipientShipmentSignature],
+  );
 
   function openRecipientDrawer(r: RecipientRow, options?: { track?: boolean }) {
     if (options?.track !== false) {
@@ -1051,6 +1055,9 @@ export function RecipientsModule() {
     });
   }
 
+  const { isOpen: isDrawerOpen, close: closeDrawer } = drawer;
+  const openRecipientDrawerStable = useLatestCallback(openRecipientDrawer);
+
   useEffect(() => {
     if (!focusParam) {
       openedFocusRef.current = null;
@@ -1059,26 +1066,22 @@ export function RecipientsModule() {
     if (openedFocusRef.current === focusParam) return undefined;
     if (!focusTarget) return undefined;
     const timer = window.setTimeout(() => {
-      openRecipientDrawer(focusTarget);
+      openRecipientDrawerStable(focusTarget);
       openedFocusRef.current = focusParam;
     }, 100);
     return () => window.clearTimeout(timer);
-    // openRecipientDrawer closes over drawer/query state; focus target is the trigger.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusParam, focusTarget]);
+  }, [focusParam, focusTarget, openRecipientDrawerStable]);
 
   useEffect(() => {
     if (!pendingCreatedRecipientId) return;
     const created = rows.find((row) => row.id === pendingCreatedRecipientId);
     if (!created) return;
-    openRecipientDrawer(created);
+    openRecipientDrawerStable(created);
     setPendingCreatedRecipientId(null);
-    // openRecipientDrawer uses the latest backend-read row as the post-create operator context.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingCreatedRecipientId, rows, directoryById]);
+  }, [pendingCreatedRecipientId, rows, openRecipientDrawerStable]);
 
   useEffect(() => {
-    if (!drawer.isOpen || !openRecipientId) return;
+    if (!isDrawerOpen || !openRecipientId) return;
     const refreshed =
       rows.find((row) => row.id === openRecipientId)
       ?? (focusedRecipientData?.id === openRecipientId ? focusedRecipientData : null);
@@ -1086,7 +1089,7 @@ export function RecipientsModule() {
       const focusedReadSettled =
         focusParam !== openRecipientId || !focusedRecipientQuery.isFetching;
       if (data && focusedReadSettled) {
-        drawer.close();
+        closeDrawer();
         setOpenRecipientId(null);
         openRecipientSignatureRef.current = null;
       }
@@ -1095,10 +1098,19 @@ export function RecipientsModule() {
     const nextSignature = recipientDrawerSignature(refreshed);
     if (openRecipientSignatureRef.current === nextSignature) return;
     openRecipientSignatureRef.current = nextSignature;
-    openRecipientDrawer(refreshed, { track: false });
-    // openRecipientDrawer rebuilds the current drawer from backend-refreshed state.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drawer.isOpen, openRecipientId, rows, focusedRecipientData, focusedRecipientQuery.isFetching, data, focusParam, directoryById, openRecipientShipmentSignature]);
+    openRecipientDrawerStable(refreshed, { track: false });
+  }, [
+    isDrawerOpen,
+    openRecipientId,
+    rows,
+    focusedRecipientData,
+    focusedRecipientQuery.isFetching,
+    data,
+    focusParam,
+    closeDrawer,
+    recipientDrawerSignature,
+    openRecipientDrawerStable,
+  ]);
 
   const columns: Array<DataTableColumn<RecipientRow>> = [
     { key: 'name', label: t('customers.field.name'), sortable: true, filterable: true },

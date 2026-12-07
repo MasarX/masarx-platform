@@ -6,11 +6,13 @@ const { createHash } = require('node:crypto');
 const { runInNewContext } = require('node:vm');
 const { pathToFileURL } = require('node:url');
 const yaml = require('yaml');
+const ts = require('typescript');
 const {
   countHostedJobs, matrixAxisWidth, peakHostedJobs, workflowEvents,
 } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
 const { select, selectConsoleV2Vitest } = require('../../../scripts/ci-hosted/changes.cjs');
+const { matchesCriticalPath, readPolicy } = require('../../../scripts/ci-hosted/review-verdict.cjs');
 
 const body = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8');
 const workflow = yaml.parse(body);
@@ -24,6 +26,336 @@ const checkout = /^actions\/checkout@/i;
 const downloadArtifact = /^actions\/download-artifact@/i;
 const sameRun = '${{ github.run_id }}';
 const sameRepository = '${{ github.repository }}';
+
+const sourceFile = /\.[cm]?[jt]sx?$/;
+const pathExtensions = ['.js', '.cjs', '.mjs', '.ts', '.tsx', '.json'];
+const pathWords = /(?:^|[^\w./@-])((?:[\w.@-]+\/)+[\w.@-]+|[\w.@-]+\.[\w-]+)(?![\w./@-]|:\d)/g;
+const tsconfig = /(?:^|\/)tsconfig(?:\.[\w-]+)?\.json$/;
+
+function isControlFile(file) {
+  return /^(?:scripts|config)\/|^(?:apps|packages)\/[^/]+\/scripts\//.test(file) ||
+    /^tests\/(?:.*\.sh$|e2e\/fieldops-e2e-detox\/[^/]+\.(?:cjs|gradle)$)/.test(file) ||
+    /(?:^|\/)(?:\.prettierrc(?:\.[\w-]+)?|\.detoxrc\.js|[\w.-]+\.config\.[cm]?[jt]s)$/.test(file) ||
+    tsconfig.test(file);
+}
+
+function npmScriptTargets(args, directory, workspaces) {
+  const selectors = [];
+  let run = false;
+  let name;
+  for (let i = 0; i < args.length && args[i] !== '--'; i++) {
+    const [flag, value] = args[i].split('=');
+    if (['--workspace', '-w', '--prefix'].includes(flag)) {
+      const target = value ?? args[++i];
+      if (!target) return [];
+      selectors.push(flag === '--prefix' ? path.resolve(directory, target)
+        : workspaces.get(target) ?? path.resolve(directory, target));
+    } else if (!run) {
+      run = flag === 'run' || flag === 'run-script';
+      if (!run && !flag.startsWith('-')) return [];
+    } else if (!name && /^[\w:-]+$/.test(flag)) {
+      name = flag;
+    }
+  }
+  return name ? (selectors.length ? selectors : [directory]).map(target => [target, name]) : [];
+}
+
+function hostedInputs(root, tracked, commands, gatePatterns) {
+  const files = new Set();
+  const pendingFiles = new Set();
+  const manifests = new Set();
+  const packages = new Map();
+  const workspaces = new Map();
+  const seenCommands = new Map();
+  const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+  const relative = file => path.relative(root, file);
+  const visit = (reference, directory = root, readConfig = false) => {
+    const candidate = relative(path.resolve(directory, reference));
+    const options = [candidate, ...pathExtensions.flatMap(extension =>
+      [candidate + extension, candidate + '/index' + extension])];
+    const file = options.find(name => tracked.has(name));
+    if (file && (isControlFile(file) || gatePatterns.includes(file) ||
+      (readConfig && /^packages\/[^/]+\/(?!package\.json$)[^/]+\.json$/.test(file)))) {
+      files.add(file);
+      pendingFiles.add(file);
+    }
+    return file;
+  };
+
+  for (const file of tracked) {
+    if (file !== 'package.json' && !file.endsWith('/package.json')) continue;
+    const manifest = JSON.parse(read(file));
+    const directory = path.dirname(path.join(root, file));
+    packages.set(directory, { file, scripts: manifest.scripts ?? {} });
+    if (manifest.name) workspaces.set(manifest.name, directory);
+  }
+
+  function visitScript(directory, name) {
+    const pkg = packages.get(directory);
+    if (!pkg || !Object.hasOwn(pkg.scripts, name)) return;
+    manifests.add(pkg.file);
+    for (const script of ['pre' + name, name, 'post' + name]) {
+      if (Object.hasOwn(pkg.scripts, script)) commands.push([pkg.scripts[script], directory]);
+    }
+  }
+
+  function visitNpm(args, directory) {
+    for (const [target, name] of npmScriptTargets(args, directory, workspaces)) visitScript(target, name);
+  }
+
+  function visitCommand(command, directory) {
+    const seen = seenCommands.get(directory) ?? new Set();
+    if (seen.has(command)) return;
+    seen.add(command);
+    seenCommands.set(directory, seen);
+
+    // Match literal paths without expanding shell or GitHub expressions.
+    for (const [, reference] of command.matchAll(pathWords)) {
+      if (!visit(reference, directory)) visit(reference);
+    }
+    for (const [, args] of command.matchAll(/\bnpm[ \t]+([^|&;\r\n()]+)/g)) {
+      visitNpm([...args.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'<>]+)/g)]
+        .map(([, double, single, word]) => double ?? single ?? word), directory);
+    }
+  }
+
+  function visitShell(source, directory) {
+    // Resolve only simple checkout-relative assignments, without interpreting shell code.
+    const variables = new Map([['GITHUB_WORKSPACE', root]]);
+    const expand = line => line.replace(/\$(?:\{(\w+)\}|(\w+))(?=\/)/g,
+      (original, braced, name) => variables.get(braced ?? name) ?? original);
+    for (const line of shellLines(source)) {
+      const expanded = expand(line).replaceAll(root + '/', '');
+      const assignment = /^(?:export\s+)?(\w+)=(["']?)([\w./-]+)\2$/.exec(expanded);
+      if (assignment) variables.set(assignment[1], assignment[3]);
+      visitCommand(expanded, directory);
+    }
+  }
+
+  function visitSource(file, source, cwd = root) {
+    const filename = path.join(root, file);
+    const directory = path.dirname(filename);
+    const tree = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest);
+    const literal = node => node && ts.isStringLiteralLike(node) ? node.text : undefined;
+    const callName = node => ts.isPropertyAccessExpression(node) ? node.name.text : node.getText(tree);
+    const directories = new Set();
+    const basenames = new Set();
+    const constants = new Map();
+    const resolving = new Set();
+    for (const statement of tree.statements) {
+      if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+      for (const { name, initializer } of statement.declarationList.declarations) {
+        if (ts.isIdentifier(name) && initializer) constants.set(name.text, initializer);
+      }
+    }
+
+    function staticPath(node) {
+      const text = literal(node);
+      if (text !== undefined || !node) return text;
+      if (ts.isIdentifier(node)) {
+        if (node.text === '__dirname') return directory;
+        if (!constants.has(node.text) || resolving.has(node.text)) return undefined;
+        resolving.add(node.text);
+        const value = staticPath(constants.get(node.text));
+        resolving.delete(node.text);
+        return value;
+      }
+      if (node.getText(tree) === 'import.meta.url') return filename;
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+        const left = staticPath(node.left);
+        const right = staticPath(node.right);
+        return left === undefined || right === undefined ? undefined : left + right;
+      }
+      if (ts.isNewExpression(node) && callName(node.expression) === 'URL') {
+        const [name, base] = (node.arguments ?? []).map(staticPath);
+        if (name && base) return path.resolve(base.endsWith('/') ? base : path.dirname(base), name) +
+          (name.endsWith('/') ? '/' : '');
+      }
+      if (!ts.isCallExpression(node)) return undefined;
+      const name = callName(node.expression);
+      const parts = node.arguments.map(staticPath);
+      if (name === 'fileURLToPath') return parts[0];
+      if (name === 'dirname' && parts[0]) return path.dirname(parts[0]);
+      // A caller may pass the checkout directory into a helper.
+      if (['join', 'resolve', 'fromRoot'].includes(name) && parts.length) {
+        if (parts[0] === undefined && /^(?:root|repoRoot|workspaceRoot)$/.test(node.arguments[0].getText(tree))) {
+          parts[0] = root;
+        }
+        if (parts.every(part => part !== undefined)) {
+          return name === 'join' ? path.join(...parts) : path.resolve(cwd, ...parts);
+        }
+      }
+      return undefined;
+    }
+
+    function scan(node) {
+      const value = literal(node);
+      if (value) {
+        if (value.startsWith('.')) visit(value, directory);
+        if (value.startsWith('<rootDir>/')) visit(value.slice('<rootDir>/'.length), directory);
+        visitCommand(value, cwd);
+        if (/^[\w.-]+\.[\w-]+$/.test(value)) basenames.add(value);
+      }
+      if (ts.isNewExpression(node) || ts.isCallExpression(node)) {
+        const reference = staticPath(node);
+        if (reference) {
+          visit(reference, cwd);
+          if (reference.endsWith('/')) directories.add(reference);
+        }
+      }
+      if (ts.isCallExpression(node)) {
+        const [first, second] = node.arguments;
+        if (['readFileSync', 'readFile'].includes(callName(node.expression))) {
+          const reference = staticPath(first);
+          if (reference) visit(reference, cwd, true);
+        }
+        const args = literal(first) === 'npm' ? second
+          : callName(node.expression) === 'npm' ? first : undefined;
+        if (args && ts.isArrayLiteralExpression(args)) {
+          visitNpm(args.elements.map(element => literal(element) ?? ''), cwd);
+        }
+        if (callName(node.expression) === 'npmScript' && literal(first) && (!second || literal(second))) {
+          visitScript(path.resolve(root, literal(second) ?? ''), literal(first));
+        }
+        if (['require', 'require.resolve', 'import'].includes(node.expression.getText(tree))) {
+          visitModule(staticPath(first));
+        }
+      }
+      if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) visitModule(literal(node.moduleSpecifier));
+      ts.forEachChild(node, scan);
+    }
+
+    function visitModule(specifier) {
+      if (!specifier?.startsWith('.') && !path.isAbsolute(specifier ?? '')) return;
+      const target = visit(specifier, directory);
+      // A local module can lead back to a gate input from outside the policy's scope.
+      if (target && sourceFile.test(target)) pendingFiles.add(target);
+    }
+
+    scan(tree);
+    // Some file readers combine a literal directory with names from a table.
+    for (const base of directories) {
+      for (const name of basenames) visit(name, base);
+    }
+  }
+
+  function drainCommands() {
+    while (commands.length) {
+      const [command, cwd, javascript] = commands.pop();
+      if (javascript) {
+        visitCommand(command, cwd);
+        visitSource(relative(path.join(cwd, 'inline.cjs')), command, cwd);
+      } else {
+        visitShell(command, cwd);
+      }
+    }
+  }
+
+  // Include the hosted dispatchers whose targets depend on workflow inputs at runtime.
+  for (const file of tracked) {
+    if (matchesCriticalPath({ patterns: gatePatterns }, file) &&
+      (sourceFile.test(file) || /\.(?:sh|py)$/.test(file) || isControlFile(file))) {
+      files.add(file);
+      pendingFiles.add(file);
+    }
+  }
+  // The format gate lets Prettier discover its config from the checked file's path.
+  visit('apps/console-v2/.prettierrc.json');
+  drainCommands();
+  for (const file of pendingFiles) {
+    if (sourceFile.test(file)) visitSource(file, read(file));
+    else if (file.endsWith('.sh')) visitShell(read(file), root);
+    else if (file.endsWith('.py')) visitCommand(read(file), root);
+    else if (tsconfig.test(file)) {
+      const { extends: bases, references } = ts.parseConfigFileTextToJson(file, read(file)).config;
+      const directory = path.dirname(path.join(root, file));
+      for (const base of [bases].flat().filter(value => value?.startsWith('.'))) visit(base, directory);
+      for (const { path: project } of references ?? []) {
+        if (!visit(project, directory)) visit(path.join(project, 'tsconfig.json'), directory);
+      }
+    }
+    drainCommands();
+  }
+  return { files, manifests };
+}
+
+test('literal hosted workflow inputs, npm targets and transitive runtime inputs are covered by the verdict policy', () => {
+  const root = path.resolve(__dirname, '../../..');
+  const criticalPaths = require('../../../config/ci/critical-paths.json');
+  const policy = readPolicy(criticalPaths);
+  const tracked = new Set(execFileSync('git', ['ls-files', '-z'], {
+    cwd: root, encoding: 'utf8',
+  }).split('\0').filter(Boolean));
+  const directory = value => value && !value.includes('${{') ? path.resolve(root, value) : root;
+  const workflowSteps = [...readWorkflows().values()].flatMap(workflow =>
+    Object.values(workflow.jobs).flatMap(job => (job.steps ?? []).map(step =>
+      [step, directory(step['working-directory'] ?? job.defaults?.run?.['working-directory'] ??
+        workflow.defaults?.run?.['working-directory'])])));
+  const actionSteps = fs.globSync('.github/actions/*/action.{yml,yaml}', { cwd: root })
+    .flatMap(file => (yaml.parse(fs.readFileSync(path.join(root, file), 'utf8')).runs.steps ?? [])
+      .map(step => [step, directory(step['working-directory'])]));
+  const commands = [...workflowSteps, ...actionSteps].flatMap(([step, cwd]) => [
+    ...(typeof step.run === 'string' ? [[step.run, cwd]] : []),
+    ...(typeof step.with?.script === 'string' ? [[step.with.script, cwd, true]] : []),
+  ]);
+  const gatePatterns = [...criticalPaths.paths.releaseGates, ...criticalPaths.paths.production];
+  const { files, manifests } = hostedInputs(root, tracked, commands, gatePatterns);
+  const missing = new Set([...files].filter(file => !matchesCriticalPath(policy, file)));
+  for (const file of manifests) {
+    if (!policy.packageScriptFiles.includes(file) && !matchesCriticalPath(policy, file)) missing.add(file);
+  }
+
+  expect([...missing].sort()).toEqual([]);
+});
+
+test('follows workspace npm commands through local modules and file reads', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-inputs-'));
+  const sources = {
+    'apps/example/package.json': JSON.stringify({ name: '@example/app', scripts: {
+      check: 'npm run nested',
+      nested: 'node scripts/check.cjs',
+      lint: 'node scripts/lint.mjs',
+      format: 'node scripts/format.cjs',
+    } }),
+    'apps/example/scripts/check.cjs': "require('../support/bridge.cjs')",
+    'apps/example/scripts/lint.mjs': "import '../../../scripts/other.mjs'",
+    'apps/example/scripts/format.cjs': '',
+    'apps/example/support/bridge.cjs': "require('../../../scripts/helper')",
+    'scripts/helper.js': "require('./reader')",
+    'scripts/reader.js': [
+      "const directory = path.join(__dirname, '..', 'config');",
+      "fs.readFileSync(path.join(directory, 'limit.txt'));",
+    ].join('\n'),
+    'scripts/other.mjs': "import '../config/strict.json' with { type: 'json' }",
+    'config/limit.txt': '',
+    'config/strict.json': '{}',
+  };
+  try {
+    for (const [file, source] of Object.entries(sources)) {
+      const filename = path.join(root, file);
+      fs.mkdirSync(path.dirname(filename), { recursive: true });
+      fs.writeFileSync(filename, source);
+    }
+    const commands = [
+      ['npm --workspace @example/app run check && npm run lint -w=apps/example', root],
+      ["execFileSync('npm', ['run-script', 'format', '--prefix', 'apps/example'])", root, true],
+    ];
+    const { files, manifests } = hostedInputs(root, new Set(Object.keys(sources)), commands, []);
+    expect([...manifests]).toEqual(['apps/example/package.json']);
+    expect([...files].sort()).toEqual([
+      'apps/example/scripts/check.cjs',
+      'apps/example/scripts/format.cjs',
+      'apps/example/scripts/lint.mjs',
+      'config/limit.txt',
+      'config/strict.json',
+      'scripts/helper.js',
+      'scripts/other.mjs',
+      'scripts/reader.js',
+    ]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 const readyTypes = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
 const fullJobs = [
@@ -1210,10 +1542,28 @@ unzip() { printf 'unpacked\n'; }
     const { steps } = signedIn.jobs.fieldops;
     const backendIndex = steps.findIndex(step => step.id === 'backend');
     const consoleIndex = steps.findIndex(step => step.id === 'console_readiness');
+    const labelIndex = steps.findIndex(step => step.id === 'console-label-print');
     expect(shellLines(steps[backendIndex].run)).toContain(
-      'node scripts/ci-hosted/disposable-backend.cjs start --download-signer label-designer-assets label-renderer',
+      'node scripts/ci-hosted/disposable-backend.cjs start --download-signer label-designer-assets label-renderer api-caller',
     );
     expect(consoleIndex).toBeGreaterThan(backendIndex);
+    expect(labelIndex).toBeGreaterThan(steps.findIndex(step => step.id === 'shipment_build'));
+    expect(labelIndex).toBeGreaterThan(backendIndex);
+    const journey = steps[labelIndex];
+    expect(journey.env.SWEEP_CONSOLE_LABEL_PRINT).toBe('1');
+    expect(journey.if).toBe("${{ !cancelled() && steps.backend.outcome == 'success' && steps.shipment_build.outcome == 'success' }}");
+    const lines = shellLines(journey.run);
+    expect(lines.indexOf('node scripts/ci-hosted/console-label-print-fixture.cjs')).toBeGreaterThan(-1);
+    expect(lines.indexOf('unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY'))
+      .toBeGreaterThan(lines.indexOf('node scripts/ci-hosted/console-label-print-fixture.cjs'));
+    expect(lines.findIndex(line => line.includes('node_modules/@playwright/test/cli.js')))
+      .toBeGreaterThan(lines.indexOf('unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY'));
+    const evidence = steps.find(step => step.name === 'Upload Console label print evidence');
+    expect(evidence.if).toBe("${{ !cancelled() && steps.console-label-print.outcome == 'success' }}");
+    expect(evidence.with.path.trim().split('\n')).toEqual([
+      '${{ runner.temp }}/console-label-print-results/*/ops_admin-console-label-print-*.png',
+      '${{ runner.temp }}/console-label-print-results/*/ops_admin-console-label-print-*.json',
+    ]);
   });
 
   test('requires Chromium before running browser steps and reports installation failures', () => {

@@ -33,6 +33,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { Chip } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
 import { KPICard } from '@/components/KPICard';
@@ -1837,6 +1838,17 @@ export function BranchesModule() {
     });
   }
 
+  const openBranchDrawerStable = useLatestCallback(openBranchDrawer);
+  const refreshOpenBranchDrawer = useLatestCallback((branch: BranchRow, tab: DrawerTabKey) => {
+    drawer.open({
+      title: fill(t('branches.drawer.title'), { name: branch.name }),
+      size: 'lg',
+      deepLink: `/network/branches?focus=${encodeURIComponent(branch.id)}`,
+      body: renderDrawerBody(branch, tab),
+      onClose: closeBranchDrawer,
+    });
+  });
+
   useEffect(() => {
     if (!focusParam) {
       openedFocusRef.current = null;
@@ -1845,39 +1857,43 @@ export function BranchesModule() {
     if (openedFocusRef.current === focusParam) return undefined;
     if (!focusTarget) return undefined;
     const timer = window.setTimeout(() => {
-      openBranchDrawer(focusTarget);
+      openBranchDrawerStable(focusTarget);
       openedFocusRef.current = focusParam;
     }, 100);
     return () => window.clearTimeout(timer);
-    // openBranchDrawer closes over current resource indexes; focus target is the trigger.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusParam, focusTarget]);
+  }, [focusParam, focusTarget, openBranchDrawerStable]);
+
+  const branchDrawerDataSignature = useMemo(
+    () => ({
+      linksByBranch,
+      membersByBranch,
+      capacityByBranch,
+      coverageByBranch,
+      zoneById,
+      summaryByBranch,
+      branchZoneBandFallbackMin,
+    }),
+    [
+      linksByBranch,
+      membersByBranch,
+      capacityByBranch,
+      coverageByBranch,
+      zoneById,
+      summaryByBranch,
+      branchZoneBandFallbackMin,
+    ],
+  );
+  const lastBranchDrawerDataRef = useRef(branchDrawerDataSignature);
 
   useEffect(() => {
+    if (lastBranchDrawerDataRef.current === branchDrawerDataSignature) return;
+    lastBranchDrawerDataRef.current = branchDrawerDataSignature;
     const currentDrawer = activeDrawerRef.current;
     if (!currentDrawer || !drawer.isOpen) return;
     const branch = visibleBranches.find((row) => row.id === currentDrawer.branchId);
     if (!branch) return;
-    drawer.open({
-      title: fill(t('branches.drawer.title'), { name: branch.name }),
-      size: 'lg',
-      deepLink: `/network/branches?focus=${encodeURIComponent(branch.id)}`,
-      body: renderDrawerBody(branch, currentDrawer.tab),
-      onClose: closeBranchDrawer,
-    });
-    // The imperative drawer stores a rendered body. Rebuild it when the
-    // resource indexes feeding the open branch change so post-mutation
-    // backend readback is visible without forcing the operator to close it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    linksByBranch,
-    membersByBranch,
-    capacityByBranch,
-    coverageByBranch,
-    zoneById,
-    summaryByBranch,
-    branchZoneBandFallbackMin,
-  ]);
+    refreshOpenBranchDrawer(branch, currentDrawer.tab);
+  }, [branchDrawerDataSignature, drawer.isOpen, visibleBranches, refreshOpenBranchDrawer]);
 
   function renderDrawerBody(branch: BranchRow, tab: DrawerTabKey): ReactNode {
     return (

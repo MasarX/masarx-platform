@@ -192,18 +192,15 @@ export function DecisionsModule() {
 
   // Sync external URL changes (back/forward, paste) into local state.
   useEffect(() => {
-    if (search.category !== undefined && search.category !== category) {
+    if (search.category !== undefined) {
       setCategory(search.category);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search.category]);
   useEffect(() => {
-    if (search.range && search.range !== range) setRange(search.range);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (search.range) setRange(search.range);
   }, [search.range]);
   useEffect(() => {
-    if (search.scope && search.scope !== scope) setScope(search.scope);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (search.scope) setScope(search.scope);
   }, [search.scope]);
 
   const filters = useMemo(() => (category ? { category } : undefined), [category]);

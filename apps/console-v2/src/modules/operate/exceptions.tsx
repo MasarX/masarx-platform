@@ -50,9 +50,14 @@ import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useI18n, useT, type Tra
 // FE TaskRow annotated against canonical `public.tasks` (registry projection
 // at supabase/migrations/202602041430_ui_read_registry_tasks_v1.sql:16-53).
 // See __audit__/SCHEMA-DRIFT/OPERATIONS.md §4.
+const EXCEPTIONS_LEGACY_COLUMN_KEYS: Record<string, string> = {
+  task_id: 'id',
+};
+
 interface TaskRow extends Record<string, unknown> {
   id: string;                       // SSOT: tasks.id
-  task_id: string;                  // SSOT: REMOVE — alias of `id` (W7 cascade)
+  reference?: string | null;        // SSOT: api.tasks_controls_v1.reference
+  task_id?: string;
   task_type: string;                // SSOT: tasks.task_type_id (FK to task_types); registry projection NOT yet exposing task_type_key (deferred — paired registry projection task)
   subject?: string;                 // SSOT: REMOVE — not a column; resolve via metadata.subject
   attempt_count?: number;           // SSOT: REMOVE — projection (compute via task_events)
@@ -261,7 +266,13 @@ export function ExceptionsModule() {
 
   const columns: Array<DataTableColumn<TaskRow>> = useMemo(
     () => [
-      { key: 'task_id', label: t('exceptions.columns.task'), mono: true, sortable: true },
+      {
+        key: 'id',
+        label: t('exceptions.columns.task'),
+        mono: true,
+        sortable: true,
+        render: (raw, row) => String(row.reference ?? row.task_id ?? raw ?? '—'),
+      },
       { key: 'subject', label: t('exceptions.columns.subject'), sortable: true, filterable: true },
       { key: 'attempt_count', label: t('exceptions.columns.attempts'), align: 'right', sortable: true, type: 'number' },
       {
@@ -325,7 +336,7 @@ export function ExceptionsModule() {
     const firstResult = rec.results?.[0] ?? {};
     const readback: ExceptionResolutionReadback = {
       taskId: task.id,
-      taskLabel: task.task_id ?? task.id,
+      taskLabel: task.reference ?? task.task_id ?? task.id,
       subject: task.subject ?? '',
       action,
       rpc: 'ui_execute_dispatch_exception_resolution_v1',
@@ -367,7 +378,7 @@ export function ExceptionsModule() {
 
   function openExceptionDrawer(task: TaskRow) {
     drawer.open({
-      title: `${task.task_id} · ${task.subject ?? ''}`,
+      title: `${task.reference ?? task.task_id ?? task.id} · ${task.subject ?? ''}`,
       size: 'xl',
       body: <ExceptionDetail task={task} />,
     });
@@ -475,7 +486,7 @@ export function ExceptionsModule() {
           results?: Array<unknown>;
         };
         setPreviewReadback({
-          taskLabel: task.task_id ?? task.id,
+          taskLabel: task.reference ?? task.task_id ?? task.id,
           action: chosen,
           canonicalEntrypoint: rec.canonical_entrypoint ?? 'public.ui_execute_dispatch_exception_resolution_v1',
           settingsResolutionId: rec.settings_resolution_id ?? '-',
@@ -619,7 +630,7 @@ export function ExceptionsModule() {
       openShipmentContext(task.shipment_id);
     };
     const summaryRows: KvRow[] = [
-      { key: 'task_id', label: t('exceptions.detail.taskId'), value: task.task_id, mono: true, editable: false },
+      { key: 'id', label: t('exceptions.detail.taskId'), value: task.reference ?? task.task_id ?? task.id, mono: true, editable: false },
       { key: 'task_type', label: t('exceptions.detail.type'), value: task.task_type, lookup: 'task_type' },
       { key: 'shipment_id', label: t('exceptions.detail.shipment'), value: task.shipment_id ?? '—', mono: true },
       { key: 'attempt_count', label: t('exceptions.detail.attempt'), value: fmtNumber(task.attempt_count ?? 0), mono: true },
@@ -805,6 +816,7 @@ export function ExceptionsModule() {
           columns={columns}
           rows={tasks}
           viewKey="tasks_ndr"
+          legacyColumnKeyMap={EXCEPTIONS_LEGACY_COLUMN_KEYS}
           entityKind="task"
           onRowClick={openExceptionDrawer}
           getRowClass={(tk) => (new Date(tk.sla_due_at).getTime() < Date.now() ? 'is-risk' : undefined)}
@@ -1102,7 +1114,12 @@ async function renderRelatedTasksTab(task: TaskRow, t: Translate = englishT): Pr
   return (
     <DataTable
       columns={[
-        { key: 'task_id', label: t('exceptions.columns.task'), mono: true },
+        {
+          key: 'id',
+          label: t('exceptions.columns.task'),
+          mono: true,
+          render: (raw, row) => String((row as TaskRow).reference ?? (row as TaskRow).task_id ?? raw ?? '—'),
+        },
         { key: 'task_type', label: t('exceptions.columns.type'), lookup: 'task_type' },
         { key: 'subject', label: t('exceptions.columns.subject') },
         { key: 'status', label: t('exceptions.columns.status'), lookup: 'task_status' },

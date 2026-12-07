@@ -67,8 +67,7 @@ export function DomainEventsModule() {
   const updateSearch = useUpdateSearch();
   const [range, setRange] = useState<RangeKey>(search.range ?? 'all');
   useEffect(() => {
-    if (search.range && search.range !== range) setRange(search.range);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (search.range) setRange(search.range);
   }, [search.range]);
 
   const { data, isLoading, isError } = useResourceList<DomainEventRow>('domain_events');

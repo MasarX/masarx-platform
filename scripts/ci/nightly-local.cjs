@@ -71,11 +71,20 @@ function prepareStack(workdir) {
   if (!/^project_id\s*=/m.test(config) || !/^\[edge_runtime\]\r?\nenabled = false/m.test(config)) {
     throw new Error('Local Supabase configuration changed');
   }
+  // Match the hosted integration stack for public Edge routes.
+  const { integrationFunctionConfig } = require('../ci-hosted/integration.cjs');
+  const configuredSections = new Set(config.split(/\r?\n/));
+  const functionConfig = integrationFunctionConfig();
+  const sections = [];
+  for (let i = 0; i < functionConfig.length; i += 2) {
+    if (!configuredSections.has(functionConfig[i])) sections.push(functionConfig[i], functionConfig[i + 1]);
+  }
   fs.mkdirSync(target);
   fs.writeFileSync(path.join(target, 'config.toml'), config
     .replace(/^project_id\s*=.*$/m, 'project_id = "' + project + '"')
     .replace(/^(\[(?:studio|inbucket)\]\r?\n)enabled = true/mg, '$1enabled = false')
-    .replace(/^(\[edge_runtime\]\r?\n)enabled = false/m, '$1enabled = true'), { mode: 0o600 });
+    .replace(/^(\[edge_runtime\]\r?\n)enabled = false/m, '$1enabled = true')
+    + '\n' + sections.join('\n') + '\n', { mode: 0o600 });
   for (const child of ['migrations', 'functions', 'templates']) {
     const input = path.join(source, child);
     if (fs.existsSync(input)) fs.symlinkSync(input, path.join(target, child), 'dir');
@@ -126,9 +135,18 @@ if (require.main === module) {
   else if (process.argv[2] === 'env') {
     const values = stackEnvironment(JSON.parse(fs.readFileSync(0, 'utf8')));
     for (const [key, value] of Object.entries(values)) console.log(key + '=' + value);
+  } else if (process.argv[2] === 'console-readiness') {
+    const { seedReadinessFixture, reportFixtureFailure } = require('../ci-hosted/console-v2-readiness-fixture.cjs');
+    const manifest = process.argv[3];
+    if (!manifest || path.dirname(manifest) !== process.env.NIGHTLY_JOB) {
+      throw new Error('Console V2 auth manifest must be inside the nightly job directory');
+    }
+    const values = stackEnvironment({ DB_URL: process.env.DATABASE_URL, API_URL: process.env.SUPABASE_URL,
+      ANON_KEY: process.env.SUPABASE_ANON_KEY, SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY });
+    seedReadinessFixture(values, manifest).catch(reportFixtureFailure);
   } else if (process.argv[2] === 'wait') {
     waitForWeb(process.argv[3]).catch(error => { console.error(error.message); process.exitCode = 1; });
-  } else throw new Error('Expected local Supabase prepare, env or wait');
+  } else throw new Error('Unknown nightly fixture command');
 }
 
 module.exports = { assertFreshMain, assertPortsFree, assertPublishedPorts, checkDockerBindings, checkFixtureNetwork, stackEnvironment };

@@ -33,6 +33,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CAP } from "@/lib/capabilities";
 import { Button } from '@/components/Button';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
@@ -831,9 +832,21 @@ export function DriversModule() {
     [complianceScoreBands, t],
   );
 
-  function openDriverDrawer(d: DriverProfileRow, tab: TabId = 'profile') {
+  function openDriverDrawer(
+    d: DriverProfileRow,
+    tab: TabId = 'profile',
+    snapshot?: {
+      documents: DriverDocumentRow[];
+      events: DriverComplianceEventRow[];
+      assignments: VehicleAssignmentRow[];
+    },
+  ) {
     setFocusedDriverId(d.id);
     setFocusedDriverTab(tab);
+    const driverDocuments = snapshot?.documents ?? rowsForDriver(documentsByDriver, d);
+    const driverEvents = snapshot?.events ?? rowsForDriver(eventsByDriver, d);
+    const driverAssignments =
+      snapshot?.assignments ?? assignments.filter((a) => assignmentBelongsToDriver(a, d));
     drawer.open({
       title: (
         <span>
@@ -850,11 +863,11 @@ export function DriversModule() {
           driver={d}
           tab={tab}
           onTabChange={setFocusedDriverTab}
-          documents={rowsForDriver(documentsByDriver, d)}
-          events={rowsForDriver(eventsByDriver, d)}
+          documents={driverDocuments}
+          events={driverEvents}
           vehicleLabelById={vehicleLabelById}
           branchLabelById={branchLabelById}
-          assignments={assignments.filter((a) => assignmentBelongsToDriver(a, d))}
+          assignments={driverAssignments}
           orgId={orgId}
           onChanged={async () => {
             const refreshes: Array<Promise<unknown>> = [];
@@ -886,8 +899,11 @@ export function DriversModule() {
     });
   }
 
+  const { isOpen: isDrawerOpen, close: closeDrawer } = drawer;
+  const openDriverDrawerStable = useLatestCallback(openDriverDrawer);
+
   useEffect(() => {
-    if (!focusedDriverId || !drawer.isOpen) return;
+    if (!focusedDriverId || !isDrawerOpen) return;
     const latestDriver = drivers.find(
       (driver) =>
         driver.id === focusedDriverId ||
@@ -896,14 +912,14 @@ export function DriversModule() {
         driver.user_email === focusedDriverId,
     );
     if (!latestDriver) {
-      drawer.close();
+      closeDrawer();
       return;
     }
-    openDriverDrawer(latestDriver, focusedDriverTab);
-    // The drawer body is an imperative snapshot. Re-open from refreshed
-    // backend rows so documents, compliance, HOS, and assignments reconcile
-    // in the same drawer context without a browser reload.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    openDriverDrawerStable(latestDriver, focusedDriverTab, {
+      documents: rowsForDriver(documentsByDriver, latestDriver),
+      events: rowsForDriver(eventsByDriver, latestDriver),
+      assignments: assignments.filter((a) => assignmentBelongsToDriver(a, latestDriver)),
+    });
   }, [
     drivers,
     documentsByDriver,
@@ -911,7 +927,9 @@ export function DriversModule() {
     assignments,
     focusedDriverId,
     focusedDriverTab,
-    drawer.isOpen,
+    isDrawerOpen,
+    closeDrawer,
+    openDriverDrawerStable,
   ]);
 
   function openSuspendModal(rows: DriverProfileRow[]) {
