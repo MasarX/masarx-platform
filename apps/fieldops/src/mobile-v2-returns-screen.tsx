@@ -9,9 +9,22 @@ import * as React from "react";
 import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
+import {
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+  type FieldOpsStrings,
+} from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import {
+  formatMobileV2CurrencyCompact,
+  formatMobileV2Number,
+  isolateFieldOpsValue,
+  shortFieldOpsId,
+} from "./mobile-v2-ops-helpers";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -56,6 +69,7 @@ export interface MobileV2ReturnsScreenProps {
   readonly codCollected: number;
   /** Recorded ISO currency code, if present. */
   readonly currency?: string;
+  readonly locale?: string;
   readonly onMarkReturned: (stopId: string) => void;
   readonly onScanPress?: () => void;
   readonly onCashDropPress?: () => void;
@@ -71,14 +85,62 @@ const SECTION_HEAD_STYLE = {
   paddingHorizontal: MOBILE_V2_SPACING.xs,
 };
 
+function resolveStopUnit(
+  count: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["returnsScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  if (category === "zero") return copy.stopUnitZero;
+  if (category === "one") return copy.stopUnitOne;
+  if (category === "two") return copy.stopUnitTwo;
+  if (category === "few") return copy.stopUnitFew;
+  if (category === "many") return copy.stopUnitMany;
+  return copy.stopUnitOther;
+}
+
+function formatParcelCount(
+  count: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["returnsScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? copy.parcelCountZero
+      : category === "one"
+        ? copy.parcelCountOne
+        : category === "two"
+          ? copy.parcelCountTwo
+          : category === "few"
+            ? copy.parcelCountFew
+            : category === "many"
+              ? copy.parcelCountMany
+              : copy.parcelCountOther;
+  return template.replace("{count}", () => formatMobileV2Number(count, displayLocale));
+}
+
 export function MobileV2ReturnsScreen(
   props: MobileV2ReturnsScreenProps,
 ): React.ReactElement {
   const { theme, failed, returned } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).returnsScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
   const failParcels = failed.reduce((n, s) => n + s.parcels, 0);
   const rtoParcels = returned.reduce((n, s) => n + s.parcels, 0);
   const totalStops = failed.length + returned.length;
   const totalParcels = failParcels + rtoParcels;
+  const formattedTotalStops = formatMobileV2Number(totalStops, displayLocale);
+  const stopsUnit = resolveStopUnit(totalStops, displayLocale, copy);
+  const heroScanHint = copy.heroScanHint.replace("{parcels}", () =>
+    formatParcelCount(totalParcels, displayLocale, copy),
+  );
+  const codAmountLabel = isolateFieldOpsValue(
+    formatMobileV2CurrencyCompact(props.codCollected, props.currency, { locale: displayLocale }),
+  );
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -108,9 +170,10 @@ export function MobileV2ReturnsScreen(
                   textTransform: "uppercase",
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                Bring back to hub
+                {copy.bringBackToHub}
               </Text>
               <FxRow gap={6} align="flex-end">
                 <Text
@@ -120,9 +183,10 @@ export function MobileV2ReturnsScreen(
                     fontFamily: MOBILE_V2_FONT_MONO,
                     color: theme.onChrome,
                     letterSpacing: -1,
+                    writingDirection,
                   }}
                 >
-                  {totalStops}
+                  {formattedTotalStops}
                 </Text>
                 <Text
                   style={{
@@ -131,10 +195,10 @@ export function MobileV2ReturnsScreen(
                     opacity: 0.45,
                     fontFamily: MOBILE_V2_FONT_SANS,
                     paddingBottom: 4,
+                    writingDirection,
                   }}
                 >
-                  {" "}
-                  stops
+                  {stopsUnit}
                 </Text>
               </FxRow>
               <Text
@@ -143,9 +207,10 @@ export function MobileV2ReturnsScreen(
                   color: theme.onChrome,
                   opacity: 0.7,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                {totalParcels} parcels · scan each one at the return desk
+                {heroScanHint}
               </Text>
             </FxCol>
             <FxButton
@@ -154,9 +219,9 @@ export function MobileV2ReturnsScreen(
               size="sm"
               icon="scan"
               onPress={props.onScanPress}
-              accessibilityLabel="Scan parcel at return desk"
+              accessibilityLabel={copy.scanParcelA11y}
             >
-              Scan
+              {copy.scan}
             </FxButton>
           </FxRow>
         </View>
@@ -164,8 +229,10 @@ export function MobileV2ReturnsScreen(
         {/* Failed delivery section */}
         {failed.length > 0 ? (
           <FxCol gap={MOBILE_V2_SPACING.lg}>
-            <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>
-              Failed delivery · {failed.length}
+            <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection }]}>
+              {copy.failedDeliveryHeading.replace("{count}", () =>
+                formatMobileV2Number(failed.length, displayLocale),
+              )}
             </Text>
             <FxCol gap={MOBILE_V2_SPACING.sm}>
               {failed.map((s) => (
@@ -191,9 +258,10 @@ export function MobileV2ReturnsScreen(
                           fontFamily: MOBILE_V2_FONT_MONO,
                           fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                           fontSize: 13,
+                          writingDirection,
                         }}
                       >
-                        {s.seq}
+                        {formatMobileV2Number(s.seq, displayLocale)}
                       </Text>
                     </View>
                     <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
@@ -203,6 +271,7 @@ export function MobileV2ReturnsScreen(
                           fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                           color: theme.ink,
                           fontFamily: MOBILE_V2_FONT_SANS,
+                          writingDirection,
                         }}
                         numberOfLines={1}
                       >
@@ -213,6 +282,7 @@ export function MobileV2ReturnsScreen(
                           fontSize: 11.5,
                           color: theme.muted,
                           fontFamily: MOBILE_V2_FONT_SANS,
+                          writingDirection,
                         }}
                         numberOfLines={1}
                       >
@@ -223,10 +293,13 @@ export function MobileV2ReturnsScreen(
                           fontSize: 10.5,
                           color: theme.muted,
                           fontFamily: MOBILE_V2_FONT_MONO,
+                          writingDirection,
                         }}
                         numberOfLines={1}
                       >
-                        {s.parcels} parcel{s.parcels === 1 ? "" : "s"} · {s.failReason}
+                        {copy.failedStopMeta
+                          .replace("{parcels}", () => formatParcelCount(s.parcels, displayLocale, copy))
+                          .replace("{reason}", () => s.failReason)}
                       </Text>
                     </FxCol>
                     <FxButton
@@ -236,9 +309,9 @@ export function MobileV2ReturnsScreen(
                       icon="check"
                       onPress={() => props.onMarkReturned(s.id)}
                       disabled={props.returningStopId === s.id}
-                      accessibilityLabel={`Mark ${s.customer} returned`}
+                      accessibilityLabel={copy.markReturnedA11y.replace("{customer}", () => s.customer)}
                     >
-                      {props.returningStopId === s.id ? "Saving" : "Mark returned"}
+                      {props.returningStopId === s.id ? copy.saving : copy.markReturned}
                     </FxButton>
                   </FxRow>
                 </FxCard>
@@ -250,8 +323,10 @@ export function MobileV2ReturnsScreen(
         {/* Returned section */}
         {returned.length > 0 ? (
           <FxCol gap={MOBILE_V2_SPACING.lg}>
-            <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>
-              Returned · {returned.length}
+            <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection }]}>
+              {copy.returnedHeading.replace("{count}", () =>
+                formatMobileV2Number(returned.length, displayLocale),
+              )}
             </Text>
             <FxCard theme={theme} padding={0}>
               {returned.map((s, idx) => (
@@ -285,6 +360,7 @@ export function MobileV2ReturnsScreen(
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                         color: theme.ink,
                         fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection,
                       }}
                       numberOfLines={1}
                     >
@@ -295,10 +371,13 @@ export function MobileV2ReturnsScreen(
                         fontSize: 11,
                         color: theme.muted,
                         fontFamily: MOBILE_V2_FONT_MONO,
+                        writingDirection,
                       }}
                       numberOfLines={1}
                     >
-                      {s.id} · {s.parcels} parcel{s.parcels === 1 ? "" : "s"}
+                      {copy.returnedStopMeta
+                        .replace("{id}", () => isolateFieldOpsValue(s.id))
+                        .replace("{parcels}", () => formatParcelCount(s.parcels, displayLocale, copy))}
                     </Text>
                   </FxCol>
                   <Text
@@ -306,9 +385,10 @@ export function MobileV2ReturnsScreen(
                       fontSize: 10.5,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
                     }}
                   >
-                    Returned
+                    {copy.returnedBadge}
                   </Text>
                 </FxRow>
               ))}
@@ -340,12 +420,13 @@ export function MobileV2ReturnsScreen(
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                       color: theme.ink,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
                     }}
                   >
-                    Latest return saved
+                    {copy.latestReturnSaved}
                   </Text>
                   <FxChip theme={theme} tone="success" dense>
-                    Returned
+                    {copy.returnedBadge}
                   </FxChip>
                 </FxRow>
                 <Text
@@ -353,20 +434,33 @@ export function MobileV2ReturnsScreen(
                     fontSize: 12,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                   numberOfLines={2}
                 >
-                  {props.latestReturn.customer} · {props.latestReturn.returnedId} · {props.latestReturn.parcels} parcel{props.latestReturn.parcels === 1 ? "" : "s"}
+                  {copy.latestReturnSummary
+                    .replace("{customer}", () => props.latestReturn!.customer)
+                    .replace("{returnedId}", () => isolateFieldOpsValue(props.latestReturn!.returnedId))
+                    .replace("{parcels}", () =>
+                      formatParcelCount(props.latestReturn!.parcels, displayLocale, copy),
+                    )}
                 </Text>
                 <Text
                   style={{
                     fontSize: 10.5,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_MONO,
+                    writingDirection,
                   }}
                   numberOfLines={1}
                 >
-                  Decision {props.latestReturn.decisionLogId.slice(0, 8)} · stop {props.latestReturn.stopId.slice(0, 8)}
+                  {copy.latestReturnDecision
+                    .replace("{decisionId}", () =>
+                      isolateFieldOpsValue(shortFieldOpsId(props.latestReturn!.decisionLogId)),
+                    )
+                    .replace("{stopId}", () =>
+                      isolateFieldOpsValue(shortFieldOpsId(props.latestReturn!.stopId)),
+                    )}
                 </Text>
               </FxCol>
             </FxRow>
@@ -395,9 +489,10 @@ export function MobileV2ReturnsScreen(
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   color: theme.ink,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                Nothing to return
+                {copy.emptyTitle}
               </Text>
               <Text
                 style={{
@@ -405,9 +500,10 @@ export function MobileV2ReturnsScreen(
                   color: theme.muted,
                   fontFamily: MOBILE_V2_FONT_SANS,
                   textAlign: "center",
+                  writingDirection,
                 }}
               >
-                All stops were delivered or rescheduled.
+                {copy.emptyBody}
               </Text>
             </FxCol>
           </FxCard>
@@ -421,9 +517,9 @@ export function MobileV2ReturnsScreen(
           full
           icon="cash"
           onPress={props.onCashDropPress}
-          accessibilityLabel="Open cash drop"
+          accessibilityLabel={copy.openCashDropA11y}
         >
-          Cash drop · {formatMobileV2CurrencyCompact(props.codCollected, props.currency)}
+          {copy.cashDropCta.replace("{amount}", () => codAmountLabel)}
         </FxButton>
       </ScrollView>
     </View>

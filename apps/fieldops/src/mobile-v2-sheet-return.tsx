@@ -16,11 +16,14 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
+import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { isolateFieldOpsValue } from "./mobile-v2-ops-helpers";
 import { isMobileV2ReturnReady } from "./mobile-v2-sheet-readiness";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_RADII,
@@ -73,6 +76,7 @@ export interface MobileV2ReturnSheetProps {
    * `isMobileV2ReturnReady` so the CTA stays state-driven.
    */
   readonly forceReady?: boolean;
+  readonly locale?: string;
   readonly onSelectType: (id: string) => void;
   readonly onTogglePhoto: () => void;
   readonly onNoteChange: (next: string) => void;
@@ -84,6 +88,12 @@ export function MobileV2ReturnSheet(
   props: MobileV2ReturnSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const strings = getStrings(locale);
+  const copy = strings.returnSheet;
+  const writingDirection = resolveDirectionForLocale(locale);
   const computedReady = isMobileV2ReturnReady({
     selectedTypeId: props.selectedTypeId,
     photoCaptured: props.photoCaptured,
@@ -97,15 +107,15 @@ export function MobileV2ReturnSheet(
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Customer return"
+      title={copy.title}
       // Aligned to design canvas s-sheet-return artboard: subtitle reads
       // "Pick up reverse parcel · back to shelf"; orderRef is appended
       // only when provided (preview gallery passes empty string for the
       // design-parity flow).
       subtitle={
         props.orderRef
-          ? `${props.orderRef} · Pick up reverse parcel · back to shelf`
-          : "Pick up reverse parcel · back to shelf"
+          ? copy.subtitleWithOrderRef.replace("{orderRef}", () => isolateFieldOpsValue(props.orderRef))
+          : copy.subtitle
       }
       style={props.style}
       primary={
@@ -117,9 +127,9 @@ export function MobileV2ReturnSheet(
           icon="refresh"
           disabled={!ready}
           onPress={props.onConfirm}
-          accessibilityLabel="Accept return"
+          accessibilityLabel={copy.acceptReturnA11y}
         >
-          Accept return · seal & scan
+          {copy.acceptReturnCta}
         </FxButton>
       }
     >
@@ -134,9 +144,10 @@ export function MobileV2ReturnSheet(
               letterSpacing: 0.6,
               textTransform: "uppercase",
               fontFamily: MOBILE_V2_FONT_SANS,
+              writingDirection,
             }}
           >
-            Return reason
+            {copy.returnReasonHeading}
           </Text>
           <FxCol gap={MOBILE_V2_SPACING.md}>
             {props.returnTypes.map((r) => {
@@ -146,7 +157,7 @@ export function MobileV2ReturnSheet(
                   key={r.id}
                   onPress={() => props.onSelectType(r.id)}
                   accessibilityRole="radio"
-                  accessibilityLabel={`Select return reason ${r.label}`}
+                  accessibilityLabel={copy.selectReasonA11y.replace("{reason}", () => r.label)}
                   accessibilityState={{ selected: on }}
                   style={{
                     flexDirection: "row",
@@ -181,6 +192,7 @@ export function MobileV2ReturnSheet(
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                       color: theme.ink,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
                     }}
                   >
                     {r.label}
@@ -201,9 +213,10 @@ export function MobileV2ReturnSheet(
               letterSpacing: 0.6,
               textTransform: "uppercase",
               fontFamily: MOBILE_V2_FONT_SANS,
+              writingDirection,
             }}
           >
-            Parcel condition photo
+            {copy.photoHeading}
           </Text>
           {/* Design canvas SheetReturn renders the photo tile via
               FxPhotoCapture (flow-extras.jsx:76) — a fixed-height
@@ -216,8 +229,8 @@ export function MobileV2ReturnSheet(
             accessibilityRole="button"
             accessibilityLabel={
               props.photoCaptured
-                ? "Photo captured — tap to retake"
-                : "Capture parcel condition"
+                ? strings.fxControls.photoRetake
+                : copy.capturePhotoA11y
             }
             style={{
               minHeight: 120,
@@ -245,9 +258,10 @@ export function MobileV2ReturnSheet(
                 color: props.photoCaptured ? theme.success : theme.ink,
                 fontFamily: MOBILE_V2_FONT_SANS,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                writingDirection,
               }}
             >
-              {props.photoCaptured ? "Captured · GPS + timestamp" : "Add photo"}
+              {props.photoCaptured ? strings.fxControls.photoCaptured : strings.fxControls.addPhoto}
             </Text>
           </Pressable>
         </FxCol>
@@ -265,15 +279,17 @@ export function MobileV2ReturnSheet(
                 letterSpacing: 0.6,
                 textTransform: "uppercase",
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
               }}
             >
-              Note · optional
+              {copy.noteHeading}
             </Text>
             <TextInput
               value={props.note}
               onChangeText={props.onNoteChange}
-              placeholder="Anything dispatch should know?"
+              placeholder={copy.notePlaceholder}
               placeholderTextColor={theme.muted}
+              accessibilityLabel={copy.noteHeading}
               multiline
               numberOfLines={3}
               style={{
@@ -287,6 +303,7 @@ export function MobileV2ReturnSheet(
                 padding: MOBILE_V2_SPACING["2xl"],
                 minHeight: 64,
                 textAlignVertical: "top",
+                writingDirection,
               }}
             />
           </FxCol>
@@ -301,9 +318,10 @@ export function MobileV2ReturnSheet(
                 color: theme.ink,
                 fontFamily: MOBILE_V2_FONT_SANS,
                 flex: 1,
+                writingDirection,
               }}
             >
-              Sealed and routed to Bay R · Returns on next hub-pass. Customer gets refund SMS.
+              {copy.routingHint}
             </Text>
           </FxRow>
         </FxCard>
