@@ -28,7 +28,7 @@ MasarX is a last-mile delivery platform where operators, 3PLs and platforms conn
 - **State, reason and next action:** operators see current state, decision and role-allowed actions; integration staff see mapping, workflow run and retries; customers see only their own shipment's status and delivery options.
 - **Arabic and English everywhere:** every screen, message and document supports both, including RTL layouts.
 
-**Current goal.** Prove the core jobs end to end on DEV and staging, and ship v0.2.0 (first staging release, due 10 Dec) and v0.3.0 (production readiness proven on staging, due 14 Dec): operators create and dispatch shipments; drivers run an attested shift in FieldOps; customers track shipments and request changes.
+**Current goal.** Prove the core jobs end to end on DEV and staging and ship the active [Milestones](https://github.com/MasarX/masarx-platform/milestones): operators create and dispatch shipments; drivers run an attested shift in FieldOps; customers track shipments and request changes.
 
 ## Single sources
 
@@ -49,7 +49,7 @@ On the shared workstation, push and let hosted CI run tests, lint, typecheck and
 1. Never copy one environment's data into another; use an isolated test DB and generated data. Critical-change review checks DB-target selection.
 2. Enforce access on the server (never trust the client); deny by default and test each role. `Database pgTAP` checks grants and row access.
 3. Keep each release's schema usable by the prior release's code for rollback: add first; drop, rename or narrow only after the prior release stops using the old shape. `Database pgTAP` checks replayed contracts ([migration rules](docs/product/standards/backend/migrations.md#masarx-migration-rules)).
-4. Get a [verdict on critical changes](#critical-changes-the-only-changes-that-get-a-review) (`ci-gate` checks it); other changes follow [merge queue rules](DELIVERY.md#branching-and-merging).
+4. Get a [verdict on critical changes](#critical-changes-the-only-changes-that-get-a-review) (`ci-gate` checks it); other changes follow [branching and merging rules](DELIVERY.md#branching-and-merging).
 5. Keep credentials and private data in approved storage; use synthetic examples and [screen public contributions](DELIVERY.md#public-contribution-screening). `Append-only migrations` checks commit identities and added content.
 
 Before adding anything, search the repo, accessible portfolio sources and board; prefer removal, existing code, built-ins and installed tools. Add an extension point only for a second real consumer. File duplication as a bug and consolidate in its own PR. Summarize the search and cite current primary docs for additions without exposing private sources.
@@ -68,8 +68,7 @@ Owner approval is required only for: production deploys, moving a release date l
 - Safety-critical rules until e2e tests cover every rule; each new safety rule requires review until its e2e test lands ([Issue #558](https://github.com/MasarX/masarx-platform/issues/558)).
 - Public repo, package or bucket visibility and new public endpoints.
 - Hosts, servers, DNS and firewalls: public ingress routes, CORS, token rules, rewrites, egress proxies and allowlists.
-- Repo settings, rulesets and release gates: privacy screening, CI config, quarantine and accepted-failure lists, scripts run by CI/deploy workflows directly or via `package.json`, deleting/skipping/weakening tests (including pgTAP authorization/contract tests), or changing the test-file guard allowlist.
-- Doc changes altering a manual/automated merge or deploy gate, or who must review or approve a change.
+- Repo settings, rulesets and release gates: privacy screening, CI config, quarantine and accepted-failure lists, scripts run by CI/deploy workflows directly or via `package.json`, deleting/skipping/weakening tests (including pgTAP authorization/contract tests), changing the test-file guard allowlist, or doc changes altering a manual/automated merge or deploy gate or who must review or approve a change.
 
 **Not critical on their own.** Dependencies and lockfiles, internal tools under `/tooling/` outside the public ingress worker, money rules, and added or changed tests preserving existing checks.
 

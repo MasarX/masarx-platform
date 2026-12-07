@@ -575,6 +575,7 @@ describe('public CI workflow contract', () => {
     expect(checks.run).toContain('node scripts/ci-hosted/shard-selfcheck.cjs');
     expect(checks.run).toContain('node scripts/ci-hosted/database-selfcheck.cjs');
     expect(checks.run).toContain('node scripts/ci-hosted/pr-metadata-check.cjs --self-check');
+    expect(checks.run).toContain('node scripts/ci-hosted/context-budget-check.cjs --self-check');
   });
 
   test('a shared Edge Runtime release change selects the hosted checks and cache warmer', () => {
@@ -1042,6 +1043,11 @@ unzip() { printf 'unpacked\n'; }
       'public-ci.yml/ci-gate/pr-metadata': [
         'git show "$GITHUB_SHA:scripts/ci-hosted/pr-metadata-check.cjs" > "$RUNNER_TEMP/pr-metadata-check.cjs"',
       ],
+      // First-rollout fallback before the base branch contains the live context-budget checker.
+      'public-ci.yml/ci-gate/context-budget': [
+        'git show "$GITHUB_SHA:scripts/ci-hosted/context-budget-check.cjs" > "$RUNNER_TEMP/context-budget-check.cjs"',
+        'git show "$GITHUB_SHA:config/docs/ssot-critical-docs.json" > "$RUNNER_TEMP/ssot-critical-docs.json"',
+      ],
     };
     const checkouts = {};
     const reads = {};
@@ -1477,9 +1483,12 @@ unzip() { printf 'unpacked\n'; }
       for (const [filename, source] of Object.entries({
         '.github/workflows/other.yml': 'name: Example\n',
         'config/ci/critical-paths.json': '{}\n',
+        'config/docs/ssot-critical-docs.json': '{}\n',
+        'scripts/ci-hosted/context-budget-check.cjs': '// Changed context-budget checker\n',
         'scripts/ci-hosted/pr-metadata-check.cjs': '// Changed PR metadata checker\n',
         'scripts/ci-hosted/review-verdict.cjs': '// Changed verdict helper\n',
         'AGENTS.md': '# Changed critical-path documentation\n',
+        'CLAUDE.md': ['@', 'AGENTS.md\n'].join(''),
       })) {
         const target = commit(filename, source);
         const unsupported = rerun(pin);
@@ -2250,6 +2259,7 @@ unzip() { printf 'unpacked\n'; }
     const base = gate.steps.find(step => step.id === 'verdict-base');
     const baseCheckout = gate.steps.find(step => step.id === 'verdict-checkout');
     const metadata = gate.steps.find(step => step.id === 'pr-metadata');
+    const contextBudget = gate.steps.find(step => step.id === 'context-budget');
     const checkout = gate.steps.find(step => step.id === 'database-checkout');
     const verdict = gate.steps.find(step => step.id === 'review-verdict');
     expect(gate.permissions).toEqual({ contents: 'read', 'pull-requests': 'read' });
@@ -2276,6 +2286,16 @@ unzip() { printf 'unpacked\n'; }
     expect(metadata.run).toContain('node scripts/ci-hosted/pr-metadata-check.cjs');
     expect(gate.steps.indexOf(metadata)).toBeGreaterThan(gate.steps.indexOf(baseCheckout));
     expect(gate.steps.indexOf(metadata)).toBeLessThan(gate.steps.indexOf(checkout));
+    expect(contextBudget.if).toBe('${{ !cancelled() && steps.verdict-checkout.outcome == \'success\' }}');
+    expect(contextBudget['continue-on-error']).toBeUndefined();
+    expect(contextBudget.env).toEqual({
+      GITHUB_TOKEN: '${{ github.token }}',
+      CONTEXT_BUDGET_BASE: '${{ env.VERDICT_BASE }}',
+    });
+    expect(contextBudget.run).toContain('if [[ -f scripts/ci-hosted/context-budget-check.cjs ]]; then');
+    expect(contextBudget.run).toContain('node scripts/ci-hosted/context-budget-check.cjs');
+    expect(gate.steps.indexOf(contextBudget)).toBeGreaterThan(gate.steps.indexOf(baseCheckout));
+    expect(gate.steps.indexOf(contextBudget)).toBeLessThan(gate.steps.indexOf(checkout));
     expect(verdict.if).toBe('${{ !cancelled() && steps.verdict-checkout.outcome == \'success\' }}');
     expect(gate.steps.indexOf(checkout)).toBeGreaterThan(gate.steps.indexOf(verdict));
     expect(gate.steps.some(step => /^actions\/cache[/@]/.test(step.uses ?? ''))).toBe(false);

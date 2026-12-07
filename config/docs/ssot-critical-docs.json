@@ -1,8 +1,13 @@
 {
   "maxAgeDays": 120,
   "agentsMaxBytes": 8000,
+  "contextBudget": {
+    "increaseLabel": "context-increase",
+    "files": ["AGENTS.md", "CLAUDE.md"]
+  },
   "docs": [
     { "path": "AGENTS.md", "checkLinks": true },
+    { "path": "CLAUDE.md", "checkLinks": false },
     { "path": "DELIVERY.md", "checkLinks": true },
     { "path": "DESIGN.md", "checkLinks": true },
     { "path": "docs/guides/TESTING_GUIDE.md", "checkLinks": true },
