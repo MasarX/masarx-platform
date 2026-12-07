@@ -1052,7 +1052,8 @@ export function DriversModule() {
     driversQ.isLoading ||
     documentsQ.isLoading ||
     eventsQ.isLoading ||
-    assignmentsQ.isLoading
+    assignmentsQ.isLoading ||
+    driverKpiPolicy.isLoading
   ) {
     return <StateView kind="loading" hint={t('fleetDrivers.loading')} />;
   }
@@ -1252,7 +1253,7 @@ function CompactHosCell({ driverId, fallback }: { driverId: string; fallback: st
     | undefined;
   const dailyLimits = policyValue?.hos_limits?.daily;
   const warnPct = policyValue?.hos_warn_pct;
-  if (!data || data.today.length === 0) {
+  if (!data || data.today.length === 0 || policy.isLoading) {
     return <span className="mono" style={{ color: 'var(--ink-3)' }}>{fallback}</span>;
   }
   if (!dailyLimits) {
@@ -2598,7 +2599,7 @@ function HoursOfServiceTab({ driver, onChanged }: { driver: DriverProfileRow; on
 
       <KvGrid rows={hosReadbackRows} className="driver-hos-readback" />
 
-      {hosQ.isLoading ? (
+      {hosQ.isLoading || policy.isLoading ? (
         <StateView kind="loading" hint={t('fleetDrivers.hos.loading')} />
       ) : hosQ.isError ? (
         <StateView kind="error" hint={t('fleetDrivers.hos.loadError')} />
@@ -2624,7 +2625,9 @@ function HoursOfServiceTab({ driver, onChanged }: { driver: DriverProfileRow; on
       >
         {t('fleetDrivers.hos.rollup')}
       </div>
-      {weekSegments.length === 0 ? (
+      {hosQ.isLoading || policy.isLoading ? (
+        <StateView kind="loading" hint={t('fleetDrivers.hos.loading')} />
+      ) : weekSegments.length === 0 ? (
         <StateView kind="empty" hint={t('fleetDrivers.hos.rollupEmpty')} />
       ) : !hosLimits?.weekly ? (
         <StateView kind="error" title={t('fleetDrivers.hos.weeklyMissing')} hint={t('fleetDrivers.hos.weeklyMissingHint')} />
