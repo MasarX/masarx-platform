@@ -344,7 +344,7 @@ BEGIN
 
   PERFORM set_config('request.jwt.claims', v_authenticated_claims, TRUE);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  SELECT r.scope_path INTO v_result FROM api.resolve_pod_policy(v_own || jsonb_build_object(
+  SELECT r.scope_path INTO STRICT v_result FROM api.resolve_pod_policy(v_own || jsonb_build_object(
     'resource_type', 'route_stop', 'resource_id', v_stop)) AS r;
   EXECUTE 'RESET ROLE';
   RETURN NEXT ok(v_result @>
@@ -354,11 +354,11 @@ BEGIN
     v_other || jsonb_build_object('resource_type', 'route_stop', 'resource_id', v_stop))),
     v_denial, 'POD checks explicit organization with a resolved stop branch');
   EXECUTE 'SET LOCAL ROLE authenticated';
-  SELECT scope_type INTO v_scope_type FROM api.resolve_device_policy(jsonb_build_object('resource_id', 'invalid'));
+  SELECT scope_type INTO STRICT v_scope_type FROM api.resolve_device_policy(jsonb_build_object('resource_id', 'invalid'));
   EXECUTE 'RESET ROLE';
   RETURN NEXT is(v_scope_type, 'global', 'Device policy uses global scope for a malformed resource');
   EXECUTE 'SET LOCAL ROLE authenticated';
-  SELECT scope_type INTO v_scope_type FROM api.resolve_mobile_shell_policy('[]'::jsonb);
+  SELECT scope_type INTO STRICT v_scope_type FROM api.resolve_mobile_shell_policy('[]'::jsonb);
   EXECUTE 'RESET ROLE';
   RETURN NEXT is(v_scope_type, 'global', 'Mobile shell uses global scope for non-object context');
   RETURN NEXT is(pg_temp.policy_query_error('authenticated', format('SELECT * FROM api.resolve_device_policy(%L::jsonb)',
@@ -377,7 +377,7 @@ BEGIN
 
   UPDATE public.route_runs SET branch_id = NULL WHERE id = v_run;
   EXECUTE 'SET LOCAL ROLE authenticated';
-  SELECT r.scope_path INTO v_result FROM api.resolve_pod_policy(jsonb_build_object(
+  SELECT r.scope_path INTO STRICT v_result FROM api.resolve_pod_policy(jsonb_build_object(
     'resource_type', 'route_stop', 'resource_id', v_stop)) AS r;
   EXECUTE 'RESET ROLE';
   RETURN NEXT ok(v_result @>

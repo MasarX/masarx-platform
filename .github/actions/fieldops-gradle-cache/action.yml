@@ -9,8 +9,8 @@ inputs:
     default: ''
 outputs:
   cache-hit:
-    description: Whether the exact key was found
-    value: ${{ steps.archive.outputs.cache-hit }}
+    description: Whether the exact archive was verified, or found in lookup-only mode
+    value: ${{ steps.verify.outputs.cache-hit }}
   cache-key:
     description: Exact cache key computed during restore
     value: ${{ steps.archive.outputs.cache-primary-key }}
@@ -49,18 +49,34 @@ runs:
           '.github/workflows/fieldops-android-ci.yml', '.github/workflows/fieldops-android-detox.yml',
           '.github/workflows/warm-ci-npm-cache.yml', '.github/actions/fieldops-gradle-cache/action.yml') }}
     - name: Verify restored files
+      id: verify
       if: inputs.save-key == ''
       shell: bash
       env:
         GRADLE_CACHE_HIT: ${{ steps.archive.outputs.cache-hit }}
         GRADLE_CACHE_LOOKUP: ${{ inputs.lookup-only }}
       run: |
-        if [[ "$GRADLE_CACHE_HIT" != true ]]; then
-          rm -rf -- "$GRADLE_USER_HOME"
-        elif [[ "$GRADLE_CACHE_LOOKUP" != true ]]; then
-          cd "$GRADLE_USER_HOME"
-          sha256sum --check --strict --quiet cache.sha256
+        cache_hit=false
+        if [[ "$GRADLE_CACHE_HIT" == true ]]; then
+          if [[ "$GRADLE_CACHE_LOOKUP" == true ]]; then
+            cache_hit=true
+            echo 'Gradle cache lookup found the exact archive without downloading it.'
+          elif (cd "$GRADLE_USER_HOME" &&
+                [[ -d caches/modules-2 && -d wrapper/dists && -s cache.sha256 ]] &&
+                sha256sum --check --strict --quiet cache.sha256) >/dev/null 2>&1; then
+            cache_hit=true
+            unpacked_mib=$(du --apparent-size --block-size=1MiB --total \
+              -- "$GRADLE_USER_HOME"/{caches/modules-2,wrapper/dists,cache.sha256} | tail -n 1 | cut -f 1)
+            printf 'Gradle cache hit: %s MiB verified and unpacked. See Cache Size for compressed restore bytes.\n' "$unpacked_mib"
+          else
+            echo '::warning::The restored Gradle cache failed verification.'
+          fi
         fi
+        if [[ "$cache_hit" != true ]]; then
+          rm -rf -- "$GRADLE_USER_HOME"
+          echo 'Gradle cache miss: no usable files restored. Gradle will resolve dependencies online.'
+        fi
+        printf 'cache-hit=%s\n' "$cache_hit" >> "$GITHUB_OUTPUT"
     - name: Record checksums of the successful build's cached files
       id: checksum
       if: inputs.save-key != '' && github.event_name == 'push' && github.ref == 'refs/heads/main'
