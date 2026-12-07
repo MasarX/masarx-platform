@@ -198,7 +198,13 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
       if (resource === 'route_runs') {
         return {
           rows: [
-            { id: 'run_map_1', organization_id: 'org_rashed', driver_user_id: 'usr_dr_khalid', vehicle_id: 'veh_van_118', status: 'in_progress' },
+            {
+              id: 'run_map_1',
+              organization_id: 'org_rashed',
+              driver_user_id: 'usr_dr_khalid',
+              vehicle_id: 'veh_van_118',
+              status: 'in_progress',
+            },
           ],
           total: 1,
         } as Awaited<ReturnType<typeof ds.ui_list_resource_complete>>;
@@ -206,8 +212,22 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
       if (resource === 'route_stops') {
         return {
           rows: [
-            { id: 'stop_m1', route_run_id: 'run_map_1', organization_id: 'org_rashed', shipment_id: 'shp_m1', sequence_order: 1, stop_kind: 'delivery' },
-            { id: 'stop_m2', route_run_id: 'run_map_1', organization_id: 'org_rashed', shipment_id: 'shp_m2', sequence_order: 2, stop_kind: 'delivery' },
+            {
+              id: 'stop_m1',
+              route_run_id: 'run_map_1',
+              organization_id: 'org_rashed',
+              shipment_id: 'shp_m1',
+              sequence_order: 1,
+              stop_kind: 'delivery',
+            },
+            {
+              id: 'stop_m2',
+              route_run_id: 'run_map_1',
+              organization_id: 'org_rashed',
+              shipment_id: 'shp_m2',
+              sequence_order: 2,
+              stop_kind: 'delivery',
+            },
           ],
           total: 2,
         } as Awaited<ReturnType<typeof ds.ui_list_resource_complete>>;
@@ -215,8 +235,18 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
       if (resource === 'shipments') {
         return {
           rows: [
-            { id: 'shp_m1', tracking_number: 'MX-MAP-001', destination_address_id: 'addr_m1', cod_amount: 100 },
-            { id: 'shp_m2', tracking_number: 'MX-MAP-002', destination_address_id: 'addr_m2', cod_amount: 250 },
+            {
+              id: 'shp_m1',
+              tracking_number: 'MX-MAP-001',
+              destination_address_id: 'addr_m1',
+              cod_amount: 100,
+            },
+            {
+              id: 'shp_m2',
+              tracking_number: 'MX-MAP-002',
+              destination_address_id: 'addr_m2',
+              cod_amount: 250,
+            },
           ],
           total: 2,
         } as Awaited<ReturnType<typeof ds.ui_list_resource_complete>>;
@@ -224,10 +254,32 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
       if (resource === 'geocodes') {
         const addressId = (opts?.filter as Record<string, unknown> | undefined)?.address_id;
         if (addressId === 'addr_m1') {
-          return { rows: [{ id: 'geo_m1', address_id: 'addr_m1', latitude: 24.7136, longitude: 46.6753, confidence_score: 0.95 }], total: 1 } as Awaited<ReturnType<typeof ds.ui_list_resource_complete>>;
+          return {
+            rows: [
+              {
+                id: 'geo_m1',
+                address_id: 'addr_m1',
+                latitude: 24.7136,
+                longitude: 46.6753,
+                confidence_score: 0.95,
+              },
+            ],
+            total: 1,
+          } as Awaited<ReturnType<typeof ds.ui_list_resource_complete>>;
         }
         if (addressId === 'addr_m2') {
-          return { rows: [{ id: 'geo_m2', address_id: 'addr_m2', latitude: 24.745, longitude: 46.712, confidence_score: 0.92 }], total: 1 } as Awaited<ReturnType<typeof ds.ui_list_resource_complete>>;
+          return {
+            rows: [
+              {
+                id: 'geo_m2',
+                address_id: 'addr_m2',
+                latitude: 24.745,
+                longitude: 46.712,
+                confidence_score: 0.92,
+              },
+            ],
+            total: 1,
+          } as Awaited<ReturnType<typeof ds.ui_list_resource_complete>>;
         }
         return { rows: [], total: 0 } as Awaited<ReturnType<typeof ds.ui_list_resource_complete>>;
       }
@@ -247,7 +299,9 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
 
     expect(screen.getByTestId('dispatch-phone-tab-stop')).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('dispatch-phone-tab-stop')).toHaveTextContent('#2');
-    expect(within(screen.getByTestId('dispatch-phone-stop-card')).getByText('MX-MAP-002')).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('dispatch-phone-stop-card')).getByText('MX-MAP-002'),
+    ).toBeInTheDocument();
   });
 
   it('supports bulk multi-select reassignment and shows disabled No eligible owner when none exist', async () => {
@@ -259,7 +313,13 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
       if (onlyOneRun && resource === 'route_runs') {
         return {
           rows: [
-            { id: 'run_solo', organization_id: 'org_rashed', driver_user_id: 'usr_dr_khalid', vehicle_id: 'veh_van_118', status: 'in_progress' },
+            {
+              id: 'run_solo',
+              organization_id: 'org_rashed',
+              driver_user_id: 'usr_dr_khalid',
+              vehicle_id: 'veh_van_118',
+              status: 'in_progress',
+            },
           ],
           total: 1,
         } as Awaited<ReturnType<typeof ds.ui_list_resource_complete>>;
@@ -267,8 +327,22 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
       if (onlyOneRun && resource === 'route_stops') {
         return {
           rows: [
-            { id: 'rs_solo_1', route_run_id: 'run_solo', organization_id: 'org_rashed', shipment_id: 'shp_9381201', sequence_order: 1, stop_kind: 'delivery' },
-            { id: 'rs_solo_2', route_run_id: 'run_solo', organization_id: 'org_rashed', shipment_id: 'shp_9381202', sequence_order: 2, stop_kind: 'delivery' },
+            {
+              id: 'rs_solo_1',
+              route_run_id: 'run_solo',
+              organization_id: 'org_rashed',
+              shipment_id: 'shp_9381201',
+              sequence_order: 1,
+              stop_kind: 'delivery',
+            },
+            {
+              id: 'rs_solo_2',
+              route_run_id: 'run_solo',
+              organization_id: 'org_rashed',
+              shipment_id: 'shp_9381202',
+              sequence_order: 2,
+              stop_kind: 'delivery',
+            },
           ],
           total: 2,
         } as Awaited<ReturnType<typeof ds.ui_list_resource_complete>>;
@@ -321,7 +395,13 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
       if (resource === 'route_runs') {
         return {
           rows: [
-            { id: 'run_empty_0', organization_id: 'org_rashed', driver_user_id: 'usr_dr_khalid', vehicle_id: 'veh_van_118', status: 'planned' },
+            {
+              id: 'run_empty_0',
+              organization_id: 'org_rashed',
+              driver_user_id: 'usr_dr_khalid',
+              vehicle_id: 'veh_van_118',
+              status: 'planned',
+            },
           ],
           total: 1,
         } as Awaited<ReturnType<typeof ds.ui_list_resource_complete>>;

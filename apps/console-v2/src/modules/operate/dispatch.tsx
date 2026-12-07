@@ -14,6 +14,8 @@
 // retry policy, devtools), never directly through `api.*`.
 
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useId,
@@ -23,7 +25,6 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type FormEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -46,10 +47,8 @@ import { KPICard } from '@/components/KPICard';
 import { Icon } from '@/components/Icon';
 import { StateView } from '@/components/StateView';
 import { Dot } from '@/components/Dot';
-import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { ReferencePicker, type ReferenceSource } from '@/components/ReferencePicker';
 import {
-  buildRouteStopGeoPoints,
   RouteStopMap,
   type RouteStopMapGeocode,
   type RouteStopMapTileProvider,
@@ -67,7 +66,6 @@ import {
 import {
   useDashboardKpis,
   useCompleteResourceList,
-  useResource,
   useResourceListsByFilters,
   useResourceRowsByIds,
   useResolveSettings,
@@ -126,7 +124,7 @@ import { registerConsoleProofArtifact } from '@/lib/proof-artifacts';
 //   - Risk / risk_note → derived from the active route_run_assignment_events
 //     ledger (cancelled / handoff transitions surface a tone) and not part of
 //     the run row contract anymore.
-interface RouteRunRow extends Record<string, unknown> {
+export interface RouteRunRow extends Record<string, unknown> {
   id: string;
   organization_id?: string;
   branch_id?: string | null;
@@ -155,7 +153,7 @@ interface RouteStopParcelReadbackState extends RouteStopReadbackState {
   hold_status?: string | null;
 }
 
-interface RouteStopRow extends Record<string, unknown> {
+export interface RouteStopRow extends Record<string, unknown> {
   id: string;
   organization_id?: string;
   route_run_id: string;
@@ -181,7 +179,7 @@ interface RouteStopRow extends Record<string, unknown> {
 //   • public.route_run_assignments         · 202604061430:49
 //   • public.route_run_assignment_events   · 202604061430:173
 //   • public.route_stop_reassignment_events · 202604101715:274
-interface RouteRunAssignmentRow extends Record<string, unknown> {
+export interface RouteRunAssignmentRow extends Record<string, unknown> {
   id: string;
   route_run_id: string;
   assignment_status: string;
@@ -429,7 +427,7 @@ function nonBlankText(value: unknown): string | undefined {
 
 const ALTERNATE_CAPACITY_ASSIGNMENT_MODE = 'alternate_capacity_pool';
 
-interface RouteRunAlternateCapacityRequest {
+export interface RouteRunAlternateCapacityRequest {
   demandClass?: string;
   marketplaceRequestId: string;
 }
@@ -592,7 +590,7 @@ function routeStopReassignResultTargetRunId(result: unknown): string | null {
 // W14-1 — sibling resource row shapes used for FE-side projection joins. Keep
 // these `Record<string, unknown>`-extensions narrow: they only declare the
 // fields we read here, so they tolerate the canonical column expansion.
-interface DriverLookupRow extends Record<string, unknown> {
+export interface DriverLookupRow extends Record<string, unknown> {
   id: string;
   organization_id?: string | null;
   name?: string;
@@ -602,7 +600,7 @@ interface DriverLookupRow extends Record<string, unknown> {
   status?: string | null;
   vehicle_id?: string;
 }
-interface VehicleLookupRow extends Record<string, unknown> {
+export interface VehicleLookupRow extends Record<string, unknown> {
   id: string;
   organization_id?: string | null;
   plate?: string;
@@ -612,7 +610,7 @@ interface VehicleLookupRow extends Record<string, unknown> {
   vehicle_type_label?: string | null;
   type_name?: string | null;
 }
-interface ShipmentCodLookupRow extends Record<string, unknown> {
+export interface ShipmentCodLookupRow extends Record<string, unknown> {
   id: string;
   tracking_number?: string | null;
   status?: string | null;
@@ -633,7 +631,7 @@ function shipmentAddressIdForDispatchMap(shipment: ShipmentCodLookupRow | undefi
   );
 }
 
-interface BasketLookupRow extends Record<string, unknown> {
+export interface BasketLookupRow extends Record<string, unknown> {
   id: string;
   organization_id?: string | null;
   basket_type?: string | null;
@@ -644,13 +642,13 @@ interface BasketLookupRow extends Record<string, unknown> {
   code?: string | null;
   label?: string | null;
 }
-interface BasketItemLookupRow extends Record<string, unknown> {
+export interface BasketItemLookupRow extends Record<string, unknown> {
   id: string;
   basket_id: string;
   shipment_id: string;
   removed_at?: string | null;
 }
-interface RouteStopTaskRow extends Record<string, unknown> {
+export interface RouteStopTaskRow extends Record<string, unknown> {
   id: string;
   task_id?: string;
   task_type?: string;
@@ -1291,11 +1289,6 @@ function dispatchBracketedValues(message: string, key: string): string[] {
     .filter(Boolean);
 }
 
-function isDispatchPermissionDeniedError(error: unknown): boolean {
-  const message = String(error instanceof Error ? error.message : error ?? '').toLowerCase();
-  return message.includes('permission') || message.includes('capability') || message.includes('denied') || message.includes('forbidden');
-}
-
 function dispatchText(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }
@@ -1331,12 +1324,13 @@ const NO_RUNS: RouteRunRow[] = [];
 const NO_STOPS: RouteStopRow[] = [];
 // Matches AppShell.tsx, shell.css, components.css and DESIGN.md phone breakpoint.
 const PHONE_QUERY = '(max-width: 720px)';
-type DispatchPhonePane = 'runs' | 'map' | 'stop';
-const PHONE_PANES: readonly DispatchPhonePane[] = ['runs', 'map', 'stop'];
+export type DispatchPhonePane = 'runs' | 'map' | 'stop';
+const DispatchPhoneBoard = lazy(() => import('./dispatch-phone-board'));
+const DispatchContextDrawer = lazy(() => import('./dispatch-context-drawer'));
 
 export function DispatchModule() {
   const fieldId = useId();
-  const { dir, t, tCount, fmtCurrency, fmtDateTime, fmtTime, fmtTimeRange } = useI18n();
+  const { t, tCount, fmtCurrency, fmtTime, fmtTimeRange } = useI18n();
   const { scope, user } = useIdentity();
   const fmtList = useFmtList();
   const queryClient = useQueryClient();
@@ -1521,8 +1515,6 @@ export function DispatchModule() {
   const [phonePane, setPhonePane] = useState<DispatchPhonePane>('runs');
   const [pickedStopId, setPickedStopId] = useState<string | null | undefined>(undefined);
   const [phoneReassignOpen, setPhoneReassignOpen] = useState<boolean>(false);
-  const phoneTabsRef = useRef<HTMLDivElement | null>(null);
-  const phoneTabButtonRefs = useRef<Partial<Record<DispatchPhonePane, HTMLButtonElement | null>>>({});
   const [dndOver, setDndOver] = useState<string | null>(null);
   const [selectedStops, setSelectedStops] = useState<Set<string>>(new Set());
   const [bulkMoveTargetRunId, setBulkMoveTargetRunId] = useState('');
@@ -1548,34 +1540,6 @@ export function DispatchModule() {
     query.addEventListener?.('change', onChange);
     return () => query.removeEventListener?.('change', onChange);
   }, []);
-
-  // Sync --dispatch-tabs-h to the sticky phone tablist so scroll-padding-top
-  // clears both the topbar and pane tabs (WCAG 2.4.11, #466).
-  useEffect(() => {
-    const root = document.documentElement;
-    if (!isPhone) {
-      root.style.removeProperty('--dispatch-tabs-h');
-      return undefined;
-    }
-    const tabsEl = phoneTabsRef.current;
-    if (!tabsEl) return undefined;
-    const sync = () => {
-      const height = Math.ceil(tabsEl.getBoundingClientRect().height);
-      if (height > 0) root.style.setProperty('--dispatch-tabs-h', `${height}px`);
-    };
-    sync();
-    if (typeof ResizeObserver === 'undefined') {
-      return () => {
-        root.style.removeProperty('--dispatch-tabs-h');
-      };
-    }
-    const observer = new ResizeObserver(sync);
-    observer.observe(tabsEl);
-    return () => {
-      observer.disconnect();
-      root.style.removeProperty('--dispatch-tabs-h');
-    };
-  }, [isPhone, runsLoading, stopsLoading]);
 
   // Drop selected stops that are no longer in the canonical list.
   useEffect(() => {
@@ -2758,238 +2722,107 @@ export function DispatchModule() {
     });
   }
 
-  function formatContextDate(value: unknown): string {
-    if (!value) return '—';
-    const date = new Date(String(value));
-    return Number.isNaN(date.getTime()) ? String(value) : fmtDateTime(date, NUMERIC_DATE_TIME);
-  }
-
-  function linkedShipmentButtons(linkedStops: RouteStopRow[], emptyLabel: string): ReactNode {
-    if (!linkedStops.length) {
-      return <div className="state__hint">{emptyLabel}</div>;
-    }
-    return (
-      <div style={{ display: 'grid', gap: 8 }}>
-        {linkedStops
-          .slice()
-          .sort((a, b) => a.sequence_order - b.sequence_order)
-          .map((stop) => {
-            const shipment = activeShipmentCodById.get(stop.shipment_id);
-            const scan = routeStopLoadScanStatus(stop, t, tCount);
-            return (
-              <div
-                key={stop.id}
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'minmax(0, 1fr) auto',
-                  gap: 8,
-                  alignItems: 'center',
-                  border: '1px solid var(--line)',
-                  borderRadius: 8,
-                  padding: 10,
-                }}
-              >
-                <div>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <strong>{shipment?.tracking_number ?? shipmentShortLabel(stop.shipment_id, t)}</strong>
-                    <Chip size="xs" kind={scan.tone} label={scan.label} />
-                  </div>
-                  <div className="state__hint">
-                    {fill(t('dispatch.context.stopLine'), {
-                      seq: stop.sequence_order,
-                      kind: stop.stop_kind ?? t('dispatch.scanner.stopKindFallback'),
-                      window: formatContextDate(stop.planned_window_start_at),
-                    })}
-                  </div>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  kind="ghost"
-                  iconName="eye"
-                  label={t('dispatch.context.openShipment')}
-                  capability={CAP.SHIPMENTS_READ}
-                  onClick={() => openShipmentContext(stop.shipment_id)}
-                />
-              </div>
-            );
-          })}
-      </div>
-    );
+  function openContextDrawer(
+    title: string,
+    area: 'route' | 'basket' | 'driver' | 'vehicle',
+    resource: string,
+    id: string,
+    fallback: RouteRunRow | BasketLookupRow | DriverLookupRow | VehicleLookupRow,
+    capability: string,
+  ) {
+    drawer.open({
+      title,
+      body: (
+        <Suspense fallback={<StateView kind="loading" />}>
+          <DispatchContextDrawer
+            area={area}
+            resource={resource}
+            id={id}
+            fallback={fallback}
+            capability={capability}
+            runs={runs}
+            stops={stops}
+            activeRun={activeRun}
+            activeStops={activeStops}
+            activeBasketItems={activeBasketItems}
+            activeShipmentCodById={activeShipmentCodById}
+            assignmentByRunId={assignmentByRunId}
+            codTotalByRunId={codTotalByRunId}
+            tenantCurrencyIso={tenantCurrencyIso}
+            routeRunLabel={routeRunLabel}
+            driverDisplayName={driverDisplayName}
+            vehicleDisplayLabel={vehicleDisplayLabel}
+            stopLoadScanStatus={(stop) => routeStopLoadScanStatus(stop, t, tCount)}
+            onOpenRouteContext={openRouteContext}
+            onOpenShipmentContext={openShipmentContext}
+          />
+        </Suspense>
+      ),
+    });
   }
 
   function openRouteContext(routeRunId: string) {
-    const run = runs.find((row) => row.id === routeRunId)!;
+    const run = runs.find((row) => row.id === routeRunId);
     if (!run) {
       pushToast(t('dispatch.toast.routeUnavailable'), 'warn');
       return;
     }
-    drawer.open({
-      title: fill(t('dispatch.context.routeTitle'), { label: routeRunLabel(routeRunId) }),
-      body: <ContextDrawerBody area="route" resource="route_runs" id={routeRunId} fallback={run} capability={CAP.ROUTES_READ} details={(row) => routeContextDetails(routeRunId, row)} />,
-    });
+    openContextDrawer(
+      fill(t('dispatch.context.routeTitle'), { label: routeRunLabel(routeRunId) }),
+      'route',
+      'route_runs',
+      routeRunId,
+      run,
+      CAP.ROUTES_READ,
+    );
   }
 
   function openBasketContext(basketId: string) {
-    const basket = basketById.get(basketId)!;
+    const basket = basketById.get(basketId);
     if (!basket) {
       pushToast(t('dispatch.toast.basketUnavailable'), 'warn');
       return;
     }
-    drawer.open({
-      title: fill(t('dispatch.context.basketTitle'), { label: basket.label ?? basket.code ?? basket.id }),
-      body: <ContextDrawerBody area="basket" resource="baskets" id={basketId} fallback={basket} capability={CAP.BASKETS_READ} details={(row) => basketContextDetails(basketId, row)} />,
-    });
+    openContextDrawer(
+      fill(t('dispatch.context.basketTitle'), { label: basket.label ?? basket.code ?? basket.id }),
+      'basket',
+      'baskets',
+      basketId,
+      basket,
+      CAP.BASKETS_READ,
+    );
   }
 
   function openDriverContext(driverId: string) {
-    const driver = driverByUserId.get(driverId)!;
+    const driver = driverByUserId.get(driverId);
     if (!driver) {
       pushToast(t('dispatch.toast.driverUnavailable'), 'warn');
       return;
     }
-    drawer.open({
-      title: fill(t('dispatch.context.driverTitle'), { label: driver.name ?? driver.id }),
-      body: <ContextDrawerBody area="driver" resource="drivers" id={driverId} fallback={driver} capability={CAP.FLEET_READ} details={(row) => driverContextDetails(driverId, row)} />,
-    });
+    openContextDrawer(
+      fill(t('dispatch.context.driverTitle'), { label: driver.name ?? driver.id }),
+      'driver',
+      'drivers',
+      driverId,
+      driver,
+      CAP.FLEET_READ,
+    );
   }
 
   function openVehicleContext(vehicleId: string) {
-    const vehicle = vehicleById.get(vehicleId)!;
+    const vehicle = vehicleById.get(vehicleId);
     if (!vehicle) {
       pushToast(t('dispatch.toast.vehicleUnavailable'), 'warn');
       return;
     }
-    drawer.open({
-      title: fill(t('dispatch.context.vehicleTitle'), { label: vehicleDisplayLabel(vehicle.id) }),
-      body: <ContextDrawerBody area="vehicle" resource="vehicle_directory" id={vehicleId} fallback={vehicle} capability={CAP.FLEET_READ} details={(row) => vehicleContextDetails(vehicleId, row)} />,
-    });
-  }
-
-  // One body for the route, basket, driver and vehicle drawers: each reads its record, then lists its facts and stops.
-  function ContextDrawerBody<T>({
-    area,
-    resource,
-    id,
-    fallback,
-    capability,
-    details,
-  }: {
-    area: 'route' | 'basket' | 'driver' | 'vehicle';
-    resource: string;
-    id: string;
-    fallback: T;
-    capability: string;
-    details: (row: T) => { rows: KvRow[]; linkedStops: RouteStopRow[]; routeRunId?: string };
-  }) {
-    const query = useResource<T>(resource, id);
-    if (query.error) {
-      const denied = isDispatchPermissionDeniedError(query.error);
-      return (
-        <StateView
-          kind={denied ? 'denied' : 'error'}
-          title={t(`dispatch.context.${area}.unavailable`)}
-          hint={dispatchReadErrorMessage(query.error, t)}
-          capability={denied ? capability : undefined}
-        />
-      );
-    }
-    const row = query.data ?? (query.isLoading ? fallback : null);
-    if (!row && query.isLoading) return <StateView kind="loading" />;
-    if (!row) {
-      return <StateView kind="empty" title={t(`dispatch.context.${area}.notFound`)} hint={t(`dispatch.context.${area}.notFoundHint`)} />;
-    }
-    const { rows, linkedStops, routeRunId } = details(row);
-    return (
-      <div data-testid={`dispatch-${area}-context-drawer`} style={{ display: 'grid', gap: 14 }}>
-        <p className="state__hint" style={{ margin: 0 }}>
-          {t(`dispatch.context.${area}.intro`)}
-        </p>
-        <KvGrid rows={rows} />
-        {routeRunId ? (
-          <Button
-            type="button"
-            kind="ghost"
-            iconName="route"
-            label={t('dispatch.context.inspectRoute')}
-            capability={CAP.ROUTES_READ}
-            onClick={() => openRouteContext(routeRunId)}
-          />
-        ) : null}
-        <div>
-          <h3 className="state__title" style={{ margin: '0 0 8px' }}>{t(`dispatch.context.${area}.shipments`)}</h3>
-          {linkedShipmentButtons(linkedStops, t(`dispatch.context.${area}.empty`))}
-        </div>
-      </div>
+    openContextDrawer(
+      fill(t('dispatch.context.vehicleTitle'), { label: vehicleDisplayLabel(vehicle.id) }),
+      'vehicle',
+      'vehicle_directory',
+      vehicleId,
+      vehicle,
+      CAP.FLEET_READ,
     );
-  }
-
-  function routeContextDetails(routeRunId: string, run: RouteRunRow) {
-    const assignment = assignmentByRunId.get(routeRunId);
-    const linkedStops = stops.filter((stop) => stop.route_run_id === routeRunId);
-    const rows: KvRow[] = [
-      { key: 'route', label: t('dispatch.kv.route'), value: routeRunLabel(routeRunId), mono: true },
-      { key: 'status', label: t('dispatch.kv.status'), value: run.status, lookup: 'route_run_status' },
-      { key: 'planned_date', label: t('dispatch.kv.plannedDate'), value: run.planned_date ?? '—', mono: true },
-      { key: 'driver', label: t('dispatch.kv.driver'), value: driverDisplayName(run.driver_user_id) },
-      { key: 'vehicle', label: t('dispatch.kv.vehicle'), value: vehicleDisplayLabel(run.vehicle_id) },
-      { key: 'stops', label: t('dispatch.kv.stops'), value: linkedStops.length, mono: true },
-      { key: 'cod_total', label: t('dispatch.kv.codOnRun'), value: `${tenantCurrencyIso ?? '—'} ${codTotalByRunId.get(routeRunId) ?? 0}`, mono: true },
-      { key: 'assignment_mode', label: t('dispatch.kv.assignmentMode'), value: assignment?.assignment_mode ?? '—', lookup: assignment?.assignment_mode ? 'route_assignment_mode' : undefined },
-      { key: 'assignment_status', label: t('dispatch.kv.assignmentStatus'), value: assignment?.assignment_status ?? '—' },
-      { key: 'departure', label: t('dispatch.kv.departure'), value: routeRunDepartureConfirmedAt(run) ? fill(t('dispatch.context.confirmedAt'), { date: formatContextDate(routeRunDepartureConfirmedAt(run)) }) : t('dispatch.context.notConfirmed') },
-    ];
-    return { rows, linkedStops };
-  }
-
-  function basketContextDetails(basketId: string, basket: BasketLookupRow) {
-    const shipmentIdsInBasket = new Set(
-      activeBasketItems
-        .filter((item) => item.basket_id === basketId)
-        .map((item) => item.shipment_id),
-    );
-    const linkedStops = activeStops.filter((stop) => shipmentIdsInBasket.has(stop.shipment_id));
-    const rows: KvRow[] = [
-      { key: 'label', label: t('dispatch.kv.basket'), value: basket.label ?? basket.code ?? basket.id },
-      { key: 'code', label: t('dispatch.kv.code'), value: basket.code ?? basket.barcode ?? basket.id, mono: true },
-      { key: 'type', label: t('dispatch.kv.type'), value: basket.basket_type ?? '—', lookup: basket.basket_type ? 'basket_type' : undefined },
-      { key: 'state', label: t('dispatch.kv.state'), value: basket.state ?? '—', lookup: basket.state ? 'basket_state' : undefined },
-      { key: 'capacity', label: t('dispatch.kv.capacity'), value: `${basket.current_count ?? linkedStops.length} / ${basket.capacity_count ?? '—'}`, mono: true },
-      { key: 'active_route_shipments', label: t('dispatch.kv.onActiveRoute'), value: linkedStops.length, mono: true },
-    ];
-    return { rows, linkedStops };
-  }
-
-  function driverContextDetails(driverId: string, driver: DriverLookupRow) {
-    const runForDriver = activeRun?.driver_user_id === driverId ? activeRun : runs.find((run) => run.driver_user_id === driverId);
-    const linkedStops = runForDriver ? stops.filter((stop) => stop.route_run_id === runForDriver.id) : [];
-    const rows: KvRow[] = [
-      { key: 'name', label: t('dispatch.kv.driver'), value: driver.name ?? driver.id },
-      { key: 'driver_code', label: t('dispatch.kv.driverCode'), value: driver.driver_code ?? '—', mono: true },
-      { key: 'status', label: t('dispatch.kv.status'), value: driver.status ?? '—', lookup: driver.status ? 'driver_status' : undefined },
-      { key: 'phone', label: t('dispatch.kv.phone'), value: driver.phone ?? '—', mono: true },
-      { key: 'email', label: t('dispatch.kv.email'), value: driver.user_email ?? '—', mono: true },
-      { key: 'route', label: t('dispatch.kv.route'), value: runForDriver ? routeRunLabel(runForDriver.id) : t('dispatch.context.noRoute') },
-      { key: 'vehicle', label: t('dispatch.kv.vehicle'), value: runForDriver ? vehicleDisplayLabel(runForDriver.vehicle_id) : '—' },
-      { key: 'stops', label: t('dispatch.kv.assignedStops'), value: linkedStops.length, mono: true },
-    ];
-    return { rows, linkedStops, routeRunId: runForDriver?.id };
-  }
-
-  function vehicleContextDetails(vehicleId: string, vehicle: VehicleLookupRow) {
-    const runForVehicle = activeRun?.vehicle_id === vehicleId ? activeRun : runs.find((run) => run.vehicle_id === vehicleId);
-    const linkedStops = runForVehicle ? stops.filter((stop) => stop.route_run_id === runForVehicle.id) : [];
-    const rows: KvRow[] = [
-      { key: 'vehicle', label: t('dispatch.kv.vehicle'), value: vehicleDisplayLabel(vehicle.id) },
-      { key: 'plate', label: t('dispatch.kv.plate'), value: vehicle.plate_number ?? vehicle.plate ?? '—', mono: true },
-      { key: 'code', label: t('dispatch.kv.code'), value: vehicle.code ?? '—', mono: true },
-      { key: 'type', label: t('dispatch.kv.type'), value: vehicle.vehicle_type_label ?? vehicle.type_name ?? '—' },
-      { key: 'status', label: t('dispatch.kv.status'), value: vehicle.status ?? '—', lookup: vehicle.status ? 'vehicle_status' : undefined },
-      { key: 'route', label: t('dispatch.kv.route'), value: runForVehicle ? routeRunLabel(runForVehicle.id) : t('dispatch.context.noRoute') },
-      { key: 'driver', label: t('dispatch.kv.driver'), value: runForVehicle ? driverDisplayName(runForVehicle.driver_user_id) : '—' },
-      { key: 'stops', label: t('dispatch.kv.routeStops'), value: linkedStops.length, mono: true },
-    ];
-    return { rows, linkedStops, routeRunId: runForVehicle?.id };
   }
 
   function scannerOpenCapability(match: OpsScannerMatch): string | undefined {
@@ -3725,74 +3558,6 @@ export function DispatchModule() {
     ? bulkMoveTargetRunId
     : (bulkReassignTargetRuns[0]?.id ?? '');
 
-  const sortedActiveStops = useMemo(
-    () => activeStops.slice().sort((a, b) => a.sequence_order - b.sequence_order),
-    [activeStops],
-  );
-  const activeStop = useMemo(() => {
-    if (pickedStopId === null) return null;
-    if (typeof pickedStopId === 'string') {
-      return sortedActiveStops.find((stop) => stop.id === pickedStopId) ?? sortedActiveStops[0] ?? null;
-    }
-    return sortedActiveStops[0] ?? null;
-  }, [pickedStopId, sortedActiveStops]);
-  const activeStopId = activeStop?.id ?? null;
-  const activeStopIdx = activeStop ? sortedActiveStops.findIndex((stop) => stop.id === activeStop.id) : -1;
-  const activeRunMapPoints = useMemo(
-    () => buildRouteStopGeoPoints(sortedActiveStops, shipments, geocodes),
-    [sortedActiveStops, shipments, geocodes],
-  );
-  const stopCardReassignIds = useMemo(
-    () => (selectedStops.size > 0 ? Array.from(selectedStops) : activeStop ? [activeStop.id] : []),
-    [selectedStops, activeStop],
-  );
-  const stopCardReassignSourceRunIds = useMemo(
-    () =>
-      new Set(
-        stopCardReassignIds
-          .map((stopId) => stops.find((stop) => stop.id === stopId)?.route_run_id)
-          .filter((runId): runId is string => typeof runId === 'string' && Boolean(runId)),
-      ),
-    [stopCardReassignIds, stops],
-  );
-  const stopCardReassignDisabledReason = dispatchLifecycleDisabledReasonForSelectedStops(stopCardReassignIds);
-  const stopCardReassignTargetRuns = runs.filter((run) =>
-    !stopCardReassignDisabledReason &&
-    !stopCardReassignSourceRunIds.has(run.id) &&
-    !dispatchLifecycleDisabledReasonForRun(run) &&
-    Boolean(routeStopReassignOwnerTargetForRun(run, assignmentByRunId.get(run.id), runDirectoryById.get(run.id))),
-  );
-  const resolvedStopCardTargetRunId = stopCardReassignTargetRuns.some((run) => run.id === bulkMoveTargetRunId)
-    ? bulkMoveTargetRunId
-    : (stopCardReassignTargetRuns[0]?.id ?? '');
-
-  function selectPhoneRun(runId: string, nextPane: DispatchPhonePane) {
-    const nextStops = stops
-      .filter((stop) => stop.route_run_id === runId)
-      .slice()
-      .sort((a, b) => a.sequence_order - b.sequence_order);
-    setActiveRunId(runId);
-    setPickedStopId(nextStops[0]?.id ?? null);
-    setSelectedStops(new Set());
-    setPhoneReassignOpen(false);
-    setPhonePane(nextPane);
-  }
-
-  function handlePhoneTabKeyDown(pane: DispatchPhonePane, event: ReactKeyboardEvent<HTMLButtonElement>) {
-    const idx = PHONE_PANES.indexOf(pane);
-    const isRtl = dir === 'rtl';
-    let nextIdx: number | null = null;
-    if (event.key === 'ArrowRight') nextIdx = (idx + (isRtl ? -1 : 1) + PHONE_PANES.length) % PHONE_PANES.length;
-    else if (event.key === 'ArrowLeft') nextIdx = (idx + (isRtl ? 1 : -1) + PHONE_PANES.length) % PHONE_PANES.length;
-    else if (event.key === 'Home') nextIdx = 0;
-    else if (event.key === 'End') nextIdx = PHONE_PANES.length - 1;
-    if (nextIdx === null) return;
-    event.preventDefault();
-    const nextPane = PHONE_PANES[nextIdx]!;
-    setPhonePane(nextPane);
-    phoneTabButtonRefs.current[nextPane]?.focus();
-  }
-
   function renderOpsScannerPanel() {
     return (
       <OpsScannerPanel
@@ -3961,62 +3726,6 @@ export function DispatchModule() {
     );
   }
 
-  function renderPhoneReassignControls(opts: {
-    targetRuns: RouteRunRow[];
-    targetRunId: string;
-    disabledReason: string | undefined;
-    onSubmit: (targetRunId: string) => void;
-    testIdPrefix: string;
-  }) {
-    const moveDisabled =
-      reassignMutation.isPending ||
-      !canWriteRoutes ||
-      !opts.targetRunId ||
-      Boolean(opts.disabledReason);
-    return (
-      <div className="dispatch-reassign-box" data-testid={`${opts.testIdPrefix}-reassign-box`}>
-        <label className="field">
-          <span className="field__label">{t('dispatch.stops.targetOwner')}</span>
-          <select
-            aria-label={t('dispatch.stops.targetOwner')}
-            data-testid={`${opts.testIdPrefix}-target-owner`}
-            value={opts.targetRunId}
-            onChange={(event) => setBulkMoveTargetRunId(event.target.value)}
-            disabled={reassignMutation.isPending || opts.targetRuns.length === 0}
-          >
-            {opts.targetRuns.length === 0 ? (
-              <option value="">{t('dispatch.stops.noOwner')}</option>
-            ) : null}
-            {opts.targetRuns.map((run) => (
-              <option key={run.id} value={run.id}>
-                {`${routeRunLabel(run.id)} - ${
-                  dispatchRunDriverLabel(
-                    runDirectoryById.get(run.id),
-                    run,
-                    driverDisplayName,
-                  ) || t('dispatch.stops.unassigned')
-                }`}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Button
-          type="button"
-          kind="primary"
-          label={t('dispatch.stops.moveSelected')}
-          capability={CAP.ROUTES_WRITE}
-          disabled={moveDisabled}
-          pausedReasonId={writePause.reasonId}
-          title={!canWriteRoutes ? t('dispatch.perm.routesWrite') : opts.disabledReason}
-          testId={`${opts.testIdPrefix}-move-selected`}
-          onClick={() => {
-            if (opts.targetRunId) opts.onSubmit(opts.targetRunId);
-          }}
-        />
-      </div>
-    );
-  }
-
   if (!canRead) {
     return (
       <div className="page page--dispatch">
@@ -4044,20 +3753,6 @@ export function DispatchModule() {
   }
 
   const visibleKpis = (kpis ?? []).slice(0, 6);
-  const activeRunPartnerOwned = activeRun ? (activeRunDirectory?.is_partner_run ?? isPartnerRun(activeRun.id)) : false;
-  const activeRunDriverLabel = activeRun
-    ? (activeRunPartnerOwned
-        ? (activeRunDirectory?.partner_name ?? partnerNameForRun(activeRun.id) ?? '—')
-        : dispatchRunDriverLabel(activeRunDirectory, activeRun, driverDisplayName))
-    : '—';
-  const departureGateChipKind: ChipKind =
-    departureGateStatus === 'clear' || departureGateStatus === 'confirmed'
-      ? 'good'
-      : departureGateStatus === 'blocked'
-        ? 'danger'
-        : 'warn';
-  const mapPreviewStop = activeStop ?? sortedActiveStops[0] ?? null;
-
   const kpiCards = (
     <div className="kpi-strip">
       {visibleKpis.map((k) => (
@@ -4072,14 +3767,15 @@ export function DispatchModule() {
       ))}
     </div>
   );
-
-  const runContextStrip = activeRun ? (
-    <div className="run-context-strip">
-      <div className="run-context-strip__main">
-        <span className="run-context-strip__id mono"><bdi>{routeRunLabel(activeRun.id)}</bdi></span>
-        <span className="run-context-strip__driver">{activeRunDriverLabel}</span>
+  const gateHintBanner =
+    activeRun && departureGateStatus !== 'clear' ? (
+      <div className="state__hint" data-testid="departure-gate-hint" style={{ marginTop: '8px' }}>
+        {departureGateHint}
       </div>
-      <Chip size="xs" kind={departureGateChipKind} label={departureGateLabel} />
+    ) : null;
+  const enrichmentWarningBanner = dispatchEnrichmentReadError ? (
+    <div className="state__hint" data-testid="dispatch-enrichment-read-warning" style={{ marginTop: '8px' }}>
+      {t('dispatch.enrichmentWarning')}
     </div>
   ) : null;
 
@@ -4116,705 +3812,110 @@ export function DispatchModule() {
       />
       <StaleBanner live={live} />
 
-      {/* KPI strip — collapsed disclosure on phone (<= 720px), full strip on tablet/desktop */}
       {isPhone ? (
-        <details className="dispatch-kpi-disclosure" data-testid="dispatch-kpi-disclosure">
-          <summary>
-            <span>{fill(t('dispatch.phone.kpiSummary'), { n: visibleKpis.length })}</span>
-            <span className="dispatch-kpi-disclosure__peek">
-              {fill(t('dispatch.phone.kpiPeek'), { runs: runs.length, stops: stops.length })}
-            </span>
-            <Icon name="chevD" size={15} />
-          </summary>
+        runsLoading || stopsLoading ? (
+          <StateView kind="loading" />
+        ) : (
+          <Suspense fallback={<StateView kind="loading" />}>
+            <DispatchPhoneBoard
+              fieldId={fieldId}
+              runs={runs}
+              heldRuns={heldRuns}
+              stops={stops}
+              activeRun={activeRun}
+              activeRunId={activeRunId}
+              activeRunDirectory={activeRunDirectory}
+              activeStops={activeStops}
+              activeRunVisibleStopCount={activeRunVisibleStopCount}
+              activeStopsRestricted={activeStopsRestricted}
+              activeDepartureConfirmedAt={activeDepartureConfirmedAt}
+              activeShipmentCodById={activeShipmentCodById}
+              activeRouteStopTaskByStopId={activeRouteStopTaskByStopId}
+              shipments={shipments}
+              geocodes={geocodes}
+              mapTileProvider={mapTileProvider}
+              mapDefaultViewport={mapDefaultViewport}
+              runDirectoryById={runDirectoryById}
+              stopsCountByRunId={stopsCountByRunId}
+              assignmentByRunId={assignmentByRunId}
+              selectedStops={selectedStops}
+              selectedStopSourceRunIds={selectedStopSourceRunIds}
+              selectedStopsDisabledReason={selectedStopsDisabledReason}
+              bulkReassignTargetRuns={bulkReassignTargetRuns}
+              bulkMoveTargetRunId={bulkMoveTargetRunId}
+              resolvedBulkMoveTargetRunId={resolvedBulkMoveTargetRunId}
+              setBulkMoveTargetRunId={setBulkMoveTargetRunId}
+              phonePane={phonePane}
+              setPhonePane={setPhonePane}
+              pickedStopId={pickedStopId}
+              setPickedStopId={setPickedStopId}
+              phoneReassignOpen={phoneReassignOpen}
+              setPhoneReassignOpen={setPhoneReassignOpen}
+              setActiveRunId={setActiveRunId}
+              setSelectedStops={setSelectedStops}
+              toggleStopSelection={toggleStopSelection}
+              live={live}
+              writePauseReasonId={writePause.reasonId}
+              canWriteRoutes={canWriteRoutes}
+              dispatchRefreshPending={dispatchRefreshPending}
+              reassignPending={reassignMutation.isPending}
+              runAssignPending={runAssignMutation.isPending}
+              scanEventPending={scanEventMutation.isPending}
+              tenantCurrencyIso={tenantCurrencyIso}
+              departureGateStatus={departureGateStatus}
+              departureGateLabel={departureGateLabel}
+              visibleKpisCount={visibleKpis.length}
+              kpiCards={kpiCards}
+              gateHintBanner={gateHintBanner}
+              enrichmentWarningBanner={enrichmentWarningBanner}
+              scannerPanel={renderOpsScannerPanel()}
+              insightRailContent={renderInsightRailContent()}
+              routeRunLabel={routeRunLabel}
+              vehicleDisplayLabel={vehicleDisplayLabel}
+              isPartnerRun={isPartnerRun}
+              partnerNameForRun={partnerNameForRun}
+              runDriverLabel={(run) => dispatchRunDriverLabel(runDirectoryById.get(run.id), run, driverDisplayName)}
+              statusLabel={statusLabel}
+              statusTone={statusTone}
+              alternateCapacityForRun={routeRunAlternateCapacityRequest}
+              hasReassignOwnerTarget={(run) =>
+                Boolean(routeStopReassignOwnerTargetForRun(run, assignmentByRunId.get(run.id), runDirectoryById.get(run.id)))
+              }
+              lifecycleDisabledReasonForRun={dispatchLifecycleDisabledReasonForRun}
+              lifecycleDisabledReasonForStop={dispatchLifecycleDisabledReasonForStop}
+              lifecycleDisabledReasonForSelectedStops={dispatchLifecycleDisabledReasonForSelectedStops}
+              stopLoadScanStatus={(stop) => routeStopLoadScanStatus(stop, t, tCount)}
+              stopDeliveryOption={(stop) => routeStopDeliveryOption(stop, t)}
+              stopCloseoutDisabledReason={(task) =>
+                routeStopCloseoutDisabledReason(
+                  {
+                    task,
+                    departureConfirmedAt: activeDepartureConfirmedAt,
+                    pending: transitionTaskMutation.isPending,
+                  },
+                  t,
+                )
+              }
+              onRefreshDispatch={handleRefreshDispatch}
+              onBulkReassign={handleBulkReassign}
+              onDropToRun={onDropToRun}
+              onOpenAssignDriver={(runId) => setPicker({ kind: 'assign-driver', runId })}
+              onAssignAlternateCapacity={handleAssignAlternateCapacity}
+              onOpenShipmentContext={openShipmentContext}
+              onOpenStopCloseout={openStopCloseout}
+              onRecordLoadScan={recordLoadScan}
+            />
+          </Suspense>
+        )
+      ) : (
+        <>
           {kpiCards}
-        </details>
-      ) : (
-        kpiCards
-      )}
-
-      {activeRun && departureGateStatus !== 'clear' ? (
-        <div className="state__hint" data-testid="departure-gate-hint" style={{ marginTop: '8px' }}>
-          {departureGateHint}
-        </div>
-      ) : null}
-      {dispatchEnrichmentReadError ? (
-        <div className="state__hint" data-testid="dispatch-enrichment-read-warning" style={{ marginTop: '8px' }}>
-          {t('dispatch.enrichmentWarning')}
-        </div>
-      ) : null}
-
-      {runsLoading || stopsLoading ? (
-        <StateView kind="loading" />
-      ) : isPhone ? (
-        <div className="dispatch-phone" data-testid="dispatch-phone-layout">
-          <div
-            ref={phoneTabsRef}
-            className="dispatch-pane-tabs"
-            role="tablist"
-            aria-label={t('dispatch.phone.paneSwitcherAria')}
-          >
-            {PHONE_PANES.map((pane) => {
-              const selected = phonePane === pane;
-              const tabId = `${fieldId}-tab-${pane}`;
-              const panelId = `${fieldId}-panel-${pane}`;
-              const iconName = pane === 'runs' ? 'truck' : pane === 'map' ? 'map' : 'pin';
-              const label =
-                pane === 'runs'
-                  ? t('dispatch.phone.tabRuns')
-                  : pane === 'map'
-                    ? t('dispatch.phone.tabMap')
-                    : t('dispatch.phone.tabStop');
-              const badge =
-                pane === 'runs'
-                  ? String(runs.length)
-                  : pane === 'map'
-                    ? String(activeRunMapPoints.length)
-                    : activeStop
-                      ? `#${activeStop.sequence_order}`
-                      : '—';
-              const badgeEmpty = pane === 'stop' && !activeStop;
-              return (
-                <button
-                  key={pane}
-                  ref={(node) => {
-                    phoneTabButtonRefs.current[pane] = node;
-                  }}
-                  type="button"
-                  role="tab"
-                  id={tabId}
-                  className="dispatch-tab"
-                  aria-selected={selected}
-                  aria-controls={panelId}
-                  tabIndex={selected ? 0 : -1}
-                  data-testid={`dispatch-phone-tab-${pane}`}
-                  onClick={() => setPhonePane(pane)}
-                  onKeyDown={(event) => handlePhoneTabKeyDown(pane, event)}
-                >
-                  <Icon name={iconName} size={14} />
-                  <span className="dispatch-tab__label">{label}</span>
-                  <span className={`dispatch-tab__badge${badgeEmpty ? ' dispatch-tab__badge--empty' : ''}`}>
-                    <bdi>{badge}</bdi>
-                  </span>
-                  {pane === 'runs' && heldRuns.newCount > 0 ? (
-                    <span className="dispatch-tab__dot" aria-hidden="true" data-testid="dispatch-runs-unread-dot" />
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
-
-          <StaleLabel live={live} />
-          <NewRowsStrip
-            count={heldRuns.newCount}
-            path="live.newRuns"
-            onShow={() => {
-              heldRuns.show();
-              setPhonePane('runs');
-            }}
-          />
-
-          {/* Phone Pane 1 — Runs */}
-          <section
-            className="dispatch-pane"
-            role="tabpanel"
-            id={`${fieldId}-panel-runs`}
-            aria-labelledby={`${fieldId}-tab-runs`}
-            hidden={phonePane !== 'runs'}
-            data-testid="dispatch-phone-panel-runs"
-          >
-            <div className="pane__header">
-              <span className="pane__title" id="dispatch-pane-runs-title">
-                {fill(t('dispatch.runs.title'), { n: runs.length })}
-              </span>
-              <button
-                className="pane__refresh"
-                title={t('common.refresh')}
-                type="button"
-                aria-label={t('common.refresh')}
-                disabled={dispatchRefreshPending}
-                onClick={() => void handleRefreshDispatch()}
-              >
-                <Icon name="refresh" size={15} />
-              </button>
-            </div>
-            <div>
-              {heldRuns.visible.map((r) => {
-                const tone = statusTone('route_run_status', r.status) as
-                  | 'good' | 'warn' | 'danger' | 'info' | 'neutral';
-                const directory = runDirectoryById.get(r.id);
-                const partnerOwned = directory?.is_partner_run ?? isPartnerRun(r.id);
-                const stopCount = directory?.stop_count ?? stopsCountByRunId.get(r.id) ?? 0;
-                const driverLabel = partnerOwned
-                  ? (directory?.partner_name ?? partnerNameForRun(r.id) ?? '—')
-                  : dispatchRunDriverLabel(directory, r, driverDisplayName);
-                const vehicleLabel = partnerOwned
-                  ? t('dispatch.partnerVehicle')
-                  : (directory?.vehicle_label ?? vehicleDisplayLabel(r.vehicle_id ?? null));
-                const isActive = r.id === activeRunId;
-                const runUpdated = heldRuns.updated.has(r.id);
-                const cls = ['run-row'];
-                if (isActive) cls.push('is-active');
-                if (runUpdated) cls.push('is-updated');
-                const runLifecycleDisabledReason = dispatchLifecycleDisabledReasonForRun(r);
-                const activeAssignment = assignmentByRunId.get(r.id);
-                const alternateCapacity = routeRunAlternateCapacityRequest(r);
-                const alternateCapacityAlreadyAssigned =
-                  activeAssignment?.assignment_mode === ALTERNATE_CAPACITY_ASSIGNMENT_MODE;
-                const alternateCapacityBlockedByCurrentOwner =
-                  activeAssignment &&
-                  !alternateCapacityAlreadyAssigned &&
-                  !['cancelled', 'canceled', 'completed', 'refused'].includes(
-                    String(activeAssignment.assignment_status ?? '').toLowerCase(),
-                  );
-                const alternateCapacityDisabledReason =
-                  runLifecycleDisabledReason ??
-                  (alternateCapacityBlockedByCurrentOwner
-                    ? t('dispatch.runs.clearOwner')
-                    : undefined);
-                const canMoveSelectedHere =
-                  selectedStops.size > 0 &&
-                  !selectedStopsDisabledReason &&
-                  !selectedStopSourceRunIds.has(r.id) &&
-                  !runLifecycleDisabledReason &&
-                  Boolean(routeStopReassignOwnerTargetForRun(r, activeAssignment, directory));
-                return (
-                  <div key={r.id} className={cls.join(' ')} data-testid={`dispatch-phone-run-${r.id}`}>
-                    <button
-                      type="button"
-                      className="run-row__select-btn"
-                      onClick={() => selectPhoneRun(r.id, 'stop')}
-                    >
-                      <div className="run-row__head">
-                        <span className="run-row__id mono"><bdi>{routeRunLabel(r.id)}</bdi></span>
-                        <span className="run-row__driver">{driverLabel}</span>
-                        <span className="run-row__chips">
-                          {partnerOwned ? <Chip size="xs" kind="info" label={t('dispatch.partnerVehicle')} /> : null}
-                          {runUpdated ? <Chip size="xs" kind="info" label={t('live.updated')} /> : null}
-                          <Chip size="xs" kind={tone} label={statusLabel('route_run_status', r.status)} />
-                        </span>
-                      </div>
-                      <div className="run-row__meta">
-                        <span><bdi>{vehicleLabel}</bdi></span>
-                        <span>{fill(t('dispatch.runs.stopCount'), { n: stopCount })}</span>
-                        {r.planned_start_at ? (
-                          <span>
-                            {fill(t('dispatch.runs.start'), {
-                              time: fmtTime(r.planned_start_at, HOUR_MINUTE),
-                            })}
-                          </span>
-                        ) : null}
-                      </div>
-                    </button>
-                    <div className="run-row__actions">
-                      {canMoveSelectedHere ? (
-                        <Button
-                          label={t('dispatch.runs.moveHere')}
-                          kind="ghost"
-                          capability={CAP.ROUTES_WRITE}
-                          disabled={reassignMutation.isPending}
-                          pausedReasonId={writePause.reasonId}
-                          onClick={() => void handleBulkReassign(r.id)}
-                        />
-                      ) : null}
-                      <Button
-                        label={t('dispatch.runs.assignDriver')}
-                        iconName="user"
-                        kind="ghost"
-                        capability={CAP.ROUTES_WRITE}
-                        disabled={runAssignMutation.isPending || Boolean(runLifecycleDisabledReason)}
-                        title={runLifecycleDisabledReason}
-                        pausedReasonId={writePause.reasonId}
-                        onClick={() => {
-                          if (runLifecycleDisabledReason) {
-                            pushToast(runLifecycleDisabledReason, 'warn');
-                            return;
-                          }
-                          setPicker({ kind: 'assign-driver', runId: r.id });
-                        }}
-                      />
-                      {alternateCapacity ? (
-                        <Button
-                          label={alternateCapacityAlreadyAssigned ? t('dispatch.runs.capacityAssigned') : t('dispatch.runs.assignCapacity')}
-                          iconName="shuffle"
-                          kind="ghost"
-                          capability={CAP.ROUTES_WRITE}
-                          disabled={
-                            runAssignMutation.isPending ||
-                            alternateCapacityAlreadyAssigned ||
-                            Boolean(alternateCapacityDisabledReason)
-                          }
-                          title={
-                            alternateCapacityDisabledReason ??
-                            fill(t('dispatch.runs.capacityRequest'), {
-                              demand: alternateCapacity.demandClass ?? t('dispatch.runs.alternate'),
-                              id: alternateCapacity.marketplaceRequestId,
-                            })
-                          }
-                          pausedReasonId={writePause.reasonId}
-                          onClick={() => {
-                            if (alternateCapacityDisabledReason) {
-                              pushToast(alternateCapacityDisabledReason, 'warn');
-                              return;
-                            }
-                            if (!alternateCapacityAlreadyAssigned) {
-                              void handleAssignAlternateCapacity(r.id);
-                            }
-                          }}
-                        />
-                      ) : null}
-                      <Button
-                        label={t('dispatch.phone.viewMap')}
-                        iconName="map"
-                        kind={isActive ? 'primary' : undefined}
-                        onClick={() => selectPhoneRun(r.id, 'map')}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Phone Pane 2 — Map */}
-          <section
-            className="dispatch-pane"
-            role="tabpanel"
-            id={`${fieldId}-panel-map`}
-            aria-labelledby={`${fieldId}-tab-map`}
-            hidden={phonePane !== 'map'}
-            data-testid="dispatch-phone-panel-map"
-          >
-            {runContextStrip}
-            <div className="map-pane-body">
-              {phonePane === 'map' ? (
-                <RouteStopMap
-                  testId="dispatch-active-run-map"
-                  stops={sortedActiveStops}
-                  shipments={shipments}
-                  geocodes={geocodes}
-                  selectedId={activeStopId}
-                  onSelect={(stopId) => {
-                    setPickedStopId(stopId);
-                    setPhoneReassignOpen(false);
-                    setPhonePane('stop');
-                  }}
-                  tileProvider={mapTileProvider}
-                  bounds={mapDefaultViewport}
-                  height={260}
-                  title={t('dispatch.map.title')}
-                  emptyLabel={t('dispatch.map.empty')}
-                />
-              ) : null}
-              {mapPreviewStop ? (() => {
-                const previewShip = activeShipmentCodById.get(mapPreviewStop.shipment_id);
-                const previewTracking = previewShip?.tracking_number ?? String(mapPreviewStop.shipment_id).slice(0, 14);
-                const previewCod = typeof previewShip?.cod_amount === 'number' ? (previewShip.cod_amount as number) : null;
-                const previewScan = routeStopLoadScanStatus(mapPreviewStop, t, tCount);
-                return (
-                  <>
-                    <div
-                      className="map-stop-pills"
-                      role="group"
-                      aria-label={fill(t('dispatch.phone.allStopsTitle'), { n: sortedActiveStops.length })}
-                    >
-                      {sortedActiveStops.map((s) => {
-                        const isSelected = s.id === mapPreviewStop.id;
-                        return (
-                          <button
-                            key={s.id}
-                            type="button"
-                            className={`stop-pill-btn${isSelected ? ' is-active' : ''}`}
-                            aria-pressed={isSelected}
-                            onClick={() => setPickedStopId(s.id)}
-                          >
-                            <bdi>{`#${s.sequence_order}`}</bdi>
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div className="map-preview-card" data-testid="dispatch-phone-map-preview">
-                      <div className="map-preview-card__head">
-                        <span className="map-preview-card__title">
-                          <bdi>{`#${mapPreviewStop.sequence_order} · ${previewTracking}`}</bdi>
-                        </span>
-                        <Chip size="xs" kind={previewScan.tone} label={previewScan.label} />
-                      </div>
-                      <div className="map-preview-card__meta">
-                        <span>{mapPreviewStop.stop_kind ?? '—'}</span>
-                        <span className="mono">
-                          <bdi>{fmtTimeRange(mapPreviewStop.planned_window_start_at, mapPreviewStop.planned_window_end_at)}</bdi>
-                        </span>
-                        <span className="mono">
-                          <bdi>{previewCod != null ? fmtCurrency(previewCod) : '—'}</bdi>
-                        </span>
-                      </div>
-                      <Button
-                        kind="primary"
-                        onClick={() => {
-                          setPickedStopId(mapPreviewStop.id);
-                          setPhoneReassignOpen(false);
-                          setPhonePane('stop');
-                        }}
-                      >
-                        <span>{fill(t('dispatch.phone.openStopCta'), { seq: mapPreviewStop.sequence_order })}</span>
-                        <Icon name="chevR" size={14} />
-                      </Button>
-                    </div>
-                  </>
-                );
-              })() : (
-                <StateView
-                  kind="empty"
-                  hint={
-                    activeStopsRestricted
-                      ? fill(t(activeRunVisibleStopCount === 1 ? 'dispatch.stops.restrictedOne' : 'dispatch.stops.restrictedOther'), {
-                        n: activeRunVisibleStopCount,
-                      })
-                      : t('dispatch.map.empty')
-                  }
-                  action={(
-                    <div className="dispatch-empty-actions">
-                      <Button
-                        kind="primary"
-                        iconName="truck"
-                        label={t('dispatch.phone.backToRuns')}
-                        onClick={() => setPhonePane('runs')}
-                      />
-                    </div>
-                  )}
-                />
-              )}
-            </div>
-          </section>
-
-          {/* Phone Pane 3 — Stop Detail + Multi-Select All Stops + Persistent Run Disclosures */}
-          <section
-            className="dispatch-pane"
-            role="tabpanel"
-            id={`${fieldId}-panel-stop`}
-            aria-labelledby={`${fieldId}-tab-stop`}
-            hidden={phonePane !== 'stop'}
-            data-testid="dispatch-phone-panel-stop"
-          >
-            {runContextStrip}
-            <div className="stop-pane-body">
-              {activeStop ? (() => {
-                const ship = activeShipmentCodById.get(activeStop.shipment_id);
-                const stopCod = typeof ship?.cod_amount === 'number' ? (ship.cod_amount as number) : null;
-                const stopTask = activeRouteStopTaskByStopId.get(activeStop.id) ?? null;
-                const stopLifecycleDisabledReason = dispatchLifecycleDisabledReasonForStop(activeStop);
-                const shipmentLabel = ship?.tracking_number ?? String(activeStop.shipment_id).slice(0, 14);
-                const closeoutDisabledReason = stopLifecycleDisabledReason ?? routeStopCloseoutDisabledReason({
-                  task: stopTask,
-                  departureConfirmedAt: activeDepartureConfirmedAt,
-                  pending: transitionTaskMutation.isPending,
-                }, t);
-                const loadScan = routeStopLoadScanStatus(activeStop, t, tCount);
-                const deliveryOption = routeStopDeliveryOption(activeStop, t);
-                return (
-                  <>
-                    <div className="stop-stepper">
-                      <button
-                        type="button"
-                        className="stop-stepper__btn"
-                        aria-label={t('dispatch.phone.prevStopAria')}
-                        disabled={activeStopIdx <= 0}
-                        onClick={() => {
-                          if (activeStopIdx > 0) {
-                            setPickedStopId(sortedActiveStops[activeStopIdx - 1]!.id);
-                            setPhoneReassignOpen(false);
-                          }
-                        }}
-                      >
-                        <Icon name="chevL" size={16} />
-                      </button>
-                      <span className="stop-stepper__label">
-                        {fill(t('dispatch.phone.stopOf'), {
-                          seq: activeStop.sequence_order,
-                          total: sortedActiveStops.length,
-                        })}
-                      </span>
-                      <button
-                        type="button"
-                        className="stop-stepper__btn"
-                        aria-label={t('dispatch.phone.nextStopAria')}
-                        disabled={activeStopIdx < 0 || activeStopIdx >= sortedActiveStops.length - 1}
-                        onClick={() => {
-                          if (activeStopIdx >= 0 && activeStopIdx < sortedActiveStops.length - 1) {
-                            setPickedStopId(sortedActiveStops[activeStopIdx + 1]!.id);
-                            setPhoneReassignOpen(false);
-                          }
-                        }}
-                      >
-                        <Icon name="chevR" size={16} />
-                      </button>
-                    </div>
-
-                    <div className="stop-card" data-testid="dispatch-phone-stop-card">
-                      <div className="stop-card__head">
-                        <div>
-                          <div className="stop-card__eyebrow">{t('dispatch.phone.stopEyebrow')}</div>
-                          <Button
-                            className="stop-card__tracking-btn"
-                            kind="ghost"
-                            iconName="eye"
-                            capability={CAP.SHIPMENTS_READ}
-                            ariaLabel={fill(t('dispatch.phone.openShipmentAria'), { tracking: shipmentLabel })}
-                            label={<bdi>{shipmentLabel}</bdi>}
-                            onClick={() => openShipmentContext(activeStop.shipment_id)}
-                          />
-                        </div>
-                        <div className="stop-card__chips">
-                          <Chip
-                            kind={loadScan.tone}
-                            label={
-                              loadScan.scannedAt ? (
-                                <>
-                                  {loadScan.label}
-                                  {' · '}
-                                  <bdi>{fmtTime(loadScan.scannedAt, HOUR_MINUTE)}</bdi>
-                                </>
-                              ) : (
-                                loadScan.label
-                              )
-                            }
-                          />
-                          {deliveryOption ? (
-                            <Chip kind={deliveryOption.tone} label={deliveryOption.label} />
-                          ) : null}
-                          {deliveryOption?.instruction ? (
-                            <span className="state__hint"><bdi>{deliveryOption.instruction}</bdi></span>
-                          ) : null}
-                        </div>
-                      </div>
-
-                      <div className="stop-kv">
-                        <div className="stop-kv__item">
-                          <span className="stop-kv__k">{t('dispatch.stops.colKind')}</span>
-                          <span className="stop-kv__v">{activeStop.stop_kind ?? '—'}</span>
-                        </div>
-                        <div className="stop-kv__item">
-                          <span className="stop-kv__k">{t('dispatch.stops.colCod')}</span>
-                          <span className="stop-kv__v mono">
-                            <bdi>{stopCod != null ? fmtCurrency(stopCod) : '—'}</bdi>
-                          </span>
-                        </div>
-                        <div className="stop-kv__item stop-kv__item--full">
-                          <span className="stop-kv__k">{t('dispatch.stops.colWindow')}</span>
-                          <span className="stop-kv__v mono">
-                            <bdi>{fmtTimeRange(activeStop.planned_window_start_at, activeStop.planned_window_end_at)}</bdi>
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="stop-actions-grid">
-                        <Button
-                          className="btn--full"
-                          label={t('dispatch.stops.closeStop')}
-                          iconName="check"
-                          kind="primary"
-                          capability={CAP.TASKS_COMPLETE}
-                          disabled={Boolean(closeoutDisabledReason)}
-                          title={closeoutDisabledReason ?? undefined}
-                          pausedReasonId={writePause.reasonId}
-                          onClick={() => {
-                            if (!stopTask || closeoutDisabledReason) return;
-                            openStopCloseout(activeStop, stopTask, stopCod, ship?.cod_currency ?? tenantCurrencyIso);
-                          }}
-                        />
-                        <Button
-                          label={t('dispatch.stops.scanLoad')}
-                          iconName="scan"
-                          capability={CAP.TASKS_COMPLETE}
-                          disabled={
-                            Boolean(activeDepartureConfirmedAt) ||
-                            scanEventMutation.isPending ||
-                            Boolean(stopLifecycleDisabledReason)
-                          }
-                          title={
-                            stopLifecycleDisabledReason ??
-                            (activeDepartureConfirmedAt
-                              ? t('dispatch.stops.departureConfirmed')
-                              : undefined)
-                          }
-                          pausedReasonId={writePause.reasonId}
-                          onClick={async () => {
-                            if (stopLifecycleDisabledReason) {
-                              pushToast(stopLifecycleDisabledReason, 'warn');
-                              return;
-                            }
-                            try {
-                              await recordLoadScan(activeStop);
-                            } catch {
-                              pushToast(t('dispatch.toast.loadScanFailed'), 'danger');
-                            }
-                          }}
-                        />
-                        <Button
-                          label={
-                            selectedStops.size > 0
-                              ? fill(t('dispatch.phone.reassignCount'), { n: selectedStops.size })
-                              : t('dispatch.phone.reassign')
-                          }
-                          iconName="shuffle"
-                          capability={CAP.ROUTES_WRITE}
-                          disabled={reassignMutation.isPending || Boolean(stopLifecycleDisabledReason)}
-                          title={stopLifecycleDisabledReason}
-                          ariaExpanded={phoneReassignOpen}
-                          pausedReasonId={writePause.reasonId}
-                          onClick={() => setPhoneReassignOpen((open) => !open)}
-                        />
-                        <Button
-                          className="btn--full"
-                          label={t('dispatch.stops.evidence')}
-                          iconName="file"
-                          kind="ghost"
-                          capability={CAP.SHIPMENTS_READ}
-                          onClick={() => openShipmentContext(activeStop.shipment_id, 'evidence')}
-                        />
-                      </div>
-
-                      {phoneReassignOpen
-                        ? renderPhoneReassignControls({
-                            targetRuns: stopCardReassignTargetRuns,
-                            targetRunId: resolvedStopCardTargetRunId,
-                            disabledReason: stopCardReassignDisabledReason,
-                            testIdPrefix: 'dispatch-phone-stop',
-                            onSubmit: (targetRunId) => {
-                              if (selectedStops.size > 0) {
-                                void handleBulkReassign(targetRunId);
-                              } else {
-                                void onDropToRun(targetRunId, activeStop.id);
-                              }
-                            },
-                          })
-                        : null}
-                    </div>
-                  </>
-                );
-              })() : (
-                <StateView
-                  kind="empty"
-                  title={
-                    activeStopsRestricted
-                      ? t('dispatch.actions.stopDetailsRestricted')
-                      : t('dispatch.phone.emptyStopTitle')
-                  }
-                  hint={
-                    activeStopsRestricted
-                      ? fill(t(activeRunVisibleStopCount === 1 ? 'dispatch.stops.restrictedOne' : 'dispatch.stops.restrictedOther'), {
-                        n: activeRunVisibleStopCount,
-                      })
-                      : t('dispatch.phone.emptyStopHint')
-                  }
-                  action={(
-                    <div className="dispatch-empty-actions">
-                      <Button
-                        kind="primary"
-                        iconName="truck"
-                        label={t('dispatch.phone.backToRuns')}
-                        onClick={() => setPhonePane('runs')}
-                      />
-                      <Button
-                        iconName="map"
-                        label={t('dispatch.phone.openMap')}
-                        onClick={() => setPhonePane('map')}
-                      />
-                    </div>
-                  )}
-                />
-              )}
-
-              {/* All stops in run — multi-select bulk reassign disclosure */}
-              {sortedActiveStops.length > 0 ? (
-                <details className="dispatch-disclosure" data-testid="dispatch-phone-all-stops">
-                  <summary>
-                    <span>{fill(t('dispatch.phone.allStopsTitle'), { n: sortedActiveStops.length })}</span>
-                    {selectedStops.size > 0 ? (
-                      <Chip
-                        size="xs"
-                        kind="info"
-                        label={fill(t('dispatch.phone.selectedBadge'), { n: selectedStops.size })}
-                      />
-                    ) : null}
-                    <Icon name="chevD" size={15} />
-                  </summary>
-                  <div className="dispatch-disclosure__body">
-                    <div>
-                      {sortedActiveStops.slice(0, 40).map((s) => {
-                        const checked = selectedStops.has(s.id);
-                        const sShip = activeShipmentCodById.get(s.shipment_id);
-                        const sLabel = sShip?.tracking_number ?? String(s.shipment_id).slice(0, 14);
-                        const sScan = routeStopLoadScanStatus(s, t, tCount);
-                        return (
-                          <div key={s.id} className={`stop-list-item${checked ? ' is-selected' : ''}`}>
-                            <label className="stop-check-label">
-                              <input
-                                type="checkbox"
-                                aria-label={fill(t('dispatch.stops.selectStop'), { seq: s.sequence_order })}
-                                checked={checked}
-                                onChange={() => toggleStopSelection(s.id)}
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              className="stop-list-item__jump"
-                              onClick={() => {
-                                setPickedStopId(s.id);
-                                setPhoneReassignOpen(false);
-                              }}
-                            >
-                              <span className="mono">
-                                <strong><bdi>{`#${s.sequence_order} · ${sLabel}`}</bdi></strong>
-                              </span>
-                              <Chip size="xs" kind={sScan.tone} label={sScan.label} />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    {selectedStops.size > 0
-                      ? renderPhoneReassignControls({
-                          targetRuns: bulkReassignTargetRuns,
-                          targetRunId: resolvedBulkMoveTargetRunId,
-                          disabledReason: selectedStopsDisabledReason,
-                          testIdPrefix: 'dispatch-phone-bulk',
-                          onSubmit: (targetRunId) => void handleBulkReassign(targetRunId),
-                        })
-                      : null}
-                  </div>
-                </details>
-              ) : null}
-
-              {/* Persistent run-level disclosures — stay accessible even when activeStop == null */}
-              {activeRun ? (
-                <>
-                  <details className="dispatch-disclosure" data-testid="dispatch-phone-scanner">
-                    <summary>
-                      <span>{t('dispatch.scanner.panelTitle')}</span>
-                      <Icon name="chevD" size={15} />
-                    </summary>
-                    <div className="dispatch-disclosure__body">
-                      {renderOpsScannerPanel()}
-                    </div>
-                  </details>
-
-                  <details className="dispatch-disclosure" data-testid="dispatch-phone-insights">
-                    <summary>
-                      <span>{t('dispatch.phone.insightsTitle')}</span>
-                      <Icon name="chevD" size={15} />
-                    </summary>
-                    <div className="dispatch-disclosure__body dispatch-disclosure__body--flush">
-                      {renderInsightRailContent()}
-                    </div>
-                  </details>
-                </>
-              ) : null}
-            </div>
-          </section>
-        </div>
-      ) : (
-        <div className="three-pane">
+          {gateHintBanner}
+          {enrichmentWarningBanner}
+          {runsLoading || stopsLoading ? (
+            <StateView kind="loading" />
+          ) : (
+            <div className="three-pane">
           {/* Pane 1 — runs list */}
           <div className="pane">
             <div className="pane__header">
@@ -4976,7 +4077,7 @@ export function DispatchModule() {
                       <span><bdi>{vehicleLabel}</bdi></span>
                       <span>{fill(t('dispatch.runs.stopCount'), { n: stopCount })}</span>
                       {r.planned_start_at ? (
-                        <span>
+                        <span className="mono">
                           {fill(t('dispatch.runs.start'), {
                             time: fmtTime(r.planned_start_at, HOUR_MINUTE),
                           })}
@@ -5274,7 +4375,9 @@ export function DispatchModule() {
               {renderInsightRailContent()}
             </div>
           </div>
-        </div>
+            </div>
+          )}
+        </>
       )}
 
       {drawer.node}

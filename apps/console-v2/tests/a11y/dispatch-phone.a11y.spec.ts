@@ -129,7 +129,9 @@ for (const locale of LOCALES) {
   for (const theme of THEMES) {
     const id = `390 ${locale} ${theme}`;
 
-    test(`dispatch phone ${id}: single-pane layout, touch targets, reachability, and axe`, async ({ page }) => {
+    test(`dispatch phone ${id}: single-pane layout, touch targets, reachability, and axe`, async ({
+      page,
+    }) => {
       await openDispatchPhone(page, 390, locale, theme);
 
       // Collapsed KPI summary above the sticky tablist
@@ -168,7 +170,9 @@ for (const locale of LOCALES) {
   }
 }
 
-test('dispatch phone 360px EN/AR: header actions and panes stay free of horizontal overflow', async ({ page }) => {
+test('dispatch phone 360px EN/AR: header actions and panes stay free of horizontal overflow', async ({
+  page,
+}) => {
   for (const locale of LOCALES) {
     await openDispatchPhone(page, 360, locale, 'light');
     await expectSingleVisiblePane(page, 'dispatch-phone-panel-runs');
