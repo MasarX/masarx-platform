@@ -70,6 +70,153 @@ test('only protected main push can publish and reruns must repeat the gate', () 
   expect(publish.steps.at(-1)).toMatchObject({ if: "${{ steps.manifest.outcome != 'success' }}" });
   expect(publish.steps.at(-1).run).toContain('exit 1');
   expect(image('publish.sh')).toContain('docker buildx imagetools inspect "$image@$digest" --raw');
+  expect(image('publish.sh')).toContain('verify_edge_images "$here/edge-images.json"');
+  expect(image('publish.sh')).toContain('docker buildx imagetools inspect "$ref" --raw');
+});
+
+test('edge-images.json pins valid Docker Hub digest references and excludes sample digests', () => {
+  const edge = JSON.parse(image('edge-images.json'));
+  const sampleDigests = new Set([
+    'sha256:3a14efc837f78196f1caf06e9a19d37ca92ec96de864ad420c784a4850fb37f5',
+    'sha256:586d12555ba2a2c1b732965f8342fa6309f01874a4ba07ce07474bdf1b5e296f',
+  ]);
+  expect(Object.keys(edge).sort()).toEqual(['caddy', 'tailscale']);
+  expect(edge.caddy).toMatch(/^docker\.io\/library\/caddy@sha256:[0-9a-f]{64}$/);
+  expect(edge.tailscale).toMatch(/^docker\.io\/tailscale\/tailscale@sha256:[0-9a-f]{64}$/);
+  for (const [name, reference] of Object.entries(edge)) {
+    const digest = reference.split('@')[1];
+    expect(sampleDigests.has(digest)).toBe(false);
+    expect(reference).toMatch(/^docker\.io\/[a-z0-9][a-z0-9./_-]*@sha256:[0-9a-f]{64}$/);
+    expect(name.length).toBeGreaterThan(0);
+  }
+});
+
+const edgeCaddyDigest = 'sha256:' + '1'.repeat(64);
+const edgeCaddyChildDigest = 'sha256:' + '2'.repeat(64);
+const edgeCaddyConfigDigest = 'sha256:' + '3'.repeat(64);
+const edgeTailscaleDigest = 'sha256:' + '4'.repeat(64);
+const edgeTailscaleConfigDigest = 'sha256:' + '5'.repeat(64);
+
+test.each([
+  ['multi-arch index and single-arch linux/amd64 manifests', {
+    caddy: `docker.io/library/caddy@${edgeCaddyDigest}`,
+    tailscale: `docker.io/tailscale/tailscale@${edgeTailscaleDigest}`,
+  }, {
+    [`docker.io/library/caddy@${edgeCaddyDigest}`]: {
+      raw: {
+        mediaType: 'application/vnd.oci.image.index.v1+json',
+        manifests: [
+          {
+            digest: 'sha256:' + 'a'.repeat(64),
+            platform: { os: 'unknown', architecture: 'unknown' },
+            annotations: { 'vnd.docker.reference.type': 'attestation-manifest' },
+          },
+          { digest: 'sha256:' + 'b'.repeat(64), platform: { os: 'linux', architecture: 'arm64' } },
+          { digest: edgeCaddyChildDigest, platform: { os: 'linux', architecture: 'amd64' } },
+        ],
+      },
+    },
+    [`docker.io/library/caddy@${edgeCaddyChildDigest}`]: {
+      raw: { mediaType: 'application/vnd.oci.image.manifest.v1+json', config: { digest: edgeCaddyConfigDigest } },
+      image: { os: 'linux', architecture: 'amd64' },
+    },
+    [`docker.io/tailscale/tailscale@${edgeTailscaleDigest}`]: {
+      raw: { mediaType: 'application/vnd.oci.image.manifest.v1+json', config: { digest: edgeTailscaleConfigDigest } },
+      image: { os: 'linux', architecture: 'amd64' },
+    },
+  }, 0, ''],
+  ['multi-arch index missing linux/amd64 platform', {
+    caddy: `docker.io/library/caddy@${edgeCaddyDigest}`,
+  }, {
+    [`docker.io/library/caddy@${edgeCaddyDigest}`]: {
+      raw: {
+        mediaType: 'application/vnd.oci.image.index.v1+json',
+        manifests: [
+          { digest: 'sha256:' + 'b'.repeat(64), platform: { os: 'linux', architecture: 'arm64' } },
+        ],
+      },
+    },
+  }, 1, 'does not expose a linux/amd64 manifest'],
+  ['single-arch manifest for non-amd64 architecture', {
+    tailscale: `docker.io/tailscale/tailscale@${edgeTailscaleDigest}`,
+  }, {
+    [`docker.io/tailscale/tailscale@${edgeTailscaleDigest}`]: {
+      raw: { mediaType: 'application/vnd.oci.image.manifest.v1+json', config: { digest: edgeTailscaleConfigDigest } },
+      image: { os: 'linux', architecture: 'arm64' },
+    },
+  }, 1, 'is not a linux/amd64 image'],
+  ['missing registry digest (404 / inspect failure)', {
+    caddy: `docker.io/library/caddy@${edgeCaddyDigest}`,
+  }, {}, 1, 'could not be inspected'],
+  ['missing linux/amd64 child manifest in multi-arch index', {
+    caddy: `docker.io/library/caddy@${edgeCaddyDigest}`,
+  }, {
+    [`docker.io/library/caddy@${edgeCaddyDigest}`]: {
+      raw: {
+        mediaType: 'application/vnd.oci.image.index.v1+json',
+        manifests: [
+          { digest: edgeCaddyChildDigest, platform: { os: 'linux', architecture: 'amd64' } },
+        ],
+      },
+    },
+  }, 1, 'linux/amd64 manifest'],
+  ['unpinned edge image reference', {
+    caddy: 'docker.io/library/caddy:2-alpine',
+  }, {}, 1, 'Invalid pinned edge image reference'],
+])('publish.sh edge image verification handles %s', (_case, edgePins, responses, status, expectedError) => {
+  const bash = process.platform === 'win32' ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
+  const workDir = directory();
+  const edgeFile = join(workDir, 'edge-images.json');
+  const mockFile = join(workDir, 'mock-registry.json');
+  const logFile = join(workDir, 'inspect-calls.log');
+  writeFileSync(edgeFile, JSON.stringify(edgePins, null, 2) + '\n');
+  writeFileSync(mockFile, JSON.stringify(responses));
+  const result = spawnSync(bash, ['--noprofile', '--norc', '-s'], {
+    cwd: repo,
+    encoding: 'utf8',
+    timeout: 5000,
+    env: {
+      ...process.env,
+      BASH_ENV: '',
+      TEST_EDGE_FILE: edgeFile,
+      TEST_MOCK_FILE: mockFile,
+      TEST_LOG_FILE: logFile,
+    },
+    input: String.raw`
+set -euo pipefail
+docker() {
+  if [[ "$1" == buildx && "$2" == imagetools && "$3" == inspect ]]; then
+    local ref="$4"
+    local mode=""
+    if [[ $# -ge 5 ]]; then mode="$5"; fi
+    printf '%s %s\n' "$ref" "$mode" >> "$TEST_LOG_FILE"
+    if [[ "$mode" == --raw ]]; then
+      jq -er --arg ref "$ref" '.[$ref].raw // empty' "$TEST_MOCK_FILE"
+      return $?
+    fi
+    if [[ "$mode" == --format ]]; then
+      jq -er --arg ref "$ref" '.[$ref].image // empty' "$TEST_MOCK_FILE"
+      return $?
+    fi
+  fi
+  return 2
+}
+source config/ops/images/dev-runtime/publish.sh
+verify_edge_images "$TEST_EDGE_FILE"
+`,
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(status);
+  if (expectedError) {
+    expect(result.stderr).toContain(expectedError);
+  } else {
+    const calls = readFileSync(logFile, 'utf8').trim().split('\n');
+    expect(calls).toContain(`docker.io/library/caddy@${edgeCaddyDigest} --raw`);
+    expect(calls).toContain(`docker.io/library/caddy@${edgeCaddyChildDigest} --raw`);
+    expect(calls).toContain(`docker.io/library/caddy@${edgeCaddyChildDigest} --format`);
+    expect(calls).toContain(`docker.io/tailscale/tailscale@${edgeTailscaleDigest} --raw`);
+    expect(calls).toContain(`docker.io/tailscale/tailscale@${edgeTailscaleDigest} --format`);
+  }
 });
 
 test.each(readdirSync(imageDir).filter(name => name.endsWith('.sh')))('%s does not invoke ripgrep', script => {

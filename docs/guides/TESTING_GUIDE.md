@@ -607,6 +607,30 @@ synthetic data.
 - Treat Playwright as supporting evidence only for Console V2/Landing readiness. Completion requires Browser/Chrome click proof on a backend-backed runtime (`VITE_USE_SEED=false` with live Supabase credentials or approved cloud/preview/stg), with real API/RPC/data proof and no seed/demo/mock/synthetic rows, in-memory adapters, or toast-only success.
 - Run `npm --prefix apps/console-v2 run test:e2e:console` for seed smoke. It excludes `@live-readiness`. Run `npm --prefix apps/console-v2 run test:e2e:console:live` with `E2E_CONSOLE_LIVE=1`, `VITE_USE_SEED=false`, live Supabase environment values, and observed Supabase RPC traffic for readiness proof. [Console V2 Playwright config](../../apps/console-v2/playwright.e2e.config.ts)
 
+#### FieldOps manual checks
+
+Run these checks in the running FieldOps app with synthetic data. The [verification guide](VERIFICATION.md#core-journeys) lists them with the automated journeys.
+
+##### Live route ETAs
+
+For live route ETAs, use a synthetic route whose last open stop is just after midnight in the organization's time zone while its UTC instant is on the previous day. Open Route and Today in English and Arabic. The last stop's ETA on Route and the finish ETA on Today should show the same local time in the app language. On Route, sort by SLA and verify the after-midnight stop follows stops on the previous day. Group by Time window and check that it falls in Morning. Check that a missing or malformed ETA displays a dash and that an invalid display zone shows the localized unavailable label.
+
+##### COD closeout
+
+For FieldOps COD closeout, open proof of delivery for a synthetic stop with no shipment, payment-policy or global currency. In English and Arabic, verify the COD step shows the amount without a currency and asks the driver to contact dispatch before collecting cash. In the disposable database, complete the synthetic stop and verify that the saved action and route totals preserve the unrecorded currency. Reopen the stop and verify the readback asks the driver to contact dispatch to resolve the missing currency. Repeat with a configured global currency and check that the wizard, saved action, stop readback and route totals use that currency.
+
+##### COD currency across screens
+
+For the same stop, check that Route, Today, Map and Tasks use the proof step’s resolved currency, including when a payment policy overrides the shipment currency. With no currency, check the dispatch guidance on Route, Today and Map and that Today and the COD ledger exclude that amount from their totals. Repeat in Arabic and confirm that cash amounts use Arabic-Indic digits.
+
+##### End-of-route cash and cash drop
+
+For end-of-route cash, sign a cash drop for a synthetic single-currency route and verify the hand-back checklist reads the counted amount from the signed handover. For a synthetic route with collections in two currencies, open the checklist in English and Arabic and verify both amounts have their own currency code. Complete the checklist and reopen the saved reconciliation. Each currency should have its own declared amount, counted amount and variance. For a historical handover without a currency on a mixed route, verify the stored count remains visible separately. For a synthetic collection with no currency on either the action or the shipment, compare `route_cash_totals` from the cash-drop resolver and the end-of-route reconciliation. Both should return the same collected amounts, including a separate entry with a null currency. Repeat with a currency in a different action payload branch that has no collected amount. The collection should still have a null currency. In English and Arabic, open the COD ledger and cash drop when the route has only this collection. Verify both headers show that the currency is unrecorded. The cash drop shows the collected amount without a currency, and both screens direct the driver to dispatch and block handover. Capture an envelope photo before entering a count and verify it registers with the route and collection stops and with no currency. Verify the stop's cash proof remains linked to the collection. Record the currency in dispatch, refresh the route, and verify the driver can sign the handover. Verify the end-of-route checklist also directs the driver to dispatch and the cash-drop signer refuses to record a handover until the collection has a currency.
+
+##### Supervisor approvals
+
+For supervisor approvals, use a synthetic tenant account with the active supervisor role, route read access and the tenant permission `fieldops_approvals.decide`. Confirm that a supervisor with route read access alone can read Approvals and has no decision controls. On a pending route change or incident, request clarification with a reason, reload and check that the item remains open with **Clarification requested**. Request clarification a second time and reload to verify the item is still open and both requests were recorded. When the answer arrives, use **Record received answer** and reload to check **Clarification received**. Approve one clarified item and reject another, checking after reload that each has left Approvals and any associated route review task has cleared. Check the labels and feedback in English and Arabic. Verify each receipt against its audit row for the reason or answer, authenticated recorder and server timestamp. Hosted coverage is tracked in [#1704](https://github.com/MasarX/masarx-platform/issues/1704).
+
 #### Writing new tests
 
 - Put focused unit tests in `tests/unit/<area>/` with a `.test.js`, `.test.ts`, or `.test.tsx` suffix.
