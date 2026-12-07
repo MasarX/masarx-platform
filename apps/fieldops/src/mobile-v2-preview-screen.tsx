@@ -54,6 +54,7 @@ import {
 } from "./mobile-v2-navigation";
 import { createFieldOpsStorage } from "./mobile-storage";
 import { createMobileAttestRpc } from "./mobile-attestation-envelope";
+import { useMobileBackgroundLocationTracking } from "./mobile-background-location-lifecycle";
 import { resolvePolicyRow } from "./mobile-policy-row";
 import {
   MOBILE_SYNC_POLICY_STALE_TIME_MS,
@@ -8215,6 +8216,12 @@ function MobileV2NativeShellBody(props: {
   const storage = React.useMemo(() => createFieldOpsStorage(), []);
   const [storedDeviceId, setStoredDeviceId] = React.useState<string | null>(null);
   const deviceId = resolveMobileV2NativeShellDeviceId(props.deviceId, storedDeviceId);
+  useMobileBackgroundLocationTracking({
+    client: rpcCtx.supabase,
+    policyContext: rpcCtx.policyContext,
+    deviceId,
+    enabled: Platform.OS !== "web" && deviceId !== null,
+  });
   const [deviceRegistrationFailed, setDeviceRegistrationFailed] = React.useState(false);
   const deviceRegistrationAttemptedRef = React.useRef(false);
   const [deviceRegistrationInFlight, setDeviceRegistrationInFlight] = React.useState(false);
