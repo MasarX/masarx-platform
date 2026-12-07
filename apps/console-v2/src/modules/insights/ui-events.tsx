@@ -140,8 +140,7 @@ export function UiEventsModule() {
 
   const [range, setRange] = useState<RangeKey>(search.range ?? '24h');
   useEffect(() => {
-    if (search.range && search.range !== range) setRange(search.range);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (search.range) setRange(search.range);
   }, [search.range]);
 
   const onRangeChange = (next: RangeKey) => {

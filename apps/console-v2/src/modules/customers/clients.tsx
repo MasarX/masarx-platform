@@ -18,7 +18,7 @@
 //   • Drawer surfaces every backed column we have today: name/code/slug/sla_tier/status,
 //     account_manager_id, contract_start_date, contract_end_date, suspension_reason, settings_override.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
@@ -28,6 +28,7 @@ import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { useResource, useResourceList, useSuspendClient, useReactivateClient, useClientCreate, useClientUpdate } from '@/lib/queries';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { pushToast } from '@/components/toastStore';
 import { useIdentity, useCapability } from '@/lib/identity';
 import { getLookups, lookupRow } from '@/lib/api';
@@ -230,7 +231,7 @@ export function ClientsModule() {
     [summaryData],
   );
 
-  const rows: ClientRow[] = data?.rows ?? [];
+  const rows: ClientRow[] = useMemo(() => data?.rows ?? [], [data?.rows]);
   const urlSource = useUrlSource();
   const focusParam = readUrlParam('focus', urlSource);
   const focusInRows = focusParam ? rows.some((row) => row.id === focusParam) : false;
@@ -269,27 +270,30 @@ export function ClientsModule() {
     };
   }
 
-  function clientDrawerSignature(r: ClientRow): string {
-    const summary = summaryById.get(r.id);
-    return JSON.stringify({
-      id: r.id,
-      name: r.name,
-      slug: r.slug ?? null,
-      status: r.status ?? null,
-      sla_tier: r.sla_tier ?? null,
-      suspension_reason: r.suspension_reason ?? null,
-      account_manager_id: r.account_manager_id ?? null,
-      contract_start_date: r.contract_start_date ?? null,
-      contract_end_date: r.contract_end_date ?? null,
-      settings_override: r.settings_override ?? null,
-      summary_sender_count: summary?.sender_count ?? null,
-      summary_recipient_count: summary?.recipient_count ?? null,
-      summary_active_shipments: summary?.active_shipments ?? null,
-      summary_total_shipments: summary?.total_shipments ?? null,
-      summary_contract_active: summary?.contract_active ?? null,
-      summary_has_warehouse: summary?.has_warehouse ?? null,
-    });
-  }
+  const clientDrawerSignature = useCallback(
+    (r: ClientRow): string => {
+      const summary = summaryById.get(r.id);
+      return JSON.stringify({
+        id: r.id,
+        name: r.name,
+        slug: r.slug ?? null,
+        status: r.status ?? null,
+        sla_tier: r.sla_tier ?? null,
+        suspension_reason: r.suspension_reason ?? null,
+        account_manager_id: r.account_manager_id ?? null,
+        contract_start_date: r.contract_start_date ?? null,
+        contract_end_date: r.contract_end_date ?? null,
+        settings_override: r.settings_override ?? null,
+        summary_sender_count: summary?.sender_count ?? null,
+        summary_recipient_count: summary?.recipient_count ?? null,
+        summary_active_shipments: summary?.active_shipments ?? null,
+        summary_total_shipments: summary?.total_shipments ?? null,
+        summary_contract_active: summary?.contract_active ?? null,
+        summary_has_warehouse: summary?.has_warehouse ?? null,
+      });
+    },
+    [summaryById],
+  );
 
   function openClientDrawer(r: ClientRow, options?: { track?: boolean }) {
     if (options?.track !== false) {
@@ -396,6 +400,8 @@ export function ClientsModule() {
     });
   }
 
+  const openClientDrawerStable = useLatestCallback(openClientDrawer);
+
   useEffect(() => {
     if (!focusParam) {
       openedFocusRef.current = null;
@@ -404,13 +410,11 @@ export function ClientsModule() {
     if (openedFocusRef.current === focusParam) return undefined;
     if (!focusTarget) return undefined;
     const timer = window.setTimeout(() => {
-      openClientDrawer(focusTarget);
+      openClientDrawerStable(focusTarget);
       openedFocusRef.current = focusParam;
     }, 100);
     return () => window.clearTimeout(timer);
-    // openClientDrawer closes over drawer/query state; focus target is the trigger.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusParam, focusTarget]);
+  }, [focusParam, focusTarget, openClientDrawerStable]);
 
   useEffect(() => {
     if (!drawer.isOpen || !openClientId) return;
@@ -421,20 +425,16 @@ export function ClientsModule() {
     const nextSignature = clientDrawerSignature(refreshed);
     if (openClientSignatureRef.current === nextSignature) return;
     openClientSignatureRef.current = nextSignature;
-    openClientDrawer(refreshed, { track: false });
-    // openClientDrawer rebuilds the current drawer from backend-refreshed state.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drawer.isOpen, openClientId, rows, focusedClient, summaryById]);
+    openClientDrawerStable(refreshed, { track: false });
+  }, [drawer.isOpen, openClientId, rows, focusedClient, clientDrawerSignature, openClientDrawerStable]);
 
   useEffect(() => {
     if (!pendingCreatedClientId) return;
     const created = rows.find((row) => row.id === pendingCreatedClientId);
     if (!created) return;
-    openClientDrawer(created);
+    openClientDrawerStable(created);
     setPendingCreatedClientId(null);
-    // openClientDrawer opens the backend-read row after create refetch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingCreatedClientId, rows, summaryById]);
+  }, [pendingCreatedClientId, rows, openClientDrawerStable]);
 
   function openNewClient() {
     function NewClientForm() {

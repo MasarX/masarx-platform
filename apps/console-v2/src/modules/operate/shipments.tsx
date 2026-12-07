@@ -38,6 +38,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/Button';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { Chip } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
@@ -782,7 +783,7 @@ export function podEvidenceProjectionFromRow(
       taskEventPayload?.route_stop_id,
       pod.route_stop_id,
     ),
-    taskId: firstText(row.task_id, row.id),
+    taskId: source === 'task_closeout' ? firstText(row.id) : firstText(row.task_id, row.id),
     notes: firstText(row.notes, deliveryCompletion?.notes, deliveryCompletion?.completion_notes, taskEventPayload?.notes),
     paymentCollection,
   };
@@ -861,7 +862,7 @@ export function resolveShipmentTaskTarget(row: Record<string, unknown>): string 
   const path = firstText(routeMetadata?.console_path, '/workflows/review-queue') ?? '/workflows/review-queue';
   const focusParam = firstText(routeMetadata?.console_focus_param, 'focus') ?? 'focus';
   const focusSource = firstText(routeMetadata?.console_focus_source, 'id') ?? 'id';
-  const focusValue = firstText(row[focusSource], row.id, row.task_id);
+  const focusValue = firstText(row[focusSource], row.id);
   if (!focusValue) return path;
   return `${path}?${encodeURIComponent(focusParam)}=${encodeURIComponent(focusValue)}`;
 }
@@ -1543,6 +1544,8 @@ export function ShipmentsModule() {
     );
   }, [canWrite, reg, t]);
 
+  const openShipmentDrawerStable = useLatestCallback(openShipmentDrawer);
+
   // Deep-link: open drawer if the URL has /operate/shipments?focus=<id|tracking>.
   useEffect(() => {
     if (!focusParam) {
@@ -1554,12 +1557,11 @@ export function ShipmentsModule() {
     const target = focusedShipmentFromList ?? focusedShipmentFromLookup;
     if (!target) return undefined;
     const id = window.setTimeout(() => {
-      openShipmentDrawer(target, focusTabParam);
+      openShipmentDrawerStable(target, focusTabParam);
       openedFocusRef.current = focusKey;
     }, 100);
     return () => window.clearTimeout(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusParam, focusTabParam, focusedShipmentFromList, focusedShipmentFromLookup]);
+  }, [focusParam, focusTabParam, focusedShipmentFromList, focusedShipmentFromLookup, openShipmentDrawerStable]);
 
   function findVisibleShipmentForFocus(focus: string | null | undefined): Shipment | undefined {
     const key = String(focus ?? '').trim();
