@@ -39,6 +39,7 @@ export async function TrackingPage({
   locale,
 }: TrackingPageProps) {
   const t = createUiTranslator("ui.tracking", { locale });
+  const tShipmentSearch = createUiTranslator("ui.shipmentResource.search", { locale });
   const ui = createUiServerClient();
   let trackingConfig = null;
   let configError: string | null = null;
@@ -66,12 +67,17 @@ export async function TrackingPage({
     );
   }
 
+  const unifiedShipmentsLookup = config.resourceKey === "shipments";
+  const lookupParamKey = unifiedShipmentsLookup ? "tracking" : config.paramKey;
+  const lookupFilterKey = unifiedShipmentsLookup ? "identifier" : config.filterKey;
   const rawTrackingNumber =
+    firstValue(searchParams[lookupParamKey]) ??
     firstValue(searchParams[config.paramKey]) ??
-    firstValue(searchParams[config.filterKey]);
+    firstValue(searchParams[config.filterKey]) ??
+    (unifiedShipmentsLookup ? firstValue(searchParams.identifier) : undefined);
   const trackingNumber = rawTrackingNumber?.trim() ?? "";
   let operatorHandoff = null;
-  if (appKey === "portal" && trackingNumber && config.resourceKey === "shipments") {
+  if (appKey === "portal" && trackingNumber && unifiedShipmentsLookup) {
     try {
       const me = await ui.me();
       if (me?.user?.id) {
@@ -82,13 +88,19 @@ export async function TrackingPage({
   }
   const resourceSearchParams: SearchParams = { ...searchParams };
 
-  if (trackingNumber) {
-    resourceSearchParams[config.filterKey] = trackingNumber;
-  } else {
+  if (lookupParamKey !== lookupFilterKey) {
+    delete resourceSearchParams[lookupParamKey];
+  }
+  if (config.paramKey !== lookupFilterKey) {
+    delete resourceSearchParams[config.paramKey];
+  }
+  if (config.filterKey !== lookupFilterKey) {
     delete resourceSearchParams[config.filterKey];
   }
-  if (config.paramKey !== config.filterKey) {
-    delete resourceSearchParams[config.paramKey];
+  if (trackingNumber) {
+    resourceSearchParams[lookupFilterKey] = trackingNumber;
+  } else {
+    delete resourceSearchParams[lookupFilterKey];
   }
   const readyTestId = testIdPrefix ? `${testIdPrefix}-ready` : undefined;
   const emptyTestId = testIdPrefix ? `${testIdPrefix}-empty` : undefined;
@@ -100,42 +112,48 @@ export async function TrackingPage({
 
   return (
     <div className="space-y-6" data-testid={readyTestId}>
-      <PageContainer className="space-y-6">
-        <PageHeader title={config.title} description={config.description} />
-        <Section
-          title={t("sections.searchTitle")}
-          description={t("sections.searchDescription")}
-          collapsible
-          collapseKey="tracking.search"
-        >
+      <PageContainer className="space-y-4">
+        <PageHeader
+          title={config.title}
+          description={
+            unifiedShipmentsLookup ? tShipmentSearch("description") : config.description
+          }
+        />
+        <div className="space-y-3">
           <TrackingSearchForm
             actionHref={actionHref}
             defaultValue={trackingNumber || undefined}
-            paramKey={config.paramKey}
-            label={config.form.label}
-            placeholder={config.form.placeholder}
+            paramKey={lookupParamKey}
+            label={unifiedShipmentsLookup ? tShipmentSearch("identifier") : config.form.label}
+            placeholder={
+              unifiedShipmentsLookup ? tShipmentSearch("placeholder") : config.form.placeholder
+            }
             searchLabel={config.form.searchLabel}
             clearLabel={config.form.clearLabel}
+            emptySearchMessage={
+              unifiedShipmentsLookup ? tShipmentSearch("empty") : undefined
+            }
             resourceKey={config.resourceKey}
-            filterKey={config.filterKey}
+            filterKey={lookupFilterKey}
             testIdPrefix={testIdPrefix}
           />
           {trackingNumber ? (
-            <p role="status" className="mt-3 text-xs text-ui-muted"
+            <p role="status" className="text-xs text-ui-muted"
               data-testid={testIdPrefix ? `${testIdPrefix}-query-readback` : undefined}>
               {t("queryReadback", { trackingNumber })}
             </p>
           ) : null}
-        </Section>
+        </div>
       </PageContainer>
       {trackingNumber ? (
-        config.resourceKey === "shipments" ? (
+        unifiedShipmentsLookup ? (
           <ShipmentResourcePage
             appKey={appKey}
             appBasePath={appBasePath}
             searchParams={resourceSearchParams}
             operatorHandoff={operatorHandoff}
             testIdPrefix={testIdPrefix ? `${testIdPrefix}-results` : "tracking-results"}
+            hideSearchCard
           />
         ) : (
           <ResourcePage
