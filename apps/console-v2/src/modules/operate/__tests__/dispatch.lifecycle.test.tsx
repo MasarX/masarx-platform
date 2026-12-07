@@ -2221,19 +2221,37 @@ describe('DispatchModule lifecycle wiring', () => {
 
   it('bulk reassigns selected stops through ui_execute_route_stop_reassign_v1', async () => {
     const user = userEvent.setup();
+    let targetRunId = '';
+    let reassignedStopIds: string[] = [];
+    const realComplete = ds.ui_list_resource_complete;
+    vi.spyOn(ds, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
+      const result = await realComplete(resource, opts);
+      if (resource !== 'route_stops') return result;
+      return {
+        ...result,
+        rows: result.rows.map((row) =>
+          reassignedStopIds.includes(String(row.id)) ? { ...row, route_run_id: targetRunId } : row,
+        ),
+      };
+    });
     const reassignSpy = vi
       .spyOn(ds, 'ui_execute_route_stop_reassign_v1')
-      .mockResolvedValue({
-        ok: true,
-        count: 1,
-        target: { target_route_run_id: 'rr_target' },
-        assignment_status: 'reassigned',
+      .mockImplementation(async (stopIds, target) => {
+        reassignedStopIds = stopIds;
+        return {
+          ok: true,
+          count: stopIds.length,
+          target,
+          assignment_status: 'reassigned',
+          target_route_run_id: targetRunId,
+        };
       });
 
     const { queryClient } = renderWithProviders(<DispatchModule />, { capabilities: ['all'] });
 
     await waitFor(() => {
       expect(document.querySelectorAll('.dnd-stop').length).toBeGreaterThan(0);
+      expect(queryClient.isFetching()).toBe(0);
     });
 
     const firstStop = document.querySelector('.dnd-stop') as HTMLElement;
@@ -2243,6 +2261,10 @@ describe('DispatchModule lifecycle wiring', () => {
     expect(checkbox).not.toBeNull();
     await user.click(checkbox);
 
+    const targetOwner = screen.getByRole('combobox', { name: /Target owner/i }) as HTMLSelectElement;
+    const targetOption = targetOwner.options[1];
+    expect(targetOption).toBeDefined();
+    targetRunId = targetOption.value;
     const reassignButton = await screen.findByRole('button', { name: /Reassign/i });
     await waitFor(() => expect(reassignButton).not.toBeDisabled());
     await user.click(reassignButton);
