@@ -907,7 +907,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       needs.database.result == 'success' && needs.database.outputs.edge_deployed == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: &dev-label-probe-timeout-minutes 3
     environment:
       name: dev
       deployment: false
@@ -924,6 +924,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Verify the deployed label renderer
         env:
+          DEV_FIXTURE_TIMEOUT_MINUTES: *dev-label-probe-timeout-minutes
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
@@ -1186,7 +1187,7 @@ jobs:
     needs: [database, label-render-probe]
     if: ${{ !cancelled() && inputs.environment == 'dev' && github.ref == 'refs/heads/main' && needs.database.result == 'success' && needs.database.outputs.superseded != 'true' && needs.database.outputs.configured == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: &dev-console-v2-timeout-minutes 20
     environment: dev
     concurrency:
       group: deploy-dev-console-v2
@@ -1230,6 +1231,13 @@ jobs:
             [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
           for attempt in 1 2 3; do npm ci --prefix tooling/apps/deploy --ignore-scripts --no-audit --no-fund && break
             [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
+      - name: Clean up stale DEV dispatcher fixtures
+        env:
+          DEV_FIXTURE_TIMEOUT_MINUTES: *dev-console-v2-timeout-minutes
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+        run: node scripts/deploy/console-v2-dev.mjs cleanup-dev-fixtures
       - &console-v2-build
         name: Build Console V2 in live mode
         env:

@@ -15,7 +15,8 @@ import devHealth from './dev-health.cjs';
 import { isDevDispatcherWorkflow, isSweepPassword, sweepEmail, sweepFixtureKeys } from './dev-journey-accounts.cjs';
 import { ensureTenantRole } from './dev-sweep-role.cjs';
 import {
-  FixtureError, isStagingDeployRef, mask, request, requireFixture, verifyFixtureSession, withDevFixture,
+  FixtureError, devConsoleFixture, isStagingDeployRef, mask, request, requireFixture, sweepDevFixtures,
+  verifyFixtureSession, withDevFixture,
 } from './dev-synthetic-fixture.cjs';
 
 const env = process.env;
@@ -706,6 +707,15 @@ export function verifyServedRoutes(origin, entryPath, entryBytes, wait = delay) 
   }, wait, { quiet: true, retryable: error => error instanceof ServedEntryNotReady });
 }
 
+export async function cleanupDevFixtures(environment) {
+  return checkDispatcherStage('stale fixture cleanup', async () => {
+    requireValue(isDevDispatcherWorkflow(environment)
+      && normalizeTrustedOrigin(environment.VITE_SUPABASE_URL) ===
+        preview.buildSupabaseProjectUrl(environment.SUPABASE_PROJECT_REF), dispatcherError);
+    await sweepDevFixtures(environment, devConsoleFixture, dispatcherFixtureExit);
+  }, undefined, dispatcherError);
+}
+
 async function readout() {
   const origin = targetOrigin();
   await verifyCommitMarker(origin, `${deploymentLabel} initial commit marker`, true);
@@ -874,13 +884,14 @@ const commands = {
   build: prepare,
   bundle: () => workerCommand(['versions', 'upload', '--dry-run'], 'Wrangler could not bundle Console V2.'),
   deploy,
+  'cleanup-dev-fixtures': () => cleanupDevFixtures(env),
   readout,
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const command = process.argv[2];
   try {
-    requireValue(Object.hasOwn(commands, command), 'Expected build, bundle, deploy, or readout.');
+    requireValue(Object.hasOwn(commands, command), 'Expected build, bundle, deploy, cleanup-dev-fixtures, or readout.');
     await commands[command]();
   } catch (error) {
     // Provider and browser errors can contain private origins or request data.

@@ -6,13 +6,13 @@ const { join } = require('node:path');
 jest.mock('pg', () => ({ Client: jest.fn() }));
 
 const { Client } = require('pg');
-const { withDevFixture } = require('../../../scripts/deploy/dev-synthetic-fixture.cjs');
+const { devLabelFixture, sweepDevFixtures, withDevFixture } = require('../../../scripts/deploy/dev-synthetic-fixture.cjs');
 const { EXIT, main: runLabelProbe } = require('../../../scripts/deploy/dev-label-render-probe.cjs');
 
 const projectRef = 'a'.repeat(20);
 const env = {
   GITHUB_ACTIONS: 'true', DEPLOY_ENV: 'dev', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: 'b'.repeat(40),
-  GITHUB_STEP_SUMMARY: 'summary', SUPABASE_PROJECT_REF: projectRef,
+  DEV_FIXTURE_TIMEOUT_MINUTES: '3', GITHUB_STEP_SUMMARY: 'summary', SUPABASE_PROJECT_REF: projectRef,
   SUPABASE_ACCESS_TOKEN: randomUUID(), SUPABASE_DB_PASSWORD: randomUUID(),
 };
 const token = claims => ['synthetic', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'synthetic'].join('.');
@@ -20,13 +20,13 @@ const adminUsersPath = '/auth/v1/admin/users';
 
 const poolerHost = ['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.');
 
-function provider({ loseCreate = false, failDelete = false, host = poolerHost } = {}) {
+function provider({ loseCreate = false, failDelete = false, host = poolerHost, target = 'dev' } = {}) {
   const userId = randomUUID();
   let user;
   let tenantCreated = false;
   let authDeleted = false;
   const db = {
-    connect: jest.fn().mockResolvedValue(undefined), end: jest.fn(), on: jest.fn(),
+    connect: jest.fn().mockResolvedValue(undefined), end: jest.fn().mockResolvedValue(undefined), on: jest.fn(),
     query: jest.fn(async (sql) => {
       if (sql.startsWith('INSERT INTO public.organizations')) tenantCreated = true;
       if (sql.includes('FOR UPDATE')) return { rowCount: tenantCreated ? 1 : 0 };
@@ -39,7 +39,7 @@ function provider({ loseCreate = false, failDelete = false, host = poolerHost } 
   const fetch = jest.spyOn(global, 'fetch').mockImplementation(async (url, request) => {
     const path = new URL(url).pathname;
     if (path.endsWith('/secrets')) return Response.json([
-      { name: 'EDGE_ENVIRONMENT', value: createHash('sha256').update('stg').digest('hex') },
+      { name: 'EDGE_ENVIRONMENT', value: createHash('sha256').update(target).digest('hex') },
     ]);
     if (path.endsWith('/api-keys')) return Response.json(['anon', 'service_role'].map(role =>
       ({ name: role, api_key: token({ role, ref: projectRef }) })));
@@ -72,13 +72,15 @@ afterEach(() => {
   Client.mockReset();
 });
 
+function poolerResponse(fetch, response) {
+  const request = fetch.getMockImplementation();
+  fetch.mockImplementation((url, options) => new URL(url).pathname.endsWith('/config/database/pooler')
+    ? Promise.resolve(response) : request(url, options));
+}
+
 const databaseStageFailures = [
-  ['pooler-api', ({ fetch }) => fetch.mockResolvedValueOnce(Response.json(['anon', 'service_role'].map(role =>
-    ({ name: role, api_key: token({ role, ref: projectRef }) }))))
-    .mockResolvedValueOnce(new Response(null, { status: 403 }))],
-  ['pooler-config', ({ fetch }) => fetch.mockResolvedValueOnce(Response.json(['anon', 'service_role'].map(role =>
-    ({ name: role, api_key: token({ role, ref: projectRef }) }))))
-    .mockResolvedValueOnce(Response.json([]))],
+  ['pooler-api', ({ fetch }) => poolerResponse(fetch, new Response(null, { status: 403 }))],
+  ['pooler-config', ({ fetch }) => poolerResponse(fetch, Response.json([]))],
   ['pooler-connect', ({ db }) => db.connect.mockRejectedValueOnce(new Error(randomUUID()))],
 ];
 
@@ -199,7 +201,7 @@ test('reports fixed failure codes when the Auth account is still present after c
 });
 
 test('only an opted-in caller can use the synthetic fixture on a bound staging release candidate', async () => {
-  const { fetch, options } = provider();
+  const { db, fetch, options } = provider({ target: 'stg' });
   const staging = {
     ...env,
     DEPLOY_ENV: 'stg',
@@ -226,4 +228,197 @@ test('only an opted-in caller can use the synthetic fixture on a bound staging r
   expect(new URL(fetch.mock.calls[0][0]).pathname).toMatch(/\/secrets$/);
   expect(receipt).toMatchObject({ cleanupErrors: [], cleaned: true });
   expect(use).toHaveBeenCalledTimes(1);
+  expect(db.query).not.toHaveBeenCalledWith(expect.stringContaining('WITH fixture_orgs'), expect.any(Array));
+});
+
+const now = Date.parse('2026-01-01T00:00:00Z');
+
+function markedFixture(prefix, marker, orgAge, accountAge = orgAge) {
+  const tag = prefix + '-' + randomUUID();
+  const email = tag + '@example.invalid';
+  return {
+    tag,
+    tenant: orgAge === null ? null : {
+      id: randomUUID(), slug: tag, name: tag, createdAt: now - orgAge * 60_000,
+      clientId: randomUUID(), shipmentId: randomUUID(),
+    },
+    account: accountAge === null ? null : {
+      id: randomUUID(), email, metadata: { [marker]: tag }, createdAt: now - accountAge * 60_000,
+    },
+  };
+}
+
+function sweepProvider(fixtures, { unexpectedRows = false } = {}) {
+  const context = provider();
+  const { db, fetch } = context;
+  const query = db.query.getMockImplementation();
+  const request = fetch.getMockImplementation();
+  const removedTenants = [];
+  const removedAccounts = [];
+  const selected = [];
+  db.query.mockImplementation((sql, params) => {
+    if (sql.startsWith('WITH fixture_orgs')) {
+      expect(sql).toContain('FROM public.organizations WHERE slug ~ $2');
+      expect(sql).toContain('raw_app_meta_data->>$1::text AS tag, created_at FROM auth.users WHERE email ~ $5');
+      expect(sql).toContain('statement_timestamp() - make_interval(mins => $3::integer)');
+      expect(sql).toContain('FULL JOIN fixture_accounts a ON a.email = o.slug || $4::text');
+      expect(sql).toContain('o.name = o.slug AND o.created_at < cutoff');
+      expect(sql).toContain("a.tag = split_part(a.email, '@', 1) AND a.created_at < cutoff");
+      const [marker, tagPattern, minutes, domain, emailPattern] = params;
+      const cutoff = now - minutes * 60_000;
+      const rows = fixtures.flatMap(({ tag, tenant, account }) => {
+        const org = tenant && new RegExp(tagPattern).test(tenant.slug) ? tenant : null;
+        const auth = account && new RegExp(emailPattern).test(account.email) ? account : null;
+        if ((!org && !auth) || (org && (org.name !== tag || org.createdAt >= cutoff))
+          || (auth && (auth.email !== tag + domain || auth.metadata[marker] !== tag || auth.createdAt >= cutoff))) return [];
+        selected.push(tag);
+        return [{ tag, organizationId: org?.id, userId: auth?.id, cutoff: new Date(cutoff).toISOString() }];
+      });
+      return { rows };
+    }
+    if (sql.startsWith('SELECT c.id AS "clientId"')) {
+      expect(sql).toContain('o.slug = $2 AND o.name = $2 AND o.created_at < $3::timestamptz');
+      expect(sql).toContain('FOR UPDATE OF o');
+      const { tenant } = fixtures.find(({ tenant }) => tenant?.id === params[0]);
+      return { rows: unexpectedRows ? [] : [{ clientId: tenant.clientId, shipmentId: tenant.shipmentId }] };
+    }
+    if (sql.startsWith('DELETE FROM public.organizations') && fixtures.some(({ tenant }) => tenant?.id === params[0])) {
+      removedTenants.push(params[0]);
+    }
+    if (sql.startsWith('SELECT 1 FROM auth.users a WHERE')) {
+      expect(sql).toContain('a.raw_app_meta_data->>$3::text = $4 AND a.created_at < $5::timestamptz');
+      expect(sql).toContain('NOT EXISTS (SELECT 1 FROM public.users WHERE id = a.id OR email = a.email)');
+      const [id, email, marker, tag, cutoff] = params;
+      const { account, tenant } = fixtures.find(({ account }) => account?.id === id);
+      return { rowCount: Number(account.email === email && account.metadata[marker] === tag
+        && account.createdAt < Date.parse(cutoff) && (!tenant || removedTenants.includes(tenant.id))) };
+    }
+    if (sql === 'SELECT 1 FROM auth.users WHERE id = $1') {
+      return { rowCount: removedAccounts.includes(params[0]) ? 0 : 1 };
+    }
+    if (sql.includes('FROM public.provision_rbac_roles_from_templates_v1')) {
+      return { rowCount: 1 };
+    }
+    return query(sql, params);
+  });
+  fetch.mockImplementation((url, options) => {
+    const path = new URL(url).pathname;
+    const id = path.split('/').at(-1);
+    if (options.method === 'DELETE' && fixtures.some(({ account }) => account?.id === id)) {
+      removedAccounts.push(id);
+      return new Response(null, { status: 204 });
+    }
+    if (path.endsWith('/functions/v1/label-renderer')) {
+      return Response.json({ ok: true, pdf_base64: Buffer.from('%PDF-1.7').toString('base64') });
+    }
+    return request(url, options);
+  });
+  return { ...context, selected, removedTenants, removedAccounts };
+}
+
+test('the label probe sweeps only expired marker-matched fixtures before creating a new account', async () => {
+  const fixture = (...ages) => markedFixture('dev-label-probe', 'dev_label_probe', ...ages);
+  const stale = fixture(4);
+  const authOnly = fixture(null, 4);
+  const tenantOnly = fixture(4, null);
+  const fresh = fixture(2);
+  const atCutoff = fixture(3);
+  const freshTenant = fixture(2, 4);
+  const freshAccount = fixture(4, 2);
+  const noAuthMarker = fixture(4);
+  noAuthMarker.account.metadata = { dev_design_sweep: 'dispatcher' };
+  const differentTag = fixture(4);
+  differentTag.account.metadata.dev_label_probe = stale.tag;
+  const noTenantMarker = fixture(4);
+  noTenantMarker.tenant.name = 'Regular tenant';
+  const wrongPrefix = markedFixture('regular-tenant', 'dev_label_probe', 4);
+  const wrongDomain = fixture(null, 4);
+  wrongDomain.account.email = wrongDomain.tag + '@example-invalid';
+  const persistentSweep = markedFixture('dev-design-sweep', 'dev_design_sweep', 1000);
+  const { db, fetch, mask, selected, removedTenants, removedAccounts } = sweepProvider([
+    stale, authOnly, tenantOnly, fresh, atCutoff, freshTenant, freshAccount, noAuthMarker,
+    differentTag, noTenantMarker, wrongPrefix, wrongDomain, persistentSweep,
+  ]);
+  const dir = mkdtempSync(join(tmpdir(), 'label-probe-sweep-'));
+  try {
+    await expect(runLabelProbe({ ...env, GITHUB_STEP_SUMMARY: join(dir, 'summary') })).resolves.toBe(0);
+    expect(selected).toEqual([stale.tag, authOnly.tag, tenantOnly.tag]);
+    expect(removedTenants).toEqual([stale.tenant.id, tenantOnly.tenant.id]);
+    expect(removedAccounts).toEqual([stale.account.id, authOnly.account.id]);
+    const beforeCreate = fetch.mock.calls.findIndex(([url, req]) =>
+      new URL(url).pathname === adminUsersPath && req.method === 'POST');
+    const createTime = fetch.mock.invocationCallOrder[beforeCreate];
+    const staleDeletes = db.query.mock.calls.filter(([sql], index) =>
+      sql.startsWith('DELETE FROM public.') && db.query.mock.invocationCallOrder[index] < createTime);
+    const tables = staleDeletes.map(([sql]) => sql.split(' ')[2]);
+    expect(tables.slice(0, 4)).toEqual([
+      'public.label_design_drafts', 'public.shipment_boxes', 'public.shipments', 'public.users',
+    ]);
+    expect(tables.at(-1)).toBe('public.organizations');
+    const staleAccountDelete = fetch.mock.calls.findIndex(([url]) => new URL(url).pathname.endsWith(stale.account.id));
+    const staleTenantDelete = db.query.mock.calls.findIndex(([sql, params]) =>
+      sql.startsWith('DELETE FROM public.organizations') && params[0] === stale.tenant.id);
+    expect(db.query.mock.invocationCallOrder[staleTenantDelete]).toBeLessThan(fetch.mock.invocationCallOrder[staleAccountDelete]);
+    expect(staleAccountDelete).toBeLessThan(beforeCreate);
+    expect(mask.mock.calls.filter(([line]) => line.startsWith('DEV_FIXTURE_SWEEP')))
+      .toEqual([['DEV_FIXTURE_SWEEP tenants=2 accounts=2']]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Console V2 cleans up its former temporary dispatcher and applies its own job timeout', async () => {
+  const { cleanupDevFixtures } = await import('../../../scripts/deploy/console-v2-dev.mjs');
+  const stale = markedFixture('dev-console-v2-probe', 'dev_console_v2_probe', 21);
+  const inFlight = markedFixture('dev-console-v2-probe', 'dev_console_v2_probe', 19);
+  const label = markedFixture('dev-label-probe', 'dev_label_probe', 21);
+  const { db, fetch, selected, removedTenants, removedAccounts } = sweepProvider([stale, inFlight, label]);
+  await cleanupDevFixtures({
+    ...env,
+    DEV_FIXTURE_TIMEOUT_MINUTES: '20',
+    RUNNER_ENVIRONMENT: 'github-hosted',
+    GITHUB_REPOSITORY: 'MasarX/masarx-platform',
+    GITHUB_EVENT_NAME: 'push',
+    VITE_SUPABASE_URL: 'https://' + projectRef + '.supabase.co',
+  });
+  expect(selected).toEqual([stale.tag]);
+  expect(removedTenants).toEqual([stale.tenant.id]);
+  expect(removedAccounts).toEqual([stale.account.id]);
+  expect(db.query).not.toHaveBeenCalledWith(expect.stringContaining('DELETE FROM public.label_design_drafts'), expect.any(Array));
+  expect(fetch.mock.calls.every(([, req]) => req.method !== 'POST')).toBe(true);
+  expect(db.end).toHaveBeenCalledTimes(1);
+});
+
+test('unexpected tenant rows stop the sweep before either the tenant or its Auth account is deleted', async () => {
+  const stale = markedFixture('dev-label-probe', 'dev_label_probe', 4);
+  const { db, fetch, removedTenants, removedAccounts } = sweepProvider([stale], { unexpectedRows: true });
+  await expect(sweepDevFixtures(env, devLabelFixture, EXIT)).rejects.toMatchObject({ code: EXIT.cleanupDatabase });
+  expect(db.query).toHaveBeenCalledWith('ROLLBACK');
+  expect(db.query).not.toHaveBeenCalledWith(expect.stringContaining('DELETE FROM public.'), expect.any(Array));
+  expect(fetch.mock.calls.some(([, req]) => req.method === 'DELETE')).toBe(false);
+  expect(removedTenants).toEqual([]);
+  expect(removedAccounts).toEqual([]);
+});
+
+test.each([
+  { DEPLOY_ENV: 'stg' },
+  { DEPLOY_ENV: 'prod' },
+  { DEPLOY_TARGET_ENV: 'prod' },
+  { GITHUB_REF: 'refs/heads/topic' },
+  { DEV_FIXTURE_TIMEOUT_MINUTES: undefined },
+  { DEV_FIXTURE_TIMEOUT_MINUTES: '0' },
+])('rejects invalid DEV sweep configuration %j before provider access', async overrides => {
+  const { fetch } = provider();
+  await expect(sweepDevFixtures({ ...env, ...overrides }, devLabelFixture, EXIT))
+    .rejects.toMatchObject({ code: EXIT.configuration });
+  expect(fetch).not.toHaveBeenCalled();
+  expect(Client).not.toHaveBeenCalled();
+});
+
+test('refuses to open a database if the resolved project independently identifies as production', async () => {
+  const { fetch } = provider({ target: 'prod' });
+  await expect(sweepDevFixtures(env, devLabelFixture, EXIT)).rejects.toMatchObject({ code: EXIT.configuration });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(new URL(fetch.mock.calls[0][0]).pathname).toMatch(/\/secrets$/);
+  expect(Client).not.toHaveBeenCalled();
 });
