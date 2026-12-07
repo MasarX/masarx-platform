@@ -532,9 +532,11 @@ describe('BasketsModule', () => {
         expect.objectContaining({ dryRun: false }),
       ),
     );
-    expect(await within(modal).findByTestId('basket-policy-readback')).toHaveTextContent(
-      'srl_basket_policy_baskets_write',
-    );
+    await waitFor(() => {
+      expect(within(modal).getByTestId('basket-policy-readback')).toHaveTextContent(
+        'sv_basket_policy_baskets_write',
+      );
+    });
   });
 
   it('keeps basket policy requests disabled without baskets.write even with settings.write', async () => {
