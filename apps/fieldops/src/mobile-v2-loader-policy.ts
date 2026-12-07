@@ -1,6 +1,6 @@
 // Mobile V2 Loader policy parser — defensively reads the
-// mobile_loader_policy payload returned by
-// resolve_settings_row_from_policy_context_v1('mobile_loader_policy', ctx).value
+// mobile_loader_policy value returned by
+// api.resolve_mobile_loader_policy_v1(p_context)
 // and exposes typed scan modes + per-hub enabled action catalog. Per
 // AGENTS.md Mobile Field Ops Policy Contract: "Loader scan actions are
 // row-driven through mobile_loader_policy: per-hub enabledActions (subset
