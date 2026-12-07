@@ -1310,7 +1310,7 @@
 .card--raise { box-shadow: var(--shadow-soft); }
 
 .label-designer-studio {
-  background: color-mix(in oklab, var(--paper) 84%, var(--panel) 16%);
+  background: color-mix(in oklab, var(--paper) 84%, var(--paper-2) 16%);
   border: 1px solid var(--line);
   border-radius: var(--r-2);
   margin-top: 12px;

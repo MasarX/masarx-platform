@@ -2712,7 +2712,7 @@ function FuelGauge({ value }: { value: number }) {
           flex: 1,
           height: '6px',
           borderRadius: '3px',
-          background: 'var(--bg-2, #e7e9ee)',
+          background: 'var(--paper-3)',
           overflow: 'hidden',
         }}
       >
