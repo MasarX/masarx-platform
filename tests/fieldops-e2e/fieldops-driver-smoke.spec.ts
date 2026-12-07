@@ -2198,10 +2198,12 @@ test.describe('Arabic COD closeout', () => {
         && response.request().postDataJSON()?.p_context?.route_run_id === routeRunId;
       const cashRead = routeRead(cashDropReadRpc);
       const reconRead = routeRead(reconciliationReadRpc);
+      const menu = page.getByRole('button', { name: shell.openMenu, exact: true });
+      const appBar = page.getByRole('heading').filter({ has: menu });
       const open = async (title: string) => {
-        await page.getByRole('button', { name: shell.openMenu, exact: true }).click();
+        await menu.click();
         await page.getByRole('link', { name: title, exact: true }).click();
-        await expect(page.getByText(title, { exact: true })).toBeVisible();
+        await expect(appBar.getByText(title, { exact: true })).toBeVisible();
       };
       const decisions = `FROM public.decision_log WHERE organization_id = $1
         AND decision_inputs->>'route_run_id' = $2 AND decision_inputs->>'actor_user_id' = $3
