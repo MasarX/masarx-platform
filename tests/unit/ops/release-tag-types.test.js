@@ -90,7 +90,7 @@ test('routes the attested candidate archive separately from version publication'
   });
   expect(qualification.steps[0].with.name).toBe(landing[retained].with.name);
   expect(publish.if).toBe("needs.verify.outputs.kind == 'version'");
-  expect(publish.steps[1].with).toEqual({
+  expect(publish.steps.find(step => step.uses?.startsWith('actions/download-artifact@')).with).toEqual({
     'github-token': '${{ github.token }}',
     'run-id': '${{ steps.candidate.outputs.run }}',
     name: 'landing-candidate-${{ steps.candidate.outputs.attempt }}',
