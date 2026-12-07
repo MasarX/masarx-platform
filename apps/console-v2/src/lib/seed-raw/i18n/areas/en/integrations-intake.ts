@@ -210,6 +210,21 @@ const messages = {
       workflowRunStatus: 'workflow status',
       status: 'status',
     },
+    workspaceToolbar: {
+      workspace: 'External Intake workspace',
+      groupAria: '{group} intake actions',
+      openActionAria: 'Open {action}',
+      groups: {
+        setup: 'Setup',
+        test: 'Test',
+        review: 'Review',
+      },
+      actions: {
+        inboxFailuresReplay: 'Inbox failures & replay',
+        apiRequestsReplay: 'API requests & replay',
+        apiAuthFailures: 'API auth failures',
+      },
+    },
   },
 };
 

@@ -234,6 +234,20 @@ const messages: CatalogShape<typeof English> = {
         aria: 'مشغّلات جداول سير العمل (cron)',
       },
     },
+    contextDrawer: {
+      title: 'سياق تشغيل سير العمل',
+      waitingForSavedResult: 'بانتظار النتيجة المحفوظة',
+      needsReview: 'يحتاج إلى مراجعة',
+      recorded: 'مسجّل',
+      awaitingSavedData: 'بانتظار البيانات المحفوظة',
+      relatedActivity: 'النشاط المرتبط',
+      activityRecorded: 'تم تسجيل النشاط',
+      relatedRecordRecorded: 'السجل المرتبط: مسجّل',
+      noRelatedActivityTitle: 'لا يوجد نشاط مرتبط بعد',
+      noRelatedActivityHint: 'تشغيل سير العمل ظاهر، ولكن لم يُحفظ أي نشاط مرتبط بعد.',
+      openActivityHistory: 'فتح سجل النشاط',
+      openWorkflowModule: 'فتح وحدة سير العمل',
+    },
   },
 };
 

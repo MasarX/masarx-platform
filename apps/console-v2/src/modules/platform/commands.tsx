@@ -3,15 +3,46 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 import { Chip } from '@/components/Chip';
-import { Dot } from '@/components/Dot';
 import { Icon } from '@/components/Icon';
 import { CapabilityLock } from '@/components/CapabilityLock';
 import { PageHeader } from '@/components/PageHeader';
 import { StateView } from '@/components/StateView';
 import { useCapability } from '@/lib/identity';
 import * as api from '@/lib/api';
-import { CAP, formatCapabilityRequirement } from '@/lib/capabilities';
+import { CAP } from '@/lib/capabilities';
+import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
 import { normalizeConsoleHref } from '@/lib/legacy-hash-navigation';
+
+const FALLBACK_SECTION = 'Other';
+
+const SECTION_KEY_BY_SLUG: Record<string, string> = {
+  shipments: 'platformCommands.sections.shipments',
+  route_plans: 'platformCommands.sections.routePlans',
+  routes: 'platformCommands.sections.routes',
+  pickups: 'platformCommands.sections.pickups',
+  exceptions: 'platformCommands.sections.exceptions',
+  labels: 'platformCommands.sections.labels',
+  warehouse: 'platformCommands.sections.warehouse',
+  platform: 'platformCommands.sections.platform',
+  tasks: 'platformCommands.sections.tasks',
+  mobile: 'platformCommands.sections.mobile',
+  external_intake: 'platformCommands.sections.externalIntake',
+  integrations: 'platformCommands.sections.integrations',
+  workflows: 'platformCommands.sections.workflows',
+  fleet: 'platformCommands.sections.fleet',
+  network: 'platformCommands.sections.network',
+  billing: 'platformCommands.sections.billing',
+  catalog: 'platformCommands.sections.catalog',
+  marketplace: 'platformCommands.sections.marketplace',
+  other: 'platformCommands.otherSection',
+};
+
+function commandSectionLabel(section: string, t: Translate): ReactNode {
+  if (!section) return t('platformCommands.otherSection');
+  const slug = section.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  const key = SECTION_KEY_BY_SLUG[slug];
+  return key ? t(key) : <bdi>{section}</bdi>;
+}
 
 interface CommandDef {
   key: string;
@@ -51,6 +82,7 @@ function commandOwnerHref(cmd: CommandDef): string | undefined {
 }
 
 export function CommandsModule() {
+  const { t, fmtNumber } = useI18n();
   const canRead = useCapability(CAP.AUDIT_LOG_READ);
 
   const cmds = useMemo<CommandDef[]>(
@@ -60,7 +92,7 @@ export function CommandsModule() {
 
   const sections = useMemo<string[]>(() => {
     const set = new Set<string>();
-    cmds.forEach((c) => set.add(c.section || 'Other'));
+    cmds.forEach((c) => set.add(c.section || FALLBACK_SECTION));
     return Array.from(set);
   }, [cmds]);
 
@@ -70,7 +102,7 @@ export function CommandsModule() {
   const filtered = useMemo(() => {
     const q = search.toLowerCase();
     return cmds.filter((c) => {
-      if (activeSection && c.section !== activeSection) return false;
+      if (activeSection && (c.section || FALLBACK_SECTION) !== activeSection) return false;
       if (!q) return true;
       return (
         c.label.toLowerCase().includes(q) ||
@@ -80,20 +112,20 @@ export function CommandsModule() {
     });
   }, [cmds, search, activeSection]);
 
+  const headerPills = [
+    <span key="reg" className="chip chip--xs">
+      {t('platformCommands.governedCatalog')}
+    </span>,
+  ] as ReactNode[];
+
   if (!canRead) {
     return (
       <div className="page">
-        <PageHeader
-          moduleKey="commands"
-          eyebrow="Platform"
-          titleAccent="Commands"
-          titlePlain="— catalog"
-          pills={[<span key="reg" className="chip chip--xs">Governed command catalog</span>] as ReactNode[]}
-        />
+        <PageHeader moduleKey="commands" pills={headerPills} />
         <StateView
           kind="denied"
           capability={CAP.AUDIT_LOG_READ}
-          hint="You do not have permission to view the commands catalog."
+          hint={t('platformCommands.permissionDenied')}
         />
       </div>
     );
@@ -101,13 +133,7 @@ export function CommandsModule() {
 
   return (
     <div className="page">
-      <PageHeader
-        moduleKey="commands"
-        eyebrow="Platform"
-        titleAccent="Commands"
-        titlePlain="— catalog"
-        pills={[<span key="reg" className="chip chip--xs">Governed command catalog</span>] as ReactNode[]}
-      />
+      <PageHeader moduleKey="commands" pills={headerPills} />
 
       <div className="dt-toolbar">
         <div className="dt-tb-search">
@@ -116,7 +142,8 @@ export function CommandsModule() {
           </span>
           <input
             type="text"
-            placeholder="Search commands…"
+            placeholder={t('platformCommands.searchPlaceholder')}
+            aria-label={t('platformCommands.searchPlaceholder')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             data-testid="commands-search"
@@ -128,7 +155,7 @@ export function CommandsModule() {
           className={`dt-tb-view-tab ${activeSection === null ? 'is-active' : ''}`}
           onClick={() => setActiveSection(null)}
         >
-          All
+          {t('common.all')}
         </button>
         {sections.map((s) => (
           <button
@@ -138,16 +165,19 @@ export function CommandsModule() {
             onClick={() => setActiveSection(s)}
             data-testid={`commands-section-${s}`}
           >
-            {s}
+            {commandSectionLabel(s, t)}
           </button>
         ))}
         <span className="dt-tb-count mono">
-          {filtered.length}/{cmds.length}
+          {fill(t('platformCommands.countOfTotal'), {
+            filtered: fmtNumber(filtered.length),
+            total: fmtNumber(cmds.length),
+          })}
         </span>
       </div>
 
       {filtered.length === 0 ? (
-        <StateView kind="empty" hint="No commands match your filter." />
+        <StateView kind="empty" hint={t('platformCommands.emptyFilterHint')} />
       ) : (
         <div
           style={{
@@ -169,38 +199,52 @@ export function CommandsModule() {
 }
 
 function CommandCard({ cmd }: { cmd: CommandDef }) {
+  const { t } = useI18n();
   const allowed = useCapability(cmd.capability);
   const ownerHref = commandOwnerHref(cmd);
+  const target = commandTarget(cmd);
   return (
-    <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }} data-testid={`command-card-${cmd.key}`}>
+    <div
+      className="card"
+      style={{ display: 'flex', flexDirection: 'column', gap: '4px', textAlign: 'start' }}
+      data-testid={`command-card-${cmd.key}`}
+    >
       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-        <span style={{ fontWeight: 600 }}>{cmd.label}</span>
+        <bdi style={{ fontWeight: 600 }}>{cmd.label}</bdi>
         <div style={{ flex: 1 }} />
-        <Chip label={commandExecutionKind(cmd) === 'module' ? 'Module action' : 'Automated action'} kind="info" size="xs" />
+        <Chip
+          label={
+            commandExecutionKind(cmd) === 'module'
+              ? t('platformCommands.moduleAction')
+              : t('platformCommands.automatedAction')
+          }
+          kind="info"
+          size="xs"
+        />
       </div>
-      <div className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
+      <bdi className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)', textAlign: 'start' }}>
         {cmd.key}
-      </div>
-      {commandTarget(cmd) ? (
+      </bdi>
+      {target ? (
         <div
           className="mono"
           style={{ fontSize: '10.5px', color: 'var(--ink-2)', display: 'flex', gap: '6px', flexWrap: 'wrap' }}
         >
-          <span>{commandExecutionKind(cmd)}</span>
-          <span>{`target: ${commandTarget(cmd)}`}</span>
+          <bdi>{commandExecutionKind(cmd)}</bdi>
+          <span>{fillNodes(t('platformCommands.target'), { target: <bdi>{target}</bdi> })}</span>
         </div>
       ) : null}
       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px' }}>
         {cmd.capability ? (
           allowed ? (
-            <Chip label="granted" kind="good" size="xs" />
+            <Chip label={t('platformCommands.granted')} kind="good" size="xs" />
           ) : (
             <CapabilityLock capability={cmd.capability} />
           )
         ) : (
-          <Chip label="no capability" size="xs" />
+          <Chip label={t('platformCommands.noCapability')} size="xs" />
         )}
-        <Chip label="owner workflow" kind={ownerHref ? 'info' : 'warn'} size="xs" />
+        <Chip label={t('platformCommands.ownerWorkflow')} kind={ownerHref ? 'info' : 'warn'} size="xs" />
         <div style={{ flex: 1 }} />
         {ownerHref ? (
           <a
@@ -210,17 +254,17 @@ function CommandCard({ cmd }: { cmd: CommandDef }) {
             style={{ textDecoration: 'none' }}
           >
             <Icon name="external" size={12} />
-            <span>Open owner</span>
+            <span>{t('platformCommands.openOwner')}</span>
           </a>
         ) : (
           <button
             type="button"
             className="btn btn--ghost btn--sm"
             disabled
-            title="This command needs a selected record in its owning module."
+            title={t('platformCommands.ownerRequiresSelection')}
           >
             <Icon name="external" size={12} />
-            <span>Open owner</span>
+            <span>{t('platformCommands.openOwner')}</span>
           </button>
         )}
       </div>
