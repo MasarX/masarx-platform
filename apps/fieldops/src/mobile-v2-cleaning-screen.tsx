@@ -345,7 +345,7 @@ export function MobileV2CleaningScreen(
                     disabled={busy}
                     onPress={() => setCameraOpen(false)}
                   >
-                    {strings.cancel}
+                    {strings.confirm.cancelButton}
                   </FxButton>
                   {busy ? <ActivityIndicator color={theme.accent} /> : null}
                 </FxRow>

@@ -694,7 +694,7 @@ describe("MobileV2CleaningScreen localization (#302)", () => {
       });
       const cameraJoined = collectVisibleAndAccessibleText().join(" ");
       expect(cameraJoined).toContain(copy.captureEvidence);
-      expect(cameraJoined).toContain(strings.cancel);
+      expect(cameraJoined).toContain(strings.confirm.cancelButton);
 
       if (assertNoLatin) {
         expect(untranslatedLatin()).toEqual([]);
