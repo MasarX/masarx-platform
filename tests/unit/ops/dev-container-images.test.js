@@ -508,3 +508,38 @@ test('the historical migration replay prefix matches the reviewed file bytes', a
   expect(prefix.at(-1).version).toBe(baseline.revision);
   expect(sha256(JSON.stringify(prefix))).toBe(baseline.inventory_sha256);
 });
+
+test('real pending migrations from the baseline pass screening and route receipt-guarded advances to preflight', async () => {
+  const { inspectPendingMigrations } = require('../../../scripts/deploy/check-pending-migrations.cjs');
+  const { pendingScreenOutcome } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const baseline = JSON.parse(image('migration-baseline.json'));
+  const approvals = JSON.parse(readFileSync(join(repo, 'config/deploy/destructive-migrations.json'), 'utf8'));
+  const result = inspectPendingMigrations(join(repo, 'supabase/migrations'), baseline.revision, approvals);
+  expect(result.risks).toEqual([]);
+  expect(pendingScreenOutcome({ plan: 'bootstrap', previous: baseline.revision, ...result })).toBe('allow');
+  expect(pendingScreenOutcome({ plan: 'advance', previous: baseline.revision, ...result }))
+    .toBe(result.receiptGuardPending ? 'verify-receipt' : 'allow');
+  expect(() => pendingScreenOutcome({
+    plan: 'bootstrap', previous: baseline.revision, risks: ['unapproved'], receiptGuardPending: false,
+  })).toThrow(/Pending migration screen refused/);
+  expect(() => pendingScreenOutcome({
+    plan: 'advance', previous: baseline.revision, risks: ['unapproved'], receiptGuardPending: true,
+  })).toThrow(/Pending migration screen refused/);
+  expect(pendingScreenOutcome({
+    plan: 'bootstrap', previous: baseline.revision, risks: [], receiptGuardPending: true,
+  })).toBe('allow');
+  expect(pendingScreenOutcome({
+    plan: 'advance', previous: '20261114121000', risks: [], receiptGuardPending: true,
+  })).toBe('verify-receipt');
+  expect(pendingScreenOutcome({
+    plan: 'advance', previous: '20261114120959', risks: [], receiptGuardPending: true,
+  })).toBe('allow');
+  expect(pendingScreenOutcome({
+    plan: 'advance', previous: baseline.revision, risks: [], receiptGuardPending: false,
+  })).toBe('allow');
+  expect(image('migrate.Dockerfile')).toContain(
+    'COPY scripts/deploy/dev-executor-plan-diagnostic.sql ./dev-executor-plan-diagnostic.sql',
+  );
+  expect(image('migrate.mjs')).toContain('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;');
+  expect(image('migrate.mjs')).toContain('dev-executor-plan-diagnostic.sql');
+});

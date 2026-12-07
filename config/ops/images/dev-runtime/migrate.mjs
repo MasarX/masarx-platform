@@ -20,6 +20,7 @@ const migrationDir = 'supabase/migrations';
 const connection = 'postgresql://supabase_admin@db:5432/postgres?sslmode=disable';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LOCK = 1849679201;
+const firstReceiptRevision = '20261114121000';
 
 function requireThat(condition, message) {
   if (!condition) throw new Error(message);
@@ -63,6 +64,12 @@ export function migrationPlan({ expected, ledger, history, state, priorRelease, 
   }
   requireThat(isPrefix(ledger, expected), 'Unknown or out-of-order migration history refused');
   return ledger.length === 0 ? 'bootstrap' : expected.length === ledger.length ? 'same' : 'advance';
+}
+
+export function pendingScreenOutcome({ plan, previous, risks, receiptGuardPending }) {
+  requireThat(!risks.length, 'Pending migration screen refused this release');
+  return plan === 'advance' && receiptGuardPending && previous >= firstReceiptRevision
+    ? 'verify-receipt' : 'allow';
 }
 
 export function buckets(raw) {
@@ -164,6 +171,35 @@ function run(command, args, options, signal) {
     child.once('error', reject);
     child.once('exit', code => code === 0 ? resolve() : reject(new Error(`${command} failed (${code})`)));
   });
+}
+
+function runOutput(command, args, options, input, signal) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { ...options, signal, stdio: ['pipe', 'pipe', 'ignore'] });
+    let stdout = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stdin.on('error', () => {});
+    child.once('error', reject);
+    child.once('close', code => code === 0 ? resolve(stdout) : reject(new Error(`${command} failed (${code})`)));
+    child.stdin.end(input);
+  });
+}
+
+async function verifyExecutorReceipt(password, signal) {
+  const output = await runOutput('psql', [
+    '--no-psqlrc', '--no-password', '--quiet', '--no-align', '--tuples-only', '--set=ON_ERROR_STOP=1',
+  ], {
+    env: { PATH: process.env.PATH, PGHOST: 'db', PGPORT: '5432', PGDATABASE: 'postgres',
+      PGUSER: 'supabase_admin', PGPASSWORD: password, PGCONNECT_TIMEOUT: '8' },
+  }, [
+    'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;',
+    '\\i dev-executor-plan-diagnostic.sql',
+    'ROLLBACK;',
+    '\\echo :executor_plan_ok',
+    '',
+  ].join('\n'), signal);
+  requireThat(output.trim() === 't', 'DEV executor receipt preflight refused this release');
 }
 
 async function migrateUpstream(db, password, signal) {
@@ -317,11 +353,12 @@ async function migrate(db, identity, options, env, signal) {
   requireThat(seal(expected.filter(row => row.version <= cutoff)) === baseline.inventory_sha256,
     'Historical replay inventory changed');
   const previous = ledger.at(-1)?.version ?? cutoff;
-  const { risks, receiptGuardPending } = screen.inspectPendingMigrations(migrationDir, previous, approvals);
-  requireThat(!risks.length && !receiptGuardPending, 'Pending migration screen refused this release');
+  const screenResult = screen.inspectPendingMigrations(migrationDir, previous, approvals);
+  const screenOutcome = pendingScreenOutcome({ plan, previous, ...screenResult });
   const policy = buckets(readFileSync('supabase/config.toml', 'utf8'));
   if (plan === 'bootstrap') await requireFresh(db);
   else await verifyServiceLogins(options);
+  if (screenOutcome === 'verify-receipt') await verifyExecutorReceipt(options.password, signal);
 
   signal.throwIfAborted();
   // The lock remains live while child processes run. A failed or interrupted run
