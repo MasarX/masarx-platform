@@ -279,6 +279,8 @@
       "tests/e2e/fieldops-mobile/playwright.config.ts",
       "tests/ui/setup.ts",
       "tests/unit/ops/edge-frozen-lock.test.js",
+      "tooling/delivery/delivery_github.py",
+      "tooling/delivery/refresh_pr_ci.py",
       "tsconfig.base.json",
       "tsconfig.jest.fieldops.json",
       "tsconfig.jest.json",
