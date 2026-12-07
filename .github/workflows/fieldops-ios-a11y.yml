@@ -1,0 +1,56 @@
+name: FieldOps iOS Accessibility Audit
+
+'on':
+  workflow_dispatch:
+  schedule:
+    - cron: '23 4 * * *'
+
+permissions: {}
+
+concurrency:
+  group: fieldops-ios-a11y-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
+
+jobs:
+  ios-a11y-audit:
+    name: FieldOps iOS Simulator Accessibility Audit
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install locked workspace dependencies
+        run: bash scripts/ops/mobile/fieldops-ios-a11y-ci.sh install
+      - name: Prebuild FieldOps iOS Simulator app and XCUITest target
+        run: bash scripts/ops/mobile/fieldops-ios-a11y-ci.sh prebuild
+      - name: Run iOS Simulator XCUITest accessibility audit
+        run: bash scripts/ops/mobile/fieldops-ios-a11y-ci.sh test
+      - name: Upload iOS accessibility diagnostics
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fieldops-ios-a11y-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ci-reports/fieldops-ios-a11y/summary.txt
+            ci-reports/fieldops-ios-a11y/xcodebuild.log
+            ci-reports/fieldops-ios-a11y/native-announcements.log
+          if-no-files-found: warn
+          retention-days: 3
+          include-hidden-files: false

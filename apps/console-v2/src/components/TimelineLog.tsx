@@ -14,6 +14,7 @@
 // rows are missing, an explicit danger placeholder takes the surface so the
 // gap is not silently masked.
 import { useMemo, useState, type ReactNode } from 'react';
+import { fill, useT } from '@/lib/i18n';
 import { useResolveSettings } from '@/lib/queries';
 
 export type TimelineTone = 'good' | 'warn' | 'danger' | 'neutral';
@@ -57,6 +58,7 @@ function fmtTime(d: Date): string {
 }
 
 export function TimelineLog({ events, initiallyExpanded, className, now }: TimelineLogProps) {
+  const t = useT();
   const referenceNow = useMemo(() => (now ? new Date(now) : new Date()), [now]);
 
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(initiallyExpanded ?? []));
@@ -122,7 +124,7 @@ export function TimelineLog({ events, initiallyExpanded, className, now }: Timel
     return (
       <div className={wrapClasses}>
         <div className="primitive-tl__group-label" role="alert">
-          Timeline labels are not configured.
+          {t('componentsRemaining.timelineLog.labelsNotConfigured')}
         </div>
       </div>
     );
@@ -133,9 +135,11 @@ export function TimelineLog({ events, initiallyExpanded, className, now }: Timel
       {bucketOrder.map((bucket) => {
         const items = grouped[bucket];
         if (items.length === 0) return null;
+        const policyLabel = bucketLabels[bucket]!;
+        const displayLabel = t(`componentsRemaining.timelineLog.buckets.${bucket}`, policyLabel);
         return (
           <section key={bucket} className="primitive-tl__group">
-            <header className="primitive-tl__group-label">{bucketLabels[bucket]}</header>
+            <header className="primitive-tl__group-label">{displayLabel}</header>
             {items.map((ev) => {
               const at = new Date(ev.at);
               const tone = ev.tone ?? 'neutral';
@@ -153,7 +157,9 @@ export function TimelineLog({ events, initiallyExpanded, className, now }: Timel
                     <span className={`primitive-tl__bullet primitive-tl__bullet--${tone}`} />
                     <span className="primitive-tl__head">
                       <span className="primitive-tl__time">{fmtTime(at)}</span>
-                      <span className="primitive-tl__type">{ev.type}</span>
+                      <span className="primitive-tl__type">
+                        <bdi>{ev.type}</bdi>
+                      </span>
                       {ev.actor ? <span className="primitive-tl__actor">{ev.actor}</span> : null}
                       {ev.detail ? <span className="primitive-tl__expand">▾</span> : null}
                     </span>
@@ -163,7 +169,9 @@ export function TimelineLog({ events, initiallyExpanded, className, now }: Timel
                     <div
                       id={detailId}
                       role="region"
-                      aria-label={`${ev.type} details`}
+                      aria-label={fill(t('componentsRemaining.timelineLog.eventDetails'), {
+                        type: ev.type,
+                      })}
                       className="primitive-tl__detail"
                     >
                       {ev.detail}
