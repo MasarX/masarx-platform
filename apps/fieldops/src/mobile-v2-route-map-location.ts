@@ -1,4 +1,4 @@
-import { EN_STRINGS, type FieldOpsStrings } from "./i18n";
+import { EN_STRINGS, formatFieldOpsTemplate, type FieldOpsStrings } from "./i18n";
 import { redactDisplayErrorText } from "./mobile-display-error";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { normalizePushToken } from "./mobile-push-policy";
@@ -90,7 +90,6 @@ export function formatMobileV2SaveLocationToast(
   locale?: string,
 ): string {
   if (stop === null) return strings.routeMap.routeLocationSaved;
-  // shortcut: the stop label has no bidi isolation because FieldOps has no isolation helper yet; add one when a second caller needs it.
   const label = formatMobileV2SavedStopLabel(stop, strings, locale);
   return strings.routeMap.locationSavedForStop.replace("{stop}", () => label);
 }
@@ -432,9 +431,11 @@ function formatMobileV2SavedStopLabel(
   strings: FieldOpsStrings,
   locale?: string,
 ): string {
-  return strings.routeMap.savedStop
-    .replace("{seq}", () => formatMobileV2Number(stop.seq, locale))
-    .replace("{name}", () => stop.customer);
+  return formatFieldOpsTemplate(
+    strings.routeMap.savedStop,
+    { seq: formatMobileV2Number(stop.seq, locale), name: stop.customer },
+    locale ?? strings.listFormat.locale,
+  );
 }
 
 export function formatMobileV2MapLocationIdentityLine(
@@ -445,7 +446,11 @@ export function formatMobileV2MapLocationIdentityLine(
 ): string {
   const stop = location.routeStop;
   if (stop) return formatMobileV2SavedStopLabel(stop, strings, locale);
-  return location.routeStopLabel ?? strings.stop.stopSeq.replace("{seq}", () => formatMobileV2Number(fallbackStopSeq, locale));
+  return location.routeStopLabel ?? formatFieldOpsTemplate(
+    strings.stop.stopSeq,
+    { seq: formatMobileV2Number(fallbackStopSeq, locale) },
+    locale ?? strings.listFormat.locale,
+  );
 }
 
 export function formatMobileV2MapLocationCoordinateLine(

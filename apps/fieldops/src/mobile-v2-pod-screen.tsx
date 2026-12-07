@@ -33,7 +33,7 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import Svg, { Path } from "react-native-svg";
 
 import { ContactlessPodQR } from "./components/ContactlessPodQR";
-import { formatFieldOpsList, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsList, formatFieldOpsTemplate, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import {
@@ -288,10 +288,15 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     props.contactlessSigning?.available === true &&
     (activeStep === "sig" || (isFinalStep && !steps.includes("sig")));
   const stepTitle = strings.pod[POD_STEP_TITLE_KEY[activeStep]];
-  const stepSubtitle = strings.pod.stepOf
-    .replace("{step}", () => formatMobileV2Number(safeIndex + 1, props.locale))
-    .replace("{count}", () => formatMobileV2Number(stepCount, props.locale))
-    .replace("{customer}", () => customer);
+  const stepSubtitle = formatFieldOpsTemplate(
+    strings.pod.stepOf,
+    {
+      step: formatMobileV2Number(safeIndex + 1, props.locale),
+      count: formatMobileV2Number(stepCount, props.locale),
+      customer,
+    },
+    props.locale,
+  );
 
   // Fail-flow state (preserved from the prior screen contract).
   const [hasPhoto, setHasPhoto] = React.useState(false);
@@ -1359,9 +1364,11 @@ function PodScanBody(props: {
               <Pressable
                 key={parcel.code}
                 accessibilityRole="button"
-                accessibilityLabel={pod.parcelA11y
-                  .replace("{index}", () => formatMobileV2Number(index + 1, props.locale))
-                  .replace("{code}", () => parcel.code)}
+                accessibilityLabel={formatFieldOpsTemplate(
+                  pod.parcelA11y,
+                  { index: formatMobileV2Number(index + 1, props.locale), code: parcel.code },
+                  props.locale,
+                )}
                 onPress={() => props.onToggleScanCode(parcel.code)}
                 style={{
                   borderWidth: 1,
@@ -1696,7 +1703,7 @@ function PodSigBody(props: {
       </FxCard>
       <FxRow justify="space-between">
         <FxChip theme={t} dense>
-          {props.strings.pod.recipientChip.replace("{name}", () => props.customer)}
+          {formatFieldOpsTemplate(props.strings.pod.recipientChip, { name: props.customer }, props.strings.listFormat.locale)}
         </FxChip>
         <FxButton theme={t} variant="ghost" size="sm" icon="x" onPress={clear} disabled={props.busy}>
           {props.strings.pod.clear}
