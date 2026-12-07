@@ -14,8 +14,9 @@ DECLARE
   v_client_id UUID := gen_random_uuid();
   v_sender_id UUID := gen_random_uuid();
   v_mapping_id UUID := gen_random_uuid();
-  v_source_id UUID := gen_random_uuid();
+  v_bound_source_id UUID := gen_random_uuid();
   v_token TEXT := 'pgtap-intent-' || replace(gen_random_uuid()::text, '-', '');
+  v_bound_token TEXT := 'pgtap-intent-' || gen_random_uuid()::text;
   v_create_payload JSONB := jsonb_build_object(
     'event',
     jsonb_build_object('id', 'intent-test-create', 'type', 'shipment.created')
@@ -122,41 +123,35 @@ BEGIN
     enabled,
     sender_id
   )
-  VALUES (
-    v_source_id,
-    v_org_id,
-    'pgtap-intent-source-' || left(replace(gen_random_uuid()::text, '-', ''), 8),
-    'pgTAP Intent Source',
-    v_provider_type,
-    v_token,
-    v_mapping_id,
-    500,
-    TRUE,
-    v_sender_id
-  );
+  SELECT fixture.id, v_org_id, 'pgtap-intent-source-' || fixture.id::text,
+    'pgTAP Intent Source', v_provider_type, fixture.token, v_mapping_id, 500, TRUE, v_sender_id
+  FROM (VALUES (v_bound_source_id, v_bound_token), (gen_random_uuid(), v_token)) AS fixture(id, token);
 
   PERFORM public.upsert_settings_value_v1(
     'webhook_ingest_policy',
-    'sender',
-    v_sender_id,
+    'source',
+    v_bound_source_id,
     jsonb_build_object(
       'ack', jsonb_build_object(
         'mode', 'synchronous_success',
         'status_code', 200
       ),
-      'workflow', jsonb_build_object('intent', 'shipment_create'),
+      'workflow', jsonb_build_object(
+        'intent', 'shipment_create',
+        'template_name', 'async_provider_dispatch_v1'
+      ),
       'validation', jsonb_build_object(
         'idempotency',
         jsonb_build_object('body_path', 'event.id')
       )
     ),
     1,
-    'pgTAP intent gating create-intent fixture (sender scope)'
+    'pgTAP intent gating create-intent fixture (source scope)'
   );
 
   v_result := public.workflow_intake_webhook(
-    v_token,
-    jsonb_build_object('content-type', 'application/json', 'x-webhook-token', v_token),
+    v_bound_token,
+    jsonb_build_object('content-type', 'application/json', 'x-webhook-token', v_bound_token),
     v_create_payload::text,
     v_create_payload
   );

@@ -5,7 +5,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(30);
+SELECT plan(35);
 
 INSERT INTO public.organizations (id, name, slug)
 VALUES (
@@ -281,6 +281,13 @@ SELECT is(
   'repeated delivery creates no second intake'
 );
 
+SELECT ok(
+  (SELECT NULLIF(ids.tracking_number, '') IS NOT NULL
+          AND run.context->>'planned_tracking_number' = ids.tracking_number
+   FROM _webhook_ids ids JOIN public.workflow_runs run ON run.id = ids.followup_run_id),
+  'bound shipment create returns the tracking number reserved for its follow-up'
+);
+
 SELECT public.progress_workflow_run(entry_run_id, '{}'::jsonb) FROM _webhook_ids;
 SELECT public.progress_workflow_run(entry_run_id, '{}'::jsonb) FROM _webhook_ids;
 SELECT public.progress_workflow_run(entry_run_id, '{}'::jsonb) FROM _webhook_ids;
@@ -509,6 +516,10 @@ SELECT ok(
   'sender onboarding supplies a template candidate for the unbound source'
 );
 
+-- currval is session-local and detects allocations from a cached sequence range.
+CREATE TEMP TABLE _tracking_before_unbound AS
+SELECT currval('public.tracking_global_seq') AS tracking_sequence;
+
 CREATE TEMP TABLE _unbound_shipment_result AS
 SELECT public.workflow_intake_webhook_core_v1(
   token, jsonb_build_object('idempotency-key', 'unbound-shipment'), payload::text, payload
@@ -549,6 +560,44 @@ SELECT results_eq(
   $$VALUES (NULL::text, 0::bigint, 0::bigint, 0::bigint)$$,
   'the acknowledgement entry has no follow-up template, dispatch, run, or step'
 );
+
+SELECT is(
+  currval('public.tracking_global_seq'),
+  (SELECT tracking_sequence FROM _tracking_before_unbound),
+  'unbound shipment create does not advance the tracking sequence'
+);
+
+SELECT is(
+  result->'body',
+  jsonb_build_object('status', 'accepted_async', 'correlation_id', result->>'correlation_id',
+    'workflow_run_id', result->>'workflow_run_id'),
+  'unbound shipment create returns the async receipt without a shipment or tracking number'
+)
+FROM _unbound_shipment_result;
+
+SELECT results_eq(
+  $$SELECT run.context->>'reserve_identifiers',
+           run.context->>'planned_tracking_number',
+           run.context#>>'{workflow,context_patch,planned_tracking_number}'
+      FROM _unbound_shipment_result r
+      JOIN public.workflow_runs run ON run.id = (r.result->>'workflow_run_id')::uuid$$,
+  $$VALUES ('false'::text, NULL::text, NULL::text)$$,
+  'the persisted unbound entry has no tracking reservation'
+);
+
+CREATE TEMP TABLE _unbound_shipment_replay AS
+SELECT api.workflow_intake_webhook(
+  token, jsonb_build_object('idempotency-key', 'unbound-shipment'), payload::text, payload
+) AS result
+FROM _unbound_shipment_request;
+
+SELECT ok(
+  (replay.result->>'status')::int = 202
+  AND replay.result->>'ack_outcome' = 'ack_replayed'
+  AND replay.result->'body' = original.result->'body',
+  'the public intake RPC replays the unbound receipt'
+)
+FROM _unbound_shipment_replay replay CROSS JOIN _unbound_shipment_result original;
 
 SELECT * FROM finish();
 ROLLBACK;
