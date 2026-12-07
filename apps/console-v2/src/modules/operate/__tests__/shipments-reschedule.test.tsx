@@ -16,20 +16,21 @@
 // The mutation seam is observed by spying on `data-source.ts` directly so we
 // don't need MSW for this purely client-side flow.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { ShipmentsModule } from '@/modules/operate/shipments';
 import * as ds from '@/lib/data-source';
 
-const AMEND_SPY = vi.spyOn(ds, 'shipment_amend_cancel_v1');
-const SLOT_SPY = vi.spyOn(ds, 'list_delivery_slots_v1');
-const OPTIONS_SPY = vi.spyOn(ds, 'shipment_amend_cancel_options_v1');
+const initialUrl = window.location.href;
+const initialHistoryState = window.history.state;
+let amendSpy: MockInstance<typeof ds.shipment_amend_cancel_v1>;
+let slotSpy: MockInstance<typeof ds.list_delivery_slots_v1>;
 
 beforeEach(() => {
-  AMEND_SPY.mockClear();
-  OPTIONS_SPY.mockResolvedValue({
+  amendSpy = vi.spyOn(ds, 'shipment_amend_cancel_v1');
+  vi.spyOn(ds, 'shipment_amend_cancel_options_v1').mockResolvedValue({
     shipment_id: 'shp_9381200',
     tracking_number: 'MX-1001',
     status: 'pending',
@@ -42,12 +43,17 @@ beforeEach(() => {
       cancel: { operation: 'cancel', allowed: true, status: 'pending' },
     },
   });
-  SLOT_SPY.mockResolvedValue([
+  slotSpy = vi.spyOn(ds, 'list_delivery_slots_v1').mockResolvedValue([
     { window_id: 'win_2026_04_26_am', slot_date: '2026-04-26', window_start_local: '10:00', window_end_local: '12:00', remaining: 12 },
     { window_id: 'win_2026_04_26_mid', slot_date: '2026-04-26', window_start_local: '13:00', window_end_local: '15:00', remaining: 8 },
     { window_id: 'win_2026_04_27_am', slot_date: '2026-04-27', window_start_local: '10:00', window_end_local: '12:00', remaining: 14 },
     { window_id: 'win_2026_04_27_mid', slot_date: '2026-04-27', window_start_local: '13:00', window_end_local: '15:00', remaining: 9 },
   ]);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  window.history.replaceState(initialHistoryState, '', initialUrl);
 });
 
 async function openRescheduleModal(user: ReturnType<typeof userEvent.setup>) {
@@ -132,7 +138,7 @@ describe('ShipmentsModule · Reschedule modal · live slot picker', () => {
 
   it('shows null-capacity backend windows as open capacity instead of zero spots', async () => {
     const user = userEvent.setup();
-    SLOT_SPY.mockResolvedValueOnce([
+    slotSpy.mockResolvedValueOnce([
       {
         window_id: 'win_2026_05_13_open',
         slot_date: '2026-05-13',
@@ -156,7 +162,7 @@ describe('ShipmentsModule · Reschedule modal · live slot picker', () => {
 
   it('keeps Apply reschedule disabled when the backend returns no available windows', async () => {
     const user = userEvent.setup();
-    SLOT_SPY.mockResolvedValueOnce([]);
+    slotSpy.mockResolvedValueOnce([]);
     renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
     await openRescheduleModal(user);
 
@@ -173,12 +179,12 @@ describe('ShipmentsModule · Reschedule modal · live slot picker', () => {
       expect(screen.getByText(/No windows available for that date/i)).toBeInTheDocument();
     });
     expect(findApply()).toBeDisabled();
-    expect(AMEND_SPY).not.toHaveBeenCalled();
+    expect(amendSpy).not.toHaveBeenCalled();
   });
 
   it('fires shipment_amend_cancel_v1(op=reschedule) with slot_date and refreshes shipment views in place', async () => {
     const user = userEvent.setup();
-    AMEND_SPY.mockResolvedValue({
+    amendSpy.mockResolvedValue({
       ok: true,
       workflow_template: 'shipment_reschedule_v1',
       workflow_run_id: 'wf_reschedule_apply',
@@ -190,8 +196,8 @@ describe('ShipmentsModule · Reschedule modal · live slot picker', () => {
     });
     const listSpy = vi.spyOn(ds, 'ui_list_resource_v1');
     const getSpy = vi.spyOn(ds, 'ui_get_resource_v1');
-    window.history.pushState(null, '', '/operate/shipments');
-    renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
+    window.history.replaceState(null, '', '/operate/shipments');
+    const { queryClient } = renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
     await openRescheduleModal(user);
 
     // Resolve the shipment id from the drawer deep-link (the modal title
@@ -219,20 +225,21 @@ describe('ShipmentsModule · Reschedule modal · live slot picker', () => {
     );
     expect(windowChip).not.toBeNull();
     expect(windowChip?.getAttribute('role')).not.toBe('radio');
+    const applyBtn = screen.getByRole('button', { name: 'Apply reschedule' });
+    // Finish the initial drawer and slot reads before counting apply readbacks.
+    await waitFor(() => {
+      expect(applyBtn).toBeEnabled();
+      expect(queryClient.isFetching()).toBe(0);
+    });
     const listCallsBeforeApply = listSpy.mock.calls.length;
     const getCallsBeforeApply = getSpy.mock.calls.length;
-
-    // Click Apply reschedule.
-    const applyBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('.modal button')).find((b) =>
-      /^Apply reschedule$/.test((b.textContent ?? '').trim()),
-    )!;
     await user.click(applyBtn);
 
     // The Console action must start the canonical shipment reschedule workflow.
     await waitFor(() => {
-      expect(AMEND_SPY).toHaveBeenCalledTimes(1);
+      expect(amendSpy).toHaveBeenCalledTimes(1);
     });
-    const [shipmentId, op, payload, opts] = AMEND_SPY.mock.calls[0] as [
+    const [shipmentId, op, payload, opts] = amendSpy.mock.calls[0] as [
       string,
       string,
       Record<string, unknown>,
