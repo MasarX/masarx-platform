@@ -38,5 +38,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-04T18:20:14Z",
     "reason": "Validate the settings registry CHECK constraint that rejects null and empty entries in the new console_read_capabilities array. The empty-array default satisfies the check for existing rows and callers that omit the column."
+  },
+  {
+    "file": "20261206183000_retire_pg_net_extension_v1.sql",
+    "sha256": "44649c8307608aefe0d400d16824bb5f966051292941df1ce71bf301afdaadcc",
+    "issue": 661,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-12-07T14:46:45Z",
+    "reason": "Retires the pg_net extension and net schema with restrictive drops after verifying an empty queue and settled legacy receipts, swaps Console invoker views onto a scoped status-only function, and reseals both executor privilege receipts via dynamic table comments."
   }
 ]
