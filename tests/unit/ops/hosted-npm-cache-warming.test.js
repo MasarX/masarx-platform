@@ -1,4 +1,6 @@
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const yaml = require('yaml');
 const { install } = require('../../../scripts/ci-hosted/tasks.cjs');
@@ -203,6 +205,11 @@ test('warms one checksummed Gradle dependency cache on main pushes and restores 
     expect(job.steps[restoreAt(job)].if).toBeUndefined();
   }
   expect(restoreAt(detox.detox)).toBe(-1);
+  const androidBuild = android.steps[buildAt(android)];
+  expect(android.steps[restoreAt(android)].id).toBe('gradle_cache');
+  expect(androidBuild.env.FIELDOPS_GRADLE_CACHE_HIT).toBe('${{ steps.gradle_cache.outputs.cache-hit }}');
+  expect(androidBuild.run).toContain('if [[ "$FIELDOPS_GRADLE_CACHE_HIT" == true ]]; then\n  gradle_args+=(--offline)');
+  expect(androidBuild.run).toContain('android/gradlew -p android --no-daemon "${gradle_args[@]}"');
   const build = detox['fixture-detox'].steps[buildAt(detox['fixture-detox'])];
   expect(build.env.FIELDOPS_GRADLE_CACHE_HIT).toBe('${{ steps.gradle_cache.outputs.cache-hit }}');
   const buildScript = read('tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh');
@@ -217,16 +224,79 @@ test('warms one checksummed Gradle dependency cache on main pushes and restores 
     with: { 'save-key': '${{ steps.gradle_cache.outputs.cache-key }}' },
   });
 
-  const { steps } = parse(action + '/action.yml').runs;
+  const cacheAction = parse(action + '/action.yml');
+  const { steps } = cacheAction.runs;
   const [scope, restore, verify, checksum, save] = steps;
+  expect(cacheAction.outputs['cache-hit'].value).toBe('${{ steps.verify.outputs.cache-hit }}');
+  expect(verify.id).toBe('verify');
   expect(scope.run).toContain('caches/modules-2,wrapper/dists,cache.sha256');
+  expect(restore.uses).toBe('actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
   expect(restore.with.path).toBe('${{ steps.scope.outputs.paths }}');
   expect(restore.with.key).toContain("hashFiles('package-lock.json', '.nvmrc'");
   expect(restore.with.key).toContain("'scripts/ops/mobile/fieldops-detox-archive.cjs'");
+  for (const gradleInput of ['**/*.gradle', '**/*.gradle.kts', '**/gradle.properties',
+    '**/gradle-wrapper.properties', '**/gradle.lockfile']) {
+    expect(restore.with.key).toContain("'" + gradleInput + "'");
+  }
   expect(restore.with['restore-keys']).toBeUndefined();
   expect(restore.env.SEGMENT_DOWNLOAD_TIMEOUT_MINS).toBe('1');
   expect(verify.run).toContain('sha256sum --check --strict --quiet cache.sha256');
   expect(checksum.if).toContain(trusted);
+  expect(checksum.if).toBe("inputs.save-key != '' && " + trusted);
   expect(save.if).toBe("steps.checksum.outcome == 'success'");
+  expect(save.uses).toBe('actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
   expect(save.with).toEqual({ path: restore.with.path, key: '${{ inputs.save-key }}' });
+});
+
+test.each([
+  ['verified hit', 'true', 'false', 'Gradle cache hit: 1 MiB verified and unpacked.'],
+  ['checksum mismatch', 'false', 'false', 'The restored Gradle cache failed verification.'],
+  ['incomplete restore', 'false', 'false', 'The restored Gradle cache failed verification.'],
+  ['cache miss', 'false', 'false', 'Gradle cache miss: no usable files restored.'],
+  ['lookup', 'true', 'true', 'Gradle cache lookup found the exact archive without downloading it.'],
+])('reports a %s and exposes only usable hits to Gradle', (scenario, expectedHit, lookupOnly, message) => {
+  const { steps } = yaml.parse(read('.github/actions/fieldops-gradle-cache/action.yml')).runs;
+  const verify = steps.find(step => step.id === 'verify');
+  const checksum = steps.find(step => step.id === 'checksum');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'fieldops-gradle-cache-'));
+  const gradleHome = path.join(temp, 'gradle');
+  const output = path.join(temp, 'output');
+  const run = (step, env = {}) => execFileSync('bash', ['-e', '-o', 'pipefail', '-c', step.run], {
+    encoding: 'utf8',
+    env: { ...process.env, GRADLE_USER_HOME: gradleHome, GITHUB_OUTPUT: output, ...env },
+    timeout: 5000,
+  });
+
+  try {
+    if (lookupOnly === 'false') {
+      const modules = path.join(gradleHome, 'caches/modules-2');
+      const wrapper = path.join(gradleHome, 'wrapper/dists');
+      fs.mkdirSync(modules, { recursive: true });
+      fs.mkdirSync(wrapper, { recursive: true });
+      const artifact = path.join(modules, 'dependency.jar');
+      const distribution = path.join(wrapper, 'gradle.zip');
+      fs.writeFileSync(artifact, 'dependency');
+      fs.writeFileSync(distribution, 'distribution');
+      for (const volatile of [path.join(modules, 'modules-2.lock'), path.join(modules, 'gc.properties'),
+        path.join(wrapper, 'gradle.zip.lck')]) {
+        fs.writeFileSync(volatile, 'temporary');
+      }
+      run(checksum);
+      expect(fs.readdirSync(modules)).toEqual(['dependency.jar']);
+      expect(fs.readdirSync(wrapper)).toEqual(['gradle.zip']);
+      if (scenario === 'checksum mismatch') fs.writeFileSync(artifact, 'changed dependency');
+      if (scenario === 'incomplete restore') fs.rmSync(distribution);
+    }
+
+    const log = run(verify, {
+      GRADLE_CACHE_HIT: scenario === 'cache miss' ? '' : 'true',
+      GRADLE_CACHE_LOOKUP: lookupOnly,
+    });
+    expect(log).toContain(message);
+    expect(fs.readFileSync(output, 'utf8')).toBe('cache-hit=' + expectedHit + '\n');
+    expect(fs.existsSync(gradleHome)).toBe(scenario === 'verified hit');
+    if (expectedHit === 'false') expect(log).toContain('Gradle will resolve dependencies online.');
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });
