@@ -122,14 +122,16 @@ export function WorkflowCanvas({
     }
   }, [steps, derivedNodes, derivedEdges, store]);
 
-  /* Initial population. */
+  /* Initial population (once per mount when the store starts empty). */
+  const didInitRef = React.useRef(false);
   React.useEffect(() => {
+    if (didInitRef.current) return;
+    didInitRef.current = true;
     if (store.nodes.length === 0 && derivedNodes.length > 0) {
       store.setNodes(derivedNodes);
       store.setEdges(derivedEdges);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [derivedNodes, derivedEdges, store]);
 
   /* Use store nodes/edges if populated, otherwise derived. */
   const nodes =

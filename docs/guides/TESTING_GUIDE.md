@@ -49,7 +49,7 @@ Both settings take decimal integers. See the [settings](../../tests/utils/seeded
 
 The [delivery checks](../../DELIVERY.md#checks) describe the ready-PR light gate and the events that run the full suite, including database tests, builds and browsers. The command references for affected and full verification are `npm run ci:local:impact -- --base-ref origin/main` and `npm run ci:local:strict`, respectively. Follow the [workstation verification rules](../../AGENTS.md#commands).
 
-Application tests live by suite in [`tests/`](../../tests). The [test impact map](../../config/ci/test-impact-map.json) defines impact mapping. Database contract tests live in [`supabase/tests/pgtap/`](../../supabase/tests/pgtap), and the [pgTAP runner](../../scripts/tests/run-pgtap-cloud.js) implements the root pgTAP command.
+The [hosted selector](../../scripts/ci-hosted/changes.cjs) selects light checks, and local impact verification reads the [deploy surface registry](../../config/ci/deploy-surfaces.json). Application tests live by suite in [`tests/`](../../tests). Database contract tests live in [`supabase/tests/pgtap/`](../../supabase/tests/pgtap), and the [pgTAP runner](../../scripts/tests/run-pgtap-cloud.js) implements the root pgTAP command.
 
 The required Lint steps on Unit Jest shard 1 inventory tracked test files, runner configurations and
 npm test commands. It compares the inventory with files selected by the hosted
@@ -241,8 +241,9 @@ The RLS and Data API boundary tests run whenever Jest selects their files. Use a
 RLS tests require `DATABASE_URL`. Data API boundary tests require `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 Missing settings fail the affected suite. The hosted integration shards supply these settings from their disposable Supabase stack.
 
-The six **Database pgTAP** jobs run the Jest integration inventory after pgTAP
-against a pristine, isolated Supabase snapshot. Hosted CI uses
+The six **Database pgTAP** jobs and the from-zero build divide the Jest integration
+inventory between them. The shards use pristine Supabase snapshots after pgTAP.
+The build uses a snapshot taken before k6 and activated after k6 finishes. Hosted CI uses
 `test:integration:cloud`'s runner and shares its [Jest configuration](../../config/tooling/jest.config.js)
 with `test:integration`. The CI gate checks that every suite reports exactly once
 and applies only the [file-specific runner exceptions](../../config/ci/hosted-integration-exceptions.json).
@@ -250,9 +251,9 @@ and applies only the [file-specific runner exceptions](../../config/ci/hosted-in
 The [Arabic shipment label test](../../tests/integration/label/arabic-render.test.js)
 uses the hosted loopback stack and the locked Noto Sans Arabic font. It checks
 connected glyphs and right-to-left positioning in the stored label PDF.
-For an HTTP failure, open the shard's pgtap summary artifact and find the
+For an HTTP failure, open the reporting job's summary artifact and find the
 request ID, scrubbed response and timestamped Edge Runtime and Kong logs under
-`labelRenderFailure` in pgtap-diagnostic.json. Match the request ID to Kong's
+`labelRenderFailure` in `pgtap-diagnostic.json` or `backend-diagnostic.json`. Match the request ID to Kong's
 access row to read the upstream status and response time.
 
 The [simulated provider webhook cases](../../tests/integration/provider-webhook-simulated-edge.test.js)
@@ -408,6 +409,17 @@ The renderer keeps Supabase JWT verification enabled. Each backend run generates
 its own renderer signing key and scoped JWTs and keeps them out of the browser
 connection file. Before publishing that file, startup uses the gateway JWT to
 check that the renderer rejects a request without a signed invocation token.
+
+The Console operator label print journey uses the real shipment command and a
+generated operator, shipment and synthetic shipping template bound across
+tenant, client and sender scopes. The runner
+starts the leased API Caller for the print workflow's committed renderer job
+because disposable databases pause cron. Console signs the output via
+`ui-resource-download` and downloads it in the shipment page. The journey checks
+the PDF MIME type, header and job-ID filename, then matches the download to the
+succeeded job and active shipment label version in PostgreSQL. It retains only
+masked route screenshots and their metadata for desktop and phone in light and
+dark. [Console label print spec](../../tests/e2e/operator-label-print.spec.ts)
 
 The Portal shipment detail case uses this backend in the signed-in browser job
 during full CI, including merge groups and pushes to main. A generated sender

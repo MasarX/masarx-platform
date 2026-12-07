@@ -35,6 +35,7 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { CAP } from "@/lib/capabilities";
 import { PageHeader } from '@/components/PageHeader';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { Dot, type DotKind } from '@/components/Dot';
@@ -1314,19 +1315,22 @@ export function AlertsModule() {
     });
   }
 
+  const { isOpen: isDrawerOpen, close: closeDrawer } = drawer;
+  const openRuleDrawerStable = useLatestCallback(openRuleDrawer);
+  const ruleDrawerRefreshToken = useMemo(
+    () => ({ decoratedRules, triggers, opsAlerts }),
+    [decoratedRules, triggers, opsAlerts],
+  );
+
   useEffect(() => {
-    if (!focusedRuleId || !drawer.isOpen) return;
-    const latestRule = decoratedRules.find((rule) => rule.id === focusedRuleId);
+    if (!focusedRuleId || !isDrawerOpen) return;
+    const latestRule = ruleDrawerRefreshToken.decoratedRules.find((rule) => rule.id === focusedRuleId);
     if (!latestRule) {
-      drawer.close();
+      closeDrawer();
       return;
     }
-    openRuleDrawer(latestRule);
-    // The drawer body is an imperative snapshot. Re-open from the refreshed
-    // backend row whenever the active read models change so drawer summaries
-    // reconcile with the table without a browser reload.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [decoratedRules, triggers, opsAlerts, focusedRuleId, drawer.isOpen]);
+    openRuleDrawerStable(latestRule);
+  }, [ruleDrawerRefreshToken, focusedRuleId, isDrawerOpen, closeDrawer, openRuleDrawerStable]);
 
   function openNewRule() {
     let name = t('platformAlerts.alertsModule.newAlertRule');
@@ -1423,23 +1427,23 @@ export function AlertsModule() {
     });
   }
 
+  const onAlertsKeyDown = useLatestCallback((e: KeyboardEvent) => {
+    const entry = document.activeElement;
+    if (entry && (entry.tagName === 'INPUT' || entry.tagName === 'TEXTAREA' || (entry as HTMLElement).isContentEditable)) return;
+    if ((e.key === 'n' || e.key === 'N') && canWrite) {
+      openNewRule();
+      e.preventDefault();
+    } else if ((e.key === 't' || e.key === 'T') && decoratedRules[0]) {
+      openTestRule(decoratedRules[0]);
+      e.preventDefault();
+    }
+  });
+
   // Keyboard surface — `n` opens new rule, `t` opens test (against first row).
   useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      const entry = document.activeElement;
-      if (entry && (entry.tagName === 'INPUT' || entry.tagName === 'TEXTAREA' || (entry as HTMLElement).isContentEditable)) return;
-      if ((e.key === 'n' || e.key === 'N') && canWrite) {
-        openNewRule();
-        e.preventDefault();
-      } else if ((e.key === 't' || e.key === 'T') && decoratedRules[0]) {
-        openTestRule(decoratedRules[0]);
-        e.preventDefault();
-      }
-    }
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [decoratedRules, canWrite]);
+    document.addEventListener('keydown', onAlertsKeyDown);
+    return () => document.removeEventListener('keydown', onAlertsKeyDown);
+  }, [onAlertsKeyDown]);
 
   if (!canRead) {
     return (
@@ -1567,7 +1571,7 @@ export function AlertsModule() {
         return (
           <span
             className="mono"
-            style={{ fontSize: 11, color: count > 0 ? 'var(--ink-1)' : 'var(--ink-3)' }}
+            style={{ fontSize: 11, color: count > 0 ? 'var(--ink)' : 'var(--ink-3)' }}
           >
             {count}
           </span>

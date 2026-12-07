@@ -33,6 +33,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -156,6 +157,7 @@ export interface DataTableProps<T extends Record<string, unknown> = Record<strin
   allowSelection?: boolean;
   emptyText?: string;
   viewKey?: string;
+  legacyColumnKeyMap?: Record<string, string>;
   defaultView?: ViewSnapshot;
   virtualize?: boolean;
   searchKeys?: string[];
@@ -196,17 +198,104 @@ function viewStorageKey(key?: string): string {
   return `demo-v2.view.${key ?? ''}`;
 }
 
-function loadStash(key?: string): ViewStash {
+export function migrateViewStashColumnKeys(
+  stash: ViewStash,
+  legacyColumnKeyMap?: Record<string, string>
+): { stash: ViewStash; changed: boolean } {
+  if (!legacyColumnKeyMap || !stash.views) {
+    return { stash, changed: false };
+  }
+  const remapKey = (key: string): string =>
+    Object.prototype.hasOwnProperty.call(legacyColumnKeyMap, key) ? legacyColumnKeyMap[key]! : key;
+
+  let changed = false;
+  const nextViews: Record<string, ViewSnapshot> = {};
+
+  for (const [viewId, view] of Object.entries(stash.views)) {
+    let viewChanged = false;
+    const nextView: ViewSnapshot = { ...view };
+
+    if (typeof view.sort === 'string') {
+      const mapped = remapKey(view.sort);
+      if (mapped !== view.sort) {
+        nextView.sort = mapped;
+        viewChanged = true;
+      }
+    }
+
+    if (typeof view.groupBy === 'string') {
+      const mapped = remapKey(view.groupBy);
+      if (mapped !== view.groupBy) {
+        nextView.groupBy = mapped;
+        viewChanged = true;
+      }
+    }
+
+    if (view.filters && typeof view.filters === 'object') {
+      const nextFilters: Record<string, FilterValue> = {};
+      let filtersChanged = false;
+      for (const [key, val] of Object.entries(view.filters)) {
+        const mapped = remapKey(key);
+        if (mapped !== key) {
+          filtersChanged = true;
+          if (!Object.prototype.hasOwnProperty.call(view.filters, mapped)) {
+            nextFilters[mapped] = val;
+          }
+        } else {
+          nextFilters[key] = val;
+        }
+      }
+      if (filtersChanged) {
+        nextView.filters = nextFilters;
+        viewChanged = true;
+      }
+    }
+
+    if (view.cols && typeof view.cols === 'object') {
+      const nextCols: Record<string, { hidden?: boolean }> = {};
+      let colsChanged = false;
+      for (const [key, val] of Object.entries(view.cols)) {
+        const mapped = remapKey(key);
+        if (mapped !== key) {
+          colsChanged = true;
+          if (!Object.prototype.hasOwnProperty.call(view.cols, mapped)) {
+            nextCols[mapped] = val;
+          }
+        } else {
+          nextCols[key] = val;
+        }
+      }
+      if (colsChanged) {
+        nextView.cols = nextCols;
+        viewChanged = true;
+      }
+    }
+
+    if (viewChanged) changed = true;
+    nextViews[viewId] = viewChanged ? nextView : view;
+  }
+
+  return changed ? { stash: { ...stash, views: nextViews }, changed: true } : { stash, changed: false };
+}
+
+function loadStash(key?: string, legacyColumnKeyMap?: Record<string, string>): ViewStash {
   if (!key) return { views: { default: { name: 'Default' } }, activeViewId: 'default' };
   try {
     const raw = JSON.parse(localStorage.getItem(viewStorageKey(key)) || 'null');
-    if (raw?.views) return raw as ViewStash;
+    if (raw?.views) {
+      const { stash, changed } = migrateViewStashColumnKeys(raw as ViewStash, legacyColumnKeyMap);
+      if (changed) saveStash(key, stash);
+      return stash;
+    }
     // Migrate single-view legacy shape (sort/filters/cols at root)
-    if (raw && (raw.sort || raw.filters || raw.cols)) {
-      return {
+    if (raw && (raw.sort || raw.filters || raw.cols || raw.groupBy)) {
+      const upgraded: ViewStash = {
         activeViewId: 'default',
         views: { default: { name: 'Default', ...(raw as ViewSnapshot) } },
       };
+      const { stash } = migrateViewStashColumnKeys(upgraded, legacyColumnKeyMap);
+      saveStash(key, stash);
+      return stash;
     }
   } catch {
     /* ignore */
@@ -384,6 +473,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     allowSelection = true,
     emptyText,
     viewKey,
+    legacyColumnKeyMap,
     defaultView,
     virtualize = true,
     searchKeys,
@@ -410,7 +500,10 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   const palette = usePaletteImpl();
 
   // ---------- State init from stash (one-time) ----------
-  const initialStash = useMemo<ViewStash>(() => loadStash(viewKey), [viewKey]);
+  const initialStash = useMemo<ViewStash>(
+    () => loadStash(viewKey, legacyColumnKeyMap),
+    [viewKey, legacyColumnKeyMap]
+  );
   const initialActiveViewId = initialStash.activeViewId || 'default';
   const initialView: ViewSnapshot =
     initialStash.views?.[initialActiveViewId] ?? defaultView ?? {};
@@ -453,11 +546,18 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     setRows(rows0);
   }, [rows0]);
 
+  const lastColumnSchemaKeyRef = useRef(columnSchemaKey);
+  const latestColsRef = useRef(cols0);
+  useLayoutEffect(() => {
+    latestColsRef.current = cols0;
+  });
+
   useEffect(() => {
-    setColumns((prev) => reconcileColumnDefinitions(prev, cols0));
-    // Intentionally keyed by column identity only: renderers/labels resolve
+    // Reconcile only when column identity changes: renderers/labels resolve
     // through latestColumnByKey, while visibility/order live in table state.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (lastColumnSchemaKeyRef.current === columnSchemaKey) return;
+    lastColumnSchemaKeyRef.current = columnSchemaKey;
+    setColumns((prev) => reconcileColumnDefinitions(prev, latestColsRef.current));
   }, [columnSchemaKey]);
 
   // ---------- Refs ----------
@@ -467,7 +567,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   // ---------- Persist current state to active view ----------
   const persist = useCallback(() => {
     if (!viewKey) return;
-    const cur = loadStash(viewKey);
+    const cur = loadStash(viewKey, legacyColumnKeyMap);
     cur.activeViewId = activeViewId;
     cur.views = cur.views || { default: { name: 'Default' } };
     cur.views[activeViewId] = {
@@ -481,7 +581,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       cols: Object.fromEntries(columns.map((c) => [c.key, { hidden: !!c.hidden }])),
     };
     saveStash(viewKey, cur);
-  }, [viewKey, activeViewId, sort, sortDir, filters, groupBy, density, groupAggMode, columns]);
+  }, [viewKey, legacyColumnKeyMap, activeViewId, sort, sortDir, filters, groupBy, density, groupAggMode, columns]);
 
   // Auto-persist on any tracked piece of state changing.
   useEffect(() => {
@@ -490,8 +590,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   // ---------- View management helpers ----------
   const getViews = useCallback((): Record<string, ViewSnapshot> => {
-    return loadStash(viewKey).views || { default: { name: 'Default' } };
-  }, [viewKey]);
+    return loadStash(viewKey, legacyColumnKeyMap).views || { default: { name: 'Default' } };
+  }, [viewKey, legacyColumnKeyMap]);
 
   const getActiveView = useCallback((): ViewSnapshot => {
     return getViews()[activeViewId] || { name: 'Default' };
@@ -516,7 +616,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   const createView = useCallback(
     (name: string) => {
       const id = 'v_' + Date.now();
-      const cur = loadStash(viewKey);
+      const cur = loadStash(viewKey, legacyColumnKeyMap);
       cur.views = cur.views || { default: { name: 'Default' } };
       cur.views[id] = {
         name,
@@ -532,12 +632,12 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       saveStash(viewKey, cur);
       setActiveViewId(id);
     },
-    [viewKey, sort, sortDir, filters, groupBy, density, groupAggMode, columns]
+    [viewKey, legacyColumnKeyMap, sort, sortDir, filters, groupBy, density, groupAggMode, columns]
   );
 
   const renameView = useCallback(
     (viewId: string, name: string) => {
-      const cur = loadStash(viewKey);
+      const cur = loadStash(viewKey, legacyColumnKeyMap);
       if (cur.views?.[viewId]) {
         cur.views[viewId].name = name;
         saveStash(viewKey, cur);
@@ -545,13 +645,13 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         setActiveViewId((prev) => prev);
       }
     },
-    [viewKey]
+    [viewKey, legacyColumnKeyMap]
   );
 
   const deleteView = useCallback(
     (viewId: string) => {
       if (viewId === 'default') return;
-      const cur = loadStash(viewKey);
+      const cur = loadStash(viewKey, legacyColumnKeyMap);
       if (!cur.views) return;
       delete cur.views[viewId];
       if (activeViewId === viewId) {
@@ -564,7 +664,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         setActiveViewId((prev) => prev);
       }
     },
-    [viewKey, activeViewId, applyView]
+    [viewKey, legacyColumnKeyMap, activeViewId, applyView]
   );
 
   // ---------- Derived data ----------

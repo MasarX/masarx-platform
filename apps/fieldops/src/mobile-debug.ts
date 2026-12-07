@@ -73,7 +73,7 @@ export function buildDebugFailurePayload(
 
 export function logDebugFailure(context: string, error: unknown, namespace = "fieldops") {
   const payload = buildDebugFailurePayload(context, error, namespace);
-  if (__DEV__) {
+  if (typeof __DEV__ !== "undefined" && __DEV__) {
     console.warn(`[${namespace}]`, payload);
   }
 

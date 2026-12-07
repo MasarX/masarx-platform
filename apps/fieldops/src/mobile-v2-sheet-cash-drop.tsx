@@ -7,8 +7,15 @@
 // surfaced inline and auto-flagged for supervisor approval.
 
 import * as React from "react";
-import { Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
+import { Text as NativeText, TextInput, type StyleProp, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
 import {
   FxButton,
   FxCard,
@@ -20,11 +27,16 @@ import {
 } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import {
+  formatMobileV2Amount,
+  formatMobileV2CurrencyCompact,
+  resolveMobileV2CurrencySymbol,
+} from "./mobile-v2-ops-helpers";
 import {
   computeMobileV2CashDropVariance,
   isMobileV2CashDropReady,
 } from "./mobile-v2-sheet-readiness";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -33,6 +45,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2CashDropSheetProps {
   readonly theme: MobileV2Theme;
@@ -58,6 +72,7 @@ export interface MobileV2CashDropSheetProps {
   /** Hub-cashier employee id acknowledging the hand-over. */
   readonly cashierId: string;
   readonly onCashierIdChange: (next: string) => void;
+  readonly locale?: string;
   readonly onSubmit: () => void;
   readonly style?: StyleProp<ViewStyle>;
 }
@@ -66,11 +81,15 @@ export function MobileV2CashDropSheet(
   props: MobileV2CashDropSheetProps,
 ): React.ReactElement {
   const { theme } = props;
-  // Currency symbol resolved through the centralized formatter (SAR → ﷼)
-  // — the canonical FieldOps Mobile V2 design symbol (design SheetCashDrop
-  // renders `Expected <n> ﷼`). No hardcoded symbol literal.
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).cashDropSheet;
+  const writingDirection = resolveDirectionForLocale(locale);
+  // Currency symbol resolved through the centralized formatter (SAR → SAR,
+  // AED → د.إ) so no currency literal is hardcoded here (#2063).
   const currency = props.currency;
-  const currencySymbol = formatMobileV2CurrencyCompact(0, currency).split(" ")[1] ?? currency;
+  const currencySymbol = resolveMobileV2CurrencySymbol(currency);
   const counted = Number.parseInt(props.countedValue, 10);
   const countedSar = Number.isFinite(counted) && counted > 0 ? counted : 0;
   const variance = computeMobileV2CashDropVariance(countedSar, props.expectedSar);
@@ -83,19 +102,33 @@ export function MobileV2CashDropSheet(
     cashierId: props.cashierId,
   });
 
+  const expectedAmountLabel = formatMobileV2CurrencyCompact(props.expectedSar, currency, {
+    locale: displayLocale,
+  });
+  const varianceAmountLabel = formatMobileV2Amount(Math.abs(variance), displayLocale);
+  const varianceCurrencyLabel = formatMobileV2CurrencyCompact(Math.abs(variance), currency, {
+    locale: displayLocale,
+  });
+
   const countedHint = exact
-    ? "Exact match — no reconciliation needed"
-    : variance > 0
-      ? `Over by ${variance.toLocaleString()} — supervisor will review`
-      : `Short by ${Math.abs(variance).toLocaleString()} — supervisor will review`;
+    ? copy.exactMatchHint
+    : formatFieldOpsTemplate(
+        variance > 0 ? copy.overByHint : copy.shortByHint,
+        { amount: varianceAmountLabel },
+        displayLocale,
+      );
 
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Cash drop · hand over to hub"
-      subtitle={`Expected ${props.expectedSar.toLocaleString()} ${currencySymbol} from today's COD`}
+      title={copy.title}
+      subtitle={formatFieldOpsTemplate(
+        copy.subtitle,
+        { amount: expectedAmountLabel },
+        displayLocale,
+      )}
       style={props.style}
       primary={
         <FxButton
@@ -106,14 +139,14 @@ export function MobileV2CashDropSheet(
           icon="cash"
           disabled={!ready}
           onPress={props.onSubmit}
-          accessibilityLabel="Submit cash drop"
+          accessibilityLabel={copy.submitA11y}
         >
-          {ready ? "Submit · sealed envelope" : "Complete amount + photo + signature"}
+          {ready ? copy.submitReadyCta : copy.submitIncompleteCta}
         </FxButton>
       }
     >
       <FxCol gap={14} style={{ paddingTop: MOBILE_V2_SPACING.lg }}>
-        <FxField theme={theme} label="Cash counted" hint={countedHint}>
+        <FxField theme={theme} label={copy.cashCountedLabel} hint={countedHint}>
           <FxNumberPad
             theme={theme}
             value={props.countedValue}
@@ -123,29 +156,29 @@ export function MobileV2CashDropSheet(
         </FxField>
 
         {props.requirePhoto ? (
-          <FxField theme={theme} label="Sealed envelope photo">
+          <FxField theme={theme} label={copy.envelopePhotoLabel}>
             <FxPhotoCapture
               theme={theme}
               taken={props.photoCaptured}
               onCapture={props.onCapturePhoto}
-              label="Photograph the sealed bag with route ID visible"
+              label={copy.envelopePhotoPrompt}
               accessibilityLabel={
                 props.photoCaptured
-                  ? "Sealed-envelope photo captured — tap to retake"
-                  : "Capture sealed-envelope photo"
+                  ? copy.envelopePhotoRetakeA11y
+                  : copy.envelopePhotoCaptureA11y
               }
             />
           </FxField>
         ) : null}
 
         {props.requireCounterSig ? (
-          <FxField theme={theme} label="Hub cashier · acknowledged by">
+          <FxField theme={theme} label={copy.hubCashierLabel}>
             <TextInput
               value={props.cashierId}
               onChangeText={props.onCashierIdChange}
-              placeholder="Cashier employee ID"
+              placeholder={copy.cashierIdPlaceholder}
               placeholderTextColor={theme.muted}
-              accessibilityLabel="Hub cashier employee id"
+              accessibilityLabel={copy.cashierIdA11y}
               style={{
                 paddingVertical: 10,
                 paddingHorizontal: 12,
@@ -156,6 +189,7 @@ export function MobileV2CashDropSheet(
                 borderWidth: 1,
                 borderRadius: 10,
                 color: theme.ink,
+                writingDirection,
               }}
             />
           </FxField>
@@ -176,10 +210,14 @@ export function MobileV2CashDropSheet(
                   fontFamily: MOBILE_V2_FONT_SANS,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   flex: 1,
+                  writingDirection,
                 }}
               >
-                {variance > 0 ? "Surplus" : "Shortage"} of{" "}
-                {Math.abs(variance).toLocaleString()} {currencySymbol} — auto-flagged for supervisor approval
+                {formatFieldOpsTemplate(
+                  variance > 0 ? copy.surplusBanner : copy.shortageBanner,
+                  { amount: varianceCurrencyLabel },
+                  displayLocale,
+                )}
               </Text>
             </FxRow>
           </FxCard>

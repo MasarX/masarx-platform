@@ -2041,6 +2041,15 @@ export function RoutePlansModule() {
     );
   }
 
+  if (routePlanPolicy.isLoading) {
+    return (
+      <div className="page">
+        <PageHeader moduleKey="routePlans" />
+        <StateView kind="loading" />
+      </div>
+    );
+  }
+
   if (failCountWarn == null) {
     return (
       <div className="page">

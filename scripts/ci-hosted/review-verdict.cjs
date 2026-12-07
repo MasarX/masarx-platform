@@ -88,12 +88,23 @@ function gitAt(root, args, encoding) {
 function gitObjects(root) {
   const git = (args, encoding) => gitAt(root, args, encoding);
   const entry = (commit, filename) => git(['--literal-pathspecs', 'ls-tree', '-z', commit, '--', filename]);
+  const fetch = (...commits) => git(['fetch', '--no-tags', '--depth=1', 'origin', ...new Set(commits)]);
   return {
     checkout: () => git(['rev-parse', 'HEAD'], 'utf8').trim(),
     files: () => git(['ls-tree', '-r', '-z', '--format=%(objectmode)%x09%(path)', 'HEAD'], 'utf8').split('\0')
       .filter(item => /^100(?:644|755)\t/.test(item))
       .map(item => item.slice(item.indexOf('\t') + 1)),
-    fetch: (...commits) => git(['fetch', '--no-tags', '--depth=1', 'origin', ...new Set(commits)]),
+    fetch,
+    mergeFiles(base, head, merge) {
+      fetch(merge);
+      // Read the raw headers because the fetched merge commit can be shallow.
+      const [headers] = git(['cat-file', 'commit', merge], 'utf8').split('\n\n', 1);
+      const parents = headers.split('\n').filter(header => header.startsWith('parent '));
+      if (parents.length !== 2 || parents[0] !== 'parent ' + base || parents[1] !== 'parent ' + head) {
+        throw new Error('Verdict merge parents do not match the pinned target and PR head');
+      }
+      return treeInventory(args => git(args, 'utf8'), base, merge);
+    },
     same(left, right, filename) {
       const reviewed = entry(left, filename);
       return reviewed.length > 0 && reviewed.equals(entry(right, filename));
@@ -156,19 +167,7 @@ function reviewedSha(verdicts) {
   return newest.sha;
 }
 
-async function enforce(event, policy, api, objects) {
-  if (objects.checkout() !== event.base) throw new Error('Verdict policy checkout does not match event base');
-  const endpoint = '/pulls/' + event.number;
-  const pr = await api.get(endpoint);
-  const head = pr.head?.sha;
-  if (pr.number !== event.number || pr.state !== 'open' || !sha.test(head) ||
-    (event.eventHead && event.eventHead !== head) || !Number.isInteger(pr.changed_files) ||
-    pr.changed_files < 0 || pr.changed_files > 3000) throw new Error('Cannot verify PR head or changed-file count');
-
-  const files = await api.list(endpoint + '/files');
-  if (files.length !== pr.changed_files || new Set(files.map(file => file?.filename)).size !== files.length) {
-    throw new Error('Incomplete PR file inventory');
-  }
+function classifyChanges(files, policy) {
   const filenames = new Set();
   const testChanges = new Set();
   for (const file of files) {
@@ -188,29 +187,62 @@ async function enforce(event, policy, api, objects) {
 
   const critical = [...filenames].filter(filename => testChanges.has(filename) || matchesCriticalPath(policy, filename));
   const manifests = policy.packageScriptFiles.filter(filename => filenames.has(filename));
-  if (manifests.length) {
-    // The PR diff is relative to its merge base, even when the target branch advanced.
+  return { critical, manifests };
+}
+
+function addScriptChanges(changes, objects, beforeCommit, afterCommit) {
+  for (const filename of changes.manifests) {
+    const before = objects.scripts(beforeCommit, filename);
+    const after = objects.scripts(afterCommit, filename);
+    if (Object.keys({ ...before, ...after }).some(script => before[script] !== after[script])) {
+      changes.critical.push(filename);
+    }
+  }
+}
+
+async function enforce(event, policy, api, objects) {
+  if (objects.checkout() !== event.base) throw new Error('Verdict policy checkout does not match event base');
+  const endpoint = '/pulls/' + event.number;
+  const pr = await api.get(endpoint);
+  const head = pr.head?.sha;
+  if (pr.number !== event.number || pr.state !== 'open' || !sha.test(head) ||
+    (event.eventHead && event.eventHead !== head) || !Number.isInteger(pr.changed_files) ||
+    pr.changed_files < 0 || pr.changed_files > 3000) throw new Error('Cannot verify PR head or changed-file count');
+
+  const files = await api.list(endpoint + '/files');
+  if (files.length !== pr.changed_files || new Set(files.map(file => file?.filename)).size !== files.length) {
+    throw new Error('Incomplete PR file inventory');
+  }
+  const proposed = classifyChanges(files, policy);
+  if (proposed.manifests.length) {
+    // Keep checking the proposed package edits against the PR's fork point.
     const comparison = await api.get('/compare/' + event.base + '...' + head + '?per_page=1');
     const mergeBase = comparison.merge_base_commit?.sha;
     if (!sha.test(mergeBase)) throw new Error('Cannot verify PR merge base for package scripts');
     objects.fetch(mergeBase, head);
-    for (const filename of manifests) {
-      const before = objects.scripts(mergeBase, filename);
-      const after = objects.scripts(head, filename);
-      if (Object.keys({ ...before, ...after }).some(script => before[script] !== after[script])) {
-        critical.push(filename);
-      }
-    }
+    addScriptChanges(proposed, objects, mergeBase, head);
   }
 
-  if (critical.length) {
+  // The REST inventory also protects changes that are absent from the tested merge diff.
+  const critical = new Set(proposed.critical);
+  let addedScope = false;
+  if (event.merge) {
+    const tested = classifyChanges(objects.mergeFiles(event.base, head, event.merge), policy);
+    addScriptChanges(tested, objects, event.base, event.merge);
+    // A carried verdict can only establish coverage for files in the PR inventory.
+    addedScope = tested.critical.some(filename => !critical.has(filename));
+    for (const filename of tested.critical) critical.add(filename);
+  }
+
+  if (critical.size) {
     const verdicts = await policy.collectVerdicts(api, event.number, policy.verdictAccountIds);
     const reviewed = reviewedSha(verdicts);
     if (reviewed !== head) {
+      if (addedScope) throw new Error('Review verdict is stale for the critical files');
       objects.fetch(reviewed, head);
       // Compare literal tree entries, including adds, deletions and mode changes.
-      if (critical.some(filename => !objects.same(reviewed, head, filename))) {
-        throw new Error('Review verdict is stale for the critical files');
+      for (const filename of critical) {
+        if (!objects.same(reviewed, head, filename)) throw new Error('Review verdict is stale for the critical files');
       }
     }
   }
@@ -219,7 +251,7 @@ async function enforce(event, policy, api, objects) {
   if (current.head?.sha !== head || current.state !== 'open' || current.changed_files !== pr.changed_files) {
     throw new Error('PR changed while reading verdict evidence');
   }
-  return critical.length ? 'Critical-file review verdict accepted' : 'No critical files changed';
+  return critical.size ? 'Critical-file review verdict accepted' : 'No critical files changed';
 }
 
 function checkDocumentedPaths(docs, policy) {
@@ -241,17 +273,18 @@ function checkPolicyPaths(policy, files) {
   assert.deepEqual(unmatched, [], 'Critical policy paths absent from the candidate tree: ' + unmatched.join(', '));
 }
 
-function fixtureInventory(git, base, head) {
-  const fields = git(['diff', '--name-status', '-z', '-M', base, head, '--']).split('\0');
+function treeInventory(git, base, head) {
+  const fields = git(['diff', '--no-ext-diff', '--no-textconv', '--name-status', '-z', '-M', base, head, '--']).split('\0');
+  if (fields.pop() !== '') throw new Error('Incomplete tree diff');
   const files = [];
-  const statuses = { A: 'added', D: 'removed', M: 'modified' };
-  for (let i = 0; i < fields.length - 1;) {
+  const statuses = { A: 'added', D: 'removed', M: 'modified', T: 'modified' };
+  for (let i = 0; i < fields.length;) {
     const status = fields[i++];
     const filename = fields[i++];
-    if (status === 'R100') {
+    if (/^R[0-9]{1,3}$/.test(status)) {
       files.push({ filename: fields[i++], previous_filename: filename, status: 'renamed' });
     } else {
-      assert.ok(statuses[status], 'Unexpected synthetic Git diff status: ' + status);
+      assert.ok(Object.hasOwn(statuses, status), 'Unexpected Git diff status: ' + status);
       files.push({ filename, status: statuses[status] });
     }
   }
@@ -302,7 +335,7 @@ async function checkVerdicts(temp) {
     edit();
     const head = commit(name);
     git(['branch', name, head]);
-    return { head, files: fixtureInventory(git, base, head) };
+    return { head, files: treeInventory(git, base, head) };
   }
   const unchanged = buildCase('unchanged', () => stage('note.md', 'synthetic note\n'));
   const added = buildCase('added', () => stage('scripts/deploy/added.sh', 'synthetic addition\n'));
@@ -442,6 +475,51 @@ async function checkVerdicts(temp) {
   await assert.rejects(check({ comments: [comment('VERDICT: GO ' + head)], secondHead: old }), /PR changed/);
   assert.match(await check({ candidate: manifestOnly }), /No critical/);
   await assert.rejects(check({ candidate: manifestScripts }), /Missing/);
+
+  const advanced = buildCase('advanced-target', () => {
+    stage(criticalFile, 'reviewed\n');
+    stage('package.json', '{"scripts":{"lint":"target-check"}}\n');
+  }, base);
+  git(['switch', '--detach', advanced.head]);
+  git(['merge', '--no-ff', '-m', 'Tested PR merge', nonCritical.head]);
+  const tested = git(['rev-parse', 'HEAD']).trim();
+  git(['branch', 'tested', tested]);
+
+  function pinnedMerge(name, tree, prHead) {
+    const merge = git(['commit-tree', tree + '^{tree}', '-p', advanced.head, '-p', prHead, '-m', name]).trim();
+    git(['branch', name, merge]);
+    return merge;
+  }
+
+  const testedEdit = buildCase('tested-edit', () => stage(criticalFile, 'effective critical edit\n'), tested);
+  const testedScripts = buildCase('tested-scripts',
+    () => stage('package.json', '{"scripts":{"lint":"merge-check"}}\n'), tested);
+  const testedTestRemoval = buildCase('tested-test-removal', () => git(['rm', '--', testFile]), tested);
+  const pinned = merge => ({ ...event, base: advanced.head, eventHead: nonCritical.head, merge });
+
+  objects.fetch(advanced.head);
+  gitAt(checkout, ['checkout', '--detach', advanced.head], 'utf8');
+  assert.match(await check({ candidate: nonCritical, request: pinned(tested) }), /No critical/,
+    'A critical edit already on the pinned target is outside the tested diff');
+  await assert.rejects(check({ candidate: nonCritical, request: { ...pinned(tested), base } }),
+    /checkout does not match event base/);
+  await assert.rejects(check({ candidate: nonCritical, request: pinned(advanced.head) }),
+    /Verdict merge parents do not match/);
+  await assert.rejects(check({ candidate: nonCritical, request: pinned(pinnedMerge('wrong-head', tested, old)) }),
+    /Verdict merge parents do not match/);
+
+  for (const [name, tree] of Object.entries({ testedEdit, testedScripts, testedTestRemoval })) {
+    const request = pinned(pinnedMerge(name, tree.head, nonCritical.head));
+    await assert.rejects(check({ candidate: nonCritical, request }), /Missing review verdict/, name);
+    await assert.rejects(check({ candidate: nonCritical, request, comments: reviewed }), /stale/, name);
+    assert.match(await check({ candidate: nonCritical, request, comments: [comment('VERDICT: GO ' + nonCritical.head)] }),
+      /accepted/, name);
+  }
+
+  const proposedOnly = { head: old, files: treeInventory(git, base, old) };
+  const request = { ...pinned(pinnedMerge('already-on-target', advanced.head, old)), eventHead: old };
+  await assert.rejects(check({ candidate: proposedOnly, request }), /Missing review verdict/,
+    'The REST inventory still protects a proposed critical edit that is absent from the tested diff');
 }
 
 async function selfCheck(root, policy) {
@@ -461,10 +539,18 @@ async function main(env) {
   const policy = readPolicy(JSON.parse(readFileSync(path.join(root, 'config/ci/critical-paths.json'), 'utf8')));
   if (process.argv[2] === '--self-check') return selfCheck(root, policy);
   const event = readEvent(env.GITHUB_EVENT_NAME, JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')));
+  if (env.GITHUB_EVENT_NAME === 'pull_request') {
+    if (!sha.test(env.GITHUB_SHA)) throw new Error('Cannot identify tested PR merge SHA');
+    event.merge = env.GITHUB_SHA;
+  }
   console.log(await enforce(event, policy, githubClient(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN), gitObjects(root)));
 }
 
-main(process.env).catch(error => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main(process.env).catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { enforce, matchesCriticalPath, readPolicy };

@@ -599,5 +599,41 @@ export * from "./messages";
 export * from "./relative-time";
 export { formatList, joinFields, type ListSeparators } from "./list-format";
 
-export { normalizeOpenMapTilePolicy, resolveOpenMapConfiguration } from "./open-map-policy";
-export type { OpenMapCamera, OpenMapConfiguration, OpenMapPolicy, OpenMapTilePolicy, OpenRasterMapStyle } from "./open-map-policy";
+export {
+  OPEN_MAP_PUBLIC_ASSETS,
+  PUBLIC_ASSETS_CONFIG,
+  WEB_FONTS_PUBLIC_ASSETS,
+  validatePublicAssetsConfig,
+} from "./public-assets";
+export type {
+  OpenMapPublicAssetsConfig,
+  PublicAssetsConfig,
+  WebFontsPublicAssetsConfig,
+} from "./public-assets";
+
+export {
+  OPEN_MAP_ATTRIBUTION_LABEL,
+  OPEN_MAP_ATTRIBUTION_URL,
+  OPEN_MAP_DEFAULT_TILE_URL_TEMPLATE,
+  OPEN_MAP_PUBLIC_OSM_TILE_HOST,
+  OPEN_MAP_PUBLIC_OSM_TILE_URL_TEMPLATE,
+  OPEN_MAP_SAME_ORIGIN_HOST,
+  evaluateOpenMapTilePolicy,
+  getOpenMapOperatorMessage,
+  getOpenMapPolicyReasonMessage,
+  isValidOpenMapBounds,
+  normalizeOpenMapAttributionLabel,
+  normalizeOpenMapTilePolicy,
+  resolveOpenMapConfiguration,
+} from "./open-map-policy";
+export type {
+  OpenMapBounds,
+  OpenMapCamera,
+  OpenMapConfiguration,
+  OpenMapFailureReason,
+  OpenMapPolicy,
+  OpenMapTilePolicy,
+  OpenMapTilePolicyDetail,
+  OpenMapTilePolicyValidation,
+  OpenRasterMapStyle,
+} from "./open-map-policy";

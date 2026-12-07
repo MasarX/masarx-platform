@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "openMap": {
+    "attributionLabel": "OpenStreetMap contributors",
+    "attributionUrl": "https://www.openstreetmap.org/copyright",
+    "publicTileHost": "tile.openstreetmap.org",
+    "publicTileUrlTemplate": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    "sameOriginHost": "same-origin",
+    "defaultSameOriginTileUrlTemplate": "/map-tiles/openstreetmap/{z}/{x}/{y}.png",
+    "landingAttributionHtml": "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a>",
+    "reason": "Public OpenStreetMap ODbL-1.0 attribution target and local-dev/landing public tile fallback; production app map policies enforce same-origin cached tiles."
+  },
+  "webFonts": {
+    "preconnectApiOrigin": "https://fonts.googleapis.com",
+    "preconnectStaticOrigin": "https://fonts.gstatic.com",
+    "consoleV2StylesheetUrl": "https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap",
+    "fieldopsWebStylesheetUrl": "https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600;700&display=swap",
+    "reason": "Public Google Fonts CDN endpoints for live Console V2 and FieldOps React Native Web typography (Geist, Geist Mono, IBM Plex Sans Arabic); stripped in Console V2 seed builds and overridable via environment configuration."
+  }
+}

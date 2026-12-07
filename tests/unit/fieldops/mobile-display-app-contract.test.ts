@@ -204,9 +204,16 @@ describe("FieldOps display integration contract", () => {
     expect(source).not.toContain("const FIELDOPS_TOKENS =");
   });
 
-  test("applies RTL without a restart-only native force", () => {
-    expect(source).toContain("doc.documentElement.dir = selectedDirectionMode");
+  test("applies web RTL once in MobileV2ThemeProvider without a duplicate App.tsx document write or restart-only native force", () => {
+    const v2ThemeContext = fs.readFileSync(
+      path.resolve("apps/fieldops/src/mobile-v2-theme-context.tsx"),
+      "utf8"
+    );
+    expect(source).not.toContain("documentElement.dir");
+    expect(source).not.toContain("documentElement.lang");
     expect(source).not.toContain("I18nManager.forceRTL");
+    expect(v2ThemeContext).toContain("root.dir = direction;");
+    expect(v2ThemeContext).toContain("root.lang = locale;");
   });
 
   test.each([
@@ -273,12 +280,96 @@ describe("FieldOps display integration contract", () => {
   });
 
   test("keeps translated copy in the existing protected action and banner seams", () => {
+    const v2Shell = fs.readFileSync(path.resolve(__dirname, "../../../apps/fieldops/src/mobile-v2-shell.tsx"), "utf8");
+    const v2ShellHelpers = fs.readFileSync(path.resolve(__dirname, "../../../apps/fieldops/src/mobile-v2-shell-helpers.ts"), "utf8");
     expect(source).toContain("title: strings.confirm.signOutTitle");
     expect(source).toContain("danger: true");
     expect(source).toContain("strings.settlements.countQueuedTitle, strings.settlements.countQueuedMessage");
-    expect(source).toContain('connectivityStatus === "offline" ? strings.shell.offlineMode : strings.shell.degradedTitle');
+    expect(source).not.toContain("shouldShowConnectivityBanner");
+    expect(source).not.toContain("styles.connectivityBanner");
+    expect(v2Shell).toContain("const shellStrings = getStrings(resolveLocaleCode(ctx.locale)).shell;");
+    expect(v2Shell).toContain("<StatusAnnouncer message={state.label} />");
+    expect(v2ShellHelpers).toContain("strings.pendingOffline.replace");
+    expect(v2ShellHelpers).toContain("strings.syncingCount.replace");
+    expect(v2ShellHelpers).toContain("strings.pendingSync.replace");
     expect(source).toContain("Alert.alert(strings.alerts.drivingLockedTitle, strings.alerts.drivingLockedMessage)");
     expect(source).toContain("[drivingSafetyState, navBlockedWhileDriving, navigationItems, selectedId, strings.alerts.drivingLockedTitle]");
     expect(source).toContain("{strings.detail[channel]}");
+  });
+});
+
+describe("current connectivity banner accessibility", () => {
+  test("removes the unrendered BootstrapAuthed banner and exposes the live V2 SyncBanner with localized labels and polite announcement", () => {
+    const ts = require("typescript");
+    const { resolveSyncBannerState } = require("../../../apps/fieldops/src/mobile-v2-shell-helpers");
+    const { AR_STRINGS, EN_STRINGS } = require("../../../apps/fieldops/src/i18n");
+
+    const appSource = fs.readFileSync(path.resolve(__dirname, "../../../apps/fieldops/App.tsx"), "utf8");
+    const parsedApp = ts.createSourceFile("App.tsx", appSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const deadBanners: any[] = [];
+    function visitApp(node: any) {
+      if (ts.isJsxOpeningElement(node) && node.tagName.getText(parsedApp) === "View") {
+        const style = node.attributes.properties.find((prop: any) => prop.name?.getText(parsedApp) === "style");
+        if (style?.getText(parsedApp).includes("styles.connectivityBanner")) deadBanners.push(node);
+      }
+      ts.forEachChild(node, visitApp);
+    }
+    visitApp(parsedApp);
+    expect(deadBanners).toHaveLength(0);
+    expect(fs.existsSync(path.resolve(__dirname, "../../../apps/fieldops/src/components/ConnectivityBanner.tsx"))).toBe(false);
+
+    const shellSource = fs.readFileSync(path.resolve(__dirname, "../../../apps/fieldops/src/mobile-v2-shell.tsx"), "utf8");
+    const parsedShell = ts.createSourceFile("mobile-v2-shell.tsx", shellSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    let syncBannerFn: any;
+    function findSyncBanner(node: any) {
+      if (ts.isFunctionDeclaration(node) && node.name?.getText(parsedShell) === "SyncBanner") {
+        syncBannerFn = node;
+      }
+      ts.forEachChild(node, findSyncBanner);
+    }
+    findSyncBanner(parsedShell);
+    expect(syncBannerFn).toBeDefined();
+
+    const pressables: any[] = [];
+    const announcers: any[] = [];
+    function visitSyncBanner(node: any) {
+      if (ts.isJsxOpeningElement(node) && node.tagName.getText(parsedShell) === "Pressable") {
+        pressables.push(node);
+      }
+      if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(parsedShell) === "StatusAnnouncer") {
+        announcers.push(node);
+      }
+      ts.forEachChild(node, visitSyncBanner);
+    }
+    visitSyncBanner(syncBannerFn);
+    expect(pressables).toHaveLength(1);
+    expect(announcers).toHaveLength(1);
+
+    const props = pressables[0].attributes.properties;
+    const attr = (name: string) => props.find((prop: any) => prop.name?.getText(parsedShell) === name);
+    expect(attr("accessibilityRole").initializer.text).toBe("button");
+    expect(attr("accessibilityLiveRegion").initializer.text).toBe("polite");
+    expect(attr("accessibilityLabel").initializer.expression.getText(parsedShell)).toBe("state.label");
+    const messageProp = announcers[0].attributes.properties.find(
+      (prop: any) => prop.name?.getText(parsedShell) === "message"
+    );
+    expect(messageProp?.initializer?.expression?.getText(parsedShell)).toBe("state.label");
+
+    for (const [locale, shell, expectedCount] of [
+      ["en-SA", EN_STRINGS.shell, "3"],
+      ["ar-SA", AR_STRINGS.shell, "٣"],
+    ] as const) {
+      const offline = resolveSyncBannerState({ online: false, syncing: false, queueCount: 3 }, shell, locale);
+      expect(offline.visible).toBe(true);
+      expect(offline.label).toBe(shell.pendingOffline.replace("{count}", expectedCount));
+
+      const syncing = resolveSyncBannerState({ online: true, syncing: true, queueCount: 3 }, shell, locale);
+      expect(syncing.visible).toBe(true);
+      expect(syncing.label).toBe(shell.syncingCount.replace("{count}", expectedCount));
+
+      const pending = resolveSyncBannerState({ online: true, syncing: false, queueCount: 3 }, shell, locale);
+      expect(pending.visible).toBe(true);
+      expect(pending.label).toBe(shell.pendingSync.replace("{count}", expectedCount));
+    }
   });
 });

@@ -7,10 +7,7 @@ const path = require('node:path');
 const { connection, fixtureDirectory } = require('./fieldops-fixture.cjs');
 
 let phase = 'connection';
-async function main() {
-  const values = connection();
-  const manifest = process.env.E2E_CONSOLE_AUTH_MANIFEST;
-  assert.equal(path.dirname(manifest), fixtureDirectory());
+async function seedReadinessFixture(values, manifest) {
   process.env.DATABASE_URL = values.DATABASE_URL;
   const { Client } = require('pg');
   const { createClient: supabase } = require('@supabase/supabase-js');
@@ -127,8 +124,18 @@ async function main() {
   console.log('Console V2 readiness fixture: platform role and tenant verified');
 }
 
-main().catch(error => {
+async function main() {
+  const values = connection();
+  const manifest = process.env.E2E_CONSOLE_AUTH_MANIFEST;
+  assert.equal(path.dirname(manifest), fixtureDirectory());
+  await seedReadinessFixture(values, manifest);
+}
+
+function reportFixtureFailure(error) {
   const code = /^[A-Z0-9]{5}$/.test(error.code) ? ' (' + error.code + ')' : '';
   console.error('Console V2 readiness fixture failed at ' + phase + code);
   process.exitCode = 1;
-});
+}
+
+if (require.main === module) main().catch(reportFixtureFailure);
+module.exports = { seedReadinessFixture, reportFixtureFailure };

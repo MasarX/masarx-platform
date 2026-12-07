@@ -91,7 +91,8 @@ test("the Arabic latest-handoff card renders the stored AED in its own direction
   const amounts = screen.getAllByText("١٠٠ د.إ");
   expect(amounts).toHaveLength(2);
   expect(amounts.map((amount) => amount.getAttribute("dir"))).toEqual(["ltr", "ltr"]);
-  expect(screen.queryByText("١٠٠ ﷼")).toBeNull();
+  expect(screen.queryByText("١٠٠ SAR")).toBeNull();
+  expect(screen.queryByText(/﷼/)).toBeNull();
 });
 
 test("new AED entries replay through v2 and previously queued entries replay through v1", async () => {

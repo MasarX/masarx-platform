@@ -91,17 +91,16 @@ import { MobileReturnActions } from "./src/mobile-return-actions";
 import { parseFinancialTaskContext, resolveFinancialTaskSchema, financialTaskPayload, financialCompletionExpectation, financialEvidenceContract, type FinancialTaskContext } from "./src/mobile-financial-task-contract";
 import { boundedCompletionRead } from "./src/mobile-completion-readback-storage";
 
+import { syncBackgroundLocationTracking } from "./src/mobile-background-location";
 import {
-  getBackgroundLocationTrackingState,
-  stopBackgroundLocationTracking,
-  syncBackgroundLocationTracking,
-} from "./src/mobile-background-location";
+  useMobileBackgroundLocationTracking,
+  useStopBackgroundLocationOnSessionLoss,
+} from "./src/mobile-background-location-lifecycle";
 import {
   createMobileAttestationEnvelopeBuilder,
   type MobileAttestationEnvelope,
   type MobileAttestationEnvelopeInput,
 } from "./src/mobile-attestation-envelope";
-import { normalizeMobileLocationTrackingPolicy } from "./src/mobile-location-policy";
 import {
   canRunMobileSync,
   MOBILE_SYNC_POLICY_STALE_TIME_MS,
@@ -269,7 +268,7 @@ import {
 } from "./src/mobile-theme";
 import { ThemeProvider, useTheme, type ThemeContextValue } from "./src/mobile-theme-context";
 import { FieldOpsDrawerCloseButton } from "./src/mobile-drawer-close-button";
-import { EN_STRINGS, formatFieldOpsList, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
+import { EN_STRINGS, formatFieldOpsList, formatFieldOpsTemplate, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
 import { isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
 import { mobileActionAccessibility, mobileSyncAccessibility } from "./src/mobile-action-accessibility";
 import { buildSignaturePdf } from "./src/mobile-signature-pdf";
@@ -1925,15 +1924,10 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
     },
   } : null, [webScopeKey, webUserId, webOrganizationId, client]);
 
-  React.useEffect(() => {
-    if (!auth.ready) return;
-    if (auth.session) return;
-    if (Platform.OS === "web") return;
-
-    stopBackgroundLocationTracking().catch((error) => {
-      logDebugFailure("failed to stop background location tracking after session loss", error);
-    });
-  }, [auth.ready, auth.session]);
+  useStopBackgroundLocationOnSessionLoss({
+    ready: auth.ready,
+    hasSession: Boolean(auth.session),
+  });
 	
   const outboxStore = React.useMemo<OutboxStore>(
     () =>
@@ -2876,9 +2870,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       }),
     [connectivitySnapshot.reasons, connectivityStatus, ctx.me.timezone, lastSyncSuccessAt, outboxCount, selectedLocaleMode]
   );
-  const shouldShowConnectivityBanner =
-    connectivityStatus === "offline" ||
-    (connectivityStatus === "degraded" && mobileSyncPolicy.showDegradedBanner);
   const selectedDirectionMode = React.useMemo<MobileDirectionMode>(
     () =>
       resolveEffectiveDirection({
@@ -2888,18 +2879,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       }),
     [directionModeQuery.data, displayPolicy, selectedLocaleMode]
   );
-  React.useEffect(() => {
-    if (Platform.OS !== "web") return;
-    const doc = globalThis.document;
-    if (!doc?.documentElement) return;
-
-    try {
-      doc.documentElement.dir = selectedDirectionMode === "rtl" ? "rtl" : "ltr";
-      doc.documentElement.lang = String(selectedLocaleMode || "");
-    } catch (error) {
-      logDebugFailure("failed to update document direction/locale", error);
-    }
-  }, [selectedDirectionMode, selectedLocaleMode]);
   const styles = useFieldOpsStyles();
   const { setMode: setThemeMode } = useTheme();
   const strings = React.useMemo(() => getFieldOpsStrings(selectedLocaleMode), [selectedLocaleMode]);
@@ -6165,25 +6144,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           </Pressable>
         </View>
       </View>
-      {shouldShowConnectivityBanner ? (
-        <View
-          accessible
-          accessibilityRole="alert"
-          accessibilityLiveRegion="polite"
-          accessibilityLabel={`${connectivityStatus === "offline" ? strings.shell.offlineMode : strings.shell.degradedTitle}. ${connectivitySummary}`}
-          style={[
-            styles.connectivityBanner,
-            connectivityStatus === "offline"
-              ? styles.connectivityBannerOffline
-              : styles.connectivityBannerDegraded,
-          ]}
-        >
-          <Text style={styles.connectivityBannerTitle}>
-            {connectivityStatus === "offline" ? strings.shell.offlineMode : strings.shell.degradedTitle}
-          </Text>
-          <Text style={styles.connectivityBannerText}>{connectivitySummary}</Text>
-        </View>
-      ) : null}
 
       {isWebPreview ? (
         isNavVisible ? (
@@ -7949,38 +7909,25 @@ function LocationScreen({
   const [position, setPosition] = React.useState<Location.LocationObject | null>(null);
   const [status, setStatus] = React.useState<"idle" | "loading">("idle");
   const captureLocationRef = React.useRef(false);
-  const [backgroundSyncing, setBackgroundSyncing] = React.useState(false);
   const backgroundRecoveryRef = React.useRef(false);
-  const backgroundPolicyGenerationRef = React.useRef(0);
-  const [backgroundTracking, setBackgroundTracking] = React.useState<{
-    running: boolean;
-    reason:
-      | "disabled_by_policy_or_device"
-      | "foreground_permission_denied"
-      | "background_permission_denied"
-      | "started"
-      | "updated";
-  }>({
-    running: false,
-    reason: "disabled_by_policy_or_device",
+  const {
+    trackingPolicyQuery,
+    trackingPolicyUnavailable,
+    locationPolicy,
+    trackingEnabled,
+    backgroundPolicyEnabled,
+    backgroundTracking,
+    setBackgroundTracking,
+    backgroundSyncing,
+    setBackgroundSyncing,
+    backgroundPolicyGenerationRef,
+  } = useMobileBackgroundLocationTracking({
+    client,
+    policyContext,
+    deviceId,
+    hydrateInitialState: true,
+    waitForPolicyResolution: true,
   });
-  const trackingPolicyQuery = useQuery({
-    queryKey: ["policy", "location_tracking_policy", stableStringify(policyContext)],
-    queryFn: async () => resolvePolicyRow(client, "resolve_location_tracking_policy", policyContext),
-    staleTime: 5 * 60_000,
-  });
-
-  const trackingPolicyRow = trackingPolicyQuery.data ?? null;
-  const trackingPolicyLoaded = trackingPolicyQuery.isSuccess;
-  const trackingPolicyUnavailable =
-    trackingPolicyQuery.isError || (trackingPolicyLoaded && trackingPolicyRow == null);
-
-  const locationPolicy = React.useMemo(
-    () => normalizeMobileLocationTrackingPolicy(asRecord(trackingPolicyQuery.data).value ?? null),
-    [trackingPolicyQuery.data]
-  );
-  const trackingEnabled = locationPolicy.enabled;
-  const backgroundPolicyEnabled = trackingEnabled && locationPolicy.backgroundEnabled;
   const backgroundUpgradeAllowed = Platform.OS !== "web" && !!deviceId &&
     backgroundPolicyEnabled && locationPolicy.requestBackgroundPermission &&
     backgroundTracking.reason === "background_permission_denied";
@@ -8008,93 +7955,6 @@ function LocationScreen({
       if (isCurrent()) setBackgroundSyncing(false);
     }
   };
-
-  React.useEffect(() => {
-    let cancelled = false;
-    backgroundPolicyGenerationRef.current += 1;
-
-    if (Platform.OS === "web") {
-      setBackgroundTracking({
-        running: false,
-        reason: "disabled_by_policy_or_device",
-      });
-      setBackgroundSyncing(false);
-      return () => {
-        cancelled = true;
-        backgroundPolicyGenerationRef.current += 1;
-      };
-    }
-
-    const syncBackground = async () => {
-      setBackgroundSyncing(true);
-      try {
-        const next = await syncBackgroundLocationTracking({
-          deviceId,
-          policy: locationPolicy,
-        });
-        if (!cancelled) setBackgroundTracking(next);
-      } catch {
-        if (!cancelled) {
-          setBackgroundTracking({
-            running: false,
-            reason: "disabled_by_policy_or_device",
-          });
-        }
-      } finally {
-        if (!cancelled) setBackgroundSyncing(false);
-      }
-    };
-
-    syncBackground().catch((error) => {
-      logDebugFailure("failed to sync background location tracking", error);
-    });
-    return () => {
-      cancelled = true;
-      backgroundPolicyGenerationRef.current += 1;
-    };
-  }, [
-    deviceId,
-    locationPolicy.backgroundAccuracy,
-    locationPolicy.backgroundDeferredUpdatesIntervalMs,
-    locationPolicy.backgroundDistanceIntervalM,
-    locationPolicy.backgroundEnabled,
-    locationPolicy.backgroundNotificationBody,
-    locationPolicy.backgroundNotificationTitle,
-    locationPolicy.backgroundPausesUpdatesAutomatically,
-    locationPolicy.backgroundShowsIndicator,
-    locationPolicy.backgroundTimeIntervalMs,
-    locationPolicy.enabled,
-    locationPolicy.maxAccuracyM,
-    locationPolicy.requestBackgroundPermission,
-  ]);
-
-  React.useEffect(() => {
-    let cancelled = false;
-    if (Platform.OS === "web") {
-      setBackgroundTracking((prev) => ({
-        ...prev,
-        running: false,
-        reason: "disabled_by_policy_or_device",
-      }));
-      return () => {
-        cancelled = true;
-      };
-    }
-    getBackgroundLocationTrackingState()
-      .then((current) => {
-        if (cancelled) return;
-        setBackgroundTracking((prev) => ({
-          running: current.running,
-          reason: current.running ? prev.reason : "disabled_by_policy_or_device",
-        }));
-      })
-      .catch((error) => {
-        logDebugFailure("failed to read background tracking state", error);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const backgroundStatusText = React.useMemo(() => {
     if (Platform.OS === "web") return "Unavailable in the web app";
@@ -9558,13 +9418,13 @@ function RouteManifestReadback({ manifest, strings }: { manifest: unknown; strin
           ) : null}
           {unexpectedBarcodes.length ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              {strings.routeStopDetail.unexpectedBarcodes.replace("{barcodes}", () => formatFieldOpsList(unexpectedBarcodes, strings))}
+              {strings.routeStopDetail.unexpectedBarcodes.replace("{barcodes}", () => formatFieldOpsList(unexpectedBarcodes.map((code) => isolateFieldOpsValue(code, strings.listFormat.locale)), strings))}
             </Text>
           ) : null}
           {routeDepartureConfirmedAt ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              {strings.routeStopDetail.confirmedAt.replace("{time}", () => String(routeDepartureConfirmedAt))}
-              {routeDepartureConfirmedBy ? strings.routeStopDetail.confirmedBy.replace("{user}", () => String(routeDepartureConfirmedBy)) : ""}
+              {formatFieldOpsTemplate(strings.routeStopDetail.confirmedAt, { time: String(routeDepartureConfirmedAt) }, strings.listFormat.locale)}
+              {routeDepartureConfirmedBy ? formatFieldOpsTemplate(strings.routeStopDetail.confirmedBy, { user: String(routeDepartureConfirmedBy) }, strings.listFormat.locale) : ""}
             </Text>
           ) : null}
     </>
@@ -9826,7 +9686,7 @@ function RouteSurfaceDetailExtensions({
       templateId?: string
     ) => {
       if (!contact?.phone) {
-        Alert.alert(strings.shell.unavailable, strings.routeStopDetail.phoneMissing.replace("{contact}", () => String(contact?.label ?? strings.routeStopDetail.contactFallback)));
+        Alert.alert(strings.shell.unavailable, formatFieldOpsTemplate(strings.routeStopDetail.phoneMissing, { contact: String(contact?.label ?? strings.routeStopDetail.contactFallback) }, strings.listFormat.locale));
         return;
       }
       const url = buildChannelUrl({ channel, phone: contact.phone, message });
@@ -9847,7 +9707,7 @@ function RouteSurfaceDetailExtensions({
               route_stop_id: routeContext.routeStopId,
               task_id: routeContext.taskId,
             },
-            unavailableMessage: strings.routeStopDetail.channelUnavailable.replace("{channel}", () => String(channel)).replace("{contact}", () => String(contact.label)),
+            unavailableMessage: formatFieldOpsTemplate(strings.routeStopDetail.channelUnavailable, { channel: String(channel), contact: String(contact.label) }, strings.listFormat.locale),
           });
         } catch {
           Alert.alert(strings.routeStopDetail.actionFailed, strings.routeStopDetail.communicationFailed);
@@ -10098,7 +9958,7 @@ function RouteSurfaceDetailExtensions({
           ) : null}
           {stop.receiptContext ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              {strings.routeStopDetail.receipt.replace("{receipt}", () => String(stop.receiptContext))}
+              {formatFieldOpsTemplate(strings.routeStopDetail.receipt, { receipt: String(stop.receiptContext) }, strings.listFormat.locale)}
             </Text>
           ) : null}
           {proofArtifactLabel ? (
@@ -10126,7 +9986,7 @@ function RouteSurfaceDetailExtensions({
           {strings.detail.recipient(customerName || strings.detail.noRecipient)}
         </Text>
         <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-          {strings.routeStopDetail.phone.replace("{phone}", () => String(phone ?? strings.detail.noPhoneOnFile))}
+          {formatFieldOpsTemplate(strings.routeStopDetail.phone, { phone: String(phone ?? strings.detail.noPhoneOnFile) }, strings.listFormat.locale)}
         </Text>
         <Text style={styles.noticeSubtext}>
           {coordinates
@@ -10357,7 +10217,7 @@ function RouteSurfaceDetailExtensions({
         ) : null}
         {diagnosticsEnabled ? (
           <Text style={[styles.mono, { textAlign: "left", marginTop: 8 }]}>
-            {strings.routeStopDetail.diagnostics.replace("{contact}", () => String(customerName || "-")).replace("{phone}", () => String(phone ?? "-")).replace("{route}", () => String(routeContext.routeRunId ?? "-"))}
+            {formatFieldOpsTemplate(strings.routeStopDetail.diagnostics, { contact: String(customerName || "-"), phone: String(phone ?? "-"), route: String(routeContext.routeRunId ?? "-") }, strings.listFormat.locale)}
           </Text>
         ) : null}
       </View>
@@ -11206,35 +11066,6 @@ function createFieldOpsStyles(FIELDOPS_TOKENS: FieldOpsThemeTokens) {
   headerPillDotOffline: { backgroundColor: FIELDOPS_TOKENS.color.danger },
   headerPillWarning: {
     backgroundColor: FIELDOPS_TOKENS.color.warningSoft,
-  },
-  connectivityBanner: {
-    marginHorizontal: 16,
-    marginTop: 10,
-    marginBottom: 6,
-    borderRadius: FIELDOPS_TOKENS.radius.md,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  connectivityBannerOffline: {
-    borderColor: FIELDOPS_TOKENS.color.danger,
-    backgroundColor: FIELDOPS_TOKENS.color.dangerSoft,
-  },
-  connectivityBannerDegraded: {
-    borderColor: FIELDOPS_TOKENS.color.warning,
-    backgroundColor: FIELDOPS_TOKENS.color.warningSoft,
-  },
-  connectivityBannerTitle: {
-    fontSize: 13,
-    fontWeight: "800",
-    color: FIELDOPS_TOKENS.color.text,
-    fontFamily: FIELDOPS_TOKENS.font.sans,
-  },
-  connectivityBannerText: {
-    marginTop: 2,
-    fontSize: 12,
-    color: FIELDOPS_TOKENS.color.textMuted,
-    fontFamily: FIELDOPS_TOKENS.font.sans,
   },
   avatar: {
     width: 30,

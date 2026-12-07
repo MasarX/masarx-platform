@@ -28,6 +28,7 @@ export interface ButtonProps {
   className?: string;
   title?: string;
   ariaLabel?: string;
+  ariaExpanded?: boolean;
   testId?: string;
   /**
    * Pauses a write action (e.g. offline) while keeping it focusable: sets
@@ -51,6 +52,7 @@ export function Button({
   className,
   title,
   ariaLabel,
+  ariaExpanded,
   testId,
   pausedReasonId,
 }: ButtonProps) {
@@ -96,6 +98,7 @@ export function Button({
       aria-disabled={blocked || undefined}
       aria-describedby={paused ? pausedReasonId : undefined}
       aria-label={ariaLabel}
+      aria-expanded={ariaExpanded}
       data-testid={testId}
       title={title}
     >

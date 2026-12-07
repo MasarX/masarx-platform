@@ -1,0 +1,152 @@
+/** @jest-environment jsdom */
+// #1760: the FieldOps More screen renders the active-role subtitle, role pills,
+// and role-switch accessibility labels from strings.header.roles in the active
+// language while still passing the canonical role key back to onSelectRole.
+import * as React from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+
+import { AR_STRINGS, EN_STRINGS } from "../../../apps/fieldops/src/i18n";
+import {
+  MobileV2MoreScreen,
+  resolveMobileV2RoleLabel,
+  type MobileV2MoreScreenProps,
+} from "../../../apps/fieldops/src/mobile-v2-more-screen";
+import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
+
+jest.mock("react-native", () => jest.requireActual("react-native-web"));
+// The app code must share the renderer's React instance.
+jest.mock(
+  require.resolve("react", { paths: [require("node:path").resolve(__dirname, "../../../apps/fieldops")] }),
+  () => jest.requireActual("react"),
+);
+jest.mock("react-native-svg", () => {
+  const Shape = () => null;
+  return {
+    __esModule: true,
+    default: Shape,
+    Circle: Shape,
+    Defs: Shape,
+    G: Shape,
+    Path: Shape,
+    Pattern: Shape,
+    Rect: Shape,
+    Text: Shape,
+  };
+});
+jest.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+
+const theme = MOBILE_V2_THEMES.light;
+const noop = () => undefined;
+
+function buildProps(overrides?: Partial<MobileV2MoreScreenProps>): MobileV2MoreScreenProps {
+  return {
+    theme,
+    locale: "ar-SA",
+    timeZone: null,
+    activeThemeKey: "light",
+    availableThemeKeys: ["light"],
+    onSelectTheme: noop,
+    activeRole: "loader",
+    availableRoles: ["loader", "driver", "rider", "supervisor"],
+    onSelectRole: noop,
+    capabilities: [],
+    online: true,
+    outbox: [],
+    userName: "سائق تجريبي",
+    userBadge: "TEST-042",
+    ...overrides,
+  };
+}
+
+function collectVisibleTextAndAriaLabels(): string[] {
+  const values: string[] = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    values.push(node.textContent ?? "");
+  }
+  for (const el of Array.from(document.body.querySelectorAll("[aria-label]"))) {
+    values.push(el.getAttribute("aria-label") ?? "");
+  }
+  return values;
+}
+
+afterEach(cleanup);
+
+describe("resolveMobileV2RoleLabel (#1760)", () => {
+  test.each([
+    ["driver", "driver", "سائق"],
+    ["loader", "loader", "محمّل"],
+    ["rider", "rider", "مندوب دراجة"],
+    ["supervisor", "supervisor", "مشرف"],
+    ["LOADER", "loader", "محمّل"],
+  ] as const)("maps canonical role %s to catalog labels in EN and AR", (role, expectedEn, expectedAr) => {
+    expect(resolveMobileV2RoleLabel(role, EN_STRINGS)).toBe(expectedEn);
+    expect(resolveMobileV2RoleLabel(role, AR_STRINGS)).toBe(expectedAr);
+  });
+
+  test("falls back safely for unknown, already-localized, or prototype keys", () => {
+    expect(resolveMobileV2RoleLabel("custom_role", AR_STRINGS)).toBe("custom_role");
+    expect(resolveMobileV2RoleLabel("سائق", AR_STRINGS)).toBe("سائق");
+    expect(resolveMobileV2RoleLabel("toString", EN_STRINGS)).toBe("toString");
+    expect(resolveMobileV2RoleLabel("constructor", AR_STRINGS)).toBe("constructor");
+  });
+});
+
+describe("MobileV2MoreScreen role localization (#1760)", () => {
+  test.each(["ar", "ar-SA", "ar-AE"] as const)(
+    "renders Arabic role chips, bidi-isolated badge subtitle, and Arabic switch-role a11y labels in %s with zero English role text",
+    (locale) => {
+      const onSelectRole = jest.fn();
+      render(React.createElement(MobileV2MoreScreen, buildProps({ locale, onSelectRole })));
+
+      expect(screen.getByText("\u2068TEST-042\u2069 · محمّل")).toBeTruthy();
+
+      const loaderButton = screen.getByRole("button", { name: "التبديل إلى محمّل" });
+      const driverButton = screen.getByRole("button", { name: "التبديل إلى سائق" });
+      const riderButton = screen.getByRole("button", { name: "التبديل إلى مندوب دراجة" });
+      const supervisorButton = screen.getByRole("button", { name: "التبديل إلى مشرف" });
+
+      expect(loaderButton.textContent).toBe("محمّل");
+      expect(driverButton.textContent).toBe("سائق");
+      expect(riderButton.textContent).toBe("مندوب دراجة");
+      expect(supervisorButton.textContent).toBe("مشرف");
+
+      fireEvent.click(supervisorButton);
+      expect(onSelectRole).toHaveBeenCalledWith("supervisor");
+
+      const allText = collectVisibleTextAndAriaLabels().join("\n");
+      expect(allText).not.toMatch(/\b(loader|driver|rider|supervisor)\b/i);
+    },
+  );
+
+  test.each(["en", "en-SA"] as const)(
+    "keeps English role labels, plain badge subtitle, and exact switch-role a11y labels in %s",
+    (locale) => {
+      const onSelectRole = jest.fn();
+      render(
+        React.createElement(
+          MobileV2MoreScreen,
+          buildProps({
+            locale,
+            userName: "Test Loader",
+            availableRoles: ["loader", "supervisor"],
+            onSelectRole,
+          }),
+        ),
+      );
+
+      expect(screen.getByText("TEST-042 · loader")).toBeTruthy();
+      expect(screen.queryByText(/\u2068|\u2069/)).toBeNull();
+
+      const loaderButton = screen.getByRole("button", { name: "Switch to loader" });
+      const supervisorButton = screen.getByRole("button", { name: "Switch to supervisor" });
+      expect(loaderButton.textContent).toBe("loader");
+      expect(supervisorButton.textContent).toBe("supervisor");
+
+      fireEvent.click(supervisorButton);
+      expect(onSelectRole).toHaveBeenCalledWith("supervisor");
+    },
+  );
+});

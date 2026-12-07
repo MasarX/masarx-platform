@@ -6,7 +6,7 @@ import {
   resolveHealthStatusToneSync,
   resolveProviderSurfaceMap,
 } from "../../../../../packages/ui/src/lookup-metadata";
-import { DETAIL_PAGE_SIZE } from "../../../../../packages/ui/src/pagination-defaults";
+import { loadUiPaginationLimits } from "../../../../../packages/ui/src/pagination-defaults";
 import {
   IntegrationHealthPage,
   type IntegrationHealthLoadState,
@@ -25,10 +25,16 @@ export default withConsoleConfig(async () => {
   let loadState: IntegrationHealthLoadState = "ready";
   try {
     const ui = createUiServerClient();
-    const [surfaces, result] = await Promise.all([
+    const [surfaces, pagination] = await Promise.all([
       resolveProviderSurfaceMap(ui),
-      ui.listResource("providers", {}, DETAIL_PAGE_SIZE, 0),
+      loadUiPaginationLimits(ui),
     ]);
+    const result = await ui.listResource(
+      "providers",
+      {},
+      pagination.detailPageSize,
+      0,
+    );
     integrations = result.items.flatMap<IntegrationHealthEntry>((row) => {
       const id = typeof row.id === "string" ? row.id.trim() : "";
       const name = typeof row.name === "string" ? row.name.trim() : "";

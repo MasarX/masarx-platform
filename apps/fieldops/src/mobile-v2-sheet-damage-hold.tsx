@@ -27,7 +27,7 @@ import {
 } from "./mobile-v2-sheet-readiness";
 import type { MobileV2DamageHoldReadback } from "./mobile-v2-rpc-hooks";
 import { damageSeverityLabel } from "./mobile-v2-damage-hold-policy";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsTemplate, getStrings, resolveLocaleCode } from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -127,11 +127,17 @@ function formatDamageHoldLine(
   template: string,
   hold: MobileV2DamageHoldReadback,
   justNow: string,
+  locale?: string,
 ): string {
-  return template
-    .replace("{hold}", () => shortDamageHoldReadbackId(hold.holdId))
-    .replace("{decision}", () => shortDamageHoldReadbackId(hold.decisionLogId))
-    .replace("{time}", () => formatDamageHoldSubmittedAt(hold.submittedAt, justNow));
+  return formatFieldOpsTemplate(
+    template,
+    {
+      hold: shortDamageHoldReadbackId(hold.holdId),
+      decision: shortDamageHoldReadbackId(hold.decisionLogId),
+      time: formatDamageHoldSubmittedAt(hold.submittedAt, justNow),
+    },
+    locale,
+  );
 }
 
 export function MobileV2DamageHoldSheet(
@@ -163,7 +169,7 @@ export function MobileV2DamageHoldSheet(
   const ctaPrimary = ctaTone === "primary";
   const title = props.title ?? copy.title;
   const subtitle =
-    props.subtitle ?? copy.subtitle.replace("{parcel}", () => props.parcelId);
+    props.subtitle ?? formatFieldOpsTemplate(copy.subtitle, { parcel: props.parcelId }, props.locale);
 
   const busy = props.submitting === true || props.captureBusy === true;
   const [cameraOpen, setCameraOpen] = React.useState(false);
@@ -629,7 +635,7 @@ export function MobileV2DamageHoldSheet(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  {formatDamageHoldLine(copy.holdLine, props.latestDamageHold, copy.justNow)}
+                  {formatDamageHoldLine(copy.holdLine, props.latestDamageHold, copy.justNow, props.locale)}
                 </Text>
               </FxCol>
             </FxRow>

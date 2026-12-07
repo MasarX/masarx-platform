@@ -3,50 +3,91 @@ const fs = require('fs');
 const path = require('path');
 
 const repoRoot = process.cwd();
-const configPath = path.join(repoRoot, 'config', 'lint', 'frontend-lint.json');
+const configPath = 'config/lint/frontend-lint.json';
 
-const defaultConfig = {
-  ignore: [],
-  playwrightConfigs: ['playwright.config.ts'],
-  allow: {
-    from: [],
-    supabaseUrl: [],
-    serviceRole: [],
-    appContextImport: [],
-  },
-  allowFromReceivers: ['Array', 'Object', 'String', 'Buffer', 'URLSearchParams'],
-};
+function failConfig(message) {
+  console.error(`[lint:frontend] ${configPath}: ${message}`);
+  process.exit(1);
+}
 
-function loadConfig() {
-  if (!fs.existsSync(configPath)) return defaultConfig;
+function readConfigFile(relativePath, field) {
+  const file = path.join(repoRoot, relativePath);
+  const label = field ? `${field} (${JSON.stringify(relativePath)}): ` : '';
   try {
-    const raw = fs.readFileSync(configPath, 'utf8');
-    const parsed = JSON.parse(raw);
-    return {
-      ...defaultConfig,
-      ...parsed,
-      allow: {
-        ...defaultConfig.allow,
-        ...(parsed.allow || {}),
-      },
-      allowFromReceivers: Array.isArray(parsed.allowFromReceivers)
-        ? parsed.allowFromReceivers
-        : defaultConfig.allowFromReceivers,
-    };
-  } catch (err) {
-    console.warn('[lint:frontend] Failed to parse config/lint/frontend-lint.json; using defaults.');
-    return defaultConfig;
+    if (!fs.statSync(file).isFile()) failConfig(`${label}Expected a regular file.`);
+    return fs.readFileSync(file, 'utf8');
+  } catch (error) {
+    failConfig(`${label}Unable to read file (${error.code || error.name}).`);
   }
 }
 
-const config = loadConfig();
-const ignoreMatchers = (config.ignore || []).map((pattern) => new RegExp(pattern));
-const allowMatchers = {
-  from: (config.allow?.from || []).map((pattern) => new RegExp(pattern)),
-  supabaseUrl: (config.allow?.supabaseUrl || []).map((pattern) => new RegExp(pattern)),
-  serviceRole: (config.allow?.serviceRole || []).map((pattern) => new RegExp(pattern)),
-  appContextImport: (config.allow?.appContextImport || []).map((pattern) => new RegExp(pattern)),
-};
+function validateObject(value, field, keys) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    failConfig(`${field || 'root'} must be an object.`);
+  }
+  for (const key of Object.keys(value)) {
+    if (!keys.includes(key)) {
+      failConfig(`${field ? `${field}.` : ''}${key} is an unknown field.`);
+    }
+  }
+}
+
+function mapStringEntries(value, field, parseEntry) {
+  if (!Array.isArray(value)) failConfig(`${field} must be an array.`);
+  return value.map((entry, index) => {
+    const label = `${field}[${index}]`;
+    if (typeof entry !== 'string' || !entry.trim()) {
+      failConfig(`${label} must be a non-empty string.`);
+    }
+    return parseEntry(entry, label);
+  });
+}
+
+function compilePattern(pattern, label) {
+  try {
+    return new RegExp(pattern);
+  } catch {
+    failConfig(`${label} must be a valid regular expression.`);
+  }
+}
+
+function readPlaywrightConfig(file, label) {
+  if (file !== file.trim() || /[\\:]/.test(file)
+      || file.split('/').some((part) => !part || part === '.' || part === '..')) {
+    failConfig(`${label} must be a repository-relative file path.`);
+  }
+  return readConfigFile(file, label);
+}
+
+function loadConfig() {
+  const raw = readConfigFile(configPath);
+  let policy;
+  try {
+    policy = JSON.parse(raw);
+  } catch {
+    failConfig('Invalid JSON.');
+  }
+  validateObject(policy, '', ['ignore', 'playwrightConfigs', 'allow', 'allowFromReceivers']);
+  const allowRules = ['from', 'supabaseUrl', 'serviceRole', 'appContextImport'];
+  validateObject(policy.allow, 'allow', allowRules);
+
+  const ignoreMatchers = mapStringEntries(policy.ignore, 'ignore', compilePattern);
+  const allowMatchers = Object.fromEntries(allowRules.map((rule) => [
+    rule, mapStringEntries(policy.allow[rule], `allow.${rule}`, compilePattern),
+  ]));
+  const allowFromReceivers = mapStringEntries(policy.allowFromReceivers, 'allowFromReceivers', (receiver, label) => {
+    if (!/^[A-Za-z_$][\w$]*$/.test(receiver)) failConfig(`${label} must be an identifier.`);
+    return receiver;
+  });
+  const playwrightConfigSources = mapStringEntries(
+    policy.playwrightConfigs, 'playwrightConfigs', readPlaywrightConfig
+  );
+  if (!playwrightConfigSources.length) failConfig('playwrightConfigs must contain at least one file.');
+
+  return { ignoreMatchers, allowMatchers, allowFromReceivers, playwrightConfigSources };
+}
+
+const { ignoreMatchers, allowMatchers, allowFromReceivers, playwrightConfigSources } = loadConfig();
 
 const scanArgs = process.argv.slice(2).filter((arg) => arg && !arg.startsWith('-'));
 const scanRoots = (scanArgs.length ? scanArgs : ['apps', 'packages'])
@@ -82,7 +123,7 @@ function isIgnoredPath(relPath) {
 }
 
 function isRuleAllowed(rule, relPath) {
-  return allowMatchers[rule]?.some((re) => re.test(relPath)) || false;
+  return allowMatchers[rule].some((re) => re.test(relPath));
 }
 
 function getLineAndColumn(content, index) {
@@ -175,7 +216,7 @@ function lintFile(file) {
     let match;
     while ((match = fromRegex.exec(content))) {
       const receiver = getReceiverIdentifier(content, match.index);
-      if (config.allowFromReceivers.includes(receiver)) continue;
+      if (allowFromReceivers.includes(receiver)) continue;
       addViolation('from', file.rel, match.index, content, receiver || '.from');
     }
   }
@@ -252,21 +293,11 @@ function lintPlaywrightCoverage() {
   const e2eRoot = path.join(repoRoot, 'tests', 'e2e');
   if (!fs.existsSync(e2eRoot)) return;
 
-  let configContent = '';
-  for (const configFile of config.playwrightConfigs) {
-    try {
-      configContent += `\n${fs.readFileSync(path.join(repoRoot, configFile), 'utf8')}`;
-    } catch (err) {
-      addSimpleViolation('playwrightTestMatch', configFile, 'Unable to read registered Playwright config.');
-      return;
-    }
-  }
-
-  const patterns = parsePlaywrightTestMatchPatterns(configContent);
+  const patterns = parsePlaywrightTestMatchPatterns(playwrightConfigSources.join('\n'));
   if (!patterns.length) {
     addSimpleViolation(
       'playwrightTestMatch',
-      'playwright.config.ts',
+      configPath,
       'No project testMatch patterns found; E2E suite may be silently incomplete.'
     );
     return;

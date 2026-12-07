@@ -5,6 +5,8 @@
 // and both follow a locale change without a reload. Checked on the rendered DOM.
 // react-native-web's StyleSheet reads browser globals such as ShadowRoot when it
 // loads, so the file runs in the jsdom environment rather than a hand-built window.
+import { readdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import * as React from "react";
 import { act, render } from "@testing-library/react";
 
@@ -70,5 +72,20 @@ describe("FieldOps V2 web layout direction", () => {
     expect(document.documentElement.dir).toBe("ltr");
     expect(document.documentElement.lang).toBe("en-SA");
     view.unmount();
+  });
+
+  test("MobileV2ThemeProvider is the only FieldOps source that writes document dir or lang", () => {
+    const fieldopsDir = resolve(__dirname, "../../../apps/fieldops");
+    const src = (readdirSync(resolve(fieldopsDir, "src"), { recursive: true }) as string[])
+      .map((file) => `src/${file.replace(/\\/g, "/")}`)
+      .filter((file) => /\.[jt]sx?$/.test(file));
+    expect(src).toEqual(
+      expect.arrayContaining(["src/mobile-v2-theme-context.tsx", expect.stringMatching(/^src\/(components|screens)\//)]),
+    );
+    const writerPattern = /documentElement[\s\S]{0,120}(?:\.(?:dir|lang)\s*=|\.setAttribute\(\s*["'](?:dir|lang)["'])/;
+    const writers = ["App.tsx", ...src].filter((file) =>
+      writerPattern.test(readFileSync(resolve(fieldopsDir, file), "utf8")),
+    );
+    expect(writers).toEqual(["src/mobile-v2-theme-context.tsx"]);
   });
 });

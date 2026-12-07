@@ -12,7 +12,7 @@
 // the seam (queries.ts → api.ts → data-source.ts) end-to-end.
 
 import { beforeEach, describe, it, expect, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { RoutePlansModule } from '@/modules/operate/route-plans';
@@ -186,5 +186,75 @@ describe('RoutePlansModule', () => {
       expect(SOLVE_SPY).toHaveBeenCalled();
       expect(invalidate).toHaveBeenCalled();
     });
+  });
+
+  it('stays in loading without flashing threshold error while route_plan_thresholds is pending (#2076)', async () => {
+    const originalResolve = api.resolveSettings;
+    let releaseSettings!: () => void;
+    const settingsGate = new Promise<void>((resolve) => {
+      releaseSettings = resolve;
+    });
+    let plansSettled = false;
+
+    LIST_SPY.mockImplementation(async (key, opts) => {
+      const res = await routePlanningListResource(key, opts, LIST_RESOURCE);
+      if (key === 'route_plans') {
+        plansSettled = true;
+      }
+      return res;
+    });
+    const settingsSpy = vi.spyOn(api, 'resolveSettings').mockImplementation(async (category, scope) => {
+      if (category === 'route_plan_thresholds') {
+        await settingsGate;
+      }
+      return originalResolve(category, scope);
+    });
+
+    try {
+      const { queryClient } = renderWithProviders(<RoutePlansModule />, { capabilities: ['all'] });
+
+      await waitFor(() => {
+        expect(plansSettled).toBe(true);
+        expect(queryClient.isFetching({ queryKey: ['list', 'route_plans'] })).toBe(0);
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(document.querySelector('.state--loading')).not.toBeNull();
+      expect(document.querySelector('.state--error')).toBeNull();
+      expect(screen.queryByText(/Route-plan thresholds are not configured/i)).toBeNull();
+
+      releaseSettings();
+      await waitFor(() => {
+        expect(document.querySelector('.state--loading')).toBeNull();
+        expect(screen.getByRole('button', { name: /New plan/ })).toBeInTheDocument();
+        expect(document.querySelectorAll('.dt__table tbody tr').length).toBeGreaterThan(0);
+      });
+    } finally {
+      releaseSettings();
+      settingsSpy.mockRestore();
+    }
+  });
+
+  it('still shows the loud threshold error when route_plan_thresholds resolves without fail_count_warn (#2076)', async () => {
+    const originalResolve = api.resolveSettings;
+    const settingsSpy = vi.spyOn(api, 'resolveSettings').mockImplementation(async (category, scope) => {
+      const res = await originalResolve(category, scope);
+      if (category === 'route_plan_thresholds') {
+        return { ...res, value: {} };
+      }
+      return res;
+    });
+
+    try {
+      renderWithProviders(<RoutePlansModule />, { capabilities: ['all'] });
+      expect(
+        await screen.findByText(/Route-plan thresholds are not configured/i),
+      ).toBeInTheDocument();
+      expect(document.querySelector('.state--error')).not.toBeNull();
+    } finally {
+      settingsSpy.mockRestore();
+    }
   });
 });

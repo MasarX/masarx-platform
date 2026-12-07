@@ -20,9 +20,11 @@ name: Console V2 Auth stack proof
       - 'scripts/ci-hosted/console-v2-auth-qa-browser.cjs'
       - 'scripts/ci-hosted/console-v2-auth-qa-fixture.cjs'
       - 'scripts/ci-hosted/console-v2-auth-qualification.cjs'
+      - 'scripts/ci-hosted/console-v2-readiness-fixture.cjs'
       - 'scripts/ci-hosted/database-replay.cjs'
       - 'scripts/ci-hosted/diagnostics.cjs'
       - 'scripts/ci-hosted/docker-images.cjs'
+      - 'scripts/ci-hosted/fieldops-fixture.cjs'
       - 'scripts/ci-hosted/images.cjs'
       - 'scripts/ci-hosted/integration-timings.json'
       - 'scripts/ci-hosted/integration.cjs'
@@ -58,7 +60,11 @@ name: Console V2 Auth stack proof
       - 'scripts/utils/webhook-ingest-policy.js'
       - 'supabase/config.toml'
       - 'supabase/functions/_shared/turnstile-local-test.mjs'
+      - 'tests/integration/helpers/cross-surface-utils.js'
+      - 'tests/integration/helpers/domain-event-waiter.js'
+      - 'tests/integration/helpers/pickup-utils.js'
       - 'tests/integration/helpers/tenant-utils.js'
+      - 'tests/integration/helpers/workflow-test-utils.js'
       - 'tests/utils/policies.js'
 
 permissions:

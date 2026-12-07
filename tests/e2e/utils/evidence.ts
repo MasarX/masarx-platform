@@ -181,8 +181,9 @@ export function validateRouteEvidenceOptions(options: unknown): RouteEvidenceOpt
     throw new EvidenceError("BAD_ARGUMENT");
   }
   const { role, route, ledgerState, servedSha } = options as Partial<Record<keyof RouteEvidenceOptions, unknown>>;
-  const routeKey = typeof route === "string" ? routeKeys.get(route) : undefined;
-  if (typeof role !== "string" || !sweepRoles.has(role) || !routeKey ||
+  const consoleLabelPrint = role === "ops_admin" && route === "/resources/shipments";
+  const routeKey = consoleLabelPrint ? "console-label-print" : typeof route === "string" ? routeKeys.get(route) : undefined;
+  if (typeof role !== "string" || (!consoleLabelPrint && !sweepRoles.has(role)) || !routeKey ||
       (servedSha !== undefined && (typeof servedSha !== "string" || !buildSha.test(servedSha)))) {
     throw new EvidenceError("BAD_ARGUMENT");
   }

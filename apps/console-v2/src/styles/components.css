@@ -236,7 +236,7 @@
   cursor: not-allowed;
   opacity: 1;
   background: var(--paper-2);
-  color: var(--muted);
+  color: var(--ink-3);
   border-color: var(--line-2);
   box-shadow: none;
   filter: none;
@@ -255,7 +255,7 @@
 .btn--primary:disabled:hover,
 .btn--primary[aria-disabled="true"]:hover {
   background: var(--paper-2);
-  color: var(--muted);
+  color: var(--ink-3);
   border-color: var(--line-2);
   filter: none;
 }
@@ -1310,7 +1310,7 @@
 .card--raise { box-shadow: var(--shadow-soft); }
 
 .label-designer-studio {
-  background: color-mix(in oklab, var(--paper) 84%, var(--panel) 16%);
+  background: color-mix(in oklab, var(--paper) 84%, var(--paper-2) 16%);
   border: 1px solid var(--line);
   border-radius: var(--r-2);
   margin-top: 12px;

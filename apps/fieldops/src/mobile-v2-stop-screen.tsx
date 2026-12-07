@@ -14,7 +14,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "react-native-svg";
 
 import { EN_STRINGS, getStrings, resolveDirectionForLocale, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
-import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2Number, isolateFieldOpsValue } from "./mobile-v2-ops-helpers";
 import type { MobileV2PodFailReason } from "./mobile-v2-pod-policy";
 import type { MobileV2DamageSeverity } from "./mobile-v2-sheet-damage-hold";
 import { StatusText } from "./mobile-status-announcement";
@@ -59,6 +59,8 @@ import {
   type MobileV2StopCloseoutState,
 } from "./mobile-v2-tasks-types";
 import type { MobileV2StopLocationReadback } from "./mobile-v2-route-map-location";
+import type { MobileV2StopIncidentHistoryState } from "./mobile-v2-incident-evidence";
+import { MobileV2StopIncidentHistorySection } from "./mobile-v2-stop-incident-history";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -124,6 +126,8 @@ export interface MobileV2StopDetail {
   readonly id: string;
   /** 1-based stop number in the route. Surfaces in the mini-map disk. */
   readonly seq?: number;
+  /** Total stops in the stop's owning route run, when supplied by resolve_fieldops_stop_detail_v1. */
+  readonly stopCount?: number;
   readonly customerInitials: string;
   readonly customerName: string;
   readonly customerPhone?: string;
@@ -184,6 +188,12 @@ export interface MobileV2StopScreenProps {
   readonly onDamageHold?: () => void;
   /** Open the delivery reschedule sheet for this stop. */
   readonly onReschedule?: () => void;
+  /** Open the stop-scoped incident report sheet for this stop (#991). */
+  readonly onReportIncident?: () => void;
+  /** Actor-scoped stop incident history and confirmation state (#991). */
+  readonly stopIncidentHistory?: MobileV2StopIncidentHistoryState | null;
+  /** Refresh server confirmation for saved stop incident reports (#991). */
+  readonly onRefreshStopIncidents?: () => void;
   /** Record that a failed/returned stop was received back at the hub. */
   readonly onMarkReturnReceived?: () => void;
   /** Localized reasons for allowed actions that are briefly unavailable (rendered focusable with aria-disabled + aria-describedby). */
@@ -328,21 +338,70 @@ function resolveParcelDisplayMeta(
 }
 
 /**
- * App-bar title and subtitle of the stop tab (#1758), from the catalog. Numbers
- * follow the display locale; the window is the resolver's clock text.
+ * App-bar title and subtitle of the stop tab (#1758, #2065), from the catalog.
+ * Numbers follow the display locale; the window is the resolver's clock text.
+ * Prefers the stop envelope's own `stopCount` when available and never lets
+ * the displayed total drop below the active stop's 1-based sequence (or 0).
  */
 export function formatMobileV2StopHeader(
-  stop: Pick<MobileV2StopDetail, "seq" | "window" | "etaMinutes">,
+  stop: Pick<MobileV2StopDetail, "seq" | "stopCount" | "window" | "etaMinutes">,
   totalStops: number,
   locale?: string,
 ): { readonly title: string; readonly sub: string } {
   const header = getStrings(resolveLocaleCode(locale)).header;
   const n = (value: number): string => formatMobileV2Number(value, locale);
   const eta = stop.etaMinutes > 0 ? header.arrivesIn.replace("{minutes}", () => n(stop.etaMinutes)) : header.arrivingNow;
+  const seq =
+    typeof stop.seq === "number" && Number.isFinite(stop.seq) && stop.seq > 0
+      ? Math.floor(stop.seq)
+      : 1;
+  const resolvedTotal =
+    typeof stop.stopCount === "number" && Number.isFinite(stop.stopCount) && stop.stopCount > 0
+      ? Math.floor(stop.stopCount)
+      : Number.isFinite(totalStops) && totalStops > 0
+        ? Math.floor(totalStops)
+        : 0;
+  const safeTotal = Math.max(resolvedTotal, seq);
   return {
-    title: header.stopTitle.replace("{seq}", () => n(stop.seq ?? 1)).replace("{total}", () => n(totalStops)),
+    title: header.stopTitle.replace("{seq}", () => n(seq)).replace("{total}", () => n(safeTotal)),
     sub: header.stopSub.replace("{window}", () => stop.window).replace("{eta}", () => eta),
   };
+}
+
+const PARCELS_TOTAL_LABEL_PATTERN = /^\s*(\d+)\s*[x×](?:\s*[·•]\s*(\d+(?:\.\d+)?)\s*kg)?\s*$/i;
+
+/**
+ * Format a stop's parcel summary label (`"1x"`, `"2× · 2.1 kg"`) through
+ * `formatMobileV2Number` for the full display locale (`ar-SA` -> Arabic-Indic
+ * digits, `ar-AE` / `en` -> Latin digits) and localized weight unit (`kg` / `كغ`).
+ * Isolates the count+multiplier token in RTL so `×` stays attached to its count
+ * without bidirectional flipping (#2065).
+ */
+export function formatMobileV2StopParcelsTotalLabel(
+  rawLabel: string,
+  locale?: string,
+): string {
+  const trimmed = rawLabel.trim();
+  const match = PARCELS_TOTAL_LABEL_PATTERN.exec(trimmed);
+  if (match === null) return trimmed;
+  const count = Number(match[1]);
+  if (!Number.isFinite(count)) return trimmed;
+  const localeCode = resolveLocaleCode(locale);
+  const displayLocale = locale ?? localeCode;
+  const countToken = `${formatMobileV2Number(count, displayLocale)}×`;
+  const formattedCount = localeCode === "ar" ? isolateFieldOpsValue(countToken) : countToken;
+  const weightRaw = match[2];
+  if (weightRaw === undefined) return formattedCount;
+  const weight = Number(weightRaw);
+  if (!Number.isFinite(weight)) return formattedCount;
+  const decimalIdx = weightRaw.indexOf(".");
+  const fractionDigits = decimalIdx === -1 ? 0 : weightRaw.length - decimalIdx - 1;
+  const formattedWeight = formatMobileV2Number(weight, displayLocale, {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits,
+  });
+  const unit = getStrings(localeCode).routeStopDetail.kg;
+  return `${formattedCount} · ${formattedWeight} ${unit}`;
 }
 
 // resolve_fieldops_stop_detail_v1 sends hazard chips as fixed English labels with no key (#1758).
@@ -1101,6 +1160,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
             right={
               <FxRow gap={MOBILE_V2_SPACING.lg} align="center">
                 <Text
+                  testID="mobile-v2-stop-parcels-total"
                   style={{
                     fontFamily: MOBILE_V2_FONT_MONO,
                     color: theme.muted,
@@ -1108,11 +1168,11 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   }}
                 >
-                  {stop.parcelsTotalLabel ?? (
-                    isClosed
+                  {stop.parcelsTotalLabel !== undefined && stop.parcelsTotalLabel.trim().length > 0
+                    ? formatMobileV2StopParcelsTotalLabel(stop.parcelsTotalLabel, displayLocale)
+                    : isClosed
                       ? formatMobileV2Number(stop.parcels.length, displayLocale)
-                      : `${formatMobileV2Number(parcelDoneCount, displayLocale)}/${formatMobileV2Number(stop.parcels.length, displayLocale)}`
-                  )}
+                      : `${formatMobileV2Number(parcelDoneCount, displayLocale)}/${formatMobileV2Number(stop.parcels.length, displayLocale)}`}
                 </Text>
                 {!isClosed ? (
                   <Pressable
@@ -1142,11 +1202,11 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
               );
               const parcelA11y = holdReasonLabel !== null
                 ? strings.stop.parcelA11yWithReason
-                    .replace("{code}", () => p.code)
+                    .replace("{code}", () => isolateFieldOpsValue(p.code, resolveLocaleCode(props.locale)))
                     .replace("{status}", () => parcelMeta.label)
                     .replace("{reason}", () => holdReasonLabel)
                 : strings.stop.parcelA11y
-                    .replace("{code}", () => p.code)
+                    .replace("{code}", () => isolateFieldOpsValue(p.code, resolveLocaleCode(props.locale)))
                     .replace("{status}", () => parcelMeta.label);
               const selected = canSelectParcel && p.id === props.selectedParcelId;
               const rowStyle = {
@@ -1276,6 +1336,24 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                 testID: "mobile-v2-stop-action-mark-return",
               })
             : null}
+          {!isClosed && props.onReportIncident !== undefined ? (
+            <FxButton
+              theme={theme}
+              variant="outline-danger"
+              icon="alert"
+              size="md"
+              full
+              disabled={props.stopIncidentHistory?.canReport === false}
+              onPress={
+                props.stopIncidentHistory?.canReport === false
+                  ? undefined
+                  : props.onReportIncident
+              }
+              accessibilityLabel={strings.stop.reportIncident}
+            >
+              {strings.stop.reportIncident}
+            </FxButton>
+          ) : null}
         </FxCol>
 
         {paymentCollection !== null ? (
@@ -1431,6 +1509,16 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
             </FxCol>
           </FxCol>
         )}
+
+        {/* Stop incident history (#991) */}
+        {props.stopIncidentHistory !== null && props.stopIncidentHistory !== undefined ? (
+          <MobileV2StopIncidentHistorySection
+            theme={theme}
+            locale={props.locale}
+            history={props.stopIncidentHistory}
+            onRefresh={props.onRefreshStopIncidents}
+          />
+        ) : null}
 
         {/* Timeline */}
         {stop.timeline.length > 0 ? (

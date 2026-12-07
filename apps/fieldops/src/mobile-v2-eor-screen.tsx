@@ -18,7 +18,12 @@ import { FxButton, FxCard, FxCol, FxMetric, FxRow, FxSectionHead } from "./mobil
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { resolveFormattedNumber } from "./mobile-rtl-numerals";
-import { formatMobileV2Amount, formatMobileV2CurrencyCompact, isolateFieldOpsValue } from "./mobile-v2-ops-helpers";
+import {
+  formatMobileV2Amount,
+  formatMobileV2CurrencyCompact,
+  isolateFieldOpsValue,
+  MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
+} from "./mobile-v2-ops-helpers";
 import { formatFieldOpsSubmittedTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import {
   MOBILE_V2_FONT_SANS,
@@ -87,7 +92,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
   const copy = strings.eor;
   const number = (value: number) => resolveFormattedNumber(value, displayLocale);
   const reconState = (state: string) =>
-    Object.hasOwn(copy.reconStates, state) ? copy.reconStates[state as keyof typeof copy.reconStates] : strings.codLedgerCard.savedState;
+    Object.hasOwn(copy.reconStates, state) ? copy.reconStates[state as keyof typeof copy.reconStates] : copy.reconStateFallback;
   const direction = resolveDirectionForLocale(locale);
   const allDone = checklist.every((i) => checked.has(i.id));
   const denom = Math.max(1, summary.delivered + summary.failed);
@@ -107,9 +112,9 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
       : walletStatus === "offline" ? copy.walletOffline
         : copy.cashUnavailable;
   const formatCash = (amount: number, code: string) =>
-    isolateFieldOpsValue(resolveFormattedNumber(amount, displayLocale, undefined, {
-      style: "currency", currency: code, currencyDisplay: "code",
-    }));
+    isolateFieldOpsValue(
+      formatMobileV2CurrencyCompact(amount, code, { locale: displayLocale, currencyDisplay: "intl-code" }),
+    );
   const formatLegacyCount = (amount: number) =>
     copy.legacyCashCounted.replace("{amount}", () => isolateFieldOpsValue(formatMobileV2Amount(amount, displayLocale, { exact: true })));
   const cashSubtitle = cashByCurrency === null
@@ -119,6 +124,60 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
       : cashByCurrency?.map(({ currency, declared }) =>
           copy.cashCollected.replace("{amount}", () => formatCash(declared, currency)),
         ).join("\n");
+  const formatParcelsSubtitle = (rawSub: string): string => {
+    const match = /^(\d+)\s+parcels?\s+in\s+vehicle$/i.exec(rawSub.trim());
+    const count = match !== null
+      ? Number(match[1])
+      : Math.max(0, summary.total - summary.delivered);
+    const template = count === 1 ? copy.checklistParcelsOne : copy.checklistParcelsOther;
+    return template.replace("{count}", () => number(count));
+  };
+  const formatCashFallbackSubtitle = (rawSub: string): string => {
+    const trimmed = rawSub.trim();
+    if (trimmed.length === 0 || /^see\s+cash\s+drop$/i.test(trimmed)) {
+      return copy.seeCashDrop;
+    }
+    if (/^no\s+cod(?:\s+cash)?\s+collected$/i.test(trimmed)) {
+      return copy.noCashCollected;
+    }
+    const suffixMatch = /\s+collected$/i.exec(trimmed);
+    if (suffixMatch !== null) {
+      const body = trimmed.slice(0, suffixMatch.index).trim();
+      const parts = body.split(/,\s+/).map((part) => part.trim());
+      const currencyEntries = parts.map((part) => /^(-?\d+(?:,\d+)*(?:\.\d+)?)\s+([A-Z]{3})$/.exec(part));
+      if (currencyEntries.length > 0 && currencyEntries.every((entry): entry is RegExpExecArray => entry !== null)) {
+        return currencyEntries
+          .map((entry) => {
+            const amount = Number(entry[1]!.replace(/,/g, ""));
+            return copy.cashCollected.replace("{amount}", () => formatCash(amount, entry[2]!));
+          })
+          .join("\n");
+      }
+      const compactMatch = /^(-?\d+(?:,\d+)*(?:\.\d+)?)(?:\s*(\uFDFC))?$/.exec(body);
+      if (compactMatch !== null) {
+        const amount = Number(compactMatch[1]!.replace(/,/g, ""));
+        const resolvedCurrency = compactMatch[2] ? (currency || MOBILE_V2_LEGACY_CASH_DROP_CURRENCY) : currency;
+        const formatted = resolvedCurrency
+          ? formatMobileV2CurrencyCompact(amount, resolvedCurrency, { locale: displayLocale, exact: true })
+          : formatMobileV2Amount(amount, displayLocale, { exact: true });
+        return copy.cashCollected.replace("{amount}", () => isolateFieldOpsValue(formatted));
+      }
+    }
+    return trimmed;
+  };
+  const formatSyncSubtitle = (rawSub: string): string => {
+    const trimmed = rawSub.trim();
+    const pendingMatch = /^(\d+)\s+writes?\s+pending$/i.exec(trimmed);
+    if (pendingMatch !== null) {
+      const count = Number(pendingMatch[1]);
+      const template = count === 1 ? copy.checklistSyncPendingOne : copy.checklistSyncPendingOther;
+      return template.replace("{count}", () => number(count));
+    }
+    if (trimmed.length === 0 || /^outbox\s+check$/i.test(trimmed)) {
+      return copy.checklistSyncOutboxCheck;
+    }
+    return rawSub;
+  };
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -178,14 +237,31 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
           {checklist.map((item) => {
             const on = checked.has(item.id);
             const cash = item.id === "cash";
-            const label = cash ? copy.cashHandover : item.label;
+            const isSync = item.id === "sync" || item.id === "final_sync" || item.id === "final-sync";
+            const label = cash
+              ? copy.cashHandover
+              : item.id === "parcels"
+                ? copy.checklistParcels
+                : item.id === "devices"
+                  ? copy.checklistDevices
+                  : isSync
+                    ? copy.checklistSync
+                    : item.label;
             const subtitle = cash
               ? [
-                  cashSubtitle ?? item.sub,
+                  cashSubtitle ?? formatCashFallbackSubtitle(item.sub),
                   props.legacyCashCounted === undefined ? undefined : formatLegacyCount(props.legacyCashCounted),
                   cashRecovery,
                 ].filter(Boolean).join("\n")
-              : item.sub;
+              : item.id === "parcels"
+                ? formatParcelsSubtitle(item.sub)
+                : item.id === "devices"
+                  ? (item.sub.trim().length === 0 || /^battery\s+report\s+uploaded$/i.test(item.sub.trim())
+                      ? copy.checklistDevicesSub
+                      : item.sub)
+                  : isSync
+                    ? formatSyncSubtitle(item.sub)
+                    : item.sub;
             return (
               <Pressable
                 key={item.id}
@@ -246,7 +322,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                       fontSize: 11,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection: cash ? direction : undefined,
+                      writingDirection: direction,
                     }}
                   >
                     {subtitle}

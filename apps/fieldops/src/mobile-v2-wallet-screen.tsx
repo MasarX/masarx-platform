@@ -10,7 +10,7 @@ import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } 
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, resolveMobileV2CurrencySymbol } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -164,7 +164,7 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
   const currencySuffix =
     currencyDisplay === "code"
       ? currency
-      : formatMobileV2CurrencyCompact(0, currency).split(" ")[1] ?? currency;
+      : resolveMobileV2CurrencySymbol(currency);
   const formatAmount = (n: number): string =>
     currencyDisplay === "code"
       ? `${n} ${currency}`

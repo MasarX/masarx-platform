@@ -9,255 +9,225 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { parse: parseToml } = require('smol-toml');
 
-const repoRoot = path.resolve(__dirname, '..', '..');
-const errors = [];
-const warnings = [];
+const rulesPath = 'config/lint/structure-rules.json';
+const supabaseConfigPath = 'supabase/config.toml';
 
-function readJsonSafe(filePath) {
+function readText(repoRoot, relativePath, { optional = false } = {}) {
   try {
-    const raw = fs.readFileSync(filePath, 'utf8');
-    return JSON.parse(raw.replace(/^\uFEFF/, ''));
-  } catch (_) {
-    return null;
+    return fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
+  } catch (error) {
+    if (optional && error.code === 'ENOENT') return undefined;
+    throw new Error(`Unable to read ${relativePath} (${error.code || error.name}).`);
   }
 }
 
-function gitLsFiles(patterns) {
-  const args = ['ls-files', '--', ...patterns];
-  const result = spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  if (result.status !== 0) {
-    return [];
+function gitPaths(repoRoot, command, args = []) {
+  const gitArgs = [command, '-z', ...args];
+  const result = spawnSync('git', gitArgs, {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (result.error || result.status !== 0) {
+    const reason = result.error?.message || result.stderr?.trim() || result.signal || `exit ${result.status}`;
+    throw new Error(`git ${gitArgs.join(' ')} failed: ${reason}`);
   }
-  return result.stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+  return result.stdout.split('\0').filter(Boolean);
 }
 
-function gitLsAllFiles() {
-  const result = spawnSync('git', ['ls-files'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  if (result.status !== 0) {
-    return [];
+function ruleEntries(rules, key, parseEntry) {
+  const entries = rules[key];
+  if (!Array.isArray(entries)) {
+    throw new Error(`${rulesPath}: ${key} must be an array.`);
   }
-  return result.stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((p) => p.replace(/\\/g, '/'));
+  return entries.map((entry, index) => parseEntry(entry, `${rulesPath}: ${key}[${index}]`));
 }
 
-function loadStructureRules() {
-  const defaults = {
-    forbidden_paths: [
-      { path: 'supabase/supabase', message: 'Remove supabase/supabase; use the canonical directories instead.' },
-      { path: 'docs/product/Exmaples', message: 'Remove docs/product/Exmaples; use docs/product/examples.' },
-    ],
-    forbidden_tracked_path_regexes: [],
-    scripts_root_allowed_files: ['README.md'],
-    scripts_root_message: 'scripts/ root must contain only README.md; move ad-hoc scripts into scripts/dev/ or scripts/tools/.',
-  };
-
-  const rulesPath = path.join(repoRoot, 'config', 'lint', 'structure-rules.json');
-  if (!fs.existsSync(rulesPath)) {
-    return defaults;
+function ruleObject(value, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${label} must be an object.`);
   }
-
-  const loaded = readJsonSafe(rulesPath);
-  if (!loaded || typeof loaded !== 'object') {
-    warnings.push(`Unable to parse config/lint/structure-rules.json; using defaults.`);
-    return defaults;
-  }
-
-  return {
-    ...defaults,
-    ...loaded,
-    forbidden_paths: Array.isArray(loaded.forbidden_paths) ? loaded.forbidden_paths : defaults.forbidden_paths,
-    forbidden_tracked_path_regexes: Array.isArray(loaded.forbidden_tracked_path_regexes)
-      ? loaded.forbidden_tracked_path_regexes
-      : defaults.forbidden_tracked_path_regexes,
-    scripts_root_allowed_files: Array.isArray(loaded.scripts_root_allowed_files)
-      ? loaded.scripts_root_allowed_files
-      : defaults.scripts_root_allowed_files,
-  };
 }
 
-const structureRules = loadStructureRules();
+function ruleText(value, label, { optional = false } = {}) {
+  if (optional && value === undefined) return '';
+  if (typeof value !== 'string' || (!optional && !value.trim())) {
+    throw new Error(`${label} must be ${optional ? 'a string' : 'a non-empty string'}.`);
+  }
+  return value.trim();
+}
 
-const forbiddenPaths = (structureRules.forbidden_paths || [])
-  .map((entry) => {
-    if (!entry) return null;
-    if (typeof entry === 'string') return { path: entry, message: '' };
-    if (typeof entry === 'object') {
-      return { path: String(entry.path || '').trim(), message: String(entry.message || '').trim() };
+function loadStructureRules(repoRoot) {
+  const raw = readText(repoRoot, rulesPath);
+  let rules;
+  try {
+    rules = JSON.parse(raw.replace(/^\uFEFF/, ''));
+  } catch {
+    throw new Error(`Invalid JSON in ${rulesPath}.`);
+  }
+  ruleObject(rules, rulesPath);
+
+  const forbiddenPaths = ruleEntries(rules, 'forbidden_paths', (entry, label) => {
+    if (typeof entry === 'string') return { path: ruleText(entry, label), message: '' };
+    ruleObject(entry, label);
+    return {
+      path: ruleText(entry.path, `${label}.path`),
+      message: ruleText(entry.message, `${label}.message`, { optional: true }),
+    };
+  });
+
+  const forbiddenTrackedPaths = ruleEntries(rules, 'forbidden_tracked_path_regexes', (entry, label) => {
+    ruleObject(entry, label);
+    const id = ruleText(entry.id, `${label}.id`, { optional: true }) || 'rule';
+    const pattern = ruleText(entry.regex, `${label}.regex`);
+    let regex;
+    try {
+      regex = new RegExp(pattern, 'i');
+    } catch {
+      throw new Error(`${label}: invalid regex (${id}).`);
     }
-    return null;
-  })
-  .filter((entry) => entry && entry.path);
+    const message = ruleText(entry.message, `${label}.message`, { optional: true });
+    return { regex, message: message || `Tracked files match forbidden pattern (${id}).` };
+  });
 
-for (const relPath of forbiddenPaths) {
-  const fullPath = path.join(repoRoot, relPath.path);
-  if (fs.existsSync(fullPath)) {
-    errors.push(relPath.message || `Remove ${relPath.path}; use the canonical directories instead.`);
-  }
+  const allowedScripts = ruleEntries(rules, 'scripts_root_allowed_files', ruleText);
+  const scriptsRootMessage = ruleText(rules.scripts_root_message, `${rulesPath}: scripts_root_message`, { optional: true });
+  return { forbiddenPaths, forbiddenTrackedPaths, allowedScripts, scriptsRootMessage };
 }
 
-// Root scripts folder should stay layout-only; keep real scripts under subfolders.
-try {
-  const scriptsDir = path.join(repoRoot, 'scripts');
-  if (fs.existsSync(scriptsDir)) {
-    const allowed = new Set(
-      (structureRules.scripts_root_allowed_files || [])
-        .map((name) => String(name || '').trim())
-        .filter(Boolean)
-    );
-    const rootFiles = fs.readdirSync(scriptsDir, { withFileTypes: true })
-      .filter((d) => d.isFile())
-      .map((d) => d.name);
-    const extras = rootFiles.filter((name) => !allowed.has(name));
-    if (extras.length > 0) {
-      const msg = String(structureRules.scripts_root_message || '').trim()
-        || 'scripts/ root must contain only README.md; move ad-hoc scripts into scripts/dev/ or scripts/tools/.';
-      errors.push(`${msg} Found: ${extras.slice(0, 10).join(', ')}${extras.length > 10 ? ` (+${extras.length - 10} more)` : ''}`);
+function formatMatches(files, limit) {
+  const shown = files.slice(0, limit).join(', ');
+  return files.length > limit ? `${shown} (+${files.length - limit} more)` : shown;
+}
+
+function checkRepositoryLayout(repoRoot) {
+  const { forbiddenPaths, forbiddenTrackedPaths, allowedScripts, scriptsRootMessage } = loadStructureRules(repoRoot);
+  const errors = [];
+
+  for (const rule of forbiddenPaths) {
+    // Absence is expected for a forbidden path. Any other stat error prevents checking it.
+    if (fs.lstatSync(path.join(repoRoot, rule.path), { throwIfNoEntry: false })) {
+      errors.push(rule.message || `Remove ${rule.path}. Use the canonical directories instead.`);
     }
   }
-} catch (_) {
-  // ignore
-}
 
-// Guard against tracked backup artefacts (keep them untracked under tmp/ when needed).
-try {
-  const tracked = gitLsAllFiles();
-  const rules = (structureRules.forbidden_tracked_path_regexes || [])
-    .map((r) => {
-      if (!r || typeof r !== 'object') return null;
-      const id = String(r.id || '').trim() || 'rule';
-      const reRaw = String(r.regex || '').trim();
-      if (!reRaw) return null;
-      let re;
-      try { re = new RegExp(reRaw, 'i'); } catch (_) { return null; }
-      const message = String(r.message || '').trim() || `Tracked files match forbidden pattern (${id}).`;
-      return { id, re, message };
-    })
-    .filter(Boolean);
+  const allowed = new Set(allowedScripts);
+  const extras = fs.readdirSync(path.join(repoRoot, 'scripts'), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && !allowed.has(entry.name))
+    .map((entry) => entry.name);
+  if (extras.length > 0) {
+    const message = scriptsRootMessage || 'Move unexpected scripts/ root files into a subdirectory.';
+    errors.push(`${message} Found: ${formatMatches(extras, 10)}`);
+  }
 
-  for (const rule of rules) {
-    const matches = tracked.filter((p) => rule.re.test(p));
-    if (!matches.length) continue;
+  const tracked = gitPaths(repoRoot, 'ls-files');
+  for (const rule of forbiddenTrackedPaths) {
+    const matches = tracked.filter((file) => rule.regex.test(file));
+    if (matches.length > 0) {
+      errors.push(`${rule.message} Files: ${formatMatches(matches, 20)}`);
+    }
+  }
+
+  const trackedLogs = gitPaths(repoRoot, 'ls-files', ['--', 'logs', 'logs/**']);
+  if (trackedLogs.length > 0) {
+    errors.push(`Logs directory must stay untracked. Files: ${trackedLogs.join(', ')}`);
+  }
+
+  const trackedTemp = gitPaths(repoRoot, 'ls-files', ['--', 'temp', 'temp/**', 'tmp', 'tmp/**', 'temp.txt']);
+  if (trackedTemp.length > 0) {
+    errors.push(`Temporary artefacts detected: ${trackedTemp.join(', ')}`);
+  }
+
+  const trackedRootArtifacts = gitPaths(repoRoot, 'ls-files', ['--', ':(top)tmp-*', ':(top)temp-*', ':(top)-']);
+  if (trackedRootArtifacts.length > 0) {
     errors.push(
-      `${rule.message} Files: ${matches.slice(0, 20).join(', ')}${matches.length > 20 ? ` (+${matches.length - 20} more)` : ''}`
+      `Root-level debug artefacts must not be tracked (use tmp/ or docs/ops/evidence instead). Files: ${trackedRootArtifacts.join(', ')}`
     );
   }
-} catch (_) {
-  // ignore
+
+  const lockfile = fs.statSync(path.join(repoRoot, 'package-lock.json'), { throwIfNoEntry: false });
+  if (!tracked.includes('package-lock.json') || !lockfile?.isFile()) {
+    errors.push('package-lock.json must exist and be tracked to guarantee deterministic installs.');
+  }
+
+  return errors;
 }
 
-const trackedLogs = gitLsFiles(['logs', 'logs/**']);
-if (trackedLogs.length > 0) {
-  errors.push(`Logs directory must stay untracked. Files: ${trackedLogs.join(', ')}`);
+// Non-blocking for historical files. Fail on time-bound RANGE partitions in new or modified migrations.
+const hardDatePartitionName = /CREATE\s+TABLE\s+\w+_20\d{2}_(?:\d{2}|w\d{2})\s+PARTITION\s+OF/i;
+const hardDateBounds = /FOR\s+VALUES\s+FROM\s*\('\d{4}-\d{2}-\d{2}'\)\s+TO\s*\('\d{4}-\d{2}-\d{2}'\)/i;
+
+function checkMigrationDdl(repoRoot) {
+  const migrationScope = ['--', 'supabase/migrations/'];
+  const diffArgs = ['--name-only', '--no-renames', '--diff-filter=d'];
+  const changed = new Set([
+    ...gitPaths(repoRoot, 'diff', [...diffArgs, ...migrationScope]),
+    ...gitPaths(repoRoot, 'diff', [...diffArgs, '--cached', ...migrationScope]),
+    ...gitPaths(repoRoot, 'ls-files', ['--others', '--exclude-standard', ...migrationScope]),
+  ].filter((file) => file.endsWith('.sql')));
+
+  const historical = gitPaths(repoRoot, 'ls-files', ['--', 'supabase/migrations/**/*.sql']);
+  const deleted = new Set(gitPaths(repoRoot, 'ls-files', ['--deleted', ...migrationScope]));
+  const errors = [];
+  const warnings = [];
+  for (const relativePath of new Set([...changed, ...historical])) {
+    // An unstaged deletion can still appear in the index or staged diff.
+    const sql = readText(repoRoot, relativePath, { optional: deleted.has(relativePath) });
+    if (sql === undefined || (!hardDatePartitionName.test(sql) && !hardDateBounds.test(sql))) continue;
+
+    const message = `${relativePath} contains time-bound RANGE partition DDL. Use create_next_partitions() + helpers instead.`;
+    const findings = changed.has(relativePath) ? errors : warnings;
+    findings.push(message);
+  }
+  return { errors, warnings };
 }
 
-const trackedTemp = gitLsFiles(['temp', 'temp/**', 'tmp', 'tmp/**', 'temp.txt']);
-if (trackedTemp.length > 0) {
-  errors.push(`Temporary artefacts detected: ${trackedTemp.join(', ')}`);
+function checkSupabaseConfig(repoRoot) {
+  const config = readText(repoRoot, supabaseConfigPath);
+  if (/AUTO-OVERLAY-BEGIN/.test(config)) {
+    throw new Error(`Local overlay detected in ${supabaseConfigPath}. Run \`npm run local:stop\` before committing.`);
+  }
+  try {
+    parseToml(config);
+  } catch {
+    throw new Error(`Invalid TOML in ${supabaseConfigPath}.`);
+  }
 }
 
-const trackedRootArtifacts = gitLsFiles([':(top)tmp-*', ':(top)temp-*', ':(top)-']);
-if (trackedRootArtifacts.length > 0) {
-  errors.push(
-    `Root-level debug artefacts must not be tracked (use tmp/ or docs/ops/evidence instead). Files: ${trackedRootArtifacts.join(', ')}`
-  );
+function reportFindings(write, heading, findings) {
+  write(`[lint:structure] ${heading}`);
+  for (const finding of findings) write(`  - ${finding}`);
 }
 
-const lockfileTracked = gitLsFiles(['package-lock.json']);
-if (lockfileTracked.length === 0 || !fs.existsSync(path.join(repoRoot, 'package-lock.json'))) {
-  errors.push('package-lock.json must exist and be tracked to guarantee deterministic installs.');
-}
-
-if (errors.length > 0) {
-  console.error('[lint:structure] Repository layout issues detected:');
-  errors.forEach((issue) => console.error(`  - ${issue}`));
-  process.exit(1);
-}
-
-console.log('[lint:structure] Repository layout is clean.');
-
-// ---- Dynamic DDL lint: flag time-bound RANGE partitions in new migrations ----
-// Non-blocking for historical files. We only fail on newly added/modified migration files.
-
-function gitDiffNames(args) {
-  const result = spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  if (result.status !== 0) return [];
-  return result.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-}
-
-function readFileSafe(p) {
-  try { return fs.readFileSync(path.join(repoRoot, p), 'utf8'); } catch (_) { return ''; }
-}
-
-// Changed or new files in working tree / index
-const changedUnstaged = gitDiffNames(['diff', '--name-only']);
-const changedStaged = gitDiffNames(['diff', '--name-only', '--cached']);
-const untracked = gitDiffNames(['ls-files', '--others', '--exclude-standard']);
-const changedSet = new Set([...changedUnstaged, ...changedStaged, ...untracked].filter((p) => p.endsWith('.sql')));
-
-// All migration files (for warnings only)
-const allMigrations = gitLsFiles(['supabase/migrations/**/*.sql']);
-
-// Patterns indicating time-bound hard-coding in partition DDL
-const hardDatePartitionName = /CREATE\s+TABLE\s+\w+_20\d{2}_(?:\d{2}|w\d{2})\s+PARTITION\s+OF/gi;
-const hardDateBounds = /FOR\s+VALUES\s+FROM\s*\('\d{4}-\d{2}-\d{2}'\)\s+TO\s*\('\d{4}-\d{2}-\d{2}'\)/gi;
-
-function scanFileForTimeBoundDDL(relPath, isBlocking) {
-  const sql = readFileSafe(relPath);
-  if (!sql) return;
-  let matched = false;
-  if (sql.match(hardDatePartitionName)) { matched = true; }
-  if (sql.match(hardDateBounds)) { matched = true; }
-  if (matched) {
-    const msg = `${relPath} contains time-bound RANGE partition DDL. Use create_next_partitions() + helpers instead.`;
-    if (isBlocking) {
-      errors.push(msg);
-    } else {
-      warnings.push(msg);
+function main(repoRoot) {
+  try {
+    const layoutErrors = checkRepositoryLayout(repoRoot);
+    if (layoutErrors.length > 0) {
+      reportFindings(console.error, 'Repository layout issues detected:', layoutErrors);
+      return 1;
     }
+
+    const { errors, warnings } = checkMigrationDdl(repoRoot);
+    if (warnings.length > 0) reportFindings(console.warn, 'Warnings (non-blocking):', warnings);
+    if (errors.length > 0) {
+      reportFindings(console.error, 'Errors:', errors);
+      return 1;
+    }
+
+    checkSupabaseConfig(repoRoot);
+    console.log('[lint:structure] Repository layout is clean.');
+    console.log('[lint:structure] No time-bound partition DDL in new migrations.');
+    return 0;
+  } catch (error) {
+    console.error(`[lint:structure] ${error.message}`);
+    return 1;
   }
 }
 
-// Fail only for new/modified migrations
-for (const p of changedSet) {
-  if (p.startsWith('supabase/migrations/')) {
-    scanFileForTimeBoundDDL(p, true);
-  }
+if (require.main === module) {
+  process.exitCode = main(path.resolve(__dirname, '..', '..'));
 }
 
-// Emit non-blocking warnings for historical files (informational)
-for (const p of allMigrations) {
-  if (!changedSet.has(p)) {
-    scanFileForTimeBoundDDL(p, false);
-  }
-}
-
-if (warnings.length) {
-  console.warn('[lint:structure] Warnings (non-blocking):');
-  for (const w of warnings) console.warn(`  - ${w}`);
-}
-
-if (errors.length) {
-  console.error('[lint:structure] Errors:');
-  for (const e of errors) console.error(`  - ${e}`);
-  process.exit(1);
-}
-
-console.log('[lint:structure] No time-bound partition DDL in new migrations.');
-
-// --- Overlay guard: prevent committing local overlay markers in supabase/config.toml ---
-try {
-  const cfg = fs.readFileSync(path.join(repoRoot, 'supabase', 'config.toml'), 'utf8');
-  if (/AUTO-OVERLAY-BEGIN/.test(cfg)) {
-    console.error('[lint:structure] Local overlay detected in supabase/config.toml. Run `npm run local:stop` before committing.');
-    process.exit(1);
-  }
-} catch (_) {
-  // ignore
-}
+module.exports = { main };

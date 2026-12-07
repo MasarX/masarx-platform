@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { resolveDevServerAllowedHosts } from './dev-server-allowed-hosts';
+import { applyConsoleV2LiveFontsHtml, buildConsoleV2LiveFontsMarkup } from './live-fonts';
 
 function consoleRuntimeChunk(id: string): string | undefined {
   if (id.includes('/node_modules/@tanstack/')) return 'tanstack';
@@ -51,16 +52,30 @@ export default defineConfig(({ command, mode }) => {
     return [locale, { ui: { labelDesigner: ui.labelDesigner } }];
   }));
 
+  const publicAssets = JSON.parse(
+    readFileSync(path.resolve(__dirname, '../../packages/config/public-assets.json'), 'utf8'),
+  );
+  const liveFontStylesheetOverride = (
+    process.env.VITE_CONSOLE_V2_FONT_STYLESHEET_URL ??
+    env.VITE_CONSOLE_V2_FONT_STYLESHEET_URL ??
+    ''
+  ).trim();
+  const liveFontsMarkup = buildConsoleV2LiveFontsMarkup(publicAssets, liveFontStylesheetOverride);
+
   return {
     root: __dirname,
     cacheDir: path.join(cacheRoot, 'node_modules/.vite'),
     html: { cspNonce },
     plugins: [
-      seedEnabled && {
-        name: 'console-v2-seed-fonts',
+      {
+        name: 'console-v2-live-fonts',
         transformIndexHtml: {
           order: 'pre',
-          handler: (html) => html.replace(/<!-- live-fonts -->[\s\S]*?<!-- \/live-fonts -->/, ''),
+          handler: (html) =>
+            applyConsoleV2LiveFontsHtml(html, {
+              seedEnabled,
+              liveFontsMarkup,
+            }),
         },
       },
       TanStackRouterVite({

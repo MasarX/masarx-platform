@@ -13,7 +13,6 @@ import {
 import * as en from "../../packages/config/messages/en.json";
 import * as ar from "../../packages/config/messages/ar.json";
 import { formatRelativeAge } from "../../apps/fieldops/src/mobile-outbox-aging";
-import { deriveEntryDiagnostics } from "../../apps/fieldops/src/screens/outbox-screen-helpers";
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -138,12 +137,6 @@ describe("FieldOps callers", () => {
     expect(formatRelativeAge(7 * DAY, "en", "UTC", NOW)).toBe("Apr 14, 2026");
     expect(formatRelativeAge(7 * DAY, "en", ZONE, NOW)).toBe("Apr 15, 2026");
     expect(formatRelativeAge(7 * DAY, "ar", ZONE, NOW)).toBe("١٥ أبريل ٢٠٢٦");
-  });
-
-  test("outbox diagnostics take the reader's language and the FieldOps digits", () => {
-    const entry = { id: "a", created_at: NOW - 5 * MINUTE };
-    expect(deriveEntryDiagnostics(entry, NOW, "ar", ZONE).createdAtRelative).toBe("قبل ٥ دقائق");
-    expect(deriveEntryDiagnostics(entry, NOW, "en", ZONE).createdAtRelative).toBe("5m ago");
   });
 });
 

@@ -1460,14 +1460,14 @@ export function AccessModule() {
             />
           </div>
           {role.description ? (
-            <p style={{ fontSize: '12px', color: 'var(--mute)', marginBottom: '12px' }}>
+            <p style={{ fontSize: '12px', color: 'var(--ink-3)', marginBottom: '12px' }}>
               {role.description}
             </p>
           ) : null}
           <div className="section-eyebrow" style={{ marginTop: 0 }}>{t('platformAccess.accessModule.permissions')}</div>
           <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 16px' }} data-testid="rbac-role-drawer-permissions">
             {perms.length === 0 ? (
-              <li style={{ fontSize: '11px', color: 'var(--mute)' }}>
+              <li style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
                 {t('platformAccess.accessModule.noPermissionsGrantedTo')}
               </li>
             ) : (
@@ -1482,7 +1482,7 @@ export function AccessModule() {
                     {p.permission_value}
                   </code>
                   <span style={{ flex: 1 }} />
-                  <span className="mono" style={{ fontSize: '10px', color: 'var(--mute)' }}>
+                  <span className="mono" style={{ fontSize: '10px', color: 'var(--ink-3)' }}>
                     {new Date(p.granted_at).toISOString().slice(0, 10)}
                   </span>
                 </li>
@@ -1492,7 +1492,7 @@ export function AccessModule() {
           <div className="section-eyebrow" style={{ marginTop: 0 }}>{t('platformAccess.accessModule.activeAssignees')}</div>
           <ul style={{ listStyle: 'none', padding: 0, margin: 0 }} data-testid="rbac-role-drawer-assignees">
             {assignees.length === 0 ? (
-              <li style={{ fontSize: '11px', color: 'var(--mute)' }}>
+              <li style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
                 {t('platformAccess.accessModule.noActiveAssignees')}
               </li>
             ) : (
@@ -1559,7 +1559,7 @@ export function AccessModule() {
             />
           </div>
           {template.description ? (
-            <p style={{ fontSize: '12px', color: 'var(--mute)', marginBottom: '12px' }}>
+            <p style={{ fontSize: '12px', color: 'var(--ink-3)', marginBottom: '12px' }}>
               {template.description}
             </p>
           ) : null}
@@ -1569,7 +1569,7 @@ export function AccessModule() {
             data-testid="rbac-template-drawer-permissions"
           >
             {permissions.length === 0 ? (
-              <li style={{ fontSize: '11px', color: 'var(--mute)' }}>
+              <li style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
                 {t('platformAccess.accessModule.noPermissionsDefinedOn')}
               </li>
             ) : (
@@ -2259,7 +2259,7 @@ export function AccessModule() {
                           <code className="mono" style={{ fontSize: '11px' }}>
                             {role.template_key ?? t('platformAccess.accessModule.template')}
                           </code>
-                          <span className="mono" style={{ fontSize: '11px', color: 'var(--mute)' }}>
+                          <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
                             {role.role_id ?? t('platformAccess.accessModule.rolePending')}
                           </span>
                           <Chip

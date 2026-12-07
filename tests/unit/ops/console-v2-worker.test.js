@@ -677,8 +677,9 @@ const projectRef = 'a'.repeat(20);
 const readoutEnv = {
   GITHUB_ACTIONS: 'true',
   GITHUB_REPOSITORY: 'MasarX/masarx-platform',
-  GITHUB_EVENT_NAME: 'push',
+  GITHUB_EVENT_NAME: 'schedule',
   GITHUB_REF: 'refs/heads/main',
+  GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/nightly.yml@refs/heads/main',
   GITHUB_SHA: 'b'.repeat(40),
   RUNNER_ENVIRONMENT: 'github-hosted',
   DEPLOY_ENV: 'dev',
@@ -894,7 +895,16 @@ test('the main-branch DEV workflow scopes deploy and readout secrets to their st
     DEV_SWEEP_DISPATCHER_PASSWORD: '${{ steps.dispatcher-credential.outputs.password }}',
     SUPABASE_PROJECT_REF: '${{ vars.SUPABASE_PROJECT_REF }}',
   });
-  expect(JSON.stringify(job)).not.toMatch(/secrets\.SUPABASE_(?:ACCESS_TOKEN|DB_PASSWORD)/);
+  const cleanup = job.steps.find(step => step.run === 'node scripts/deploy/console-v2-dev.mjs cleanup-dev-fixtures');
+  expect(cleanup.env).toEqual({
+    DEV_FIXTURE_TIMEOUT_MINUTES: job['timeout-minutes'],
+    SUPABASE_ACCESS_TOKEN: '${{ secrets.SUPABASE_ACCESS_TOKEN }}',
+    SUPABASE_DB_PASSWORD: '${{ secrets.SUPABASE_DB_PASSWORD }}',
+    SUPABASE_PROJECT_REF: '${{ vars.SUPABASE_PROJECT_REF }}',
+  });
+  expect(job.steps.indexOf(cleanup)).toBeLessThan(job.steps.indexOf(deploy));
+  expect(JSON.stringify({ ...job, steps: job.steps.filter(step => step !== cleanup) }))
+    .not.toMatch(/secrets\.SUPABASE_(?:ACCESS_TOKEN|DB_PASSWORD)/);
   expect(job.steps.filter(step => step !== selectCredential).every(step =>
     !JSON.stringify(step).includes('secrets.DEV_SWEEP_JOURNEY_PASSWORDS'))).toBe(true);
 });
@@ -992,6 +1002,7 @@ const stagingReadoutEnv = {
   ...readoutEnv,
   DEPLOY_ENV: 'stg',
   DEPLOY_TARGET_ENV: 'stg',
+  GITHUB_EVENT_NAME: 'push',
   GITHUB_REF: 'refs/tags/v1.2.3-rc.1',
   STG_RELEASE_REF_PATTERN: stagingWorkflow.env.STG_RELEASE_REF_PATTERN,
 };
@@ -1045,7 +1056,10 @@ test('the staging job runs the verified DEV publishing and readout steps with st
   expect(stage.env.DEPLOY_TARGET_ENV).toBe(jobs.database.env.DEPLOY_TARGET_ENV);
   expect(stage.env.CONSOLE_V2_STG_ORIGIN).toBe('${{ vars.CONSOLE_V2_STG_ORIGIN }}');
   expect(stage.env).not.toHaveProperty('CONSOLE_V2_DEV_ORIGIN');
-  expect(stage.steps.slice(1, -1)).toEqual(jobs['console-v2'].steps.slice(1, -2));
+  const devCleanupCommand = 'node scripts/deploy/console-v2-dev.mjs cleanup-dev-fixtures';
+  expect(stage.steps.slice(1, -1)).toEqual(jobs['console-v2'].steps.slice(1, -2)
+    .filter(step => step.run !== devCleanupCommand));
+  expect(stage.steps.some(step => step.run === devCleanupCommand)).toBe(false);
   expect(JSON.stringify(stage)).not.toMatch(/DEV_SWEEP_(?:JOURNEY_PASSWORDS|DISPATCHER_PASSWORD)/);
   const readout = stage.steps.at(-1);
   expect(readout.run).toBe(jobs['console-v2'].steps.at(-1).run);

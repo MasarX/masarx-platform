@@ -16,7 +16,7 @@
 //     fixture (e.g. Khalid has 5 segments today).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders, type RenderWithProvidersOptions } from '@/test/render';
 import { DriversModule } from '../drivers';
@@ -1100,5 +1100,79 @@ describe('DriversModule (CLAIM-FLEET-DRIVERS)', () => {
     expect(typeof r0.is_suspended).toBe('boolean');
     expect(typeof r0.has_expired_documents).toBe('boolean');
     expect(typeof r0.has_expiring_documents).toBe('boolean');
+  });
+
+  it('stays in loading without flashing threshold error while driver_kpi_thresholds is pending (#2076)', async () => {
+    const originalResolve = api.resolveSettings;
+    const originalList = ds.ui_list_resource_v1;
+    const originalCompleteList = ds.ui_list_resource_complete;
+    let releaseSettings!: () => void;
+    const settingsGate = new Promise<void>((resolve) => {
+      releaseSettings = resolve;
+    });
+    const settled = new Set<string>();
+
+    vi.spyOn(ds, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+      const res = await originalList(resource, opts);
+      settled.add(resource);
+      return res;
+    });
+    vi.spyOn(ds, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
+      const res = await originalCompleteList(resource, opts);
+      settled.add(resource);
+      return res;
+    });
+    vi.spyOn(api, 'resolveSettings').mockImplementation(async (category, scope) => {
+      if (category === 'driver_kpi_thresholds') {
+        await settingsGate;
+      }
+      return originalResolve(category, scope);
+    });
+
+    try {
+      const { queryClient } = renderWithProviders(<DriversModule />, { capabilities: ['all'] });
+
+      await waitFor(() => {
+        expect(settled.has('driver_directory')).toBe(true);
+        expect(settled.has('driver_documents')).toBe(true);
+        expect(settled.has('driver_compliance_events')).toBe(true);
+        expect(settled.has('vehicle_assignments')).toBe(true);
+        expect(queryClient.isFetching({ queryKey: ['list', 'driver_directory'] })).toBe(0);
+        expect(queryClient.isFetching({ queryKey: ['lists_by_filters'] })).toBe(0);
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(document.querySelector('.state--loading')).not.toBeNull();
+      expect(document.querySelector('.state--error')).toBeNull();
+      expect(screen.queryByText(/Driver KPI thresholds are not configured/i)).toBeNull();
+
+      releaseSettings();
+      await waitFor(() => {
+        expect(document.querySelector('.state--loading')).toBeNull();
+        expect(screen.getByText('Khalid Al-Otaibi')).toBeInTheDocument();
+      });
+    } finally {
+      releaseSettings();
+    }
+  });
+
+  it('still shows the loud threshold error when driver_kpi_thresholds resolves without required keys (#2076)', async () => {
+    const originalResolve = api.resolveSettings;
+    vi.spyOn(api, 'resolveSettings').mockImplementation(async (category, scope) => {
+      const res = await originalResolve(category, scope);
+      if (category === 'driver_kpi_thresholds') {
+        return { ...res, value: {} };
+      }
+      return res;
+    });
+
+    renderWithProviders(<DriversModule />, { capabilities: ['all'] });
+
+    expect(
+      await screen.findByText(/Driver KPI thresholds are not configured/i),
+    ).toBeInTheDocument();
+    expect(document.querySelector('.state--error')).not.toBeNull();
   });
 });

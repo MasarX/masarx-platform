@@ -178,4 +178,16 @@ describe("FieldOps status messages render through it", () => {
     expect(found["{errorMessage}"]).toBe("assertive");
     expect(found["{strings.auth.pleaseWait}"]).toBe("polite");
   });
+
+  test("the dead BootstrapAuthed connectivity banner and unused ConnectivityBanner component stay removed (#1277)", () => {
+    const fs = require("fs");
+    const path = require("path");
+    const appSource = fs.readFileSync(path.resolve(__dirname, "../../apps/fieldops/App.tsx"), "utf8");
+    expect(appSource).not.toContain("shouldShowConnectivityBanner");
+    expect(appSource).not.toContain("styles.connectivityBanner");
+    expect(appSource).not.toMatch(/connectivityBanner(?:Offline|Degraded|Title|Text)?\s*:/);
+    expect(
+      fs.existsSync(path.resolve(__dirname, "../../apps/fieldops/src/components/ConnectivityBanner.tsx")),
+    ).toBe(false);
+  });
 });

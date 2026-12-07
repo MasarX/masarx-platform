@@ -23,6 +23,52 @@ test("button loading spinner only spins when motion is allowed", () => {
   expect(spinner).not.toHaveClass("animate-spin");
   expect(button).toHaveAttribute("aria-busy", "true");
   expect(button).toBeDisabled();
+  expect(button).toHaveClass(
+    "disabled:cursor-not-allowed",
+    "disabled:opacity-50",
+    "disabled:shadow-none",
+    "disabled:hover:bg-ui-accent"
+  );
+});
+
+test.each([
+  [
+    "solid",
+    ["disabled:cursor-not-allowed", "disabled:opacity-50", "disabled:shadow-none", "disabled:hover:bg-ui-accent"],
+  ],
+  [
+    "soft",
+    ["disabled:cursor-not-allowed", "disabled:opacity-50", "disabled:hover:bg-ui-accent-soft/50"],
+  ],
+  [
+    "ghost",
+    [
+      "disabled:cursor-not-allowed",
+      "disabled:opacity-50",
+      "disabled:hover:bg-transparent",
+      "disabled:hover:text-ui-muted",
+    ],
+  ],
+] as const)("button %s variant applies disabled styling and neutralizes hover", (variant, expectedClasses) => {
+  render(
+    <Button variant={variant} disabled>
+      Action
+    </Button>
+  );
+  const button = screen.getByRole("button", { name: "Action" });
+  expect(button).toBeDisabled();
+  expect(button).toHaveClass(...expectedClasses);
+});
+
+test("button asChild keeps link hover classes without disabling enabled links", () => {
+  render(
+    <Button asChild variant="solid">
+      <a href="/shipments">Open shipments</a>
+    </Button>
+  );
+  const link = screen.getByRole("link", { name: "Open shipments" });
+  expect(link).toHaveClass("hover:bg-ui-accent-hover", "disabled:opacity-50");
+  expect(link).not.toHaveAttribute("disabled");
 });
 
 test("badge renders accent tone", () => {

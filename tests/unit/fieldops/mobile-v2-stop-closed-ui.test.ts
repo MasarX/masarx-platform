@@ -12,6 +12,7 @@ import { MOBILE_V2_PREVIEW_STOP } from "../../../apps/fieldops/src/fixtures/mobi
 import { MOBILE_V2_DEFAULT_DISPLAY_PREFS } from "../../../apps/fieldops/src/mobile-v2-display-prefs";
 import { parseMobileV2StopDetailEnvelope } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import {
+  formatMobileV2StopHeader,
   MobileV2StopScreen,
   type MobileV2StopDetail,
   type MobileV2StopScreenProps,
@@ -507,4 +508,39 @@ describe("MobileV2StopScreen closed/failed stop UI (#1775)", () => {
     expect(screen.getByRole("button", { name: EN_STRINGS.stop.rescheduleDelivery })).toBeTruthy();
     expect(screen.queryByRole("button", { name: EN_STRINGS.stop.markReturnReceived })).toBeNull();
   });
+
+  test.each([
+    ["en-SA", "1×", "Stop 1 of 1", "0"],
+    ["ar-SA", "\u2068١×\u2069", "المحطة ١ من ١", "٠"],
+    ["ar-AE", "\u20681×\u2069", "المحطة 1 من 1", "0"],
+  ] as const)(
+    "failed stop with RPC 1x parcel label formats count in %s digits and never displays 0 total stops (#2065)",
+    (locale, expectedParcelsLabel, expectedHeaderTitle, forbiddenZeroDigit) => {
+      const stop = buildStop({
+        seq: 1,
+        stopCount: 1,
+        parcelsTotalLabel: "1x",
+        closeout: {
+          state: "failed",
+          reason_code: "recipient_unavailable",
+          closed_at: CLOSED_AT,
+          allowed_actions: [],
+        },
+      });
+      renderStop(locale, stop);
+
+      const summary = screen.getByTestId("mobile-v2-stop-parcels-total").textContent ?? "";
+      expect(summary).toBe(expectedParcelsLabel);
+      expect(summary).not.toContain("1x");
+      if (locale === "ar-SA") {
+        expect(summary).not.toMatch(/[0-9A-Za-z]/);
+      } else {
+        expect(summary).not.toMatch(/[٠-٩]/);
+      }
+
+      const header = formatMobileV2StopHeader(stop, 0, locale);
+      expect(header.title).toBe(expectedHeaderTitle);
+      expect(header.title).not.toContain(forbiddenZeroDigit);
+    },
+  );
 });

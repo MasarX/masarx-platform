@@ -32,6 +32,7 @@ import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { CAP } from "@/lib/capabilities";
 import { useNavigate } from '@tanstack/react-router';
 import { PageHeader } from '@/components/PageHeader';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { Dot } from '@/components/Dot';
@@ -1947,24 +1948,24 @@ export function BindingsModule() {
     },
   ];
 
+  const onBindingsKeyDown = useLatestCallback((e: KeyboardEvent) => {
+    const entry = document.activeElement;
+    if (entry && (entry.tagName === 'INPUT' || entry.tagName === 'TEXTAREA' || (entry as HTMLElement).isContentEditable)) return;
+    if (e.key === 'n' || e.key === 'N') {
+      if (canWrite) openNewBinding();
+      e.preventDefault();
+    } else if (e.key === 't' || e.key === 'T') {
+      openEventTester();
+      e.preventDefault();
+    }
+  });
+
   // Keyboard surface — `n` opens new binding, `t` opens tester. Skips when an
   // input/textarea/contentEditable is focused.
   useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      const entry = document.activeElement;
-      if (entry && (entry.tagName === 'INPUT' || entry.tagName === 'TEXTAREA' || (entry as HTMLElement).isContentEditable)) return;
-      if (e.key === 'n' || e.key === 'N') {
-        if (canWrite) openNewBinding();
-        e.preventDefault();
-      } else if (e.key === 't' || e.key === 'T') {
-        openEventTester();
-        e.preventDefault();
-      }
-    }
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canWrite, decoratedBindings, events, templates]);
+    document.addEventListener('keydown', onBindingsKeyDown);
+    return () => document.removeEventListener('keydown', onBindingsKeyDown);
+  }, [onBindingsKeyDown]);
 
   if (!canRead) {
     return (

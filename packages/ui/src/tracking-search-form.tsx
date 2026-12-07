@@ -43,10 +43,12 @@ export function TrackingSearchForm({
   const inputRef = React.useRef<HTMLInputElement>(null);
   const prevDefaultValueRef = React.useRef(normalizedDefaultValue);
   const [emptySearch, setEmptySearch] = React.useState(false);
+  const [hasValue, setHasValue] = React.useState(Boolean(normalizedDefaultValue));
   const [syncedDefaultValue, setSyncedDefaultValue] = React.useState(normalizedDefaultValue);
   if (syncedDefaultValue !== normalizedDefaultValue) {
     setSyncedDefaultValue(normalizedDefaultValue);
     setEmptySearch(false);
+    setHasValue(Boolean(normalizedDefaultValue));
   }
   const errorId = React.useId();
   const resolvedEmptySearchMessage = emptySearchMessage ?? t("form.emptySearch");
@@ -90,6 +92,7 @@ export function TrackingSearchForm({
     if (inputRef.current) {
       inputRef.current.value = "";
     }
+    setHasValue(false);
     setEmptySearch(false);
     router.push(actionHref);
   }, [actionHref, router]);
@@ -105,8 +108,8 @@ export function TrackingSearchForm({
       data-tracking-filter={filterKey ?? undefined}
       data-tracking-param={paramKey}
     >
-      <label className="flex min-w-[220px] flex-1 flex-col gap-2 text-sm text-ui-ink">
-        <span className="text-xs tracking-wide text-ui-muted">
+      <label className="flex w-full min-w-0 flex-1 flex-col gap-2 text-sm text-ui-ink sm:w-auto sm:min-w-[220px]">
+        <span className="text-xs ltr:tracking-wide text-ui-muted">
           {resolvedLabel}
         </span>
         <Input
@@ -114,8 +117,9 @@ export function TrackingSearchForm({
           type="search"
           name={paramKey}
           defaultValue={normalizedDefaultValue}
-          onChange={() => {
+          onChange={(event) => {
             if (emptySearch) setEmptySearch(false);
+            setHasValue(Boolean(event.currentTarget.value));
           }}
           aria-invalid={emptySearch || undefined}
           aria-describedby={emptySearch ? errorId : undefined}
@@ -134,7 +138,7 @@ export function TrackingSearchForm({
         >
           {resolvedSearchLabel}
         </Button>
-        {defaultValue ? (
+        {defaultValue || hasValue ? (
           <Button
             type="button"
             variant="ghost"
