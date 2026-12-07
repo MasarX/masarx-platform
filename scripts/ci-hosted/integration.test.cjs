@@ -100,6 +100,47 @@ test('reserves at least 15% of the remaining deadline on every integration shard
   }
 });
 
+test('records the hosted integration sample consistently in both timing files', () => {
+  const recorded = require('../../.github/ci-timings.json').jobs['database-pgtap'];
+  const { sample } = timing;
+  assert.deepEqual(recorded.shard_sample, sample);
+  assert.equal(recorded.runs, sample.report_runs);
+  assert.ok(sample.run_ids.length >= 20);
+  assert.equal(sample.run_ids.length, sample.report_runs);
+  assert.deepEqual(sample.run_ids, [...new Set(sample.run_ids)].sort((a, b) => a - b));
+  assert.equal(sample.first_run, sample.run_ids[0]);
+  assert.equal(sample.last_run, sample.run_ids.at(-1));
+  assert.deepEqual(timing.source.map(url => Number(new URL(url).pathname.split('/').at(-3))), sample.run_ids);
+
+  const start = Date.parse(sample.scan_start);
+  const end = Date.parse(sample.scan_end);
+  assert.equal((end - start) / 86_400_000, 14);
+  assert.ok(start <= Date.parse(sample.first_created_at));
+  assert.ok(Date.parse(sample.last_created_at) <= end);
+});
+
+test('reproduces the cold-plan shortfall under the measured slow-runner conditions', () => {
+  const { late_start_seconds, integration_factor, workload_deadline_seconds, minimum_headroom_percent,
+    required_file_seconds, available_file_seconds, minimum_mean_setup_savings_seconds } = timing.sample.stress;
+  const inventory = integrationInventory();
+  const jobStart = 1800000000;
+  const withHeadroom = 1 - minimum_headroom_percent / 100;
+  const required = inventory.reduce((total, file) => total + (timing.seconds[file] ?? timing.fallbackSeconds), 0)
+    * integration_factor;
+  const available = timing.jobs.reduce((total, { baseSeconds, overheadSeconds }) => {
+    const stageStart = (jobStart + baseSeconds + late_start_seconds) * 1000;
+    const deadline = pgtapDeadline(stageStart, jobStart);
+    assert.equal(deadline, (jobStart + workload_deadline_seconds) * 1000);
+    return total + withHeadroom * (deadline - stageStart) / 1000 - overheadSeconds * integration_factor;
+  }, 0);
+  const toMilliseconds = seconds => Math.round(seconds * 1000);
+  assert.equal(toMilliseconds(required), toMilliseconds(required_file_seconds));
+  assert.equal(toMilliseconds(available), toMilliseconds(available_file_seconds));
+  assert.equal(toMilliseconds((required - available) / (withHeadroom * timing.jobs.length)),
+    toMilliseconds(minimum_mean_setup_savings_seconds));
+  assert.ok(required > available, 'The measured cold plan needs a setup or pgTAP speedup');
+});
+
 test('fails closed when the remaining shard time cannot leave 15% headroom', () => {
   const sample = { ...timing, jobs: [{ baseSeconds: 980, overheadSeconds: 10 }] };
   const files = ['slow.test.js', 'quick.test.js'];
