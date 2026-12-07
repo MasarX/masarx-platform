@@ -1157,7 +1157,7 @@
         "recents": "الأخيرة",
         "navigation": "التنقل",
         "commands": "الأوامر",
-        "resources": "Resources"
+        "resources": "الموارد"
       },
       "labels": {
         "navigation": "تنقل",
@@ -1176,7 +1176,7 @@
       "backendReference": "المرجع الخلفي: {value}"
     },
     "commandCatalog": {
-      "unknown": "unknown",
+      "unknown": "غير معروف",
       "title": "أوامر {appLabel}",
       "description": "دليل أوامر سير العمل المستند إلى سجل ui_command_registry.",
       "sections": {
@@ -1198,8 +1198,8 @@
         "accessNone": "لا تتطلب صلاحية"
       },
       "errors": {
-        "load": "Unable to load command catalog.",
-        "unavailable": "Command catalog unavailable. Sign in or confirm registry access.",
+        "load": "تعذر تحميل دليل الأوامر.",
+        "unavailable": "دليل الأوامر غير متاح. سجّل الدخول أو تحقّق من صلاحية الوصول إلى السجل.",
         "registryUnavailable": "قراءة سجل الأوامر غير متاحة.",
         "readRegistry": "قراءة سجل الموارد غير متاحة."
       },
@@ -1208,26 +1208,26 @@
         "filtered": "عرض {count} من أصل {total, plural, zero {# أوامر} one {# أمر} two {# أمرين} few {# أوامر} many {# أمرًا} other {# أمر}}",
         "filteredEmpty": "لا تطابق أي أوامر المرشحات الحالية.",
         "capabilityBlocked": "تتطلب جميع الأوامر صلاحيات غير متاحة في هذا النطاق.",
-        "empty": "No commands configured for this scope.",
+        "empty": "لا توجد أوامر مُعدّة لهذا النطاق.",
         "blocked": "لا توجد أوامر قابلة للتشغيل في {appLabel} وفق المرشحات الحالية. مسار غير متاح: {route}؛ صلاحية أمر مفقودة: {command}؛ صلاحية قراءة مفقودة: {read}.",
         "readUnavailable": "لا يمكن تأكيد قابلية تشغيل الأوامر في {appLabel} لأن سجل القراءة غير متاح. مسار غير متاح: {route}؛ صلاحية أمر مفقودة: {command}؛ قراءة غير متاحة: {read}."
       },
       "status": {
-        "allowed": "Allowed",
-        "missingCapability": "Missing capability",
-        "noCapability": "No capability set",
+        "allowed": "مسموح",
+        "missingCapability": "صلاحية مفقودة",
+        "noCapability": "لا تتطلب صلاحية",
         "readUnavailable": "سجل القراءة غير متاح",
         "readRequired": "صلاحية القراءة مطلوبة",
         "noTarget": "لا يوجد مسار وجهة"
       },
       "actions": {
-        "openRequest": "Open request"
+        "openRequest": "فتح الطلب"
       },
       "fields": {
         "requiredCapability": "الصلاحية المطلوبة",
         "route": "المسار",
-        "workflow": "Workflow",
-        "schema": "Schema",
+        "workflow": "سير العمل",
+        "schema": "المخطط",
         "backendReference": "المرجع الخلفي",
         "bindingStage": "مرحلة الارتباط"
       },
@@ -1258,10 +1258,10 @@
           "returned": "مرتجعة"
         }
       },
-      "unknown": "unknown",
+      "unknown": "غير معروف",
       "scopeLabel": "{scopeType}: {scopeLabel}",
       "errors": {
-        "loadContext": "Unable to load dashboard context.",
+        "loadContext": "تعذر تحميل سياق لوحة التحكم.",
         "loadCommands": "تعذر تحميل سجل أوامر لوحة التحكم.",
         "loadRegistry": "تعذر تحميل سجل قراءة لوحة التحكم."
       },
@@ -1270,8 +1270,8 @@
       "sections": {
         "overviewTitle": "نظرة عامة على الهوية"
       },
-      "unavailableTitle": "Dashboard unavailable.",
-      "unavailableAction": "Confirm UI context RPCs and RLS policies are provisioned.",
+      "unavailableTitle": "لوحة التحكم غير متاحة.",
+      "unavailableAction": "تحقّق من تهيئة وظائف سياق الواجهة وسياسات أمان الصفوف.",
       "identityTitle": "الهوية",
       "identityRole": "الدور: {role}",
       "scopeTitle": "النطاق",
@@ -1283,44 +1283,44 @@
       "contextHealthTitle": "سلامة السياق",
       "health": {
         "ok": "سليم",
-        "blocked": "Blocked",
-        "review": "Needs review"
+        "blocked": "محجوب",
+        "review": "يحتاج إلى مراجعة"
       },
       "healthChecks": {
         "identity": {
           "label": "الهوية",
           "detail": "{user}",
-          "missing": "No user session detected."
+          "missing": "لم يتم رصد جلسة مستخدم."
         },
         "scope": {
           "label": "النطاق",
           "detail": "{scopeType}: {scopeId}",
-          "missing": "Access scope is missing."
+          "missing": "نطاق الوصول مفقود."
         },
         "capabilities": {
-          "label": "Capabilities",
+          "label": "الصلاحيات",
           "detail": "{count} {grantCount, plural, zero {منح صلاحيات نشطة} one {منح صلاحية نشط} two {منحا صلاحيات نشطان} few {منح صلاحيات نشطة} many {منح صلاحية نشط} other {منح صلاحية نشط}}.",
-          "missing": "No capabilities resolved for this session."
+          "missing": "لم يتم تحديد أي صلاحيات لهذه الجلسة."
         },
         "navigation": {
-          "label": "Navigation",
+          "label": "التنقل",
           "detail": "{count, plural, zero {# أقسام} one {# قسم} two {# قسمان} few {# أقسام} many {# قسمًا} other {# قسم}} في سجل التنقل.",
-          "missing": "Navigation registry returned no sections."
+          "missing": "لم يُرجع سجل التنقل أي أقسام."
         },
         "commands": {
-          "label": "Commands",
+          "label": "الأوامر",
           "detail": "{count} {count, plural, zero {أوامر سير عمل مسجّلة} one {أمر سير عمل مسجّل} two {أمرا سير عمل مسجّلان} few {أوامر سير عمل مسجّلة} many {أمر سير عمل مسجّل} other {أمر سير عمل مسجّل}}.",
-          "missing": "Command registry returned no commands."
+          "missing": "لم يُرجع سجل الأوامر أي أوامر."
         },
         "resources": {
-          "label": "Resources",
+          "label": "الموارد",
           "detail": "{count, plural, zero {# موارد} one {# مورد} two {# موردان} few {# موارد} many {# موردًا} other {# مورد}} في سجل الواجهة.",
-          "missing": "UI read registry returned no resources."
+          "missing": "لم يُرجع سجل قراءة الواجهة أي موارد."
         },
         "settings": {
-          "label": "Settings resolution",
+          "label": "تحديد الإعدادات",
           "detail": "{value}",
-          "missing": "Settings resolution id missing; confirm settings ladder."
+          "missing": "معرّف تحديد الإعدادات مفقود؛ تحقّق من تسلسل الإعدادات."
         }
       },
       "commandCenter": {
@@ -1328,7 +1328,7 @@
           "title": "يومي",
           "assigned": "{count} مُسندة إليك",
           "unavailable": "تعذر تحميل عدد مهام المراجعة المُسندة إليك.",
-          "description": "Assigned task queue filtered to the current operator."
+          "description": "قائمة المهام المسندة والمصفّاة للمشغّل الحالي."
         },
         "title": "مركز التحكم",
         "description": "مسارات المشغلين، أعداد الصفوف، تغطية الأوامر، وقراءة السجلات من صفوف الواجهة.",
@@ -1370,54 +1370,54 @@
           "openCommands": "فتح الأوامر",
           "permissionRequired": "صلاحية القراءة مطلوبة."
         },
-        "records": "registry readback",
+        "records": "قراءة السجل",
         "status": {
-          "ready": "Ready",
-          "restricted": "Restricted",
-          "unavailable": "Unavailable"
+          "ready": "جاهز",
+          "restricted": "مقيّد",
+          "unavailable": "غير متاح"
         },
         "actions": {
-          "openMyDay": "Open My Day",
-          "openDecisions": "Open decisions",
-          "settings": "Request settings change",
-          "access": "Request access policy",
-          "printLabels": "Open label command",
-          "openShipments": "Open shipments"
+          "openMyDay": "فتح يومي",
+          "openDecisions": "فتح القرارات",
+          "settings": "طلب تغيير الإعدادات",
+          "access": "طلب سياسة وصول",
+          "printLabels": "فتح أمر الملصقات",
+          "openShipments": "فتح الشحنات"
         },
         "decisions": {
-          "title": "Decisions feed",
-          "description": "Manual approvals and workflow decisions awaiting action."
+          "title": "موجز القرارات",
+          "description": "الموافقات اليدوية وقرارات سير العمل التي تنتظر اتخاذ إجراء."
         },
         "settings": {
-          "title": "Settings-change request",
-          "description": "Workflow-backed request path for scoped settings changes."
+          "title": "طلب تغيير الإعدادات",
+          "description": "مسار طلب مدعوم بسير العمل لتغييرات الإعدادات حسب النطاق."
         },
         "access": {
-          "title": "Access-policy request",
-          "description": "Approval-backed path for policy and capability changes."
+          "title": "طلب سياسة الوصول",
+          "description": "مسار خاضع للموافقة لتغييرات السياسات والصلاحيات."
         },
         "printLabels": {
-          "title": "Print-label command",
-          "description": "Command-registry entry for shipment label printing."
+          "title": "أمر طباعة الملصقات",
+          "description": "مدخل سجل الأوامر لطباعة ملصقات الشحنات."
         },
         "shipments": {
-          "title": "Shipment follow-up",
-          "description": "Open shipment records for label, status, and task readback."
+          "title": "متابعة الشحنات",
+          "description": "افتح سجلات الشحنات لمراجعة الملصقات والحالة والمهام."
         }
       },
-      "quickActionsTitle": "Quick actions",
-      "quickActionsSubtitle": "Launch approval workflows and requests.",
-      "quickActionsLink": "Open command catalog",
-      "quickActionsEmpty": "No quick actions available for this scope.",
-      "actionAllowed": "Allowed",
-      "actionRestricted": "Restricted",
-      "actionCapabilityLabel": "Capability:",
-      "actionStart": "Start request",
-      "modulesTitle": "Modules",
-      "modulesEmpty": "Navigation modules load once capabilities are assigned.",
-      "moduleUnavailable": "Unavailable",
+      "quickActionsTitle": "إجراءات سريعة",
+      "quickActionsSubtitle": "تشغيل مسارات الموافقة والطلبات.",
+      "quickActionsLink": "فتح دليل الأوامر",
+      "quickActionsEmpty": "لا توجد إجراءات سريعة متاحة لهذا النطاق.",
+      "actionAllowed": "مسموح",
+      "actionRestricted": "مقيّد",
+      "actionCapabilityLabel": "الصلاحية:",
+      "actionStart": "بدء الطلب",
+      "modulesTitle": "الوحدات",
+      "modulesEmpty": "تُحمَّل وحدات التنقل بمجرد تعيين الصلاحيات.",
+      "moduleUnavailable": "غير متاح",
       "moduleRecords": "{count, plural, zero {# سجلات} one {# سجل} two {# سجلان} few {# سجلات} many {# سجلًا} other {# سجل}}",
-      "moduleOpen": "Open module",
+      "moduleOpen": "فتح الوحدة",
       "metricsTitle": "المؤشرات الرئيسية",
       "metricsSubtitle": "ملخص المؤشرات التشغيلية.",
       "metricsTotalShipments": "إجمالي الشحنات",
@@ -1684,6 +1684,7 @@
     },
     "resource": {},
     "resourcePage": {
+      "titleDefault": "المورد",
       "description": "عرض مورد ديناميكي يعتمد على ui_read_registry.",
       "unavailable": {
         "title": "عرض المورد غير متاح.",
@@ -3148,8 +3149,8 @@
       "queryReadback": "البحث الحالي: {trackingNumber}.",
       "title": "تتبع الشحنات",
       "description": "ابحث عن الشحنات باستخدام رقم التتبع.",
-      "resultsDescription": "Tracking results filtered by tracking_number.",
-      "empty": "Enter a tracking number to load shipment results.",
+      "resultsDescription": "نتائج التتبع مصفّاة حسب رقم التتبع.",
+      "empty": "أدخل رقم التتبع لتحميل نتائج الشحنة.",
       "sections": {
         "searchTitle": "البحث عن شحنة",
         "searchDescription": "اعثر على شحنة باستخدام رقم التتبع.",
@@ -3165,10 +3166,10 @@
         "missingFilter": "تهيئة التتبع لا تتضمن مفتاح المرشح."
       },
       "form": {
-        "label": "Tracking number",
+        "label": "رقم التتبع",
         "placeholder": "امسح رقم التتبع ضوئيًا أو أدخله",
-        "search": "Search",
-        "clear": "Clear",
+        "search": "بحث",
+        "clear": "مسح",
         "emptySearch": "أدخل رقم تتبع قبل البحث."
       }
     },
@@ -3752,16 +3753,16 @@
       "effectiveConfig": {
         "title": "التهيئة الفعّالة",
         "description": "قيم النطاق المحلولة المستخدمة في المعاينة/النشر ومعروضة لاستكشاف الأخطاء.",
-        "labelDesign": "label_design",
-        "printProfile": "label_print_profile",
-        "renderPolicy": "label_render_policy",
-        "fieldCatalog": "label_field_catalog",
-        "mediaCatalog": "label_media_catalog"
+        "labelDesign": "تصميم الملصق (label_design)",
+        "printProfile": "ملف الطباعة (label_print_profile)",
+        "renderPolicy": "سياسة التصيير (label_render_policy)",
+        "fieldCatalog": "دليل الحقول (label_field_catalog)",
+        "mediaCatalog": "دليل الوسائط (label_media_catalog)"
       },
       "canvas": {
         "hideGrid": "إخفاء الشبكة",
         "showGrid": "إظهار الشبكة",
-        "dimensions": "{width}\" × {height}\" @ {dpi} DPI",
+        "dimensions": "{width}\" × {height}\" بدقة {dpi} DPI",
         "blocks": "الكتل",
         "fields": "الحقول ({count})",
         "searchFields": "البحث في الحقول…",

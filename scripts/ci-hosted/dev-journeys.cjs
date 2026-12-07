@@ -3,7 +3,7 @@
 const { spawnSync } = require('node:child_process');
 const { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { journeyAccounts } = require('../deploy/dev-journey-accounts.cjs');
+const { isDevDispatcherWorkflow, journeyAccounts } = require('../deploy/dev-journey-accounts.cjs');
 const { isCanonicalSupabaseProjectRef } = require('../ops/workspace/supabase-api.js');
 const { getDevWebAlias } = require('../ops/vercel/validate-build.js');
 
@@ -28,9 +28,7 @@ async function readServedSha(origin, marker, runId, expectedSha, request = fetch
 }
 
 async function run(env, setStage = () => {}) {
-  if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
-      env.GITHUB_REPOSITORY !== 'MasarX/masarx-platform' || env.GITHUB_REF !== 'refs/heads/main' ||
-      !['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME) || env.DEPLOY_ENV !== 'dev' ||
+  if (!isDevDispatcherWorkflow(env) ||
       !env.RUNNER_TEMP || !env.GITHUB_STEP_SUMMARY || !env.GITHUB_OUTPUT ||
       !isCanonicalSupabaseProjectRef(env.SUPABASE_PROJECT_REF)) {
     throw new Error('Invalid DEV signed-in job context');

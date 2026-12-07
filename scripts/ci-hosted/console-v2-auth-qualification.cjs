@@ -211,7 +211,7 @@ async function qualify(stackOnly) {
       await checked('docker', ['network', 'create', '--opt', 'com.docker.network.bridge.host_binding_ipv4=127.0.0.1', project]);
       mark('imageGuard');
       guard = await imageGuard(pins, path.join(temp, 'image-pins.json'),
-        { ...baseEnv, SUPABASE_HOME: path.join(temp, 'supabase-home') }, database, remaining(10_000));
+        { ...baseEnv, SUPABASE_HOME: path.join(temp, 'supabase-home') }, database, { timeout: remaining(10_000) });
       started = true;
       mark('stackStart');
       await checked(cli, ['start', '--workdir', stack, '--network-id', project, '-x',
