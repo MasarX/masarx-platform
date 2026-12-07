@@ -335,9 +335,13 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           PR_TARGET: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           fail() { printf '::error::%s\n' "$1" >&2; exit 1; }
           base=$(git rev-parse --verify 'HEAD^1^{commit}') || fail 'The event merge has no first parent.'
+          head=$(git rev-parse --verify 'HEAD^2^{commit}') || fail 'The event merge has no second parent.'
+          [[ "$head" == "$PR_HEAD" ]] ||
+            fail 'The GitHub merge checkout does not contain the event PR head. Ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
           target_ref="refs/heads/$PR_TARGET"
           git check-ref-format "$target_ref" || fail 'Invalid pull request target branch.'
           target=$(git ls-remote --exit-code --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$target_ref") ||
@@ -380,6 +384,7 @@ jobs:
         run: |
           node scripts/ci-hosted/selfcheck.cjs
           python3 -B -E -s scripts/ops/ci/hosted_runner_admission_tests.py
+          python3 -B -E -s tooling/delivery/refresh_pr_ci.py --self-check
           node scripts/ci-hosted/shard-selfcheck.cjs
           node scripts/ci-hosted/database-selfcheck.cjs
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js
@@ -399,7 +404,7 @@ jobs:
         env:
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: node scripts/ci-hosted/identity-guard.cjs
-      # Screen candidate commits without switching the workflow checkout.
+      # Screen proposed history from the pinned base, including content later removed.
       - name: Check candidate commits and added content
         timeout-minutes: 1
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -1242,7 +1247,7 @@ jobs:
                 # The database coverage helpers run only outside pull_request.
                 status=0
                 git -C "$comparison" diff-tree --quiet -r --no-renames "$VERDICT_BASE" "$target_sha" -- \
-                  .github/workflows/ config/ci/ scripts/ci-hosted/review-verdict.cjs || status=$?
+                  .github/workflows/ config/ci/ scripts/ci-hosted/review-verdict.cjs AGENTS.md || status=$?
                 if [[ "$status" == '1' ]]; then
                   fail 'The target workflows or PR gate inputs changed. Ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
                 fi

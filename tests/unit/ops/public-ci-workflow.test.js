@@ -1328,11 +1328,17 @@ unzip() { printf 'unpacked\n'; }
           GITHUB_RUN_ATTEMPT: '1',
           GITHUB_OUTPUT: output,
           PR_TARGET: 'main',
+          PR_HEAD: pr,
           ...env,
         },
       });
       const checkTree = steps.find(step => step.id === 'pr-workflow-checkout');
       const select = steps.find(step => step.id === 'pr-base');
+      expect(select.env.PR_HEAD).toBe('${{ github.event.pull_request.head.sha }}');
+      const wrongHead = run(select, { PR_HEAD: base });
+      expect(wrongHead.status).toBe(1);
+      expect(wrongHead.stderr).toContain('The GitHub merge checkout does not contain the event PR head.');
+      expect(fs.existsSync(output)).toBe(false);
       expect(run(checkTree).status).toBe(0);
       expect(run(select).status).toBe(0);
       expect(fs.readFileSync(output, 'utf8')).toBe('base=' + base + '\nattempt=1\n');
@@ -1364,6 +1370,7 @@ unzip() { printf 'unpacked\n'; }
         '.github/workflows/other.yml': 'name: Example\n',
         'config/ci/critical-paths.json': '{}\n',
         'scripts/ci-hosted/review-verdict.cjs': '// Changed verdict helper\n',
+        'AGENTS.md': '# Changed critical-path documentation\n',
       })) {
         const target = commit(filename, source);
         const unsupported = rerun(pin);
