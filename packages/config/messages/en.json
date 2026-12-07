@@ -1684,6 +1684,7 @@
     },
     "resource": {},
     "resourcePage": {
+      "titleDefault": "Resource",
       "description": "Dynamic resource view driven by ui_read_registry.",
       "unavailable": {
         "title": "Resource view unavailable.",
