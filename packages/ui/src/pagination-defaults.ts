@@ -5,6 +5,7 @@
  * server settings override ladder rather than hardcoded compile-time constants.
  */
 
+import { normalizeUiScope } from "@masarx/api";
 import { resolvePaginationSettings } from "./pagination-utils";
 
 export type UiPaginationLimits = {
@@ -57,11 +58,12 @@ export async function loadUiPaginationLimits(
   if (!ui || typeof ui.settingsPreview !== "function") {
     return resolveUiPaginationLimits(null);
   }
-  const scopeType = scope?.scopeType ?? "tenant";
-  const scopeId =
-    scopeType === "global" || scopeType === "platform"
-      ? null
-      : (scope?.scopeId ?? null);
+  const normalized = normalizeUiScope({
+    scopeType: scope?.scopeType ?? null,
+    scopeId: scope?.scopeId ?? null,
+  });
+  const scopeType = normalized.scopeType ?? "tenant";
+  const scopeId = scopeType === "global" ? null : normalized.scopeId;
   try {
     const preview = await ui.settingsPreview({
       category: "ui_pagination",

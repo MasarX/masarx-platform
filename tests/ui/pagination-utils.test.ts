@@ -139,6 +139,23 @@ describe("ui_pagination view page-size resolution", () => {
       autocompletePageSize: 20,
     });
 
+    const whitespaceOnly = resolveUiPaginationLimits({
+      max_page_size: 100,
+      default_page_size: 20,
+      allowed_sizes: [10, 20, 100],
+      list_page_size: "   ",
+      detail_page_size: "\t",
+      map_pin_fetch_limit: " ",
+      autocomplete_page_size: "\n",
+    });
+
+    expect(whitespaceOnly).toEqual({
+      listPageSize: 20,
+      detailPageSize: 100,
+      mapPinFetchLimit: 100,
+      autocompletePageSize: 20,
+    });
+
     const fallback = await loadUiPaginationLimits({
       settingsPreview: jest.fn().mockRejectedValue(new Error("unavailable")),
     });
@@ -147,6 +164,50 @@ describe("ui_pagination view page-size resolution", () => {
       detailPageSize: 200,
       mapPinFetchLimit: 200,
       autocompletePageSize: 25,
+    });
+  });
+
+  test("normalizes scopeType and scopeId before calling settingsPreview", async () => {
+    const settingsPreview = jest.fn().mockResolvedValue({ value: null });
+
+    await loadUiPaginationLimits(
+      { settingsPreview },
+      { scopeType: "  ", scopeId: "  " },
+    );
+    expect(settingsPreview).toHaveBeenLastCalledWith({
+      category: "ui_pagination",
+      scopeType: "tenant",
+      scopeId: null,
+    });
+
+    await loadUiPaginationLimits(
+      { settingsPreview },
+      { scopeType: " PLATFORM ", scopeId: "org-1" },
+    );
+    expect(settingsPreview).toHaveBeenLastCalledWith({
+      category: "ui_pagination",
+      scopeType: "global",
+      scopeId: null,
+    });
+
+    await loadUiPaginationLimits(
+      { settingsPreview },
+      { scopeType: " GLOBAL ", scopeId: "org-1" },
+    );
+    expect(settingsPreview).toHaveBeenLastCalledWith({
+      category: "ui_pagination",
+      scopeType: "global",
+      scopeId: null,
+    });
+
+    await loadUiPaginationLimits(
+      { settingsPreview },
+      { scopeType: " TENANT ", scopeId: " org-1 " },
+    );
+    expect(settingsPreview).toHaveBeenLastCalledWith({
+      category: "ui_pagination",
+      scopeType: "tenant",
+      scopeId: "org-1",
     });
   });
 });

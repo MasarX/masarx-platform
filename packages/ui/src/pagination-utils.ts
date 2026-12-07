@@ -99,8 +99,8 @@ function clampPositiveInt(value: unknown, min: number, max: number) {
   if (
     value === null ||
     value === undefined ||
-    value === "" ||
-    typeof value === "boolean"
+    typeof value === "boolean" ||
+    (typeof value === "string" && value.trim() === "")
   ) {
     return null;
   }

@@ -113,16 +113,19 @@ DECLARE
     'delivery_rate_warning_threshold', 70,
     'kpi_keys', jsonb_build_array('shipments', 'in_transit', 'out_for_delivery', 'exceptions', 'delivered')
   );
-  v_pagination_defaults JSONB := jsonb_build_object(
-    'max_page_size', 200,
-    'default_page_size', 25,
-    'allowed_sizes', jsonb_build_array(10, 25, 50, 100, 200),
+  v_view_defaults JSONB := jsonb_build_object(
     'list_page_size', 50,
     'detail_page_size', 200,
     'map_pin_fetch_limit', 500,
     'autocomplete_page_size', 25
   );
+  v_pagination_defaults JSONB := jsonb_build_object(
+    'max_page_size', 200,
+    'default_page_size', 25,
+    'allowed_sizes', jsonb_build_array(10, 25, 50, 100, 200)
+  ) || v_view_defaults;
   v_current RECORD;
+  v_scoped RECORD;
   v_next JSONB;
 BEGIN
   IF NOT EXISTS (
@@ -177,6 +180,31 @@ BEGIN
       );
     END IF;
   END IF;
+
+  -- Backfill missing view-size keys on pre-existing non-global ui_pagination rows
+  -- (ui_settings_preview_v1 returns the winning scope row without key-merging global).
+  FOR v_scoped IN
+    SELECT s.scope_type, s.scope_id, sv.value
+      FROM public.settings s
+      JOIN public.settings_versions sv ON sv.id = s.settings_version_id
+     WHERE s.category = 'ui_pagination'
+       AND NOT (s.scope_type = v_root AND s.scope_id IS NULL)
+       AND jsonb_typeof(sv.value) = 'object'
+     ORDER BY s.scope_type, s.scope_id
+  LOOP
+    v_next := v_view_defaults || v_scoped.value;
+    IF v_next IS DISTINCT FROM v_scoped.value THEN
+      PERFORM public.upsert_settings_value_v1(
+        'ui_pagination',
+        v_scoped.scope_type,
+        v_scoped.scope_id,
+        v_next,
+        v_actor,
+        2,
+        'Backfill ui_pagination view page size defaults on scoped rows'
+      );
+    END IF;
+  END LOOP;
 
   DELETE FROM public.settings_cache
    WHERE cache_key LIKE 'dashboard_metrics_policy:%'

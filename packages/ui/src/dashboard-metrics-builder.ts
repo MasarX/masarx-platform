@@ -7,6 +7,7 @@
  * settings override ladder instead of compile-time constants.
  */
 
+import { normalizeUiScope } from "@masarx/api";
 import { resolveStatusToneColor } from "./status-colors";
 import {
   DEFAULT_KPI_KEYS,
@@ -74,8 +75,8 @@ function parsePercentThreshold(value: unknown): number | null {
   if (
     value === null ||
     value === undefined ||
-    value === "" ||
-    typeof value === "boolean"
+    typeof value === "boolean" ||
+    (typeof value === "string" && value.trim() === "")
   ) {
     return null;
   }
@@ -131,11 +132,12 @@ export async function loadDashboardMetricsPolicy(
   if (!ui || typeof ui.settingsPreview !== "function") {
     return resolveDashboardMetricsPolicy(null);
   }
-  const scopeType = scope?.scopeType ?? "tenant";
-  const scopeId =
-    scopeType === "global" || scopeType === "platform"
-      ? null
-      : (scope?.scopeId ?? null);
+  const normalized = normalizeUiScope({
+    scopeType: scope?.scopeType ?? null,
+    scopeId: scope?.scopeId ?? null,
+  });
+  const scopeType = normalized.scopeType ?? "tenant";
+  const scopeId = scopeType === "global" ? null : normalized.scopeId;
   try {
     const preview = await ui.settingsPreview({
       category: "dashboard_metrics_policy",

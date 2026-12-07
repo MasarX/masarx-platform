@@ -241,6 +241,13 @@ describe("buildKpiCards", () => {
       }).deliveryRateThresholds,
     ).toBeNull();
 
+    expect(
+      resolveDashboardMetricsPolicy({
+        delivery_rate_success_threshold: "   ",
+        delivery_rate_warning_threshold: "\t\n",
+      }).deliveryRateThresholds,
+    ).toBeNull();
+
     const inverted = resolveDashboardMetricsPolicy({
       delivery_rate_success_threshold: 65,
       delivery_rate_warning_threshold: 85,
@@ -262,6 +269,50 @@ describe("buildKpiCards", () => {
     expect(failedPolicy).toEqual({
       deliveryRateThresholds: null,
       kpiKeys: null,
+    });
+  });
+
+  it("normalizes scopeType and scopeId before calling settingsPreview", async () => {
+    const settingsPreview = jest.fn().mockResolvedValue({ value: null });
+
+    await loadDashboardMetricsPolicy(
+      { settingsPreview },
+      { scopeType: "  ", scopeId: "  " },
+    );
+    expect(settingsPreview).toHaveBeenLastCalledWith({
+      category: "dashboard_metrics_policy",
+      scopeType: "tenant",
+      scopeId: null,
+    });
+
+    await loadDashboardMetricsPolicy(
+      { settingsPreview },
+      { scopeType: " PLATFORM ", scopeId: "org-1" },
+    );
+    expect(settingsPreview).toHaveBeenLastCalledWith({
+      category: "dashboard_metrics_policy",
+      scopeType: "global",
+      scopeId: null,
+    });
+
+    await loadDashboardMetricsPolicy(
+      { settingsPreview },
+      { scopeType: " GLOBAL ", scopeId: "org-1" },
+    );
+    expect(settingsPreview).toHaveBeenLastCalledWith({
+      category: "dashboard_metrics_policy",
+      scopeType: "global",
+      scopeId: null,
+    });
+
+    await loadDashboardMetricsPolicy(
+      { settingsPreview },
+      { scopeType: " TENANT ", scopeId: " org-1 " },
+    );
+    expect(settingsPreview).toHaveBeenLastCalledWith({
+      category: "dashboard_metrics_policy",
+      scopeType: "tenant",
+      scopeId: "org-1",
     });
   });
 });
