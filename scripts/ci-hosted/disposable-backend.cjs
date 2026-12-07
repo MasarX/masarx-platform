@@ -112,6 +112,7 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
     });
     const withEdgeRuntime = edgeFunctions.length > 0;
     const withLabelRenderer = edgeFunctions.includes(labelRenderer);
+    const withLabelWorker = withLabelRenderer && edgeFunctions.includes('api-caller');
     const services = withEdgeRuntime ? ['postgrest', 'edge-runtime'] : ['postgrest'];
     const withInviteMailbox = Boolean(readDisposableInviteCallback());
     if (withInviteMailbox) services.push('mailpit');
@@ -166,6 +167,13 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
           secret: jwtSecret, role: 'edge_label_renderer_role', ttlSec: 3600,
         }),
         EDGE_REQUIRE_DB_JWT: '1',
+      } : {}),
+      ...(withLabelWorker ? {
+        EDGE_ENVIRONMENT: 'local',
+        EDGE_INTERNAL_CALLER_ROLES: 'edge_api_caller_role',
+        API_CALLER_DB_JWT: createEdgeDbJwt({
+          secret: jwtSecret, role: 'edge_api_caller_role', ttlSec: 3600,
+        }),
       } : {}),
     } : {};
     const cliBaseEnv = { ...env, ...edgeEnv, SUPABASE_HOME: path.join(workdir, 'supabase-home') };
@@ -227,6 +235,20 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
       const applied = await db.query('SELECT version FROM supabase_migrations.schema_migrations ORDER BY version');
       assert.deepEqual(applied.rows.map(row => row.version), migrationInventory(fs.readdirSync(migrations)));
       console.log(`Disposable backend replay: ${applied.rowCount} migrations`);
+      if (withLabelWorker) {
+        step = 'start: local label provider';
+        const invokeUrl = edgeEnv.EDGE_SUPABASE_URL + '/functions/v1/' + labelRenderer;
+        await admin(`ALTER DATABASE postgres SET app.local_label_renderer_url = '${invokeUrl}'`);
+        await db.query(`SELECT set_config('request.jwt.claims', '{"role":"service_role"}', false),
+          set_config('request.jwt.claim.role', 'service_role', false)`);
+        await db.query(`SELECT public.upsert_label_provider_settings_v1('global', NULL,
+          jsonb_build_object('version', 1, 'providers', jsonb_build_array(jsonb_build_object(
+            'name', 'disposable-label-renderer', 'invoke_url', $1::text, 'invoke_secret', $2::text
+          ))), 'Synthetic Console label print fixture')`, [invokeUrl, edgeEnv.LABEL_RENDERER_GATEWAY_JWT]);
+        const { rows: [provider] } = await db.query(
+          "SELECT public.resolve_label_renderer_edge_config_v1(NULL)->>'state' AS state");
+        assert.equal(provider.state, 'ready', 'Local label provider is unavailable');
+      }
     } finally {
       await db.end();
     }
@@ -272,6 +294,10 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
       console.log('Label renderer health: PASS');
     }
     step = 'start: connection binding';
+    if (withLabelWorker) {
+      // Only the test process can start the leased worker. App servers use the public connection settings.
+      fs.writeFileSync(path.join(workdir, 'label-worker.jwt'), edgeEnv.API_CALLER_DB_JWT, { mode: 0o600, flag: 'wx' });
+    }
     const lines = Object.entries(values).map(([key, value]) => {
       assert(!value.includes("'"), 'Connection value cannot be shell quoted');
       return `${key}='${value}'\n`;

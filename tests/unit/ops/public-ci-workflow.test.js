@@ -761,11 +761,15 @@ unzip() { printf 'unpacked\n'; }
     );
   });
 
-  test('runs the renderer driver from the workflow tree', () => {
-    const { steps } = readWorkflow('renderer-upgrade-rehearsal.yml').jobs.rehearsal;
+  test('rehearses the candidate migrations and bundles on renderer and pg_net retirement PRs', () => {
+    const rehearsal = readWorkflow('renderer-upgrade-rehearsal.yml');
+    const { steps } = rehearsal.jobs.rehearsal;
+    expect(rehearsal.on.pull_request.paths).toContain('supabase/migrations/*_retire_pg_net_extension_v1.sql');
     expect(steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref).toBeUndefined();
-    // sync-shared.js and worker bundles from the tagged release and base are subjects of the upgrade rehearsal.
-    expect(steps.find(step => step.id === 'rehearse').run).toBe('node scripts/ci-hosted/renderer-upgrade-rehearsal.cjs');
+    expect(steps.find(step => step.id === 'rehearse')).toMatchObject({
+      env: { REHEARSAL_MAIN_SHA: "${{ github.event_name == 'pull_request' && github.sha || '' }}" },
+      run: 'node scripts/ci-hosted/renderer-upgrade-rehearsal.cjs',
+    });
   });
 
   test('screens the exact proposed range with target-base privacy code', () => {
@@ -1206,10 +1210,28 @@ unzip() { printf 'unpacked\n'; }
     const { steps } = signedIn.jobs.fieldops;
     const backendIndex = steps.findIndex(step => step.id === 'backend');
     const consoleIndex = steps.findIndex(step => step.id === 'console_readiness');
+    const labelIndex = steps.findIndex(step => step.id === 'console-label-print');
     expect(shellLines(steps[backendIndex].run)).toContain(
-      'node scripts/ci-hosted/disposable-backend.cjs start --download-signer label-designer-assets label-renderer',
+      'node scripts/ci-hosted/disposable-backend.cjs start --download-signer label-designer-assets label-renderer api-caller',
     );
     expect(consoleIndex).toBeGreaterThan(backendIndex);
+    expect(labelIndex).toBeGreaterThan(steps.findIndex(step => step.id === 'shipment_build'));
+    expect(labelIndex).toBeGreaterThan(backendIndex);
+    const journey = steps[labelIndex];
+    expect(journey.env.SWEEP_CONSOLE_LABEL_PRINT).toBe('1');
+    expect(journey.if).toBe("${{ !cancelled() && steps.backend.outcome == 'success' && steps.shipment_build.outcome == 'success' }}");
+    const lines = shellLines(journey.run);
+    expect(lines.indexOf('node scripts/ci-hosted/console-label-print-fixture.cjs')).toBeGreaterThan(-1);
+    expect(lines.indexOf('unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY'))
+      .toBeGreaterThan(lines.indexOf('node scripts/ci-hosted/console-label-print-fixture.cjs'));
+    expect(lines.findIndex(line => line.includes('node_modules/@playwright/test/cli.js')))
+      .toBeGreaterThan(lines.indexOf('unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY'));
+    const evidence = steps.find(step => step.name === 'Upload Console label print evidence');
+    expect(evidence.if).toBe("${{ !cancelled() && steps.console-label-print.outcome == 'success' }}");
+    expect(evidence.with.path.trim().split('\n')).toEqual([
+      '${{ runner.temp }}/console-label-print-results/*/ops_admin-console-label-print-*.png',
+      '${{ runner.temp }}/console-label-print-results/*/ops_admin-console-label-print-*.json',
+    ]);
   });
 
   test('requires Chromium before running browser steps and reports installation failures', () => {
@@ -1313,8 +1335,13 @@ unzip() { printf 'unpacked\n'; }
     ['e2e'],
   ])('sets %s job and step limits from the measured completion-delay sample', (jobId, sampleId = jobId, stepNames) => {
     const { jobs, completion_delay_allowance: allowance } = require('../../../.github/ci-timings.json');
+    const sample = jobs[sampleId];
     const { merge_group, pull_request, step_p95_seconds } = allowance.jobs[sampleId];
-    const runtimeP95 = Math.max(merge_group?.runtime_p95_seconds ?? 0, pull_request.runtime_p95_seconds);
+    const runtimeP95 = Math.max(
+      sample.runtime_p95_seconds ?? 0,
+      merge_group?.runtime_p95_seconds ?? 0,
+      pull_request.runtime_p95_seconds,
+    );
     const runtimeMinutes = runtimeP95 / 60;
     const lint = allowance.jobs.lint;
     let projectedMinutes = runtimeMinutes;
@@ -1326,8 +1353,8 @@ unzip() { printf 'unpacked\n'; }
         + Math.max(lintRuntime, unit.standalone_lint_sample.p95_minutes);
     }
     const p95 = Math.max(
-      jobs[sampleId].p95_minutes ?? 0,
-      jobs[sampleId].completion_delay_sample?.p95_minutes ?? 0,
+      sample.p95_minutes ?? 0,
+      sample.completion_delay_sample?.p95_minutes ?? 0,
       (merge_group?.elapsed_p95_seconds ?? 0) / 60,
       pull_request.elapsed_p95_seconds / 60,
       projectedMinutes + allowance.max_delay_seconds / 60,
@@ -1350,7 +1377,8 @@ unzip() { printf 'unpacked\n'; }
     expect(measuredSteps.length).toBeGreaterThan(0);
     for (const name of measuredSteps) {
       const step = job.steps.find(candidate => candidate.name === name);
-      const stepLimit = Math.ceil(step_p95_seconds[name] * 1.25 / 60);
+      const stepP95 = Math.max(step_p95_seconds[name], sample.steps?.[step.id]?.p95_seconds ?? 0);
+      const stepLimit = Math.ceil(stepP95 * 1.25 / 60);
       expect(step['timeout-minutes']).toBe(jobId === 'unit' && name === 'Run subject'
         ? mergeGroupLimit(singleShard.step_p95_seconds[name], stepLimit)
         : stepLimit);
@@ -1807,8 +1835,8 @@ unzip() { printf 'unpacked\n'; }
     const consoleSeed = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs console-seed');
     const screen = steps.find(step => step.name === 'Screen Playwright failure output');
     const upload = steps.find(step => step.name === 'Upload Playwright failure output');
-    // Same limit the completion-delay test derives from .github/ci-timings.json (#1483).
-    expect(timeout).toBe(12);
+    // Same limit the completion-delay test derives from .github/ci-timings.json (#1305, #1483).
+    expect(timeout).toBe(14);
     expect(landing.id).toBe('landing_e2e');
     expect(landing['timeout-minutes']).toBe(3);
     expect(consoleSeed.id).toBe('console_seed_e2e');

@@ -599,6 +599,7 @@ function SyncQueueDemo({
   return (
     <MobileV2SyncQueueScreen
       theme={theme}
+      timeZone={null}
       queue={seed.queue}
       connectivity={connectivity}
       lastSyncMs={lastSyncMs}

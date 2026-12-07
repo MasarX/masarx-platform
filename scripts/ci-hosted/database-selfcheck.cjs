@@ -548,7 +548,7 @@ async function checkDisposableFailures(inChild = false) {
   const signerPins = pins.filter(pin => pin.role !== 'mailpit');
   const signerHealth = () => Response.json({ [smoke.field]: smoke.value }, { status: smoke.status });
   async function startWithEdge(args) {
-    const observed = { prepared: [], guarded: [], config: [], starts: [], copied: [], health: [] };
+    const observed = { prepared: [], guarded: [], config: [], starts: [], copied: [], health: [], database: [] };
     const startup = evaluate('disposable-backend.cjs', 'start', {
       args,
       dependencies: {
@@ -564,6 +564,7 @@ async function checkDisposableFailures(inChild = false) {
           },
         }),
         ...withRun((_, args, options) => {
+          if (args[0] === 'exec') observed.database.push(args.at(-1));
           if (args[0] !== 'start') return;
           observed.starts.push(args[args.indexOf('-x') + 1].split(','));
           assert.equal(options.env.EDGE_SUPABASE_URL, 'http://kong:8000');
@@ -571,11 +572,19 @@ async function checkDisposableFailures(inChild = false) {
         }),
         './images.cjs': { async prepareImages(requested) { observed.prepared.push(...requested); } },
         '../ops/ci/cloud-pool-db-local.js': { ...settings, loadLaneConfig },
+        pg: { Client: class extends Client {
+          query(sql, bindings) {
+            if (sql.includes('upsert_label_provider_settings_v1')) observed.providerBindings = bindings;
+            if (sql.includes('resolve_label_renderer_edge_config_v1')) return { rows: [{ state: 'ready' }] };
+            return super.query(sql);
+          }
+        } },
         'node:fs': {
           ...fixtureFs,
           cpSync(source) { observed.copied.push(source); },
-          writeFileSync(file, contents) {
+          writeFileSync(file, contents, options) {
             if (file.endsWith('connection.env')) observed.connection = contents;
+            if (file.endsWith('label-worker.jwt')) observed.workerCredential = { contents, options };
           },
         },
       },
@@ -669,6 +678,26 @@ async function checkDisposableFailures(inChild = false) {
     args: [renderer, 'unregistered-function'],
   });
   console.log('PASS: disposable renderer keeps gateway verification, uses scoped credentials and reports redacted health failures');
+
+  const worker = await startWithEdge([...rendererArgs, 'api-caller']);
+  assert.deepEqual(worker.errors, []);
+  const invokeUrl = 'http://kong:8000/functions/v1/label-renderer';
+  assert(worker.database.includes(`ALTER DATABASE postgres SET app.local_label_renderer_url = '${invokeUrl}'`));
+  assert.equal(worker.providerBindings[0], invokeUrl);
+  assert(worker.providerBindings[1] === worker.env.LABEL_RENDERER_GATEWAY_JWT);
+  assert.match(worker.config.join('\n'), /^\[functions\.api-caller\]\nverify_jwt = true$/m);
+  assert.equal(worker.env.EDGE_ENVIRONMENT, 'local');
+  assert.equal(worker.env.EDGE_INTERNAL_CALLER_ROLES, 'edge_api_caller_role');
+  const workerJwt = worker.env.API_CALLER_DB_JWT;
+  const workerStackSecret = JSON.parse(worker.config.find(line => line.startsWith('jwt_secret = ')).slice('jwt_secret = '.length));
+  assert(edgeJwt.isJwtSignedWithSecret(workerJwt, workerStackSecret));
+  assert.equal(JSON.parse(Buffer.from(workerJwt.split('.')[1], 'base64url')).role, 'edge_api_caller_role');
+  assert(worker.workerCredential.contents === workerJwt);
+  assert.equal(worker.workerCredential.options.mode, 0o600);
+  assert.equal(worker.workerCredential.options.flag, 'wx');
+  assert.equal(rendered.workerCredential, undefined);
+  assert(!worker.connection.includes(workerJwt) && !worker.logs.some(line => line.includes(workerJwt)));
+  console.log('PASS: disposable API Caller uses the exact local renderer target and keeps its JWT out of browser configuration');
 
   await expectFailure('fieldops-fixture.cjs', 'seed', ['seed: connect to disposable fixture failed: ECONNREFUSED'], {
     dependencies: { pg: { Client: class extends Client { async connect() { throw fault({ code: 'ECONNREFUSED' }); } } } },
@@ -885,6 +914,7 @@ async function main() {
     let pinnedFiles = 0;
     let sharedFiles = 0;
     const actualShards = plan(names);
+    // Include absence checks for retired extensions in the original-database coverage.
     const mustPin = /\b(?:cron\b|pg_net\b|net"?\s*\.|pg_(?:try_)?advisory_\w+|lock\s+table\b)/i;
     for (const selected of actualShards) {
       const shared = [];

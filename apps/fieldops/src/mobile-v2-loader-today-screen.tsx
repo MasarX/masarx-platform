@@ -22,6 +22,7 @@ import {
   FxCard,
   FxChip,
   FxCol,
+  FxLtrText,
   FxRow,
 } from "./mobile-v2-primitives";
 import {
@@ -143,16 +144,13 @@ export function MobileV2LoaderTodayScreen(
               </Text>
               {/* Single LTR-pinned fraction run so Arabic RTL keeps
                   scanned/total order instead of mirroring a split flex row (#1960). */}
-              <Text
-                // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-                dir="ltr"
+              <FxLtrText
                 style={{
                   fontSize: 32,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   fontFamily: MOBILE_V2_FONT_MONO,
                   color: theme.onChrome,
                   letterSpacing: -1,
-                  writingDirection: "ltr",
                   alignSelf: "flex-start",
                 }}
               >
@@ -165,7 +163,7 @@ export function MobileV2LoaderTodayScreen(
                 >
                   /{formatMobileV2Number(props.totalParcels, props.locale)}
                 </Text>
-              </Text>
+              </FxLtrText>
               <Text
                 style={{
                   fontSize: 12,

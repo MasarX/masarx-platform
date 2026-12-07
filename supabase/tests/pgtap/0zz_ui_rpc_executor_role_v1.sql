@@ -105,83 +105,12 @@ WHERE NULLIF(btrim(resource->>'read_relation'),'') IS NOT NULL;
 SELECT ok(NOT has_table_privilege('ui_rpc_executor','api.tasks_controls_v1','UPDATE,DELETE'),
   'task read relation does not acquire generic mutation privileges');
 
--- Approved platform defaults are an exact outcome, never a schema/owner-wide exemption.
-CREATE TEMP VIEW executor_pg_net_exposure AS
-WITH targets AS (
-    SELECT c.oid,c.relowner,c.relnamespace,c.relkind,c.relacl,n.nspname AS schema_name,
-      format('%I.%I',n.nspname,c.relname) AS object_name
-    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-    WHERE (n.nspname='net' AND c.relkind IN ('r','p','v','m','f','S'))
-      OR c.oid=ANY(ARRAY['cron.job_run_details'::regclass,'net.http_request_queue_id_seq'::regclass])
-  ), exposure AS (
-    SELECT t.object_name,role_name,pg_get_userbyid(t.relowner) AS owner,p.privileges
-    FROM targets t CROSS JOIN unnest(ARRAY['anon','authenticated','ui_rpc_executor']) role_name
-    CROSS JOIN LATERAL (SELECT ARRAY(SELECT privilege FROM unnest(
-      CASE WHEN t.relkind='S' THEN ARRAY['SELECT','UPDATE','USAGE']
-        WHEN t.object_name='cron.job_run_details' THEN ARRAY['INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']
-        ELSE ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN'] END) privilege
-      WHERE CASE WHEN t.relkind='S' THEN has_sequence_privilege(role_name,t.oid,privilege)
-        ELSE has_table_privilege(role_name,t.oid,privilege)
-          OR CASE WHEN privilege IN ('SELECT','INSERT','UPDATE','REFERENCES')
-            THEN has_any_column_privilege(role_name,t.oid,privilege) ELSE FALSE END END
-      ORDER BY privilege COLLATE "C") AS privileges) p
-    WHERE has_schema_privilege(role_name,t.relnamespace,'USAGE') AND cardinality(p.privileges)>0
-  ) SELECT COALESCE(jsonb_agg(to_jsonb(exposure) ORDER BY object_name COLLATE "C",role_name COLLATE "C"),'[]'::jsonb) AS value FROM exposure;
-CREATE FUNCTION pg_temp.executor_pg_net_unreviewed_grants() RETURNS boolean LANGUAGE sql STABLE AS $provenance$
-WITH targets AS (
-    SELECT c.oid,c.relowner,c.relnamespace,c.relkind,c.relacl,n.nspname AS schema_name,
-      format('%I.%I',n.nspname,c.relname) AS object_name
-    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-    WHERE (n.nspname='net' AND c.relkind IN ('r','p','v','m','f','S'))
-      OR c.oid=ANY(ARRAY['cron.job_run_details'::regclass,'net.http_request_queue_id_seq'::regclass])
-  ) SELECT EXISTS (
-    SELECT 1 FROM targets t CROSS JOIN LATERAL aclexplode(COALESCE(t.relacl,
-      acldefault(CASE WHEN t.relkind='S' THEN 'S'::"char" ELSE 'r'::"char" END,t.relowner))) a
-      CROSS JOIN unnest(ARRAY['anon','authenticated','ui_rpc_executor']) role_name
-    WHERE t.schema_name='net' AND CASE WHEN a.grantee=0 THEN TRUE ELSE pg_has_role(role_name,a.grantee,'USAGE') END
-      AND NOT (a.grantee=0 AND pg_get_userbyid(a.grantor)='supabase_admin' AND NOT a.is_grantable
-        AND a.privilege_type=ANY(CASE WHEN t.relkind='S' THEN ARRAY['SELECT','UPDATE','USAGE']
-          ELSE ARRAY['DELETE','INSERT','MAINTAIN','REFERENCES','SELECT','TRIGGER','TRUNCATE','UPDATE'] END))
-  ) OR EXISTS (
-    SELECT 1 FROM targets t JOIN pg_attribute att ON att.attrelid=t.oid
-      CROSS JOIN LATERAL aclexplode(att.attacl) a
-      CROSS JOIN unnest(ARRAY['anon','authenticated','ui_rpc_executor']) role_name
-    WHERE t.schema_name='net' AND CASE WHEN a.grantee=0 THEN TRUE ELSE pg_has_role(role_name,a.grantee,'USAGE') END
-  ) OR EXISTS (
-    SELECT 1 FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a
-      CROSS JOIN unnest(ARRAY['anon','authenticated','ui_rpc_executor']) role_name
-    WHERE n.nspname='net' AND CASE WHEN a.grantee=0 THEN TRUE ELSE pg_has_role(role_name,a.grantee,'USAGE') END
-      AND NOT (pg_get_userbyid(a.grantor)='supabase_admin' AND a.privilege_type='USAGE' AND NOT a.is_grantable
-        AND a.grantee=ANY(ARRAY[0,'anon'::regrole::oid,'authenticated'::regrole::oid]))
-  ) OR EXISTS (SELECT 1 FROM pg_auth_members WHERE member='ui_rpc_executor'::regrole)
-    OR EXISTS (SELECT 1 FROM unnest(ARRAY['anon','authenticated','ui_rpc_executor']) role_name
-      WHERE has_schema_privilege(role_name,'net','CREATE'))
-    OR EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-      CROSS JOIN LATERAL aclexplode(p.proacl) a
-      WHERE n.nspname='net' AND a.grantee='ui_rpc_executor'::regrole);
-$provenance$;
-CREATE FUNCTION pg_temp.executor_platform_pg_net_defaults_match() RETURNS boolean LANGUAGE sql STABLE AS $platform$
-  SELECT value=$platform_defaults$[{"object_name":"net._http_response","role_name":"anon","owner":"supabase_admin","privileges":["DELETE","INSERT","MAINTAIN","REFERENCES","SELECT","TRIGGER","TRUNCATE","UPDATE"]},{"object_name":"net._http_response","role_name":"authenticated","owner":"supabase_admin","privileges":["DELETE","INSERT","MAINTAIN","REFERENCES","SELECT","TRIGGER","TRUNCATE","UPDATE"]},{"object_name":"net._http_response","role_name":"ui_rpc_executor","owner":"supabase_admin","privileges":["DELETE","INSERT","MAINTAIN","REFERENCES","SELECT","TRIGGER","TRUNCATE","UPDATE"]},{"object_name":"net.http_request_queue","role_name":"anon","owner":"supabase_admin","privileges":["DELETE","INSERT","MAINTAIN","REFERENCES","SELECT","TRIGGER","TRUNCATE","UPDATE"]},{"object_name":"net.http_request_queue","role_name":"authenticated","owner":"supabase_admin","privileges":["DELETE","INSERT","MAINTAIN","REFERENCES","SELECT","TRIGGER","TRUNCATE","UPDATE"]},{"object_name":"net.http_request_queue","role_name":"ui_rpc_executor","owner":"supabase_admin","privileges":["DELETE","INSERT","MAINTAIN","REFERENCES","SELECT","TRIGGER","TRUNCATE","UPDATE"]},{"object_name":"net.http_request_queue_id_seq","role_name":"anon","owner":"supabase_admin","privileges":["SELECT","UPDATE","USAGE"]},{"object_name":"net.http_request_queue_id_seq","role_name":"authenticated","owner":"supabase_admin","privileges":["SELECT","UPDATE","USAGE"]},{"object_name":"net.http_request_queue_id_seq","role_name":"ui_rpc_executor","owner":"supabase_admin","privileges":["SELECT","UPDATE","USAGE"]}]$platform_defaults$::jsonb
-    AND NOT pg_temp.executor_pg_net_unreviewed_grants()
-    AND NOT EXISTS (SELECT 1 FROM jsonb_to_recordset(value) item(object_name text)
-      JOIN pg_class c ON c.oid=to_regclass(item.object_name) WHERE pg_has_role(current_user,c.relowner,'USAGE'))
-    AND EXISTS(SELECT 1 FROM public.ops_alerts WHERE alert_type='platform_pg_net_exposure'
-      AND details->>'migration'='20261029113000_extension_public_acl_v1'
-      AND details->>'classification'='platform_default' AND details->'exposure'=value)
-  FROM executor_pg_net_exposure;
-$platform$;
-SELECT ok((SELECT value='[]'::jsonb OR pg_temp.executor_platform_pg_net_defaults_match() FROM executor_pg_net_exposure),
-  'remaining pg_net exposure is empty or exactly the recorded platform object/role/privilege set');
-SELECT ok(NOT EXISTS(SELECT 1 FROM pg_auth_members WHERE member='ui_rpc_executor'::regrole)
-  AND NOT EXISTS(SELECT 1 FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a
-    WHERE n.nspname='net' AND a.grantee='ui_rpc_executor'::regrole)
-  AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(c.relacl) a
-    WHERE n.nspname='net' AND a.grantee='ui_rpc_executor'::regrole)
-  AND NOT EXISTS(SELECT 1 FROM pg_attribute att JOIN pg_class c ON c.oid=att.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace
-    CROSS JOIN LATERAL aclexplode(att.attacl) a WHERE n.nspname='net' AND a.grantee='ui_rpc_executor'::regrole)
-  AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace CROSS JOIN LATERAL aclexplode(p.proacl) a
-    WHERE n.nspname='net' AND a.grantee='ui_rpc_executor'::regrole),
-  'executor has no direct net grants or membership path created by the application');
+SELECT ok(to_regnamespace('net') IS NULL
+  AND NOT EXISTS (SELECT FROM pg_extension WHERE extname='pg_net'),
+  'the former provider ACL exception has no installed objects');
+SELECT ok(NOT EXISTS (SELECT FROM pg_auth_members WHERE member='ui_rpc_executor'::regrole)
+  AND to_regnamespace('net') IS NULL,
+  'executor has no role membership and the retired schema cannot grant access');
 
 -- Share the effective-ACL predicate with rollback-owned negative fixtures below.
 CREATE TEMP TABLE executor_extension_acl_fixture(id integer);
@@ -231,8 +160,6 @@ WITH extension_select_defaults(schema_name,relation_name,extension_name) AS (VAL
     LEFT JOIN pg_extension e ON e.oid=d.refobjid
   WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname !~ '^pg_toast'
     AND n.nspname !~ '^pg_temp_' AND c.relkind IN ('r','p','v','m','f')
-    AND NOT ((SELECT pg_temp.executor_platform_pg_net_defaults_match())
-      AND n.nspname='net' AND c.relname IN ('_http_response','http_request_queue'))
     AND pg_temp.executor_relation_privilege_violation(c.oid,e.oid IS NOT NULL,EXISTS(
       SELECT 1 FROM extension_select_defaults allowed WHERE allowed.schema_name=n.nspname
         AND allowed.relation_name=c.relname AND allowed.extension_name=e.extname))
@@ -241,7 +168,6 @@ SELECT is((SELECT count(*) FROM violations),0::bigint,
   'effective application and extension privileges contain no extra reads or dangerous writes');
 
 SELECT is((SELECT count(*) FROM pg_class c WHERE c.relkind='S'
-  AND NOT ((SELECT pg_temp.executor_platform_pg_net_defaults_match()) AND c.oid='net.http_request_queue_id_seq'::regclass)
   AND (EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass
       AND d.objid=c.oid AND d.deptype='e' AND d.refclassid='pg_extension'::regclass)
     OR EXISTS(SELECT 1 FROM pg_depend sequence_dep JOIN pg_depend extension_dep

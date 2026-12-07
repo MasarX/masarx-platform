@@ -5,8 +5,7 @@ import { renderWithProviders } from '../test/render';
 import { AppGuard } from './AppGuard';
 import { RouteError } from './RouteError';
 import * as api from '@/lib/api';
-// @ts-expect-error JS catalogs without types
-import { ar } from '@/lib/seed-raw/i18n/ar.js';
+import { ar } from '@/lib/seed-raw/i18n/ar';
 
 beforeEach(() => {
   vi.spyOn(api, 'hasConsoleLiveBackend').mockReturnValue(false);
