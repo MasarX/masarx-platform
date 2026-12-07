@@ -10,6 +10,7 @@ const publicCi = workflow('public-ci.yml');
 const rehearsal = workflow('renderer-upgrade-rehearsal.yml');
 const performance = workflow('load-performance.yml');
 const reporter = workflow('nightly-bug.yml');
+const artifactRetention = require('../../../config/ci/actions-artifact-retention-policy.json');
 
 test('runs only on schedule or dispatch from main, with the complete hosted suite', () => {
   expect(nightly.on).toEqual({
@@ -43,12 +44,32 @@ test('runs only on schedule or dispatch from main, with the complete hosted suit
   );
   expect(reporter.on.workflow_run.workflows).toEqual([nightly.name, rehearsal.name, performance.name]);
   expect(workflow('renderer-upgrade-rehearsal.yml').on.workflow_call).toBeNull();
-  expect(nightly.jobs['extended-tests'].steps.at(-1).run).toBe('bash scripts/ci/nightly-full.sh --hosted-extended');
+  expect(nightly.jobs['extended-tests'].steps.at(-2).run).toBe('bash scripts/ci/nightly-full.sh --hosted-extended');
   const mergeGate = publicCi.jobs['ci-gate'];
   expect(mergeGate.name).toBe('ci-gate');
   for (const job of Object.keys(nightly.jobs)) expect(mergeGate.needs).not.toContain(job);
   expect(Object.keys(nightly.jobs)).not.toContain('ci-gate');
   expect(Object.values(nightly.jobs).map(job => job.name)).not.toContain('ci-gate');
+});
+
+test('always uploads only redacted extended suite diagnostics with policy retention', () => {
+  const upload = nightly.jobs['extended-tests'].steps.at(-1);
+  expect(upload).toMatchObject({
+    if: '${{ always() }}',
+    uses: expect.stringMatching(/^actions\/upload-artifact@[a-f0-9]{40}$/),
+    'continue-on-error': true,
+    with: {
+      name: 'nightly-extended-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}',
+      path: 'ci-reports/nightly-extended/summary.txt\nci-reports/nightly-extended/failure-tails.log\n',
+      'if-no-files-found': 'warn',
+      'include-hidden-files': false,
+    },
+  });
+  const rule = artifactRetention.rules.find(({ pattern }) => new RegExp(pattern).test(upload.with.name));
+  expect(upload.with['retention-days']).toBeGreaterThan(0);
+  expect(upload.with['retention-days'] * 24).toBeLessThanOrEqual(
+    rule?.max_age_hours ?? artifactRetention.default_retention_hours,
+  );
 });
 
 test('requires the hosted suite, extended tests and exact-commit CodeQL before DEV promotion', () => {
