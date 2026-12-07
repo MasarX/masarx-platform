@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { AR_STRINGS, EN_STRINGS, type LocaleCode } from '../../apps/fieldops/src/i18n';
+import { AR_STRINGS, EN_STRINGS, type FieldOpsStrings, type LocaleCode } from '../../apps/fieldops/src/i18n';
 import { MOBILE_V2_KV_KEYS } from '../../apps/fieldops/src/mobile-v2-display-prefs';
 import { capturePersistedStopVariants } from './helpers/persisted-stop-captures';
 
@@ -1664,8 +1664,12 @@ test.describe('rider pickup', () => {
         await page.getByRole('button', { name: menu, exact: true }).click();
         await page.getByRole('link', { name: label, exact: true }).click();
       };
-      const row = (routeStopId: string) => page.getByRole('button', { name: /^Open pickup / })
-        .filter({ has: page.getByText(routeStopId, { exact: true }) });
+      const row = (routeStopId: string, strings: FieldOpsStrings = EN_STRINGS) => {
+        const prefix = strings.pickupsScreen.openPickupA11y.split('{id}', 1)[0] ?? '';
+        const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return page.getByRole('button', { name: new RegExp(`^${escaped}`) })
+          .filter({ has: page.getByText(routeStopId, { exact: true }) });
+      };
       await openPickups(EN_STRINGS.shell.openMenu, 'Pickups');
       await expect(row(rider.routeStopId)).toBeVisible();
       await expect(row(otherPickup.routeStopId)).toHaveCount(0);
@@ -1698,7 +1702,7 @@ test.describe('rider pickup', () => {
         ok: true, stop_id: rider.routeStopId, task_event_id: expect.stringMatching(opaqueId),
         workflow_run_id: expect.stringMatching(opaqueId), shipment_action_id: expect.stringMatching(opaqueId),
       });
-      await expect(row(rider.routeStopId).getByText('Picked up', { exact: true })).toBeVisible();
+      await expect(row(rider.routeStopId).getByText(EN_STRINGS.pickupsScreen.statusPickedUp, { exact: true })).toBeVisible();
 
       const [persisted] = await Promise.all([page.waitForResponse(riderRead), page.reload()]);
       expect(persisted.ok(), 'pickup reload read succeeded').toBe(true);
@@ -1730,10 +1734,13 @@ test.describe('rider pickup', () => {
           }, { keys: MOBILE_V2_KV_KEYS, locale: language === 'en' ? 'en-SA' : 'ar-SA', theme });
           await page.reload();
           await openPickups(strings.shell.openMenu, label);
-          await page.getByRole('button', { name: 'Show completed pickups', exact: true }).click();
+          await page.getByRole('button', { name: strings.pickupsScreen.tabDoneA11y, exact: true }).click();
           await expect(page.getByRole('tablist')).toHaveCSS('background-color',
             theme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
-          await row(rider.routeStopId).click();
+          await expect(
+            row(rider.routeStopId, strings).getByText(strings.pickupsScreen.statusPickedUp, { exact: true }),
+          ).toBeVisible();
+          await row(rider.routeStopId, strings).click();
           const quantity = strings.pickupDetail.pickedOfExpected.replace('{picked}', language === 'ar' ? '١' : '1').replace('{expected}', language === 'ar' ? '١' : '1');
           for (const [size, dimensions] of [['desktop', desktop], ['phone', { width: 390, height: 844 }]] as const) {
             await page.setViewportSize(dimensions);
