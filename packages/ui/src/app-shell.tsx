@@ -6,6 +6,7 @@ import { getUiDefaults } from "@masarx/config";
 import { Drawer, DrawerClose, DrawerContent, DrawerTitle, DrawerTrigger } from "./drawer";
 import { createUiTranslator } from "./i18n";
 import { KeyboardShortcutsHelp } from "./keyboard-shortcuts-help";
+import { SkipLink } from "./skip-link";
 import { useHydrated } from "./hooks/use-hydrated";
 import { useKeyboardShortcuts, type ShortcutDef } from "./hooks/use-keyboard-shortcuts";
 import { formatReferenceValue } from "./resource-utils";
@@ -322,14 +323,7 @@ function AppShellLayout({
       className="relative min-h-screen bg-ui-paper text-ui-ink lg:h-screen lg:overflow-hidden"
       style={layoutStyle}
     >
-      <nav aria-label={t("skipToContent")}>
-        <a
-          href="#main-content"
-          className="sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-ui-surface focus:px-3 focus:py-2 focus:text-sm focus:text-ui-ink focus:shadow-soft focus:outline-none"
-        >
-          {t("skipToContent")}
-        </a>
-      </nav>
+      <SkipLink />
       <KeyboardShortcutsHelp open={shortcutHelpOpen} onOpenChange={setShortcutHelpOpen} shortcuts={shellShortcuts} />
       <Drawer open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
         <DrawerContent side="left" className="max-w-xs">

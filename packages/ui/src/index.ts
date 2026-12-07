@@ -1,4 +1,5 @@
 export { AppShell } from "./app-shell";
+export { SkipLink } from "./skip-link";
 export { VehicleCreatePage } from "./vehicle-create-page";
 export { PageContainer } from "./page-container";
 export { AccessPage } from "./access-page";

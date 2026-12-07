@@ -1,6 +1,7 @@
 "use client";
 
 export { AppShell } from "./app-shell";
+export { SkipLink } from "./skip-link";
 export { PageContainer } from "./page-container";
 export { PageHeader } from "./page-header";
 export { ContextStrip } from "./context-strip";
