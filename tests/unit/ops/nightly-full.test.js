@@ -357,28 +357,65 @@ test('nightly stack applies the registered public Edge function settings once', 
   expect(configured.sort()).toEqual(expected.sort());
 });
 
-test('hosted nightly installs WebKit before PWA and passes the seeded manifest to Console V2', () => {
+test('hosted nightly installs WebKit before PWA, reuses FieldOps export, and skips empty visual suite', () => {
   const npmFixture = [
     'case "${PLAYWRIGHT_JSON_OUTPUT_NAME##*/}" in',
+    '  fieldops.json)',
+    '    [[ -d "$FIELDOPS_WEB_EXPORT_DIR" && -z "${FIELDOPS_PWA_SMOKE:-}" ]] || exit 16',
+    '    printf "%s\\n" "$FIELDOPS_WEB_EXPORT_DIR" > fieldops-export-used ;;',
     '  fieldops-pwa.json)',
     '    [[ -d "$FIELDOPS_WEB_EXPORT_DIR" && "$FIELDOPS_PWA_SMOKE" == 1 ]] || exit 17',
     '    cat "$NIGHTLY_JOB/browser-install" > pwa-browser-install ;;',
     '  console-v2-backend.json)',
     '    [[ "$E2E_CONSOLE_LIVE" == 1 && "$VITE_USE_SEED" == false ]] || exit 18',
     '    cat "$E2E_CONSOLE_AUTH_MANIFEST" > console-manifest-used ;;',
+    '  console-v2-visual.json)',
+    '    echo "unexpected visual invocation without specs" >&2',
+    '    exit 19 ;;',
     'esac',
     'if [[ -n "$PLAYWRIGHT_JSON_OUTPUT_NAME" ]]; then echo \'{"suites":[]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"; fi',
   ].join('\n');
   const run = runNightlyShell(':', ':', { hosted: true, npmFixture });
   expect(run.status).toBe(0);
   const { devices } = require('@playwright/test');
+  expect(fs.readFileSync(path.join(root, 'fieldops-export-used'), 'utf8').trim()).toMatch(/\/fieldops-web$/);
   expect(fs.readFileSync(path.join(root, 'pwa-browser-install'), 'utf8').trim().split(' ')).toEqual([
     'install', '--with-deps', devices['iPhone 13'].defaultBrowserType,
   ]);
   expect(fs.readFileSync(path.join(root, 'console-manifest-used'), 'utf8')).toBe('readiness fixture\n');
+  expect(run.stdout).toContain('[nightly] skip Console V2 visual (no visual spec files under apps/console-v2/tests/visual; #683)\n');
   const artifact = path.join(root, 'ci-reports', 'nightly-extended');
   expect(fs.readdirSync(artifact)).toEqual(['summary.txt']);
-  expect(fs.readFileSync(path.join(artifact, 'summary.txt'), 'utf8')).toContain('green FieldOps PWA (exit code 0)\n');
+  const summary = fs.readFileSync(path.join(artifact, 'summary.txt'), 'utf8');
+  expect(summary).toContain('green FieldOps E2E (exit code 0)\n');
+  expect(summary).toContain('green FieldOps PWA (exit code 0)\n');
+  expect(summary).toContain('skip Console V2 visual (exit code 0)\n');
+  const result = JSON.parse(fs.readFileSync(path.join(root, 'result.json'), 'utf8'));
+  expect(validResult(result)).toBe(true);
+  expect(result.status).toBe('green');
+});
+
+test('hosted nightly skips non-spec visual directory contents and runs fail-closed once a visual spec exists', () => {
+  const npmFixture = [
+    'if [[ "${PLAYWRIGHT_JSON_OUTPUT_NAME##*/}" == "console-v2-visual.json" ]]; then',
+    '  echo "visual ran" > visual-ran',
+    '  echo \'{"suites":[]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"',
+    '  exit 29',
+    'fi',
+    'if [[ -n "$PLAYWRIGHT_JSON_OUTPUT_NAME" ]]; then echo \'{"suites":[]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"; fi',
+  ].join('\n');
+  const skipped = runNightlyShell(':', ':', { hosted: true, npmFixture, visualFiles: ['README.md'] });
+  expect(skipped.status).toBe(0);
+  expect(fs.existsSync(path.join(root, 'visual-ran'))).toBe(false);
+  expect(skipped.stdout).toContain('[nightly] skip Console V2 visual (no visual spec files under apps/console-v2/tests/visual; #683)\n');
+
+  fs.rmSync(path.join(root, 'result.json'));
+  fs.rmSync(path.join(root, 'nightly.log'));
+  fs.rmSync(path.join(root, 'ci-reports'), { recursive: true, force: true });
+  const executed = runNightlyShell(':', ':', { hosted: true, npmFixture, visualFiles: ['overview.spec.ts'] });
+  expect(executed.status).toBe(1);
+  expect(fs.readFileSync(path.join(root, 'visual-ran'), 'utf8')).toBe('visual ran\n');
+  expect(executed.stdout).toContain('[nightly] red Console V2 visual\n');
 });
 
 test('hosted nightly records an unexpected setup exit in the result and summary', () => {
@@ -428,7 +465,7 @@ test('hosted nightly reports bounded, redacted output for every failed extended 
     '  exit 23',
     'fi',
   ].join('\n');
-  const run = runNightlyShell(':', ':', { hosted: true, npmFixture, fixtureValue });
+  const run = runNightlyShell(':', ':', { hosted: true, npmFixture, fixtureValue, visualFiles: ['dashboard.spec.ts'] });
 
   expect(run.error).toBeUndefined();
   expect(run.status).toBe(1);
@@ -488,17 +525,22 @@ test('nightly reports fresh-checkout failure without publishing credentials or s
 });
 
 function runNightlyShell(signal, supabase = 'exit 1', {
-  hosted = false, npmFixture = ':', fixtureValue = '', preflightFixture = ':', reportDirectoryExitCode = 0,
+  hosted = false, npmFixture = ':', fixtureValue = '', preflightFixture = ':', reportDirectoryExitCode = 0, visualFiles = [],
 } = {}) {
   const bash = process.platform === 'win32'
     ? path.resolve(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0],
       '../../bin/bash.exe')
     : 'bash';
-  fs.mkdirSync(path.join(root, 'bin'));
+  fs.mkdirSync(path.join(root, 'bin'), { recursive: true });
+  for (const visualFile of visualFiles) {
+    const visualPath = path.join(root, 'apps', 'console-v2', 'tests', 'visual', visualFile);
+    fs.mkdirSync(path.dirname(visualPath), { recursive: true });
+    fs.writeFileSync(visualPath, '// synthetic visual fixture\n');
+  }
   const functions = path.join(root, 'supabase', 'functions');
   const shared = path.join(functions, '_shared');
   fs.mkdirSync(shared, { recursive: true });
-  fs.mkdirSync(path.join(functions, 'example'));
+  fs.mkdirSync(path.join(functions, 'example'), { recursive: true });
   fs.writeFileSync(path.join(shared, 'mod.mjs'), 'export {};\n');
   for (const file of ['config/ci/nightly-out-of-scope.json', 'scripts/ci/nightly-full.sh',
     'scripts/ci/nightly-suites.sh', 'scripts/ci/nightly-result.cjs', 'scripts/ci-hosted/diagnostics.cjs',
