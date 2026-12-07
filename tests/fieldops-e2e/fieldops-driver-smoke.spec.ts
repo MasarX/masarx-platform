@@ -58,6 +58,7 @@ const incidentSubmitRpc = 'submit_fieldops_incident_v1';
 const incidentReadbackRpc = 'resolve_fieldops_latest_incident_v1';
 const returnReceivedRpc = 'mark_fieldops_return_received_v1';
 const syncPolicyRpc = 'resolve_mobile_sync_policy';
+const uiEventLogRpc = 'ui_log_events_v1';
 const supervisorQueueRpc = 'resolve_fieldops_supervisor_queue_v1';
 const supervisorDecisionRpc = 'submit_fieldops_supervisor_decision_v1';
 const proofMethods: readonly string[] = [...proofEvidenceMethods, 'otp'];
@@ -67,7 +68,7 @@ const verifiedRecipientOtp = { entered: true, verified: true, code_length: 4 };
 const observedRpcs = new Set([
   'ui_navigation_v1', 'resolve_fieldops_tasks_v1', 'ui_route_run_execution_manifest_v1',
   'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1', 'register_user_device_v1', 'open_ops_session_v1',
-  'resolve_fieldops_returns_v1', returnReceivedRpc, syncPolicyRpc,
+  'resolve_fieldops_returns_v1', returnReceivedRpc, syncPolicyRpc, uiEventLogRpc,
   'register_mobile_artifact_v1', proofRpc, incidentSubmitRpc, incidentReadbackRpc,
   'resolve_fieldops_onboarding_readback_v1', 'pass_fieldops_pre_shift_gate_v1',
   'auth_get_active_role_v1', 'auth_set_active_role_v1', supervisorQueueRpc, supervisorDecisionRpc,
@@ -1938,7 +1939,9 @@ test('a driver incident persists and reopens with an Arabic receipt', { tag: [ho
   }, evidence);
 });
 
-test('an Arabic Outbox replays a queued driver return after reload', { tag: [hosted, '@proof'] }, async ({ page }, info) => {
+test('an Arabic Outbox replays a queued driver return and stays drained on reload', { tag: [hosted, '@proof'] }, async ({ page }, info) => {
+  // The automatic drainer can take one 30-second interval to pick up each reload's boot event.
+  test.setTimeout(210_000);
   const { drivers, organizationId } = fixture();
   const [driver] = drivers;
   const evidence: CaseEvidence = { drivers, rpcs: [] };
@@ -1948,9 +1951,15 @@ test('an Arabic Outbox replays a queued driver return after reload', { tag: [hos
   const origin = apiOrigin();
   const submitUrl = origin + '/rest/v1/rpc/' + returnReceivedRpc;
   const sync = page.getByRole('button', { name: copy.flushNowA11y, exact: true });
-  const openOutbox = async (pending: boolean) => {
+  const routeTab = page.getByRole('tab', { name: AR_STRINGS.route.title, exact: true });
+  const bootLog = (response: Response) => rpc(uiEventLogRpc)(response)
+    && response.request().postDataJSON().p_events?.some((event: { event_type?: string }) => event.event_type === 'mobile_boot');
+  const openOutbox = async () => {
     await page.getByRole('button', { name: AR_STRINGS.shell.openMenu, exact: true }).click();
     await page.getByRole('link', { name: copy.title, exact: true }).click();
+    await expect(sync).toBeVisible();
+  };
+  const assertOutbox = async (pending: boolean) => {
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
     await expect(page.getByText(copy.title, { exact: true })).toBeVisible();
     const count = pending ? header.outboxActive.replace('{count}', '١') : header.outboxQueued.replace('{count}', '٠');
@@ -1984,7 +1993,7 @@ test('an Arabic Outbox replays a queued driver return after reload', { tag: [hos
         stopKey,
       );
       expect(before).toBeDefined();
-      // Use the tenant's real manual-only sync policy so a reload cannot replay the write before the click.
+      // Use the tenant's real manual-only sync policy so the background drainer cannot replay before the click.
       const { rows: [manualSyncPolicy] } = await db.query(
         `WITH defaults AS (
            SELECT s.cached_value, v.schema_version
@@ -2004,6 +2013,10 @@ test('an Arabic Outbox replays a queued driver return after reload', { tag: [hos
         [organizationId],
       );
       expect(manualSyncPolicy).toBeDefined();
+      const restoreSyncPolicy = async () => {
+        await db.query('DELETE FROM public.settings WHERE id = $1', [manualSyncPolicy.settings_id]);
+        await db.query('DELETE FROM public.settings_versions WHERE id = $1', [manualSyncPolicy.settings_version_id]);
+      };
       try {
         const { rowCount } = await db.query(
           `UPDATE public.route_stops SET metadata = COALESCE(metadata, '{}'::jsonb) || '{"status":"failed"}'::jsonb
@@ -2011,15 +2024,20 @@ test('an Arabic Outbox replays a queued driver return after reload', { tag: [hos
           stopKey,
         );
         expect(rowCount).toBe(1);
-        const [policy] = await Promise.all([page.waitForResponse(rpc(syncPolicyRpc)), readTasks(page)]);
+        await page.addInitScript(key => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
+        const [policy] = await Promise.all([page.waitForResponse(rpc(syncPolicyRpc)), page.goto('/')]);
         expect(policy.ok()).toBe(true);
         expect(await responseRow(policy)).toMatchObject({
           settings_id: manualSyncPolicy.settings_id,
           value: { enabled: true, auto_sync_on_reconnect: false },
         });
-        await page.evaluate(key => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
-        await page.reload();
-        await page.getByRole('tab', { name: AR_STRINGS.route.title, exact: true }).click();
+        // Drain the real startup telemetry before adding the driver's return.
+        await openOutbox();
+        await expect(page.getByText(copy.entryStatuses.queued, { exact: true })).toBeVisible({ timeout: 20_000 });
+        const [boot] = await Promise.all([page.waitForResponse(bootLog), sync.click()]);
+        expect(boot.ok(), 'startup telemetry reached the backend').toBe(true);
+        await expect(page.getByText(copy.emptySyncedBody, { exact: true })).toBeVisible();
+        await routeTab.click();
         const stopName = AR_STRINGS.route.stopA11y.replace('{seq}', '١').replace('{customer}', driver.trackingNumber);
         const stop = page.getByRole('button', { name: stopName, exact: true });
         expect((await readStop(page, driver, stop)).closeout?.state).toBe('failed');
@@ -2036,8 +2054,9 @@ test('an Arabic Outbox replays a queued driver return after reload', { tag: [hos
         await expect(page.getByRole('alert').filter({ hasText: AR_STRINGS.stop.returnRecordFailed })).toBeVisible();
         await page.unroute(submitUrl);
 
-        await page.reload();
-        await openOutbox(true);
+        await routeTab.click();
+        await openOutbox();
+        await assertOutbox(true);
         expect(evidence.rpcs.filter(entry => entry.name === returnReceivedRpc)).toEqual([
           expect.objectContaining({ status: null, failure: 'network-error' }),
         ]);
@@ -2057,6 +2076,7 @@ test('an Arabic Outbox replays a queued driver return after reload', { tag: [hos
         evidence.proof = write;
         await expect(page.getByText(copy.emptySyncedBody, { exact: true })).toBeVisible();
 
+        await restoreSyncPolicy();
         mkdirSync(artifactDir(), { recursive: true });
         for (const project of info.config.projects.filter(project => project.dependencies.includes('auth'))) {
           const { viewport, colorScheme } = project.use;
@@ -2066,8 +2086,11 @@ test('an Arabic Outbox replays a queued driver return after reload', { tag: [hos
           await page.setViewportSize(viewport);
           await page.evaluate(({ key, theme }) => window.localStorage.setItem(key, theme),
             { key: MOBILE_V2_KV_KEYS.theme, theme: colorScheme });
-          await page.reload();
-          await openOutbox(false);
+          // A reload enqueues startup telemetry. The automatic drainer processes it under the default policy.
+          const [boot] = await Promise.all([page.waitForResponse(bootLog, { timeout: 40_000 }), page.reload()]);
+          expect(boot.ok(), 'reload telemetry reached the backend').toBe(true);
+          await openOutbox();
+          await assertOutbox(false);
           await expect(page.getByRole('tablist')).toHaveCSS('background-color',
             colorScheme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
           await page.screenshot({
@@ -2095,8 +2118,7 @@ test('an Arabic Outbox replays a queued driver return after reload', { tag: [hos
           'UPDATE public.route_stops SET metadata = $4 WHERE id = $1 AND route_run_id = $2 AND organization_id = $3',
           [...stopKey, before.metadata],
         );
-        await db.query('DELETE FROM public.settings WHERE id = $1', [manualSyncPolicy.settings_id]);
-        await db.query('DELETE FROM public.settings_versions WHERE id = $1', [manualSyncPolicy.settings_version_id]);
+        await restoreSyncPolicy();
       }
     } finally {
       await db.end();
