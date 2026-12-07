@@ -95,6 +95,22 @@ function clampNumber(value: unknown, min: number, max: number) {
   return Math.min(Math.max(parsed, min), max);
 }
 
+function clampPositiveInt(value: unknown, min: number, max: number) {
+  if (
+    value === null ||
+    value === undefined ||
+    value === "" ||
+    typeof value === "boolean"
+  ) {
+    return null;
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < min) {
+    return null;
+  }
+  return Math.min(parsed, max);
+}
+
 export function resolvePaginationSettings(value: unknown) {
   const raw =
     value && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -147,10 +163,23 @@ export function resolvePaginationSettings(value: unknown) {
     pagingModeOptions,
     fallbackPagingMode
   );
+  const listPageSize =
+    clampPositiveInt(raw.list_page_size, 1, maxPageSize) ?? defaultPageSize;
+  const detailPageSize =
+    clampPositiveInt(raw.detail_page_size, 1, maxPageSize) ?? maxPageSize;
+  const mapPinFetchLimit =
+    clampPositiveInt(raw.map_pin_fetch_limit, 1, 5000) ?? maxPageSize;
+  const autocompletePageSize =
+    clampPositiveInt(raw.autocomplete_page_size, 1, maxPageSize) ??
+    defaultPageSize;
   return {
     maxPageSize,
     allowedSizes,
     defaultPageSize,
+    listPageSize,
+    detailPageSize,
+    mapPinFetchLimit,
+    autocompletePageSize,
     clientMaxRows,
     clientAllowedSizes,
     clientDefaultPageSize,

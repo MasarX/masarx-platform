@@ -1,4 +1,8 @@
 import { resolvePaginationDisplay, resolvePaginationSettings } from "../../packages/ui/src/pagination-utils";
+import {
+  loadUiPaginationLimits,
+  resolveUiPaginationLimits,
+} from "../../packages/ui/src/pagination-defaults";
 
 describe("pagination display counts", () => {
   test.each([
@@ -50,4 +54,99 @@ test("resolvePaginationSettings normalizes client settings", () => {
   expect(settings.clientMaxRows).toBe(30);
   expect(settings.clientAllowedSizes).toEqual([5, 25]);
   expect(settings.clientDefaultPageSize).toBe(5);
+});
+
+describe("ui_pagination view page-size resolution", () => {
+  const PLATFORM_DEFAULTS = {
+    max_page_size: 200,
+    default_page_size: 25,
+    allowed_sizes: [10, 25, 50, 100, 200],
+    list_page_size: 50,
+    detail_page_size: 200,
+    map_pin_fetch_limit: 500,
+    autocomplete_page_size: 25,
+  };
+
+  test("applies platform default sizes when no tenant override is present", async () => {
+    const settingsPreview = jest.fn().mockResolvedValue({
+      category: "ui_pagination",
+      scope_type: "global",
+      value: PLATFORM_DEFAULTS,
+    });
+
+    const limits = await loadUiPaginationLimits(
+      { settingsPreview },
+      { scopeType: "tenant", scopeId: "tenant-default" },
+    );
+
+    expect(settingsPreview).toHaveBeenCalledWith({
+      category: "ui_pagination",
+      scopeType: "tenant",
+      scopeId: "tenant-default",
+    });
+    expect(limits).toEqual({
+      listPageSize: 50,
+      detailPageSize: 200,
+      mapPinFetchLimit: 500,
+      autocompletePageSize: 25,
+    });
+  });
+
+  test("applies tenant override sizes for list, detail, map-pin and autocomplete views", async () => {
+    const settingsPreview = jest.fn().mockResolvedValue({
+      category: "ui_pagination",
+      scope_type: "tenant",
+      scope_id: "tenant-override",
+      value: {
+        max_page_size: 150,
+        default_page_size: 30,
+        allowed_sizes: [15, 30, 75, 120, 150],
+        list_page_size: 75,
+        detail_page_size: 120,
+        map_pin_fetch_limit: 300,
+        autocomplete_page_size: 15,
+      },
+    });
+
+    const limits = await loadUiPaginationLimits(
+      { settingsPreview },
+      { scopeType: "tenant", scopeId: "tenant-override" },
+    );
+
+    expect(limits).toEqual({
+      listPageSize: 75,
+      detailPageSize: 120,
+      mapPinFetchLimit: 300,
+      autocompletePageSize: 15,
+    });
+  });
+
+  test("defensively bounds malformed or out-of-range view sizes", async () => {
+    const bounded = resolveUiPaginationLimits({
+      max_page_size: 100,
+      default_page_size: 20,
+      allowed_sizes: [10, 20, 100],
+      list_page_size: 999,
+      detail_page_size: -5,
+      map_pin_fetch_limit: 99999,
+      autocomplete_page_size: "invalid",
+    });
+
+    expect(bounded).toEqual({
+      listPageSize: 100,
+      detailPageSize: 100,
+      mapPinFetchLimit: 5000,
+      autocompletePageSize: 20,
+    });
+
+    const fallback = await loadUiPaginationLimits({
+      settingsPreview: jest.fn().mockRejectedValue(new Error("unavailable")),
+    });
+    expect(fallback).toEqual({
+      listPageSize: 25,
+      detailPageSize: 200,
+      mapPinFetchLimit: 200,
+      autocompletePageSize: 25,
+    });
+  });
 });

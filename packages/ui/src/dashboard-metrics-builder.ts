@@ -2,9 +2,9 @@
  * Compute KPI card data and donut segments from dashboard resource counts.
  * Runs server-side; produces serializable props for the client panel.
  *
- * Resource keys and donut segment definitions are accepted as parameters
- * so callers can drive them from DB configuration (e.g. ui_dashboard
- * settings_versions) instead of compile-time constants.
+ * Delivery-rate tone thresholds and KPI resource keys are resolved from
+ * `dashboard_metrics_policy` (and `lookup_values` metadata) through the
+ * settings override ladder instead of compile-time constants.
  */
 
 import { resolveStatusToneColor } from "./status-colors";
@@ -15,12 +15,14 @@ import {
   STATUS_IN_TRANSIT,
 } from "./status-defaults";
 
+export type KpiTone = "neutral" | "success" | "warning" | "danger";
+
 export type KpiItem = {
   title: string;
   value: string | number;
   change?: number | null;
   changeLabel?: string | null;
-  tone?: "neutral" | "success" | "warning" | "danger";
+  tone?: KpiTone;
 };
 
 export type DonutSegment = {
@@ -29,24 +31,144 @@ export type DonutSegment = {
   color?: string;
 };
 
-/** Configuration for which resource keys to use in metrics builders.
- * Resolved server-side via {@link resolveStatusConfig} from lookup_values metadata.
+/** Delivery-rate percentage thresholds resolved from `dashboard_metrics_policy`. */
+export type DeliveryRateToneThresholds = {
+  /** Minimum delivery rate (0-100) for a `success` tone. */
+  success: number;
+  /** Minimum delivery rate (0-100) for a `warning` tone; below this is `danger`. */
+  warning: number;
+};
+
+/** Normalized `dashboard_metrics_policy` settings payload. */
+export type DashboardMetricsPolicy = {
+  deliveryRateThresholds: DeliveryRateToneThresholds | null;
+  kpiKeys: string[] | null;
+};
+
+export type DashboardMetricsPolicyScope = {
+  scopeType?: string | null;
+  scopeId?: string | null;
+};
+
+export type DashboardMetricsPolicyClient = {
+  settingsPreview?: (params: {
+    category: string;
+    scopeType?: string | null;
+    scopeId?: string | null;
+  }) => Promise<{ value?: unknown } | null | undefined>;
+};
+
+/** Configuration for which resource keys and thresholds to use in metrics builders.
+ * Resolved server-side from `dashboard_metrics_policy` and `lookup_values` metadata.
  */
 export type DashboardMetricsConfig = {
   /** Keys to pull for KPI cards (e.g. ["shipments","in_transit","out_for_delivery","exceptions","delivered"]) */
   kpiKeys?: string[];
   /** Keys for donut segments, each with its i18n label key */
   donutKeys?: { key: string; labelKey: string; color?: string }[];
+  /** Delivery-rate tone thresholds resolved from `dashboard_metrics_policy`. */
+  deliveryRateThresholds?: DeliveryRateToneThresholds | null;
 };
 
-/* KPI keys and donut segment definitions imported from status-defaults SSOT. */
+function parsePercentThreshold(value: unknown): number | null {
+  if (
+    value === null ||
+    value === undefined ||
+    value === "" ||
+    typeof value === "boolean"
+  ) {
+    return null;
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+    return null;
+  }
+  return parsed;
+}
+
+function parseKpiKeys(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const keys = value
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  return keys.length >= 5 ? keys : null;
+}
 
 /**
- * Delivery rate thresholds for KPI tone resolution.
- * TODO: resolve from dashboard_metrics_policy settings category
+ * Parse and defensively bound a `dashboard_metrics_policy` settings value.
+ * Returns null thresholds/keys when absent or malformed rather than duplicating
+ * policy constants in code.
  */
-const DELIVERY_RATE_SUCCESS_THRESHOLD = 90;
-const DELIVERY_RATE_WARNING_THRESHOLD = 70;
+export function resolveDashboardMetricsPolicy(
+  value: unknown,
+): DashboardMetricsPolicy {
+  const raw =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  const success = parsePercentThreshold(raw.delivery_rate_success_threshold);
+  const warning = parsePercentThreshold(raw.delivery_rate_warning_threshold);
+  const deliveryRateThresholds =
+    success !== null && warning !== null
+      ? { success, warning: Math.min(warning, success) }
+      : null;
+  return {
+    deliveryRateThresholds,
+    kpiKeys: parseKpiKeys(raw.kpi_keys),
+  };
+}
+
+/**
+ * Load `dashboard_metrics_policy` through the server settings override ladder.
+ * Defaults to tenant scope when no explicit scope is provided so tenant
+ * overrides resolve ahead of the global platform default.
+ */
+export async function loadDashboardMetricsPolicy(
+  ui: DashboardMetricsPolicyClient | null | undefined,
+  scope?: DashboardMetricsPolicyScope,
+): Promise<DashboardMetricsPolicy> {
+  if (!ui || typeof ui.settingsPreview !== "function") {
+    return resolveDashboardMetricsPolicy(null);
+  }
+  const scopeType = scope?.scopeType ?? "tenant";
+  const scopeId =
+    scopeType === "global" || scopeType === "platform"
+      ? null
+      : (scope?.scopeId ?? null);
+  try {
+    const preview = await ui.settingsPreview({
+      category: "dashboard_metrics_policy",
+      scopeType,
+      scopeId,
+    });
+    return resolveDashboardMetricsPolicy(preview?.value);
+  } catch {
+    return resolveDashboardMetricsPolicy(null);
+  }
+}
+
+/**
+ * Resolve KPI tone for a delivery rate percentage against configured thresholds.
+ * Returns `"neutral"` when thresholds have not been configured or are invalid.
+ */
+export function resolveDeliveryRateTone(
+  deliveryRate: number,
+  thresholds?: DeliveryRateToneThresholds | null,
+): KpiTone {
+  if (!Number.isFinite(deliveryRate) || !thresholds) {
+    return "neutral";
+  }
+  const success = parsePercentThreshold(thresholds.success);
+  const warningRaw = parsePercentThreshold(thresholds.warning);
+  if (success === null || warningRaw === null) {
+    return "neutral";
+  }
+  const warning = Math.min(warningRaw, success);
+  if (deliveryRate >= success) return "success";
+  if (deliveryRate >= warning) return "warning";
+  return "danger";
+}
 
 export const safeCount = (counts: Map<string, number | null>, key: string): number => {
   const v = counts.get(key);
@@ -55,15 +177,18 @@ export const safeCount = (counts: Map<string, number | null>, key: string): numb
 
 /**
  * Build KPI card props from resource counts.
- * Accepts optional `config.kpiKeys` to override which resource keys are used.
- * Falls back to well-known defaults when no config is provided.
+ * Accepts optional `config.kpiKeys` and `config.deliveryRateThresholds` resolved
+ * from `dashboard_metrics_policy`.
  */
 export function buildKpiCards(
   counts: Map<string, number | null>,
   t: (key: string, values?: Record<string, string>) => string,
   config?: DashboardMetricsConfig
 ): KpiItem[] {
-  const keys = config?.kpiKeys ?? DEFAULT_KPI_KEYS;
+  const keys =
+    config?.kpiKeys && config.kpiKeys.length > 0
+      ? config.kpiKeys
+      : DEFAULT_KPI_KEYS;
   const get = (key: string) => safeCount(counts, key);
 
   const shipments = get(keys[0] ?? "shipments");
@@ -95,12 +220,10 @@ export function buildKpiCards(
     {
       title: t("metricsDeliveryRate"),
       value: `${deliveryRate}%`,
-      tone:
-        deliveryRate >= DELIVERY_RATE_SUCCESS_THRESHOLD
-          ? ("success" as const)
-          : deliveryRate >= DELIVERY_RATE_WARNING_THRESHOLD
-            ? ("warning" as const)
-            : ("danger" as const),
+      tone: resolveDeliveryRateTone(
+        deliveryRate,
+        config?.deliveryRateThresholds,
+      ),
     },
   ];
 }
