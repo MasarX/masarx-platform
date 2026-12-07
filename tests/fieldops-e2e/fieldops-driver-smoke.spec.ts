@@ -2040,7 +2040,17 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
           stopKey,
         );
         expect(rowCount).toBe(1);
-        await page.addInitScript(key => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
+        // Drop any mid-flight startup outbox row frozen into driver-a.json during @auth sign-in,
+        // while keeping localStorage intact across subsequent page.reload() persistence checks.
+        await page.addInitScript(({ localeKey, resetKey }) => {
+          window.localStorage.setItem(localeKey, 'ar-SA');
+          if (window.sessionStorage.getItem(resetKey) !== '1') {
+            window.sessionStorage.setItem(resetKey, '1');
+            for (const key of Object.keys(window.localStorage)) {
+              if (key.startsWith('fieldops:outbox:v1:')) window.localStorage.removeItem(key);
+            }
+          }
+        }, { localeKey: MOBILE_V2_KV_KEYS.locale, resetKey: '__fieldops_outbox_replay_reset__' });
         const [policy] = await Promise.all([page.waitForResponse(rpc(syncPolicyRpc)), page.goto('/')]);
         expect(policy.ok()).toBe(true);
         expect(await responseRow(policy)).toMatchObject({
