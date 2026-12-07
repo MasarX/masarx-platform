@@ -5,9 +5,11 @@ jest.mock("@masarx/api/server", () => ({
 jest.mock("../../packages/ui/src/resource-page", () => ({
   ResourcePage: ({
     headerActions,
+    visibleColumnKeys,
     renderDetailFooter,
   }: {
     headerActions?: unknown;
+    visibleColumnKeys?: readonly string[];
     renderDetailFooter?: (context: {
       resourceKey: string;
       detailId: string;
@@ -18,7 +20,10 @@ jest.mock("../../packages/ui/src/resource-page", () => ({
       resource: Record<string, unknown> | null;
     }) => unknown;
   }) => (
-    <div data-testid="resource-page">
+    <div
+      data-testid="resource-page"
+      data-visible-column-keys={(visibleColumnKeys ?? []).join(",")}
+    >
       {headerActions as React.ReactNode}
       {renderDetailFooter
         ? (renderDetailFooter({
@@ -494,7 +499,7 @@ describe("shipment detail enrichment and safe search contracts", () => {
     expect(document.querySelector('a[href^="javascript:"]')).toBeNull();
   });
 
-  it("suppresses the search card only when hideSearchCard is true", async () => {
+  it("suppresses the search card only when hideSearchCard is true and limits Portal tracking columns", async () => {
     mockedCreateUiServerClient.mockReturnValue(createUiClientMock());
     const hiddenView = renderWithIntl(
       await ShipmentResourcePage({
@@ -507,8 +512,28 @@ describe("shipment detail enrichment and safe search contracts", () => {
     );
     expect(screen.queryByTestId("embedded-tracking-shipment-search")).toBeNull();
     expect(screen.queryByTestId("shipment-search-form")).toBeNull();
-    expect(screen.getByTestId("resource-page")).toBeInTheDocument();
+    expect(screen.getByTestId("resource-page")).toHaveAttribute(
+      "data-visible-column-keys",
+      "tracking_number,status,promised_delivery_date,client_reference_number"
+    );
     hiddenView.unmount();
+
+    mockedCreateUiServerClient.mockReturnValue(createUiClientMock());
+    const consoleHiddenView = renderWithIntl(
+      await ShipmentResourcePage({
+        appKey: "console",
+        appBasePath: "/console",
+        searchParams: { identifier: "MX-2071" },
+        testIdPrefix: "console-embedded",
+        hideSearchCard: true,
+      })
+    );
+    expect(screen.queryByTestId("console-embedded-shipment-search")).toBeNull();
+    expect(screen.getByTestId("resource-page")).toHaveAttribute(
+      "data-visible-column-keys",
+      ""
+    );
+    consoleHiddenView.unmount();
 
     mockedCreateUiServerClient.mockReturnValue(createUiClientMock());
     renderWithIntl(
@@ -521,5 +546,9 @@ describe("shipment detail enrichment and safe search contracts", () => {
     );
     expect(screen.getByTestId("standalone-shipments-shipment-search")).toBeInTheDocument();
     expect(screen.getByTestId("shipment-search-form")).toBeInTheDocument();
+    expect(screen.getByTestId("resource-page")).toHaveAttribute(
+      "data-visible-column-keys",
+      ""
+    );
   });
 });

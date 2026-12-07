@@ -34,6 +34,13 @@ type ShipmentResourcePageProps = {
 
 type TimelineTone = "neutral" | "accent" | "success" | "warning" | "danger" | "info";
 
+const PORTAL_TRACKING_VISIBLE_COLUMN_KEYS = [
+  "tracking_number",
+  "status",
+  "promised_delivery_date",
+  "client_reference_number",
+] as const;
+
 function firstValue(value: string | string[] | undefined) {
   if (Array.isArray(value)) return value[0];
   return value;
@@ -581,6 +588,9 @@ export async function ShipmentResourcePage({
     </Button>
   ) : null;
 
+  const visibleColumnKeys =
+    appKey === "portal" && hideSearchCard ? PORTAL_TRACKING_VISIBLE_COLUMN_KEYS : undefined;
+
   return (
     <div className="space-y-6">
       {hideSearchCard ? null : (
@@ -617,6 +627,7 @@ export async function ShipmentResourcePage({
         appBasePath={appBasePath}
         testIdPrefix={testIdPrefix}
         headerActions={headerActions}
+        visibleColumnKeys={visibleColumnKeys}
         renderDetailFooter={({ detail, detailError }) => {
           if (!detail || detailError || !detailId || !detailOpen) return null;
           const handoffHref = appKey === "portal" && me?.user?.id && detail.id === detailId && operatorHandoff

@@ -28,15 +28,18 @@ jest.mock("../../packages/ui/src/resource-page", () => ({
   ResourcePage: ({
     searchParams,
     testIdPrefix,
+    visibleColumnKeys,
   }: {
     searchParams: Record<string, string | string[] | undefined>;
     testIdPrefix?: string;
+    visibleColumnKeys?: readonly string[];
   }) => (
     <div
       data-testid={testIdPrefix ? `${testIdPrefix}-ready` : "resource-page-ready"}
       data-identifier={String(searchParams.identifier ?? "")}
       data-tracking={String(searchParams.tracking ?? "")}
       data-tracking-number={String(searchParams.tracking_number ?? "")}
+      data-visible-column-keys={(visibleColumnKeys ?? []).join(",")}
     />
   ),
 }));
@@ -184,6 +187,10 @@ describe.each([
     expect(results).toHaveAttribute("data-identifier", "ORD-4040");
     expect(results).toHaveAttribute("data-tracking", "");
     expect(results).toHaveAttribute("data-tracking-number", "");
+    expect(results).toHaveAttribute(
+      "data-visible-column-keys",
+      "tracking_number,status,promised_delivery_date,client_reference_number"
+    );
   });
 
   it("submits via Enter or Search to sync ?tracking= URL and clears input and query cleanly", async () => {
@@ -259,6 +266,10 @@ describe.each([
     expect(screen.getByTestId("portal-shipments-ready")).toHaveAttribute(
       "data-identifier",
       "MX-9001"
+    );
+    expect(screen.getByTestId("portal-shipments-ready")).toHaveAttribute(
+      "data-visible-column-keys",
+      ""
     );
   });
 });
