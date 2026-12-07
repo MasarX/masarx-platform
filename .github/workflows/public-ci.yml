@@ -2,7 +2,7 @@ name: ci
 
 'on':
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   merge_group:
     types: [checks_requested]
   workflow_call:
@@ -390,6 +390,7 @@ jobs:
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js
           node --test scripts/ci-hosted/integration.test.cjs scripts/ci-hosted/chromium-dependencies.test.cjs
           node --test scripts/ci-hosted/privacy-check.test.cjs
+          node scripts/ci-hosted/pr-metadata-check.cjs --self-check
           node scripts/ci-hosted/review-verdict.cjs --self-check
       - name: Check deploy branch references
         timeout-minutes: 1
@@ -1247,7 +1248,7 @@ jobs:
                 # The database coverage helpers run only outside pull_request.
                 status=0
                 git -C "$comparison" diff-tree --quiet -r --no-renames "$VERDICT_BASE" "$target_sha" -- \
-                  .github/workflows/ config/ci/ scripts/ci-hosted/review-verdict.cjs AGENTS.md || status=$?
+                  .github/workflows/ config/ci/ scripts/ci-hosted/pr-metadata-check.cjs scripts/ci-hosted/review-verdict.cjs AGENTS.md || status=$?
                 if [[ "$status" == '1' ]]; then
                   fail 'The target workflows or PR gate inputs changed. Ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
                 fi
@@ -1263,6 +1264,18 @@ jobs:
           ref: ${{ env.VERDICT_BASE }}
           persist-credentials: false
           fetch-depth: 1
+      - name: Check pull request title and body format
+        id: pr-metadata
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.verdict-checkout.outcome == 'success' }}
+        run: |
+          if [[ -f scripts/ci-hosted/pr-metadata-check.cjs ]]; then
+            node scripts/ci-hosted/pr-metadata-check.cjs
+          else
+            # First-rollout fallback before the target base contains the checker.
+            git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+            git show "$GITHUB_SHA:scripts/ci-hosted/pr-metadata-check.cjs" > "$RUNNER_TEMP/pr-metadata-check.cjs"
+            node "$RUNNER_TEMP/pr-metadata-check.cjs"
+          fi
       - name: Require the critical-change review verdict
         id: review-verdict
         if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
