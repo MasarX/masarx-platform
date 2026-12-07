@@ -52,6 +52,8 @@ Follow the [workstation verification rules](../../AGENTS.md#commands) when using
 - Typecheck: `npm run typecheck:frontend`, `npm --prefix apps/console-v2 run typecheck`, or `npm run typecheck:fieldops`.
 - Build: `npm run build` from the Console, Console V2 or Portal app directory, or `npm run build:landing` from the root. Landing builds require esbuild and report the source asset and diagnostic when minification fails.
 
+After updating either npm lockfile, run `node scripts/tooling/third-party-notices.js --write` from the repository root to refresh the package table in [THIRD-PARTY-NOTICES](../../THIRD-PARTY-NOTICES). The table reports `Not declared` when the lockfile has no license field. Use `--check` to verify the table.
+
 ## Local deploy workflow tests
 
 The outbound wake suite runs `jq` inside Bash. Install a checksum-verified `jq` binary and put it on the PATH inherited by the test command. Run the preflight and focused suite from the repository root.
