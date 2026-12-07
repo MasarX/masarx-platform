@@ -1,15 +1,6 @@
 [
   {
     "match": [
-      "tests/integration/workflows/communications.test.js",
-      "tests/integration/workflows/outbound-3pl.test.js"
-    ],
-    "owner": "MasarX QA",
-    "reason": "Live communications and third-party logistics adapter certification requires isolated provider sandbox accounts and credentials (#134).",
-    "expires": "2026-12-11"
-  },
-  {
-    "match": [
       "playwright.config.ts",
       "package.json#test:e2e",
       "tests/e2e/**/*.spec.ts"
@@ -17,15 +8,6 @@
     "owner": "MasarX QA",
     "reason": "The post-DEV report runs the anonymous subset. Full signed-in Console and Portal coverage is tracked in #130.",
     "expires": "2026-12-11"
-  },
-  {
-    "match": [
-      "playwright.tenant-invite.config.ts",
-      "package.json#test:e2e:tenant-invite"
-    ],
-    "owner": "MasarX QA",
-    "reason": "The invite scenarios require isolated tenant Auth fixtures and email delivery capture (#685).",
-    "expires": "2026-12-15"
   },
   {
     "match": [
@@ -47,14 +29,5 @@
     "owner": "MasarX Design",
     "reason": "Visual baseline comparison requires an audited fixture, browser and reference-image setup. The regeneration workflow is opt-in and has separate prerequisites (#683).",
     "expires": "2026-12-18"
-  },
-  {
-    "match": [
-      "package.json#test:edge-smoke*",
-      "package.json#test:qa:cases*"
-    ],
-    "owner": "MasarX QA",
-    "reason": "These entry points require deployed Edge functions, service credentials and isolated QA case fixtures (#686).",
-    "expires": "2026-12-15"
   }
 ]

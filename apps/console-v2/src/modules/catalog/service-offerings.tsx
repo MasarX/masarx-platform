@@ -24,6 +24,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
 import { KPICard } from '@/components/KPICard';
@@ -740,7 +741,7 @@ export function ServiceOfferingsModule() {
                     alignItems: 'center',
                     gap: '8px',
                     padding: '6px 8px',
-                    background: 'var(--surface-2)',
+                    background: 'var(--paper-2)',
                     borderRadius: 4,
                   }}
                 >
@@ -1397,6 +1398,8 @@ export function ServiceOfferingsModule() {
     });
   }
 
+  const openOfferingDrawerStable = useLatestCallback(openOfferingDrawer);
+
   useEffect(() => {
     if (!focusParam) {
       openedFocusRef.current = null;
@@ -1405,13 +1408,11 @@ export function ServiceOfferingsModule() {
     if (openedFocusRef.current === focusParam) return undefined;
     if (!focusTarget) return undefined;
     const frame = window.requestAnimationFrame(() => {
-      openOfferingDrawer(focusTarget);
+      openOfferingDrawerStable(focusTarget);
       openedFocusRef.current = focusParam;
     });
     return () => window.cancelAnimationFrame(frame);
-    // openOfferingDrawer closes over current catalog indexes; the next frame follows grid layout.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusParam, focusTarget]);
+  }, [focusParam, focusTarget, openOfferingDrawerStable]);
 
   function renderDrawerBody(
     offering: ServiceOfferingRow,
@@ -1796,7 +1797,7 @@ export function ServiceOfferingsModule() {
                   <h3
                     style={{
                       margin: 0,
-                      fontFamily: 'var(--font-display, var(--font-sans))',
+                      fontFamily: 'var(--font-display, var(--font-ui))',
                       fontSize: '17px',
                       lineHeight: '1.18',
                       letterSpacing: '-0.01em',
@@ -2096,7 +2097,7 @@ function PricingTab({ offering, fmtCurrency, canWrite, onEditPrice, tenantCurren
                 justifyContent: 'space-between',
                 gap: '8px',
                 padding: '6px 8px',
-                background: 'var(--surface-2)',
+                background: 'var(--paper-2)',
                 borderRadius: 4,
                 fontSize: '12px',
               }}

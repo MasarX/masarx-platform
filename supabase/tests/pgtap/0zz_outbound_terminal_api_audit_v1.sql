@@ -127,8 +127,8 @@ BEGIN
   RETURN NEXT is((SELECT count(*)::int FROM pg_temp.f267_calls WHERE kind='edge-send'),
     v_sends+CASE WHEN p_completed THEN 1 ELSE 0 END,v_label||' counts controlled sends');
  END IF;
- RETURN NEXT is((SELECT count(*)::int FROM net.http_request_queue WHERE url=v_url),0,
-   v_label||' produces no new pg_net request');
+ RETURN NEXT is(to_regnamespace('net'),NULL::regnamespace,
+   v_label||' has no legacy transport to redispatch through');
  SELECT count(*) INTO v_count FROM public.api_call_log WHERE correlation_id=v_correlation;
  RETURN NEXT is(v_count,CASE WHEN p_completed THEN 1 ELSE 0 END,v_label||' terminal-only audit count');
  IF p_poll THEN
@@ -187,7 +187,7 @@ BEGIN
     AND NOT EXISTS(SELECT 1 FROM pg_temp.f267_calls WHERE kind='poll' AND request_id IS DISTINCT FROM 267::bigint),
     v_label||' later completion polls the exact seeded request');
   RETURN NEXT ok((SELECT count(*) FROM pg_temp.f267_calls WHERE kind='dispatch')=v_before
-    AND NOT EXISTS(SELECT FROM net.http_request_queue WHERE url=v_url)
+    AND to_regnamespace('net') IS NULL
     AND EXISTS(SELECT FROM public.outbound_calls WHERE id=v_job AND status='completed' AND NOT (context ? 'edge_dispatch')),
     v_label||' later completion creates no transport row or Edge enqueue');
   RETURN NEXT is((SELECT count(*)::int FROM public.api_call_log WHERE correlation_id=v_correlation),1,
@@ -301,7 +301,7 @@ BEGIN
   p_lane||' audit failure leaves exactly one send');
  RETURN NEXT is((SELECT count(*)::int FROM public.api_call_log WHERE correlation_id=v_correlation),0,
   p_lane||' the failed audit sink leaves no row');
- RETURN NEXT ok(NOT EXISTS(SELECT FROM net.http_request_queue WHERE url=v_url),
+ RETURN NEXT ok(to_regnamespace('net') IS NULL,
   p_lane||' the failed audit sink creates no transport row');
 END;
 $$;

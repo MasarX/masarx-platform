@@ -20,7 +20,7 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsTemplate, getStrings, resolveLocaleCode } from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
@@ -181,10 +181,13 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
   const strings = getStrings(resolveLocaleCode(props.locale));
   const a11y = strings.actionAccessibility;
   const formatEta = (etaMin: number): string =>
-    etaMin > 0 ? strings.stop.etaMinutes.replace("{n}", formatMobileV2Number(etaMin, props.locale)) : strings.stop.etaNow;
-  const formatStopSeq = (seq: number): string => strings.stop.stopSeq.replace("{seq}", formatMobileV2Number(seq, props.locale));
-  // A function replacement keeps any "$" in a customer name literal.
-  const withCustomer = (template: string, customer: string): string => template.replace("{name}", () => customer);
+    etaMin > 0
+      ? formatFieldOpsTemplate(strings.stop.etaMinutes, { n: formatMobileV2Number(etaMin, props.locale) }, props.locale)
+      : strings.stop.etaNow;
+  const formatStopSeq = (seq: number): string =>
+    formatFieldOpsTemplate(strings.stop.stopSeq, { seq: formatMobileV2Number(seq, props.locale) }, props.locale);
+  const withCustomer = (template: string, customer: string): string =>
+    formatFieldOpsTemplate(template, { name: customer }, props.locale);
   const mapStops = props.mapStops ?? upcoming;
   const mapPolicy = props.mapPolicy ?? DEFAULT_MOBILE_MAP_POLICY;
   const providerLabel = formatMobileMapProviderLabel(mapPolicy);
@@ -194,7 +197,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
   const location = props.locationReadback ?? null;
   const readbackStop = resolveMobileV2RouteMapGeocodeReadbackStop(active, mapStops);
   const readbackCoordinateLine =
-    readbackStop !== null ? formatMobileV2MapStopCoordinateLine(readbackStop, strings) : null;
+    readbackStop !== null ? formatMobileV2MapStopCoordinateLine(readbackStop, strings, props.locale) : null;
   const readbackGeocodeLine =
     readbackStop !== null ? formatMobileV2MapStopGeocodeLine(readbackStop, strings) : null;
   const readbackShortAddress =
@@ -357,7 +360,11 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                 key={s.id}
                 onPress={() => props.onSelectStop?.(s.id)}
                 accessibilityRole="button"
-                accessibilityLabel={withCustomer(a11y.stopCustomer.replace("{seq}", formatMobileV2Number(s.seq, props.locale)), s.customer)}
+                accessibilityLabel={formatFieldOpsTemplate(
+                  a11y.stopCustomer,
+                  { seq: formatMobileV2Number(s.seq, props.locale), name: s.customer },
+                  props.locale,
+                )}
                 style={{
                   // Design canvas FxMap carousel card uses content-box
                   // sizing with minWidth:128 + padding 10/10 + border 1/1,
@@ -403,7 +410,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                     fontFamily: MOBILE_V2_FONT_MONO,
                   }}
                 >
-                  {formatEta(s.etaMin)} · {strings.stop.distanceKm.replace("{km}", formatMobileV2Number(s.distanceKm, props.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }))}
+                  {formatEta(s.etaMin)} · {formatFieldOpsTemplate(strings.stop.distanceKm, { km: formatMobileV2Number(s.distanceKm, props.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }, props.locale)}
                 </Text>
               </Pressable>
             );
@@ -532,7 +539,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                       marginTop: 2,
                     }}
                   >
-                    {formatMobileV2MapLocationIdentityLine(location, active.seq, strings)}
+                    {formatMobileV2MapLocationIdentityLine(location, active.seq, strings, props.locale)}
                   </Text>
                   <Text
                     style={{
@@ -542,7 +549,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                       marginTop: 2,
                     }}
                   >
-                    {formatMobileV2MapLocationCoordinateLine(location, strings)}
+                    {formatMobileV2MapLocationCoordinateLine(location, strings, props.locale)}
                   </Text>
                 </View>
               ) : null}

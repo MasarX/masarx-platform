@@ -26,6 +26,101 @@ test('refreshes the signed APK on main every week within its artifact retention 
 const repository = 'example/fieldops';
 const commit = 'a'.repeat(40);
 const tree = 'b'.repeat(40);
+const archiveReader = 'scripts/ops/mobile/fieldops-detox-archive.cjs';
+const verifyReceipt = workflow.jobs.detox.steps.find(step => step.name === 'Verify signed-build receipt');
+
+test('the signing build and smoke verification use the same locked Detox archive reader', () => {
+  const source = fs.readFileSync(path.join(root, '.github/workflows/fieldops-android-ci.yml'), 'utf8');
+  const signing = yaml.parse(source);
+  const build = signing.jobs.build.steps.find(step => step.id === 'build');
+  expect(build['working-directory']).toBe('apps/fieldops');
+  expect(build.env.DETOX_VERSION).toBeUndefined();
+  expect(build.env.DETOX_ARCHIVE_SHA512).toBeUndefined();
+  expect(build.run).toContain(`detox_archive=$(node ../../${archiveReader} --json)`);
+  expect(build.run).toContain('DETOX_VERSION=$(jq -er .version <<< "$detox_archive")');
+  expect(build.run).toContain('DETOX_ARCHIVE_URL=$(jq -er .url <<< "$detox_archive")');
+  expect(build.run).toContain('DETOX_ARCHIVE_SHA512=$(jq -er .sha512 <<< "$detox_archive")');
+  expect(build.run).toContain('"$DETOX_ARCHIVE_URL" --output "$archive"');
+  expect(build.run).toContain('"$DETOX_ARCHIVE_SHA512" "$archive" | sha512sum --check');
+  expect(build.run.indexOf('sha512sum --check')).toBeLessThan(build.run.indexOf('tar -xzf'));
+  expect(build.run).toContain('"$DETOX_VERSION" >> "$GITHUB_OUTPUT"');
+  expect(signing.jobs.build.outputs.detox_version).toBe('${{ steps.build.outputs.detox_version }}');
+  expect(verifyReceipt.run).toContain(`version=$(node ${archiveReader} --version)`);
+});
+
+function withDetoxCheckout(lockVersion, run) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fieldops-detox-checkout-'));
+  try {
+    const helper = path.join(directory, archiveReader);
+    fs.mkdirSync(path.dirname(helper), { recursive: true });
+    fs.copyFileSync(path.join(root, archiveReader), helper);
+    fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ devDependencies: { detox: '1.2.3' } }));
+    fs.writeFileSync(path.join(directory, 'package-lock.json'), JSON.stringify({
+      packages: {
+        'node_modules/detox': {
+          version: lockVersion,
+          resolved: `https://registry.npmjs.org/detox/-/detox-${lockVersion}.tgz`,
+          integrity: 'sha512-' + Buffer.alloc(64).toString('base64'),
+        },
+      },
+    }));
+    return run(directory);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test.each([
+  ['matching pins and receipt', '1.2.3', '1.2.3', 0],
+  ['a different receipt version', '1.2.3', '1.2.2', 1],
+  ['manifest and lockfile drift even with a matching receipt', '1.2.4', '1.2.3', 1],
+])('signed-build receipt verification handles %s', (_label, lockVersion, receiptVersion, status) => {
+  const result = withDetoxCheckout(lockVersion, directory => {
+    const apk = 'synthetic APK';
+    const sha256 = createHash('sha256').update(apk).digest('hex');
+    for (const name of ['fieldops.apk', 'fieldops-androidTest.apk']) {
+      fs.writeFileSync(path.join(directory, name), apk);
+    }
+    fs.writeFileSync(path.join(directory, 'receipt.json'), JSON.stringify({
+      commit, tree, detox_version: receiptVersion, apk_sha256: sha256, test_apk_sha256: sha256,
+    }));
+    return spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-s'], {
+      cwd: directory,
+      input: 'git() { [[ "$*" == "rev-parse HEAD" ]] && printf "test-source\\n"; }\n' + verifyReceipt.run,
+      env: { ...process.env, BASH_ENV: '', APK_COMMIT: commit, APK_TREE: tree, FIELDOPS_DETOX_APK_DIR: directory },
+      encoding: 'utf8',
+      timeout: 5000,
+      windowsHide: true,
+    });
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(status);
+  if (status === 0) {
+    expect(result.stdout).toContain('fieldops-androidTest.apk: OK');
+  } else {
+    expect(result.stdout).toBe('');
+  }
+  if (lockVersion !== '1.2.3') expect(result.stderr).toContain('must match the Detox version');
+});
+
+test('the fixture build rejects an installed Detox version that differs from the shared pin', () => {
+  const result = withDetoxCheckout('1.2.3', directory => {
+    const installed = path.join(directory, 'node_modules/detox');
+    fs.mkdirSync(installed, { recursive: true });
+    fs.writeFileSync(path.join(installed, 'package.json'), JSON.stringify({ version: '1.2.4' }));
+    return spawnSync(bash, [path.join(root, 'tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh'), '--warm-cache'], {
+      cwd: directory,
+      env: { ...process.env, BASH_ENV: '', GITHUB_WORKSPACE: directory, RUNNER_TEMP: directory },
+      encoding: 'utf8',
+      timeout: 5000,
+      windowsHide: true,
+    });
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain('Installed Detox version does not match the root lockfile.');
+});
+
 const signingRun = (id, event, fields = {}) => ({
   id, event, run_attempt: 2, head_sha: commit, head_branch: 'main', conclusion: 'success',
   head_repository: { full_name: repository }, created_at: '2026-12-01T00:00:00Z',

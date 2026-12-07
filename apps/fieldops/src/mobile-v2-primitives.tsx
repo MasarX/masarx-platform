@@ -1,15 +1,17 @@
 // Mobile V2 primitives kit — RN ports of the design source FxButton/FxCard/
-// FxChip/FxRow/FxCol/FxAvatar/FxMetric/FxSectionHead/FxStatusDot/
+// FxChip/FxLtrText/FxRow/FxCol/FxAvatar/FxMetric/FxSectionHead/FxStatusDot/
 // FxStickyAction. Style mappings live in mobile-v2-primitives-styles so the
 // resolver logic is unit-tested without rendering JSX. These components are
 // thin renderers that consume the resolvers + theme tokens.
 
 import * as React from "react";
 import {
+  Platform,
   Pressable,
   type PressableProps,
   StyleSheet,
   Text as NativeText,
+  type TextProps,
   View,
   type StyleProp,
   type ViewStyle,
@@ -18,7 +20,7 @@ import {
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
-import { formatMobileV2Amount } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Amount, resolveMobileV2CurrencySymbol } from "./mobile-v2-ops-helpers";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -56,6 +58,64 @@ import {
 const Text = createFieldOpsText(NativeText);
 
 // ---------------------------------------------------------------------------
+// FxLtrText — left-to-right text run for numbers, amounts, fractions and codes
+// ---------------------------------------------------------------------------
+
+type FxWebDirTextProps = TextProps & { readonly dir?: "ltr" | "rtl" };
+const WebDirText: React.ComponentType<FxWebDirTextProps> = Text;
+const LTR_TEXT_STYLE: TextStyle = { writingDirection: "ltr" };
+const RTL_TEXT_STYLE: TextStyle = { writingDirection: "rtl" };
+
+// Matches chip labels that begin with an Arabic letter (after optional
+// whitespace or bidi control characters) — e.g. "المبلغ المتوقع: ⁨١٬٢٤٠ SAR⁩".
+// Numeric/amount-first runs like "١٢٠ د.إ" or "+١٨ SAR" start with a digit or
+// sign and stay pinned LTR so trailing symbols never flip ahead of the digits.
+const LEADING_ARABIC_LETTER = /^[\s\u200e\u200f\u061c\u2066-\u2069]*[ؠ-ٟٮ-ۓە-ۯۺ-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-ﻼ]/;
+const IGNORABLE_BIDI_PREFIX = /^[\s\u200e\u200f\u061c\u2066-\u2069]*$/;
+
+export interface FxLtrTextProps extends TextProps {
+  /** Optional explicit LTR marker; web always emits dir="ltr" and native sets writingDirection: "ltr". */
+  readonly dir?: "ltr";
+}
+
+function resolveFxDirectionalTextStyle(
+  style: StyleProp<TextStyle>,
+  dirStyle: TextStyle,
+): StyleProp<TextStyle> {
+  if (!style) return dirStyle;
+  if (Array.isArray(style)) return [...style, dirStyle];
+  if (typeof style === "object") return { ...(style as TextStyle), ...dirStyle };
+  return [style, dirStyle];
+}
+
+function isWebPlatform(): boolean {
+  // Some unit tests mock react-native without Platform; guard before reading OS.
+  return typeof Platform !== "undefined" && Platform !== null && Platform.OS === "web";
+}
+
+export function resolveFxChipDirection(
+  children: React.ReactNode,
+  explicitDir?: "ltr" | "rtl",
+): "ltr" | "rtl" {
+  if (explicitDir !== undefined) return explicitDir;
+  for (const child of React.Children.toArray(children)) {
+    if (typeof child === "number") return "ltr";
+    if (typeof child !== "string" || IGNORABLE_BIDI_PREFIX.test(child)) continue;
+    return LEADING_ARABIC_LETTER.test(child) ? "rtl" : "ltr";
+  }
+  return "ltr";
+}
+
+export function FxLtrText(props: FxLtrTextProps): React.ReactElement {
+  const { style, dir, ...rest } = props;
+  const ltrStyle = resolveFxDirectionalTextStyle(style, LTR_TEXT_STYLE);
+  if (isWebPlatform()) {
+    return <WebDirText {...rest} dir={dir ?? "ltr"} style={ltrStyle} />;
+  }
+  return <Text {...rest} style={ltrStyle} />;
+}
+
+// ---------------------------------------------------------------------------
 // FxButton
 // ---------------------------------------------------------------------------
 
@@ -68,6 +128,11 @@ interface FxButtonBaseProps {
   readonly mono?: boolean;
   readonly full?: boolean;
   readonly disabled?: boolean;
+  /** Keeps the button focusable with aria-disabled="true" while suppressing activation. */
+  readonly ariaDisabled?: boolean;
+  /** Links a visible reason element (nativeID) via aria-describedby on web. */
+  readonly describedById?: string;
+  readonly accessibilityHint?: string;
   readonly onPress?: PressableProps["onPress"];
   /** Optional test handle — forwarded to the underlying Pressable so E2E /
    *  capture harnesses can locate the button by an exact element handle. */
@@ -90,10 +155,12 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
   const baseColors = resolveFxButtonColors(props.theme, variant);
   const geom = resolveFxButtonGeometry(size);
   const isDisabled = props.disabled === true;
+  const isAriaDisabled = props.ariaDisabled === true;
+  const isVisuallyDisabled = isDisabled || isAriaDisabled;
   // Disabled remap: swap to explicit muted tokens (surfaceAlt bg +
   // muted fg + hairline border) so a disabled button stays legible
   // across themes instead of relying on opacity-only dimming.
-  const colors = isDisabled
+  const colors = isVisuallyDisabled
     ? {
         background: props.theme.surfaceAlt,
         foreground: props.theme.muted,
@@ -108,7 +175,7 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
       variant === "ghost" ||
       variant === "outline-accent" ||
       variant === "outline-danger" ||
-      isDisabled
+      isVisuallyDisabled
         ? 1
         : 0,
     borderRadius: geom.borderRadius,
@@ -128,16 +195,8 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
   };
 
-  return (
-    <Pressable
-      onPress={props.onPress}
-      disabled={isDisabled}
-      accessibilityRole="button"
-      accessibilityLabel={props.accessibilityLabel}
-      accessibilityState={{ disabled: isDisabled }}
-      testID={props.testID}
-      style={[containerStyle, props.style]}
-    >
+  const content = (
+    <>
       {props.icon !== undefined ? (
         <FxIcon name={props.icon} size={geom.iconSize} color={colors.foreground} />
       ) : null}
@@ -145,6 +204,47 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
       {props.iconRight !== undefined ? (
         <FxIcon name={props.iconRight} size={geom.iconSize} color={colors.foreground} />
       ) : null}
+    </>
+  );
+
+  // react-native-web's Pressable maps `disabled={false}` to `aria-disabled={false}`
+  // (overriding accessibilityState.disabled) and strips tabIndex when `disabled={true}`.
+  // Render a focusable button-role View for temporarily unavailable allowed actions so
+  // keyboard users can focus it and hear aria-disabled + aria-describedby.
+  if (isAriaDisabled && !isDisabled) {
+    return (
+      <View
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={props.accessibilityLabel}
+        accessibilityHint={props.accessibilityHint}
+        accessibilityState={{ disabled: true }}
+        {...({
+          "aria-disabled": true,
+          tabIndex: 0,
+          ...(props.describedById !== undefined ? { "aria-describedby": props.describedById } : {}),
+        } as object)}
+        testID={props.testID}
+        style={[containerStyle, props.style]}
+      >
+        {content}
+      </View>
+    );
+  }
+
+  return (
+    <Pressable
+      onPress={isDisabled ? undefined : props.onPress}
+      disabled={isDisabled}
+      accessibilityRole="button"
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityHint={props.accessibilityHint}
+      accessibilityState={{ disabled: isDisabled }}
+      {...(props.describedById !== undefined ? ({ "aria-describedby": props.describedById } as object) : {})}
+      testID={props.testID}
+      style={[containerStyle, props.style]}
+    >
+      {content}
     </Pressable>
   );
 }
@@ -198,6 +298,8 @@ export interface FxChipProps {
   readonly icon?: MobileV2IconName;
   readonly dense?: boolean;
   readonly mono?: boolean;
+  /** Optional explicit text direction for the chip label. When omitted, Arabic-leading prose renders RTL and numeric/amount runs stay LTR. */
+  readonly dir?: "ltr" | "rtl";
   readonly children?: React.ReactNode;
   readonly style?: StyleProp<ViewStyle>;
 }
@@ -206,6 +308,7 @@ export function FxChip(props: FxChipProps): React.ReactElement {
   const tone: FxChipTone = props.tone ?? "neutral";
   const colors = resolveFxChipColors(props.theme, tone);
   const typo = resolveFxChipTypography({ dense: props.dense, mono: props.mono });
+  const chipDir = resolveFxChipDirection(props.children, props.dir);
   const containerStyle: ViewStyle = {
     backgroundColor: colors.background,
     borderColor: colors.border,
@@ -226,20 +329,26 @@ export function FxChip(props: FxChipProps): React.ReactElement {
     letterSpacing: typo.letterSpacing,
     fontFamily: typo.fontFamily,
   };
+  const rtlTextStyle = resolveFxDirectionalTextStyle(textStyle, RTL_TEXT_STYLE);
   return (
     <View style={[containerStyle, props.style]}>
       {props.icon !== undefined ? (
         <FxIcon name={props.icon} size={typo.fontSize + 2} color={colors.foreground} />
       ) : null}
       {props.children !== undefined ? (
-        // Pin chip text LTR: chips in this design always carry short LTR
-        // content (counts, COD amounts, status words). Without this, a
-        // chip whose body ends in the strong-RTL rial sign ﷼ (U+FDFC)
-        // resolves RTL under RN-Web's `dir="auto"` and renders the COD
-        // amount symbol-first. react-native-web forwards `dir` to the DOM
-        // node; RN's TextProps omits it, hence the @ts-expect-error.
-        // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-        <Text dir="ltr" style={textStyle}>{props.children}</Text>
+        chipDir === "rtl" ? (
+          // Arabic-leading prose chips (e.g. "المبلغ المتوقع: ⁨١٬٢٤٠ SAR⁩") keep
+          // RTL paragraph direction so colons and isolated values stay in order (#2063).
+          isWebPlatform() ? (
+            <WebDirText dir="rtl" style={rtlTextStyle}>{props.children}</WebDirText>
+          ) : (
+            <Text style={rtlTextStyle}>{props.children}</Text>
+          )
+        ) : (
+          // Pin numeric/amount-first chip text LTR so a trailing strong-RTL
+          // currency glyph (e.g. د.إ) cannot flip the amount to symbol-first.
+          <FxLtrText style={textStyle}>{props.children}</FxLtrText>
+        )
       ) : null}
     </View>
   );
@@ -358,8 +467,8 @@ export interface FxNumberPadProps {
   readonly onChange: (next: string) => void;
   /**
    * Trailing currency/unit label shown after the amount. Defaults to the
-   * rial sign ﷼ (U+FDFC) — the FieldOps Mobile V2 design `FxNumberPad`
-   * default (`suffix='﷼'`). Callers pass a policy-resolved symbol.
+   * resolved SAR display symbol (`SAR`) via `resolveMobileV2CurrencySymbol`.
+   * Callers pass a policy-resolved symbol.
    */
   readonly suffix?: string;
 }
@@ -383,7 +492,7 @@ export function FxNumberPad(props: FxNumberPadProps): React.ReactElement {
   const labels = useFxControlStrings();
   const locale = useFxDisplayLocale();
   const value = props.value;
-  const suffix = props.suffix ?? "﷼";
+  const suffix = props.suffix ?? resolveMobileV2CurrencySymbol("SAR");
   const tap = (k: string): void => {
     if (k === "del") {
       props.onChange(value.slice(0, -1) || "0");
@@ -671,12 +780,31 @@ export function FxMetric(props: FxMetricProps): React.ReactElement {
     fontFamily: MOBILE_V2_FONT_MONO,
     fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
   };
+  // Pure numeric fraction denominators (e.g. "/21", "/٢١") stay LTR beside
+  // their numerator so RTL mirroring does not flip them into "/21 17" (#1960).
+  // Localized word units (e.g. "/١٢ غير مطابق") keep the surrounding direction.
+  const isFractionUnit =
+    typeof props.unit === "string" && /^\/[\d٠-٩.,٬٫]+$/.test(props.unit);
   return (
     <View style={[{ flexDirection: "column", rowGap: MOBILE_V2_SPACING.xs }, props.style]}>
       <Text style={labelStyle}>{props.label}</Text>
-      <View style={{ flexDirection: "row", alignItems: "baseline", columnGap: MOBILE_V2_SPACING.sm }}>
+      <View
+        {...(isFractionUnit ? ({ dir: "ltr" } as object) : {})}
+        style={{
+          flexDirection: "row",
+          alignItems: "baseline",
+          columnGap: MOBILE_V2_SPACING.sm,
+          ...(isFractionUnit ? { direction: "ltr", alignSelf: "flex-start" } : {}),
+        }}
+      >
         <Text style={valueStyle}>{props.value}</Text>
-        {props.unit !== undefined ? <Text style={unitStyle}>{props.unit}</Text> : null}
+        {props.unit !== undefined ? (
+          isFractionUnit ? (
+            <FxLtrText style={unitStyle}>{props.unit}</FxLtrText>
+          ) : (
+            <Text style={unitStyle}>{props.unit}</Text>
+          )
+        ) : null}
       </View>
     </View>
   );

@@ -1,14 +1,13 @@
 // App.tsx - top-level providers: QueryClient + Router + i18n + Theme + Identity.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { RouterProvider, createRouter } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
 import { routeTree } from './routeTree.gen';
 import { I18nProvider, TenantTimeZoneSync } from './lib/i18n';
 import { IdentityProvider } from '@/lib/identity';
 import { ThemeProvider } from './lib/theme';
 import { ToastRoot } from './shell/ToastRoot';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { QueryDevtools } from './components/QueryDevtools';
 import { RouteError } from './shell/RouteError';
 import { RouteNotFound } from './shell/RouteNotFound';
 
@@ -44,12 +43,6 @@ declare module '@tanstack/react-router' {
 }
 
 export function App() {
-  const [showDevtools, setShowDevtools] = useState(false);
-  useEffect(() => {
-    // @ts-expect-error window flag for devtools toggling
-    window.toggleQueryDevtools = () => setShowDevtools((v) => !v);
-  }, []);
-
   return (
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
@@ -62,7 +55,7 @@ export function App() {
             </IdentityProvider>
           </I18nProvider>
         </ThemeProvider>
-        {showDevtools ? <ReactQueryDevtools initialIsOpen={false} /> : null}
+        {import.meta.env.DEV ? <QueryDevtools /> : null}
       </QueryClientProvider>
     </ErrorBoundary>
   );

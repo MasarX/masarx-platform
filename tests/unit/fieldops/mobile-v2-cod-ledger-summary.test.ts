@@ -93,7 +93,7 @@ function loadLedger() {
 
 function renderSummary(theme: MobileV2Theme, locale: string, extra: Partial<MobileV2CodLedgerScreenProps>) {
   const { MobileV2CodLedgerScreen } = loadLedger();
-  return textElements(MobileV2CodLedgerScreen({ theme, locale, collected: 0, expected: 0, stops: [], currency: "SAR", ...extra }));
+  return textElements(MobileV2CodLedgerScreen({ theme, locale, collected: 0, expected: 0, stops: [], currency: "SAR", ...extra, timeZone: extra.timeZone ?? null }));
 }
 
 function findValue(elements: ReadonlyArray<ShallowElement>, text: string): ShallowElement {
@@ -129,7 +129,7 @@ describe("FieldOps V2 COD ledger summary (#1110, #1111)", () => {
     ["balanced", BALANCED, "٠"],
     ["short", SHORT, new Intl.NumberFormat("ar", { numberingSystem: "arab" }).format(-10)],
     ["balanced mixed-currency", MIXED, "٠ د.إ"],
-    ["over mixed-currency", MIXED, "+١٠ ﷼"],
+    ["over mixed-currency", MIXED, "\u061c+١٠ SAR"],
   ] as const;
 
   test.each((["light", "dark"] as const).flatMap((key) => CASES.map(([state, extra, value]) => [key, state, extra, value] as const)))(

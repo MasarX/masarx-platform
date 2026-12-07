@@ -24,7 +24,7 @@ import { FxButton, FxChip, FxChipButton, FxRow, FxStatusDot } from "./mobile-v2-
 import { FxIcon } from "./mobile-v2-icon";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { formatMobileV2CurrencyCompact, formatMobileV2Number, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
-import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsTemplate, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -170,7 +170,11 @@ function StopRow(props: {
     <Pressable
       onPress={props.onPress}
       accessibilityRole="button"
-      accessibilityLabel={strings.route.stopA11y.replace("{seq}", formatMobileV2Number(stop.seq, props.locale)).replace("{customer}", stop.customer)}
+      accessibilityLabel={formatFieldOpsTemplate(
+        strings.route.stopA11y,
+        { seq: formatMobileV2Number(stop.seq, props.locale), customer: stop.customer },
+        props.locale,
+      )}
       style={{
         backgroundColor: isCurrent ? t.accentSoft : t.surface,
         paddingHorizontal: 16,

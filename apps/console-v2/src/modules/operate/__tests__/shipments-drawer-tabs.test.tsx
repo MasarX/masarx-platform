@@ -1340,7 +1340,7 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
       await waitFor(() => {
         expect(within(drawer).getAllByText('SHP-LABEL-001').length).toBeGreaterThan(0);
       });
-      const [rowActions] = within(drawer).getAllByRole('button', { name: 'Row actions' });
+      const [rowActions] = await within(drawer).findAllByRole('button', { name: 'Row actions' });
       fireEvent.click(rowActions as HTMLElement);
       const reprintAction = await waitFor(() =>
         Array.from(document.querySelectorAll<HTMLElement>('.palette__item')).find(

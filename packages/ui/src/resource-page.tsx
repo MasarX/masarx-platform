@@ -109,6 +109,7 @@ type ResourcePageProps = {
   testIdPrefix?: string;
   headerActions?: ReactNode;
   headerActionsCapability?: string | null;
+  visibleColumnKeys?: readonly string[];
   renderDetailFooter?: (context: ResourceDetailContext) => ReactNode;
 };
 
@@ -326,6 +327,7 @@ export async function ResourcePage({
   testIdPrefix,
   headerActions,
   headerActionsCapability = null,
+  visibleColumnKeys,
   renderDetailFooter,
 }: ResourcePageProps) {
   const ui = createUiServerClient();
@@ -754,7 +756,28 @@ export async function ResourcePage({
       }
     }
   }
-  const title = resolveRowDisplayText(resource?.label ?? resourceKey, resource?.label_ar, locale);
+  const tableColumns = (() => {
+    if (!visibleColumnKeys || visibleColumnKeys.length === 0) return columns;
+    const byKey = new Map(columns.map((column) => [column.key, column]));
+    const filtered: ResourceColumn[] = [];
+    const seen = new Set<string>();
+    for (const key of visibleColumnKeys) {
+      if (seen.has(key)) continue;
+      const match = byKey.get(key);
+      if (match) {
+        seen.add(key);
+        filtered.push(match);
+      }
+    }
+    return filtered.length > 0 ? filtered : columns;
+  })();
+  const resourceTitleEn = typeof resource?.label === "string" ? resource.label.trim() : "";
+  const resourceTitleAr = typeof resource?.label_ar === "string" ? resource.label_ar.trim() : "";
+  const fallbackTitle = t("titleDefault");
+  const title =
+    resourceTitleEn || resourceTitleAr
+      ? resolveRowDisplayText(resourceTitleEn || fallbackTitle, resourceTitleAr, locale)
+      : fallbackTitle;
   const effectiveHeaderActions =
     deniedMessage || errorMessage
       ? null
@@ -1005,7 +1028,7 @@ export async function ResourcePage({
       ? { key: defaultSortKey, direction: defaultSortDirection }
       : null);
   const tableDefaultSort =
-    tableSortCandidate && columns.some((column) => column.key === tableSortCandidate.key)
+    tableSortCandidate && tableColumns.some((column) => column.key === tableSortCandidate.key)
       ? tableSortCandidate
       : null;
   const viewState =
@@ -1520,7 +1543,7 @@ export async function ResourcePage({
               <ResourceTableClient
                 key="resource-table"
                 timeZone={resolveUiTimeZone(me)}
-                columns={columns}
+                columns={tableColumns}
                 items={list?.items ?? []}
                 idKey={resource?.id_column ?? "id"}
                 resourceKey={resourceKey}

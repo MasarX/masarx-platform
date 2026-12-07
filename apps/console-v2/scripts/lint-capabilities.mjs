@@ -251,6 +251,8 @@ const BACKEND_ONLY_ACCEPTED = Object.freeze(new Set([
   'hold.write',
   'kyc.write',
   'location_pings.write',      // mobile-only (Field Ops app)
+  'route_execution_manifest.read', // warehouse-scoped authorization inside the FieldOps manifest RPC
+  'route_execution_manifest.load', // warehouse-scoped authorization inside the FieldOps scan RPC
   'manual_review.read',        // surface uses pickups.read / tasks.read aggregations
   'manual_review.resolve',
   'mappings.read',             // mapping studio internals

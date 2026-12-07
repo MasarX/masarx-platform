@@ -18,7 +18,7 @@ import {
   type MobileV2Theme,
 } from "./mobile-v2-themes";
 import { formatMobileV2Eta, formatMobileV2Number } from "./mobile-v2-ops-helpers";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsTemplate, getStrings, resolveLocaleCode } from "./i18n";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -75,7 +75,7 @@ export function MobileV2TripNavScreen(
             fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
           }}
         >
-          {s.mapTitle.replace("{destination}", trip.destName)}
+          {formatFieldOpsTemplate(s.mapTitle, { destination: trip.destName }, props.locale)}
         </Text>
       </View>
 
@@ -102,7 +102,7 @@ export function MobileV2TripNavScreen(
                 }}
                 numberOfLines={1}
               >
-                {s.etaTitle.replace("{destination}", trip.destName)}
+                {formatFieldOpsTemplate(s.etaTitle, { destination: trip.destName }, props.locale)}
               </Text>
               <Text
                 style={{
@@ -122,7 +122,11 @@ export function MobileV2TripNavScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                {s.distanceArrive.replace("{distance}", formatMobileV2Number(trip.distanceKm, props.locale)).replace("{time}", trip.plannedArrive)}
+                {formatFieldOpsTemplate(
+                  s.distanceArrive,
+                  { distance: formatMobileV2Number(trip.distanceKm, props.locale), time: trip.plannedArrive },
+                  props.locale,
+                )}
               </Text>
             </FxCol>
             <View

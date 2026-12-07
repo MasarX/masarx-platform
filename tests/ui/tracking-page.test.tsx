@@ -29,16 +29,48 @@ jest.mock("../../packages/ui/src/i18n", () => ({
 }));
 
 jest.mock("../../packages/ui/src/tracking-search-form", () => ({
-  TrackingSearchForm: ({ actionHref }: { actionHref: string }) => (
-    <div data-testid="tracking-search-form" data-action-href={actionHref} />
+  TrackingSearchForm: ({
+    actionHref,
+    paramKey,
+    filterKey,
+    defaultValue,
+  }: {
+    actionHref: string;
+    paramKey: string;
+    filterKey?: string | null;
+    defaultValue?: string | null;
+  }) => (
+    <div
+      data-testid="tracking-search-form"
+      data-action-href={actionHref}
+      data-param-key={paramKey}
+      data-filter-key={filterKey ?? ""}
+      data-default-value={defaultValue ?? ""}
+    />
   ),
 }));
 
 const mockedCreateUiServerClient = createUiServerClient as unknown as jest.Mock;
 
 jest.mock("../../packages/ui/src/shipment-resource-page", () => ({
-  ShipmentResourcePage: ({ operatorHandoff }: { operatorHandoff: { path: string } | null }) =>
-    <div data-testid="shipment-results" data-handoff={operatorHandoff?.path ?? ""} />,
+  ShipmentResourcePage: ({
+    operatorHandoff,
+    hideSearchCard,
+    searchParams,
+  }: {
+    operatorHandoff: { path: string } | null;
+    hideSearchCard?: boolean;
+    searchParams: Record<string, string | string[] | undefined>;
+  }) => (
+    <div
+      data-testid="shipment-results"
+      data-handoff={operatorHandoff?.path ?? ""}
+      data-hide-search-card={String(Boolean(hideSearchCard))}
+      data-identifier={String(searchParams.identifier ?? "")}
+      data-has-tracking-param={String("tracking" in searchParams)}
+      data-has-tracking-number-param={String("tracking_number" in searchParams)}
+    />
+  ),
 }));
 
 describe("TrackingPage action URL hardening", () => {
@@ -120,5 +152,29 @@ describe("TrackingPage action URL hardening", () => {
       "data-action-href",
       "/tracking"
     );
+  });
+
+  it("syncs ?tracking= URL param to identifier lookup and suppresses the nested shipment search card", async () => {
+    seedTrackingConfig();
+
+    const node = await TrackingPage({
+      appKey: "portal",
+      appBasePath: "/portal",
+      searchParams: { tracking: "ORD-2071" },
+      testIdPrefix: "portal-tracking",
+    });
+
+    renderWithIntl(node as React.ReactElement);
+
+    const form = screen.getByTestId("tracking-search-form");
+    expect(form).toHaveAttribute("data-param-key", "tracking");
+    expect(form).toHaveAttribute("data-filter-key", "identifier");
+    expect(form).toHaveAttribute("data-default-value", "ORD-2071");
+
+    const results = screen.getByTestId("shipment-results");
+    expect(results).toHaveAttribute("data-hide-search-card", "true");
+    expect(results).toHaveAttribute("data-identifier", "ORD-2071");
+    expect(results).toHaveAttribute("data-has-tracking-param", "false");
+    expect(results).toHaveAttribute("data-has-tracking-number-param", "false");
   });
 });

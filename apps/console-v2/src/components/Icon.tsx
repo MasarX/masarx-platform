@@ -114,12 +114,15 @@ export interface IconProps {
   title?: string;
 }
 
+const RTL_MIRROR_ICONS = new Set(['chevL', 'chevR', 'arrowL', 'arrowR', 'right']);
+
 export function isSupportedIconName(name: string): boolean {
   return Object.prototype.hasOwnProperty.call(ICON_PATHS, name);
 }
 
 export function Icon({ name, size = 14, stroke = 1.6, className, style, title }: IconProps) {
   const d = ICON_PATHS[name] || ICON_PATHS.more!;
+  const classes = [RTL_MIRROR_ICONS.has(name) ? 'icon--rtl-mirror' : '', className].filter(Boolean).join(' ') || undefined;
   return (
     <svg
       viewBox="0 0 24 24"
@@ -133,7 +136,7 @@ export function Icon({ name, size = 14, stroke = 1.6, className, style, title }:
       aria-hidden={title ? 'false' : 'true'}
       role={title ? 'img' : undefined}
       aria-label={title}
-      className={className}
+      className={classes}
       style={style}
     >
       <path d={d} />

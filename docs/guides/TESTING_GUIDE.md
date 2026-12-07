@@ -31,11 +31,25 @@ npm run test:e2e -- --project=portal tests/e2e/portal-help-flow.spec.ts
 
 For the Playwright example, follow the [Next.js E2E setup](#nextjs-console-and-portal-e2e). The root config starts the app servers in local mode and uses the configured origins in strict mode.
 
+### Replay generated property tests
+
+Unit Jest runs a small, fixed sample by default. The [nightly suite](../../scripts/ci/nightly-suites.sh)
+runs an extended sample with a seed derived from the tested commit and records both values in its log.
+On an authorized test runner, substitute the seed and run count from the nightly log or a failed
+property's message. The message also reports the one-based case index and input.
+
+```bash
+PROPERTY_TEST_SEED=914 PROPERTY_TEST_RUNS=2048 npm run test:unit -- \
+  --runInBand --runTestsByPath tests/unit/ops/nightly-calendar-properties.test.js tests/unit/property-contracts.test.js
+```
+
+Both settings take decimal integers. See the [settings](../../tests/utils/seeded-properties.js) for the defaults and valid ranges.
+
 ## Hosted suite coverage
 
 The [delivery checks](../../DELIVERY.md#checks) describe the ready-PR light gate and the events that run the full suite, including database tests, builds and browsers. The command references for affected and full verification are `npm run ci:local:impact -- --base-ref origin/main` and `npm run ci:local:strict`, respectively. Follow the [workstation verification rules](../../AGENTS.md#commands).
 
-Application tests live by suite in [`tests/`](../../tests). The [test impact map](../../config/ci/test-impact-map.json) defines impact mapping. Database contract tests live in [`supabase/tests/pgtap/`](../../supabase/tests/pgtap), and the [pgTAP runner](../../scripts/tests/run-pgtap-cloud.js) implements the root pgTAP command.
+The [hosted selector](../../scripts/ci-hosted/changes.cjs) selects light checks, and local impact verification reads the [deploy surface registry](../../config/ci/deploy-surfaces.json). Application tests live by suite in [`tests/`](../../tests). Database contract tests live in [`supabase/tests/pgtap/`](../../supabase/tests/pgtap), and the [pgTAP runner](../../scripts/tests/run-pgtap-cloud.js) implements the root pgTAP command.
 
 The required Lint steps on Unit Jest shard 1 inventory tracked test files, runner configurations and
 npm test commands. It compares the inventory with files selected by the hosted
@@ -187,7 +201,7 @@ migrations. The build checks the inverse with pgTAP and verifies each expected
 refusal before applying the remaining forward migrations to the original
 database. `ci-gate` requires every rollback result.
 
-The cloud command uses `psql` and requires a verified, isolated PostgreSQL test database with the Supabase schema and fixtures. The runner streams results and stops on the first failure. See the [test policy](../../DELIVERY.md#test-policy) for hosted shard coverage.
+The pgTAP command requires an isolated PostgreSQL test database with the Supabase schema and fixtures. The readiness check verifies the endpoint before the runner uses it for setup and tests. Each file gets one attempt. Deadlocks, serialization failures, lock timeouts and statement timeouts fail that attempt immediately. See the [test policy](../../DELIVERY.md#test-policy) for hosted shard coverage.
 
 Procedural fixtures return TAP rows from a transaction-scoped test function
 using PL/pgSQL's [RETURN NEXT or RETURN QUERY](https://www.postgresql.org/docs/current/plpgsql-control-structures.html#PLPGSQL-STATEMENTS-RETURNING).
@@ -221,13 +235,15 @@ ENV_FILE=path/to/cloud-config npm run test:integration -- --runInBand
 
 Live external calls are guarded by env toggles (for example: `RUN_LIVE_*` flags).
 The cloud integration runner keeps caller-provided `RUN_*` values when loading an environment file, including in override mode. Its child processes inherit the resolved environment.
+It reports fixture bootstrap and Edge readiness failures as setup failures before launching Jest. When the selection includes Edge specs, a read-only `api-gateway` request checks the Edge runtime. Setting `EDGE_DEPLOY_SKIP` or `VERIFY_SKIP_EDGE_DEPLOY` then fails setup. To run with Edge deployment skipped, select only non-Edge files with `--runTestsByPath`. A Jest failure ends the run on the first attempt.
 
 The RLS and Data API boundary tests run whenever Jest selects their files. Use an isolated backend.
 RLS tests require `DATABASE_URL`. Data API boundary tests require `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 Missing settings fail the affected suite. The hosted integration shards supply these settings from their disposable Supabase stack.
 
-The six **Database pgTAP** jobs run the Jest integration inventory after pgTAP
-against a pristine, isolated Supabase snapshot. Hosted CI uses
+The six **Database pgTAP** jobs and the from-zero build divide the Jest integration
+inventory between them. The shards use pristine Supabase snapshots after pgTAP.
+The build uses a snapshot taken before k6 and activated after k6 finishes. Hosted CI uses
 `test:integration:cloud`'s runner and shares its [Jest configuration](../../config/tooling/jest.config.js)
 with `test:integration`. The CI gate checks that every suite reports exactly once
 and applies only the [file-specific runner exceptions](../../config/ci/hosted-integration-exceptions.json).
@@ -235,10 +251,18 @@ and applies only the [file-specific runner exceptions](../../config/ci/hosted-in
 The [Arabic shipment label test](../../tests/integration/label/arabic-render.test.js)
 uses the hosted loopback stack and the locked Noto Sans Arabic font. It checks
 connected glyphs and right-to-left positioning in the stored label PDF.
-For an HTTP failure, open the shard's pgtap summary artifact and find the
+For an HTTP failure, open the reporting job's summary artifact and find the
 request ID, scrubbed response and timestamped Edge Runtime and Kong logs under
-`labelRenderFailure` in pgtap-diagnostic.json. Match the request ID to Kong's
+`labelRenderFailure` in `pgtap-diagnostic.json` or `backend-diagnostic.json`. Match the request ID to Kong's
 access row to read the upstream status and response time.
+
+The [simulated provider webhook cases](../../tests/integration/provider-webhook-simulated-edge.test.js)
+send synthetic signed deliveries to the disposable Edge URL and check the
+persisted intake, workflow and audit outcomes. They require the disposable
+stack because signature rejection evidence is append-only. The
+[provider queue suite](../../tests/integration/outbound-queue.test.js) checks
+that configuring a private destination leaves the operation and queue state
+intact. Vendor certification is tracked separately in [#134](https://github.com/MasarX/masarx-platform/issues/134).
 
 The [Studio integration tests](../../tests/integration/integrations/studio-server-native.test.js)
 sign in through the disposable stack's loopback gateway. They check that Integration
@@ -259,6 +283,14 @@ After a successful DEV Edge upload, the [deploy workflow](../../.github/workflow
 
 Smoke tests hit deployed edge endpoints and validate end-to-end wiring
 (secrets, auth, routing, basic RPC behavior).
+
+The full [hosted CI workflow](../../.github/workflows/public-ci.yml) runs `test:edge-smoke`,
+`test:qa:cases`, and both `:cloud` aliases in the existing Database pgTAP job.
+The commands use the disposable loopback Supabase stack, a generated webhook
+source and renderer credentials, and QA smoke cases replayed from migrations.
+Hosted QA requires enabled cases and fails if any case is skipped or fails.
+
+Set `ENV_FILE` to the deployed test stack configuration for an operator-run Edge smoke check.
 
 ```bash
 ENV_FILE=path/to/cloud-config npm run test:edge-smoke
@@ -372,6 +404,23 @@ answers through that gateway before publishing the connection file. If the probe
 gets an unexpected HTTP status, startup reports the status and discards the
 response body.
 
+The same job starts `label-designer-assets` and `label-renderer` for Console.
+The renderer keeps Supabase JWT verification enabled. Each backend run generates
+its own renderer signing key and scoped JWTs and keeps them out of the browser
+connection file. Before publishing that file, startup uses the gateway JWT to
+check that the renderer rejects a request without a signed invocation token.
+
+The Console operator label print journey uses the real shipment command and a
+generated operator, shipment and synthetic shipping template bound across
+tenant, client and sender scopes. The runner
+starts the leased API Caller for the print workflow's committed renderer job
+because disposable databases pause cron. Console signs the output via
+`ui-resource-download` and downloads it in the shipment page. The journey checks
+the PDF MIME type, header and job-ID filename, then matches the download to the
+succeeded job and active shipment label version in PostgreSQL. It retains only
+masked route screenshots and their metadata for desktop and phone in light and
+dark. [Console label print spec](../../tests/e2e/operator-label-print.spec.ts)
+
 The Portal shipment detail case uses this backend in the signed-in browser job
 during full CI, including merge groups and pushes to main. A generated sender
 reads the seeded timeline in order and sees a refusal for a shipment belonging
@@ -393,12 +442,21 @@ and artifacts.
 For a tenant invite journey, set the job's deployment identity to
 `DEPLOY_ENV=ci` and set `CI_INVITE_CALLBACK_ORIGIN` to the canonical
 loopback origin of the root-served Console before starting the disposable
-backend. The backend supplies that origin to Supabase Auth and writes
-a copy of the recovery template scoped to that callback.
-Start the Console with the same settings and use that origin as
-`CONSOLE_BASE_URL`. Use the disposable connection file's `SUPABASE_URL`
-for `NEXT_PUBLIC_SUPABASE_URL`. The hosted runner identity and loopback
-Auth endpoint are required for the Console to use the CI origin.
+backend. The backend supplies that origin to Supabase Auth, writes a copy of
+the recovery template scoped to that callback and starts pinned Mailpit on
+loopback. It verifies mailbox readiness before adding `CI_INVITE_MAILBOX_URL`
+to the disposable connection file.
+
+In full CI, the [signed-in browser job](../../.github/workflows/signed-in-browser.yml)
+uses the existing Console build and Chromium to run `npm run test:e2e:tenant-invite`.
+The dedicated Playwright configuration starts Console at the callback origin
+with the disposable Auth endpoint. The browser tests generate accounts at
+runtime, check that mailbox acceptance creates an Auth session while tenant
+access awaits manager confirmation, then verify the recipient's tenant
+identity after confirmation. A second case verifies that an already accepted
+link is refused and the fresh browser remains signed out. The invite step
+logs result counts and redacted failure messages. Screenshots, video and
+traces are disabled. [Mailpit API](https://mailpit.axllent.org/docs/api-v1/)
 
 After startup, the Android Detox job runs `node scripts/ci-hosted/fieldops-fixture.cjs seed`
 to create a synthetic tenant and drivers A and B with separate assigned stops

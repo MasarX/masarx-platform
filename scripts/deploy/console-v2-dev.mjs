@@ -15,7 +15,8 @@ import devHealth from './dev-health.cjs';
 import { isDevDispatcherWorkflow, isSweepPassword, sweepEmail, sweepFixtureKeys } from './dev-journey-accounts.cjs';
 import { ensureTenantRole } from './dev-sweep-role.cjs';
 import {
-  FixtureError, isStagingDeployRef, mask, request, requireFixture, verifyFixtureSession, withDevFixture,
+  FixtureError, devConsoleFixture, isStagingDeployRef, mask, request, requireFixture, sweepDevFixtures,
+  verifyFixtureSession, withDevFixture,
 } from './dev-synthetic-fixture.cjs';
 
 const env = process.env;
@@ -341,7 +342,7 @@ async function deploy() {
   const account = env.CLOUDFLARE_ACCOUNT_ID;
   const staging = isStagingDeployRef(env);
   const dev = env.DEPLOY_ENV === 'dev' && env.GITHUB_REF === 'refs/heads/main';
-  requireValue((dev || staging) && /^[a-f0-9]{32}$/.test(account) && env.CLOUDFLARE_API_TOKEN && env.GH_TOKEN,
+  requireValue((dev || staging) && /^[a-f0-9]{32}$/.test(account) && env.CLOUDFLARE_API_TOKEN?.trim() && env.GH_TOKEN,
     'Console V2 requires the approved deployment ref, account and deploy credentials.');
   const config = JSON.parse(readFileSync(configPath(), 'utf8'));
   requireValue(config.name === name && config.vars.DEV_ORIGIN === origin,
@@ -614,7 +615,6 @@ export async function runDispatcherReadout(environment, readShipment, runFixture
   const projectUrl = preview.buildSupabaseProjectUrl(projectRef);
   await checkDispatcherStage('readout preconditions', () => {
     requireValue(scope === 'tenant' && [...dispatcherRequired, ...optional].every(cap => /^[a-z_]+\.read$/.test(cap))
-      && ['push', 'workflow_dispatch'].includes(environment.GITHUB_EVENT_NAME)
       && (staging ? isStagingDeployRef(environment) : isDevDispatcherWorkflow(environment))
       && environment.GITHUB_ACTIONS === 'true' && shaPattern.test(environment.GITHUB_SHA || '')
       && supabase.isCanonicalSupabaseProjectRef(projectRef)
@@ -704,6 +704,15 @@ export function verifyServedRoutes(origin, entryPath, entryBytes, wait = delay) 
       });
     }
   }, wait, { quiet: true, retryable: error => error instanceof ServedEntryNotReady });
+}
+
+export async function cleanupDevFixtures(environment) {
+  return checkDispatcherStage('stale fixture cleanup', async () => {
+    requireValue(isDevDispatcherWorkflow(environment)
+      && normalizeTrustedOrigin(environment.VITE_SUPABASE_URL) ===
+        preview.buildSupabaseProjectUrl(environment.SUPABASE_PROJECT_REF), dispatcherError);
+    await sweepDevFixtures(environment, devConsoleFixture, dispatcherFixtureExit);
+  }, undefined, dispatcherError);
 }
 
 async function readout() {
@@ -874,13 +883,14 @@ const commands = {
   build: prepare,
   bundle: () => workerCommand(['versions', 'upload', '--dry-run'], 'Wrangler could not bundle Console V2.'),
   deploy,
+  'cleanup-dev-fixtures': () => cleanupDevFixtures(env),
   readout,
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const command = process.argv[2];
   try {
-    requireValue(Object.hasOwn(commands, command), 'Expected build, bundle, deploy, or readout.');
+    requireValue(Object.hasOwn(commands, command), 'Expected build, bundle, deploy, cleanup-dev-fixtures, or readout.');
     await commands[command]();
   } catch (error) {
     // Provider and browser errors can contain private origins or request data.

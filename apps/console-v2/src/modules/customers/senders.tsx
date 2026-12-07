@@ -10,7 +10,7 @@
 //   • Ladder rank for sender scope is resolved from the canonical `scope_type` lookup (rank 3),
 //     not hardcoded as a string on the page header.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
@@ -20,6 +20,7 @@ import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { Chip } from '@/components/Chip';
 import { useResource, useResourceList, useSuspendSender, useReactivateSender, useSenderCreate, useSenderUpdate } from '@/lib/queries';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { pushToast } from '@/components/toastStore';
 import { useIdentity, useCapability } from '@/lib/identity';
 import { getLookups } from '@/lib/api';
@@ -524,27 +525,30 @@ export function SendersModule() {
     modal.open({ title: fill(t('customers.msg.suspendTitle'), { name: s.name }), body: <SuspendForm /> });
   }
 
-  function senderDrawerSignature(s: SenderRow): string {
-    const summary = summaryById.get(s.id);
-    return JSON.stringify({
-      id: s.id,
-      name: s.name,
-      brand_name: s.brand_name ?? null,
-      client_id: s.client_id ?? null,
-      status: s.status ?? null,
-      auto_provisioned: s.auto_provisioned ?? null,
-      auto_recreate: s.auto_recreate ?? null,
-      suspension_reason: s.suspension_reason ?? null,
-      settings_override: s.settings_override ?? null,
-      summary_client_label: summary?.client_label ?? null,
-      summary_client_slug: summary?.client_slug ?? null,
-      summary_active_shipments: summary?.active_shipments ?? null,
-      summary_total_shipments: summary?.total_shipments ?? null,
-      summary_sla_tier: summary?.sla_tier_inherited ?? null,
-      summary_has_warehouse: summary?.has_warehouse ?? null,
-      related_shipments: openSenderShipmentSignature,
-    });
-  }
+  const senderDrawerSignature = useCallback(
+    (s: SenderRow): string => {
+      const summary = summaryById.get(s.id);
+      return JSON.stringify({
+        id: s.id,
+        name: s.name,
+        brand_name: s.brand_name ?? null,
+        client_id: s.client_id ?? null,
+        status: s.status ?? null,
+        auto_provisioned: s.auto_provisioned ?? null,
+        auto_recreate: s.auto_recreate ?? null,
+        suspension_reason: s.suspension_reason ?? null,
+        settings_override: s.settings_override ?? null,
+        summary_client_label: summary?.client_label ?? null,
+        summary_client_slug: summary?.client_slug ?? null,
+        summary_active_shipments: summary?.active_shipments ?? null,
+        summary_total_shipments: summary?.total_shipments ?? null,
+        summary_sla_tier: summary?.sla_tier_inherited ?? null,
+        summary_has_warehouse: summary?.has_warehouse ?? null,
+        related_shipments: openSenderShipmentSignature,
+      });
+    },
+    [summaryById, openSenderShipmentSignature],
+  );
 
   function openSenderDrawer(s: SenderRow, options?: { track?: boolean }) {
     if (options?.track !== false) {
@@ -671,6 +675,8 @@ export function SendersModule() {
     });
   }
 
+  const openSenderDrawerStable = useLatestCallback(openSenderDrawer);
+
   useEffect(() => {
     if (!focusParam) {
       openedFocusRef.current = null;
@@ -679,13 +685,11 @@ export function SendersModule() {
     if (openedFocusRef.current === focusParam) return undefined;
     if (!focusTarget) return undefined;
     const timer = window.setTimeout(() => {
-      openSenderDrawer(focusTarget);
+      openSenderDrawerStable(focusTarget);
       openedFocusRef.current = focusParam;
     }, 100);
     return () => window.clearTimeout(timer);
-    // openSenderDrawer closes over drawer/query state; focus target is the trigger.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusParam, focusTarget]);
+  }, [focusParam, focusTarget, openSenderDrawerStable]);
 
   useEffect(() => {
     if (!drawer.isOpen || !openSenderId) return;
@@ -696,20 +700,16 @@ export function SendersModule() {
     const nextSignature = senderDrawerSignature(refreshed);
     if (openSenderSignatureRef.current === nextSignature) return;
     openSenderSignatureRef.current = nextSignature;
-    openSenderDrawer(refreshed, { track: false });
-    // openSenderDrawer rebuilds the current drawer from backend-refreshed state.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drawer.isOpen, openSenderId, displaySenders, focusedSenderData, summaryById, openSenderShipmentSignature]);
+    openSenderDrawerStable(refreshed, { track: false });
+  }, [drawer.isOpen, openSenderId, displaySenders, focusedSenderData, senderDrawerSignature, openSenderDrawerStable]);
 
   useEffect(() => {
     if (!pendingCreatedSenderId) return;
     const created = displaySenders.find((row) => row.id === pendingCreatedSenderId);
     if (!created) return;
-    openSenderDrawer(created);
+    openSenderDrawerStable(created);
     setPendingCreatedSenderId(null);
-    // openSenderDrawer opens the backend-read row after create refetch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingCreatedSenderId, displaySenders, summaryById]);
+  }, [pendingCreatedSenderId, displaySenders, openSenderDrawerStable]);
 
   const columns: Array<DataTableColumn<SenderRow>> = [
     { key: 'name', label: t('customers.field.name'), sortable: true, filterable: true },

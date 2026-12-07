@@ -48,14 +48,14 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       <Comp
         ref={ref}
         className={cn(
-          "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition",
+          "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition disabled:cursor-not-allowed disabled:opacity-50",
           focusRingClasses,
           sizeClasses[size],
           variant === "solid"
-            ? "bg-ui-accent text-ui-accent-ink shadow-sm hover:bg-ui-accent-hover"
+            ? "bg-ui-accent text-ui-accent-ink shadow-sm hover:bg-ui-accent-hover disabled:shadow-none disabled:hover:bg-ui-accent"
             : variant === "soft"
-              ? "bg-ui-accent-soft/50 text-ui-accent hover:bg-ui-accent-soft/80"
-              : "bg-transparent text-ui-muted hover:bg-ui-highlight/70 hover:text-ui-ink",
+              ? "bg-ui-accent-soft/50 text-ui-accent hover:bg-ui-accent-soft/80 disabled:hover:bg-ui-accent-soft/50"
+              : "bg-transparent text-ui-muted hover:bg-ui-highlight/70 hover:text-ui-ink disabled:hover:bg-transparent disabled:hover:text-ui-muted",
           className
         )}
         aria-busy={loading || undefined}

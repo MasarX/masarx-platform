@@ -3328,7 +3328,7 @@ export function TemplatesModule() {
     );
   }
 
-  if (templatesQuery.isLoading) {
+  if (templatesQuery.isLoading || uiPresentationPolicy.isLoading) {
     return (
       <div className="page wf-studio">
         <PageHeader

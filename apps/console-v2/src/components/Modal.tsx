@@ -16,6 +16,7 @@
 //   none of, so the Modal returns focus to the element that had it on open.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
+import { useT } from '@/lib/i18n';
 
 export interface ModalProps {
   open: boolean;
@@ -27,6 +28,8 @@ export interface ModalProps {
 }
 
 export function Modal({ open, title, children, footer, onClose, className }: ModalProps) {
+  const t = useT();
+  const defaultTitle = t('componentsRemaining.modal.defaultTitle');
   const [mounted, setMounted] = useState(false);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -74,12 +77,12 @@ export function Modal({ open, title, children, footer, onClose, className }: Mod
             ) : (
               // Radix requires a Title for AT semantics; provide a visually
               // hidden one when no title prop is supplied.
-              <Dialog.Title style={srOnly}>Dialog</Dialog.Title>
+              <Dialog.Title style={srOnly}>{defaultTitle}</Dialog.Title>
             )}
             {/* Hidden description satisfies Radix's a11y requirement
                 without changing the visual layout. */}
             <Dialog.Description style={{ display: 'none' }}>
-              {typeof title === 'string' ? title : 'Dialog'}
+              {typeof title === 'string' ? title : defaultTitle}
             </Dialog.Description>
             <div className="modal__body">{children}</div>
             {footer ? <div className="modal__footer">{footer}</div> : null}

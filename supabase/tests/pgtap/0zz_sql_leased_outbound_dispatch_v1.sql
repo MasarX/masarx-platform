@@ -43,8 +43,12 @@ SELECT is(count(*), 2::bigint, 'a blocked wake leaves both requests durably queu
 FROM public.outbound_calls o JOIN sql_dispatch_receipts r ON o.sql_request_id = (r.receipt->>'request_id')::bigint
 WHERE o.status = 'pending_edge' AND o.edge_lease_token IS NULL
   AND NOT (o.context ? 'async_request_id') AND o.max_retries = 1;
-SELECT is(count(*), 0::bigint, 'the wrappers add no legacy transport rows')
-FROM net.http_request_queue q JOIN sql_dispatch_fixture f ON q.url = f.url;
+SELECT ok(to_regnamespace('net') IS NULL AND NOT EXISTS (
+  SELECT FROM public.outbound_calls o
+  WHERE o.url=f.url AND NOT EXISTS (
+    SELECT FROM sql_dispatch_receipts r WHERE o.sql_request_id = (r.receipt->>'request_id')::bigint
+  )
+), 'the wrappers add no requests except the two leased jobs') FROM sql_dispatch_fixture f;
 
 SELECT is(count(*), 0::bigint, 'the SQL worker cannot claim the leased requests')
 FROM public.claim_pending_jobs(10) c JOIN public.outbound_calls o ON c.job_id = o.id

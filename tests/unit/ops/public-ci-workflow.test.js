@@ -6,11 +6,13 @@ const { createHash } = require('node:crypto');
 const { runInNewContext } = require('node:vm');
 const { pathToFileURL } = require('node:url');
 const yaml = require('yaml');
+const ts = require('typescript');
 const {
-  countHostedJobs, matrixAxisWidth, workflowEvents,
+  countHostedJobs, matrixAxisWidth, peakHostedJobs, workflowEvents,
 } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
 const { select, selectConsoleV2Vitest } = require('../../../scripts/ci-hosted/changes.cjs');
+const { matchesCriticalPath, readPolicy } = require('../../../scripts/ci-hosted/review-verdict.cjs');
 
 const body = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8');
 const workflow = yaml.parse(body);
@@ -25,7 +27,440 @@ const downloadArtifact = /^actions\/download-artifact@/i;
 const sameRun = '${{ github.run_id }}';
 const sameRepository = '${{ github.repository }}';
 
+const sourceFile = /\.[cm]?[jt]sx?$/;
+const pathExtensions = ['.js', '.cjs', '.mjs', '.ts', '.tsx', '.json'];
+const pathWords = /(?:^|[^\w./@-])((?:[\w.@-]+\/)+[\w.@-]+|[\w.@-]+\.[\w-]+)(?![\w./@-]|:\d)/g;
+const tsconfig = /(?:^|\/)tsconfig(?:\.[\w-]+)?\.json$/;
+
+function isControlFile(file) {
+  return /^(?:scripts|config)\/|^(?:apps|packages)\/[^/]+\/scripts\//.test(file) ||
+    /^tests\/(?:.*\.sh$|e2e\/fieldops-e2e-detox\/[^/]+\.(?:cjs|gradle)$)/.test(file) ||
+    /(?:^|\/)(?:\.prettierrc(?:\.[\w-]+)?|\.detoxrc\.js|[\w.-]+\.config\.[cm]?[jt]s)$/.test(file) ||
+    tsconfig.test(file);
+}
+
+function npmScriptTargets(args, directory, workspaces) {
+  const selectors = [];
+  let run = false;
+  let name;
+  for (let i = 0; i < args.length && args[i] !== '--'; i++) {
+    const [flag, value] = args[i].split('=');
+    if (['--workspace', '-w', '--prefix'].includes(flag)) {
+      const target = value ?? args[++i];
+      if (!target) return [];
+      selectors.push(flag === '--prefix' ? path.resolve(directory, target)
+        : workspaces.get(target) ?? path.resolve(directory, target));
+    } else if (!run) {
+      run = flag === 'run' || flag === 'run-script';
+      if (!run && !flag.startsWith('-')) return [];
+    } else if (!name && /^[\w:-]+$/.test(flag)) {
+      name = flag;
+    }
+  }
+  return name ? (selectors.length ? selectors : [directory]).map(target => [target, name]) : [];
+}
+
+function hostedInputs(root, tracked, commands, gatePatterns) {
+  const files = new Set();
+  const pendingFiles = new Set();
+  const manifests = new Set();
+  const packages = new Map();
+  const workspaces = new Map();
+  const seenCommands = new Map();
+  const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+  const relative = file => path.relative(root, file);
+  const visit = (reference, directory = root, readConfig = false) => {
+    const candidate = relative(path.resolve(directory, reference));
+    const options = [candidate, ...pathExtensions.flatMap(extension =>
+      [candidate + extension, candidate + '/index' + extension])];
+    const file = options.find(name => tracked.has(name));
+    if (file && (isControlFile(file) || gatePatterns.includes(file) ||
+      (readConfig && /^packages\/[^/]+\/(?!package\.json$)[^/]+\.json$/.test(file)))) {
+      files.add(file);
+      pendingFiles.add(file);
+    }
+    return file;
+  };
+
+  for (const file of tracked) {
+    if (file !== 'package.json' && !file.endsWith('/package.json')) continue;
+    const manifest = JSON.parse(read(file));
+    const directory = path.dirname(path.join(root, file));
+    packages.set(directory, { file, scripts: manifest.scripts ?? {} });
+    if (manifest.name) workspaces.set(manifest.name, directory);
+  }
+
+  function visitScript(directory, name) {
+    const pkg = packages.get(directory);
+    if (!pkg || !Object.hasOwn(pkg.scripts, name)) return;
+    manifests.add(pkg.file);
+    for (const script of ['pre' + name, name, 'post' + name]) {
+      if (Object.hasOwn(pkg.scripts, script)) commands.push([pkg.scripts[script], directory]);
+    }
+  }
+
+  function visitNpm(args, directory) {
+    for (const [target, name] of npmScriptTargets(args, directory, workspaces)) visitScript(target, name);
+  }
+
+  function visitCommand(command, directory) {
+    const seen = seenCommands.get(directory) ?? new Set();
+    if (seen.has(command)) return;
+    seen.add(command);
+    seenCommands.set(directory, seen);
+
+    // Match literal paths without expanding shell or GitHub expressions.
+    for (const [, reference] of command.matchAll(pathWords)) {
+      if (!visit(reference, directory)) visit(reference);
+    }
+    for (const [, args] of command.matchAll(/\bnpm[ \t]+([^|&;\r\n()]+)/g)) {
+      visitNpm([...args.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'<>]+)/g)]
+        .map(([, double, single, word]) => double ?? single ?? word), directory);
+    }
+  }
+
+  function visitShell(source, directory) {
+    // Resolve only simple checkout-relative assignments, without interpreting shell code.
+    const variables = new Map([['GITHUB_WORKSPACE', root]]);
+    const expand = line => line.replace(/\$(?:\{(\w+)\}|(\w+))(?=\/)/g,
+      (original, braced, name) => variables.get(braced ?? name) ?? original);
+    for (const line of shellLines(source)) {
+      const expanded = expand(line).replaceAll(root + '/', '');
+      const assignment = /^(?:export\s+)?(\w+)=(["']?)([\w./-]+)\2$/.exec(expanded);
+      if (assignment) variables.set(assignment[1], assignment[3]);
+      visitCommand(expanded, directory);
+    }
+  }
+
+  function visitSource(file, source, cwd = root) {
+    const filename = path.join(root, file);
+    const directory = path.dirname(filename);
+    const tree = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest);
+    const literal = node => node && ts.isStringLiteralLike(node) ? node.text : undefined;
+    const callName = node => ts.isPropertyAccessExpression(node) ? node.name.text : node.getText(tree);
+    const directories = new Set();
+    const basenames = new Set();
+    const constants = new Map();
+    const resolving = new Set();
+    for (const statement of tree.statements) {
+      if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+      for (const { name, initializer } of statement.declarationList.declarations) {
+        if (ts.isIdentifier(name) && initializer) constants.set(name.text, initializer);
+      }
+    }
+
+    function staticPath(node) {
+      const text = literal(node);
+      if (text !== undefined || !node) return text;
+      if (ts.isIdentifier(node)) {
+        if (node.text === '__dirname') return directory;
+        if (!constants.has(node.text) || resolving.has(node.text)) return undefined;
+        resolving.add(node.text);
+        const value = staticPath(constants.get(node.text));
+        resolving.delete(node.text);
+        return value;
+      }
+      if (node.getText(tree) === 'import.meta.url') return filename;
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+        const left = staticPath(node.left);
+        const right = staticPath(node.right);
+        return left === undefined || right === undefined ? undefined : left + right;
+      }
+      if (ts.isNewExpression(node) && callName(node.expression) === 'URL') {
+        const [name, base] = (node.arguments ?? []).map(staticPath);
+        if (name && base) return path.resolve(base.endsWith('/') ? base : path.dirname(base), name) +
+          (name.endsWith('/') ? '/' : '');
+      }
+      if (!ts.isCallExpression(node)) return undefined;
+      const name = callName(node.expression);
+      const parts = node.arguments.map(staticPath);
+      if (name === 'fileURLToPath') return parts[0];
+      if (name === 'dirname' && parts[0]) return path.dirname(parts[0]);
+      // A caller may pass the checkout directory into a helper.
+      if (['join', 'resolve', 'fromRoot'].includes(name) && parts.length) {
+        if (parts[0] === undefined && /^(?:root|repoRoot|workspaceRoot)$/.test(node.arguments[0].getText(tree))) {
+          parts[0] = root;
+        }
+        if (parts.every(part => part !== undefined)) {
+          return name === 'join' ? path.join(...parts) : path.resolve(cwd, ...parts);
+        }
+      }
+      return undefined;
+    }
+
+    function scan(node) {
+      const value = literal(node);
+      if (value) {
+        if (value.startsWith('.')) visit(value, directory);
+        if (value.startsWith('<rootDir>/')) visit(value.slice('<rootDir>/'.length), directory);
+        visitCommand(value, cwd);
+        if (/^[\w.-]+\.[\w-]+$/.test(value)) basenames.add(value);
+      }
+      if (ts.isNewExpression(node) || ts.isCallExpression(node)) {
+        const reference = staticPath(node);
+        if (reference) {
+          visit(reference, cwd);
+          if (reference.endsWith('/')) directories.add(reference);
+        }
+      }
+      if (ts.isCallExpression(node)) {
+        const [first, second] = node.arguments;
+        if (['readFileSync', 'readFile'].includes(callName(node.expression))) {
+          const reference = staticPath(first);
+          if (reference) visit(reference, cwd, true);
+        }
+        const args = literal(first) === 'npm' ? second
+          : callName(node.expression) === 'npm' ? first : undefined;
+        if (args && ts.isArrayLiteralExpression(args)) {
+          visitNpm(args.elements.map(element => literal(element) ?? ''), cwd);
+        }
+        if (callName(node.expression) === 'npmScript' && literal(first) && (!second || literal(second))) {
+          visitScript(path.resolve(root, literal(second) ?? ''), literal(first));
+        }
+        if (['require', 'require.resolve', 'import'].includes(node.expression.getText(tree))) {
+          visitModule(staticPath(first));
+        }
+      }
+      if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) visitModule(literal(node.moduleSpecifier));
+      ts.forEachChild(node, scan);
+    }
+
+    function visitModule(specifier) {
+      if (!specifier?.startsWith('.') && !path.isAbsolute(specifier ?? '')) return;
+      const target = visit(specifier, directory);
+      // A local module can lead back to a gate input from outside the policy's scope.
+      if (target && sourceFile.test(target)) pendingFiles.add(target);
+    }
+
+    scan(tree);
+    // Some file readers combine a literal directory with names from a table.
+    for (const base of directories) {
+      for (const name of basenames) visit(name, base);
+    }
+  }
+
+  function drainCommands() {
+    while (commands.length) {
+      const [command, cwd, javascript] = commands.pop();
+      if (javascript) {
+        visitCommand(command, cwd);
+        visitSource(relative(path.join(cwd, 'inline.cjs')), command, cwd);
+      } else {
+        visitShell(command, cwd);
+      }
+    }
+  }
+
+  // Include the hosted dispatchers whose targets depend on workflow inputs at runtime.
+  for (const file of tracked) {
+    if (matchesCriticalPath({ patterns: gatePatterns }, file) &&
+      (sourceFile.test(file) || /\.(?:sh|py)$/.test(file) || isControlFile(file))) {
+      files.add(file);
+      pendingFiles.add(file);
+    }
+  }
+  // The format gate lets Prettier discover its config from the checked file's path.
+  visit('apps/console-v2/.prettierrc.json');
+  drainCommands();
+  for (const file of pendingFiles) {
+    if (sourceFile.test(file)) visitSource(file, read(file));
+    else if (file.endsWith('.sh')) visitShell(read(file), root);
+    else if (file.endsWith('.py')) visitCommand(read(file), root);
+    else if (tsconfig.test(file)) {
+      const { extends: bases, references } = ts.parseConfigFileTextToJson(file, read(file)).config;
+      const directory = path.dirname(path.join(root, file));
+      for (const base of [bases].flat().filter(value => value?.startsWith('.'))) visit(base, directory);
+      for (const { path: project } of references ?? []) {
+        if (!visit(project, directory)) visit(path.join(project, 'tsconfig.json'), directory);
+      }
+    }
+    drainCommands();
+  }
+  return { files, manifests };
+}
+
+test('literal hosted workflow inputs, npm targets and transitive runtime inputs are covered by the verdict policy', () => {
+  const root = path.resolve(__dirname, '../../..');
+  const criticalPaths = require('../../../config/ci/critical-paths.json');
+  const policy = readPolicy(criticalPaths);
+  const tracked = new Set(execFileSync('git', ['ls-files', '-z'], {
+    cwd: root, encoding: 'utf8',
+  }).split('\0').filter(Boolean));
+  const directory = value => value && !value.includes('${{') ? path.resolve(root, value) : root;
+  const workflowSteps = [...readWorkflows().values()].flatMap(workflow =>
+    Object.values(workflow.jobs).flatMap(job => (job.steps ?? []).map(step =>
+      [step, directory(step['working-directory'] ?? job.defaults?.run?.['working-directory'] ??
+        workflow.defaults?.run?.['working-directory'])])));
+  const actionSteps = fs.globSync('.github/actions/*/action.{yml,yaml}', { cwd: root })
+    .flatMap(file => (yaml.parse(fs.readFileSync(path.join(root, file), 'utf8')).runs.steps ?? [])
+      .map(step => [step, directory(step['working-directory'])]));
+  const commands = [...workflowSteps, ...actionSteps].flatMap(([step, cwd]) => [
+    ...(typeof step.run === 'string' ? [[step.run, cwd]] : []),
+    ...(typeof step.with?.script === 'string' ? [[step.with.script, cwd, true]] : []),
+  ]);
+  const gatePatterns = [...criticalPaths.paths.releaseGates, ...criticalPaths.paths.production];
+  const { files, manifests } = hostedInputs(root, tracked, commands, gatePatterns);
+  const missing = new Set([...files].filter(file => !matchesCriticalPath(policy, file)));
+  for (const file of manifests) {
+    if (!policy.packageScriptFiles.includes(file) && !matchesCriticalPath(policy, file)) missing.add(file);
+  }
+
+  expect([...missing].sort()).toEqual([]);
+});
+
+test('follows workspace npm commands through local modules and file reads', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-inputs-'));
+  const sources = {
+    'apps/example/package.json': JSON.stringify({ name: '@example/app', scripts: {
+      check: 'npm run nested',
+      nested: 'node scripts/check.cjs',
+      lint: 'node scripts/lint.mjs',
+      format: 'node scripts/format.cjs',
+    } }),
+    'apps/example/scripts/check.cjs': "require('../support/bridge.cjs')",
+    'apps/example/scripts/lint.mjs': "import '../../../scripts/other.mjs'",
+    'apps/example/scripts/format.cjs': '',
+    'apps/example/support/bridge.cjs': "require('../../../scripts/helper')",
+    'scripts/helper.js': "require('./reader')",
+    'scripts/reader.js': [
+      "const directory = path.join(__dirname, '..', 'config');",
+      "fs.readFileSync(path.join(directory, 'limit.txt'));",
+    ].join('\n'),
+    'scripts/other.mjs': "import '../config/strict.json' with { type: 'json' }",
+    'config/limit.txt': '',
+    'config/strict.json': '{}',
+  };
+  try {
+    for (const [file, source] of Object.entries(sources)) {
+      const filename = path.join(root, file);
+      fs.mkdirSync(path.dirname(filename), { recursive: true });
+      fs.writeFileSync(filename, source);
+    }
+    const commands = [
+      ['npm --workspace @example/app run check && npm run lint -w=apps/example', root],
+      ["execFileSync('npm', ['run-script', 'format', '--prefix', 'apps/example'])", root, true],
+    ];
+    const { files, manifests } = hostedInputs(root, new Set(Object.keys(sources)), commands, []);
+    expect([...manifests]).toEqual(['apps/example/package.json']);
+    expect([...files].sort()).toEqual([
+      'apps/example/scripts/check.cjs',
+      'apps/example/scripts/format.cjs',
+      'apps/example/scripts/lint.mjs',
+      'config/limit.txt',
+      'config/strict.json',
+      'scripts/helper.js',
+      'scripts/other.mjs',
+      'scripts/reader.js',
+    ]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('screens every branch push with one unprivileged job and its own event range', () => {
+  const push = readWorkflow('privacy-on-push.yml');
+  expect(push.on).toEqual({ push: { 'branches-ignore': ['main', 'gh-readonly-queue/**'] } });
+  expect(push.permissions).toEqual({ contents: 'read' });
+  expect(push.concurrency).toEqual({
+    group: '${{ github.workflow }}-${{ github.run_id }}', 'cancel-in-progress': false,
+  });
+  expect(push.env).toEqual({ NPM_CONFIG_IGNORE_SCRIPTS: 'true' });
+  expect(Object.keys(push.jobs)).toEqual(['privacy']);
+  const job = push.jobs.privacy;
+  expect(job.if).toBe('${{ !github.event.deleted }}');
+  expect(job.permissions).toBeUndefined();
+  expect(job.strategy).toBeUndefined();
+  expect(job['timeout-minutes']).toBeLessThanOrEqual(3);
+  const [source, node, scan] = job.steps;
+  expect(job.steps).toHaveLength(3);
+  expect(source.uses).toMatch(/^actions\/checkout@[a-f0-9]{40}$/);
+  expect(source.with).toMatchObject({
+    ref: 'refs/heads/${{ github.event.repository.default_branch }}',
+    'persist-credentials': false,
+  });
+  expect(node.uses).toMatch(/^actions\/setup-node@[a-f0-9]{40}$/);
+  expect(node.with).toEqual({ 'node-version-file': '.nvmrc', 'package-manager-cache': false });
+  expect(scan.env).toEqual({
+    PRIVACY_BEFORE: '${{ github.event.before }}', PRIVACY_AFTER: '${{ github.event.after }}',
+  });
+  expect(scan['continue-on-error']).toBeUndefined();
+  expect(scan.run).not.toContain('${{');
+  expect(scan.run).toContain('node scripts/ci-hosted/privacy-check.cjs --push "$PRIVACY_BEFORE" "$PRIVACY_AFTER" "$GITHUB_REF" "$default_base"');
+  const policy = readPolicy(require('../../../config/ci/critical-paths.json'));
+  for (const file of [
+    'scripts/ci-hosted/hooks/pre-push', '.github/workflows/privacy-on-push.yml',
+    'scripts/ci-hosted/install-privacy-hook.cjs', 'scripts/ci-hosted/privacy-check.cjs',
+    'scripts/ci-hosted/target-policy.cjs',
+  ]) {
+    expect(matchesCriticalPath(policy, file)).toBe(true);
+  }
+});
+
+test('the push job checks the published event objects using the default branch scanner', () => {
+  const step = readWorkflow('privacy-on-push.yml').jobs.privacy.steps.at(-1);
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'privacy-workflow-'));
+  const upstream = path.join(temp, 'upstream');
+  const runner = path.join(temp, 'runner');
+  const email = ['fixture[bot]', 'users.noreply.github.com'].join('@');
+  const env = {
+    ...process.env,
+    BASH_ENV: '',
+    PATH: [path.dirname(process.execPath), process.env.PATH].join(path.delimiter),
+    GIT_AUTHOR_NAME: 'Fixture', GIT_COMMITTER_NAME: 'Fixture',
+    GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_EMAIL: email,
+  };
+  const git = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], {
+    encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+  const ref = 'refs/heads/published-topic';
+  const zero = '0'.repeat(40);
+  const scan = (before, after, sha = after) => spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', step.run], {
+    cwd: runner, encoding: 'utf8', env: { ...env, PRIVACY_BEFORE: before, PRIVACY_AFTER: after, GITHUB_REF: ref, GITHUB_SHA: sha },
+  });
+  try {
+    git('init', '--initial-branch=main', upstream);
+    git('-C', upstream, 'config', 'uploadpack.allowFilter', 'true');
+    git('-C', upstream, 'config', 'uploadpack.allowReachableSHA1InWant', 'true');
+    git('-C', upstream, 'commit', '--allow-empty', '-m', 'Initial default');
+    const scripts = path.join(upstream, 'scripts/ci-hosted');
+    fs.mkdirSync(scripts, { recursive: true });
+    for (const file of ['privacy-check.cjs', 'target-policy.cjs']) {
+      fs.copyFileSync(path.join(__dirname, '../../../scripts/ci-hosted', file), path.join(scripts, file));
+    }
+    git('-C', upstream, 'add', '.');
+    git('-C', upstream, 'commit', '-m', 'Trusted scanner');
+    const base = git('-C', upstream, 'rev-parse', 'HEAD');
+    git('-C', upstream, 'switch', '-c', 'published-topic');
+    git('-C', upstream, 'commit', '--allow-empty', '-m', 'Clean update');
+    const clean = git('-C', upstream, 'rev-parse', 'HEAD');
+    fs.writeFileSync(path.join(scripts, 'privacy-check.cjs'), 'process.exit(0);\n');
+    fs.writeFileSync(path.join(upstream, 'fixture.txt'), [10, 23, 45, 67].join('.') + '\n');
+    git('-C', upstream, 'add', '.');
+    git('-C', upstream, 'commit', '-m', 'Replace the candidate scanner and add a finding');
+    const denied = git('-C', upstream, 'rev-parse', 'HEAD');
+    git('-C', upstream, 'rm', 'fixture.txt');
+    git('-C', upstream, 'commit', '-m', 'Remove the finding');
+    const tip = git('-C', upstream, 'rev-parse', 'HEAD');
+
+    git('clone', '--branch', 'main', '--depth=1', pathToFileURL(upstream).href, runner);
+    expect(scan(zero, tip).status).toBe(1);
+    const result = scan(clean, tip);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('private-ipv4 fixture.txt:1');
+    expect(scan(denied, tip).status).toBe(0);
+    expect(scan(base, clean).status).toBe(0);
+    expect(scan(base, clean, tip).stdout).toContain('Invalid push event range');
+    const missing = scan('a'.repeat(40), clean);
+    expect(missing.status).not.toBe(0);
+    expect(missing.stderr).toContain('not our ref');
+    expect(git('-C', runner, 'rev-parse', 'HEAD')).toBe(base);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 const readyTypes = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
+const publicCiPrTypes = [...readyTypes, 'edited'];
 const fullJobs = [
   'database-build', 'database-pgtap', 'build-console', 'build-portal-landing', 'e2e',
   'signed-in-browser', 'fieldops-android-detox',
@@ -44,7 +479,7 @@ const fullOnlyConditions = [fullEvent, fullAfterPreflight, coldBuildEvent, repla
 describe('public CI workflow contract', () => {
   test('validates pull requests and merge groups with read-only permissions', () => {
     expect(workflow.name).toBe('ci');
-    expect(workflow.on.pull_request.types).toEqual(readyTypes);
+    expect(workflow.on.pull_request.types).toEqual(publicCiPrTypes);
     expect(workflow.on.merge_group.types).toEqual(['checks_requested']);
     expect(workflow.on.push).toBeUndefined();
     expect(Object.hasOwn(workflow.on, 'workflow_call')).toBe(true);
@@ -139,6 +574,7 @@ describe('public CI workflow contract', () => {
     expect(checks.run).toContain('node scripts/ci-hosted/selfcheck.cjs');
     expect(checks.run).toContain('node scripts/ci-hosted/shard-selfcheck.cjs');
     expect(checks.run).toContain('node scripts/ci-hosted/database-selfcheck.cjs');
+    expect(checks.run).toContain('node scripts/ci-hosted/pr-metadata-check.cjs --self-check');
   });
 
   test('a shared Edge Runtime release change selects the hosted checks and cache warmer', () => {
@@ -309,7 +745,7 @@ unzip() { printf 'unpacked\n'; }
       .map(event => [event, countHostedJobs(workflow.jobs, event, readCalledWorkflow)]));
     const nightly = readWorkflow('nightly.yml');
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
-      .map(event => [event, countHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
+      .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
     expect(ciCounts).toEqual({ pull_request: 6, merge_group: 19, schedule: 19, workflow_call: 19, workflow_dispatch: 20 });
     expect(nightlyCounts).toEqual({ schedule: 20, workflow_dispatch: 20 });
     expect(Math.max(...Object.values(ciCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(20);
@@ -427,15 +863,13 @@ unzip() { printf 'unpacked\n'; }
     expect(pullRequestWorkflows.sort()).toEqual(Object.keys(draftGuards).sort());
     for (const [file, guards] of Object.entries(draftGuards)) {
       const definition = readWorkflow(file);
-      expect(definition.on.pull_request.types).toEqual(readyTypes);
+      expect(definition.on.pull_request.types).toEqual(file === 'public-ci.yml' ? publicCiPrTypes : readyTypes);
       for (const id of guards) expect(definition.jobs[id].if).toContain('!github.event.pull_request.draft');
     }
     for (const id of ['unit', 'ui']) {
       expect(workflow.jobs[id].needs).toBe('append-only');
       expect(workflow.jobs[id].if).toContain("needs.append-only.result != 'skipped'");
     }
-    expect(readWorkflow('codeql.yml').jobs['cache-maintenance'].if)
-      .toBe("always() && (github.event_name == 'schedule' || github.event_name == 'push')");
     expect(workflow.jobs['visual-baselines'].if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines");
     expect(workflow.jobs['ci-gate'].steps.find(step => step.id === 'verdict-base').if).toBe(
       "${{ !cancelled() && env.DRAFT_REQUEST != 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}",
@@ -604,6 +1038,10 @@ unzip() { printf 'unpacked\n'; }
       'public-ci.yml/append-only/Check candidate commits and added content': [
         'git show "$PRIVACY_BASE:scripts/ci-hosted/$file" > "$scanner/$file"',
       ],
+      // First-rollout fallback before the base branch contains the PR metadata checker.
+      'public-ci.yml/ci-gate/pr-metadata': [
+        'git show "$GITHUB_SHA:scripts/ci-hosted/pr-metadata-check.cjs" > "$RUNNER_TEMP/pr-metadata-check.cjs"',
+      ],
     };
     const checkouts = {};
     const reads = {};
@@ -763,11 +1201,15 @@ unzip() { printf 'unpacked\n'; }
     );
   });
 
-  test('runs the renderer driver from the workflow tree', () => {
-    const { steps } = readWorkflow('renderer-upgrade-rehearsal.yml').jobs.rehearsal;
+  test('rehearses the candidate migrations and bundles on renderer and pg_net retirement PRs', () => {
+    const rehearsal = readWorkflow('renderer-upgrade-rehearsal.yml');
+    const { steps } = rehearsal.jobs.rehearsal;
+    expect(rehearsal.on.pull_request.paths).toContain('supabase/migrations/*_retire_pg_net_extension_v1.sql');
     expect(steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref).toBeUndefined();
-    // sync-shared.js and worker bundles from the tagged release and base are subjects of the upgrade rehearsal.
-    expect(steps.find(step => step.id === 'rehearse').run).toBe('node scripts/ci-hosted/renderer-upgrade-rehearsal.cjs');
+    expect(steps.find(step => step.id === 'rehearse')).toMatchObject({
+      env: { REHEARSAL_MAIN_SHA: "${{ github.event_name == 'pull_request' && github.sha || '' }}" },
+      run: 'node scripts/ci-hosted/renderer-upgrade-rehearsal.cjs',
+    });
   });
 
   test('screens the exact proposed range with target-base privacy code', () => {
@@ -994,11 +1436,17 @@ unzip() { printf 'unpacked\n'; }
           GITHUB_RUN_ATTEMPT: '1',
           GITHUB_OUTPUT: output,
           PR_TARGET: 'main',
+          PR_HEAD: pr,
           ...env,
         },
       });
       const checkTree = steps.find(step => step.id === 'pr-workflow-checkout');
       const select = steps.find(step => step.id === 'pr-base');
+      expect(select.env.PR_HEAD).toBe('${{ github.event.pull_request.head.sha }}');
+      const wrongHead = run(select, { PR_HEAD: base });
+      expect(wrongHead.status).toBe(1);
+      expect(wrongHead.stderr).toContain('The GitHub merge checkout does not contain the event PR head.');
+      expect(fs.existsSync(output)).toBe(false);
       expect(run(checkTree).status).toBe(0);
       expect(run(select).status).toBe(0);
       expect(fs.readFileSync(output, 'utf8')).toBe('base=' + base + '\nattempt=1\n');
@@ -1029,7 +1477,9 @@ unzip() { printf 'unpacked\n'; }
       for (const [filename, source] of Object.entries({
         '.github/workflows/other.yml': 'name: Example\n',
         'config/ci/critical-paths.json': '{}\n',
+        'scripts/ci-hosted/pr-metadata-check.cjs': '// Changed PR metadata checker\n',
         'scripts/ci-hosted/review-verdict.cjs': '// Changed verdict helper\n',
+        'AGENTS.md': '# Changed critical-path documentation\n',
       })) {
         const target = commit(filename, source);
         const unsupported = rerun(pin);
@@ -1203,6 +1653,35 @@ unzip() { printf 'unpacked\n'; }
       step.uses === './.github/actions/ci-chromium-dependencies'));
   });
 
+  test('starts the label renderer on the shared backend before Console browser cases', () => {
+    const signedIn = readWorkflow(path.basename(workflow.jobs['signed-in-browser'].uses));
+    const { steps } = signedIn.jobs.fieldops;
+    const backendIndex = steps.findIndex(step => step.id === 'backend');
+    const consoleIndex = steps.findIndex(step => step.id === 'console_readiness');
+    const labelIndex = steps.findIndex(step => step.id === 'console-label-print');
+    expect(shellLines(steps[backendIndex].run)).toContain(
+      'node scripts/ci-hosted/disposable-backend.cjs start --download-signer label-designer-assets label-renderer api-caller',
+    );
+    expect(consoleIndex).toBeGreaterThan(backendIndex);
+    expect(labelIndex).toBeGreaterThan(steps.findIndex(step => step.id === 'shipment_build'));
+    expect(labelIndex).toBeGreaterThan(backendIndex);
+    const journey = steps[labelIndex];
+    expect(journey.env.SWEEP_CONSOLE_LABEL_PRINT).toBe('1');
+    expect(journey.if).toBe("${{ !cancelled() && steps.backend.outcome == 'success' && steps.shipment_build.outcome == 'success' }}");
+    const lines = shellLines(journey.run);
+    expect(lines.indexOf('node scripts/ci-hosted/console-label-print-fixture.cjs')).toBeGreaterThan(-1);
+    expect(lines.indexOf('unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY'))
+      .toBeGreaterThan(lines.indexOf('node scripts/ci-hosted/console-label-print-fixture.cjs'));
+    expect(lines.findIndex(line => line.includes('node_modules/@playwright/test/cli.js')))
+      .toBeGreaterThan(lines.indexOf('unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY'));
+    const evidence = steps.find(step => step.name === 'Upload Console label print evidence');
+    expect(evidence.if).toBe("${{ !cancelled() && steps.console-label-print.outcome == 'success' }}");
+    expect(evidence.with.path.trim().split('\n')).toEqual([
+      '${{ runner.temp }}/console-label-print-results/*/ops_admin-console-label-print-*.png',
+      '${{ runner.temp }}/console-label-print-results/*/ops_admin-console-label-print-*.json',
+    ]);
+  });
+
   test('requires Chromium before running browser steps and reports installation failures', () => {
     const signedIn = yaml.parse(fs.readFileSync(
       path.resolve(__dirname, '../../..', workflow.jobs['signed-in-browser'].uses), 'utf8',
@@ -1304,8 +1783,13 @@ unzip() { printf 'unpacked\n'; }
     ['e2e'],
   ])('sets %s job and step limits from the measured completion-delay sample', (jobId, sampleId = jobId, stepNames) => {
     const { jobs, completion_delay_allowance: allowance } = require('../../../.github/ci-timings.json');
+    const sample = jobs[sampleId];
     const { merge_group, pull_request, step_p95_seconds } = allowance.jobs[sampleId];
-    const runtimeP95 = Math.max(merge_group?.runtime_p95_seconds ?? 0, pull_request.runtime_p95_seconds);
+    const runtimeP95 = Math.max(
+      sample.runtime_p95_seconds ?? 0,
+      merge_group?.runtime_p95_seconds ?? 0,
+      pull_request.runtime_p95_seconds,
+    );
     const runtimeMinutes = runtimeP95 / 60;
     const lint = allowance.jobs.lint;
     let projectedMinutes = runtimeMinutes;
@@ -1317,8 +1801,8 @@ unzip() { printf 'unpacked\n'; }
         + Math.max(lintRuntime, unit.standalone_lint_sample.p95_minutes);
     }
     const p95 = Math.max(
-      jobs[sampleId].p95_minutes ?? 0,
-      jobs[sampleId].completion_delay_sample?.p95_minutes ?? 0,
+      sample.p95_minutes ?? 0,
+      sample.completion_delay_sample?.p95_minutes ?? 0,
       (merge_group?.elapsed_p95_seconds ?? 0) / 60,
       pull_request.elapsed_p95_seconds / 60,
       projectedMinutes + allowance.max_delay_seconds / 60,
@@ -1341,7 +1825,8 @@ unzip() { printf 'unpacked\n'; }
     expect(measuredSteps.length).toBeGreaterThan(0);
     for (const name of measuredSteps) {
       const step = job.steps.find(candidate => candidate.name === name);
-      const stepLimit = Math.ceil(step_p95_seconds[name] * 1.25 / 60);
+      const stepP95 = Math.max(step_p95_seconds[name], sample.steps?.[step.id]?.p95_seconds ?? 0);
+      const stepLimit = Math.ceil(stepP95 * 1.25 / 60);
       expect(step['timeout-minutes']).toBe(jobId === 'unit' && name === 'Run subject'
         ? mergeGroupLimit(singleShard.step_p95_seconds[name], stepLimit)
         : stepLimit);
@@ -1422,6 +1907,8 @@ unzip() { printf 'unpacked\n'; }
     check({ overrides: { 'database-build': { result: 'success' } } }, 1);
     check({ overrides: { unit: { result: 'skipped' } } }, 1);
     check({ overrides: { ui: { result: 'skipped' } } }, 1);
+    check({ overrides: { unit: { result: 'failure' } } }, 1);
+    check({ overrides: { ui: { result: 'failure' } } }, 1);
     check({ overrides: {
       unit: { result: 'skipped' },
       'append-only': { result: 'success', outputs: { unit: 'false' } },
@@ -1662,53 +2149,97 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
-  test('rejects incomplete or invalid Ui Jest shard reports even when the matrix reports success', () => {
-    const gate = workflow.jobs['ci-gate'];
-    const check = gate.steps.find(step => step.name === 'Require complete Ui Jest shard results');
+  test('requires durable Ui Jest evidence even when the matrix reports success', () => {
+    const check = workflow.jobs['ci-gate'].steps.find(step => step.name === 'Require complete Ui Jest shard results');
     expect(check.if).toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && needs.ui.result == 'success' }}");
     expect(check.env.UI_SHARD_COUNT).toBe('${{ needs.ui.outputs.shard_count }}');
-    const code = check.run.split('\n').slice(1, -2).join('\n');
+    const producer = workflow.jobs.ui.steps.find(step => step.id === 'ui_coverage');
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-shard-'));
     const sha = 'a'.repeat(40);
-    const execute = () => spawnSync('python3', ['-I', '-c', code], {
-      cwd, encoding: 'utf8', env: { ...process.env, UI_SHARD_COUNT: '2', GITHUB_RUN_ID: '1', GITHUB_SHA: sha },
-    });
-    const reports = path.join(cwd, 'ci-reports', 'ui-result');
+    const env = { ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: sha };
+    const reports = path.join(cwd, 'ci-reports');
+    const output = path.join(cwd, 'output');
     const first = 'tests/ui/first.test.tsx';
+    const extra = 'tests/ui/extra.test.tsx';
     const second = 'tests/ui/second.test.tsx';
-    const omitted = 'tests/ui/omitted.test.tsx';
-    function writeInventory(files, inventorySha = sha) {
-      const directory = path.join(reports, 'ui-summary-inventory-1-1');
-      fs.mkdirSync(directory, { recursive: true });
-      fs.writeFileSync(path.join(directory, 'ui-inventory.json'), JSON.stringify({ sha: inventorySha, files }));
+    const evidence = files => ({
+      count: files.length,
+      digest: createHash('sha256').update(JSON.stringify(files)).digest('hex'),
+    });
+    const inventory = { run: '1', sha, shards: [evidence([extra, first]), evidence([second])] };
+    function recordShard(index, files, { ok = true, reportSha = sha, statuses = ['started', 'finished'] } = {}) {
+      fs.writeFileSync(output, '');
+      fs.writeFileSync(path.join(reports, 'jest-results.ui.' + index + '-of-2.json'),
+        JSON.stringify({ lane: 'ui', shard: index + '/2', sha: reportSha, ok, suites: files.map(file => ({ file })) }));
+      fs.writeFileSync(path.join(reports, 'ui-progress.jsonl'),
+        files.flatMap(file => statuses.map(status => JSON.stringify({ file, status }))).join('\n'));
+      return spawnSync('bash', ['-c', producer.run], {
+        cwd,
+        encoding: 'utf8',
+        env: { ...env, GITHUB_OUTPUT: output, JEST_SHARD: index + '/2', GITHUB_RUN_ATTEMPT: '1' },
+      });
     }
-    function writeShard(index, file, ok = true, attempt = 1) {
-      const directory = path.join(reports, 'ui-summary-' + index + '-1-' + attempt);
-      fs.mkdirSync(directory, { recursive: true });
-      fs.writeFileSync(path.join(directory, 'jest-results.ui.' + index + '-of-2.json'),
-        JSON.stringify({ lane: 'ui', shard: index + '/2', sha, ok, suites: [{ file }] }));
-      fs.writeFileSync(path.join(directory, 'ui-progress.jsonl'),
-        ['started', 'finished'].map(status => JSON.stringify({ file, status })).join('\n'));
+    const jobOutput = () => fs.readFileSync(output, 'utf8').trim().replace(/^report=/, '');
+    function verify(shards, expected = inventory, attempt = '1') {
+      return spawnSync('bash', ['-c', check.run], {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          ...env,
+          GITHUB_RUN_ATTEMPT: attempt,
+          UI_SHARD_COUNT: '2',
+          UI_INVENTORY: expected ? JSON.stringify(expected) : '',
+          UI_SHARDS: JSON.stringify(shards),
+        },
+      });
     }
     try {
-      writeShard(1, first);
-      expect(execute().stderr).toContain('Missing Ui Jest report for shard 2/2');
-      writeShard(2, first);
-      expect(execute().stderr).toContain('Empty or overlapping Ui Jest results for shard 2/2');
-      writeShard(2, second);
-      expect(execute().stderr).toContain('Missing Ui Jest suite inventory');
-      writeInventory([first, second], 'b'.repeat(40));
-      expect(execute().stderr).toContain('Invalid Ui Jest suite inventory');
-      writeInventory([first, second, omitted]);
-      expect(execute().stderr).toContain('Ui Jest suite inventory mismatch: 1 missing, 0 unexpected');
-      writeInventory([first, omitted]);
-      expect(execute().stderr).toContain('Ui Jest suite inventory mismatch: 1 missing, 1 unexpected');
-      writeInventory([first, second]);
-      expect(execute().status).toBe(0);
-      fs.writeFileSync(path.join(reports, 'ui-summary-2-1-1', 'ui-progress.jsonl'), '');
-      expect(execute().stderr).toContain('Incomplete Ui Jest progress for shard 2/2: started');
-      writeShard(2, second, false, 2);
-      expect(execute().stderr).toContain('Invalid Ui Jest report for shard 2/2');
+      const helper = 'scripts/ci-hosted/ui-jest-coverage.cjs';
+      for (const dir of [reports, path.join(cwd, path.dirname(helper))]) fs.mkdirSync(dir, { recursive: true });
+      fs.copyFileSync(path.resolve(__dirname, '../../..', helper), path.join(cwd, helper));
+      expect(recordShard(1, [first, extra]).status).toBe(0);
+      const ui_shard_1 = jobOutput();
+      expect(verify({ ui_shard_1 }).stderr).toContain('Missing Ui Jest report for shard 2/2');
+      expect(recordShard(2, [extra]).status).toBe(0);
+      const overlapping = { ui_shard_1, ui_shard_2: jobOutput() };
+      expect(verify(overlapping).stderr).toContain('Ui Jest suite inventory mismatch for shard 2/2');
+      expect(recordShard(2, [second, second]).stderr).toContain('Empty, duplicate or invalid Ui Jest files');
+      expect(jobOutput()).toBe('');
+      expect(recordShard(2, [second], { statuses: [] }).stderr).toContain('Incomplete Ui Jest progress for shard 2/2: started');
+      expect(recordShard(2, [second], { statuses: ['started'] }).stderr).toContain('Incomplete Ui Jest progress for shard 2/2: finished');
+      expect(recordShard(2, [second], { ok: false }).stderr).toContain('Invalid Ui Jest report for shard 2/2');
+      expect(jobOutput()).toBe('');
+      expect(recordShard(2, [second], { reportSha: 'b'.repeat(40) }).stderr).toContain('Invalid Ui Jest report for shard 2/2');
+      expect(jobOutput()).toBe('');
+      expect(recordShard(2, [second]).status).toBe(0);
+      const shards = { ui_shard_1, ui_shard_2: jobOutput() };
+      expect(verify(shards, null).stderr).toContain('Missing Ui Jest suite inventory');
+      expect(verify(shards, { ...inventory, sha: 'b'.repeat(40) }).stderr).toContain('Invalid Ui Jest suite inventory');
+      expect(verify(shards, { ...inventory, shards: [evidence([extra, first])] }).stderr).toContain('Invalid Ui Jest suite inventory');
+      expect(verify(shards, { ...inventory, shards: [evidence([extra, first]), evidence([second, 'tests/ui/omitted.test.tsx'])] })
+        .stderr).toContain('Ui Jest suite inventory mismatch for shard 2/2');
+      expect(verify(shards, { ...inventory, shards: [evidence([extra, first]), evidence(['tests/ui/omitted.test.tsx'])] })
+        .stderr).toContain('Ui Jest suite inventory mismatch for shard 2/2');
+      expect(verify(shards).status).toBe(0);
+
+      fs.rmSync(reports, { recursive: true });
+      fs.rmSync(output);
+      expect(verify(shards, inventory, '2').status).toBe(0);
+      expect(verify(overlapping, inventory, '2').stderr).toContain('Ui Jest suite inventory mismatch for shard 2/2');
+      expect(verify({ ui_shard_1 }, inventory, '2').stderr).toContain('Missing Ui Jest report for shard 2/2');
+      expect(verify(shards, null, '2').stderr).toContain('Missing Ui Jest suite inventory');
+      expect(verify({ ...shards, ui_shard_2: ui_shard_1 }, inventory, '2').stderr).toContain('Invalid Ui Jest report for shard 2/2');
+      for (const [changes, error] of [
+        [{ run: '2' }, 'Invalid Ui Jest report'],
+        [{ sha: 'b'.repeat(40) }, 'Invalid Ui Jest report'],
+        [{ digest: 'a'.repeat(64) }, 'Ui Jest suite inventory mismatch'],
+        [{ count: 0 }, 'Ui Jest suite inventory mismatch'],
+      ]) {
+        const ui_shard_2 = JSON.stringify({ ...JSON.parse(shards.ui_shard_2), ...changes });
+        const rerun = verify({ ...shards, ui_shard_2 }, inventory, '2');
+        expect(rerun.status).toBe(1);
+        expect(rerun.stderr).toContain(error);
+      }
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }
@@ -1718,6 +2249,7 @@ unzip() { printf 'unpacked\n'; }
     const gate = workflow.jobs['ci-gate'];
     const base = gate.steps.find(step => step.id === 'verdict-base');
     const baseCheckout = gate.steps.find(step => step.id === 'verdict-checkout');
+    const metadata = gate.steps.find(step => step.id === 'pr-metadata');
     const checkout = gate.steps.find(step => step.id === 'database-checkout');
     const verdict = gate.steps.find(step => step.id === 'review-verdict');
     expect(gate.permissions).toEqual({ contents: 'read', 'pull-requests': 'read' });
@@ -1738,6 +2270,12 @@ unzip() { printf 'unpacked\n'; }
     expect(verdict.run).toContain('jq --arg base "$VERDICT_BASE" \'.pull_request.base.sha = $base\'');
     expect(verdict.run.trimEnd().split('\n').at(-1)).toBe('node scripts/ci-hosted/review-verdict.cjs');
     expect(baseCheckout.if).toBe('${{ !cancelled() && steps.verdict-base.outcome == \'success\' }}');
+    expect(metadata.if).toBe('${{ !cancelled() && github.event_name == \'pull_request\' && steps.verdict-checkout.outcome == \'success\' }}');
+    expect(metadata['continue-on-error']).toBeUndefined();
+    expect(metadata.run).toContain('if [[ -f scripts/ci-hosted/pr-metadata-check.cjs ]]; then');
+    expect(metadata.run).toContain('node scripts/ci-hosted/pr-metadata-check.cjs');
+    expect(gate.steps.indexOf(metadata)).toBeGreaterThan(gate.steps.indexOf(baseCheckout));
+    expect(gate.steps.indexOf(metadata)).toBeLessThan(gate.steps.indexOf(checkout));
     expect(verdict.if).toBe('${{ !cancelled() && steps.verdict-checkout.outcome == \'success\' }}');
     expect(gate.steps.indexOf(checkout)).toBeGreaterThan(gate.steps.indexOf(verdict));
     expect(gate.steps.some(step => /^actions\/cache[/@]/.test(step.uses ?? ''))).toBe(false);
@@ -1747,23 +2285,17 @@ unzip() { printf 'unpacked\n'; }
     expect(gate.env.DATABASE_PRESENT).toBe('${{ needs.database-build.outputs.present || needs.database-replay-build.outputs.present }}');
     const downloads = gate.steps.filter(step => step.uses?.startsWith('actions/download-artifact@'));
     expect(downloads.map(step => step.with.pattern)).toEqual([
-      'ui-summary-*-${{ github.run_id }}-*',
       'backend-summary-${{ github.run_id }}-*',
       'pgtap-summary-*-${{ github.run_id }}-*',
     ]);
-    const [uiDownload, ...databaseDownloads] = downloads;
-    for (const step of databaseDownloads) {
+    for (const step of downloads) {
       expect(step.if).toBe("${{ always() && steps.database-checkout.outcome == 'success' && env.DATABASE_PRESENT == 'true' }}");
     }
-    expect(uiDownload).toEqual({
-      name: 'Download Ui Jest inventory and shard summaries',
-      if: "${{ !cancelled() && env.UI_REQUESTED == 'true' && needs.ui.result == 'success' }}",
-      uses: 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333',
-      with: {
-        pattern: 'ui-summary-*-${{ github.run_id }}-*',
-        path: 'ci-reports/ui-result',
-        'merge-multiple': false,
-      },
+    const uiCheck = gate.steps.find(step => step.name === 'Require complete Ui Jest shard results');
+    expect(uiCheck.env).toEqual({
+      UI_SHARD_COUNT: '${{ needs.ui.outputs.shard_count }}',
+      UI_INVENTORY: '${{ needs.unit.outputs.ui_inventory }}',
+      UI_SHARDS: '${{ toJSON(needs.ui.outputs) }}',
     });
     const aggregate = gate.steps.at(-1);
     expect(aggregate.if).toBe("${{ always() && steps.database-checkout.outcome == 'success' }}");
@@ -1774,6 +2306,82 @@ unzip() { printf 'unpacked\n'; }
       PGTAP_RESULT: '${{ needs.database-pgtap.result }}',
     });
     expect(aggregate.run).toBe('node scripts/ci-hosted/database-result.cjs');
+  });
+
+  test('requires run-bound Ui Jest job outputs and keeps the diagnostic uploads at one day', () => {
+    const { unit, ui, 'ci-gate': gate } = workflow.jobs;
+    const check = gate.steps.find(step => step.name === 'Require complete Ui Jest shard results');
+    expect(check['continue-on-error']).toBeUndefined();
+    const producer = ui.steps.find(step => step.id === 'ui_coverage');
+    expect(producer).toEqual({
+      name: 'Record Ui Jest shard coverage',
+      id: 'ui_coverage',
+      if: "${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.jest_gate.outcome == 'success' }}",
+      run: 'node scripts/ci-hosted/ui-jest-coverage.cjs',
+    });
+    expect(ui.steps.indexOf(producer)).toBe(ui.steps.findIndex(step => step.id === 'jest_gate') + 1);
+    expect(ui.outputs).toEqual({
+      shard_count: '${{ strategy.job-total }}',
+      ...Object.fromEntries(ui.strategy.matrix.shard.map(index => [
+        `ui_shard_${index}`, `\${{ matrix.shard == ${index} && steps.ui_coverage.outputs.report || '' }}`,
+      ])),
+    });
+    expect(unit.outputs.ui_inventory).toBe("${{ matrix.shard == 1 && steps.suite_coverage.outputs.ui_inventory || '' }}");
+    expect(unit.steps.find(step => step.name === 'Upload Ui Jest suite inventory').with['retention-days']).toBe(1);
+    expect(ui.steps.find(step => step.name === 'Upload ui-summary').with['retention-days']).toBe(1);
+  });
+
+  test.each([
+    ['GITHUB_RUN_ID', undefined],
+    ['GITHUB_RUN_ID', '01'],
+    ['GITHUB_SHA', undefined],
+    ['GITHUB_SHA', 'A'.repeat(40)],
+  ])('rejects invalid Ui Jest run context when %s is %p', (key, value) => {
+    const gate = workflow.jobs['ci-gate'].steps.find(step => step.name === 'Require complete Ui Jest shard results');
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-context-'));
+    const output = path.join(cwd, 'output');
+    const env = {
+      ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: 'a'.repeat(40), JEST_SHARD: '1/2',
+      UI_REQUESTED: 'true', GITHUB_OUTPUT: output, [key]: value,
+    };
+    const context = { run: env.GITHUB_RUN_ID, sha: env.GITHUB_SHA };
+    const coverage = { count: 1, digest: 'b'.repeat(64) };
+    const options = { cwd, env, encoding: 'utf8' };
+    const invalidContext = { status: 1, stderr: expect.stringContaining('Invalid Ui Jest run ID or checkout SHA') };
+    try {
+      fs.mkdirSync(path.join(cwd, 'ci-reports'));
+      const file = 'tests/ui/first.test.tsx';
+      fs.writeFileSync(path.join(cwd, 'ci-reports/jest-results.ui.1-of-2.json'),
+        JSON.stringify({ lane: 'ui', shard: '1/2', sha: context.sha, ok: true, suites: [{ file }] }));
+      fs.writeFileSync(path.join(cwd, 'ci-reports/ui-progress.jsonl'),
+        ['started', 'finished'].map(status => JSON.stringify({ file, status })).join('\n'));
+      const producers = ['ui-jest-coverage.cjs', 'suite-coverage.cjs'].map(script =>
+        spawnSync(process.execPath, [path.resolve(__dirname, '../../../scripts/ci-hosted', script)], options));
+      const verified = spawnSync('bash', ['-c', gate.run], {
+        ...options,
+        env: {
+          ...env, UI_SHARD_COUNT: '2',
+          UI_INVENTORY: JSON.stringify({ ...context, shards: [coverage, coverage] }),
+          UI_SHARDS: JSON.stringify({
+            ui_shard_1: JSON.stringify({ ...context, ...coverage, shard: '1/2' }),
+            ui_shard_2: JSON.stringify({ ...context, ...coverage, shard: '2/2' }),
+          }),
+        },
+      });
+      expect([...producers, verified]).toMatchObject([invalidContext, invalidContext, invalidContext]);
+      expect(fs.existsSync(output)).toBe(false);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test.each([undefined, '01/2'])('rejects an invalid Ui Jest shard identifier %p', shard => {
+    const script = path.resolve(__dirname, '../../../scripts/ci-hosted/ui-jest-coverage.cjs');
+    const result = spawnSync(process.execPath, [script], {
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: 'a'.repeat(40), JEST_SHARD: shard },
+    });
+    expect(result).toMatchObject({ status: 1, stderr: expect.stringContaining('Invalid Ui Jest shard identifier') });
   });
 
   test('shares UI setup while keeping typecheck selection independent', () => {
@@ -1798,8 +2406,8 @@ unzip() { printf 'unpacked\n'; }
     const consoleSeed = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs console-seed');
     const screen = steps.find(step => step.name === 'Screen Playwright failure output');
     const upload = steps.find(step => step.name === 'Upload Playwright failure output');
-    // Same limit the completion-delay test derives from .github/ci-timings.json (#1483).
-    expect(timeout).toBe(12);
+    // Same limit the completion-delay test derives from .github/ci-timings.json (#1305, #1483).
+    expect(timeout).toBe(14);
     expect(landing.id).toBe('landing_e2e');
     expect(landing['timeout-minutes']).toBe(3);
     expect(consoleSeed.id).toBe('console_seed_e2e');
@@ -1856,6 +2464,7 @@ unzip() { printf 'unpacked\n'; }
     expect(codeql.on.merge_group.types).toEqual(['checks_requested']);
     expect(codeql.on.push.branches).toEqual(['main']);
     expect(codeql.on.schedule).toHaveLength(1);
+    expect(codeql.on.workflow_call).toBeNull();
     expect(codeql.concurrency.group).toBe('codeql-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}');
     expect(codeql.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
     expect(codeql.jobs.changes).toBeUndefined();

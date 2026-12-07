@@ -132,10 +132,11 @@ describe("FieldOps typed locale catalogs", () => {
   });
 
   test.each(["ABC-001", "علي", "A&B <001>", ""])("preserves identifiers and names verbatim: %s", (value) => {
+    const isolated = value === "" ? "" : `\u2068${value}\u2069`;
     expect(EN_STRINGS.detail.reference(value)).toBe(`Reference: ${value}`);
-    expect(AR_STRINGS.detail.reference(value)).toBe(`المرجع: ${value}`);
+    expect(AR_STRINGS.detail.reference(value)).toBe(`المرجع: ${isolated}`);
     expect(EN_STRINGS.detail.recipient(value)).toBe(`Recipient: ${value}`);
-    expect(AR_STRINGS.detail.recipient(value)).toBe(`المستلم: ${value}`);
+    expect(AR_STRINGS.detail.recipient(value)).toBe(`المستلم: ${isolated}`);
   });
 
   test.each([0, 5, 2.5, 1000])("preserves accuracy %s without rounding", (meters) => {

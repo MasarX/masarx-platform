@@ -1,27 +1,23 @@
 "use client";
 
 import * as React from "react";
-import { usePathname } from "next/navigation";
 import { getUiDefaults } from "@masarx/config";
+import { Breadcrumbs } from "./breadcrumbs";
 import { Drawer, DrawerClose, DrawerContent, DrawerTitle, DrawerTrigger } from "./drawer";
 import { createUiTranslator } from "./i18n";
 import { KeyboardShortcutsHelp } from "./keyboard-shortcuts-help";
+import { SkipLink } from "./skip-link";
 import { useHydrated } from "./hooks/use-hydrated";
 import { useKeyboardShortcuts, type ShortcutDef } from "./hooks/use-keyboard-shortcuts";
-import { formatReferenceValue } from "./resource-utils";
 import {
   buildLegacyNavigationStorageKey,
   buildNavigationStorageKey,
   NavigationStateProvider,
   useNavigationState,
 } from "./navigation-preferences";
-import { isActivePath, type NavigationItem, type NavigationSection } from "./navigation";
-import { useUiNavigation } from "./ui-navigation-context";
-import { normalizePath } from "./navigation-paths";
 import { reportUiEvent } from "./reporting";
 import { clearFormDrafts } from "./use-form-draft";
 import { cn } from "./utils";
-import { resolveSafeAppBasePath, resolveSafeHref, isTrustedUrl } from "./url-guard";
 
 const uiDefaults = getUiDefaults();
 
@@ -50,133 +46,6 @@ type AppShellLayoutProps = Omit<
   layout: AppShellLayout;
   layoutMaxWidth: string;
 };
-
-type BreadcrumbMatch = {
-  section: NavigationSection;
-  trail: NavigationItem[];
-  tail: Array<{ label: string; href: string | null }>;
-} | null;
-
-function buildBreadcrumbTrail({
-  sections,
-  pathname,
-  basePath,
-}: {
-  sections: NavigationSection[];
-  pathname: string;
-  basePath?: string;
-}): BreadcrumbMatch {
-  const safeBasePath = resolveSafeAppBasePath(basePath ?? "");
-  const matches: Array<{ score: number; section: NavigationSection; trail: NavigationItem[]; path: string }> = [];
-  const normalizedBasePath = safeBasePath ?? undefined;
-  const normalizedPathname = normalizePath(pathname, normalizedBasePath);
-
-  const walk = ({
-    section,
-    items,
-    trail,
-  }: {
-    section: NavigationSection;
-    items: NavigationItem[];
-    trail: NavigationItem[];
-  }) => {
-    for (const item of items) {
-      const hasLabel = Boolean(item.label?.trim());
-      const nextTrail = hasLabel ? [...trail, item] : trail;
-      if (
-        item.href &&
-        isActivePath(normalizedPathname, item.href, normalizedBasePath)
-      ) {
-        const path = normalizePath(item.href, normalizedBasePath);
-        matches.push({ score: path.length, section, trail: nextTrail, path });
-      }
-      if (Array.isArray(item.items) && item.items.length > 0) {
-        walk({ section, items: item.items, trail: nextTrail });
-      }
-    }
-  };
-
-  for (const section of sections) {
-    walk({ section, items: section.items, trail: [] });
-  }
-
-  const best = matches.sort((left, right) => right.score - left.score)[0];
-  if (!best) return null;
-  const parts = normalizedPathname.startsWith(best.path + "/")
-    ? normalizedPathname.slice(best.path.length + 1).split("/").filter(Boolean)
-    : [];
-  let path = best.path;
-  const tail = parts.map((part, index) => {
-    path += "/" + part;
-    let label = part;
-    try { label = decodeURIComponent(part); } catch { /* Keep malformed route text escaped. */ }
-    return {
-      label: formatReferenceValue(label),
-      href: index === parts.length - 1 ? null : resolveSafeHref(normalizedBasePath ?? "", path),
-    };
-  });
-  return { section: best.section, trail: best.trail, tail };
-}
-
-function AppShellBreadcrumbs() {
-  const t = createUiTranslator("ui.appShell");
-  const navigation = useUiNavigation();
-  const pathname = usePathname();
-
-  const sections = navigation?.sections ?? [];
-  const basePath = navigation?.basePath;
-  const match = React.useMemo<BreadcrumbMatch>(() => {
-    if (!pathname || sections.length === 0) return null;
-    return buildBreadcrumbTrail({ sections, pathname, basePath });
-  }, [basePath, pathname, sections]);
-
-  if (!match) return null;
-  if (match.trail.length === 0) return null;
-
-  const crumbs = match.trail.filter((item) => item.label?.trim());
-  if (crumbs.length === 0) return null;
-
-  return (
-    <nav aria-label={t("breadcrumb")} data-testid="app-shell-breadcrumbs">
-      <ol className="flex flex-wrap items-center gap-1 text-xs font-medium text-ui-muted">
-        <li className="truncate">{match.section.label}</li>
-        {crumbs.map((crumb, index) => {
-          const isLast = index === crumbs.length - 1 && match.tail.length === 0;
-          const separator = (
-            <span className="px-1 text-ui-muted/60" aria-hidden>
-              /
-            </span>
-          );
-          const content = isLast ? (
-            <span className="truncate text-ui-ink">{crumb.label}</span>
-          ) : crumb.href && isTrustedUrl(crumb.href) ? (
-            <a
-              href={crumb.href}
-              className="truncate transition hover:text-ui-ink"
-            >
-              {crumb.label}
-            </a>
-          ) : (
-            <span className="truncate">{crumb.label}</span>
-          );
-
-          return (
-            <React.Fragment key={crumb.id}>
-              <li aria-hidden>{separator}</li>
-              <li className="max-w-[220px]">{content}</li>
-            </React.Fragment>
-          );
-        })}
-        {match.tail.map((segment, index) => (
-          <li key={index} className="max-w-[220px] truncate">
-            <span className="px-1 text-ui-muted/60" aria-hidden>/</span>
-            {segment.href ? <a href={segment.href}>{segment.label}</a> : <span aria-current="page">{segment.label}</span>}
-          </li>
-        ))}
-      </ol>
-    </nav>
-  );
-}
 
 function AppShellAccountMenuButton({
   accountMenu,
@@ -322,14 +191,7 @@ function AppShellLayout({
       className="relative min-h-screen bg-ui-paper text-ui-ink lg:h-screen lg:overflow-hidden"
       style={layoutStyle}
     >
-      <nav aria-label={t("skipToContent")}>
-        <a
-          href="#main-content"
-          className="sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-ui-surface focus:px-3 focus:py-2 focus:text-sm focus:text-ui-ink focus:shadow-soft focus:outline-none"
-        >
-          {t("skipToContent")}
-        </a>
-      </nav>
+      <SkipLink />
       <KeyboardShortcutsHelp open={shortcutHelpOpen} onOpenChange={setShortcutHelpOpen} shortcuts={shellShortcuts} />
       <Drawer open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
         <DrawerContent side="left" className="max-w-xs">
@@ -415,7 +277,7 @@ function AppShellLayout({
             )}
             data-testid={`${testIdPrefix}-app-shell-toolbar`}
           >
-            <AppShellBreadcrumbs />
+            <Breadcrumbs />
             <div className="ms-auto flex min-w-0 items-center gap-2">
               {showMainToggles ? (
                 <div className="hidden items-center gap-2 lg:flex">

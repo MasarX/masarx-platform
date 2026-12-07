@@ -49,6 +49,114 @@ test.each([
   expect(sqlRisk(sql)).toBe('');
 });
 
+test.each([
+  ['inline column check', 'ALTER TABLE fixture ADD COLUMN c int DEFAULT 1 CHECK (c > 0);'],
+  ['named check', 'ALTER TABLE fixture ADD COLUMN c int DEFAULT 1, ADD CONSTRAINT positive CHECK (c > 0);'],
+  ['unnamed check', 'ALTER TABLE fixture ADD c int DEFAULT 1, ADD CHECK (c > 0);'],
+  ['check before the column', 'ALTER TABLE fixture ADD CHECK (c > 0), ADD COLUMN c int DEFAULT 1;'],
+  ['check options', 'ALTER TABLE fixture ADD c int DEFAULT 1, ADD CHECK (c > 0) NO INHERIT NOT VALID;'],
+  ['qualified table and exact quoted names', 'ALTER TABLE IF EXISTS ONLY "Data"."Fixture" ' +
+    'ADD COLUMN "New""Value" text DEFAULT \'\', ADD CONSTRAINT "Length Check" CHECK (length("New""Value") < 8);'],
+  ['folded name matches quoted lowercase', 'ALTER TABLE fixture ADD COLUMN Count_Value int, ADD CHECK ("count_value" > 0);'],
+  ['two unconditional columns', 'ALTER TABLE fixture ADD COLUMN low int DEFAULT 1, ' +
+    'ADD COLUMN high int DEFAULT 2, ADD CHECK (high > low);'],
+  ['bitwise AND before a quoted column', 'ALTER TABLE fixture ADD COLUMN u int DEFAULT 1, ' +
+    'ADD COLUMN "mask" int DEFAULT 1, ADD CHECK ((u & "mask") > 0);'],
+  ['a generated column unused by the check', 'ALTER TABLE fixture ' +
+    'ADD g int GENERATED ALWAYS AS (existing_col + 1) STORED, ADD c int DEFAULT 1, ADD CHECK (c > 0);'],
+  ['a conditional column unused by the check', 'ALTER TABLE fixture ADD COLUMN IF NOT EXISTS old int, ' +
+    'ADD COLUMN c int DEFAULT 1, ADD CHECK (c > 0);'],
+  ['cast, IN, and array comparison', "ALTER TABLE fixture ADD c text DEFAULT '1', " +
+    "ADD CHECK (c::text IN ('1', '2') AND CAST(c AS integer) = ANY (ARRAY[1, 2]));"],
+  ['multitoken types and numeric literals', 'ALTER TABLE fixture ADD c real DEFAULT 1, ' +
+    'ADD CHECK (c::double precision >= .1 AND CAST(c AS numeric(8, 2)) <= 1e+2);'],
+  ['array default with commas and a subscript', "ALTER TABLE fixture ADD c text[] DEFAULT ARRAY['a', 'b'], " +
+    "ADD CHECK (c[1] = (ARRAY['a', 'b']::text[])[1]);"],
+  ['case and nested calls', "ALTER TABLE fixture ADD c text, ADD CHECK (CASE WHEN c IS NULL THEN TRUE " +
+    "ELSE coalesce(lower(btrim(c)), 'a') IS DISTINCT FROM 'b' END);"],
+  ['string syntax and collation', 'ALTER TABLE fixture ADD c text, ADD CHECK (' +
+    'position($tag$old.column, SELECT (x)$tag$ IN c) >= 0 AND ' +
+    'substring(trim(BOTH \' \' FROM c) FROM 1 FOR 2) COLLATE "C" NOT ILIKE \'x!_%\' ESCAPE \'!\');'],
+  ['date parts and time zone syntax', "ALTER TABLE fixture ADD c timestamp, ADD CHECK (" +
+    "EXTRACT(hour FROM c AT TIME ZONE 'UTC') BETWEEN 0 AND 23);"],
+  ['multiple checks on one new column', 'ALTER TABLE fixture ADD c int, ADD CHECK (c >= 0), ADD CHECK (c < 10);'],
+])('permits a check on new columns with %s', (_name, sql) => {
+  expect(sqlRisk(sql)).toBe('');
+});
+
+test('permits the settings read capability migration without an approval', () => {
+  expect(sqlRisk(source('supabase/migrations/20261204054710_console_settings_read_v1.sql'))).toBe('');
+});
+
+test.each([
+  ['only an existing column', 'ALTER TABLE fixture ADD CONSTRAINT positive CHECK (existing_col > 0);'],
+  ['mixed new and existing columns', 'ALTER TABLE fixture ADD c int DEFAULT 0, ADD CHECK (c > existing_col);'],
+  ['an existing column inside a call', 'ALTER TABLE fixture ADD c int DEFAULT 0, ' +
+    'ADD CHECK (coalesce(c, abs(existing_col)) > 0);'],
+  ['an existing column inside an array', 'ALTER TABLE fixture ADD c int DEFAULT 0, ' +
+    'ADD CHECK (c = ANY (ARRAY[0, existing_col]));'],
+  ['an existing column with a type name', 'ALTER TABLE fixture ADD c text, ADD CHECK (c > text);'],
+  ['an existing column with a syntax keyword name', 'ALTER TABLE fixture ADD c int, ADD CHECK (c > time);'],
+  ['an existing column concealed by a cast', 'ALTER TABLE fixture ADD c int, ' +
+    'ADD CHECK (c > CAST(existing_col AS integer));'],
+  ['a case-sensitive mismatch', 'ALTER TABLE fixture ADD "C" int, ADD CHECK (C > 0);'],
+  ['a qualified column', 'ALTER TABLE fixture ADD c int, ADD CHECK (fixture.c > 0);'],
+  ['a schema-qualified column', 'ALTER TABLE fixture ADD c int, ADD CHECK (public.fixture.c > 0);'],
+  ['a qualified function call', 'ALTER TABLE fixture ADD c text, ADD CHECK (pg_catalog.lower(c) <> \'\');'],
+  ['a zero-argument call', 'ALTER TABLE fixture ADD c int, ADD CHECK (c > other_fn());'],
+  ['a conditional column', 'ALTER TABLE fixture ADD COLUMN IF NOT EXISTS c int DEFAULT 0, ADD CHECK (c >= 0);'],
+  ['a conditional column without COLUMN', 'ALTER TABLE fixture ADD IF NOT EXISTS c int, ADD CHECK (c >= 0);'],
+  ['a name added both conditionally and unconditionally', 'ALTER TABLE fixture ADD IF NOT EXISTS c int, ' +
+    'ADD COLUMN c int, ADD CHECK (c >= 0);'],
+  ['a constant check', 'ALTER TABLE fixture ADD c int DEFAULT 0, ADD CHECK (false);'],
+  ['a column name used only as a function name', 'ALTER TABLE fixture ADD c int, ADD CHECK (c(1) > 0);'],
+  ['a column name used only as a cast type', 'ALTER TABLE fixture ADD c int, ADD CHECK (1::c > 0);'],
+  ['a SELECT subquery', 'ALTER TABLE fixture ADD c int, ADD CHECK (c > (SELECT 0));'],
+  ['a TABLE subquery', 'ALTER TABLE fixture ADD c int, ADD CHECK (c > (TABLE other));'],
+  ['a VALUES subquery', 'ALTER TABLE fixture ADD c int, ADD CHECK (c > (VALUES (0)));'],
+  ['a DO token in call position', 'ALTER TABLE fixture ADD c int, ADD CHECK (do(c));'],
+  ['an unknown symbol', 'ALTER TABLE fixture ADD c int, ADD CHECK (c > {0});'],
+  ['an unclosed check', 'ALTER TABLE fixture ADD c int, ADD CHECK (c > (0);'],
+  ['an extra closing parenthesis', 'ALTER TABLE fixture ADD c int, ADD CHECK (c > 0));'],
+  ['an unexpected constraint suffix', 'ALTER TABLE fixture ADD c int, ADD CHECK (c > 0) DEFERRABLE;'],
+  ['an unfinished expression', 'ALTER TABLE fixture ADD c int, ADD CHECK (c >);'],
+  ['a second check on an existing column', 'ALTER TABLE fixture ADD c int, ADD CHECK (c >= 0), ADD CHECK (old >= 0);'],
+  ['a unique constraint', 'ALTER TABLE fixture ADD c int, ADD CONSTRAINT c_unique UNIQUE (c);'],
+  ['a foreign key', 'ALTER TABLE fixture ADD c int, ADD FOREIGN KEY (c) REFERENCES other (id);'],
+  ['a primary key', 'ALTER TABLE fixture ADD c int, ADD CONSTRAINT c_primary PRIMARY KEY (c);'],
+  ['an exclusion constraint', 'ALTER TABLE fixture ADD c int, ADD EXCLUDE USING gist (c WITH =);'],
+  ['a drop in the same statement', 'ALTER TABLE fixture ADD c int, ADD CHECK (c >= 0), DROP COLUMN old;'],
+  ['a type change in the same statement', 'ALTER TABLE fixture ADD c int, ADD CHECK (c >= 0), ALTER COLUMN old TYPE text;'],
+  ['a new NOT NULL constraint on an existing column', 'ALTER TABLE fixture ADD c int, ADD CHECK (c >= 0), ' +
+    'ALTER COLUMN old SET NOT NULL;'],
+  ['a domain check', 'ALTER DOMAIN fixture ADD CONSTRAINT positive CHECK (VALUE > 0);'],
+  ['a check in a later statement', 'ALTER TABLE fixture ADD c int; ALTER TABLE fixture ADD CHECK (c > 0);'],
+])('holds a table check or other constraint with %s', (_name, sql) => {
+  expect(sqlRisk(sql)).toBe('destructive schema change');
+});
+
+test.each([
+  ['a Unicode-escaped identifier', String.raw`ALTER TABLE t ADD COLUMN u INT DEFAULT 1,
+    ADD COLUMN "\0078" INT DEFAULT 1, ADD CONSTRAINT x CHECK (u&"\0078" > 0);`],
+  ['a Unicode-escaped string', "ALTER TABLE t ADD COLUMN u INT DEFAULT 1, ADD CONSTRAINT x CHECK (u&'a' = 'b');"],
+  ['a Unicode string with an explicit escape character', "ALTER TABLE t ADD COLUMN u INT DEFAULT 1, " +
+    "ADD CONSTRAINT x CHECK (U&'!0061' UESCAPE '!' = 'b');"],
+  ['an escape string', "ALTER TABLE t ADD COLUMN e INT DEFAULT 1, ADD CONSTRAINT x CHECK (e'a' = 'b');"],
+  ['a binary bit string', "ALTER TABLE t ADD COLUMN b INT DEFAULT 1, ADD CONSTRAINT x CHECK (b'1' = '0');"],
+  ['a hexadecimal bit string', "ALTER TABLE t ADD COLUMN x INT DEFAULT 1, ADD CONSTRAINT x CHECK (x'ff' = '00');"],
+  ['a national character string', "ALTER TABLE t ADD COLUMN n INT DEFAULT 1, ADD CONSTRAINT x CHECK (n'a' = 'b');"],
+  ['a stored generated column', 'ALTER TABLE t ADD COLUMN c INT GENERATED ALWAYS AS (existing_col + 1) STORED, ' +
+    'ADD CONSTRAINT x CHECK (c > 0);'],
+  ['a virtual generated column', 'ALTER TABLE t ADD COLUMN c INT GENERATED ALWAYS AS (existing_col + 1) VIRTUAL, ' +
+    'ADD CONSTRAINT x CHECK (c > 0);'],
+  ['an always-generated identity column', 'ALTER TABLE t ADD COLUMN c INT GENERATED ALWAYS AS IDENTITY, ' +
+    'ADD CONSTRAINT x CHECK (c > 0);'],
+  ['a by-default identity column', 'ALTER TABLE t ADD COLUMN c INT GENERATED BY DEFAULT AS IDENTITY, ' +
+    'ADD CONSTRAINT x CHECK (c > 0);'],
+])('holds a table check with %s', (_name, sql) => {
+  expect(sqlRisk(sql)).toBe('destructive schema change');
+});
+
 const computedHelper = `CREATE FUNCTION pg_temp.run_fixture(command text) RETURNS int
 LANGUAGE plpgsql AS $$ BEGIN EXECUTE command; RETURN 1; END; $$;`;
 

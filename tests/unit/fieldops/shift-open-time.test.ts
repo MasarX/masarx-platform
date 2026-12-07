@@ -44,7 +44,7 @@ function renderV2(locale: LocaleCode, openedAt: string, timeZone: string | undef
   render(React.createElement(MobileV2MoreScreen, {
     theme: MOBILE_V2_THEMES.hivis,
     locale,
-    timeZone,
+    timeZone: timeZone ?? null,
     activeThemeKey: "hivis",
     availableThemeKeys: ["hivis"],
     onSelectTheme: noop,

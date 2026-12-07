@@ -224,6 +224,40 @@ export function useT(): I18nCtx['t'] {
   return useContext(Ctx)?.t ?? englishT;
 }
 
+const englishNumber: I18nCtx['fmtNumber'] = (n, opts) => new Intl.NumberFormat('en', opts).format(n);
+
+/** English pluralized count lookup for helpers outside a provider, like `englishT`. */
+export const englishTCount: I18nCtx['tCount'] = (path, count) => {
+  const category = new Intl.PluralRules('en').select(count);
+  return fill(englishT(`${path}.${category}`, englishT(`${path}.other`)), {
+    count: englishNumber(count),
+  });
+};
+
+/** Number formatter that goes with `useT`. */
+export function useFmtNumber(): I18nCtx['fmtNumber'] {
+  return useContext(Ctx)?.fmtNumber ?? englishNumber;
+}
+
+/** Pluralized count helper that goes with `useT`. */
+export function useTCount(): I18nCtx['tCount'] {
+  return useContext(Ctx)?.tCount ?? englishTCount;
+}
+
+const englishTime: I18nCtx['fmtTime'] = (iso, fields) => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return new Intl.DateTimeFormat('en', {
+    ...(fields ?? { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    timeZone: DISPLAY_TIME_ZONE,
+  }).format(d);
+};
+
+/** Clock-time formatter that goes with `useT`. */
+export function useFmtTime(): I18nCtx['fmtTime'] {
+  return useContext(Ctx)?.fmtTime ?? englishTime;
+}
+
 /** English list for callers outside a component or provider, like `englishT`. */
 export const englishFmtList: I18nCtx['fmtList'] = (items) => formatList(items, 'en');
 

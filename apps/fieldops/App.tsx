@@ -2,6 +2,13 @@ import { StatusText } from "./src/mobile-status-announcement";
 import { createPendingEvidence, encodeEvidenceBytes, handoffPendingEvidence, clearEvidenceLocalState, replaceEvidenceManagerAfterClear, type PendingEvidence, type EvidenceScope } from "./src/mobile-pending-evidence";
 import { MobileRealMap } from "./src/mobile-real-map";
 import { ContactlessPodQR } from "./src/components/ContactlessPodQR";
+import {
+  CONTACTLESS_SIGNING_POLL_INTERVAL_MS,
+  buildContactlessSigningScope,
+  fetchContactlessSigningAvailable,
+  fetchContactlessSigningResult,
+  useContactlessSigningLinkController,
+} from "./src/mobile-contactless-signing";
 import { normalizeHapticEventPolicy } from "./src/haptic-event-policy";
 import { emitSensoryFeedback } from "./src/mobile-sensory-feedback";
 import { ShiftSummaryScreen } from "./src/screens/ShiftSummaryScreen";
@@ -35,7 +42,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -85,18 +91,22 @@ import { MobileReturnActions } from "./src/mobile-return-actions";
 import { parseFinancialTaskContext, resolveFinancialTaskSchema, financialTaskPayload, financialCompletionExpectation, financialEvidenceContract, type FinancialTaskContext } from "./src/mobile-financial-task-contract";
 import { boundedCompletionRead } from "./src/mobile-completion-readback-storage";
 
+import { syncBackgroundLocationTracking } from "./src/mobile-background-location";
 import {
-  getBackgroundLocationTrackingState,
-  stopBackgroundLocationTracking,
-  syncBackgroundLocationTracking,
-} from "./src/mobile-background-location";
+  useMobileBackgroundLocationTracking,
+  useStopBackgroundLocationOnSessionLoss,
+} from "./src/mobile-background-location-lifecycle";
 import {
   createMobileAttestationEnvelopeBuilder,
   type MobileAttestationEnvelope,
   type MobileAttestationEnvelopeInput,
 } from "./src/mobile-attestation-envelope";
-import { normalizeMobileLocationTrackingPolicy } from "./src/mobile-location-policy";
-import { normalizeMobileSyncPolicy } from "./src/mobile-sync-policy";
+import {
+  canRunMobileSync,
+  MOBILE_SYNC_POLICY_STALE_TIME_MS,
+  normalizeMobileSyncPolicyRow,
+  readMobileSyncPolicyRow,
+} from "./src/mobile-sync-policy";
 import { resolvePolicyRow } from "./src/mobile-policy-row";
 import { boundedMobileRead } from "./src/mobile-request-timeout";
 import {
@@ -115,8 +125,13 @@ import { StopAddressActions } from "./src/mobile-address-actions-controls";
 import { normalizeMobileAttestationPolicy } from "./src/mobile-attestation-policy";
 import {
   normalizeMobilePushPolicy,
-  resolveExpoProjectIdFromConstants,
+  normalizePushToken,
 } from "./src/mobile-push-policy";
+import {
+  buildMobilePushTokenSyncedEvent,
+  shouldSyncMobilePushToken,
+  useMobilePushTokenLifecycle,
+} from "./src/mobile-push-registration";
 import {
   type AuthMethod,
   normalizeAuthEmail,
@@ -253,7 +268,7 @@ import {
 } from "./src/mobile-theme";
 import { ThemeProvider, useTheme, type ThemeContextValue } from "./src/mobile-theme-context";
 import { FieldOpsDrawerCloseButton } from "./src/mobile-drawer-close-button";
-import { EN_STRINGS, formatFieldOpsList, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
+import { EN_STRINGS, formatFieldOpsList, formatFieldOpsTemplate, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
 import { isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
 import { mobileActionAccessibility, mobileSyncAccessibility } from "./src/mobile-action-accessibility";
 import { buildSignaturePdf } from "./src/mobile-signature-pdf";
@@ -697,18 +712,6 @@ async function getStoredDeviceId(storage: MobileStorageAdapter) {
 
 async function setStoredDeviceId(storage: MobileStorageAdapter, deviceId: string) {
   await storage.setItem(STORAGE_KEYS.deviceId, deviceId);
-}
-
-function normalizePushToken(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed ? trimmed : null;
-}
-
-function getExpoPushTokenData(value: unknown): string | null {
-  if (!value || typeof value !== "object") return null;
-  const tokenData = (value as { data?: unknown }).data;
-  return normalizePushToken(tokenData);
 }
 
 function readContextId(
@@ -1921,15 +1924,10 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
     },
   } : null, [webScopeKey, webUserId, webOrganizationId, client]);
 
-  React.useEffect(() => {
-    if (!auth.ready) return;
-    if (auth.session) return;
-    if (Platform.OS === "web") return;
-
-    stopBackgroundLocationTracking().catch((error) => {
-      logDebugFailure("failed to stop background location tracking after session loss", error);
-    });
-  }, [auth.ready, auth.session]);
+  useStopBackgroundLocationOnSessionLoss({
+    ready: auth.ready,
+    hasSession: Boolean(auth.session),
+  });
 	
   const outboxStore = React.useMemo<OutboxStore>(
     () =>
@@ -1978,12 +1976,12 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
 
   const syncMutation = useMutation({
     mutationFn: () =>
-      syncCompletionOutbox(outbox, async (rpc, args) => {
+      syncCompletionOutbox(outbox, async (rpc, args, transport) => {
         if (Platform.OS === "web") {
           if (!webStoreScope) throw new Error("Authenticated offline storage is not ready.");
           await webStoreScope.assertCurrent();
         }
-        return executor(rpc, args);
+        return executor(rpc, args, transport);
       }, cacheStore, () => resolveVerifiedCompletionScope(client), {
         shouldRetry: (error) =>
           isRetriableNetworkError(error) || isRetriableSupabaseError(error),
@@ -2225,7 +2223,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           activeRole={normalizeMobileV2Role(ctxQuery.data.me.user?.user_type) ?? undefined}
           outbox={outbox}
           policyContext={mobileShellPolicyContext}
-          timeZone={ctxQuery.data.me.timezone}
+          timeZone={ctxQuery.data.me.timezone ?? null}
           selectedThemeMode={selectedThemeMode}
           themeTokens={themeTokens}
           appliedTheme={appliedTheme}
@@ -2703,9 +2701,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
 
   const mobileSyncPolicyQuery = useQuery({
     queryKey: ["policy", "mobile_sync_policy", stableStringify(policyContext)],
-    queryFn: () => resolvePolicyRow(client, "resolve_mobile_sync_policy", policyContext),
+    queryFn: () => readMobileSyncPolicyRow(client, policyContext),
     enabled: Boolean(me?.user?.id),
-    staleTime: 60_000,
+    staleTime: MOBILE_SYNC_POLICY_STALE_TIME_MS,
   });
 
   const diagnosticsToggleQuery = useQuery({
@@ -2828,7 +2826,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     return diagnosticsDefaultOn;
   }, [diagnosticsAllowToggle, diagnosticsDefaultOn, diagnosticsPolicy.enabled, diagnosticsToggleQuery.data]);
   const mobileSyncPolicy = React.useMemo(
-    () => normalizeMobileSyncPolicy((mobileSyncPolicyQuery.data as Record<string, unknown> | null)?.value ?? null),
+    () => normalizeMobileSyncPolicyRow(mobileSyncPolicyQuery.data),
     [mobileSyncPolicyQuery.data]
   );
   const connectivitySnapshot = React.useMemo(
@@ -2872,9 +2870,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       }),
     [connectivitySnapshot.reasons, connectivityStatus, ctx.me.timezone, lastSyncSuccessAt, outboxCount, selectedLocaleMode]
   );
-  const shouldShowConnectivityBanner =
-    connectivityStatus === "offline" ||
-    (connectivityStatus === "degraded" && mobileSyncPolicy.showDegradedBanner);
   const selectedDirectionMode = React.useMemo<MobileDirectionMode>(
     () =>
       resolveEffectiveDirection({
@@ -2884,18 +2879,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       }),
     [directionModeQuery.data, displayPolicy, selectedLocaleMode]
   );
-  React.useEffect(() => {
-    if (Platform.OS !== "web") return;
-    const doc = globalThis.document;
-    if (!doc?.documentElement) return;
-
-    try {
-      doc.documentElement.dir = selectedDirectionMode === "rtl" ? "rtl" : "ltr";
-      doc.documentElement.lang = String(selectedLocaleMode || "");
-    } catch (error) {
-      logDebugFailure("failed to update document direction/locale", error);
-    }
-  }, [selectedDirectionMode, selectedLocaleMode]);
   const styles = useFieldOpsStyles();
   const { setMode: setThemeMode } = useTheme();
   const strings = React.useMemo(() => getFieldOpsStrings(selectedLocaleMode), [selectedLocaleMode]);
@@ -3108,81 +3091,22 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     [attestationEnvelopeBuilder, client, mobileAttestationPolicy, effectiveOnline, policyContext]
   );
 
-  const [expoPushToken, setExpoPushToken] = React.useState<string | null>(null);
-  const pushTokenFetchAttemptedRef = React.useRef(false);
+  const expoPushToken = useMobilePushTokenLifecycle({
+    enabledSession: Boolean(sessionUserId),
+    online: effectiveOnline,
+    policy: mobilePushPolicy,
+    platform: Platform.OS,
+    isDevice: Boolean(Device.isDevice),
+    constants: Constants,
+    onError: logDebugFailure,
+  });
 
+  const syncedPushTokenRef = React.useRef<string | null>(null);
+  const failedPushTokenRef = React.useRef<string | null>(null);
   React.useEffect(() => {
-    let cancelled = false;
-
-    if (!sessionUserId) {
-      pushTokenFetchAttemptedRef.current = false;
-      setExpoPushToken(null);
-      return;
-    }
-    if (!effectiveOnline) {
-      pushTokenFetchAttemptedRef.current = false;
-      return;
-    }
-    if (!mobilePushPolicy.enabled) {
-      pushTokenFetchAttemptedRef.current = false;
-      setExpoPushToken(null);
-      return;
-    }
-    if (!mobilePushPolicy.registerOnStartup) return;
-    if (mobilePushPolicy.provider !== "expo") return;
-    if (Platform.OS === "web" || !Device.isDevice) return;
-    if (pushTokenFetchAttemptedRef.current) return;
-
-    pushTokenFetchAttemptedRef.current = true;
-
-    const fetchExpoPushToken = async () => {
-      const Notifications = await import("expo-notifications");
-      if (Platform.OS === "android") {
-        await Notifications.setNotificationChannelAsync(mobilePushPolicy.defaultChannelId, {
-          name: mobilePushPolicy.defaultChannelName,
-          importance: Notifications.AndroidImportance.DEFAULT,
-        });
-      }
-
-      let permissions = await Notifications.getPermissionsAsync();
-      const hadPermission = permissions.granted === true || permissions.status === "granted";
-      if (!hadPermission && mobilePushPolicy.requestPermission) {
-        permissions = await Notifications.requestPermissionsAsync();
-      }
-
-      const granted = permissions.granted === true || permissions.status === "granted";
-      if (!granted) {
-        if (!cancelled) setExpoPushToken(null);
-        return;
-      }
-
-      const projectId = resolveExpoProjectIdFromConstants(Constants);
-      if (!projectId) return;
-
-      const tokenResult = await Notifications.getExpoPushTokenAsync({ projectId });
-      const token = getExpoPushTokenData(tokenResult);
-      if (!cancelled) setExpoPushToken(token);
-    };
-
-    fetchExpoPushToken().catch((error) => {
-      if (cancelled) return;
-      pushTokenFetchAttemptedRef.current = false;
-      logDebugFailure("failed to fetch expo push token", error);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    sessionUserId,
-    mobilePushPolicy.defaultChannelId,
-    mobilePushPolicy.defaultChannelName,
-    mobilePushPolicy.enabled,
-    mobilePushPolicy.provider,
-    mobilePushPolicy.registerOnStartup,
-    mobilePushPolicy.requestPermission,
-    effectiveOnline,
-  ]);
+    syncedPushTokenRef.current = null;
+    failedPushTokenRef.current = null;
+  }, [sessionUserId]);
 
   const deviceIdQuery = useQuery({
     queryKey: ["device", "id"],
@@ -3249,18 +3173,19 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           });
         }
 
-        if (pushToken && mobilePushPolicy.emitLogEvents) {
-          events.push({
-            event_type: "mobile_push_token_synced",
-            captured_at: new Date().toISOString(),
-            metadata: {
-              app: "fieldops",
-              platform: Platform.OS,
-              device_id: deviceId,
-              provider: mobilePushPolicy.provider,
-              reason: input?.reason ?? "startup",
-            },
-          });
+        if (pushToken) {
+          syncedPushTokenRef.current = pushToken;
+          failedPushTokenRef.current = null;
+          if (mobilePushPolicy.emitLogEvents) {
+            events.push(
+              buildMobilePushTokenSyncedEvent({
+                platform: Platform.OS,
+                deviceId,
+                provider: mobilePushPolicy.provider,
+                reason: input?.reason ?? "startup",
+              }),
+            );
+          }
         }
 
         if (events.length > 0 && outboxInitSuccess) {
@@ -3316,26 +3241,37 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       showMobileNotice("Work mode unavailable", formatUnknownError(error));
     },
   });
-  const syncedPushTokenRef = React.useRef<string | null>(null);
-  React.useEffect(() => {
-    syncedPushTokenRef.current = null;
-  }, [sessionUserId]);
 
   React.useEffect(() => {
-    if (!outboxInitSuccess) return;
-    if (!effectiveOnline) return;
-    if (!deviceId) return;
-    if (!expoPushToken) return;
-    if (registerDeviceMutation.isPending) return;
-    if (syncedPushTokenRef.current === expoPushToken) return;
+    if (!effectiveOnline) {
+      failedPushTokenRef.current = null;
+      return;
+    }
+    if (
+      !shouldSyncMobilePushToken({
+        ready: outboxInitSuccess,
+        online: effectiveOnline,
+        deviceId,
+        pushToken: expoPushToken,
+        syncedPushToken: syncedPushTokenRef.current,
+        failedPushToken: failedPushTokenRef.current,
+        isPending: registerDeviceMutation.isPending,
+      })
+    ) {
+      return;
+    }
+    const tokenToSync = expoPushToken;
+    if (!tokenToSync) return;
 
     registerDeviceMutation
-      .mutateAsync({ pushToken: expoPushToken, reason: "push_token_sync" })
+      .mutateAsync({ pushToken: tokenToSync, reason: "push_token_sync" })
       .then((nextDeviceId) => {
         if (!nextDeviceId) return;
-        syncedPushTokenRef.current = expoPushToken;
+        syncedPushTokenRef.current = tokenToSync;
+        failedPushTokenRef.current = null;
       })
       .catch((error) => {
+        failedPushTokenRef.current = tokenToSync;
         logDebugFailure("failed to sync push token", error);
       });
   }, [
@@ -3376,15 +3312,14 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     if (!effectiveOnline) return;
     if (wasOnline) return;
     if (!outboxInitSuccess) return;
-    if (!mobileSyncPolicy.enabled || !mobileSyncPolicy.autoSyncOnReconnect) return;
+    if (!canRunMobileSync(mobileSyncPolicy, "reconnect")) return;
     if (syncMutation.isPending) return;
     if (outboxCount <= 0) return;
 
     syncMutation.mutate();
   }, [
     effectiveOnline,
-    mobileSyncPolicy.autoSyncOnReconnect,
-    mobileSyncPolicy.enabled,
+    mobileSyncPolicy,
     outboxCount,
     outboxInitSuccess,
     syncMutation,
@@ -3768,66 +3703,34 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   const composerSubmitInFlight = React.useRef(false);
   React.useEffect(() => { composerCaptureEpoch.current += 1; }, [composerCommand, selectedResourceId, sessionUserId]);
   const signingTenantId = me?.access_scope?.scope_type === "tenant" ? me.access_scope.scope_id : null;
-  const signingScope = effectiveOnline && !drivingModeLocked && composerCommand?.key === "tasks.complete" &&
-    sessionUserId && signingTenantId && selectedResourceId
-    ? JSON.stringify([sessionUserId, signingTenantId, selectedResourceId]) : null;
-  const signingScopeRef = React.useRef(signingScope);
-  React.useLayoutEffect(() => { signingScopeRef.current = signingScope; }, [signingScope]);
-  const signingInFlight = React.useRef(false);
-  const [issuedSigningLink, setSigningLink] = React.useState<{ scope: string; url: string; expiresAt: number } | null>(null);
-  const signingLink = issuedSigningLink?.scope === signingScope ? issuedSigningLink : null;
-  React.useEffect(() => {
-    setSigningLink(null);
-  }, [signingScope]);
-  React.useEffect(() => {
-    if (!signingLink) return;
-    const timer = setTimeout(() => setSigningLink(null), Math.max(0, signingLink.expiresAt - Date.now()));
-    return () => clearTimeout(timer);
-  }, [signingLink]);
+  const signingScope = buildContactlessSigningScope({
+    online: effectiveOnline,
+    drivingModeLocked,
+    active: composerCommand?.key === "tasks.complete",
+    userId: sessionUserId,
+    tenantId: signingTenantId,
+    taskId: selectedResourceId,
+  });
   const contactlessSigningAvailable = useQuery({
     queryKey: ["contactless-signing", signingTenantId, sessionUserId, selectedResourceId],
     enabled: Boolean(signingScope),
     retry: false,
-    queryFn: async () => {
-      const { data, error } = await client.rpc("contactless_pod_link_available_v1", { p_task_id: selectedResourceId });
-      return !error && data === true;
-    },
+    queryFn: () => fetchContactlessSigningAvailable(client, selectedResourceId ?? ""),
   });
   const customerSigningResults = useQuery({
     queryKey: ["contactless-signing-result", signingTenantId, sessionUserId, selectedResourceId],
     enabled: Boolean(signingScope) && contactlessSigningAvailable.data === true,
     retry: false,
-    refetchInterval: 8_000,
-    queryFn: async () => {
-      const { data, error } = await client.rpc("pending_customer_sign_events_v1", { p_driver_id: sessionUserId });
-      return !error && Array.isArray(data) && data.some((event) => asRecord(event).task_id === selectedResourceId);
-    },
+    refetchInterval: CONTACTLESS_SIGNING_POLL_INTERVAL_MS,
+    // Delegates to api.pending_customer_sign_events_v1 via the shared contactless signing helper.
+    queryFn: () => fetchContactlessSigningResult(client, sessionUserId ?? "", selectedResourceId ?? ""),
   });
-  const openContactlessSigning = useMutation({
-    mutationFn: async ({ taskId, share }: { taskId: string; share: boolean }) => {
-      if (!signingScope || signingScope !== signingScopeRef.current || signingInFlight.current) return;
-      signingInFlight.current = true;
-      const epoch = composerCaptureEpoch.current;
-      try {
-        const expiresAt = Date.now() + 14 * 60_000;
-        const { data, error } = signingLink && signingLink.expiresAt > Date.now()
-          ? { data: signingLink.url, error: null }
-          : await client.rpc("mint_contactless_pod_token_v1", { p_task_id: taskId });
-        if (epoch !== composerCaptureEpoch.current || signingScope !== signingScopeRef.current) return;
-        if (error || typeof data !== "string") {
-          setComposerError(strings.customerSigning.unavailable);
-          return;
-        }
-        if (!signingLink || signingLink.expiresAt <= Date.now()) setSigningLink({ scope: signingScope, url: data, expiresAt });
-        if (share) await Share.share({ message: data });
-      } catch {
-        if (epoch === composerCaptureEpoch.current && signingScope === signingScopeRef.current) {
-          setComposerError(strings.customerSigning.openFailed);
-        }
-      } finally {
-        signingInFlight.current = false;
-      }
-    },
+  const { signingLink, openContactlessSigning } = useContactlessSigningLinkController({
+    client,
+    signingScope,
+    strings: strings.customerSigning,
+    captureEpochRef: composerCaptureEpoch,
+    onError: setComposerError,
   });
   const composerPodPolicyContext = React.useMemo(() => {
     if (!composerSupportsPod) return null;
@@ -6241,25 +6144,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           </Pressable>
         </View>
       </View>
-      {shouldShowConnectivityBanner ? (
-        <View
-          accessible
-          accessibilityRole="alert"
-          accessibilityLiveRegion="polite"
-          accessibilityLabel={`${connectivityStatus === "offline" ? strings.shell.offlineMode : strings.shell.degradedTitle}. ${connectivitySummary}`}
-          style={[
-            styles.connectivityBanner,
-            connectivityStatus === "offline"
-              ? styles.connectivityBannerOffline
-              : styles.connectivityBannerDegraded,
-          ]}
-        >
-          <Text style={styles.connectivityBannerTitle}>
-            {connectivityStatus === "offline" ? strings.shell.offlineMode : strings.shell.degradedTitle}
-          </Text>
-          <Text style={styles.connectivityBannerText}>{connectivitySummary}</Text>
-        </View>
-      ) : null}
 
       {isWebPreview ? (
         isNavVisible ? (
@@ -8025,38 +7909,25 @@ function LocationScreen({
   const [position, setPosition] = React.useState<Location.LocationObject | null>(null);
   const [status, setStatus] = React.useState<"idle" | "loading">("idle");
   const captureLocationRef = React.useRef(false);
-  const [backgroundSyncing, setBackgroundSyncing] = React.useState(false);
   const backgroundRecoveryRef = React.useRef(false);
-  const backgroundPolicyGenerationRef = React.useRef(0);
-  const [backgroundTracking, setBackgroundTracking] = React.useState<{
-    running: boolean;
-    reason:
-      | "disabled_by_policy_or_device"
-      | "foreground_permission_denied"
-      | "background_permission_denied"
-      | "started"
-      | "updated";
-  }>({
-    running: false,
-    reason: "disabled_by_policy_or_device",
+  const {
+    trackingPolicyQuery,
+    trackingPolicyUnavailable,
+    locationPolicy,
+    trackingEnabled,
+    backgroundPolicyEnabled,
+    backgroundTracking,
+    setBackgroundTracking,
+    backgroundSyncing,
+    setBackgroundSyncing,
+    backgroundPolicyGenerationRef,
+  } = useMobileBackgroundLocationTracking({
+    client,
+    policyContext,
+    deviceId,
+    hydrateInitialState: true,
+    waitForPolicyResolution: true,
   });
-  const trackingPolicyQuery = useQuery({
-    queryKey: ["policy", "location_tracking_policy", stableStringify(policyContext)],
-    queryFn: async () => resolvePolicyRow(client, "resolve_location_tracking_policy", policyContext),
-    staleTime: 5 * 60_000,
-  });
-
-  const trackingPolicyRow = trackingPolicyQuery.data ?? null;
-  const trackingPolicyLoaded = trackingPolicyQuery.isSuccess;
-  const trackingPolicyUnavailable =
-    trackingPolicyQuery.isError || (trackingPolicyLoaded && trackingPolicyRow == null);
-
-  const locationPolicy = React.useMemo(
-    () => normalizeMobileLocationTrackingPolicy(asRecord(trackingPolicyQuery.data).value ?? null),
-    [trackingPolicyQuery.data]
-  );
-  const trackingEnabled = locationPolicy.enabled;
-  const backgroundPolicyEnabled = trackingEnabled && locationPolicy.backgroundEnabled;
   const backgroundUpgradeAllowed = Platform.OS !== "web" && !!deviceId &&
     backgroundPolicyEnabled && locationPolicy.requestBackgroundPermission &&
     backgroundTracking.reason === "background_permission_denied";
@@ -8084,93 +7955,6 @@ function LocationScreen({
       if (isCurrent()) setBackgroundSyncing(false);
     }
   };
-
-  React.useEffect(() => {
-    let cancelled = false;
-    backgroundPolicyGenerationRef.current += 1;
-
-    if (Platform.OS === "web") {
-      setBackgroundTracking({
-        running: false,
-        reason: "disabled_by_policy_or_device",
-      });
-      setBackgroundSyncing(false);
-      return () => {
-        cancelled = true;
-        backgroundPolicyGenerationRef.current += 1;
-      };
-    }
-
-    const syncBackground = async () => {
-      setBackgroundSyncing(true);
-      try {
-        const next = await syncBackgroundLocationTracking({
-          deviceId,
-          policy: locationPolicy,
-        });
-        if (!cancelled) setBackgroundTracking(next);
-      } catch {
-        if (!cancelled) {
-          setBackgroundTracking({
-            running: false,
-            reason: "disabled_by_policy_or_device",
-          });
-        }
-      } finally {
-        if (!cancelled) setBackgroundSyncing(false);
-      }
-    };
-
-    syncBackground().catch((error) => {
-      logDebugFailure("failed to sync background location tracking", error);
-    });
-    return () => {
-      cancelled = true;
-      backgroundPolicyGenerationRef.current += 1;
-    };
-  }, [
-    deviceId,
-    locationPolicy.backgroundAccuracy,
-    locationPolicy.backgroundDeferredUpdatesIntervalMs,
-    locationPolicy.backgroundDistanceIntervalM,
-    locationPolicy.backgroundEnabled,
-    locationPolicy.backgroundNotificationBody,
-    locationPolicy.backgroundNotificationTitle,
-    locationPolicy.backgroundPausesUpdatesAutomatically,
-    locationPolicy.backgroundShowsIndicator,
-    locationPolicy.backgroundTimeIntervalMs,
-    locationPolicy.enabled,
-    locationPolicy.maxAccuracyM,
-    locationPolicy.requestBackgroundPermission,
-  ]);
-
-  React.useEffect(() => {
-    let cancelled = false;
-    if (Platform.OS === "web") {
-      setBackgroundTracking((prev) => ({
-        ...prev,
-        running: false,
-        reason: "disabled_by_policy_or_device",
-      }));
-      return () => {
-        cancelled = true;
-      };
-    }
-    getBackgroundLocationTrackingState()
-      .then((current) => {
-        if (cancelled) return;
-        setBackgroundTracking((prev) => ({
-          running: current.running,
-          reason: current.running ? prev.reason : "disabled_by_policy_or_device",
-        }));
-      })
-      .catch((error) => {
-        logDebugFailure("failed to read background tracking state", error);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const backgroundStatusText = React.useMemo(() => {
     if (Platform.OS === "web") return "Unavailable in the web app";
@@ -9634,13 +9418,13 @@ function RouteManifestReadback({ manifest, strings }: { manifest: unknown; strin
           ) : null}
           {unexpectedBarcodes.length ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              {strings.routeStopDetail.unexpectedBarcodes.replace("{barcodes}", () => formatFieldOpsList(unexpectedBarcodes, strings))}
+              {strings.routeStopDetail.unexpectedBarcodes.replace("{barcodes}", () => formatFieldOpsList(unexpectedBarcodes.map((code) => isolateFieldOpsValue(code, strings.listFormat.locale)), strings))}
             </Text>
           ) : null}
           {routeDepartureConfirmedAt ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              {strings.routeStopDetail.confirmedAt.replace("{time}", () => String(routeDepartureConfirmedAt))}
-              {routeDepartureConfirmedBy ? strings.routeStopDetail.confirmedBy.replace("{user}", () => String(routeDepartureConfirmedBy)) : ""}
+              {formatFieldOpsTemplate(strings.routeStopDetail.confirmedAt, { time: String(routeDepartureConfirmedAt) }, strings.listFormat.locale)}
+              {routeDepartureConfirmedBy ? formatFieldOpsTemplate(strings.routeStopDetail.confirmedBy, { user: String(routeDepartureConfirmedBy) }, strings.listFormat.locale) : ""}
             </Text>
           ) : null}
     </>
@@ -9902,7 +9686,7 @@ function RouteSurfaceDetailExtensions({
       templateId?: string
     ) => {
       if (!contact?.phone) {
-        Alert.alert(strings.shell.unavailable, strings.routeStopDetail.phoneMissing.replace("{contact}", () => String(contact?.label ?? strings.routeStopDetail.contactFallback)));
+        Alert.alert(strings.shell.unavailable, formatFieldOpsTemplate(strings.routeStopDetail.phoneMissing, { contact: String(contact?.label ?? strings.routeStopDetail.contactFallback) }, strings.listFormat.locale));
         return;
       }
       const url = buildChannelUrl({ channel, phone: contact.phone, message });
@@ -9923,7 +9707,7 @@ function RouteSurfaceDetailExtensions({
               route_stop_id: routeContext.routeStopId,
               task_id: routeContext.taskId,
             },
-            unavailableMessage: strings.routeStopDetail.channelUnavailable.replace("{channel}", () => String(channel)).replace("{contact}", () => String(contact.label)),
+            unavailableMessage: formatFieldOpsTemplate(strings.routeStopDetail.channelUnavailable, { channel: String(channel), contact: String(contact.label) }, strings.listFormat.locale),
           });
         } catch {
           Alert.alert(strings.routeStopDetail.actionFailed, strings.routeStopDetail.communicationFailed);
@@ -10174,7 +9958,7 @@ function RouteSurfaceDetailExtensions({
           ) : null}
           {stop.receiptContext ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              {strings.routeStopDetail.receipt.replace("{receipt}", () => String(stop.receiptContext))}
+              {formatFieldOpsTemplate(strings.routeStopDetail.receipt, { receipt: String(stop.receiptContext) }, strings.listFormat.locale)}
             </Text>
           ) : null}
           {proofArtifactLabel ? (
@@ -10202,7 +9986,7 @@ function RouteSurfaceDetailExtensions({
           {strings.detail.recipient(customerName || strings.detail.noRecipient)}
         </Text>
         <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-          {strings.routeStopDetail.phone.replace("{phone}", () => String(phone ?? strings.detail.noPhoneOnFile))}
+          {formatFieldOpsTemplate(strings.routeStopDetail.phone, { phone: String(phone ?? strings.detail.noPhoneOnFile) }, strings.listFormat.locale)}
         </Text>
         <Text style={styles.noticeSubtext}>
           {coordinates
@@ -10433,7 +10217,7 @@ function RouteSurfaceDetailExtensions({
         ) : null}
         {diagnosticsEnabled ? (
           <Text style={[styles.mono, { textAlign: "left", marginTop: 8 }]}>
-            {strings.routeStopDetail.diagnostics.replace("{contact}", () => String(customerName || "-")).replace("{phone}", () => String(phone ?? "-")).replace("{route}", () => String(routeContext.routeRunId ?? "-"))}
+            {formatFieldOpsTemplate(strings.routeStopDetail.diagnostics, { contact: String(customerName || "-"), phone: String(phone ?? "-"), route: String(routeContext.routeRunId ?? "-") }, strings.listFormat.locale)}
           </Text>
         ) : null}
       </View>
@@ -11282,35 +11066,6 @@ function createFieldOpsStyles(FIELDOPS_TOKENS: FieldOpsThemeTokens) {
   headerPillDotOffline: { backgroundColor: FIELDOPS_TOKENS.color.danger },
   headerPillWarning: {
     backgroundColor: FIELDOPS_TOKENS.color.warningSoft,
-  },
-  connectivityBanner: {
-    marginHorizontal: 16,
-    marginTop: 10,
-    marginBottom: 6,
-    borderRadius: FIELDOPS_TOKENS.radius.md,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  connectivityBannerOffline: {
-    borderColor: FIELDOPS_TOKENS.color.danger,
-    backgroundColor: FIELDOPS_TOKENS.color.dangerSoft,
-  },
-  connectivityBannerDegraded: {
-    borderColor: FIELDOPS_TOKENS.color.warning,
-    backgroundColor: FIELDOPS_TOKENS.color.warningSoft,
-  },
-  connectivityBannerTitle: {
-    fontSize: 13,
-    fontWeight: "800",
-    color: FIELDOPS_TOKENS.color.text,
-    fontFamily: FIELDOPS_TOKENS.font.sans,
-  },
-  connectivityBannerText: {
-    marginTop: 2,
-    fontSize: 12,
-    color: FIELDOPS_TOKENS.color.textMuted,
-    fontFamily: FIELDOPS_TOKENS.font.sans,
   },
   avatar: {
     width: 30,

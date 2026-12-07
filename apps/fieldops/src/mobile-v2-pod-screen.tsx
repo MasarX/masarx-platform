@@ -32,7 +32,8 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import Svg, { Path } from "react-native-svg";
 
-import { formatFieldOpsList, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { ContactlessPodQR } from "./components/ContactlessPodQR";
+import { formatFieldOpsList, formatFieldOpsTemplate, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import {
@@ -146,6 +147,21 @@ export interface MobileV2PodFailSubmitContext {
   readonly artifactIds: ReadonlyArray<string>;
 }
 
+export interface MobileV2PodContactlessSigningProps {
+  /** True only when the server availability contract confirmed this delivery is eligible. */
+  readonly available: boolean;
+  /** Active minted signing URL for this delivery, or null before minting / after expiry. */
+  readonly signingUrl: string | null;
+  /** True once the server confirms the customer's signature was submitted. */
+  readonly received: boolean;
+  /** True while minting or opening the share sheet. */
+  readonly pending?: boolean;
+  /** Safe translated error copy (never raw server codes or signing tokens). */
+  readonly error?: string | null;
+  readonly onShowQr: () => void;
+  readonly onShareLink: () => void;
+}
+
 // ---------------------------------------------------------------------------
 // Component contract
 // ---------------------------------------------------------------------------
@@ -181,6 +197,8 @@ export interface MobileV2PodScreenProps {
    * the same check the server makes (#996). Defaults to `delivery`.
    */
   readonly stopKind?: string;
+  /** #985: contactless customer signing state and actions when this delivery is eligible. */
+  readonly contactlessSigning?: MobileV2PodContactlessSigningProps | null;
   /** When set, the fail-reason sheet renders inline at the bottom. */
   /**
    * When true the inline fail-reason flow renders. It is entered from the
@@ -266,11 +284,19 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
   // Steps are forward-only, so the choice also shows on the final step,
   // where a refused mode is chosen again after the list refreshes.
   const showHandover = safeIndex === 0 || isFinalStep;
+  const showContactlessSigning =
+    props.contactlessSigning?.available === true &&
+    (activeStep === "sig" || (isFinalStep && !steps.includes("sig")));
   const stepTitle = strings.pod[POD_STEP_TITLE_KEY[activeStep]];
-  const stepSubtitle = strings.pod.stepOf
-    .replace("{step}", () => formatMobileV2Number(safeIndex + 1, props.locale))
-    .replace("{count}", () => formatMobileV2Number(stepCount, props.locale))
-    .replace("{customer}", () => customer);
+  const stepSubtitle = formatFieldOpsTemplate(
+    strings.pod.stepOf,
+    {
+      step: formatMobileV2Number(safeIndex + 1, props.locale),
+      count: formatMobileV2Number(stepCount, props.locale),
+      customer,
+    },
+    props.locale,
+  );
 
   // Fail-flow state (preserved from the prior screen contract).
   const [hasPhoto, setHasPhoto] = React.useState(false);
@@ -670,6 +696,14 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
             onCancelCameraCapture={() => setCameraCapture(null)}
             onCaptureSignatureArtifact={captureSignatureArtifact}
           />
+          {showContactlessSigning && props.contactlessSigning != null ? (
+            <PodContactlessSigningCard
+              theme={theme}
+              strings={strings}
+              signing={props.contactlessSigning}
+              submitting={props.submitting === true}
+            />
+          ) : null}
         </View>
 
         {/* Fail sheet (inline at bottom of scroll) — preserved fail flow. */}
@@ -992,6 +1026,118 @@ function PodHandoverCard(props: {
   );
 }
 
+// #985: contactless customer signing card shown on eligible deliveries.
+function PodContactlessSigningCard(props: {
+  readonly theme: MobileV2Theme;
+  readonly strings: FieldOpsStrings;
+  readonly signing: MobileV2PodContactlessSigningProps;
+  readonly submitting: boolean;
+}): React.ReactElement {
+  const t = props.theme;
+  const copy = props.strings.customerSigning;
+  const { signing } = props;
+  const busy = signing.pending === true || props.submitting;
+  const hasSigningUrl = typeof signing.signingUrl === "string" && signing.signingUrl.trim() !== "";
+
+  return (
+    <FxCard theme={t} testID="mobile-customer-signing-card">
+      <FxCol gap={MOBILE_V2_SPACING.lg}>
+        <FxSectionHead theme={t} label={copy.sectionTitle} />
+        {signing.received ? (
+          <FxRow gap={MOBILE_V2_SPACING.md} align="center">
+            <FxIcon name="check" size={18} color={t.success} />
+            <StatusText
+              testID="mobile-customer-signing-received"
+              politeness="polite"
+              style={{
+                flex: 1,
+                color: t.success,
+                fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+                fontFamily: MOBILE_V2_FONT_SANS,
+                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+              }}
+            >
+              {copy.received}
+            </StatusText>
+          </FxRow>
+        ) : (
+          <FxCol gap={MOBILE_V2_SPACING.lg}>
+            <Text
+              style={{
+                color: t.muted,
+                fontSize: MOBILE_V2_TYPE_SIZES.caption,
+                fontFamily: MOBILE_V2_FONT_SANS,
+              }}
+            >
+              {hasSigningUrl ? copy.qrReadyHint : copy.hint}
+            </Text>
+            {hasSigningUrl && signing.signingUrl !== null ? (
+              <View
+                style={{
+                  alignItems: "center",
+                  padding: MOBILE_V2_SPACING.lg,
+                  borderRadius: MOBILE_V2_RADII.card,
+                  borderWidth: 1,
+                  borderColor: t.border,
+                  backgroundColor: t.surface,
+                }}
+              >
+                <ContactlessPodQR
+                  signingUrl={signing.signingUrl}
+                  accessibilityLabel={copy.qrLabel}
+                  testID="mobile-customer-signing-qr"
+                />
+              </View>
+            ) : (
+              <FxButton
+                theme={t}
+                variant="outline-accent"
+                full
+                size="md"
+                icon="qr"
+                testID="mobile-show-customer-signing-qr"
+                disabled={busy}
+                onPress={signing.onShowQr}
+              >
+                {copy.showQr}
+              </FxButton>
+            )}
+            <FxButton
+              theme={t}
+              variant="ghost"
+              full
+              size="md"
+              icon="share"
+              testID="mobile-share-customer-signing-link"
+              disabled={busy}
+              onPress={signing.onShareLink}
+            >
+              {copy.shareLink}
+            </FxButton>
+            {signing.pending === true ? (
+              <PodBusyIndicator theme={t} label={copy.preparing} />
+            ) : null}
+            {typeof signing.error === "string" && signing.error.trim() !== "" ? (
+              <StatusText
+                testID="mobile-customer-signing-error"
+                politeness="assertive"
+                style={{
+                  color: t.danger,
+                  fontSize: MOBILE_V2_TYPE_SIZES.body,
+                  fontFamily: MOBILE_V2_FONT_SANS,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                }}
+              >
+                {signing.error}
+              </StatusText>
+            ) : null}
+          </FxCol>
+        )}
+      </FxCol>
+    </FxCard>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Step bodies — faithful ports of PodScan / PodPhoto / PodSig / PodOtp /
 // PodId / PodCod from design flow-pod.jsx.
@@ -1218,9 +1364,11 @@ function PodScanBody(props: {
               <Pressable
                 key={parcel.code}
                 accessibilityRole="button"
-                accessibilityLabel={pod.parcelA11y
-                  .replace("{index}", () => formatMobileV2Number(index + 1, props.locale))
-                  .replace("{code}", () => parcel.code)}
+                accessibilityLabel={formatFieldOpsTemplate(
+                  pod.parcelA11y,
+                  { index: formatMobileV2Number(index + 1, props.locale), code: parcel.code },
+                  props.locale,
+                )}
                 onPress={() => props.onToggleScanCode(parcel.code)}
                 style={{
                   borderWidth: 1,
@@ -1555,7 +1703,7 @@ function PodSigBody(props: {
       </FxCard>
       <FxRow justify="space-between">
         <FxChip theme={t} dense>
-          {props.strings.pod.recipientChip.replace("{name}", () => props.customer)}
+          {formatFieldOpsTemplate(props.strings.pod.recipientChip, { name: props.customer }, props.strings.listFormat.locale)}
         </FxChip>
         <FxButton theme={t} variant="ghost" size="sm" icon="x" onPress={clear} disabled={props.busy}>
           {props.strings.pod.clear}

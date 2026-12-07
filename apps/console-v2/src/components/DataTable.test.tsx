@@ -460,6 +460,39 @@ describe('DataTable', () => {
     await user.click(screen.getByRole('button', { name: 'Link shipment' }));
     expect(await screen.findByRole('button', { name: 'Open shp_123' })).toBeInTheDocument();
   });
+
+  it('reconciles added and removed columns when the column schema key changes', async () => {
+    const user = userEvent.setup();
+    function SchemaHarness() {
+      const [showCod, setShowCod] = useState(false);
+      const columns: Array<DataTableColumn<Row>> = showCod
+        ? [
+            { key: 'awb', label: 'AWB', mono: true },
+            { key: 'cod_amount', label: 'COD', type: 'number', align: 'right' },
+          ]
+        : [
+            { key: 'awb', label: 'AWB', mono: true },
+            { key: 'status', label: 'Status', type: 'select' },
+          ];
+      return (
+        <>
+          <button type="button" onClick={() => setShowCod((prev) => !prev)}>
+            Swap schema
+          </button>
+          <DataTable<Row> columns={columns} rows={ROWS.slice(0, 1)} />
+        </>
+      );
+    }
+
+    renderWithProviders(<SchemaHarness />);
+
+    expect(screen.getByText('Status')).toBeInTheDocument();
+    expect(screen.queryByText('COD')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Swap schema' }));
+    expect(await screen.findByText('COD')).toBeInTheDocument();
+    expect(screen.queryByText('Status')).not.toBeInTheDocument();
+  });
 });
 
 // Probe internal helper interaction surface area: Helper for `within` import

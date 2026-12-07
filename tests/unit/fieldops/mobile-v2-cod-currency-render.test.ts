@@ -107,7 +107,8 @@ test.each([
   expect(screen.getByText(stopRecovery)).toBeTruthy();
   expect(screen.getAllByText(amount)).toHaveLength(2);
   const strings = getStrings(resolveLocaleCode(locale));
-  expect(screen.getByRole("button", { name: `${strings.stop.codCollection}, ${strings.home.counter_done}` })).toBeTruthy();
+  expect(screen.getByLabelText(`${strings.stop.codCollection}, ${strings.home.counter_done}`)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: `${strings.stop.codCollection}, ${strings.home.counter_done}` })).toBeNull();
   expect(screen.queryByText(/^Collect (?:COD )?42/)).toBeNull();
   expect(screen.queryByText(/SAR|﷼/)).toBeNull();
 });
@@ -162,7 +163,7 @@ test.each(localeCases)("Route shows the resolved currency and unrecorded recover
   expect(screen.getByText(unrecordedLabel)).toBeTruthy();
   expect(screen.getByText(recovery)).toBeTruthy();
   expect(screen.getByText(amount)).toBeTruthy();
-  expect(screen.queryByText(/﷼/)).toBeNull();
+  expect(screen.queryByText(/SAR|﷼/)).toBeNull();
 
   route.rerender(React.createElement(MobileV2RouteScreen, { ...props, density: "compact" }));
   expect(screen.getByText(`${unrecordedLabel} · ${recovery}`)).toBeTruthy();
@@ -180,7 +181,7 @@ test.each(localeCases)("Today excludes unrecorded COD from totals and shows the 
     ? "التوقفات التي لم تُسجَّل عملتها مستبعدة من الإجماليات."
     : "Stops with unrecorded currency are excluded from totals.")).toBeTruthy();
   expect(screen.getByText(amount)).toBeTruthy();
-  expect(screen.queryByText(/﷼|112\.5|١١٢٫٥/)).toBeNull();
+  expect(screen.queryByText(/SAR|﷼|112\.5|١١٢٫٥/)).toBeNull();
 
   today.rerender(React.createElement(MobileV2TodayScreen, {
     theme, locale, blockers: [], ...projectMobileV2TodaySummary([unrecorded]),
@@ -199,7 +200,7 @@ test.each(localeCases)("Map shows the active stop's resolved currency or unrecor
   const unrecordedLabel = `${unrecordedAmount} · ${status}`;
   expect(screen.getByText(unrecordedLabel)).toBeTruthy();
   expect(screen.getByText(recovery)).toBeTruthy();
-  expect(screen.queryByText(/﷼/)).toBeNull();
+  expect(screen.queryByText(/SAR|﷼/)).toBeNull();
 
   tree.rerender(React.createElement(MobileV2MapScreen, {
     ...base, active: { ...recorded, etaMin: 0, distanceKm: 0 },
@@ -218,13 +219,13 @@ test.each(localeCases)("COD ledger excludes an unrecorded collection from handov
   ]);
   const onHandOver = jest.fn();
   render(React.createElement(MobileV2CodLedgerScreen, {
-    theme, locale, stops, collected: 0, expected: 70, currency: "BHD", onHandOver,
+    theme, locale, timeZone: null, stops, collected: 0, expected: 70, currency: "BHD", onHandOver,
   }));
   expect(screen.getByText(status)).toBeTruthy();
   expect(screen.getByText(amount)).toBeTruthy();
   const handOver = getStrings(resolveLocaleCode(locale)).codLedgerCard.handOverLabel;
   expect(screen.getByRole("button", { name: handOver }).getAttribute("aria-disabled")).toBe("true");
-  expect(screen.queryByText(/﷼/)).toBeNull();
+  expect(screen.queryByText(/SAR|﷼/)).toBeNull();
 });
 
 test.each([
@@ -296,7 +297,7 @@ test.each([
   const stops = [{ ...unrecorded, amount: unrecorded.cod, currency: null, state: "paid" as const }];
   expect(projectMobileV2CodLedgerTotals(stops, null)).toEqual([]);
   render(React.createElement(MobileV2CodLedgerScreen, {
-    theme, locale, stops, collected: 0, expected: 0, currency: null, hasUnrecordedCash: true, onHandOver: jest.fn(),
+    theme, locale, timeZone: null, stops, collected: 0, expected: 0, currency: null, hasUnrecordedCash: true, onHandOver: jest.fn(),
   }));
   expect(screen.getByText(status)).toBeTruthy();
   expect(screen.getByText((value) => value.includes(recovery))).toBeTruthy();
@@ -320,5 +321,5 @@ test.each(localeCases)("Tasks use the app language for unrecorded COD and resolv
   const label = locale.startsWith("ar") ? amount + " دفع عند الاستلام" : amount + " COD";
   expect(screen.getByText(`${unrecordedAmount} · ${status}`)).toBeTruthy();
   expect(screen.getByText(label)).toBeTruthy();
-  expect(screen.queryByText(/﷼/)).toBeNull();
+  expect(screen.queryByText(/SAR|﷼/)).toBeNull();
 });

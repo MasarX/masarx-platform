@@ -4,11 +4,11 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { parse } = require('yaml');
 const { browserSuites, appSpeedConfig, listPlaywrightReport } = require('./tasks.cjs');
 const { shardFiles } = require('./pgtap.cjs');
-const { integrationInventory, exceptionFile } = require('./integration.cjs');
+const { integrationInventory, exceptionFile, hostedQaShard, hostedQaScripts } = require('./integration.cjs');
 const { rollbackFiles } = require('./rollback.cjs');
+const { assertRunContext, fileEvidence } = require('./ui-jest-coverage.cjs');
 
 const policyPath = 'config/ci/test-suite-quarantine.json';
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -72,6 +72,7 @@ function checkUiShards(inventory, shards) {
     }
   }
   assert.equal(remaining.size, 0, 'Unassigned Ui Jest files: ' + [...remaining].map(file => path.relative(process.cwd(), file)).join(', '));
+  return shards;
 }
 
 function selfCheck() {
@@ -97,6 +98,7 @@ function selfCheck() {
 }
 
 function workflow(name) {
+  const { parse } = require('yaml');
   return parse(fs.readFileSync('.github/workflows/' + name + '.yml', 'utf8'));
 }
 
@@ -130,11 +132,22 @@ function addFiles(covered, paths) {
   return files;
 }
 
+function hostedQaCoverage(ci, scripts) {
+  const job = 'database-pgtap';
+  ciStep(ci, job, 'node scripts/ci-hosted/backend.cjs', 'ci-gate');
+  assert(ci.jobs[job].strategy?.matrix?.shard?.includes(hostedQaShard), 'CI matrix omits the Edge smoke and QA cases shard');
+  return Object.entries(hostedQaScripts).map(([name, file]) => {
+    assert.equal(scripts[name], `node ${file}`, 'Incorrect hosted Edge smoke or QA cases entry point: ' + name);
+    return 'package.json#' + name;
+  });
+}
+
 function ciCoverage(files, quarantine) {
   const ci = workflow('public-ci');
   const deploy = workflow('deploy');
   const covered = new Set();
   let uiFiles;
+  let uiShards;
   const step = (job, command) => ciStep(ci, job, command, 'ci-gate');
   const addScripts = (manifest, scripts) => scripts.forEach(name => covered.add(manifest + '#' + name));
 
@@ -149,7 +162,8 @@ function ciCoverage(files, quarantine) {
     const coveredFiles = addFiles(covered, inventory);
     if (kind === 'ui') {
       const shards = ci.jobs[job].strategy.matrix.shard;
-      checkUiShards(inventory, shards.map(index => listJest('--shard=' + index + '/' + shards.length)));
+      uiShards = checkUiShards(inventory, shards.map(index => listJest('--shard=' + index + '/' + shards.length)))
+        .map(files => fileEvidence(files.map(file => path.relative(process.cwd(), file).split(path.sep).join('/'))));
       uiFiles = coveredFiles.sort();
     }
     covered.add('config/tooling/' + config);
@@ -191,6 +205,16 @@ function ciCoverage(files, quarantine) {
     covered.add(config);
   }
   const signedInBrowser = workflow('signed-in-browser');
+  const inviteConfig = 'playwright.tenant-invite.config.ts';
+  const inviteScript = 'test:e2e:tenant-invite';
+  const invite = ciStep(signedInBrowser, 'fieldops', `npm run ${inviteScript} 2>&1 |`);
+  assert.equal(readJson('package.json').scripts[inviteScript], `playwright test -c ${inviteConfig} --project console`);
+  addFiles(covered, playwrightFiles(inviteConfig, {
+    ...sweepEnv, ...signedInBrowser.env, ...signedInBrowser.jobs.fieldops.env, ...invite.env,
+  }));
+  covered.add(inviteConfig);
+  addScripts('package.json', [inviteScript]);
+
   const portalConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
   const portalJourney = ciStep(signedInBrowser, 'fieldops',
     'node node_modules/@playwright/test/cli.js test -c ' + portalConfig + ' 2>&1 |');
@@ -212,13 +236,18 @@ function ciCoverage(files, quarantine) {
       ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir(), ENV_FILE: os.devNull, ENV_FILE_APPEND: '0',
     }));
   }
-  const portalDetailConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
-  const portalDetail = ciStep(signedInBrowser, 'fieldops',
-    `node node_modules/@playwright/test/cli.js test -c ${portalDetailConfig} --output="$RUNNER_TEMP/portal-shipment-detail-results" 2>&1 |`);
   const { origin, ports } = require('./preview-sweep-fixture.cjs');
-  addFiles(covered, playwrightFiles(portalDetailConfig, {
-    ...sweepEnv, ...portalDetail.env, SUPABASE_URL: origin(ports.fixture), SUPABASE_ANON_KEY: 'fixture',
-  }));
+  for (const [output, mode] of [
+    ['portal-shipment-detail-results', 'SWEEP_PORTAL_DETAIL'],
+    ['console-label-print-results', 'SWEEP_CONSOLE_LABEL_PRINT'],
+  ]) {
+    const journey = ciStep(signedInBrowser, 'fieldops',
+      `node node_modules/@playwright/test/cli.js test -c ${portalConfig} --output="$RUNNER_TEMP/${output}" 2>&1 |`);
+    if (journey.env?.[mode] !== '1') throw new Error('Signed-in browser step must select ' + mode);
+    addFiles(covered, playwrightFiles(portalConfig, {
+      ...sweepEnv, ...journey.env, SUPABASE_URL: origin(ports.fixture), SUPABASE_ANON_KEY: 'fixture',
+    }));
+  }
   const consoleLive = 'scripts/ci-hosted/playwright.console-live.config.cjs';
   const consoleReadiness = ciStep(signedInBrowser, 'fieldops',
     'node node_modules/@playwright/test/cli.js test -c ' + consoleLive);
@@ -257,6 +286,7 @@ function ciCoverage(files, quarantine) {
   const shards = ci.jobs['database-pgtap'].strategy.matrix.shard;
   for (const shard of shards) addFiles(covered, shardFiles(fs.readdirSync(tapDir), shard + '/' + shards.length).map(file => path.join(tapDir, file)));
   addScripts('package.json', ['test:pgtap', 'test:pgtap:local']);
+  for (const entry of hostedQaCoverage(ci, readJson('package.json').scripts)) covered.add(entry);
 
   const databaseResult = ciStep(ci, 'ci-gate', 'node scripts/ci-hosted/database-result.cjs');
   if (databaseResult.env?.HOSTED_INTEGRATION_REQUIRED !== 'true') {
@@ -292,29 +322,39 @@ function ciCoverage(files, quarantine) {
       for (const file of testFiles) covered.add(file);
     }
   }
-  return { covered, consoleV2Files, uiFiles };
+  return { covered, consoleV2Files, uiFiles, uiShards };
 }
 
-try {
+function main() {
   selfCheck();
+  const publishUiInventory = process.env.UI_REQUESTED === 'true';
+  const { GITHUB_RUN_ID: run, GITHUB_SHA: sha, GITHUB_OUTPUT: output } = process.env;
+  if (publishUiInventory) assertRunContext(run, sha);
   const files = tracked();
   const discovered = inventory(files);
   const quarantine = readJson(policyPath);
-  const { covered, consoleV2Files, uiFiles } = ciCoverage(files, quarantine);
+  const { covered, consoleV2Files, uiFiles, uiShards } = ciCoverage(files, quarantine);
   const errors = coverageErrors(discovered, covered, quarantine, new Date().toISOString().slice(0, 10));
   if (errors.length) throw new Error(errors.join('\n'));
-  if (process.env.UI_REQUESTED === 'true') {
-    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-    if (sha !== process.env.GITHUB_SHA) throw new Error('Invalid Ui Jest inventory checkout');
+  if (publishUiInventory) {
+    const checkout = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    if (checkout !== sha) throw new Error('Invalid Ui Jest inventory checkout');
     fs.mkdirSync('ci-reports', { recursive: true });
     fs.writeFileSync('ci-reports/ui-inventory.json', JSON.stringify({ sha, files: uiFiles }));
+    if (output) fs.appendFileSync(output, `ui_inventory=${JSON.stringify({ run, sha, shards: uiShards })}\n`);
   }
   console.log('::group::Console V2 Vitest files covered by the ui job');
   console.log(consoleV2Files.join('\n'));
   console.log('::endgroup::');
   console.log(discovered.length + ' test files and entry points accounted for (' + covered.size + ' covered by CI).');
-} catch (error) {
-  // Runner subprocess output can include internal paths or configuration. Report the command and exit code only.
-  console.error(error.cmd ? 'Test collection failed (exit ' + error.status + '): ' + path.basename(error.cmd.split(' ')[0]) : error.message);
-  process.exitCode = 1;
 }
+
+if (require.main === module) {
+  try { main(); } catch (error) {
+    // Runner subprocess output can include internal paths or configuration. Report the command and exit code only.
+    console.error(error.cmd ? 'Test collection failed (exit ' + error.status + '): ' + path.basename(error.cmd.split(' ')[0]) : error.message);
+    process.exitCode = 1;
+  }
+}
+
+module.exports = { hostedQaCoverage, coverageErrors };

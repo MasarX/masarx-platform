@@ -76,7 +76,7 @@ export interface MobileV2InboxScreenProps {
   /** Display language for notification ages and chat times; English when omitted. */
   readonly locale?: string;
   /** Organization time zone (`me.timezone`) for chat times and for dates from 7 days on; UTC when null. */
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -128,7 +128,7 @@ function NotificationRow(props: {
   readonly notif: MobileV2InboxNotification;
   readonly locale?: string;
   /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly onPress?: () => void;
 }): React.ReactElement {
   const { theme: t, notif } = props;
@@ -218,7 +218,7 @@ function ChatThread(props: {
   readonly quickReplies: ReadonlyArray<MobileV2InboxChatQuickReply>;
   readonly onSelectQuickReply?: (id: string) => void;
   readonly locale: string | undefined;
-  readonly timeZone: string | null | undefined;
+  readonly timeZone: string | null;
 }): React.ReactElement {
   const { theme: t, chat, online, quickReplies } = props;
   return (

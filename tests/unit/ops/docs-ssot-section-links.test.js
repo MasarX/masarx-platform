@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { lintDocEntry } = require('../../../scripts/tooling/docs-ssot-lint');
+const { lintDocEntry, runLint } = require('../../../scripts/tooling/docs-ssot-lint');
 
 test('checks same-file and cross-file Markdown section links', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-sections-'));
@@ -40,5 +40,38 @@ test('checks same-file and cross-file Markdown section links', () => {
     ]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('rejects local documentation links outside the checkout', () => {
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-checkout-'));
+  try {
+    const root = path.join(fixture, 'repo');
+    const sibling = path.join(fixture, 'repo-sibling');
+    const sourcePath = 'docs/source.md';
+    const configPath = 'registry.json';
+    fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+    fs.mkdirSync(path.join(root, '..notes'));
+    fs.mkdirSync(sibling);
+    fs.writeFileSync(path.join(root, '..notes', 'guide.md'), '# Guide\n');
+    fs.writeFileSync(path.join(sibling, 'guide.md'), '# Guide\n');
+    fs.symlinkSync(sibling, path.join(root, 'external'), 'junction');
+    fs.writeFileSync(path.join(root, configPath), JSON.stringify({
+      docs: [{ path: sourcePath, checkLinks: true }],
+    }));
+    fs.writeFileSync(path.join(root, sourcePath), [
+      '[Sibling](../../repo-sibling/guide.md)',
+      '[Symlink section](../external/guide#guide)',
+      '[Symlink line](../external/guide.md#L1)',
+      '[Parent directory within the checkout](../..notes/guide.md#guide)',
+    ].join('\n'));
+
+    expect(runLint({ rootDir: root, configPath }).issues).toEqual([
+      'docs/source.md: local_link_outside_repo "../../repo-sibling/guide.md"',
+      'docs/source.md: local_link_outside_repo "../external/guide#guide"',
+      'docs/source.md: local_link_outside_repo "../external/guide.md#L1"',
+    ]);
+  } finally {
+    fs.rmSync(fixture, { recursive: true, force: true });
   }
 });

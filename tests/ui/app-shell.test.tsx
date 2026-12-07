@@ -1,10 +1,19 @@
 import { render, screen } from "@testing-library/react";
 import { AppShell } from "../../packages/ui/src/app-shell";
+import { focusRingClasses } from "../../packages/ui/src/form-classes";
 import { UiNavigationProvider } from "../../packages/ui/src/ui-navigation-context";
 
+const FOCUS_RING_TOKENS = focusRingClasses.split(/\s+/);
+
+let mockPathname = "/resources/shipments";
+
 jest.mock("next/navigation", () => ({
-  usePathname: () => "/resources/shipments",
+  usePathname: () => mockPathname,
 }));
+
+afterEach(() => {
+  mockPathname = "/resources/shipments";
+});
 
 test("app shell exposes a skip-to-content link", () => {
   render(
@@ -15,6 +24,7 @@ test("app shell exposes a skip-to-content link", () => {
 
   const skipLink = screen.getByText("Skip to content");
   expect(skipLink).toHaveAttribute("href", "#main-content");
+  expect(skipLink).toHaveClass("sr-only", "focus:not-sr-only", "focus:z-50");
 });
 
 test("app shell anchors the main content target", () => {
@@ -117,4 +127,90 @@ test("app shell shows breadcrumbs when base path is unsafe", () => {
     screen.getByRole("navigation", { name: "Breadcrumb" })
   ).toHaveTextContent("Operations");
   expect(screen.getByText("Shipments")).toBeInTheDocument();
+});
+
+test("app shell breadcrumbs mark the active item as current page with dir=auto", () => {
+  render(
+    <UiNavigationProvider
+      basePath=""
+      sections={[
+        {
+          id: "ops",
+          label: "Operations",
+          items: [
+            {
+              id: "shipments",
+              label: "Shipments",
+              href: "/resources/shipments",
+            },
+          ],
+        },
+      ]}
+    >
+      <AppShell appName="Console">
+        <div>Child content</div>
+      </AppShell>
+    </UiNavigationProvider>
+  );
+
+  const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
+  expect(nav).toHaveAttribute("data-testid", "app-shell-breadcrumbs");
+  expect(screen.getByText("Operations")).toHaveAttribute("dir", "auto");
+  const current = screen.getByText("Shipments");
+  expect(current).toHaveAttribute("aria-current", "page");
+  expect(current).toHaveAttribute("dir", "auto");
+});
+
+test("app shell breadcrumbs resolve nested trails, format UUID tail segments, and guard malformed segments", () => {
+  mockPathname =
+    "/resources/shipments/active/550e8400-e29b-41d4-a716-446655440000/%E0%A4%A";
+
+  render(
+    <UiNavigationProvider
+      basePath=""
+      sections={[
+        {
+          id: "ops",
+          label: "Operations",
+          items: [
+            {
+              id: "shipments",
+              label: "Shipments",
+              href: "/resources/shipments",
+              items: [
+                {
+                  id: "active",
+                  label: "Active",
+                  href: "/resources/shipments/active",
+                },
+              ],
+            },
+          ],
+        },
+      ]}
+    >
+      <AppShell appName="Console">
+        <div>Child content</div>
+      </AppShell>
+    </UiNavigationProvider>
+  );
+
+  const shipmentsLink = screen.getByRole("link", { name: "Shipments" });
+  expect(shipmentsLink).toHaveAttribute("href", "/resources/shipments");
+  expect(shipmentsLink).toHaveClass(...FOCUS_RING_TOKENS);
+
+  const activeLink = screen.getByRole("link", { name: "Active" });
+  expect(activeLink).toHaveAttribute("href", "/resources/shipments/active");
+  expect(activeLink).toHaveClass(...FOCUS_RING_TOKENS);
+
+  const refLink = screen.getByRole("link", { name: "REF-550E0000" });
+  expect(refLink).toHaveAttribute(
+    "href",
+    "/resources/shipments/active/550e8400-e29b-41d4-a716-446655440000"
+  );
+  expect(refLink).toHaveAttribute("dir", "auto");
+
+  const current = screen.getByText("%E0%A4%A");
+  expect(current).toHaveAttribute("aria-current", "page");
+  expect(current).toHaveAttribute("dir", "auto");
 });

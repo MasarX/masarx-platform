@@ -79,7 +79,8 @@ beforeAll(() => {
     SafeAreaProvider: ({ children }: React.PropsWithChildren) => children,
   }));
   jest.doMock("../../../apps/fieldops/src/mobile-background-location", () => ({
-    stopBackgroundLocationTracking: jest.fn(),
+    stopBackgroundLocationTracking: jest.fn().mockResolvedValue(undefined),
+    syncBackgroundLocationTracking: jest.fn().mockResolvedValue({ running: false, reason: "disabled_by_policy_or_device" }),
   }));
   jest.doMock("../../../apps/fieldops/src/mobile-crash-reporting", () => ({
     setMobileCrashReportingUser: jest.fn(),
@@ -204,6 +205,7 @@ async function openMore(
   const rpc = jest.fn(async (name: string) =>
     name === "resolve_mobile_attestation_policy" ? { data: [], error: null } : { data: null, error: null });
   const view = render(React.createElement(MobileV2NativeShell, {
+    timeZone: null,
     supabase: { rpc, schema: () => ({ rpc: apiRpc }) } as unknown as React.ComponentProps<typeof MobileV2NativeShell>["supabase"],
     activeRole,
     deviceId: DEVICE,

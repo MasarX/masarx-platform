@@ -7,6 +7,7 @@
 // "<Day> <HH>:00 · NN% saturation". Day labels render on the left axis,
 // hour labels on the top axis. Optional gradient legend renders below.
 import { useMemo, type CSSProperties } from 'react';
+import { fill, useT } from '@/lib/i18n';
 
 export interface HeatmapCell {
   /** 0 = Monday … 6 = Sunday. */
@@ -26,7 +27,7 @@ export interface CoverageHeatmapProps {
   cellSize?: number;
 }
 
-const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const DAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 const HOUR_AXIS_PADDING_TOP = 18;
 const DAY_AXIS_PADDING_LEFT = 32;
 
@@ -41,6 +42,11 @@ export function CoverageHeatmap({
   className,
   cellSize = 18,
 }: CoverageHeatmapProps) {
+  const t = useT();
+  const dayLabels = useMemo(
+    () => DAY_KEYS.map((key) => t(`componentsRemaining.weekdays.${key}`)),
+    [t],
+  );
   const intensityMap = useMemo(() => {
     const m = new Map<string, number>();
     for (const c of cells) {
@@ -61,7 +67,7 @@ export function CoverageHeatmap({
         viewBox={`0 0 ${gridWidth} ${gridHeight}`}
         preserveAspectRatio="xMidYMid meet"
         role="grid"
-        aria-label="Coverage by day and hour"
+        aria-label={t('componentsRemaining.coverageHeatmap.gridLabel')}
         aria-rowcount={7}
         aria-colcount={24}
       >
@@ -81,23 +87,29 @@ export function CoverageHeatmap({
         )}
 
         {/* Day axis */}
-        {DAY_LABELS.map((label, d) => (
+        {DAY_KEYS.map((key, d) => (
           <text
-            key={label}
+            key={key}
             x={DAY_AXIS_PADDING_LEFT - 6}
             y={HOUR_AXIS_PADDING_TOP + d * cellSize + cellSize / 2 + 3}
             className="primitive-heat__axis"
             textAnchor="end"
           >
-            {label}
+            {dayLabels[d]}
           </text>
         ))}
 
         {/* Cells */}
-        {DAY_LABELS.map((label, d) =>
+        {DAY_KEYS.map((_, d) =>
           Array.from({ length: 24 }, (_, h) => {
             const intensity = intensityMap.get(`${d}:${h}`) ?? 0;
             const pct = Math.round(intensity * 100);
+            const hour = String(h).padStart(2, '0');
+            const cellLabel = fill(t('componentsRemaining.coverageHeatmap.cellLabel'), {
+              day: dayLabels[d]!,
+              hour,
+              pct,
+            });
             const x = DAY_AXIS_PADDING_LEFT + h * cellSize;
             const y = HOUR_AXIS_PADDING_TOP + d * cellSize;
             const cellStyle: CSSProperties = {
@@ -116,7 +128,7 @@ export function CoverageHeatmap({
                 className="primitive-heat__cell"
                 role="gridcell"
                 tabIndex={d === 0 && h === 0 ? 0 : -1}
-                aria-label={`${label} ${String(h).padStart(2, '0')}:00 · ${pct}% saturation`}
+                aria-label={cellLabel}
                 onClick={() => onCellClick?.(d, h)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
@@ -126,9 +138,7 @@ export function CoverageHeatmap({
                 }}
                 style={cellStyle}
               >
-                <title>
-                  {label} {String(h).padStart(2, '0')}:00 · {pct}% saturation
-                </title>
+                <title>{cellLabel}</title>
               </rect>
             );
           }),

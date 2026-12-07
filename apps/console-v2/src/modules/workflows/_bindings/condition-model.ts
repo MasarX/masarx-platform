@@ -12,6 +12,7 @@
 //   - JSONLogic eval contract (safe_jsonlogic_apply_v1)
 
 import { getLookups } from '@/lib/api';
+import { englishT, fill, type Translate } from '@/lib/i18n-catalog';
 
 export type FieldType = 'string' | 'number' | 'boolean' | 'unknown';
 
@@ -150,38 +151,55 @@ export interface ValidationIssue {
   severity: 'error' | 'warn';
 }
 
-export function validate(node: ConditionNode, path: number[] = [], depth = 0): ValidationIssue[] {
+export function validate(
+  node: ConditionNode,
+  path: number[] = [],
+  depth = 0,
+  t: Translate = englishT,
+): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   if (depth > MAX_DEPTH) {
-    issues.push({ path, message: `Nesting too deep (max ${MAX_DEPTH}).`, severity: 'error' });
+    issues.push({
+      path,
+      message: fill(t('consoleFinal.conditionModel.nestingTooDeep'), { maxDepth: MAX_DEPTH }),
+      severity: 'error',
+    });
     return issues;
   }
   if (node.kind === 'leaf') {
     if (!node.field.trim()) {
-      issues.push({ path, message: 'Field is required.', severity: 'error' });
+      issues.push({ path, message: t('consoleFinal.conditionModel.fieldRequired'), severity: 'error' });
     }
     if (!NULLARY_OPS.includes(node.op) && !node.value.trim()) {
-      issues.push({ path, message: 'Value is empty.', severity: 'warn' });
+      issues.push({ path, message: t('consoleFinal.conditionModel.valueEmpty'), severity: 'warn' });
     }
-    if ((node.op === 'gt' || node.op === 'gte' || node.op === 'lt' || node.op === 'lte') && node.value && Number.isNaN(Number(node.value))) {
-      issues.push({ path, message: 'Numeric value required.', severity: 'error' });
+    if (
+      (node.op === 'gt' || node.op === 'gte' || node.op === 'lt' || node.op === 'lte') &&
+      node.value &&
+      Number.isNaN(Number(node.value))
+    ) {
+      issues.push({
+        path,
+        message: t('consoleFinal.conditionModel.numericRequired'),
+        severity: 'error',
+      });
     }
     if (node.op === 'matches' && node.value) {
       try {
         new RegExp(node.value);
       } catch {
-        issues.push({ path, message: 'Invalid regex.', severity: 'error' });
+        issues.push({ path, message: t('consoleFinal.conditionModel.invalidRegex'), severity: 'error' });
       }
     }
     return issues;
   }
   if (node.combinator === 'not' && node.children.length !== 1) {
-    issues.push({ path, message: 'NOT must have exactly one child.', severity: 'error' });
+    issues.push({ path, message: t('consoleFinal.conditionModel.notSingleChild'), severity: 'error' });
   }
   if (node.children.length === 0) {
-    issues.push({ path, message: 'Empty group.', severity: 'warn' });
+    issues.push({ path, message: t('consoleFinal.conditionModel.emptyGroup'), severity: 'warn' });
   }
-  node.children.forEach((c, i) => issues.push(...validate(c, [...path, i], depth + 1)));
+  node.children.forEach((c, i) => issues.push(...validate(c, [...path, i], depth + 1, t)));
   return issues;
 }
 
@@ -317,11 +335,13 @@ export function toLegacyFlatIfPossible(node: ConditionNode): Record<string, unkn
 }
 
 /** Human-readable summary used in tables. */
-export function summarize(node: ConditionNode | null | undefined): string {
-  if (!node) return '— always —';
-  if (node.kind === 'leaf') return `${node.field} ${node.op}${NULLARY_OPS.includes(node.op) ? '' : ` ${node.value || ''}`}`;
-  if (node.children.length === 0) return '— always —';
+export function summarize(node: ConditionNode | null | undefined, t: Translate = englishT): string {
+  if (!node) return t('consoleFinal.conditionModel.always');
+  if (node.kind === 'leaf') {
+    return `${node.field} ${node.op}${NULLARY_OPS.includes(node.op) ? '' : ` ${node.value || ''}`}`;
+  }
+  if (node.children.length === 0) return t('consoleFinal.conditionModel.always');
   const join = node.combinator === 'or' ? ' OR ' : node.combinator === 'and' ? ' AND ' : 'NOT ';
-  if (node.combinator === 'not') return `NOT (${summarize(node.children[0]!)})`;
-  return node.children.map(summarize).join(join);
+  if (node.combinator === 'not') return `NOT (${summarize(node.children[0]!, t)})`;
+  return node.children.map((child) => summarize(child, t)).join(join);
 }

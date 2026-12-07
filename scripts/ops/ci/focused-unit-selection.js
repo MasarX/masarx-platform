@@ -53,7 +53,7 @@ const UNIT_TEST_SELECTION_RISK_PATTERNS = Object.freeze([
   /^\.node-version$/i,
   /^\.github\/actions\/setup-cloud-env\//i,
   /^\.github\/workflows\/reviewer-gate-pr\.ya?ml$/i,
-  /^config\/ci\/(?:deploy-surfaces|local-gate-unit-cohorts|test-impact-map)\.json$/i,
+  /^config\/ci\/(?:deploy-surfaces|local-gate-unit-cohorts)\.json$/i,
   /^scripts\/ops\/ci\/(?:deploy-surface-registry|focused-unit-selection|local-gate|nx-task-runner|pr-change-classify)\.js$/i,
 ]);
 const COHORT_REVIEWABLE_UNIT_RISK_PATTERNS = Object.freeze([

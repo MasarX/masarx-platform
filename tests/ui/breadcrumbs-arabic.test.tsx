@@ -1,13 +1,33 @@
 import * as React from "react";
 import { render, screen } from "@testing-library/react";
+import { AppShell } from "../../packages/ui/src/app-shell";
 import { Breadcrumbs } from "../../packages/ui/src/breadcrumbs";
+import { focusRingClasses } from "../../packages/ui/src/form-classes";
+import { UiNavigationProvider } from "../../packages/ui/src/ui-navigation-context";
 
 let mockLocale = "en";
 jest.mock("@masarx/config", () => ({ ...jest.requireActual("@masarx/config"), getPublicConfig: () => ({ locale: mockLocale }) }));
 jest.mock("next/navigation", () => ({ usePathname: () => "/ops/shipments/SHP-1001" }));
 
-const sections = [{ id: "ops", label: "Shipments", items: [{ id: "shipments", label: "Shipments", href: "/ops/shipments" }] }];
-const renderTrail = () => render(<Breadcrumbs appBasePath="" navigationSections={sections} />);
+const FOCUS_RING_TOKENS = focusRingClasses.split(/\s+/);
+
+const sectionsByLocale = {
+  en: [{ id: "ops", label: "Operations", items: [{ id: "shipments", label: "Shipments", href: "/ops/shipments" }] }],
+  ar: [{ id: "ops", label: "العمليات", items: [{ id: "shipments", label: "الشحنات", href: "/ops/shipments" }] }],
+};
+
+const renderTrail = (locale: "en" | "ar" = "en") =>
+  render(<Breadcrumbs appBasePath="" navigationSections={sectionsByLocale[locale]} />);
+
+const renderShellTrail = (locale: "en" | "ar" = "en") =>
+  render(
+    <UiNavigationProvider basePath="" sections={sectionsByLocale[locale]}>
+      <AppShell appName={locale === "ar" ? "لوحة التحكم" : "Console"}>
+        <div>Child content</div>
+      </AppShell>
+    </UiNavigationProvider>
+  );
+
 const separators = (nav: HTMLElement) => Array.from(nav.querySelectorAll('[aria-hidden="true"]'));
 const expectHiddenUnmirroredSlashes = (nav: HTMLElement) => {
   const slashes = Array.from(nav.querySelectorAll("li > span")).filter((span) => span.textContent?.trim() === "/");
@@ -23,20 +43,70 @@ describe("Breadcrumbs copy and direction", () => {
     mockLocale = "en";
   });
 
-  test("names the trail and its home link in Arabic, keeps the separator an unmirrored hidden slash and keeps record ids in their own direction", () => {
+  test("names the trail in Arabic, renders the section and ancestor link with focus ring, keeps unmirrored hidden slashes and preserves record id direction", () => {
     mockLocale = "ar";
-    renderTrail();
+    renderTrail("ar");
     const nav = screen.getByRole("navigation", { name: "مسار التنقل" });
-    expect(screen.getByRole("link", { name: "الرئيسية" })).toBeInTheDocument();
+    expect(nav).toHaveAttribute("data-testid", "app-shell-breadcrumbs");
+    expect(screen.getByText("العمليات")).toHaveAttribute("dir", "auto");
+    const ancestorLink = screen.getByRole("link", { name: "الشحنات" });
+    expect(ancestorLink).toHaveAttribute("href", "/ops/shipments");
+    expect(ancestorLink).toHaveAttribute("dir", "auto");
+    expect(ancestorLink).toHaveClass(...FOCUS_RING_TOKENS);
     expectHiddenUnmirroredSlashes(nav);
-    expect(screen.getByText("SHP-1001")).toHaveAttribute("dir", "auto");
+    const current = screen.getByText("SHP-1001");
+    expect(current).toHaveAttribute("aria-current", "page");
+    expect(current).toHaveAttribute("dir", "auto");
   });
 
-  test("keeps the English copy and separator unchanged", () => {
-    renderTrail();
+  test("keeps the English copy, ancestor link, and separator unchanged", () => {
+    renderTrail("en");
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(screen.getByRole("link", { name: "Home" })).toBeInTheDocument();
+    expect(screen.getByText("Operations")).toHaveAttribute("dir", "auto");
+    const ancestorLink = screen.getByRole("link", { name: "Shipments" });
+    expect(ancestorLink).toHaveAttribute("href", "/ops/shipments");
+    expect(ancestorLink).toHaveClass(...FOCUS_RING_TOKENS);
     expect(separators(nav).map((separator) => separator.textContent?.trim())).toEqual(["/", "/"]);
     expectHiddenUnmirroredSlashes(nav);
+    const current = screen.getByText("SHP-1001");
+    expect(current).toHaveAttribute("aria-current", "page");
+    expect(current).toHaveAttribute("dir", "auto");
+  });
+
+  test.each([
+    { locale: "ar" as const, navName: "مسار التنقل", sectionLabel: "العمليات", ancestorLabel: "الشحنات" },
+    { locale: "en" as const, navName: "Breadcrumb", sectionLabel: "Operations", ancestorLabel: "Shipments" },
+  ])("live AppShell renders the exact same shared Breadcrumbs component in $locale", ({ locale, navName, sectionLabel, ancestorLabel }) => {
+    mockLocale = locale;
+    const standalone = renderTrail(locale);
+    const standaloneHtml = standalone.getByRole("navigation", { name: navName }).innerHTML;
+    standalone.unmount();
+
+    renderShellTrail(locale);
+    const shellNav = screen.getByRole("navigation", { name: navName });
+    expect(shellNav).toHaveAttribute("data-testid", "app-shell-breadcrumbs");
+    expect(shellNav.innerHTML).toBe(standaloneHtml);
+    expect(screen.getByText(sectionLabel)).toHaveAttribute("dir", "auto");
+    expect(screen.getByRole("link", { name: ancestorLabel })).toHaveAttribute("href", "/ops/shipments");
+    expectHiddenUnmirroredSlashes(shellNav);
+    const current = screen.getByText("SHP-1001");
+    expect(current).toHaveAttribute("aria-current", "page");
+    expect(current).toHaveAttribute("dir", "auto");
+  });
+
+  test("supports custom className and testIdPrefix on standalone Breadcrumbs", () => {
+    render(
+      <Breadcrumbs
+        appBasePath=""
+        navigationSections={sectionsByLocale.en}
+        className="custom-trail"
+        testIdPrefix="console"
+      />
+    );
+    const nav = screen.getByTestId("console-breadcrumb");
+    expect(nav).toHaveClass("custom-trail");
+    expect(screen.getByTestId("console-breadcrumb-0")).toHaveTextContent("Operations");
+    expect(screen.getByTestId("console-breadcrumb-1")).toHaveTextContent("Shipments");
+    expect(screen.getByTestId("console-breadcrumb-2")).toHaveTextContent("SHP-1001");
   });
 });

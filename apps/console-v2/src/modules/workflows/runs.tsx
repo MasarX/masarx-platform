@@ -41,6 +41,7 @@ import {
   type DataTableBulkAction,
 } from '@/components/DataTable';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { pushToast } from '@/components/toastStore';
 import {
   useResourceList,
@@ -620,6 +621,8 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
     }
   }
 
+  const replayFromStepStable = useLatestCallback(replayFromStep);
+
   useEffect(() => {
     if (initialReplay) {
       // Cycle E (Workflows P2 #6) — autoplay delay reads from canonical
@@ -627,13 +630,13 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
       // delay) instead of falling back to a literal `400ms`.
       const delay = replayAnimation?.autoplay_delay_ms ?? 0;
       if (delay > 0) {
-        const entry = setTimeout(() => void replayFromStep(0), delay);
+        const entry = setTimeout(() => void replayFromStepStable(0), delay);
         return () => clearTimeout(entry);
       }
-      void replayFromStep(0);
+      void replayFromStepStable(0);
     }
     return undefined;
-  }, [initialReplay, replayAnimation]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [initialReplay, replayAnimation, replayFromStepStable]);
 
   // W56-D (closure) — Correlation breadcrumbs no longer fabricate FE-side
   // resource ids (`wbk_inbound_${...}` / `audit_${...}`). The canonical
@@ -2257,22 +2260,24 @@ export function RunsModule() {
     });
   }
 
+  const openRunDrawerStable = useLatestCallback(openRunDrawer);
+
   // Auto-open if focus query is present.
   // Cycle E2 (Workflows P2 #12) — `drawerOpenDelayMs` resolves through
   // canonical `ui_presentation_policy.workflow_drawer_open_delay_ms`.
   // Missing/invalid canonical value → opens immediately (no fabricated
   // 200ms literal default).
   useEffect(() => {
-    if (!hashQ.focus || !allRuns.length) return;
+    if (!hashQ.focus || !allRuns.length) return undefined;
     const r = allRuns.find((x) => x.id === hashQ.focus);
     if (!r) return undefined;
     if (drawerOpenDelayMs === null || drawerOpenDelayMs === 0) {
-      openRunDrawer(r);
+      openRunDrawerStable(r);
       return undefined;
     }
-    const entry = setTimeout(() => openRunDrawer(r), drawerOpenDelayMs);
+    const entry = setTimeout(() => openRunDrawerStable(r), drawerOpenDelayMs);
     return () => clearTimeout(entry);
-  }, [hashQ.focus, allRuns, drawerOpenDelayMs]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hashQ.focus, allRuns, drawerOpenDelayMs, openRunDrawerStable]);
 
   const COLUMNS: Array<DataTableColumn<WorkflowRun>> = [
     { key: 'run_id', label: t('runsModule.run'), mono: true, sortable: true, filterable: true },
@@ -2835,7 +2840,7 @@ export function RunsModule() {
               style={{
                 border: '1px solid var(--line)',
                 borderRadius: '8px',
-                background: 'var(--panel)',
+                background: 'var(--paper-raise)',
                 padding: '12px',
                 marginBottom: '12px',
                 display: 'grid',
@@ -2896,7 +2901,7 @@ export function RunsModule() {
                 style={{
                   border: '1px solid var(--line)',
                   borderRadius: '8px',
-                  background: 'var(--panel)',
+                  background: 'var(--paper-raise)',
                   padding: '12px',
                   marginBottom: '12px',
                   display: 'grid',
@@ -2960,7 +2965,7 @@ export function RunsModule() {
                 style={{
                   border: '1px solid var(--line)',
                   borderRadius: '8px',
-                  background: 'var(--panel)',
+                  background: 'var(--paper-raise)',
                   padding: '12px',
                   marginBottom: '12px',
                   display: 'grid',
@@ -3059,7 +3064,7 @@ export function RunsModule() {
                 style={{
                   border: '1px solid var(--line)',
                   borderRadius: '8px',
-                  background: 'var(--panel)',
+                  background: 'var(--paper-raise)',
                   padding: '12px',
                   marginBottom: '12px',
                   display: 'grid',
@@ -3118,7 +3123,7 @@ export function RunsModule() {
                 style={{
                   border: '1px solid var(--line)',
                   borderRadius: '8px',
-                  background: 'var(--panel)',
+                  background: 'var(--paper-raise)',
                   padding: '12px',
                   marginBottom: '12px',
                   display: 'grid',
@@ -3195,11 +3200,11 @@ export function RunsModule() {
                 <div
                   role="status"
                   style={{
-                    border: '1px solid var(--success-line, var(--line))',
+                    border: '1px solid var(--good)',
                     borderRadius: '6px',
                     padding: '8px',
-                    color: 'var(--success, var(--ink-1))',
-                    background: 'var(--success-bg, rgba(22, 163, 74, 0.08))',
+                    color: 'var(--good-ink)',
+                    background: 'var(--good-soft)',
                   }}
                 >
                   {t('runsModule.savedTaskDetailsAre')}
@@ -3213,7 +3218,7 @@ export function RunsModule() {
                 style={{
                   border: '1px solid var(--line)',
                   borderRadius: '8px',
-                  background: 'var(--panel)',
+                  background: 'var(--paper-raise)',
                   padding: '12px',
                   marginBottom: '12px',
                   display: 'grid',
@@ -3267,11 +3272,11 @@ export function RunsModule() {
                   <div
                     role="status"
                     style={{
-                      border: '1px solid var(--danger-line, var(--line))',
+                      border: '1px solid var(--danger)',
                       borderRadius: '6px',
                       padding: '8px',
-                      color: 'var(--danger, var(--ink-1))',
-                      background: 'var(--danger-bg, rgba(220, 38, 38, 0.08))',
+                      color: 'var(--danger-ink)',
+                      background: 'var(--danger-soft)',
                     }}
                   >
                     <strong>{t('runsModule.runOutcome')}</strong> {t('runsModule.theRunNeedsAttention')}

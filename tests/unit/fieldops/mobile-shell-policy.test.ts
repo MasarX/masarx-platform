@@ -1,4 +1,10 @@
 import {
+  OPEN_MAP_ATTRIBUTION_LABEL,
+  OPEN_MAP_ATTRIBUTION_URL,
+  OPEN_MAP_DEFAULT_TILE_URL_TEMPLATE,
+  OPEN_MAP_SAME_ORIGIN_HOST,
+} from "@masarx/config";
+import {
   DEFAULT_MOBILE_ADDRESS_POLICY,
   DEFAULT_MOBILE_COMMUNICATION_POLICY,
   DEFAULT_MOBILE_DIAGNOSTICS_POLICY,
@@ -350,5 +356,12 @@ describe("mobile shell policy helpers", () => {
 
   test("normalizeMobileDiagnosticsPolicy returns defaults on invalid values", () => {
     expect(normalizeMobileDiagnosticsPolicy({})).toEqual(DEFAULT_MOBILE_DIAGNOSTICS_POLICY);
+  });
+
+  test("DEFAULT_MOBILE_MAP_POLICY reads tile attribution and defaults from shared @masarx/config", () => {
+    expect(DEFAULT_MOBILE_MAP_POLICY.tileProvider.urlTemplate).toBe(OPEN_MAP_DEFAULT_TILE_URL_TEMPLATE);
+    expect(DEFAULT_MOBILE_MAP_POLICY.tileProvider.attributionLabel).toBe(OPEN_MAP_ATTRIBUTION_LABEL);
+    expect(DEFAULT_MOBILE_MAP_POLICY.tileProvider.attributionUrl).toBe(OPEN_MAP_ATTRIBUTION_URL);
+    expect(DEFAULT_MOBILE_MAP_POLICY.tileProvider.allowedHosts).toEqual([OPEN_MAP_SAME_ORIGIN_HOST]);
   });
 });

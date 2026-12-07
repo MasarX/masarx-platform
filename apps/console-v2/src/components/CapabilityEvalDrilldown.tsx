@@ -348,7 +348,7 @@ function DrilldownPanelBody({ result, idPrefix }: { result: PanelResult; idPrefi
         <div
           className="mono"
           data-testid={`${idPrefix}-source`}
-          style={{ marginTop: '8px', fontSize: '10.5px', color: 'var(--ink-mute)' }}
+          style={{ marginTop: '8px', fontSize: '10.5px', color: 'var(--ink-3)' }}
         >
           <div>{t('shell.capEval.capability')} <bdi>{formatCapabilityLabel(result.capability_key, { titleCase: true }, t)}</bdi></div>
           {result.granted_capabilities.length > 0 ? (

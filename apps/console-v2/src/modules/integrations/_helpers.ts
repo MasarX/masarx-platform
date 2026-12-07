@@ -3,6 +3,7 @@
 // (a module that exports anything other than components disables fast refresh).
 
 import { lookupRow } from '@/lib/api';
+import { englishT, type Translate } from '@/lib/i18n-catalog';
 
 // ---------- credentials ----------
 
@@ -148,20 +149,21 @@ export function buildResponseEnvelope(
   steps: TraceStep[],
   durationMs: number,
   forcedStatus: ForcedStatus,
+  t: Translate = englishT,
 ): ResponseEnvelope {
   const status = forcedStatus === 'auto' ? deriveResponseStatus(steps) : Number(forcedStatus);
   const ok = status >= 200 && status < 300;
   const body =
     status === 0
-      ? { ok: false, message: 'no run yet' }
+      ? { ok: false, message: t('consoleFinal.webhookEnvelope.noRunYet') }
       : ok
-      ? { accepted: true, processed_steps: steps.length, duration_ms: durationMs }
-      : {
-          accepted: false,
-          status,
-          failed_step: steps.find((s) => !s.ok)?.name ?? null,
-          duration_ms: durationMs,
-        };
+        ? { accepted: true, processed_steps: steps.length, duration_ms: durationMs }
+        : {
+            accepted: false,
+            status,
+            failed_step: steps.find((s) => !s.ok)?.name ?? null,
+            duration_ms: durationMs,
+          };
   return {
     status,
     ok,

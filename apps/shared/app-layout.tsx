@@ -9,6 +9,7 @@ import {
   ContextStrip,
   NavigationNext,
   PageContainer,
+  SkipLink,
   hasCapability,
   resolveCapabilitySet,
   localizeNavigation,
@@ -561,6 +562,7 @@ export function createRootLayout({
                         style={{ "--ui-layout-max-width": viewContext.uiDefaults.layout.maxWidth } as React.CSSProperties}
                         data-testid={`${testIdPrefix}-signed-out-frame`}
                       >
+                        <SkipLink locale={context.locale} messages={context.messages} />
                         <header className="border-b border-ui-border/70">
                           <PageContainer
                             maxWidth="layout"

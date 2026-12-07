@@ -96,7 +96,7 @@ export function RelatedShipmentsPanel({
               <strong><bdi>{tracking}</bdi></strong>
               <Chip label={<bdi>{status}</bdi>} kind={statusTone(status)} size="xs" />
             </div>
-            <div className="mono" style={{ color: 'var(--muted)', fontSize: 11 }}>
+            <div className="mono" style={{ color: 'var(--ink-3)', fontSize: 11 }}>
               {[
                 shipment.client_reference_number,
                 shipment.service_type,

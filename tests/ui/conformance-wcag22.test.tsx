@@ -16,20 +16,19 @@ import { createUiServerClient } from "@masarx/api/server";
 import { TrackingPage } from "../../packages/ui/src/tracking-page";
 import { PrintProgressWidget, type PrintProgressVisualStatus } from "../../packages/ui/src/print-progress-widget";
 import { renderWithIntl } from "./test-utils";
+import { buildConformanceReport } from "../landing-e2e/conformance-report";
 
 // Runtime evidence for the jsdom-checkable WCAG 2.2 AA records (#301 slice 9).
-// Each check must match its record in docs/product/ux/wcag22-conformance.json:
-// a recorded fail stays tied to its issue, and a fix or a new failure both break this test until the record changes.
+// Each check must match its recorded status and failure ID set in docs/product/ux/wcag22-conformance.json:
+// a recorded fail stays tied to its issue and exact failure IDs, and any fix, addition, or substitution breaks this test until the record changes.
 const RECORDS = JSON.parse(
   fs.readFileSync(path.join(__dirname, "../../docs/product/ux/wcag22-conformance.json"), "utf8")
 );
 
 function expectRecorded(screenId: string, criterion: string, failures: string[]) {
   const record = RECORDS.screens[screenId].records[criterion];
-  expect({ status: failures.length ? "fail" : "pass", failures }).toEqual({
-    status: record.status,
-    failures: record.status === "fail" ? failures : [],
-  });
+  const { actual, expected } = buildConformanceReport(`${screenId}/${criterion}`, record, failures, null);
+  expect(actual).toEqual(expected);
 }
 
 // Auto-running motion: animations and width or transform transitions, unless guarded for reduced motion.

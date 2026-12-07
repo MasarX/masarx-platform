@@ -12866,7 +12866,6 @@ describe('data-source live backend substrate', () => {
     expect(tasks).toEqual([expect.objectContaining({
       id: '00000000-0000-4000-8000-000000000071',
       status: 'open',
-      task_id: 'TSK-00000000',
       task_type: 'dispatch_exception_review',
       task_type_key: 'dispatch_exception_review',
       queue: 'ndr_review',
@@ -12876,6 +12875,7 @@ describe('data-source live backend substrate', () => {
       allowed_actions: ['hold_at_branch', 'return_to_sender'],
       evidence_required: false,
     })]);
+    expect(tasks[0]).not.toHaveProperty('task_id');
   });
 
   it('waits for route-stop closeout shipment_action readback after live task transition', async () => {
@@ -13042,9 +13042,9 @@ describe('data-source live backend substrate', () => {
       task: {
         id: '00000000-0000-4000-8000-000000000073',
         assigned_to: '00000000-0000-4000-8000-000000000075',
-        task_id: 'TSK-00000000',
       },
     });
+    expect(result.task).not.toHaveProperty('task_id');
   });
 
   it('fails closed when live task assignment lacks task-event readback', async () => {

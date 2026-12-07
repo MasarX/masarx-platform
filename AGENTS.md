@@ -34,7 +34,7 @@ MasarX is a last-mile delivery platform where operators, 3PLs and platforms conn
 
 - Schema, functions, grants, RLS: ordered history in `supabase/migrations/`.
 - Edge Functions inventory: `config/edge/functions.json`.
-- Test impact: `config/ci/test-impact-map.json`; critical paths: [Critical changes](#critical-changes-the-only-changes-that-get-a-review).
+- [Hosted CI selector](scripts/ci-hosted/changes.cjs), [local CI surfaces](config/ci/deploy-surfaces.json) and [critical paths](config/ci/critical-paths.json).
 
 ## Commands
 
@@ -54,7 +54,7 @@ On the shared workstation, push and let hosted CI run tests, lint, typecheck and
 
 Before adding anything, search the repo, accessible portfolio sources and board; prefer removal, existing code, built-ins and installed tools. Add an extension point only for a second real consumer. File duplication as a bug and consolidate in its own PR. Summarize the search and cite current primary docs for additions without exposing private sources.
 
-Read affected code and callers first. One purpose per PR; update docs with behavior changes. Cite verified evidence and preserve the original when correcting a claim. File a dated bug for temporary workarounds. See [PRs](DELIVERY.md#branching-and-merging), [tests](DELIVERY.md#test-policy) and [CI](DELIVERY.md#checks). Keep each rule or value in one source ([conventions](docs/product/standards/global/conventions.md#configuration-contracts-and-runtime), [UI rules](DESIGN.md#9-rules)).
+Read affected code and callers first. Keep PRs focused and update docs with behavior changes. Fix root causes, cite verified evidence and preserve the original when correcting a claim. See [PRs](DELIVERY.md#branching-and-merging), [tests](DELIVERY.md#test-policy) and [CI](DELIVERY.md#checks). Keep each rule or value in one source ([conventions](docs/product/standards/global/conventions.md#configuration-contracts-and-runtime), [UI rules](DESIGN.md#9-rules)).
 
 Owner approval is required only for: production deploys, moving a release date later, spending money or paid services, owner-only access, destructive operations on real data, making private things public, and closing the project.
 

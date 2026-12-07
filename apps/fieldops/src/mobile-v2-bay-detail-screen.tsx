@@ -14,7 +14,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle } from "react-native-svg";
 
 import { FxIcon } from "./mobile-v2-icon";
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -122,31 +122,28 @@ export function MobileV2BayDetailScreen(
               >
                 Inducted into bay
               </Text>
-              <View style={{ flexDirection: "row", alignItems: "baseline" }}>
+              {/* Single LTR-pinned fraction run so Arabic RTL keeps
+                  count/capacity order instead of mirroring a split flex row (#1960). */}
+              <FxLtrText
+                style={{
+                  fontSize: 36,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                  fontFamily: MOBILE_V2_FONT_MONO,
+                  color: theme.onChrome,
+                  letterSpacing: -1,
+                  alignSelf: "flex-start",
+                }}
+              >
+                {props.count}
                 <Text
                   style={{
-                    fontSize: 36,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    color: theme.onChrome,
-                    letterSpacing: -1,
-                  }}
-                >
-                  {props.count}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 36,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    fontFamily: MOBILE_V2_FONT_MONO,
                     color: theme.onChrome,
                     opacity: 0.45,
-                    letterSpacing: -1,
                   }}
                 >
                   /{props.capacity}
                 </Text>
-              </View>
+              </FxLtrText>
               <Text
                 style={{
                   fontSize: 12,

@@ -82,7 +82,8 @@ describe("current self KYC composer contract", () => {
   expect(source).toContain('if (!composerIsSelfKyc && composerSignatureArtifact)');
   expect(source).toContain('metadata: composerSelfEvidence ? {} :');
   expect(source).toContain('captureEpoch !== composerCaptureEpoch.current');
-  expect(source).toContain('accessibilityLiveRegion="polite"');
+  expect(source).toContain('<StatusText politeness={row.errorCode ? "assertive" : "polite"}>');
+  expect(source).toContain('{composerError ? <StatusText politeness="assertive" style={styles.error}>{composerError}</StatusText> : null}');
  });
  test("SQL source guards remain explicit; native evidence is a separate lane", () => {
   const sql=fs.readFileSync(path.join(root,"supabase/migrations/202609060400_fieldops_self_kyc_submission_v1.sql"),"utf8");
