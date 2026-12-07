@@ -1,0 +1,162 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const yaml = require('yaml');
+const { workflowEvents } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
+
+const root = path.resolve(__dirname, '../../..');
+const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+
+const workflowPath = '.github/workflows/fieldops-ios-a11y.yml';
+const workflowSource = read(workflowPath);
+const workflow = yaml.parse(workflowSource);
+const config = JSON.parse(read('config/ci/fieldops-ios.json'));
+const ciScript = read('scripts/ops/mobile/fieldops-ios-a11y-ci.sh');
+const rubyScript = read('scripts/ops/mobile/configure-fieldops-ios-xcuitest.rb');
+const swiftTest = read('tests/e2e/fieldops-ios-a11y/FieldOpsAlertA11yUITests.swift');
+const objcObserver = read('tests/e2e/fieldops-ios-a11y/FieldOpsIosA11yObserver.m');
+const harnessSource = read('apps/fieldops/src/mobile-ios-a11y-harness.tsx');
+const entrySource = read('apps/fieldops/index.ts');
+
+describe('FieldOps iOS Simulator accessibility audit workflow (#1277)', () => {
+  test('enforces least-privilege permissions, SHA-pinned actions, script-disabled installs and zero expression injection', () => {
+    expect(workflow.permissions).toEqual({});
+    expect(workflow.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
+    expect(workflow.env.SEGMENT_DOWNLOAD_TIMEOUT_MINS).toBe('1');
+    expect(workflow.concurrency).toEqual({
+      group: 'fieldops-ios-a11y-${{ github.ref }}',
+      'cancel-in-progress': false,
+    });
+
+    const jobNames = Object.keys(workflow.jobs);
+    expect(jobNames).toEqual(['ios-a11y-audit']);
+    const job = workflow.jobs['ios-a11y-audit'];
+    expect(job['runs-on']).toBe('macos-15');
+    expect(job.permissions).toEqual({ contents: 'read' });
+    expect(job['timeout-minutes']).toBeGreaterThanOrEqual(20);
+    expect(job['timeout-minutes']).toBeLessThanOrEqual(60);
+
+    for (const step of job.steps) {
+      if (step.uses) {
+        expect(step.uses).toMatch(/^(?:actions|github)\/[^\s@]+@[0-9a-f]{40}$/i);
+      }
+      if (typeof step.run === 'string') {
+        expect(step.run).not.toContain('${{');
+      }
+    }
+
+    const checkout = job.steps.find(step => step.uses?.startsWith('actions/checkout@'));
+    expect(checkout?.with).toEqual({
+      ref: '${{ github.sha }}',
+      'persist-credentials': false,
+    });
+
+    const setupNode = job.steps.find(step => step.uses?.startsWith('actions/setup-node@'));
+    expect(setupNode?.with).toEqual({
+      'node-version-file': '.nvmrc',
+      'package-manager-cache': false,
+    });
+  });
+
+  test('runs only on schedule and workflow_dispatch so PR concurrency and main push reserve stay untouched', () => {
+    const events = workflowEvents(workflow.on).sort();
+    expect(events).toEqual(['schedule', 'workflow_dispatch']);
+    expect(workflow.on.pull_request).toBeUndefined();
+    expect(workflow.on.merge_group).toBeUndefined();
+    expect(workflow.on.push).toBeUndefined();
+    expect(workflow.on.schedule).toEqual([
+      { cron: expect.stringMatching(/^[0-5]?\d (?:[01]?\d|2[0-3]) \* \* \*$/) },
+    ]);
+  });
+
+  test('uploads bounded diagnostics on always() with artifact governance flags', () => {
+    const upload = workflow.jobs['ios-a11y-audit'].steps.find(step =>
+      step.uses?.startsWith('actions/upload-artifact@'),
+    );
+    expect(upload).toBeDefined();
+    expect(upload.if).toBe('${{ always() }}');
+    expect(upload['continue-on-error']).toBe(true);
+    expect(upload.with['include-hidden-files']).toBe(false);
+    expect(upload.with['retention-days']).toBeGreaterThanOrEqual(1);
+    expect(upload.with['retention-days']).toBeLessThanOrEqual(7);
+    const paths = upload.with.path.trim().split('\n').map(line => line.trim());
+    expect(paths).toEqual([
+      'ci-reports/fieldops-ios-a11y/summary.txt',
+      'ci-reports/fieldops-ios-a11y/xcodebuild.log',
+      'ci-reports/fieldops-ios-a11y/native-announcements.log',
+    ]);
+  });
+
+  test('builds unsigned iOS Simulator artifacts and verifies native RCTAccessibilityManager announcements', () => {
+    expect(ciScript).toContain('npm ci --ignore-scripts --no-audit --no-fund');
+    expect(ciScript).toContain('CODE_SIGNING_ALLOWED=NO');
+    expect(ciScript).toContain('CODE_SIGNING_REQUIRED=NO');
+    expect(ciScript).toContain('CODE_SIGN_IDENTITY=""');
+    expect(ciScript).toContain('xcrun simctl privacy "$SIM_UDID" revoke camera "$BUNDLE_ID"');
+    expect(ciScript).toContain('xcodebuild test');
+    expect(ciScript).toContain('configure-fieldops-ios-xcuitest.rb');
+    expect(ciScript).toContain('pod install');
+
+    expect(rubyScript).toContain("config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'");
+    expect(rubyScript).toContain("config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = options[:min_ios]");
+    expect(rubyScript).toContain("config.build_settings['TEST_TARGET_NAME'] = app_name");
+    expect(rubyScript).toContain(':ui_test_bundle');
+
+    expect(objcObserver).toContain('objc_getClass("RCTAccessibilityManager")');
+    expect(objcObserver).toContain('sel_registerName("announceForAccessibility:")');
+    expect(objcObserver).toContain(config.native_announcement_marker);
+  });
+
+  test('XCUITest suite invokes performAccessibilityAudit() and covers every #1277 alert scenario', () => {
+    expect(swiftTest).toContain('@available(iOS 17.0, *)');
+    expect(swiftTest).toContain('try app.performAccessibilityAudit');
+    expect(config.covered_alert_scenarios).toHaveLength(10);
+    for (const scenario of config.covered_alert_scenarios) {
+      expect(swiftTest).toContain(`"${scenario}"`);
+      expect(harnessSource).toContain(`"${scenario}"`);
+    }
+    expect(swiftTest).toContain('fieldops-ios-a11y-composer-error');
+    expect(swiftTest).toContain('fieldops-ios-a11y-route-load-error');
+    expect(swiftTest).toContain('mobile-v2-cod-ledger-mixed-currency-notice');
+    expect(swiftTest).toContain('mobile-v2-more-device-registration-refusal');
+    expect(swiftTest).toContain('mobile-v2-stop-scan-reasons-error');
+    expect(swiftTest).toContain('mobile-v2-stop-scan-status');
+    expect(swiftTest).toContain('Camera permission is required to capture POD evidence.');
+  });
+
+  test('keeps the iOS accessibility harness strictly CI-only and unreachable in EAS or profile builds', () => {
+    expect(entrySource).toContain('isFieldOpsIosA11yHarnessEnabled');
+    expect(harnessSource).toContain('Platform.OS !== "ios"');
+    expect(harnessSource).toContain('process.env.EAS_BUILD === "true"');
+    expect(harnessSource).toContain('process.env.FIELDOPS_BUILD_PROFILE');
+    expect(harnessSource).toContain(`process.env.${config.harness_env_flag} === "1"`);
+  });
+
+  test('CI shell and Ruby helpers pass syntax checks', () => {
+    const bash = process.platform === 'win32'
+      ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe')
+      : 'bash';
+    const bashCheck = spawnSync(bash, ['-n', path.join(root, 'scripts/ops/mobile/fieldops-ios-a11y-ci.sh')], {
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    expect({ error: bashCheck.error, status: bashCheck.status, stderr: bashCheck.stderr }).toEqual({
+      error: undefined,
+      status: 0,
+      stderr: '',
+    });
+
+    const rubyVersion = spawnSync('ruby', ['--version'], { timeout: 5000 });
+    if (!rubyVersion.error && rubyVersion.status === 0) {
+      const rubyCheck = spawnSync('ruby', ['-c', path.join(root, 'scripts/ops/mobile/configure-fieldops-ios-xcuitest.rb')], {
+        encoding: 'utf8',
+        timeout: 5000,
+      });
+      expect({ error: rubyCheck.error, status: rubyCheck.status, stderr: rubyCheck.stderr }).toEqual({
+        error: undefined,
+        status: 0,
+        stderr: '',
+      });
+    }
+  });
+});
