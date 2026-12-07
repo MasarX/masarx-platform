@@ -12,7 +12,7 @@ import {
   ActivityIndicator,
   Pressable,
   ScrollView,
-  Text,
+  Text as NativeText,
   View,
   type StyleProp,
   type ViewStyle,
@@ -20,8 +20,19 @@ import {
 import { CameraView, useCameraPermissions } from "expo-camera";
 import Svg, { Circle, G, Rect, Text as SvgText } from "react-native-svg";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+  type FieldOpsStrings,
+} from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
+import { createFieldOpsText } from "./mobile-v2-text";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -29,6 +40,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2CleaningItem {
   readonly id: string;
@@ -56,6 +69,7 @@ export interface MobileV2CleaningScreenProps {
   readonly items: ReadonlyArray<MobileV2CleaningItem>;
   readonly checkedIds: ReadonlyArray<string>;
   readonly photoCaptured: boolean;
+  readonly locale?: string;
   /**
    * Stamp rendered on the captured photo specimen (e.g. "2026-05-02 · 06:42 · 24.71°N 46.67°E").
    * Required when `photoCaptured` is true; ignored otherwise.
@@ -72,6 +86,46 @@ export interface MobileV2CleaningScreenProps {
   readonly captureBusy?: boolean;
   readonly captureError?: string | null;
   readonly style?: StyleProp<ViewStyle>;
+}
+
+function formatCleaningReadbackState(
+  state: string,
+  copy: FieldOpsStrings["cleaningScreen"],
+): string {
+  const normalized = state.trim().toLowerCase();
+  if (Object.hasOwn(copy.readbackStates, normalized)) {
+    return copy.readbackStates[normalized as keyof FieldOpsStrings["cleaningScreen"]["readbackStates"]];
+  }
+  return copy.readbackStateFallback;
+}
+
+function formatCleaningLoggedItems(
+  itemCount: number,
+  state: string,
+  displayLocale: string,
+  copy: FieldOpsStrings["cleaningScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, itemCount);
+  const template =
+    category === "zero"
+      ? copy.loggedItemsZero
+      : category === "one"
+        ? copy.loggedItemsOne
+        : category === "two"
+          ? copy.loggedItemsTwo
+          : category === "few"
+            ? copy.loggedItemsFew
+            : category === "many"
+              ? copy.loggedItemsMany
+              : copy.loggedItemsOther;
+  return formatFieldOpsTemplate(
+    template,
+    {
+      count: formatMobileV2Number(itemCount, displayLocale),
+      state: formatCleaningReadbackState(state, copy),
+    },
+    displayLocale,
+  );
 }
 
 function CargoBaySilhouette(props: {
@@ -109,6 +163,13 @@ export function MobileV2CleaningScreen(
   props: MobileV2CleaningScreenProps,
 ): React.ReactElement {
   const { theme, items, checkedIds, photoCaptured } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const strings = getStrings(locale);
+  const copy = strings.cleaningScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const isRtl = writingDirection === "rtl";
   const [cameraOpen, setCameraOpen] = React.useState(false);
   const [cameraError, setCameraError] = React.useState<string | null>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -120,10 +181,15 @@ export function MobileV2CleaningScreen(
   const canSubmit = allOk && !busy;
   const captureError = props.captureError ?? cameraError;
   const submitLabel = props.submitting
-    ? "Saving cleaning..."
+    ? copy.savingCta
     : allOk
-      ? "Log cleaning & finish"
-      : "Tick all items + add photo";
+      ? copy.submitReadyCta
+      : copy.submitIncompleteCta;
+  const submitA11y = props.submitting
+    ? copy.savingA11y
+    : allOk
+      ? copy.submitReadyA11y
+      : copy.submitIncompleteA11y;
   const handlePhotoPress = React.useCallback(async (): Promise<void> => {
     if (busy) return;
     setCameraError(null);
@@ -134,17 +200,17 @@ export function MobileV2CleaningScreen(
     if (cameraPermission?.granted !== true) {
       const nextPermission = await requestCameraPermission();
       if (nextPermission.granted !== true) {
-        setCameraError("Camera permission is required to capture cleaning evidence.");
+        setCameraError(copy.cameraPermissionRequired);
         return;
       }
     }
     setCameraOpen(true);
-  }, [busy, cameraPermission?.granted, props, requestCameraPermission]);
+  }, [busy, cameraPermission?.granted, copy.cameraPermissionRequired, props, requestCameraPermission]);
   const captureCameraPhoto = React.useCallback(async (): Promise<void> => {
     if (busy) return;
     const camera = cameraRef.current;
     if (camera?.takePictureAsync === undefined) {
-      setCameraError("Camera is not ready yet.");
+      setCameraError(copy.cameraNotReady);
       return;
     }
     try {
@@ -155,7 +221,7 @@ export function MobileV2CleaningScreen(
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
-        throw new Error("Camera capture did not return image data.");
+        throw new Error(copy.cameraNoImage);
       }
       await props.onCapturePhoto({
         base64,
@@ -167,10 +233,10 @@ export function MobileV2CleaningScreen(
     } catch (error) {
       setCameraError(redactDisplayErrorText(
         error instanceof Error ? error.message : undefined,
-        "Unable to capture cleaning evidence.",
+        copy.cameraCaptureFailed,
       ));
     }
-  }, [busy, props]);
+  }, [busy, copy.cameraCaptureFailed, copy.cameraNoImage, copy.cameraNotReady, props]);
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -189,10 +255,10 @@ export function MobileV2CleaningScreen(
                   lineHeight: 18,
                   flex: 1,
                   minWidth: 0,
+                  writingDirection,
                 }}
               >
-                Daily before first stop. We log time + GPS so the warehouse can confirm cold-chain
-                readiness.
+                {copy.bannerInfo}
               </Text>
             </FxRow>
           </FxCard>
@@ -203,7 +269,7 @@ export function MobileV2CleaningScreen(
             disabled={busy}
             accessibilityRole="button"
             accessibilityLabel={
-              photoCaptured ? "Cargo bay photo captured" : "Take photo of cargo bay"
+              photoCaptured ? copy.photoCapturedA11y : copy.takePhotoA11y
             }
             accessibilityState={{ selected: photoCaptured }}
           >
@@ -225,9 +291,9 @@ export function MobileV2CleaningScreen(
                         stamp={props.photoStamp}
                       />
                     </View>
-                    <View style={{ position: "absolute", top: 8, right: 8 }}>
+                    <View style={{ position: "absolute", top: 8, ...(isRtl ? { left: 8 } : { right: 8 }) }}>
                       <FxChip theme={theme} tone="success" dense icon="check">
-                        Captured
+                        {copy.capturedBadge}
                       </FxChip>
                     </View>
                   </>
@@ -240,9 +306,10 @@ export function MobileV2CleaningScreen(
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                         color: theme.muted,
                         fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection,
                       }}
                     >
-                      Tap to take photo of cargo bay
+                      {copy.tapToCapturePhoto}
                     </Text>
                   </FxCol>
                 )}
@@ -268,7 +335,7 @@ export function MobileV2CleaningScreen(
                     disabled={busy}
                     onPress={() => { void captureCameraPhoto(); }}
                   >
-                    {busy ? "Registering..." : "Capture evidence"}
+                    {busy ? copy.registeringEvidence : copy.captureEvidence}
                   </FxButton>
                   <FxButton
                     theme={theme}
@@ -278,7 +345,7 @@ export function MobileV2CleaningScreen(
                     disabled={busy}
                     onPress={() => setCameraOpen(false)}
                   >
-                    Cancel
+                    {strings.confirm.cancelButton}
                   </FxButton>
                   {busy ? <ActivityIndicator color={theme.accent} /> : null}
                 </FxRow>
@@ -302,6 +369,7 @@ export function MobileV2CleaningScreen(
                     lineHeight: 17,
                     flex: 1,
                     minWidth: 0,
+                    writingDirection,
                   }}
                 >
                   {captureError}
@@ -328,7 +396,11 @@ export function MobileV2CleaningScreen(
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: on }}
                   aria-checked={on}
-                  accessibilityLabel={`${i.label} — ${i.sub}`}
+                  accessibilityLabel={formatFieldOpsTemplate(
+                    copy.itemA11y,
+                    { label: i.label, sub: i.sub },
+                    displayLocale,
+                  )}
                   style={{
                     backgroundColor: theme.surface,
                     paddingHorizontal: 16,
@@ -359,6 +431,7 @@ export function MobileV2CleaningScreen(
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                         color: theme.ink,
                         fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection,
                       }}
                     >
                       {i.label}
@@ -368,6 +441,7 @@ export function MobileV2CleaningScreen(
                         fontSize: 11.5,
                         color: theme.muted,
                         fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection,
                       }}
                     >
                       {i.sub}
@@ -396,9 +470,10 @@ export function MobileV2CleaningScreen(
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                       color: theme.danger,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
                     }}
                   >
-                    Confirmation needed
+                    {copy.confirmationNeeded}
                   </Text>
                   <Text
                     style={{
@@ -406,6 +481,7 @@ export function MobileV2CleaningScreen(
                       color: theme.danger,
                       lineHeight: 17,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
                     }}
                   >
                     {props.readbackError}
@@ -431,9 +507,10 @@ export function MobileV2CleaningScreen(
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                       color: theme.success,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
                     }}
                   >
-                    Cleaning saved
+                    {copy.cleaningSaved}
                   </Text>
                   <Text
                     style={{
@@ -441,9 +518,15 @@ export function MobileV2CleaningScreen(
                       color: theme.success,
                       lineHeight: 17,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
                     }}
                   >
-                    {props.latestReadback.itemCount} item(s) logged - {props.latestReadback.state}
+                    {formatCleaningLoggedItems(
+                      props.latestReadback.itemCount,
+                      props.latestReadback.state,
+                      displayLocale,
+                      copy,
+                    )}
                   </Text>
                   <Text
                     style={{
@@ -451,9 +534,10 @@ export function MobileV2CleaningScreen(
                       color: theme.success,
                       opacity: 0.8,
                       fontFamily: MOBILE_V2_FONT_MONO,
+                      writingDirection,
                     }}
                   >
-                    Saved to cleaning checklist
+                    {copy.savedToChecklist}
                   </Text>
                 </FxCol>
               </FxRow>
@@ -480,13 +564,7 @@ export function MobileV2CleaningScreen(
           icon={canSubmit ? "check" : "alert"}
           disabled={!canSubmit}
           onPress={() => canSubmit && props.onSubmit()}
-          accessibilityLabel={
-            props.submitting
-              ? "Saving cleaning"
-              : allOk
-                ? "Log cleaning and finish"
-                : "Tick all items and add photo"
-          }
+          accessibilityLabel={submitA11y}
         >
           {submitLabel}
         </FxButton>
