@@ -252,6 +252,10 @@ const deployment = sha => ({
   entrypoint_path: `supabase/functions/api-caller/index-${sha}.ts`,
 });
 const jsonResponse = data => ({ ok: true, json: async () => data });
+const deployedSecrets = [
+  { name: 'EDGE_ENVIRONMENT', value: createHash('sha256').update('dev').digest('hex') },
+];
+const validPooler = [{ database_type: 'PRIMARY', db_host: ['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.') }];
 
 test('refuses an earlier run after a newer API caller publication', async () => {
   const request = jest.fn().mockResolvedValue(jsonResponse(deployment(newerSha)));
@@ -266,10 +270,8 @@ test('refuses an earlier run after a newer API caller publication', async () => 
 test('starts the proof with the measured live SHA when the publication matches', async () => {
   const request = jest.fn()
     .mockResolvedValueOnce(jsonResponse(deployment(publicationSha)))
-    .mockResolvedValueOnce(jsonResponse([
-      { name: 'EDGE_ENVIRONMENT', value: createHash('sha256').update('dev').digest('hex') },
-    ]))
-    .mockResolvedValueOnce(jsonResponse([{ database_type: 'PRIMARY', db_host: ['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.') }]));
+    .mockResolvedValueOnce(jsonResponse(deployedSecrets))
+    .mockResolvedValueOnce(jsonResponse(validPooler));
   const runTests = jest.fn().mockReturnValue({ status: 0 });
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-api-caller-proof-'));
   try {
@@ -286,15 +288,78 @@ test('starts the proof with the measured live SHA when the publication matches',
   }));
 });
 
+test('retries both deployed configuration reads before starting the API proof', async () => {
+  const request = jest.fn()
+    .mockResolvedValueOnce(jsonResponse(deployment(publicationSha)))
+    .mockRejectedValueOnce(new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }))
+    .mockResolvedValueOnce(jsonResponse(deployedSecrets))
+    .mockResolvedValueOnce({ ok: false, status: 429 })
+    .mockResolvedValueOnce({ ok: true, json: async () => { throw new DOMException('Timed out', 'AbortError'); } })
+    .mockResolvedValueOnce(jsonResponse(validPooler));
+  const runTests = jest.fn().mockReturnValue({ status: 0 });
+  const wait = jest.fn().mockResolvedValue(undefined);
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-api-caller-proof-'));
+  const timeout = jest.spyOn(AbortSignal, 'timeout').mockImplementation(() => new AbortController().signal);
+  try {
+    await run({ ...rerun, RUNNER_TEMP: temp }, request, runTests, wait);
+    expect(timeout.mock.calls).toEqual(Array.from({ length: 6 }, () => [15_000]));
+    expect(request.mock.calls.map(([url]) => new URL(url).pathname.replace('/v1/projects/' + fixtureRef, ''))).toEqual([
+      '/functions/api-caller', '/secrets', '/secrets',
+      '/config/database/pooler', '/config/database/pooler', '/config/database/pooler',
+    ]);
+    expect(new Set(request.mock.calls.map(([, options]) => options.signal)).size).toBe(6);
+    for (const [, options] of request.mock.calls) {
+      expect(options).toMatchObject({ cache: 'no-store', redirect: 'error' });
+    }
+    expect(wait.mock.calls).toEqual([[5_000], [5_000], [15_000]]);
+    expect(runTests).toHaveBeenCalledTimes(1);
+  } finally {
+    timeout.mockRestore();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ['/secrets', 'the deployed egress mode'],
+  ['/config/database/pooler', 'the database pooler'],
+])('stops the API proof after exhausting retries for %s', async (endpoint, read) => {
+  const readPooler = endpoint === '/config/database/pooler';
+  const request = jest.fn().mockResolvedValueOnce(jsonResponse(deployment(publicationSha)));
+  if (readPooler) request.mockResolvedValueOnce(jsonResponse(deployedSecrets));
+  request.mockResolvedValue({ ok: false, status: 503 });
+  const runTests = jest.fn();
+  const wait = jest.fn().mockResolvedValue(undefined);
+  await expect(run(rerun, request, runTests, wait)).rejects.toThrow(
+    `DEV API proof could not read ${read} after 3 attempts`,
+  );
+  expect(request).toHaveBeenCalledTimes(readPooler ? 5 : 4);
+  expect(request.mock.calls.filter(([url]) => url.endsWith(endpoint))).toHaveLength(3);
+  expect(wait.mock.calls).toEqual([[5_000], [15_000]]);
+  expect(runTests).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['permission denied', { ok: false, status: 403 }],
+  ['malformed JSON', { ok: true, json: async () => { throw new SyntaxError('Invalid JSON'); } }],
+])('stops the API proof without retrying a permanent read error (%s)', async (_state, response) => {
+  const request = jest.fn()
+    .mockResolvedValueOnce(jsonResponse(deployment(publicationSha)))
+    .mockResolvedValueOnce(response);
+  const runTests = jest.fn();
+  const wait = jest.fn().mockResolvedValue(undefined);
+  await expect(run(rerun, request, runTests, wait)).rejects.toThrow('DEV API proof could not read the deployed egress mode');
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(wait).not.toHaveBeenCalled();
+  expect(runTests).not.toHaveBeenCalled();
+});
+
 test.each([
   [['nonregional', 'pooler', 'supabase', 'com'].join('.')],
   [['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.') + '.example.invalid'],
 ])('refuses an invalid DEV pooler before running the API proof (%s)', async host => {
   const request = jest.fn()
     .mockResolvedValueOnce(jsonResponse(deployment(publicationSha)))
-    .mockResolvedValueOnce(jsonResponse([
-      { name: 'EDGE_ENVIRONMENT', value: createHash('sha256').update('dev').digest('hex') },
-    ]))
+    .mockResolvedValueOnce(jsonResponse(deployedSecrets))
     .mockResolvedValueOnce(jsonResponse([{ database_type: 'PRIMARY', db_host: host }]));
   const runTests = jest.fn();
   await expect(run(rerun, request, runTests)).rejects.toThrow('DEV API proof database pooler is absent or invalid');

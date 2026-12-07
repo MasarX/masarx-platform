@@ -3,10 +3,18 @@ const { createHash } = require('node:crypto');
 const { readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { readEgressMode } = require('./guarded-egress.cjs');
+const { retry } = require('../ci-hosted/process.cjs');
 const { buildSupabaseProjectUrl } = require('../ops/workspace/preview-project');
 const { createEdgeDbJwt } = require('../ops/workspace/edge-db-jwt');
 const { getSupabaseMgmtUrl } = require('../ops/workspace/supabase-api');
 const { primarySessionPoolerHost, sessionPoolerUrl } = require('../utils/supabase-pooler');
+
+const TRANSIENT_NETWORK_CODES = new Set([
+  'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'EPIPE', 'ETIMEDOUT',
+  'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
+]);
+
+class TransientProofReadError extends Error {}
 
 function isPublishedDevCandidate(env) {
   const publication = /^([a-f0-9]{40}):([1-9][0-9]*)$/.exec(env.API_CALLER_PUBLICATION || '');
@@ -90,7 +98,7 @@ function printProofFailure(summary, log = console.error) {
   for (const title of summary.failedTests) log('Failed test: ' + title);
 }
 
-async function run(env, request = fetch, runTests = spawnSync) {
+async function run(env, request = fetch, runTests = spawnSync, wait) {
   const projectRef = env.SUPABASE_PROJECT_REF;
   if (!isPublishedDevCandidate(env) || !/^[a-z]{20}$/.test(projectRef || '') || env.SUPABASE_MGMT_URL
     || !env.SUPABASE_ACCESS_TOKEN || !env.SUPABASE_DB_PASSWORD || !env.SUPABASE_JWT_SECRET || !env.RUNNER_TEMP) {
@@ -98,19 +106,29 @@ async function run(env, request = fetch, runTests = spawnSync) {
   }
 
   const management = getSupabaseMgmtUrl() + '/v1/projects/' + projectRef;
-  async function read(path, failure = 'DEV API proof configuration read failed') {
-    try {
-      const response = await request(management + path, {
-        cache: 'no-store',
-        headers: { authorization: 'Bearer ' + env.SUPABASE_ACCESS_TOKEN },
-        redirect: 'error',
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (response.ok) return await response.json();
-    } catch {
-      // Report only a fixed failure message in the public run.
-    }
-    throw new Error(failure);
+  function read(path, failure) {
+    return retry('DEV API proof read', async attempt => {
+      const signal = AbortSignal.timeout(15_000);
+      let transient;
+      try {
+        const response = await request(management + path, {
+          cache: 'no-store',
+          headers: { authorization: 'Bearer ' + env.SUPABASE_ACCESS_TOKEN },
+          redirect: 'error',
+          signal,
+        });
+        if (response.ok) return await response.json();
+        void response.body?.cancel().catch(() => {});
+        const { status } = response;
+        transient = status === 408 || status === 429 || (status >= 500 && status < 600);
+      } catch (error) {
+        transient = signal.aborted || error?.name === 'TimeoutError' || error?.name === 'AbortError'
+          || TRANSIENT_NETWORK_CODES.has(error?.cause?.code ?? error?.code);
+      }
+      // Report only proof-authored messages in the public run.
+      if (transient) throw new TransientProofReadError(`${failure} after ${attempt} attempts`);
+      throw new Error(failure);
+    }, wait, { attempts: 3, retryable: error => error instanceof TransientProofReadError, quiet: true });
   }
 
   const unreadable = 'DEV API proof could not read the live API caller SHA';
@@ -125,11 +143,11 @@ async function run(env, request = fetch, runTests = spawnSync) {
     throw new Error(`DEV API proof SHA mismatch (publication ${publicationSha}, live ${liveSha})`);
   }
 
-  const egressMode = readDeployedMode(await read('/secrets'));
+  const egressMode = readDeployedMode(await read('/secrets', 'DEV API proof could not read the deployed egress mode'));
   if (!egressMode) throw new Error('Deployed DEV egress mode is absent or invalid');
   if (egressMode !== 'dev_direct') throw new Error('DEV API proof requires the approved direct egress lane');
 
-  const poolerHost = primarySessionPoolerHost(await read('/config/database/pooler'));
+  const poolerHost = primarySessionPoolerHost(await read('/config/database/pooler', 'DEV API proof could not read the database pooler'));
   if (!poolerHost) throw new Error('DEV API proof database pooler is absent or invalid');
   const databaseUrl = sessionPoolerUrl(poolerHost, projectRef, env.SUPABASE_DB_PASSWORD);
   const invokeToken = createEdgeDbJwt({ secret: env.SUPABASE_JWT_SECRET, role: 'edge_api_caller_role', ttlSec: 300 });
