@@ -94,12 +94,12 @@ describe('generated package table', () => {
   });
 
   test.each([
-    [ROOT_LOCK, undefined, 'cannot read UTF-8 file (ENOENT)'],
-    [DEPLOY_LOCK, undefined, 'cannot read UTF-8 file (ENOENT)'],
-    [ROOT_LOCK, '{', 'invalid JSON'],
-    [DEPLOY_LOCK, '{"lockfileVersion":3,"packages":[]}', 'expected an npm v3 lockfile'],
-    [DEPLOY_LOCK, '{"lockfileVersion":3,"packages":{"":{},"node_modules/alpha":{"license":"MIT"}}}', 'node_modules/alpha: missing or invalid version'],
-  ])('rejects missing or malformed %s before either mode can change the notice', (file, content, error) => {
+    ['missing', ROOT_LOCK, undefined, 'cannot read UTF-8 file (ENOENT)'],
+    ['missing', DEPLOY_LOCK, undefined, 'cannot read UTF-8 file (ENOENT)'],
+    ['invalid JSON in', ROOT_LOCK, '{', 'invalid JSON'],
+    ['non-map packages in', DEPLOY_LOCK, '{"lockfileVersion":3,"packages":[]}', 'expected an npm v3 lockfile'],
+    ['missing package version in', DEPLOY_LOCK, '{"lockfileVersion":3,"packages":{"":{},"node_modules/alpha":{"license":"MIT"}}}', 'node_modules/alpha: missing or invalid version'],
+  ])('rejects %s %s before either mode can change the notice', (_caseName, file, content, error) => {
     const lockfile = path.join(root, file);
     if (content === undefined) fs.unlinkSync(lockfile);
     else fs.writeFileSync(lockfile, content);
