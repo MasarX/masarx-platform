@@ -466,7 +466,7 @@ WITH src AS (
 )
 SELECT 1 FROM version_row;
 
-CREATE TEMP TABLE pgtap_comms_edge_net_baseline AS SELECT count(*) AS total FROM net.http_request_queue;
+CREATE TEMP TABLE pgtap_comms_edge_baseline AS SELECT count(*) AS total FROM public.outbound_calls;
 CREATE TEMP TABLE pgtap_comms_reply_edge_ctx (
   queued BOOLEAN,
   outbound_call_id UUID,
@@ -530,7 +530,8 @@ CREATE TEMP TABLE pgtap_comms_reply_edge_lease AS SELECT * FROM public.claim_pen
 SELECT ok(
   NOT EXISTS (SELECT FROM cron.job WHERE jobname = 'api_caller_batch_tick'
     OR command ~* '\m(run_edge_api_caller_worker|run_api_caller_batch)\M')
-  AND (SELECT count(*) FROM net.http_request_queue) = (SELECT total FROM pgtap_comms_edge_net_baseline)
+  AND (SELECT count(*) FROM public.outbound_calls) = (SELECT total + 1 FROM pgtap_comms_edge_baseline)
+  AND to_regnamespace('net') IS NULL
   AND EXISTS (SELECT FROM pgtap_comms_reply_edge_lease l JOIN public.outbound_calls o ON o.id = l.job_id
     WHERE l.job_id = c.outbound_call_id AND l.lease_token = o.edge_lease_token
       AND o.status = 'in_progress_edge' AND o.lease_expires_at > now()

@@ -13,8 +13,7 @@ SELECT ok(NOT EXISTS (SELECT FROM cron.job WHERE jobname = 'api_caller_batch_tic
 CREATE TEMP TABLE outbound_refusal_fixture AS SELECT gen_random_uuid() AS org,
   gen_random_uuid() AS provider, concat('https', '://', 'egress', '.', 'example', '.', 'test', '/') AS url,
   jsonb_build_object('timeout_seconds', 1, 'poll_max_seconds', 0, 'poll_interval_ms', 50,
-    'pending_reschedule_seconds', 60, 'lease_seconds', 60) AS options,
-  (SELECT count(*) FROM net.http_request_queue) AS net_rows;
+    'pending_reschedule_seconds', 60, 'lease_seconds', 60) AS options;
 INSERT INTO public.organizations (id, name, slug)
 SELECT org, 'Outbound refusal fixture', 'outbound-refusal-' || org FROM outbound_refusal_fixture;
 INSERT INTO public.providers (id, organization_id, name, provider_type)
@@ -90,9 +89,9 @@ SELECT ok((SELECT count(*) FROM public.outbound_calls o JOIN outbound_refusal_jo
   'both controls complete on the leased Edge path');
 SELECT ok(c.inline_wake_pending AND c.inline_wake_not_before IS NOT NULL
   AND current_setting('response.headers')::jsonb = '[{"x-masarx-inline-outbound-wake":"1"}]'
-  AND (SELECT count(*) FROM net.http_request_queue) = f.net_rows,
+  AND to_regnamespace('net') IS NULL,
   'only the inline control reserves a wake and its hint carries no job or credential data')
-FROM public.cron_config c CROSS JOIN outbound_refusal_fixture f
+FROM public.cron_config c
 WHERE c.worker_name = 'outbound_wake_relay';
 
 SELECT * FROM finish();

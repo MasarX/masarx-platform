@@ -54,7 +54,7 @@ FROM label_vault_fixture;
 SELECT ok(r.receipt @> '{"status":202,"completed":false}'::jsonb AND oc.status='pending_edge'
    AND oc.url=c.config->>'url' AND oc.renderer_credential_ref=(c.config->>'renderer_credential_ref')::uuid
    AND oc.headers='{}'::jsonb AND v.id IS NOT NULL AND NOT (c.config ? 'invoke_secret')
-   AND NOT EXISTS(SELECT FROM net.http_request_queue WHERE id=(r.receipt->>'request_id')::bigint),
+   AND (r.receipt->>'request_id')::bigint < 0 AND to_regnamespace('net') IS NULL,
    'enqueue binds the endpoint and Vault reference with a credential-free receipt')
 FROM label_vault_edge_receipt r CROSS JOIN LATERAL
   (SELECT public.resolve_label_renderer_edge_config_v1(r.org) AS config) c
@@ -149,12 +149,11 @@ SELECT throws_ok(format('SELECT public.resolve_label_renderer_invoke_config_v1(%
   'resolve_label_renderer_invoke_config_v1: invoke_secret missing in label_provider configuration',
   'synchronous resolver withholds the pinned credential even after global rotation') FROM label_vault_fixture;
 CREATE TEMP TABLE label_vault_rejected AS
-SELECT (SELECT count(*) FROM public.outbound_calls) AS edge_count,
-  (SELECT count(*) FROM net.http_request_queue) AS transport_count;
+SELECT (SELECT count(*) FROM public.outbound_calls) AS edge_count;
 SELECT is(public.invoke_label_renderer(1,jsonb_build_object('organization_id',foreign_org)) #>> '{body,reason}',
   'pin_mismatch', 'the new enqueue refuses to redirect the old reference after rotation') FROM label_vault_fixture;
 SELECT ok(edge_count=(SELECT count(*) FROM public.outbound_calls)
-  AND transport_count=(SELECT count(*) FROM net.http_request_queue),
+  AND to_regnamespace('net') IS NULL,
   'rejected enqueue creates neither an Edge job nor a transport row') FROM label_vault_rejected;
 SELECT ok(l.lease_token IS NOT NULL AND public.get_claimed_edge_job_call_spec_v1(l.job_id,l.lease_token) IS NULL,
   'a queued reference obtained before rotation no longer resolves under its lease')

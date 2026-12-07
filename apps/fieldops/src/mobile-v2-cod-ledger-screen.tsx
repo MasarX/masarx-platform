@@ -12,7 +12,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
 import { formatFieldOpsSubmittedTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
-import { FxButton, FxCard, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxCol, FxLtrText, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
 import type { MobileV2CashDropLastDrop } from "./mobile-v2-cash-drop-screen";
 import {
   formatMobileV2Amount,
@@ -154,18 +154,25 @@ export function MobileV2CodLedgerScreen(
     : [{ key: currency ?? "total", collected: amount(collected), expected: amount(expected), variance: signed(variance) }];
   type HeroLine = (typeof heroLines)[number];
   const renderHeroValues = (pick: (l: HeroLine) => string, style: (l: HeroLine) => TextStyle, ltr = mixed) =>
-    heroLines.map((l) => (
-      <Text
-        key={l.key}
-        // Pin each currency run, and every signed variance, LTR as the
-        // per-stop amount does, so RTL cannot move the sign or the code.
-        // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-        dir={ltr ? "ltr" : undefined}
-        style={{ fontSize: mixed ? 16 : 24, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, ...style(l) }}
-      >
-        {pick(l)}
-      </Text>
-    ));
+    heroLines.map((l) => {
+      const valueStyle: TextStyle = {
+        fontSize: mixed ? 16 : 24,
+        fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+        fontFamily: MOBILE_V2_FONT_MONO,
+        ...style(l),
+      };
+      // Pin each currency run, and every signed variance, LTR as the
+      // per-stop amount does, so RTL cannot move the sign or the code.
+      return ltr ? (
+        <FxLtrText key={l.key} dir="ltr" style={valueStyle}>
+          {pick(l)}
+        </FxLtrText>
+      ) : (
+        <Text key={l.key} style={valueStyle}>
+          {pick(l)}
+        </Text>
+      );
+    });
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -270,19 +277,16 @@ export function MobileV2CodLedgerScreen(
                     {savedHandoff.state}
                   </Text>
                 </FxCol>
-                <Text
+                <FxLtrText
                   style={{
                     fontSize: 18,
                     color: theme.ink,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     fontFamily: MOBILE_V2_FONT_MONO,
-                    writingDirection: "ltr",
                   }}
-                  // @ts-expect-error RN Web Text supports dir.
-                  dir="ltr"
                 >
                   {money(lastHandoff.actualSar, lastHandoffCurrency, true)}
-                </Text>
+                </FxLtrText>
               </FxRow>
               <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
                 <Text
@@ -293,13 +297,9 @@ export function MobileV2CodLedgerScreen(
                   }}
                 >
                   {strings.codLedger.expected}{" "}
-                  <Text
-                    style={{ writingDirection: "ltr" }}
-                    // @ts-expect-error RN Web Text supports dir.
-                    dir="ltr"
-                  >
+                  <FxLtrText>
                     {money(lastHandoff.expectedSar, lastHandoffCurrency, true)}
-                  </Text>
+                  </FxLtrText>
                 </Text>
                 <Text
                   style={{
@@ -382,13 +382,9 @@ export function MobileV2CodLedgerScreen(
                   </Text>
                 </FxCol>
                 <FxCol gap={2} style={{ alignItems: "flex-end", flexShrink: 1 }}>
-                  <Text
-                    // Pin the currency run LTR so the strong-RTL rial sign
-                    // ﷼ (U+FDFC) cannot flip the amount to symbol-first.
-                    // react-native-web forwards `dir` to the DOM node;
-                    // RN's TextProps omits it, hence the @ts-expect-error.
-                    // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-                    dir="ltr"
+                  {/* Pin the currency run LTR so the strong-RTL rial sign
+                      ﷼ (U+FDFC) cannot flip the amount to symbol-first. */}
+                  <FxLtrText
                     style={{
                       fontSize: 14,
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -397,7 +393,7 @@ export function MobileV2CodLedgerScreen(
                     }}
                   >
                     {money(s.amount, stopCurrency, true)}
-                  </Text>
+                  </FxLtrText>
                   {stopCurrency === null ? (
                     <Text style={{ color: theme.muted, writingDirection: resolveDirectionForLocale(locale) }}>
                       {strings.eor.cashUnassigned}

@@ -81,8 +81,11 @@ SELECT ok(NOT EXISTS (SELECT FROM public.cron_config WHERE worker_name = 'edge_a
   'the retired cadence stays absent');
 
 -- Reuse a completed transport fixture across the polling callers.
-INSERT INTO net._http_response (id, status_code, headers, content, created)
-VALUES (7100031, 502, '{}'::jsonb, '{"status":"failed","error":"fixture_response"}', now());
+SELECT public.dispatch_api_request_v1('https://example.test/polling-result') AS fixture_receipt \gset
+UPDATE public.outbound_calls SET status = 'permanently_failed', response_status_code = 502,
+  response_headers = '{}', response_body = '{"status":"failed","error":"fixture_response"}'
+WHERE sql_request_id = :fixture_receipt;
+SELECT set_config('app.pgtap_poll_fixture_receipt', :'fixture_receipt', true);
 
 UPDATE public.settings SET cached_value = jsonb_set(cached_value, '{enabled}', 'false'::jsonb)
 WHERE category = 'edge_dispatch_policy' AND scope_type = 'global' AND scope_id IS NULL;
@@ -93,10 +96,10 @@ CREATE OR REPLACE FUNCTION public.dispatch_api_request_v1(
 )
 RETURNS bigint LANGUAGE sql SECURITY DEFINER
 SET search_path TO public, extensions, pg_temp
-AS $$ SELECT 7100031::bigint $$;
+AS $$ SELECT current_setting('app.pgtap_poll_fixture_receipt')::bigint $$;
 
 SET LOCAL ROLE service_role;
-SELECT is(public.check_async_response(7100031) #>> '{body,error}', 'fixture_response',
+SELECT is(public.check_async_response(:fixture_receipt) #>> '{body,error}', 'fixture_response',
           'service role reads the completed response');
 SELECT is(public.call_api_wait('https://example.test/fixture', 'POST', '{}', '{}', 1, 1) ->> 'status', '502',
           'blocking API wrapper reads the completed response');
@@ -113,6 +116,7 @@ DECLARE
   v_step public.workflow_run_steps;
   v_print_status text;
   v_bundle_error text;
+  v_receipt_id bigint := current_setting('app.pgtap_poll_fixture_receipt')::bigint;
   v_ui_result jsonb;
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
@@ -126,7 +130,7 @@ BEGIN
   v_run.context := jsonb_build_object('organization_id', v_org, 'label_print', jsonb_build_object(
     'organization_id', v_org, 'policy', '{}'::jsonb,
     'targets', jsonb_build_array(jsonb_build_object('shipment_id', gen_random_uuid())),
-    'execute_async', '{"request_id":7100031}'::jsonb));
+    'execute_async', jsonb_build_object('request_id', v_receipt_id)));
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
   PERFORM set_config('request.jwt.claim.role', 'service_role', true);
   SET LOCAL ROLE service_role;
@@ -135,7 +139,7 @@ BEGIN
     'organization_id', v_org, 'policy', '{"default_expires_seconds":60,"max_labels_per_bundle":10}'::jsonb,
     'fresh_generation_required', true, 'fresh_resolve_mode', 'workflow_scope_only',
     'ready', jsonb_build_array(jsonb_build_object('label_id', v_label, 'file_url', 'https://example.test/label.pdf')),
-    'bundle_async', jsonb_build_object('request_id', 7100031,
+    'bundle_async', jsonb_build_object('request_id', v_receipt_id,
       'request_payload', jsonb_build_object('bundle', jsonb_build_object('label_ids', jsonb_build_array(v_label))))));
   v_bundle_error := (workflow_handlers.execute_label_bundle_v1(v_step, v_run)).last_error;
   SET LOCAL ROLE postgres;
@@ -153,7 +157,9 @@ BEGIN
   PERFORM set_config('app.workflow_run_id', v_run.id::text, true);
   INSERT INTO public.workflow_runs (id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context, metadata)
   VALUES (v_run.id, v_template, 1, 'test', 'in_progress', jsonb_build_object('organization_id', v_org,
-    'label_print', '{"execute_async":{"request_id":7100031},"bundle_async":{"request_id":7100031}}'::jsonb), '{}'::jsonb);
+    'label_print', jsonb_build_object(
+      'execute_async', jsonb_build_object('request_id', v_receipt_id),
+      'bundle_async', jsonb_build_object('request_id', v_receipt_id))), '{}'::jsonb);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_actor, 'role', 'authenticated')::text, true);
   PERFORM set_config('request.jwt.claim.sub', v_actor::text, true);
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
