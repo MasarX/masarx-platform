@@ -9,7 +9,7 @@ import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } 
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { getStrings, resolveLocaleCode } from "./i18n";
-import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow, FxSectionHead } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { formatMobileV2CurrencyCompact, formatMobileV2Number } from "./mobile-v2-ops-helpers";
@@ -150,14 +150,10 @@ export function MobileV2RiderTodayScreen(
               </Text>
               {/* Single LTR-pinned run: value then currency symbol. A
                   two-Text FxRow whose trailing child is the strong-RTL
-                  rial sign ﷼ (U+FDFC) resolves RTL under RN-Web's
-                  `dir="auto"` and renders symbol-first. Collapsing to one
-                  `dir="ltr"` Text with nested styled spans keeps the
-                  design's value-then-symbol order. react-native-web
-                  forwards `dir` to the DOM node; RN's TextProps omits it. */}
-              <Text
-                // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-                dir="ltr"
+                  rial sign ﷼ (U+FDFC) resolves RTL and renders symbol-first.
+                  Collapsing to one FxLtrText with nested styled spans keeps
+                  the design's value-then-symbol order on web and native. */}
+              <FxLtrText
                 style={{
                   fontSize: 32,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -179,7 +175,7 @@ export function MobileV2RiderTodayScreen(
                 >
                   {`  ${currencyLabel}`}
                 </Text>
-              </Text>
+              </FxLtrText>
               <FxRow gap={MOBILE_V2_SPACING.md} style={{ marginTop: MOBILE_V2_SPACING.md }}>
                 <FxChip theme={theme} dense mono>
                   {t.trips.replace("{count}", formatMobileV2Number(props.tripsCompleted, props.locale))}
@@ -247,13 +243,8 @@ export function MobileV2RiderTodayScreen(
                 </Text>
               </FxCol>
               {/* Pin the payout run LTR so the `+` sign and amount stay
-                  before the strong-RTL rial sign ﷼ (U+FDFC). Without
-                  `dir="ltr"`, "+18 ﷼" resolves RTL and renders
-                  symbol-first. react-native-web forwards `dir` to the DOM
-                  node; RN's TextProps omits it. */}
-              <Text
-                // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-                dir="ltr"
+                  before the strong-RTL rial sign ﷼ (U+FDFC) on web and native. */}
+              <FxLtrText
                 style={{
                   fontSize: 18,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -262,7 +253,7 @@ export function MobileV2RiderTodayScreen(
                 }}
               >
                 {`+${formatMobileV2Number(active.payout, props.locale)} ${currencyLabel}`}
-              </Text>
+              </FxLtrText>
             </FxRow>
 
             {/* Pickup → drop vertical timeline */}

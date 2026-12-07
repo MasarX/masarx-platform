@@ -110,6 +110,9 @@ import { MobileV2LoginScreen, type MobileV2LoginStep } from "./mobile-v2-login-s
 import { isMobileV2RpcAccessDenied, useFieldopsTasksRpc } from "./mobile-v2-rpc-hooks";
 import {
   filterMobileV2TasksByQuery,
+  isMobileV2StopClosedState,
+  resolveMobileV2StopAllowedActions,
+  resolveMobileV2StopCloseoutState,
   type MobileV2Task,
 } from "./mobile-v2-tasks-types";
 import { formatMobileV2StopHeader, MobileV2StopScreen, type MobileV2StopDetail } from "./mobile-v2-stop-screen";
@@ -2540,7 +2543,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const handleManualSync = React.useCallback((): void => {
     if (props.onManualSync !== undefined) {
       const toastId = `sync-${Date.now()}`;
-      setToast({ id: toastId, message: "Syncing queued writes…", kind: "info" });
+      setToast({ id: toastId, message: strings.outbox.syncingToast, kind: "info" });
       void Promise.resolve(props.onManualSync())
         .then((result) => {
           if (result && result.skippedByPolicy === true) {
@@ -2548,12 +2551,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           }
         })
         .catch(() => {
-          setToast({ id: `sync-err-${Date.now()}`, message: "Sync failed — will retry", kind: "danger" });
+          setToast({ id: `sync-err-${Date.now()}`, message: strings.outbox.syncFailedToast, kind: "danger" });
         });
       return;
     }
-    setToast({ id: `sync-${Date.now()}`, message: "Manual sync triggered", kind: "info" });
-  }, [props, strings.actionAccessibility.syncPolicy]);
+    setToast({ id: `sync-${Date.now()}`, message: strings.outbox.manualSyncTriggeredToast, kind: "info" });
+  }, [props, strings]);
 
   // E12: POD proof writes target a real `route_stops` UUID — the
   // persisted key is `activeStopId`, which onTaskPress sets to the
@@ -2960,6 +2963,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   }, [activeStopId, isShowcase, liveStop.customerName, liveStop.id, mobileRpc.policyContext, mobileRpc.supabase]);
 
   const openDamageHoldForActiveStop = React.useCallback((): void => {
+    if (!resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("flag_damage_hold")) {
+      return;
+    }
     const choice = resolveMobileV2StopParcelChoice(activeStopId, liveStop.parcels, stopParcelSelection);
     if (choice.kind === "none") {
       setToast({
@@ -2986,10 +2992,18 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     setDamageHoldReadbackError(null);
     setDamageHoldVerifiedReadback(null);
     setDamageHoldSheetOpen(true);
-  }, [activeStopId, damageHoldPolicy.severities, liveStop.parcels, stopParcelSelection, strings.stop]);
+  }, [
+    activeStopId,
+    activeStopTerminalState,
+    damageHoldPolicy.severities,
+    liveStop.closeout,
+    liveStop.parcels,
+    stopParcelSelection,
+    strings.stop,
+  ]);
 
   const openRescheduleForActiveStop = React.useCallback((): void => {
-    if (activeStopTerminalState !== null) {
+    if (!resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("reschedule_stop")) {
       setToast({
         id: `reschedule-terminal-${Date.now()}`,
         message: "Completed stops cannot be rescheduled",
@@ -3010,9 +3024,69 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     setRescheduleReadbackError(null);
     setRescheduleVerifiedReadback(null);
     setRescheduleSheetOpen(true);
-  }, [activeStopId, activeStopTerminalState, isShowcase, rescheduleWindows]);
+  }, [activeStopId, activeStopTerminalState, isShowcase, liveStop.closeout, rescheduleWindows]);
+
+  const markReturnReceivedForActiveStop = React.useCallback((): void => {
+    if (returningStopId === activeStopId) return;
+    if (!resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("mark_return_received")) return;
+    if (!isShowcase && !isMobileV2PersistedUuid(activeStopId)) return;
+    const stopId = activeStopId;
+    setReturningStopId(stopId);
+    markReturnReceivedMutation.mutate(
+      { p_stop_id: stopId },
+      {
+        onSuccess: async () => {
+          try {
+            const [stopReadback] = await Promise.all([
+              stopDetailRpc.refetch(),
+              routeRpc.refetch(),
+              tasksRpc.refetch(),
+              returnsRpc.refetch(),
+            ]);
+            const confirmed = isShowcase || stopReadback.data?.closeout?.state === "returned";
+            setToast({
+              id: `stop-rto-${Date.now()}`,
+              message: confirmed ? strings.stop.returnRecorded : strings.stop.returnConfirmationPending,
+              kind: confirmed ? "success" : "warning",
+            });
+          } catch {
+            setToast({
+              id: `stop-rto-err-${Date.now()}`,
+              message: strings.stop.returnConfirmationPending,
+              kind: "warning",
+            });
+          } finally {
+            setReturningStopId(null);
+          }
+        },
+        onError: () => {
+          setReturningStopId(null);
+          setToast({
+            id: `stop-rto-fail-${Date.now()}`,
+            message: strings.stop.returnRecordFailed,
+            kind: "danger",
+          });
+        },
+      },
+    );
+  }, [
+    activeStopId,
+    activeStopTerminalState,
+    isShowcase,
+    liveStop.closeout,
+    markReturnReceivedMutation,
+    returningStopId,
+    returnsRpc,
+    routeRpc,
+    stopDetailRpc,
+    strings.stop,
+    tasksRpc,
+  ]);
 
   const handleSubmitReschedule = React.useCallback((): void => {
+    if (!resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("reschedule_stop")) {
+      return;
+    }
     setRescheduleReadbackError(null);
     setRescheduleVerifiedReadback(null);
     const selectedWindow = rescheduleWindows.find((entry) => entry.id === rescheduleWindowId) ?? null;
@@ -3075,7 +3149,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     })();
   }, [
     activeStopId,
+    activeStopTerminalState,
     isShowcase,
+    liveStop.closeout,
     rescheduleNote,
     rescheduleWindowId,
     rescheduleWindows,
@@ -3147,6 +3223,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   ]);
 
   const handleSubmitDamageHold = React.useCallback((): void => {
+    if (!resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("flag_damage_hold")) {
+      return;
+    }
     setDamageHoldReadbackError(null);
     setDamageHoldVerifiedReadback(null);
     const parcelId = damageHoldParcelId;
@@ -3245,6 +3324,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       },
     );
   }, [
+    activeStopTerminalState,
     damageHoldNote,
     damageHoldParcelId,
     damageHoldPhotoArtifact?.storageKey,
@@ -3252,6 +3332,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     holdRpc,
     isShowcase,
     latestDamageHoldRpc,
+    liveStop.closeout,
     stopDetailRpc,
     strings.damageHold,
     submitDamageHoldMutation,
@@ -4934,6 +5015,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         ) : activeTabId === "mobile-outbox" ? (
           <MobileV2SyncQueueScreen
             theme={ctx.theme}
+            locale={ctx.locale}
+            timeZone={props.timeZone}
             queue={syncQueueEntries}
             connectivity={syncQueueConnectivity}
             lastSyncMs={props.lastSyncMs ?? (isShowcase ? MOBILE_V2_PREVIEW_SYNC_QUEUE.lastSyncMs : null)}
@@ -6681,7 +6764,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 });
             }}
           />
-        ) : activeTabId === "mobile-pod" ? (
+        ) : activeTabId === "mobile-pod" && !isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState)) ? (
           <MobileV2StopDetailStateView
             theme={ctx.theme}
             locale={ctx.locale}
@@ -6787,7 +6870,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             }}
           />
           </MobileV2StopDetailStateView>
-        ) : activeTabId === "mobile-stop" ? (
+        ) : activeTabId === "mobile-stop" || activeTabId === "mobile-pod" ? (
           <MobileV2StopDetailStateView
             theme={ctx.theme}
             locale={ctx.locale}
@@ -6799,6 +6882,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           <MobileV2StopScreen
             theme={ctx.theme}
             locale={ctx.locale}
+            timeZone={props.timeZone}
+            failReasons={podPolicy.failReasons}
             damageSeverities={damageHoldPolicy.severities}
             stop={liveStop}
             locationReadback={activeStopLocationReadback}
@@ -6904,18 +6989,34 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               setActiveTabId("mobile-pod");
             }}
             selectedParcelId={resolveMobileV2SelectedStopParcelId(activeStopId, stopParcelSelection)}
-            onParcelPress={(parcelId) => setStopParcelSelection({ stopId: activeStopId, parcelId })}
+            onParcelPress={(parcelId) => {
+              if (
+                isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState)) &&
+                !resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("flag_damage_hold")
+              ) {
+                return;
+              }
+              setStopParcelSelection({ stopId: activeStopId, parcelId });
+            }}
             onDamageHold={openDamageHoldForActiveStop}
             onReschedule={openRescheduleForActiveStop}
+            onMarkReturnReceived={markReturnReceivedForActiveStop}
+            unavailableActions={
+              returningStopId === activeStopId
+                ? { mark_return_received: strings.stop.markingReturnReceived }
+                : undefined
+            }
             onProofPress={() => {
               setPodFailSheetOpen(false);
               setActiveTabId("mobile-pod");
             }}
             onPodSubmit={() => {
+              if (isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState))) return;
               setPodFailSheetOpen(false);
               setActiveTabId("mobile-pod");
             }}
             onFail={() => {
+              if (isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState))) return;
               setPodFailSheetOpen(true);
               setActiveTabId("mobile-pod");
             }}

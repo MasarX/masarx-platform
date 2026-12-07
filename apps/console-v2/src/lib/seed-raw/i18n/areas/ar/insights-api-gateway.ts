@@ -432,6 +432,7 @@ const messages: CatalogShape<typeof English> = {
       latency: 'زمن الاستجابة',
       when: 'الوقت',
       note: 'ملاحظة',
+      providerLatencyUnavailable: 'زمن استجابة المزوّد غير مسجّل لهذا الطلب.',
       noNearbyProviderTiming: 'لا يتوفر سجل توقيت قريب للمزوّد.',
     },
     rateLimitTab: {

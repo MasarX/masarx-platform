@@ -73,6 +73,28 @@ export interface ApiCallRowLite {
   synthetic?: boolean;
 }
 
+export interface ProviderHealthRow extends Record<string, unknown> {
+  id: string; // SSOT: provider_health_logs.id
+  provider_id: string; // SSOT: provider_health_logs.provider_id
+  occurred_at: string; // SSOT: provider_health_logs.created_at
+  status: string; // SSOT: provider_health_logs.status
+  error_message?: string | null; // SSOT: provider_health_logs.error_message
+  metadata?: ({ latency_ms?: number | null } & Record<string, unknown>) | null; // SSOT: provider_health_logs.metadata (jsonb)
+}
+
+/**
+ * Resolve provider latency from the canonical `metadata.latency_ms` jsonb path
+ * on `public.provider_health_logs`. Returns `null` when missing or non-finite
+ * so callers render missing data rather than zero.
+ */
+export function latencyOf(row: ProviderHealthRow | null | undefined): number | null {
+  if (!row) return null;
+  const meta = row.metadata;
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
+  const value = meta.latency_ms;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
 // ---------- Status / latency / method classification ----------
 
 // W54-D — `statusClass` stays a deterministic numeric → status-class mapper

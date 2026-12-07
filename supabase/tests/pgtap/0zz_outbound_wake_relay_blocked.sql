@@ -70,8 +70,9 @@ DO $$ BEGIN
   PERFORM public.run_outbound_wake_sweep_v1();
 END $$;
 
-SELECT is(count(*), 0::bigint, 'matching policy queues no database recovery wake')
-FROM net.http_request_queue q CROSS JOIN wake_fixture f WHERE starts_with(q.url, f.origin);
+SELECT ok(to_regnamespace('net') IS NULL AND NOT EXISTS (
+  SELECT FROM public.outbound_calls q WHERE q.id <> f.job AND starts_with(q.url, f.origin)
+), 'matching policy queues no database recovery wake') FROM wake_fixture f;
 SELECT is(count(*), 0::bigint, 'matching policy emits no blocked signal')
 FROM public.ops_alerts WHERE alert_type = 'outbound_wake_relay_blocked';
 SELECT is(count(*), 0::bigint, 'a fresh recovery admission emits no scheduler signal with due work')
@@ -80,8 +81,9 @@ FROM public.ops_alerts WHERE alert_type = 'outbound_wake_scheduler_stale';
 DO $$ BEGIN
   PERFORM public.post_outbound_wake_v1(origin || '/functions/v1/api-caller', false) FROM wake_fixture;
 END $$;
-SELECT is(count(*), 0::bigint, 'the legacy non-inline helper queues no database recovery wake')
-FROM net.http_request_queue q CROSS JOIN wake_fixture f WHERE starts_with(q.url, f.origin);
+SELECT ok(to_regnamespace('net') IS NULL AND NOT EXISTS (
+  SELECT FROM public.outbound_calls q WHERE q.id <> f.job AND starts_with(q.url, f.origin)
+), 'the legacy non-inline helper queues no database recovery wake') FROM wake_fixture f;
 
 SELECT ok(NOT EXISTS (
   SELECT 1 FROM public.claim_pending_jobs(1) c WHERE c.job_id = f.job
@@ -127,8 +129,9 @@ DO $$ BEGIN
 END $$;
 SELECT ok(endpoint IS NULL AND NOT endpoint_matches AND blocked_with_pending_work, 'missing policy is blocked as well')
 FROM public.outbound_wake_relay_state_v1();
-SELECT is(count(*), 0::bigint, 'blocked sweeps queue no recovery requests')
-FROM net.http_request_queue q CROSS JOIN wake_fixture f WHERE starts_with(q.url, f.origin);
+SELECT ok(to_regnamespace('net') IS NULL AND NOT EXISTS (
+  SELECT FROM public.outbound_calls q WHERE q.id <> f.job AND starts_with(q.url, f.origin)
+), 'blocked sweeps queue no recovery requests') FROM wake_fixture f;
 SELECT is(count(*), 1::bigint, 'blocked sweeps emit one fixed-code signal for the minute')
 FROM public.ops_alerts WHERE alert_type = 'outbound_wake_relay_blocked'
   AND organization_id = public.marketplace_system_org_id_v1() AND message = alert_type AND details IS NULL;
@@ -151,7 +154,6 @@ DECLARE
   v_minute CONSTANT timestamptz := date_trunc('minute', statement_timestamp(), 'UTC');
   v_result jsonb;
   v_transport_count bigint;
-  v_net_count bigint;
 BEGIN
   SELECT * INTO STRICT v_fixture FROM pg_temp.wake_fixture;
   RETURN NEXT is(public.resolve_edge_dispatch_enabled_v1(), false, p_case || ': resolver defaults to disabled');
@@ -193,7 +195,6 @@ BEGIN
   WHERE id = v_fixture.job;
   PERFORM set_config('app.force_worker', 'outbound_worker', true);
   SELECT count(*) INTO v_transport_count FROM pg_temp.wake_sql_transports;
-  SELECT count(*) INTO v_net_count FROM net.http_request_queue;
   DELETE FROM public.ops_alerts
   WHERE organization_id = public.marketplace_system_org_id_v1()
     AND created_at = v_minute AND alert_type = 'outbound_wake_relay_blocked';
@@ -203,7 +204,7 @@ BEGIN
     SELECT 1 FROM public.outbound_calls WHERE id = v_fixture.job AND status = 'pending_edge' AND lease_expires_at IS NULL
       AND (context ? 'edge_dispatch') AND NOT (context ? 'async_request_id')
   ) AND (SELECT count(*) FROM pg_temp.wake_sql_transports) = v_transport_count
-    AND (SELECT count(*) FROM net.http_request_queue) = v_net_count
+    AND to_regnamespace('net') IS NULL
     AND (SELECT count(*) FROM public.ops_alerts
       WHERE organization_id = public.marketplace_system_org_id_v1() AND created_at = v_minute
         AND alert_type = 'outbound_wake_relay_blocked') = 1,
@@ -241,8 +242,9 @@ SELECT ok(EXISTS (
   JOIN wake_fixture f ON f.job = claim.job_id
   WHERE claim.lease_token IS NOT NULL
 ), 'the resulting claim leases the exact fixture job');
-SELECT is(count(*), 0::bigint, 'scheduled admission and claim queue no legacy HTTP wake')
-FROM net.http_request_queue q CROSS JOIN wake_fixture f WHERE starts_with(q.url, f.origin);
+SELECT ok(to_regnamespace('net') IS NULL AND NOT EXISTS (
+  SELECT FROM public.outbound_calls q WHERE q.id <> f.job AND starts_with(q.url, f.origin)
+), 'scheduled admission and claim queue no legacy HTTP wake') FROM wake_fixture f;
 
 SELECT * FROM finish();
 ROLLBACK;
