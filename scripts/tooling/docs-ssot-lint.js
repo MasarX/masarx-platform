@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /* eslint-disable no-console */
+const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -11,6 +12,7 @@ const REQUIRED_DOCS = [
   'docs/guides/TESTING_GUIDE.md',
   'docs/guides/LOCAL_SETUP.md',
 ];
+const REQUIRED_CONTEXT_BUDGET_FILES = ['AGENTS.md', 'CLAUDE.md'];
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MARKDOWN_INLINE_PARTS = /(?<comment><!--.*?(?:-->|$))|(?<tag><[^<>]*>)|(?<text>[^<]+|<)/g;
 
@@ -230,6 +232,156 @@ function validLineRange(target, fragment) {
   return end <= count;
 }
 
+function isValidRelativeRepoPath(value) {
+  if (typeof value !== 'string' || !value || value.startsWith('/') || value.includes('\\') || value.includes('\0')) {
+    return false;
+  }
+  return value.split('/').every(part => part && part !== '.' && part !== '..');
+}
+
+function validateContextBudgetConfig(contextBudget, defaultRegistry) {
+  const issues = [];
+  if (!contextBudget || typeof contextBudget !== 'object' || Array.isArray(contextBudget)) {
+    return { issues: ['contextBudget: expected an object with increaseLabel and files'], valid: false };
+  }
+  const increaseLabel = typeof contextBudget.increaseLabel === 'string' ? contextBudget.increaseLabel.trim() : '';
+  if (!increaseLabel) {
+    issues.push('contextBudget.increaseLabel: expected a non-empty string');
+  }
+  const files = contextBudget.files;
+  if (!Array.isArray(files) || files.length === 0 || !files.every(isValidRelativeRepoPath)) {
+    issues.push('contextBudget.files: expected a non-empty array of relative repository paths');
+  } else {
+    if (new Set(files).size !== files.length) {
+      issues.push('contextBudget.files: duplicate file paths are not allowed');
+    }
+    if (defaultRegistry) {
+      for (const requiredFile of REQUIRED_CONTEXT_BUDGET_FILES) {
+        if (!files.includes(requiredFile)) {
+          issues.push(`contextBudget.files: missing required tracked file "${requiredFile}"`);
+        }
+      }
+    }
+  }
+  return { issues, valid: issues.length === 0, increaseLabel, files: Array.isArray(files) ? files : [] };
+}
+
+function readGitBlobSize(rootDir, baseRef, relPath) {
+  const entry = execFileSync(
+    'git',
+    ['--literal-pathspecs', 'ls-tree', '-z', baseRef, '--', relPath],
+    { cwd: rootDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 },
+  );
+  if (!entry) return 0;
+  const match = /^100(?:644|755) blob ([a-f0-9]{40})\t/.exec(entry);
+  if (!match) {
+    throw new Error(`base entry for "${relPath}" at "${baseRef}" is not a regular file`);
+  }
+  const rawSize = execFileSync(
+    'git',
+    ['cat-file', '-s', match[1]],
+    { cwd: rootDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 },
+  ).trim();
+  const size = Number(rawSize);
+  if (!Number.isSafeInteger(size) || size < 0) {
+    throw new Error(`unexpected blob size "${rawSize}" for "${relPath}" at "${baseRef}"`);
+  }
+  return size;
+}
+
+function readPullRequestLabels(opts, env, eventName) {
+  if (Array.isArray(opts.prLabels)) {
+    if (!opts.prLabels.every(label => typeof label === 'string')) {
+      return { error: 'contextBudget: prLabels must contain strings', labels: [] };
+    }
+    return { error: '', labels: opts.prLabels, payload: null };
+  }
+  const eventPath = opts.eventPath ?? env.GITHUB_EVENT_PATH;
+  if (!eventPath) {
+    if (eventName === 'pull_request') {
+      return { error: 'contextBudget: missing GITHUB_EVENT_PATH to verify pull request labels', labels: [] };
+    }
+    return { error: '', labels: [], payload: null };
+  }
+  let payload;
+  try {
+    payload = readJson(eventPath);
+  } catch {
+    return { error: 'contextBudget: unable to read pull request event payload for label verification', labels: [] };
+  }
+  const rawLabels = payload?.pull_request?.labels;
+  if (!Array.isArray(rawLabels)) {
+    if (eventName === 'pull_request') {
+      return { error: 'contextBudget: pull_request.labels is missing or invalid in GITHUB_EVENT_PATH', labels: [] };
+    }
+    return { error: '', labels: [], payload };
+  }
+  const labels = [];
+  for (const item of rawLabels) {
+    const name = typeof item === 'string' ? item : item?.name;
+    if (typeof name !== 'string') {
+      return { error: 'contextBudget: invalid label entry in pull_request.labels', labels: [] };
+    }
+    labels.push(name);
+  }
+  return { error: '', labels, payload };
+}
+
+function checkContextBudgetGrowth(rootDir, budgetConfig, opts = {}) {
+  const env = opts.env || process.env;
+  const eventName = opts.eventName ?? env.GITHUB_EVENT_NAME ?? '';
+  const explicitBaseRef = typeof opts.baseRef === 'string' ? opts.baseRef.trim() : '';
+  const shouldEnforce = eventName === 'pull_request' || Boolean(explicitBaseRef);
+  if (!shouldEnforce) return [];
+
+  const issues = [];
+  const labelResult = readPullRequestLabels(opts, env, eventName);
+  if (labelResult.error) {
+    return [labelResult.error];
+  }
+  const baseRef = explicitBaseRef
+    || String(env.LOCAL_GATE_BASE_SHA || '').trim()
+    || String(labelResult.payload?.pull_request?.base?.sha || '').trim();
+  if (!baseRef || baseRef.startsWith('-')) {
+    return ['contextBudget: missing base commit reference for pull request growth check'];
+  }
+
+  try {
+    execFileSync(
+      'git',
+      ['cat-file', '-e', `${baseRef}^{commit}`],
+      { cwd: rootDir, stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 },
+    );
+  } catch {
+    return [`contextBudget: base commit "${baseRef}" is not available in git history`];
+  }
+
+  const targetLabel = budgetConfig.increaseLabel.toLowerCase();
+  const hasIncreaseLabel = labelResult.labels.some(label => label.trim().toLowerCase() === targetLabel);
+
+  for (const relPath of budgetConfig.files) {
+    const fullPath = path.resolve(rootDir, relPath);
+    const stat = fs.statSync(fullPath, { throwIfNoEntry: false });
+    if (!stat || !stat.isFile()) continue;
+    let baseBytes;
+    try {
+      baseBytes = readGitBlobSize(rootDir, baseRef, relPath);
+    } catch (error) {
+      issues.push(`contextBudget: unable to read base byte size for "${relPath}" (${error.message})`);
+      continue;
+    }
+    const candidateBytes = stat.size;
+    if (candidateBytes > baseBytes && !hasIncreaseLabel) {
+      const delta = candidateBytes - baseBytes;
+      issues.push(
+        `${relPath}: UTF-8 byte size grew from ${baseBytes} to ${candidateBytes} bytes (+${delta}); `
+        + `trim ${relPath} or add the "${budgetConfig.increaseLabel}" pull request label`,
+      );
+    }
+  }
+  return issues;
+}
+
 function runLint(opts = {}) {
   const rootDir = opts.rootDir || process.cwd();
   const configPath = path.resolve(rootDir, opts.configPath || DEFAULT_CONFIG_PATH);
@@ -262,6 +414,22 @@ function runLint(opts = {}) {
       }
     }
   }
+  if (defaultRegistry || Object.hasOwn(config, 'contextBudget')) {
+    const budget = validateContextBudgetConfig(config.contextBudget, defaultRegistry);
+    if (!budget.valid) {
+      issues.push(...budget.issues);
+    } else {
+      for (const relPath of budget.files) {
+        if (!docs.some(entry => entry?.path === relPath)) {
+          const stat = fs.statSync(path.resolve(rootDir, relPath), { throwIfNoEntry: false });
+          if (!stat || !stat.isFile()) {
+            issues.push(`${relPath}: file_missing`);
+          }
+        }
+      }
+      issues.push(...checkContextBudgetGrowth(rootDir, budget, opts));
+    }
+  }
   for (const docEntry of docs) {
     issues.push(...lintDocEntry(rootDir, docEntry, { now, maxAgeDays }));
   }
@@ -286,9 +454,11 @@ if (require.main === module) {
 
 module.exports = {
   DEFAULT_CONFIG_PATH,
+  checkContextBudgetGrowth,
   extractMarkdownLinks,
   lintDocEntry,
   parseLastUpdated,
   resolveLocalLink,
   runLint,
+  validateContextBudgetConfig,
 };

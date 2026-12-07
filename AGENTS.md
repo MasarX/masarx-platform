@@ -28,7 +28,7 @@ MasarX is a last-mile delivery platform where operators, 3PLs and platforms conn
 - **State, reason and next action:** operators see current state, decision and role-allowed actions; integration staff see mapping, workflow run and retries; customers see only their own shipment's status and delivery options.
 - **Arabic and English everywhere:** every screen, message and document supports both, including RTL layouts.
 
-**Current goal.** Prove the core jobs end to end on DEV and staging, and ship v0.2.0 (first staging release, due 10 Dec) and v0.3.0 (production readiness proven on staging, due 14 Dec): operators create and dispatch shipments; drivers run an attested shift in FieldOps; customers track shipments and request changes.
+**Current goal.** Prove the core jobs end to end on DEV and staging, and ship v0.2.0 (first staging release) and v0.3.0 (production readiness proven on staging): operators create and dispatch shipments; drivers run an attested shift in FieldOps; customers track shipments and request changes.
 
 ## Single sources
 

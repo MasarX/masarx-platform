@@ -576,18 +576,20 @@ assert.equal(
 const docsLintRoot = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'hosted-docs-ssot-selfcheck-'));
 try {
   const registry = path.join(docsLintRoot, DEFAULT_CONFIG_PATH);
-  const { agentsMaxBytes, docs: criticalDocs } = require('../../config/docs/ssot-critical-docs.json');
+  const { agentsMaxBytes, contextBudget, docs: criticalDocs } = require('../../config/docs/ssot-critical-docs.json');
   fs.mkdirSync(path.dirname(registry), { recursive: true });
-  fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, docs: [] }));
-  assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, ['critical_docs_registry_empty']);
+  fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, contextBudget, docs: [] }));
+  assert.deepEqual(runLint({ rootDir: docsLintRoot, env: {} }).issues, ['critical_docs_registry_empty']);
 
   const docs = ['DELIVERY.md', 'DESIGN.md'].map(doc => ({ path: doc, checkLinks: true }));
   for (const doc of docs) fs.writeFileSync(path.join(docsLintRoot, doc.path), '# Fixture\n');
-  fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, docs }));
-  assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, [
+  fs.writeFileSync(path.join(docsLintRoot, 'CLAUDE.md'), ['@', 'AGENTS.md\n'].join(''));
+  fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, contextBudget, docs }));
+  assert.deepEqual(runLint({ rootDir: docsLintRoot, env: {} }).issues, [
     'missing_required_link_check "AGENTS.md"',
     'missing_required_link_check "docs/guides/TESTING_GUIDE.md"',
     'missing_required_link_check "docs/guides/LOCAL_SETUP.md"',
+    'AGENTS.md: file_missing',
   ]);
 
   for (const doc of criticalDocs) {
@@ -599,17 +601,30 @@ try {
   const atLimit = 'x'.repeat(agentsMaxBytes);
   const overLimit = '\u00e9' + 'x'.repeat(agentsMaxBytes - 1);
   const sizeIssue = `AGENTS.md: ${agentsMaxBytes + 1} bytes exceeds the ${agentsMaxBytes}-byte limit`;
-  fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, docs: criticalDocs }));
+  fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, contextBudget, docs: criticalDocs }));
   fs.writeFileSync(agentsPath, atLimit);
-  assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, []);
+  assert.deepEqual(runLint({ rootDir: docsLintRoot, env: {} }).issues, []);
   fs.writeFileSync(agentsPath, overLimit);
-  assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, [sizeIssue]);
+  assert.deepEqual(runLint({ rootDir: docsLintRoot, env: {} }).issues, [sizeIssue]);
 
   fs.writeFileSync(agentsPath, atLimit);
   for (const invalidLimit of [undefined, String(agentsMaxBytes), 0, -1, 1.5]) {
-    fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes: invalidLimit, docs: criticalDocs }));
-    assert.deepEqual(runLint({ rootDir: docsLintRoot }).issues, ['agentsMaxBytes: expected a positive integer']);
+    fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes: invalidLimit, contextBudget, docs: criticalDocs }));
+    assert.deepEqual(runLint({ rootDir: docsLintRoot, env: {} }).issues, ['agentsMaxBytes: expected a positive integer']);
   }
+
+  fs.writeFileSync(registry, JSON.stringify({ agentsMaxBytes, docs: criticalDocs }));
+  assert.deepEqual(runLint({ rootDir: docsLintRoot, env: {} }).issues, [
+    'contextBudget: expected an object with increaseLabel and files',
+  ]);
+  fs.writeFileSync(registry, JSON.stringify({
+    agentsMaxBytes,
+    contextBudget: { increaseLabel: 'context-increase', files: ['AGENTS.md'] },
+    docs: criticalDocs,
+  }));
+  assert.deepEqual(runLint({ rootDir: docsLintRoot, env: {} }).issues, [
+    'contextBudget.files: missing required tracked file "CLAUDE.md"',
+  ]);
 } finally {
   fs.rmSync(docsLintRoot, { recursive: true, force: true });
 }
