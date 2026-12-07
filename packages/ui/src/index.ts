@@ -1,4 +1,6 @@
 export { AppShell } from "./app-shell";
+export { Breadcrumbs } from "./breadcrumbs";
+export type { BreadcrumbsProps } from "./breadcrumbs";
 export { SkipLink } from "./skip-link";
 export { VehicleCreatePage } from "./vehicle-create-page";
 export { PageContainer } from "./page-container";

@@ -31,15 +31,9 @@ export const MOBILE_V2_PREVIEW_SETTINGS: {
   }),
   shift: Object.freeze({
     breakDurationMin: 30,
-    // Design SSOT ScrSettings (flow-extras.jsx:864) renders the Cash
-    // drop sub-line as `${cod.collected} ﷼ collected today` — the
-    // single-glyph Arabic Riyal codepoint U+FDFC. The 3-glyph "ر.س"
-    // shorthand previously used here triggered RTL bidi reordering on
-    // RN-Web (the Arabic letters flipped the surrounding Latin run, so
-    // the row mis-rendered as "collected today ر.س 0" right-aligned).
-    // U+FDFC is a single isolated glyph that does not reorder adjacent
-    // Latin text, so the row reads left-to-right "0 ﷼ collected today".
-    cashCollectedDisplay: "0 ﷼",
+    // Cash drop sub-line uses the font-safe ISO code "SAR" instead of
+    // U+FDFC (﷼), which is missing from the web Arabic font stack (#2063).
+    cashCollectedDisplay: "0 SAR",
   }),
   account: Object.freeze({
     employeeId: "DRV-2041",

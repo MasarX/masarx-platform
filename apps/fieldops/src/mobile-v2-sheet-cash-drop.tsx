@@ -66,9 +66,8 @@ export function MobileV2CashDropSheet(
   props: MobileV2CashDropSheetProps,
 ): React.ReactElement {
   const { theme } = props;
-  // Currency symbol resolved through the centralized formatter (SAR → ﷼)
-  // — the canonical FieldOps Mobile V2 design symbol (design SheetCashDrop
-  // renders `Expected <n> ﷼`). No hardcoded symbol literal.
+  // Currency symbol resolved through the centralized formatter (SAR → SAR,
+  // AED → د.إ) so no currency literal is hardcoded here (#2063).
   const currency = props.currency;
   const currencySymbol = resolveMobileV2CurrencySymbol(currency);
   const counted = Number.parseInt(props.countedValue, 10);

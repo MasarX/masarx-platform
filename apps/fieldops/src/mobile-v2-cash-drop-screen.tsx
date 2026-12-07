@@ -1,7 +1,8 @@
 // Mobile V2 Cash Drop screen — pixel-faithful port of design source
 // flow-network-extras.jsx ScrCashDrop. Driver drops collected COD at
-// the hub safe: chrome hero (counted vs expected + variance), nudger
-// pad (±100/10/1 + Reset to expected), variance card that appears only
+// the hub safe: hero card with direct numeric keypad input (counted
+// vs expected + variance), one-tap Reset to expected above compact
+// ±10/±50/±100 quick-adjust chips, variance card that appears only
 // when counted ≠ expected (supervisor name + envelope photo capture),
 // and submit CTA that flips success ↔ primary based on variance.
 //
@@ -39,6 +40,7 @@ import {
   formatMobileV2CurrencyCompact,
   isolateFieldOpsValue,
   MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
+  parseMobileV2CashInput,
   resolveMobileV2CurrencySymbol,
   resolveSavedCashDropLines,
   shortFieldOpsId,
@@ -94,7 +96,7 @@ export interface MobileV2CashDropScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-const ADJUST_DELTAS: ReadonlyArray<number> = Object.freeze([-100, -10, -1, 1, 10, 100]);
+const ADJUST_DELTAS: ReadonlyArray<number> = Object.freeze([-100, -50, -10, 10, 50, 100]);
 
 const SECTION_HEAD_STYLE = {
   fontSize: 10,
@@ -115,7 +117,7 @@ function formatCashDropSubmittedAt(value: string | null | undefined, justNow: st
 export function MobileV2CashDropScreen(
   props: MobileV2CashDropScreenProps,
 ): React.ReactElement {
-  const { theme, expectedSar, countedSar, lastDrop } = props;
+  const { theme, expectedSar, countedSar, lastDrop, onCountedChange } = props;
   const locale = resolveLocaleCode(props.locale);
   const strings = getStrings(locale);
   // Digits follow the full display locale (ar-AE Latin, ar-SA Arabic-Indic); the language picks only the catalog.
@@ -126,6 +128,59 @@ export function MobileV2CashDropScreen(
   const { currency = MOBILE_V2_LEGACY_CASH_DROP_CURRENCY } = props;
   const showVariance = currency !== null && hasVariance;
   const showEvidenceCapture = showVariance || props.hasUnrecordedCash === true;
+  const formatCountedInputValue = React.useCallback(
+    (amount: number | null): string =>
+      amount === null
+        ? ""
+        : formatMobileV2Amount(amount, displayLocale, { exact: true, useGrouping: false }),
+    [displayLocale],
+  );
+  const formattedCounted = formatCountedInputValue(countedSar);
+  const [countedDraft, setCountedDraft] = React.useState<string>(formattedCounted);
+  const [isCountedFocused, setIsCountedFocused] = React.useState(false);
+  const lastEmittedCountedRef = React.useRef<number | null>(countedSar);
+  const lastLocaleRef = React.useRef<string>(displayLocale);
+
+  React.useEffect(() => {
+    const localeChanged = lastLocaleRef.current !== displayLocale;
+    lastLocaleRef.current = displayLocale;
+    const externalCountedChanged = countedSar !== lastEmittedCountedRef.current;
+    if (!isCountedFocused || localeChanged || externalCountedChanged) {
+      lastEmittedCountedRef.current = countedSar;
+      setCountedDraft(formattedCounted);
+    }
+  }, [countedSar, displayLocale, formattedCounted, isCountedFocused]);
+
+  const handleCountedTextChange = React.useCallback(
+    (raw: string): void => {
+      setCountedDraft(raw);
+      const parsed = parseMobileV2CashInput(raw);
+      if (parsed !== null) {
+        lastEmittedCountedRef.current = parsed;
+        onCountedChange(parsed);
+      }
+    },
+    [onCountedChange],
+  );
+
+  const handleCountedFocus = React.useCallback((): void => {
+    setIsCountedFocused(true);
+  }, []);
+
+  const handleCountedBlur = React.useCallback((): void => {
+    setIsCountedFocused(false);
+    lastEmittedCountedRef.current = countedSar;
+    setCountedDraft(formattedCounted);
+  }, [countedSar, formattedCounted]);
+
+  const applyExternalCounted = React.useCallback(
+    (next: number): void => {
+      lastEmittedCountedRef.current = next;
+      setCountedDraft(formatCountedInputValue(next));
+      onCountedChange(next);
+    },
+    [formatCountedInputValue, onCountedChange],
+  );
   const signedAmount = (amount: number) =>
     isolateFieldOpsValue(formatMobileV2Amount(amount === 0 ? 0 : amount, displayLocale, { signDisplay: "always", useGrouping: false, exact: true }));
   const currencyAmount = (amount: number, code: string) =>
@@ -251,19 +306,36 @@ export function MobileV2CashDropScreen(
                   {copy.counted}
                 </Text>
                 <FxRow gap={MOBILE_V2_SPACING.sm} align="flex-end">
-                  <Text
+                  <TextInput
+                    value={countedDraft}
+                    onChangeText={handleCountedTextChange}
+                    onFocus={handleCountedFocus}
+                    onBlur={handleCountedBlur}
+                    inputMode="decimal"
+                    keyboardType="decimal-pad"
+                    returnKeyType="done"
+                    selectTextOnFocus
+                    maxLength={16}
+                    placeholder="—"
+                    placeholderTextColor={theme.muted}
+                    selectionColor={theme.accent}
+                    accessibilityLabel={copy.counted}
                     style={{
+                      flex: 1,
+                      minWidth: 0,
                       fontSize: 46,
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                       fontFamily: MOBILE_V2_FONT_MONO,
                       color: theme.onChrome,
                       letterSpacing: -1.5,
+                      paddingVertical: 0,
+                      paddingHorizontal: 0,
+                      borderBottomWidth: 2,
+                      borderBottomColor: isCountedFocused ? theme.accent : theme.muted,
+                      writingDirection: "ltr",
+                      textAlign: resolveDirectionForLocale(locale) === "rtl" ? "right" : "left",
                     }}
-                  >
-                    {countedSar === null ? "—" : isolateFieldOpsValue(
-                      formatMobileV2Amount(countedSar, displayLocale, { exact: true, useGrouping: false }),
-                    )}
-                  </Text>
+                  />
                   <Text
                     style={{
                       fontSize: 14,
@@ -282,6 +354,7 @@ export function MobileV2CashDropScreen(
                     color: theme.onChrome,
                     opacity: 0.7,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection: resolveDirectionForLocale(locale),
                   }}
                 >
                   {expectedAndVariance(expectedSar, notCounted ? null : variance, currency)}
@@ -289,7 +362,7 @@ export function MobileV2CashDropScreen(
               </FxCol>
             </View>
 
-            {/* Adjust counted */}
+            {/* Adjust counted: prominent one-tap expected action above compact quick-adjust chips */}
             <FxCard theme={theme} padding={14}>
               <Text
                 style={[
@@ -299,7 +372,19 @@ export function MobileV2CashDropScreen(
               >
                 {copy.adjustCounted}
               </Text>
-              <FxRow gap={MOBILE_V2_SPACING.sm} align="center">
+              <FxButton
+                theme={theme}
+                variant={notCounted || hasVariance ? "outline-accent" : "ghost"}
+                size="md"
+                icon="refresh"
+                full
+                onPress={() => applyExternalCounted(expectedSar)}
+                accessibilityLabel={copy.resetToExpected}
+                style={{ marginBottom: MOBILE_V2_SPACING.md }}
+              >
+                {copy.resetToExpected}
+              </FxButton>
+              <FxRow gap={MOBILE_V2_SPACING.sm} align="center" wrap>
                 {ADJUST_DELTAS.map((delta) => {
                   const amount = signedAmount(delta);
                   return (
@@ -308,8 +393,9 @@ export function MobileV2CashDropScreen(
                       theme={theme}
                       variant="soft"
                       size="sm"
+                      mono
                       onPress={() =>
-                        props.onCountedChange(applyMobileV2CashAdjust(countedSar ?? 0, delta))
+                        applyExternalCounted(applyMobileV2CashAdjust(countedSar ?? 0, delta))
                       }
                       accessibilityLabel={copy.adjustCountedBy.replace("{delta}", () => amount)}
                     >
@@ -318,17 +404,6 @@ export function MobileV2CashDropScreen(
                   );
                 })}
               </FxRow>
-              <FxButton
-                theme={theme}
-                variant="ghost"
-                size="sm"
-                full
-                onPress={() => props.onCountedChange(expectedSar)}
-                accessibilityLabel={copy.resetToExpected}
-                style={{ marginTop: MOBILE_V2_SPACING.md }}
-              >
-                {copy.resetToExpected}
-              </FxButton>
             </FxCard>
           </>
         )}
@@ -364,6 +439,7 @@ export function MobileV2CashDropScreen(
                     fontSize: 12,
                     color: theme.inkSoft,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection: resolveDirectionForLocale(locale),
                   }}
                 >
                   {copy.savedAmountAndState
@@ -375,6 +451,7 @@ export function MobileV2CashDropScreen(
                     fontSize: 11.5,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection: resolveDirectionForLocale(locale),
                   }}
                 >
                   {expectedAndVariance(lastDrop.expectedSar, lastDrop.varianceSar, lastDropCurrency)}

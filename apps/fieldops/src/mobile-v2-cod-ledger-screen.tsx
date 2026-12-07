@@ -390,8 +390,8 @@ export function MobileV2CodLedgerScreen(
                   </Text>
                 </FxCol>
                 <FxCol gap={2} style={{ alignItems: "flex-end", flexShrink: 1 }}>
-                  {/* Pin the currency run LTR so the strong-RTL rial sign
-                      ﷼ (U+FDFC) cannot flip the amount to symbol-first. */}
+                  {/* Pin the currency run LTR so trailing strong-RTL currency
+                      symbols (e.g. د.إ) cannot flip the amount to symbol-first. */}
                   <FxLtrText
                     style={{
                       fontSize: 14,

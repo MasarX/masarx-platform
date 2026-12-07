@@ -21,7 +21,7 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsTemplate, getStrings, resolveLocaleCode } from "./i18n";
 import { StatusText } from "./mobile-status-announcement";
 import { FxButton, FxChip, FxRow } from "./mobile-v2-primitives";
 import {
@@ -152,7 +152,7 @@ export function MobileV2LoginScreen(
           >
             {isEmpStep
               ? t.employeeSubtitle
-              : t.otpSubtitle.replace("{phone}", () => props.otpMaskedPhone)}
+              : formatFieldOpsTemplate(t.otpSubtitle, { phone: props.otpMaskedPhone }, props.locale)}
           </Text>
 
           {/* Input */}

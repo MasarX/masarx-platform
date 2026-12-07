@@ -1465,7 +1465,9 @@ test('failed delivery keeps the driver reason and audit record after reload', { 
             await expect(page.getByRole('tablist')).toHaveCSS(
               'background-color', colorScheme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)',
             );
-            const stopName = strings.route.stopA11y.replace('{seq}', locale === 'ar' ? '١' : '1').replace('{customer}', driver.trackingNumber);
+            const stopName = strings.route.stopA11y
+              .replace('{seq}', locale === 'ar' ? '\u2068١\u2069' : '1')
+              .replace('{customer}', locale === 'ar' ? `\u2068${driver.trackingNumber}\u2069` : driver.trackingNumber);
             const closedDetail = await readStop(page, driver, page.getByRole('button', { name: stopName, exact: true }));
             await expect(page.getByRole('button', { name: strings.stop.deliveryFailed, exact: true })).toBeVisible();
             expect(closedDetail.closeout).toEqual(expect.objectContaining({
@@ -1702,7 +1704,9 @@ test.describe('rider delivery proof', () => {
           }, { keys: MOBILE_V2_KV_KEYS, locale: language === 'en' ? 'en-SA' : 'ar-SA', theme });
           await page.reload();
           await page.getByRole('tab', { name: route, exact: true }).click();
-          const label = strings.route.stopA11y.replace('{seq}', language === 'ar' ? '١' : '1').replace('{customer}', rider.trackingNumber);
+          const label = strings.route.stopA11y
+            .replace('{seq}', language === 'ar' ? '\u2068١\u2069' : '1')
+            .replace('{customer}', language === 'ar' ? `\u2068${rider.trackingNumber}\u2069` : rider.trackingNumber);
           await readStop(page, rider, page.getByRole('button', { name: label, exact: true }));
           await expect(page.getByRole('tablist')).toHaveCSS('background-color',
             theme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
@@ -1824,18 +1828,18 @@ test('damage hold saves the picked second parcel', { tag: [hosted, '@damage'] },
       await page.reload();
       await page.getByRole('tab', { name: 'المسار', exact: true }).click();
       const arStopName = AR_STRINGS.route.stopA11y
-        .replace('{seq}', '١')
-        .replace('{customer}', driver.trackingNumber);
+        .replace('{seq}', '\u2068١\u2069')
+        .replace('{customer}', `\u2068${driver.trackingNumber}\u2069`);
       await readStop(page, driver, page.getByRole('button', { name: arStopName, exact: true }));
       await expect(page.getByRole('button', {
         name: AR_STRINGS.stop.parcelA11y
-          .replace('{code}', () => first.barcode)
+          .replace('{code}', () => `\u2068${first.barcode}\u2069`)
           .replace('{status}', () => AR_STRINGS.stop.parcelStatus.pending),
         exact: true,
       })).toBeVisible();
       await expect(page.getByRole('button', {
         name: AR_STRINGS.stop.parcelA11yWithReason
-          .replace('{code}', () => second.barcode)
+          .replace('{code}', () => `\u2068${second.barcode}\u2069`)
           .replace('{status}', () => AR_STRINGS.stop.parcelStatus.held)
           .replace('{reason}', () => AR_STRINGS.damageHold.severity.crushed),
         exact: true,
@@ -2071,7 +2075,9 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
         expect(boot.ok(), 'startup telemetry reached the backend').toBe(true);
         await expect(page.getByText(copy.emptySyncedBody, { exact: true })).toBeVisible();
         await routeTab.click();
-        const stopName = AR_STRINGS.route.stopA11y.replace('{seq}', '١').replace('{customer}', driver.trackingNumber);
+        const stopName = AR_STRINGS.route.stopA11y
+          .replace('{seq}', '\u2068١\u2069')
+          .replace('{customer}', `\u2068${driver.trackingNumber}\u2069`);
         const stop = page.getByRole('button', { name: stopName, exact: true });
         expect((await readStop(page, driver, stop)).closeout?.state).toBe('failed');
 
@@ -2180,7 +2186,7 @@ test.describe('Arabic COD closeout', () => {
       const amount = 1240;
       const currency = 'SAR';
       const localizedAmount = new Intl.NumberFormat(locale, { numberingSystem: 'arab' }).format(amount);
-      const compactAmount = `${localizedAmount} ﷼`;
+      const compactAmount = `${localizedAmount} SAR`;
       const isolatedAmount = `\u2068${compactAmount}\u2069`;
       const reconciliationAmount = new Intl.NumberFormat(locale, {
         numberingSystem: 'arab', style: 'currency', currency, currencyDisplay: 'code',

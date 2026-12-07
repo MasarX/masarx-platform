@@ -2,7 +2,7 @@
 
 The Delivery Lead owns this file.
 
-Follows engineering standard r51.
+Follows engineering standard r52.
 
 ## Branching and merging
 

@@ -278,6 +278,57 @@ describe("FieldOps V2 FxLtrText primitive (#657)", () => {
     expect(styleOf(el).writingDirection).toBe("ltr");
   });
 
+  test("FxChip keeps Arabic-leading prose chips RTL on web and native while numeric chips stay LTR (#2063)", () => {
+    const arPill = "المبلغ المتوقع: \u2068١٬٢٤٠ SAR\u2069";
+    const enPill = "\u20681,240 SAR\u2069 expected";
+
+    const web = loadFieldOpsPrimitives("web");
+    const webView = render(
+      React.createElement(web.MobileV2ThemeProvider, {
+        storage,
+        initialPrefs: {
+          ...MOBILE_V2_DEFAULT_DISPLAY_PREFS,
+          locale: "ar-SA",
+          direction: localeDirectionDefault("ar-SA"),
+        },
+        children: React.createElement(
+          React.Fragment,
+          null,
+          React.createElement(web.FxChip, { theme }, arPill),
+          React.createElement(web.FxChip, { theme }, enPill),
+          React.createElement(web.FxChip, { theme }, "١٢٠ د.إ"),
+          React.createElement(web.FxChip, { theme, dir: "ltr" }, "المتوقع"),
+        ),
+      }),
+    );
+
+    expect(webView.getByText(arPill).getAttribute("dir")).toBe("rtl");
+    expect(webView.getByText(enPill).getAttribute("dir")).toBe("ltr");
+    expect(webView.getByText("١٢٠ د.إ").getAttribute("dir")).toBe("ltr");
+    expect(webView.getByText("المتوقع").getAttribute("dir")).toBe("ltr");
+    webView.unmount();
+
+    for (const os of ["ios", "android"] as const) {
+      const native = loadFieldOpsPrimitives(os);
+      const nativeView = render(
+        React.createElement(
+          React.Fragment,
+          null,
+          React.createElement(native.FxChip, { theme }, arPill),
+          React.createElement(native.FxChip, { theme }, "١٢٠ د.إ"),
+        ),
+      );
+      const arChip = nativeView.getByText(arPill);
+      expect(arChip.getAttribute("data-dir")).toBeNull();
+      expect(styleOf(arChip).writingDirection).toBe("rtl");
+
+      const amountChip = nativeView.getByText("١٢٠ د.إ");
+      expect(amountChip.getAttribute("data-dir")).toBeNull();
+      expect(styleOf(amountChip).writingDirection).toBe("ltr");
+      nativeView.unmount();
+    }
+  });
+
   test("no @ts-expect-error for dir remains anywhere in apps/fieldops/src", () => {
     const files = collectTsFiles(FIELDOPS_SRC);
     expect(files.length).toBeGreaterThan(50);

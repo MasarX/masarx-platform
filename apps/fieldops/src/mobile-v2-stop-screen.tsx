@@ -1202,11 +1202,11 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
               );
               const parcelA11y = holdReasonLabel !== null
                 ? strings.stop.parcelA11yWithReason
-                    .replace("{code}", () => p.code)
+                    .replace("{code}", () => isolateFieldOpsValue(p.code, resolveLocaleCode(props.locale)))
                     .replace("{status}", () => parcelMeta.label)
                     .replace("{reason}", () => holdReasonLabel)
                 : strings.stop.parcelA11y
-                    .replace("{code}", () => p.code)
+                    .replace("{code}", () => isolateFieldOpsValue(p.code, resolveLocaleCode(props.locale)))
                     .replace("{status}", () => parcelMeta.label);
               const selected = canSelectParcel && p.id === props.selectedParcelId;
               const rowStyle = {

@@ -4,6 +4,7 @@
 // a placeholder toast (until drawers are wired by App).
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from '@tanstack/react-router';
+import { Icon } from '@/components/Icon';
 import { englishT, fill, useI18n, type Translate } from '@/lib/i18n';
 import { CAP } from '@/lib/capabilities';
 import { useCapability, useIdentity } from '@/lib/identity';
@@ -219,6 +220,7 @@ export function Statusbar({
   const { scope } = useIdentity();
   const canReadProviderHealth = useCapability(CAP.INTEGRATIONS_READ);
   const [state, setState] = useState<StatusState>(INITIAL_STATE);
+  const [expanded, setExpanded] = useState(false);
   const providerHealth = useResourceList<ProviderHealthRow>(
     'provider_health_latest',
     { page_size: 50 },
@@ -334,145 +336,170 @@ export function Statusbar({
   }, [latest, t, fmtTime]);
 
   return (
-    <footer className="statusbar" aria-label={t('shell.status.label')}>
-      <button
-        className="status-seg status-seg--env"
-        type="button"
-        title={t('shell.status.envTitle')}
-        onClick={onOpenScopePalette}
-      >
-        <span className="status-seg__dot" aria-hidden="true" data-tone="good" />
-        <span className="status-seg__label mono" dir="ltr">dev</span>{/* i18n-literal-ok environment code */}
-        <span className="status-seg__sep">·</span>
-        <span className="status-seg__value">{tenantShort}</span>
-      </button>
+    <footer
+      className="statusbar"
+      aria-label={t('shell.status.label')}
+      data-expanded={expanded ? 'true' : 'false'}
+      data-has-live={liveStatus ? 'true' : 'false'}
+    >
+      <div className="statusbar__summary" data-testid="statusbar-summary">
+        <button
+          className="status-seg status-seg--env"
+          type="button"
+          title={t('shell.status.envTitle')}
+          onClick={onOpenScopePalette}
+        >
+          <span className="status-seg__dot" aria-hidden="true" data-tone="good" />
+          <span className="status-seg__label mono" dir="ltr">dev</span>{/* i18n-literal-ok environment code */}
+          <span className="status-seg__sep">·</span>
+          <span className="status-seg__value">{tenantShort}</span>
+        </button>
 
-      <button
-        className="status-seg"
-        type="button"
-        title={t('shell.status.telemetryTitle')}
-        onClick={handleLink}
-      >
-        <span className="status-seg__dot" aria-hidden="true" data-tone="good" />
-        <span className="status-seg__label mono">{t('shell.status.telemetry')}</span>
-        <span className="status-seg__value mono">
-          {formatProviderTelemetryLatency(
-            {
-              canRead: canReadProviderHealth,
-              isLoading: providerHealth.isLoading,
-              isError: providerHealth.isError,
-              metrics,
-            },
-            t,
-          )}
-        </span>
-      </button>
-
-      <button
-        className="status-seg"
-        type="button"
-        title={t('shell.status.healthTitle')}
-        onClick={() => navigateTo('/integrations/health')}
-      >
-        <span className="status-seg__icon" aria-hidden="true">⚡</span>
-        <span className="status-seg__value mono">
-          {formatProviderTelemetryHealth(
-            {
-              canRead: canReadProviderHealth,
-              isLoading: providerHealth.isLoading,
-              isError: providerHealth.isError,
-              metrics,
-            },
-            t,
-          )}
-        </span>
-      </button>
-
-      <button
-        className="status-seg"
-        type="button"
-        title={t('shell.status.exceptionsTitle')}
-        onClick={() => navigateTo('/operate/exceptions')}
-      >
-        <span className="status-seg__icon" aria-hidden="true">⚠</span>
-        <span className="status-seg__value mono">
-          {fill(t('shell.status.exceptions'), { ndr: metrics.ndrTasks, atRisk: metrics.atRiskTasks })}
-        </span>
-      </button>
-
-      {liveStatus ? (
-        // aria-hidden: the page's LiveChip is the only connection live region.
-        <span className="status-seg" aria-hidden="true" data-testid="statusbar-realtime">
-          <span className="status-seg__dot" data-tone={LIVE_TONE[liveStatus.state]} />
-          <span className="status-seg__value">
-            {liveStatus.state === 'not-configured'
-              ? t('live.state.not-configured')
-              : t(`live.statusbar.${liveStatus.state}`)}
+        {liveStatus ? (
+          // aria-hidden: the page's LiveChip is the only connection live region.
+          <span className="status-seg" aria-hidden="true" data-testid="statusbar-realtime">
+            <span className="status-seg__dot" data-tone={LIVE_TONE[liveStatus.state]} />
+            <span className="status-seg__value">
+              {liveStatus.state === 'not-configured'
+                ? t('live.state.not-configured')
+                : t(`live.statusbar.${liveStatus.state}`)}
+            </span>
           </span>
-        </span>
-      ) : null}
+        ) : null}
 
-      <button
-        className="status-seg"
-        type="button"
-        title={t('shell.status.outboxTitle')}
-        onClick={() => navigateTo('/integrations/intake')}
-      >
-        <span className="status-seg__icon" aria-hidden="true">↻</span>
-        <span className="status-seg__value mono">
-          {fill(t('shell.status.outbox'), { queued: metrics.queuedComms, synced: syncedAgo ?? '—' })}
-        </span>
-      </button>
+        <button
+          className="status-seg"
+          type="button"
+          data-testid="statusbar-exceptions"
+          title={t('shell.status.exceptionsTitle')}
+          onClick={() => navigateTo('/operate/exceptions')}
+        >
+          <span className="status-seg__icon" aria-hidden="true">⚠</span>
+          <span className="status-seg__value mono">
+            {fill(t('shell.status.exceptions'), { ndr: metrics.ndrTasks, atRisk: metrics.atRiskTasks })}
+          </span>
+        </button>
 
-      <button
-        className="status-seg"
-        type="button"
-        title={t('shell.status.runsTitle')}
-        onClick={() => navigateTo('/workflows/runs')}
-      >
-        <span className="status-seg__icon" aria-hidden="true">▷</span>
-        <span className="status-seg__value mono">{fill(t('shell.status.runs'), { n: metrics.activeWorkflowRuns })}</span>
-      </button>
+        <button
+          className="status-seg statusbar__toggle"
+          type="button"
+          data-testid="statusbar-toggle"
+          aria-expanded={expanded}
+          aria-controls="statusbar-details"
+          onClick={() => setExpanded((prev) => !prev)}
+        >
+          <span className="status-seg__value">
+            {expanded ? t('shell.status.hideDetails') : t('shell.status.showDetails')}
+          </span>
+          <Icon name={expanded ? 'chevU' : 'chevD'} size={12} />
+        </button>
+      </div>
 
-      <span
-        className="status-evidence mono"
-        role="button"
-        tabIndex={0}
-        title={t('shell.status.evidenceTitle')}
-        onClick={() =>
-          onOpenEvidenceTrail
-            ? onOpenEvidenceTrail(state.recent)
-            : onToast?.(t('evidence.expand', 'Expand decision trail'), 'info')
-        }
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            (onOpenEvidenceTrail ?? (() => onToast?.(t('evidence.expand', 'Expand decision trail'), 'info')))(state.recent);
+      <div id="statusbar-details" className="statusbar__details" data-testid="statusbar-details">
+        <button
+          className="status-seg"
+          type="button"
+          title={t('shell.status.telemetryTitle')}
+          onClick={handleLink}
+        >
+          <span className="status-seg__dot" aria-hidden="true" data-tone="good" />
+          <span className="status-seg__label mono">{t('shell.status.telemetry')}</span>
+          <span className="status-seg__value mono">
+            {formatProviderTelemetryLatency(
+              {
+                canRead: canReadProviderHealth,
+                isLoading: providerHealth.isLoading,
+                isError: providerHealth.isError,
+                metrics,
+              },
+              t,
+            )}
+          </span>
+        </button>
+
+        <button
+          className="status-seg"
+          type="button"
+          title={t('shell.status.healthTitle')}
+          onClick={() => navigateTo('/integrations/health')}
+        >
+          <span className="status-seg__icon" aria-hidden="true">⚡</span>
+          <span className="status-seg__value mono">
+            {formatProviderTelemetryHealth(
+              {
+                canRead: canReadProviderHealth,
+                isLoading: providerHealth.isLoading,
+                isError: providerHealth.isError,
+                metrics,
+              },
+              t,
+            )}
+          </span>
+        </button>
+
+        <button
+          className="status-seg"
+          type="button"
+          title={t('shell.status.outboxTitle')}
+          onClick={() => navigateTo('/integrations/intake')}
+        >
+          <span className="status-seg__icon" aria-hidden="true">↻</span>
+          <span className="status-seg__value mono">
+            {fill(t('shell.status.outbox'), { queued: metrics.queuedComms, synced: syncedAgo ?? '—' })}
+          </span>
+        </button>
+
+        <button
+          className="status-seg"
+          type="button"
+          title={t('shell.status.runsTitle')}
+          onClick={() => navigateTo('/workflows/runs')}
+        >
+          <span className="status-seg__icon" aria-hidden="true">▷</span>
+          <span className="status-seg__value mono">{fill(t('shell.status.runs'), { n: metrics.activeWorkflowRuns })}</span>
+        </button>
+
+        <span
+          className="status-evidence mono"
+          role="button"
+          tabIndex={0}
+          title={t('shell.status.evidenceTitle')}
+          onClick={() =>
+            onOpenEvidenceTrail
+              ? onOpenEvidenceTrail(state.recent)
+              : onToast?.(t('evidence.expand', 'Expand decision trail'), 'info')
           }
-        }}
-      >
-        <span className="status-evidence__dot" aria-hidden="true" />
-        {evidenceText ?? <span className="status-evidence__text">{t('shell.status.awaiting')}</span>}
-      </span>
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              (onOpenEvidenceTrail ?? (() => onToast?.(t('evidence.expand', 'Expand decision trail'), 'info')))(state.recent);
+            }
+          }}
+        >
+          <span className="status-evidence__dot" aria-hidden="true" />
+          {evidenceText ?? <span className="status-evidence__text">{t('shell.status.awaiting')}</span>}
+        </span>
 
-      <button
-        className="status-seg"
-        type="button"
-        title={t('shell.status.freshnessTitle')}
-        onClick={handleRefresh}
-      >
-        <span className="status-seg__icon" aria-hidden="true">⟳</span>
-        <span className="status-seg__value mono">{fill(t('shell.status.asOf'), { time: state.lastSync ? fmtTime(state.lastSync) : '—' })}</span>
-      </button>
+        <button
+          className="status-seg"
+          type="button"
+          title={t('shell.status.freshnessTitle')}
+          onClick={handleRefresh}
+        >
+          <span className="status-seg__icon" aria-hidden="true">⟳</span>
+          <span className="status-seg__value mono">{fill(t('shell.status.asOf'), { time: state.lastSync ? fmtTime(state.lastSync) : '—' })}</span>
+        </button>
 
-      <button
-        className="status-seg"
-        type="button"
-        title={t('shell.status.shortcutsTitle')}
-        onClick={onOpenShortcuts}
-      >
-        <span className="status-seg__value mono">⌘K · ?</span>
-      </button>
+        <button
+          className="status-seg status-seg--shortcuts"
+          type="button"
+          data-testid="statusbar-shortcuts"
+          title={t('shell.status.shortcutsTitle')}
+          onClick={onOpenShortcuts}
+        >
+          <span className="status-seg__value mono">⌘K · ?</span>
+        </button>
+      </div>
     </footer>
   );
 }

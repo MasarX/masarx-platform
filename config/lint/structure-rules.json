@@ -38,7 +38,7 @@
     }
   ],
   "scripts_root_allowed_files": ["README.md"],
-  "scripts_root_message": "scripts/ root must contain only README.md; move ad-hoc scripts into scripts/dev/ (debug) or scripts/tools/ (one-off utilities).",
+  "scripts_root_message": "scripts/ root must contain only README.md. Place maintained scripts in a subdirectory and keep one-off scripts outside the repository.",
   "evidence": {
     "dir": "docs/ops/evidence",
     "retention": {

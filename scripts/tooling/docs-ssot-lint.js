@@ -83,15 +83,32 @@ function resolveLocalLink(rootDir, sourceFile, rawTarget) {
   return path.resolve(path.dirname(sourceFile), cleaned);
 }
 
-function linkExists(resolvedPath) {
-  if (!resolvedPath) return true;
-  if (fs.existsSync(resolvedPath)) return true;
+function isPathInside(rootDir, target) {
+  const relative = path.relative(rootDir, target);
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
 
-  // Convenience fallback for extensionless markdown links.
-  if (!path.extname(resolvedPath) && fs.existsSync(`${resolvedPath}.md`)) {
-    return true;
+function localLinkIssue(rootDir, realRoot, sourceFile, rawTarget, sourceContent) {
+  const resolved = resolveLocalLink(rootDir, sourceFile, rawTarget);
+  if (!resolved) return '';
+  if (!isPathInside(rootDir, resolved)) return 'local_link_outside_repo';
+
+  // Preserve the extensionless Markdown fallback and check the file it selects.
+  const target = !path.extname(resolved) && !fs.existsSync(resolved) ? `${resolved}.md` : resolved;
+  if (!fs.existsSync(target)) return 'broken_local_link';
+  const realTarget = fs.realpathSync(target);
+  if (!isPathInside(realRoot, realTarget)) return 'local_link_outside_repo';
+
+  const fragment = normalizeLinkTarget(rawTarget).split('#', 2)[1];
+  if (!fragment) return '';
+  if (/^L\d/.test(fragment)) {
+    return validLineRange(realTarget, fragment) ? '' : 'broken_line_link';
   }
-  return false;
+  if (/\.md$/i.test(target) && fs.statSync(realTarget, { throwIfNoEntry: false })?.isFile()) {
+    const markdown = target === sourceFile ? sourceContent : fs.readFileSync(realTarget, 'utf8');
+    if (!markdownAnchors(markdown).has(decodeURIComponent(fragment))) return 'broken_section_link';
+  }
+  return '';
 }
 
 function markdownAnchors(content) {
@@ -188,36 +205,18 @@ function lintDocEntry(rootDir, docEntry, options = {}) {
   }
 
   if (docEntry.checkLinks) {
-    const links = extractMarkdownLinks(content);
-    for (const rawTarget of links) {
-      const resolved = resolveLocalLink(rootDir, fullPath, rawTarget);
-      const fragment = normalizeLinkTarget(rawTarget).split('#', 2)[1];
-      if (resolved && fragment && !/^L\d/.test(fragment)) {
-        const target = !path.extname(resolved) && !fs.existsSync(resolved) ? `${resolved}.md` : resolved;
-        if (/\.md$/i.test(target) && fs.statSync(target, { throwIfNoEntry: false })?.isFile()) {
-          const markdown = target === fullPath ? content : fs.readFileSync(target, 'utf8');
-          if (!markdownAnchors(markdown).has(decodeURIComponent(fragment))) {
-            issues.push(`${relPath}: broken_section_link "${rawTarget}"`);
-          }
-        }
-      }
-      if (!linkExists(resolved)) {
-        issues.push(`${relPath}: broken_local_link "${rawTarget}"`);
-        continue;
-      }
-      const lineFragment = normalizeLinkTarget(rawTarget).split('#', 2)[1];
-      if (resolved && /^L\d/.test(lineFragment ?? '') && !validLineRange(resolved, lineFragment)) {
-        issues.push(`${relPath}: broken_line_link "${rawTarget}"`);
-      }
+    const realRoot = fs.realpathSync(rootDir);
+    for (const rawTarget of extractMarkdownLinks(content)) {
+      const issue = localLinkIssue(rootDir, realRoot, fullPath, rawTarget, content);
+      if (issue) issues.push(`${relPath}: ${issue} "${rawTarget}"`);
     }
   }
 
   return issues;
 }
 
-function validLineRange(file, fragment) {
+function validLineRange(target, fragment) {
   // shortcut: check bounds only. Pin a revision when the link must identify the same code.
-  const target = !path.extname(file) && !fs.existsSync(file) ? `${file}.md` : file;
   const range = /^L(\d+)(?:-L(\d+))?$/.exec(fragment);
   if (!range || !fs.statSync(target, { throwIfNoEntry: false })?.isFile()) return false;
   const start = Number(range[1]);

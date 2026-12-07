@@ -137,10 +137,10 @@ describe("Item 1: COD ledger subtitle CLDR plural forms", () => {
 
 describe("Item 2: ar-AE / ar-SA / ar / en numeral policy consistency", () => {
   test.each([
-    ["en", "1,234.5 ﷼", "1,234.5 SAR", "AED\u00a040.25", "1234", "1h 15m", "1:45 AM", false],
-    ["ar-AE", "1,234.5 ﷼", "1,234.5 SAR", "\u200f40.25\u00a0AED", "1234", "1 س 15 د", "1:45 ص", false],
-    ["ar", "١٬٢٣٤٫٥ ﷼", "١٬٢٣٤٫٥ SAR", "\u200f٤٠٫٢٥\u00a0AED", "١٢٣٤", "١ س ١٥ د", "١:٤٥ ص", true],
-    ["ar-SA", "١٬٢٣٤٫٥ ﷼", "١٬٢٣٤٫٥ SAR", "\u200f٤٠٫٢٥\u00a0AED", "١٢٣٤", "١ س ١٥ د", "١:٤٥ ص", true],
+    ["en", "1,234.5 SAR", "1,234.5 SAR", "AED\u00a040.25", "1234", "1h 15m", "1:45 AM", false],
+    ["ar-AE", "1,234.5 SAR", "1,234.5 SAR", "\u200f40.25\u00a0AED", "1234", "1 س 15 د", "1:45 ص", false],
+    ["ar", "١٬٢٣٤٫٥ SAR", "١٬٢٣٤٫٥ SAR", "\u200f٤٠٫٢٥\u00a0AED", "١٢٣٤", "١ س ١٥ د", "١:٤٥ ص", true],
+    ["ar-SA", "١٬٢٣٤٫٥ SAR", "١٬٢٣٤٫٥ SAR", "\u200f٤٠٫٢٥\u00a0AED", "١٢٣٤", "١ س ١٥ د", "١:٤٥ ص", true],
   ] as const)(
     "money, counts, ETA and time formatters obey the numeral policy for %s",
     (locale, symbolMoney, codeMoney, intlMoney, countStr, etaStr, timeStr, expectArabicDigits) => {
@@ -188,21 +188,23 @@ describe("Item 2: ar-AE / ar-SA / ar / en numeral policy consistency", () => {
 
     const ae = render(React.createElement(MobileV2CashDropScreen, { ...base, locale: "ar-AE" }));
     expect(screen.getByText("المبلغ المعدود")).toBeTruthy();
-    expect(screen.getByText("\u206890\u2069")).toBeTruthy();
-    expect(screen.getByText("المتوقع: \u2068100 ﷼\u2069 · الفرق: \u2068\u200e-10\u2069")).toBeTruthy();
+    const aeInput = screen.getByLabelText<HTMLInputElement>("المبلغ المعدود");
+    expect(aeInput.value).toBe("90");
+    expect(aeInput.value).not.toMatch(ARABIC_INDIC);
+    expect(screen.getByText("المتوقع: \u2068100 SAR\u2069 · الفرق: \u2068\u200e-10\u2069")).toBeTruthy();
     expect(screen.getByRole("button", { name: "تعديل المبلغ المعدود بمقدار \u2068\u200e+10\u2069" })).toBeTruthy();
     expect(ae.container.textContent ?? "").not.toMatch(ARABIC_INDIC);
     ae.unmount();
 
     render(React.createElement(MobileV2CashDropScreen, { ...base, locale: "ar-SA" }));
-    expect(screen.getByText("\u2068٩٠\u2069")).toBeTruthy();
-    expect(screen.getByText("المتوقع: \u2068١٠٠ ﷼\u2069 · الفرق: \u2068\u061c-١٠\u2069")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("المبلغ المعدود").value).toBe("٩٠");
+    expect(screen.getByText("المتوقع: \u2068١٠٠ SAR\u2069 · الفرق: \u2068\u061c-١٠\u2069")).toBeTruthy();
   });
 
   test.each([
-    ["en", "1,250 ﷼", "+25 ﷼", "-15 ﷼", false],
-    ["ar-AE", "1,250 ﷼", "\u200e+25 ﷼", "\u200e-15 ﷼", false],
-    ["ar-SA", "١٬٢٥٠ ﷼", "\u061c+٢٥ ﷼", "\u061c-١٥ ﷼", true],
+    ["en", "1,250 SAR", "+25 SAR", "-15 SAR", false],
+    ["ar-AE", "1,250 SAR", "\u200e+25 SAR", "\u200e-15 SAR", false],
+    ["ar-SA", "١٬٢٥٠ SAR", "\u061c+٢٥ SAR", "\u061c-١٥ SAR", true],
   ] as const)(
     "Settlements renders summary and row amounts with unified currency and sign in %s",
     (locale, expectedStr, posVarStr, negVarStr, expectArabicDigits) => {
@@ -250,7 +252,7 @@ describe("Item 2: ar-AE / ar-SA / ar / en numeral policy consistency", () => {
 
 describe("Item 3: unified currency symbol, sign rendering and EOR intl-code formatting", () => {
   test("resolveMobileV2CurrencySymbol resolves known symbols and trims unknown codes", () => {
-    expect(resolveMobileV2CurrencySymbol("SAR")).toBe("﷼");
+    expect(resolveMobileV2CurrencySymbol("SAR")).toBe("SAR");
     expect(resolveMobileV2CurrencySymbol("  aed  ")).toBe("د.إ");
     expect(resolveMobileV2CurrencySymbol("usd")).toBe("$");
     expect(resolveMobileV2CurrencySymbol("ZZZ")).toBe("ZZZ");
@@ -259,10 +261,10 @@ describe("Item 3: unified currency symbol, sign rendering and EOR intl-code form
   });
 
   test.each([
-    ["en", "+10 ﷼", "-10 ﷼", "0 ﷼"],
-    ["ar-AE", "\u200e+10 ﷼", "\u200e-10 ﷼", "0 ﷼"],
-    ["ar", "\u061c+١٠ ﷼", "\u061c-١٠ ﷼", "٠ ﷼"],
-    ["ar-SA", "\u061c+١٠ ﷼", "\u061c-١٠ ﷼", "٠ ﷼"],
+    ["en", "+10 SAR", "-10 SAR", "0 SAR"],
+    ["ar-AE", "\u200e+10 SAR", "\u200e-10 SAR", "0 SAR"],
+    ["ar", "\u061c+١٠ SAR", "\u061c-١٠ SAR", "٠ SAR"],
+    ["ar-SA", "\u061c+١٠ SAR", "\u061c-١٠ SAR", "٠ SAR"],
   ] as const)("formatMobileV2CurrencyCompact signDisplay exceptZero in %s", (locale, pos, neg, zero) => {
     expect(formatMobileV2CurrencyCompact(10, "SAR", { locale, signDisplay: "exceptZero" })).toBe(pos);
     expect(formatMobileV2CurrencyCompact(-10, "SAR", { locale, signDisplay: "exceptZero" })).toBe(neg);
@@ -271,9 +273,9 @@ describe("Item 3: unified currency symbol, sign rendering and EOR intl-code form
   });
 
   test.each([
-    ["en", "+15 ﷼", "+0.375"],
-    ["ar-AE", "\u200e+15 ﷼", "\u200e+0.375"],
-    ["ar-SA", "\u061c+١٥ ﷼", "\u061c+٠٫٣٧٥"],
+    ["en", "+15 SAR", "+0.375"],
+    ["ar-AE", "\u200e+15 SAR", "\u200e+0.375"],
+    ["ar-SA", "\u061c+١٥ SAR", "\u061c+٠٫٣٧٥"],
   ] as const)(
     "COD ledger hero and handoff variances share Intl signDisplay in %s",
     (locale, heroVariance, handoffVariance) => {
@@ -379,16 +381,16 @@ describe("Item 4: End of Route unknown-state fallback", () => {
 
 describe("Item 5: deprecated formatMobileV2Currency honours localized and locale options", () => {
   test("localized defaults to true (ar-SA) and respects explicit locale including ar-AE", () => {
-    expect(formatMobileV2Currency(1240, "SAR")).toBe("١٬٢٤٠ ﷼");
-    expect(formatMobileV2Currency(1240, "SAR", { localized: true })).toBe("١٬٢٤٠ ﷼");
-    expect(formatMobileV2Currency(1240, "SAR", { localized: true, locale: "ar-SA" })).toBe("١٬٢٤٠ ﷼");
-    expect(formatMobileV2Currency(1240, "SAR", { localized: true, locale: "ar-AE" })).toBe("1,240 ﷼");
-    expect(formatMobileV2Currency(1240, "SAR", { localized: true, locale: "en" })).toBe("1,240 ﷼");
+    expect(formatMobileV2Currency(1240, "SAR")).toBe("١٬٢٤٠ SAR");
+    expect(formatMobileV2Currency(1240, "SAR", { localized: true })).toBe("١٬٢٤٠ SAR");
+    expect(formatMobileV2Currency(1240, "SAR", { localized: true, locale: "ar-SA" })).toBe("١٬٢٤٠ SAR");
+    expect(formatMobileV2Currency(1240, "SAR", { localized: true, locale: "ar-AE" })).toBe("1,240 SAR");
+    expect(formatMobileV2Currency(1240, "SAR", { localized: true, locale: "en" })).toBe("1,240 SAR");
   });
 
   test("localized:false forces unlocalized English compact output even with an Arabic locale", () => {
-    expect(formatMobileV2Currency(1240, "SAR", { localized: false })).toBe("1,240 ﷼");
-    expect(formatMobileV2Currency(1240, "SAR", { localized: false, locale: "ar-SA" })).toBe("1,240 ﷼");
+    expect(formatMobileV2Currency(1240, "SAR", { localized: false })).toBe("1,240 SAR");
+    expect(formatMobileV2Currency(1240, "SAR", { localized: false, locale: "ar-SA" })).toBe("1,240 SAR");
     expect(formatMobileV2Currency(12.34567, "KWD", { localized: false })).toBe("12.34567 د.ك");
     expect(formatMobileV2Currency(12.34567, "KWD", { localized: true, locale: "ar-SA" })).toBe("١٢٫٣٤٥٦٧ د.ك");
   });
