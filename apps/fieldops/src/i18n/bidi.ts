@@ -43,12 +43,12 @@ export function isolateFieldOpsValue(value: string, locale?: string): string {
  */
 export function formatFieldOpsTemplate(
   template: string,
-  values: Readonly<Record<string, string | number>>,
+  values: Readonly<Record<string, string>>,
   locale?: string,
 ): string {
   const effectiveLocale = locale ?? "en";
   return template.replace(/\{(\w+)\}/g, (match, key: string) => {
     if (!Object.hasOwn(values, key)) return match;
-    return isolateFieldOpsValue(String(values[key]), effectiveLocale);
+    return isolateFieldOpsValue(values[key], effectiveLocale);
   });
 }
