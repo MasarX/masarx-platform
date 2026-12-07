@@ -55,6 +55,7 @@
 // precisely typed; the runtime `seed` reference is permissive (`any`) so
 // existing call sites continue to compile unchanged.
 import { seed as seedNamespace, SEED_MODE_ENABLED } from './seed-loader';
+import { fill, readConsoleLocale, translateAdapterMessage } from './i18n-catalog';
 import { getSupabaseClient } from './supabase';
 import { hostedInviteRedirect } from './hosted-redirect';
 import type { IntegrationPluginMutationOptions } from './data-source/integrations';
@@ -1318,16 +1319,18 @@ function _operationTemplatesCatalog(): ResourceRow[] {
       seen.add(op);
       const kindRaw = (s.kind as string | undefined) ?? 'action';
       const family = op.split('.')[0] ?? 'misc';
-      const description =
+      const locale = readConsoleLocale();
+      const descriptionKey =
         kindRaw === 'trigger'
-          ? `Inbound entrypoint for ${op}`
+          ? 'platformReleaseProof.dataSource.operationTrigger'
           : kindRaw === 'transform'
-            ? `Mapping/transform · ${op}`
+            ? 'platformReleaseProof.dataSource.operationTransform'
             : kindRaw === 'guard'
-              ? `Guard · ${op}`
+              ? 'platformReleaseProof.dataSource.operationGuard'
               : kindRaw === 'manual'
-                ? `Manual review · ${op}`
-                : `Action · ${op}`;
+                ? 'platformReleaseProof.dataSource.operationManual'
+                : 'platformReleaseProof.dataSource.operationAction';
+      const description = fill(translateAdapterMessage(descriptionKey, locale), { op });
       rows.push({
         id: `op_${family}_${op.replace(/\W+/g, '_')}`,
         operation_name: op,
@@ -3609,7 +3612,7 @@ function _projectFeatureFlagSummary(): ResourceRow[] {
       rollout_percentage:
         typeof f.rollout_percentage === 'number' ? f.rollout_percentage : 0,
       targeting: (f.targeting as Record<string, unknown> | undefined) ?? {
-        summary: 'no overrides',
+        summary: translateAdapterMessage('platformReleaseProof.dataSource.noOverrides'),
         scopes: [],
       },
       scope_type: (f.scope_type as string | undefined) ?? 'global',

@@ -15,6 +15,7 @@ import {
   normalizeOpenStreetMapAttributionLabel,
   type MapBounds,
 } from './OpenStreetMapTileLayer';
+import { useT } from '@/lib/i18n';
 
 interface MapLibreBackdropProps {
   bounds: MapBounds;
@@ -38,6 +39,21 @@ interface OpenMapPolicyValidation {
   detail?: OpenMapTilePolicyDetail;
   tileUrlTemplate?: string;
 }
+
+const OPERATOR_MESSAGE_KEY_BY_DETAIL: Record<OpenMapTilePolicyDetail, string> = {
+  proprietary_provider: 'componentsRemaining.mapBackdrop.operatorMessage.proprietaryProvider',
+  missing_attribution_label: 'componentsRemaining.mapBackdrop.operatorMessage.attributionRequired',
+  invalid_attribution_url: 'componentsRemaining.mapBackdrop.operatorMessage.attributionRequired',
+  insecure_scheme: 'componentsRemaining.mapBackdrop.operatorMessage.secureTileSource',
+  same_origin_proxy_unapproved: 'componentsRemaining.mapBackdrop.operatorMessage.secureTileSource',
+  direct_public_osm_unapproved: 'componentsRemaining.mapBackdrop.operatorMessage.secureTileSource',
+  cache_required_unapproved: 'componentsRemaining.mapBackdrop.operatorMessage.secureTileSource',
+  missing_template: 'componentsRemaining.mapBackdrop.operatorMessage.validTileSource',
+  missing_tokens: 'componentsRemaining.mapBackdrop.operatorMessage.validTileSource',
+  invalid_url: 'componentsRemaining.mapBackdrop.operatorMessage.validTileSource',
+  missing_allowed_hosts: 'componentsRemaining.mapBackdrop.operatorMessage.checkMapSetup',
+  host_not_allowed: 'componentsRemaining.mapBackdrop.operatorMessage.checkMapSetup',
+};
 
 function browserCanRunMapLibre(): boolean {
   if (typeof window === 'undefined') return false;
@@ -131,6 +147,7 @@ export function MapLibreBackdrop({
   fallbackGridClassName,
   className,
 }: MapLibreBackdropProps) {
+  const t = useT();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const [ready, setReady] = useState(false);
@@ -217,6 +234,12 @@ export function MapLibreBackdrop({
     );
   }, [bounds, bounds.maxLat, bounds.maxLng, bounds.minLat, bounds.minLng]);
 
+  const operatorMessageDetail = policy.ok ? undefined : policy.detail;
+  const operatorMessageKey = operatorMessageDetail
+    ? OPERATOR_MESSAGE_KEY_BY_DETAIL[operatorMessageDetail]
+    : 'componentsRemaining.mapBackdrop.operatorMessage.invalidBounds';
+  const operatorMessage = t(operatorMessageKey, getOpenMapOperatorMessage(operatorMessageDetail));
+
   return (
     <div
       className={['maplibre-backdrop', className].filter(Boolean).join(' ')}
@@ -225,8 +248,8 @@ export function MapLibreBackdrop({
     >
       {!policy.ok || !validBounds ? (
         <div className="maplibre-backdrop__policy-error" role="status">
-          <span className="mono">Map setup needed</span>
-          <small>{getOpenMapOperatorMessage(policy.ok ? undefined : policy.detail)}</small>
+          <span className="mono">{t('shell.map.setupNeeded')}</span>
+          <small>{operatorMessage}</small>
         </div>
       ) : null}
       <div ref={containerRef} className="maplibre-backdrop__canvas" aria-hidden="true" />

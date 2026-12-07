@@ -4,6 +4,7 @@
 // identity from the canonical api.ui_me_v1 RPC. The shell and guards consume
 // only the normalized User/Scope/Capability shape from this file.
 import type { Session } from '@supabase/supabase-js';
+import { readConsoleLocale, translateAdapterMessage, type Locale } from './i18n-catalog';
 import { getSupabaseClient, rpc } from './supabase';
 import {
   assertValidUserAccessScope,
@@ -83,10 +84,15 @@ function buildScope(args: {
   accessScopeLabel?: string;
   orgId: string;
   orgName?: string;
+  locale: Locale;
 }): Scope {
   const scope: Scope = {};
   if (args.accessScopeType === 'platform') {
-    scope.global = { id: 'platform', label: 'Platform', rank: 1 };
+    scope.global = {
+      id: 'platform',
+      label: translateAdapterMessage('consoleFinal.auth.platformScope', args.locale),
+      rank: 1,
+    };
   }
   if (args.orgId) {
     scope.tenant = { id: args.orgId, label: args.orgName, rank: 2 };
@@ -108,7 +114,10 @@ function buildScope(args: {
   return scope;
 }
 
-export function normalizeUiMePayload(payload: UiMePayload): ConsoleIdentitySnapshot {
+export function normalizeUiMePayload(
+  payload: UiMePayload,
+  locale: Locale = readConsoleLocale(),
+): ConsoleIdentitySnapshot {
   const userPayload = asRecord(payload.user);
   const orgPayload = asRecord(payload.org);
   const accessScopePayload = asRecord(payload.access_scope);
@@ -130,7 +139,7 @@ export function normalizeUiMePayload(payload: UiMePayload): ConsoleIdentitySnaps
   const name =
     asString(userPayload.name) ||
     asString(userPayload.full_name) ||
-    asString(userPayload.email, 'Console user');
+    asString(userPayload.email, translateAdapterMessage('consoleFinal.auth.consoleUser', locale));
 
   const user: User = {
     id: asString(userPayload.id),
@@ -158,6 +167,7 @@ export function normalizeUiMePayload(payload: UiMePayload): ConsoleIdentitySnaps
       accessScopeLabel: asString(accessScopePayload.scope_label),
       orgId,
       orgName,
+      locale,
     }),
   };
 }
@@ -281,8 +291,13 @@ export async function sendConsoleMagicLink(email: string): Promise<void> {
   if (error) throw error;
 }
 
-async function finishConsoleAuthCallback(session: Session | null): Promise<Session> {
-  if (!session) throw new Error('Sign-in link did not return a Console session');
+async function finishConsoleAuthCallback(
+  session: Session | null,
+  locale: Locale = readConsoleLocale(),
+): Promise<Session> {
+  if (!session) {
+    throw new Error(translateAdapterMessage('consoleFinal.auth.callbackNoSession', locale));
+  }
   if (session.user?.invited_at) {
     const result = await rpc<{ status?: string }>('tenant_user_invite_accept_v1', {
       p_user_id: session.user.id,
@@ -291,12 +306,14 @@ async function finishConsoleAuthCallback(session: Session | null): Promise<Sessi
       throw error;
     });
     if (result?.status === 'expired') {
-      throw new Error('This Console invitation has expired. Ask your administrator for a new invitation.');
+      throw new Error(translateAdapterMessage('consoleFinal.auth.inviteExpired', locale));
     }
     if (result?.status === 'suspended') {
-      throw new Error('Your Console account is suspended. Contact your administrator.');
+      throw new Error(translateAdapterMessage('consoleFinal.auth.accountSuspended', locale));
     }
-    if (result?.status !== 'active') throw new Error('Unable to accept the Console invitation');
+    if (result?.status !== 'active') {
+      throw new Error(translateAdapterMessage('consoleFinal.auth.inviteAcceptFailed', locale));
+    }
   }
   return session;
 }

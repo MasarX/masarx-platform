@@ -6,11 +6,15 @@ import {
   completeConsoleAuthCallback,
   consumeConsoleAuthRedirect,
 } from '@/lib/auth';
+import { useT } from '@/lib/i18n';
 import { useIdentity } from '@/lib/identity';
 
+type CallbackErrorState = { message?: string } | null;
+
 export function AuthCallbackModule() {
+  const t = useT();
   const { refreshSession } = useIdentity();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<CallbackErrorState>(null);
 
   useEffect(() => {
     let active = true;
@@ -21,7 +25,10 @@ export function AuthCallbackModule() {
         if (!active || typeof window === 'undefined') return;
         window.location.replace(consumeConsoleAuthRedirect());
       } catch (e) {
-        if (active) setError((e as Error).message || 'Unable to complete sign in');
+        if (active) {
+          const message = (e as Error)?.message?.trim();
+          setError(message ? { message } : {});
+        }
       }
     }
     void complete();
@@ -30,16 +37,23 @@ export function AuthCallbackModule() {
     };
   }, [refreshSession]);
 
+  const fallbackError = t('consoleFinal.authCallback.unableToComplete');
+  const errorHint = error ? error.message || fallbackError : null;
+
   return (
     <main className="page" data-testid="auth-callback-module" style={{ padding: 24 }}>
       <StateView
         kind={error ? 'error' : 'loading'}
-        title={error ? 'Sign-in link failed' : 'Completing sign in'}
-        hint={error ?? 'Please wait while Console verifies your session.'}
+        title={
+          error
+            ? t('consoleFinal.authCallback.failedTitle')
+            : t('consoleFinal.authCallback.loadingTitle')
+        }
+        hint={errorHint ?? t('consoleFinal.authCallback.loadingHint')}
         action={
           error ? (
             <Button
-              label="Back to sign in"
+              label={t('consoleFinal.authCallback.backToSignIn')}
               iconName="arrowL"
               kind="primary"
               onClick={() => {
