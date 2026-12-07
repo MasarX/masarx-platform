@@ -2,6 +2,8 @@
 
 Use the Node.js version in the root [`.nvmrc`](../../.nvmrc) and run `npm ci --ignore-scripts` from the repository root. Use a disposable database and generated data for work that writes application state. Follow the [privacy rules](../../AGENTS.md#privacy).
 
+Before pushing, install and verify the [shared pre-push privacy hook](../../DELIVERY.md#public-contribution-screening) from a trusted checkout of the default branch.
+
 Run the application you are changing from the repository root.
 
 | Application | Command |

@@ -156,6 +156,7 @@ async function run(env, request = fetch, runTests = spawnSync) {
   const summary = summarizeProof(readEvidence(receiptPath), readEvidence(rawResultsPath));
   if (result.status !== 0) printProofFailure(summary);
   try {
+    rmSync(receiptPath, { force: true });
     rmSync(rawResultsPath, { force: true });
     writeFileSync(resultsPath, JSON.stringify(summary, null, 2) + '\n', 'utf8');
   } catch {

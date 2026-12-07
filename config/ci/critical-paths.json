@@ -151,6 +151,7 @@
       ".dockerignore",
       ".github/**",
       ".github/workflows/**",
+      ".githooks/**",
       ".nvmrc",
       "CODEOWNERS",
       "apps/console-v2/.prettierrc.json",

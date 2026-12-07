@@ -1,0 +1,7 @@
+#!/bin/sh
+scanner=${0%/*}/privacy-check.cjs
+if [ ! -r "$scanner" ] || [ ! -s "$scanner" ]; then
+    printf '%s\n' 'Pre-push privacy scanner is missing. Reinstall the shared privacy hook.' >&2
+    exit 1
+fi
+exec node "$scanner" --pre-push "$@"

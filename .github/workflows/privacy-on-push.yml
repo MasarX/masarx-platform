@@ -1,0 +1,56 @@
+name: Privacy on push
+
+'on':
+  push:
+    branches-ignore: [main, 'gh-readonly-queue/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  # Each push has its own range. A later push cannot replace its screening.
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  privacy:
+    name: Screen pushed commits
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: refs/heads/${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          sparse-checkout: scripts/ci-hosted
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Check pushed range and branch name
+        shell: bash
+        env:
+          PRIVACY_BEFORE: ${{ github.event.before }}
+          PRIVACY_AFTER: ${{ github.event.after }}
+        run: |
+          zero=0000000000000000000000000000000000000000
+          if [[ ! "$PRIVACY_BEFORE" =~ ^[a-f0-9]{40}$ || ! "$PRIVACY_AFTER" =~ ^[a-f0-9]{40}$ ||
+                "$PRIVACY_AFTER" == "$zero" || "$PRIVACY_AFTER" != "$GITHUB_SHA" ]]; then
+            echo "::error::Invalid push event range"
+            exit 1
+          fi
+          default_base=$(git rev-parse HEAD)
+          tips=("$default_base" "$PRIVACY_AFTER")
+          if [[ "$PRIVACY_BEFORE" != "$zero" ]]; then
+            tips+=("$PRIVACY_BEFORE")
+          fi
+          history=()
+          if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+            history+=(--unshallow)
+          fi
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          git fetch --no-tags --filter=blob:none "${history[@]}" origin "${tips[@]}"
+          node scripts/ci-hosted/privacy-check.cjs --push "$PRIVACY_BEFORE" "$PRIVACY_AFTER" "$GITHUB_REF" "$default_base"
