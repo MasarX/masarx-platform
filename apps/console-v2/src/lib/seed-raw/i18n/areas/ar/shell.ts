@@ -83,6 +83,8 @@ const messages: CatalogShape<typeof English> = {
       telemetryToast: 'قياسات المزوّد · {state} · آخر قراءة {since}',
       notReceived: 'لم تُستلم',
       tenantFallback: 'المستأجر',
+      showDetails: 'التفاصيل',
+      hideDetails: 'إخفاء التفاصيل',
     },
     tenantPicker: {
       platform: 'المنصة',

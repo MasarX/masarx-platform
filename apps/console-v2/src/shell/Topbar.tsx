@@ -134,10 +134,12 @@ export function Topbar({
 
       <button
         id="cmd-trigger"
+        data-testid="cmd-trigger"
         className="cmd-trigger"
         type="button"
         // WCAG 2.5.3: the name holds all visible text (placeholder and ⌘K), then the action.
         aria-label={`${t('app.search')} ⌘K, ${t('app.openPalette')}`}
+        title={t('shell.topbar.openPalette')}
         aria-haspopup="dialog"
         aria-keyshortcuts="Meta+K Control+K"
         onClick={onOpenPalette}
