@@ -135,7 +135,7 @@ describe("#2063: SAR currency display never emits missing-glyph U+FDFC", () => {
     const cashText = cashDrop.container.textContent ?? "";
     expect(cashText).not.toContain(U_FDFC);
     expect(screen.getByText("\u2068SAR\u2069")).toBeTruthy();
-    expect(screen.getByText("\u2068١٬٢٤٠ SAR\u2069 · متوازن")).toBeTruthy();
+    expect(screen.getByText("\u2068١٬٢٤٠ SAR\u2069 · مطابق")).toBeTruthy();
     expect(screen.getAllByText("المتوقع: \u2068١٬٢٤٠ SAR\u2069 · الفرق: \u2068\u061c+٠\u2069")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "إرسال إيداع النقد · \u2068١٬٢٤٠ SAR\u2069" })).toBeTruthy();
     cashDrop.unmount();
