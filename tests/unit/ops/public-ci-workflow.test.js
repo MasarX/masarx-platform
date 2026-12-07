@@ -357,6 +357,108 @@ test('follows workspace npm commands through local modules and file reads', () =
   }
 });
 
+test('screens every branch push with one unprivileged job and its own event range', () => {
+  const push = readWorkflow('privacy-on-push.yml');
+  expect(push.on).toEqual({ push: { 'branches-ignore': ['main', 'gh-readonly-queue/**'] } });
+  expect(push.permissions).toEqual({ contents: 'read' });
+  expect(push.concurrency).toEqual({
+    group: '${{ github.workflow }}-${{ github.run_id }}', 'cancel-in-progress': false,
+  });
+  expect(push.env).toEqual({ NPM_CONFIG_IGNORE_SCRIPTS: 'true' });
+  expect(Object.keys(push.jobs)).toEqual(['privacy']);
+  const job = push.jobs.privacy;
+  expect(job.if).toBe('${{ !github.event.deleted }}');
+  expect(job.permissions).toBeUndefined();
+  expect(job.strategy).toBeUndefined();
+  expect(job['timeout-minutes']).toBeLessThanOrEqual(3);
+  const [source, node, scan] = job.steps;
+  expect(job.steps).toHaveLength(3);
+  expect(source.uses).toMatch(/^actions\/checkout@[a-f0-9]{40}$/);
+  expect(source.with).toMatchObject({
+    ref: 'refs/heads/${{ github.event.repository.default_branch }}',
+    'persist-credentials': false,
+  });
+  expect(node.uses).toMatch(/^actions\/setup-node@[a-f0-9]{40}$/);
+  expect(node.with).toEqual({ 'node-version-file': '.nvmrc', 'package-manager-cache': false });
+  expect(scan.env).toEqual({
+    PRIVACY_BEFORE: '${{ github.event.before }}', PRIVACY_AFTER: '${{ github.event.after }}',
+  });
+  expect(scan['continue-on-error']).toBeUndefined();
+  expect(scan.run).not.toContain('${{');
+  expect(scan.run).toContain('node scripts/ci-hosted/privacy-check.cjs --push "$PRIVACY_BEFORE" "$PRIVACY_AFTER" "$GITHUB_REF" "$default_base"');
+  const policy = readPolicy(require('../../../config/ci/critical-paths.json'));
+  for (const file of [
+    'scripts/ci-hosted/hooks/pre-push', '.github/workflows/privacy-on-push.yml',
+    'scripts/ci-hosted/install-privacy-hook.cjs', 'scripts/ci-hosted/privacy-check.cjs',
+    'scripts/ci-hosted/target-policy.cjs',
+  ]) {
+    expect(matchesCriticalPath(policy, file)).toBe(true);
+  }
+});
+
+test('the push job checks the published event objects using the default branch scanner', () => {
+  const step = readWorkflow('privacy-on-push.yml').jobs.privacy.steps.at(-1);
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'privacy-workflow-'));
+  const upstream = path.join(temp, 'upstream');
+  const runner = path.join(temp, 'runner');
+  const email = ['fixture[bot]', 'users.noreply.github.com'].join('@');
+  const env = {
+    ...process.env,
+    BASH_ENV: '',
+    PATH: [path.dirname(process.execPath), process.env.PATH].join(path.delimiter),
+    GIT_AUTHOR_NAME: 'Fixture', GIT_COMMITTER_NAME: 'Fixture',
+    GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_EMAIL: email,
+  };
+  const git = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], {
+    encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+  const ref = 'refs/heads/published-topic';
+  const zero = '0'.repeat(40);
+  const scan = (before, after, sha = after) => spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', step.run], {
+    cwd: runner, encoding: 'utf8', env: { ...env, PRIVACY_BEFORE: before, PRIVACY_AFTER: after, GITHUB_REF: ref, GITHUB_SHA: sha },
+  });
+  try {
+    git('init', '--initial-branch=main', upstream);
+    git('-C', upstream, 'config', 'uploadpack.allowFilter', 'true');
+    git('-C', upstream, 'config', 'uploadpack.allowReachableSHA1InWant', 'true');
+    git('-C', upstream, 'commit', '--allow-empty', '-m', 'Initial default');
+    const scripts = path.join(upstream, 'scripts/ci-hosted');
+    fs.mkdirSync(scripts, { recursive: true });
+    for (const file of ['privacy-check.cjs', 'target-policy.cjs']) {
+      fs.copyFileSync(path.join(__dirname, '../../../scripts/ci-hosted', file), path.join(scripts, file));
+    }
+    git('-C', upstream, 'add', '.');
+    git('-C', upstream, 'commit', '-m', 'Trusted scanner');
+    const base = git('-C', upstream, 'rev-parse', 'HEAD');
+    git('-C', upstream, 'switch', '-c', 'published-topic');
+    git('-C', upstream, 'commit', '--allow-empty', '-m', 'Clean update');
+    const clean = git('-C', upstream, 'rev-parse', 'HEAD');
+    fs.writeFileSync(path.join(scripts, 'privacy-check.cjs'), 'process.exit(0);\n');
+    fs.writeFileSync(path.join(upstream, 'fixture.txt'), [10, 23, 45, 67].join('.') + '\n');
+    git('-C', upstream, 'add', '.');
+    git('-C', upstream, 'commit', '-m', 'Replace the candidate scanner and add a finding');
+    const denied = git('-C', upstream, 'rev-parse', 'HEAD');
+    git('-C', upstream, 'rm', 'fixture.txt');
+    git('-C', upstream, 'commit', '-m', 'Remove the finding');
+    const tip = git('-C', upstream, 'rev-parse', 'HEAD');
+
+    git('clone', '--branch', 'main', '--depth=1', pathToFileURL(upstream).href, runner);
+    expect(scan(zero, tip).status).toBe(1);
+    const result = scan(clean, tip);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('private-ipv4 fixture.txt:1');
+    expect(scan(denied, tip).status).toBe(0);
+    expect(scan(base, clean).status).toBe(0);
+    expect(scan(base, clean, tip).stdout).toContain('Invalid push event range');
+    const missing = scan('a'.repeat(40), clean);
+    expect(missing.status).not.toBe(0);
+    expect(missing.stderr).toContain('not our ref');
+    expect(git('-C', runner, 'rev-parse', 'HEAD')).toBe(base);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 const readyTypes = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
 const fullJobs = [
   'database-build', 'database-pgtap', 'build-console', 'build-portal-landing', 'e2e',
