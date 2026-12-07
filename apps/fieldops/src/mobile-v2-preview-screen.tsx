@@ -5479,6 +5479,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             <MobileV2SettlementsScreen
               theme={ctx.theme}
               locale={ctx.locale}
+              timeZone={props.timeZone}
               data={liveSettlements}
               refreshing={settlementsRpc.isFetching}
               onRefresh={() => { void settlementsRpc.refetch(); }}
@@ -5693,6 +5694,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           >
           <MobileV2HoldQueueScreen
             theme={ctx.theme}
+            locale={ctx.locale}
             items={holdResolved.size > 0 ? liveHold.filter((h) => !holdResolved.has(h.id)) : liveHold}
             latestDecision={holdDecisionReadback}
             resolving={holdDecisionReadbackPending}
@@ -6067,6 +6069,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           >
             <MobileV2CleaningScreen
               theme={ctx.theme}
+              locale={ctx.locale}
               items={liveCleaningItems}
               checkedIds={cleaningCheckedIds}
               photoCaptured={cleaningPhotoArtifact !== null}
