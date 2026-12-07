@@ -979,8 +979,6 @@ async function qualify(diagnostic) {
       summary.pgtap = 'DEFERRED_TO_SHARDS';
       summary.ok = summary.lint.ok;
       if (performance) {
-        // Keep the integration fixture pristine while k6 exercises the original database.
-        if (integrationPartition) integrationOid = await snapshotForIntegration();
         await timed('integration-stack-stop', () => checked(cli, ['stop', '--workdir', temp], cliEnv, 120000));
         if (integrationPartition) {
           integrationStackStartedAt = new Date().toISOString();
@@ -992,6 +990,8 @@ async function qualify(diagnostic) {
             restarted.SERVICE_ROLE_KEY !== env.SUPABASE_SERVICE_ROLE_KEY) {
           throw new Error('Disposable performance stack changed connection binding');
         }
+        // The replay export stops PostgreSQL. Snapshot the restarted database before k6 writes fixtures.
+        if (integrationPartition) integrationOid = await snapshotForIntegration();
         diagnostic.stage = 'performance';
         await timed('performance', () => checked(process.execPath, ['scripts/ci-hosted/load-performance.cjs'], env, 10 * 60_000));
         if (!summary.ok) throw new Error('Backend lint failed during performance qualification');

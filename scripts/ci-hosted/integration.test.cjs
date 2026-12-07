@@ -155,6 +155,7 @@ test('keeps 15% headroom on every partition with the observed late start and int
   assert.equal(build.cold_projected_base_seconds, Math.ceil(build.build_to_performance_end_p95_seconds
     + build.pristine_snapshot_max_seconds + build.activation_to_integration_max_seconds + build.partition_lookback_max_seconds));
   assert.equal(build.planning_base_seconds, build.cold_projected_base_seconds + build.replay_export_reserve_seconds);
+  assert.ok(build.replay_benchmark.export_seconds <= build.replay_export_reserve_seconds);
   assert.equal(stress.late_start_seconds, 167);
   assert.equal(stress.integration_factor, 1.11);
   assert.equal(stress.minimum_headroom_percent, 15);

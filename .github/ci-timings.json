@@ -229,7 +229,15 @@
             15.93,
             15.59
           ],
-          "source": "https://github.com/MasarX/masarx-platform/issues/1044#issuecomment-7468995636"
+          "source": "https://github.com/MasarX/masarx-platform/issues/1044#issuecomment-7468995636",
+          "replay_benchmark": {
+            "run": 47730135788,
+            "job": 146337372942,
+            "tested_head": "21f2913124f46c4460a30e0ae29eac5a4ac60b58",
+            "source": "https://github.com/MasarX/masarx-platform/actions/runs/47730135788",
+            "export_seconds": 14.451,
+            "result": "The export passed. The snapshot attempt before the database restart failed. The corrected build snapshots after restart and connection verification."
+          }
         }
       }
     },

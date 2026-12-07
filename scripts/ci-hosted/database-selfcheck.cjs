@@ -109,11 +109,12 @@ async function checkDatabaseLog(temp) {
   const performanceIndex = qualify.indexOf("await timed('performance'");
   assert(replayExportIndex !== -1 && replayExportIndex < performanceIndex,
     'seal the replay artifact before the performance run writes fixtures');
+  const buildReboundIndex = qualify.indexOf("throw new Error('Disposable performance stack changed connection binding')");
   const buildSnapshotIndex = qualify.indexOf('if (integrationPartition) integrationOid = await snapshotForIntegration()');
   const integrationActivationIndex = qualify.indexOf("await timed('integration-database-activate'");
-  assert(replayExportIndex < buildSnapshotIndex && buildSnapshotIndex < performanceIndex
-    && performanceIndex < integrationActivationIndex,
-    'export and snapshot precede k6, and integration only activates after k6 finishes');
+  assert(replayExportIndex < buildReboundIndex && buildReboundIndex < buildSnapshotIndex
+    && buildSnapshotIndex < performanceIndex && performanceIndex < integrationActivationIndex,
+    'the build snapshots after the restart and connection check, then activates the copy after k6');
   let previousIndex = -1;
   for (const step of [
     "await timed('database-replay-verify'",
