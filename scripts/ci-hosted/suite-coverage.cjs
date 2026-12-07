@@ -232,13 +232,18 @@ function ciCoverage(files, quarantine) {
       ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir(), ENV_FILE: os.devNull, ENV_FILE_APPEND: '0',
     }));
   }
-  const portalDetailConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
-  const portalDetail = ciStep(signedInBrowser, 'fieldops',
-    `node node_modules/@playwright/test/cli.js test -c ${portalDetailConfig} --output="$RUNNER_TEMP/portal-shipment-detail-results" 2>&1 |`);
   const { origin, ports } = require('./preview-sweep-fixture.cjs');
-  addFiles(covered, playwrightFiles(portalDetailConfig, {
-    ...sweepEnv, ...portalDetail.env, SUPABASE_URL: origin(ports.fixture), SUPABASE_ANON_KEY: 'fixture',
-  }));
+  for (const [output, mode] of [
+    ['portal-shipment-detail-results', 'SWEEP_PORTAL_DETAIL'],
+    ['console-label-print-results', 'SWEEP_CONSOLE_LABEL_PRINT'],
+  ]) {
+    const journey = ciStep(signedInBrowser, 'fieldops',
+      `node node_modules/@playwright/test/cli.js test -c ${portalConfig} --output="$RUNNER_TEMP/${output}" 2>&1 |`);
+    if (journey.env?.[mode] !== '1') throw new Error('Signed-in browser step must select ' + mode);
+    addFiles(covered, playwrightFiles(portalConfig, {
+      ...sweepEnv, ...journey.env, SUPABASE_URL: origin(ports.fixture), SUPABASE_ANON_KEY: 'fixture',
+    }));
+  }
   const consoleLive = 'scripts/ci-hosted/playwright.console-live.config.cjs';
   const consoleReadiness = ciStep(signedInBrowser, 'fieldops',
     'node node_modules/@playwright/test/cli.js test -c ' + consoleLive);

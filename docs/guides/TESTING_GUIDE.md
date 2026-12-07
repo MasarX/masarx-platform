@@ -409,6 +409,17 @@ its own renderer signing key and scoped JWTs and keeps them out of the browser
 connection file. Before publishing that file, startup uses the gateway JWT to
 check that the renderer rejects a request without a signed invocation token.
 
+The Console operator label print journey uses the real shipment command and a
+generated operator, shipment and synthetic shipping template bound across
+tenant, client and sender scopes. The runner
+starts the leased API Caller for the print workflow's committed renderer job
+because disposable databases pause cron. Console signs the output via
+`ui-resource-download` and downloads it in the shipment page. The journey checks
+the PDF MIME type, header and job-ID filename, then matches the download to the
+succeeded job and active shipment label version in PostgreSQL. It retains only
+masked route screenshots and their metadata for desktop and phone in light and
+dark. [Console label print spec](../../tests/e2e/operator-label-print.spec.ts)
+
 The Portal shipment detail case uses this backend in the signed-in browser job
 during full CI, including merge groups and pushes to main. A generated sender
 reads the seeded timeline in order and sees a refusal for a shipment belonging
