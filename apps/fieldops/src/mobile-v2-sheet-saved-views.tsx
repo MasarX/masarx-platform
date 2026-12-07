@@ -10,9 +10,16 @@
 import * as React from "react";
 import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
 import { FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
@@ -36,6 +43,7 @@ export interface MobileV2SavedViewsSheetProps {
   readonly views: ReadonlyArray<MobileV2SavedViewRow>;
   readonly activeId: string;
   readonly onPick: (id: string) => void;
+  readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -43,13 +51,19 @@ export function MobileV2SavedViewsSheet(
   props: MobileV2SavedViewsSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).savedViewsSheet;
+  const writingDirection = resolveDirectionForLocale(locale);
+
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Saved views"
-      subtitle="Switch or pick a view to edit"
+      title={copy.title}
+      subtitle={copy.subtitle}
       style={props.style}
     >
       {/* Edge-to-edge stacked rows over a 1px border divider — design
@@ -68,7 +82,11 @@ export function MobileV2SavedViewsSheet(
               key={v.id}
               onPress={() => props.onPick(v.id)}
               accessibilityRole="button"
-              accessibilityLabel={`Saved view ${v.name}`}
+              accessibilityLabel={formatFieldOpsTemplate(
+                copy.savedViewA11y,
+                { name: v.name },
+                displayLocale,
+              )}
               accessibilityState={{ selected: active }}
               style={{
                 backgroundColor: theme.surface,
@@ -97,13 +115,14 @@ export function MobileV2SavedViewsSheet(
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                       color: theme.ink,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
                     }}
                   >
                     {v.name}
                   </Text>
                   {v.builtin ? (
                     <FxChip theme={theme} dense>
-                      built-in
+                      {copy.builtInBadge}
                     </FxChip>
                   ) : null}
                 </FxRow>
@@ -112,6 +131,7 @@ export function MobileV2SavedViewsSheet(
                     fontSize: 11,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                   numberOfLines={1}
                 >
