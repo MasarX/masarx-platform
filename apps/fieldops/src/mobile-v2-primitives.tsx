@@ -1,15 +1,17 @@
 // Mobile V2 primitives kit — RN ports of the design source FxButton/FxCard/
-// FxChip/FxRow/FxCol/FxAvatar/FxMetric/FxSectionHead/FxStatusDot/
+// FxChip/FxLtrText/FxRow/FxCol/FxAvatar/FxMetric/FxSectionHead/FxStatusDot/
 // FxStickyAction. Style mappings live in mobile-v2-primitives-styles so the
 // resolver logic is unit-tested without rendering JSX. These components are
 // thin renderers that consume the resolvers + theme tokens.
 
 import * as React from "react";
 import {
+  Platform,
   Pressable,
   type PressableProps,
   StyleSheet,
   Text as NativeText,
+  type TextProps,
   View,
   type StyleProp,
   type ViewStyle,
@@ -56,6 +58,40 @@ import {
 const Text = createFieldOpsText(NativeText);
 
 // ---------------------------------------------------------------------------
+// FxLtrText — left-to-right text run for numbers, amounts, fractions and codes
+// ---------------------------------------------------------------------------
+
+type FxWebLtrTextProps = TextProps & { readonly dir?: "ltr" };
+const WebLtrText: React.ComponentType<FxWebLtrTextProps> = Text;
+const LTR_TEXT_STYLE: TextStyle = { writingDirection: "ltr" };
+
+export interface FxLtrTextProps extends TextProps {
+  /** Optional explicit LTR marker; web always emits dir="ltr" and native sets writingDirection: "ltr". */
+  readonly dir?: "ltr";
+}
+
+function resolveFxLtrTextStyle(style: StyleProp<TextStyle>): StyleProp<TextStyle> {
+  if (!style) return LTR_TEXT_STYLE;
+  if (Array.isArray(style)) return [...style, LTR_TEXT_STYLE];
+  if (typeof style === "object") return { ...(style as TextStyle), ...LTR_TEXT_STYLE };
+  return [style, LTR_TEXT_STYLE];
+}
+
+function isWebPlatform(): boolean {
+  // Some unit tests mock react-native without Platform; guard before reading OS.
+  return typeof Platform !== "undefined" && Platform !== null && Platform.OS === "web";
+}
+
+export function FxLtrText(props: FxLtrTextProps): React.ReactElement {
+  const { style, dir, ...rest } = props;
+  const ltrStyle = resolveFxLtrTextStyle(style);
+  if (isWebPlatform()) {
+    return <WebLtrText {...rest} dir={dir ?? "ltr"} style={ltrStyle} />;
+  }
+  return <Text {...rest} style={ltrStyle} />;
+}
+
+// ---------------------------------------------------------------------------
 // FxButton
 // ---------------------------------------------------------------------------
 
@@ -68,6 +104,11 @@ interface FxButtonBaseProps {
   readonly mono?: boolean;
   readonly full?: boolean;
   readonly disabled?: boolean;
+  /** Keeps the button focusable with aria-disabled="true" while suppressing activation. */
+  readonly ariaDisabled?: boolean;
+  /** Links a visible reason element (nativeID) via aria-describedby on web. */
+  readonly describedById?: string;
+  readonly accessibilityHint?: string;
   readonly onPress?: PressableProps["onPress"];
   /** Optional test handle — forwarded to the underlying Pressable so E2E /
    *  capture harnesses can locate the button by an exact element handle. */
@@ -90,10 +131,12 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
   const baseColors = resolveFxButtonColors(props.theme, variant);
   const geom = resolveFxButtonGeometry(size);
   const isDisabled = props.disabled === true;
+  const isAriaDisabled = props.ariaDisabled === true;
+  const isVisuallyDisabled = isDisabled || isAriaDisabled;
   // Disabled remap: swap to explicit muted tokens (surfaceAlt bg +
   // muted fg + hairline border) so a disabled button stays legible
   // across themes instead of relying on opacity-only dimming.
-  const colors = isDisabled
+  const colors = isVisuallyDisabled
     ? {
         background: props.theme.surfaceAlt,
         foreground: props.theme.muted,
@@ -108,7 +151,7 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
       variant === "ghost" ||
       variant === "outline-accent" ||
       variant === "outline-danger" ||
-      isDisabled
+      isVisuallyDisabled
         ? 1
         : 0,
     borderRadius: geom.borderRadius,
@@ -128,16 +171,8 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
   };
 
-  return (
-    <Pressable
-      onPress={props.onPress}
-      disabled={isDisabled}
-      accessibilityRole="button"
-      accessibilityLabel={props.accessibilityLabel}
-      accessibilityState={{ disabled: isDisabled }}
-      testID={props.testID}
-      style={[containerStyle, props.style]}
-    >
+  const content = (
+    <>
       {props.icon !== undefined ? (
         <FxIcon name={props.icon} size={geom.iconSize} color={colors.foreground} />
       ) : null}
@@ -145,6 +180,47 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
       {props.iconRight !== undefined ? (
         <FxIcon name={props.iconRight} size={geom.iconSize} color={colors.foreground} />
       ) : null}
+    </>
+  );
+
+  // react-native-web's Pressable maps `disabled={false}` to `aria-disabled={false}`
+  // (overriding accessibilityState.disabled) and strips tabIndex when `disabled={true}`.
+  // Render a focusable button-role View for temporarily unavailable allowed actions so
+  // keyboard users can focus it and hear aria-disabled + aria-describedby.
+  if (isAriaDisabled && !isDisabled) {
+    return (
+      <View
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={props.accessibilityLabel}
+        accessibilityHint={props.accessibilityHint}
+        accessibilityState={{ disabled: true }}
+        {...({
+          "aria-disabled": true,
+          tabIndex: 0,
+          ...(props.describedById !== undefined ? { "aria-describedby": props.describedById } : {}),
+        } as object)}
+        testID={props.testID}
+        style={[containerStyle, props.style]}
+      >
+        {content}
+      </View>
+    );
+  }
+
+  return (
+    <Pressable
+      onPress={isDisabled ? undefined : props.onPress}
+      disabled={isDisabled}
+      accessibilityRole="button"
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityHint={props.accessibilityHint}
+      accessibilityState={{ disabled: isDisabled }}
+      {...(props.describedById !== undefined ? ({ "aria-describedby": props.describedById } as object) : {})}
+      testID={props.testID}
+      style={[containerStyle, props.style]}
+    >
+      {content}
     </Pressable>
   );
 }
@@ -232,14 +308,9 @@ export function FxChip(props: FxChipProps): React.ReactElement {
         <FxIcon name={props.icon} size={typo.fontSize + 2} color={colors.foreground} />
       ) : null}
       {props.children !== undefined ? (
-        // Pin chip text LTR: chips in this design always carry short LTR
-        // content (counts, COD amounts, status words). Without this, a
-        // chip whose body ends in the strong-RTL rial sign ﷼ (U+FDFC)
-        // resolves RTL under RN-Web's `dir="auto"` and renders the COD
-        // amount symbol-first. react-native-web forwards `dir` to the DOM
-        // node; RN's TextProps omits it, hence the @ts-expect-error.
-        // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-        <Text dir="ltr" style={textStyle}>{props.children}</Text>
+        // Pin chip text LTR so a trailing strong-RTL currency glyph (e.g. ﷼)
+        // cannot flip the amount to symbol-first on web or native.
+        <FxLtrText style={textStyle}>{props.children}</FxLtrText>
       ) : null}
     </View>
   );
@@ -690,13 +761,11 @@ export function FxMetric(props: FxMetricProps): React.ReactElement {
       >
         <Text style={valueStyle}>{props.value}</Text>
         {props.unit !== undefined ? (
-          <Text
-            // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-            dir={isFractionUnit ? "ltr" : undefined}
-            style={isFractionUnit ? { ...unitStyle, writingDirection: "ltr" } : unitStyle}
-          >
-            {props.unit}
-          </Text>
+          isFractionUnit ? (
+            <FxLtrText style={unitStyle}>{props.unit}</FxLtrText>
+          ) : (
+            <Text style={unitStyle}>{props.unit}</Text>
+          )
         ) : null}
       </View>
     </View>

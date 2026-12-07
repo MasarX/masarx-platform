@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(15);
+SELECT plan(17);
 
 \ir ../../../scripts/deploy/dev-extension-public-acl.sql
 SELECT is((
@@ -77,10 +77,21 @@ SELECT bag_eq(
   $query$
     SELECT proname AS routine_name, prosecdef, has_function_privilege('anon', oid, 'EXECUTE') AS anon_execute,
       has_function_privilege('authenticated', oid, 'EXECUTE') AS authenticated_execute
-    FROM pg_proc WHERE pronamespace = 'net'::regnamespace
+    FROM pg_proc WHERE pronamespace = to_regnamespace('net')
   $query$,
   'catalog report matches every net routine and its execution flags'
 );
+
+SELECT ok(NOT EXISTS (SELECT FROM pg_extension WHERE extname='pg_net')
+  AND :'extension_public_acl_report'::jsonb->'extensions' @> '[{"extension_name":"pg_net","version":null}]',
+  'catalog report confirms the extension is absent');
+SELECT ok(to_regnamespace('net') IS NULL
+  AND :'extension_public_acl_report'::jsonb->'schemas' @> '[{"schema_name":"net","owner":null}]'
+  AND :'extension_public_acl_report'::jsonb->'net_routines' = '[]'
+  AND NOT EXISTS (
+    SELECT FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb->'relations') AS r(entry)
+    WHERE starts_with(entry->>'relation_name', 'net.') AND (entry->>'present')::boolean
+  ), 'catalog report confirms the schema, relations and routines are absent');
 
 -- Keep fixture role changes inside this transaction.
 SET LOCAL ROLE postgres;
@@ -137,7 +148,7 @@ SELECT oid, relnamespace, ARRAY[
   '=w/supabase_admin'::aclitem,
   'anon=d/service_role'::aclitem
 ] AS relacl
-FROM pg_catalog.pg_class WHERE oid = 'net._http_response'::regclass;
+FROM pg_catalog.pg_class WHERE oid = 'cron.job_run_details'::regclass;
 
 -- Grant flags (grantable, grantor member, grantor SET) as the reader:
 -- In ACL array order: FFF, FFF, FTF, FTT, TFF, FFF, FFF, FFF. Ignore the CREATE privilege.
@@ -168,7 +179,7 @@ SET LOCAL search_path TO acl_report_catalog, pg_catalog, public, extensions;
 SELECT is((
   SELECT entry->'public_grants'
   FROM jsonb_array_elements(:'extension_public_acl_report'::jsonb->'relations') AS report(entry)
-  WHERE entry->>'relation_name' = 'net._http_response'
+  WHERE entry->>'relation_name' = 'cron.job_run_details'
 ), '[
   {"privilege":"INSERT","grantor":"postgres"},
   {"privilege":"SELECT","grantor":"other"},

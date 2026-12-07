@@ -105,6 +105,7 @@ const SUPABASE_BOOTSTRAP_EVENT_TRIGGERS = new Map([
   ['issue_graphql_placeholder', 'extensions.set_graphql_placeholder'],
   ['issue_pg_cron_access', 'extensions.grant_pg_cron_access'],
   ['issue_pg_graphql_access', 'extensions.grant_pg_graphql_access'],
+  // Supabase installs this event trigger independently of the extension.
   ['issue_pg_net_access', 'extensions.grant_pg_net_access'],
   ['pgrst_ddl_watch', 'extensions.pgrst_ddl_watch'],
   ['pgrst_drop_watch', 'extensions.pgrst_drop_watch'],

@@ -8,6 +8,7 @@ import type {
   MobileV2StopParcel,
   MobileV2StopProofCheckpoint,
 } from "./mobile-v2-stop-screen";
+import type { MobileV2StopCloseoutState } from "./mobile-v2-tasks-types";
 
 export function mobileV2StopProofIsDone(
   proofChecklist: ReadonlyArray<MobileV2StopProofCheckpoint>,
@@ -75,6 +76,31 @@ export type MobileV2StopParcelDisplayStatus =
   | MobileV2StopParcel["status"]
   | "held";
 
+export type MobileV2StopParcelDisplayState =
+  | "pending"
+  | "scanned"
+  | "missing"
+  | "damaged"
+  | "delivered"
+  | "failed"
+  | "held"
+  | "returned"
+  | "skipped"
+  | "cancelled";
+
+const KNOWN_PARCEL_DISPLAY_STATES: ReadonlySet<string> = new Set([
+  "pending",
+  "scanned",
+  "missing",
+  "damaged",
+  "delivered",
+  "failed",
+  "held",
+  "returned",
+  "skipped",
+  "cancelled",
+]);
+
 /**
  * Resolve the parcel's visible status from the server read-back contract.
  * An open hold (`state === "held"`) takes precedence over the legacy box
@@ -88,6 +114,36 @@ export function resolveMobileV2StopParcelDisplayStatus(
   const rawState = typeof parcel.state === "string" ? parcel.state.trim().toLowerCase() : "";
   if (rawState === "held") return "held";
   return resolveMobileV2StopParcelStatus(parcel, proofChecklist, allParcels);
+}
+
+export function resolveMobileV2StopParcelDisplayState(
+  parcel: MobileV2StopParcel,
+  proofChecklist: ReadonlyArray<MobileV2StopProofCheckpoint>,
+  allParcels: ReadonlyArray<MobileV2StopParcel>,
+  closeoutState: MobileV2StopCloseoutState,
+): MobileV2StopParcelDisplayState {
+  const rawState = typeof parcel.state === "string" ? parcel.state.trim().toLowerCase() : "";
+  if (rawState !== "" && KNOWN_PARCEL_DISPLAY_STATES.has(rawState)) {
+    if (rawState === "pending" && closeoutState === "open") {
+      return resolveMobileV2StopParcelStatus(parcel, proofChecklist, allParcels);
+    }
+    return rawState as MobileV2StopParcelDisplayState;
+  }
+  const baseStatus = resolveMobileV2StopParcelStatus(parcel, proofChecklist, allParcels);
+  if (closeoutState === "open" || baseStatus !== "pending") {
+    return baseStatus;
+  }
+  if (
+    closeoutState === "delivered"
+    || closeoutState === "failed"
+    || closeoutState === "held"
+    || closeoutState === "returned"
+    || closeoutState === "skipped"
+    || closeoutState === "cancelled"
+  ) {
+    return closeoutState;
+  }
+  return "pending";
 }
 
 /**

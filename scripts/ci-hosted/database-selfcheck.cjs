@@ -914,6 +914,7 @@ async function main() {
     let pinnedFiles = 0;
     let sharedFiles = 0;
     const actualShards = plan(names);
+    // Include absence checks for retired extensions in the original-database coverage.
     const mustPin = /\b(?:cron\b|pg_net\b|net"?\s*\.|pg_(?:try_)?advisory_\w+|lock\s+table\b)/i;
     for (const selected of actualShards) {
       const shared = [];

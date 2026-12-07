@@ -11,7 +11,7 @@ SELECT public.upsert_settings_value_v1('edge_dispatch_policy', 'global', NULL,
 FROM pgtap_edge_policy_fixture;
 
 CREATE TEMP TABLE pgtap_edge_call_counts AS
-SELECT (SELECT count(*) FROM net.http_request_queue) AS transport, (SELECT count(*) FROM public.outbound_calls) AS jobs;
+SELECT (SELECT count(*) FROM public.outbound_calls) AS jobs;
 SELECT ok(public.resolve_settings('edge_dispatch_policy', 'global', NULL)
   @> jsonb_build_object('enabled', true, 'endpoint_url', origin || '/functions/v1/api-caller'),
   'the effective Edge policy is explicitly enabled for the exact fixture') FROM pgtap_edge_policy_fixture;
@@ -35,7 +35,7 @@ DO $$ BEGIN
 EXCEPTION WHEN invalid_parameter_value THEN
   IF SQLERRM <> 'outbound_credential_headers_refused' THEN RAISE; END IF;
 END $$;
-SELECT ok((SELECT count(*) FROM net.http_request_queue) = transport
+SELECT ok(to_regnamespace('net') IS NULL
   AND (SELECT count(*) FROM public.outbound_calls) = jobs,
   'credential refusal under either policy creates neither a transport request nor a queued job')
 FROM pgtap_edge_call_counts;
