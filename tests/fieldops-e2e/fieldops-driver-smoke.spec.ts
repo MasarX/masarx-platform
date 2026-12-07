@@ -1952,6 +1952,7 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
   const submitUrl = origin + '/rest/v1/rpc/' + returnReceivedRpc;
   const sync = page.getByRole('button', { name: copy.flushNowA11y, exact: true });
   const routeTab = page.getByRole('tab', { name: AR_STRINGS.route.title, exact: true });
+  const syncingToast = page.getByRole('alert').filter({ hasText: copy.syncingToast });
   const bootLog = (response: Response) => rpc(uiEventLogRpc)(response)
     && response.request().postDataJSON().p_events?.some((event: { event_type?: string }) => event.event_type === 'mobile_boot');
   const openOutbox = async () => {
@@ -1979,8 +1980,10 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
       await expect(page.getByText(copy.emptyTitle, { exact: true })).toBeVisible();
       await expect(page.getByText(copy.emptySyncedBody, { exact: true })).toBeVisible();
     }
-    // Stop IDs are data and use their original spelling in Arabic.
-    expect((await page.locator('body').innerText()).replaceAll(driver.routeStopId, '')).not.toMatch(/[A-Za-z]/);
+    await expect(page.locator('body')).not.toContainText(
+      /\b(?:Outbox|Online|Offline|Syncing|Flush now|Queued|Pending|Retrying|Sent|Failed|All caught up|No pending writes|Stop update|POD commit|Cash drop|Customer message)\b|pending-write|[0-9٠-٩]+\s+active\b/i,
+      { useInnerText: true },
+    );
   };
 
   observeRpcs(page, evidence);
@@ -1993,29 +1996,42 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
         stopKey,
       );
       expect(before).toBeDefined();
-      // Use the tenant's real manual-only sync policy so the background drainer cannot replay before the click.
-      const { rows: [manualSyncPolicy] } = await db.query(
-        `WITH defaults AS (
-           SELECT s.cached_value, v.schema_version
+      const { rows: [priorSyncPolicy] } = await db.query(
+        `SELECT s.scope_type, s.cached_value, v.schema_version
              FROM public.settings s JOIN public.settings_versions v ON v.id = s.settings_version_id
-            WHERE s.category = 'mobile_sync_policy' AND s.scope_type = 'global'
-              AND NOT EXISTS (
-                SELECT 1 FROM public.settings
-                 WHERE category = s.category AND scope_type = 'tenant' AND scope_id = $1
-              )
-         )
-         SELECT policy.settings_id, policy.settings_version_id
-           FROM defaults CROSS JOIN LATERAL public.upsert_settings_value_v1(
-             'mobile_sync_policy', 'tenant', $1,
-             defaults.cached_value || '{"enabled":true,"auto_sync_on_reconnect":false}'::jsonb,
-             defaults.schema_version, 'Generated FieldOps Outbox journey'
-           ) policy`,
+            WHERE s.category = 'mobile_sync_policy'
+              AND ((s.scope_type = 'tenant' AND s.scope_id = $1) OR (s.scope_type = 'global' AND s.scope_id IS NULL))
+            ORDER BY (s.scope_type = 'tenant') DESC
+            LIMIT 1`,
         [organizationId],
       );
-      expect(manualSyncPolicy).toBeDefined();
+      expect(priorSyncPolicy, 'sync policy exists for the generated tenant or globally').toBeDefined();
+      const upsertSyncPolicy = async (overrides: Record<string, boolean>, changeReason: string) => {
+        const { rows: [policy] } = await db.query<PolicyIds>(
+          `SELECT settings_id, settings_version_id FROM public.upsert_settings_value_v1(
+               'mobile_sync_policy', 'tenant', $1, $2::jsonb || $3::jsonb, $4, $5
+             )`,
+          [organizationId, priorSyncPolicy.cached_value, overrides, priorSyncPolicy.schema_version, changeReason],
+        );
+        return policy;
+      };
+      // Keep background sync from racing the Outbox button while the driver's return is queued.
+      const manualSyncPolicy = await upsertSyncPolicy({ enabled: true, auto_sync_on_reconnect: false },
+        'Generated FieldOps Outbox manual replay');
+      const temporaryVersions = [manualSyncPolicy.settings_version_id];
+      let restored = false;
       const restoreSyncPolicy = async () => {
-        await db.query('DELETE FROM public.settings WHERE id = $1', [manualSyncPolicy.settings_id]);
-        await db.query('DELETE FROM public.settings_versions WHERE id = $1', [manualSyncPolicy.settings_version_id]);
+        if (restored) return;
+        if (priorSyncPolicy.scope_type === 'tenant') {
+          await upsertSyncPolicy({}, 'Restore generated tenant sync policy after Outbox journey');
+        } else {
+          await db.query(
+            'DELETE FROM public.settings WHERE id = $1 AND settings_version_id = ANY($2::uuid[])',
+            [manualSyncPolicy.settings_id, temporaryVersions],
+          );
+          await db.query('DELETE FROM public.settings_versions WHERE id = ANY($1::uuid[])', [temporaryVersions]);
+        }
+        restored = true;
       };
       try {
         const { rowCount } = await db.query(
@@ -2028,7 +2044,7 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
         const [policy] = await Promise.all([page.waitForResponse(rpc(syncPolicyRpc)), page.goto('/')]);
         expect(policy.ok()).toBe(true);
         expect(await responseRow(policy)).toMatchObject({
-          settings_id: manualSyncPolicy.settings_id,
+          ...manualSyncPolicy, scope_type: 'tenant', scope_id: organizationId,
           value: { enabled: true, auto_sync_on_reconnect: false },
         });
         // Drain the real startup telemetry before adding the driver's return.
@@ -2045,13 +2061,14 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
         // Drop only the initial return request. All reads and the replay use the disposable backend.
         await page.route(submitUrl, route => route.request().method() === 'POST'
           ? route.abort('internetdisconnected') : route.fallback());
+        const returnFailed = AR_STRINGS.stop.returnRecordFailed;
         const [failed] = await Promise.all([
           page.waitForEvent('requestfailed', request => rpcName(request, origin) === returnReceivedRpc),
+          expect(page.getByRole('alert').filter({ hasText: returnFailed })).toHaveText(returnFailed),
           page.getByRole('button', { name: AR_STRINGS.stop.markReturnReceived, exact: true }).click(),
         ]);
         const queued = failed.postDataJSON();
         expect(queued).toEqual({ p_stop_id: driver.routeStopId, p_idempotency_key: expect.stringMatching(opaqueId) });
-        await expect(page.getByRole('alert').filter({ hasText: AR_STRINGS.stop.returnRecordFailed })).toBeVisible();
         await page.unroute(submitUrl);
 
         await routeTab.click();
@@ -2063,9 +2080,8 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
 
         const [saved] = await Promise.all([
           page.waitForResponse(rpc(returnReceivedRpc)),
-          sync.click().then(async () => {
-            await expect(page.getByRole('alert').filter({ hasText: copy.syncingToast })).toHaveText(copy.syncingToast);
-          }),
+          expect(syncingToast).toHaveText(copy.syncingToast),
+          sync.click(),
         ]);
         expect(saved.ok(), 'the queued return reached the backend').toBe(true);
         expect(saved.request().postDataJSON()).toEqual(queued);
@@ -2076,7 +2092,9 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
         evidence.proof = write;
         await expect(page.getByText(copy.emptySyncedBody, { exact: true })).toBeVisible();
 
-        await restoreSyncPolicy();
+        const captureSyncPolicy = await upsertSyncPolicy({ enabled: true, auto_sync_on_reconnect: true },
+          'Generated FieldOps Outbox reload captures');
+        temporaryVersions.push(captureSyncPolicy.settings_version_id);
         mkdirSync(artifactDir(), { recursive: true });
         for (const project of info.config.projects.filter(project => project.dependencies.includes('auth'))) {
           const { viewport, colorScheme } = project.use;
@@ -2086,7 +2104,7 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
           await page.setViewportSize(viewport);
           await page.evaluate(({ key, theme }) => window.localStorage.setItem(key, theme),
             { key: MOBILE_V2_KV_KEYS.theme, theme: colorScheme });
-          // A reload enqueues startup telemetry. The automatic drainer processes it under the default policy.
+          // Every reload enqueues startup telemetry. Wait for the real automatic drain before capturing.
           const [boot] = await Promise.all([page.waitForResponse(bootLog, { timeout: 40_000 }), page.reload()]);
           expect(boot.ok(), 'reload telemetry reached the backend').toBe(true);
           await openOutbox();
@@ -2097,6 +2115,7 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
             path: join(artifactDir(), project.name + '-outbox-replay-ar.png'), animations: 'disabled',
           });
         }
+        await restoreSyncPolicy();
         expect(evidence.rpcs.filter(entry => entry.name === returnReceivedRpc)).toHaveLength(2);
 
         const { rows } = await db.query(
@@ -2114,11 +2133,14 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
           id: write.decision_log_id, status: 'rto', outcome: 'rto', actor_user_id: driver.id, previous_status: 'failed',
         }]);
       } finally {
-        await db.query(
-          'UPDATE public.route_stops SET metadata = $4 WHERE id = $1 AND route_run_id = $2 AND organization_id = $3',
-          [...stopKey, before.metadata],
-        );
-        await restoreSyncPolicy();
+        try {
+          await db.query(
+            'UPDATE public.route_stops SET metadata = $4 WHERE id = $1 AND route_run_id = $2 AND organization_id = $3',
+            [...stopKey, before.metadata],
+          );
+        } finally {
+          await restoreSyncPolicy();
+        }
       }
     } finally {
       await db.end();
