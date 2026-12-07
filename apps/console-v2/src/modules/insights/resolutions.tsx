@@ -27,6 +27,7 @@ import { LadderViz } from '@/components/LadderViz';
 import { StateView } from '@/components/StateView';
 import { useResolutionLog, useResourceList } from '@/lib/queries';
 import { useCapability } from '@/lib/identity';
+import { fillNodes, resolveIntlLocale, useI18n, type Translate } from '@/lib/i18n';
 import { CAP } from '@/lib/capabilities';
 import { useDrawer } from '@/hooks/useOverlay';
 import type { ResolutionLogRow } from '@/types/domain';
@@ -61,12 +62,17 @@ interface SettingsResolutionDirectoryRow extends Record<string, unknown> {
   winning_scope_type: string | null;
 }
 
-function ladderDrawerBody(row: ResolutionLogRow): ReactNode {
+function renderScopeLabel(scopeType: string | null | undefined, t: Translate): ReactNode {
+  if (!scopeType) return '—';
+  const key = `scopePill.type.${scopeType}`;
+  const translated = t(key);
+  return translated !== key ? translated : <bdi>{scopeType}</bdi>;
+}
+
+function ladderDrawerBody(row: ResolutionLogRow, t: Translate): ReactNode {
   return (
     <div>
-      <p className="state__hint">
-        Walk along the scope ladder. Winning scope marked with the green stripe.
-      </p>
+      <p className="state__hint">{t('insightsResolutions.drawer.hint')}</p>
       <LadderViz resolution={row} />
     </div>
   );
@@ -75,6 +81,7 @@ function ladderDrawerBody(row: ResolutionLogRow): ReactNode {
 export function ResolutionsModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.OBSERVABILITY_READ);
+  const { locale, t, fmtNumber } = useI18n();
   const drawer = useDrawer();
   const search = useInsightsSearch();
   const updateSearch = useUpdateSearch();
@@ -165,15 +172,28 @@ export function ResolutionsModule() {
 
   const columns = useMemo<Array<DataTableColumn<DecoratedRow>>>(
     () => [
-      { key: 'resolved_at', label: 'When', format: 'datetime', sortable: true },
-      { key: 'category', label: 'Category', mono: true, sortable: true, filterable: true },
-      { key: 'winning_scope_type', label: 'Winner', sortable: true, filterable: true },
+      { key: 'resolved_at', label: t('insightsResolutions.columns.when'), format: 'datetime', sortable: true },
+      {
+        key: 'category',
+        label: t('insightsResolutions.columns.category'),
+        mono: true,
+        sortable: true,
+        filterable: true,
+        render: (raw) => (raw ? <bdi>{String(raw)}</bdi> : '—'),
+      },
+      {
+        key: 'winning_scope_type',
+        label: t('insightsResolutions.columns.winner'),
+        sortable: true,
+        filterable: true,
+        render: (raw) => renderScopeLabel(raw == null ? null : String(raw), t),
+      },
       // W30 — directory-projected counters from v_settings_resolution_directory
       // (jsonb_array_length(scope_path) + COUNT(scope_path elements WHERE
       // has_value=true AND scope_type<>global)).
       {
         key: 'ladder_levels_visited',
-        label: 'Levels',
+        label: t('insightsResolutions.columns.levels'),
         mono: true,
         align: 'right',
         sortable: true,
@@ -181,61 +201,81 @@ export function ResolutionsModule() {
       },
       {
         key: 'override_count',
-        label: 'Overrides',
+        label: t('insightsResolutions.columns.overrides'),
         mono: true,
         align: 'right',
         sortable: true,
         type: 'number',
       },
-      { key: 'id', label: 'Resolution', mono: true, sortable: true, filterable: true },
+      {
+        key: 'id',
+        label: t('insightsResolutions.columns.resolution'),
+        mono: true,
+        sortable: true,
+        filterable: true,
+        render: (raw) => (raw ? <bdi>{String(raw)}</bdi> : '—'),
+      },
     ],
-    [],
+    [t],
   );
 
   const openLadder = (row: DecoratedRow) => {
     drawer.open({
-      title: `${row.category} · ${row.id}`,
+      title: (
+        <>
+          <bdi>{row.category}</bdi>
+          {' · '}
+          <bdi>{row.id}</bdi>
+        </>
+      ),
       size: 'lg',
-      body: ladderDrawerBody(row),
+      body: ladderDrawerBody(row, t),
     });
   };
 
   if (!canRead) {
     return (
       <div className="page">
-        <PageHeader
-          moduleKey="resolutionLog"
-          eyebrow="Insights"
-          titleAccent="Settings"
-          titlePlain="resolution log"
-        />
+        <PageHeader moduleKey="resolutionLog" />
         <StateView
           kind="denied"
           capability={CAP.OBSERVABILITY_READ}
-          hint="You do not have permission to view the settings resolution log (observability.read)."
+          hint={fillNodes(t('insightsResolutions.states.deniedHint'), {
+            capability: <bdi>{CAP.OBSERVABILITY_READ}</bdi>,
+          })}
         />
       </div>
     );
   }
 
+  const scopePillValue: ReactNode =
+    scope === 'all' ? t('insightsResolutions.pills.scopeAll') : renderScopeLabel(scope, t);
+  const winnerBreakdown = Object.entries(directoryStats.winnersByType)
+    .map(([scopeType, count]) => `${scopeType.charAt(0)}${count}`)
+    .join('/');
+  const overridesPlural = new Intl.PluralRules(resolveIntlLocale(locale)).select(
+    directoryStats.totalOverrides,
+  );
+  const directorySummaryTemplate = t(
+    `insightsResolutions.pills.directorySummary.${overridesPlural}`,
+    t('insightsResolutions.pills.directorySummary.other'),
+  );
+
   return (
     <div className="page">
       <PageHeader
         moduleKey="resolutionLog"
-        eyebrow="Insights"
-        titleAccent="Settings"
-        titlePlain="resolution log"
         pills={[
           <Chip
             key="src"
-            label="Policy decision log"
+            label={t('insightsResolutions.pills.source')}
             kind="neutral"
             size="xs"
             className="mono"
           />,
           <Chip
             key="scope"
-            label={`scope · ${scope}`}
+            label={fillNodes(t('insightsResolutions.pills.scope'), { scope: scopePillValue })}
             kind="info"
             size="xs"
             className="mono"
@@ -249,14 +289,15 @@ export function ResolutionsModule() {
           directoryStats.total > 0 ? (
             <Chip
               key="directory"
-              label={`${directoryStats.totalOverrides} overrides · ${Object.entries(directoryStats.winnersByType)
-                .map(([t, n]) => `${t.charAt(0)}${n}`)
-                .join('/')}`}
+              label={fillNodes(directorySummaryTemplate, {
+                count: fmtNumber(directoryStats.totalOverrides),
+                breakdown: <bdi>{winnerBreakdown}</bdi>,
+              })}
               kind="info"
               size="xs"
               className="mono"
               data-testid="resolutions-directory-pill"
-              title="Total overrides and winner counts across the settings scope ladder."
+              title={t('insightsResolutions.pills.directorySummaryTitle')}
             />
           ) : null,
         ]}
@@ -264,14 +305,22 @@ export function ResolutionsModule() {
       />
 
       {isError ? (
-        <StateView kind="error" hint="Could not load resolution log." />
+        <StateView kind="error" hint={t('insightsResolutions.states.errorHint')} />
       ) : isLoading || !data ? (
-        <StateView kind="loading" hint="Loading resolution log…" />
+        <StateView kind="loading" hint={t('insightsResolutions.states.loadingHint')} />
       ) : (
         <>
           <div className="view-bar">
-            <RangeChips value={range} onChange={onRangeChange} />
-            <ScopeChips value={scope} onChange={onScopeChange} />
+            <RangeChips
+              value={range}
+              onChange={onRangeChange}
+              label={t('insightsResolutions.filters.timeRange')}
+            />
+            <ScopeChips
+              value={scope}
+              onChange={onScopeChange}
+              label={t('insightsResolutions.filters.scope')}
+            />
             <div className="view-bar__spacer" />
           </div>
           <DataTable<DecoratedRow>
