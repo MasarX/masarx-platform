@@ -58,25 +58,21 @@ resolve_xcodeproj_ruby() {
   local ruby_bin=""
   local gem_dir=""
   local combined_gem_path=""
-  if [[ ${#candidate_rubies[@]} -gt 0 ]]; then
-    for ruby_bin in "${candidate_rubies[@]}"; do
-      if "$ruby_bin" -e "require 'xcodeproj'" >/dev/null 2>&1; then
+  for ruby_bin in ${candidate_rubies[@]+"${candidate_rubies[@]}"}; do
+    if "$ruby_bin" -e "require 'xcodeproj'" >/dev/null 2>&1; then
+      XCODEPROJ_RUBY="$ruby_bin"
+      XCODEPROJ_GEM_PATH="${GEM_PATH:-}"
+      return 0
+    fi
+    for gem_dir in ${candidate_gem_paths[@]+"${candidate_gem_paths[@]}"}; do
+      combined_gem_path="${gem_dir}${GEM_PATH:+:${GEM_PATH}}"
+      if GEM_PATH="$combined_gem_path" "$ruby_bin" -e "require 'xcodeproj'" >/dev/null 2>&1; then
         XCODEPROJ_RUBY="$ruby_bin"
-        XCODEPROJ_GEM_PATH="${GEM_PATH:-}"
+        XCODEPROJ_GEM_PATH="$combined_gem_path"
         return 0
       fi
-      if [[ ${#candidate_gem_paths[@]} -gt 0 ]]; then
-        for gem_dir in "${candidate_gem_paths[@]}"; do
-          combined_gem_path="${gem_dir}${GEM_PATH:+:${GEM_PATH}}"
-          if GEM_PATH="$combined_gem_path" "$ruby_bin" -e "require 'xcodeproj'" >/dev/null 2>&1; then
-            XCODEPROJ_RUBY="$ruby_bin"
-            XCODEPROJ_GEM_PATH="$combined_gem_path"
-            return 0
-          fi
-        done
-      fi
     done
-  fi
+  done
 
   echo "::error::Unable to locate a Ruby interpreter with the 'xcodeproj' gem installed (checked PATH ruby, Homebrew ruby, and CocoaPods libexec)." >&2
   return 1
@@ -196,7 +192,9 @@ candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
 print(candidates[0][2])
 PY
 )"
-    echo "Selected iOS Simulator UDID: $SIM_UDID (scheme: $SCHEME, target: $TEST_TARGET)"
+    SIM_ARCH="$(uname -m)"
+    DESTINATION="platform=iOS Simulator,id=${SIM_UDID},arch=${SIM_ARCH}"
+    echo "Selected iOS Simulator UDID: $SIM_UDID (arch: $SIM_ARCH, scheme: $SCHEME, target: $TEST_TARGET)"
     xcrun simctl boot "$SIM_UDID" 2>/dev/null || true
     xcrun simctl bootstatus "$SIM_UDID" -b
 
@@ -216,8 +214,9 @@ PY
       -workspace "$WORKSPACE" \
       -scheme "$SCHEME" \
       -configuration Release \
-      -destination "platform=iOS Simulator,id=$SIM_UDID" \
+      -destination "$DESTINATION" \
       -derivedDataPath "$DERIVED_DATA" \
+      ONLY_ACTIVE_ARCH=YES \
       CODE_SIGNING_ALLOWED=YES \
       CODE_SIGNING_REQUIRED=NO \
       CODE_SIGN_IDENTITY="-" \
@@ -239,9 +238,25 @@ EOF
       exit "$BUILD_STATUS"
     fi
 
-    APP_BUNDLE="$(find "$DERIVED_DATA/Build/Products/Release-iphonesimulator" -maxdepth 1 -name '*.app' -type d | head -n 1)"
-    if [[ -z "$APP_BUNDLE" ]]; then
-      echo '::error::Built iOS Simulator .app bundle not found under Release-iphonesimulator.' >&2
+    PRODUCTS_DIR="$DERIVED_DATA/Build/Products/Release-iphonesimulator"
+    APP_BUNDLE="$PRODUCTS_DIR/${SCHEME}.app"
+    if [[ ! -d "$APP_BUNDLE" ]]; then
+      APP_BUNDLE="$(find "$PRODUCTS_DIR" -maxdepth 1 -name '*.app' ! -name '*-Runner.app' -type d | head -n 1)"
+    fi
+    if [[ -z "$APP_BUNDLE" || ! -d "$APP_BUNDLE" ]]; then
+      echo "::error::Built iOS Simulator .app bundle not found under ${PRODUCTS_DIR}." >&2
+      exit 1
+    fi
+
+    XCTEST_BUNDLE="$PRODUCTS_DIR/${TEST_TARGET}-Runner.app/PlugIns/${TEST_TARGET}.xctest"
+    if [[ ! -d "$XCTEST_BUNDLE" ]]; then
+      echo "::error::Built XCUITest bundle not found at ${XCTEST_BUNDLE}." >&2
+      exit 1
+    fi
+
+    XCTESTRUN_FILE="$(find "$DERIVED_DATA/Build/Products" -maxdepth 1 -name "${SCHEME}_*.xctestrun" -type f | head -n 1)"
+    if [[ -z "$XCTESTRUN_FILE" || ! -f "$XCTESTRUN_FILE" ]]; then
+      echo "::error::Generated .xctestrun file not found under ${DERIVED_DATA}/Build/Products." >&2
       exit 1
     fi
 
@@ -252,17 +267,10 @@ EOF
 
     set +e
     xcodebuild test-without-building \
-      -workspace "$WORKSPACE" \
-      -scheme "$SCHEME" \
-      -configuration Release \
-      -destination "platform=iOS Simulator,id=$SIM_UDID" \
-      -derivedDataPath "$DERIVED_DATA" \
+      -xctestrun "$XCTESTRUN_FILE" \
+      -destination "$DESTINATION" \
       -resultBundlePath "$RESULT_BUNDLE" \
       -only-testing:"${TEST_TARGET}/FieldOpsAlertA11yUITests" \
-      CODE_SIGNING_ALLOWED=YES \
-      CODE_SIGNING_REQUIRED=NO \
-      CODE_SIGN_IDENTITY="-" \
-      DEVELOPMENT_TEAM="" \
       2>&1 | tee -a "$REPORT_DIR/xcodebuild.log"
     XCODEBUILD_STATUS=${PIPESTATUS[0]}
     set -e
