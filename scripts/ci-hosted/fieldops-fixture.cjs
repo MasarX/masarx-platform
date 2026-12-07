@@ -90,14 +90,42 @@ async function seed(db, values, stage, browser) {
     id: loader.id, userType: 'driver', rbacTemplateKey: 'warehouse_operator', fullName: loader.fullName,
   });
   await setServiceContext(db, operatorUserId, organizationId);
-  const { rows: loaderRoles } = await db.query(
-    `SELECT r.key, r.metadata->>'mobile_v2_role' AS persona
-       FROM public.rbac_user_role_assignments a JOIN public.rbac_roles r
-         ON r.id = a.role_id AND r.organization_id = a.organization_id
-      WHERE a.user_id = $1 AND a.organization_id = $2 AND a.revoked_at IS NULL AND r.is_active`,
-    [loader.id, organizationId],
+  stage('seed warehouse load scan identities and membership');
+  const warehouseLoader = await createFieldOpsAccount(service, 'Synthetic Warehouse Loader');
+  const otherLoader = await createFieldOpsAccount(service, 'Synthetic Loader at Another Warehouse');
+  const otherBranchId = randomUUID();
+  await db.query(
+    `INSERT INTO public.branches (id, organization_id, code, name, timezone, branch_type)
+     VALUES ($1, $2, $3, 'Generated Other Warehouse', 'UTC', 'warehouse')`,
+    [otherBranchId, organizationId, 'ci-wh-' + otherBranchId.slice(0, 8)],
   );
-  assert.deepEqual(loaderRoles, [{ key: 'warehouse_operator', persona: 'loader' }]);
+  for (const [actor, warehouseId] of [[warehouseLoader, branchId], [otherLoader, otherBranchId]]) {
+    // FieldOps mobile navigation resolves tasks.read from access_control_policy via user_type,
+    // while RBAC grants only warehouse_operator so route access still requires warehouse scope.
+    await createUser(db, organizationId, actor.email, {
+      id: actor.id, userType: 'driver', rbacTemplateKey: 'warehouse_operator', fullName: actor.fullName,
+    });
+    await db.query(
+      "INSERT INTO public.branch_memberships (branch_id, user_id, role_key) VALUES ($1, $2, 'warehouse_operator')",
+      [warehouseId, actor.id],
+    );
+  }
+  warehouseLoader.deviceId = randomUUID();
+  await db.query(
+    `INSERT INTO public.user_devices (id, organization_id, user_id, device_platform, device_identifier_sha256)
+     VALUES ($1, $2, $3, 'scanner', $4)`,
+    [warehouseLoader.deviceId, organizationId, warehouseLoader.id, randomBytes(32).toString('hex')],
+  );
+  for (const actor of [loader, warehouseLoader, otherLoader]) {
+    const { rows: loaderRoles } = await db.query(
+      `SELECT r.key, r.metadata->>'mobile_v2_role' AS persona
+         FROM public.rbac_user_role_assignments a JOIN public.rbac_roles r
+           ON r.id = a.role_id AND r.organization_id = a.organization_id
+        WHERE a.user_id = $1 AND a.organization_id = $2 AND a.revoked_at IS NULL AND r.is_active`,
+      [actor.id, organizationId],
+    );
+    assert.deepEqual(loaderRoles, [{ key: 'warehouse_operator', persona: 'loader' }]);
+  }
   await upsertPolicy(db, 'mobile_shell_policy', 'tenant', organizationId, { version: 1, v2_enabled: true }, 1);
   stage('seed generated tenant policy rows');
   const { rows: [scan] } = await db.query(
@@ -284,7 +312,8 @@ async function seed(db, values, stage, browser) {
   }
   const [driverA, driverB, failedDeliveryDriver, damageHoldDriver] = drivers;
   return {
-    organizationId, branchId, operatorUserId, drivers: [driverA, driverB], loader, policies, handoverMode,
+    organizationId, branchId, operatorUserId, drivers: [driverA, driverB], policies, handoverMode,
+    loader, warehouseLoader, otherLoader,
     failedDeliveryDriver, damageHoldDriver, rider, riderPickup, supervisor,
     otherPickup: otherPickup ? { trackingNumber: otherPickup.trackingNumber, routeStopId: otherPickup.routeStopId } : undefined,
   };
