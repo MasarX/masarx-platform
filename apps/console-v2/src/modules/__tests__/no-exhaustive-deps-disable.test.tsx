@@ -23,28 +23,27 @@ function collectSourceFiles(dir: string): string[] {
   });
 }
 
-const EXHAUSTIVE_DEPS_DISABLE_RE = /eslint-disable(?:-next-line|-line)?[^\r\n]*react-hooks\/exhaustive-deps/;
+const DISABLE_DIRECTIVE_RE = /eslint-disable(?:-next-line|-line)?[^\r\n]*react-hooks\/exhaustive-deps/;
 
 describe('react-hooks/exhaustive-deps suppression guard', () => {
-  it('forbids react-hooks/exhaustive-deps eslint-disable directives in Console V2 and packages/ui', () => {
+  it('forbids react-hooks/exhaustive-deps disables in Console V2 and packages/ui', () => {
     const roots = [consoleV2SrcRoot, uiPkgSrcRoot];
-    const violations = roots.flatMap((root) =>
-      collectSourceFiles(root).flatMap((file) => {
+    const violations = roots.flatMap((root) => {
+      return collectSourceFiles(root).flatMap((file) => {
         const lines = readFileSync(file, 'utf8').split(/\r?\n/);
-        return lines.flatMap((line, index) =>
-          EXHAUSTIVE_DEPS_DISABLE_RE.test(line)
-            ? [`${path.relative(repoRoot, file)}:${index + 1}:${line.trim()}`]
-            : [],
-        );
-      }),
-    );
+        return lines.flatMap((line, index) => {
+          if (!DISABLE_DIRECTIVE_RE.test(line)) return [];
+          return [`${path.relative(repoRoot, file)}:${index + 1}:${line.trim()}`];
+        });
+      });
+    });
 
     expect(violations).toEqual([]);
   }, 20000);
 });
 
 describe('useLatestCallback', () => {
-  it('keeps callback identity stable across renders while reading fresh state without re-running effects', async () => {
+  it('keeps callback identity stable while reading fresh state without re-running effects', async () => {
     const user = userEvent.setup();
     const effectRuns = vi.fn();
     const observedValues: number[] = [];
@@ -66,11 +65,8 @@ describe('useLatestCallback', () => {
         return () => document.removeEventListener('keydown', onKey);
       }, [effectRuns, readLatest]);
 
-      return (
-        <button type="button" onClick={() => setCount((c) => c + 1)}>
-          Increment {count}
-        </button>
-      );
+      const increment = () => setCount((c) => c + 1);
+      return <button type="button" onClick={increment}>Increment {count}</button>;
     }
 
     render(<Harness />);

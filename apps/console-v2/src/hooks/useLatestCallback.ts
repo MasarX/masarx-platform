@@ -5,12 +5,12 @@
 // DOM listeners, or triggering infinite render loops on every render.
 import { useCallback, useLayoutEffect, useRef } from 'react';
 
-export function useLatestCallback<TArgs extends unknown[], TResult>(
-  fn: (...args: TArgs) => TResult,
-): (...args: TArgs) => TResult {
+type Callback<A extends unknown[], R> = (...args: A) => R;
+
+export function useLatestCallback<A extends unknown[], R>(fn: Callback<A, R>): Callback<A, R> {
   const ref = useRef(fn);
   useLayoutEffect(() => {
     ref.current = fn;
   });
-  return useCallback((...args: TArgs) => ref.current(...args), []);
+  return useCallback((...args: A) => ref.current(...args), []);
 }
