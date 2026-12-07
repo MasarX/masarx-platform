@@ -7,9 +7,18 @@
 // canonical bay registry / shift state. No bay literals here.
 
 import * as React from "react";
-import { ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
-import { FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
+import { formatMobileV2Bay } from "./mobile-v2-ops-helpers";
+import { FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -17,6 +26,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2BayStatus = "free" | "loading" | "waiting" | "maint";
 
@@ -31,25 +42,28 @@ export interface MobileV2BayEntry {
 export interface MobileV2BayBoardScreenProps {
   readonly theme: MobileV2Theme;
   readonly bays: ReadonlyArray<MobileV2BayEntry>;
+  readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
-interface BayStatusMeta {
-  readonly tone: "success" | "info" | "warning" | "neutral";
-  readonly label: string;
-}
-
-const BAY_STATUS_META: Readonly<Record<MobileV2BayStatus, BayStatusMeta>> = Object.freeze({
-  free: { tone: "success", label: "Free" },
-  loading: { tone: "info", label: "Loading" },
-  waiting: { tone: "warning", label: "Waiting" },
-  maint: { tone: "neutral", label: "Maintenance" },
-});
+const BAY_STATUS_TONE: Readonly<Record<MobileV2BayStatus, "success" | "info" | "warning" | "neutral">> =
+  Object.freeze({
+    free: "success",
+    loading: "info",
+    waiting: "warning",
+    maint: "neutral",
+  });
 
 export function MobileV2BayBoardScreen(
   props: MobileV2BayBoardScreenProps,
 ): React.ReactElement {
   const { theme } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const strings = getStrings(locale);
+  const copy = strings.bayBoardScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
       <ScrollView
@@ -60,7 +74,8 @@ export function MobileV2BayBoardScreen(
         }}
       >
         {props.bays.map((b) => {
-          const m = BAY_STATUS_META[b.status];
+          const tone = BAY_STATUS_TONE[b.status];
+          const bayDisplay = formatMobileV2Bay(b.id, displayLocale);
           return (
             <FxCard key={b.id} theme={theme} padding={14}>
               <FxRow gap={MOBILE_V2_SPACING["2xl"]} align="center">
@@ -75,7 +90,7 @@ export function MobileV2BayBoardScreen(
                     justifyContent: "center",
                   }}
                 >
-                  <Text
+                  <FxLtrText
                     style={{
                       fontSize: 20,
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -83,8 +98,8 @@ export function MobileV2BayBoardScreen(
                       color: theme.ink,
                     }}
                   >
-                    {b.id}
-                  </Text>
+                    {bayDisplay}
+                  </FxLtrText>
                 </View>
 
                 <FxCol gap={3} style={{ flex: 1, minWidth: 0 }}>
@@ -95,13 +110,18 @@ export function MobileV2BayBoardScreen(
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                         color: theme.ink,
                         fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection,
                       }}
                       numberOfLines={1}
                     >
-                      Bay {b.id}
+                      {formatFieldOpsTemplate(
+                        strings.loaderScan.bay,
+                        { bay: bayDisplay },
+                        displayLocale,
+                      )}
                     </Text>
-                    <FxChip theme={theme} tone={m.tone} dense>
-                      {m.label}
+                    <FxChip theme={theme} tone={tone} dense>
+                      {copy.statuses[b.status]}
                     </FxChip>
                   </FxRow>
                   <Text
@@ -109,11 +129,17 @@ export function MobileV2BayBoardScreen(
                       fontSize: 11.5,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
                     }}
                     numberOfLines={1}
                   >
-                    {b.driver}
-                    {b.route !== null ? ` · ${b.route}` : ""}
+                    {b.route !== null
+                      ? formatFieldOpsTemplate(
+                          copy.driverRoute,
+                          { driver: b.driver, route: b.route },
+                          displayLocale,
+                        )
+                      : b.driver}
                   </Text>
                   {b.status === "loading" ? (
                     <View
@@ -148,9 +174,10 @@ export function MobileV2BayBoardScreen(
                 fontSize: 12,
                 color: theme.muted,
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
               }}
             >
-              No bays configured.
+              {copy.emptyBays}
             </Text>
           </FxCard>
         ) : null}

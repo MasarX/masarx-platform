@@ -13,7 +13,14 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle } from "react-native-svg";
 
 import { FxIcon } from "./mobile-v2-icon";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+  type FieldOpsStrings,
+} from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { MobileV2ListStateView } from "./mobile-v2-list-state-view";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -25,6 +32,7 @@ import {
   FxLtrText,
   FxRow,
 } from "./mobile-v2-primitives";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_MONO,
@@ -73,7 +81,7 @@ export interface MobileV2LoaderTodayScreenProps {
   /** `null`: the live tile list is missing or malformed, so the section shows its error state (#600). `[]` hides the section. */
   readonly quickActions: ReadonlyArray<MobileV2LoaderQuickAction> | null;
   readonly drivers: ReadonlyArray<MobileV2LoaderDriverQueueEntry>;
-  readonly locale: string;
+  readonly locale?: string;
   readonly onRetryQuickActions?: () => void;
   readonly onSelectAction?: (id: MobileV2LoaderQuickActionId) => void;
   readonly style?: StyleProp<ViewStyle>;
@@ -97,16 +105,121 @@ function initialsFrom(name: string): string {
   return parts.map((p) => (p[0] ?? "").toUpperCase()).slice(0, 2).join("");
 }
 
+function formatParcelsLeft(
+  count: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["loaderToday"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? copy.parcelsLeftZero
+      : category === "one"
+        ? copy.parcelsLeftOne
+        : category === "two"
+          ? copy.parcelsLeftTwo
+          : category === "few"
+            ? copy.parcelsLeftFew
+            : category === "many"
+              ? copy.parcelsLeftMany
+              : copy.parcelsLeftOther;
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
+}
+
+function formatDriversWaiting(
+  count: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["loaderToday"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? copy.driversWaitingZero
+      : category === "one"
+        ? copy.driversWaitingOne
+        : category === "two"
+          ? copy.driversWaitingTwo
+          : category === "few"
+            ? copy.driversWaitingFew
+            : category === "many"
+              ? copy.driversWaitingMany
+              : copy.driversWaitingOther;
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
+}
+
+function formatColdChainParcels(
+  count: number,
+  displayLocale: string,
+  returnsCopy: FieldOpsStrings["returnsScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? returnsCopy.parcelCountZero
+      : category === "one"
+        ? returnsCopy.parcelCountOne
+        : category === "two"
+          ? returnsCopy.parcelCountTwo
+          : category === "few"
+            ? returnsCopy.parcelCountFew
+            : category === "many"
+              ? returnsCopy.parcelCountMany
+              : returnsCopy.parcelCountOther;
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
+}
+
+function formatLiveRoutes(
+  count: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["loaderToday"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? copy.liveRoutesZero
+      : category === "one"
+        ? copy.liveRoutesOne
+        : category === "two"
+          ? copy.liveRoutesTwo
+          : category === "few"
+            ? copy.liveRoutesFew
+            : category === "many"
+              ? copy.liveRoutesMany
+              : copy.liveRoutesOther;
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
+}
+
 export function MobileV2LoaderTodayScreen(
   props: MobileV2LoaderTodayScreenProps,
 ): React.ReactElement {
   const { theme } = props;
-  const copy = getStrings(resolveLocaleCode(props.locale)).loaderToday;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const strings = getStrings(locale);
+  const copy = strings.loaderToday;
+  const writingDirection = resolveDirectionForLocale(locale);
   const quickActions = props.quickActions;
   const pct = props.totalParcels > 0
     ? Math.round((props.scannedParcels / props.totalParcels) * 100)
     : 0;
-  const remaining = props.totalParcels - props.scannedParcels;
+  const remaining = Math.max(0, props.totalParcels - props.scannedParcels);
   const circumference = 2 * Math.PI * 26;
   const dashLen = (pct / 100) * circumference;
 
@@ -138,9 +251,10 @@ export function MobileV2LoaderTodayScreen(
                   textTransform: "uppercase",
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                Wave progress
+                {copy.waveProgress}
               </Text>
               {/* Single LTR-pinned fraction run so Arabic RTL keeps
                   scanned/total order instead of mirroring a split flex row (#1960). */}
@@ -154,14 +268,14 @@ export function MobileV2LoaderTodayScreen(
                   alignSelf: "flex-start",
                 }}
               >
-                {formatMobileV2Number(props.scannedParcels, props.locale)}
+                {formatMobileV2Number(props.scannedParcels, displayLocale)}
                 <Text
                   style={{
                     color: theme.onChrome,
                     opacity: 0.5,
                   }}
                 >
-                  /{formatMobileV2Number(props.totalParcels, props.locale)}
+                  /{formatMobileV2Number(props.totalParcels, displayLocale)}
                 </Text>
               </FxLtrText>
               <Text
@@ -170,9 +284,17 @@ export function MobileV2LoaderTodayScreen(
                   color: theme.onChrome,
                   opacity: 0.7,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                {remaining} parcels left · {props.driversWaiting} drivers waiting
+                {formatFieldOpsTemplate(
+                  copy.waveSummary,
+                  {
+                    parcelsLeft: formatParcelsLeft(remaining, displayLocale, copy),
+                    driversWaiting: formatDriversWaiting(props.driversWaiting, displayLocale, copy),
+                  },
+                  displayLocale,
+                )}
               </Text>
             </FxCol>
 
@@ -208,7 +330,7 @@ export function MobileV2LoaderTodayScreen(
                   justifyContent: "center",
                 }}
               >
-                <Text
+                <FxLtrText
                   style={{
                     fontSize: 14,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -216,8 +338,8 @@ export function MobileV2LoaderTodayScreen(
                     color: theme.onChrome,
                   }}
                 >
-                  {pct}%
-                </Text>
+                  {formatMobileV2Number(pct, displayLocale)}%
+                </FxLtrText>
               </View>
             </View>
           </FxRow>
@@ -241,22 +363,51 @@ export function MobileV2LoaderTodayScreen(
                   letterSpacing: 0.6,
                   textTransform: "uppercase",
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                Cut-off
+                {copy.cutOffLabel}
               </Text>
-              <Text
+              <FxLtrText
                 style={{
                   fontSize: 14,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   fontFamily: MOBILE_V2_FONT_MONO,
                   color: theme.onChrome,
+                  alignSelf: "flex-start",
                 }}
               >
                 {/* E6: the loader resolver honestly returns an empty
                     `cutOff` until a loader-wave source table ships — render
                     a neutral em-dash placeholder rather than a blank cell. */}
                 {props.cutOff.length > 0 ? props.cutOff : "—"}
+              </FxLtrText>
+            </FxCol>
+            <FxCol gap={2}>
+              <Text
+                style={{
+                  fontSize: 10,
+                  color: theme.onChrome,
+                  opacity: 0.6,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                  letterSpacing: 0.6,
+                  textTransform: "uppercase",
+                  fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
+                }}
+              >
+                {copy.coldChainLabel}
+              </Text>
+              <Text
+                style={{
+                  fontSize: 14,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                  fontFamily: MOBILE_V2_FONT_MONO,
+                  color: theme.onChrome,
+                  writingDirection,
+                }}
+              >
+                {formatColdChainParcels(props.coldChainCount, displayLocale, strings.returnsScreen)}
               </Text>
             </FxCol>
             <FxCol gap={2}>
@@ -269,9 +420,10 @@ export function MobileV2LoaderTodayScreen(
                   letterSpacing: 0.6,
                   textTransform: "uppercase",
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                Cold-chain
+                {copy.routesLabel}
               </Text>
               <Text
                 style={{
@@ -279,34 +431,10 @@ export function MobileV2LoaderTodayScreen(
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   fontFamily: MOBILE_V2_FONT_MONO,
                   color: theme.onChrome,
+                  writingDirection,
                 }}
               >
-                {props.coldChainCount} parcels
-              </Text>
-            </FxCol>
-            <FxCol gap={2}>
-              <Text
-                style={{
-                  fontSize: 10,
-                  color: theme.onChrome,
-                  opacity: 0.6,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  letterSpacing: 0.6,
-                  textTransform: "uppercase",
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                }}
-              >
-                Routes
-              </Text>
-              <Text
-                style={{
-                  fontSize: 14,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                  color: theme.onChrome,
-                }}
-              >
-                {props.liveRoutes} live
+                {formatLiveRoutes(props.liveRoutes, displayLocale, copy)}
               </Text>
             </FxCol>
           </FxRow>
@@ -316,11 +444,13 @@ export function MobileV2LoaderTodayScreen(
             missing or malformed list shows the standard error state. */}
         {quickActions !== null && quickActions.length === 0 ? null : (
         <FxCol gap={MOBILE_V2_SPACING.lg}>
-          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>Quick actions</Text>
+          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection }]}>
+            {copy.quickActionsHeading}
+          </Text>
           {quickActions === null ? (
             <MobileV2ListStateView
               theme={theme}
-              locale={props.locale}
+              locale={displayLocale}
               isLoading={false}
               isError
               errorTitle={copy.quickActionsErrorTitle}
@@ -359,7 +489,11 @@ export function MobileV2LoaderTodayScreen(
                 <Pressable
                   onPress={() => props.onSelectAction?.(a.id)}
                   accessibilityRole="button"
-                  accessibilityLabel={`${a.label} — ${a.sub}`}
+                  accessibilityLabel={formatFieldOpsTemplate(
+                    copy.quickActionA11y,
+                    { label: a.label, sub: a.sub },
+                    displayLocale,
+                  )}
                 >
                   <FxCard theme={theme} padding={14}>
                     <FxRow gap={MOBILE_V2_SPACING.xl}>
@@ -382,6 +516,7 @@ export function MobileV2LoaderTodayScreen(
                             fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                             color: theme.ink,
                             fontFamily: MOBILE_V2_FONT_SANS,
+                            writingDirection,
                           }}
                           numberOfLines={1}
                         >
@@ -392,6 +527,7 @@ export function MobileV2LoaderTodayScreen(
                             fontSize: 11,
                             color: theme.muted,
                             fontFamily: MOBILE_V2_FONT_SANS,
+                            writingDirection,
                           }}
                           numberOfLines={2}
                         >
@@ -411,7 +547,9 @@ export function MobileV2LoaderTodayScreen(
 
         {/* Drivers in queue */}
         <FxCol gap={MOBILE_V2_SPACING.lg}>
-          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>Drivers in queue</Text>
+          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection }]}>
+            {copy.driversInQueueHeading}
+          </Text>
           <View
             style={{
               backgroundColor: theme.border,
@@ -438,6 +576,7 @@ export function MobileV2LoaderTodayScreen(
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                         color: theme.ink,
                         fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection,
                       }}
                       numberOfLines={1}
                     >
@@ -448,14 +587,22 @@ export function MobileV2LoaderTodayScreen(
                         fontSize: 11,
                         color: theme.muted,
                         fontFamily: MOBILE_V2_FONT_MONO,
+                        writingDirection,
                       }}
                       numberOfLines={1}
                     >
-                      {d.route} · {d.pct}% loaded
+                      {formatFieldOpsTemplate(
+                        copy.driverRouteLoaded,
+                        {
+                          route: d.route,
+                          pct: formatMobileV2Number(d.pct, displayLocale),
+                        },
+                        displayLocale,
+                      )}
                     </Text>
                   </FxCol>
                   <FxChip theme={theme} tone={d.status === "loading" ? "info" : "warning"} dense>
-                    {d.status}
+                    {copy.driverStatuses[d.status]}
                   </FxChip>
                 </FxRow>
               </View>

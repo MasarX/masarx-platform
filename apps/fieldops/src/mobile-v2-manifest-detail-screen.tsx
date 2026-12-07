@@ -12,12 +12,19 @@ import * as React from "react";
 import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  type FieldOpsStrings,
+} from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
-  MOBILE_V2_RADII,
   MOBILE_V2_SPACING,
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
@@ -40,6 +47,7 @@ export interface MobileV2ManifestDetailScreenProps {
   readonly originCity: string;
   readonly waybillId: string;
   readonly lines: ReadonlyArray<MobileV2ManifestLine>;
+  readonly locale?: string;
   readonly onScanParcel?: () => void;
   readonly onMarkMissing?: (parcelId: string) => void;
   readonly onReportDiscrepancy?: () => void;
@@ -64,6 +72,7 @@ interface LineMeta {
 function lineMeta(
   status: MobileV2ManifestLineStatus,
   theme: MobileV2Theme,
+  copy: FieldOpsStrings["manifestDetailScreen"],
   customNote?: string,
 ): LineMeta {
   switch (status) {
@@ -72,28 +81,28 @@ function lineMeta(
         soft: theme.successSoft,
         fg: theme.success,
         icon: "check",
-        note: customNote ?? "Scanned at gate-out",
+        note: customNote ?? copy.statusNotes.scanned,
       };
     case "missing":
       return {
         soft: theme.dangerSoft,
         fg: theme.danger,
         icon: "alert",
-        note: customNote ?? "Marked missing · supervisor notified",
+        note: customNote ?? copy.statusNotes.missing,
       };
     case "extra":
       return {
         soft: theme.warningSoft,
         fg: theme.warning,
         icon: "alert",
-        note: customNote ?? "Extra · not on waybill",
+        note: customNote ?? copy.statusNotes.extra,
       };
     case "pending":
       return {
         soft: theme.surfaceAlt,
         fg: theme.muted,
         icon: "package",
-        note: customNote ?? "Not yet scanned",
+        note: customNote ?? copy.statusNotes.pending,
       };
   }
 }
@@ -102,6 +111,12 @@ export function MobileV2ManifestDetailScreen(
   props: MobileV2ManifestDetailScreenProps,
 ): React.ReactElement {
   const { theme, lines } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const strings = getStrings(locale);
+  const copy = strings.manifestDetailScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
   const total = lines.length;
   const scanned = lines.filter((l) => l.status === "scanned").length;
   const isComplete = scanned === total && total > 0;
@@ -128,29 +143,39 @@ export function MobileV2ManifestDetailScreen(
         <FxCard theme={theme} padding={14}>
           <FxRow justify="space-between" gap={MOBILE_V2_SPACING.lg}>
             <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-              <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, letterSpacing: 0.6 }]}>
-              Origin merchant
-            </Text>
+              <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, letterSpacing: 0.6, writingDirection }]}>
+                {copy.originMerchant}
+              </Text>
               <Text
                 style={{
                   fontSize: 14,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   color: theme.ink,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
                 numberOfLines={1}
               >
-                {props.originMerchant} · {props.originCity}
+                {formatFieldOpsTemplate(
+                  copy.originMerchantCity,
+                  { merchant: props.originMerchant, city: props.originCity },
+                  displayLocale,
+                )}
               </Text>
               <Text
                 style={{
                   fontSize: 11.5,
                   color: theme.muted,
                   fontFamily: MOBILE_V2_FONT_MONO,
+                  writingDirection,
                 }}
                 numberOfLines={1}
               >
-                {props.waybillId} · sealed at hub
+                {formatFieldOpsTemplate(
+                  copy.waybillSealedAtHub,
+                  { waybillId: props.waybillId },
+                  displayLocale,
+                )}
               </Text>
             </FxCol>
             <FxChip
@@ -158,7 +183,7 @@ export function MobileV2ManifestDetailScreen(
               tone={isComplete ? "success" : "warning"}
               dense
             >
-              {isComplete ? "Complete" : "Short scan"}
+              {isComplete ? copy.complete : copy.shortScan}
             </FxChip>
           </FxRow>
         </FxCard>
@@ -172,10 +197,11 @@ export function MobileV2ManifestDetailScreen(
                 color: theme.muted,
                 marginTop: MOBILE_V2_SPACING.xl,
                 marginHorizontal: MOBILE_V2_SPACING.sm,
+                writingDirection,
               },
             ]}
           >
-            Parcels
+            {copy.parcelsHeading}
           </Text>
           <FxCard theme={theme} padding={0}>
             {lines.length === 0 ? (
@@ -186,14 +212,15 @@ export function MobileV2ManifestDetailScreen(
                     fontSize: 12,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
-                  Manifest has no parcels.
+                  {copy.emptyParcels}
                 </Text>
               </View>
             ) : (
               lines.map((line, i) => {
-                const meta = lineMeta(line.status, theme, line.note);
+                const meta = lineMeta(line.status, theme, copy, line.note);
                 const showMissingCta = line.status !== "scanned" && line.status !== "missing";
                 return (
                   <View
@@ -219,22 +246,24 @@ export function MobileV2ManifestDetailScreen(
                         <FxIcon name={meta.icon} size={14} color={meta.fg} stroke={2.2} />
                       </View>
                       <FxCol gap={1} style={{ flex: 1, minWidth: 0 }}>
-                        <Text
+                        <FxLtrText
                           style={{
                             fontSize: 12.5,
                             fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                             fontFamily: MOBILE_V2_FONT_MONO,
                             color: theme.ink,
+                            alignSelf: "flex-start",
                           }}
                           numberOfLines={1}
                         >
                           {line.id}
-                        </Text>
+                        </FxLtrText>
                         <Text
                           style={{
                             fontSize: 11,
                             color: theme.muted,
                             fontFamily: MOBILE_V2_FONT_SANS,
+                            writingDirection,
                           }}
                           numberOfLines={1}
                         >
@@ -254,9 +283,13 @@ export function MobileV2ManifestDetailScreen(
                           size="sm"
                           icon="alert"
                           onPress={() => props.onMarkMissing?.(line.id)}
-                          accessibilityLabel={`Mark ${line.id} missing`}
+                          accessibilityLabel={formatFieldOpsTemplate(
+                            copy.markMissingA11y,
+                            { parcelId: line.id },
+                            displayLocale,
+                          )}
                         >
-                          Mark missing
+                          {copy.markMissing}
                         </FxButton>
                       ) : null}
                     </FxRow>
@@ -275,9 +308,9 @@ export function MobileV2ManifestDetailScreen(
             full
             icon="scan"
             onPress={props.onScanParcel}
-            accessibilityLabel="Scan parcel"
+            accessibilityLabel={strings.detail.scanParcel}
           >
-            Scan parcel
+            {strings.detail.scanParcel}
           </FxButton>
           <FxButton
             theme={theme}
@@ -285,9 +318,9 @@ export function MobileV2ManifestDetailScreen(
             full
             icon="alert"
             onPress={props.onReportDiscrepancy}
-            accessibilityLabel="Report manifest discrepancy"
+            accessibilityLabel={copy.reportDiscrepancy}
           >
-            Report manifest discrepancy
+            {copy.reportDiscrepancy}
           </FxButton>
         </FxCol>
       </ScrollView>
