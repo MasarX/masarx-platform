@@ -518,7 +518,7 @@ function ConditionBuilder({ row, events, onSave, onCancel, ladder, maxDepth }: C
     [events, recentForEvent],
   );
 
-  const issues = useMemo(() => validate(tree), [tree]);
+  const issues = useMemo(() => validate(tree, [], 0, t), [tree, t]);
   const errors = issues.filter((i) => i.severity === 'error');
 
   const jsonlogic = useMemo(() => toJsonLogic(tree), [tree]);
@@ -591,7 +591,7 @@ function ConditionBuilder({ row, events, onSave, onCancel, ladder, maxDepth }: C
           </div>
           <div className="section-eyebrow">{t('workflowBindings.conditionBuilder.rulePreview')}</div>
           <div className="wf-code-block" data-testid="wf-cond-rule-preview">
-            {summarizeNode(tree)}
+            {summarizeNode(tree, t)}
           </div>
           <div className="section-eyebrow">{t('workflowBindings.conditionBuilder.validation')}</div>
           <div className="wf-cond-issues">

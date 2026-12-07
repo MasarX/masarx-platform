@@ -602,7 +602,7 @@ function ConditionEditor({ rule, triggers, onSave, onCancel }: ConditionBuilderP
     [recentForRule],
   );
 
-  const issues = useMemo(() => validate(tree), [tree]);
+  const issues = useMemo(() => validate(tree, [], 0, t), [tree, t]);
   const errors = issues.filter((i) => i.severity === 'error');
   const jsonlogic = useMemo(() => toJsonLogic(tree), [tree]);
   const flatLegacy = useMemo(() => toLegacyFlatIfPossible(tree), [tree]);
@@ -666,7 +666,7 @@ function ConditionEditor({ rule, triggers, onSave, onCancel }: ConditionBuilderP
           </div>
           <div className="section-eyebrow">{t('platformAlerts.conditionEditor.rulePreview')}</div>
           <div className="wf-code-block" data-testid="alerts-cond-rule-preview">
-            {summarizeNode(tree)}
+            {summarizeNode(tree, t)}
           </div>
           <div className="section-eyebrow">{t('platformAlerts.conditionEditor.validation')}</div>
           <div className="wf-cond-issues">
