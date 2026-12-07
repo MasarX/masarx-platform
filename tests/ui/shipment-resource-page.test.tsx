@@ -493,4 +493,33 @@ describe("shipment detail enrichment and safe search contracts", () => {
     }
     expect(document.querySelector('a[href^="javascript:"]')).toBeNull();
   });
+
+  it("suppresses the search card only when hideSearchCard is true", async () => {
+    mockedCreateUiServerClient.mockReturnValue(createUiClientMock());
+    const hiddenView = renderWithIntl(
+      await ShipmentResourcePage({
+        appKey: "portal",
+        appBasePath: "/portal",
+        searchParams: { identifier: "MX-2071" },
+        testIdPrefix: "embedded-tracking",
+        hideSearchCard: true,
+      })
+    );
+    expect(screen.queryByTestId("embedded-tracking-shipment-search")).toBeNull();
+    expect(screen.queryByTestId("shipment-search-form")).toBeNull();
+    expect(screen.getByTestId("resource-page")).toBeInTheDocument();
+    hiddenView.unmount();
+
+    mockedCreateUiServerClient.mockReturnValue(createUiClientMock());
+    renderWithIntl(
+      await ShipmentResourcePage({
+        appKey: "portal",
+        appBasePath: "/portal",
+        searchParams: { identifier: "MX-2071" },
+        testIdPrefix: "standalone-shipments",
+      })
+    );
+    expect(screen.getByTestId("standalone-shipments-shipment-search")).toBeInTheDocument();
+    expect(screen.getByTestId("shipment-search-form")).toBeInTheDocument();
+  });
 });

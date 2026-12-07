@@ -29,6 +29,7 @@ type ShipmentResourcePageProps = {
   testIdPrefix: string;
   operatorHandoff?: TrackingOperatorHandoff | null;
   operatorHandoffDestination?: boolean;
+  hideSearchCard?: boolean;
 };
 
 type TimelineTone = "neutral" | "accent" | "success" | "warning" | "danger" | "info";
@@ -483,6 +484,7 @@ export async function ShipmentResourcePage({
   testIdPrefix,
   operatorHandoff,
   operatorHandoffDestination = false,
+  hideSearchCard = false,
 }: ShipmentResourcePageProps) {
   const ui = createUiServerClient();
   let timelineSelected = false;
@@ -581,31 +583,33 @@ export async function ShipmentResourcePage({
 
   return (
     <div className="space-y-6">
-      <Section
-        title={tSearch("title")}
-        description={canSearchCorrelation
-          ? tSearch("descriptionWithCorrelation")
-          : tSearch("description")}
-        collapsible
-        collapseKey="shipments.search"
-        testId={`${testIdPrefix}-shipment-search`}
-      >
-        <TrackingSearchForm
-          actionHref={searchActionHref}
-          defaultValue={identifier}
-          paramKey="identifier"
-          label={canSearchCorrelation ? t("identifier") : tSearch("identifier")}
-          placeholder={canSearchCorrelation
-            ? tSearch("placeholderWithCorrelation")
-            : tSearch("placeholder")}
-          searchLabel={tSearch("submit")}
-          clearLabel={tSearch("clear")}
-          emptySearchMessage={tSearch("empty")}
-          resourceKey="shipments"
-          filterKey="identifier"
-          testIdPrefix={`${testIdPrefix}-shipment-search`}
-        />
-      </Section>
+      {hideSearchCard ? null : (
+        <Section
+          title={tSearch("title")}
+          description={canSearchCorrelation
+            ? tSearch("descriptionWithCorrelation")
+            : tSearch("description")}
+          collapsible
+          collapseKey="shipments.search"
+          testId={`${testIdPrefix}-shipment-search`}
+        >
+          <TrackingSearchForm
+            actionHref={searchActionHref}
+            defaultValue={identifier}
+            paramKey="identifier"
+            label={canSearchCorrelation ? t("identifier") : tSearch("identifier")}
+            placeholder={canSearchCorrelation
+              ? tSearch("placeholderWithCorrelation")
+              : tSearch("placeholder")}
+            searchLabel={tSearch("submit")}
+            clearLabel={tSearch("clear")}
+            emptySearchMessage={tSearch("empty")}
+            resourceKey="shipments"
+            filterKey="identifier"
+            testIdPrefix={`${testIdPrefix}-shipment-search`}
+          />
+        </Section>
+      )}
       <ResourcePage
         appKey={appKey}
         resourceKey="shipments"
