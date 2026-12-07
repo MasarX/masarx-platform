@@ -2840,7 +2840,7 @@ export function RunsModule() {
               style={{
                 border: '1px solid var(--line)',
                 borderRadius: '8px',
-                background: 'var(--panel)',
+                background: 'var(--paper-raise)',
                 padding: '12px',
                 marginBottom: '12px',
                 display: 'grid',
@@ -2901,7 +2901,7 @@ export function RunsModule() {
                 style={{
                   border: '1px solid var(--line)',
                   borderRadius: '8px',
-                  background: 'var(--panel)',
+                  background: 'var(--paper-raise)',
                   padding: '12px',
                   marginBottom: '12px',
                   display: 'grid',
@@ -2965,7 +2965,7 @@ export function RunsModule() {
                 style={{
                   border: '1px solid var(--line)',
                   borderRadius: '8px',
-                  background: 'var(--panel)',
+                  background: 'var(--paper-raise)',
                   padding: '12px',
                   marginBottom: '12px',
                   display: 'grid',
@@ -3064,7 +3064,7 @@ export function RunsModule() {
                 style={{
                   border: '1px solid var(--line)',
                   borderRadius: '8px',
-                  background: 'var(--panel)',
+                  background: 'var(--paper-raise)',
                   padding: '12px',
                   marginBottom: '12px',
                   display: 'grid',
@@ -3123,7 +3123,7 @@ export function RunsModule() {
                 style={{
                   border: '1px solid var(--line)',
                   borderRadius: '8px',
-                  background: 'var(--panel)',
+                  background: 'var(--paper-raise)',
                   padding: '12px',
                   marginBottom: '12px',
                   display: 'grid',
@@ -3200,11 +3200,11 @@ export function RunsModule() {
                 <div
                   role="status"
                   style={{
-                    border: '1px solid var(--success-line, var(--line))',
+                    border: '1px solid var(--good)',
                     borderRadius: '6px',
                     padding: '8px',
-                    color: 'var(--success, var(--ink-1))',
-                    background: 'var(--success-bg, rgba(22, 163, 74, 0.08))',
+                    color: 'var(--good-ink)',
+                    background: 'var(--good-soft)',
                   }}
                 >
                   {t('runsModule.savedTaskDetailsAre')}
@@ -3218,7 +3218,7 @@ export function RunsModule() {
                 style={{
                   border: '1px solid var(--line)',
                   borderRadius: '8px',
-                  background: 'var(--panel)',
+                  background: 'var(--paper-raise)',
                   padding: '12px',
                   marginBottom: '12px',
                   display: 'grid',
@@ -3272,11 +3272,11 @@ export function RunsModule() {
                   <div
                     role="status"
                     style={{
-                      border: '1px solid var(--danger-line, var(--line))',
+                      border: '1px solid var(--danger)',
                       borderRadius: '6px',
                       padding: '8px',
-                      color: 'var(--danger, var(--ink-1))',
-                      background: 'var(--danger-bg, rgba(220, 38, 38, 0.08))',
+                      color: 'var(--danger-ink)',
+                      background: 'var(--danger-soft)',
                     }}
                   >
                     <strong>{t('runsModule.runOutcome')}</strong> {t('runsModule.theRunNeedsAttention')}

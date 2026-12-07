@@ -1571,7 +1571,7 @@ export function AlertsModule() {
         return (
           <span
             className="mono"
-            style={{ fontSize: 11, color: count > 0 ? 'var(--ink-1)' : 'var(--ink-3)' }}
+            style={{ fontSize: 11, color: count > 0 ? 'var(--ink)' : 'var(--ink-3)' }}
           >
             {count}
           </span>

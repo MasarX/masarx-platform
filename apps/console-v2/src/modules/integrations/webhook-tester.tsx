@@ -2165,7 +2165,7 @@ function InspectorTabButton({ id, active, onSelect, children }: InspectorTabButt
         padding: '6px 10px',
         fontSize: '12px',
         fontWeight: active ? 600 : 500,
-        color: active ? 'var(--ink-1)' : 'var(--ink-3)',
+        color: active ? 'var(--ink)' : 'var(--ink-3)',
         cursor: 'pointer',
       }}
     >

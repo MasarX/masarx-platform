@@ -269,9 +269,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 
 ## 10. Known gaps
 
-2. Whether the landing follows a live OS theme change during a visit is not yet checked. `docs/marketing/landing-v2/app.js` [#162](https://github.com/MasarX/masarx-platform/issues/162)
 7. Shared reduced-motion handling is selective. The table shimmer, motion-safe overlays and the shared button's loading spinner respect it, while the print progress widget's spinner uses an unconditional spin utility. `packages/ui/src/styles.css`, `packages/ui/src/modal.tsx`, `packages/ui/src/button.tsx`, `packages/ui/src/print-progress-widget.tsx`. See also `docs/product/ux/i18n-rtl-a11y-requirements.md`.
-8. Console V2 disabled buttons use `var(--muted)`, which Console V2 never defines, so they keep the normal text colour instead of `--ink-3`. `apps/console-v2/src/styles/components.css`. [#508](https://github.com/MasarX/masarx-platform/issues/508)
 9. Portal, Landing, public tracking and the Next.js console still differ from the Console V2 look. [#1692](https://github.com/MasarX/masarx-platform/issues/1692)
 
 See also `docs/product/ux/console-portal-ia-ux-spec.md`, `docs/product/ux/console-portal-page-matrix.md` and `docs/frontend/ARCHITECTURE.md`.
