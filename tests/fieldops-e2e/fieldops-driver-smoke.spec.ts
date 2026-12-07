@@ -1035,13 +1035,16 @@ test('driver readiness persists after a fresh fit-to-drive attestation', { tag: 
       await page.getByRole('tab', { name: 'More', exact: true }).click();
       await page.getByRole('button', { name: dark ? 'Theme dark' : 'Theme light' }).click();
       await openReadiness('en');
-      const attestation = page.getByRole('checkbox', { name: 'I confirm I am fit to drive' });
-      await expect(attestation).toBeVisible();
-      await expect(attestation).not.toBeChecked();
-      await attestation.click();
+      const attestation = (locale: LocaleCode) => page.getByRole('checkbox', {
+        name: (locale === 'ar' ? AR_STRINGS : EN_STRINGS).preShiftGateScreen.healthConfirmA11y,
+        exact: true,
+      });
+      await expect(attestation('en')).toBeVisible();
+      await expect(attestation('en')).not.toBeChecked();
+      await attestation('en').click();
       const [saved] = await Promise.all([
         page.waitForResponse(rpc('pass_fieldops_pre_shift_gate_v1')),
-        page.getByRole('button', { name: 'Start route', exact: true }).click(),
+        page.getByRole('button', { name: EN_STRINGS.preShiftGateScreen.startRouteCta, exact: true }).click(),
       ]);
       expect(saved.ok()).toBe(true);
       const result = await responseRow(saved);
@@ -1052,7 +1055,10 @@ test('driver readiness persists after a fresh fit-to-drive attestation', { tag: 
       expect(result.pass_id).not.toBe(blockedPassId);
       evidence.proof = result;
       // Finish the submit-triggered readback before listening for the reload's readback.
-      await expect(page.getByText('Shift saved - cleared', { exact: true })).toBeVisible();
+      await expect(page.getByText(
+        EN_STRINGS.preShiftGateScreen.shiftSavedState.replace('{state}', 'cleared'),
+        { exact: true },
+      )).toBeVisible();
 
       mkdirSync(artifactDir(), { recursive: true });
       for (const locale of ['en', 'ar'] as const) {
@@ -1076,7 +1082,7 @@ test('driver readiness persists after a fresh fit-to-drive attestation', { tag: 
         await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
         await openReadiness(locale);
         await expect(page.getByText(driver.routeRunId, { exact: false }).first()).toBeVisible();
-        await expect(attestation).toBeChecked();
+        await expect(attestation(locale)).toBeChecked();
         await page.screenshot({
           path: join(artifactDir(), info.project.name + '-driver-readiness-' + locale + '.png'),
           animations: 'disabled',
