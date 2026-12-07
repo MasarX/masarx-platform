@@ -426,7 +426,7 @@ export function formatMobileV2MapLocationChipLabel(
   return strings.routeMap.locationSaved;
 }
 
-function formatMobileV2SavedStopLabel(
+export function formatMobileV2SavedStopLabel(
   stop: Pick<MobileV2MapStop, "seq" | "customer">,
   strings: FieldOpsStrings,
   locale?: string,
