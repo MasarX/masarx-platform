@@ -11,7 +11,7 @@ const functions = [
   'public.dispatch_api_request_v1(TEXT, TEXT, JSONB, JSONB, INT)',
 ];
 
-test('revokes browser execution only from every public pg_net wrapper', () => {
+test('revokes browser execution only from every public SQL transport wrapper', () => {
   expect(functions.every((signature) => migration.includes(`REVOKE EXECUTE ON FUNCTION ${signature}`))).toBe(true);
   expect(migration.match(/REVOKE EXECUTE ON FUNCTION/g)).toHaveLength(functions.length);
   expect(migration).not.toMatch(/GRANT EXECUTE|ALTER DEFAULT PRIVILEGES/i);

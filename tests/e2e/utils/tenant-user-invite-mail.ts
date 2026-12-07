@@ -35,12 +35,27 @@ export async function privateInviteFetch(input: string | URL, init: RequestInit 
   }
 }
 
+export type InviteMailboxFailureReason =
+  | "no matching message"
+  | "received default password reset email"
+  | "received support only email"
+  | "confirmation email missing valid bound link"
+  | "received unrecognized html";
+
+export function classifyInviteMailboxHtml(html: string): Exclude<InviteMailboxFailureReason, "no matching message"> {
+  if (html.includes("Confirm your MasarX invitation")) return "confirmation email missing valid bound link";
+  if (html.includes("Contact your administrator or support")) return "received support only email";
+  if (html.includes("Reset your password") || html.includes("Reset password")) return "received default password reset email";
+  return "received unrecognized html";
+}
+
 export async function readInviteFromLocalMailbox(params: {
   mailbox: URL; email: string; callback: URL; requestId: string;
 }): Promise<URL> {
   const latest = new URL("/view/latest.html", params.mailbox);
   latest.searchParams.set("query", `to:${params.email}`);
   const deadline = Date.now() + 30_000;
+  let lastReason: InviteMailboxFailureReason = "no matching message";
   do {
     const response = await privateInviteFetch(latest);
     if (response.ok) {
@@ -48,11 +63,14 @@ export async function readInviteFromLocalMailbox(params: {
       if (html.length > 1_048_576) throw new Error("invite test mailbox message too large");
       const link = findInviteAcceptanceLink(html, params.callback, params.requestId);
       if (link) return link;
+      lastReason = classifyInviteMailboxHtml(html);
     } else if (response.status !== 404) {
       throw new Error(`invite test mailbox returned HTTP ${response.status}`);
     }
     // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for invite-specific mail.
     await new Promise((resolve) => setTimeout(resolve, 500));
   } while (Date.now() < deadline);
-  throw new Error("fresh invite-bound acceptance mail was not delivered within 30 seconds");
+  throw Object.assign(new Error(`fresh invite-bound acceptance mail was not delivered within 30 seconds (${lastReason})`), {
+    mailboxReason: lastReason,
+  });
 }

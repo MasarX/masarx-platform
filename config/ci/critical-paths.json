@@ -45,6 +45,7 @@
       "scripts/workers/**"
     ],
     "realData": [
+      "config/ops/images/dev-runtime/**",
       "apps/console-v2/src/components/SessionsList.tsx",
       "apps/console-v2/src/lib/auth.ts",
       "apps/console-v2/src/lib/capabilities.ts",
@@ -133,6 +134,7 @@
       "apps/fieldops/src/vision-pod-policy.ts"
     ],
     "releaseGates": [
+      ".dockerignore",
       ".github/**",
       ".github/workflows/**",
       ".nvmrc",
@@ -188,7 +190,9 @@
       "scripts/frontend/serve-landing.js",
       "scripts/ops/ci/**",
       "scripts/ops/github-actions-vars.js",
+      "scripts/ops/mobile/fieldops-detox-archive.cjs",
       "scripts/ops/vercel/validate-build.js",
+      "scripts/qa/run-qa-cases.js",
       "scripts/qa/smoke-edge.js",
       "scripts/tests/bootstrap/seed-integration-fixtures.js",
       "scripts/tests/bootstrap/seed-pgtap-fixtures.js",
@@ -198,6 +202,7 @@
       "scripts/tooling/lint-frontend.js",
       "scripts/tooling/lint-npm-scripts.js",
       "scripts/tooling/validate-api-ingress-worker.js",
+      "tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh",
       "tests/e2e/fieldops-mobile/playwright.config.ts",
       "tests/ui/setup.ts",
       "tests/unit/ops/edge-frozen-lock.test.js",
@@ -207,6 +212,7 @@
       "tsconfig.json"
     ],
     "hostNetworkFirewall": [
+      ".github/workflows/dev-container-images.yml",
       "apps/console-v2/src/lib/hosted-redirect.ts",
       "apps/console/next.config.js",
       "apps/fieldops/plugins/with-fieldops-android-cleartext.js",

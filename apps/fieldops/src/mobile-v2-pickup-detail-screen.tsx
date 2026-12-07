@@ -15,7 +15,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle } from "react-native-svg";
 
 import { FxIcon } from "./mobile-v2-icon";
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import {
   MOBILE_V2_PICKUP_DEFAULT_FAILURE_REASONS,
   getMobileV2PickupFailureReasonLabel,
@@ -147,31 +147,29 @@ export function MobileV2PickupDetailScreen(
               >
                 {strings.routeLoad.scanned}
               </Text>
-              <View style={{ flexDirection: "row", alignItems: "baseline" }}>
+              {/* Single LTR-pinned fraction run so Arabic RTL keeps
+                  picked/expected order instead of mirroring a split flex row
+                  into `/expected picked` (#1960). */}
+              <FxLtrText
+                style={{
+                  fontSize: 36,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                  fontFamily: MOBILE_V2_FONT_MONO,
+                  color: theme.onChrome,
+                  letterSpacing: 0,
+                  alignSelf: "flex-start",
+                }}
+              >
+                {formatMobileV2Number(pickup.picked, props.locale)}
                 <Text
                   style={{
-                    fontSize: 36,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    color: theme.onChrome,
-                    letterSpacing: 0,
-                  }}
-                >
-                  {formatMobileV2Number(pickup.picked, props.locale)}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 36,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    fontFamily: MOBILE_V2_FONT_MONO,
                     color: theme.onChrome,
                     opacity: 0.45,
-                    letterSpacing: 0,
                   }}
                 >
                   /{formatMobileV2Number(pickup.expectedQty, props.locale)}
                 </Text>
-              </View>
+              </FxLtrText>
               <Text
                 style={{
                   fontSize: 12,

@@ -54,45 +54,26 @@ import {
   settlementScopeFilters,
 } from './_scope';
 
-// Phase G1 (Wave 6) / W17-1 / W19-4 — schema-drift alignment per
-// `__audit__/SCHEMA-DRIFT/FINANCE.md` §9 (FinanceEventRow):
-//
-//   Canonical `public.finance_events` uses `direction` ('in' | 'out') plus
-//   `amount`, with `account_id` (uuid). The FE row here is strictly
-//   canonical: `direction` + `amount` are mandatory, and debit/credit
-//   display columns are computed via `debitOf` / `creditOf` helpers below.
-//   The `batch_id` lookup is derived via
-//   `settlement_batch_finance_events` join (no batch_id column on
-//   finance_events itself); seed nests it under `metadata.batch_id` and
-//   FE resolves via `batchIdOf(row)`.
-//
-// W17-1 close-out: dropped FE-flattened `debit`/`credit` numeric fields
-// and top-level `batch_id` from the row interface. Reads now flow through
-// canonical `direction`+`amount` and `metadata.batch_id`.
-//
-// W19-4 close-out: renamed `account` (display label) → `account_id`
-// (canonical column on `public.finance_events`). The display label still
-// shows the GL account chart-of-accounts key string; production resolves
-// the human label via account lookup join. Seed factory `_fel(...)` now
-// emits canonical `account_id`.
+// Canonical `public.finance_events_ledger` projection
+// (`supabase/migrations/202605051240_console_v2_finance_scope_lineage_v1.sql`):
+// exposes `public.finance_events` (`direction` + `amount`, `account_id`)
+// joined with `settlement_batch_finance_events` / `settlement_batches` to
+// project `settlement_batch_id` and scope lineage columns. Debit/credit
+// display columns are derived via `debitOf` / `creditOf` below.
 interface FinanceEventRow extends Record<string, unknown> {
   id: string;                    // → finance_events.id
   occurred_at: string;           // → finance_events.occurred_at
-  /** SSOT: finance_events.account_id (canonical column; W19-4 rename from `account`).
-   *  Display label resolves via account/chart-of-accounts lookup in production. */
+  /** SSOT: finance_events.account_id (display label resolves via account lookup in production). */
   account_id: string;
   /** Canonical finance_direction enum ('in' | 'out'); debit/credit tolerated for legacy seed rows. */
   direction: 'in' | 'out' | 'debit' | 'credit';
   /** Canonical signed amount. Mandatory per finance_events.amount. */
   amount: number;
   organization_id?: string | null;
+  /** Projected settlement batch id from `public.finance_events_ledger` (`settlement_batch_finance_events` join). */
   settlement_batch_id?: string | null;
   event_type?: string;           // → finance_events.event_type
-  /** Canonical metadata jsonb (resolves derived join fields like batch_id).
-   *  W17-1 — top-level `batch_id` alias dropped per
-   *  `__audit__/SCHEMA-DRIFT/FINANCE.md` §9. The settlement-batch link
-   *  resolves via `settlement_batch_finance_events` join; FE reads through
-   *  `metadata.batch_id` until a paired projection view lands. */
+  /** Canonical metadata jsonb (e.g. reversal lineage `reverses_finance_event_id`). */
   metadata?: Record<string, unknown>;
 }
 
@@ -139,14 +120,11 @@ function financeDirectionTone(direction: FinanceEventRow['direction']): ChipKind
   return directionRow?.tone ?? directionRow?.metadata?.tone ?? (financeDirectionKey(direction) === 'in' ? 'good' : 'info');
 }
 
-/** Resolve batch_id via canonical metadata jsonb (W17-1).
- *  Production path: `settlement_batch_finance_events` join. */
+/** Read the projected settlement batch link from `finance_events_ledger.settlement_batch_id`. */
 function batchIdOf(r: FinanceEventRow): string | undefined {
-  if (typeof r.settlement_batch_id === 'string' && r.settlement_batch_id) {
-    return r.settlement_batch_id;
-  }
-  const v = r.metadata?.['batch_id'];
-  return typeof v === 'string' ? v : undefined;
+  if (typeof r.settlement_batch_id !== 'string') return undefined;
+  const trimmed = r.settlement_batch_id.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 function isSettlementLinked(row: FinanceEventRow): boolean {
@@ -274,7 +252,7 @@ export function LedgerModule() {
   // the prior toast-only `Export ledger` simulation. The DataTable bulk
   // action passes `rs` (the selected rows). We project canonical fields
   // (id, occurred_at, account_id, direction, amount, event_type,
-  // metadata.batch_id) to a CSV blob and trigger an anchor-click download.
+  // settlement_batch_id) to a CSV blob and trigger an anchor-click download.
   // The hidden anchor is rendered below; revoking the object URL on the
   // next animation frame prevents the leak.
   const downloadAnchorRef = useRef<HTMLAnchorElement | null>(null);
@@ -460,15 +438,12 @@ export function LedgerModule() {
       sortable: true,
       render: (_raw, row) => fmtCurrency(creditOf(row)),
     },
-    // W17-1 — `batch_id` resolves through metadata.batch_id (no top-level
-    // column on canonical finance_events). Production path:
-    // `settlement_batch_finance_events` join.
     {
-      key: 'metadata.batch_id',
+      key: 'settlement_batch_id',
       label: t('ledger.columns.batch'),
       mono: true,
-      sortable: false,
-      filterable: false,
+      sortable: true,
+      filterable: true,
       render: (_raw, row) => {
         const bid = batchIdOf(row);
         return bid ? <span className="mono">{bid}</span> : <span>—</span>;

@@ -62,6 +62,7 @@ describe("FieldOps Arabic letter spacing (#1200)", () => {
         children: React.createElement(MobileV2CodLedgerScreen, {
           theme,
           locale,
+          timeZone: null,
           collected: 0,
           expected: 0,
           stops: [],

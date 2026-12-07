@@ -110,9 +110,12 @@ jobs:
           SENTRY_DISABLE_AUTO_UPLOAD: 'true'
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ steps.fixture.outputs.anon_key }}
           FIELDOPS_ANDROID_NATIVE_BUILD_ROOT: ${{ runner.temp }}/fieldops-native
-          DETOX_VERSION: '20.51.4'
-          DETOX_ARCHIVE_SHA512: b557acd2c555fa376be47a775ce3510ed2ea2ef6d31d93917c4008998e7431876b520b67ad21f1f07b20a99a80bb0dee95175fa7890de911f93f5b340286a09e
         run: |
+          detox_archive=$(node ../../scripts/ops/mobile/fieldops-detox-archive.cjs --json)
+          DETOX_VERSION=$(jq -er .version <<< "$detox_archive")
+          DETOX_ARCHIVE_URL=$(jq -er .url <<< "$detox_archive")
+          DETOX_ARCHIVE_SHA512=$(jq -er .sha512 <<< "$detox_archive")
+          export DETOX_VERSION
           port=$(python3 -c 'import tomllib; print(tomllib.load(open("../../supabase/config.toml", "rb"))["api"]["port"])')
           export FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL="http://127.0.0.1:$port"
           export EXPO_PUBLIC_SUPABASE_URL="$FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL"
@@ -125,7 +128,7 @@ jobs:
           export DETOX_MAVEN_DIR="$RUNNER_TEMP/package/Detox-android"
           archive="$RUNNER_TEMP/detox.tgz"
           curl --fail --silent --show-error --location --max-time 60 \
-            "https://registry.npmjs.org/detox/-/detox-$DETOX_VERSION.tgz" --output "$archive"
+            "$DETOX_ARCHIVE_URL" --output "$archive"
           printf '%s  %s\n' "$DETOX_ARCHIVE_SHA512" "$archive" | sha512sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP" package/Detox-android
           android/gradlew -p android --no-daemon --init-script "$DETOX_PROJECT/android.init.gradle" \

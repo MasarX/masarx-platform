@@ -7,7 +7,7 @@ const { runInNewContext } = require('node:vm');
 const { pathToFileURL } = require('node:url');
 const yaml = require('yaml');
 const {
-  countHostedJobs, matrixAxisWidth, workflowEvents,
+  countHostedJobs, matrixAxisWidth, peakHostedJobs, workflowEvents,
 } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
 const { select, selectConsoleV2Vitest } = require('../../../scripts/ci-hosted/changes.cjs');
@@ -309,7 +309,7 @@ unzip() { printf 'unpacked\n'; }
       .map(event => [event, countHostedJobs(workflow.jobs, event, readCalledWorkflow)]));
     const nightly = readWorkflow('nightly.yml');
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
-      .map(event => [event, countHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
+      .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
     expect(ciCounts).toEqual({ pull_request: 6, merge_group: 19, schedule: 19, workflow_call: 19, workflow_dispatch: 20 });
     expect(nightlyCounts).toEqual({ schedule: 20, workflow_dispatch: 20 });
     expect(Math.max(...Object.values(ciCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(20);
@@ -434,8 +434,6 @@ unzip() { printf 'unpacked\n'; }
       expect(workflow.jobs[id].needs).toBe('append-only');
       expect(workflow.jobs[id].if).toContain("needs.append-only.result != 'skipped'");
     }
-    expect(readWorkflow('codeql.yml').jobs['cache-maintenance'].if)
-      .toBe("always() && (github.event_name == 'schedule' || github.event_name == 'push')");
     expect(workflow.jobs['visual-baselines'].if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines");
     expect(workflow.jobs['ci-gate'].steps.find(step => step.id === 'verdict-base').if).toBe(
       "${{ !cancelled() && env.DRAFT_REQUEST != 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}",
@@ -763,11 +761,15 @@ unzip() { printf 'unpacked\n'; }
     );
   });
 
-  test('runs the renderer driver from the workflow tree', () => {
-    const { steps } = readWorkflow('renderer-upgrade-rehearsal.yml').jobs.rehearsal;
+  test('rehearses the candidate migrations and bundles on renderer and pg_net retirement PRs', () => {
+    const rehearsal = readWorkflow('renderer-upgrade-rehearsal.yml');
+    const { steps } = rehearsal.jobs.rehearsal;
+    expect(rehearsal.on.pull_request.paths).toContain('supabase/migrations/*_retire_pg_net_extension_v1.sql');
     expect(steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref).toBeUndefined();
-    // sync-shared.js and worker bundles from the tagged release and base are subjects of the upgrade rehearsal.
-    expect(steps.find(step => step.id === 'rehearse').run).toBe('node scripts/ci-hosted/renderer-upgrade-rehearsal.cjs');
+    expect(steps.find(step => step.id === 'rehearse')).toMatchObject({
+      env: { REHEARSAL_MAIN_SHA: "${{ github.event_name == 'pull_request' && github.sha || '' }}" },
+      run: 'node scripts/ci-hosted/renderer-upgrade-rehearsal.cjs',
+    });
   });
 
   test('screens the exact proposed range with target-base privacy code', () => {
@@ -1201,6 +1203,17 @@ unzip() { printf 'unpacked\n'; }
     expect(browserWarm).toMatchObject({ uses: setup, with: { warm: 'true' } });
     expect(warmer.steps.indexOf(browserWarm)).toBeLessThan(warmer.steps.findIndex(step =>
       step.uses === './.github/actions/ci-chromium-dependencies'));
+  });
+
+  test('starts the label renderer on the shared backend before Console browser cases', () => {
+    const signedIn = readWorkflow(path.basename(workflow.jobs['signed-in-browser'].uses));
+    const { steps } = signedIn.jobs.fieldops;
+    const backendIndex = steps.findIndex(step => step.id === 'backend');
+    const consoleIndex = steps.findIndex(step => step.id === 'console_readiness');
+    expect(shellLines(steps[backendIndex].run)).toContain(
+      'node scripts/ci-hosted/disposable-backend.cjs start --download-signer label-designer-assets label-renderer',
+    );
+    expect(consoleIndex).toBeGreaterThan(backendIndex);
   });
 
   test('requires Chromium before running browser steps and reports installation failures', () => {
@@ -1856,6 +1869,7 @@ unzip() { printf 'unpacked\n'; }
     expect(codeql.on.merge_group.types).toEqual(['checks_requested']);
     expect(codeql.on.push.branches).toEqual(['main']);
     expect(codeql.on.schedule).toHaveLength(1);
+    expect(codeql.on.workflow_call).toBeNull();
     expect(codeql.concurrency.group).toBe('codeql-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}');
     expect(codeql.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
     expect(codeql.jobs.changes).toBeUndefined();

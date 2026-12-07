@@ -14,7 +14,7 @@ import * as React from "react";
 import { Text as NativeText, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
 import {
   resolveMobileV2ReceiveSubtitle,
@@ -146,7 +146,7 @@ export function MobileV2ReceiveSheet(
             >
               Scanned
             </Text>
-            <Text
+            <FxLtrText
               style={{
                 fontSize: 24,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -166,7 +166,7 @@ export function MobileV2ReceiveSheet(
                 {" "}
                 / {props.expectedCount}
               </Text>
-            </Text>
+            </FxLtrText>
           </FxRow>
           <View
             style={{

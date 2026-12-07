@@ -259,6 +259,8 @@ for (const [expected, files] of [
     '.github/workflows/public-ci.yml', '.github/workflows/fieldops-android-ci.yml',
     '.github/workflows/fieldops-android-detox.yml', '.github/workflows/deploy.yml',
     '.github/workflows/release-on-tag.yml', '.github/actions/ci-workspace-dependencies/synthetic.js',
+    'playwright.tenant-invite.config.ts', 'tests/e2e/security/tenant-user-invite-takeover.spec.ts',
+    'tests/e2e/utils/tenant-user-invite-mail.ts', '.github/workflows/signed-in-browser.yml',
     'tests/e2e/console-shipment-amend-cancel.spec.ts', 'tests/e2e/portal-shipment-amend-cancel.spec.ts',
     'scripts/ci-hosted/deny-egress.cjs', 'scripts/ci-hosted/shipment-browser-evidence.py',
     'packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs',
@@ -285,6 +287,7 @@ for (const [expected, files] of [
   [['unit', 'ui'], [
     'tests/ui/synthetic.test.tsx', 'tests/unit/app-synthetic.test.tsx', 'supabase/migrations/synthetic.sql',
     'supabase/config.toml', 'docs/product/ux/wcag22-conformance.json', 'docs/marketing/landing-v2/app.css',
+    'tests/landing-e2e/conformance-report.ts',
   ]],
   [['ui'], ['tests/preview-sweep/synthetic.spec.ts']],
   [[], [
@@ -326,6 +329,10 @@ for (const file of ['.github/actions/ci-pgtap-images/action.yml', 'tests/fixture
   assert.deepEqual(affected([file]), allLightChecks, file);
   assert.deepEqual(select([file], 'merge_group'), select(), file);
 }
+const webhookSigningFixture = 'tests/fixtures/builders/webhook.js';
+assert.deepEqual(affected([webhookSigningFixture]), []);
+assert.deepEqual(select([webhookSigningFixture], 'merge_group'), select());
+assert.ok(resolveImpactSelectionForPaths(impactRegistry, [webhookSigningFixture]).selectedSuites.includes('integration'));
 for (const file of [
   'tests/integration/edge/api-caller-native-jwt.test.js',
   'tests/integration/fieldops/fieldops-driver-go-live.test.js',
@@ -348,11 +355,12 @@ for (const file of edgeVerifierPaths) {
 const hostedJobLimit = 20;
 
 const {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
-  const count = countHostedJobs(jobs, event, readWorkflow);
+  // The Tier 3 suite and subsequent DEV promotion occupy separate runner waves.
+  const count = (file === './.github/workflows/nightly.yml' ? peakHostedJobs : countHostedJobs)(jobs, event, readWorkflow);
   assert.ok(count <= hostedJobLimit,
     `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})${file ? ` in ${file}` : ''}`);
 }
@@ -372,12 +380,17 @@ for (const event of ['workflow_dispatch', 'schedule']) {
   assert.equal(signing.planned, 2, event);
   assert.deepEqual(signing.downstream, ['./.github/workflows/fieldops-android-detox.yml'], event);
 }
+const nightlyDispatch = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'workflow_dispatch', 'nightly.yml');
+assert.equal(nightlyDispatch.planned, 21);
+assert.deepEqual(nightlyDispatch.downstream, ['./.github/workflows/dev-deploy-bug.yml']);
+const nightlySchedule = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'schedule', 'nightly.yml');
+assert.equal(nightlySchedule.planned, 22);
+assert.deepEqual(nightlySchedule.downstream, ['./.github/workflows/dev-deploy-bug.yml', './.github/workflows/nightly-bug.yml']);
 assert.deepEqual(prAdmission.reserve, {
-  './.github/workflows/deploy.yml': 5,
   './.github/workflows/codeql.yml': 2,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
   './.github/workflows/main-fast-guard.yml': 4,
-  './.github/workflows/dev-deploy-bug.yml': 1,
+  './.github/workflows/dev-container-images.yml': 1,
 });
 assert.deepEqual(prAdmission.mergeGroup, {
   buildWorkflow: './.github/workflows/public-ci.yml',

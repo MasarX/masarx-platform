@@ -17,7 +17,12 @@ export FIELDOPS_ANDROID_NATIVE_BUILD_ROOT="$RUNNER_TEMP/fieldops-fixture-native"
 export DETOX_PROJECT="$GITHUB_WORKSPACE/tests/e2e/fieldops-e2e-detox"
 export FIELDOPS_DETOX_LOCATION_FIXTURE="$DETOX_PROJECT/location-fixture"
 export DETOX_MAVEN_DIR="$GITHUB_WORKSPACE/node_modules/detox/Detox-android"
-DETOX_VERSION=$(node -p 'require("./node_modules/detox/package.json").version')
+DETOX_VERSION=$(node "$GITHUB_WORKSPACE/scripts/ops/mobile/fieldops-detox-archive.cjs" --version)
+installed_detox_version=$(node -p 'require(process.argv[1]).version' "$GITHUB_WORKSPACE/node_modules/detox/package.json")
+if [[ "$installed_detox_version" != "$DETOX_VERSION" ]]; then
+  echo '::error::Installed Detox version does not match the root lockfile.'
+  exit 1
+fi
 export DETOX_VERSION
 
 log=$(mktemp "$RUNNER_TEMP/fieldops-fixture-build.XXXXXX")

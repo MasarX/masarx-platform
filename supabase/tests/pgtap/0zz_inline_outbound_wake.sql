@@ -43,7 +43,6 @@ RETURNS boolean LANGUAGE sql AS $fixture$
   SELECT current_setting('response.headers')::jsonb @> '[{"x-masarx-inline-outbound-wake":"1"}]'::jsonb;
 $fixture$;
 
-CREATE TEMP TABLE inline_wake_net_baseline AS SELECT count(*) AS total FROM net.http_request_queue;
 CREATE TEMP TABLE inline_wake_reservations (not_before timestamptz NOT NULL);
 
 CREATE FUNCTION pg_temp.record_inline_wake_reservation()
@@ -71,7 +70,7 @@ SELECT is(pg_temp.inline_wake_reservation_count(), 1::bigint, 'first inline hand
 SELECT ok(c.inline_wake_pending AND c.inline_wake_not_before = r.not_before
   AND o.status = 'pending_edge' AND o.edge_lease_token IS NULL AND o.lease_expires_at IS NULL
   AND current_setting('response.headers')::jsonb = '[{"x-fixture-existing":"kept"},{"x-masarx-inline-outbound-wake":"1"}]'::jsonb
-  AND (SELECT count(*) FROM net.http_request_queue) = (SELECT total FROM inline_wake_net_baseline),
+  AND to_regnamespace('net') IS NULL,
   'inline producer records the reservation and claimable job without queuing HTTP')
 FROM public.cron_config c CROSS JOIN pg_temp.inline_wake_reservations r
 JOIN inline_wake_jobs j ON j.lane = 'first' JOIN public.outbound_calls o ON o.id = j.job
@@ -217,7 +216,7 @@ SELECT is(last_value, 2::bigint, 'the reply also attempted the failing wake') FR
 SELECT ok(pg_temp.inline_wake_reservation_count() = 3 AND NOT pg_temp.inline_wake_has_hint(),
   'the failed reply wake leaves no reservation or wake hint');
 
-SELECT is((SELECT count(*) FROM net.http_request_queue), (SELECT total FROM inline_wake_net_baseline),
+SELECT is(to_regnamespace('net'), NULL::regnamespace,
   'inline producers never add a legacy HTTP request across all fixture paths');
 
 SELECT * FROM finish();

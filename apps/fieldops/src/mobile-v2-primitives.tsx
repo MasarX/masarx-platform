@@ -1,15 +1,17 @@
 // Mobile V2 primitives kit — RN ports of the design source FxButton/FxCard/
-// FxChip/FxRow/FxCol/FxAvatar/FxMetric/FxSectionHead/FxStatusDot/
+// FxChip/FxLtrText/FxRow/FxCol/FxAvatar/FxMetric/FxSectionHead/FxStatusDot/
 // FxStickyAction. Style mappings live in mobile-v2-primitives-styles so the
 // resolver logic is unit-tested without rendering JSX. These components are
 // thin renderers that consume the resolvers + theme tokens.
 
 import * as React from "react";
 import {
+  Platform,
   Pressable,
   type PressableProps,
   StyleSheet,
   Text as NativeText,
+  type TextProps,
   View,
   type StyleProp,
   type ViewStyle,
@@ -54,6 +56,40 @@ import {
 } from "./mobile-v2-primitives-styles";
 
 const Text = createFieldOpsText(NativeText);
+
+// ---------------------------------------------------------------------------
+// FxLtrText — left-to-right text run for numbers, amounts, fractions and codes
+// ---------------------------------------------------------------------------
+
+type FxWebLtrTextProps = TextProps & { readonly dir?: "ltr" };
+const WebLtrText: React.ComponentType<FxWebLtrTextProps> = Text;
+const LTR_TEXT_STYLE: TextStyle = { writingDirection: "ltr" };
+
+export interface FxLtrTextProps extends TextProps {
+  /** Optional explicit LTR marker; web always emits dir="ltr" and native sets writingDirection: "ltr". */
+  readonly dir?: "ltr";
+}
+
+function resolveFxLtrTextStyle(style: StyleProp<TextStyle>): StyleProp<TextStyle> {
+  if (!style) return LTR_TEXT_STYLE;
+  if (Array.isArray(style)) return [...style, LTR_TEXT_STYLE];
+  if (typeof style === "object") return { ...(style as TextStyle), ...LTR_TEXT_STYLE };
+  return [style, LTR_TEXT_STYLE];
+}
+
+function isWebPlatform(): boolean {
+  // Some unit tests mock react-native without Platform; guard before reading OS.
+  return typeof Platform !== "undefined" && Platform !== null && Platform.OS === "web";
+}
+
+export function FxLtrText(props: FxLtrTextProps): React.ReactElement {
+  const { style, dir, ...rest } = props;
+  const ltrStyle = resolveFxLtrTextStyle(style);
+  if (isWebPlatform()) {
+    return <WebLtrText {...rest} dir={dir ?? "ltr"} style={ltrStyle} />;
+  }
+  return <Text {...rest} style={ltrStyle} />;
+}
 
 // ---------------------------------------------------------------------------
 // FxButton
@@ -232,14 +268,9 @@ export function FxChip(props: FxChipProps): React.ReactElement {
         <FxIcon name={props.icon} size={typo.fontSize + 2} color={colors.foreground} />
       ) : null}
       {props.children !== undefined ? (
-        // Pin chip text LTR: chips in this design always carry short LTR
-        // content (counts, COD amounts, status words). Without this, a
-        // chip whose body ends in the strong-RTL rial sign ﷼ (U+FDFC)
-        // resolves RTL under RN-Web's `dir="auto"` and renders the COD
-        // amount symbol-first. react-native-web forwards `dir` to the DOM
-        // node; RN's TextProps omits it, hence the @ts-expect-error.
-        // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-        <Text dir="ltr" style={textStyle}>{props.children}</Text>
+        // Pin chip text LTR so a trailing strong-RTL currency glyph (e.g. ﷼)
+        // cannot flip the amount to symbol-first on web or native.
+        <FxLtrText style={textStyle}>{props.children}</FxLtrText>
       ) : null}
     </View>
   );
@@ -671,12 +702,31 @@ export function FxMetric(props: FxMetricProps): React.ReactElement {
     fontFamily: MOBILE_V2_FONT_MONO,
     fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
   };
+  // Pure numeric fraction denominators (e.g. "/21", "/٢١") stay LTR beside
+  // their numerator so RTL mirroring does not flip them into "/21 17" (#1960).
+  // Localized word units (e.g. "/١٢ غير مطابق") keep the surrounding direction.
+  const isFractionUnit =
+    typeof props.unit === "string" && /^\/[\d٠-٩.,٬٫]+$/.test(props.unit);
   return (
     <View style={[{ flexDirection: "column", rowGap: MOBILE_V2_SPACING.xs }, props.style]}>
       <Text style={labelStyle}>{props.label}</Text>
-      <View style={{ flexDirection: "row", alignItems: "baseline", columnGap: MOBILE_V2_SPACING.sm }}>
+      <View
+        {...(isFractionUnit ? ({ dir: "ltr" } as object) : {})}
+        style={{
+          flexDirection: "row",
+          alignItems: "baseline",
+          columnGap: MOBILE_V2_SPACING.sm,
+          ...(isFractionUnit ? { direction: "ltr", alignSelf: "flex-start" } : {}),
+        }}
+      >
         <Text style={valueStyle}>{props.value}</Text>
-        {props.unit !== undefined ? <Text style={unitStyle}>{props.unit}</Text> : null}
+        {props.unit !== undefined ? (
+          isFractionUnit ? (
+            <FxLtrText style={unitStyle}>{props.unit}</FxLtrText>
+          ) : (
+            <Text style={unitStyle}>{props.unit}</Text>
+          )
+        ) : null}
       </View>
     </View>
   );

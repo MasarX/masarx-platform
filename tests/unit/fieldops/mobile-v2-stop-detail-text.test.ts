@@ -133,7 +133,7 @@ describe("stop detail location text and the saved stop label (#1153)", () => {
     expect(screen.getAllByText("Stop 2 · Test Customer").length).toBeGreaterThan(0);
     cleanup();
     renderMap("ar-SA", savedReadback(MAIN_STORED_LABEL));
-    expect(screen.getAllByText("المحطة 2 · Test Customer").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("المحطة ٢ · Test Customer").length).toBeGreaterThan(0);
     expect(screen.queryAllByText(MAIN_STORED_LABEL)).toHaveLength(0);
   });
 });

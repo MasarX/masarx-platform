@@ -50,6 +50,8 @@
       "id": "ci",
       "include_re": [
         "^scripts/deploy/apply-guard\\.cjs$",
+        "^scripts/deploy/check-code-scanning-gate\\.cjs$",
+        "^scripts/deploy/require-ci-gate\\.sh$",
         "^\\.github/",
         "^config/ci/",
         "^scripts/ci-hosted/review-verdict\\.cjs$",
@@ -65,6 +67,8 @@
         "^scripts/utils/pg-hostaddr\\.js$",
         "^scripts/ops/planning-os/",
         "^config/ops/runtime-container-policy\\.json$",
+        "^config/ops/images/dev-runtime/",
+        "^\\.dockerignore$",
         "^scripts/ops/runtime-leases/",
         "^scripts/ops/workspace/(?:docker-runtime|local-start|phase-runtime-bootstrap)\\.js$",
         "^AGENTS\\.md$",
@@ -258,7 +262,8 @@
     {
       "id": "integration",
       "include_re": [
-        "^tests/integration/"
+        "^tests/integration/",
+        "^tests/fixtures/builders/webhook\\.js$"
       ],
       "exclude_re": [],
       "required_suites": [

@@ -1555,7 +1555,7 @@ export function CatalogModule() {
             // for activation/binding (the inner RPC re-validates).
             const lifecycleScope = resolvePluginLifecycleScope();
 
-            const buttons: Array<JSX.Element> = [];
+            const buttons: Array<ReactNode> = [];
             if (nextActions.includes('submit')) {
               buttons.push(
                 <Button

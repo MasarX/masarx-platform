@@ -4,8 +4,7 @@ CREATE EXTENSION IF NOT EXISTS pgtap;
 
 SELECT plan(3);
 
--- Inline dispatch is tested without external HTTP by pre-seeding pg_net's response table
--- and attaching the async_request_id to an outbound_calls row.
+-- Poll a persisted leased result without external HTTP by attaching its receipt to an outbound_calls row.
 INSERT INTO public.organizations (id, name, slug)
 VALUES ('aaaaaaaa-0000-0000-0000-000000000010', 'Inline Dispatch Org', 'inline-dispatch-org')
 ON CONFLICT (id) DO NOTHING;
@@ -113,18 +112,11 @@ SELECT set_config('app.workflow_run_step_id', 'eeee0bb0-0000-0000-0000-000000000
 SELECT set_config('platform.workflow_engine', '1', true);
 SELECT set_config('platform.workflow_run_step_id', 'eeee0bb0-0000-0000-0000-0000000000bb', true);
 
--- Deterministic async response id.
-CREATE TEMP TABLE pgtap_inline_req(id BIGINT);
-INSERT INTO pgtap_inline_req(id) VALUES (9100000001);
-
-INSERT INTO net._http_response (id, status_code, headers, content, created)
-SELECT
-  r.id,
-  200,
-  '{}'::jsonb,
-  '{"ok":true}',
-  now()
-FROM pgtap_inline_req r;
+CREATE TEMP TABLE pgtap_inline_req AS
+SELECT public.dispatch_api_request_v1('https://example.test/inline-result') AS id;
+UPDATE public.outbound_calls SET status = 'completed', response_status_code = 200,
+  response_headers = '{}', response_body = '{"ok":true}'
+WHERE sql_request_id = (SELECT id FROM pgtap_inline_req);
 
 INSERT INTO public.outbound_calls (
   id,
@@ -185,7 +177,7 @@ SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 SELECT is(
   (SELECT status FROM pgtap_inline_result LIMIT 1),
   'completed',
-  'dispatch_outbound_call_inline completes from async pg_net response'
+  'dispatch_outbound_call_inline completes from a stored leased response'
 );
 
 SELECT is(

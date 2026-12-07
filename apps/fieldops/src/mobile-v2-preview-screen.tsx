@@ -55,6 +55,17 @@ import {
 import { createFieldOpsStorage } from "./mobile-storage";
 import { createMobileAttestRpc } from "./mobile-attestation-envelope";
 import { resolvePolicyRow } from "./mobile-policy-row";
+import {
+  MOBILE_SYNC_POLICY_STALE_TIME_MS,
+  readMobileSyncPolicy,
+} from "./mobile-sync-policy";
+import { normalizeMobilePushPolicy, normalizePushToken } from "./mobile-push-policy";
+import {
+  buildMobilePushTokenSyncedEvent,
+  isMobilePushDeviceEligible,
+  shouldSyncMobilePushToken,
+  useMobilePushTokenLifecycle,
+} from "./mobile-push-registration";
 import { signOutMobileV2, type MobileV2LocalStores } from "./mobile-v2-sign-out";
 import {
   MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY,
@@ -101,12 +112,16 @@ import {
   filterMobileV2TasksByQuery,
   type MobileV2Task,
 } from "./mobile-v2-tasks-types";
-import { MobileV2StopScreen, type MobileV2StopDetail } from "./mobile-v2-stop-screen";
+import { formatMobileV2StopHeader, MobileV2StopScreen, type MobileV2StopDetail } from "./mobile-v2-stop-screen";
 import {
   resolveMobileV2SelectedStopParcelId,
   resolveMobileV2StopParcelChoice,
   type MobileV2StopParcelSelection,
 } from "./mobile-v2-stop-parcel-status";
+import {
+  resolveContactlessSigningTaskId,
+  useContactlessSigning,
+} from "./mobile-contactless-signing";
 import {
   MobileV2PodScreen,
   type MobileV2PodScanParcel,
@@ -288,7 +303,6 @@ import {
   projectMobileV2CodLedgerTotals,
   type MobileV2CodLedgerStop,
 } from "./mobile-v2-cod-ledger-screen";
-import { resolveFormattedNumber } from "./mobile-rtl-numerals";
 import {
   formatMobileV2Amount,
   formatMobileV2Bay,
@@ -493,6 +507,8 @@ import {
   type MobileV2OnboardingPreShiftReadback,
   type MobileV2OnboardingVehiclePhotosReadback,
   type MobileV2OutboxDrainBundle,
+  type MobileV2OutboxDrainResult,
+  type MobileV2ReadSyncPolicy,
   type MobileV2Role,
   type MobileV2AttestRpc,
   withMobileV2Attestation,
@@ -525,7 +541,16 @@ import {
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
-import { formatFieldOpsList, getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsList, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+
+export function formatMobileV2VehicleReadbackState(
+  state: string,
+  strings: FieldOpsStrings,
+): string {
+  const labels: Readonly<Record<string, string>> = strings.header.vehicleState;
+  const key = state.trim().toLowerCase();
+  return Object.hasOwn(labels, key) ? labels[key]! : strings.header.vehicleState.needsReview;
+}
 import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
 import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
 import { useMobileV2ScanPolicyControls } from "./mobile-v2-scan-policy-feedback";
@@ -708,7 +733,7 @@ function buildMobileV2CodLedgerStops(
 }
 
 interface PreviewBodyProps {
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   /**
    * Connectivity snapshot for the shell's "online · N queued" indicator.
    * Engineering audit B3 (BLOCKER): when omitted the body falls back to
@@ -743,7 +768,7 @@ interface PreviewBodyProps {
    * the `?v2=preview` showcase omits it (no live outbox) so the sync
    * action stays a preview no-op toast.
    */
-  readonly onManualSync?: () => void | Promise<void>;
+  readonly onManualSync?: () => void | Promise<MobileV2OutboxDrainResult | void | undefined>;
   /**
    * Real driver shift state/action for the native shell. Omitted by the
    * showcase so preview remains visual-only.
@@ -763,7 +788,7 @@ interface PreviewBodyProps {
   readonly deviceId?: string | null;
 }
 
-function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
+function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const ctx = useMobileV2Theme();
   // The language picks the catalog; digits follow the full display locale (ctx.locale).
   const localeCode = resolveLocaleCode(ctx.locale);
@@ -1183,8 +1208,12 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // full queue, sort the active saved-view sort.
   const tasksSubtitle = React.useMemo<string>(() => {
     const all = tasksRpcState.kind === "ready" ? tasksRpcState.tasks : [];
-    return `${tasksViewResult.rows.length} of ${all.length} for ${activeRole} · ${getMobileV2TaskSortLabel(tasksSortKey).toLowerCase()}`;
-  }, [tasksRpcState, tasksViewResult, activeRole, tasksSortKey]);
+    return strings.header.tasksSub
+      .replace("{visible}", () => formatMobileV2Number(tasksViewResult.rows.length, ctx.locale))
+      .replace("{total}", () => formatMobileV2Number(all.length, ctx.locale))
+      .replace("{role}", () => strings.header.roles[activeRole])
+      .replace("{sort}", () => getMobileV2TaskSortLabel(tasksSortKey, strings).toLowerCase());
+  }, [tasksRpcState, tasksViewResult, activeRole, tasksSortKey, strings, ctx.locale]);
   const [sortationInductedBoost, setSortationInductedBoost] = React.useState<number>(0);
   // Wave number resolved via mobile_sortation_policy in production;
   // exposed here so the subtitle can render "Cross-dock induction · Wave N".
@@ -1227,8 +1256,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   >(() => new Map<string, ReadonlyArray<MobileV2PodCapturedArtifact>>());
   const activeStopLocationReadback: MobileV2StopLocationReadback | null = React.useMemo(() => {
     const routeRow = routeRows.find((row) => row.id === activeStopTaskId) ?? null;
-    return buildMobileV2StopLocationReadback(routeRow, strings);
-  }, [routeRows, activeStopTaskId, strings]);
+    return buildMobileV2StopLocationReadback(routeRow, strings, ctx.locale);
+  }, [routeRows, activeStopTaskId, strings, ctx.locale]);
   const activeStopTerminalState = mobileV2FindTerminalRouteStopStatus(routeRows, activeStopTaskId);
   const activePodCapturedArtifacts = React.useMemo(
     () => podCapturedArtifactsByStopId.get(activeStopId) ?? EMPTY_MOBILE_V2_POD_ARTIFACTS,
@@ -1703,7 +1732,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const liveCodLedgerSubtitle = ledgerCurrencyUnrecorded
     ? strings.eor.cashUnassigned
     : strings.cashDrop.ledgerSubtitle
-        .replace("{count}", () => resolveFormattedNumber(liveCodLedgerStops.length, ctx.locale))
+        .replace("{count}", () => formatMobileV2Number(liveCodLedgerStops.length, ctx.locale))
         .replace("{amount}", () => liveCodLedgerExpectedLabel);
   const liveCashDropHeaderLabel = liveCashDropCurrency === null
     ? liveCashDropMixed && !liveHasUnrecordedCash
@@ -2142,7 +2171,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         setMapLocationReadback(saved);
         setToast({
           id: `route-map-location-${Date.now()}`,
-          message: formatMobileV2SaveLocationToast(selectedStop, strings),
+          message: formatMobileV2SaveLocationToast(selectedStop, strings, ctx.locale),
           kind: "success",
         });
       } catch (err) {
@@ -2508,14 +2537,21 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   // it stays a preview no-op toast.
   const handleManualSync = React.useCallback((): void => {
     if (props.onManualSync !== undefined) {
-      setToast({ id: `sync-${Date.now()}`, message: "Syncing queued writes…", kind: "info" });
-      void Promise.resolve(props.onManualSync()).catch(() => {
-        setToast({ id: `sync-err-${Date.now()}`, message: "Sync failed — will retry", kind: "danger" });
-      });
+      const toastId = `sync-${Date.now()}`;
+      setToast({ id: toastId, message: "Syncing queued writes…", kind: "info" });
+      void Promise.resolve(props.onManualSync())
+        .then((result) => {
+          if (result && result.skippedByPolicy === true) {
+            setToast({ id: toastId, message: strings.actionAccessibility.syncPolicy, kind: "warning" });
+          }
+        })
+        .catch(() => {
+          setToast({ id: `sync-err-${Date.now()}`, message: "Sync failed — will retry", kind: "danger" });
+        });
       return;
     }
     setToast({ id: `sync-${Date.now()}`, message: "Manual sync triggered", kind: "info" });
-  }, [props]);
+  }, [props, strings.actionAccessibility.syncPolicy]);
 
   // E12: POD proof writes target a real `route_stops` UUID — the
   // persisted key is `activeStopId`, which onTaskPress sets to the
@@ -3145,8 +3181,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           setStopParcelSelection(null);
           setDamageHoldReadbackPending(true);
           try {
-            // The stop-detail refetch reloads the stop, but parcel status comes only from
-            // shipment_boxes.status, so the open hold does not mark the parcel damaged (#1767).
+            // Refetch the stop detail so the shared server stop-state projection
+            // surfaces the open hold state and reason on the held parcel (#1767).
             const [latestReadback] = await Promise.all([
               latestDamageHoldRpc.refetch(),
               holdRpc.refetch(),
@@ -4172,12 +4208,28 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
     fallback: MOBILE_V2_PREVIEW_INCIDENT_TYPES,
   });
   const incidentTypes = incidentTypesRpc.data ?? EMPTY_MOBILE_V2_INCIDENT_TYPES;
+  const [incidentReadbackPending, setIncidentReadbackPending] = React.useState(false);
   const [incidentReadbackError, setIncidentReadbackError] = React.useState<string | null>(null);
   const [incidentVerifiedReadback, setIncidentVerifiedReadback] =
     React.useState<MobileV2IncidentReadback | null>(null);
+  // #1963: load the caller's latest saved incident whenever the sheet is open in live mode.
   const latestIncidentRpc = useFieldopsLatestIncidentRpc({
-    enabled: false,
+    enabled: !isShowcase && incidentSheetOpen,
   });
+  const openIncidentSheet = React.useCallback((stopId: string | null = null): void => {
+    setIncidentStopId(stopId);
+    setIncidentTypeId(null);
+    setIncidentPhoto(false);
+    setIncidentStatement("");
+    setIncidentReadbackError(null);
+    setIncidentVerifiedReadback(null);
+    setIncidentSheetOpen(true);
+  }, []);
+  const visibleLatestIncident = isShowcase
+    ? null
+    : incidentReadbackError !== null || submitIncidentMutation.isPending || incidentReadbackPending
+      ? null
+      : (incidentVerifiedReadback ?? (latestIncidentRpc.isError ? null : latestIncidentRpc.data ?? null));
   const handleActiveRoleChange = React.useCallback(
     (role: string): void => {
       const nextRole = normalizeMobileV2Role(role);
@@ -4264,6 +4316,40 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const lockThresholdKph = DEFAULT_MOBILE_DRIVER_SAFETY_POLICY.lockThresholdKph;
   const drivingLocked = drivingLockKph >= lockThresholdKph;
 
+  const contactlessTenantId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id");
+  const contactlessUserId = readMobileV2PolicyContextId(mobileRpc.policyContext, "user_id");
+  const contactlessPodDeliveryActive =
+    !isShowcase &&
+    activeTabId === "mobile-pod" &&
+    online &&
+    !drivingLocked &&
+    isMobileV2PersistedUuid(activeStopId) &&
+    activeStopTerminalState === null &&
+    (stopDetailRpc.data?.stopKind ?? stopDetailRpc.data?.stopType) === "delivery";
+  const contactlessTaskIdQuery = useQuery<string | null>({
+    queryKey: ["mobile-v2", "contactless-signing-task", contactlessTenantId, contactlessUserId, activeStopId],
+    enabled:
+      contactlessPodDeliveryActive &&
+      mobileRpc.supabase !== null &&
+      contactlessTenantId !== null &&
+      contactlessUserId !== null,
+    retry: false,
+    queryFn: async () => {
+      if (mobileRpc.supabase === null || contactlessUserId === null) return null;
+      return resolveContactlessSigningTaskId(mobileRpc.supabase, activeStopId, contactlessUserId);
+    },
+  });
+  const contactlessSigning = useContactlessSigning({
+    client: mobileRpc.supabase,
+    online,
+    drivingModeLocked: drivingLocked,
+    active: contactlessPodDeliveryActive,
+    userId: contactlessUserId,
+    tenantId: contactlessTenantId,
+    taskId: contactlessTaskIdQuery.data ?? null,
+    strings: strings.customerSigning,
+  });
+
   if (drivingLocked) {
     return (
       <MobileV2DrivingLockScreen
@@ -4315,6 +4401,10 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
   const routeReadDenied = isMobileV2RpcAccessDenied(routeReadErrors[activeTabId])
     || gatedTabAccess === "denied";
   const routeReadAccess = getStrings(resolveLocaleCode(ctx.locale)).routeReadAccess;
+  // #1760: header numbers use the raw display locale, so ar-AE keeps Latin digits.
+  const headerNumber = (value: number): string => formatMobileV2Number(value, ctx.locale);
+  const headerStep = (step: number, label: string): string =>
+    strings.header.stepSub.replace("{step}", () => headerNumber(step)).replace("{steps}", () => headerNumber(4)).replace("{label}", () => label);
 
   return (
     <>
@@ -4328,7 +4418,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               // bar `Stop <seq> of <total>` (e.g. "Stop 3 of 12"). The
               // sequence + route total are resolver-driven (liveStop.seq +
               // routeTotalStops), never hardcoded.
-              stopDetailRpc.data === undefined ? "" : `Stop ${liveStop.seq ?? 1} of ${routeTotalStops}`
+              stopDetailRpc.data === undefined ? "" : formatMobileV2StopHeader(liveStop, routeTotalStops, ctx.locale).title
             : activeTabId === "mobile-pod"
               ? stopDetailRpc.data === undefined ? "" : `POD · ${liveStop.trackingCode}`
               : activeTabId === "mobile-loader-scan" || activeTabId === "mobile-scan"
@@ -4426,53 +4516,52 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               // `SLA <window> · <eta>` where the eta segment reads
               // "arrives in <n>m" while en route, "arriving now" once the
               // ETA hits zero. Window + ETA are resolver-driven.
-              `SLA ${liveStop.window} · ${
-                liveStop.etaMinutes > 0
-                  ? `arrives in ${liveStop.etaMinutes}m`
-                  : "arriving now"
-              }`
+              formatMobileV2StopHeader(liveStop, routeTotalStops, ctx.locale).sub
             : activeTabId === "mobile-route"
             ? // Design ScrRoute subtitle (flow-route.jsx:25):
               // "<visible stops> of <total stops> · <sort label>". The
               // visible count + sort label are now LIVE — they reflect
               // the active saved view's filter + sort (F8/F9).
-              (routeRpc.data === undefined ? "" : `${routeViewResult.rows.length} of ${routeTotalStops} · ${getMobileV2RouteSortLabel(routeSortKey).toLowerCase()}`)
+              (routeRpc.data === undefined ? "" : strings.header.routeSub.replace("{visible}", () => headerNumber(routeViewResult.rows.length)).replace("{total}", () => headerNumber(routeTotalStops)).replace("{sort}", () => getMobileV2RouteSortLabel(routeSortKey, strings).toLowerCase()))
             : activeTabId === "mobile-map"
               ? // E2: map subtitle is resolver-driven (route id +
                 // pending count from projectMobileV2RouteMap). Distance
                 // is omitted — no live route-distance resolver yet.
-                (routeRpc.data === undefined ? "" : [routeMapView.routeId, `${routeMapView.pendingCount} pending`]
+                (routeRpc.data === undefined ? "" : [routeMapView.routeId, strings.header.pending.replace("{count}", () => headerNumber(routeMapView.pendingCount))]
                   .filter((seg) => seg.length > 0)
                   .join(" · "))
               : activeTabId === "mobile-pickups"
-            ? (pickupsRpc.data === undefined ? "" : `${livePickups.filter((p) => p.status === "pending").length} pending · ${livePickups.reduce((n, p) => n + p.picked, 0)}/${livePickups.reduce((n, p) => n + p.expectedQty, 0)} parcels`)
+            ? (pickupsRpc.data === undefined ? "" : strings.header.pickupsSub.replace("{pending}", () => headerNumber(livePickups.filter((p) => p.status === "pending").length)).replace("{picked}", () => headerNumber(livePickups.reduce((n, p) => n + p.picked, 0))).replace("{expected}", () => headerNumber(livePickups.reduce((n, p) => n + p.expectedQty, 0))))
             : activeTabId === "mobile-pickup-detail"
               ? (() => {
                   const p = livePickups.find((x) => x.id === activePickupId);
                   return p !== undefined ? `${p.id} · ${p.window}` : "";
                 })()
               : activeTabId === "mobile-wallet"
-                ? "Pay & earnings"
+                ? strings.header.walletSub
                 : activeTabId === "mobile-returns"
-                  ? (returnsRpc.data === undefined ? "" : `${liveReturns.failed.length} failed · ${liveReturns.returned.length} returned`)
+                  ? (returnsRpc.data === undefined ? "" : strings.header.returnsSub.replace("{failed}", () => headerNumber(liveReturns.failed.length)).replace("{returned}", () => headerNumber(liveReturns.returned.length)))
                   : activeTabId === "mobile-hub-pickup"
                     ? (() => {
                         if (hubPickupRpc.data === undefined) return "";
                         const remaining = liveHubPickup.filter((q) => !hubPickupResolved.has(q.id)).length;
-                        return `${remaining} customer${remaining === 1 ? "" : "s"} waiting`;
+                        return (remaining === 1 ? strings.header.customersWaitingOne : strings.header.customersWaitingOther).replace("{count}", () => headerNumber(remaining));
                       })()
                     : activeTabId === "mobile-hold"
                       ? (() => {
                           if (holdRpc.data === undefined) return "";
                           const remaining = liveHold.filter((h) => !holdResolved.has(h.id)).length;
-                          return `${remaining} parcel${remaining === 1 ? "" : "s"} need a decision`;
+                          return (remaining === 1 ? strings.header.holdOne : strings.header.holdOther).replace("{count}", () => headerNumber(remaining));
                         })()
                       : activeTabId === "mobile-cash-drop"
                         ? liveCashDrop.safeLocation
                         : activeTabId === "mobile-cod-ledger"
                           ? liveCodLedgerSubtitle
                         : activeTabId === "mobile-settlements"
-                          ? `${liveSettlements.summary.count} batch${liveSettlements.summary.count === 1 ? "" : "es"} - ${liveSettlements.summary.varianceAmount} ${liveSettlements.summary.currency} variance`
+                          ? (liveSettlements.summary.count === 1 ? strings.header.settlementsOne : strings.header.settlementsOther)
+                              .replace("{count}", () => headerNumber(liveSettlements.summary.count))
+                              .replace("{amount}", () => formatMobileV2Amount(liveSettlements.summary.varianceAmount, ctx.locale))
+                              .replace("{currency}", () => liveSettlements.summary.currency)
                         : activeTabId === "mobile-eor"
                           // EOR route labels are resolver-driven. Empty
                           // labels render the live summary alone instead of
@@ -4480,8 +4569,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                           ? (eorRpc.data === undefined ? "" : [
                               liveEor.routeLabel,
                               strings.eor.deliveryProgress
-                                .replace("{delivered}", () => resolveFormattedNumber(liveEor.summary.delivered, ctx.locale))
-                                .replace("{total}", () => resolveFormattedNumber(liveEor.summary.total, ctx.locale)),
+                                .replace("{delivered}", () => headerNumber(liveEor.summary.delivered))
+                                .replace("{total}", () => headerNumber(liveEor.summary.total)),
                             ].filter(Boolean).join(" · "))
                           : activeTabId === "mobile-trip-nav"
                             ? (() => {
@@ -4489,31 +4578,39 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                                 return tr !== undefined ? `${tr.id} · ${tr.vehicle}` : "";
                               })()
                             : activeTabId === "mobile-sortation"
-                              ? `Cross-dock induction · Wave ${sortationWaveNumber}`
+                              ? strings.header.sortationSub.replace("{wave}", () => headerNumber(sortationWaveNumber))
                               : activeTabId === "mobile-lookup"
-                                ? "Scan or search any parcel"
+                                ? strings.header.lookupSub
                                 : activeTabId === "mobile-tasks"
                                   ? tasksSubtitle
                                   : activeTabId === "mobile-pre-shift"
-                                    ? `Shift ${preShiftShiftId ?? "not started"} - ${routeTotalStops} stop${routeTotalStops === 1 ? "" : "s"}`
+                                    ? (routeTotalStops === 1 ? strings.header.preShiftOne : strings.header.preShiftOther)
+                                        .replace("{shift}", () => preShiftShiftId ?? strings.header.shiftNotStarted)
+                                        .replace("{count}", () => headerNumber(routeTotalStops))
                                     : activeTabId === "mobile-cleaning"
-                                      ? "Step 4 of 4 - Daily attestation"
+                                      ? headerStep(4, strings.header.cleaningStep)
                                       : activeTabId === "mobile-kyc-id"
-                                        ? "Step 1 of 4 - KYC"
+                                        ? headerStep(1, strings.header.kycIdStep)
                                         : activeTabId === "mobile-kyc-vehicle"
                                           ? latestVehicleReadback !== null
-                                            ? `${latestVehicleReadback.plate} - ${latestVehicleReadback.state}`
-                                            : "Step 2 of 4 - Istimara"
+                                            ? `${latestVehicleReadback.plate} - ${formatMobileV2VehicleReadbackState(latestVehicleReadback.state, strings)}`
+                                            : headerStep(2, strings.header.kycVehicleStep)
                                           : activeTabId === "mobile-kyc-vehicle-photos"
-                                            ? `Step 3 of 4 - ${liveCapturedVehicleAngleIds.length}/${liveVehicleAngles.length} angles`
+                                            ? headerStep(3, strings.header.vehiclePhotosStep
+                                                .replace("{captured}", () => headerNumber(liveCapturedVehicleAngleIds.length))
+                                                .replace("{total}", () => headerNumber(liveVehicleAngles.length)))
                                   : activeTabId === "mobile-trips"
-                                    ? "Line-haul · inter-hub"
+                                    ? strings.header.tripsSub
                                     : activeTabId === "mobile-outbox"
                                       ? deviceStateUnknown
                                         ? strings.liveReads.deviceStateUnknown
-                                        : `${outboxEntries.length > 0 ? `${outboxEntries.length} active` : `${queueCount} queued`} · ${online ? "online" : "offline"}`
+                                        : strings.header.outboxSub
+                                            .replace("{outbox}", () => outboxEntries.length > 0
+                                              ? strings.header.outboxActive.replace("{count}", () => headerNumber(outboxEntries.length))
+                                              : strings.header.outboxQueued.replace("{count}", () => headerNumber(queueCount)))
+                                            .replace("{network}", () => (online ? strings.header.online : strings.header.offline))
                                       : activeTabId === "mobile-more"
-                                      ? "Settings · support tools"
+                                      ? strings.header.moreSub
                                       // F1: loader / rider / supervisor home subtitles.
                                       : activeTabId === "mobile-loader-today"
                                         // E6: the loader resolver honestly returns an empty
@@ -4522,20 +4619,20 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                                         // subtitle — degrade to a live-routes count descriptor.
                                         ? (liveLoaderToday.waveLabel.length > 0
                                             ? liveLoaderToday.waveLabel
-                                            : `Warehouse · ${liveLoaderToday.liveRoutes} routes staging`)
+                                            : strings.header.loaderStagingSub.replace("{count}", () => headerNumber(liveLoaderToday.liveRoutes)))
                                         : activeTabId === "mobile-rider-today"
                                           // Join non-empty segments only: the rider resolver honestly
                                           // returns an empty `employeeId` until a rider-gig source
                                           // table ships (E5), so an absent id must not leave a stray
                                           // " ·  · " separator.
-                                          ? (riderTodayRpc.data === undefined ? "" : ["Bike", liveRiderToday.employeeId, liveRiderToday.online ? "Online" : "Offline"]
+                                          ? (riderTodayRpc.data === undefined ? "" : [strings.header.bike, liveRiderToday.employeeId, liveRiderToday.online ? strings.shell.online : strings.shell.offline]
                                               .filter((seg) => seg.length > 0)
                                               .join(" · "))
                                           : activeTabId === "mobile-supervisor-today"
                                             ? (supervisorQueueRpc.data === undefined ? "" : [strings.supervisorQueue.pending.replace("{count}", supervisorPendingCount), liveSupervisorQueue.supervisorName]
                                                 .filter((seg) => seg.length > 0)
                                                 .join(" · "))
-                                            : `${ctx.theme.name} · ${activeRole}`
+                                            : strings.header.defaultSub.replace("{theme}", () => strings.header.themeNames[ctx.themeKey]).replace("{role}", () => strings.header.roles[activeRole])
         }
         onBack={
           // Demo-parity fix: only true detail / sub-flow screens show
@@ -4638,36 +4735,36 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             </Pressable>
           ) : activeTabId === "mobile-pickups" ? (
             <FxChip theme={ctx.theme} tone="info" icon="package" dense>
-              First-mile
+              {strings.header.firstMile}
             </FxChip>
           ) : activeTabId === "mobile-pickup-detail" ? (
             (() => {
               const p = livePickups.find((x) => x.id === activePickupId);
               return p !== undefined ? (
                 <FxChip theme={ctx.theme} tone={p.priority === "high" ? "warning" : "info"} icon="package" dense>
-                  {p.expectedQty} parcels
+                  {strings.header.parcels.replace("{count}", () => headerNumber(p.expectedQty))}
                 </FxChip>
               ) : null;
             })()
           ) : activeTabId === "mobile-wallet" ? (
             walletRpc.data === undefined ? null : (
             <FxChip theme={ctx.theme} tone="success" icon="cash" dense mono>
-              {`${liveWallet.wallet.balanceSar} SAR`}
+              {formatMobileV2CurrencyCompact(liveWallet.wallet.balanceSar, "SAR", { locale: ctx.locale })}
             </FxChip>
             )
           ) : activeTabId === "mobile-returns" ? (
             returnsRpc.data === undefined ? null : (
             <FxChip theme={ctx.theme} tone="warning" icon="package" dense>
-              {`${liveReturns.failed.reduce((n, s) => n + s.parcels, 0) + liveReturns.returned.reduce((n, s) => n + s.parcels, 0)} parcels`}
+              {strings.header.parcels.replace("{count}", () => headerNumber(liveReturns.failed.reduce((n, s) => n + s.parcels, 0) + liveReturns.returned.reduce((n, s) => n + s.parcels, 0)))}
             </FxChip>
             )
           ) : activeTabId === "mobile-hub-pickup" ? (
             <FxChip theme={ctx.theme} tone="info" icon="user" dense>
-              Counter
+              {strings.header.counter}
             </FxChip>
           ) : activeTabId === "mobile-hold" ? (
             <FxChip theme={ctx.theme} tone="warning" icon="flag" dense>
-              Exceptions
+              {strings.header.exceptions}
             </FxChip>
           ) : activeTabId === "mobile-cash-drop" ? (
             cashDropRpc.data === undefined ? null : (
@@ -4683,19 +4780,19 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             </FxChip>
           ) : activeTabId === "mobile-settlements" ? (
             <FxChip theme={ctx.theme} tone={liveSettlements.summary.varianceAmount === 0 ? "success" : "warning"} icon="cash" dense mono>
-              {`${liveSettlements.summary.count} batches`}
+              {strings.header.batches.replace("{count}", () => headerNumber(liveSettlements.summary.count))}
             </FxChip>
           ) : activeTabId === "mobile-trip-nav" ? (
             <FxChip theme={ctx.theme} tone="accent" icon="truck" dense>
-              In transit
+              {strings.header.inTransit}
             </FxChip>
           ) : activeTabId === "mobile-sortation" ? (
             <FxChip theme={ctx.theme} tone="info" icon="package" dense>
-              Loader
+              {strings.header.loader}
             </FxChip>
           ) : activeTabId === "mobile-trips" ? (
             <FxChip theme={ctx.theme} tone="info" icon="truck" dense>
-              Line-haul
+              {strings.header.lineHaul}
             </FxChip>
           ) : activeTabId === "mobile-tasks" ? (
             // Design ScrTasks (flow-tasks.jsx:493-496): a `scan` icon
@@ -4712,7 +4809,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           ) : activeTabId === "mobile-loader-today" ? (
             // F1: loader-home right chip — design ScrLoaderToday "Loader".
             <FxChip theme={ctx.theme} tone="info" icon="package" dense>
-              Loader
+              {strings.header.loader}
             </FxChip>
           ) : activeTabId === "mobile-rider-today" ? (
             // F1: rider-home right chip — design ScrRiderToday online state.
@@ -4723,7 +4820,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               icon={liveRiderToday.online ? "check" : "wifi-off"}
               dense
             >
-              {liveRiderToday.online ? "Online" : "Offline"}
+              {liveRiderToday.online ? strings.shell.online : strings.shell.offline}
             </FxChip>
             )
           ) : activeTabId === "mobile-supervisor-today" ? (
@@ -4807,15 +4904,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             onSyncNow={handleManualSync}
             driverShift={moreDriverShift}
             loaderSession={loaderSessionPanel}
-            onOpenIncident={() => {
-              setIncidentStopId(null);
-              setIncidentTypeId(null);
-              setIncidentPhoto(false);
-              setIncidentStatement("");
-              setIncidentReadbackError(null);
-              setIncidentVerifiedReadback(null);
-              setIncidentSheetOpen(true);
-            }}
+            onOpenIncident={() => openIncidentSheet(null)}
             onOpenDiagnostics={() => {
               // Route to the More-screen diagnostics surface. The
               // dedicated /mobile/diagnostics route is registered in
@@ -5030,18 +5119,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                     success: `Routing to ${tr.dest.name} hub`,
                   })
                 }
-                onReportIncident={() => {
-                  // B1 fix: open the real incident report sheet (was a
-                  // "(preview)" toast stub). The trip leg has no stop id,
-                  // so the report is filed as a standalone incident.
-                  setIncidentStopId(null);
-                  setIncidentTypeId(null);
-                  setIncidentPhoto(false);
-                  setIncidentStatement("");
-                  setIncidentReadbackError(null);
-                  setIncidentVerifiedReadback(null);
-                  setIncidentSheetOpen(true);
-                }}
+                onReportIncident={() => openIncidentSheet(null)}
                 onArrived={() => {
                   // F6 fix: "Arrived" is a real trip-lifecycle write —
                   // advance the trip to `arrived` via
@@ -6116,17 +6194,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   });
                 }}
                 onLiveNav={() => setActiveTabId("mobile-trip-nav")}
-                onReportIncident={() => {
-                  // B1 fix: open the real incident report sheet (was a
-                  // "(preview)" toast stub).
-                  setIncidentStopId(null);
-                  setIncidentTypeId(null);
-                  setIncidentPhoto(false);
-                  setIncidentStatement("");
-                  setIncidentReadbackError(null);
-                  setIncidentVerifiedReadback(null);
-                  setIncidentSheetOpen(true);
-                }}
+                onReportIncident={() => openIncidentSheet(null)}
                 onClose={() => setActiveTabId("mobile-trips")}
               />
             );
@@ -6643,6 +6711,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
             onRetryHandoverModes={() => { void handoverModeRows.refetch(); }}
             // Showcase stops carry only the mapped stopType.
             stopKind={liveStop.stopKind ?? liveStop.stopType}
+            contactlessSigning={contactlessSigning}
             failSheetOpen={podFailSheetOpen}
             onCloseFailSheet={() => setPodFailSheetOpen(false)}
             onExit={() => setActiveTabId("mobile-stop")}
@@ -6725,6 +6794,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           <MobileV2StopScreen
             theme={ctx.theme}
             locale={ctx.locale}
+            damageSeverities={damageHoldPolicy.severities}
             stop={liveStop}
             locationReadback={activeStopLocationReadback}
             terminalState={activeStopTerminalState}
@@ -7226,6 +7296,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
       <MobileV2IncidentSheet
         theme={ctx.theme}
         locale={ctx.locale}
+        timeZone={props.timeZone}
         visible={incidentSheetOpen}
         onClose={() => {
           setIncidentSheetOpen(false);
@@ -7245,8 +7316,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
         selectedTypeId={incidentTypeId}
         photoCaptured={incidentPhoto}
         statement={incidentStatement}
-        submitting={submitIncidentMutation.isPending}
-        latestIncident={incidentVerifiedReadback}
+        submitting={submitIncidentMutation.isPending || incidentReadbackPending}
+        latestIncident={visibleLatestIncident}
         readbackError={incidentReadbackError}
         onSelectType={setIncidentTypeId}
         onTogglePhoto={() => setIncidentPhoto((p) => !p)}
@@ -7256,6 +7327,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
           if (picked === undefined) return;
           setIncidentReadbackError(null);
           setIncidentVerifiedReadback(null);
+          setIncidentReadbackPending(true);
           void (async () => {
             try {
               const write = await submitIncidentMutation.mutateAsync({
@@ -7284,7 +7356,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                   incidentStatement,
                 )
               ) {
-                const message = "Incident saved, but latest confirmation did not match yet";
+                const message = strings.incident.readbackMismatch;
                 setIncidentVerifiedReadback(null);
                 setIncidentReadbackError(message);
                 setToast({
@@ -7298,8 +7370,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 id: `inc-${Date.now()}`,
                 message:
                   picked.severity === "high"
-                    ? "Incident filed - dispatcher paged"
-                    : "Incident report filed",
+                    ? strings.incident.filedHighToast
+                    : strings.incident.filedToast,
                 kind: picked.severity === "high" ? "danger" : "success",
               });
               setIncidentVerifiedReadback(isShowcase ? null : matchedReadback);
@@ -7308,7 +7380,7 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
               setIncidentStatement("");
               setIncidentStopId(null);
             } catch (err) {
-              const message = redactDisplayErrorText(err instanceof Error ? err.message : undefined, "Incident report failed");
+              const message = redactDisplayErrorText(err instanceof Error ? err.message : undefined, strings.incident.submitFailed);
               setIncidentVerifiedReadback(null);
               setIncidentReadbackError(message);
               setToast({
@@ -7316,6 +7388,8 @@ function PreviewBody(props: PreviewBodyProps = {}): React.ReactElement {
                 message,
                 kind: "danger",
               });
+            } finally {
+              setIncidentReadbackPending(false);
             }
           })();
         }}
@@ -7912,10 +7986,10 @@ export function MobileV2PreviewScreen(): React.ReactElement {
           <MobileV2ThemeProvider storage={storage}>
             {startAtLogin ? (
               <PreviewLoginGate>
-                <PreviewBody />
+                <PreviewBody timeZone={null} />
               </PreviewLoginGate>
             ) : (
-              <PreviewBody />
+              <PreviewBody timeZone={null} />
             )}
           </MobileV2ThemeProvider>
         </MobileV2RpcProvider>
@@ -7946,14 +8020,14 @@ export function MobileV2PreviewScreen(): React.ReactElement {
 //
 // Outbox drainer
 // --------------
-// `useMobileV2OutboxDrainer` is mounted at the shell root via the
-// internal `MobileV2OutboxDrainerMount` shim so queued mutations drain
-// on connectivity restore and on a low-frequency tick. The drainer is a
-// no-op when `outbox` is undefined.
+// `useMobileV2OutboxDrainer` is mounted at the shell root inside
+// `MobileV2NativeShellBody` so queued mutations drain on connectivity
+// restore and on a low-frequency tick while honoring mobile_sync_policy.
+// The drainer is a no-op when `outbox` is undefined.
 // ---------------------------------------------------------------------------
 
 export interface MobileV2NativeShellProps {
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   /** Live supabase client (created via createMobileClient). */
   readonly supabase: SupabaseLikeClient;
   /** App-level registered device id from the canonical Mobile shell. */
@@ -8015,13 +8089,6 @@ export type SupabaseLikeClient = NonNullable<
   React.ComponentProps<typeof MobileV2RpcProvider>["value"]["supabase"]
 >;
 
-function MobileV2OutboxDrainerMount(props: {
-  readonly outbox: MobileV2OutboxDrainBundle | undefined;
-}): null {
-  useMobileV2OutboxDrainer({ outbox: props.outbox });
-  return null;
-}
-
 /**
  * Production-shell body. Runs INSIDE the V2 providers so it can read the
  * live supabase client + outbox from the RPC context and feed
@@ -8034,7 +8101,7 @@ function MobileV2OutboxDrainerMount(props: {
  * supabase auth session.
  */
 function MobileV2NativeShellBody(props: {
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly outbox: MobileV2OutboxDrainBundle | undefined;
   readonly activeRole: MobileV2Role;
   readonly deviceId?: string | null;
@@ -8049,10 +8116,27 @@ function MobileV2NativeShellBody(props: {
   const deviceId = resolveMobileV2NativeShellDeviceId(props.deviceId, storedDeviceId);
   const [deviceRegistrationFailed, setDeviceRegistrationFailed] = React.useState(false);
   const deviceRegistrationAttemptedRef = React.useRef(false);
+  const [deviceRegistrationInFlight, setDeviceRegistrationInFlight] = React.useState(false);
+  const deviceRegistrationInFlightRef = React.useRef(false);
+  const syncedPushTokenRef = React.useRef<string | null>(null);
+  const failedPushTokenRef = React.useRef<string | null>(null);
+  const isMountedRef = React.useRef(true);
   const [activeDriverShift, setActiveDriverShift] = React.useState<MobileV2ActiveDriverShift | null>(null);
   const [shiftMutating, setShiftMutating] = React.useState(false);
   const [shiftErrorCode, setShiftErrorCode] = React.useState<MobileV2SessionMessageCode | null>(null);
   const shiftMutationInFlightRef = React.useRef(false);
+
+  React.useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  React.useEffect(() => {
+    syncedPushTokenRef.current = null;
+    failedPushTokenRef.current = null;
+  }, [rpcCtx.supabase]);
 
   React.useEffect(() => {
     let mounted = true;
@@ -8145,27 +8229,56 @@ function MobileV2NativeShellBody(props: {
     [networkState, queueCountQuery.data, syncing],
   );
 
-  React.useEffect(() => {
-    let mounted = true;
-    if (rpcCtx.supabase === null) return;
-    if (!connectivity.online) {
-      deviceRegistrationAttemptedRef.current = false;
-      return;
-    }
-    if (deviceId !== null) {
-      setDeviceRegistrationFailed(false);
-      return;
-    }
-    if (deviceRegistrationAttemptedRef.current) return;
-    deviceRegistrationAttemptedRef.current = true;
+  useMobileV2OutboxDrainer({ outbox, online: connectivity.online });
 
-    void (async () => {
-      const stored = normalizeMobileV2DeviceId(await storage.getItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY));
-      if (stored !== null) {
-        if (mounted) setStoredDeviceId(stored);
-        return;
+  const pushDeviceEligible = isMobilePushDeviceEligible({
+    platform: Platform.OS,
+    isDevice: Boolean(Device.isDevice),
+  });
+  const pushPolicyContext = rpcCtx.policyContext ?? ({} as Record<string, unknown>);
+  const mobilePushPolicyQuery = useQuery({
+    queryKey: ["mobile-v2", "native-shell", "mobile-push-policy", pushPolicyContext],
+    queryFn: () => {
+      if (rpcCtx.supabase === null) return null;
+      return resolvePolicyRow(rpcCtx.supabase, "resolve_mobile_push_policy", pushPolicyContext);
+    },
+    enabled: rpcCtx.supabase !== null && connectivity.online && pushDeviceEligible,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const mobilePushPolicy = React.useMemo(() => {
+    const row = mobilePushPolicyQuery.data;
+    const value =
+      row !== null && typeof row === "object" && !Array.isArray(row) && "value" in row
+        ? (row as { value?: unknown }).value
+        : null;
+    return normalizeMobilePushPolicy(value ?? null);
+  }, [mobilePushPolicyQuery.data]);
+  const expoPushToken = useMobilePushTokenLifecycle({
+    enabledSession: rpcCtx.supabase !== null,
+    online: connectivity.online,
+    policy: mobilePushPolicy,
+    platform: Platform.OS,
+    isDevice: Boolean(Device.isDevice),
+    constants: Constants,
+    onError: logDebugFailure,
+  });
+  const mobilePushPolicyRef = React.useRef(mobilePushPolicy);
+  mobilePushPolicyRef.current = mobilePushPolicy;
+  const expoPushTokenRef = React.useRef<string | null>(expoPushToken);
+  expoPushTokenRef.current = expoPushToken;
+
+  const registerNativeDevice = React.useCallback(
+    async (input: {
+      readonly pushToken: string | null;
+      readonly reason: "startup" | "push_token_sync";
+    }): Promise<string> => {
+      if (rpcCtx.supabase === null) {
+        throw new Error("Device registration requires a live session.");
       }
-
+      const existingId = normalizeMobileV2DeviceId(
+        await storage.getItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY),
+      );
       let installId = normalizeMobileV2DeviceId(
         await storage.getItem(MOBILE_V2_DEVICE_INSTALL_ID_STORAGE_KEY),
       );
@@ -8182,6 +8295,7 @@ function MobileV2NativeShellBody(props: {
         typeof (Constants as unknown as { deviceName?: unknown }).deviceName === "string"
           ? ((Constants as unknown as { deviceName: string }).deviceName.trim() || null)
           : null;
+      const normalizedPushToken = normalizePushToken(input.pushToken);
       const { data, error } = await (rpcCtx.supabase as unknown as {
         rpc: (
           name: string,
@@ -8192,6 +8306,7 @@ function MobileV2NativeShellBody(props: {
           deviceIdentifierSha256,
           platform: Platform.OS,
           deviceLabel,
+          pushToken: normalizedPushToken,
           appVersion: Constants.expoConfig?.version ?? null,
           osVersion: String(Platform.Version),
           expoSdk: Constants.expoConfig?.sdkVersion ?? null,
@@ -8213,20 +8328,130 @@ function MobileV2NativeShellBody(props: {
       if (nextDeviceId === null) {
         throw new Error("Device registration did not return a device id.");
       }
-      await storage.setItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY, nextDeviceId);
-      if (mounted) {
+      if (existingId !== nextDeviceId) {
+        await storage.setItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY, nextDeviceId);
+      }
+      if (normalizedPushToken !== null) {
+        syncedPushTokenRef.current = normalizedPushToken;
+        failedPushTokenRef.current = null;
+        const activePushPolicy = mobilePushPolicyRef.current;
+        if (activePushPolicy.emitLogEvents && outbox !== undefined) {
+          await outbox
+            .enqueue({
+              rpc: "ui_log_events_v1",
+              args: {
+                p_events: [
+                  buildMobilePushTokenSyncedEvent({
+                    platform: Platform.OS,
+                    deviceId: nextDeviceId,
+                    provider: activePushPolicy.provider,
+                    reason: input.reason,
+                  }),
+                ],
+                p_app: "mobile",
+              },
+            })
+            .catch((enqueueError: unknown) => {
+              logDebugFailure("failed to log push token sync", enqueueError);
+            });
+        }
+      }
+      return nextDeviceId;
+    },
+    [
+      outbox,
+      rpcCtx.attestRpc,
+      rpcCtx.supabase,
+      storage,
+    ],
+  );
+
+  React.useEffect(() => {
+    if (rpcCtx.supabase === null) return;
+    if (!connectivity.online) {
+      deviceRegistrationAttemptedRef.current = false;
+      failedPushTokenRef.current = null;
+      return;
+    }
+    if (deviceId !== null) {
+      setDeviceRegistrationFailed(false);
+      return;
+    }
+    if (deviceRegistrationInFlightRef.current) return;
+    if (deviceRegistrationAttemptedRef.current) return;
+    deviceRegistrationAttemptedRef.current = true;
+    deviceRegistrationInFlightRef.current = true;
+    setDeviceRegistrationInFlight(true);
+
+    void (async () => {
+      const stored = normalizeMobileV2DeviceId(await storage.getItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY));
+      if (stored !== null) {
+        if (isMountedRef.current) setStoredDeviceId(stored);
+        return;
+      }
+
+      const nextDeviceId = await registerNativeDevice({
+        pushToken: expoPushTokenRef.current,
+        reason: "startup",
+      });
+      if (isMountedRef.current) {
         setStoredDeviceId(nextDeviceId);
         setDeviceRegistrationFailed(false);
       }
-    })().catch(() => {
-      deviceRegistrationAttemptedRef.current = false;
-      if (mounted) setDeviceRegistrationFailed(true);
-    });
+    })()
+      .catch(() => {
+        deviceRegistrationAttemptedRef.current = false;
+        if (isMountedRef.current) setDeviceRegistrationFailed(true);
+      })
+      .finally(() => {
+        deviceRegistrationInFlightRef.current = false;
+        if (isMountedRef.current) setDeviceRegistrationInFlight(false);
+      });
+  }, [connectivity.online, deviceId, registerNativeDevice, rpcCtx.supabase, storage]);
 
-    return () => {
-      mounted = false;
-    };
-  }, [connectivity.online, deviceId, rpcCtx.attestRpc, rpcCtx.supabase, storage]);
+  React.useEffect(() => {
+    if (!connectivity.online) {
+      failedPushTokenRef.current = null;
+      return;
+    }
+    if (
+      !shouldSyncMobilePushToken({
+        ready: rpcCtx.supabase !== null,
+        online: connectivity.online,
+        deviceId,
+        pushToken: expoPushToken,
+        syncedPushToken: syncedPushTokenRef.current,
+        failedPushToken: failedPushTokenRef.current,
+        isPending: deviceRegistrationInFlight || deviceRegistrationInFlightRef.current,
+      })
+    ) {
+      return;
+    }
+    const tokenToSync = expoPushToken;
+    if (tokenToSync === null) return;
+    deviceRegistrationInFlightRef.current = true;
+    setDeviceRegistrationInFlight(true);
+
+    void registerNativeDevice({
+      pushToken: tokenToSync,
+      reason: "push_token_sync",
+    })
+      .catch((error: unknown) => {
+        failedPushTokenRef.current = tokenToSync;
+        logDebugFailure("failed to sync push token", error);
+      })
+      .finally(() => {
+        deviceRegistrationInFlightRef.current = false;
+        if (isMountedRef.current) setDeviceRegistrationInFlight(false);
+      });
+  }, [
+    connectivity.online,
+    deviceId,
+    deviceRegistrationInFlight,
+    expoPushToken,
+    registerNativeDevice,
+    rpcCtx.supabase,
+  ]);
 
   // Real sign-out: the shared FieldOps lifecycle clears this driver's local data, then ends the local session.
   const localStores = props.localStores;
@@ -8242,24 +8467,28 @@ function MobileV2NativeShellBody(props: {
   }, [localStores, queryClient, rpcCtx.supabase, storage]);
 
   // Real manual sync — drain the offline outbox through the live client.
-  const handleManualSync = React.useCallback(async (): Promise<void> => {
-    if (outbox === undefined || rpcCtx.supabase === null) return;
+  const handleManualSync = React.useCallback(async (): Promise<MobileV2OutboxDrainResult | undefined> => {
+    if (outbox === undefined || rpcCtx.supabase === null) return undefined;
     setSyncing(true);
     try {
       const result = await drainMobileV2Outbox({
         supabase: rpcCtx.supabase,
         outbox,
         force: true,
+        trigger: "manual",
         attestRpc: rpcCtx.attestRpc,
+        readSyncPolicy: rpcCtx.readSyncPolicy,
       });
+      if (result.skippedByPolicy === true) return result;
       await refreshMobileV2QueriesAfterOutboxDrain({ queryClient, result, force: true });
       if (result.succeeded > 0) setLastSyncMs(Date.now());
+      return result;
     } finally {
       setSyncing(false);
       void queueCountQuery.refetch();
       void outboxRowsQuery.refetch();
     }
-  }, [outbox, rpcCtx.supabase, rpcCtx.attestRpc, queryClient, queueCountQuery, outboxRowsQuery]);
+  }, [outbox, rpcCtx.supabase, rpcCtx.attestRpc, rpcCtx.readSyncPolicy, queryClient, queueCountQuery, outboxRowsQuery]);
 
   const handleStartDriverShift = React.useCallback((): void => {
     if (shiftMutationInFlightRef.current || activeDriverShift !== null) {
@@ -8477,6 +8706,18 @@ export function MobileV2NativeShell(
       fallbackResourceId: readMobileV2PolicyContextId(policyContext, "resource_id"),
     });
   }, [props.supabase, props.policyContext, queryClient, storage]);
+  // #990: share the mobile_sync_policy reader across both shells so V2
+  // reconnect drains and manual sync follow the tenant policy.
+  const readSyncPolicy = React.useCallback<MobileV2ReadSyncPolicy>(() => {
+    const supabase = props.supabase;
+    const policyContext = props.policyContext ?? ({} as Record<string, unknown>);
+    return queryClient.fetchQuery({
+      queryKey: ["mobile-v2", "native-shell", "mobile-sync-policy", policyContext],
+      queryFn: () => readMobileSyncPolicy(supabase, policyContext),
+      staleTime: MOBILE_SYNC_POLICY_STALE_TIME_MS,
+      retry: false,
+    });
+  }, [props.supabase, props.policyContext, queryClient]);
   const rpcContext = React.useMemo(
     () => ({
       supabase: props.supabase,
@@ -8484,9 +8725,10 @@ export function MobileV2NativeShell(
       policyContext: props.policyContext ?? ({} as Record<string, unknown>),
       outbox: observableOutbox,
       attestRpc,
+      readSyncPolicy,
       lookupCache: props.lookupCache,
     }),
-    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc, props.lookupCache],
+    [props.supabase, activeRole, props.policyContext, observableOutbox, attestRpc, readSyncPolicy, props.lookupCache],
   );
   return (
     <SafeAreaProvider style={{ backgroundColor: props.themeTokens?.color.pageBg }}>
@@ -8494,7 +8736,6 @@ export function MobileV2NativeShell(
         <MobileV2RpcProvider value={rpcContext}>
           <MobileV2ThemeProvider storage={storage} displayPolicy={props.displayPolicy}>
             <MobileV2NativeStatusBar selectedThemeMode={props.selectedThemeMode} appliedTheme={props.appliedTheme} />
-            <MobileV2OutboxDrainerMount outbox={observableOutbox} />
             <MobileV2NativeShellBody
               timeZone={props.timeZone}
               outbox={observableOutbox}

@@ -14,6 +14,7 @@ const sharedInputs = [
 const uiTestInputs = new Set([
   'docs/product/ux/wcag22-conformance.json', // Ui Jest conformance checks
   'docs/marketing/landing-v2/app.css', // Console V2 Vitest locale-direction checks
+  'tests/landing-e2e/conformance-report.ts', // Ui Jest conformance helper
 ]);
 
 function select(files, event = 'pull_request') {
@@ -23,6 +24,7 @@ function select(files, event = 'pull_request') {
     if (sharedInputs.some(pattern => pattern.test(file))) return state(true);
     // App and shared packages import types and code directly from Edge functions.
     if (/^(?:apps|supabase\/functions)\//.test(file)) return state(true);
+    else if (file === 'tests/fixtures/builders/webhook.js') continue;
     else if (file.startsWith('tests/speed-e2e/')) continue;
     else if (uiTestInputs.has(file) || /^tests\/unit\/app-[^/]+\.test\.tsx$/.test(file)
       || file.startsWith('tests/ui/') || file.startsWith('supabase/')) {

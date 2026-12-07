@@ -4,29 +4,16 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
+const esbuild = require("esbuild");
 const { loadEnv } = require("../utils/load-env");
 const { parseFlagArgs } = require("../utils/cli-args");
 const { readSharedUiTokenCss } = require("./landing-shared-tokens");
 
-let esbuild;
-try {
-  esbuild = require("esbuild");
-} catch {
-  // esbuild not installed; assets will be served unminified.
-}
-
-loadEnv();
-
 const DEV_ROBOTS = "noindex, nofollow";
 const DEV_ROBOTS_META = `<meta name="robots" content="${DEV_ROBOTS}">`;
 
-function minify(source, loader) {
-  if (!esbuild) return source;
-  try {
-    return esbuild.transformSync(source, { loader, minify: true }).code;
-  } catch {
-    return source;
-  }
+function minify(source, loader, sourcefile) {
+  return esbuild.transformSync(source, { loader, minify: true, sourcefile }).code;
 }
 
 function sha8(input) {
@@ -607,6 +594,8 @@ function build404Page({ cssFile, assetBasePath, siteUrl, isDev }) {
 }
 
 function main() {
+  loadEnv();
+
   const args = parseFlagArgs(process.argv.slice(2));
   const repoRoot = process.cwd();
   const outDir = path.resolve(repoRoot, String(args.out || "dist/landing"));
@@ -689,6 +678,9 @@ function main() {
   const appSource = readText(path.join(srcDir, "app.js"));
   const contentSource = readText(path.join(srcDir, "content.js")) +
     (isDev ? "\n" + readText(path.join(srcDir, "content.dev.js")) : "");
+  const cssOut = minify(cssSource, "css", "app.css");
+  const appOut = minify(appSource, "js", "app.js");
+  const contentOut = minify(contentSource, "js", "content.js");
   const landingCfg = extractLandingConfig(contentSource);
   const landingI18n = landingCfg.i18n || {};
   const leafletCssPath = path.join(repoRoot, "node_modules", "leaflet", "dist", "leaflet.css");
@@ -730,10 +722,6 @@ function main() {
       mapLocateZoom: Number.isFinite(mapLocateZoom) ? mapLocateZoom : 16,
       mapMaxZoom: Number.isFinite(mapMaxZoom) ? mapMaxZoom : 19,
     })};\n`;
-
-  const cssOut = minify(cssSource, "css");
-  const appOut = minify(appSource, "js");
-  const contentOut = minify(contentSource, "js");
 
   const cssFile = `app.${sha8(cssOut)}.css`;
   const appFile = `app.${sha8(appOut)}.js`;
@@ -893,11 +881,7 @@ function main() {
   writeFile(path.join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 
   console.log(`[landing] Built -> ${path.relative(repoRoot, outDir)}`);
-  if (esbuild) {
-    console.log("[landing] Assets minified with esbuild.");
-  } else {
-    console.log("[landing] Note: esbuild not found; assets are not minified. Run: npm install -D esbuild");
-  }
+  console.log("[landing] Assets minified with esbuild.");
   if (!siteUrl) {
     console.log("[landing] Note: LANDING_SITE_URL is unset; skipping sitemap.xml canonical URLs.");
   }
@@ -935,4 +919,8 @@ function main() {
   console.log(`  Total: ${(totalRaw / 1024).toFixed(1)} KB -> ${(totalOut / 1024).toFixed(1)} KB (${totalSaved}% saved)`);
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = { minify };

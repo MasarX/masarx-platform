@@ -609,7 +609,7 @@ export interface MobileV2RouteViewResult {
   }>;
 }
 
-export function createMobileV2RouteEta(locale: string = "en", timeZone?: string | null) {
+export function createMobileV2RouteEta(locale: string, timeZone: string | null) {
   const displayClock = createFieldOpsTimeFormatter(locale, timeZone);
   // The time-window group needs a numeric local hour independent of the display language.
   const localHourClock = displayClock.timeZone === null ? null : new Intl.DateTimeFormat("en", {

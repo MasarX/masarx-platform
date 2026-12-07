@@ -8,13 +8,13 @@ jest.mock('../../../scripts/utils/load-env.js', () => ({ loadEnv: jest.fn() }));
 const root = path.resolve(__dirname, '../../..');
 const read = (file) => readFileSync(path.join(root, file), 'utf8');
 
-function withHostedPlaywrightConfig(journeyEnv, verify) {
+function withHostedPlaywrightConfig(journeyEnv, verify, load = () => require('../../../playwright.fieldops.config.ts')) {
   const env = jest.replaceProperty(process, 'env', { ...journeyEnv, RUNNER_TEMP: tmpdir() });
   try {
     jest.doMock('@playwright/test', () => ({ defineConfig: (config) => config, devices: {} }));
     jest.doMock('node:path', () => ({ ...path, __esModule: true, default: path }));
     jest.isolateModules(() => {
-      verify(require('../../../playwright.fieldops.config.ts').default);
+      verify(load().default);
     });
   } finally {
     jest.dontMock('@playwright/test');
@@ -86,6 +86,35 @@ test('the signed-in workflow selects the disposable Portal sender spec', () => {
   expect(journey.env.SWEEP_PORTAL_JOURNEYS).toBe('1');
   expect(journey.run).toContain('node scripts/ci-hosted/portal-sender-fixture.cjs');
   expect(journey.run).toContain('test -c scripts/ci-hosted/preview-sweep.config.cjs');
+});
+
+test('the signed-in workflow runs tenant invitations using the shared backend, build and Chromium', () => {
+  const { jobs } = parse(read('.github/workflows/signed-in-browser.yml'));
+  const { steps, env } = jobs.fieldops;
+  const backend = steps.find(step => step.id === 'backend');
+  const invite = steps.find(step => step.id === 'tenant_invite');
+  const teardown = steps.find(step => step.run === 'node scripts/ci-hosted/disposable-backend.cjs stop');
+  expect(backend.env.DEPLOY_ENV).toBe('ci');
+  expect(invite.env.DEPLOY_ENV).toBe(backend.env.DEPLOY_ENV);
+  for (const dependency of ['backend', 'chromium', 'shipment_build']) {
+    expect(invite.if).toContain(`steps.${dependency}.outcome == 'success'`);
+  }
+  expect(invite.run).toContain('source "$RUNNER_TEMP/disposable-backend/connection.env"');
+  expect(invite.run).toContain('npm run test:e2e:tenant-invite 2>&1 |');
+  expect(steps.indexOf(invite)).toBeLessThan(steps.indexOf(teardown));
+  expect(steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'))
+    .some(step => JSON.stringify(step).includes('tenant_invite'))).toBe(false);
+
+  withHostedPlaywrightConfig({ ...env, ...invite.env, GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted' }, config => {
+    expect(config.use).toMatchObject({ baseURL: env.CI_INVITE_CALLBACK_ORIGIN, trace: 'off', screenshot: 'off', video: 'off' });
+    expect(config.projects.map(project => project.name)).toEqual(['console']);
+    expect(config.reporter).toBe('list');
+    const consoleServer = config.webServer.find(server => server.url === env.CI_INVITE_CALLBACK_ORIGIN);
+    expect(consoleServer).toMatchObject({
+      reuseExistingServer: false,
+      env: { CONSOLE_BASE_URL: env.CI_INVITE_CALLBACK_ORIGIN, DATABASE_URL: '', DATABASE_URL_DIRECT: '' },
+    });
+  }, () => require('../../../playwright.tenant-invite.config.ts'));
 });
 
 test('uploads masked Portal evidence and the checkpoint trace after a browser failure', () => {
