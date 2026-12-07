@@ -38,7 +38,19 @@ import {
   resolveLocaleCode,
   type FieldOpsStrings,
 } from "./i18n";
-import { isolateFieldOpsValue, shortFieldOpsId } from "./mobile-v2-ops-helpers";
+import {
+  formatMobileV2Number,
+  isolateFieldOpsValue,
+  shortFieldOpsId,
+} from "./mobile-v2-ops-helpers";
+import {
+  MOBILE_V2_INCIDENT_EVIDENCE_MAX_ITEMS,
+  formatMobileV2StopIncidentOptionLabel,
+  type MobileV2IncidentEvidenceArtifact,
+  type MobileV2IncidentPhotoCapture,
+  type MobileV2StopIncidentHistoryState,
+} from "./mobile-v2-incident-evidence";
+import { MobileV2StopIncidentHistorySection } from "./mobile-v2-stop-incident-history";
 
 export type {
   MobileV2IncidentNeed,
@@ -68,10 +80,19 @@ export interface MobileV2IncidentSheetProps {
   readonly photoCaptured: boolean;
   readonly statement: string;
   readonly onSelectType: (id: string) => void;
-  readonly onTogglePhoto: () => void;
+  readonly onTogglePhoto: (capture?: MobileV2IncidentPhotoCapture) => void | Promise<void>;
   readonly onStatementChange: (next: string) => void;
   readonly onSubmit: () => void;
   readonly submitting?: boolean;
+  readonly photoCaptureElement?: React.ReactNode;
+  readonly captureBusy?: boolean;
+  readonly captureError?: string | null;
+  readonly evidenceArtifacts?: ReadonlyArray<MobileV2IncidentEvidenceArtifact>;
+  readonly maxEvidenceItems?: number;
+  readonly onRemoveEvidence?: (artifactId: string) => void;
+  readonly stopTrackingCode?: string | null;
+  readonly stopIncidentHistory?: MobileV2StopIncidentHistoryState | null;
+  readonly onRefreshStopIncidents?: () => void;
   readonly latestIncident?: MobileV2IncidentReadback | null;
   readonly readbackError?: string | null;
   /** #600: the live type read's state; the picker shows loading or error-with-retry instead of a list. */
@@ -118,8 +139,13 @@ function incidentTypeLabel(
 ): string {
   const defaults: Readonly<Record<string, string>> = EN_STRINGS.incident.types;
   const localized: Readonly<Record<string, string>> = strings.incident.types;
-  return defaults[type.id] === type.label ? (localized[type.id] ?? type.label) : type.label;
+  if (defaults[type.id] === type.label) {
+    return localized[type.id] ?? type.label;
+  }
+  return formatMobileV2StopIncidentOptionLabel(type, strings);
 }
+
+
 
 function incidentNeedLabel(
   need: MobileV2IncidentNeed,
@@ -151,12 +177,19 @@ export function MobileV2IncidentSheet(
   const latestIncidentType = types.find((x) => x.id === props.latestIncident?.typeId);
   const reqPhoto = picked?.needs.includes("photo") ?? false;
   const reqStatement = picked?.needs.includes("statement") ?? false;
+  const evidenceArtifacts = props.evidenceArtifacts ?? [];
+  const maxEvidenceItems = props.maxEvidenceItems ?? MOBILE_V2_INCIDENT_EVIDENCE_MAX_ITEMS;
+  const hasPhoto = props.photoCaptured || evidenceArtifacts.length > 0;
   const ready = isMobileV2IncidentReady({
     types,
     selectedTypeId: props.selectedTypeId,
-    photoCaptured: props.photoCaptured,
+    photoCaptured: hasPhoto,
     statement: props.statement,
   });
+  const busy = props.submitting === true || props.captureBusy === true;
+  const subtitle = props.stopTrackingCode
+    ? copy.stopSubtitle.replace("{stop}", () => isolateFieldOpsValue(props.stopTrackingCode!))
+    : copy.subtitle;
   const latestIncident = props.latestIncident ?? null;
   const latestTypeLabel = latestIncident === null
     ? ""
@@ -183,7 +216,7 @@ export function MobileV2IncidentSheet(
       visible={props.visible}
       onClose={props.onClose}
       title={copy.title}
-      subtitle={copy.subtitle}
+      subtitle={subtitle}
       style={props.style}
       primary={
         picked !== undefined ? (
@@ -193,7 +226,7 @@ export function MobileV2IncidentSheet(
             full
             size="lg"
             icon="alert"
-            disabled={!ready || props.submitting === true}
+            disabled={!ready || busy}
             onPress={props.onSubmit}
             accessibilityLabel={copy.submitAccessibilityLabel}
           >
@@ -338,6 +371,17 @@ export function MobileV2IncidentSheet(
         </FxCard>
       ) : null}
 
+      {props.stopIncidentHistory !== null && props.stopIncidentHistory !== undefined ? (
+        <View style={{ marginTop: MOBILE_V2_SPACING["2xl"] }}>
+          <MobileV2StopIncidentHistorySection
+            theme={theme}
+            locale={props.locale}
+            history={props.stopIncidentHistory}
+            onRefresh={props.onRefreshStopIncidents}
+          />
+        </View>
+      ) : null}
+
       {latestIncident !== null ? (
         <FxCard
           theme={theme}
@@ -451,38 +495,98 @@ export function MobileV2IncidentSheet(
               >
                 {copy.photosHeading}
               </Text>
-              <Pressable
-                onPress={props.onTogglePhoto}
-                accessibilityRole="button"
-                accessibilityLabel={props.photoCaptured ? copy.photoRetakeAccessibilityLabel : copy.capturePhoto}
-                style={{
-                  paddingVertical: MOBILE_V2_SPACING["3xl"],
-                  paddingHorizontal: MOBILE_V2_SPACING.lg,
-                  backgroundColor: props.photoCaptured ? theme.successSoft : theme.surfaceAlt,
-                  borderColor: props.photoCaptured ? theme.success : theme.border,
-                  borderWidth: 1,
-                  borderRadius: MOBILE_V2_RADII.button,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  columnGap: MOBILE_V2_SPACING.md,
-                }}
-              >
-                <FxIcon
-                  name={props.photoCaptured ? "check" : "camera"}
-                  size={18}
-                  color={props.photoCaptured ? theme.success : theme.muted}
-                />
-                <Text
-                  style={{
-                    fontSize: MOBILE_V2_TYPE_SIZES.body,
-                    color: props.photoCaptured ? theme.success : theme.ink,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  }}
-                >
-                  {props.photoCaptured ? copy.photoCapturedRetake : copy.capturePhoto}
-                </Text>
-              </Pressable>
+              {props.photoCaptureElement !== undefined ? (
+                props.photoCaptureElement
+              ) : (
+                <>
+                  <Pressable
+                    onPress={() => {
+                      void props.onTogglePhoto();
+                    }}
+                    disabled={busy}
+                    accessibilityRole="button"
+                    accessibilityLabel={hasPhoto ? copy.photoRetakeAccessibilityLabel : copy.capturePhoto}
+                    style={{
+                      paddingVertical: MOBILE_V2_SPACING["3xl"],
+                      paddingHorizontal: MOBILE_V2_SPACING.lg,
+                      backgroundColor: hasPhoto ? theme.successSoft : theme.surfaceAlt,
+                      borderColor: hasPhoto ? theme.success : theme.border,
+                      borderWidth: 1,
+                      borderRadius: MOBILE_V2_RADII.button,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      columnGap: MOBILE_V2_SPACING.md,
+                    }}
+                  >
+                    <FxIcon
+                      name={hasPhoto ? "check" : "camera"}
+                      size={18}
+                      color={hasPhoto ? theme.success : theme.muted}
+                    />
+                    <Text
+                      style={{
+                        fontSize: MOBILE_V2_TYPE_SIZES.body,
+                        color: hasPhoto ? theme.success : theme.ink,
+                        fontFamily: MOBILE_V2_FONT_SANS,
+                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                        writingDirection: direction,
+                      }}
+                    >
+                      {hasPhoto ? copy.photoCapturedRetake : copy.capturePhoto}
+                    </Text>
+                  </Pressable>
+                  {props.captureError ? (
+                    <Text
+                      style={{
+                        fontSize: MOBILE_V2_TYPE_SIZES.caption,
+                        color: theme.danger,
+                        fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection: direction,
+                      }}
+                    >
+                      {props.captureError}
+                    </Text>
+                  ) : null}
+                </>
+              )}
+              {evidenceArtifacts.length > 0 ? (
+                <FxCol gap={MOBILE_V2_SPACING.sm}>
+                  <Text
+                    style={{
+                      fontSize: MOBILE_V2_TYPE_SIZES.caption,
+                      color: theme.muted,
+                      fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection: direction,
+                    }}
+                  >
+                    {copy.evidenceAttachedCount
+                      .replace("{count}", () => formatMobileV2Number(evidenceArtifacts.length, displayLocale))
+                      .replace("{max}", () => formatMobileV2Number(maxEvidenceItems, displayLocale))}
+                  </Text>
+                  <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
+                    {evidenceArtifacts.map((artifact, idx) => {
+                      const itemIndex = formatMobileV2Number(idx + 1, displayLocale);
+                      const itemLabel = copy.evidencePhotoItem.replace("{index}", () => itemIndex);
+                      return props.onRemoveEvidence !== undefined ? (
+                        <Pressable
+                          key={artifact.artifactId}
+                          onPress={() => props.onRemoveEvidence!(artifact.artifactId)}
+                          accessibilityRole="button"
+                          accessibilityLabel={copy.removePhotoLabel.replace("{index}", () => itemIndex)}
+                        >
+                          <FxChip theme={theme} tone="success" icon="check" dense>
+                            {itemLabel}
+                          </FxChip>
+                        </Pressable>
+                      ) : (
+                        <FxChip key={artifact.artifactId} theme={theme} tone="success" icon="check" dense>
+                          {itemLabel}
+                        </FxChip>
+                      );
+                    })}
+                  </FxRow>
+                </FxCol>
+              ) : null}
             </FxCol>
           ) : null}
           {reqStatement ? (
