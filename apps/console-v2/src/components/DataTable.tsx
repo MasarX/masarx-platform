@@ -33,6 +33,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -545,11 +546,18 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     setRows(rows0);
   }, [rows0]);
 
+  const lastColumnSchemaKeyRef = useRef(columnSchemaKey);
+  const latestColsRef = useRef(cols0);
+  useLayoutEffect(() => {
+    latestColsRef.current = cols0;
+  });
+
   useEffect(() => {
-    setColumns((prev) => reconcileColumnDefinitions(prev, cols0));
-    // Intentionally keyed by column identity only: renderers/labels resolve
+    // Reconcile only when column identity changes: renderers/labels resolve
     // through latestColumnByKey, while visibility/order live in table state.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (lastColumnSchemaKeyRef.current === columnSchemaKey) return;
+    lastColumnSchemaKeyRef.current = columnSchemaKey;
+    setColumns((prev) => reconcileColumnDefinitions(prev, latestColsRef.current));
   }, [columnSchemaKey]);
 
   // ---------- Refs ----------

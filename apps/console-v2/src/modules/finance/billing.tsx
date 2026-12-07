@@ -31,6 +31,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { KPICard } from '@/components/KPICard';
@@ -1139,33 +1140,46 @@ export function BillingModule() {
   // ─── Strict guards BEFORE any policy-dependent computation ─────────────
   // (All hooks above; non-hook logic + JSX below are now safe to assume
   // non-null policy values.)
+  const { isOpen: isDrawerOpen, open: openDrawer } = drawer;
+  const buildInvoiceDrawerOptions = useLatestCallback(invoiceDrawerOptions);
+  const openInvoiceDrawerStable = useLatestCallback(openInvoiceDrawer);
+  const invoiceDrawerContext = useMemo(
+    () => ({
+      decoratedInvoices,
+      allLines,
+      allEvents,
+      allUsage,
+      subscriptions,
+      agreements,
+      allTerms,
+      openInvoiceTab,
+    }),
+    [
+      decoratedInvoices,
+      allLines,
+      allEvents,
+      allUsage,
+      subscriptions,
+      agreements,
+      allTerms,
+      openInvoiceTab,
+    ],
+  );
+
   useEffect(() => {
-    if (!drawer.isOpen || !openInvoiceId) return;
-    const freshInvoice = decoratedInvoices.find((inv) => inv.id === openInvoiceId);
+    if (!isDrawerOpen || !openInvoiceId) return;
+    const freshInvoice = invoiceDrawerContext.decoratedInvoices.find((inv) => inv.id === openInvoiceId);
     if (!freshInvoice) return;
-    drawer.open(invoiceDrawerOptions(freshInvoice));
-  }, [
-    drawer.isOpen,
-    openInvoiceId,
-    decoratedInvoices,
-    allLines,
-    allEvents,
-    allUsage,
-    subscriptions,
-    agreements,
-    allTerms,
-    openInvoiceTab,
-  ]);
+    openDrawer(buildInvoiceDrawerOptions(freshInvoice));
+  }, [isDrawerOpen, openInvoiceId, invoiceDrawerContext, openDrawer, buildInvoiceDrawerOptions]);
 
   useEffect(() => {
     if (!pendingCreatedInvoiceId) return;
     const created = decoratedInvoices.find((inv) => inv.id === pendingCreatedInvoiceId);
     if (!created) return;
-    openInvoiceDrawer(created);
+    openInvoiceDrawerStable(created);
     setPendingCreatedInvoiceId(null);
-    // openInvoiceDrawer uses the backend-read invoice row as the post-create operator context.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingCreatedInvoiceId, decoratedInvoices, directoryById]);
+  }, [pendingCreatedInvoiceId, decoratedInvoices, openInvoiceDrawerStable]);
 
   if (!canRead) {
     return (
