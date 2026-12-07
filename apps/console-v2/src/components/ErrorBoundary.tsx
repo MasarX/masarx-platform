@@ -4,6 +4,8 @@
 // Production wiring forwards to telemetry via reportError() — single source of
 // truth, ensuring Sentry forwarding when VITE_SENTRY_DSN is set.
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { englishT, useT } from '@/lib/i18n';
+import { getConsoleCatalog, readConsoleLocale, translateCatalog } from '@/lib/i18n-catalog';
 import { reportError } from '@/lib/telemetry';
 
 interface Props {
@@ -15,6 +17,40 @@ interface Props {
 
 interface State {
   error: Error | null;
+}
+
+function ErrorBoundaryFallback({ error, onReset }: { error: Error; onReset: () => void }) {
+  const contextT = useT();
+  const t =
+    contextT === englishT
+      ? (path: string, fallback?: string) =>
+          translateCatalog(getConsoleCatalog(readConsoleLocale()), path, fallback)
+      : contextT;
+
+  return (
+    <div
+      role="alert"
+      className="state state--error"
+      style={{ padding: '24px', maxWidth: '480px', margin: '40px auto' }}
+    >
+      <h3 className="state__title">
+        {t('componentsRemaining.errorBoundary.title', 'Something went wrong')}
+      </h3>
+      <p className="state__hint">
+        {error.message ? (
+          <bdi>{error.message}</bdi>
+        ) : (
+          t(
+            'componentsRemaining.errorBoundary.fallbackMessage',
+            'An unexpected error occurred. The team has been notified.',
+          )
+        )}
+      </p>
+      <button type="button" className="btn btn--primary" onClick={onReset}>
+        {t('componentsRemaining.errorBoundary.tryAgain', 'Try again')}
+      </button>
+    </div>
+  );
 }
 
 export class ErrorBoundary extends Component<Props, State> {
@@ -36,17 +72,7 @@ export class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.error) {
       if (this.props.fallback) return this.props.fallback(this.state.error, this.reset);
-      return (
-        <div role="alert" className="state state--error" style={{ padding: '24px', maxWidth: '480px', margin: '40px auto' }}>
-          <h3 className="state__title">Something went wrong</h3>
-          <p className="state__hint">
-            {this.state.error.message || 'An unexpected error occurred. The team has been notified.'}
-          </p>
-          <button type="button" className="btn btn--primary" onClick={this.reset}>
-            Try again
-          </button>
-        </div>
-      );
+      return <ErrorBoundaryFallback error={this.state.error} onReset={this.reset} />;
     }
     return this.props.children;
   }
