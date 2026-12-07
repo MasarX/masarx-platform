@@ -17,6 +17,7 @@ import { CapabilityLock } from './CapabilityLock';
 import { ReferencePicker, type ReferenceSource } from './ReferencePicker';
 import type { ChipKind } from './Chip';
 import { getLookups } from '../lib/api';
+import { useT } from '../lib/i18n';
 import { useCapability } from '../lib/identity';
 
 export interface KvRow {
@@ -131,6 +132,7 @@ function KvRowView({
   onOpenLookup,
   onOpenReference,
 }: KvRowViewProps) {
+  const t = useT();
   const allowed = useCapability(row.capability ?? null);
   const editable = !!onEdit && row.editable !== false && (!row.capability || allowed);
 
@@ -175,7 +177,7 @@ function KvRowView({
       <span className="kvgrid__key mono">{row.label}</span>
       <span
         className={valClassName}
-        title={editable ? 'Click to edit' : undefined}
+        title={editable ? t('componentsRemaining.kvGrid.clickToEdit') : undefined}
         onClick={editable && !isEditingInline ? handleClick : undefined}
       >
         {valueNode}
