@@ -58,7 +58,7 @@ import { useDecisionLog, useResolveSettings, useResourceList } from '@/lib/queri
 import * as api from '@/lib/api';
 import { useDrawer } from '@/hooks/useOverlay';
 import { useCapability } from '@/lib/identity';
-import { useI18n } from '@/lib/i18n';
+import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
 import { CAP } from '@/lib/capabilities';
 import { getSupabaseClient } from '@/lib/supabase';
 import type { DecisionLogEntry } from '@/types/domain';
@@ -122,6 +122,13 @@ function buildCategoryOptions(): Array<{ value: string; label: string }> {
   }
 }
 
+function renderScopeLabel(scopeType: string | null | undefined, t: Translate): ReactNode {
+  if (!scopeType) return '—';
+  const key = `scopePill.type.${scopeType}`;
+  const translated = t(key);
+  return translated !== key ? translated : <bdi>{scopeType}</bdi>;
+}
+
 // W30 — extended drawer body that augments the canonical decision_log row
 // with directory-projected fields (age_seconds, scope_category,
 // winning_settings_id / winning_version) when the
@@ -130,31 +137,71 @@ function decisionDrawerBodyWithDirectory(
   d: DecisionRow,
   directoryRow: DecisionLogDirectoryRow | undefined,
   fmtRelative: (at: number) => string,
+  t: Translate,
 ): ReactNode {
   const ageSeconds = directoryRow?.age_seconds ?? null;
   const ageLabel = ageSeconds == null ? '—' : fmtRelative(Date.now() - ageSeconds * 1000);
+  const recorded = t('insightsDecisions.drawer.recorded');
+  const notAvailable = t('common.notAvailable');
+  const resolvedFrom = directoryRow?.resolved_from ?? d.resolved_from;
 
   return (
     <div data-testid="decisions-drawer-body">
-      <h4 className="eyebrow">Decision summary</h4>
+      <h4 className="eyebrow">{t('insightsDecisions.drawer.decisionSummary')}</h4>
       <div style={{ display: 'grid', gap: '6px', fontSize: '12px' }}>
-        <div>{`Decision: ${d.decision_point ?? 'Recorded'}`}</div>
-        <div>{`Outcome: ${d.decision_outcome ?? 'Recorded'}`}</div>
-        <div>{`Reason: ${d.decision_reason ?? 'Not available'}`}</div>
+        <div>
+          {fillNodes(t('insightsDecisions.drawer.decision'), {
+            value: d.decision_point ? <bdi>{String(d.decision_point)}</bdi> : recorded,
+          })}
+        </div>
+        <div>
+          {fillNodes(t('insightsDecisions.drawer.outcome'), {
+            value: d.decision_outcome ? <bdi>{String(d.decision_outcome)}</bdi> : recorded,
+          })}
+        </div>
+        <div>
+          {fillNodes(t('insightsDecisions.drawer.reason'), {
+            value: d.decision_reason ? <bdi>{String(d.decision_reason)}</bdi> : notAvailable,
+          })}
+        </div>
       </div>
       <h4 className="eyebrow" style={{ marginTop: '12px' }}>
-        Related activity
+        {t('insightsDecisions.drawer.relatedActivity')}
       </h4>
       <div style={{ display: 'grid', gap: '6px', fontSize: '12px' }}>
-        <div>{`Policy decision: ${d.settings_resolution_id ? 'Recorded' : 'Not available'}`}</div>
-        <div>{`Resolved from: ${directoryRow?.resolved_from ?? d.resolved_from ?? '—'}`}</div>
-        <div>{`Activity reference: ${d.correlation_id ? 'Recorded' : 'Not available'}`}</div>
+        <div>
+          {fill(t('insightsDecisions.drawer.policyDecision'), {
+            value: d.settings_resolution_id ? recorded : notAvailable,
+          })}
+        </div>
+        <div>
+          {fillNodes(t('insightsDecisions.drawer.resolvedFrom'), {
+            value: renderScopeLabel(resolvedFrom, t),
+          })}
+        </div>
+        <div>
+          {fill(t('insightsDecisions.drawer.activityReference'), {
+            value: d.correlation_id ? recorded : notAvailable,
+          })}
+        </div>
         {directoryRow ? (
           <>
-            <div>{`Scope category: ${directoryRow.scope_category ?? '—'}`}</div>
-            <div>{`Policy source: ${directoryRow.winning_settings_id ? 'Recorded' : 'Not available'}`}</div>
-            <div>{`Policy version: ${directoryRow.winning_version ? 'Recorded' : 'Not available'}`}</div>
-            <div>{`Age: ${ageLabel}`}</div>
+            <div>
+              {fillNodes(t('insightsDecisions.drawer.scopeCategory'), {
+                value: directoryRow.scope_category ? <bdi>{directoryRow.scope_category}</bdi> : '—',
+              })}
+            </div>
+            <div>
+              {fill(t('insightsDecisions.drawer.policySource'), {
+                value: directoryRow.winning_settings_id ? recorded : notAvailable,
+              })}
+            </div>
+            <div>
+              {fill(t('insightsDecisions.drawer.policyVersion'), {
+                value: directoryRow.winning_version ? recorded : notAvailable,
+              })}
+            </div>
+            <div>{fill(t('insightsDecisions.drawer.age'), { value: ageLabel })}</div>
           </>
         ) : null}
       </div>
@@ -164,7 +211,7 @@ function decisionDrawerBodyWithDirectory(
 
 export function DecisionsModule() {
   const navigate = useNavigate();
-  const { fmtRelative } = useI18n();
+  const { t, fmtNumber, fmtRelative, tCount } = useI18n();
   const drawer = useDrawer();
   const search = useInsightsSearch();
   const updateSearch = useUpdateSearch();
@@ -330,12 +377,12 @@ export function DecisionsModule() {
     (d: DecisionRow) => {
       const directoryRow = directoryById.get(String(d.id));
       drawer.open({
-        title: `Decision · ${d.id}`,
+        title: fillNodes(t('insightsDecisions.drawer.title'), { id: <bdi>{d.id}</bdi> }),
         size: 'lg',
-        body: decisionDrawerBodyWithDirectory(d, directoryRow, fmtRelative),
+        body: decisionDrawerBodyWithDirectory(d, directoryRow, fmtRelative, t),
       });
     },
-    [drawer, directoryById, fmtRelative],
+    [drawer, directoryById, fmtRelative, t],
   );
 
   const onCategoryChange = (next: string) => {
@@ -354,28 +401,52 @@ export function DecisionsModule() {
   const columns = useMemo<Array<DataTableColumn<DecisionRow>>>(
     () => [
       // canonical column on public.decision_log
-      { key: 'timestamp', label: 'When', format: 'datetime', sortable: true },
+      { key: 'timestamp', label: t('insightsDecisions.columns.when'), format: 'datetime', sortable: true },
       {
         key: 'decision_category',
-        label: 'Category',
+        label: t('insightsDecisions.columns.category'),
         lookup: 'decision_category',
         sortable: true,
         filterable: true,
       },
-      { key: 'resource_type', label: 'Resource', sortable: true, filterable: true },
-      { key: 'resource_id', label: 'ID', mono: true, sortable: true, filterable: true },
+      {
+        key: 'resource_type',
+        label: t('insightsDecisions.columns.resource'),
+        sortable: true,
+        filterable: true,
+        render: (raw) => (raw ? <bdi>{String(raw)}</bdi> : '—'),
+      },
+      {
+        key: 'resource_id',
+        label: t('insightsDecisions.columns.id'),
+        mono: true,
+        sortable: true,
+        filterable: true,
+        render: (raw) => (raw ? <bdi>{String(raw)}</bdi> : '—'),
+      },
       // projected from settings_resolution_log.winning_scope_type (see DecisionRow note)
-      { key: 'resolved_from', label: 'Scope', sortable: true, filterable: true },
-      { key: 'settings_resolution_id', label: 'Resolution', mono: true },
+      {
+        key: 'resolved_from',
+        label: t('insightsDecisions.columns.scope'),
+        sortable: true,
+        filterable: true,
+        render: (raw) => renderScopeLabel(raw == null ? null : String(raw), t),
+      },
+      {
+        key: 'settings_resolution_id',
+        label: t('insightsDecisions.columns.resolution'),
+        mono: true,
+        render: (raw) => (raw ? <bdi>{String(raw)}</bdi> : '—'),
+      },
     ],
-    [],
+    [t],
   );
 
   const rowActions = useMemo<Array<DataTableAction<DecisionRow>>>(
     () => [
-      { label: 'Open trail', icon: 'eye', onClick: openDrawer },
+      { label: t('insightsDecisions.actions.openTrail'), icon: 'eye', onClick: openDrawer },
       {
-        label: 'Open activity history',
+        label: t('insightsDecisions.actions.openActivityHistory'),
         icon: 'trace_tree',
         onClick: (row) => {
           const cor = row.correlation_id;
@@ -385,9 +456,13 @@ export function DecisionsModule() {
           });
         },
       },
-      { label: 'Open scope ladder', icon: 'layers', onClick: () => navigate({ to: '/platform/config' }) },
+      {
+        label: t('insightsDecisions.actions.openScopeLadder'),
+        icon: 'layers',
+        onClick: () => navigate({ to: '/platform/config' }),
+      },
     ],
-    [navigate, openDrawer],
+    [navigate, openDrawer, t],
   );
 
   // W33 — stream-mode reflection for the page-header pill (re-read on every
@@ -399,16 +474,13 @@ export function DecisionsModule() {
   if (!canRead) {
     return (
       <div className="page">
-        <PageHeader
-          moduleKey="decisionLog"
-          eyebrow="Insights"
-          titleAccent="Decision"
-          titlePlain="log"
-        />
+        <PageHeader moduleKey="decisionLog" />
         <StateView
           kind="denied"
           capability={CAP.OBSERVABILITY_READ}
-          hint="You do not have permission to view the decision log (observability.read)."
+          hint={fillNodes(t('insightsDecisions.states.deniedHint'), {
+            capability: <bdi>{CAP.OBSERVABILITY_READ}</bdi>,
+          })}
         />
       </div>
     );
@@ -418,13 +490,10 @@ export function DecisionsModule() {
     <div className="page">
       <PageHeader
         moduleKey="decisionLog"
-        eyebrow="Insights"
-        titleAccent="Decision"
-        titlePlain="log"
         pills={[
           <Chip
             key="src"
-            label="Decision log"
+            label={t('insightsDecisions.pills.source')}
             kind="neutral"
             size="xs"
             className="mono"
@@ -436,12 +505,16 @@ export function DecisionsModule() {
           directoryStats.total > 0 ? (
             <Chip
               key="directory"
-              label={`${directoryStats.withCorrelation}/${directoryStats.total} linked · ${directoryStats.withResolution} resolved`}
+              label={fill(t('insightsDecisions.pills.directorySummary'), {
+                linked: fmtNumber(directoryStats.withCorrelation),
+                total: fmtNumber(directoryStats.total),
+                resolved: fmtNumber(directoryStats.withResolution),
+              })}
               kind="info"
               size="xs"
               className="mono"
               data-testid="decision-directory-pill"
-              title="Counts of decisions linked to activity references and setting resolutions."
+              title={t('insightsDecisions.pills.directorySummaryTitle')}
             />
           ) : null,
           // W33 — stream-mode pill (PREVIEW vs LIVE) so operators can tell at
@@ -451,34 +524,40 @@ export function DecisionsModule() {
           realtimeMode ? (
             <Chip
               key="stream-mode"
-              label="Live event stream"
+              label={t('insightsDecisions.pills.liveStream')}
               kind="good"
               size="xs"
               className="mono"
-              title="Decision activity updates are connected to the live event stream."
+              title={t('insightsDecisions.pills.liveStreamTitle')}
               data-testid="decisions-stream-mode"
             />
           ) : (
             <Chip
               key="stream-mode"
-              label="Preview event stream"
+              label={t('insightsDecisions.pills.previewStream')}
               kind="info"
               size="xs"
               className="mono"
-              title="Decision activity updates are shown in preview mode until live events are enabled."
+              title={t('insightsDecisions.pills.previewStreamTitle')}
               data-testid="decisions-stream-mode"
             />
           ),
           liveOn ? (
             <Chip
               key="live"
-              label={`live · ${liveCount} new`}
+              label={tCount('insightsDecisions.pills.liveNew', liveCount)}
               kind="good"
               size="xs"
               className="mono"
             />
           ) : (
-            <Chip key="live" label="live · off" kind="neutral" size="xs" className="mono" />
+            <Chip
+              key="live"
+              label={t('insightsDecisions.pills.liveOff')}
+              kind="neutral"
+              size="xs"
+              className="mono"
+            />
           ),
         ]}
         actions={[]}
@@ -487,14 +566,14 @@ export function DecisionsModule() {
       <div className="view-bar">
         <div className="view-bar__group">
           <label className="eyebrow" htmlFor="decisions-category">
-            Category
+            {t('insightsDecisions.filters.category')}
           </label>
           <select
             id="decisions-category"
             value={category}
             onChange={(e) => onCategoryChange(e.target.value)}
           >
-            <option value="">— all categories —</option>
+            <option value="">{t('insightsDecisions.filters.allCategories')}</option>
             {categoryOptions.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
@@ -502,25 +581,33 @@ export function DecisionsModule() {
             ))}
           </select>
         </div>
-        <RangeChips value={range} onChange={onRangeChange} />
-        <ScopeChips value={scope} onChange={onScopeChange} />
+        <RangeChips
+          value={range}
+          onChange={onRangeChange}
+          label={t('insightsDecisions.filters.timeRange')}
+        />
+        <ScopeChips
+          value={scope}
+          onChange={onScopeChange}
+          label={t('insightsDecisions.filters.scope')}
+        />
         <div className="view-bar__spacer" />
         <button
           type="button"
           className="btn btn--sm btn--ghost"
           aria-pressed={liveOn}
           onClick={() => setLiveOn((v) => !v)}
-          title="Subscribe to decision activity updates"
+          title={t('insightsDecisions.liveToggle.title')}
           data-testid="decisions-live-toggle"
         >
-          {liveOn ? 'Pause live updates' : 'Start live updates'}
+          {liveOn ? t('insightsDecisions.liveToggle.pause') : t('insightsDecisions.liveToggle.start')}
         </button>
       </div>
 
       {isError ? (
-        <StateView kind="error" hint="Could not load decision activity." />
+        <StateView kind="error" hint={t('insightsDecisions.states.errorHint')} />
       ) : isLoading || !data ? (
-        <StateView kind="loading" hint="Loading decision log…" />
+        <StateView kind="loading" hint={t('insightsDecisions.states.loadingHint')} />
       ) : (
         <DataTable<DecisionRow>
           columns={columns}

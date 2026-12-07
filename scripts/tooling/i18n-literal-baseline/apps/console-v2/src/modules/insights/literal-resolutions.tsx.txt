@@ -1,1 +1,0 @@
-apps/console-v2/src/modules/insights/resolutions.tsx 16
