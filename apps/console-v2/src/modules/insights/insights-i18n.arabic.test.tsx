@@ -196,7 +196,8 @@ describe('AuditModule EN/AR rendering (#302)', () => {
     const enView = renderWithProviders(<AuditModule />, { locale: 'en', capabilities: ['all'] });
     expect(await screen.findByText('Audit activity · governed access')).toBeInTheDocument();
     expect(screen.getByText('window · 24h')).toBeInTheDocument();
-    const enHeaders = ['When', 'Schema', 'Table', 'Op', 'PK', 'Actor', 'Activity reference'];
+    expect(await screen.findByText('When')).toBeInTheDocument();
+    const enHeaders = ['Schema', 'Table', 'Op', 'PK', 'Actor', 'Activity reference'];
     for (const header of enHeaders) {
       expect(screen.getByText(header)).toBeInTheDocument();
     }
@@ -206,7 +207,8 @@ describe('AuditModule EN/AR rendering (#302)', () => {
 
     expect(await screen.findByText('نشاط التدقيق · وصول خاضع للحوكمة')).toBeInTheDocument();
     expect(screen.getByText('النافذة · 24 س')).toBeInTheDocument();
-    const arHeaders = ['الوقت', 'المخطط', 'الجدول', 'العملية', 'المفتاح الأساسي', 'المنفّذ', 'مرجع النشاط'];
+    expect(await screen.findByText('الوقت')).toBeInTheDocument();
+    const arHeaders = ['المخطط', 'الجدول', 'العملية', 'المفتاح الأساسي', 'المنفّذ', 'مرجع النشاط'];
     for (const header of arHeaders) {
       expect(screen.getByText(header)).toBeInTheDocument();
     }
