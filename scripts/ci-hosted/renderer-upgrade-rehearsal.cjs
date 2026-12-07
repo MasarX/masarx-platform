@@ -72,6 +72,18 @@ Deno.serve(async request => {
 });
 `;
 
+function findPgNetRetirement(files) {
+  const migrations = files.filter(file => file.endsWith('.sql')).sort();
+  const matches = migrations.filter(file => file.endsWith('_retire_pg_net_extension_v1.sql'));
+  assert(matches.length <= 1, 'Multiple pg_net retirement migrations');
+  if (matches.length === 0) return undefined;
+
+  const [migration] = matches;
+  const index = migrations.indexOf(migration);
+  assert(index > 0, 'pg_net retirement migration has no predecessor');
+  return { migration, previousVersion: migrationInventory(migrations)[index - 1] };
+}
+
 async function waitFor(check, message, timeout = 30_000) {
   const deadline = Date.now() + timeout;
   do {
@@ -117,16 +129,16 @@ async function seedLabels(db, kind) {
   return { kind, org, labelJob, requestId: receipt.request_id, edgeJobId: receipt.edge_job_id ?? null };
 }
 
-async function observe(db, work) {
+async function observe(db, work, retiredReceipt) {
   const [[effect], [receipt], [queue]] = await Promise.all([
     db.query(`SELECT count(*)::int AS count, coalesce(array_agg(name ORDER BY at), '{}') AS paths,
       coalesce(array_agg(at ORDER BY at), '{}') AS times FROM rehearsal.storage_writes
       WHERE ($1 = 'render' AND name = $2 || '/labels/' || $3 || '.pdf')
          OR ($1 = 'print' AND starts_with(name, $2 || '/bundles/'))`,
     [work.kind, work.org, work.labelJob ?? null]).then(result => result.rows),
-    db.query(`SELECT result->>'completed' = 'true' AS completed, (result->>'status')::int AS status,
+    retiredReceipt ? [retiredReceipt] : db.query(`SELECT result->>'completed' = 'true' AS completed, (result->>'status')::int AS status,
       result#>>'{body,status}' AS outcome FROM public.check_async_response($1) AS result`, [work.requestId]).then(result => result.rows),
-    work.edgeJobId
+    retiredReceipt ? [{ queued: false }] : work.edgeJobId
       ? db.query(`SELECT status, retry_count AS retries, scheduled_at::text AS scheduled, scheduled_at <= now() AS due,
           edge_lease_token IS NOT NULL AS leased FROM public.outbound_calls WHERE id = $1 AND renderer_request_id = $2`,
       [work.edgeJobId, work.requestId]).then(result => result.rows)
@@ -174,9 +186,11 @@ async function rehearse(report, persist, scratch) {
   let status;
   let active;
   let watermark;
+  let pgNetRetirement;
   let inProgress;
   const receipts = [];
   const artifactDigests = new Map();
+  const retiredReceipts = new Map();
   const prepared = {};
   const chosen = {};
   const api = 'http://127.0.0.1:' + runtimePort;
@@ -229,7 +243,7 @@ async function rehearse(report, persist, scratch) {
   };
   const checkpoint = async (name, completed = []) => {
     const evidence = { name, time: new Date().toISOString(), bundles: active, migrations: watermark,
-      receipts: await Promise.all(receipts.map(work => observe(db, work))) };
+      receipts: await Promise.all(receipts.map(work => observe(db, work, retiredReceipts.get(work.requestId)))) };
     (inProgress.timeline ??= []).push(evidence);
     persist();
     for (const work of evidence.receipts) {
@@ -299,6 +313,7 @@ async function rehearse(report, persist, scratch) {
         await git(['worktree', 'add', '--detach', source, sha]);
         await runQuiet(process.execPath, [path.join(source, 'scripts/edge/sync-shared.js')]);
       }
+      pgNetRetirement = findPgNetRetirement(fs.readdirSync(path.join(chosen[main], 'supabase/migrations')));
       inProgress.operation = 'pinned_tools_and_images';
       report.cliSha256 = await installHostedCli(runQuiet, vars, scratch, bin);
       const checked = (command, args, env, timeout) => runQuiet(command, args, env, timeout);
@@ -395,7 +410,7 @@ async function rehearse(report, persist, scratch) {
       await dispatch(leased, 'job_not_claimable');
 
       inProgress.operation = 'replay_remaining_migrations';
-      await migrate(chosen[main]);
+      await migrate(chosen[main], pgNetRetirement?.previousVersion);
       assert((await db.query("SELECT to_regprocedure('public.hold_renderer_upgrade_job_v1()') IS NULL AS released")).rows[0].released,
         'The release migration did not remove the hold');
       await dispatch(leased, 'job_spec_invalid');
@@ -413,7 +428,31 @@ async function rehearse(report, persist, scratch) {
       await waitFor(async () => (await Promise.all(legacy.map(work => observe(db, work)))).every(work => work.receipt.completed),
         'Original tagged pg_net receipts did not settle');
       legacy.forEach(work => { work.phase = 'complete'; });
-      await checkpoint('tagged_pg_net_receipts_settled', legacy.map(work => work.requestId));
+      const legacyIds = legacy.map(work => work.requestId);
+      const settled = await checkpoint('tagged_pg_net_receipts_settled', legacyIds);
+      if (pgNetRetirement) {
+        // Age only the synthetic receipts. The ordinary purge then makes the retirement safe.
+        const { rows: [fresh] } = await db.query("SELECT public.purge_log_retention_v1()->'net._http_response' AS result");
+        assert.equal(fresh.result?.deleted, 0, 'The retention job removed a fresh legacy result');
+        assert.deepEqual(fresh.result?.errors, [], 'Legacy response retention failed');
+        const { rowCount } = await db.query(`UPDATE net._http_response
+          SET created = now() - interval '2 days' WHERE id = ANY($1::bigint[])`, [legacyIds]);
+        assert.equal(rowCount, legacyIds.length, 'Expected each settled legacy result to remain until expiry');
+        const { rows: [purge] } = await db.query("SELECT public.purge_log_retention_v1()->'net._http_response' AS result");
+        assert.equal(purge.result?.deleted, legacyIds.length, 'Expected the retention job to purge the expired legacy results');
+        assert.deepEqual(purge.result?.errors, [], 'Legacy response retention failed');
+        inProgress.pgNetRetirement = {
+          ...pgNetRetirement, freshDeleted: fresh.result.deleted, expiredDeleted: purge.result.deleted,
+        };
+        for (const work of settled.filter(work => legacyIds.includes(work.requestId))) {
+          retiredReceipts.set(work.requestId, work.receipt);
+        }
+        await migrate(chosen[main]);
+        const { rows: [retired] } = await db.query(`SELECT to_regnamespace('net') IS NULL
+          AND NOT EXISTS (SELECT FROM pg_extension WHERE extname = 'pg_net') AS absent`);
+        assert(retired.absent, 'Legacy transport still exists after retirement');
+        await checkpoint('pg_net_retired', legacyIds);
+      }
       await use(workers.map(() => main));
       await due(leased);
       await dispatch(leased);
@@ -489,4 +528,8 @@ async function main() {
   }
 }
 
-main().catch(() => { console.error('Rehearsal could not initialize evidence on a disposable runner'); process.exitCode = 1; });
+if (require.main === module) {
+  main().catch(() => { console.error('Rehearsal could not initialize evidence on a disposable runner'); process.exitCode = 1; });
+}
+
+module.exports = { findPgNetRetirement };

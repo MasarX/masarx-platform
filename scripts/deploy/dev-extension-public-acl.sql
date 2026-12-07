@@ -1,4 +1,5 @@
 -- PUBLIC ACL entries distinguish provider grants from project grants without exposing local role names.
+-- Keep retired targets in the inventory so the validator can require explicit evidence of absence.
 WITH targets (relation_name) AS (
   VALUES ('net._http_response'), ('net.http_request_queue'),
     ('net.http_request_queue_id_seq'), ('cron.job_run_details')

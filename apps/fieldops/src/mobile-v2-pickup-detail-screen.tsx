@@ -15,7 +15,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle } from "react-native-svg";
 
 import { FxIcon } from "./mobile-v2-icon";
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import {
   MOBILE_V2_PICKUP_DEFAULT_FAILURE_REASONS,
   getMobileV2PickupFailureReasonLabel,
@@ -150,16 +150,13 @@ export function MobileV2PickupDetailScreen(
               {/* Single LTR-pinned fraction run so Arabic RTL keeps
                   picked/expected order instead of mirroring a split flex row
                   into `/expected picked` (#1960). */}
-              <Text
-                // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-                dir="ltr"
+              <FxLtrText
                 style={{
                   fontSize: 36,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   fontFamily: MOBILE_V2_FONT_MONO,
                   color: theme.onChrome,
                   letterSpacing: 0,
-                  writingDirection: "ltr",
                   alignSelf: "flex-start",
                 }}
               >
@@ -172,7 +169,7 @@ export function MobileV2PickupDetailScreen(
                 >
                   /{formatMobileV2Number(pickup.expectedQty, props.locale)}
                 </Text>
-              </Text>
+              </FxLtrText>
               <Text
                 style={{
                   fontSize: 12,

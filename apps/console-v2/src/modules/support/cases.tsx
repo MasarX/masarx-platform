@@ -93,7 +93,7 @@ function lookupRow(category: string, value: unknown): SupportLookupRow | null {
 /** Render the canonical chip for a (category, value) pair. If the row is
  *  missing from `lookups[category]`, render a danger-toned "missing" chip
  *  so the gap is loud (no `?? 'neutral'` silent default). */
-function MissingChip({ category, value }: { category: string; value: string }): JSX.Element {
+function MissingChip({ category, value }: { category: string; value: string }): ReactNode {
   const { t } = useI18n();
   const label = `${category.replace(/[_-]+/g, ' ')} ${value}`.replace(/\b\w/g, (m) => m.toUpperCase());
   return <Chip label={fill(t('supportCases.missingChip.labelOptionMissing'), { label: String(label) })} kind="danger" size="xs" />;

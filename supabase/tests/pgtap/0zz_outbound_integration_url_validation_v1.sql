@@ -278,7 +278,7 @@ CROSS JOIN LATERAL (VALUES
 UPDATE public.outbound_calls SET scheduled_at = now() + interval '100 years'
 WHERE id NOT IN (SELECT bad_batch_job FROM outbound_validation_ids UNION ALL SELECT good_batch_job FROM outbound_validation_ids)
   AND status IN ('pending', 'pending_edge', 'failed') AND scheduled_at <= now();
-CREATE TEMP TABLE outbound_validation_net_baseline AS SELECT count(*) AS total FROM net.http_request_queue;
+CREATE TEMP TABLE outbound_validation_queue_baseline AS SELECT count(*) AS total FROM public.outbound_calls;
 
 SELECT set_config('app.force_worker', 'outbound_worker', true);
 CREATE TEMP TABLE outbound_validation_worker_result AS SELECT public.run_outbound_worker() AS result;
@@ -299,8 +299,9 @@ SELECT ok(
   AND EXISTS (SELECT FROM outbound_validation_batch_claim l
     WHERE public.get_claimed_edge_job_call_spec_v1(l.job_id, l.lease_token)->>'url'
           = (SELECT url FROM public.outbound_calls WHERE id = ids.good_batch_job))
-  AND (SELECT count(*) FROM net.http_request_queue) = (SELECT total FROM outbound_validation_net_baseline),
-  'only the valid job has a lease and neither worker job creates a pg_net row')
+  AND (SELECT count(*) FROM public.outbound_calls) = (SELECT total FROM outbound_validation_queue_baseline)
+  AND to_regnamespace('net') IS NULL,
+  'only the valid job has a lease and neither worker job adds a request')
 FROM outbound_validation_ids ids;
 UPDATE public.outbound_calls o SET scheduled_at = now()
 FROM outbound_validation_ids ids WHERE o.id = ids.bad_inline_job;
