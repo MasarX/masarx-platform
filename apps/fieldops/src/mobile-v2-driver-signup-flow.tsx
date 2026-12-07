@@ -1,5 +1,6 @@
 import * as React from "react";
-import { ActivityIndicator, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, ScrollView, Text as NativeText, View } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import { StatusText } from "./mobile-status-announcement";
 import { redactDisplayErrorText } from "./mobile-display-error";
@@ -8,6 +9,7 @@ import {
   formatMobileV2DriverApplicationStatusCopy,
   readMobileV2DriverApplicationStatus,
   submitMobileV2DriverSignup,
+  type MobileV2DriverApplicationFollowUp,
   type MobileV2DriverApplicationStatus,
   type MobileV2DriverSignupResult,
 } from "./mobile-v2-driver-signup";
@@ -16,9 +18,16 @@ import {
   type MobileV2SignupRoleOption,
   type MobileV2SignupStep,
 } from "./mobile-v2-signup-screen";
-import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
-import { formatFieldOpsList, getStrings, resolveLocaleCode } from "./i18n";
+import {
+  formatFieldOpsList,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  type FieldOpsStrings,
+} from "./i18n";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -26,6 +35,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2DriverSignupFlowProps = {
   readonly theme: MobileV2Theme;
@@ -41,6 +52,31 @@ export type MobileV2DriverSignupFlowProps = {
 function formatError(error: unknown): string {
   const message = error instanceof Error ? error.message.trim() : "";
   return redactDisplayErrorText(message || undefined, "driver_signup_failed");
+}
+
+function resolveApplicationStatusLabel(
+  status: string,
+  copy: FieldOpsStrings["driverSignupFlow"],
+): string {
+  if (status === "pending") return copy.statusPending;
+  if (status === "approved") return copy.statusApproved;
+  if (status === "rejected") return copy.statusRejected;
+  return status;
+}
+
+function resolveApplicationFollowUpTitle(
+  status: MobileV2DriverApplicationStatus | null,
+  followUp: MobileV2DriverApplicationFollowUp,
+  copy: FieldOpsStrings["driverSignupFlow"],
+): string {
+  if (status?.status === "rejected") return copy.followUpRejected;
+  if (status?.applicationState === "additional_documents_requested") {
+    return copy.followUpDocumentsRequested;
+  }
+  if (status && status.status !== "approved" && status.reviewReason) {
+    return copy.followUpReviewerNote;
+  }
+  return followUp.title;
 }
 
 export function MobileV2DriverSignupFlow(
@@ -64,7 +100,13 @@ export function MobileV2DriverSignupFlow(
   const [applicationStatus, setApplicationStatus] =
     React.useState<MobileV2DriverApplicationStatus | null>(null);
   const applicationFollowUp = buildMobileV2DriverApplicationFollowUp(applicationStatus);
-  const strings = getStrings(resolveLocaleCode(props.locale));
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const strings = getStrings(locale);
+  const copy = strings.driverSignupFlow;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const textAlign = writingDirection === "rtl" ? ("right" as const) : ("left" as const);
 
   React.useEffect(() => {
     setSelectedRoleIds((current) => {
@@ -109,7 +151,7 @@ export function MobileV2DriverSignupFlow(
         endpoint: props.signupEndpoint,
         anonKey: props.anonKey,
         origin: props.origin,
-        locale: props.locale,
+        locale: displayLocale,
         draft: {
           email,
           fullName: name,
@@ -129,13 +171,13 @@ export function MobileV2DriverSignupFlow(
       setSubmitting(false);
     }
   }, [
+    displayLocale,
     email,
     employeeId,
     name,
     organizationName,
     phone,
     props.anonKey,
-    props.locale,
     props.origin,
     props.signupEndpoint,
     readStatus,
@@ -164,7 +206,8 @@ export function MobileV2DriverSignupFlow(
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
           flexGrow: 1,
-          paddingHorizontal: MOBILE_V2_SPACING["4xl"],
+          paddingStart: MOBILE_V2_SPACING["4xl"],
+          paddingEnd: MOBILE_V2_SPACING["4xl"],
           paddingTop: MOBILE_V2_SPACING["6xl"],
           paddingBottom: MOBILE_V2_SPACING["6xl"],
           backgroundColor: props.theme.bg,
@@ -177,9 +220,9 @@ export function MobileV2DriverSignupFlow(
             size="sm"
             icon="arrow-left"
             onPress={props.onBack}
-            accessibilityLabel="Back to sign in"
+            accessibilityLabel={copy.backToSignIn}
           >
-            Back to sign in
+            {copy.backToSignIn}
           </FxButton>
 
           <FxCard theme={props.theme}>
@@ -204,41 +247,64 @@ export function MobileV2DriverSignupFlow(
                       fontSize: 18,
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    Application sent
+                    {copy.applicationSentTitle}
                   </Text>
                   <Text
                     style={{
                       color: props.theme.muted,
                       fontSize: 12,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    {signupResult.deduped ? "Existing application matched" : "New application created"}
+                    {signupResult.deduped
+                      ? copy.existingApplicationMatched
+                      : copy.newApplicationCreated}
                   </Text>
                 </FxCol>
               </FxRow>
 
               <FxCol gap={8}>
-                <Text style={{ color: props.theme.muted, fontSize: 11, fontFamily: MOBILE_V2_FONT_SANS }}>
-                  Request
-                </Text>
                 <Text
+                  style={{
+                    color: props.theme.muted,
+                    fontSize: 11,
+                    fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
+                    textAlign,
+                  }}
+                >
+                  {copy.requestLabel}
+                </Text>
+                <FxLtrText
                   selectable
                   style={{
                     color: props.theme.ink,
                     fontSize: 12,
                     fontFamily: MOBILE_V2_FONT_MONO,
+                    textAlign,
                   }}
                 >
                   {signupResult.id}
-                </Text>
+                </FxLtrText>
               </FxCol>
 
               <FxCol gap={8}>
-                <Text style={{ color: props.theme.muted, fontSize: 11, fontFamily: MOBILE_V2_FONT_SANS }}>
-                  Application status
+                <Text
+                  style={{
+                    color: props.theme.muted,
+                    fontSize: 11,
+                    fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
+                    textAlign,
+                  }}
+                >
+                  {copy.applicationStatusLabel}
                 </Text>
                 <Text
                   style={{
@@ -246,49 +312,85 @@ export function MobileV2DriverSignupFlow(
                     fontSize: 14,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
+                    textAlign,
                   }}
                 >
-                  {applicationStatus?.status ?? signupResult.status}
+                  {resolveApplicationStatusLabel(
+                    applicationStatus?.status ?? signupResult.status,
+                    copy,
+                  )}
                 </Text>
-                <Text style={{ color: props.theme.muted, fontSize: 12, fontFamily: MOBILE_V2_FONT_SANS }}>
+                <Text
+                  style={{
+                    color: props.theme.muted,
+                    fontSize: 12,
+                    fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
+                    textAlign,
+                  }}
+                >
                   {formatMobileV2DriverApplicationStatusCopy(applicationStatus, strings)}
                 </Text>
               </FxCol>
 
               {applicationStatus?.status === "approved" ? (
                 <FxCol gap={8}>
-                  <Text style={{ color: props.theme.muted, fontSize: 11, fontFamily: MOBILE_V2_FONT_SANS }}>
-                    Profile handoff
+                  <Text
+                    style={{
+                      color: props.theme.muted,
+                      fontSize: 11,
+                      fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
+                    }}
+                  >
+                    {copy.profileHandoffLabel}
                   </Text>
                   <Text
                     style={{
-                      color: applicationStatus.profileHandoff.ready ? props.theme.success : props.theme.warning,
+                      color: applicationStatus.profileHandoff.ready
+                        ? props.theme.success
+                        : props.theme.warning,
                       fontSize: 13,
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    {applicationStatus.profileHandoff.ready ? "Ready for Mobile V2 login" : "Waiting for approval handoff"}
+                    {applicationStatus.profileHandoff.ready
+                      ? copy.profileHandoffReady
+                      : copy.profileHandoffWaiting}
                   </Text>
                   {applicationStatus.profileHandoff.participantProfileId ? (
-                    <Text
+                    <FxLtrText
                       selectable
                       style={{
                         color: props.theme.muted,
                         fontSize: 11,
                         fontFamily: MOBILE_V2_FONT_MONO,
+                        textAlign,
                       }}
                     >
                       {applicationStatus.profileHandoff.participantProfileId}
-                    </Text>
+                    </FxLtrText>
                   ) : null}
                 </FxCol>
               ) : null}
 
               {applicationFollowUp ? (
                 <FxCol gap={8}>
-                  <Text style={{ color: props.theme.muted, fontSize: 11, fontFamily: MOBILE_V2_FONT_SANS }}>
-                    Application follow-up
+                  <Text
+                    style={{
+                      color: props.theme.muted,
+                      fontSize: 11,
+                      fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
+                    }}
+                  >
+                    {copy.applicationFollowUpLabel}
                   </Text>
                   <Text
                     style={{
@@ -301,12 +403,26 @@ export function MobileV2DriverSignupFlow(
                       fontSize: 13,
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    {applicationFollowUp.title}
+                    {resolveApplicationFollowUpTitle(
+                      applicationStatus,
+                      applicationFollowUp,
+                      copy,
+                    )}
                   </Text>
                   {applicationFollowUp.reason ? (
-                    <Text style={{ color: props.theme.muted, fontSize: 12, fontFamily: MOBILE_V2_FONT_SANS }}>
+                    <Text
+                      style={{
+                        color: props.theme.muted,
+                        fontSize: 12,
+                        fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection,
+                        textAlign,
+                      }}
+                    >
                       {applicationFollowUp.reason}
                     </Text>
                   ) : null}
@@ -317,6 +433,8 @@ export function MobileV2DriverSignupFlow(
                         color: props.theme.muted,
                         fontSize: 11,
                         fontFamily: MOBILE_V2_FONT_MONO,
+                        writingDirection,
+                        textAlign,
                       }}
                     >
                       {formatFieldOpsList(applicationFollowUp.requestedDocuments, strings)}
@@ -332,6 +450,8 @@ export function MobileV2DriverSignupFlow(
                     color: props.theme.danger,
                     fontSize: 12,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
+                    textAlign,
                   }}
                 >
                   {errorMessage}
@@ -346,9 +466,9 @@ export function MobileV2DriverSignupFlow(
                 iconRight="refresh"
                 disabled={checkingStatus}
                 onPress={handleCheckStatus}
-                accessibilityLabel="Check application status"
+                accessibilityLabel={copy.checkStatusA11y}
               >
-                {checkingStatus ? "Checking..." : "Check status"}
+                {checkingStatus ? copy.checkingStatus : copy.checkStatus}
               </FxButton>
             </FxCol>
           </FxCard>
@@ -359,21 +479,29 @@ export function MobileV2DriverSignupFlow(
 
   return (
     <View style={{ flex: 1, backgroundColor: props.theme.bg }}>
-      <View style={{ paddingHorizontal: MOBILE_V2_SPACING["4xl"], paddingTop: MOBILE_V2_SPACING["4xl"] }}>
+      <View
+        style={{
+          paddingStart: MOBILE_V2_SPACING["4xl"],
+          paddingEnd: MOBILE_V2_SPACING["4xl"],
+          paddingTop: MOBILE_V2_SPACING["4xl"],
+        }}
+      >
         <FxButton
           theme={props.theme}
           variant="ghost"
           size="sm"
           icon="arrow-left"
           onPress={step === "phone" ? props.onBack : () => setStep("phone")}
-          accessibilityLabel={step === "phone" ? "Back to sign in" : "Back to mobile number"}
+          accessibilityLabel={
+            step === "phone" ? copy.backToSignIn : copy.backToMobileNumberA11y
+          }
         >
-          {step === "phone" ? "Back to sign in" : "Back"}
+          {step === "phone" ? copy.backToSignIn : strings.shell.back}
         </FxButton>
       </View>
       <MobileV2SignupScreen
         theme={props.theme}
-        locale={props.locale}
+        locale={displayLocale}
         step={step}
         phone={phone}
         otp={otp}
@@ -410,15 +538,15 @@ export function MobileV2DriverSignupFlow(
         onSubmit={handleSubmit}
         requireEmail
         requireOrganizationName
-        profileSubmitLabel={submitting ? "Submitting..." : "Submit application"}
-        profileSubmitAccessibilityLabel="Submit driver application"
+        profileSubmitLabel={submitting ? copy.submitting : copy.submitApplication}
+        profileSubmitAccessibilityLabel={copy.submitApplicationA11y}
         style={{ flex: 1 }}
       />
       {submitting ? (
         <View
           style={{
             position: "absolute",
-            right: MOBILE_V2_SPACING["4xl"],
+            end: MOBILE_V2_SPACING["4xl"],
             bottom: MOBILE_V2_SPACING["4xl"],
             flexDirection: "row",
             alignItems: "center",
@@ -426,8 +554,16 @@ export function MobileV2DriverSignupFlow(
           }}
         >
           <ActivityIndicator color={props.theme.accent} />
-          <Text style={{ color: props.theme.muted, fontSize: 12, fontFamily: MOBILE_V2_FONT_SANS }}>
-            Saving application...
+          <Text
+            style={{
+              color: props.theme.muted,
+              fontSize: 12,
+              fontFamily: MOBILE_V2_FONT_SANS,
+              writingDirection,
+              textAlign,
+            }}
+          >
+            {copy.savingApplication}
           </Text>
         </View>
       ) : null}
