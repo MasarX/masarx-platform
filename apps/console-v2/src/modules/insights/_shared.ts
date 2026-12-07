@@ -23,6 +23,7 @@
 // HARDCODING) + §4 (SSOT).
 
 import { getLookups } from '@/lib/api';
+import { englishT, type Translate } from '@/lib/i18n-catalog';
 
 // ---------- Range ----------
 
@@ -44,7 +45,7 @@ interface RangeOption {
  * never freezes at import time (the lookups module loads asynchronously via
  * data-source bootstrap; module-top snapshots have miss-the-bus risk).
  */
-export function getRangeOptions(): ReadonlyArray<RangeOption> {
+export function getRangeOptions(t: Translate = englishT): ReadonlyArray<RangeOption> {
   const rows = getLookups('time_range_options') as Array<{
     value: string;
     label: string;
@@ -56,7 +57,7 @@ export function getRangeOptions(): ReadonlyArray<RangeOption> {
     .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0))
     .map((row) => ({
       key: row.value,
-      label: row.label,
+      label: t(`insightsCommon.range.${row.value}`, row.label),
       ms: row.metadata?.window_ms ?? null,
     }));
 }
@@ -125,14 +126,14 @@ interface ScopeOption {
  * the registry-driven contract of `_hooks.ts#useScopeOptions()` for non-React
  * call sites (clamping helpers + tests).
  */
-export function getScopeOptions(): ReadonlyArray<ScopeOption> {
+export function getScopeOptions(t: Translate = englishT): ReadonlyArray<ScopeOption> {
   const rows = getLookups('scope_type') as Array<{ value: string; label: string; rank?: number }>;
   return [
-    { key: 'all', label: 'All' },
+    { key: 'all', label: t('common.all') },
     ...rows
       .slice()
       .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0))
-      .map((row) => ({ key: row.value, label: row.label })),
+      .map((row) => ({ key: row.value, label: t(`scope.${row.value}`, row.label) })),
   ];
 }
 
