@@ -23,8 +23,7 @@ function flatten(tree: Tree, prefix = ''): Map<string, string> {
   return out;
 }
 
-const sortedPlaceholders = (text: string) =>
-  [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
+const sortedPlaceholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
 
 const stripPlaceholders = (text: string) => text.replace(/\{\w+\}/g, ' ');
 
@@ -155,10 +154,7 @@ describe('ReleaseProofModule i18n and RTL isolation', () => {
 
   it('renders Arabic copy with zero untranslated chrome and <bdi> isolation', async () => {
     const originalList = api.ui_list_resource_v1;
-    vi.spyOn(api, 'ui_list_resource_v1').mockImplementation((async (
-      resource: string,
-      opts?: unknown,
-    ) => {
+    vi.spyOn(api, 'ui_list_resource_v1').mockImplementation((async (resource: string, opts?: unknown) => {
       if (resource === 'release_deploy_proof_governance') {
         return {
           rows: [
@@ -225,10 +221,7 @@ describe('ReleaseProofModule i18n and RTL isolation', () => {
 
   it('renders empty, error, and denied states in Arabic with zero untranslated text', async () => {
     const originalList = api.ui_list_resource_v1;
-    vi.spyOn(api, 'ui_list_resource_v1').mockImplementation((async (
-      resource: string,
-      opts?: unknown,
-    ) => {
+    vi.spyOn(api, 'ui_list_resource_v1').mockImplementation((async (resource: string, opts?: unknown) => {
       if (resource === 'release_deploy_proof_governance') {
         return { rows: [], total: 0, page: 0, page_size: 1000 };
       }
@@ -244,10 +237,7 @@ describe('ReleaseProofModule i18n and RTL isolation', () => {
     emptyView.unmount();
 
     vi.restoreAllMocks();
-    vi.spyOn(api, 'ui_list_resource_v1').mockImplementation((async (
-      resource: string,
-      opts?: unknown,
-    ) => {
+    vi.spyOn(api, 'ui_list_resource_v1').mockImplementation((async (resource: string, opts?: unknown) => {
       if (resource === 'release_deploy_proof_governance') {
         return Promise.reject({ code: 'rpc_error' });
       }
