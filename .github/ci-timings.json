@@ -49,14 +49,197 @@
   },
   "jobs": {
     "database-build": {
+      "measured_at": "2026-12-07T00:57:06Z",
       "runs": 25,
-      "p95_minutes": 5.066667,
-      "max_minutes": 5.316667
+      "p95_minutes": 8.633333,
+      "max_minutes": 8.8,
+      "source": "https://github.com/MasarX/masarx-platform/issues/1044#issuecomment-7468995636",
+      "basis": "Cold database build job elapsed p95 and maximum across the same completed first attempts recorded in database-pgtap.shard_sample. The build integration projection is recorded in that sample."
     },
     "database-pgtap": {
+      "measured_at": "2026-12-07T00:57:06Z",
       "runs": 25,
-      "p95_minutes": 15.833333,
-      "max_minutes": 15.9
+      "p95_minutes": 15.9,
+      "max_minutes": 16.5,
+      "shard_sample": {
+        "source": "https://github.com/MasarX/masarx-platform/issues/1044#issuecomment-7468717630",
+        "scan_start": "2026-11-23T00:57:06Z",
+        "scan_end": "2026-12-07T00:57:06Z",
+        "completed_first_attempts_read": 1372,
+        "completed_shard_workloads": 5040,
+        "report_runs": 25,
+        "first_run": 47695979796,
+        "last_run": 47723482785,
+        "first_created_at": "2026-12-06T20:10:42Z",
+        "last_created_at": "2026-12-07T00:36:08Z",
+        "run_ids": [
+          47695979796,
+          47697698409,
+          47698084511,
+          47699732934,
+          47701988346,
+          47701990044,
+          47704004632,
+          47704243959,
+          47705612743,
+          47706275692,
+          47707581076,
+          47708150750,
+          47711411573,
+          47711413369,
+          47713057161,
+          47713259992,
+          47714994493,
+          47715080792,
+          47716593698,
+          47717223951,
+          47718399766,
+          47721057519,
+          47721059712,
+          47723115285,
+          47723482785
+        ],
+        "basis": "Use the latest 25 first-attempt successful merge groups with six complete shard reports. Use nearest-rank p95 and the database job start marker. Setup ends at pgTAP start. Base ends at integration start and rounds up to seconds. Integration overhead is wall time minus the sum of reported file durations. Use the file p95 with a one-second minimum, and use the five-second fallback in the reproduced cold plan when no finite file duration is reported. The 14-day scan ranks completed first-attempt qualification workloads by job start marker to qualification completion, including dependencies and image archive restore.",
+        "stage_p95_seconds_by_shard": {
+          "setup": [
+            374.528,
+            372.349,
+            367.857,
+            367.633,
+            369.425,
+            360.116
+          ],
+          "pgtap": [
+            194.12,
+            274.534,
+            269.308,
+            302.544,
+            316.46,
+            351.309
+          ],
+          "integration": [
+            242.401,
+            257.058,
+            269.507,
+            181.206,
+            232.806,
+            225.032
+          ],
+          "npm-install": [
+            7.778,
+            13.07,
+            8.429,
+            8.526,
+            7.842,
+            7.968
+          ],
+          "image-pulls": [
+            84.233,
+            92.013,
+            89.95,
+            89.228,
+            91.636,
+            87.915
+          ]
+        },
+        "slowest_workloads": [
+          {
+            "run": 47345633482,
+            "job": 145084452482,
+            "shard": 5,
+            "setup_seconds": 997.921,
+            "npm_install_seconds": 12.863,
+            "image_pulls_seconds": 237.228,
+            "migrations_seconds": 546.033,
+            "pgtap_seconds": 83.109,
+            "integration_seconds": null,
+            "result": "pgTAP deadline",
+            "base_seconds": null
+          },
+          {
+            "run": 46689597087,
+            "job": 142793277120,
+            "shard": 6,
+            "setup_seconds": 522.363,
+            "npm_install_seconds": 284.474,
+            "image_pulls_seconds": 91.821,
+            "migrations_seconds": 143.664,
+            "pgtap_seconds": 344.529,
+            "integration_seconds": 211.962,
+            "result": "integration deadline",
+            "base_seconds": 868.073
+          },
+          {
+            "run": 47669719505,
+            "job": 146145838430,
+            "shard": 2,
+            "setup_seconds": 501.037,
+            "npm_install_seconds": 5.62,
+            "image_pulls_seconds": 100.103,
+            "migrations_seconds": 266.771,
+            "pgtap_seconds": 413.519,
+            "integration_seconds": 163.887,
+            "result": "integration deadline",
+            "base_seconds": 916.151
+          }
+        ],
+        "stress": {
+          "late_start_seconds": 167,
+          "integration_factor": 1.11,
+          "minimum_headroom_percent": 15,
+          "workload_deadline_seconds": 1080,
+          "formula": "headroom = 1 - 1.11 * (overheadSeconds + sum(fileSeconds)) / (1080 - baseSeconds - 167)",
+          "required_file_seconds": 1551.488,
+          "available_file_seconds": 1234.391,
+          "minimum_mean_setup_savings_seconds": 62.176
+        },
+        "replay_projection": {
+          "formula": "replay wall = database build completion - workflow creation + max(shard job elapsed - migrations stage elapsed)",
+          "cold_shard_completion_p95_seconds": 1008,
+          "replay_shard_completion_p95_seconds": 1335.46,
+          "cold_ci_gate_completion_p95_seconds": 1280
+        },
+        "build_partition": {
+          "basis": "Project the build partition from the job start to the end of k6 at nearest-rank p95 across the same 25 runs. Budget the maximum observed pristine snapshot, activation-to-integration interval and partition lookback from their six shard reports. Retain the maximum observed integration overhead. A file reported entirely skipped in every observation has no numeric duration and receives the same one-second planning floor as other fast files.",
+          "build_to_performance_end_p95_seconds": 495.747,
+          "pristine_snapshot_max_seconds": 5.696,
+          "activation_to_integration_max_seconds": 10.235,
+          "partition_lookback_max_seconds": 0.19,
+          "fully_skipped_files": [
+            "tests/integration/geocoding/providers-here.test.js",
+            "tests/integration/label/shipments-print-cloud-benchmark.test.js",
+            "tests/integration/pitch/pitch-demo-live.test.js",
+            "tests/integration/providers/importer-auto-gen.test.js",
+            "tests/integration/providers/importer-explicit.test.js",
+            "tests/integration/workflow-logestechs.test.js",
+            "tests/integration/workflows/communications.test.js",
+            "tests/integration/workflows/geocoding.test.js",
+            "tests/integration/workflows/outbound-3pl.test.js"
+          ],
+          "cold_projected_base_seconds": 512,
+          "planning_base_seconds": 550,
+          "overhead_seconds": 17.523,
+          "replay_export_reserve_seconds": 38,
+          "projected_headroom_percent_by_partition": [
+            15.57,
+            15.52,
+            15.53,
+            15.61,
+            15.65,
+            15.93,
+            15.59
+          ],
+          "source": "https://github.com/MasarX/masarx-platform/issues/1044#issuecomment-7468995636",
+          "replay_benchmark": {
+            "run": 47730135788,
+            "job": 146337372942,
+            "tested_head": "21f2913124f46c4460a30e0ae29eac5a4ac60b58",
+            "source": "https://github.com/MasarX/masarx-platform/actions/runs/47730135788",
+            "export_seconds": 14.451,
+            "result": "The export passed. The snapshot attempt before the database restart failed. The corrected build snapshots after restart and connection verification."
+          }
+        }
+      }
     },
     "append-only": {
       "runs": 25,

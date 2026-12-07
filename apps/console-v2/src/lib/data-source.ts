@@ -10402,8 +10402,14 @@ export const lookup_value_promote_v1 = /* @__PURE__ */ lazyAdapter(loadCatalogAd
 export const runCommand = /* @__PURE__ */ lazyAdapter(loadCommandsAdapter, adapter => adapter.runCommand);
 
 // ----------- Helpers -----------
+// Seed adapters keep an async boundary without simulating latency in tests.
 export function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
+  return import.meta.env.MODE === 'test' ? Promise.resolve() : delay(ms);
+}
+
+// Live polling and deadlines use a timer, including under a test clock.
+export function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 // W17-3: pickup seed shapes now mirror canonical RPC projections from
