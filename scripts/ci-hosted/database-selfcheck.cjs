@@ -59,6 +59,49 @@ async function checkReplayArtifact(temp) {
   console.log('PASS: database replay rejects missing files and mismatched commit, run, image, migrations and archive bytes');
 }
 
+async function checkIntegrationImageGuard() {
+  const filename = require.resolve('./backend.cjs');
+  const load = createRequire(filename);
+  const source = fs.readFileSync(filename, 'utf8');
+  const hosted = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted' };
+  const stop = new Error('Synthetic stop at the image guard');
+  for (const [lane, settings, logRequests] of [
+    ['database-build', { LOAD_PERFORMANCE_REQUESTED: 'true' }, true],
+    ['database-replay-build', { LOAD_PERFORMANCE_REQUESTED: 'true' }, true],
+    ['database-pgtap', { PGTAP_SHARD: shardId(2) }, true],
+    ['database-build', {}, false],
+  ]) {
+    const writes = new Map();
+    let kongEnv;
+    const requires = {
+      'node:fs': {
+        readFileSync: fs.readFileSync, readdirSync: fs.readdirSync, existsSync: () => false,
+        statfsSync: () => ({ bavail: 8 * 2 ** 20, bsize: 1024 }), mkdtempSync: () => '/fixture',
+        chmodSync() {}, mkdirSync() {}, rmSync() {}, writeFileSync: (file, data) => writes.set(file, data),
+      },
+      'node:child_process': { fork(script, [file, , , database, gateway]) {
+        assert.equal(script, require.resolve('./docker-images.cjs'));
+        assert.match(database, /^supabase_db_hosted-[a-f0-9]{16}$/);
+        const name = database.replace('supabase_db_', 'supabase_kong_');
+        const body = Buffer.from(JSON.stringify({ Image: 'supabase/kong:2.8.1', Env: ['KONG_DATABASE=off'] }));
+        kongEnv = JSON.parse(rewrite('POST', '/containers/create?name=' + name, body, JSON.parse(writes.get(file)), database, gateway).body).Env;
+        throw stop;
+      } },
+      './process.cjs': { run: async () => '/fixture', stage: (_summary, _name, action) => action(), writeReport() {} },
+      './images.cjs': { ...load('./images.cjs'), prepareImages: async () => {} },
+      './tasks.cjs': { install: async () => {} },
+    };
+    const requireStub = id => Object.hasOwn(requires, id) ? requires[id] : load(id);
+    await assert.rejects(runInNewContext(source + '\nqualify({});', {
+      require: requireStub, module: { exports: {} }, __dirname,
+      process: { argv: ['node', filename], cwd: process.cwd, platform: 'linux', env: { ...hosted, GITHUB_JOB: lane, ...settings } },
+    }, { filename }), error => error === stop);
+    assert.equal(kongEnv.some(value => value.startsWith('KONG_NGINX_HTTP_LOG_FORMAT=ci_label ')), logRequests, lane);
+    assert.equal(kongEnv.includes('KONG_NGINX_PROXY_ACCESS_LOG=/dev/stdout ci_label if=$http_x_masarx_test_request_id'), logRequests, lane);
+  }
+  console.log('PASS: Kong records tagged requests on both hosted build jobs and pgTAP integration shards');
+}
+
 async function checkDatabaseLog(temp) {
   const workflow = fs.readFileSync('.github/workflows/public-ci.yml', 'utf8').replace(/\r\n/g, '\n');
   assert.match(workflow, /^  merge_group:\n    types: \[checks_requested\]/m, 'the merge queue runs the full database suite');
@@ -94,7 +137,7 @@ async function checkDatabaseLog(temp) {
     /const useDatabaseInit\s*=\s*!pinState\.qualificationOnly\s*&&\s*\(performance\s*\|\|\s*needsHostedDatabaseInit\(process\.env\)\);/,
     'pinned performance and classified hosted database jobs enable database init');
   assert.match(qualify,
-    /guard\s*=\s*await imageGuard\(pins,\s*path\.join\(temp,\s*'runtime-image-pins\.json'\),\s*env,\s*useDatabaseInit\s*\?\s*databaseContainer\s*:\s*undefined\);/,
+    /guard\s*=\s*await imageGuard\(pins,\s*path\.join\(temp,\s*'runtime-image-pins\.json'\),\s*env,\s*useDatabaseInit\s*\?\s*databaseContainer\s*:\s*undefined,\s*\{/,
     'the classifier controls the init container passed to the image guard');
   assert.match(qualify,
     /if\s*\(useDatabaseInit\)\s*\{\s*summary\.databasePid1\s*=\s*await timed\('database-init',\s*\(\)\s*=>\s*verifyHostedDatabaseInit\(checked,\s*env,\s*databaseContainer\)\);\s*\}/,
@@ -110,11 +153,14 @@ async function checkDatabaseLog(temp) {
   assert(replayExportIndex !== -1 && replayExportIndex < performanceIndex,
     'seal the replay artifact before the performance run writes fixtures');
   const buildReboundIndex = qualify.indexOf("throw new Error('Disposable performance stack changed connection binding')");
-  const buildSnapshotIndex = qualify.indexOf('if (integrationPartition) integrationOid = await snapshotForIntegration()');
+  const buildSnapshotIndex = qualify.indexOf('integrationOid = await snapshotForIntegration()', buildReboundIndex);
   const integrationActivationIndex = qualify.indexOf("await timed('integration-database-activate'");
   assert(replayExportIndex < buildReboundIndex && buildReboundIndex < buildSnapshotIndex
     && buildSnapshotIndex < performanceIndex && performanceIndex < integrationActivationIndex,
     'the build snapshots after the restart and connection check, then activates the copy after k6');
+  assert.match(qualify.slice(buildReboundIndex, buildSnapshotIndex),
+    /if \(integrationPartition\) \{\s*await timed\('integration-database-init', \(\) => verifyHostedDatabaseInit\(checked, env, databaseContainer\)\);/,
+    'the build verifies database init after the restart and before the snapshot');
   let previousIndex = -1;
   for (const step of [
     "await timed('database-replay-verify'",
@@ -692,6 +738,7 @@ async function main() {
   await assert.rejects(waitForCronPause({ query: async () => ({ rows: [] }) }), /Missing reloadable/);
   await assert.rejects(waitForCronPause({ query: async () => ({ rows: [{ setting: 'on', context: 'sighup' }] }) }, async () => {}), /did not acknowledge/);
   checkDatabaseInputs();
+  await checkIntegrationImageGuard();
   await checkTransport();
   const installer = fs.readFileSync('scripts/ci-hosted/tasks.cjs', 'utf8');
   assert.equal(checkInstallPolicy(new Map([['scripts/ci-hosted/tasks.cjs', installer]])).length, 0);

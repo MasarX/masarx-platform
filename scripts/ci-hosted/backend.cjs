@@ -524,16 +524,14 @@ function imagePreflight(text, event, now = new Date(), ref = process.env.GITHUB_
   console.log('::warning title=Unpinned qualification only::Protected main permits temporary tag pulls; this is not digest-pinned acceptance.');
   return { qualificationOnly: true };
 }
-async function imageGuard(pins, file, env, initContainer, timeout = 10000) {
+async function imageGuard(pins, file, env, initContainer, { gatewayContainer, timeout = 10000 } = {}) {
   const policyFile = `${file}.policy.json`;
   const host = env.DOCKER_HOST || 'unix:///var/run/docker.sock';
   if (!host.startsWith('unix://')) throw new Error('Digest guard requires the hosted Unix Docker socket');
   fs.writeFileSync(file, JSON.stringify(pins), { mode: 0o600 });
   const args = [file, host.slice(7), policyFile];
-  if (initContainer) {
-    args.push(initContainer);
-    if (isHostedPgtap(env)) args.push(integrationServices(initContainer.slice('supabase_db_'.length)).gateway);
-  }
+  if (gatewayContainer) args.push(initContainer ?? '', gatewayContainer);
+  else if (initContainer) args.push(initContainer);
   const child = fork(path.join(__dirname, 'docker-images.cjs'), args, { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   let timer;
   try {
@@ -705,7 +703,9 @@ async function qualify(diagnostic) {
     if (!pinState.qualificationOnly) {
       diskFloor(dockerRoot);
       diagnostic.stage = 'image-guard';
-      guard = await imageGuard(pins, path.join(temp, 'runtime-image-pins.json'), env, useDatabaseInit ? databaseContainer : undefined);
+      guard = await imageGuard(pins, path.join(temp, 'runtime-image-pins.json'), env, useDatabaseInit ? databaseContainer : undefined, {
+        gatewayContainer: integrationPartition ? integrationServices(project).gateway : undefined,
+      });
       cliEnv = guard.env;
     }
     diagnostic.stage = 'cli-download';
@@ -990,8 +990,11 @@ async function qualify(diagnostic) {
             restarted.SERVICE_ROLE_KEY !== env.SUPABASE_SERVICE_ROLE_KEY) {
           throw new Error('Disposable performance stack changed connection binding');
         }
-        // The replay export stops PostgreSQL. Snapshot the restarted database before k6 writes fixtures.
-        if (integrationPartition) integrationOid = await snapshotForIntegration();
+        if (integrationPartition) {
+          await timed('integration-database-init', () => verifyHostedDatabaseInit(checked, env, databaseContainer));
+          // The replay export stops PostgreSQL. Snapshot the restarted database before k6 writes fixtures.
+          integrationOid = await snapshotForIntegration();
+        }
         diagnostic.stage = 'performance';
         await timed('performance', () => checked(process.execPath, ['scripts/ci-hosted/load-performance.cjs'], env, 10 * 60_000));
         if (!summary.ok) throw new Error('Backend lint failed during performance qualification');
