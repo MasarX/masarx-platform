@@ -6,19 +6,7 @@ const version = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const commit = /^[a-f0-9]{40}$/;
 const repository = /^[a-z\d-]+\/(?!\.{1,2}$)[\w.-]+$/i;
 const headings = ['Added', 'Fixed', 'Breaking & Upgrade Notes', 'Security'];
-const mergedPulls = `
-  query($owner: String!, $name: String!, $endCursor: String) {
-    repository(owner: $owner, name: $name) {
-      pullRequests(states: MERGED, first: 100, after: $endCursor, orderBy: {field: CREATED_AT, direction: ASC}) {
-        pageInfo { hasNextPage endCursor }
-        nodes {
-          number title body author { login } mergeCommit { oid }
-          labels(first: 100) { nodes { name } labelPage: pageInfo { hasNextPage } }
-        }
-      }
-    }
-  }
-`;
+const pullRequestBatchSize = 25;
 
 function requireValue(condition, message) {
   if (!condition) throw new Error(message);
@@ -42,15 +30,39 @@ function withoutComments(value) {
   return value.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
 }
 
-function changelog(body) {
-  const field = withoutComments(body)
-    .replace(/^ {0,3}(`{3,}|~{3,})[^\r\n]*\r?\n[\s\S]*?(?:^ {0,3}\1[`~]*[ \t]*$|$(?![\s\S]))/gm, '')
-    .match(/^[ \t]*(?:#{1,6}\s+)?(?:\*\*)?Changelog(?:\*\*)?:(?:\*\*)?[ \t]*(.*)/im);
+function pullRequestProse(body) {
+  // A closing fence uses the same marker character and at least the opening fence's length.
+  return body.replace(/<!--[\s\S]*?(?:-->|(?![\s\S]))|^ {0,3}((`|~)\2{2,})[^\r\n]*(?:\r?\n|$)[\s\S]*?(?:^ {0,3}\1\2*[ \t]*\r?$|(?![\s\S]))/gm, '');
+}
+
+function changelog(prose) {
+  const field = prose.match(/^[ \t]*(?:#{1,6}[ \t]+Changelog(?:[ \t]*:)?(?:[ \t]+#+)?[ \t]*\r?$|(?:#{1,6}[ \t]+)?(?:\*\*|__)?Changelog(?:\*\*|__)?[ \t]*:(?:\*\*|__)?[ \t]*([^\r\n]*))/im);
   if (!field) return '';
-  const nextLine = field.input.slice(field.index + field[0].length).trimStart().split(/\r?\n/, 1)[0];
-  const value = field[1].trim() || (!/^(?:#|(?:\*\*)?(?:What|Why|Test|Changelog)\b)/i.test(nextLine) ? nextLine : '');
+
+  let value = field[1]?.trim();
+  if (!value) {
+    const [nextLine, underline] = prose.slice(field.index + field[0].length).trimStart().split(/\r?\n/, 2);
+    const boundary = nextLine.replace(/^[-*+]\s+/, '').replace(/^[*_]+/, '');
+    if (/^(?:#|[A-Za-z][A-Za-z0-9 _/-]*\**:|(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)\s+(?:[\w.-]+\/[\w.-]+)?#\d+)/i.test(boundary) ||
+        /^[ \t]{0,3}(?:=+|-+)[ \t]*$/.test(underline ?? '')) return '';
+    value = nextLine;
+  }
   const line = plainText(value.replace(/^[-*+]\s+/, ''));
-  return /^(?:(?:none|n\/a|na|nil)(?:\s*[([:\-–—].*)?\.?|-)$/i.test(line) ? '' : line;
+  const sentinel = line.replace(/^[\p{P}\p{S}\s]+/u, '');
+  return line === '-' || /^(?:none|n\/a|na|nil)(?:[\p{P}\p{S}\s]*|[\s`*_]*[([:\-–—].*)$/iu.test(sentinel) ? '' : line;
+}
+
+function linkedIssueNumbers(prose, repo) {
+  const references = prose.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?::[ \t]*|[ \t]+)(?:([\w.-]+\/[\w.-]+))?#(\d+)\b/gi);
+  return [...new Set(Array.from(references)
+    .filter(([, target]) => !target || target.toLowerCase() === repo.toLowerCase())
+    .map(([, , number]) => Number(number)))].sort((left, right) => left - right);
+}
+
+function isExcludedAuthor(author, excluded) {
+  const login = author?.login.toLowerCase();
+  return excluded.includes(login) ||
+    (author?.__typename === 'Bot' && !login.endsWith('[bot]') && excluded.includes(login + '[bot]'));
 }
 
 function labelNames(labels) {
@@ -59,26 +71,136 @@ function labelNames(labels) {
   return labels.map(label => label.name.toLowerCase());
 }
 
+function configObject(value, keys, field) {
+  requireValue(value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key)),
+  `Invalid .github/release.yml ${field}: expected ${keys.join(', ')}.`);
+  return value;
+}
+
+function configStrings(value, field) {
+  requireValue(Array.isArray(value) && value.every(entry => typeof entry === 'string' && entry.trim()),
+    `Invalid .github/release.yml ${field}: expected a list of non-empty strings.`);
+  return value.map(entry => entry.trim().toLowerCase());
+}
+
+function readReleaseConfig() {
+  // JSON syntax is valid YAML and lets both GitHub and Node read the same category configuration.
+  const source = readFileSync(path.resolve(__dirname, '../../.github/release.yml'), 'utf8');
+  let file;
+  try {
+    file = JSON.parse(source);
+  } catch {
+    throw new Error('Invalid .github/release.yml: expected JSON-compatible YAML.');
+  }
+  const { changelog: config } = configObject(file, ['changelog'], 'root');
+  const { categories, exclude } = configObject(config, ['categories', 'exclude'], 'changelog');
+  configObject(exclude, ['labels', 'authors'], 'changelog.exclude');
+  requireValue(Array.isArray(categories) && categories.length > 0,
+    'Invalid .github/release.yml changelog.categories: expected a non-empty list.');
+  const usedHeadings = new Set();
+  const normalizedCategories = categories.map((category, index) => {
+    const field = `changelog.categories[${index}]`;
+    const { title, labels } = configObject(category, ['title', 'labels'], field);
+    requireValue(headings.includes(title) && !usedHeadings.has(title),
+      `Invalid .github/release.yml ${field}.title: expected a unique release heading.`);
+    usedHeadings.add(title);
+    const qualifiers = configStrings(labels, `${field}.labels`);
+    const last = index === categories.length - 1;
+    requireValue(last ? qualifiers.length === 1 && qualifiers[0] === '*' : qualifiers.length > 0 && !qualifiers.includes('*'),
+      `Invalid .github/release.yml ${field}.labels: the final category must be the only catch-all.`);
+    return { title, labels: qualifiers };
+  });
+  return {
+    categories: normalizedCategories,
+    exclude: {
+      labels: configStrings(exclude.labels, 'changelog.exclude.labels'),
+      authors: configStrings(exclude.authors, 'changelog.exclude.authors'),
+    },
+  };
+}
+
+function versionParts(tag) {
+  return tag.slice(1).split('.').map(part => BigInt(part));
+}
+
+function earlierVersion(name, releaseVersion) {
+  const parts = versionParts(name);
+  const difference = parts.findIndex((part, index) => part !== releaseVersion[index]);
+  return difference !== -1 && parts[difference] < releaseVersion[difference];
+}
+
 function gitReleaseScope(sha, tag, git) {
   const history = git('rev-list', '--first-parent', sha).trim().split('\n');
   requireValue(history[0] === sha && history.every(oid => commit.test(oid)), 'Release history is invalid.');
   const tags = new Map();
+  const releaseVersion = versionParts(tag);
   const rows = git('for-each-ref', '--sort=version:refname',
     '--format=%(refname:lstrip=2) %(objectname) %(*objectname)', 'refs/tags');
   for (const row of rows.trim().split('\n')) {
     const [name, object, peeled] = row.trim().split(' ');
-    if (name === tag) break;
-    if (version.test(name)) tags.set(peeled || object, name);
+    if (version.test(name) && earlierVersion(name, releaseVersion)) tags.set(peeled || object, name);
   }
   const previousIndex = history.findIndex(oid => tags.has(oid));
   return {
     previousTag: previousIndex === -1 ? null : tags.get(history[previousIndex]),
-    releaseCommits: new Set(previousIndex === -1 ? history : history.slice(0, previousIndex)),
+    releaseCommits: previousIndex === -1 ? history : history.slice(0, previousIndex),
   };
 }
 
-function renderNotes({ base, tag, sha, candidateTag, run, attempt, digest, scope, milestone, issues, pulls, config }) {
-  const { previousTag, releaseCommits } = scope;
+function completeConnection(connection) {
+  return Array.isArray(connection?.nodes) && connection.nodes.length === connection.totalCount &&
+    connection.pageInfo?.hasNextPage === false;
+}
+
+function readReleasePulls(repo, commits, query) {
+  const [owner, name] = repo.split('/');
+  const pulls = new Map();
+  for (let offset = 0; offset < commits.length; offset += pullRequestBatchSize) {
+    const batch = commits.slice(offset, offset + pullRequestBatchSize);
+    const objects = batch.map((oid, index) => `
+      c${index}: object(oid: "${oid}") {
+        ... on Commit {
+          oid
+          associatedPullRequests(first: 5) {
+            totalCount pageInfo { hasNextPage }
+            nodes {
+              number merged title body author { __typename login } mergeCommit { oid }
+              labels(first: 100) { totalCount pageInfo { hasNextPage } nodes { name } }
+            }
+          }
+        }
+      }
+    `);
+    const response = query('-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `query=
+      query($owner: String!, $name: String!) {
+        repository(owner: $owner, name: $name) { ${objects.join('\n')} }
+      }
+    `);
+    requireValue(!response?.errors && response?.data?.repository,
+      `GitHub returned an invalid pull request batch starting at commit ${batch[0]}.`);
+    for (const [index, oid] of batch.entries()) {
+      const object = response.data.repository[`c${index}`];
+      const connection = object?.associatedPullRequests;
+      requireValue(object?.oid === oid && completeConnection(connection),
+        `GitHub returned incomplete pull request associations for commit ${oid}.`);
+      for (const pr of connection.nodes) {
+        requireValue(isNumber(pr?.number) && typeof pr.merged === 'boolean' &&
+          (pr.merged ? commit.test(pr.mergeCommit?.oid) : pr.mergeCommit === null),
+        `GitHub returned an invalid pull request association for commit ${oid}.`);
+        if (!pr.merged || pr.mergeCommit.oid !== oid) continue;
+        requireValue(typeof pr.title === 'string' && (pr.body === null || typeof pr.body === 'string') &&
+          (pr.author === null || (typeof pr.author?.login === 'string' && pr.author.login &&
+            typeof pr.author.__typename === 'string' && pr.author.__typename)) && completeConnection(pr.labels),
+        `GitHub returned incomplete release metadata for pull request #${pr.number}.`);
+        pulls.set(pr.number, pr);
+      }
+    }
+  }
+  return [...pulls.values()];
+}
+
+function renderNotes({ base, repo, tag, sha, candidateTag, run, attempt, digest, previousTag, milestone, issues, pulls, config }) {
   const { categories, exclude } = config;
   const buckets = new Map(headings.map(heading => [heading, []]));
   const description = withoutComments(milestone.description);
@@ -93,20 +215,15 @@ function renderNotes({ base, tag, sha, candidateTag, run, attempt, digest, scope
   }
   const sortedIssues = [...closedIssues.keys()].sort((left, right) => left - right);
 
-  requireValue(pulls.every(pr => isNumber(pr?.number) && (pr.mergeCommit === null || commit.test(pr.mergeCommit?.oid))),
-    'GitHub returned an invalid merged pull request.');
-  const scopedPulls = pulls.filter(pr => releaseCommits.has(pr.mergeCommit?.oid)).sort((left, right) => left.number - right.number);
-  for (const pr of new Map(scopedPulls.map(pr => [pr.number, pr])).values()) {
-    requireValue(typeof pr.title === 'string' && (pr.body === null || typeof pr.body === 'string') &&
-      pr.labels?.labelPage?.hasNextPage === false, `GitHub returned incomplete release metadata for pull request #${pr.number}.`);
+  pulls.sort((left, right) => left.number - right.number);
+  for (const pr of pulls) {
     const labels = labelNames(pr.labels.nodes);
-    const line = changelog(pr.body ?? '');
-    if (!line || exclude.authors.includes(pr.author?.login?.toLowerCase()) ||
-        labels.some(label => exclude.labels.includes(label))) continue;
+    if (isExcludedAuthor(pr.author, exclude.authors) || labels.some(label => exclude.labels.includes(label))) continue;
+    const prose = pullRequestProse(pr.body ?? '');
+    const line = changelog(prose);
+    if (!line) continue;
 
-    const linkedIssues = [...new Set([...withoutComments(pr.body).matchAll(
-      /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b/gi,
-    )].map(match => Number(match[1])).filter(number => closedIssues.has(number)))].sort((left, right) => left - right);
+    const linkedIssues = linkedIssueNumbers(prose, repo).filter(number => closedIssues.has(number));
     const categoryLabels = [...labels, ...linkedIssues.flatMap(number => closedIssues.get(number))];
     if (/^(?:fix(?:es|ed)?|prevent(?:s|ed)?|repair(?:s|ed)?|correct(?:s|ed)?|resolve[sd]?)\b/i.test(line) ||
         /^(?:fix|revert)\b/i.test(pr.title)) categoryLabels.push('fix');
@@ -162,42 +279,31 @@ function createNotes(env, execute = command) {
     /^[1-9]\d*$/.test(candidateTag.slice(tag.length + 4)) && /^[1-9]\d*$/.test(run) &&
     /^[1-9]\d*$/.test(attempt) && /^[a-f0-9]{64}$/.test(digest), 'The verified staging archive receipt is invalid.');
 
-  // JSON syntax is valid YAML and lets both GitHub and Node read the same category configuration.
-  const { changelog: config } = JSON.parse(readFileSync(path.resolve(__dirname, '../../.github/release.yml'), 'utf8'));
-  const scope = gitReleaseScope(sha, tag, (...args) => execute('git', args, 'Reading release tag history'));
-  const api = (endpoint, ...args) => {
-    const output = execute('gh', ['api', '--hostname', remote.hostname, '--paginate', '--slurp', endpoint, ...args],
-      'Reading release metadata from GitHub');
+  const config = readReleaseConfig();
+  const { previousTag, releaseCommits } = gitReleaseScope(sha, tag, (...args) => execute('git', args, 'Reading release tag history'));
+  const api = (...args) => {
+    const output = execute('gh', ['api', '--hostname', remote.hostname, ...args], 'Reading release metadata from GitHub');
     try {
       return JSON.parse(output);
     } catch {
       throw new Error('GitHub returned malformed release metadata.');
     }
   };
-  const collection = (pages, context) => {
+  const collection = (endpoint, context) => {
+    const pages = api('--paginate', '--slurp', endpoint);
     requireValue(Array.isArray(pages) && pages.length > 0 && pages.every(Array.isArray),
       `GitHub returned invalid ${context} pages.`);
     return pages.flat();
   };
-  const milestones = collection(api(`repos/${repo}/milestones?state=all&per_page=100`), 'milestone');
+  const milestones = collection(`repos/${repo}/milestones?state=all&per_page=100`, 'milestone');
   const matches = milestones.filter(item => item?.title === tag);
   requireValue(matches.length === 1 && isNumber(matches[0].number) && typeof matches[0].description === 'string',
     'A unique milestone matching the release tag with a description is required.');
   const [milestone] = matches;
-  const issues = collection(api(`repos/${repo}/issues?milestone=${milestone.number}&state=closed&per_page=100`), 'closed issue');
-  let pulls = [];
-  if (scope.releaseCommits.size) {
-    const [owner, name] = repo.split('/');
-    const pages = api('graphql', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `query=${mergedPulls}`);
-    requireValue(Array.isArray(pages) && pages.length > 0 && pages.every((page, index) => {
-      const connection = page?.data?.repository?.pullRequests;
-      return !page?.errors && Array.isArray(connection?.nodes) &&
-        connection.pageInfo?.hasNextPage === (index < pages.length - 1);
-    }), 'GitHub returned incomplete merged pull request pages.');
-    pulls = pages.flatMap(page => page.data.repository.pullRequests.nodes);
-  }
-  return renderNotes({ base: `${remote.origin}/${repo}`, tag, sha, candidateTag, run, attempt, digest,
-    scope, milestone, issues, pulls, config });
+  const issues = collection(`repos/${repo}/issues?milestone=${milestone.number}&state=closed&per_page=100`, 'closed issue');
+  const pulls = readReleasePulls(repo, releaseCommits, (...args) => api('graphql', ...args));
+  return renderNotes({ base: `${remote.origin}/${repo}`, repo, tag, sha, candidateTag, run, attempt, digest,
+    previousTag, milestone, issues, pulls, config });
 }
 
 if (require.main === module) {
