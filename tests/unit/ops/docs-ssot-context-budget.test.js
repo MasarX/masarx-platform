@@ -1,4 +1,4 @@
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -7,6 +7,7 @@ const {
   enforce,
   gitObjects,
   githubClient,
+  parseSubjectPrNumber,
   readConfig,
   readEvent,
 } = require('../../../scripts/ci-hosted/context-budget-check.cjs');
@@ -420,6 +421,100 @@ describe('ci-gate live context-budget-check.cjs', () => {
       await expect(enforce(apiLinkedEvent, config, apiLinked(['context-increase']), objects)).resolves.toMatch(
         /Merge-group context-budget growth verified/,
       );
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  test('executes cleanly when copied outside the git repo (simulating $RUNNER_TEMP first-rollout fallback)', () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'context-budget-runner-temp-'));
+    try {
+      const source = path.join(temp, 'source');
+      const checkout = path.join(temp, 'checkout');
+      const runnerTemp = path.join(temp, 'runner-temp');
+      fs.mkdirSync(source);
+      fs.mkdirSync(runnerTemp);
+
+      const git = initRepo(source);
+      const stage = (file, content) => {
+        fs.writeFileSync(path.join(source, file), content);
+        git(['add', '--', file]);
+      };
+      const commit = msg => {
+        git(['commit', '-m', msg]);
+        return git(['rev-parse', 'HEAD']).trim();
+      };
+
+      stage('AGENTS.md', '# Agents\n\nBaseline.\n');
+      stage('CLAUDE.md', `${CLAUDE_POINTER}\n`);
+      const base = commit('Base');
+
+      git(['switch', '--detach', base]);
+      stage('AGENTS.md', '# Agents\n\nBaseline with rollout growth.\n');
+      const prHead = commit('Grow AGENTS');
+      git(['switch', '--detach', base]);
+      git(['merge', '--no-ff', '-m', 'Merge PR #88', prHead]);
+      const prMerge = git(['rev-parse', 'HEAD']).trim();
+      git(['branch', 'pr-88', prMerge]);
+
+      execFileSync('git', ['clone', '--no-local', '--depth=1', '--single-branch', '--branch', 'main', source, checkout], {
+        cwd: temp, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+
+      const copiedHelper = path.join(runnerTemp, 'context-budget-check.cjs');
+      fs.copyFileSync(path.resolve(REPO_ROOT, 'scripts/ci-hosted/context-budget-check.cjs'), copiedHelper);
+      const copiedConfig = path.join(runnerTemp, 'ssot-critical-docs.json');
+      fs.writeFileSync(copiedConfig, JSON.stringify({
+        agentsMaxBytes: 200,
+        contextBudget: { increaseLabel: 'context-increase', files: ['AGENTS.md', 'CLAUDE.md'] },
+      }));
+      const eventPath = path.join(runnerTemp, 'event.json');
+      fs.writeFileSync(eventPath, JSON.stringify({
+        pull_request: { number: 88, base: { sha: base }, head: { sha: prHead }, labels: [] },
+      }));
+      const fetchMock = path.join(runnerTemp, 'mock-fetch.cjs');
+      fs.writeFileSync(fetchMock, [
+        'globalThis.fetch = async url => {',
+        '  const labels = JSON.parse(process.env.MOCK_PR_LABELS || "[]");',
+        '  return new Response(JSON.stringify({',
+        '    number: 88, state: "open", head: { sha: process.env.MOCK_PR_HEAD },',
+        '    labels: labels.map(name => ({ name })),',
+        '  }), { status: 200, headers: { "content-type": "application/json" } });',
+        '};',
+      ].join('\n'));
+
+      const baseEnv = {
+        ...process.env,
+        CONTEXT_BUDGET_CONFIG: copiedConfig,
+        CONTEXT_BUDGET_BASE: base,
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_EVENT_PATH: eventPath,
+        GITHUB_REPOSITORY: 'example/repo',
+        GITHUB_TOKEN: 'synthetic-token',
+        GITHUB_SHA: prMerge,
+        MOCK_PR_HEAD: prHead,
+      };
+
+      const rejected = spawnSync(process.execPath, ['-r', fetchMock, copiedHelper], {
+        cwd: checkout,
+        encoding: 'utf8',
+        env: { ...baseEnv, MOCK_PR_LABELS: '[]' },
+      });
+      expect(rejected.status).toBe(1);
+      expect(rejected.stderr).toContain('AGENTS.md: UTF-8 byte size grew');
+      expect(rejected.stderr).not.toContain('not a git repository');
+
+      const approved = spawnSync(process.execPath, ['-r', fetchMock, copiedHelper], {
+        cwd: checkout,
+        encoding: 'utf8',
+        env: { ...baseEnv, MOCK_PR_LABELS: '["context-increase"]' },
+      });
+      expect(approved.status).toBe(0);
+      expect(approved.stdout).toContain('approved by live "context-increase" label on PR #88');
+
+      // Trailing whitespace in commit subjects is trimmed before matching PR number.
+      expect(parseSubjectPrNumber('Update docs (#123)   \t')).toBe(123);
+      expect(parseSubjectPrNumber('No PR suffix')).toBeNull();
     } finally {
       fs.rmSync(temp, { recursive: true, force: true });
     }

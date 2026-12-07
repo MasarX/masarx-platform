@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 
@@ -236,7 +236,7 @@ function findGrowth(objects, config, beforeCommit, afterCommit) {
 }
 
 function parseSubjectPrNumber(subject) {
-  const match = /\(#([1-9]\d*)\)\s*$/.exec(String(subject || ''));
+  const match = /\(#([1-9]\d*)\)$/.exec(String(subject || '').trimEnd());
   return match ? Number(match[1]) : null;
 }
 
@@ -492,8 +492,13 @@ async function runSelfCheck(root) {
 }
 
 async function main(env) {
-  const root = path.resolve(__dirname, '../..');
-  if (process.argv[2] === '--self-check') return runSelfCheck(root);
+  if (process.argv[2] === '--self-check') {
+    const selfCheckRoot = existsSync(path.join(process.cwd(), 'config/docs/ssot-critical-docs.json'))
+      ? process.cwd()
+      : path.resolve(__dirname, '../..');
+    return runSelfCheck(selfCheckRoot);
+  }
+  const root = process.cwd();
   const configPath = env.CONTEXT_BUDGET_CONFIG || path.join(root, 'config/docs/ssot-critical-docs.json');
   const config = readConfig(JSON.parse(readFileSync(configPath, 'utf8')));
   const eventPayload = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));

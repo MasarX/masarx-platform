@@ -410,9 +410,13 @@ function runLint(opts = {}) {
       issues.push('agentsMaxBytes: expected a positive integer');
     } else {
       // CI checks out the candidate tree (PR merge ref or merge group), so this is the file that would land.
-      const size = fs.statSync(path.join(rootDir, 'AGENTS.md'), { throwIfNoEntry: false })?.size;
-      if (size > agentsMaxBytes) {
-        issues.push(`AGENTS.md: ${size} bytes exceeds the ${agentsMaxBytes}-byte limit`);
+      const lstat = fs.lstatSync(path.join(rootDir, 'AGENTS.md'), { throwIfNoEntry: false });
+      if (lstat && (lstat.isSymbolicLink() || !lstat.isFile())) {
+        if (!defaultRegistry && !Object.hasOwn(config, 'contextBudget')) {
+          issues.push('AGENTS.md: symlinks and non-regular files are not allowed for tracked context-budget files');
+        }
+      } else if (lstat && lstat.size > agentsMaxBytes) {
+        issues.push(`AGENTS.md: ${lstat.size} bytes exceeds the ${agentsMaxBytes}-byte limit`);
       }
     }
   }
