@@ -538,9 +538,11 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                     return (
                       <Pressable
                         key={key}
+                        testID={`mobile-v2-theme-option-${key}`}
                         onPress={() => props.onSelectTheme(key)}
                         accessibilityRole="button"
                         accessibilityLabel={t.themeA11y.replace("{theme}", () => t.themeNames[key])}
+                        accessibilityState={{ selected: on }}
                         style={{
                           backgroundColor: on ? theme.accentSoft : theme.surfaceAlt,
                           borderColor: on ? theme.accent : theme.border,
@@ -651,6 +653,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                 icon={action.icon}
                 onPress={handler}
                 accessibilityLabel={action.accessibilityLabel}
+                testID={action.id === "sign-out" ? "mobile-v2-more-sign-out" : undefined}
               >
                 {action.label}
               </FxButton>
