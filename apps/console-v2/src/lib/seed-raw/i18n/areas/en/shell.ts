@@ -84,6 +84,8 @@ const messages = {
       telemetryToast: 'Provider telemetry · {state} · last readback {since}',
       notReceived: 'not received',
       tenantFallback: 'Tenant',
+      showDetails: 'Details',
+      hideDetails: 'Hide details',
     },
     tenantPicker: {
       platform: 'Platform',

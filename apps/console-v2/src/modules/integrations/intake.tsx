@@ -1885,7 +1885,7 @@ function ProvenanceDrawerBody({
                 width: '20px',
                 height: '20px',
                 borderRadius: '50%',
-                background: 'var(--surface-2)',
+                background: 'var(--paper-2)',
                 color: 'var(--ink-2)',
                 fontSize: '11px',
               }}

@@ -754,7 +754,13 @@ export async function ResourcePage({
       }
     }
   }
-  const title = resolveRowDisplayText(resource?.label ?? resourceKey, resource?.label_ar, locale);
+  const resourceTitleEn = typeof resource?.label === "string" ? resource.label.trim() : "";
+  const resourceTitleAr = typeof resource?.label_ar === "string" ? resource.label_ar.trim() : "";
+  const fallbackTitle = t("titleDefault");
+  const title =
+    resourceTitleEn || resourceTitleAr
+      ? resolveRowDisplayText(resourceTitleEn || fallbackTitle, resourceTitleAr, locale)
+      : fallbackTitle;
   const effectiveHeaderActions =
     deniedMessage || errorMessage
       ? null

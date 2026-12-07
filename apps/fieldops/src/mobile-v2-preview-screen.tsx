@@ -310,6 +310,7 @@ import {
 import {
   formatMobileV2Amount,
   formatMobileV2Bay,
+  formatMobileV2CodLedgerSubtitle,
   formatMobileV2CurrencyCompact,
   formatMobileV2Number,
   isolateFieldOpsValue,
@@ -633,8 +634,8 @@ import {
   buildMobileV2PreviewLookupRecent,
 } from "./fixtures";
 
-// Sample navigation payload that mirrors the post-Phase-2 SSOT registration.
-// In production this comes from resolve_settings_row_from_policy_context_v1.
+// Sample navigation payload for the preview shell.
+// The authenticated V2 shell reads navigation from api.ui_navigation_v1 with p_app set to "mobile".
 
 // Local aliases for fixture exports — keeps the rest of the file readable
 // without the long MOBILE_V2_PREVIEW_* identifiers. Delete this block on
@@ -1750,7 +1751,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         }
       : { kind: "loading", label: strings.liveReads.profileLoading };
   const ledgerAmount = (amount: number, currency: string | null) =>
-    [formatMobileV2Amount(amount, ctx.locale), currency].filter(Boolean).join(" ");
+    formatMobileV2CurrencyCompact(amount, currency, { locale: ctx.locale, currencyDisplay: "code" });
   const liveCodLedgerExpectedLabel = liveCodLedgerMixed
     ? liveCodLedgerTotals.map((t) => ledgerAmount(t.expected, t.currency)).join(" · ")
     : ledgerAmount(liveCodLedgerExpected, liveCodLedgerCurrency);
@@ -1758,9 +1759,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     (liveHasUnrecordedCash && !liveCodLedgerMixed && liveCodLedgerCurrency === null);
   const liveCodLedgerSubtitle = ledgerCurrencyUnrecorded
     ? strings.eor.cashUnassigned
-    : strings.cashDrop.ledgerSubtitle
-        .replace("{count}", () => formatMobileV2Number(liveCodLedgerStops.length, ctx.locale))
-        .replace("{amount}", () => liveCodLedgerExpectedLabel);
+    : formatMobileV2CodLedgerSubtitle(liveCodLedgerStops.length, liveCodLedgerExpectedLabel, ctx.locale);
   const liveCashDropHeaderLabel = liveCashDropCurrency === null
     ? liveCashDropMixed && !liveHasUnrecordedCash
       ? strings.eor.cashCurrencyUnavailable
@@ -5006,7 +5005,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
               {ledgerCurrencyUnrecorded
                 ? strings.eor.cashUnassigned
-                : strings.cashDrop.expectedAmount.replace("{amount}", () => liveCodLedgerExpectedLabel)}
+                : strings.cashDrop.expectedAmount.replace("{amount}", () => isolateFieldOpsValue(liveCodLedgerExpectedLabel))}
             </FxChip>
           ) : activeTabId === "mobile-settlements" ? (
             <FxChip theme={ctx.theme} tone={liveSettlements.summary.varianceAmount === 0 ? "success" : "warning"} icon="cash" dense mono>

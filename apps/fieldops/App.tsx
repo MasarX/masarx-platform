@@ -268,7 +268,7 @@ import {
 } from "./src/mobile-theme";
 import { ThemeProvider, useTheme, type ThemeContextValue } from "./src/mobile-theme-context";
 import { FieldOpsDrawerCloseButton } from "./src/mobile-drawer-close-button";
-import { EN_STRINGS, formatFieldOpsList, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
+import { EN_STRINGS, formatFieldOpsList, formatFieldOpsTemplate, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
 import { isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
 import { mobileActionAccessibility, mobileSyncAccessibility } from "./src/mobile-action-accessibility";
 import { buildSignaturePdf } from "./src/mobile-signature-pdf";
@@ -2870,9 +2870,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       }),
     [connectivitySnapshot.reasons, connectivityStatus, ctx.me.timezone, lastSyncSuccessAt, outboxCount, selectedLocaleMode]
   );
-  const shouldShowConnectivityBanner =
-    connectivityStatus === "offline" ||
-    (connectivityStatus === "degraded" && mobileSyncPolicy.showDegradedBanner);
   const selectedDirectionMode = React.useMemo<MobileDirectionMode>(
     () =>
       resolveEffectiveDirection({
@@ -6147,25 +6144,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           </Pressable>
         </View>
       </View>
-      {shouldShowConnectivityBanner ? (
-        <View
-          accessible
-          accessibilityRole="alert"
-          accessibilityLiveRegion="polite"
-          accessibilityLabel={`${connectivityStatus === "offline" ? strings.shell.offlineMode : strings.shell.degradedTitle}. ${connectivitySummary}`}
-          style={[
-            styles.connectivityBanner,
-            connectivityStatus === "offline"
-              ? styles.connectivityBannerOffline
-              : styles.connectivityBannerDegraded,
-          ]}
-        >
-          <Text style={styles.connectivityBannerTitle}>
-            {connectivityStatus === "offline" ? strings.shell.offlineMode : strings.shell.degradedTitle}
-          </Text>
-          <Text style={styles.connectivityBannerText}>{connectivitySummary}</Text>
-        </View>
-      ) : null}
 
       {isWebPreview ? (
         isNavVisible ? (
@@ -9440,13 +9418,13 @@ function RouteManifestReadback({ manifest, strings }: { manifest: unknown; strin
           ) : null}
           {unexpectedBarcodes.length ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              {strings.routeStopDetail.unexpectedBarcodes.replace("{barcodes}", () => formatFieldOpsList(unexpectedBarcodes, strings))}
+              {strings.routeStopDetail.unexpectedBarcodes.replace("{barcodes}", () => formatFieldOpsList(unexpectedBarcodes.map((code) => isolateFieldOpsValue(code, strings.listFormat.locale)), strings))}
             </Text>
           ) : null}
           {routeDepartureConfirmedAt ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              {strings.routeStopDetail.confirmedAt.replace("{time}", () => String(routeDepartureConfirmedAt))}
-              {routeDepartureConfirmedBy ? strings.routeStopDetail.confirmedBy.replace("{user}", () => String(routeDepartureConfirmedBy)) : ""}
+              {formatFieldOpsTemplate(strings.routeStopDetail.confirmedAt, { time: String(routeDepartureConfirmedAt) }, strings.listFormat.locale)}
+              {routeDepartureConfirmedBy ? formatFieldOpsTemplate(strings.routeStopDetail.confirmedBy, { user: String(routeDepartureConfirmedBy) }, strings.listFormat.locale) : ""}
             </Text>
           ) : null}
     </>
@@ -9708,7 +9686,7 @@ function RouteSurfaceDetailExtensions({
       templateId?: string
     ) => {
       if (!contact?.phone) {
-        Alert.alert(strings.shell.unavailable, strings.routeStopDetail.phoneMissing.replace("{contact}", () => String(contact?.label ?? strings.routeStopDetail.contactFallback)));
+        Alert.alert(strings.shell.unavailable, formatFieldOpsTemplate(strings.routeStopDetail.phoneMissing, { contact: String(contact?.label ?? strings.routeStopDetail.contactFallback) }, strings.listFormat.locale));
         return;
       }
       const url = buildChannelUrl({ channel, phone: contact.phone, message });
@@ -9729,7 +9707,7 @@ function RouteSurfaceDetailExtensions({
               route_stop_id: routeContext.routeStopId,
               task_id: routeContext.taskId,
             },
-            unavailableMessage: strings.routeStopDetail.channelUnavailable.replace("{channel}", () => String(channel)).replace("{contact}", () => String(contact.label)),
+            unavailableMessage: formatFieldOpsTemplate(strings.routeStopDetail.channelUnavailable, { channel: String(channel), contact: String(contact.label) }, strings.listFormat.locale),
           });
         } catch {
           Alert.alert(strings.routeStopDetail.actionFailed, strings.routeStopDetail.communicationFailed);
@@ -9980,7 +9958,7 @@ function RouteSurfaceDetailExtensions({
           ) : null}
           {stop.receiptContext ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              {strings.routeStopDetail.receipt.replace("{receipt}", () => String(stop.receiptContext))}
+              {formatFieldOpsTemplate(strings.routeStopDetail.receipt, { receipt: String(stop.receiptContext) }, strings.listFormat.locale)}
             </Text>
           ) : null}
           {proofArtifactLabel ? (
@@ -10008,7 +9986,7 @@ function RouteSurfaceDetailExtensions({
           {strings.detail.recipient(customerName || strings.detail.noRecipient)}
         </Text>
         <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-          {strings.routeStopDetail.phone.replace("{phone}", () => String(phone ?? strings.detail.noPhoneOnFile))}
+          {formatFieldOpsTemplate(strings.routeStopDetail.phone, { phone: String(phone ?? strings.detail.noPhoneOnFile) }, strings.listFormat.locale)}
         </Text>
         <Text style={styles.noticeSubtext}>
           {coordinates
@@ -10239,7 +10217,7 @@ function RouteSurfaceDetailExtensions({
         ) : null}
         {diagnosticsEnabled ? (
           <Text style={[styles.mono, { textAlign: "left", marginTop: 8 }]}>
-            {strings.routeStopDetail.diagnostics.replace("{contact}", () => String(customerName || "-")).replace("{phone}", () => String(phone ?? "-")).replace("{route}", () => String(routeContext.routeRunId ?? "-"))}
+            {formatFieldOpsTemplate(strings.routeStopDetail.diagnostics, { contact: String(customerName || "-"), phone: String(phone ?? "-"), route: String(routeContext.routeRunId ?? "-") }, strings.listFormat.locale)}
           </Text>
         ) : null}
       </View>
@@ -11088,35 +11066,6 @@ function createFieldOpsStyles(FIELDOPS_TOKENS: FieldOpsThemeTokens) {
   headerPillDotOffline: { backgroundColor: FIELDOPS_TOKENS.color.danger },
   headerPillWarning: {
     backgroundColor: FIELDOPS_TOKENS.color.warningSoft,
-  },
-  connectivityBanner: {
-    marginHorizontal: 16,
-    marginTop: 10,
-    marginBottom: 6,
-    borderRadius: FIELDOPS_TOKENS.radius.md,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  connectivityBannerOffline: {
-    borderColor: FIELDOPS_TOKENS.color.danger,
-    backgroundColor: FIELDOPS_TOKENS.color.dangerSoft,
-  },
-  connectivityBannerDegraded: {
-    borderColor: FIELDOPS_TOKENS.color.warning,
-    backgroundColor: FIELDOPS_TOKENS.color.warningSoft,
-  },
-  connectivityBannerTitle: {
-    fontSize: 13,
-    fontWeight: "800",
-    color: FIELDOPS_TOKENS.color.text,
-    fontFamily: FIELDOPS_TOKENS.font.sans,
-  },
-  connectivityBannerText: {
-    marginTop: 2,
-    fontSize: 12,
-    color: FIELDOPS_TOKENS.color.textMuted,
-    fontFamily: FIELDOPS_TOKENS.font.sans,
   },
   avatar: {
     width: 30,

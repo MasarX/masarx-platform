@@ -979,9 +979,16 @@ function ReschedulePickupBody({
   const offsets = policyValue?.default_reschedule_offsets;
   const today = new Date();
   const dateOpts = (offsets ?? []).map((sec) => new Date(today.getTime() + sec * 1000));
-  const [pickedDate, setPickedDate] = useState<string>(dateOpts[0]?.toISOString().slice(0, 10) ?? '');
-  const [windowStart, setWindowStart] = useState<string>(policyValue?.default_window_start ?? '');
-  const [windowEnd, setWindowEnd] = useState<string>(policyValue?.default_window_end ?? '');
+  const [pickedDate, setPickedDate] = useState<string | null>(null);
+  const [windowStart, setWindowStart] = useState<string | null>(null);
+  const [windowEnd, setWindowEnd] = useState<string | null>(null);
+  const effectivePickedDate = pickedDate ?? (dateOpts[0]?.toISOString().slice(0, 10) ?? '');
+  const effectiveWindowStart = windowStart ?? (policyValue?.default_window_start ?? '');
+  const effectiveWindowEnd = windowEnd ?? (policyValue?.default_window_end ?? '');
+
+  if (pickupPolicy.isLoading) {
+    return <StateView kind="loading" />;
+  }
 
   if (!offsets || offsets.length === 0) {
     return (
@@ -1000,7 +1007,7 @@ function ReschedulePickupBody({
       </p>
       <div className="field" style={{ marginTop: '12px' }}>
         <label htmlFor={`${fieldId}-new-date`} className="field__label">{t('pickups.reschedule.newDate')}</label>
-        <select id={`${fieldId}-new-date`} value={pickedDate} onChange={(e) => setPickedDate(e.target.value)}>
+        <select id={`${fieldId}-new-date`} value={effectivePickedDate} onChange={(e) => setPickedDate(e.target.value)}>
           {dateOpts.map((d) => {
             const iso = d.toISOString().slice(0, 10);
             return <option key={iso} value={iso}>{iso}</option>;
@@ -1010,11 +1017,11 @@ function ReschedulePickupBody({
       <div style={{ display: 'flex', gap: '8px' }}>
         <div className="field" style={{ flex: 1 }}>
           <label htmlFor={`${fieldId}-window-start`} className="field__label">{t('pickups.form.windowStart')}</label>
-          <input id={`${fieldId}-window-start`} type="time" value={windowStart} onChange={(e) => setWindowStart(e.target.value)} />
+          <input id={`${fieldId}-window-start`} type="time" value={effectiveWindowStart} onChange={(e) => setWindowStart(e.target.value)} />
         </div>
         <div className="field" style={{ flex: 1 }}>
           <label htmlFor={`${fieldId}-window-end`} className="field__label">{t('pickups.form.windowEnd')}</label>
-          <input id={`${fieldId}-window-end`} type="time" value={windowEnd} onChange={(e) => setWindowEnd(e.target.value)} />
+          <input id={`${fieldId}-window-end`} type="time" value={effectiveWindowEnd} onChange={(e) => setWindowEnd(e.target.value)} />
         </div>
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '14px' }}>
@@ -1027,7 +1034,7 @@ function ReschedulePickupBody({
             await amend.mutateAsync({
               shipmentId: request.shipment_id,
               op: 'reschedule',
-              payload: { window: { start: `${pickedDate}T${windowStart}:00Z`, end: `${pickedDate}T${windowEnd}:00Z` } },
+              payload: { window: { start: `${effectivePickedDate}T${effectiveWindowStart}:00Z`, end: `${effectivePickedDate}T${effectiveWindowEnd}:00Z` } },
               dryRun: true,
             });
             pushToast(t('pickups.toast.reschedulePreview'), 'info');
@@ -1041,7 +1048,7 @@ function ReschedulePickupBody({
             const res = await amend.mutateAsync({
               shipmentId: request.shipment_id,
               op: 'reschedule',
-              payload: { window: { start: `${pickedDate}T${windowStart}:00Z`, end: `${pickedDate}T${windowEnd}:00Z` } },
+              payload: { window: { start: `${effectivePickedDate}T${effectiveWindowStart}:00Z`, end: `${effectivePickedDate}T${effectiveWindowEnd}:00Z` } },
             });
             // W27 Cycle D — strict no-fallback. NO inline 'wfr_unknown'.
             // Mirrors operate/amend-cancel.tsx canonical pattern: when the

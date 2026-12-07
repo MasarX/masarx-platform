@@ -39,8 +39,8 @@ const storage: MobileStorageAdapter = {
   setItem: async () => undefined,
   removeItem: async () => undefined,
 };
-// Brand, the bilingual language chip and the employee ID format stay Latin by design.
-const ALLOWED_LATIN = /MasarX|\bEN\b|\bDRV\b/g;
+// Brand, the bilingual language chip, employee ID prefix and ISO currency code SAR stay Latin by design (#2063).
+const ALLOWED_LATIN = /MasarX|\bEN\b|\bDRV\b|\bSAR\b/g;
 
 function renderArabic(child: React.ReactElement) {
   return render(

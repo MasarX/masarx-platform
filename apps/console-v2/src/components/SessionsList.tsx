@@ -257,7 +257,7 @@ export function SessionsList({
                   gridTemplateColumns: '1fr auto',
                   gap: 8,
                   padding: '10px 4px',
-                  borderTop: '1px solid var(--border-2, var(--border))',
+                  borderTop: '1px solid var(--line)',
                   alignItems: 'start',
                 }}
               >

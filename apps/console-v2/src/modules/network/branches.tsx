@@ -2724,7 +2724,7 @@ export function BranchesModule() {
                   <h3
                     style={{
                       margin: 0,
-                      fontFamily: 'var(--font-display, var(--font-sans))',
+                      fontFamily: 'var(--font-display, var(--font-ui))',
                       fontSize: '17px',
                       lineHeight: '1.18',
                       letterSpacing: '-0.01em',

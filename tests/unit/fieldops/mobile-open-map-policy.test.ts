@@ -1,3 +1,17 @@
+import {
+  OPEN_MAP_ATTRIBUTION_LABEL,
+  OPEN_MAP_ATTRIBUTION_URL,
+  OPEN_MAP_DEFAULT_TILE_URL_TEMPLATE,
+  OPEN_MAP_PUBLIC_OSM_TILE_HOST,
+  OPEN_MAP_PUBLIC_OSM_TILE_URL_TEMPLATE,
+  OPEN_MAP_SAME_ORIGIN_HOST,
+  evaluateOpenMapTilePolicy,
+  getOpenMapOperatorMessage,
+  getOpenMapPolicyReasonMessage,
+  isValidOpenMapBounds,
+  normalizeOpenMapAttributionLabel,
+  normalizeOpenMapTilePolicy,
+} from "@masarx/config";
 import { normalizeMobileOpenMapPolicy, resolveMobileMapConfiguration } from "../../../apps/fieldops/src/mobile-open-map-policy";
 
 const template = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
@@ -139,4 +153,37 @@ test("explicit map loading deadline remains bounded and is forwarded to configur
   const result = resolveMobileMapConfiguration(policy, "native");
   expect(result.ok).toBe(true);
   if (result.ok) expect(result.loadTimeoutMs).toBe(120000);
+});
+
+test("shared open-map-policy exports single-source defaults, bounds validation, and detail messages", () => {
+  expect(OPEN_MAP_ATTRIBUTION_URL).toBe(attribution);
+  expect(OPEN_MAP_ATTRIBUTION_LABEL).toBe("OpenStreetMap contributors");
+  expect(OPEN_MAP_PUBLIC_OSM_TILE_HOST).toBe("tile.openstreetmap.org");
+  expect(OPEN_MAP_PUBLIC_OSM_TILE_URL_TEMPLATE).toBe(template);
+  expect(OPEN_MAP_SAME_ORIGIN_HOST).toBe("same-origin");
+  expect(OPEN_MAP_DEFAULT_TILE_URL_TEMPLATE).toBe("/map-tiles/openstreetmap/{z}/{x}/{y}.png");
+
+  expect(isValidOpenMapBounds({ minLat: 24.62, maxLat: 24.81, minLng: 46.55, maxLng: 46.8 })).toBe(true);
+  expect(isValidOpenMapBounds({ minLat: 24.81, maxLat: 24.62, minLng: 46.55, maxLng: 46.8 })).toBe(false);
+  expect(isValidOpenMapBounds({ minLat: -90, maxLat: 24.81, minLng: 46.55, maxLng: 46.8 })).toBe(false);
+  expect(normalizeOpenMapAttributionLabel("Ã‚Â©   OpenStreetMap   contributors ")).toBe("\u00a9 OpenStreetMap contributors");
+
+  const proprietary = evaluateOpenMapTilePolicy(
+    normalizeOpenMapTilePolicy({
+      tileUrlTemplate: "https://google.com/maps/vt/{z}/{x}/{y}.png",
+      allowedTileHosts: ["google.com"],
+      usageTier: "vendor",
+      attributionLabel: OPEN_MAP_ATTRIBUTION_LABEL,
+      attributionUrl: OPEN_MAP_ATTRIBUTION_URL,
+    }),
+  );
+  expect(proprietary).toEqual({ ok: false, reason: "unapproved", detail: "proprietary_provider" });
+  if (!proprietary.ok) {
+    expect(getOpenMapPolicyReasonMessage(proprietary.detail)).toBe(
+      "Maps must use an approved free and open provider.",
+    );
+    expect(getOpenMapOperatorMessage(proprietary.detail)).toBe(
+      "Use an approved free/open map provider before opening this map.",
+    );
+  }
 });

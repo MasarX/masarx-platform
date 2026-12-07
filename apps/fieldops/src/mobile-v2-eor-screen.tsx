@@ -92,7 +92,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
   const copy = strings.eor;
   const number = (value: number) => resolveFormattedNumber(value, displayLocale);
   const reconState = (state: string) =>
-    Object.hasOwn(copy.reconStates, state) ? copy.reconStates[state as keyof typeof copy.reconStates] : strings.codLedgerCard.savedState;
+    Object.hasOwn(copy.reconStates, state) ? copy.reconStates[state as keyof typeof copy.reconStates] : copy.reconStateFallback;
   const direction = resolveDirectionForLocale(locale);
   const allDone = checklist.every((i) => checked.has(i.id));
   const denom = Math.max(1, summary.delivered + summary.failed);
@@ -112,9 +112,9 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
       : walletStatus === "offline" ? copy.walletOffline
         : copy.cashUnavailable;
   const formatCash = (amount: number, code: string) =>
-    isolateFieldOpsValue(resolveFormattedNumber(amount, displayLocale, undefined, {
-      style: "currency", currency: code, currencyDisplay: "code",
-    }));
+    isolateFieldOpsValue(
+      formatMobileV2CurrencyCompact(amount, code, { locale: displayLocale, currencyDisplay: "intl-code" }),
+    );
   const formatLegacyCount = (amount: number) =>
     copy.legacyCashCounted.replace("{amount}", () => isolateFieldOpsValue(formatMobileV2Amount(amount, displayLocale, { exact: true })));
   const cashSubtitle = cashByCurrency === null
@@ -143,7 +143,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
     const suffixMatch = /\s+collected$/i.exec(trimmed);
     if (suffixMatch !== null) {
       const body = trimmed.slice(0, suffixMatch.index).trim();
-      const parts = body.split(",").map((part) => part.trim());
+      const parts = body.split(/,\s+/).map((part) => part.trim());
       const currencyEntries = parts.map((part) => /^(-?\d+(?:,\d+)*(?:\.\d+)?)\s+([A-Z]{3})$/.exec(part));
       if (currencyEntries.length > 0 && currencyEntries.every((entry): entry is RegExpExecArray => entry !== null)) {
         return currencyEntries

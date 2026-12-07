@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Inventory pull requests and branches, validate triage manifests, and write triage snapshots.
 /* eslint-disable no-console */
 const fs = require('fs');
 const path = require('path');

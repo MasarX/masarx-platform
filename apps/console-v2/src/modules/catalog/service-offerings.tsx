@@ -741,7 +741,7 @@ export function ServiceOfferingsModule() {
                     alignItems: 'center',
                     gap: '8px',
                     padding: '6px 8px',
-                    background: 'var(--surface-2)',
+                    background: 'var(--paper-2)',
                     borderRadius: 4,
                   }}
                 >
@@ -1797,7 +1797,7 @@ export function ServiceOfferingsModule() {
                   <h3
                     style={{
                       margin: 0,
-                      fontFamily: 'var(--font-display, var(--font-sans))',
+                      fontFamily: 'var(--font-display, var(--font-ui))',
                       fontSize: '17px',
                       lineHeight: '1.18',
                       letterSpacing: '-0.01em',
@@ -2097,7 +2097,7 @@ function PricingTab({ offering, fmtCurrency, canWrite, onEditPrice, tenantCurren
                 justifyContent: 'space-between',
                 gap: '8px',
                 padding: '6px 8px',
-                background: 'var(--surface-2)',
+                background: 'var(--paper-2)',
                 borderRadius: 4,
                 fontSize: '12px',
               }}

@@ -12,6 +12,7 @@ import {
   requireLiveResourceReadback,
   requireLiveRpcRecord,
   type RunPluginTestResult,
+  delay,
   sleep,
   ui_list_resource_v1,
 } from '../data-source';
@@ -212,7 +213,7 @@ async function readWebhookReceiverAuthRejectionUntil(
       return null;
     }
     if (performance.now() >= deadline) break;
-    await sleep(WEBHOOK_RECEIVER_AUTH_REJECTION_READBACK_INTERVAL_MS);
+    await delay(WEBHOOK_RECEIVER_AUTH_REJECTION_READBACK_INTERVAL_MS);
   }
   return null;
 }
@@ -391,7 +392,7 @@ async function waitForApiGatewayInvokeOrAuthRejection(
   while (performance.now() <= deadline) {
     const settled = await Promise.race([
       wrapped,
-      sleep(API_GATEWAY_AUTH_REJECTION_QUICK_READBACK_INTERVAL_MS).then(() => null),
+      delay(API_GATEWAY_AUTH_REJECTION_QUICK_READBACK_INTERVAL_MS).then(() => null),
     ]);
     if (settled) {
       if (settled.status === 'fulfilled') {
@@ -567,7 +568,7 @@ export async function runApiGatewayRequestTest(
       if (performance.now() - firstReadbackAt >= API_GATEWAY_TERMINAL_SETTLE_AFTER_FIRST_READBACK_MS) break;
     }
     if (performance.now() >= deadline) break;
-    await sleep(API_GATEWAY_REQUEST_READBACK_INTERVAL_MS);
+    await delay(API_GATEWAY_REQUEST_READBACK_INTERVAL_MS);
   }
 
   if (!readback) {
@@ -633,7 +634,7 @@ export async function runWebhookReceiverTest(
   const startedAt = performance.now();
   const invokeResult = await Promise.race([
     invokeWebhookReceiverEdge(client, { payload, headers }).then((result) => ({ ...result, timed_out: false as const })),
-    sleep(WEBHOOK_RECEIVER_EDGE_INVOKE_TIMEOUT_MS).then(() => ({
+    delay(WEBHOOK_RECEIVER_EDGE_INVOKE_TIMEOUT_MS).then(() => ({
       data: null,
       error: null,
       timed_out: true as const,
@@ -751,7 +752,7 @@ export async function runWebhookReceiverTest(
       const found = await readWebhookDirectory(filters);
       if (found && (!requireWorkflowRun || Boolean(workflowRunId))) return true;
       if (performance.now() >= deadline) break;
-      await sleep(WEBHOOK_RECEIVER_READBACK_INTERVAL_MS);
+      await delay(WEBHOOK_RECEIVER_READBACK_INTERVAL_MS);
     }
     return false;
   };
@@ -897,7 +898,7 @@ export async function runWebhookReceiverTest(
         const complete = await readDirectoryOnce();
         if (complete) break;
         if (performance.now() >= deadline) break;
-        await sleep(WEBHOOK_RECEIVER_READBACK_INTERVAL_MS);
+        await delay(WEBHOOK_RECEIVER_READBACK_INTERVAL_MS);
       } while (!shipmentId || isTerminal !== true);
     }
   } catch {

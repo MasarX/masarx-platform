@@ -10,6 +10,97 @@ type UiTranslatorOptions = {
 const hasMessages = (messages: AbstractIntlMessages | undefined) =>
   !!messages && Object.keys(messages).length > 0;
 
+const ARABIC_SCRIPT_RE = /[\u0600-\u06FF]/;
+type NavigationCatalogKind = "sections" | "items";
+const cachedEnglishNavLabelToKey: Partial<Record<NavigationCatalogKind, Map<string, string>>> = {};
+
+function readNavigationCatalogMap(
+  localeKey: string,
+  kind: NavigationCatalogKind
+): Record<string, unknown> | null {
+  try {
+    const messages = resolveUiMessages(localeKey) as {
+      ui?: { navigation?: Record<string, unknown> };
+    };
+    const raw = messages?.ui?.navigation?.[kind];
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      return raw as Record<string, unknown>;
+    }
+  } catch {
+    // Fall back to explicit row labels when shared messages are unavailable.
+  }
+  return null;
+}
+
+function getEnglishNavLabelToKeyMap(kind: NavigationCatalogKind): Map<string, string> {
+  const cached = cachedEnglishNavLabelToKey[kind];
+  if (cached) return cached;
+  const map = new Map<string, string>();
+  const englishMap = readNavigationCatalogMap("en", kind);
+  if (englishMap) {
+    for (const [key, value] of Object.entries(englishMap)) {
+      if (typeof value !== "string") continue;
+      const normalized = value.trim().toLowerCase();
+      if (normalized && !map.has(normalized)) {
+        map.set(normalized, key);
+      }
+    }
+  }
+  cachedEnglishNavLabelToKey[kind] = map;
+  return map;
+}
+
+function resolveNavigationCatalogLabel(
+  kind: NavigationCatalogKind,
+  id: string | null | undefined,
+  englishLabel: string,
+  localeKey: string
+): string | null {
+  const catalog = readNavigationCatalogMap(localeKey, kind);
+  if (!catalog) return null;
+
+  const lookup = (candidate: string): string | null => {
+    if (!candidate || !Object.prototype.hasOwnProperty.call(catalog, candidate)) {
+      return null;
+    }
+    const entry = catalog[candidate];
+    return typeof entry === "string" && entry.trim() ? entry.trim() : null;
+  };
+
+  if (typeof id === "string" && id.trim()) {
+    const trimmedId = id.trim();
+    const byId = lookup(trimmedId) ?? lookup(trimmedId.toLowerCase());
+    if (byId) return byId;
+  }
+
+  const normalizedEnglish = typeof englishLabel === "string" ? englishLabel.trim().toLowerCase() : "";
+  if (normalizedEnglish) {
+    const matchedKey = getEnglishNavLabelToKeyMap(kind).get(normalizedEnglish);
+    if (matchedKey) {
+      const byEnglishLabel = lookup(matchedKey);
+      if (byEnglishLabel) return byEnglishLabel;
+    }
+  }
+
+  return null;
+}
+
+function resolveLocalizedNavigationLabel(
+  kind: NavigationCatalogKind,
+  id: string | null | undefined,
+  english: string,
+  arabic: unknown,
+  locale?: string | null
+): string {
+  const localeKey = typeof locale === "string" ? locale.toLowerCase().split("-")[0] : "";
+  const explicit = resolveRowDisplayText(english, arabic, locale);
+  if (localeKey !== "ar") return explicit;
+  const trimmedArabic = typeof arabic === "string" ? arabic.trim() : "";
+  if (trimmedArabic) return trimmedArabic;
+  if (typeof english === "string" && ARABIC_SCRIPT_RE.test(english)) return english;
+  return resolveNavigationCatalogLabel(kind, id, english, localeKey) ?? explicit;
+}
+
 export function resolveRowDisplayText(english: string, arabic: unknown, locale?: string | null) {
   const localeKey = typeof locale === "string" ? locale.toLowerCase().split("-")[0] : "";
   const translated = localeKey === "ar" && typeof arabic === "string" ? arabic.trim() : "";
@@ -20,14 +111,20 @@ export function localizeNavigation(input: UiNavigation, locale?: string | null):
   const localizeItems = (items: UiNavigationItem[]): UiNavigationItem[] =>
     items.map((item) => ({
       ...item,
-      label: resolveRowDisplayText(item.label, item.label_ar, locale),
+      label: resolveLocalizedNavigationLabel("items", item.id, item.label, item.label_ar, locale),
       ...(Array.isArray(item.items) ? { items: localizeItems(item.items) } : {}),
     }));
   return {
     ...input,
     sections: input.sections.map((section) => ({
       ...section,
-      label: resolveRowDisplayText(section.label, section.label_ar, locale),
+      label: resolveLocalizedNavigationLabel(
+        "sections",
+        section.id,
+        section.label,
+        section.label_ar,
+        locale
+      ),
       items: localizeItems(section.items),
     })),
   };

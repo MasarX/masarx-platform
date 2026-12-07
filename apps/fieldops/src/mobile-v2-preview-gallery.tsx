@@ -20,7 +20,7 @@ import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 
 // Side-effect import — registers the Geist / Geist Mono web fonts so the
 // gallery renders typography identically to the design SSOT canvas.
-import "./mobile-v2-web-fonts";
+import { ensureMobileV2WebFonts } from "./mobile-v2-web-fonts";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { createFieldOpsStorage } from "./mobile-storage";
@@ -1585,7 +1585,7 @@ const GALLERY_ENTRIES: ReadonlyArray<GalleryEntry> = Object.freeze([
   { id: "pickup-detail", section: "Driver", label: "Pickup detail", title: "Layla Boutique", sub: "PCK-7741 · 10:00–12:00", back: true, rightChip: "8 parcels", rightChipTone: "warning", rightChipIcon: "package", render: (t) => <PickupDetailDemo theme={t} /> },
   { id: "trips", section: "Driver", label: "Trips", title: "Trips", sub: "Line-haul · inter-hub", menu: true, tabRoot: true, activeTabId: "mobile-trips", role: "driver", rightChip: "Line-haul", rightChipTone: "info", rightChipIcon: "truck", render: (t) => <TripsDemo theme={t} /> },
   { id: "map", section: "Driver", label: "Map", title: "Live route", sub: "RT-2026-0502-A · 7 pending · 38.4 km left", menu: true, tabRoot: true, activeTabId: "mobile-trip-nav", role: "driver", rightAction: { icon: "list", label: (s) => s.actionAccessibility.openRouteList }, render: (t, l) => <MapDemo theme={t} locale={l} /> },
-  { id: "cod-ledger", section: "Driver", label: "COD ledger", title: "COD ledger", sub: "7 cash stops · 4,300 ﷼ expected", back: true, tabRoot: true, activeTabId: "mobile-cash-drop", role: "driver", render: (t) => <CodLedgerDemo theme={t} /> },
+  { id: "cod-ledger", section: "Driver", label: "COD ledger", title: "COD ledger", sub: "7 cash stops · 4,300 SAR expected", back: true, tabRoot: true, activeTabId: "mobile-cash-drop", role: "driver", render: (t) => <CodLedgerDemo theme={t} /> },
   { id: "wallet", section: "Driver", label: "Wallet", title: "Wallet", sub: "Pay & earnings", back: true, rightChip: "184 SAR", rightChipTone: "success", rightChipIcon: "cash", render: (t) => <WalletDemo theme={t} /> },
   // Loader tab-roots.
   { id: "loader-today", section: "Loader", label: "Loader today", title: "Hello, Omar", sub: "Bay B · Wave 3 · 06:40", menu: true, tabRoot: true, activeTabId: "mobile-loader-today", role: "loader", rightChip: "Loader", rightChipTone: "info", rightChipIcon: "package", render: (t, locale) => <LoaderTodayDemo theme={t} locale={locale} /> },
@@ -2073,16 +2073,7 @@ function GalleryBody(): React.ReactElement {
  */
 function useGalleryGeistFontInjection(): void {
   React.useEffect(() => {
-    if (Platform.OS !== "web") return;
-    if (typeof document === "undefined") return;
-    const ID = "mobile-v2-gallery-geist-font";
-    if (document.getElementById(ID) !== null) return;
-    const link = document.createElement("link");
-    link.id = ID;
-    link.rel = "stylesheet";
-    link.href =
-      (["https",":","/","/","fonts.googleapis.com","/","css2","?","family=Geist",":","wght","@","400;500;600;700;800&family=Geist+Mono",":","wght","@","400;500;600;700&display=swap"].join(""));
-    document.head.appendChild(link);
+    ensureMobileV2WebFonts();
   }, []);
 }
 

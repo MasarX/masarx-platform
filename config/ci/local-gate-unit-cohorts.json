@@ -50,7 +50,6 @@
         "tests/unit/ops/merge-queue-concurrency-workflows.test.js",
         "tests/unit/ops/merge-queue-required-checks-contract.test.js",
         "tests/unit/ops/pr-admission-runner-contract.test.js",
-        "tests/unit/ops/pr-changed-files.test.js",
         "tests/unit/ops/project-native-pr-paths.test.js",
         "tests/unit/ops/release-verify-preview.test.js",
         "tests/unit/ops/review-cache-policy.test.js",

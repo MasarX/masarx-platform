@@ -225,8 +225,15 @@ describe("FieldOps stop detail parse contract (#600 slice 5)", () => {
     expect(stop.customerPhone).toBeUndefined();
     expect(stop.addressNote).toBeUndefined();
     expect(stop.parcelsTotalLabel).toBeUndefined();
+    expect(stop.stopCount).toBeUndefined();
     expect(stop.cod).toBeUndefined();
     expect(stop.paymentCollection).toBeUndefined();
+  });
+
+  test("preserves positive stopCount from resolve_fieldops_stop_detail_v1 and ignores non-positive values (#2065)", () => {
+    expect(parseMobileV2StopDetailEnvelope({ ...livePayload(), stopCount: 4 }).stopCount).toBe(4);
+    expect(parseMobileV2StopDetailEnvelope({ ...livePayload(), stopCount: 0 }).stopCount).toBeUndefined();
+    expect(parseMobileV2StopDetailEnvelope({ ...livePayload(), stopCount: -2 }).stopCount).toBeUndefined();
   });
 
   test("live render before data is an empty stop with no fixture value; showcase is the fixture", () => {

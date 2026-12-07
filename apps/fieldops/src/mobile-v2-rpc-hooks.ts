@@ -3669,7 +3669,7 @@ export interface UseFieldopsStopDetailOptions {
  * `hazards`, `addressLines`, `parcels`, `proofChecklist`, `timeline`,
  * `etaMinutes`, `distanceKm`, `window` (`window` may be empty). Optional,
  * empty when absent: `customerPhone`, `addressNote`, `parcelsTotalLabel`,
- * `cod`, `paymentCollection` (`stopCount` and `meta` are not read).
+ * `stopCount`, `cod`, `paymentCollection` (`meta` is not read).
  */
 export function parseMobileV2StopDetailEnvelope(raw: unknown): MobileV2StopDetail {
   const r = asRecord(raw);
@@ -3782,8 +3782,12 @@ export function parseMobileV2StopDetailEnvelope(raw: unknown): MobileV2StopDetai
         })()
       : undefined;
   const closeout = parseMobileV2StopCloseout(r.closeout);
+  const rawStopCount = num("stopCount");
+  const stopCount =
+    rawStopCount !== null && rawStopCount > 0 ? Math.floor(rawStopCount) : undefined;
   return Object.freeze({
     ...(closeout === undefined ? {} : { closeout }),
+    ...(stopCount === undefined ? {} : { stopCount }),
     id,
     seq,
     customerInitials,

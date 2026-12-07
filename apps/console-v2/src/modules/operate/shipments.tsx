@@ -2233,7 +2233,7 @@ export function ShipmentsModule() {
             {availableSenders.length === 0 ? (
               <>
                 <div />
-                <div style={{ color: 'var(--warning-ink)', fontSize: 12 }}>
+                <div style={{ color: 'var(--warn-ink)', fontSize: 12 }}>
                   {t('shipments.create.reactivateOrCreateASender')}
                 </div>
               </>
@@ -2396,7 +2396,7 @@ export function ShipmentsModule() {
                     onChange={(e) => updateRecipientDraft('quiet_hours_end', e.target.value)}
                   />
                   {duplicateRecipient ? (
-                    <div style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 8, color: 'var(--warning-ink)', fontSize: 12 }}>
+                    <div style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 8, color: 'var(--warn-ink)', fontSize: 12 }}>
                       <span>{t('shipments.create.existingRecipientMatch')} {duplicateRecipient.name}</span>
                       <Button
                         label={t('shipments.create.useExisting')}
@@ -2563,7 +2563,7 @@ export function ShipmentsModule() {
                 borderRadius: 8,
                 padding: '10px 12px',
                 marginTop: 12,
-                background: 'var(--surface-2)',
+                background: 'var(--paper-2)',
                 display: 'grid',
                 gap: 8,
               }}
@@ -4209,7 +4209,7 @@ function LabelsTab({ shipment }: { shipment: Shipment }) {
         />
       </div>
       {!activeLabelId && labels.length === 0 ? (
-        <div style={{ marginBottom: '6px', color: 'var(--ink-faint)', fontSize: '11px' }}>
+        <div style={{ marginBottom: '6px', color: 'var(--ink-3)', fontSize: '11px' }}>
           {t('shipments.labels.noActiveLabelOnThis')}
         </div>
       ) : null}
@@ -4224,7 +4224,7 @@ function LabelsTab({ shipment }: { shipment: Shipment }) {
                 ? 'var(--warn-ink)'
                 : labelDownloadStatus.tone === 'good'
                   ? 'var(--good-ink)'
-                  : 'var(--ink-faint)',
+                  : 'var(--ink-3)',
             fontSize: '11px',
           }}
         >
@@ -4279,7 +4279,7 @@ function LabelsTab({ shipment }: { shipment: Shipment }) {
           {t('shipments.labels.generationAndPrintQueue')}
         </div>
         {!activeLabelId && labelJobs.length > 0 ? (
-          <div style={{ marginBottom: '6px', color: 'var(--ink-faint)', fontSize: '11px' }}>
+          <div style={{ marginBottom: '6px', color: 'var(--ink-3)', fontSize: '11px' }}>
             {t('shipments.labels.labelGenerationOrPrintWork')}
           </div>
         ) : null}

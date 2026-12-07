@@ -786,6 +786,14 @@ function reputationTone(
   return 'danger';
 }
 
+const REPUTATION_TONE_COLOR: Record<ReturnType<typeof reputationTone>, string> = {
+  good: 'var(--good)',
+  info: 'var(--info)',
+  warn: 'var(--warn)',
+  danger: 'var(--danger)',
+  neutral: 'var(--ink-3)',
+};
+
 // ────────── Aging helpers ──────────
 // Days remaining until `iso` (negative if already past). Returns null when the
 // field is missing or unparseable so callers can render a neutral placeholder.
@@ -3151,7 +3159,7 @@ export function MarketplaceModule() {
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
-                color: `var(--tone-${tone})`,
+                color: REPUTATION_TONE_COLOR[tone],
               }}
             >
               <Sparkline values={values} width={84} height={22} />
