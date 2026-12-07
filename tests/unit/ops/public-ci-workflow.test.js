@@ -1678,11 +1678,10 @@ unzip() { printf 'unpacked\n'; }
   });
 
   test('requires durable Ui Jest evidence even when the matrix reports success', () => {
-    const { ui, 'ci-gate': gate } = workflow.jobs;
-    const check = gate.steps.find(step => step.name === 'Require complete Ui Jest shard results');
+    const check = workflow.jobs['ci-gate'].steps.find(step => step.name === 'Require complete Ui Jest shard results');
     expect(check.if).toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && needs.ui.result == 'success' }}");
     expect(check.env.UI_SHARD_COUNT).toBe('${{ needs.ui.outputs.shard_count }}');
-    const producer = ui.steps.find(step => step.id === 'ui_coverage');
+    const producer = workflow.jobs.ui.steps.find(step => step.id === 'ui_coverage');
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-shard-'));
     const sha = 'a'.repeat(40);
     const env = { ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: sha };
@@ -1697,14 +1696,12 @@ unzip() { printf 'unpacked\n'; }
     });
     const inventory = { run: '1', sha, shards: [evidence([extra, first]), evidence([second])] };
     function recordShard(index, files, { ok = true, reportSha = sha, statuses = ['started', 'finished'] } = {}) {
-      fs.mkdirSync(reports, { recursive: true });
       fs.writeFileSync(output, '');
       fs.writeFileSync(path.join(reports, 'jest-results.ui.' + index + '-of-2.json'),
         JSON.stringify({ lane: 'ui', shard: index + '/2', sha: reportSha, ok, suites: files.map(file => ({ file })) }));
       fs.writeFileSync(path.join(reports, 'ui-progress.jsonl'),
         files.flatMap(file => statuses.map(status => JSON.stringify({ file, status }))).join('\n'));
-      return spawnSync('bash', ['-c', producer.run.replace('scripts/ci-hosted/ui-jest-coverage.cjs',
-        JSON.stringify(path.resolve(workflowDir, '../../scripts/ci-hosted/ui-jest-coverage.cjs')))], {
+      return spawnSync('bash', ['-c', producer.run], {
         cwd,
         encoding: 'utf8',
         env: { ...env, GITHUB_OUTPUT: output, JEST_SHARD: index + '/2', GITHUB_RUN_ATTEMPT: '1' },
@@ -1725,6 +1722,9 @@ unzip() { printf 'unpacked\n'; }
       });
     }
     try {
+      const helper = 'scripts/ci-hosted/ui-jest-coverage.cjs';
+      for (const dir of [reports, path.join(cwd, path.dirname(helper))]) fs.mkdirSync(dir, { recursive: true });
+      fs.copyFileSync(path.resolve(__dirname, '../../..', helper), path.join(cwd, helper));
       expect(recordShard(1, [first, extra]).status).toBe(0);
       const ui_shard_1 = jobOutput();
       expect(verify({ ui_shard_1 }).stderr).toContain('Missing Ui Jest report for shard 2/2');
@@ -1850,6 +1850,59 @@ unzip() { printf 'unpacked\n'; }
     expect(unit.outputs.ui_inventory).toBe("${{ matrix.shard == 1 && steps.suite_coverage.outputs.ui_inventory || '' }}");
     expect(unit.steps.find(step => step.name === 'Upload Ui Jest suite inventory').with['retention-days']).toBe(1);
     expect(ui.steps.find(step => step.name === 'Upload ui-summary').with['retention-days']).toBe(1);
+  });
+
+  test.each([
+    ['GITHUB_RUN_ID', undefined],
+    ['GITHUB_RUN_ID', '01'],
+    ['GITHUB_SHA', undefined],
+    ['GITHUB_SHA', 'A'.repeat(40)],
+  ])('rejects invalid Ui Jest run context when %s is %p', (key, value) => {
+    const gate = workflow.jobs['ci-gate'].steps.find(step => step.name === 'Require complete Ui Jest shard results');
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-context-'));
+    const output = path.join(cwd, 'output');
+    const env = {
+      ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: 'a'.repeat(40), JEST_SHARD: '1/2',
+      UI_REQUESTED: 'true', GITHUB_OUTPUT: output, [key]: value,
+    };
+    const context = { run: env.GITHUB_RUN_ID, sha: env.GITHUB_SHA };
+    const coverage = { count: 1, digest: 'b'.repeat(64) };
+    const options = { cwd, env, encoding: 'utf8' };
+    const invalidContext = { status: 1, stderr: expect.stringContaining('Invalid Ui Jest run ID or checkout SHA') };
+    try {
+      fs.mkdirSync(path.join(cwd, 'ci-reports'));
+      const file = 'tests/ui/first.test.tsx';
+      fs.writeFileSync(path.join(cwd, 'ci-reports/jest-results.ui.1-of-2.json'),
+        JSON.stringify({ lane: 'ui', shard: '1/2', sha: context.sha, ok: true, suites: [{ file }] }));
+      fs.writeFileSync(path.join(cwd, 'ci-reports/ui-progress.jsonl'),
+        ['started', 'finished'].map(status => JSON.stringify({ file, status })).join('\n'));
+      const producers = ['ui-jest-coverage.cjs', 'suite-coverage.cjs'].map(script =>
+        spawnSync(process.execPath, [path.resolve(__dirname, '../../../scripts/ci-hosted', script)], options));
+      const verified = spawnSync('bash', ['-c', gate.run], {
+        ...options,
+        env: {
+          ...env, UI_SHARD_COUNT: '2',
+          UI_INVENTORY: JSON.stringify({ ...context, shards: [coverage, coverage] }),
+          UI_SHARDS: JSON.stringify({
+            ui_shard_1: JSON.stringify({ ...context, ...coverage, shard: '1/2' }),
+            ui_shard_2: JSON.stringify({ ...context, ...coverage, shard: '2/2' }),
+          }),
+        },
+      });
+      expect([...producers, verified]).toMatchObject([invalidContext, invalidContext, invalidContext]);
+      expect(fs.existsSync(output)).toBe(false);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test.each([undefined, '01/2'])('rejects an invalid Ui Jest shard identifier %p', shard => {
+    const script = path.resolve(__dirname, '../../../scripts/ci-hosted/ui-jest-coverage.cjs');
+    const result = spawnSync(process.execPath, [script], {
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: 'a'.repeat(40), JEST_SHARD: shard },
+    });
+    expect(result).toMatchObject({ status: 1, stderr: expect.stringContaining('Invalid Ui Jest shard identifier') });
   });
 
   test('shares UI setup while keeping typecheck selection independent', () => {

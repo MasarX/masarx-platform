@@ -1183,6 +1183,9 @@ jobs:
         run: |
           node - <<'NODE'
           const { GITHUB_RUN_ID: run, GITHUB_SHA: sha, UI_SHARD_COUNT, UI_INVENTORY, UI_SHARDS } = process.env;
+          if (!/^[1-9]\d*$/.test(run) || !/^[a-f0-9]{40}$/.test(sha)) {
+            throw new Error('Invalid Ui Jest run ID or checkout SHA');
+          }
           const total = Number(UI_SHARD_COUNT);
           if (!Number.isInteger(total) || total < 2 || total > 64) throw new Error('Invalid Ui Jest shard count');
           if (!UI_INVENTORY) throw new Error('Missing Ui Jest suite inventory');

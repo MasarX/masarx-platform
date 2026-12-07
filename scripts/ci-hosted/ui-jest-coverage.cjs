@@ -2,6 +2,12 @@
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 
+function assertRunContext(run, sha) {
+  if (!/^[1-9]\d*$/.test(run) || !/^[a-f0-9]{40}$/.test(sha)) {
+    throw new Error('Invalid Ui Jest run ID or checkout SHA');
+  }
+}
+
 function fileEvidence(files) {
   if (!files.length || files.some(file => typeof file !== 'string' || !file) || new Set(files).size !== files.length) {
     throw new Error('Empty, duplicate or invalid Ui Jest files');
@@ -12,6 +18,8 @@ function fileEvidence(files) {
 
 function recordShard() {
   const { GITHUB_RUN_ID: run, GITHUB_SHA: sha, JEST_SHARD: shard, GITHUB_OUTPUT: output } = process.env;
+  assertRunContext(run, sha);
+  if (!/^[1-9]\d*\/[1-9]\d*$/.test(shard)) throw new Error('Invalid Ui Jest shard identifier');
   const reportPath = `ci-reports/jest-results.ui.${shard.replace('/', '-of-')}.json`;
   const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
   if (report.lane !== 'ui' || report.shard !== shard || report.sha !== sha || report.ok !== true) {
@@ -31,4 +39,4 @@ function recordShard() {
 }
 
 if (require.main === module) recordShard();
-module.exports = { fileEvidence };
+module.exports = { assertRunContext, fileEvidence };

@@ -8,7 +8,7 @@ const { browserSuites, appSpeedConfig, listPlaywrightReport } = require('./tasks
 const { shardFiles } = require('./pgtap.cjs');
 const { integrationInventory, exceptionFile, hostedQaShard, hostedQaScripts } = require('./integration.cjs');
 const { rollbackFiles } = require('./rollback.cjs');
-const { fileEvidence } = require('./ui-jest-coverage.cjs');
+const { assertRunContext, fileEvidence } = require('./ui-jest-coverage.cjs');
 
 const policyPath = 'config/ci/test-suite-quarantine.json';
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -322,18 +322,20 @@ function ciCoverage(files, quarantine) {
 
 function main() {
   selfCheck();
+  const publishUiInventory = process.env.UI_REQUESTED === 'true';
+  const { GITHUB_RUN_ID: run, GITHUB_SHA: sha, GITHUB_OUTPUT: output } = process.env;
+  if (publishUiInventory) assertRunContext(run, sha);
   const files = tracked();
   const discovered = inventory(files);
   const quarantine = readJson(policyPath);
   const { covered, consoleV2Files, uiFiles, uiShards } = ciCoverage(files, quarantine);
   const errors = coverageErrors(discovered, covered, quarantine, new Date().toISOString().slice(0, 10));
   if (errors.length) throw new Error(errors.join('\n'));
-  if (process.env.UI_REQUESTED === 'true') {
-    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-    if (sha !== process.env.GITHUB_SHA) throw new Error('Invalid Ui Jest inventory checkout');
+  if (publishUiInventory) {
+    const checkout = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    if (checkout !== sha) throw new Error('Invalid Ui Jest inventory checkout');
     fs.mkdirSync('ci-reports', { recursive: true });
     fs.writeFileSync('ci-reports/ui-inventory.json', JSON.stringify({ sha, files: uiFiles }));
-    const { GITHUB_RUN_ID: run, GITHUB_OUTPUT: output } = process.env;
     if (output) fs.appendFileSync(output, `ui_inventory=${JSON.stringify({ run, sha, shards: uiShards })}\n`);
   }
   console.log('::group::Console V2 Vitest files covered by the ui job');
