@@ -220,7 +220,7 @@ export default hostedShipmentJourney ? hostedShipmentJourneyConfig() : hostedJou
     screenshot: "only-on-failure",
     video: "retain-on-failure"
   },
-  webServer: shouldStartServer && runPwaSmoke
+  webServer: shouldStartServer && (runPwaSmoke || Boolean(exportedWebDir))
     ? {
         command: `node scripts/frontend/serve-landing.js --skip-build --out ${JSON.stringify(path.resolve(exportedWebDir!))} --port ${port} --base-path ${JSON.stringify(new URL(`${resolvedBaseUrl}/`).pathname)}`,
         cwd: __dirname,
@@ -235,6 +235,7 @@ export default hostedShipmentJourney ? hostedShipmentJourneyConfig() : hostedJou
         cwd: fieldopsWebDir,
         env: {
           ...process.env,
+          BROWSER: "none",
           CI: "1",
           EXPO_NO_TELEMETRY: "1",
           EXPO_NO_DEPENDENCY_VALIDATION: "1",

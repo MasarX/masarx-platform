@@ -64,6 +64,19 @@ function normalizeExpoStartArgs(argv = []) {
   return args;
 }
 
+function usesLocalhostHostMode(argv = []) {
+  for (let index = 0; index < argv.length; index += 1) {
+    const value = String(argv[index] || '');
+    if (value === '--localhost' || value === '--host=localhost' || value === '-m=localhost') {
+      return true;
+    }
+    if ((value === '--host' || value === '-m') && String(argv[index + 1] || '') === 'localhost') {
+      return true;
+    }
+  }
+  return false;
+}
+
 function resolveRepoRoot() {
   return path.resolve(__dirname, '..', '..', '..');
 }
@@ -81,10 +94,15 @@ function buildLaunchContext({
     env.EXPO_OVERRIDE_METRO_CONFIG || configPath,
     { cwd: appRoot },
   );
+  const expoArgs = normalizeExpoStartArgs(argv);
+  // Expo CLI passes the local loopback host to http.Server.listen() in loopback mode.
+  // On Linux hosts where IPv6 loopback precedes IPv4 loopback, verbatim DNS order
+  // binds only IPv6 and leaves IPv4 loopback readiness probes failing.
+  const nodeArgs = usesLocalhostHostMode(expoArgs) ? ['--dns-result-order=ipv4first'] : [];
 
   return {
     appRoot,
-    args: [expoCli, 'start', ...normalizeExpoStartArgs(argv)],
+    args: [...nodeArgs, expoCli, 'start', ...expoArgs],
     command: process.execPath,
     env: {
       ...env,
@@ -126,4 +144,5 @@ module.exports = {
   buildLaunchContext,
   normalizeExpoStartArgs,
   normalizeMetroConfigOverride,
+  usesLocalhostHostMode,
 };
