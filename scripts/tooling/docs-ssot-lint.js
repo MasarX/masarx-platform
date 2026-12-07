@@ -329,20 +329,18 @@ function readPullRequestLabels(opts, env, eventName) {
 
 function checkContextBudgetGrowth(rootDir, budgetConfig, opts = {}) {
   const env = opts.env || process.env;
-  const eventName = opts.eventName ?? env.GITHUB_EVENT_NAME ?? '';
   const explicitBaseRef = typeof opts.baseRef === 'string' ? opts.baseRef.trim() : '';
-  const shouldEnforce = eventName === 'pull_request' || Boolean(explicitBaseRef);
-  if (!shouldEnforce) return [];
+  // Live pull_request and merge_group enforcement runs in ci-gate via scripts/ci-hosted/context-budget-check.cjs.
+  // docs-ssot-lint.js runs explicit local/CLI growth checks only when baseRef is supplied.
+  if (!explicitBaseRef) return [];
 
   const issues = [];
-  const labelResult = readPullRequestLabels(opts, env, eventName);
+  const labelResult = readPullRequestLabels(opts, env, opts.eventName ?? '');
   if (labelResult.error) {
     return [labelResult.error];
   }
-  const baseRef = explicitBaseRef
-    || String(env.LOCAL_GATE_BASE_SHA || '').trim()
-    || String(labelResult.payload?.pull_request?.base?.sha || '').trim();
-  if (!baseRef || baseRef.startsWith('-')) {
+  const baseRef = explicitBaseRef;
+  if (baseRef.startsWith('-')) {
     return ['contextBudget: missing base commit reference for pull request growth check'];
   }
 
@@ -361,8 +359,12 @@ function checkContextBudgetGrowth(rootDir, budgetConfig, opts = {}) {
 
   for (const relPath of budgetConfig.files) {
     const fullPath = path.resolve(rootDir, relPath);
-    const stat = fs.statSync(fullPath, { throwIfNoEntry: false });
-    if (!stat || !stat.isFile()) continue;
+    const lstat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
+    if (!lstat) continue;
+    if (lstat.isSymbolicLink() || !lstat.isFile()) {
+      issues.push(`${relPath}: symlinks and non-regular files are not allowed for tracked context-budget files`);
+      continue;
+    }
     let baseBytes;
     try {
       baseBytes = readGitBlobSize(rootDir, baseRef, relPath);
@@ -370,7 +372,7 @@ function checkContextBudgetGrowth(rootDir, budgetConfig, opts = {}) {
       issues.push(`contextBudget: unable to read base byte size for "${relPath}" (${error.message})`);
       continue;
     }
-    const candidateBytes = stat.size;
+    const candidateBytes = lstat.size;
     if (candidateBytes > baseBytes && !hasIncreaseLabel) {
       const delta = candidateBytes - baseBytes;
       issues.push(
@@ -419,15 +421,22 @@ function runLint(opts = {}) {
     if (!budget.valid) {
       issues.push(...budget.issues);
     } else {
+      let hasCandidateSymOrMissing = false;
       for (const relPath of budget.files) {
-        if (!docs.some(entry => entry?.path === relPath)) {
-          const stat = fs.statSync(path.resolve(rootDir, relPath), { throwIfNoEntry: false });
-          if (!stat || !stat.isFile()) {
+        const lstat = fs.lstatSync(path.resolve(rootDir, relPath), { throwIfNoEntry: false });
+        if (!lstat) {
+          if (!docs.some(entry => entry?.path === relPath)) {
             issues.push(`${relPath}: file_missing`);
           }
+          hasCandidateSymOrMissing = true;
+        } else if (lstat.isSymbolicLink() || !lstat.isFile()) {
+          issues.push(`${relPath}: symlinks and non-regular files are not allowed for tracked context-budget files`);
+          hasCandidateSymOrMissing = true;
         }
       }
-      issues.push(...checkContextBudgetGrowth(rootDir, budget, opts));
+      if (!hasCandidateSymOrMissing) {
+        issues.push(...checkContextBudgetGrowth(rootDir, budget, opts));
+      }
     }
   }
   for (const docEntry of docs) {
