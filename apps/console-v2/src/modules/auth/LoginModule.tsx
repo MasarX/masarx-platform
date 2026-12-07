@@ -7,6 +7,7 @@ import {
   CONSOLE_LOGIN_PATH,
   consumeConsoleAuthRedirect,
   getConsoleAuthClient,
+  navigateToConsoleAuthTarget,
   rememberConsoleAuthRedirect,
   sendConsoleMagicLink,
   signInConsoleWithPassword,
@@ -34,7 +35,7 @@ function redirectToStoredTarget() {
     window.history.replaceState(null, '', target);
     window.dispatchEvent(new PopStateEvent('popstate'));
   } catch {
-    window.location.assign(target);
+    navigateToConsoleAuthTarget(target, 'assign');
   }
 }
 
