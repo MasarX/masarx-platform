@@ -312,3 +312,133 @@ test('hook installation preserves a custom hooks path, and push screening refuse
   assert.equal(scan.status, 1);
   assert.equal(scan.stderr, 'privacy-range range:1\n');
 });
+
+test('push and pre-push screening ignore .gitattributes -diff and binary rules from earlier branch commits', t => {
+  const { cwd, root, git, gitResult, write } = fixture(t);
+  const remote = join(root, 'remote');
+  const lane = join(root, 'lane');
+  git(['init', '--bare', '--initial-branch=main', remote]);
+  git(['remote', 'add', 'origin', remote]);
+  git(['commit', '--allow-empty', '-qm', 'Published default']);
+  const mainTip = git(['rev-parse', 'HEAD']);
+  assert.equal(spawnSync(process.execPath, [hookInstaller], { cwd, encoding: 'utf8' }).status, 0);
+  git(['push', 'origin', 'HEAD:refs/heads/main']);
+
+  git(['worktree', 'add', '-b', 'topic', lane, mainTip]);
+  writeFileSync(join(lane, '.gitattributes'), '*.txt -diff\n*.dat binary\n');
+  git(['-C', lane, 'add', '.gitattributes']);
+  git(['-C', lane, 'commit', '-qm', 'Disable diff on text and dat files']);
+  const before = git(['-C', lane, 'rev-parse', 'HEAD']);
+  assert.equal(gitResult(['-C', lane, 'push', 'origin', `HEAD:${topicRef}`]).status, 0);
+
+  const token = ['gh', 'p_', randomBytes(18).toString('hex')].join('');
+  const privateIp = [10, 42, 27, 13].join('.');
+  writeFileSync(join(lane, 'secret.txt'), `${token}\n`);
+  writeFileSync(join(lane, 'secret.dat'), `${privateIp}\n`);
+  git(['-C', lane, 'add', 'secret.txt', 'secret.dat']);
+  git(['-C', lane, 'commit', '-qm', 'Add findings under -diff and binary attributes']);
+  const after = git(['-C', lane, 'rev-parse', 'HEAD']);
+
+  const pushScan = spawnSync(process.execPath, [
+    join(__dirname, 'privacy-check.cjs'), '--push', before, after, topicRef, mainTip,
+  ], { cwd: lane, encoding: 'utf8' });
+  assert.equal(pushScan.status, 1);
+  assert.deepEqual(pushScan.stderr.trim().split('\n').sort(), [
+    'credential-shape secret.txt:1',
+    'private-ipv4 secret.dat:1',
+  ]);
+
+  const hookPush = gitResult(['-C', lane, 'push', 'origin', `HEAD:${topicRef}`]);
+  assert.equal(hookPush.status, 1);
+  assert.match(hookPush.stderr, /credential-shape secret\.txt:1/);
+  assert.match(hookPush.stderr, /private-ipv4 secret\.dat:1/);
+  assert.equal(git(['ls-remote', '--heads', 'origin', topicRef]), `${before}\t${topicRef}`);
+  // Also verify working-tree .gitattributes edits do not affect --push when invoked from cwd.
+  write('.gitattributes', '*.txt -diff\n');
+  const cwdScan = spawnSync(process.execPath, [
+    join(__dirname, 'privacy-check.cjs'), '--push', before, after, topicRef, mainTip,
+  ], { cwd, encoding: 'utf8' });
+  assert.equal(cwdScan.status, 1);
+  assert.match(cwdScan.stderr, /credential-shape secret\.txt:1/);
+});
+
+test('push screening validates defaultBase on non-zero updates and excludes published default history on merges', t => {
+  const { cwd, root, git, gitResult, write } = fixture(t);
+  const remote = join(root, 'remote');
+  git(['init', '--bare', '--initial-branch=main', remote]);
+  git(['remote', 'add', 'origin', remote]);
+  git(['checkout', '-B', 'main']);
+  write('shared.txt', 'base\n');
+  git(['add', 'shared.txt']);
+  git(['commit', '-qm', 'Initial main']);
+  const base = git(['rev-parse', 'HEAD']);
+
+  // Create a topic branch from base and push its initial clean commit.
+  git(['switch', '-c', 'topic', base]);
+  write('topic.txt', 'clean topic work\n');
+  git(['add', 'topic.txt']);
+  git(['commit', '-qm', 'Clean topic commit']);
+  const before = git(['rev-parse', 'HEAD']);
+
+  // Advance main with an inherited commit that would fail screening if re-walked, plus another commit after it.
+  git(['switch', 'main']);
+  const inheritedIp = [10, 99, 88, 77].join('.');
+  write('inherited.txt', `${inheritedIp}\n`);
+  git(['add', 'inherited.txt']);
+  git(['commit', '-qm', 'Already published on main'], {
+    GIT_AUTHOR_EMAIL: ['published-fixture', 'example.invalid'].join('@'),
+  });
+  const mainWithInherited = git(['rev-parse', 'HEAD']);
+  git(['commit', '--allow-empty', '-qm', 'Later main commit']);
+  const laterMain = git(['rev-parse', 'HEAD']);
+  // Publish main and initial topic tip to remote before installing the hook (simulating existing history).
+  git(['push', 'origin', 'main:refs/heads/main', `${before}:${topicRef}`]);
+  assert.equal(spawnSync(process.execPath, [hookInstaller], { cwd, encoding: 'utf8' }).status, 0);
+
+  // Merge mainWithInherited cleanly into topic.
+  git(['switch', 'topic']);
+  git(['merge', '--no-edit', mainWithInherited]);
+  const cleanMerge = git(['rev-parse', 'HEAD']);
+
+  const scan = (oldSha, newSha, defaultSha) => spawnSync(process.execPath, [
+    join(__dirname, 'privacy-check.cjs'), '--push', oldSha, newSha, topicRef, defaultSha,
+  ], { cwd, encoding: 'utf8' });
+
+  // Unreachable or non-commit defaultBase must fail closed even when before is non-zero.
+  const treeSha = git(['rev-parse', `${mainWithInherited}^{tree}`]);
+  for (const invalidDefault of ['a'.repeat(40), treeSha]) {
+    const rejected = scan(before, cleanMerge, invalidDefault);
+    assert.equal(rejected.status, 1);
+    assert.equal(rejected.stderr, 'privacy-range range:1\n');
+  }
+
+  // Clean merge of published main history passes both at exact defaultBase and when defaultBase has moved ahead.
+  assert.equal(scan(before, cleanMerge, mainWithInherited).status, 0);
+  assert.equal(scan(before, cleanMerge, laterMain).status, 0);
+
+  // A merge commit that introduces a finding in its resolution is still caught without flagging inherited main commits.
+  git(['switch', '--detach', before]);
+  git(['merge', '--no-commit', '--no-ff', mainWithInherited]);
+  const token = ['gh', 'p_', randomBytes(18).toString('hex')].join('');
+  write('conflict.txt', `${token}\n`);
+  git(['add', 'conflict.txt']);
+  git(['commit', '-qm', 'Merge main with finding in conflict resolution']);
+  const dirtyMerge = git(['rev-parse', 'HEAD']);
+
+  for (const defaultSha of [mainWithInherited, laterMain]) {
+    const blocked = scan(before, dirtyMerge, defaultSha);
+    assert.equal(blocked.status, 1);
+    assert.equal(blocked.stderr, 'credential-shape conflict.txt:1\n');
+  }
+
+  // Installed pre-push hook rejects the dirty merge and accepts the clean merge without re-screening main.
+  const hookBlocked = gitResult(['push', 'origin', `${dirtyMerge}:${topicRef}`]);
+  assert.equal(hookBlocked.status, 1);
+  assert.match(hookBlocked.stderr, /credential-shape conflict\.txt:1/);
+  assert.doesNotMatch(hookBlocked.stderr, /author-email|private-ipv4/);
+  assert.equal(git(['ls-remote', '--heads', 'origin', topicRef]), `${before}\t${topicRef}`);
+
+  const hookClean = gitResult(['push', 'origin', `${cleanMerge}:${topicRef}`]);
+  assert.equal(hookClean.status, 0, hookClean.stderr);
+  assert.equal(git(['ls-remote', '--heads', 'origin', topicRef]), `${cleanMerge}\t${topicRef}`);
+});
