@@ -28,7 +28,11 @@ import { asNonEmptyString } from './shared';
 
 function normalizeTaskListRow(row: Record<string, unknown>): Record<string, unknown> {
   const metadata = objectRecord(row.metadata) ?? {};
-  const id = asNonEmptyString(row.id);
+  const customerMeta = objectRecord(metadata.customer);
+  const reference =
+    asNonEmptyString(row.reference) ??
+    asNonEmptyString(metadata.reference) ??
+    asNonEmptyString(customerMeta?.reference);
   const taskType =
     asNonEmptyString(row.task_type) ??
     asNonEmptyString(row.task_type_key) ??
@@ -58,8 +62,7 @@ function normalizeTaskListRow(row: Record<string, unknown>): Record<string, unkn
     : null;
 
   const normalized: Record<string, unknown> = { ...row };
-  const taskId = asNonEmptyString(row.task_id) ?? asNonEmptyString(metadata.task_id) ?? (id ? `TSK-${id.slice(0, 8).toUpperCase()}` : null);
-  if (taskId) normalized.task_id = taskId;
+  if (reference) normalized.reference = reference;
   if (taskType) {
     normalized.task_type = taskType;
     normalized.task_type_key = asNonEmptyString(row.task_type_key) ?? taskType;

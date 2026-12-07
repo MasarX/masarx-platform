@@ -698,9 +698,6 @@ export function TasksTab({ shipment }: { shipment: Shipment }) {
   //      `editable: false` so this branch should never fire today, but the
   //      guard keeps the seam fail-closed if a future column flips to
   //      editable without a paired RPC).
-  // The `task_id` column key is the canonical seed projection alias for
-  // `tasks.id` (see `__audit__/SCHEMA-DRIFT/OPERATIONS.md` §4); the seed
-  // retains it for back-compat until G1 paired projection update lands.
   const tasks = useResourceList<Record<string, unknown>>('tasks', {
     filter: { shipment_id: shipment.id },
     sort: { key: 'sla_due_at', dir: 'asc' },
@@ -725,7 +722,16 @@ export function TasksTab({ shipment }: { shipment: Shipment }) {
   return (
     <DataTable
       columns={[
-        { key: 'task_id', label: t('shipments.tasks.task'), sortable: true, render: (raw) => compactReference(raw, t('shipments.tasks.task')) },
+        {
+          key: 'id',
+          label: t('shipments.tasks.task'),
+          sortable: true,
+          render: (raw, row) => {
+            const ref = firstText((row as { reference?: unknown }).reference);
+            if (ref) return <span className="mono">{ref}</span>;
+            return compactReference(raw, t('shipments.tasks.task'));
+          },
+        },
         { key: 'task_type', label: t('shipments.common.type'), lookup: 'task_type' },
         { key: 'status', label: t('shipments.common.status'), lookup: 'task_status', editable: canTransitionTask },
         { key: 'sla_due_at', label: t('shipments.tasks.slaDue'), format: 'datetime' },

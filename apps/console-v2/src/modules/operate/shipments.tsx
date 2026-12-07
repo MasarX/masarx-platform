@@ -782,7 +782,7 @@ export function podEvidenceProjectionFromRow(
       taskEventPayload?.route_stop_id,
       pod.route_stop_id,
     ),
-    taskId: firstText(row.task_id, row.id),
+    taskId: source === 'task_closeout' ? firstText(row.id) : firstText(row.task_id, row.id),
     notes: firstText(row.notes, deliveryCompletion?.notes, deliveryCompletion?.completion_notes, taskEventPayload?.notes),
     paymentCollection,
   };
@@ -861,7 +861,7 @@ export function resolveShipmentTaskTarget(row: Record<string, unknown>): string 
   const path = firstText(routeMetadata?.console_path, '/workflows/review-queue') ?? '/workflows/review-queue';
   const focusParam = firstText(routeMetadata?.console_focus_param, 'focus') ?? 'focus';
   const focusSource = firstText(routeMetadata?.console_focus_source, 'id') ?? 'id';
-  const focusValue = firstText(row[focusSource], row.id, row.task_id);
+  const focusValue = firstText(row[focusSource], row.id);
   if (!focusValue) return path;
   return `${path}?${encodeURIComponent(focusParam)}=${encodeURIComponent(focusValue)}`;
 }
