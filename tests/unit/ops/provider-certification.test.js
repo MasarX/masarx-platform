@@ -1,7 +1,10 @@
 const fs = require('node:fs');
+const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { parse } = require('yaml');
+const integrationExceptions = require('../../../config/ci/hosted-integration-exceptions.json');
 const policy = require('../../../config/ci/provider-certification.json');
+const quarantine = require('../../../config/ci/test-suite-quarantine.json');
 const { select } = require('../../../scripts/ci-hosted/changes.cjs');
 const { passedAssertions, sandboxInput } = require('../../../scripts/ci-hosted/provider-certification.cjs');
 const { bindProviderFetch } = require('../../integration/helpers/provider-certification-fetch.cjs');
@@ -16,6 +19,22 @@ test('certification uses exactly the selected live suites and excludes PR and qu
   for (const { file } of Object.values(policy)) {
     expect(select([file], 'pull_request').unit).toBe(true);
     expect(select([], 'merge_group').unit).toBe(true);
+  }
+});
+
+test('the live suites are assigned to provider certification outside suite quarantine', () => {
+  const workflow = parse(fs.readFileSync('.github/workflows/provider-certification.yml', 'utf8'));
+  const files = Object.values(policy).map(({ file }) => file).sort();
+  const exceptions = integrationExceptions.filter(({ runner }) => runner === workflow.name);
+  expect(exceptions.map(({ file }) => file).sort()).toEqual(files);
+  expect(workflow.jobs.certify.steps).toContainEqual(expect.objectContaining({
+    run: 'node scripts/ci-hosted/provider-certification.cjs',
+    env: expect.objectContaining({ CERTIFICATION_PROVIDER: '${{ matrix.provider }}' }),
+  }));
+
+  const quarantineSelectors = quarantine.flatMap(({ match }) => match);
+  for (const file of files) {
+    expect(quarantineSelectors.filter(glob => path.posix.matchesGlob(file, glob))).toEqual([]);
   }
 });
 

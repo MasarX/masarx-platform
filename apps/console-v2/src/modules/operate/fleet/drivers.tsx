@@ -727,8 +727,8 @@ export function DriversModule() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                background: 'var(--bg-2)',
-                border: '1px solid var(--border)',
+                background: 'var(--paper-2)',
+                border: '1px solid var(--line)',
                 fontSize: 10,
                 fontWeight: 600,
                 color: 'var(--ink-2)',
@@ -1466,7 +1466,7 @@ function ProfileTab({
           alignItems: 'center',
           gap: 12,
           padding: '0 14px 12px',
-          borderBottom: '1px solid var(--border)',
+          borderBottom: '1px solid var(--line)',
           marginBottom: 12,
         }}
       >
@@ -1477,14 +1477,14 @@ function ProfileTab({
             height: 56,
             borderRadius: '50%',
             background:
-              'linear-gradient(135deg, var(--ink-3) 0%, var(--bg-2) 80%)',
+              'linear-gradient(135deg, var(--ink-3) 0%, var(--paper-2) 80%)',
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
             fontSize: 18,
             fontWeight: 600,
-            color: 'var(--ink-1)',
-            border: '1px solid var(--border)',
+            color: 'var(--ink)',
+            border: '1px solid var(--line)',
           }}
         >
           {driver.initials}
@@ -2786,9 +2786,9 @@ export function PerformanceTab({
       <div
         style={{
           padding: '10px 12px',
-          border: '1px solid var(--border)',
+          border: '1px solid var(--line)',
           borderRadius: 4,
-          background: 'var(--bg-2)',
+          background: 'var(--paper-2)',
         }}
       >
         <div

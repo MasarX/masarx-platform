@@ -40,6 +40,10 @@ import { PageContainer } from "./page-container";
 import { Section } from "./section";
 import { formatReferenceValue } from "./resource-utils";
 import { fetchResourceMetrics } from "./metrics-fetch";
+import {
+  loadDashboardMetricsPolicy,
+  resolveDeliveryRateTone,
+} from "./dashboard-metrics-builder";
 import { DashboardMetricsPanel } from "./dashboard-metrics-panel";
 import { formatUiError, cn } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
@@ -450,9 +454,18 @@ export async function DashboardPage({
   const userId = me.user?.id;
   const readAssignedReviews =
     Boolean(userId) && metricResourceKeys.includes("manual_review_tasks");
-  const [resourceCounts, shipmentReporting, assignedReviewCount] = await Promise.all([
+  const [
+    resourceCounts,
+    shipmentReporting,
+    dashboardMetricsPolicy,
+    assignedReviewCount,
+  ] = await Promise.all([
     fetchResourceMetrics(ui, metricResourceKeys),
     resolveShipmentReporting(dashboardConfig.shipmentReporting, appKey, readRegistry, capabilities, ui.resourceMetrics),
+    loadDashboardMetricsPolicy(ui, {
+      scopeType: me.access_scope?.scope_type ?? null,
+      scopeId: me.access_scope?.scope_id ?? null,
+    }),
     readAssignedReviews
       ? ui
           .listResource("manual_review_tasks", { assigned_to: userId }, 1, 0, null)
@@ -549,6 +562,13 @@ export async function DashboardPage({
                 title: t(`reporting.${card.key}`),
                 value: card.value === null ? t("reporting.unavailable")
                   : card.percent ? `${card.value}%` : card.value.toLocaleString(locale),
+                tone:
+                  card.key === "rate" && card.value !== null
+                    ? resolveDeliveryRateTone(
+                        card.value,
+                        dashboardMetricsPolicy.deliveryRateThresholds,
+                      )
+                    : undefined,
               }))}
               donutData={[]}
             />

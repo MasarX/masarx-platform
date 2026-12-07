@@ -205,7 +205,7 @@ export function UserMenuDrawer({ open, onClose, onOpenShortcuts }: UserMenuDrawe
               alignItems: 'center',
               justifyContent: 'center',
               borderRadius: 999,
-              background: 'var(--accent-bg, var(--bg-2))',
+              background: 'var(--accent-soft)',
               color: 'var(--accent, var(--ink))',
               fontWeight: 600,
               letterSpacing: '0.04em',

@@ -745,7 +745,7 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
                   <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>
                     {flag.last_updated_at?.slice(0, 16).replace('T', ' ') ?? '—'}
                   </span>
-                  <span style={{ fontSize: 12, color: 'var(--ink-1)' }}>
+                  <span style={{ fontSize: 12, color: 'var(--ink)' }}>
                     {t('platformFeatureFlags.editorDrawerBody.killSwitchEngaged')}
                   </span>
                   <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>

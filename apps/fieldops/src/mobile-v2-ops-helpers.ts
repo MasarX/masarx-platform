@@ -3,7 +3,7 @@
 // files so unit tests can import them without pulling react-native into
 // the jest unit runner.
 
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { getStrings, resolveLocaleCode, selectFieldOpsPluralCategory } from "./i18n";
 import { STATIC_NUMERAL_SYSTEM, formatNumber } from "./numeral-system-policy";
 
 /**
@@ -34,16 +34,25 @@ const CURRENCY_SYMBOL_TABLE: Readonly<Record<string, string>> = Object.freeze({
   OMR: "ر.ع.",
 });
 
+/** Resolve an ISO currency code to its compact display symbol, falling back to the normalized ISO code. */
+export function resolveMobileV2CurrencySymbol(currency: string | null | undefined): string {
+  const code = (currency ?? "").trim().toUpperCase();
+  return CURRENCY_SYMBOL_TABLE[code] ?? code;
+}
+
 /**
- * @deprecated No app code calls this; a trunk test still pins it. It is the
- * compact formatter's exact path in English: use formatMobileV2CurrencyCompact.
+ * @deprecated No app code calls this; a trunk test still pins it. Delegates to
+ * formatMobileV2CurrencyCompact's exact path: `localized: false` forces English
+ * compact formatting, while `localized: true` (default) uses `options.locale`
+ * (defaulting to `ar-SA`). Use formatMobileV2CurrencyCompact directly.
  */
 export function formatMobileV2Currency(
   amount: number,
   currency: string,
-  _options?: { readonly localized?: boolean },
+  options?: { readonly localized?: boolean; readonly locale?: string },
 ): string {
-  return formatMobileV2CurrencyCompact(amount, currency, { exact: true });
+  const locale = options?.localized === false ? "en" : (options?.locale ?? "ar-SA");
+  return formatMobileV2CurrencyCompact(amount, currency, { exact: true, locale });
 }
 
 /** Isolate a mixed-direction display value from the surrounding text. */
@@ -109,35 +118,85 @@ export function formatMobileV2Number(value: number, locale?: string, options?: I
   return formatNumber(STATIC_NUMERAL_SYSTEM, value, locale ?? "en", { useGrouping: false, ...options });
 }
 
+export type MobileV2CurrencyDisplay = "symbol" | "code" | "intl-code";
+
+export interface MobileV2CurrencyCompactOptions {
+  readonly grouped?: boolean;
+  readonly locale?: string;
+  readonly exact?: boolean;
+  readonly currencyDisplay?: MobileV2CurrencyDisplay;
+  readonly signDisplay?: Intl.NumberFormatOptions["signDisplay"];
+}
+
 /**
- * Plain compact form used by chips / inline contexts where a full
- * Intl.NumberFormat string is too long (e.g. "12,345 ﷼"). The symbol
- * sits AFTER the value, matching the FieldOps Mobile V2 design.
+ * Unified money amount + currency formatter for FieldOps surfaces.
  *
- * `options.grouped` controls the thousands separator. The design is not
- * uniform: COD-ledger amounts use a grouped value (`flow-pod.jsx` ScrCOD
- * `{s.cod.toLocaleString()} ﷼`) while route / map stop-row COD chips use
- * the raw value (`flow-route.jsx` `{s.cod} ﷼`). Defaults to `true`
- * (grouped) for backward compatibility; pass `grouped: false` for the
- * route/map raw-value chips.
+ * - `currencyDisplay: "symbol"` (default): compact `<amount> <symbol>` form
+ *   used by chips and inline labels (e.g. "12,345 ﷼").
+ * - `currencyDisplay: "code"`: `<amount> <ISO>` form used by subtitles (e.g. "4,300 SAR").
+ * - `currencyDisplay: "intl-code"`: `Intl.NumberFormat` currency-code form with
+ *   the FieldOps numeral policy applied (e.g. "AED 40.25", "٤٠٫٢٥ AED").
  *
- * `options.locale` is the app locale: digits and separators follow it
- * (DESIGN.md section 9). Without one the value is English, never the
- * device locale.
+ * `options.grouped` controls the thousands separator (defaults to `true`; pass
+ * `grouped: false` for route/map raw-value chips).
+ * `options.signDisplay` delegates sign rendering to `Intl.NumberFormat` so
+ * positive and negative values share one sign mechanism across screens.
+ * `options.locale` is the full display locale (`en`, `ar`, `ar-AE`, `ar-SA`):
+ * digits and separators follow it (DESIGN.md section 9). Without one the value
+ * is English, never the device locale.
  */
 export function formatMobileV2CurrencyCompact(
   amount: number,
   currency: string | null | undefined,
-  options?: { readonly grouped?: boolean; readonly locale?: string; readonly exact?: boolean },
+  options?: MobileV2CurrencyCompactOptions,
 ): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   const code = (currency ?? "").trim().toUpperCase();
-  const sym = CURRENCY_SYMBOL_TABLE[code] ?? code;
-  const value = formatMobileV2Amount(safe, options?.locale ?? "en", {
-    useGrouping: options?.grouped !== false,
+  const locale = options?.locale ?? "en";
+  const useGrouping = options?.grouped !== false;
+  if (options?.currencyDisplay === "intl-code" && /^[A-Z]{3}$/.test(code)) {
+    return formatNumber(STATIC_NUMERAL_SYSTEM, safe, locale, {
+      style: "currency",
+      currency: code,
+      currencyDisplay: "code",
+      useGrouping,
+      ...(options.exact ? { maximumSignificantDigits: 21 } : {}),
+      ...(options.signDisplay !== undefined ? { signDisplay: options.signDisplay } : {}),
+    });
+  }
+  const suffix = options?.currencyDisplay === "code" ? code : resolveMobileV2CurrencySymbol(code);
+  const value = formatMobileV2Amount(safe, locale, {
+    useGrouping,
     exact: options?.exact,
+    ...(options?.signDisplay !== undefined ? { signDisplay: options.signDisplay } : {}),
   });
-  return sym === "" ? value : `${value} ${sym}`;
+  return suffix === "" ? value : `${value} ${suffix}`;
+}
+
+/** Format the COD ledger subtitle with CLDR cardinal plural forms and the full display locale. */
+export function formatMobileV2CodLedgerSubtitle(
+  stopCount: number,
+  expectedAmountLabel: string,
+  locale?: string,
+): string {
+  const displayLocale = locale ?? "en";
+  const copy = getStrings(resolveLocaleCode(displayLocale)).cashDrop;
+  const category = selectFieldOpsPluralCategory(displayLocale, stopCount);
+  const template =
+    category === "zero"
+      ? copy.ledgerSubtitleZero
+      : category === "one"
+        ? copy.ledgerSubtitleOne
+        : category === "two"
+          ? copy.ledgerSubtitleTwo
+          : category === "few"
+            ? copy.ledgerSubtitle
+            : category === "many"
+              ? copy.ledgerSubtitleMany
+              : copy.ledgerSubtitleOther;
+  return template
+    .replace("{count}", () => formatMobileV2Number(stopCount, displayLocale))
+    .replace("{amount}", () => expectedAmountLabel);
 }
 
 /** A COD amount in one currency. */

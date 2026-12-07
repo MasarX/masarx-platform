@@ -84,6 +84,36 @@ describe('lib/seed-loader — bundle-aware seed seam', () => {
     expect(caps.length).toBeGreaterThan(0);
   });
 
+  it('resolves simulated seed latency without scheduling a timer in Vitest', async () => {
+    const { sleep } = await import('../data-source');
+    vi.useFakeTimers();
+    try {
+      // eslint-disable-next-line no-restricted-syntax -- The frozen clock detects a timer if the seed helper schedules one.
+      const pending = sleep(40);
+      expect(vi.getTimerCount()).toBe(0);
+      await expect(pending).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('uses a timer for simulated seed latency outside test mode', async () => {
+    vi.stubEnv('MODE', 'development');
+    const { sleep } = await import('../data-source');
+    vi.useFakeTimers();
+    try {
+      const settled = vi.fn();
+      // eslint-disable-next-line no-restricted-syntax -- Advance the fake clock to verify the browser's simulated delay.
+      void sleep(40).then(settled);
+      await vi.advanceTimersByTimeAsync(39);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('seed manual shipment intake materializes the focused shipment, recipient, address, and label projections', async () => {
     vi.resetModules();
     const ds = await import('../data-source');

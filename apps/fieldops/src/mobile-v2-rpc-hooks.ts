@@ -115,7 +115,7 @@ import {
 } from "./mobile-v2-incident-types";
 
 /** Any schema: the live client is built with `db.schema` "api" (`createMobileClient`), not the default "public". */
-type MobileV2SupabaseClient = SupabaseClient<any, any, any, any, any>;
+export type MobileV2SupabaseClient = SupabaseClient<any, any, any, any, any>;
 
 export interface MobileV2CashDropEnvelope {
   readonly expectedSar: number;
@@ -425,8 +425,9 @@ export type MobileV2OutboxTransport = "rpc" | "edge";
 
 export interface MobileV2OutboxHandle {
   readonly enqueue: (
-    input: { rpc: string; args: Record<string, unknown>; transport?: MobileV2OutboxTransport },
+    input: { id?: string; rpc: string; args: Record<string, unknown>; transport?: MobileV2OutboxTransport },
   ) => Promise<unknown>;
+  readonly get?: (id: string) => Promise<MobileV2OutboxEntryView | null>;
 }
 
 export interface MobileV2RpcContext {
@@ -458,6 +459,15 @@ export interface MobileV2RpcContext {
    * follow the same policy contract as the older shell.
    */
   readonly readSyncPolicy?: MobileV2ReadSyncPolicy;
+  /**
+   * #991: optional observer invoked after an outbox entry replays and succeeds
+   * so incident receipts persist server-accepted readbacks on both automatic
+   * reconnect drains and manual syncs.
+   */
+  readonly onOutboxEntrySucceeded?: (
+    entry: MobileV2OutboxEntryView,
+    result: unknown,
+  ) => Promise<void>;
   /**
    * #1030: the device store that keeps the last good lookup lists, so a
    * proof opened offline still offers the handover modes. The native shell
@@ -891,6 +901,7 @@ export interface MobileV2OutboxDrainBundle extends MobileV2OutboxHandle {
       limit?: number;
       force?: boolean;
       shouldRetry?: (error: unknown) => boolean;
+      onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void>;
       backoff?: { base: number; max: number };
       maxAttempts?: number;
     },
@@ -923,6 +934,7 @@ export async function drainMobileV2Outbox(params: {
   readonly force?: boolean;
   /** Re-attests each replayed write: challenges are single-use and short-lived, so queued args never carry one. */
   readonly attestRpc?: MobileV2AttestRpc;
+  readonly onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void>;
   /** #990: what initiated this drain; defaults to "manual" when force=true, else "auto". */
   readonly trigger?: MobileSyncTrigger;
   /** #990: pre-resolved tenant mobile_sync_policy (skips calling readSyncPolicy when supplied). */
@@ -930,7 +942,7 @@ export async function drainMobileV2Outbox(params: {
   /** #990: shared policy reader invoked before draining when syncPolicy is omitted. Errors propagate (fail-closed). */
   readonly readSyncPolicy?: MobileV2ReadSyncPolicy;
 }): Promise<MobileV2OutboxDrainResult> {
-  const { supabase, outbox, limit, force, attestRpc, syncPolicy, readSyncPolicy } = params;
+  const { supabase, outbox, limit, force, attestRpc, onSucceeded, syncPolicy, readSyncPolicy } = params;
   if (supabase === null) {
     // No client — drain is impossible. Caller should re-invoke once
     // the client is connected.
@@ -978,6 +990,7 @@ export async function drainMobileV2Outbox(params: {
         limit: effectiveLimit,
         force: force === true,
         shouldRetry: isRetryableRpcError,
+        ...(onSucceeded !== undefined ? { onSucceeded } : {}),
         ...(policyOptions !== undefined
           ? { backoff: policyOptions.backoff, maxAttempts: policyOptions.maxAttempts }
           : {}),
@@ -1020,6 +1033,7 @@ export async function refreshMobileV2QueriesAfterOutboxDrain(params: {
 export function useMobileV2OutboxDrainer(params: {
   readonly outbox?: MobileV2OutboxDrainBundle;
   readonly tickMs?: number;
+  readonly onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void>;
   /** Live device online state (e.g. from expo-network); false->true triggers a reconnect drain. */
   readonly online?: boolean;
   /** Optional policy reader override; defaults to MobileV2RpcContext.readSyncPolicy. */
@@ -1028,6 +1042,9 @@ export function useMobileV2OutboxDrainer(params: {
   const ctx = useMobileV2Rpc();
   const queryClient = useQueryClient();
   const outbox = params.outbox;
+  const effectiveOnSucceeded = params.onSucceeded ?? ctx.onOutboxEntrySucceeded;
+  const onSucceededRef = React.useRef(effectiveOnSucceeded);
+  onSucceededRef.current = effectiveOnSucceeded;
   const tickMs = params.tickMs ?? 30_000;
   const readSyncPolicy = params.readSyncPolicy ?? ctx.readSyncPolicy;
   const onlineRef = React.useRef<boolean | undefined>(params.online);
@@ -1050,6 +1067,7 @@ export function useMobileV2OutboxDrainer(params: {
           supabase: ctx.supabase,
           outbox,
           attestRpc: ctx.attestRpc,
+          onSucceeded: onSucceededRef.current,
           trigger,
           readSyncPolicy,
         });
@@ -4418,17 +4436,21 @@ export function mobileV2IncidentMatchesWrite(
   typeId: string,
   severity: string,
   statement: string,
+  photoPath?: string | null,
 ): boolean {
   if (latestIncident === null || latestIncident === undefined) return false;
   const incidentId = typeof write.incident_id === "string" ? write.incident_id : null;
   const expectedStatement = statement.trim();
   const latestStatement = latestIncident.statement?.trim() ?? "";
+  const expectedPhotoPath = photoPath === undefined ? undefined : (photoPath?.trim() || null);
+  const latestPhotoPath = latestIncident.photoPath?.trim() || null;
   return (
     latestIncident.decisionLogId === write.decision_log_id &&
     (incidentId === null || latestIncident.incidentId === incidentId) &&
     latestIncident.typeId === typeId &&
     latestIncident.severity === severity &&
-    latestStatement === expectedStatement
+    latestStatement === expectedStatement &&
+    (expectedPhotoPath === undefined || latestPhotoPath === expectedPhotoPath)
   );
 }
 

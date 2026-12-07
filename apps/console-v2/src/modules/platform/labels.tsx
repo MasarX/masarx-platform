@@ -1156,7 +1156,7 @@ function LabelRendererReadinessCard({
       <div className="form-grid form-grid--2" style={{ marginTop: '8px' }}>
         <div className="field">
           <label className="field__label">{t('platformLabels.labelRendererReadinessCard.activeRendererProvider')}</label>
-          <div className="mono" style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px', minHeight: 74, overflowWrap: 'anywhere' }}>
+          <div className="mono" style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px', minHeight: 74, overflowWrap: 'anywhere' }}>
             {providerStatus === 'ready' ? (
               <>
                 <div>{fill(t('platformLabels.labelRendererReadinessCard.provider'), { value: String(operatorTokenLabel(nonEmptyString(provider.provider_name) ?? 'default')) })}</div>
@@ -1171,21 +1171,21 @@ function LabelRendererReadinessCard({
         </div>
         <div className="field">
           <label className="field__label">{t('platformLabels.labelRendererReadinessCard.effectiveLabelPrintProfile')}</label>
-          <div className="mono" style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px', minHeight: 74, overflowWrap: 'anywhere' }}>
+          <div className="mono" style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px', minHeight: 74, overflowWrap: 'anywhere' }}>
             <div>{labelPrintProfileSummary(printProfile)}</div>
             <div>{friendlyMissingList(printProfile, t, fmtList)}</div>
           </div>
         </div>
         <div className="field">
           <label className="field__label">{t('platformLabels.labelRendererReadinessCard.effectiveLabelRenderPolicy')}</label>
-          <div className="mono" style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px', minHeight: 74, overflowWrap: 'anywhere' }}>
+          <div className="mono" style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px', minHeight: 74, overflowWrap: 'anywhere' }}>
             <div>{labelRenderPolicySummary(renderPolicy)}</div>
             <div>{friendlyMissingList(renderPolicy, t, fmtList)}</div>
           </div>
         </div>
         <div className="field">
           <label className="field__label">{t('platformLabels.labelRendererReadinessCard.printerCertificationReadiness')}</label>
-          <div className="mono" style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px', minHeight: 74, overflowWrap: 'anywhere' }}>
+          <div className="mono" style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px', minHeight: 74, overflowWrap: 'anywhere' }}>
             <div>{fill(t('platformLabels.labelRendererReadinessCard.status'), { value: readinessStatusName(certificationStatus) })}</div>
             <div>{friendlyMissingList(certification, t, fmtList)}</div>
             {certificationStatus === 'ready' ? (
@@ -2302,7 +2302,7 @@ export function LabelsModule() {
           </div>
           <div className="field">
             <label className="field__label">{t('platformLabels.labelsModule.requestDetails')}</label>
-            <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px', minHeight: '68px' }}>
+            <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px', minHeight: '68px' }}>
               {targetLabelJob ? (
                 <div style={{ display: 'grid', gap: 4 }}>
                   <span className="mono">{fill(t('platformLabels.labelsModule.printRequest'), { id: String(targetLabelJob.id) })}</span>

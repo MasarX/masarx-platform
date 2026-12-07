@@ -124,10 +124,18 @@ export function MobileV2CodLedgerScreen(
   const strings = getStrings(locale);
   // Digits follow the full display locale (ar-AE Latin, ar-SA Arabic-Indic); the language picks only the catalog.
   const displayLocale = props.locale ?? locale;
-  const amount = (value: number) => formatMobileV2Amount(value, displayLocale);
-  const money = (value: number, code: string | null | undefined, exact = false) => formatMobileV2CurrencyCompact(value, code, { locale: displayLocale, exact });
+  const amount = (value: number, options?: Parameters<typeof formatMobileV2Amount>[2]) =>
+    formatMobileV2Amount(value, displayLocale, options);
+  const money = (
+    value: number,
+    code: string | null | undefined,
+    exact = false,
+    signDisplay?: Intl.NumberFormatOptions["signDisplay"],
+  ) => formatMobileV2CurrencyCompact(value, code, { locale: displayLocale, exact, signDisplay });
   const signed = (value: number, code?: string) =>
-    (value > 0 ? "+" : "") + (code === undefined ? amount(value) : money(value, code));
+    code === undefined
+      ? amount(value, { signDisplay: "exceptZero" })
+      : money(value, code, false, "exceptZero");
   const copy = strings.codLedgerCard;
   const savedHandoff = lastHandoff === null ? null : resolveSavedCashDropLines(
     lastHandoff, formatFieldOpsSubmittedTime(lastHandoff.submittedAt, displayLocale, props.timeZone), displayLocale,
@@ -309,7 +317,7 @@ export function MobileV2CodLedgerScreen(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  {strings.codLedger.variance} {formatMobileV2Amount(lastHandoff.varianceSar, displayLocale, { exact: true, signDisplay: "exceptZero" })}
+                  {strings.codLedger.variance} {amount(lastHandoff.varianceSar, { exact: true, signDisplay: "exceptZero" })}
                 </Text>
               </FxRow>
               <Text

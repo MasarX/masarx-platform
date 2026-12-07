@@ -194,7 +194,7 @@ export function ZonesCreateModal({
               fontSize: '13px',
               borderRadius: '4px',
               border: '1px solid var(--ink-3, rgba(0,0,0,0.2))',
-              background: 'var(--surface-1, transparent)',
+              background: 'var(--paper)',
               color: 'inherit',
             }}
           />
@@ -229,7 +229,7 @@ export function ZonesCreateModal({
                     aria-pressed={color === c.value}
                     className={'btn btn--ghost btn--sm' + (color === c.value ? ' is-active' : '')}
                     onClick={() => setColor(c.value)}
-                    style={{ borderColor: color === c.value ? 'var(--ink-1)' : 'transparent' }}
+                    style={{ borderColor: color === c.value ? 'var(--ink)' : 'transparent' }}
                     title={hasTone ? undefined : t('zones.create.noToneTitle')}
                   >
                     <span
@@ -265,7 +265,7 @@ export function ZonesCreateModal({
               fontSize: '13px',
               borderRadius: '4px',
               border: '1px solid var(--ink-3, rgba(0,0,0,0.2))',
-              background: 'var(--surface-1, transparent)',
+              background: 'var(--paper)',
               color: 'inherit',
             }}
           >

@@ -1662,7 +1662,7 @@ export function WarehouseModule() {
               <Kv
                 k="Variance"
                 v={
-                  <span style={{ color: 'var(--danger-ink, var(--ink-1))' }}>
+                  <span style={{ color: 'var(--danger-ink, var(--ink))' }}>
                     {(() => {
                       // W11-3: variance_pct dropped from canonical view shape.
                       // Derive client-side from variance_count / item_count.

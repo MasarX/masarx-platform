@@ -20,7 +20,7 @@ import {
 } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import { resolveMobileV2CurrencySymbol } from "./mobile-v2-ops-helpers";
 import {
   computeMobileV2CashDropVariance,
   isMobileV2CashDropReady,
@@ -70,7 +70,7 @@ export function MobileV2CashDropSheet(
   // — the canonical FieldOps Mobile V2 design symbol (design SheetCashDrop
   // renders `Expected <n> ﷼`). No hardcoded symbol literal.
   const currency = props.currency;
-  const currencySymbol = formatMobileV2CurrencyCompact(0, currency).split(" ")[1] ?? currency;
+  const currencySymbol = resolveMobileV2CurrencySymbol(currency);
   const counted = Number.parseInt(props.countedValue, 10);
   const countedSar = Number.isFinite(counted) && counted > 0 ? counted : 0;
   const variance = computeMobileV2CashDropVariance(countedSar, props.expectedSar);

@@ -110,9 +110,16 @@ function formatUpdatedAt(value: string | null): string {
   });
 }
 
-function formatVariance(value: number, currency: string): string {
-  const sign = value > 0 ? "+" : "";
-  return `${sign}${formatMobileV2CurrencyCompact(value, currency)}`;
+function formatSettlementAmount(
+  value: number,
+  currency: string,
+  locale?: string,
+  signed = false,
+): string {
+  return formatMobileV2CurrencyCompact(value, currency, {
+    locale,
+    signDisplay: signed ? "exceptZero" : undefined,
+  });
 }
 
 export function MobileV2SettlementsScreen(
@@ -120,7 +127,9 @@ export function MobileV2SettlementsScreen(
 ): React.ReactElement {
   const { theme, data } = props;
   const currency = data.summary.currency;
-  const copy = getStrings(resolveLocaleCode(props.locale)).settlements;
+  const locale = resolveLocaleCode(props.locale);
+  const displayLocale = props.locale ?? locale;
+  const copy = getStrings(locale).settlements;
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -161,7 +170,7 @@ export function MobileV2SettlementsScreen(
                   fontFamily: MOBILE_V2_FONT_MONO,
                 }}
               >
-                {formatMobileV2CurrencyCompact(data.summary.expectedAmount, currency)}
+                {formatSettlementAmount(data.summary.expectedAmount, currency, displayLocale)}
               </Text>
             </FxCol>
             <FxCol gap={MOBILE_V2_SPACING.xs}>
@@ -186,7 +195,7 @@ export function MobileV2SettlementsScreen(
                   fontFamily: MOBILE_V2_FONT_MONO,
                 }}
               >
-                {formatMobileV2CurrencyCompact(data.summary.remittedAmount, currency)}
+                {formatSettlementAmount(data.summary.remittedAmount, currency, displayLocale)}
               </Text>
             </FxCol>
             <FxCol gap={MOBILE_V2_SPACING.xs}>
@@ -211,7 +220,7 @@ export function MobileV2SettlementsScreen(
                   fontFamily: MOBILE_V2_FONT_MONO,
                 }}
               >
-                {formatVariance(data.summary.varianceAmount, currency)}
+                {formatSettlementAmount(data.summary.varianceAmount, currency, displayLocale, true)}
               </Text>
             </FxCol>
           </FxRow>
@@ -339,14 +348,15 @@ export function MobileV2SettlementsScreen(
                     </FxRow>
                   </FxRow>
                   <FxRow justify="space-between" gap={MOBILE_V2_SPACING.lg} wrap>
-                    <AmountColumn theme={theme} label="Expected" value={row.expectedAmount} currency={row.currency} />
-                    <AmountColumn theme={theme} label="Collected" value={row.collectedAmount} currency={row.currency} />
-                    <AmountColumn theme={theme} label="Remitted" value={row.remittedAmount} currency={row.currency} />
+                    <AmountColumn theme={theme} label="Expected" value={row.expectedAmount} currency={row.currency} locale={displayLocale} />
+                    <AmountColumn theme={theme} label="Collected" value={row.collectedAmount} currency={row.currency} locale={displayLocale} />
+                    <AmountColumn theme={theme} label="Remitted" value={row.remittedAmount} currency={row.currency} locale={displayLocale} />
                     <AmountColumn
                       theme={theme}
                       label="Variance"
                       value={row.varianceAmount}
                       currency={row.currency}
+                      locale={displayLocale}
                       tone={row.varianceAmount === 0 ? "success" : "warning"}
                       signed
                     />
@@ -375,6 +385,7 @@ function AmountColumn(props: {
   readonly label: string;
   readonly value: number;
   readonly currency: string;
+  readonly locale?: string;
   readonly tone?: "success" | "warning";
   readonly signed?: boolean;
 }): React.ReactElement {
@@ -384,9 +395,7 @@ function AmountColumn(props: {
       : props.tone === "warning"
         ? props.theme.warning
         : props.theme.ink;
-  const value = props.signed === true
-    ? formatVariance(props.value, props.currency)
-    : formatMobileV2CurrencyCompact(props.value, props.currency);
+  const value = formatSettlementAmount(props.value, props.currency, props.locale, props.signed === true);
   return (
     <FxCol gap={MOBILE_V2_SPACING.xs} style={{ minWidth: 96 }}>
       <Text
