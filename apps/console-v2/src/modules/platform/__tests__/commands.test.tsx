@@ -99,7 +99,9 @@ describe('CommandsModule', () => {
 
     const card = await screen.findByTestId('command-card-workflow_runs.replay');
     expect(within(card).getByText('rpc')).toBeInTheDocument();
-    expect(within(card).getByText('target: progress_workflow_run')).toBeInTheDocument();
+    expect(within(card).getByText('progress_workflow_run').parentElement).toHaveTextContent(
+      /^target: progress_workflow_run$/,
+    );
     expect(within(card).getByText('owner workflow')).toBeInTheDocument();
     expect(within(card).getByTestId('command-owner-workflow_runs.replay')).toHaveAttribute(
       'href',

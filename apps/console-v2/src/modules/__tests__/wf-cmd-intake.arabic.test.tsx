@@ -2,7 +2,7 @@
 // workflow-run-context, platform/commands, and ExternalIntakeWorkspaceToolbar (issue #302).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, within } from '@testing-library/react';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { useDrawer } from '@/hooks/useOverlay';
@@ -45,9 +45,12 @@ function sortedPlaceholders(text: string): string[] {
 
 function WorkflowRunDrawerHarness({ options }: { options: OpenWorkflowRunContextDrawerOptions }) {
   const drawer = useDrawer();
+  const openedRef = useRef(false);
   useEffect(() => {
+    if (openedRef.current) return;
+    openedRef.current = true;
     openWorkflowRunContextDrawer(drawer, options);
-  }, []);
+  }, [drawer, options]);
   return <>{drawer.node}</>;
 }
 
@@ -174,7 +177,8 @@ describe('workflow-run-context, platform/commands, and ExternalIntakeWorkspaceTo
 
       const transferCard = screen.getByTestId('command-card-warehouse.transfer_execute');
       expect(within(transferCard).getByText('Automated action')).toBeInTheDocument();
-      expect(within(transferCard).getByText('target: warehouse_transfer_execute_v1')).toBeInTheDocument();
+      const targetEl = within(transferCard).getByText('warehouse_transfer_execute_v1').parentElement;
+      expect(targetEl).toHaveTextContent(/^target: warehouse_transfer_execute_v1$/);
       expect(within(transferCard).getByText('granted')).toBeInTheDocument();
       expect(within(transferCard).getByText('owner workflow')).toBeInTheDocument();
 
