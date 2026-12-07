@@ -88,6 +88,7 @@ describe('lib/seed-loader — bundle-aware seed seam', () => {
     const { sleep } = await import('../data-source');
     vi.useFakeTimers();
     try {
+      // eslint-disable-next-line no-restricted-syntax -- The frozen clock detects a timer if the seed helper schedules one.
       const pending = sleep(40);
       expect(vi.getTimerCount()).toBe(0);
       await expect(pending).resolves.toBeUndefined();
@@ -102,11 +103,11 @@ describe('lib/seed-loader — bundle-aware seed seam', () => {
     vi.useFakeTimers();
     try {
       const settled = vi.fn();
-      const pending = sleep(40).then(settled);
+      // eslint-disable-next-line no-restricted-syntax -- Advance the fake clock to verify the browser's simulated delay.
+      void sleep(40).then(settled);
       await vi.advanceTimersByTimeAsync(39);
       expect(settled).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      await pending;
       expect(settled).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
