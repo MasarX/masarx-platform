@@ -4,6 +4,7 @@
 import { useCallback, useMemo } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useScopedSearch } from '@/hooks/useScopedSearch';
+import { useT } from '@/lib/i18n';
 import { useResourceList } from '@/lib/queries';
 import { isRangeKey, isScopeKey, SCOPE_OPTIONS, type InsightsSearchShape, type ScopeKey } from './_shared';
 
@@ -38,6 +39,7 @@ interface ScopeTypeRegistryRow {
  * subscription.
  */
 export function useScopeOptions(): ReadonlyArray<{ key: ScopeKey; label: string }> {
+  const t = useT();
   const { data } = useResourceList<ScopeTypeRegistryRow>('scope_type_registry');
   return useMemo<ReadonlyArray<{ key: ScopeKey; label: string }>>(() => {
     const rows = data?.rows ?? [];
@@ -47,15 +49,23 @@ export function useScopeOptions(): ReadonlyArray<{ key: ScopeKey; label: string 
       .sort((a, b) => a.ladder_rank - b.ladder_rank)
       .map((r) => ({
         key: r.scope_type as ScopeKey,
-        label: r.scope_type.charAt(0).toUpperCase() + r.scope_type.slice(1),
+        label: t(
+          `scope.${r.scope_type}`,
+          r.scope_type.charAt(0).toUpperCase() + r.scope_type.slice(1),
+        ),
       }));
     // Registry not yet resolved → fall through to the static canonical set
     // so the chip rail never renders empty during initial mount. The static
     // `SCOPE_OPTIONS` already includes the `'all'` sentinel + canonical
     // ladder order.
-    if (sorted.length === 0) return SCOPE_OPTIONS;
-    return [{ key: 'all' as ScopeKey, label: 'All' }, ...sorted];
-  }, [data]);
+    if (sorted.length === 0) {
+      return SCOPE_OPTIONS.map((opt) => ({
+        key: opt.key,
+        label: opt.key === 'all' ? t('common.all') : t(`scope.${opt.key}`, opt.label),
+      }));
+    }
+    return [{ key: 'all' as ScopeKey, label: t('common.all') }, ...sorted];
+  }, [data, t]);
 }
 
 /**
