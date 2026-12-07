@@ -31,6 +31,7 @@ function normalizeUrlForCompare(value: string): string {
 const PLACEHOLDER_SUPABASE_URL = ["https://example", "supabase.co"].join(".");
 
 const ANDROID_EMULATOR_SUPABASE_URL_ENV = "FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL";
+const IOS_A11Y_HARNESS_ENV = "EXPO_PUBLIC_FIELDOPS_IOS_A11Y_HARNESS";
 
 function isPlaceholderSupabaseUrl(value: string): boolean {
   return normalizeUrlForCompare(value) === PLACEHOLDER_SUPABASE_URL;
@@ -97,6 +98,11 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const buildProfile = readEnvString(process.env.FIELDOPS_BUILD_PROFILE);
   const isEasBuild = readEnvString(process.env.EAS_BUILD) === "true";
   const requireNativeIds = isEasBuild || Boolean(buildProfile);
+  if (readEnvString(process.env[IOS_A11Y_HARNESS_ENV]) && requireNativeIds) {
+    throw new Error(
+      `[fieldops-config] ${IOS_A11Y_HARNESS_ENV} is local/CI-simulator-only and cannot be used with EAS_BUILD or FIELDOPS_BUILD_PROFILE.`
+    );
+  }
   const webBasePath = (readEnvString(process.env.NEXT_PUBLIC_APP_BASE_PATH) ?? "").replace(/\/+$/g, "");
   if (webBasePath && !/^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+$/.test(webBasePath)) {
     throw new Error("[fieldops-config] NEXT_PUBLIC_APP_BASE_PATH must be an absolute path such as /fieldops.");

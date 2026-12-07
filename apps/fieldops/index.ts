@@ -10,6 +10,10 @@ import {
   MobileV2PreviewGallery,
   isMobileV2GalleryRequested,
 } from "./src/mobile-v2-preview-gallery";
+import {
+  MobileIosA11yHarness,
+  isFieldOpsIosA11yHarnessEnabled,
+} from "./src/mobile-ios-a11y-harness";
 
 if (Platform.OS !== "web") {
   LogBox.ignoreAllLogs(true);
@@ -33,6 +37,9 @@ function isV2PreviewRequested(): boolean {
 }
 
 function FieldOpsRoot(): React.ReactElement {
+  if (isFieldOpsIosA11yHarnessEnabled()) {
+    return React.createElement(MobileIosA11yHarness);
+  }
   if (isV2PreviewRequested()) {
     if (isMobileV2GalleryRequested()) {
       return React.createElement(MobileV2PreviewGallery);
