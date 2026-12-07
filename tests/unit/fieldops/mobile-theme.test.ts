@@ -2,7 +2,7 @@ import {
   getFieldOpsThemeTokens,
   resolveAppliedFieldOpsTheme,
 } from "../../../apps/fieldops/src/mobile-theme";
-import { computeMobileContrastRatio } from "../../../apps/fieldops/src/mobile-accessibility-audit";
+import { computeContrastRatio } from "../../../apps/fieldops/src/mobile-a11y-audit";
 
 describe("FieldOps theme foundation", () => {
   test("uses live system scheme only for system mode", () => {
@@ -30,7 +30,7 @@ describe("FieldOps theme foundation", () => {
 
   test.each(["light", "dark"] as const)("%s primary text meets AA on page and card", (theme) => {
     const { color } = getFieldOpsThemeTokens(theme, "native");
-    expect(computeMobileContrastRatio(color.text, color.pageBg)).toBeGreaterThanOrEqual(4.5);
-    expect(computeMobileContrastRatio(color.text, color.cardBg)).toBeGreaterThanOrEqual(4.5);
+    expect(computeContrastRatio(color.text, color.pageBg)).toBeGreaterThanOrEqual(4.5);
+    expect(computeContrastRatio(color.text, color.cardBg)).toBeGreaterThanOrEqual(4.5);
   });
 });

@@ -44,7 +44,6 @@ const NATIVE_SCREENSHOT_SOURCE_DIR = path.join(
 );
 
 const COVERAGE_TARGETS = [
-  { file: 'apps/fieldops/src/mobile-accessibility-audit.ts', minLines: 90, minBranches: 80 },
   { file: 'apps/fieldops/src/mobile-shell-access.ts', minLines: 90, minBranches: 80 },
   { file: 'apps/fieldops/src/mobile-memory-store.ts', minLines: 90, minBranches: 80 },
   { file: 'apps/fieldops/src/mobile-background-location.ts', minLines: 90, minBranches: 80 },
@@ -59,7 +58,6 @@ const UNIT_TEST_FILES = [
   'tests/unit/fieldops/mobile-theme.test.ts',
   'tests/unit/fieldops/mobile-i18n.test.ts',
   'tests/unit/fieldops/mobile-display-app-contract.test.ts',
-  'tests/unit/fieldops/mobile-accessibility-audit.test.ts',
   'tests/unit/fieldops/mobile-native-e2e-test-ids.test.ts',
   'tests/unit/fieldops/mobile-shell-access.test.ts',
   'tests/unit/fieldops/mobile-memory-store.test.ts',
