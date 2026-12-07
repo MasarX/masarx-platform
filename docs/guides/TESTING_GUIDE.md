@@ -49,7 +49,7 @@ Both settings take decimal integers. See the [settings](../../tests/utils/seeded
 
 The [delivery checks](../../DELIVERY.md#checks) describe the ready-PR light gate and the events that run the full suite, including database tests, builds and browsers. The command references for affected and full verification are `npm run ci:local:impact -- --base-ref origin/main` and `npm run ci:local:strict`, respectively. Follow the [workstation verification rules](../../AGENTS.md#commands).
 
-Application tests live by suite in [`tests/`](../../tests). The [test impact map](../../config/ci/test-impact-map.json) defines impact mapping. Database contract tests live in [`supabase/tests/pgtap/`](../../supabase/tests/pgtap), and the [pgTAP runner](../../scripts/tests/run-pgtap-cloud.js) implements the root pgTAP command.
+The [hosted selector](../../scripts/ci-hosted/changes.cjs) selects light checks, and local impact verification reads the [deploy surface registry](../../config/ci/deploy-surfaces.json). Application tests live by suite in [`tests/`](../../tests). Database contract tests live in [`supabase/tests/pgtap/`](../../supabase/tests/pgtap), and the [pgTAP runner](../../scripts/tests/run-pgtap-cloud.js) implements the root pgTAP command.
 
 The required Lint steps on Unit Jest shard 1 inventory tracked test files, runner configurations and
 npm test commands. It compares the inventory with files selected by the hosted

@@ -55,7 +55,7 @@ function loadStructureRules() {
     ],
     forbidden_tracked_path_regexes: [],
     scripts_root_allowed_files: ['README.md'],
-    scripts_root_message: 'scripts/ root must contain only README.md; move ad-hoc scripts into scripts/dev/ or scripts/tools/.',
+    scripts_root_message: 'scripts/ root must contain only README.md. Place maintained scripts in a subdirectory and keep one-off scripts outside the repository.',
   };
 
   const rulesPath = path.join(repoRoot, 'config', 'lint', 'structure-rules.json');
@@ -117,7 +117,7 @@ try {
     const extras = rootFiles.filter((name) => !allowed.has(name));
     if (extras.length > 0) {
       const msg = String(structureRules.scripts_root_message || '').trim()
-        || 'scripts/ root must contain only README.md; move ad-hoc scripts into scripts/dev/ or scripts/tools/.';
+        || 'scripts/ root must contain only README.md. Place maintained scripts in a subdirectory and keep one-off scripts outside the repository.';
       errors.push(`${msg} Found: ${extras.slice(0, 10).join(', ')}${extras.length > 10 ? ` (+${extras.length - 10} more)` : ''}`);
     }
   }
