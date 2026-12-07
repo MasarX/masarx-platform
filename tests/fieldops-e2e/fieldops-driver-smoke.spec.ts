@@ -56,6 +56,8 @@ type CaseEvidence = {
 const proofRpc = 'submit_fieldops_proof_v1';
 const incidentSubmitRpc = 'submit_fieldops_incident_v1';
 const incidentReadbackRpc = 'resolve_fieldops_latest_incident_v1';
+const returnReceivedRpc = 'mark_fieldops_return_received_v1';
+const syncPolicyRpc = 'resolve_mobile_sync_policy';
 const supervisorQueueRpc = 'resolve_fieldops_supervisor_queue_v1';
 const supervisorDecisionRpc = 'submit_fieldops_supervisor_decision_v1';
 const proofMethods: readonly string[] = [...proofEvidenceMethods, 'otp'];
@@ -65,7 +67,7 @@ const verifiedRecipientOtp = { entered: true, verified: true, code_length: 4 };
 const observedRpcs = new Set([
   'ui_navigation_v1', 'resolve_fieldops_tasks_v1', 'ui_route_run_execution_manifest_v1',
   'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1', 'register_user_device_v1', 'open_ops_session_v1',
-  'resolve_fieldops_returns_v1', 'mark_fieldops_return_received_v1',
+  'resolve_fieldops_returns_v1', returnReceivedRpc, syncPolicyRpc,
   'register_mobile_artifact_v1', proofRpc, incidentSubmitRpc, incidentReadbackRpc,
   'resolve_fieldops_onboarding_readback_v1', 'pass_fieldops_pre_shift_gate_v1',
   'auth_get_active_role_v1', 'auth_set_active_role_v1', supervisorQueueRpc, supervisorDecisionRpc,
@@ -327,7 +329,7 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
       cases.push('return-received');
       if (project.name === 'desktop-light') {
         cases.push('today-navigation', 'today-isolation', 'manual-scan', 'handheld-scan', 'denied-scan',
-          ...proofCases, 'failed-delivery', 'incident-report');
+          ...proofCases, 'failed-delivery', 'incident-report', 'outbox-replay');
         recordCase(project.name, 'rider-pickup', 'BLOCKED', 'sign-in', undefined, 'rider');
         recordCase(project.name, 'rider-delivery', 'BLOCKED', 'sign-in', undefined, 'rider');
         for (const category of policyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
@@ -1119,7 +1121,7 @@ test('a returned stop and its audit record persist after reload', { tag: hosted 
         await page.getByRole('button', { name: dark ? 'Theme dark' : 'Theme light' }).click();
         await openReturns('en');
         const [saved] = await Promise.all([
-          page.waitForResponse(rpc('mark_fieldops_return_received_v1')),
+          page.waitForResponse(rpc(returnReceivedRpc)),
           page.getByRole('button', { name: 'Mark ' + customer + ' returned', exact: true }).click(),
         ]);
         expect(saved.ok()).toBe(true);
@@ -1932,6 +1934,172 @@ test('a driver incident persists and reopens with an Arabic receipt', { tag: [ho
       await page.screenshot({
         path: join(artifactDir(), `${project.name}-incident-report-ar.png`), animations: 'disabled',
       });
+    }
+  }, evidence);
+});
+
+test('an Arabic Outbox replays a queued driver return after reload', { tag: [hosted, '@proof'] }, async ({ page }, info) => {
+  const { drivers, organizationId } = fixture();
+  const [driver] = drivers;
+  const evidence: CaseEvidence = { drivers, rpcs: [] };
+  const copy = AR_STRINGS.outbox;
+  const header = AR_STRINGS.header;
+  const stopKey = [driver.routeStopId, driver.routeRunId, organizationId];
+  const origin = apiOrigin();
+  const submitUrl = origin + '/rest/v1/rpc/' + returnReceivedRpc;
+  const sync = page.getByRole('button', { name: copy.flushNowA11y, exact: true });
+  const openOutbox = async (pending: boolean) => {
+    await page.getByRole('button', { name: AR_STRINGS.shell.openMenu, exact: true }).click();
+    await page.getByRole('link', { name: copy.title, exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+    await expect(page.getByText(copy.title, { exact: true })).toBeVisible();
+    const count = pending ? header.outboxActive.replace('{count}', '١') : header.outboxQueued.replace('{count}', '٠');
+    await expect(page.getByText(header.outboxSub.replace('{outbox}', count)
+      .replace('{network}', header.online), { exact: true })).toBeVisible();
+    await expect(page.getByLabel(copy.connectivityStatusA11y.replace('{status}', copy.connectivity.online), {
+      exact: true,
+    })).toBeVisible();
+    await expect(sync).toHaveText(copy.flushNow);
+    const row = page.getByText(copy.writeKinds.other, { exact: true });
+    if (pending) {
+      await expect(row).toBeVisible();
+      await expect(page.getByText(copy.entryStatuses.queued, { exact: true })).toBeVisible();
+      await expect(page.getByText(new RegExp(driver.routeStopId))).toHaveText(/[٠-٩]{1,2}:[٠-٩]{2}/);
+    } else {
+      await expect(row).toHaveCount(0);
+      await expect(page.getByText(copy.emptyTitle, { exact: true })).toBeVisible();
+      await expect(page.getByText(copy.emptySyncedBody, { exact: true })).toBeVisible();
+    }
+    // Stop IDs are data and use their original spelling in Arabic.
+    expect((await page.locator('body').innerText()).replaceAll(driver.routeStopId, '')).not.toMatch(/[A-Za-z]/);
+  };
+
+  observeRpcs(page, evidence);
+  await phase(info, 'outbox-replay', async () => {
+    const db = disposableDatabase();
+    await db.connect();
+    try {
+      const { rows: [before] } = await db.query(
+        'SELECT metadata FROM public.route_stops WHERE id = $1 AND route_run_id = $2 AND organization_id = $3',
+        stopKey,
+      );
+      expect(before).toBeDefined();
+      // Use the tenant's real manual-only sync policy so a reload cannot replay the write before the click.
+      const { rows: [manualSyncPolicy] } = await db.query(
+        `WITH defaults AS (
+           SELECT s.cached_value, v.schema_version
+             FROM public.settings s JOIN public.settings_versions v ON v.id = s.settings_version_id
+            WHERE s.category = 'mobile_sync_policy' AND s.scope_type = 'global'
+              AND NOT EXISTS (
+                SELECT 1 FROM public.settings
+                 WHERE category = s.category AND scope_type = 'tenant' AND scope_id = $1
+              )
+         )
+         SELECT policy.settings_id, policy.settings_version_id
+           FROM defaults CROSS JOIN LATERAL public.upsert_settings_value_v1(
+             'mobile_sync_policy', 'tenant', $1,
+             defaults.cached_value || '{"enabled":true,"auto_sync_on_reconnect":false}'::jsonb,
+             defaults.schema_version, 'Generated FieldOps Outbox journey'
+           ) policy`,
+        [organizationId],
+      );
+      expect(manualSyncPolicy).toBeDefined();
+      try {
+        const { rowCount } = await db.query(
+          `UPDATE public.route_stops SET metadata = COALESCE(metadata, '{}'::jsonb) || '{"status":"failed"}'::jsonb
+            WHERE id = $1 AND route_run_id = $2 AND organization_id = $3`,
+          stopKey,
+        );
+        expect(rowCount).toBe(1);
+        const [policy] = await Promise.all([page.waitForResponse(rpc(syncPolicyRpc)), readTasks(page)]);
+        expect(policy.ok()).toBe(true);
+        expect(await responseRow(policy)).toMatchObject({
+          settings_id: manualSyncPolicy.settings_id,
+          value: { enabled: true, auto_sync_on_reconnect: false },
+        });
+        await page.evaluate(key => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
+        await page.reload();
+        await page.getByRole('tab', { name: AR_STRINGS.route.title, exact: true }).click();
+        const stopName = AR_STRINGS.route.stopA11y.replace('{seq}', '١').replace('{customer}', driver.trackingNumber);
+        const stop = page.getByRole('button', { name: stopName, exact: true });
+        expect((await readStop(page, driver, stop)).closeout?.state).toBe('failed');
+
+        // Drop only the initial return request. All reads and the replay use the disposable backend.
+        await page.route(submitUrl, route => route.request().method() === 'POST'
+          ? route.abort('internetdisconnected') : route.fallback());
+        const [failed] = await Promise.all([
+          page.waitForEvent('requestfailed', request => rpcName(request, origin) === returnReceivedRpc),
+          page.getByRole('button', { name: AR_STRINGS.stop.markReturnReceived, exact: true }).click(),
+        ]);
+        const queued = failed.postDataJSON();
+        expect(queued).toEqual({ p_stop_id: driver.routeStopId, p_idempotency_key: expect.stringMatching(opaqueId) });
+        await expect(page.getByRole('alert').filter({ hasText: AR_STRINGS.stop.returnRecordFailed })).toBeVisible();
+        await page.unroute(submitUrl);
+
+        await page.reload();
+        await openOutbox(true);
+        expect(evidence.rpcs.filter(entry => entry.name === returnReceivedRpc)).toEqual([
+          expect.objectContaining({ status: null, failure: 'network-error' }),
+        ]);
+
+        const [saved] = await Promise.all([
+          page.waitForResponse(rpc(returnReceivedRpc)),
+          sync.click().then(async () => {
+            await expect(page.getByRole('alert').filter({ hasText: copy.syncingToast })).toHaveText(copy.syncingToast);
+          }),
+        ]);
+        expect(saved.ok(), 'the queued return reached the backend').toBe(true);
+        expect(saved.request().postDataJSON()).toEqual(queued);
+        const write = await responseRow(saved);
+        expect(write).toMatchObject({
+          ok: true, state: 'rto', stop_id: driver.routeStopId, decision_log_id: expect.stringMatching(opaqueId),
+        });
+        evidence.proof = write;
+        await expect(page.getByText(copy.emptySyncedBody, { exact: true })).toBeVisible();
+
+        mkdirSync(artifactDir(), { recursive: true });
+        for (const project of info.config.projects.filter(project => project.dependencies.includes('auth'))) {
+          const { viewport, colorScheme } = project.use;
+          if (!viewport || (colorScheme !== 'light' && colorScheme !== 'dark')) {
+            throw new Error('Missing capture viewport or theme for ' + project.name);
+          }
+          await page.setViewportSize(viewport);
+          await page.evaluate(({ key, theme }) => window.localStorage.setItem(key, theme),
+            { key: MOBILE_V2_KV_KEYS.theme, theme: colorScheme });
+          await page.reload();
+          await openOutbox(false);
+          await expect(page.getByRole('tablist')).toHaveCSS('background-color',
+            colorScheme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+          await page.screenshot({
+            path: join(artifactDir(), project.name + '-outbox-replay-ar.png'), animations: 'disabled',
+          });
+        }
+        expect(evidence.rpcs.filter(entry => entry.name === returnReceivedRpc)).toHaveLength(2);
+
+        const { rows } = await db.query(
+          `SELECT dl.id, rs.metadata->>'status' AS status, dl.decision_outcome AS outcome,
+                  dl.decision_inputs->>'actor_user_id' AS actor_user_id,
+                  dl.decision_inputs->>'previous_status' AS previous_status
+             FROM public.route_stops rs JOIN public.decision_log dl
+               ON dl.organization_id = rs.organization_id AND dl.resource_id = rs.id
+            WHERE rs.id = $1 AND rs.route_run_id = $2 AND rs.organization_id = $3
+              AND dl.correlation_id = $4 AND dl.resource_type = 'route_stop'
+              AND dl.decision_category = 'fieldops_return_received' AND dl.decision_point = 'mark_return_received'`,
+          [...stopKey, queued.p_idempotency_key],
+        );
+        expect(rows).toEqual([{
+          id: write.decision_log_id, status: 'rto', outcome: 'rto', actor_user_id: driver.id, previous_status: 'failed',
+        }]);
+      } finally {
+        await db.query(
+          'UPDATE public.route_stops SET metadata = $4 WHERE id = $1 AND route_run_id = $2 AND organization_id = $3',
+          [...stopKey, before.metadata],
+        );
+        await db.query('DELETE FROM public.settings WHERE id = $1', [manualSyncPolicy.settings_id]);
+        await db.query('DELETE FROM public.settings_versions WHERE id = $1', [manualSyncPolicy.settings_version_id]);
+      }
+    } finally {
+      await db.end();
     }
   }, evidence);
 });
