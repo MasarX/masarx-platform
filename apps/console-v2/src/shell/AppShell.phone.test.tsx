@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -27,15 +27,21 @@ vi.mock('@tanstack/react-router', async () => {
 });
 
 import { renderWithProviders } from '@/test/render';
+import { findUntranslated } from '@/test/helpers/untranslated';
 import * as api from '@/lib/api';
+import { ar as arBase } from '@/lib/seed-raw/i18n/ar';
+import { en as enBase } from '@/lib/seed-raw/i18n/en';
+import arShell from '@/lib/seed-raw/i18n/areas/ar/shell';
+import enShell from '@/lib/seed-raw/i18n/areas/en/shell';
 // @ts-expect-error - seed-raw/*.js has no declaration file by design
 import { navigation as seedNavigation } from '@/lib/seed-raw/navigation.js';
 import { AppShell } from './AppShell';
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 
-function renderShell() {
+function renderShell(locale: 'en' | 'ar' = 'en') {
   return renderWithProviders(<AppShell />, {
+    locale,
     capabilities: ['shipments.read'],
     identity: {
       capabilities: ['shipments.read'],
@@ -178,5 +184,122 @@ describe('AppShell at phone width', () => {
     expect(document.documentElement.style.getPropertyValue('--topbar-h')).toBe('');
     desktopView.unmount();
     rectSpy.mockRestore();
+  });
+
+  it.each([
+    ['en', enBase.app, enShell.shell],
+    ['ar', arBase.app, arShell.shell],
+  ] as const)(
+    'keeps topbar command-palette trigger accessible and opens Palette in %s (#2068)',
+    async (locale, appCopy, shellCopy) => {
+      const user = userEvent.setup();
+      renderShell(locale);
+
+      const trigger = screen.getByTestId('cmd-trigger');
+      const expectedName = `${appCopy.search} ⌘K, ${appCopy.openPalette}`;
+      expect(trigger).toHaveAttribute('id', 'cmd-trigger');
+      expect(trigger).toHaveAttribute('aria-label', expectedName);
+      expect(trigger).toHaveAttribute('title', shellCopy.topbar.openPalette);
+      expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
+      expect(screen.getByRole('button', { name: expectedName })).toBe(trigger);
+      expect(trigger.querySelector('.cmd-trigger__icon')).not.toBeNull();
+      expect(trigger.querySelector('.cmd-trigger__placeholder')).not.toBeNull();
+      expect(trigger.querySelector('.kbd')).not.toBeNull();
+      if (locale === 'ar') {
+        expect(findUntranslated(trigger)).toEqual([]);
+      }
+
+      await user.click(trigger);
+      const dialog = await screen.findByRole('dialog', { name: shellCopy.palette.label });
+      expect(dialog).toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ['en', enShell.shell.status],
+    ['ar', arShell.shell.status],
+  ] as const)(
+    'collapses statusbar into a summary strip with an accessible expand/collapse toggle in %s (#2068)',
+    async (locale, statusCopy) => {
+      const user = userEvent.setup();
+      renderShell(locale);
+
+      const footer = document.querySelector('footer.statusbar') as HTMLElement;
+      expect(footer).not.toBeNull();
+      expect(footer).toHaveAttribute('data-expanded', 'false');
+
+      const summary = screen.getByTestId('statusbar-summary');
+      const details = screen.getByTestId('statusbar-details');
+      const toggle = screen.getByTestId('statusbar-toggle');
+
+      expect(details).toHaveAttribute('id', 'statusbar-details');
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(toggle).toHaveAttribute('aria-controls', 'statusbar-details');
+      expect(screen.getByRole('button', { name: statusCopy.showDetails })).toBe(toggle);
+      expect(within(summary).getByTestId('statusbar-exceptions')).toBeInTheDocument();
+      expect(within(details).getByTestId('statusbar-shortcuts')).toHaveClass('status-seg--shortcuts');
+      expect(within(details).getByTitle(statusCopy.telemetryTitle)).toBeInTheDocument();
+      expect(within(details).getByTitle(statusCopy.evidenceTitle)).toBeInTheDocument();
+
+      if (locale === 'ar') {
+        expect(findUntranslated(footer, ['Test Logistics', 'Test'])).toEqual([]);
+      }
+
+      await user.click(toggle);
+      expect(footer).toHaveAttribute('data-expanded', 'true');
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('button', { name: statusCopy.hideDetails })).toBe(toggle);
+      if (locale === 'ar') {
+        expect(findUntranslated(footer, ['Test Logistics', 'Test'])).toEqual([]);
+      }
+
+      toggle.focus();
+      await user.keyboard('{Enter}');
+      expect(footer).toHaveAttribute('data-expanded', 'false');
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+      await user.keyboard(' ');
+      expect(footer).toHaveAttribute('data-expanded', 'true');
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    },
+  );
+
+  it('defines phone chrome collapse rules and uses only defined CSS custom properties (#2068)', () => {
+    const shellCss = readFileSync(resolve(TEST_DIR, '../styles/shell.css'), 'utf8');
+    const tokensCss = readFileSync(resolve(TEST_DIR, '../styles/tokens.css'), 'utf8');
+    const phone = shellCss.slice(shellCss.indexOf('@media (max-width: 720px)'));
+
+    // Desktop preserves inline flex layout and hides the phone disclosure toggle.
+    expect(shellCss).toMatch(
+      /\.statusbar__summary,\s*\.statusbar__details\s*\{\s*display:\s*contents;\s*\}/,
+    );
+    expect(shellCss).toMatch(/\.statusbar__toggle\s*\{\s*display:\s*none;\s*\}/);
+
+    // Phone collapses topbar command trigger to a 44x44px icon button.
+    expect(phone).toMatch(/\.cmd-trigger\s*\{[^}]*min-width:\s*0;[^}]*width:\s*44px;[^}]*height:\s*44px;/);
+    expect(phone).toMatch(/\.cmd-trigger__placeholder,\s*\.cmd-trigger \.kbd\s*\{\s*display:\s*none;\s*\}/);
+
+    // Phone collapses statusbar details until expanded and hides desktop keyboard hints.
+    expect(phone).toMatch(/\.statusbar__details\s*\{[^}]*display:\s*none;/);
+    expect(phone).toMatch(
+      /\.statusbar\[data-expanded="true"\] \.statusbar__details\s*\{\s*display:\s*flex;\s*\}/,
+    );
+    expect(phone).toMatch(
+      /\.statusbar__toggle\s*\{[^}]*display:\s*inline-flex;[^}]*min-height:\s*var\(--s-8\);[^}]*min-width:\s*44px;/,
+    );
+    expect(phone).toMatch(/\.status-seg--shortcuts\s*\{\s*display:\s*none;\s*\}/);
+
+    // Every var(--...) referenced in shell.css is defined in tokens.css or shell.css.
+    const defined = new Set<string>();
+    for (const source of [tokensCss, shellCss]) {
+      for (const match of source.matchAll(/(?:^|[;{\n])\s*(--[a-zA-Z0-9_-]+)\s*:/g)) {
+        defined.add(match[1]);
+      }
+    }
+    const strippedShellCss = shellCss.replace(/\/\*[\s\S]*?\*\//g, '');
+    const undefinedVars = [...strippedShellCss.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)]
+      .map((match) => match[1])
+      .filter((token) => !defined.has(token));
+    expect(undefinedVars).toEqual([]);
   });
 });
