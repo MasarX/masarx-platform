@@ -13,6 +13,7 @@
 // label so the gap is visible instead of silently presenting an FE default.
 import { useMemo } from 'react';
 import { lookupRow, getLookups } from '@/lib/api';
+import { fill, useFmtNumber, useT, type Translate } from '@/lib/i18n';
 
 export type DutyStatus = 'driving' | 'on_duty' | 'off_duty' | 'sleeper';
 
@@ -40,12 +41,13 @@ export interface HoursOfServiceMeterProps {
   className?: string;
 }
 
-function statusLabel(s: DutyStatus): string {
+function statusLabel(s: DutyStatus, t: Translate): string {
   // Canonical source: `duty_status` lookup_values.label. Missing row →
   // danger-prefixed label so the gap is visible rather than silently
   // defaulting to the enum value.
   const row = lookupRow('duty_status', s);
-  return row?.label ?? `duty_status/${s} (missing)`;
+  if (!row) return fill(t('shell.hos.missingStatus'), { ref: `duty_status/${s}` });
+  return t(`shell.hos.status.${s}`, row.label);
 }
 
 function statusSwatchToken(s: DutyStatus): string {
@@ -58,12 +60,17 @@ function statusSwatchToken(s: DutyStatus): string {
   return row?.metadata?.swatch_token ?? 'var(--danger)';
 }
 
-function formatHM(min: number): string {
+function formatHM(
+  min: number,
+  fmtNumber: (n: number, opts?: Intl.NumberFormatOptions) => string,
+): string {
   const h = Math.floor(min / 60);
   const m = Math.floor(min % 60);
-  if (h === 0) return `${m}m`;
-  if (m === 0) return `${h}h`;
-  return `${h}h ${m}m`;
+  const fmtHours = (n: number) => fmtNumber(n, { style: 'unit', unit: 'hour', unitDisplay: 'narrow' });
+  const fmtMinutes = (n: number) => fmtNumber(n, { style: 'unit', unit: 'minute', unitDisplay: 'narrow' });
+  if (h === 0) return fmtMinutes(m);
+  if (m === 0) return fmtHours(h);
+  return `${fmtHours(h)} ${fmtMinutes(m)}`;
 }
 
 export function HoursOfServiceMeter({
@@ -73,6 +80,8 @@ export function HoursOfServiceMeter({
   showLabels = true,
   className,
 }: HoursOfServiceMeterProps) {
+  const t = useT();
+  const fmtNumber = useFmtNumber();
   const totals = useMemo(() => {
     let total = 0;
     let driving = 0;
@@ -100,7 +109,12 @@ export function HoursOfServiceMeter({
     totals.on_duty > limits.on_duty ? 'is-over' : onDutyPct >= warnPct ? 'is-warn' : '';
 
   const wrapClasses = ['primitive-hos', className].filter(Boolean).join(' ');
-  const ariaLabel = `Duty totals — driving ${formatHM(totals.driving)} of ${formatHM(limits.driving)}, on-duty ${formatHM(totals.on_duty)} of ${formatHM(limits.on_duty)}`;
+  const ariaLabel = fill(t('shell.hos.summaryAria'), {
+    driving: formatHM(totals.driving, fmtNumber),
+    drivingLimit: formatHM(limits.driving, fmtNumber),
+    onDuty: formatHM(totals.on_duty, fmtNumber),
+    onDutyLimit: formatHM(limits.on_duty, fmtNumber),
+  });
 
   return (
     <div className={wrapClasses} role="group" aria-label={ariaLabel}>
@@ -113,14 +127,16 @@ export function HoursOfServiceMeter({
         />
         {segments.map((seg, i) => {
           const widthPct = totals.total > 0 ? (seg.durationMinutes / totals.total) * 100 : 0;
+          const segStatus = statusLabel(seg.type, t);
+          const segDuration = formatHM(seg.durationMinutes, fmtNumber);
           return (
             <div
               key={i}
               className={`primitive-hos__seg primitive-hos__seg--${seg.type}`}
               style={{ width: `${widthPct}%` }}
               role="img"
-              aria-label={`${statusLabel(seg.type)}, ${formatHM(seg.durationMinutes)}`}
-              title={`${statusLabel(seg.type)} — ${formatHM(seg.durationMinutes)}`}
+              aria-label={fill(t('shell.hos.segmentAria'), { status: segStatus, duration: segDuration })}
+              title={`${segStatus} — ${segDuration}`}
             />
           );
         })}
@@ -148,7 +164,7 @@ export function HoursOfServiceMeter({
                     className="primitive-hos__legend-swatch"
                     style={{ background: statusSwatchToken(s) }}
                   />
-                  {statusLabel(s)}
+                  {statusLabel(s, t)}
                 </span>
               );
             })}
@@ -158,9 +174,10 @@ export function HoursOfServiceMeter({
       <div className="primitive-hos__limits">
         <div className={`primitive-hos__limit ${drivingState}`}>
           <div className="primitive-hos__limit-label">
-            <span>Driving</span>
+            <span>{t('shell.hos.driving')}</span>
             <strong>
-              {formatHM(totals.driving)} <span style={{ opacity: 0.7 }}>/ {formatHM(limits.driving)}</span>
+              {formatHM(totals.driving, fmtNumber)}{' '}
+              <span style={{ opacity: 0.7 }}>/ {formatHM(limits.driving, fmtNumber)}</span>
             </strong>
           </div>
           <div className="primitive-hos__limit-track">
@@ -169,9 +186,10 @@ export function HoursOfServiceMeter({
         </div>
         <div className={`primitive-hos__limit ${onDutyState}`}>
           <div className="primitive-hos__limit-label">
-            <span>On duty</span>
+            <span>{t('shell.hos.onDuty')}</span>
             <strong>
-              {formatHM(totals.on_duty)} <span style={{ opacity: 0.7 }}>/ {formatHM(limits.on_duty)}</span>
+              {formatHM(totals.on_duty, fmtNumber)}{' '}
+              <span style={{ opacity: 0.7 }}>/ {formatHM(limits.on_duty, fmtNumber)}</span>
             </strong>
           </div>
           <div className="primitive-hos__limit-track">
