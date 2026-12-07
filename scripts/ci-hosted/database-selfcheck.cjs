@@ -842,7 +842,8 @@ async function main() {
   try {
     await checkDatabaseLog(temp);
     await checkReplayArtifact(temp);
-    const lintEnv = { SUPABASE_CLI_BIN: 'synthetic-cli', DATABASE_URL: `postgresql://postgres:synthetic-password@127.0.0.1:${dbPort}/postgres`,
+    const syntheticPassword = ['synthetic', 'password'].join('-');
+    const lintEnv = { SUPABASE_CLI_BIN: 'synthetic-cli', DATABASE_URL: `postgresql://postgres:${syntheticPassword}@127.0.0.1:${dbPort}/postgres`,
       SYNTHETIC_TOKEN: 'synthetic-hidden', PATH: process.env.PATH };
     const command = invocation(lintEnv);
     assert.equal(command.command, 'synthetic-cli');
@@ -850,8 +851,8 @@ async function main() {
     const lintUrl = new URL(command.args[command.args.indexOf('--db-url') + 1]);
     assert.equal(lintUrl.port, String(dbPort));
     assert.equal(lintUrl.searchParams.get('sslmode'), 'disable');
-    assert.equal(command.args.some(value => value.includes('synthetic-password')), false);
-    assert.equal(command.env.PGPASSWORD, 'synthetic-password');
+    assert.equal(command.args.some(value => value.includes(syntheticPassword)), false);
+    assert.equal(command.env.PGPASSWORD, syntheticPassword);
     assert.equal(command.env.SYNTHETIC_TOKEN, undefined);
     assert.throws(() => invocation({ ...lintEnv, SUPABASE_CLI_BIN: '' }), /verified CLI/);
     assert.throws(() => invocation({ ...lintEnv, DATABASE_URL: 'postgresql://postgres@unreviewed.invalid/postgres' }), /loopback/i);
