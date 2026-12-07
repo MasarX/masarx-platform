@@ -20,7 +20,7 @@ import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 
 // Side-effect import — registers the Geist / Geist Mono web fonts so the
 // gallery renders typography identically to the design SSOT canvas.
-import "./mobile-v2-web-fonts";
+import { ensureMobileV2WebFonts } from "./mobile-v2-web-fonts";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { createFieldOpsStorage } from "./mobile-storage";
@@ -2073,16 +2073,7 @@ function GalleryBody(): React.ReactElement {
  */
 function useGalleryGeistFontInjection(): void {
   React.useEffect(() => {
-    if (Platform.OS !== "web") return;
-    if (typeof document === "undefined") return;
-    const ID = "mobile-v2-gallery-geist-font";
-    if (document.getElementById(ID) !== null) return;
-    const link = document.createElement("link");
-    link.id = ID;
-    link.rel = "stylesheet";
-    link.href =
-      (["https",":","/","/","fonts.googleapis.com","/","css2","?","family=Geist",":","wght","@","400;500;600;700;800&family=Geist+Mono",":","wght","@","400;500;600;700&display=swap"].join(""));
-    document.head.appendChild(link);
+    ensureMobileV2WebFonts();
   }, []);
 }
 

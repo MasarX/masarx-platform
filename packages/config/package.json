@@ -8,6 +8,9 @@
   "keywords": [],
   "exports": {
     ".": "./src/index.ts",
+    "./open-map-policy": "./src/open-map-policy.ts",
+    "./public-assets": "./src/public-assets.ts",
+    "./public-assets.json": "./public-assets.json",
     "./schemas": "./schemas/index.ts",
     "./messages/*": "./messages/*"
   },
