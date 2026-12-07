@@ -615,7 +615,6 @@ export async function runDispatcherReadout(environment, readShipment, runFixture
   const projectUrl = preview.buildSupabaseProjectUrl(projectRef);
   await checkDispatcherStage('readout preconditions', () => {
     requireValue(scope === 'tenant' && [...dispatcherRequired, ...optional].every(cap => /^[a-z_]+\.read$/.test(cap))
-      && ['push', 'workflow_dispatch'].includes(environment.GITHUB_EVENT_NAME)
       && (staging ? isStagingDeployRef(environment) : isDevDispatcherWorkflow(environment))
       && environment.GITHUB_ACTIONS === 'true' && shaPattern.test(environment.GITHUB_SHA || '')
       && supabase.isCanonicalSupabaseProjectRef(projectRef)

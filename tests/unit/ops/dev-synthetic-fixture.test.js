@@ -15,6 +15,15 @@ const env = {
   DEV_FIXTURE_TIMEOUT_MINUTES: '3', GITHUB_STEP_SUMMARY: 'summary', SUPABASE_PROJECT_REF: projectRef,
   SUPABASE_ACCESS_TOKEN: randomUUID(), SUPABASE_DB_PASSWORD: randomUUID(),
 };
+const dispatcherEnv = {
+  ...env,
+  DEV_FIXTURE_TIMEOUT_MINUTES: '20',
+  RUNNER_ENVIRONMENT: 'github-hosted',
+  GITHUB_REPOSITORY: 'MasarX/masarx-platform',
+  GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/nightly.yml@refs/heads/main',
+  GITHUB_EVENT_NAME: 'schedule',
+  VITE_SUPABASE_URL: 'https://' + projectRef + '.supabase.co',
+};
 const token = claims => ['synthetic', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'synthetic'].join('.');
 const adminUsersPath = '/auth/v1/admin/users';
 
@@ -38,7 +47,7 @@ function provider({ loseCreate = false, failDelete = false, host = poolerHost, t
   Client.mockImplementation(() => db);
   const fetch = jest.spyOn(global, 'fetch').mockImplementation(async (url, request) => {
     const path = new URL(url).pathname;
-    if (path.endsWith('/secrets')) return Response.json([
+    if (path.endsWith('/secrets')) return Response.json(target === null ? [] : [
       { name: 'EDGE_ENVIRONMENT', value: createHash('sha256').update(target).digest('hex') },
     ]);
     if (path.endsWith('/api-keys')) return Response.json(['anon', 'service_role'].map(role =>
@@ -367,26 +376,56 @@ test('the label probe sweeps only expired marker-matched fixtures before creatin
   }
 });
 
-test('Console V2 cleans up its former temporary dispatcher and applies its own job timeout', async () => {
+test('scheduled Console V2 promotions clean up expired temporary dispatchers using their own job timeout', async () => {
   const { cleanupDevFixtures } = await import('../../../scripts/deploy/console-v2-dev.mjs');
   const stale = markedFixture('dev-console-v2-probe', 'dev_console_v2_probe', 21);
   const inFlight = markedFixture('dev-console-v2-probe', 'dev_console_v2_probe', 19);
   const label = markedFixture('dev-label-probe', 'dev_label_probe', 21);
   const { db, fetch, selected, removedTenants, removedAccounts } = sweepProvider([stale, inFlight, label]);
-  await cleanupDevFixtures({
-    ...env,
-    DEV_FIXTURE_TIMEOUT_MINUTES: '20',
-    RUNNER_ENVIRONMENT: 'github-hosted',
-    GITHUB_REPOSITORY: 'MasarX/masarx-platform',
-    GITHUB_EVENT_NAME: 'push',
-    VITE_SUPABASE_URL: 'https://' + projectRef + '.supabase.co',
-  });
+  await cleanupDevFixtures(dispatcherEnv);
   expect(selected).toEqual([stale.tag]);
   expect(removedTenants).toEqual([stale.tenant.id]);
   expect(removedAccounts).toEqual([stale.account.id]);
   expect(db.query).not.toHaveBeenCalledWith(expect.stringContaining('DELETE FROM public.label_design_drafts'), expect.any(Array));
   expect(fetch.mock.calls.every(([, req]) => req.method !== 'POST')).toBe(true);
   expect(db.end).toHaveBeenCalledTimes(1);
+});
+
+test('a manually dispatched Console V2 cleanup can run twice without issuing deletes when there are no stale fixtures', async () => {
+  const { cleanupDevFixtures } = await import('../../../scripts/deploy/console-v2-dev.mjs');
+  const { db, fetch, mask } = sweepProvider([]);
+  const manual = { ...dispatcherEnv, GITHUB_EVENT_NAME: 'workflow_dispatch', DEV_FIXTURE_TIMEOUT_MINUTES: '360' };
+
+  await expect(cleanupDevFixtures(manual)).resolves.toBeUndefined();
+  await expect(cleanupDevFixtures(manual)).resolves.toBeUndefined();
+  expect(db.connect).toHaveBeenCalledTimes(2);
+  expect(db.query).toHaveBeenCalledTimes(2);
+  expect(db.query.mock.calls.some(([sql]) => /\bDELETE\b/i.test(sql))).toBe(false);
+  expect(fetch.mock.calls.some(([, request]) => request.method === 'DELETE')).toBe(false);
+  expect(db.end).toHaveBeenCalledTimes(2);
+  expect(mask.mock.calls.filter(([line]) => line.startsWith('DEV_FIXTURE_SWEEP'))).toEqual([
+    ['DEV_FIXTURE_SWEEP tenants=0 accounts=0'],
+    ['DEV_FIXTURE_SWEEP tenants=0 accounts=0'],
+  ]);
+});
+
+test.each([
+  { GITHUB_EVENT_NAME: 'pull_request' },
+  { GITHUB_EVENT_NAME: 'pull_request_target' },
+  { GITHUB_EVENT_NAME: 'merge_group' },
+  { GITHUB_EVENT_NAME: 'push' },
+  { GITHUB_REF: 'refs/heads/topic' },
+  { GITHUB_REPOSITORY: 'fixture/repo' },
+  { GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/deploy.yml@refs/heads/main' },
+  { GITHUB_WORKFLOW_REF: undefined },
+  { RUNNER_ENVIRONMENT: 'fixture-runner' },
+])('Console V2 refuses untrusted cleanup context %j before provider access', async overrides => {
+  const { cleanupDevFixtures } = await import('../../../scripts/deploy/console-v2-dev.mjs');
+  const { fetch } = provider();
+
+  await expect(cleanupDevFixtures({ ...dispatcherEnv, ...overrides })).rejects.toThrow('DEV_DISPATCHER_UNVERIFIED');
+  expect(fetch).not.toHaveBeenCalled();
+  expect(Client).not.toHaveBeenCalled();
 });
 
 test('unexpected tenant rows stop the sweep before either the tenant or its Auth account is deleted', async () => {
@@ -407,6 +446,8 @@ test.each([
   { GITHUB_REF: 'refs/heads/topic' },
   { DEV_FIXTURE_TIMEOUT_MINUTES: undefined },
   { DEV_FIXTURE_TIMEOUT_MINUTES: '0' },
+  { DEV_FIXTURE_TIMEOUT_MINUTES: '361' },
+  { DEV_FIXTURE_TIMEOUT_MINUTES: '1.5' },
 ])('rejects invalid DEV sweep configuration %j before provider access', async overrides => {
   const { fetch } = provider();
   await expect(sweepDevFixtures({ ...env, ...overrides }, devLabelFixture, EXIT))
@@ -421,4 +462,53 @@ test('refuses to open a database if the resolved project independently identifie
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(new URL(fetch.mock.calls[0][0]).pathname).toMatch(/\/secrets$/);
   expect(Client).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['staging', 'stg'],
+  ['missing', null],
+])('refuses to open a database when the DEV marker is %s', async (_, target) => {
+  const { fetch } = provider({ target });
+  await expect(sweepDevFixtures(env, devLabelFixture, EXIT)).rejects.toMatchObject({ code: EXIT.configuration });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(new URL(fetch.mock.calls[0][0]).pathname).toMatch(/\/secrets$/);
+  expect(Client).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['connect', 'pooler-connect'],
+  ['query', 'stale-fixture-sweep'],
+])('preserves the primary %s failure when closing the sweep database also fails', async (method, stage) => {
+  const { db } = sweepProvider([]);
+  db[method].mockRejectedValueOnce(new Error('Synthetic primary failure'));
+  db.end.mockRejectedValueOnce(new Error('Synthetic close failure'));
+
+  await expect(sweepDevFixtures(env, devLabelFixture, EXIT)).rejects.toMatchObject({ code: EXIT.database, stage });
+  expect(db.end).toHaveBeenCalledTimes(1);
+});
+
+test('reports a database close failure after a successful sweep', async () => {
+  const { db } = sweepProvider([]);
+  db.end.mockRejectedValueOnce(new Error('Synthetic close failure'));
+
+  await expect(sweepDevFixtures(env, devLabelFixture, { ...EXIT, databaseClose: 'fixture database close' }))
+    .rejects.toMatchObject({ code: 'fixture database close' });
+  expect(db.end).toHaveBeenCalledTimes(1);
+});
+
+test('the label probe reports its sweep failure when closing the database also fails', async () => {
+  const { db } = sweepProvider([]);
+  db.query.mockRejectedValueOnce(new Error('Synthetic sweep failure'));
+  db.end.mockRejectedValueOnce(new Error('Synthetic close failure'));
+  const reportError = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const dir = mkdtempSync(join(tmpdir(), 'label-probe-sweep-error-'));
+  const summary = join(dir, 'summary');
+  try {
+    await expect(runLabelProbe({ ...env, GITHUB_STEP_SUMMARY: summary })).resolves.toBe(EXIT.database);
+    const diagnostic = 'LABEL_PROBE_DATABASE stage=stale-fixture-sweep';
+    expect(reportError).toHaveBeenCalledWith(diagnostic);
+    expect(readFileSync(summary, 'utf8')).toContain(diagnostic);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -644,8 +644,9 @@ const projectRef = 'a'.repeat(20);
 const readoutEnv = {
   GITHUB_ACTIONS: 'true',
   GITHUB_REPOSITORY: 'MasarX/masarx-platform',
-  GITHUB_EVENT_NAME: 'push',
+  GITHUB_EVENT_NAME: 'schedule',
   GITHUB_REF: 'refs/heads/main',
+  GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/nightly.yml@refs/heads/main',
   GITHUB_SHA: 'b'.repeat(40),
   RUNNER_ENVIRONMENT: 'github-hosted',
   DEPLOY_ENV: 'dev',
@@ -935,6 +936,7 @@ const stagingReadoutEnv = {
   ...readoutEnv,
   DEPLOY_ENV: 'stg',
   DEPLOY_TARGET_ENV: 'stg',
+  GITHUB_EVENT_NAME: 'push',
   GITHUB_REF: 'refs/tags/v1.2.3-rc.1',
   STG_RELEASE_REF_PATTERN: stagingWorkflow.env.STG_RELEASE_REF_PATTERN,
 };

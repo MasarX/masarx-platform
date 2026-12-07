@@ -344,11 +344,17 @@ async function sweepStaleFixtures({ db, authUsers, authHeaders }, profile, timeo
 async function sweepDevFixtures(env, profile, exit) {
   const timeout = sweepTimeout(env, profile, exit);
   const connection = await fixtureConnection(env, exit, { devSweep: true });
+  let sweepCompleted = false;
   try {
     await connect(connection.db, exit);
     await sweepStaleFixtures(connection, profile, timeout, exit);
+    sweepCompleted = true;
   } finally {
-    await connection.db.end().catch(() => { throw new FixtureError(exit.databaseClose ?? exit.database); });
+    try {
+      await connection.db.end();
+    } catch {
+      if (sweepCompleted) throw new FixtureError(exit.databaseClose ?? exit.database);
+    }
   }
 }
 
@@ -411,7 +417,7 @@ async function withDevFixture(env, options, use) {
       try {
         await db.end();
       } catch (failure) {
-        if (!cleanupErrors.length) {
+        if (error === undefined && !cleanupErrors.length) {
           throw exit.databaseClose ? new FixtureError(exit.databaseClose) : failure;
         }
       }
