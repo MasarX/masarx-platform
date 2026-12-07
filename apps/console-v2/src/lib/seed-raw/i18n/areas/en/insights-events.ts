@@ -72,8 +72,7 @@ const messages = {
         many: '{count} action events',
         other: '{count} action events',
       },
-      directoryPillTitle:
-        '{actions}, {resolved} with setting resolution, {scoped} with explicit scope.',
+      directoryPillTitle: '{actions}, {resolved} with setting resolution, {scoped} with explicit scope.',
       columns: {
         app: 'App',
         path: 'Path',

@@ -122,241 +122,228 @@ describe('Insights events i18n catalog parity (#302)', () => {
   });
 });
 
-describe('useScopeOptions EN/AR localization (#302)', () => {
-  it.each([
-    ['en', 'All', 'Global', 'Tenant'],
-    ['ar', 'الكل', 'عام', 'مؤسسة'],
-  ] as const)(
-    '%s localizes scope options from registry rows',
-    async (locale, allLabel, globalLabel, tenantLabel) => {
-      vi.spyOn(api, 'ui_list_resource_v1').mockResolvedValue(
-        listResult([
-          { id: 'sc-1', scope_type: 'global', ladder_rank: 0, is_enabled: true },
-          { id: 'sc-2', scope_type: 'tenant', ladder_rank: 1, is_enabled: true },
-        ]),
-      );
+const SCOPE_ROWS = [
+  { id: 'sc-1', scope_type: 'global', ladder_rank: 0, is_enabled: true },
+  { id: 'sc-2', scope_type: 'tenant', ladder_rank: 1, is_enabled: true },
+];
 
-      const { container } = renderWithProviders(<ScopeOptionsProbe />, { locale });
-      const list = await screen.findByTestId('scope-options-probe');
-      await waitFor(() => {
-        expect(within(list).getAllByRole('listitem')).toHaveLength(3);
-      });
-      expect(within(list).getByText(allLabel)).toBeInTheDocument();
-      expect(within(list).getByText(globalLabel)).toBeInTheDocument();
-      expect(within(list).getByText(tenantLabel)).toBeInTheDocument();
-      if (locale === 'ar') expect(findUntranslated(container)).toEqual([]);
+const SCOPE_CASES = [
+  ['en', 'All', 'Global', 'Tenant'],
+  ['ar', 'الكل', 'عام', 'مؤسسة'],
+] as const;
+
+const DOMAIN_DENIED_CASES = [
+  ['en', 'Domain', 'events', 'You do not have permission to view domain events (observability.read).'],
+  ['ar', 'أحداث', 'النطاق', 'ليس لديك إذن لعرض أحداث النطاق (observability.read).'],
+] as const;
+
+const DOMAIN_CASES = [
+  [
+    'en',
+    {
+      streamPill: 'Domain event stream',
+      windowPill: 'window · all',
+      headers: ['When', 'Event', 'Resource type', 'Resource', 'Activity reference', 'Workflow run'],
+      drawerTitle: 'Activity details',
+      eventLine: 'Event: shipment.created',
+      resourceLine: 'Resource: shipment',
+      workflowLine: 'Workflow: Recorded',
     },
-  );
+  ],
+  [
+    'ar',
+    {
+      streamPill: 'تدفق أحداث النطاق',
+      windowPill: 'النافذة · الكل',
+      headers: ['الوقت', 'الحدث', 'نوع المورد', 'المورد', 'مرجع النشاط', 'تشغيل سير العمل'],
+      drawerTitle: 'تفاصيل النشاط',
+      eventLine: 'الحدث: shipment.created',
+      resourceLine: 'المورد: shipment',
+      workflowLine: 'سير العمل: مسجّل',
+    },
+  ],
+] as const;
+
+const UI_DENIED_CASES = [
+  ['en', 'UI', 'events', 'You do not have permission to view UI events (observability.read).'],
+  ['ar', 'أحداث', 'الواجهة', 'ليس لديك إذن لعرض أحداث الواجهة (observability.read).'],
+] as const;
+
+const UI_CASES = [
+  [
+    'en',
+    {
+      streamPill: 'UI event stream',
+      windowPill: 'window · 24h',
+      directoryPill: '3 actions · 2 resolved',
+      directoryTitle: '3 action events, 2 with setting resolution, 1 with explicit scope.',
+      headers: ['When', 'Event', 'App', 'Path', 'Command', 'User'],
+      drawerTitle: 'UI event · ue-1',
+      refLine: 'Activity reference: ue-1',
+      activityLine: 'Activity: shipments.export',
+      areaLine: 'Area: /operate/shipments',
+    },
+  ],
+  [
+    'ar',
+    {
+      streamPill: 'تدفق أحداث الواجهة',
+      windowPill: 'النافذة · 24 س',
+      directoryPill: '3 إجراءات · محسومان',
+      directoryTitle: '3 أحداث إجراءات، 2 مع حسم إعدادات، 1 بنطاق صريح.',
+      headers: ['الوقت', 'الحدث', 'التطبيق', 'المسار', 'الأمر', 'المستخدم'],
+      drawerTitle: 'حدث واجهة · ue-1',
+      refLine: 'مرجع النشاط: ue-1',
+      activityLine: 'النشاط: shipments.export',
+      areaLine: 'القسم: /operate/shipments',
+    },
+  ],
+] as const;
+
+describe('useScopeOptions EN/AR localization (#302)', () => {
+  it.each(SCOPE_CASES)('%s localizes scope options', async (locale, allLabel, globalLabel, tenantLabel) => {
+    vi.spyOn(api, 'ui_list_resource_v1').mockResolvedValue(listResult(SCOPE_ROWS));
+
+    const { container } = renderWithProviders(<ScopeOptionsProbe />, { locale });
+    const list = await screen.findByTestId('scope-options-probe');
+    await waitFor(() => {
+      expect(within(list).getAllByRole('listitem')).toHaveLength(3);
+    });
+    expect(within(list).getByText(allLabel)).toBeInTheDocument();
+    expect(within(list).getByText(globalLabel)).toBeInTheDocument();
+    expect(within(list).getByText(tenantLabel)).toBeInTheDocument();
+    if (locale === 'ar') expect(findUntranslated(container)).toEqual([]);
+  });
 });
 
 describe('DomainEventsModule EN/AR localization (#302)', () => {
-  it.each([
-    ['en', 'Domain', 'events', 'You do not have permission to view domain events (observability.read).'],
-    ['ar', 'أحداث', 'النطاق', 'ليس لديك إذن لعرض أحداث النطاق (observability.read).'],
-  ] as const)(
-    '%s renders capability-denied state with isolated capability token',
-    (locale, accent, plain, expectedHint) => {
-      const { container } = renderWithProviders(<DomainEventsModule />, {
-        locale,
-        capabilities: ['shipments.read'],
-      });
+  it.each(DOMAIN_DENIED_CASES)('%s renders denied state', (locale, accent, plain, expectedHint) => {
+    const opts = { locale, capabilities: ['shipments.read'] };
+    const { container } = renderWithProviders(<DomainEventsModule />, opts);
 
-      expect(screen.getByText(accent)).toBeInTheDocument();
-      expect(screen.getByText(plain)).toBeInTheDocument();
-      const capEl = screen.getByText('observability.read');
-      expect(capEl.tagName.toLowerCase()).toBe('bdi');
-      expect(capEl.parentElement).toHaveTextContent(expectedHint);
-      if (locale === 'ar') expect(findUntranslated(container)).toEqual([]);
-    },
-  );
+    expect(screen.getByText(accent)).toBeInTheDocument();
+    expect(screen.getByText(plain)).toBeInTheDocument();
+    const capEl = screen.getByText('observability.read');
+    expect(capEl.tagName.toLowerCase()).toBe('bdi');
+    expect(capEl.parentElement).toHaveTextContent(expectedHint);
+    if (locale === 'ar') expect(findUntranslated(container)).toEqual([]);
+  });
 
-  it.each([
-    [
-      'en',
-      {
-        streamPill: 'Domain event stream',
-        windowPill: 'window · all',
-        headers: ['When', 'Event', 'Resource type', 'Resource', 'Activity reference', 'Workflow run'],
-        drawerTitle: 'Activity details',
-        eventLine: 'Event: shipment.created',
-        resourceLine: 'Resource: shipment',
-        workflowLine: 'Workflow: Recorded',
-      },
-    ],
-    [
-      'ar',
-      {
-        streamPill: 'تدفق أحداث النطاق',
-        windowPill: 'النافذة · الكل',
-        headers: ['الوقت', 'الحدث', 'نوع المورد', 'المورد', 'مرجع النشاط', 'تشغيل سير العمل'],
-        drawerTitle: 'تفاصيل النشاط',
-        eventLine: 'الحدث: shipment.created',
-        resourceLine: 'المورد: shipment',
-        workflowLine: 'سير العمل: مسجّل',
-      },
-    ],
-  ] as const)(
-    '%s renders populated table and row detail drawer with bdi isolation',
-    async (locale, expected) => {
-      const user = userEvent.setup();
-      vi.spyOn(api, 'ui_list_resource_v1').mockResolvedValue(listResult([DOMAIN_ROW]));
+  it.each(DOMAIN_CASES)('%s renders table and drawer with bdi isolation', async (locale, expected) => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'ui_list_resource_v1').mockResolvedValue(listResult([DOMAIN_ROW]));
 
-      const { container } = renderWithProviders(<DomainEventsModule />, {
-        locale,
-        capabilities: ['observability.read'],
-      });
+    const opts = { locale, capabilities: ['observability.read'] };
+    const { container } = renderWithProviders(<DomainEventsModule />, opts);
 
-      // Wait for DataTable to mount before querying remaining headers.
-      expect(await screen.findByText(expected.headers[0])).toBeInTheDocument();
-      for (const header of expected.headers.slice(1)) {
-        expect(screen.getByText(header)).toBeInTheDocument();
-      }
-      expect(screen.getByText(expected.streamPill)).toBeInTheDocument();
-      expect(screen.getByText(expected.windowPill)).toBeInTheDocument();
+    // Wait for DataTable to mount before querying remaining headers.
+    expect(await screen.findByText(expected.headers[0])).toBeInTheDocument();
+    for (const header of expected.headers.slice(1)) {
+      expect(screen.getByText(header)).toBeInTheDocument();
+    }
+    expect(screen.getByText(expected.streamPill)).toBeInTheDocument();
+    expect(screen.getByText(expected.windowPill)).toBeInTheDocument();
 
-      const eventCell = screen.getByText('shipment.created');
-      expect(eventCell.tagName.toLowerCase()).toBe('bdi');
-      expect(screen.getByText('shp-401').tagName.toLowerCase()).toBe('bdi');
-      expect(screen.getByText('cor-901').tagName.toLowerCase()).toBe('bdi');
-      expect(screen.getByText('wfr-301').tagName.toLowerCase()).toBe('bdi');
+    const eventCell = screen.getByText('shipment.created');
+    expect(eventCell.tagName.toLowerCase()).toBe('bdi');
+    expect(screen.getByText('shp-401').tagName.toLowerCase()).toBe('bdi');
+    expect(screen.getByText('cor-901').tagName.toLowerCase()).toBe('bdi');
+    expect(screen.getByText('wfr-301').tagName.toLowerCase()).toBe('bdi');
 
-      if (locale === 'ar') {
-        const headerEl = container.querySelector('.page-header');
-        expect(headerEl).not.toBeNull();
-        expect(findUntranslated(headerEl!)).toEqual([]);
-        // RangeChips 'All' chip is owned by _components.tsx; entityKind/row key appear in tr aria-label.
-        expect(findUntranslated(container, ['All', 'domain_event', 'de-1'])).toEqual([]);
-      }
+    if (locale === 'ar') {
+      const headerEl = container.querySelector('.page-header');
+      expect(headerEl).not.toBeNull();
+      expect(findUntranslated(headerEl!)).toEqual([]);
+      // RangeChips 'All' chip is owned by _components.tsx; entityKind/row key appear in tr aria-label.
+      expect(findUntranslated(container, ['All', 'domain_event', 'de-1'])).toEqual([]);
+    }
 
-      await user.click(eventCell);
-      const titleHeading = await screen.findByRole('heading', { level: 2, name: expected.drawerTitle });
-      expect(titleHeading).toBeInTheDocument();
+    await user.click(eventCell);
+    const titleHeading = await screen.findByRole('heading', { level: 2, name: expected.drawerTitle });
+    expect(titleHeading).toBeInTheDocument();
 
-      const dialog = screen.getByRole('dialog');
-      const drawerEventToken = within(dialog).getByText('shipment.created');
-      expect(drawerEventToken.tagName.toLowerCase()).toBe('bdi');
-      expect(drawerEventToken.parentElement).toHaveTextContent(expected.eventLine);
-      const drawerResourceToken = within(dialog).getByText('shipment');
-      expect(drawerResourceToken.tagName.toLowerCase()).toBe('bdi');
-      expect(drawerResourceToken.parentElement).toHaveTextContent(expected.resourceLine);
-      expect(within(dialog).getByText(expected.workflowLine)).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog');
+    const drawerEventToken = within(dialog).getByText('shipment.created');
+    expect(drawerEventToken.tagName.toLowerCase()).toBe('bdi');
+    expect(drawerEventToken.parentElement).toHaveTextContent(expected.eventLine);
+    const drawerResourceToken = within(dialog).getByText('shipment');
+    expect(drawerResourceToken.tagName.toLowerCase()).toBe('bdi');
+    expect(drawerResourceToken.parentElement).toHaveTextContent(expected.resourceLine);
+    expect(within(dialog).getByText(expected.workflowLine)).toBeInTheDocument();
 
-      if (locale === 'ar') expect(findUntranslated(dialog)).toEqual([]);
-    },
-  );
+    if (locale === 'ar') expect(findUntranslated(dialog)).toEqual([]);
+  });
 });
 
 describe('UiEventsModule EN/AR localization (#302)', () => {
-  it.each([
-    ['en', 'UI', 'events', 'You do not have permission to view UI events (observability.read).'],
-    ['ar', 'أحداث', 'الواجهة', 'ليس لديك إذن لعرض أحداث الواجهة (observability.read).'],
-  ] as const)(
-    '%s renders capability-denied state with isolated capability token',
-    (locale, accent, plain, expectedHint) => {
-      const { container } = renderWithProviders(<UiEventsModule />, {
-        locale,
-        capabilities: ['shipments.read'],
-      });
+  it.each(UI_DENIED_CASES)('%s renders denied state', (locale, accent, plain, expectedHint) => {
+    const opts = { locale, capabilities: ['shipments.read'] };
+    const { container } = renderWithProviders(<UiEventsModule />, opts);
 
-      expect(screen.getByText(accent)).toBeInTheDocument();
-      expect(screen.getByText(plain)).toBeInTheDocument();
-      const capEl = screen.getByText('observability.read');
-      expect(capEl.tagName.toLowerCase()).toBe('bdi');
-      expect(capEl.parentElement).toHaveTextContent(expectedHint);
-      if (locale === 'ar') expect(findUntranslated(container)).toEqual([]);
-    },
-  );
+    expect(screen.getByText(accent)).toBeInTheDocument();
+    expect(screen.getByText(plain)).toBeInTheDocument();
+    const capEl = screen.getByText('observability.read');
+    expect(capEl.tagName.toLowerCase()).toBe('bdi');
+    expect(capEl.parentElement).toHaveTextContent(expectedHint);
+    if (locale === 'ar') expect(findUntranslated(container)).toEqual([]);
+  });
 
-  it.each([
-    [
-      'en',
-      {
-        streamPill: 'UI event stream',
-        windowPill: 'window · 24h',
-        directoryPill: '3 actions · 2 resolved',
-        directoryTitle: '3 action events, 2 with setting resolution, 1 with explicit scope.',
-        headers: ['When', 'Event', 'App', 'Path', 'Command', 'User'],
-        drawerTitle: 'UI event · ue-1',
-        refLine: 'Activity reference: ue-1',
-        activityLine: 'Activity: shipments.export',
-        areaLine: 'Area: /operate/shipments',
-      },
-    ],
-    [
-      'ar',
-      {
-        streamPill: 'تدفق أحداث الواجهة',
-        windowPill: 'النافذة · 24 س',
-        directoryPill: '3 إجراءات · محسومان',
-        directoryTitle: '3 أحداث إجراءات، 2 مع حسم إعدادات، 1 بنطاق صريح.',
-        headers: ['الوقت', 'الحدث', 'التطبيق', 'المسار', 'الأمر', 'المستخدم'],
-        drawerTitle: 'حدث واجهة · ue-1',
-        refLine: 'مرجع النشاط: ue-1',
-        activityLine: 'النشاط: shipments.export',
-        areaLine: 'القسم: /operate/shipments',
-      },
-    ],
-  ] as const)(
-    '%s renders populated table, directory pill, and drawer with bdi isolation',
-    async (locale, expected) => {
-      const user = userEvent.setup();
-      vi.spyOn(api, 'listUiEventLog').mockResolvedValue([UI_ROW]);
-      vi.spyOn(api, 'ui_list_resource_v1').mockImplementation(async (resource) => {
-        if (resource === 'ui_event_log_directory') return listResult(UI_DIRECTORY_ROWS);
-        return listResult([]);
-      });
+  it.each(UI_CASES)('%s renders table, pill, and drawer with bdi isolation', async (locale, expected) => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'listUiEventLog').mockResolvedValue([UI_ROW]);
+    vi.spyOn(api, 'ui_list_resource_v1').mockImplementation(async (resource) => {
+      if (resource === 'ui_event_log_directory') return listResult(UI_DIRECTORY_ROWS);
+      return listResult([]);
+    });
 
-      const { container } = renderWithProviders(<UiEventsModule />, {
-        locale,
-        capabilities: ['observability.read'],
-      });
+    const opts = { locale, capabilities: ['observability.read'] };
+    const { container } = renderWithProviders(<UiEventsModule />, opts);
 
-      // Wait for DataTable to mount before querying remaining headers.
-      expect(await screen.findByText(expected.headers[0])).toBeInTheDocument();
-      for (const header of expected.headers.slice(1)) {
-        expect(screen.getByText(header)).toBeInTheDocument();
-      }
-      expect(screen.getByText(expected.streamPill)).toBeInTheDocument();
-      expect(screen.getByText(expected.windowPill)).toBeInTheDocument();
+    // Wait for DataTable to mount before querying remaining headers.
+    expect(await screen.findByText(expected.headers[0])).toBeInTheDocument();
+    for (const header of expected.headers.slice(1)) {
+      expect(screen.getByText(header)).toBeInTheDocument();
+    }
+    expect(screen.getByText(expected.streamPill)).toBeInTheDocument();
+    expect(screen.getByText(expected.windowPill)).toBeInTheDocument();
 
-      const dirPill = await screen.findByTestId('ui-events-directory-pill');
-      expect(dirPill).toHaveTextContent(expected.directoryPill);
-      expect(dirPill).toHaveAttribute('title', expected.directoryTitle);
+    const dirPill = await screen.findByTestId('ui-events-directory-pill');
+    expect(dirPill).toHaveTextContent(expected.directoryPill);
+    expect(dirPill).toHaveAttribute('title', expected.directoryTitle);
 
-      const commandCell = screen.getByText('shipments.export');
-      expect(commandCell.tagName.toLowerCase()).toBe('bdi');
-      expect(screen.getByText('console-v2').tagName.toLowerCase()).toBe('bdi');
-      expect(screen.getByText('/operate/shipments').tagName.toLowerCase()).toBe('bdi');
-      expect(screen.getByText('usr-77').tagName.toLowerCase()).toBe('bdi');
+    const commandCell = screen.getByText('shipments.export');
+    expect(commandCell.tagName.toLowerCase()).toBe('bdi');
+    expect(screen.getByText('console-v2').tagName.toLowerCase()).toBe('bdi');
+    expect(screen.getByText('/operate/shipments').tagName.toLowerCase()).toBe('bdi');
+    expect(screen.getByText('usr-77').tagName.toLowerCase()).toBe('bdi');
 
-      if (locale === 'ar') {
-        const headerEl = container.querySelector('.page-header');
-        expect(headerEl).not.toBeNull();
-        expect(findUntranslated(headerEl!)).toEqual([]);
-        // RangeChips 'All' chip is owned by _components.tsx; entityKind/row key appear in tr aria-label.
-        expect(findUntranslated(container, ['All', 'ui_event', 'ue-1'])).toEqual([]);
-      }
+    if (locale === 'ar') {
+      const headerEl = container.querySelector('.page-header');
+      expect(headerEl).not.toBeNull();
+      expect(findUntranslated(headerEl!)).toEqual([]);
+      // RangeChips 'All' chip is owned by _components.tsx; entityKind/row key appear in tr aria-label.
+      expect(findUntranslated(container, ['All', 'ui_event', 'ue-1'])).toEqual([]);
+    }
 
-      await user.click(commandCell);
-      const titleHeading = await screen.findByRole('heading', { level: 2, name: expected.drawerTitle });
-      expect(titleHeading).toBeInTheDocument();
-      expect(within(titleHeading).getByText('ue-1').tagName.toLowerCase()).toBe('bdi');
+    await user.click(commandCell);
+    const titleHeading = await screen.findByRole('heading', { level: 2, name: expected.drawerTitle });
+    expect(titleHeading).toBeInTheDocument();
+    expect(within(titleHeading).getByText('ue-1').tagName.toLowerCase()).toBe('bdi');
 
-      const dialog = screen.getByRole('dialog');
-      const drawerRef = within(dialog).getAllByText('ue-1').find((el) => el.closest('p'));
-      expect(drawerRef).toBeDefined();
-      expect(drawerRef!.tagName.toLowerCase()).toBe('bdi');
-      expect(drawerRef!.parentElement).toHaveTextContent(expected.refLine);
+    const dialog = screen.getByRole('dialog');
+    const drawerRef = within(dialog).getAllByText('ue-1').find((el) => el.closest('p'));
+    expect(drawerRef).toBeDefined();
+    expect(drawerRef!.tagName.toLowerCase()).toBe('bdi');
+    expect(drawerRef!.parentElement).toHaveTextContent(expected.refLine);
 
-      const drawerActivity = within(dialog).getByText('shipments.export');
-      expect(drawerActivity.tagName.toLowerCase()).toBe('bdi');
-      expect(drawerActivity.parentElement).toHaveTextContent(expected.activityLine);
+    const drawerActivity = within(dialog).getByText('shipments.export');
+    expect(drawerActivity.tagName.toLowerCase()).toBe('bdi');
+    expect(drawerActivity.parentElement).toHaveTextContent(expected.activityLine);
 
-      const drawerArea = within(dialog).getByText('/operate/shipments');
-      expect(drawerArea.tagName.toLowerCase()).toBe('bdi');
-      expect(drawerArea.parentElement).toHaveTextContent(expected.areaLine);
+    const drawerArea = within(dialog).getByText('/operate/shipments');
+    expect(drawerArea.tagName.toLowerCase()).toBe('bdi');
+    expect(drawerArea.parentElement).toHaveTextContent(expected.areaLine);
 
-      if (locale === 'ar') expect(findUntranslated(dialog)).toEqual([]);
-    },
-  );
+    if (locale === 'ar') expect(findUntranslated(dialog)).toEqual([]);
+  });
 });
