@@ -95,12 +95,7 @@ const EXCLUDED: Readonly<Record<string, string>> = {
 const PENDING: Readonly<Record<string, { readonly max: number; readonly item: string }>> = {
   "src/i18n/strings-ar.ts": { max: 16, item: "#1191 Arabic catalog counts and accuracy" },
   "src/mobile-a11y-audit.ts": { max: 4, item: "#1191 accessibility findings shown in diagnostics" },
-  "src/mobile-accessibility-audit.ts": { max: 3, item: "#1191 accessibility finding text" },
-  "src/mobile-action-receipt.ts": { max: 6, item: "#1191 outbox sync failure messages" },
   "src/mobile-display-error.ts": { max: 1, item: "#1191 numeric error text" },
-  "src/mobile-format-duration.ts": { max: 7, item: "#1191 relative duration text" },
-  "src/mobile-lookup-labels.ts": { max: 1, item: "#1191 numeric lookup labels" },
-  "src/mobile-outbox-aging.ts": { max: 3, item: "#1191 outbox banners" },
   "src/mobile-shell-surface-helpers.ts": { max: 5, item: "#1191 money, value, ETA and priority labels" },
   "src/mobile-v2-driver-signup.ts": { max: 1, item: "#1191 signup error fallback text" },
   "src/mobile-v2-loader-scan-input.ts": { max: 1, item: "#1191 loader scan time" },

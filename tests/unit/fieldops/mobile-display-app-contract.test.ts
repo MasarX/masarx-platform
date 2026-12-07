@@ -282,3 +282,39 @@ describe("FieldOps display integration contract", () => {
     expect(source).toContain("{strings.detail[channel]}");
   });
 });
+
+describe("current connectivity banner accessibility", () => {
+  test("exposes its localized title and summary as a polite alert", () => {
+    const ts = require("typescript");
+    const vm = require("node:vm");
+    const source = fs.readFileSync(path.resolve(__dirname, "../../../apps/fieldops/App.tsx"), "utf8");
+    const parsed = ts.createSourceFile("App.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const banners: any[] = [];
+    function visit(node: any) {
+      if (ts.isJsxOpeningElement(node) && node.tagName.getText(parsed) === "View") {
+        const style = node.attributes.properties.find((prop: any) => prop.name?.getText(parsed) === "style");
+        if (style?.getText(parsed).includes("styles.connectivityBanner,")) banners.push(node);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(parsed);
+    expect(banners).toHaveLength(1);
+    const props = banners[0].attributes.properties;
+    const attr = (name: string) => props.find((prop: any) => prop.name?.getText(parsed) === name);
+    expect(attr("accessible")).toBeDefined();
+    expect(attr("accessible").initializer).toBeUndefined();
+    expect(attr("accessibilityRole").initializer.text).toBe("alert");
+    expect(attr("accessibilityLiveRegion").initializer.text).toBe("polite");
+    const expression = attr("accessibilityLabel").initializer.expression.getText(parsed);
+    for (const shell of [
+      { offlineMode: "Offline mode", degradedTitle: "Connectivity degraded" },
+      { offlineMode: "وضع عدم الاتصال", degradedTitle: "الاتصال ضعيف" },
+    ]) {
+      for (const connectivityStatus of ["offline", "degraded"]) {
+        const connectivitySummary = "3 pending";
+        const label = vm.runInNewContext(expression, { connectivityStatus, connectivitySummary, strings: { shell } });
+        expect(label).toBe((connectivityStatus === "offline" ? shell.offlineMode : shell.degradedTitle) + ". " + connectivitySummary);
+      }
+    }
+  });
+});
