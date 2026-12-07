@@ -22,6 +22,7 @@ import {
   requireLiveNumberField,
   requireLiveResourceReadback,
   seed,
+  delay,
   sleep,
   state,
   withRequiredLiveStringField,
@@ -268,7 +269,7 @@ async function requireParticipantReviewStateReadback(
     } catch (err) {
       lastStateError = err;
       if (attempt >= PARTICIPANT_REVIEW_READBACK_ATTEMPTS) break;
-      await sleep(PARTICIPANT_REVIEW_READBACK_DELAY_MS);
+      await delay(PARTICIPANT_REVIEW_READBACK_DELAY_MS);
       row = await readRow();
     }
   }

@@ -332,7 +332,7 @@ describe('BindingsModule', () => {
       expect(disableArgs?.scope_type).toBeTruthy();
       expect(proposeSpy).not.toHaveBeenCalled();
 
-      const disabledRow = await screen.findByText(/^Disabled$/i);
+      const disabledRow = await within(screen.getByRole('table')).findByText(/^Disabled$/i);
       expect(disabledRow).toBeInTheDocument();
       const disableReadback = await screen.findByTestId('workflow-binding-mutation-readback');
       await waitFor(() =>
