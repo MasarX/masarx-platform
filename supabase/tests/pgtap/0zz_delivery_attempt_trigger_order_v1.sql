@@ -72,7 +72,7 @@ SELECT ok(a.delivery_attempted_at IS NULL AND
   'the previous trigger order leaves a normalized Console failure with a missing timestamp')
 FROM attempt_fixture f JOIN public.shipment_actions a ON a.id = f.legacy_attempt;
 
-\set attempt_migration ../../migrations/20261205200000_fix_delivery_attempt_trigger_order_v1.sql
+\set attempt_migration ../../migrations/20261207195859_fix_delivery_attempt_trigger_order_v1.sql
 \ir :attempt_migration
 \ir :attempt_migration
 
