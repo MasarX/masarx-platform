@@ -109,6 +109,11 @@ async function checkDatabaseLog(temp) {
   const performanceIndex = qualify.indexOf("await timed('performance'");
   assert(replayExportIndex !== -1 && replayExportIndex < performanceIndex,
     'seal the replay artifact before the performance run writes fixtures');
+  const buildSnapshotIndex = qualify.indexOf('if (integrationPartition) integrationOid = await snapshotForIntegration()');
+  const integrationActivationIndex = qualify.indexOf("await timed('integration-database-activate'");
+  assert(replayExportIndex < buildSnapshotIndex && buildSnapshotIndex < performanceIndex
+    && performanceIndex < integrationActivationIndex,
+    'export and snapshot precede k6, and integration only activates after k6 finishes');
   let previousIndex = -1;
   for (const step of [
     "await timed('database-replay-verify'",
@@ -1018,12 +1023,32 @@ async function main() {
     fixture('build/backend.json', built);
     for (const index of shardIndices) fixture(`shards/pgtap-summary-${index}-123-1/pgtap.json`, shardReports[index - 1]);
     const aggregateSummary = path.join(temp, 'aggregate.md');
-    const aggregate = () => spawnSync(process.execPath, [path.resolve('scripts/ci-hosted/database-result.cjs')], {
-      cwd: aggregateDir, env: { ...process.env, ...aggregateEnv, GITHUB_STEP_SUMMARY: aggregateSummary }, encoding: 'utf8', timeout: 5000,
+    const aggregate = (env = {}) => spawnSync(process.execPath, [path.resolve('scripts/ci-hosted/database-result.cjs')], {
+      cwd: aggregateDir, env: { ...process.env, ...aggregateEnv, GITHUB_STEP_SUMMARY: aggregateSummary, ...env },
+      encoding: 'utf8', timeout: 5000,
     });
     const flat = aggregate();
     assert.equal(flat.status, 0, flat.error?.message || flat.stderr);
     assert.equal(flat.stdout.includes('| 2324 | 0 | 0 |'), true);
+    const integrationDir = path.join(aggregateDir, 'tests/integration');
+    fs.mkdirSync(integrationDir, { recursive: true });
+    fs.writeFileSync(path.join(aggregateDir, 'config/ci/hosted-integration-exceptions.json'), '[]');
+    const integrationReport = name => {
+      const file = `${name}.test.js`;
+      fs.writeFileSync(path.join(integrationDir, file), '');
+      return { integration: 'passed', integrationFiles: [{ file: `tests/integration/${file}`, passed: 1, failed: 0, skipped: 0 }] };
+    };
+    const integrationEnv = { HOSTED_INTEGRATION_REQUIRED: 'true' };
+    for (const index of shardIndices) {
+      fixture(`shards/pgtap-summary-${index}-123-1/pgtap.json`, { ...shardReports[index - 1], ...integrationReport(`shard-${index}`) });
+    }
+    const buildWithIntegration = { ...built, ...integrationReport('build') };
+    assert.equal(aggregate(integrationEnv).status, 1, 'the build partition is required');
+    fixture('build/backend.json', buildWithIntegration);
+    assert.equal(aggregate(integrationEnv).status, 0, 'the build and six shards cover the integration inventory');
+    fixture('build/backend.json', { ...built, ...integrationReport('shard-1') });
+    assert.equal(aggregate(integrationEnv).status, 1, 'duplicate integration results fail the gate');
+    fixture('build/backend.json', built);
     const missingPath = 'shards/pgtap-summary-1-123-1/pgtap.json';
     fs.unlinkSync(path.join(aggregateDir, 'ci-reports/database-result', missingPath));
     const missingShard = aggregate();

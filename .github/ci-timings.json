@@ -49,9 +49,12 @@
   },
   "jobs": {
     "database-build": {
+      "measured_at": "2026-12-07T00:57:06Z",
       "runs": 25,
-      "p95_minutes": 5.066667,
-      "max_minutes": 5.316667
+      "p95_minutes": 8.633333,
+      "max_minutes": 8.8,
+      "source": "https://github.com/MasarX/masarx-platform/issues/1044#issuecomment-7468995636",
+      "basis": "Cold database build job elapsed p95 and maximum across the same completed first attempts recorded in database-pgtap.shard_sample. The build integration projection is recorded in that sample."
     },
     "database-pgtap": {
       "measured_at": "2026-12-07T00:57:06Z",
@@ -96,7 +99,7 @@
           47723115285,
           47723482785
         ],
-        "basis": "Use the latest 25 first-attempt successful merge groups with six complete shard reports. Use nearest-rank p95 and the database job start marker. Setup ends at pgTAP start. Base ends at integration start and rounds up to seconds. Integration overhead is wall time minus the sum of reported file durations. Use the file p95 with a one-second minimum, or the five-second fallback when no finite file duration is reported. The 14-day scan ranks completed first-attempt qualification workloads by job start marker to qualification completion, including dependencies and image archive restore.",
+        "basis": "Use the latest 25 first-attempt successful merge groups with six complete shard reports. Use nearest-rank p95 and the database job start marker. Setup ends at pgTAP start. Base ends at integration start and rounds up to seconds. Integration overhead is wall time minus the sum of reported file durations. Use the file p95 with a one-second minimum, and use the five-second fallback in the reproduced cold plan when no finite file duration is reported. The 14-day scan ranks completed first-attempt qualification workloads by job start marker to qualification completion, including dependencies and image archive restore.",
         "stage_p95_seconds_by_shard": {
           "setup": [
             374.528,
@@ -192,9 +195,41 @@
         },
         "replay_projection": {
           "formula": "replay wall = database build completion - workflow creation + max(shard job elapsed - migrations stage elapsed)",
-          "cold_shard_completion_p95_seconds": 1008.0,
+          "cold_shard_completion_p95_seconds": 1008,
           "replay_shard_completion_p95_seconds": 1335.46,
-          "cold_ci_gate_completion_p95_seconds": 1280.0
+          "cold_ci_gate_completion_p95_seconds": 1280
+        },
+        "build_partition": {
+          "basis": "Project the build partition from the job start to the end of k6 at nearest-rank p95 across the same 25 runs. Budget the maximum observed pristine snapshot, activation-to-integration interval and partition lookback from their six shard reports. Retain the maximum observed integration overhead. A file reported entirely skipped in every observation has no numeric duration and receives the same one-second planning floor as other fast files.",
+          "build_to_performance_end_p95_seconds": 495.747,
+          "pristine_snapshot_max_seconds": 5.696,
+          "activation_to_integration_max_seconds": 10.235,
+          "partition_lookback_max_seconds": 0.19,
+          "fully_skipped_files": [
+            "tests/integration/geocoding/providers-here.test.js",
+            "tests/integration/label/shipments-print-cloud-benchmark.test.js",
+            "tests/integration/pitch/pitch-demo-live.test.js",
+            "tests/integration/providers/importer-auto-gen.test.js",
+            "tests/integration/providers/importer-explicit.test.js",
+            "tests/integration/workflow-logestechs.test.js",
+            "tests/integration/workflows/communications.test.js",
+            "tests/integration/workflows/geocoding.test.js",
+            "tests/integration/workflows/outbound-3pl.test.js"
+          ],
+          "cold_projected_base_seconds": 512,
+          "planning_base_seconds": 550,
+          "overhead_seconds": 17.523,
+          "replay_export_reserve_seconds": 38,
+          "projected_headroom_percent_by_partition": [
+            15.57,
+            15.52,
+            15.53,
+            15.61,
+            15.65,
+            15.93,
+            15.59
+          ],
+          "source": "https://github.com/MasarX/masarx-platform/issues/1044#issuecomment-7468995636"
         }
       }
     },

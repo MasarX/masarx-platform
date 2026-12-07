@@ -52,6 +52,10 @@
     {
       "baseSeconds": 708,
       "overheadSeconds": 17.151
+    },
+    {
+      "baseSeconds": 550,
+      "overheadSeconds": 17.523
     }
   ],
   "seconds": {
@@ -97,6 +101,7 @@
     "tests/integration/geocoding.webhook-intake.test.js": 1,
     "tests/integration/geocoding.webhook-receiver-edge.test.js": 6.085,
     "tests/integration/geocoding.workflow.test.js": 3.437,
+    "tests/integration/geocoding/providers-here.test.js": 1,
     "tests/integration/idempotency.test.js": 1,
     "tests/integration/identity-contract-repairs.test.js": 14.39,
     "tests/integration/integration-plugin-control-plane.lifecycle.test.js": 4.228,
@@ -124,6 +129,7 @@
     "tests/integration/label/layout-lint.test.js": 1,
     "tests/integration/label/sectioned-layout-db.test.js": 1,
     "tests/integration/label/sectioned-visual-regression.test.js": 1,
+    "tests/integration/label/shipments-print-cloud-benchmark.test.js": 1,
     "tests/integration/label/waybill-layout-goldens.test.js": 1,
     "tests/integration/manual-review-lifecycle.test.js": 1.37,
     "tests/integration/manual-review.test.js": 1,
@@ -145,8 +151,11 @@
     "tests/integration/partition-dry-run.test.js": 1,
     "tests/integration/partition-functions.test.js": 1,
     "tests/integration/partitioning.test.js": 8.768,
+    "tests/integration/pitch/pitch-demo-live.test.js": 1,
     "tests/integration/policies/intent-gating.test.js": 1,
     "tests/integration/provider-webhook-simulated-edge.test.js": 1,
+    "tests/integration/providers/importer-auto-gen.test.js": 1,
+    "tests/integration/providers/importer-explicit.test.js": 1,
     "tests/integration/rls-manual-review.test.js": 5.817,
     "tests/integration/rls-policies.test.js": 20.325,
     "tests/integration/rls-sensitive-configs.test.js": 8.009,
@@ -166,6 +175,7 @@
     "tests/integration/webhook-ingest-schema.test.js": 4.121,
     "tests/integration/webhook-ingest.test.js": 1,
     "tests/integration/webhook-replay-stress.test.js": 1,
+    "tests/integration/workflow-logestechs.test.js": 1,
     "tests/integration/workflows/access-policy-approval-lifecycle.test.js": 10.911,
     "tests/integration/workflows/api-gateway-provider-update.test.js": 7.895,
     "tests/integration/workflows/builders-smoke.test.js": 3.053,
@@ -173,15 +183,18 @@
     "tests/integration/workflows/cod-driver-shift-settlement.test.js": 9.659,
     "tests/integration/workflows/communications-reply-disambiguation.test.js": 1.35,
     "tests/integration/workflows/communications-reply-intent.test.js": 1.29,
+    "tests/integration/workflows/communications.test.js": 1,
     "tests/integration/workflows/create-from-reservation.test.js": 3.508,
     "tests/integration/workflows/dispatch-stop-exceptions.test.js": 78.802,
     "tests/integration/workflows/engine-guardrails.test.js": 1,
     "tests/integration/workflows/engine-lifecycle.test.js": 3.414,
+    "tests/integration/workflows/geocoding.test.js": 1,
     "tests/integration/workflows/labels-print-webhook-edge.test.js": 1,
     "tests/integration/workflows/labels-print-webhook.test.js": 1,
     "tests/integration/workflows/labels-print-workflow.test.js": 1,
     "tests/integration/workflows/logestechs-status-webhook-mirror.test.js": 19.934,
     "tests/integration/workflows/non-creation/intent-routing.test.js": 12.349,
+    "tests/integration/workflows/outbound-3pl.test.js": 1,
     "tests/integration/workflows/pickup-batch2.test.js": 87.84,
     "tests/integration/workflows/policy-seeding.test.js": 1,
     "tests/integration/workflows/public-tracking-address-correction.test.js": 7.753,
@@ -243,7 +256,7 @@
       47723115285,
       47723482785
     ],
-    "basis": "Use the latest 25 first-attempt successful merge groups with six complete shard reports. Use nearest-rank p95 and the database job start marker. Setup ends at pgTAP start. Base ends at integration start and rounds up to seconds. Integration overhead is wall time minus the sum of reported file durations. Use the file p95 with a one-second minimum, or the five-second fallback when no finite file duration is reported. The 14-day scan ranks completed first-attempt qualification workloads by job start marker to qualification completion, including dependencies and image archive restore.",
+    "basis": "Use the latest 25 first-attempt successful merge groups with six complete shard reports. Use nearest-rank p95 and the database job start marker. Setup ends at pgTAP start. Base ends at integration start and rounds up to seconds. Integration overhead is wall time minus the sum of reported file durations. Use the file p95 with a one-second minimum, and use the five-second fallback in the reproduced cold plan when no finite file duration is reported. The 14-day scan ranks completed first-attempt qualification workloads by job start marker to qualification completion, including dependencies and image archive restore.",
     "stage_p95_seconds_by_shard": {
       "setup": [
         374.528,
@@ -339,9 +352,41 @@
     },
     "replay_projection": {
       "formula": "replay wall = database build completion - workflow creation + max(shard job elapsed - migrations stage elapsed)",
-      "cold_shard_completion_p95_seconds": 1008.0,
+      "cold_shard_completion_p95_seconds": 1008,
       "replay_shard_completion_p95_seconds": 1335.46,
-      "cold_ci_gate_completion_p95_seconds": 1280.0
+      "cold_ci_gate_completion_p95_seconds": 1280
+    },
+    "build_partition": {
+      "basis": "Project the build partition from the job start to the end of k6 at nearest-rank p95 across the same 25 runs. Budget the maximum observed pristine snapshot, activation-to-integration interval and partition lookback from their six shard reports. Retain the maximum observed integration overhead. A file reported entirely skipped in every observation has no numeric duration and receives the same one-second planning floor as other fast files.",
+      "build_to_performance_end_p95_seconds": 495.747,
+      "pristine_snapshot_max_seconds": 5.696,
+      "activation_to_integration_max_seconds": 10.235,
+      "partition_lookback_max_seconds": 0.19,
+      "fully_skipped_files": [
+        "tests/integration/geocoding/providers-here.test.js",
+        "tests/integration/label/shipments-print-cloud-benchmark.test.js",
+        "tests/integration/pitch/pitch-demo-live.test.js",
+        "tests/integration/providers/importer-auto-gen.test.js",
+        "tests/integration/providers/importer-explicit.test.js",
+        "tests/integration/workflow-logestechs.test.js",
+        "tests/integration/workflows/communications.test.js",
+        "tests/integration/workflows/geocoding.test.js",
+        "tests/integration/workflows/outbound-3pl.test.js"
+      ],
+      "cold_projected_base_seconds": 512,
+      "planning_base_seconds": 550,
+      "overhead_seconds": 17.523,
+      "replay_export_reserve_seconds": 38,
+      "projected_headroom_percent_by_partition": [
+        15.57,
+        15.52,
+        15.53,
+        15.61,
+        15.65,
+        15.93,
+        15.59
+      ],
+      "source": "https://github.com/MasarX/masarx-platform/issues/1044#issuecomment-7468995636"
     }
   }
 }

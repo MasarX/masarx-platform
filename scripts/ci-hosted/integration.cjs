@@ -66,14 +66,18 @@ function integrationFunctionConfig(only) {
   });
 }
 
-function integrationShards(inventory, { jobs, seconds, fallbackSeconds } = timing) {
+function integrationShards(inventory, { jobs, seconds, fallbackSeconds, sample } = timing) {
   const weight = file => seconds[file] ?? fallbackSeconds;
+  const { late_start_seconds: lateStart = 0, integration_factor: factor = 1 } = sample?.stress ?? {};
+  if (!Number.isFinite(lateStart) || lateStart < 0 || !Number.isFinite(factor) || factor < 1) {
+    throw new Error('Invalid integration stress timing');
+  }
   // The deadline helper needs a positive job timestamp. Only elapsed time matters here.
   const jobStartSeconds = 1;
   const shards = jobs.map(({ baseSeconds, overheadSeconds }, index) => {
-    const stageStartMs = (jobStartSeconds + baseSeconds) * 1000;
+    const stageStartMs = (jobStartSeconds + baseSeconds + lateStart) * 1000;
     const remainingSeconds = (pgtapDeadline(stageStartMs, jobStartSeconds) - stageStartMs) / 1000;
-    const capacity = remainingSeconds * 0.85;
+    const capacity = remainingSeconds * 0.85 / factor;
     if (!Number.isFinite(baseSeconds) || baseSeconds < 0 || !(capacity > 0)
       || !Number.isFinite(overheadSeconds) || overheadSeconds < 0 || overheadSeconds > capacity) {
       throw new Error(`Invalid integration timing or insufficient headroom for shard ${index + 1}`);
@@ -184,10 +188,11 @@ async function restoreIntegrationDatabase(admin, wait = delay) {
 }
 
 function integrationShardFiles(shard, inventory = integrationInventory()) {
+  const files = integrationShards(inventory);
+  if (shard === 'build' && files.at(-1)?.length) return files.at(-1);
   if (!shardOption(shard)) throw new Error('Missing integration shard');
   const [index, count] = shard.split('/').map(Number);
-  const files = integrationShards(inventory);
-  if (files.length !== count || !files[index - 1]?.length) throw new Error('Invalid hosted integration shard inventory');
+  if (files.length !== count + 1 || !files[index - 1]?.length) throw new Error('Invalid hosted integration shard inventory');
   return files[index - 1];
 }
 

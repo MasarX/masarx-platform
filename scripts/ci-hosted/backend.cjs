@@ -605,6 +605,7 @@ async function qualify(diagnostic) {
   if (withEdge && pinState.qualificationOnly) throw new Error('Disposable integration requires the digest-pinned Docker guard');
   const useDatabaseInit = !pinState.qualificationOnly && (performance || needsHostedDatabaseInit(process.env));
   const testRollbacks = useDatabaseInit && !shard && process.argv[2] !== 'performance';
+  const integrationPartition = disposableShard ? shard : (performance && testRollbacks ? 'build' : undefined);
   const replayRequested = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch'
     && process.env.DATABASE_REPLAY_REQUESTED === 'true';
   const publishReplay = replayRequested && testRollbacks && process.env.GITHUB_JOB === 'database-replay-build';
@@ -656,7 +657,7 @@ async function qualify(diagnostic) {
   let stopIntegrationEdgeEvents;
   const summary = { stages: [], sha: process.env.GITHUB_SHA || 'unknown', migrations: 0, pgtap: 'NOT_RUN',
     ...(shard ? { shard, selected, files: [] } : {}),
-    integration: disposableShard ? 'NOT_RUN' : 'DEFERRED_TO_HOSTED_SHARDS',
+    integration: integrationPartition ? 'NOT_RUN' : 'DEFERRED_TO_HOSTED_SHARDS',
     serviceImagePins: pinState.qualificationOnly ? 'PIN_NEEDED' : 'resolved SHA-256 indices', imageQualificationOnly: pinState.qualificationOnly, ok: false };
   fs.mkdirSync('ci-reports', { recursive: true });
   const logFile = `ci-reports/${reportName}.log`;
@@ -910,14 +911,15 @@ async function qualify(diagnostic) {
       throw new Error('pg_cron launch isolation failed during migration replay');
     }
     console.log(`Migration cron isolation: ${JSON.stringify(summary.cron)}`);
-    // Use the migration login so new leaves have the same owner as the RLS helper.
-    if (shard) await timed('partition-lookback', () =>
+    const prepareTestPartitions = () => timed('partition-lookback', () =>
       withDatabase(db => db.query(fs.readFileSync(path.join(__dirname, 'partition-lookback.sql'), 'utf8'))));
+    const snapshotForIntegration = () => timed('integration-database-snapshot', () =>
+      snapshotIntegrationDatabase({ checked, env, admin: cloneAdmin, dockerRoot, project, summary }));
+    let integrationOid;
     if (shard) {
-      const templateAdmin = hostedTemplateAdmin(summary,
-        (timeout, ...commands) => stackAdminFor('template1', timeout, ...commands));
-      const integrationOid = edge && await timed('integration-database-snapshot', () =>
-        snapshotIntegrationDatabase({ checked, env, admin: templateAdmin, dockerRoot, project, summary }));
+      // Use the migration login so new leaves have the same owner as the RLS helper.
+      await prepareTestPartitions();
+      if (edge) integrationOid = await snapshotForIntegration();
       if (edge) {
         // Keep the replayed volume and let the CLI start and health-check PostgREST against it.
         await timed('integration-stack-stop', () => checked(cli, ['stop', '--workdir', temp], cliEnv, 120000));
@@ -959,38 +961,6 @@ async function qualify(diagnostic) {
       if (JSON.stringify(rows.map(row => row.file)) !== JSON.stringify(selected) || rows.some(row => row.status !== 'passed')) throw new Error('Incomplete pgTAP shard results');
       summary.pgtap = 'passed';
       summary.ok = true;
-      if (edge) {
-        diagnostic.stage = 'integration';
-        summary.integration = 'running';
-        const deadline = pgtapDeadline(Date.now(), env.JOB_STARTED_AT);
-        const remaining = () => {
-          const milliseconds = deadline - Date.now();
-          if (milliseconds < 1) throw new Error('Integration shard exceeded the database job deadline');
-          return milliseconds;
-        };
-        const integrationAdmin = (...commands) => stackAdminFor('postgres', Math.min(15000, remaining()), ...commands);
-        await timed('integration-database-activate', () => activateIntegrationDatabase(templateAdmin, integrationOid));
-        await integrationAdmin("NOTIFY pgrst, 'reload schema'");
-        // Run smoke against the replayed inventory before enabling background jobs.
-        if (Number(shard.split('/')[0]) === hostedQaShard) {
-          await timed('edge-smoke-and-qa-cases', () => runHostedQa(env, withDatabase, checked, remaining));
-        }
-        summary.integrationDatabase = await timed('integration-database-restore', async () => {
-          const settings = await restoreIntegrationDatabase(integrationAdmin);
-          return { ...settings, origin: 'pristine-migrated-snapshot' };
-        });
-        await timed(`integration:${shard}`, async () => {
-          const chosen = integrationShardFiles(shard);
-          const files = await runIntegration(chosen, { ...env, LABEL_RENDER_FAILURE_FILE: labelRenderFailureFile },
-            checked, remaining, path.join(temp, 'integration-jest.json'));
-          summary.integrationFiles = files;
-          const entries = JSON.parse(fs.readFileSync(exceptionFile, 'utf8')).filter(entry => chosen.includes(entry.file));
-          const verdict = integrationCoverage([{ shard, integration: 'passed', integrationFiles: files }], chosen, entries);
-          if (!verdict.ok) throw new Error(verdict.errors.join('\n'));
-          summary.integrationKnownFailures = verdict.knownFailures;
-        });
-        summary.integration = 'passed';
-      }
     } else {
       diagnostic.stage = 'backend-lint';
       await backendLint(summary, local.loadBackendLocalPreSuiteCommands(), lint => checked('npm', ['run', lint.script], {
@@ -1009,7 +979,13 @@ async function qualify(diagnostic) {
       summary.pgtap = 'DEFERRED_TO_SHARDS';
       summary.ok = summary.lint.ok;
       if (performance) {
+        // Keep the integration fixture pristine while k6 exercises the original database.
+        if (integrationPartition) integrationOid = await snapshotForIntegration();
         await timed('integration-stack-stop', () => checked(cli, ['stop', '--workdir', temp], cliEnv, 120000));
+        if (integrationPartition) {
+          integrationStackStartedAt = new Date().toISOString();
+          stopIntegrationEdgeEvents = observeIntegrationEdgeLifecycle({ project, env, since: integrationStackStartedAt });
+        }
         await startStack('integration-stack-start', lane.exclude.filter(service => !Object.hasOwn(integrationImages, service)));
         const restarted = await stackStatus();
         if (restarted.DB_URL !== env.DATABASE_URL || restarted.API_URL !== env.SUPABASE_URL ||
@@ -1020,6 +996,39 @@ async function qualify(diagnostic) {
         await timed('performance', () => checked(process.execPath, ['scripts/ci-hosted/load-performance.cjs'], env, 10 * 60_000));
         if (!summary.ok) throw new Error('Backend lint failed during performance qualification');
       }
+    }
+    if (integrationPartition) {
+      diagnostic.stage = 'integration';
+      summary.integration = 'running';
+      const deadline = pgtapDeadline(Date.now(), env.JOB_STARTED_AT);
+      const remaining = () => {
+        const milliseconds = deadline - Date.now();
+        if (milliseconds < 1) throw new Error('Integration shard exceeded the database job deadline');
+        return milliseconds;
+      };
+      const integrationAdmin = (...commands) => stackAdminFor('postgres', Math.min(15000, remaining()), ...commands);
+      await timed('integration-database-activate', () => activateIntegrationDatabase(cloneAdmin, integrationOid));
+      if (!shard) await prepareTestPartitions();
+      await integrationAdmin("NOTIFY pgrst, 'reload schema'");
+      // Run smoke against the replayed inventory before enabling background jobs.
+      if (shard?.startsWith(`${hostedQaShard}/`)) {
+        await timed('edge-smoke-and-qa-cases', () => runHostedQa(env, withDatabase, checked, remaining));
+      }
+      summary.integrationDatabase = await timed('integration-database-restore', async () => {
+        const settings = await restoreIntegrationDatabase(integrationAdmin);
+        return { ...settings, origin: 'pristine-migrated-snapshot' };
+      });
+      await timed(`integration:${integrationPartition}`, async () => {
+        const chosen = integrationShardFiles(integrationPartition);
+        const files = await runIntegration(chosen, { ...env, LABEL_RENDER_FAILURE_FILE: labelRenderFailureFile },
+          checked, remaining, path.join(temp, 'integration-jest.json'));
+        summary.integrationFiles = files;
+        const entries = JSON.parse(fs.readFileSync(exceptionFile, 'utf8')).filter(entry => chosen.includes(entry.file));
+        const verdict = integrationCoverage([{ shard: integrationPartition, integration: 'passed', integrationFiles: files }], chosen, entries);
+        if (!verdict.ok) throw new Error(verdict.errors.join('\n'));
+        summary.integrationKnownFailures = verdict.knownFailures;
+      });
+      summary.integration = 'passed';
     }
     console.log(summary.integration);
     diagnostic.stage = 'complete';
