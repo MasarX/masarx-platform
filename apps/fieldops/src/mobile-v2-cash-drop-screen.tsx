@@ -282,6 +282,7 @@ export function MobileV2CashDropScreen(
                     color: theme.onChrome,
                     opacity: 0.7,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection: resolveDirectionForLocale(locale),
                   }}
                 >
                   {expectedAndVariance(expectedSar, notCounted ? null : variance, currency)}
@@ -364,6 +365,7 @@ export function MobileV2CashDropScreen(
                     fontSize: 12,
                     color: theme.inkSoft,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection: resolveDirectionForLocale(locale),
                   }}
                 >
                   {copy.savedAmountAndState
@@ -375,6 +377,7 @@ export function MobileV2CashDropScreen(
                     fontSize: 11.5,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection: resolveDirectionForLocale(locale),
                   }}
                 >
                   {expectedAndVariance(lastDrop.expectedSar, lastDrop.varianceSar, lastDropCurrency)}

@@ -24,8 +24,8 @@ const LATIN_DIGIT = /[0-9]/;
 describe("amounts follow the app locale", () => {
   test("English output is unchanged, with or without a locale", () => {
     for (const locale of [undefined, "en"]) {
-      expect(formatMobileV2CurrencyCompact(1240, "SAR", { locale })).toBe("1,240 ﷼");
-      expect(formatMobileV2CurrencyCompact(1840, "SAR", { grouped: false, locale })).toBe("1840 ﷼");
+      expect(formatMobileV2CurrencyCompact(1240, "SAR", { locale })).toBe("1,240 SAR");
+      expect(formatMobileV2CurrencyCompact(1840, "SAR", { grouped: false, locale })).toBe("1840 SAR");
       expect(formatMobileV2CurrencyCompact(50, "ZZZ", { locale })).toBe("50 ZZZ");
     }
   });
@@ -33,9 +33,9 @@ describe("amounts follow the app locale", () => {
   // On main the value ignores the app locale (raw digits or the device's), so each fails there.
   test("Arabic uses Arabic digits and the record's currency", () => {
     expect(formatMobileV2CurrencyCompact(100, "AED", { locale: "ar" })).toBe("١٠٠ د.إ");
-    expect(formatMobileV2CurrencyCompact(320, "SAR", { grouped: false, locale: "ar-SA" })).toBe("٣٢٠ ﷼");
+    expect(formatMobileV2CurrencyCompact(320, "SAR", { grouped: false, locale: "ar-SA" })).toBe("٣٢٠ SAR");
     const grouped = formatMobileV2CurrencyCompact(1240, "SAR", { locale: "ar" });
-    expect(grouped).toMatch(/^١.?٢٤٠ ﷼$/u);
+    expect(grouped).toMatch(/^١.?٢٤٠ SAR$/u);
     expect(grouped).not.toMatch(LATIN_DIGIT);
   });
 });

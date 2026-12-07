@@ -407,7 +407,7 @@ describe("FieldOps EOR checklist row localization (#1964)", () => {
       "en",
       [
         ["Returned undelivered parcels", "14 parcels in vehicle"],
-        ["Hand over COD cash", "\u20681,240 ﷼\u2069 collected"],
+        ["Hand over COD cash", "\u2068SAR\u00a01,240.00\u2069 collected"],
         ["Plug in handheld + scanner", "Battery report uploaded"],
         ["Final sync", "3 writes pending"],
       ],
@@ -416,7 +416,7 @@ describe("FieldOps EOR checklist row localization (#1964)", () => {
       "ar-SA",
       [
         ["إرجاع الطرود غير المسلّمة", "الطرود في المركبة: ١٤"],
-        ["سلّم نقد الدفع عند الاستلام", "تم تحصيل \u2068١٬٢٤٠ ﷼\u2069"],
+        ["سلّم نقد الدفع عند الاستلام", "تم تحصيل \u2068\u200f١٬٢٤٠٫٠٠\u00a0SAR\u2069"],
         ["توصيل الجهاز المحمول والماسح بالشاحن", "تم رفع تقرير البطارية"],
         ["المزامنة النهائية", "عمليات بانتظار المزامنة: ٣"],
       ],
@@ -425,7 +425,7 @@ describe("FieldOps EOR checklist row localization (#1964)", () => {
       "ar-AE",
       [
         ["إرجاع الطرود غير المسلّمة", "الطرود في المركبة: 14"],
-        ["سلّم نقد الدفع عند الاستلام", "تم تحصيل \u20681,240 ﷼\u2069"],
+        ["سلّم نقد الدفع عند الاستلام", "تم تحصيل \u2068\u200f1,240.00\u00a0SAR\u2069"],
         ["توصيل الجهاز المحمول والماسح بالشاحن", "تم رفع تقرير البطارية"],
         ["المزامنة النهائية", "عمليات بانتظار المزامنة: 3"],
       ],

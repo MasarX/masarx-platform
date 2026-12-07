@@ -8,22 +8,23 @@ import { STATIC_NUMERAL_SYSTEM, formatNumber } from "./numeral-system-policy";
 
 /**
  * Format an amount + currency code into a locale-aware string. Per the
- * MasarX AGENTS.md zero-hardcoding rule, screens must never embed the
- * `SAR`/`﷼` symbol as a string literal — they call this helper with the
+ * MasarX AGENTS.md zero-hardcoding rule, screens must never embed a
+ * currency symbol as a string literal — they call this helper with the
  * resolved currency code from policy/profile. Falls back to the raw ISO
  * code when an unknown currency is supplied.
  *
- * Supported by default: SAR (﷼), USD ($), AED (د.إ), EUR (€), GBP (£).
+ * Supported by default: SAR (SAR), USD ($), AED (د.إ), EUR (€), GBP (£).
  * Extend the symbol table here when a new market goes live.
  *
- * SAR resolves to the canonical Unicode rial sign U+FDFC (﷼) — this is
- * the single source of truth used by the FieldOps Mobile V2 design
- * (`docs/design/fieldops-mobile-v2/screens/flow-*.jsx` all render
- * `{amount} ﷼`). Production cutover keeps the symbol row-driven via
- * `mobile_wallet_locale_policy`.
+ * SAR resolves to `"SAR"` rather than U+FDFC (`﷼`): U+FDFC is absent from
+ * the web Arabic font stack and renders as a missing-glyph tofu box (`□`),
+ * whereas `"SAR"` renders cleanly in every Latin/Arabic font and matches
+ * COD Ledger's header pill/subtitle and End of Route Reconciliation
+ * (`DESIGN.md` §4 Cash Handover, #2063). Production cutover keeps the
+ * symbol row-driven via `mobile_wallet_locale_policy`.
  */
 const CURRENCY_SYMBOL_TABLE: Readonly<Record<string, string>> = Object.freeze({
-  SAR: "﷼",
+  SAR: "SAR",
   AED: "د.إ",
   USD: "$",
   EUR: "€",
@@ -132,7 +133,7 @@ export interface MobileV2CurrencyCompactOptions {
  * Unified money amount + currency formatter for FieldOps surfaces.
  *
  * - `currencyDisplay: "symbol"` (default): compact `<amount> <symbol>` form
- *   used by chips and inline labels (e.g. "12,345 ﷼").
+ *   used by chips and inline labels (e.g. "12,345 SAR", "100 د.إ").
  * - `currencyDisplay: "code"`: `<amount> <ISO>` form used by subtitles (e.g. "4,300 SAR").
  * - `currencyDisplay: "intl-code"`: `Intl.NumberFormat` currency-code form with
  *   the FieldOps numeral policy applied (e.g. "AED 40.25", "٤٠٫٢٥ AED").
