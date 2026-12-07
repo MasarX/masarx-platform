@@ -130,7 +130,7 @@ test("operator prints and downloads a shipment label", async ({ context }, info)
       expect(bytes.length).toBeGreaterThan(5);
       expect(bytes.subarray(0, 5).toString("ascii")).toBe("%PDF-");
 
-      checkpoint = "readback";
+      checkpoint = "readbackrows";
       const { rows } = await db.query(
         `SELECT job.id, job.status, job.job_purpose, job.template_id, job.template_version,
                 job.shipment_box_id, job.error_reason, job.completed_at IS NOT NULL AS completed,
@@ -152,13 +152,27 @@ test("operator prints and downloads a shipment label", async ({ context }, info)
       );
       expect(rows).toHaveLength(1);
       const job = rows[0];
+      checkpoint = "readbackid";
       expect(job.id).toMatch(uuid);
       const filename = job.id + ".pdf";
       const storageKey = `${fixture.organizationId}/labels/${filename}`;
-      expect(job).toEqual({
-        id: job.id, status: "succeeded", job_purpose: "primary", template_id: fixture.templateId,
+      checkpoint = "readbackjob";
+      // Default fresh_generation_required policy records fresh print jobs with job_purpose "reprint".
+      expect({
+        id: job.id, status: job.status, job_purpose: job.job_purpose, template_id: job.template_id,
+        template_version: job.template_version, shipment_box_id: job.shipment_box_id,
+        error_reason: job.error_reason, completed: job.completed, output_file_url: job.output_file_url,
+        output_file_size_bytes: job.output_file_size_bytes,
+      }).toEqual({
+        id: job.id, status: "succeeded", job_purpose: "reprint", template_id: fixture.templateId,
         template_version: 1, shipment_box_id: fixture.boxId, error_reason: null, completed: true,
         output_file_url: storageKey, output_file_size_bytes: bytes.length,
+      });
+      checkpoint = "readbackversion";
+      expect({
+        version_number: job.version_number, version_status: job.version_status, barcode: job.barcode,
+        file_url: job.file_url, file_size_bytes: job.file_size_bytes, is_current: job.is_current,
+      }).toEqual({
         version_number: 1, version_status: "active", barcode: fixture.barcode, file_url: storageKey,
         file_size_bytes: bytes.length, is_current: true,
       });
