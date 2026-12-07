@@ -1,7 +1,7 @@
 BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(73);
+SELECT plan(74);
 
 CREATE FUNCTION pg_temp.test_driver_route_load_manifest_v1()
 RETURNS SETOF TEXT LANGUAGE plpgsql AS $test$
@@ -313,5 +313,22 @@ BEGIN
 END;
 $test$;
 SELECT * FROM pg_temp.test_driver_route_load_manifest_v1();
+SET LOCAL ROLE postgres;
+SELECT is(
+  (SELECT array_agg(ARRAY[template.key, permission.value] ORDER BY template.key, permission.value)
+    FROM public.rbac_role_template_permissions grant_row
+    JOIN public.rbac_role_templates template ON template.id = grant_row.role_template_id
+    JOIN public.lookup_values permission ON permission.id = grant_row.permission_id
+    JOIN public.lookup_definitions definition ON definition.id = permission.lookup_definition_id
+    WHERE definition.category = 'rbac_permission' AND permission.organization_id IS NULL
+      AND permission.value IN ('route_execution_manifest.read', 'route_execution_manifest.load')),
+  ARRAY[
+    ['super_admin', 'route_execution_manifest.load'],
+    ['super_admin', 'route_execution_manifest.read'],
+    ['warehouse_operator', 'route_execution_manifest.load'],
+    ['warehouse_operator', 'route_execution_manifest.read']
+  ],
+  'only the warehouse operator and super admin templates include both manifest permissions'
+);
 SELECT * FROM finish();
 ROLLBACK;

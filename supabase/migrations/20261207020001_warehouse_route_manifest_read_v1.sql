@@ -21,9 +21,10 @@ FROM public.rbac_role_templates template
 JOIN public.lookup_definitions definition ON definition.category = 'rbac_permission'
 JOIN public.lookup_values permission ON permission.lookup_definition_id = definition.id
   AND permission.organization_id IS NULL AND permission.value IN ('route_execution_manifest.read', 'route_execution_manifest.load')
-WHERE template.key = 'warehouse_operator'
+WHERE template.key IN ('warehouse_operator', 'super_admin')
 ON CONFLICT (role_template_id, permission_id) DO NOTHING;
 
+-- Backfill existing warehouse roles. Super Admin coverage comes from the platform template.
 INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id, metadata)
 SELECT role.organization_id, role.id, grant_row.permission_id,
        jsonb_build_object('source', 'template', 'template_key', template.key)
@@ -34,6 +35,7 @@ JOIN public.lookup_values permission ON permission.id = grant_row.permission_id
   AND permission.organization_id IS NULL AND permission.value IN ('route_execution_manifest.read', 'route_execution_manifest.load')
 JOIN public.lookup_definitions definition ON definition.id = permission.lookup_definition_id
   AND definition.category = 'rbac_permission'
+WHERE template.key = 'warehouse_operator'
 ON CONFLICT ON CONSTRAINT rbac_role_permissions_unique DO NOTHING;
 
 CREATE OR REPLACE FUNCTION public.warehouse_route_manifest_visible_v1(p_route_run_id UUID, p_permission_key TEXT)

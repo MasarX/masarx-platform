@@ -97,7 +97,7 @@ async function seed(db, values, stage, browser) {
   await db.query(
     `INSERT INTO public.branches (id, organization_id, code, name, timezone, branch_type)
      VALUES ($1, $2, $3, 'Generated Other Warehouse', 'UTC', 'warehouse')`,
-    [otherBranchId, organizationId, 'CI-WH-' + otherBranchId.slice(0, 8)],
+    [otherBranchId, organizationId, 'ci-wh-' + otherBranchId.slice(0, 8)],
   );
   for (const [actor, warehouseId] of [[warehouseLoader, branchId], [otherLoader, otherBranchId]]) {
     await createUser(db, organizationId, actor.email, {
