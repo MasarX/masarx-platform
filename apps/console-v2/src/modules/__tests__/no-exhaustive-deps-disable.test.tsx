@@ -66,7 +66,11 @@ describe('useLatestCallback', () => {
       }, [effectRuns, readLatest]);
 
       const increment = () => setCount((c) => c + 1);
-      return <button type="button" onClick={increment}>Increment {count}</button>;
+      return (
+        <button type="button" onClick={increment}>
+          Increment {count}
+        </button>
+      );
     }
 
     render(<Harness />);
