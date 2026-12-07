@@ -1,6 +1,8 @@
 const { appendFileSync } = require('node:fs');
 const { setTimeout: delay } = require('node:timers/promises');
-const { FixtureError: ProbeError, requireFixture: requireProbe, request, withDevFixture } = require('./dev-synthetic-fixture.cjs');
+const {
+  FixtureError: ProbeError, devLabelFixture, requireFixture: requireProbe, request, withDevFixture,
+} = require('./dev-synthetic-fixture.cjs');
 
 const EXIT = Object.freeze({
   configuration: 10,
@@ -152,8 +154,8 @@ async function seedLabel(db, { organizationId, shipmentId, boxId, draftId, tag, 
 async function run(env) {
   let renderDiagnostic;
   const { result, error, cleanupErrors, cleaned } = await withDevFixture(env, {
-    prefix: 'dev-label-probe',
-    marker: 'dev_label_probe',
+    ...devLabelFixture,
+    sweep: devLabelFixture,
     exit: EXIT,
     seedUser,
     seedExtra: seedLabel,

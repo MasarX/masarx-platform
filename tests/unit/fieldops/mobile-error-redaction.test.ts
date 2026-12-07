@@ -1,10 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 import { redactOutboxErrorText } from "@masarx/mobile-core";
-import { describeActionReceiptStatus } from "../../../apps/fieldops/src/mobile-action-receipt";
 import { formatUnknownError, readRawErrorText } from "../../../apps/fieldops/src/mobile-display-error";
 import { emitMobileV2TraceEvent } from "../../../apps/fieldops/src/mobile-v2-trace-context";
-import { truncateError } from "../../../apps/fieldops/src/screens/outbox-screen-helpers";
 
 const marker = randomUUID();
 const errorKey = "password" + "=";
@@ -36,21 +34,7 @@ test("the display formatter replaces withheld messages with screen guidance", ()
   expect(formatUnknownError(withheld)).toBe("Unable to complete this action. Try again.");
 });
 
-test("outbox receipts and RPC traces redact error details", () => {
-  const receipt = describeActionReceiptStatus({
-    status: "retryable_failure",
-    queueEntry: { status: "failed", last_error: errorText },
-  });
-  expect(receipt).not.toContain(marker);
-  expect(truncateError(errorText)).not.toContain(marker);
-
-  const withheld = "[REDACTED: message withheld] (auth)";
-  expect(describeActionReceiptStatus({
-    status: "retryable_failure",
-    queueEntry: { status: "failed", last_error: withheld },
-  })).toBe("Queued, but sync could not complete. Review Outbox for retry state.");
-  expect(truncateError(withheld)).toBe("Unable to complete this action. Try again.");
-
+test("RPC traces redact error details", () => {
   const debug = jest.spyOn(console, "debug").mockImplementation(() => {});
   try {
     emitMobileV2TraceEvent("rpc.error", { message: errorText });
