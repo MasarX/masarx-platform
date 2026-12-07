@@ -8,6 +8,7 @@
 // Exposes role="progressbar" + aria-valuenow/min/max/text so screen readers
 // announce the saturation as a numeric percentage.
 import { useMemo } from 'react';
+import { fill, useFmtNumber, useT } from '@/lib/i18n';
 
 export type GaugeSize = 'sm' | 'md' | 'lg';
 
@@ -37,6 +38,8 @@ export function CapacityGauge({
   label,
   className,
 }: CapacityGaugeProps) {
+  const t = useT();
+  const fmtNumber = useFmtNumber();
   const dim = SIZE_PX[size];
   const stroke = STROKE_BY_SIZE[size];
   const fontPx = FONT_BY_SIZE[size];
@@ -51,7 +54,11 @@ export function CapacityGauge({
   const dashOffset = circumference - ratio * circumference;
 
   const wrapClasses = ['primitive-gauge', className].filter(Boolean).join(' ');
-  const ariaText = `${used} of ${total} used (${pct}%)`;
+  const ariaText = fill(t('componentsRemaining.capacityGauge.valueText'), {
+    used: fmtNumber(used),
+    total: fmtNumber(total),
+    pct: fmtNumber(pct),
+  });
 
   return (
     <div className={wrapClasses}>
@@ -65,7 +72,7 @@ export function CapacityGauge({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuetext={ariaText}
-        aria-label={label ?? 'Capacity'}
+        aria-label={label ?? t('componentsRemaining.capacityGauge.defaultLabel')}
       >
         <circle
           className="primitive-gauge__track"
