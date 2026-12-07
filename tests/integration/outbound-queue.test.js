@@ -1,6 +1,6 @@
 const { Pool } = require('pg');
 const { assertLoopbackOnly } = require('../../scripts/ops/ci/cloud-pool-db-local');
-const { randomUUID } = require('crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { loadEnv } = require('../../scripts/utils/load-env');
 const { setWorkflowEngineContext } = require('./helpers/tenant-utils');
 
@@ -97,6 +97,16 @@ async function createProviderWorkflowJob(client, options = {}) {
   }
 
   const primaryOperationTemplateId = randomUUID();
+  const primaryMetadata = {};
+  if (options.primaryAuthSecret) {
+    const { rows: [auth] } = await client.query(
+      `INSERT INTO public.provider_auth_configs (provider_id, auth_type, credentials_vault_id, credentials)
+       VALUES ($1, 'api_key', vault.create_secret($2::text, $3::text, 'Outbound dispatch integration fixture', NULL), NULL)
+       RETURNING id`,
+      [primaryProviderId, JSON.stringify({ api_key: options.primaryAuthSecret }), `outbound-dispatch/${primaryProviderId}`],
+    );
+    primaryMetadata.auth = { mode: 'api_key_header', header: 'x-api-key', auth_config_id: auth.id };
+  }
   await client.query(
     `
       INSERT INTO operation_templates (
@@ -112,7 +122,8 @@ async function createProviderWorkflowJob(client, options = {}) {
         call_type,
         timeout_seconds,
         handler_key,
-        handler_version
+        handler_version,
+        metadata
       )
       VALUES (
         $1::uuid,
@@ -120,14 +131,15 @@ async function createProviderWorkflowJob(client, options = {}) {
         $3,
         'POST',
         $4,
-        '{}'::jsonb,
+        $7::jsonb,
         $6::jsonb,
-        '{}'::jsonb,
+        $8::jsonb,
         $5::uuid,
         'provider_api',
         30,
         'outbound_http',
-        'v1'
+        'v1',
+        $9::jsonb
       )
     `,
     [
@@ -137,6 +149,9 @@ async function createProviderWorkflowJob(client, options = {}) {
       primaryUrl,
       primaryMappingConfigId,
       JSON.stringify(options.primaryBody ?? {}),
+      JSON.stringify(options.primaryHeaders ?? {}),
+      JSON.stringify(options.primaryRequestMappings ?? {}),
+      JSON.stringify(primaryMetadata),
     ],
   );
   let secondaryOperationTemplateId = null;
@@ -166,7 +181,7 @@ async function createProviderWorkflowJob(client, options = {}) {
           'POST',
           $4,
           '{}'::jsonb,
-          '{}'::jsonb,
+          $6::jsonb,
           '{}'::jsonb,
           $5::uuid,
           'provider_api',
@@ -181,6 +196,7 @@ async function createProviderWorkflowJob(client, options = {}) {
         operationName,
         secondaryUrl,
         secondaryMappingConfigId,
+        JSON.stringify(options.secondaryBody ?? {}),
       ],
     );
   }
@@ -209,7 +225,7 @@ async function createProviderWorkflowJob(client, options = {}) {
         },
         backoff_seconds: retryBackoffSeconds,
         max_retry_delay_seconds: Math.max(...retryBackoffSeconds),
-        respect_retry_after: false,
+        respect_retry_after: options.respectRetryAfter ?? false,
       }),
     ],
   );
@@ -239,6 +255,7 @@ async function createProviderWorkflowJob(client, options = {}) {
         failover_delay_seconds: 0,
         open_after_failures: 3,
         manual_intervention_after_failures: 6,
+        ...options.failoverPolicy,
       }),
     ],
   );
@@ -293,9 +310,25 @@ async function createProviderWorkflowJob(client, options = {}) {
     [workflowTemplateId, operationName, primaryOperationTemplateId],
   );
 
+  const job = await enqueueProviderWorkflowJob(client, workflowTemplateId, organizationId, options.workflowContext);
+  return {
+    ...job,
+    organizationId,
+    operationName,
+    workflowTemplateId,
+    primaryProviderId,
+    secondaryProviderId,
+    primaryOperationTemplateId,
+    secondaryOperationTemplateId,
+    primaryUrl,
+    secondaryUrl,
+  };
+}
+
+async function enqueueProviderWorkflowJob(client, workflowTemplateId, organizationId, context = {}) {
   const { rows: workflowRunRows } = await client.query(
     `SELECT start_workflow_run($1::uuid, $2::jsonb) AS id`,
-    [workflowTemplateId, JSON.stringify({ organization_id: organizationId })],
+    [workflowTemplateId, JSON.stringify({ ...context, organization_id: organizationId })],
   );
   const workflowRunId = workflowRunRows[0].id;
 
@@ -324,19 +357,7 @@ async function createProviderWorkflowJob(client, options = {}) {
     [jobId],
   );
 
-  return {
-    organizationId,
-    operationName,
-    jobId,
-    workflowRunId,
-    workflowRunStepId,
-    primaryProviderId,
-    secondaryProviderId,
-    primaryOperationTemplateId,
-    secondaryOperationTemplateId,
-    primaryUrl,
-    secondaryUrl,
-  };
+  return { jobId, workflowRunId, workflowRunStepId };
 }
 
 describeIfDb('Outbound queue edge lifecycle', () => {
@@ -1156,45 +1177,67 @@ describeIfDb('Outbound queue edge lifecycle', () => {
     expect(replayRowCountRows[0].row_count).toBe(1);
   });
 
-  async function simulatedProvider(scenario, retryBackoffSeconds) {
-    const { DATABASE_URL, SUPABASE_URL, SUPABASE_ANON_KEY, API_GATEWAY_DB_JWT, CI_SIMULATED_PROVIDER_URL,
-      TEST_FIXTURE_MUTATION_MODE } = process.env;
+  async function simulatedProvider(scenario, options = {}) {
+    const { DATABASE_URL, SUPABASE_URL, SUPABASE_ANON_KEY, API_GATEWAY_DB_JWT, API_CALLER_DB_JWT,
+      CI_SIMULATED_PROVIDER_URL, TEST_FIXTURE_MUTATION_MODE } = process.env;
     if (TEST_FIXTURE_MUTATION_MODE !== 'local' || !DATABASE_URL || !SUPABASE_URL || !SUPABASE_ANON_KEY ||
       !API_GATEWAY_DB_JWT || !CI_SIMULATED_PROVIDER_URL) {
       throw new Error('Simulated provider dispatch requires the disposable hosted Edge stack');
     }
     assertLoopbackOnly({ DATABASE_URL, SUPABASE_URL }, 'simulated provider dispatch');
     const url = new URL('/functions/v1/api-caller', SUPABASE_URL);
-    const marker = randomUUID();
-    const { jobId } = await createProviderWorkflowJob(client, {
+    const marker = options.marker ?? randomUUID();
+    const correlationId = randomUUID();
+    const fixture = await createProviderWorkflowJob(client, {
+      ...options,
       primaryUrl: CI_SIMULATED_PROVIDER_URL,
-      primaryBody: { scenario, marker },
-      includeSecondaryProvider: false,
-      retryBackoffSeconds,
+      primaryBody: options.primaryBody ?? { scenario, marker },
+      secondaryUrl: CI_SIMULATED_PROVIDER_URL,
+      includeSecondaryProvider: options.secondaryBody !== undefined,
+      workflowContext: { ...options.workflowContext, correlation_id: correlationId },
     });
-    // Edge reads the committed fixture through its own connection. The shard destroys it at teardown.
-    await client.query('COMMIT');
-    await client.query('BEGIN');
+    async function commitFixture() {
+      // Edge reads the committed fixture through its own connection. The shard destroys it at teardown.
+      await client.query('COMMIT');
+      await client.query('BEGIN');
+    }
+    await commitFixture();
+
+    async function invoke(payload, token) {
+      const response = await fetch(url, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+      return { status: response.status, body: await response.json() };
+    }
     return {
-      jobId,
+      ...fixture,
       marker,
-      async dispatch(timeoutSeconds) {
-        const response = await fetch(url, {
-          method: 'POST',
-          redirect: 'error',
-          headers: {
-            apikey: SUPABASE_ANON_KEY,
-            authorization: `Bearer ${API_GATEWAY_DB_JWT}`,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ job_id: jobId, timeout_seconds: timeoutSeconds }),
+      correlationId,
+      async enqueue() {
+        const { jobId } = await enqueueProviderWorkflowJob(client, fixture.workflowTemplateId, fixture.organizationId, {
+          correlation_id: randomUUID(),
         });
-        return { status: response.status, body: await response.json() };
+        await commitFixture();
+        return jobId;
       },
-      async stored() {
+      dispatch({ jobId = fixture.jobId, timeoutSeconds } = {}) {
+        return invoke({ job_id: jobId, timeout_seconds: timeoutSeconds }, API_GATEWAY_DB_JWT);
+      },
+      dispatchBatch() {
+        if (!API_CALLER_DB_JWT) throw new Error('Batch dispatch requires the hosted Edge caller JWT');
+        return invoke({ batch: 1 }, API_CALLER_DB_JWT);
+      },
+      async stored(jobId = fixture.jobId) {
         const { rows: [row] } = await client.query(`
           SELECT status, retry_count, max_retries, response_status_code, response_body, error_message,
-                 completed_at IS NOT NULL AS completed
+                 correlation_id, target_id, context, completed_at IS NOT NULL AS completed
             FROM public.outbound_calls
            WHERE id = $1
         `, [jobId]);
@@ -1229,13 +1272,13 @@ describeIfDb('Outbound queue edge lifecycle', () => {
 
   test('persists timeout backoff and stops after exhausting the product retry limit', async () => {
     const backoffSeconds = [1, 2];
-    const fixture = await simulatedProvider('timeout', backoffSeconds);
+    const fixture = await simulatedProvider('timeout', { retryBackoffSeconds: backoffSeconds });
     const { max_retries: maxAttempts } = await fixture.stored();
     expect(maxAttempts).toBe(backoffSeconds.length + 1);
     for (const [index, delay] of [...backoffSeconds, 0].entries()) {
       const terminal = index === backoffSeconds.length;
       const error = 'Egress deadline exceeded';
-      expect(await fixture.dispatch(1)).toMatchObject({
+      expect(await fixture.dispatch({ timeoutSeconds: 1 })).toMatchObject({
         status: 502, body: { success: false, result: { status: 0, completed: false, error } },
       });
       expect(await fixture.stored()).toMatchObject({
@@ -1262,9 +1305,189 @@ describeIfDb('Outbound queue edge lifecycle', () => {
         `, [fixture.jobId]);
       }
     }
-    expect(await fixture.dispatch(1)).toMatchObject({
+    expect(await fixture.dispatch({ timeoutSeconds: 1 })).toMatchObject({
       status: 502, body: { result: { status: 409, error: 'job_not_claimable' } },
     });
     expect(await fixture.stored()).toMatchObject({ status: 'permanently_failed', retry_count: maxAttempts });
+  });
+
+  test('sends rendered headers and JSON and records a correlated redacted API call', async () => {
+    const marker = randomUUID();
+    const authSecret = randomUUID();
+    const parcel = { pieces: 2, destination: { zone: 'test' } };
+    const companyId = `company-${marker}`;
+    const fixture = await simulatedProvider('echo', {
+      marker,
+      primaryAuthSecret: authSecret,
+      primaryHeaders: { 'content-type': 'application/json' },
+      primaryBody: { scenario: 'echo' },
+      primaryRequestMappings: {
+        headers: { 'company-id': '$.payload.companyId', 'x-correlation-id': '$.payload.marker' },
+        body: { marker: '$.payload.marker', parcel: '$.payload.parcel' },
+      },
+      workflowContext: { transformed_payload: { marker, companyId, parcel } },
+    });
+
+    const requestHeaders = {
+      'company-id': companyId,
+      'content-type': 'application/json',
+      'x-correlation-id': marker,
+    };
+    const requestBody = { scenario: 'echo', marker, parcel };
+    const dispatch = await fixture.dispatch();
+    expect(dispatch).toMatchObject({
+      status: 200, body: { job_id: fixture.jobId, success: true, result: { status: 201 } },
+    });
+    const { headers, body: echoed } = dispatch.body.result;
+    const { token: responseSecret, ...receipt } = echoed;
+    expect(receipt).toEqual({
+      method: 'POST',
+      headers: requestHeaders,
+      body: requestBody,
+      auth_digest: createHash('sha256').update(authSecret).digest('hex'),
+    });
+    expect(responseSecret).toEqual(expect.any(String));
+    expect(headers['x-api-key']).toBe(responseSecret);
+    expect(await fixture.stored()).toMatchObject({
+      correlation_id: fixture.correlationId, target_id: fixture.primaryProviderId,
+      status: 'completed', response_status_code: 201,
+    });
+
+    const { rows } = await client.query(`
+      SELECT organization_id, provider_id, correlation_id, operation, method, url,
+             request_headers, request_body, response_status, response_headers, response_body
+        FROM public.api_call_log
+       WHERE correlation_id = $1
+    `, [fixture.correlationId]);
+    expect(rows).toHaveLength(1);
+    const [audit] = rows;
+    expect(audit).toMatchObject({
+      organization_id: fixture.organizationId,
+      provider_id: fixture.primaryProviderId,
+      correlation_id: fixture.correlationId,
+      operation: 'provider_api',
+      method: 'POST',
+      url: fixture.primaryUrl,
+      request_body: requestBody,
+      response_status: 201,
+      response_body: { ...receipt, token: 'REDACTED' },
+    });
+    expect(audit.request_headers).toEqual(requestHeaders);
+    expect(audit.response_headers).toMatchObject({ 'content-type': 'application/json' });
+    expect(audit.response_headers).not.toHaveProperty('x-api-key');
+    const storedExchange = JSON.stringify(audit);
+    expect(storedExchange.includes(authSecret)).toBe(false);
+    expect(storedExchange.includes(responseSecret)).toBe(false);
+  });
+
+  test('fails over a new dispatch after real provider failures open the circuit', async () => {
+    const secondaryMarker = randomUUID();
+    const fixture = await simulatedProvider('unavailable', {
+      secondaryBody: { scenario: 'success', marker: secondaryMarker },
+      retryBackoffSeconds: [300, 300, 300],
+      // Isolate circuit-based selection from HTTP status and provider health triggers.
+      failoverPolicy: {
+        current_provider_allowed_health_statuses: ['healthy', 'degraded', 'down'],
+        trigger_status_ranges: [],
+      },
+    });
+
+    let jobId = fixture.jobId;
+    for (const failureCount of [1, 2, 3]) {
+      if (failureCount > 1) jobId = await fixture.enqueue();
+      const responseBody = { error: 'simulated_provider_unavailable', marker: fixture.marker };
+      expect(await fixture.dispatch({ jobId })).toMatchObject({
+        status: 502, body: { job_id: jobId, success: false, result: { status: 503, body: responseBody } },
+      });
+      expect(await fixture.stored(jobId)).toMatchObject({
+        target_id: fixture.primaryProviderId, status: 'failed', retry_count: 1, response_status_code: 503,
+      });
+      const { rows } = await client.query(`
+        SELECT circuit.state, circuit.failure_count, circuit.opened_at IS NOT NULL AS opened,
+               provider.health_status
+          FROM public.circuit_breaker_state AS circuit
+          JOIN public.providers AS provider ON provider.id = circuit.provider_id
+         WHERE circuit.provider_id = $1 AND circuit.operation_name = $2
+      `, [fixture.primaryProviderId, fixture.operationName]);
+      const open = failureCount === 3;
+      expect(rows).toEqual([{
+        state: open ? 'open' : 'closed', failure_count: failureCount, opened: open,
+        health_status: open ? 'down' : 'degraded',
+      }]);
+    }
+
+    const nextJobId = await fixture.enqueue();
+    expect(await fixture.stored(nextJobId)).toMatchObject({
+      target_id: fixture.primaryProviderId, status: 'pending_edge',
+    });
+    expect(await fixture.dispatchBatch()).toMatchObject({
+      status: 200,
+      body: { jobs: [{ job_id: nextJobId, success: true, status: 201 }] },
+    });
+    expect(await fixture.stored(nextJobId)).toMatchObject({
+      status: 'completed',
+      target_id: fixture.secondaryProviderId,
+      retry_count: 0,
+      response_status_code: 201,
+      response_body: { accepted: true, marker: secondaryMarker },
+      context: { operation_template_id: fixture.secondaryOperationTemplateId },
+    });
+    const { rows } = await client.query(`
+      SELECT decision_outcome, decision_inputs
+        FROM public.decision_log
+       WHERE resource_type = 'outbound_call' AND resource_id = $1
+         AND decision_category = 'provider_selection' AND decision_point = 'failover_resolution'
+    `, [nextJobId]);
+    expect(rows).toMatchObject([{
+      decision_outcome: 'failed_over',
+      decision_inputs: {
+        trigger: 'claim_pending_edge_jobs',
+        from_provider_id: fixture.primaryProviderId,
+        to_provider_id: fixture.secondaryProviderId,
+      },
+    }]);
+  });
+
+  test('classifies a real upstream 429 and schedules retry using Retry-After', async () => {
+    const fixture = await simulatedProvider('rate_limit', {
+      retryBackoffSeconds: [2, 4, 60],
+      respectRetryAfter: true,
+    });
+    const responseBody = { error: 'simulated_provider_rate_limit', marker: fixture.marker };
+    expect(await fixture.dispatch()).toMatchObject({
+      status: 502,
+      body: { success: false, result: { status: 429, headers: { 'retry-after': '30' }, body: responseBody } },
+    });
+    expect(await fixture.stored()).toMatchObject({
+      status: 'failed', response_status_code: 429, response_body: responseBody,
+      retry_count: 1, completed: false, error_message: 'HTTP 429',
+    });
+
+    const { rows: classifications } = await client.query(`
+      SELECT log.response_status, observability.error_code
+        FROM public.api_call_log AS log
+        JOIN public.v_api_gateway_observability AS observability ON observability.id = log.id
+       WHERE log.correlation_id = $1 AND log.provider_id = $2
+    `, [fixture.correlationId, fixture.primaryProviderId]);
+    expect(classifications).toEqual([{ response_status: 429, error_code: 'rate_limited' }]);
+
+    const { rows: decisions } = await client.query(`
+      SELECT decision.decision_outcome, decision.decision_inputs, decision.correlation_id,
+             EXTRACT(EPOCH FROM (outbound.scheduled_at - decision.timestamp))::int AS scheduled_delay
+        FROM public.decision_log AS decision
+        JOIN public.outbound_calls AS outbound ON outbound.id = decision.resource_id
+       WHERE outbound.id = $1 AND decision.resource_type = 'outbound_call'
+         AND decision.decision_category = 'outbound_call' AND decision.decision_point = 'http_execution'
+         AND decision.decision_outcome = 'failed'
+    `, [fixture.jobId]);
+    expect(decisions).toMatchObject([{
+      decision_outcome: 'failed',
+      correlation_id: fixture.correlationId,
+      scheduled_delay: 30,
+      decision_inputs: {
+        status: 429, retryable: true, permanent: false, retry_reason: 'retry_scheduled',
+        retry_after_seconds: 30, delay_seconds: 30,
+      },
+    }]);
   });
 });

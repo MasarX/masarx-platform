@@ -63,8 +63,9 @@ SELECT ok(o.status = 'pending_edge' AND o.scheduled_at = now() + interval '1 min
   AND o.retry_count = 0 AND o.completed_at IS NULL AND o.response_status_code IS NULL,
   'the job waits one minute with no lease, retry consumed or completion')
 FROM outbound_expiry_fixture f JOIN public.outbound_calls o ON o.id = f.job;
-SELECT ok(NOT EXISTS (SELECT FROM net.http_request_queue q WHERE q.url = f.url),
-  'expiry queues no pg_net request for the job') FROM outbound_expiry_fixture f;
+SELECT ok(to_regnamespace('net') IS NULL AND
+  (SELECT array_agg(q.id) FROM public.outbound_calls q WHERE q.url = f.url) = ARRAY[f.job],
+  'expiry creates no second outbound request') FROM outbound_expiry_fixture f;
 SELECT ok(NOT EXISTS (SELECT FROM public.api_call_log l WHERE l.correlation_id = f.correlation),
   'expiry writes no API call audit for the job') FROM outbound_expiry_fixture f;
 SELECT ok(NOT EXISTS (SELECT FROM public.decision_log l WHERE l.resource_id = f.job AND l.decision_point = 'edge_claim_spec'),

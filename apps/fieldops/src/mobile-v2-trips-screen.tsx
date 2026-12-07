@@ -19,7 +19,7 @@ import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
-import { FxButton, FxCard, FxChip, FxChipButton, FxCol, FxRow } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxChip, FxChipButton, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import {
   MOBILE_V2_FONT_MONO,
@@ -683,16 +683,13 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
               </Text>
               {/* Single LTR-pinned fraction run so Arabic RTL keeps
                   step/total order instead of mirroring a split flex row (#1960). */}
-              <Text
-                // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-                dir="ltr"
+              <FxLtrText
                 style={{
                   fontSize: 32,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   fontFamily: MOBILE_V2_FONT_MONO,
                   color: theme.onChrome,
                   letterSpacing: -1,
-                  writingDirection: "ltr",
                   alignSelf: "flex-start",
                 }}
               >
@@ -700,7 +697,7 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
                 <Text style={{ color: theme.onChrome, opacity: 0.45 }}>
                   /{formatMobileV2Number(MOBILE_V2_TRIP_STEPS.length, props.locale)}
                 </Text>
-              </Text>
+              </FxLtrText>
               <Text style={{ fontSize: 12, color: theme.onChrome, opacity: 0.7, fontFamily: MOBILE_V2_FONT_SANS }}>
                 {t.stage[trip.stage]}
                 {nextStep !== null ? ` · ${t.next.replace("{step}", () => t.stepLabel[nextStep.stage])}` : ""}

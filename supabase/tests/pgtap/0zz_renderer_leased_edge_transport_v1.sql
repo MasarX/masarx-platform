@@ -6,8 +6,7 @@ SELECT no_plan();
 CREATE TEMP TABLE renderer_transport_case AS
 SELECT gen_random_uuid() AS org, encode(gen_random_bytes(20), 'hex') AS credential,
        concat('https', '://', 'renderer', '.', 'example', '.', 'test', '/functions/v1/label-renderer') AS endpoint,
-       concat('https', '://', 'example', '.', 'test', '/functions/v1/label-renderer') AS placeholder,
-       (SELECT count(*) FROM net.http_request_queue) AS initial_net_rows;
+       concat('https', '://', 'example', '.', 'test', '/functions/v1/label-renderer') AS placeholder;
 
 SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
 SELECT set_config('request.jwt.claim.role', 'service_role', true);
@@ -102,8 +101,14 @@ FROM renderer_transport_case CROSS JOIN unnest(ARRAY['dispatch_api_request_v1', 
 CROSS JOIN unnest(ARRAY['AUTHORIZATION', 'Cookie', 'Proxy-Authorization', 'X-API-KEY', 'apikey',
   'D360-API-Key', 'X-Provider-Auth', 'Api-Key', 'X-Auth-Token', 'X-Webhook-Token']) header;
 
-SELECT is((SELECT count(*) FROM net.http_request_queue), initial_net_rows,
-  'renderer calls and credential refusals create zero pg_net rows') FROM renderer_transport_case;
+SELECT ok(to_regnamespace('net') IS NULL AND NOT EXISTS (
+  SELECT FROM public.outbound_calls o CROSS JOIN renderer_transport_case f
+  WHERE o.url=f.endpoint AND NOT EXISTS (
+    SELECT FROM renderer_receipts r WHERE (r.receipt->>'edge_job_id')::uuid=o.id
+    UNION ALL
+    SELECT FROM renderer_rejected_receipts r WHERE (r.receipt->>'edge_job_id')::uuid=o.id
+  )
+), 'renderer calls create only their expected jobs and credential refusals create none');
 
 UPDATE public.label_jobs SET scheduled_at = now() + interval '100 years'
 WHERE status = 'pending' AND scheduled_at <= now();

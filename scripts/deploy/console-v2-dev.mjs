@@ -341,7 +341,7 @@ async function deploy() {
   const account = env.CLOUDFLARE_ACCOUNT_ID;
   const staging = isStagingDeployRef(env);
   const dev = env.DEPLOY_ENV === 'dev' && env.GITHUB_REF === 'refs/heads/main';
-  requireValue((dev || staging) && /^[a-f0-9]{32}$/.test(account) && env.CLOUDFLARE_API_TOKEN && env.GH_TOKEN,
+  requireValue((dev || staging) && /^[a-f0-9]{32}$/.test(account) && env.CLOUDFLARE_API_TOKEN?.trim() && env.GH_TOKEN,
     'Console V2 requires the approved deployment ref, account and deploy credentials.');
   const config = JSON.parse(readFileSync(configPath(), 'utf8'));
   requireValue(config.name === name && config.vars.DEV_ORIGIN === origin,

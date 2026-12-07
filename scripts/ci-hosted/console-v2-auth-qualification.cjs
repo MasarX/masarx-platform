@@ -71,6 +71,16 @@ function failureCode(error, exitCode) {
   return 'OPERATION_FAILED';
 }
 
+function formatFailure(name, step, error) {
+  const status = error.failure?.exitCode ?? error.status;
+  const exitCode = Number.isInteger(status) ? status : undefined;
+  const code = failureCode(error, exitCode);
+  return {
+    reason: { step, code, exitCode },
+    line: `${name}: FAIL ${step} ${code}${exitCode === undefined ? '' : ` exit=${exitCode}`}`,
+  };
+}
+
 function speedEvidence(file, limit) {
   const { viewport, runs } = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.equal(viewport, '1440x900');
@@ -94,12 +104,10 @@ async function qualify(stackOnly) {
     stages: {}, stepDurationsMs: {}, failureReasons: {}, builds: {}, qa: Object.fromEntries(checks.map(name => [name, 'NOT_RUN'])),
   };
   const fail = (name, step, error) => {
-    const status = error.failure?.exitCode ?? error.status;
-    const exitCode = Number.isInteger(status) ? status : undefined;
-    const code = failureCode(error, exitCode);
+    const { reason, line } = formatFailure(name, step, error);
     report.stages[name] = 'FAIL';
-    report.failureReasons[name] = { step, code, exitCode };
-    console.error(`${name}: FAIL ${step} ${code}${exitCode === undefined ? '' : ` exit=${exitCode}`}`);
+    report.failureReasons[name] = reason;
+    console.error(line);
   };
   const stage = async (name, work) => {
     let step = name;
@@ -430,7 +438,11 @@ async function qualify(stackOnly) {
   }
 }
 
-qualify(process.argv[2] === '--stack-only').catch(() => {
-  console.error('provenance: FAIL report OPERATION_FAILED');
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  qualify(process.argv[2] === '--stack-only').catch(() => {
+    console.error('provenance: FAIL report OPERATION_FAILED');
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { failureCode, formatFailure };

@@ -1207,10 +1207,13 @@ jobs:
     steps:
       - name: Guard Console V2 DEV configuration
         env:
-          CONFIGURED: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 != '' && vars.CONSOLE_V2_DEV_ORIGIN != '' && vars.SUPABASE_PROJECT_REF != '' }}
+          CONFIGURED: >-
+            ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 != '' && vars.CONSOLE_V2_DEV_ORIGIN != '' &&
+            vars.SUPABASE_PROJECT_REF != '' && secrets.CLOUDFLARE_CONSOLE_V2_API_TOKEN != '' &&
+            secrets.CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID != '' }}
         run: |
           if [[ "$DEPLOY_ENV:$GITHUB_REF" != dev:refs/heads/main || "$CONFIGURED" != true ]]; then
-            echo '::error::Console V2 deployment requires the main ref and the approved DEV configuration.'
+            echo '::error::Console V2 deployment requires the main ref, the required DEV variables, and both Cloudflare deployment secrets (CLOUDFLARE_CONSOLE_V2_API_TOKEN and CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID).'
             exit 1
           fi
       - &console-v2-checkout
