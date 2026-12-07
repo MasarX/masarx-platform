@@ -1,13 +1,17 @@
 import * as React from "react";
 import { Text, View } from "react-native";
 
+import { getStrings, resolveLocaleCode } from "../i18n";
 import { useTheme } from "../mobile-theme-context";
+import { useOptionalMobileV2Theme } from "../mobile-v2-theme-context";
 
 export type IllustrationDayCompleteProps = {
   /** Pixel size of the square illustration. Defaults to 160. */
   size?: number;
   /** Optional testID override. Defaults to `day-complete-illustration`. */
   testID?: string;
+  /** Optional display locale override; falls back to theme context or English. */
+  locale?: string;
 };
 
 const DEFAULT_SIZE = 160;
@@ -16,8 +20,11 @@ const DEFAULT_TEST_ID = "day-complete-illustration";
 export function IllustrationDayComplete(
   props: IllustrationDayCompleteProps = {},
 ): React.JSX.Element {
-  const { size = DEFAULT_SIZE, testID = DEFAULT_TEST_ID } = props;
+  const { size = DEFAULT_SIZE, testID = DEFAULT_TEST_ID, locale } = props;
   const { tokens } = useTheme();
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = locale ?? themeCtx?.locale ?? "en";
+  const accessibilityLabel = getStrings(resolveLocaleCode(displayLocale)).illustrations.dayComplete;
 
   // Day-complete uses a slightly larger center accent than the other four
   // illustrations to read as the "louder" celebration moment in the shell.
@@ -30,7 +37,7 @@ export function IllustrationDayComplete(
       testID={testID}
       accessible={true}
       accessibilityRole="image"
-      accessibilityLabel="Day complete celebration illustration"
+      accessibilityLabel={accessibilityLabel}
       style={{
         width: outerSize,
         height: outerSize,
