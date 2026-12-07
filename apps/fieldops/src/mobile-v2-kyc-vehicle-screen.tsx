@@ -23,8 +23,17 @@ import {
 import { createFieldOpsText } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import {
+  formatFieldOpsTemplate,
+  formatFieldOpsVehicleState,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -54,6 +63,7 @@ export interface MobileV2KycVehicleReadbackCard {
 
 export interface MobileV2KycVehicleScreenProps {
   readonly theme: MobileV2Theme;
+  readonly locale?: string;
   readonly istimaraStatus: MobileV2IstimaraStatus;
   readonly plate: string;
   readonly vin: string;
@@ -96,6 +106,19 @@ export function MobileV2KycVehicleScreen(
   props: MobileV2KycVehicleScreenProps,
 ): React.ReactElement {
   const { theme, istimaraStatus, plate, vin, year, model } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const strings = getStrings(locale);
+  const copy = strings.kycVehicleScreen;
+  const sharedCopy = strings.kycOnboarding;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const textAlign = writingDirection === "rtl" ? "right" : "left";
+  const platePlaceholder = formatFieldOpsTemplate(
+    copy.platePlaceholder,
+    { digits: formatMobileV2Number(0, displayLocale, { minimumIntegerDigits: 4 }) },
+    displayLocale,
+  );
   const [cameraOpen, setCameraOpen] = React.useState(false);
   const [cameraError, setCameraError] = React.useState<string | null>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -114,17 +137,17 @@ export function MobileV2KycVehicleScreen(
     if (cameraPermission?.granted !== true) {
       const nextPermission = await requestCameraPermission();
       if (nextPermission.granted !== true) {
-        setCameraError("Camera permission is required to capture Istimara evidence.");
+        setCameraError(copy.cameraPermissionError);
         return;
       }
     }
     setCameraOpen(true);
-  }, [busy, cameraPermission?.granted, props, requestCameraPermission]);
+  }, [busy, cameraPermission?.granted, copy.cameraPermissionError, props, requestCameraPermission]);
   const captureCameraPhoto = React.useCallback(async (): Promise<void> => {
     if (busy) return;
     const camera = cameraRef.current;
     if (camera?.takePictureAsync === undefined) {
-      setCameraError("Camera is not ready yet.");
+      setCameraError(sharedCopy.cameraNotReadyError);
       return;
     }
     try {
@@ -135,7 +158,7 @@ export function MobileV2KycVehicleScreen(
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
-        throw new Error("Camera capture did not return image data.");
+        throw new Error(sharedCopy.cameraNoImageError);
       }
       await props.onScanIstimara({
         base64,
@@ -147,10 +170,16 @@ export function MobileV2KycVehicleScreen(
     } catch (error) {
       setCameraError(redactDisplayErrorText(
         error instanceof Error ? error.message : undefined,
-        "Unable to capture Istimara evidence.",
+        copy.cameraCaptureFailedError,
       ));
     }
-  }, [busy, props]);
+  }, [
+    busy,
+    copy.cameraCaptureFailedError,
+    props,
+    sharedCopy.cameraNoImageError,
+    sharedCopy.cameraNotReadyError,
+  ]);
   const statusTone =
     istimaraStatus === "approved"
       ? "success"
@@ -161,12 +190,12 @@ export function MobileV2KycVehicleScreen(
           : "warning";
   const statusLabel =
     istimaraStatus === "approved"
-      ? "Approved"
+      ? copy.statusApproved
       : istimaraStatus === "uploaded"
-        ? "Scanned"
+        ? copy.statusScanned
         : istimaraStatus === "rejected"
-          ? "Rejected"
-          : "Required";
+          ? copy.statusRejected
+          : copy.statusRequired;
 
   return (
     <KeyboardAvoidingView
@@ -189,9 +218,11 @@ export function MobileV2KycVehicleScreen(
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   color: theme.ink,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
+                  textAlign,
                 }}
               >
-                Istimara (registration card)
+                {copy.cardTitle}
               </Text>
               <FxChip theme={theme} tone={statusTone} dense>
                 {statusLabel}
@@ -217,8 +248,15 @@ export function MobileV2KycVehicleScreen(
               {istimaraStatus === "pending" ? (
                 <FxCol gap={4} style={{ alignItems: "center" }}>
                   <FxIcon name="scan" size={28} color={theme.muted} />
-                  <Text style={{ fontSize: 12, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
-                    Tap to scan card
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      color: theme.muted,
+                      fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                    }}
+                  >
+                    {copy.tapToScan}
                   </Text>
                 </FxCol>
               ) : (
@@ -230,9 +268,10 @@ export function MobileV2KycVehicleScreen(
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                       color: theme.success,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
                     }}
                   >
-                    Captured · OCR filled fields below
+                    {copy.capturedOcrHint}
                   </Text>
                 </FxCol>
               )}
@@ -245,10 +284,10 @@ export function MobileV2KycVehicleScreen(
                 icon="scan"
                 disabled={busy}
                 onPress={() => { void handleScanPress(); }}
-                accessibilityLabel="Scan Istimara card"
+                accessibilityLabel={copy.scanCardA11y}
                 style={{ flex: 1 }}
               >
-                Scan card
+                {copy.scanCardCta}
               </FxButton>
               <FxButton
                 theme={theme}
@@ -257,9 +296,9 @@ export function MobileV2KycVehicleScreen(
                 icon="doc"
                 disabled={busy}
                 onPress={props.onUploadIstimara}
-                accessibilityLabel="Upload Istimara document"
+                accessibilityLabel={copy.uploadDocA11y}
               >
-                Upload
+                {sharedCopy.uploadCta}
               </FxButton>
             </FxRow>
           </FxCard>
@@ -282,7 +321,7 @@ export function MobileV2KycVehicleScreen(
                     disabled={busy}
                     onPress={() => { void captureCameraPhoto(); }}
                   >
-                    {busy ? "Registering..." : "Capture Istimara"}
+                    {busy ? sharedCopy.registering : copy.captureIstimaraCta}
                   </FxButton>
                   <FxButton
                     theme={theme}
@@ -292,7 +331,7 @@ export function MobileV2KycVehicleScreen(
                     disabled={busy}
                     onPress={() => setCameraOpen(false)}
                   >
-                    Cancel
+                    {sharedCopy.cancel}
                   </FxButton>
                   {busy ? <ActivityIndicator color={theme.accent} /> : null}
                 </FxRow>
@@ -303,17 +342,22 @@ export function MobileV2KycVehicleScreen(
           {/* OCR-filled fields */}
           <FxCol gap={MOBILE_V2_SPACING.xl}>
             <View>
-              <Text style={[FIELD_LABEL, { color: theme.muted, marginBottom: 4 }]}>
-                Plate number
+              <Text
+                style={[
+                  FIELD_LABEL,
+                  { color: theme.muted, marginBottom: 4, writingDirection, textAlign },
+                ]}
+              >
+                {copy.plateLabel}
               </Text>
               <TextInput
                 value={plate}
                 onChangeText={(t) => props.onPlateChange(t.toUpperCase())}
-                placeholder="XXX-0000"
+                placeholder={platePlaceholder}
                 placeholderTextColor={theme.muted}
                 autoCapitalize="characters"
                 autoCorrect={false}
-                accessibilityLabel="Plate number"
+                accessibilityLabel={copy.plateA11y}
                 style={[
                   INPUT_BASE,
                   {
@@ -323,20 +367,27 @@ export function MobileV2KycVehicleScreen(
                     backgroundColor: theme.surface,
                     borderColor: theme.border,
                     color: theme.ink,
+                    writingDirection: "ltr",
+                    textAlign,
                   },
                 ]}
               />
             </View>
             <FxRow gap={MOBILE_V2_SPACING.xl}>
               <View style={{ flex: 1 }}>
-                <Text style={[FIELD_LABEL, { color: theme.muted, marginBottom: 4 }]}>
-                  Year
+                <Text
+                  style={[
+                    FIELD_LABEL,
+                    { color: theme.muted, marginBottom: 4, writingDirection, textAlign },
+                  ]}
+                >
+                  {copy.yearLabel}
                 </Text>
                 <TextInput
                   value={year}
                   onChangeText={(t) => props.onYearChange(t.replace(/\D/g, "").slice(0, 4))}
                   keyboardType="number-pad"
-                  accessibilityLabel="Vehicle year"
+                  accessibilityLabel={copy.yearA11y}
                   style={[
                     INPUT_BASE,
                     {
@@ -345,18 +396,25 @@ export function MobileV2KycVehicleScreen(
                       backgroundColor: theme.surface,
                       borderColor: theme.border,
                       color: theme.ink,
+                      writingDirection: "ltr",
+                      textAlign,
                     },
                   ]}
                 />
               </View>
               <View style={{ flex: 2 }}>
-                <Text style={[FIELD_LABEL, { color: theme.muted, marginBottom: 4 }]}>
-                  Make / model
+                <Text
+                  style={[
+                    FIELD_LABEL,
+                    { color: theme.muted, marginBottom: 4, writingDirection, textAlign },
+                  ]}
+                >
+                  {copy.makeModelLabel}
                 </Text>
                 <TextInput
                   value={model}
                   onChangeText={props.onModelChange}
-                  accessibilityLabel="Vehicle make and model"
+                  accessibilityLabel={copy.makeModelA11y}
                   style={[
                     INPUT_BASE,
                     {
@@ -365,21 +423,28 @@ export function MobileV2KycVehicleScreen(
                       backgroundColor: theme.surface,
                       borderColor: theme.border,
                       color: theme.ink,
+                      writingDirection,
+                      textAlign,
                     },
                   ]}
                 />
               </View>
             </FxRow>
             <View>
-              <Text style={[FIELD_LABEL, { color: theme.muted, marginBottom: 4 }]}>
-                VIN / Chassis
+              <Text
+                style={[
+                  FIELD_LABEL,
+                  { color: theme.muted, marginBottom: 4, writingDirection, textAlign },
+                ]}
+              >
+                {copy.vinLabel}
               </Text>
               <TextInput
                 value={vin}
                 onChangeText={(t) => props.onVinChange(t.toUpperCase())}
                 autoCapitalize="characters"
                 autoCorrect={false}
-                accessibilityLabel="Vehicle identification number"
+                accessibilityLabel={copy.vinA11y}
                 style={[
                   INPUT_BASE,
                   {
@@ -388,6 +453,8 @@ export function MobileV2KycVehicleScreen(
                     backgroundColor: theme.surface,
                     borderColor: theme.border,
                     color: theme.ink,
+                    writingDirection: "ltr",
+                    textAlign,
                   },
                 ]}
               />
@@ -405,10 +472,11 @@ export function MobileV2KycVehicleScreen(
                   lineHeight: 17,
                   flex: 1,
                   minWidth: 0,
+                  writingDirection,
+                  textAlign,
                 }}
               >
-                Insurance and Mulkia expiry are pulled from MoT registry and refreshed nightly — no
-                upload needed if your Istimara is on file.
+                {copy.motRegistryNotice}
               </Text>
             </FxRow>
           </FxCard>
@@ -429,6 +497,8 @@ export function MobileV2KycVehicleScreen(
                     lineHeight: 17,
                     flex: 1,
                     minWidth: 0,
+                    writingDirection,
+                    textAlign,
                   }}
                 >
                   {captureError}
@@ -451,6 +521,8 @@ export function MobileV2KycVehicleScreen(
                     lineHeight: 17,
                     flex: 1,
                     minWidth: 0,
+                    writingDirection,
+                    textAlign,
                   }}
                 >
                   {props.readbackError}
@@ -472,19 +544,38 @@ export function MobileV2KycVehicleScreen(
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                       color: theme.success,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    Vehicle update confirmed
+                    {copy.updateConfirmedTitle}
                   </Text>
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      color: theme.muted,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                  >
-                    {props.latestReadback.plate} - {props.latestReadback.state}
-                  </Text>
+                  <FxRow gap={4} align="center" wrap>
+                    <FxLtrText
+                      style={{
+                        fontSize: 11,
+                        color: theme.muted,
+                        fontFamily: MOBILE_V2_FONT_MONO,
+                      }}
+                    >
+                      {props.latestReadback.plate}
+                    </FxLtrText>
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        color: theme.muted,
+                        fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection,
+                        textAlign,
+                      }}
+                    >
+                      {formatFieldOpsTemplate(
+                        copy.readbackState,
+                        { state: formatFieldOpsVehicleState(props.latestReadback.state, strings) },
+                        displayLocale,
+                      )}
+                    </Text>
+                  </FxRow>
                 </FxCol>
               </FxRow>
             </FxCard>
@@ -510,9 +601,9 @@ export function MobileV2KycVehicleScreen(
           iconRight="arrow-right"
           disabled={!valid}
           onPress={() => valid && props.onSubmit()}
-          accessibilityLabel="Submit vehicle details and continue to photos"
+          accessibilityLabel={copy.submitA11y}
         >
-          Submit & continue · vehicle photos
+          {copy.submitCta}
         </FxButton>
       </View>
     </KeyboardAvoidingView>
