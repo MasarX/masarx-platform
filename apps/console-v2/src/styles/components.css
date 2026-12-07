@@ -270,7 +270,13 @@
   color: var(--ink-2);
 }
 .btn--ghost:hover { background: var(--paper-3); color: var(--ink); }
-.btn--sm { padding: 3px 7px; font-size: 11px; }
+.btn--sm {
+  min-height: var(--s-6);
+  min-width: var(--s-6);
+  justify-content: center;
+  padding: 3px 7px;
+  font-size: 11px;
+}
 
 /* ---------- Chips ---------- */
 .chip {
@@ -1332,6 +1338,10 @@
     white-space: normal;
     max-width: 100%;
     overflow-wrap: anywhere;
+  }
+  .page-header__actions .btn--sm {
+    justify-content: flex-start;
+    min-width: var(--s-6);
   }
   .dt__table .btn,
   .dt__table .chip,

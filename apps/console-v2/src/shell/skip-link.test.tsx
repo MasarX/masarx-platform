@@ -19,10 +19,8 @@ import * as api from '@/lib/api';
 import type { IdentityProviderMockValue } from '@/lib/identity';
 // @ts-expect-error - seed-raw/*.js has no declaration file by design
 import { navigation as seedNavigation } from '@/lib/seed-raw/navigation.js';
-// @ts-expect-error - seed-raw/*.js has no declaration file by design
-import { en } from '@/lib/seed-raw/i18n/en.js';
-// @ts-expect-error - seed-raw/*.js has no declaration file by design
-import { ar } from '@/lib/seed-raw/i18n/ar.js';
+import { en } from '@/lib/seed-raw/i18n/en';
+import { ar } from '@/lib/seed-raw/i18n/ar';
 import { AppShell } from './AppShell';
 
 const INDEX_HTML = readFileSync(
