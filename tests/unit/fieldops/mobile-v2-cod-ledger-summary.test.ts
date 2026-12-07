@@ -129,7 +129,7 @@ describe("FieldOps V2 COD ledger summary (#1110, #1111)", () => {
     ["balanced", BALANCED, "٠"],
     ["short", SHORT, new Intl.NumberFormat("ar", { numberingSystem: "arab" }).format(-10)],
     ["balanced mixed-currency", MIXED, "٠ د.إ"],
-    ["over mixed-currency", MIXED, "+١٠ ﷼"],
+    ["over mixed-currency", MIXED, "\u061c+١٠ ﷼"],
   ] as const;
 
   test.each((["light", "dark"] as const).flatMap((key) => CASES.map(([state, extra, value]) => [key, state, extra, value] as const)))(

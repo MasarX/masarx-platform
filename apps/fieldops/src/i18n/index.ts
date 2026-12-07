@@ -32,6 +32,22 @@ export function resolveDirectionForLocale(locale: LocaleCode): "ltr" | "rtl" {
   return locale === "ar" ? "rtl" : "ltr";
 }
 
+export type FieldOpsPluralCategory = "zero" | "one" | "two" | "few" | "many" | "other";
+
+/** CLDR cardinal category for the shipped FieldOps catalogs (en, ar); Hermes has no Intl.PluralRules. */
+export function selectFieldOpsPluralCategory(locale: string, count: number): FieldOpsPluralCategory {
+  const normalized = Number.isFinite(count) ? Math.abs(count) : 0;
+  if (resolveLocaleCode(locale) !== "ar") return normalized === 1 ? "one" : "other";
+  if (!Number.isInteger(normalized)) return "other";
+  if (normalized === 0) return "zero";
+  if (normalized === 1) return "one";
+  if (normalized === 2) return "two";
+  const rem = normalized % 100;
+  if (rem >= 3 && rem <= 10) return "few";
+  if (rem >= 11) return "many";
+  return "other";
+}
+
 /** Use the organization zone returned by ui_me_v1, whose default is UTC. */
 export function createFieldOpsTimeFormatter(displayLocale: string, timeZone: string | null, withDate = false) {
   const locale = resolveLocaleCode(displayLocale);
