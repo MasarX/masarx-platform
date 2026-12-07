@@ -10,6 +10,7 @@
 // an explicit `<label>` even though it's visually-hidden so AT can describe
 // it accurately.
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { HOUR_MINUTE, useFmtTime, useT } from '@/lib/i18n';
 import { Button } from './Button';
 
 export type MessageRole = 'operator' | 'customer' | 'system';
@@ -63,16 +64,14 @@ function autoInitials(name: string): string {
   return (parts[0]![0] + parts[parts.length - 1]![0]).toUpperCase();
 }
 
-function fmtTime(d: Date): string {
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
 export function MessageThread({
   messages,
   composer,
   className,
   autoScroll = true,
 }: MessageThreadProps) {
+  const t = useT();
+  const fmtTime = useFmtTime();
   const listRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -94,7 +93,7 @@ export function MessageThread({
       setDraft('');
       setSubmitError(null);
     } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : 'Unable to send message.');
+      setSubmitError(error instanceof Error ? error.message : t('shell.messageThread.sendError'));
     } finally {
       setBusy(false);
     }
@@ -124,11 +123,10 @@ export function MessageThread({
         role="log"
         aria-live="polite"
         aria-relevant="additions"
-        aria-label="Conversation"
+        aria-label={t('shell.messageThread.conversationLabel')}
         tabIndex={0}
       >
         {messages.map((m) => {
-          const at = new Date(m.at);
           const initials = m.author.initials ?? autoInitials(m.author.name);
           return (
             <div key={m.id} className={`primitive-msg__row primitive-msg__row--${m.author.role}`}>
@@ -146,7 +144,7 @@ export function MessageThread({
                   <div className="primitive-msg__meta">
                     <span className="primitive-msg__author">{m.author.name}</span>
                     <span aria-hidden="true">·</span>
-                    <time dateTime={m.at}>{fmtTime(at)}</time>
+                    <time dateTime={m.at}>{fmtTime(m.at, HOUR_MINUTE)}</time>
                   </div>
                 ) : null}
                 <div>{m.body}</div>
@@ -174,12 +172,12 @@ export function MessageThread({
       {composer ? (
         <form className="primitive-msg__composer" onSubmit={onSubmit}>
           <div className="primitive-msg__composer-area">
-            <label htmlFor={inputId}>Send message</label>
+            <label htmlFor={inputId}>{t('shell.messageThread.sendLabel')}</label>
             <textarea
               id={inputId}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder={composer.placeholder ?? 'Type a message…'}
+              placeholder={composer.placeholder ?? t('shell.messageThread.placeholder')}
               onKeyDown={onKeyDown}
               disabled={busy || composer.disabled}
               rows={2}
@@ -187,7 +185,7 @@ export function MessageThread({
             {composer.hint ? (
               <span className="primitive-msg__composer-hint">{composer.hint}</span>
             ) : (
-              <span className="primitive-msg__composer-hint">⌘⏎ to send</span>
+              <span className="primitive-msg__composer-hint">{t('shell.messageThread.shortcutHint')}</span>
             )}
             {submitError ? (
               <span className="primitive-msg__composer-hint primitive-msg__composer-hint--error">
@@ -198,7 +196,7 @@ export function MessageThread({
           <Button
             type="submit"
             kind="primary"
-            label={busy ? 'Sending…' : 'Send'}
+            label={busy ? t('shell.messageThread.sending') : t('shell.messageThread.send')}
             disabled={busy || composer.disabled || !draft.trim()}
             capability={composer.capability}
           />

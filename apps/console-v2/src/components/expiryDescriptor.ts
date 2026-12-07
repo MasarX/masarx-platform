@@ -10,12 +10,18 @@
 // canonical row surfaces as a danger-toned chip at the call site instead of
 // silently masking the gap with a baked-in default.
 import type { ChipKind } from './Chip';
+import { englishT, englishTCount, type Translate } from '@/lib/i18n';
 
 export interface ExpiryDescriptor {
   kind: ChipKind;
   label: string;
   /** Set once the expiry has passed: the caller words it through the shared relative-time rule (#1453), and `label` is empty. */
   expiredAt?: Date;
+}
+
+export interface ExpiryDescriptorI18n {
+  t: Translate;
+  tCount: (path: string, count: number) => string;
 }
 
 function diffInDays(target: Date, now: Date): number {
@@ -27,21 +33,24 @@ export function computeExpiryDescriptor(
   expiresAt: string | null,
   thresholds: { warn: number; danger: number },
   now: Date = new Date(),
+  i18n?: ExpiryDescriptorI18n,
 ): ExpiryDescriptor {
-  if (expiresAt == null) return { kind: 'neutral', label: 'No expiry' };
+  const t = i18n?.t ?? englishT;
+  const tCount = i18n?.tCount ?? englishTCount;
+  if (expiresAt == null) return { kind: 'neutral', label: t('shell.expiry.noExpiry') };
   const target = new Date(expiresAt);
-  if (Number.isNaN(target.getTime())) return { kind: 'neutral', label: 'Invalid date' };
+  if (Number.isNaN(target.getTime())) return { kind: 'neutral', label: t('shell.expiry.invalidDate') };
   // Any passed expiry, even under a day ago (where the day count rounds up to 0), reads as expired.
   if (target.getTime() < now.getTime()) return { kind: 'danger', label: '', expiredAt: target };
   const days = diffInDays(target, now);
   if (days <= thresholds.danger) {
     return {
       kind: 'danger',
-      label: days === 0 ? 'Expires today' : `Expires in ${days} day${days === 1 ? '' : 's'}`,
+      label: days === 0 ? t('shell.expiry.expiresToday') : tCount('shell.expiry.expiresInDays', days),
     };
   }
   if (days <= thresholds.warn) {
-    return { kind: 'warn', label: `Expires in ${days} days` };
+    return { kind: 'warn', label: tCount('shell.expiry.expiresInDays', days) };
   }
-  return { kind: 'neutral', label: `${days} days left` };
+  return { kind: 'neutral', label: tCount('shell.expiry.daysLeft', days) };
 }

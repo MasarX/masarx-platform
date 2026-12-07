@@ -1,4 +1,5 @@
 import { useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { fill, useT, useTCount, type Translate } from '@/lib/i18n';
 import { Button } from './Button';
 import { Chip, type ChipKind } from './Chip';
 import { Dot } from './Dot';
@@ -52,13 +53,14 @@ function scanKeys(value: unknown): string[] {
   return Array.from(new Set([normalized, base, compact, compactBase].filter(Boolean)));
 }
 
-function kindLabel(candidate: OpsScannerCandidate): string {
+function kindLabel(candidate: OpsScannerCandidate, t: Translate): string {
   if (candidate.kindLabel) return candidate.kindLabel;
-  return candidate.kind
+  const fallback = candidate.kind
     .split(/[_-]+/)
     .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(' ');
+  return t(`shell.scanner.kinds.${candidate.kind}`, fallback);
 }
 
 export function classifyScanCode(
@@ -119,9 +121,9 @@ export interface OpsScannerPanelProps {
 }
 
 export function OpsScannerPanel({
-  title = 'Ops scanner',
-  contextLabel = 'Universal scan intake',
-  placeholder = 'Scan shipment, driver, basket, route, vehicle, or handling unit',
+  title,
+  contextLabel,
+  placeholder,
   candidates,
   disabled,
   disabledReason,
@@ -134,10 +136,16 @@ export function OpsScannerPanel({
   canOpenCandidate,
   onOpenCandidate,
   openCandidateCapability,
-  noMatchActionLabel = 'Record unexpected scan',
+  noMatchActionLabel,
   noMatchDescription,
   onNoMatchCommit,
 }: OpsScannerPanelProps) {
+  const t = useT();
+  const tCount = useTCount();
+  const resolvedTitle = title ?? t('shell.scanner.title');
+  const resolvedContextLabel = contextLabel ?? t('shell.scanner.contextLabel');
+  const resolvedPlaceholder = placeholder ?? t('shell.scanner.placeholder');
+  const resolvedNoMatchActionLabel = noMatchActionLabel ?? t('shell.scanner.noMatchActionLabel');
   const fieldId = useId();
   const [code, setCode] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -182,7 +190,9 @@ export function OpsScannerPanel({
         if (activeMatch.candidate.disabled) return;
         await onCommit(activeMatch);
         setLastResult({
-          label: activeMatch.candidate.resultLabel ?? `${kindLabel(activeMatch.candidate)} recorded`,
+          label:
+            activeMatch.candidate.resultLabel ??
+            fill(t('shell.scanner.recorded'), { kind: kindLabel(activeMatch.candidate, t) }),
           tone: 'good',
         });
       } else if (classification.status === 'no-match' && onNoMatchCommit) {
@@ -190,12 +200,12 @@ export function OpsScannerPanel({
           code,
           normalizedCode: classification.normalizedCode,
         });
-        setLastResult({ label: 'Unexpected scan recorded', tone: 'warn' });
+        setLastResult({ label: t('shell.scanner.unexpectedRecorded'), tone: 'warn' });
       } else {
         return;
       }
     } catch {
-      setLastResult({ label: 'Scan action failed', tone: 'danger' });
+      setLastResult({ label: t('shell.scanner.scanFailed'), tone: 'danger' });
       return;
     }
     setCode('');
@@ -207,8 +217,8 @@ export function OpsScannerPanel({
     <form className="card" data-testid="ops-scanner-panel" onSubmit={(event) => void submit(event)}>
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
         <div>
-          <div className="eyebrow">{contextLabel}</div>
-          <h3 className="state__title" style={{ margin: '2px 0 4px' }}>{title}</h3>
+          <div className="eyebrow">{resolvedContextLabel}</div>
+          <h3 className="state__title" style={{ margin: '2px 0 4px' }}>{resolvedTitle}</h3>
         </div>
         <Chip
           size="xs"
@@ -227,28 +237,28 @@ export function OpsScannerPanel({
           }
           label={
             disabled
-              ? 'Locked'
+              ? t('common.locked')
               : currentActionDisabled
-              ? 'Action locked'
+              ? t('shell.scanner.actionLocked')
               : classification.status === 'matched'
-              ? kindLabel(classification.match.candidate)
+              ? kindLabel(classification.match.candidate, t)
               : classification.status === 'ambiguous'
-                ? `${classification.matches.length} matches`
+                ? tCount('shell.scanner.matchesCount', classification.matches.length)
                 : classification.status === 'no-match'
-                  ? 'No match'
-                  : 'Ready'
+                  ? t('shell.scanner.noMatch')
+                  : t('shell.scanner.ready')
           }
         />
       </div>
 
       <div className="field" style={{ marginTop: 10 }}>
-        <label htmlFor={`${fieldId}-field`} className="field__label">Scan code</label>
+        <label htmlFor={`${fieldId}-field`} className="field__label">{t('shell.scanner.scanCode')}</label>
         <input
           id={`${fieldId}-field`}
           ref={inputRef}
           data-testid="ops-scanner-input"
           className="field__input mono"
-          placeholder={placeholder}
+          placeholder={resolvedPlaceholder}
           value={code}
           disabled={disabled || busy}
           onChange={(event) => {
@@ -279,7 +289,7 @@ export function OpsScannerPanel({
                 border: '1px solid var(--line)',
                 borderRadius: 8,
                 padding: 10,
-                textAlign: 'left',
+                textAlign: 'start',
                 borderColor: selectedId === match.candidate.id ? 'var(--accent)' : 'var(--line)',
               }}
             >
@@ -289,8 +299,7 @@ export function OpsScannerPanel({
         </div>
       ) : classification.status === 'no-match' ? (
         <div className="state__hint" data-testid="ops-scanner-no-match">
-          {noMatchDescription ??
-            'No active shipment, driver, basket, route, vehicle, or handling-unit match was found in this screen context.'}
+          {noMatchDescription ?? t('shell.scanner.noMatchDescription')}
         </div>
       ) : (
         <div className="state__hint">
@@ -298,7 +307,7 @@ export function OpsScannerPanel({
             ? disabledReason
             : currentActionDisabled && currentActionDisabledReason
             ? currentActionDisabledReason
-            : 'Ready for scan intake.'}
+            : t('shell.scanner.readyHint')}
         </div>
       )}
 
@@ -310,7 +319,7 @@ export function OpsScannerPanel({
           type="submit"
           iconName="scan"
           kind="primary"
-          label={activeMatch?.candidate.actionLabel ?? (actionableNoMatch ? noMatchActionLabel : 'Scan')}
+          label={activeMatch?.candidate.actionLabel ?? (actionableNoMatch ? resolvedNoMatchActionLabel : t('shell.scanner.scanAction'))}
           capability={submitCapability}
           disabled={!canSubmit}
           title={activeMatch?.candidate.disabledReason ?? currentActionDisabledReason ?? disabledReason}
@@ -333,7 +342,9 @@ function ScanMatchPreview({
   onOpenCandidate?: (match: OpsScannerMatch) => void;
   openCandidateCapability?: string | ((match: OpsScannerMatch) => string | undefined);
 }) {
+  const t = useT();
   const candidate = match.candidate;
+  const resolvedKindLabel = kindLabel(candidate, t);
   const canOpen = Boolean(!compact && onOpenCandidate && (canOpenCandidate?.(match) ?? true));
   const capability =
     typeof openCandidateCapability === 'function'
@@ -351,7 +362,10 @@ function ScanMatchPreview({
             label={candidate.label}
             iconName="eye"
             capability={capability}
-            ariaLabel={`Open ${kindLabel(candidate)} context ${candidate.label}`}
+            ariaLabel={fill(t('shell.scanner.openContext'), {
+              kind: resolvedKindLabel,
+              label: candidate.label,
+            })}
             onClick={(event) => {
               event.stopPropagation();
               onOpenCandidate?.(match);
@@ -360,12 +374,12 @@ function ScanMatchPreview({
         ) : (
           <strong>{candidate.label}</strong>
         )}
-        <Chip size="xs" kind={candidate.statusTone ?? 'info'} label={kindLabel(candidate)} />
+        <Chip size="xs" kind={candidate.statusTone ?? 'info'} label={resolvedKindLabel} />
         {candidate.statusLabel ? <Chip size="xs" kind={candidate.statusTone ?? 'neutral'} label={candidate.statusLabel} /> : null}
       </div>
       {candidate.description ? <div className="state__hint">{candidate.description}</div> : null}
       <div className="mono" style={{ fontSize: 11 }}>
-        {candidate.actionDescription ?? candidate.actionLabel} · {match.matchedBarcode}
+        {candidate.actionDescription ?? candidate.actionLabel} · <bdi>{match.matchedBarcode}</bdi>
       </div>
       {candidate.disabled && candidate.disabledReason ? (
         <div className="state__hint">{candidate.disabledReason}</div>
