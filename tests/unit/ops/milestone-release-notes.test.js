@@ -50,7 +50,7 @@ function fixture({
     if (args[3] === 'graphql') {
       expect(args.slice(4, 9)).toEqual(['-f', 'owner=example', '-f', 'name=project', '-f']);
       const query = args[9];
-      expect(query).toContain('associatedPullRequests(first: 5)');
+      expect(query).toContain('associatedPullRequests(first: 20)');
       expect(query).toContain('author { __typename login }');
       const associations = Object.fromEntries(
         [...query.matchAll(/(c\d+): object\(oid: "([a-f0-9]{40})"\)/g)].map(([, alias, oid]) =>
@@ -151,13 +151,38 @@ test.each([
 });
 
 test.each([
+  [
+    'Changelog:\nFieldOps: keep amounts left-to-right in Arabic layouts.',
+    'FieldOps&#58; keep amounts left-to-right in Arabic layouts.',
+  ],
+  [
+    'Changelog:\n- FieldOps: reload the latest saved incident in the incident sheet.',
+    'FieldOps&#58; reload the latest saved incident in the incident sheet.',
+  ],
+  [
+    '## Changelog\n\nConsole V2: show shipment status details.',
+    'Console V2&#58; show shipment status details.',
+  ],
+  [
+    'Changelog:\nSee https://example.invalid/guide for release details.',
+    'See https&#58;//example.invalid/guide for release details.',
+  ],
+])('preserves multi-line colon-containing changelog %j', (body, rendered) => {
+  const notes = createNotes(env, fixture({ pulls: [pull(29, '', { body })] }));
+  expect(notes).toContain(`- ${rendered} ([#29](${base}/pull/29))`);
+});
+
+test.each([
   'Search: metadata marker',
   '**Risks:** metadata marker',
   'Follow-up / QA: metadata marker',
   '### Evidence\nmetadata marker',
   'Evidence\n========\nmetadata marker',
   'Closes #18',
+  'Closes: #18',
   'Refs example/project#18',
+  'Co-authored-by: Synthetic Bot',
+  '---',
 ])('stops an empty changelog at the next section %j', next => {
   const body = `Changelog: <!-- write one user-facing line -->\n\n${next}\nKeep out of the release.`;
   const notes = createNotes(env, fixture({ pulls: [pull(29, '', { body })] }));

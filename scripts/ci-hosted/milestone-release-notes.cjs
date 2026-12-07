@@ -7,6 +7,9 @@ const commit = /^[a-f0-9]{40}$/;
 const repository = /^[a-z\d-]+\/(?!\.{1,2}$)[\w.-]+$/i;
 const headings = ['Added', 'Fixed', 'Breaking & Upgrade Notes', 'Security'];
 const pullRequestBatchSize = 25;
+const metadataField = /^(?:\*\*|__|[*_])?(?:what|why|tests?|testing|changelog|search(?:\s+summary)?|risks?|follow[- ]up(?:\s*\/\s*qa)?|evidence|verification|changed\s+assertions|assertions\s+changed|critical[- ]paths?(?:\s+note)?|no\s+issue|refs?|references?|links?|notes?|rollout|rollback|classification|summary|scope|context|co-authored-by|signed-off-by)(?:\*\*|__|[*_])?[ \t]*:(?:[ \t*_\r]|$)/i;
+const closingBoundary = /^(?:\*\*|__|[*_])?(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)(?:\*\*|__|[*_])?(?::(?:\*\*|__|[*_])?[ \t]*|[ \t]+)(?:[\w.-]+\/[\w.-]+)?#\d+/i;
+const thematicBreak = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 
 function requireValue(condition, message) {
   if (!condition) throw new Error(message);
@@ -35,6 +38,16 @@ function pullRequestProse(body) {
   return body.replace(/<!--[\s\S]*?(?:-->|(?![\s\S]))|^ {0,3}((`|~)\2{2,})[^\r\n]*(?:\r?\n|$)[\s\S]*?(?:^ {0,3}\1\2*[ \t]*\r?$|(?![\s\S]))/gm, '');
 }
 
+function isChangelogBoundary(nextLine, underline) {
+  if (!nextLine) return false;
+  if (thematicBreak.test(nextLine)) return true;
+  if (/^[-*+][ \t]+/.test(nextLine)) return false;
+  return /^#{1,6}(?:[ \t]|$)/.test(nextLine) ||
+    metadataField.test(nextLine) ||
+    closingBoundary.test(nextLine) ||
+    /^[ \t]{0,3}(?:=+|-+)[ \t]*$/.test(underline ?? '');
+}
+
 function changelog(prose) {
   const field = prose.match(/^[ \t]*(?:#{1,6}[ \t]+Changelog(?:[ \t]*:)?(?:[ \t]+#+)?[ \t]*\r?$|(?:#{1,6}[ \t]+)?(?:\*\*|__)?Changelog(?:\*\*|__)?[ \t]*:(?:\*\*|__)?[ \t]*([^\r\n]*))/im);
   if (!field) return '';
@@ -42,9 +55,7 @@ function changelog(prose) {
   let value = field[1]?.trim();
   if (!value) {
     const [nextLine, underline] = prose.slice(field.index + field[0].length).trimStart().split(/\r?\n/, 2);
-    const boundary = nextLine.replace(/^[-*+]\s+/, '').replace(/^[*_]+/, '');
-    if (/^(?:#|[A-Za-z][A-Za-z0-9 _/-]*\**:|(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)\s+(?:[\w.-]+\/[\w.-]+)?#\d+)/i.test(boundary) ||
-        /^[ \t]{0,3}(?:=+|-+)[ \t]*$/.test(underline ?? '')) return '';
+    if (isChangelogBoundary(nextLine, underline)) return '';
     value = nextLine;
   }
   const line = plainText(value.replace(/^[-*+]\s+/, ''));
@@ -162,7 +173,7 @@ function readReleasePulls(repo, commits, query) {
       c${index}: object(oid: "${oid}") {
         ... on Commit {
           oid
-          associatedPullRequests(first: 5) {
+          associatedPullRequests(first: 20) {
             totalCount pageInfo { hasNextPage }
             nodes {
               number merged title body author { __typename login } mergeCommit { oid }
