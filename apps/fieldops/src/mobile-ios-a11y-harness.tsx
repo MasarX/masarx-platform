@@ -12,7 +12,11 @@ import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { StatusText } from "./mobile-status-announcement";
-import { MobileV2CodLedgerScreen } from "./mobile-v2-cod-ledger-screen";
+import {
+  MobileV2CodLedgerScreen,
+  projectMobileV2CodLedgerTotals,
+  type MobileV2CodLedgerStop,
+} from "./mobile-v2-cod-ledger-screen";
 import {
   MOBILE_V2_DEFAULT_DISPLAY_PREFS,
   type MobileV2DisplayPrefs,
@@ -58,6 +62,10 @@ const HARNESS_INITIAL_PREFS: MobileV2DisplayPrefs = Object.freeze({
   direction: "ltr",
 });
 
+// Build-time refusal for EAS_BUILD and FIELDOPS_BUILD_PROFILE is enforced in
+// apps/fieldops/app.config.ts because Expo only inlines EXPO_PUBLIC_* variables
+// into Hermes client bundles. The runtime check below is defense in depth for
+// Node/Jest and local environments.
 export function isFieldOpsIosA11yHarnessEnabled(): boolean {
   if (Platform.OS !== "ios") return false;
   if (process.env.EAS_BUILD === "true" || Boolean(process.env.FIELDOPS_BUILD_PROFILE?.trim())) {
@@ -73,20 +81,18 @@ function useRecordedIosAnnouncements(): ReadonlyArray<string> {
     const target = AccessibilityInfo as {
       announceForAccessibility?: (announcement: string) => void;
     };
-    const original = target.announceForAccessibility?.bind(AccessibilityInfo);
+    const original = target.announceForAccessibility;
     const intercepted = (message: string) => {
       if (typeof message === "string" && message.length > 0) {
         setAnnouncements((previous) => [...previous, message]);
       }
       if (typeof original === "function") {
-        original(message);
+        original.call(AccessibilityInfo, message);
       }
     };
     target.announceForAccessibility = intercepted;
     return () => {
-      if (typeof original === "function") {
-        target.announceForAccessibility = original;
-      }
+      target.announceForAccessibility = original;
     };
   }, []);
 
@@ -176,7 +182,11 @@ export function MobileIosA11yHarness(): React.ReactElement {
             />
           </View>
         );
-      case "cod_ledger":
+      case "cod_ledger": {
+        const codStops: ReadonlyArray<MobileV2CodLedgerStop> = [
+          { id: "stop-sar", seq: 1, customer: strings.pod.theRecipient, amount: 150, currency: "SAR", state: "paid" },
+          { id: "stop-aed", seq: 2, customer: strings.pod.theRecipient, amount: 100, currency: "AED", state: "pending" },
+        ];
         return (
           <MobileV2CodLedgerScreen
             theme={HARNESS_THEME}
@@ -185,13 +195,12 @@ export function MobileIosA11yHarness(): React.ReactElement {
             collected={150}
             expected={250}
             currency="SAR"
-            stops={[
-              { id: "stop-sar", seq: 1, customer: strings.pod.theRecipient, amount: 150, currency: "SAR", state: "paid" },
-              { id: "stop-aed", seq: 2, customer: strings.pod.theRecipient, amount: 100, currency: "AED", state: "pending" },
-            ]}
+            codTotals={projectMobileV2CodLedgerTotals(codStops, "SAR")}
+            stops={codStops}
             onHandOver={NOOP}
           />
         );
+      }
       case "more_device_refusal":
         return (
           <MobileV2MoreScreen

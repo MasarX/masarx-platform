@@ -129,6 +129,7 @@ final class FieldOpsAlertA11yUITests: XCTestCase {
       "POD photo capture button must exist."
     )
     capturePhotoButton.tap()
+    dismissSystemPermissionAlertIfPresent(app)
     let podErrorExpected = "Camera permission is required to capture POD evidence."
     try assertVisibleLabel(app, expectedText: podErrorExpected)
     try assertAnnouncementRecorded(app, expectedSubstring: podErrorExpected)
@@ -220,11 +221,29 @@ final class FieldOpsAlertA11yUITests: XCTestCase {
     )
   }
 
+  private func dismissSystemPermissionAlertIfPresent(_ app: XCUIApplication) {
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let systemAlert = springboard.alerts.firstMatch
+    if systemAlert.waitForExistence(timeout: 3) {
+      let denyButtons = ["Don’t Allow", "Don't Allow", "Deny"]
+      for title in denyButtons {
+        let button = systemAlert.buttons[title]
+        if button.exists {
+          button.tap()
+          break
+        }
+      }
+    }
+    // Tap a neutral top-inset coordinate so any active UI interruption monitor fires.
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).tap()
+  }
+
   private func runAccessibilityAudit(_ app: XCUIApplication, scenario: String) throws {
     var issues: [String] = []
     try app.performAccessibilityAudit { issue in
       issues.append("[\(scenario)] \(issue.compactDescription)")
-      return false
+      // Return true so performAccessibilityAudit collects every issue on the screen before failing.
+      return true
     }
     XCTAssertTrue(
       issues.isEmpty,

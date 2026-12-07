@@ -280,6 +280,7 @@
       "tests/e2e/fieldops-e2e-detox/hosted-jest-environment.cjs",
       "tests/e2e/fieldops-e2e-detox/jest.detox.config.js",
       "tests/e2e/fieldops-e2e-detox/run-hosted-detox.sh",
+      "tests/e2e/fieldops-ios-a11y/FieldOpsIosA11yObserver.m",
       "tests/e2e/fieldops-mobile/playwright.config.ts",
       "tests/ui/setup.ts",
       "tests/unit/ops/edge-frozen-lock.test.js",

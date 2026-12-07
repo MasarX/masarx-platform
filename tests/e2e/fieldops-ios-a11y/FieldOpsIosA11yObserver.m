@@ -30,7 +30,7 @@ static void FieldOpsObservedAnnounceForAccessibility(id self, SEL _cmd, NSString
     [[NSNotificationCenter defaultCenter]
         addObserverForName:UIApplicationDidFinishLaunchingNotification
                     object:nil
-                     queue:[NSOperationQueue mainQueue]
+                     queue:nil
                 usingBlock:^(__unused NSNotification *note) {
                   [self installObserver];
                 }];

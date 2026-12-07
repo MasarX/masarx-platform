@@ -60,11 +60,12 @@ unless app_target.source_build_phase.files_references.include?(observer_ref)
   app_target.source_build_phase.add_file_reference(observer_ref)
 end
 
-# 2. Ensure Release simulator builds allow unsigned testing with embedded bundle.
+# 2. Ensure Release simulator builds use ad-hoc signing (no Apple Developer certificate required).
 app_target.build_configurations.each do |config|
-  config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
+  config.build_settings['CODE_SIGNING_ALLOWED'] = 'YES'
   config.build_settings['CODE_SIGNING_REQUIRED'] = 'NO'
-  config.build_settings['CODE_SIGN_IDENTITY'] = ''
+  config.build_settings['CODE_SIGN_IDENTITY'] = '-'
+  config.build_settings['DEVELOPMENT_TEAM'] = ''
   config.build_settings['PRODUCT_BUNDLE_IDENTIFIER'] = bundle_id
 end
 
@@ -91,9 +92,10 @@ test_target.build_configurations.each do |config|
   config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = options[:min_ios]
   config.build_settings['TEST_TARGET_NAME'] = app_name
   config.build_settings['PRODUCT_BUNDLE_IDENTIFIER'] = "#{bundle_id}.uitests"
-  config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
+  config.build_settings['CODE_SIGNING_ALLOWED'] = 'YES'
   config.build_settings['CODE_SIGNING_REQUIRED'] = 'NO'
-  config.build_settings['CODE_SIGN_IDENTITY'] = ''
+  config.build_settings['CODE_SIGN_IDENTITY'] = '-'
+  config.build_settings['DEVELOPMENT_TEAM'] = ''
   config.build_settings['TARGETED_DEVICE_FAMILY'] = '1,2'
 end
 

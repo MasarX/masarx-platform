@@ -12,6 +12,76 @@ read_config() {
   node -e "const cfg = require(process.argv[1]); const value = cfg[process.argv[2]]; if (!value) process.exit(1); process.stdout.write(String(value));" "$CONFIG_PATH" "$1"
 }
 
+resolve_xcodeproj_ruby() {
+  local candidate_rubies=()
+  local candidate_gem_paths=()
+  local pod_bin=""
+  local pod_shebang=""
+  local pod_real=""
+  local pod_libexec=""
+  local brew_cocoapods=""
+  local brew_ruby=""
+
+  if command -v ruby >/dev/null 2>&1; then
+    candidate_rubies+=("$(command -v ruby)")
+  fi
+  if command -v brew >/dev/null 2>&1; then
+    brew_ruby="$(brew --prefix ruby 2>/dev/null || true)"
+    if [[ -n "$brew_ruby" && -x "$brew_ruby/bin/ruby" ]]; then
+      candidate_rubies+=("$brew_ruby/bin/ruby")
+    fi
+    brew_cocoapods="$(brew --prefix cocoapods 2>/dev/null || true)"
+    if [[ -n "$brew_cocoapods" && -d "$brew_cocoapods/libexec" ]]; then
+      candidate_gem_paths+=("$brew_cocoapods/libexec")
+    fi
+  fi
+  if command -v pod >/dev/null 2>&1; then
+    pod_bin="$(command -v pod)"
+    pod_shebang="$(head -n 1 "$pod_bin" | sed -n 's/^#![[:space:]]*//p')"
+    if [[ "$pod_shebang" == *"/env "* ]]; then
+      pod_shebang="$(command -v "${pod_shebang##* }" 2>/dev/null || true)"
+    else
+      pod_shebang="${pod_shebang%% *}"
+    fi
+    if [[ -n "$pod_shebang" && -x "$pod_shebang" && "$(basename "$pod_shebang")" == ruby* ]]; then
+      candidate_rubies+=("$pod_shebang")
+    fi
+    pod_real="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$pod_bin" 2>/dev/null || true)"
+    if [[ -n "$pod_real" ]]; then
+      pod_libexec="$(cd "$(dirname "$pod_real")/.." && pwd)/libexec"
+      if [[ -d "$pod_libexec" ]]; then
+        candidate_gem_paths+=("$pod_libexec")
+      fi
+    fi
+  fi
+
+  local ruby_bin=""
+  local gem_dir=""
+  local combined_gem_path=""
+  if [[ ${#candidate_rubies[@]} -gt 0 ]]; then
+    for ruby_bin in "${candidate_rubies[@]}"; do
+      if "$ruby_bin" -e "require 'xcodeproj'" >/dev/null 2>&1; then
+        XCODEPROJ_RUBY="$ruby_bin"
+        XCODEPROJ_GEM_PATH="${GEM_PATH:-}"
+        return 0
+      fi
+      if [[ ${#candidate_gem_paths[@]} -gt 0 ]]; then
+        for gem_dir in "${candidate_gem_paths[@]}"; do
+          combined_gem_path="${gem_dir}${GEM_PATH:+:${GEM_PATH}}"
+          if GEM_PATH="$combined_gem_path" "$ruby_bin" -e "require 'xcodeproj'" >/dev/null 2>&1; then
+            XCODEPROJ_RUBY="$ruby_bin"
+            XCODEPROJ_GEM_PATH="$combined_gem_path"
+            return 0
+          fi
+        done
+      fi
+    done
+  fi
+
+  echo "::error::Unable to locate a Ruby interpreter with the 'xcodeproj' gem installed (checked PATH ruby, Homebrew ruby, and CocoaPods libexec)." >&2
+  return 1
+}
+
 case "${1:-}" in
   install)
     cd "$ROOT_DIR"
@@ -59,13 +129,26 @@ export NEXT_PUBLIC_SUPABASE_ANON_KEY="${SYNTHETIC_KEY}"
 export EXPO_PUBLIC_SUPABASE_ANON_KEY="${SYNTHETIC_KEY}"
 EOF
 
-    ruby "$ROOT_DIR/scripts/ops/mobile/configure-fieldops-ios-xcuitest.rb" \
-      --ios-dir "$APP_DIR/ios" \
-      --swift-test "$SWIFT_TEST" \
-      --objc-observer "$OBJC_OBSERVER" \
-      --bundle-id "$BUNDLE_ID" \
-      --target-name "$TEST_TARGET" \
-      --min-ios "$MIN_IOS"
+    XCODEPROJ_RUBY=""
+    XCODEPROJ_GEM_PATH=""
+    resolve_xcodeproj_ruby
+    if [[ -n "$XCODEPROJ_GEM_PATH" ]]; then
+      GEM_PATH="$XCODEPROJ_GEM_PATH" "$XCODEPROJ_RUBY" "$ROOT_DIR/scripts/ops/mobile/configure-fieldops-ios-xcuitest.rb" \
+        --ios-dir "$APP_DIR/ios" \
+        --swift-test "$SWIFT_TEST" \
+        --objc-observer "$OBJC_OBSERVER" \
+        --bundle-id "$BUNDLE_ID" \
+        --target-name "$TEST_TARGET" \
+        --min-ios "$MIN_IOS"
+    else
+      "$XCODEPROJ_RUBY" "$ROOT_DIR/scripts/ops/mobile/configure-fieldops-ios-xcuitest.rb" \
+        --ios-dir "$APP_DIR/ios" \
+        --swift-test "$SWIFT_TEST" \
+        --objc-observer "$OBJC_OBSERVER" \
+        --bundle-id "$BUNDLE_ID" \
+        --target-name "$TEST_TARGET" \
+        --min-ios "$MIN_IOS"
+    fi
 
     cd "$APP_DIR/ios"
     LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 pod install --ansi
@@ -116,7 +199,6 @@ PY
     echo "Selected iOS Simulator UDID: $SIM_UDID (scheme: $SCHEME, target: $TEST_TARGET)"
     xcrun simctl boot "$SIM_UDID" 2>/dev/null || true
     xcrun simctl bootstatus "$SIM_UDID" -b
-    xcrun simctl privacy "$SIM_UDID" revoke camera "$BUNDLE_ID" 2>/dev/null || true
 
     DERIVED_DATA="${RUNNER_TEMP:-/tmp}/fieldops-ios-a11y-derived"
     RESULT_BUNDLE="$REPORT_DIR/FieldOpsIosA11y.xcresult"
@@ -130,7 +212,46 @@ PY
     export "${HARNESS_FLAG}=1"
 
     set +e
-    xcodebuild test \
+    xcodebuild build-for-testing \
+      -workspace "$WORKSPACE" \
+      -scheme "$SCHEME" \
+      -configuration Release \
+      -destination "platform=iOS Simulator,id=$SIM_UDID" \
+      -derivedDataPath "$DERIVED_DATA" \
+      CODE_SIGNING_ALLOWED=YES \
+      CODE_SIGNING_REQUIRED=NO \
+      CODE_SIGN_IDENTITY="-" \
+      DEVELOPMENT_TEAM="" \
+      2>&1 | tee "$REPORT_DIR/xcodebuild.log"
+    BUILD_STATUS=${PIPESTATUS[0]}
+    set -e
+
+    if [[ "$BUILD_STATUS" -ne 0 ]]; then
+      cat > "$REPORT_DIR/summary.txt" <<EOF
+scheme=${SCHEME}
+test_target=${TEST_TARGET}
+simulator_udid=${SIM_UDID}
+xcodebuild_status=${BUILD_STATUS}
+native_announcement_count=0
+EOF
+      cat "$REPORT_DIR/summary.txt"
+      echo "::error::FieldOps iOS Simulator build-for-testing failed (exit ${BUILD_STATUS})." >&2
+      exit "$BUILD_STATUS"
+    fi
+
+    APP_BUNDLE="$(find "$DERIVED_DATA/Build/Products/Release-iphonesimulator" -maxdepth 1 -name '*.app' -type d | head -n 1)"
+    if [[ -z "$APP_BUNDLE" ]]; then
+      echo '::error::Built iOS Simulator .app bundle not found under Release-iphonesimulator.' >&2
+      exit 1
+    fi
+
+    # Install the built simulator app before revoking camera access so TCC records
+    # an explicit denial for the app bundle ID prior to test launch.
+    xcrun simctl install "$SIM_UDID" "$APP_BUNDLE"
+    xcrun simctl privacy "$SIM_UDID" revoke camera "$BUNDLE_ID"
+
+    set +e
+    xcodebuild test-without-building \
       -workspace "$WORKSPACE" \
       -scheme "$SCHEME" \
       -configuration Release \
@@ -138,10 +259,11 @@ PY
       -derivedDataPath "$DERIVED_DATA" \
       -resultBundlePath "$RESULT_BUNDLE" \
       -only-testing:"${TEST_TARGET}/FieldOpsAlertA11yUITests" \
-      CODE_SIGNING_ALLOWED=NO \
+      CODE_SIGNING_ALLOWED=YES \
       CODE_SIGNING_REQUIRED=NO \
-      CODE_SIGN_IDENTITY="" \
-      2>&1 | tee "$REPORT_DIR/xcodebuild.log"
+      CODE_SIGN_IDENTITY="-" \
+      DEVELOPMENT_TEAM="" \
+      2>&1 | tee -a "$REPORT_DIR/xcodebuild.log"
     XCODEBUILD_STATUS=${PIPESTATUS[0]}
     set -e
 

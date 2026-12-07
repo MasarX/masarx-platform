@@ -17,6 +17,7 @@ const swiftTest = read('tests/e2e/fieldops-ios-a11y/FieldOpsAlertA11yUITests.swi
 const objcObserver = read('tests/e2e/fieldops-ios-a11y/FieldOpsIosA11yObserver.m');
 const harnessSource = read('apps/fieldops/src/mobile-ios-a11y-harness.tsx');
 const entrySource = read('apps/fieldops/index.ts');
+const appConfigSource = read('apps/fieldops/app.config.ts');
 
 describe('FieldOps iOS Simulator accessibility audit workflow (#1277)', () => {
   test('enforces least-privilege permissions, SHA-pinned actions, script-disabled installs and zero expression injection', () => {
@@ -87,34 +88,53 @@ describe('FieldOps iOS Simulator accessibility audit workflow (#1277)', () => {
     ]);
   });
 
-  test('builds unsigned iOS Simulator artifacts and verifies native RCTAccessibilityManager announcements', () => {
+  test('builds ad-hoc signed iOS Simulator artifacts, revokes camera after install, and verifies native RCTAccessibilityManager announcements', () => {
     expect(ciScript).toContain('npm ci --ignore-scripts --no-audit --no-fund');
-    expect(ciScript).toContain('CODE_SIGNING_ALLOWED=NO');
+    expect(ciScript).toContain('resolve_xcodeproj_ruby');
+    expect(ciScript).toContain('CODE_SIGNING_ALLOWED=YES');
     expect(ciScript).toContain('CODE_SIGNING_REQUIRED=NO');
-    expect(ciScript).toContain('CODE_SIGN_IDENTITY=""');
+    expect(ciScript).toContain('CODE_SIGN_IDENTITY="-"');
+    expect(ciScript).toContain('DEVELOPMENT_TEAM=""');
+    expect(ciScript).toContain('xcodebuild build-for-testing');
+    expect(ciScript).toContain('xcrun simctl install "$SIM_UDID" "$APP_BUNDLE"');
     expect(ciScript).toContain('xcrun simctl privacy "$SIM_UDID" revoke camera "$BUNDLE_ID"');
-    expect(ciScript).toContain('xcodebuild test');
+    expect(ciScript).not.toMatch(/simctl privacy.*\|\|\s*true/);
+    expect(ciScript).toContain('xcodebuild test-without-building');
     expect(ciScript).toContain('configure-fieldops-ios-xcuitest.rb');
     expect(ciScript).toContain('pod install');
 
-    expect(rubyScript).toContain("config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'");
+    const installIdx = ciScript.indexOf('xcrun simctl install "$SIM_UDID" "$APP_BUNDLE"');
+    const revokeIdx = ciScript.indexOf('xcrun simctl privacy "$SIM_UDID" revoke camera "$BUNDLE_ID"');
+    const testIdx = ciScript.indexOf('xcodebuild test-without-building');
+    expect(installIdx).toBeGreaterThan(-1);
+    expect(revokeIdx).toBeGreaterThan(installIdx);
+    expect(testIdx).toBeGreaterThan(revokeIdx);
+
+    expect(rubyScript).toContain("config.build_settings['CODE_SIGNING_ALLOWED'] = 'YES'");
+    expect(rubyScript).toContain("config.build_settings['CODE_SIGNING_REQUIRED'] = 'NO'");
+    expect(rubyScript).toContain("config.build_settings['CODE_SIGN_IDENTITY'] = '-'");
+    expect(rubyScript).toContain("config.build_settings['DEVELOPMENT_TEAM'] = ''");
     expect(rubyScript).toContain("config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = options[:min_ios]");
     expect(rubyScript).toContain("config.build_settings['TEST_TARGET_NAME'] = app_name");
     expect(rubyScript).toContain(':ui_test_bundle');
 
     expect(objcObserver).toContain('objc_getClass("RCTAccessibilityManager")');
     expect(objcObserver).toContain('sel_registerName("announceForAccessibility:")');
+    expect(objcObserver).toContain('queue:nil');
     expect(objcObserver).toContain(config.native_announcement_marker);
   });
 
-  test('XCUITest suite invokes performAccessibilityAudit() and covers every #1277 alert scenario', () => {
+  test('XCUITest suite invokes performAccessibilityAudit() collecting all issues and covers every #1277 alert scenario', () => {
     expect(swiftTest).toContain('@available(iOS 17.0, *)');
     expect(swiftTest).toContain('try app.performAccessibilityAudit');
+    expect(swiftTest).toMatch(/performAccessibilityAudit[\s\S]*return true/);
+    expect(swiftTest).toContain('com.apple.springboard');
     expect(config.covered_alert_scenarios).toHaveLength(10);
     for (const scenario of config.covered_alert_scenarios) {
       expect(swiftTest).toContain(`"${scenario}"`);
       expect(harnessSource).toContain(`"${scenario}"`);
     }
+    expect(harnessSource).toContain('projectMobileV2CodLedgerTotals');
     expect(swiftTest).toContain('fieldops-ios-a11y-composer-error');
     expect(swiftTest).toContain('fieldops-ios-a11y-route-load-error');
     expect(swiftTest).toContain('mobile-v2-cod-ledger-mixed-currency-notice');
@@ -125,6 +145,8 @@ describe('FieldOps iOS Simulator accessibility audit workflow (#1277)', () => {
   });
 
   test('keeps the iOS accessibility harness strictly CI-only and unreachable in EAS or profile builds', () => {
+    expect(appConfigSource).toContain(config.harness_env_flag);
+    expect(appConfigSource).toContain('cannot be used with EAS_BUILD or FIELDOPS_BUILD_PROFILE');
     expect(entrySource).toContain('isFieldOpsIosA11yHarnessEnabled');
     expect(harnessSource).toContain('Platform.OS !== "ios"');
     expect(harnessSource).toContain('process.env.EAS_BUILD === "true"');
