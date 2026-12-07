@@ -12,6 +12,8 @@ import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 import {
   AR_STRINGS,
   EN_STRINGS,
+  formatFieldOpsTemplate,
+  isolateFieldOpsValue,
   resolveDirectionForLocale,
   resolveLocaleCode,
 } from "../../../apps/fieldops/src/i18n";
@@ -23,7 +25,6 @@ import {
   formatMobileV2Amount,
   formatMobileV2CurrencyCompact,
   formatMobileV2Number,
-  isolateFieldOpsValue,
 } from "../../../apps/fieldops/src/mobile-v2-ops-helpers";
 import {
   MobileV2ReturnsScreen,
@@ -226,18 +227,32 @@ describe("MobileV2ReturnsScreen localization (#302, #1112)", () => {
       expect(joined).toContain(copy.openCashDropA11y);
       expect(joined).toContain(expectedCodDigits);
       expect(joined).toContain(
-        isolateFieldOpsValue(formatMobileV2CurrencyCompact(1250, "AED", { locale })),
+        formatFieldOpsTemplate(
+          copy.cashDropCta,
+          { amount: formatMobileV2CurrencyCompact(1250, "AED", { locale }) },
+          locale,
+        ),
       );
       expect(joined).toContain(
-        copy.failedDeliveryHeading.replace("{count}", formatMobileV2Number(2, locale)),
+        formatFieldOpsTemplate(
+          copy.failedDeliveryHeading,
+          { count: formatMobileV2Number(2, locale) },
+          locale,
+        ),
       );
       expect(joined).toContain(
-        copy.returnedHeading.replace("{count}", formatMobileV2Number(1, locale)),
+        formatFieldOpsTemplate(
+          copy.returnedHeading,
+          { count: formatMobileV2Number(1, locale) },
+          locale,
+        ),
       );
       expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
 
       if (assertNoLatin) {
         expect(untranslatedLatin()).toEqual([]);
+      } else {
+        expect(joined).not.toMatch(/[\u2068\u2069]/);
       }
       if (assertLatinDigits) {
         expect(joined).not.toMatch(/[٠-٩]/);
@@ -271,7 +286,7 @@ describe("MobileV2ReturnsScreen localization (#302, #1112)", () => {
     }
   });
 
-  test("isolates Latin identifiers and SAR amounts with bidi markers in Arabic", () => {
+  test("isolates Latin identifiers and SAR amounts with bidi markers only in Arabic", () => {
     renderIn(
       "ar-SA",
       React.createElement(MobileV2ReturnsScreen, {
@@ -292,13 +307,41 @@ describe("MobileV2ReturnsScreen localization (#302, #1112)", () => {
       }),
     );
 
-    const text = document.body.textContent ?? "";
-    expect(text).toContain("\u2068RTO-9988\u2069");
-    expect(text).toContain("\u2068DEC-1122\u2069");
-    expect(text).toContain("\u2068STP-5566\u2069");
-    expect(text).toContain(
-      isolateFieldOpsValue(formatMobileV2CurrencyCompact(450, "SAR", { locale: "ar-SA" })),
+    const arText = document.body.textContent ?? "";
+    expect(arText).toContain("\u2068RTO-9988\u2069");
+    expect(arText).toContain("\u2068DEC-1122\u2069");
+    expect(arText).toContain("\u2068STP-5566\u2069");
+    expect(arText).toContain(
+      isolateFieldOpsValue(formatMobileV2CurrencyCompact(450, "SAR", { locale: "ar-SA" }), "ar-SA"),
     );
+
+    cleanup();
+
+    renderIn(
+      "en-SA",
+      React.createElement(MobileV2ReturnsScreen, {
+        theme,
+        locale: "en-SA",
+        failed: [],
+        returned: [{ id: "RTO-9988", stopId: "STP-55667788", customer: "Khalid", parcels: 1 }],
+        latestReturn: {
+          decisionLogId: "DEC-11223344",
+          stopId: "STP-55667788",
+          returnedId: "RTO-9988",
+          customer: "Khalid",
+          parcels: 1,
+        },
+        codCollected: 450,
+        currency: "SAR",
+        onMarkReturned: jest.fn(),
+      }),
+    );
+
+    const enText = document.body.textContent ?? "";
+    expect(enText).toContain("RTO-9988 · 1 parcel");
+    expect(enText).toContain("Decision DEC-1122 · stop STP-5566");
+    expect(enText).toContain("Cash drop · 450 SAR");
+    expect(enText).not.toMatch(/[\u2068\u2069]/);
   });
 });
 
@@ -355,11 +398,13 @@ describe("MobileV2ReturnSheet localization (#302, #1112)", () => {
 
       if (assertNoLatin) {
         expect(untranslatedLatin()).toEqual([]);
+      } else {
+        expect(joined).not.toMatch(/[\u2068\u2069]/);
       }
     },
   );
 
-  test("renders captured photo copy and isolates Latin orderRef with bidi markers in Arabic", () => {
+  test("renders captured photo copy and isolates Latin orderRef with bidi markers only in Arabic", () => {
     renderIn(
       "ar-SA",
       React.createElement(MobileV2ReturnSheet, {
@@ -379,10 +424,35 @@ describe("MobileV2ReturnSheet localization (#302, #1112)", () => {
       }),
     );
 
-    const joined = collectVisibleAndAccessibleText().join(" ");
-    expect(joined).toContain("\u2068ORD-4021\u2069");
-    expect(joined).toContain(AR_STRINGS.fxControls.photoCaptured);
-    expect(joined).toContain(AR_STRINGS.fxControls.photoRetake);
+    const arJoined = collectVisibleAndAccessibleText().join(" ");
+    expect(arJoined).toContain("\u2068ORD-4021\u2069");
+    expect(arJoined).toContain(AR_STRINGS.fxControls.photoCaptured);
+    expect(arJoined).toContain(AR_STRINGS.fxControls.photoRetake);
+
+    cleanup();
+
+    renderIn(
+      "en-SA",
+      React.createElement(MobileV2ReturnSheet, {
+        theme,
+        locale: "en-SA",
+        visible: true,
+        onClose: jest.fn(),
+        orderRef: "ORD-4021",
+        returnTypes: enTypes,
+        selectedTypeId: "damaged",
+        photoCaptured: true,
+        note: "",
+        onSelectType: jest.fn(),
+        onTogglePhoto: jest.fn(),
+        onNoteChange: jest.fn(),
+        onConfirm: jest.fn(),
+      }),
+    );
+
+    const enJoined = collectVisibleAndAccessibleText().join(" ");
+    expect(enJoined).toContain("ORD-4021 · Pick up reverse parcel · back to shelf");
+    expect(enJoined).not.toMatch(/[\u2068\u2069]/);
   });
 });
 
@@ -429,18 +499,21 @@ describe("MobileV2CashDropSheet localization (#302, #1112)", () => {
       expect(joined).toContain(expectedDigits);
       expect(joined).toContain(varianceDigits);
       expect(joined).toContain(
-        copy.overByHint.replace("{amount}", isolateFieldOpsValue(formatMobileV2Amount(50, locale))),
+        formatFieldOpsTemplate(copy.overByHint, { amount: formatMobileV2Amount(50, locale) }, locale),
       );
       expect(joined).toContain(
-        copy.surplusBanner.replace(
-          "{amount}",
-          isolateFieldOpsValue(formatMobileV2CurrencyCompact(50, "AED", { locale })),
+        formatFieldOpsTemplate(
+          copy.surplusBanner,
+          { amount: formatMobileV2CurrencyCompact(50, "AED", { locale }) },
+          locale,
         ),
       );
       expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
 
       if (assertNoLatin) {
         expect(untranslatedLatin()).toEqual([]);
+      } else {
+        expect(joined).not.toMatch(/[\u2068\u2069]/);
       }
       if (assertLatinDigits) {
         expect(joined).not.toMatch(/[٠-٩]/);
@@ -507,16 +580,19 @@ describe("MobileV2CashDropSheet localization (#302, #1112)", () => {
 
     const shortageJoined = collectVisibleAndAccessibleText().join(" ");
     expect(shortageJoined).toContain(
-      copy.shortByHint.replace("{amount}", isolateFieldOpsValue(formatMobileV2Amount(150, locale))),
+      formatFieldOpsTemplate(copy.shortByHint, { amount: formatMobileV2Amount(150, locale) }, locale),
     );
     expect(shortageJoined).toContain(
-      copy.shortageBanner.replace(
-        "{amount}",
-        isolateFieldOpsValue(formatMobileV2CurrencyCompact(150, "AED", { locale })),
+      formatFieldOpsTemplate(
+        copy.shortageBanner,
+        { amount: formatMobileV2CurrencyCompact(150, "AED", { locale }) },
+        locale,
       ),
     );
     if (assertNoLatin) {
       expect(untranslatedLatin()).toEqual([]);
+    } else {
+      expect(shortageJoined).not.toMatch(/[\u2068\u2069]/);
     }
   });
 });

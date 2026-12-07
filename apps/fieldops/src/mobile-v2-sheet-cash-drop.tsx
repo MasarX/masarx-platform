@@ -10,7 +10,12 @@ import * as React from "react";
 import { Text as NativeText, TextInput, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
 import {
   FxButton,
   FxCard,
@@ -25,7 +30,6 @@ import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
 import {
   formatMobileV2Amount,
   formatMobileV2CurrencyCompact,
-  isolateFieldOpsValue,
   resolveMobileV2CurrencySymbol,
 } from "./mobile-v2-ops-helpers";
 import {
@@ -98,21 +102,21 @@ export function MobileV2CashDropSheet(
     cashierId: props.cashierId,
   });
 
-  const expectedAmountLabel = isolateFieldOpsValue(
-    formatMobileV2CurrencyCompact(props.expectedSar, currency, { locale: displayLocale }),
-  );
-  const varianceAmountLabel = isolateFieldOpsValue(
-    formatMobileV2Amount(Math.abs(variance), displayLocale),
-  );
-  const varianceCurrencyLabel = isolateFieldOpsValue(
-    formatMobileV2CurrencyCompact(Math.abs(variance), currency, { locale: displayLocale }),
-  );
+  const expectedAmountLabel = formatMobileV2CurrencyCompact(props.expectedSar, currency, {
+    locale: displayLocale,
+  });
+  const varianceAmountLabel = formatMobileV2Amount(Math.abs(variance), displayLocale);
+  const varianceCurrencyLabel = formatMobileV2CurrencyCompact(Math.abs(variance), currency, {
+    locale: displayLocale,
+  });
 
   const countedHint = exact
     ? copy.exactMatchHint
-    : variance > 0
-      ? copy.overByHint.replace("{amount}", () => varianceAmountLabel)
-      : copy.shortByHint.replace("{amount}", () => varianceAmountLabel);
+    : formatFieldOpsTemplate(
+        variance > 0 ? copy.overByHint : copy.shortByHint,
+        { amount: varianceAmountLabel },
+        displayLocale,
+      );
 
   return (
     <MobileV2BottomSheet
@@ -120,7 +124,11 @@ export function MobileV2CashDropSheet(
       visible={props.visible}
       onClose={props.onClose}
       title={copy.title}
-      subtitle={copy.subtitle.replace("{amount}", () => expectedAmountLabel)}
+      subtitle={formatFieldOpsTemplate(
+        copy.subtitle,
+        { amount: expectedAmountLabel },
+        displayLocale,
+      )}
       style={props.style}
       primary={
         <FxButton
@@ -205,9 +213,10 @@ export function MobileV2CashDropSheet(
                   writingDirection,
                 }}
               >
-                {(variance > 0 ? copy.surplusBanner : copy.shortageBanner).replace(
-                  "{amount}",
-                  () => varianceCurrencyLabel,
+                {formatFieldOpsTemplate(
+                  variance > 0 ? copy.surplusBanner : copy.shortageBanner,
+                  { amount: varianceCurrencyLabel },
+                  displayLocale,
                 )}
               </Text>
             </FxRow>

@@ -16,12 +16,16 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
-import { isolateFieldOpsValue } from "./mobile-v2-ops-helpers";
 import { isMobileV2ReturnReady } from "./mobile-v2-sheet-readiness";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
@@ -114,7 +118,11 @@ export function MobileV2ReturnSheet(
       // design-parity flow).
       subtitle={
         props.orderRef
-          ? copy.subtitleWithOrderRef.replace("{orderRef}", () => isolateFieldOpsValue(props.orderRef))
+          ? formatFieldOpsTemplate(
+              copy.subtitleWithOrderRef,
+              { orderRef: props.orderRef },
+              displayLocale,
+            )
           : copy.subtitle
       }
       style={props.style}
@@ -157,7 +165,11 @@ export function MobileV2ReturnSheet(
                   key={r.id}
                   onPress={() => props.onSelectType(r.id)}
                   accessibilityRole="radio"
-                  accessibilityLabel={copy.selectReasonA11y.replace("{reason}", () => r.label)}
+                  accessibilityLabel={formatFieldOpsTemplate(
+                    copy.selectReasonA11y,
+                    { reason: r.label },
+                    displayLocale,
+                  )}
                   accessibilityState={{ selected: on }}
                   style={{
                     flexDirection: "row",

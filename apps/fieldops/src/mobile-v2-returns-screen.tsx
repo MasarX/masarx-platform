@@ -10,6 +10,7 @@ import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } 
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import {
+  formatFieldOpsTemplate,
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
@@ -21,7 +22,6 @@ import { FxIcon } from "./mobile-v2-icon";
 import {
   formatMobileV2CurrencyCompact,
   formatMobileV2Number,
-  isolateFieldOpsValue,
   shortFieldOpsId,
 } from "./mobile-v2-ops-helpers";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
@@ -117,7 +117,11 @@ function formatParcelCount(
             : category === "many"
               ? copy.parcelCountMany
               : copy.parcelCountOther;
-  return template.replace("{count}", () => formatMobileV2Number(count, displayLocale));
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
 }
 
 export function MobileV2ReturnsScreen(
@@ -135,12 +139,14 @@ export function MobileV2ReturnsScreen(
   const totalParcels = failParcels + rtoParcels;
   const formattedTotalStops = formatMobileV2Number(totalStops, displayLocale);
   const stopsUnit = resolveStopUnit(totalStops, displayLocale, copy);
-  const heroScanHint = copy.heroScanHint.replace("{parcels}", () =>
-    formatParcelCount(totalParcels, displayLocale, copy),
+  const heroScanHint = formatFieldOpsTemplate(
+    copy.heroScanHint,
+    { parcels: formatParcelCount(totalParcels, displayLocale, copy) },
+    displayLocale,
   );
-  const codAmountLabel = isolateFieldOpsValue(
-    formatMobileV2CurrencyCompact(props.codCollected, props.currency, { locale: displayLocale }),
-  );
+  const codAmountLabel = formatMobileV2CurrencyCompact(props.codCollected, props.currency, {
+    locale: displayLocale,
+  });
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -230,8 +236,10 @@ export function MobileV2ReturnsScreen(
         {failed.length > 0 ? (
           <FxCol gap={MOBILE_V2_SPACING.lg}>
             <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection }]}>
-              {copy.failedDeliveryHeading.replace("{count}", () =>
-                formatMobileV2Number(failed.length, displayLocale),
+              {formatFieldOpsTemplate(
+                copy.failedDeliveryHeading,
+                { count: formatMobileV2Number(failed.length, displayLocale) },
+                displayLocale,
               )}
             </Text>
             <FxCol gap={MOBILE_V2_SPACING.sm}>
@@ -297,9 +305,14 @@ export function MobileV2ReturnsScreen(
                         }}
                         numberOfLines={1}
                       >
-                        {copy.failedStopMeta
-                          .replace("{parcels}", () => formatParcelCount(s.parcels, displayLocale, copy))
-                          .replace("{reason}", () => s.failReason)}
+                        {formatFieldOpsTemplate(
+                          copy.failedStopMeta,
+                          {
+                            parcels: formatParcelCount(s.parcels, displayLocale, copy),
+                            reason: s.failReason,
+                          },
+                          displayLocale,
+                        )}
                       </Text>
                     </FxCol>
                     <FxButton
@@ -309,7 +322,11 @@ export function MobileV2ReturnsScreen(
                       icon="check"
                       onPress={() => props.onMarkReturned(s.id)}
                       disabled={props.returningStopId === s.id}
-                      accessibilityLabel={copy.markReturnedA11y.replace("{customer}", () => s.customer)}
+                      accessibilityLabel={formatFieldOpsTemplate(
+                        copy.markReturnedA11y,
+                        { customer: s.customer },
+                        displayLocale,
+                      )}
                     >
                       {props.returningStopId === s.id ? copy.saving : copy.markReturned}
                     </FxButton>
@@ -324,8 +341,10 @@ export function MobileV2ReturnsScreen(
         {returned.length > 0 ? (
           <FxCol gap={MOBILE_V2_SPACING.lg}>
             <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection }]}>
-              {copy.returnedHeading.replace("{count}", () =>
-                formatMobileV2Number(returned.length, displayLocale),
+              {formatFieldOpsTemplate(
+                copy.returnedHeading,
+                { count: formatMobileV2Number(returned.length, displayLocale) },
+                displayLocale,
               )}
             </Text>
             <FxCard theme={theme} padding={0}>
@@ -375,9 +394,14 @@ export function MobileV2ReturnsScreen(
                       }}
                       numberOfLines={1}
                     >
-                      {copy.returnedStopMeta
-                        .replace("{id}", () => isolateFieldOpsValue(s.id))
-                        .replace("{parcels}", () => formatParcelCount(s.parcels, displayLocale, copy))}
+                      {formatFieldOpsTemplate(
+                        copy.returnedStopMeta,
+                        {
+                          id: s.id,
+                          parcels: formatParcelCount(s.parcels, displayLocale, copy),
+                        },
+                        displayLocale,
+                      )}
                     </Text>
                   </FxCol>
                   <Text
@@ -438,12 +462,15 @@ export function MobileV2ReturnsScreen(
                   }}
                   numberOfLines={2}
                 >
-                  {copy.latestReturnSummary
-                    .replace("{customer}", () => props.latestReturn!.customer)
-                    .replace("{returnedId}", () => isolateFieldOpsValue(props.latestReturn!.returnedId))
-                    .replace("{parcels}", () =>
-                      formatParcelCount(props.latestReturn!.parcels, displayLocale, copy),
-                    )}
+                  {formatFieldOpsTemplate(
+                    copy.latestReturnSummary,
+                    {
+                      customer: props.latestReturn.customer,
+                      returnedId: props.latestReturn.returnedId,
+                      parcels: formatParcelCount(props.latestReturn.parcels, displayLocale, copy),
+                    },
+                    displayLocale,
+                  )}
                 </Text>
                 <Text
                   style={{
@@ -454,13 +481,14 @@ export function MobileV2ReturnsScreen(
                   }}
                   numberOfLines={1}
                 >
-                  {copy.latestReturnDecision
-                    .replace("{decisionId}", () =>
-                      isolateFieldOpsValue(shortFieldOpsId(props.latestReturn!.decisionLogId)),
-                    )
-                    .replace("{stopId}", () =>
-                      isolateFieldOpsValue(shortFieldOpsId(props.latestReturn!.stopId)),
-                    )}
+                  {formatFieldOpsTemplate(
+                    copy.latestReturnDecision,
+                    {
+                      decisionId: shortFieldOpsId(props.latestReturn.decisionLogId),
+                      stopId: shortFieldOpsId(props.latestReturn.stopId),
+                    },
+                    displayLocale,
+                  )}
                 </Text>
               </FxCol>
             </FxRow>
@@ -519,7 +547,7 @@ export function MobileV2ReturnsScreen(
           onPress={props.onCashDropPress}
           accessibilityLabel={copy.openCashDropA11y}
         >
-          {copy.cashDropCta.replace("{amount}", () => codAmountLabel)}
+          {formatFieldOpsTemplate(copy.cashDropCta, { amount: codAmountLabel }, displayLocale)}
         </FxButton>
       </ScrollView>
     </View>
