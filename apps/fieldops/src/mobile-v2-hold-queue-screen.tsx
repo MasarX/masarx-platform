@@ -7,12 +7,21 @@
 // by config without UI changes.
 
 import * as React from "react";
-import { ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  type FieldOpsStrings,
+} from "./i18n";
+import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -20,7 +29,13 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
-import { minutesSinceMs } from "./mobile-v2-ops-helpers";
+import {
+  formatMobileV2Number,
+  minutesSinceMs,
+  shortFieldOpsId,
+} from "./mobile-v2-ops-helpers";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2HoldReason = "addr" | "damage" | "wrong_route" | "other";
 export type MobileV2HoldAction = "requeue" | "rto" | "destroy";
@@ -45,6 +60,7 @@ export interface MobileV2HoldScreenProps {
   readonly theme: MobileV2Theme;
   readonly items: ReadonlyArray<MobileV2HoldItem>;
   readonly onResolve: (id: string, action: MobileV2HoldAction) => void;
+  readonly locale?: string;
   readonly latestDecision?: MobileV2HoldDecisionSummary | null;
   readonly resolving?: boolean;
   readonly readbackError?: string | null;
@@ -52,16 +68,15 @@ export interface MobileV2HoldScreenProps {
 }
 
 interface ReasonMeta {
-  readonly label: string;
   readonly icon: MobileV2IconName;
   readonly tone: FxChipTone;
 }
 
 const REASON_REGISTRY: Readonly<Record<MobileV2HoldReason, ReasonMeta>> = Object.freeze({
-  addr: Object.freeze({ label: "Address unresolved", icon: "pin", tone: "warning" }),
-  damage: Object.freeze({ label: "Damaged parcel", icon: "alert", tone: "danger" }),
-  wrong_route: Object.freeze({ label: "Mis-sorted", icon: "route", tone: "warning" }),
-  other: Object.freeze({ label: "Hold", icon: "flag", tone: "neutral" }),
+  addr: Object.freeze({ icon: "pin", tone: "warning" }),
+  damage: Object.freeze({ icon: "alert", tone: "danger" }),
+  wrong_route: Object.freeze({ icon: "route", tone: "warning" }),
+  other: Object.freeze({ icon: "flag", tone: "neutral" }),
 });
 
 function resolveSoftColors(theme: MobileV2Theme, tone: FxChipTone): { bg: string; fg: string } {
@@ -81,21 +96,48 @@ function resolveSoftColors(theme: MobileV2Theme, tone: FxChipTone): { bg: string
   }
 }
 
-function formatDecisionAction(action: MobileV2HoldDecisionSummary["action"]): string {
-  if (action === "reinduct") return "Re-inducted";
-  if (action === "escalate") return "Returned to merchant";
-  return "Destroyed";
+function formatDecisionAction(
+  action: MobileV2HoldDecisionSummary["action"],
+  copy: FieldOpsStrings["holdQueueScreen"],
+): string {
+  if (action === "reinduct") return copy.decisionActions.reinduct;
+  if (action === "escalate") return copy.decisionActions.escalate;
+  return copy.decisionActions.discard;
+}
+
+function formatDecisionStatus(
+  status: MobileV2HoldDecisionSummary["status"],
+  copy: FieldOpsStrings["holdQueueScreen"],
+): string {
+  if (Object.hasOwn(copy.decisionStatuses, status)) {
+    return copy.decisionStatuses[status];
+  }
+  return copy.decisionStatuses.resolved;
+}
+
+function resolveReasonLabel(
+  reason: MobileV2HoldReason,
+  copy: FieldOpsStrings["holdQueueScreen"],
+): string {
+  if (Object.hasOwn(copy.reasons, reason)) {
+    return copy.reasons[reason];
+  }
+  return copy.reasons.other;
 }
 
 function shortHoldDecisionId(value: string): string {
-  const trimmed = value.trim();
-  return trimmed.length <= 8 ? trimmed : trimmed.slice(0, 8);
+  return shortFieldOpsId(value.trim());
 }
 
 export function MobileV2HoldQueueScreen(
   props: MobileV2HoldScreenProps,
 ): React.ReactElement {
   const { theme, items } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).holdQueueScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -117,16 +159,17 @@ export function MobileV2HoldQueueScreen(
                     fontFamily: MOBILE_V2_FONT_MONO,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     textTransform: "uppercase",
+                    writingDirection,
                   }}
                 >
-                  Latest hold decision saved
+                  {copy.latestDecisionSaved}
                 </Text>
                 <FxChip
                   theme={theme}
                   tone={props.latestDecision.status === "discarded" ? "warning" : "success"}
                   dense
                 >
-                  {props.latestDecision.status}
+                  {formatDecisionStatus(props.latestDecision.status, copy)}
                 </FxChip>
               </FxRow>
               <Text
@@ -135,19 +178,33 @@ export function MobileV2HoldQueueScreen(
                   color: theme.ink,
                   fontFamily: MOBILE_V2_FONT_SANS,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                  writingDirection,
                 }}
               >
-                {formatDecisionAction(props.latestDecision.action)} hold{" "}
-                {shortHoldDecisionId(props.latestDecision.holdId)}
+                {formatFieldOpsTemplate(
+                  copy.decisionSummary,
+                  {
+                    action: formatDecisionAction(props.latestDecision.action, copy),
+                    holdId: shortHoldDecisionId(props.latestDecision.holdId),
+                  },
+                  displayLocale,
+                )}
               </Text>
               <Text
                 style={{
                   fontSize: 10.5,
                   color: theme.muted,
                   fontFamily: MOBILE_V2_FONT_MONO,
+                  writingDirection,
                 }}
               >
-                Decision {shortHoldDecisionId(props.latestDecision.decisionLogId)}
+                {formatFieldOpsTemplate(
+                  copy.decisionRef,
+                  {
+                    decisionId: shortHoldDecisionId(props.latestDecision.decisionLogId),
+                  },
+                  displayLocale,
+                )}
               </Text>
             </FxCol>
           </FxCard>
@@ -159,9 +216,10 @@ export function MobileV2HoldQueueScreen(
                 fontSize: 12,
                 color: theme.muted,
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
               }}
             >
-              Confirming hold decision...
+              {copy.confirmingDecision}
             </Text>
           </FxCard>
         ) : null}
@@ -172,6 +230,7 @@ export function MobileV2HoldQueueScreen(
                 fontSize: 12,
                 color: theme.danger,
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
               }}
             >
               {props.readbackError}
@@ -181,6 +240,7 @@ export function MobileV2HoldQueueScreen(
         {items.length > 0 ? (
           items.map((h) => {
             const meta = REASON_REGISTRY[h.reason] ?? REASON_REGISTRY.other;
+            const reasonLabel = resolveReasonLabel(h.reason, copy);
             const colors = resolveSoftColors(theme, meta.tone);
             return (
               <FxCard key={h.id} theme={theme} padding={0}>
@@ -203,8 +263,8 @@ export function MobileV2HoldQueueScreen(
                     <FxIcon name={meta.icon} size={18} color={colors.fg} />
                   </View>
                   <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                    <FxRow gap={MOBILE_V2_SPACING.sm} align="center">
-                      <Text
+                    <FxRow gap={MOBILE_V2_SPACING.sm} align="center" wrap>
+                      <FxLtrText
                         style={{
                           fontSize: 10.5,
                           color: theme.muted,
@@ -213,9 +273,9 @@ export function MobileV2HoldQueueScreen(
                         }}
                       >
                         {h.parcel}
-                      </Text>
+                      </FxLtrText>
                       <FxChip theme={theme} tone={meta.tone} dense>
-                        {meta.label}
+                        {reasonLabel}
                       </FxChip>
                     </FxRow>
                     <Text
@@ -224,6 +284,7 @@ export function MobileV2HoldQueueScreen(
                         color: theme.ink,
                         fontFamily: MOBILE_V2_FONT_SANS,
                         marginTop: 2,
+                        writingDirection,
                       }}
                     >
                       {h.note}
@@ -234,9 +295,14 @@ export function MobileV2HoldQueueScreen(
                         color: theme.muted,
                         fontFamily: MOBILE_V2_FONT_MONO,
                         marginTop: 2,
+                        writingDirection,
                       }}
                     >
-                      {minutesSinceMs(h.atMs)}m on hold
+                      {formatFieldOpsTemplate(
+                        copy.minutesOnHold,
+                        { minutes: formatMobileV2Number(minutesSinceMs(h.atMs), displayLocale) },
+                        displayLocale,
+                      )}
                     </Text>
                   </FxCol>
                 </FxRow>
@@ -244,6 +310,7 @@ export function MobileV2HoldQueueScreen(
                 <FxRow
                   gap={MOBILE_V2_SPACING.sm}
                   align="center"
+                  wrap
                   style={{
                     paddingHorizontal: 14,
                     paddingVertical: 10,
@@ -258,9 +325,13 @@ export function MobileV2HoldQueueScreen(
                     size="sm"
                     icon="route"
                     onPress={() => props.onResolve(h.id, "requeue")}
-                    accessibilityLabel={`Re-induct ${h.parcel}`}
+                    accessibilityLabel={formatFieldOpsTemplate(
+                      copy.reinductA11y,
+                      { parcel: h.parcel },
+                      displayLocale,
+                    )}
                   >
-                    Re-induct
+                    {copy.reinduct}
                   </FxButton>
                   <FxButton
                     theme={theme}
@@ -268,9 +339,13 @@ export function MobileV2HoldQueueScreen(
                     size="sm"
                     icon="arrow-left"
                     onPress={() => props.onResolve(h.id, "rto")}
-                    accessibilityLabel={`Return ${h.parcel} to merchant`}
+                    accessibilityLabel={formatFieldOpsTemplate(
+                      copy.returnToMerchantA11y,
+                      { parcel: h.parcel },
+                      displayLocale,
+                    )}
                   >
-                    Return to merchant
+                    {copy.returnToMerchant}
                   </FxButton>
                   <View style={{ flex: 1 }} />
                   <FxButton
@@ -279,9 +354,13 @@ export function MobileV2HoldQueueScreen(
                     size="sm"
                     icon="x"
                     onPress={() => props.onResolve(h.id, "destroy")}
-                    accessibilityLabel={`Destroy ${h.parcel}`}
+                    accessibilityLabel={formatFieldOpsTemplate(
+                      copy.destroyA11y,
+                      { parcel: h.parcel },
+                      displayLocale,
+                    )}
                   >
-                    Destroy
+                    {copy.destroy}
                   </FxButton>
                 </FxRow>
               </FxCard>
@@ -308,9 +387,10 @@ export function MobileV2HoldQueueScreen(
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   color: theme.ink,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                No holds
+                {copy.emptyTitle}
               </Text>
               <Text
                 style={{
@@ -318,9 +398,10 @@ export function MobileV2HoldQueueScreen(
                   color: theme.muted,
                   fontFamily: MOBILE_V2_FONT_SANS,
                   textAlign: "center",
+                  writingDirection,
                 }}
               >
-                All exceptions resolved.
+                {copy.emptyBody}
               </Text>
             </FxCol>
           </FxCard>
