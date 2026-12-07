@@ -8,6 +8,11 @@
 // truth for "is this sheet submittable" so a sheet refactor that
 // changes the gating contract MUST update this file + its tests.
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveLocaleCode,
+} from "./i18n";
 import type {
   MobileV2IncidentType,
 } from "./mobile-v2-sheet-incident";
@@ -167,11 +172,18 @@ export function isMobileV2CashDropReady(
 export function resolveMobileV2ReceiveSubtitle(input: {
   readonly subtitle?: string;
   readonly manifestId: string;
+  readonly locale?: string;
 }): string {
   if (typeof input.subtitle === "string" && input.subtitle.length > 0) {
     return input.subtitle;
   }
-  return `Line-haul · manifest ${input.manifestId}`;
+  const displayLocale = input.locale ?? "en";
+  const copy = getStrings(resolveLocaleCode(displayLocale)).receiveSheet;
+  return formatFieldOpsTemplate(
+    copy.defaultSubtitle,
+    { manifestId: input.manifestId },
+    displayLocale,
+  );
 }
 
 // ---------------------------------------------------------------------------

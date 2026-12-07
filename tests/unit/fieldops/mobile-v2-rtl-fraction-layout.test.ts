@@ -67,6 +67,7 @@ const LOCALES = [
     one: "١",
     two: "٢",
     three: "٣",
+    four: "٤",
     five: "٥",
     seven: "٧",
     eight: "٨",
@@ -82,6 +83,7 @@ const LOCALES = [
     one: "1",
     two: "2",
     three: "3",
+    four: "4",
     five: "5",
     seven: "7",
     eight: "8",
@@ -97,6 +99,7 @@ const LOCALES = [
     one: "1",
     two: "2",
     three: "3",
+    four: "4",
     five: "5",
     seven: "7",
     eight: "8",
@@ -327,7 +330,7 @@ describe("FieldOps V2 RTL fraction counter layout (#1960)", () => {
 
   test.each(LOCALES)(
     "EOD recon and receive sheets pin their inline fractions LTR in $locale",
-    ({ locale, rootDir }) => {
+    ({ locale, rootDir, four, twelve }) => {
       const recon = renderInLocale(
         locale,
         React.createElement(MobileV2EODReconSheet, {
@@ -358,7 +361,7 @@ describe("FieldOps V2 RTL fraction counter layout (#1960)", () => {
           verifiedCount: 4,
         }),
       );
-      expectSingleLtrFraction(receive.container, rootDir, "4", " / 12");
+      expectSingleLtrFraction(receive.container, rootDir, four, ` / ${twelve}`);
     },
   );
 

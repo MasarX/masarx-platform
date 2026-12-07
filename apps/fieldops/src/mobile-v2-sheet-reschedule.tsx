@@ -15,12 +15,21 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  isolateFieldOpsValue,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  type FieldOpsStrings,
+} from "./i18n";
 import { StatusText } from "./mobile-status-announcement";
 import type { MobileV2RescheduleReadback } from "./mobile-v2-reschedule-policy";
-import { FxButton, FxChip, FxCol } from "./mobile-v2-primitives";
+import { FxButton, FxChip, FxCol, FxLtrText } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -90,6 +99,8 @@ export interface MobileV2RescheduleSheetProps {
    * the CTA stays selection-gated.
    */
   readonly forceReady?: boolean;
+  /** Optional display locale (defaults to theme context locale or "en"). */
+  readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -97,28 +108,52 @@ function chipToneForFit(f: MobileV2RescheduleFit): FxChipTone {
   return f === "good" ? "success" : f === "ok" ? "info" : "warning";
 }
 
-function fitLabel(f: MobileV2RescheduleFit): string {
-  return f === "good" ? "Recommended" : f === "ok" ? "Available" : "Tight";
+function fitLabel(
+  f: MobileV2RescheduleFit,
+  copy: FieldOpsStrings["rescheduleSheet"],
+): string {
+  return copy.fit[f];
+}
+
+function rescheduleStateLabel(
+  state: string,
+  copy: FieldOpsStrings["rescheduleSheet"],
+  displayLocale: string,
+): string {
+  const key = state.trim().toLowerCase();
+  const states: Readonly<Record<string, string>> = copy.states;
+  return Object.hasOwn(states, key) ? states[key]! : isolateFieldOpsValue(state, displayLocale);
 }
 
 export function MobileV2RescheduleSheet(
   props: MobileV2RescheduleSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).rescheduleSheet;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const isRtl = writingDirection === "rtl";
   const computedReady = props.selectedWindowId !== null;
   const ready = props.forceReady === true ? true : computedReady;
   const showNote = props.showNote !== false;
   const compact = props.compact === true;
   const submitting = props.submitting === true;
   const subtitle =
-    props.subtitle ?? `${props.stopRef} · currently ${props.currentWindow}`;
+    props.subtitle
+    ?? formatFieldOpsTemplate(
+      copy.defaultSubtitle,
+      { stopRef: props.stopRef, currentWindow: props.currentWindow },
+      displayLocale,
+    );
 
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Reschedule"
+      title={copy.title}
       subtitle={subtitle}
       style={props.style}
       primary={
@@ -130,13 +165,13 @@ export function MobileV2RescheduleSheet(
           icon="clock"
           disabled={!ready || submitting}
           onPress={props.onConfirm}
-          accessibilityLabel="Confirm new window"
+          accessibilityLabel={copy.confirmWindowA11y}
         >
           {submitting
-            ? "Confirming"
+            ? copy.confirmingCta
             : ready
-              ? "Confirm new window - notify customer"
-              : "Pick a window"}
+              ? copy.confirmWindowCta
+              : copy.pickWindowCta}
         </FxButton>
       }
     >
@@ -159,27 +194,37 @@ export function MobileV2RescheduleSheet(
                 fontFamily: MOBILE_V2_FONT_SANS,
                 fontSize: MOBILE_V2_TYPE_SIZES.body,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                writingDirection,
               }}
             >
-              Reschedule confirmed
+              {copy.confirmedHeading}
             </Text>
             <Text
               style={{
                 color: theme.ink,
                 fontFamily: MOBILE_V2_FONT_SANS,
                 fontSize: MOBILE_V2_TYPE_SIZES.caption,
+                writingDirection,
               }}
             >
-              Window {props.latestReschedule.windowLabel} - {props.latestReschedule.state}
+              {formatFieldOpsTemplate(
+                copy.confirmedWindowSummary,
+                {
+                  window: props.latestReschedule.windowLabel,
+                  state: rescheduleStateLabel(props.latestReschedule.state, copy, displayLocale),
+                },
+                displayLocale,
+              )}
             </Text>
             <Text
               style={{
                 color: theme.muted,
                 fontFamily: MOBILE_V2_FONT_MONO,
                 fontSize: MOBILE_V2_TYPE_SIZES.chip,
+                writingDirection,
               }}
             >
-              Request recorded
+              {copy.requestRecorded}
             </Text>
           </FxCol>
         ) : null}
@@ -192,6 +237,7 @@ export function MobileV2RescheduleSheet(
               fontFamily: MOBILE_V2_FONT_SANS,
               fontSize: MOBILE_V2_TYPE_SIZES.caption,
               fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+              writingDirection,
             }}
           >
             {props.readbackError}
@@ -204,9 +250,10 @@ export function MobileV2RescheduleSheet(
               color: theme.muted,
               fontFamily: MOBILE_V2_FONT_SANS,
               fontSize: MOBILE_V2_TYPE_SIZES.caption,
+              writingDirection,
             }}
           >
-            No delivery windows are available for this stop.
+            {copy.noWindowsAvailable}
           </Text>
         ) : null}
 
@@ -217,7 +264,11 @@ export function MobileV2RescheduleSheet(
               key={s.id}
               onPress={() => props.onSelectWindow(s.id)}
               accessibilityRole="button"
-              accessibilityLabel={`Select window ${s.label}`}
+              accessibilityLabel={formatFieldOpsTemplate(
+                copy.selectWindowA11y,
+                { label: s.label },
+                displayLocale,
+              )}
               accessibilityState={{ selected: on }}
               style={{
                 flexDirection: "row",
@@ -239,6 +290,7 @@ export function MobileV2RescheduleSheet(
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     color: theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
                   {s.label}
@@ -253,25 +305,26 @@ export function MobileV2RescheduleSheet(
                       // Design canvas s-sheet-reschedule renders the
                       // recommended reason in regular weight.
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.regular,
+                      writingDirection,
                     }}
                   >
                     {s.recommendedReason}
                   </Text>
                 ) : compact ? null : (
-                  <Text
+                  <FxLtrText
                     style={{
                       fontSize: 10.5,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_MONO,
                     }}
                   >
-                    {s.startIso} → {s.endIso}
-                  </Text>
+                    {`${s.startIso} → ${s.endIso}`}
+                  </FxLtrText>
                 )}
               </FxCol>
               {s.recommendedReason === undefined && !compact ? (
                 <FxChip theme={theme} tone={chipToneForFit(s.fit)} dense>
-                  {fitLabel(s.fit)}
+                  {fitLabel(s.fit, copy)}
                 </FxChip>
               ) : null}
               {on ? <FxIcon name="check" size={18} color={theme.accent} /> : null}
@@ -289,15 +342,17 @@ export function MobileV2RescheduleSheet(
                 letterSpacing: 0.4,
                 textTransform: "uppercase",
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
               }}
             >
-              Note for customer · optional
+              {copy.noteHeading}
             </Text>
             <TextInput
               value={props.noteText}
               onChangeText={props.onNoteChange}
-              placeholder="What should the customer know?"
+              placeholder={copy.notePlaceholder}
               placeholderTextColor={theme.muted}
+              accessibilityLabel={copy.noteHeading}
               multiline
               numberOfLines={3}
               style={{
@@ -311,6 +366,8 @@ export function MobileV2RescheduleSheet(
                 padding: MOBILE_V2_SPACING["2xl"],
                 minHeight: 72,
                 textAlignVertical: "top",
+                writingDirection,
+                textAlign: isRtl ? "right" : "left",
               }}
             />
           </FxCol>
