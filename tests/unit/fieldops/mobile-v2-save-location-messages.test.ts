@@ -89,7 +89,7 @@ describe("save-location messages follow the display language (#1171)", () => {
 
   test.each<[Locale, string, string]>([
     ["en-SA", "Location saved for Stop 3 · Synthetic Customer", "Route location saved"],
-    ["ar-SA", "تم حفظ موقع المحطة 3 · Synthetic Customer", "تم حفظ موقع المسار"],
+    ["ar-SA", "تم حفظ موقع المحطة \u20683\u2069 · \u2068Synthetic Customer\u2069", "تم حفظ موقع المسار"],
   ])("the %s success toast names the saved stop, or the route without one", (locale, withStop, withoutStop) => {
     const strings = catalog(locale);
     expect(formatMobileV2SaveLocationToast(STOP, strings)).toBe(withStop);

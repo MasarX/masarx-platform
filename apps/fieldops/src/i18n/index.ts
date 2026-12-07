@@ -84,4 +84,5 @@ export function formatFieldOpsDateTime(value: string | null | undefined, display
 }
 
 export { EN_STRINGS, AR_STRINGS };
+export { formatFieldOpsTemplate, isolateFieldOpsValue } from "./bidi";
 export type { FieldOpsStrings };

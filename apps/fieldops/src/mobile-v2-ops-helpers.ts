@@ -57,9 +57,7 @@ export function formatMobileV2Currency(
 }
 
 /** Isolate a mixed-direction display value from the surrounding text. */
-export function isolateFieldOpsValue(value: string): string {
-  return "\u2068" + value + "\u2069";
-}
+export { isolateFieldOpsValue } from "./i18n";
 
 /** Short form of a saved decision or photo ID. */
 export function shortFieldOpsId(value: string): string {
@@ -335,12 +333,63 @@ export function computeMobileV2CashVariance(
 
 /**
  * Clamp a "Counted SAR" nudger so the value never dips below zero.
- * Used by the cash-drop adjust nudger row (-100/-10/-1/+1/+10/+100).
+ * Used by the cash-drop adjust nudger row (-100/-50/-10/+10/+50/+100).
  */
 export function applyMobileV2CashAdjust(currentSar: number, deltaSar: number): number {
   const cur = Number.isFinite(currentSar) ? currentSar : 0;
   const d = Number.isFinite(deltaSar) ? deltaSar : 0;
-  return Math.max(0, cur + d);
+  const next = Math.max(0, cur + d);
+  return Math.round(next * 10000) / 10000;
+}
+
+const CASH_INPUT_ASCII_ZERO = 48;
+const CASH_INPUT_IGNORABLE = /[\s\u00a0\u200e\u200f\u061c\u2066-\u2069]/g;
+const CASH_INPUT_ARABIC_INDIC = /[\u0660-\u0669]/g;
+const CASH_INPUT_EASTERN_ARABIC_INDIC = /[\u06f0-\u06f9]/g;
+const CASH_INPUT_GROUP_SEPARATOR = /[,٬]/g;
+const CASH_INPUT_DECIMAL_PATTERN = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
+
+/**
+ * Parse a driver-entered Cash Drop amount string into a non-negative finite
+ * number rounded to two decimal places, or `null` when empty, incomplete, or
+ * invalid.
+ *
+ * Accepts ASCII digits (`0-9`), Arabic-Indic digits (`٠-٩`), Eastern
+ * Arabic-Indic digits (`۰-۹`), ASCII `.` and Arabic decimal separator `٫`.
+ * Safely strips whitespace, bidi isolate/directional controls, and integer
+ * grouping separators (`,`, `٬`) before validation.
+ */
+export function parseMobileV2CashInput(raw: string): number | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw
+    .replace(CASH_INPUT_IGNORABLE, "")
+    .replace(CASH_INPUT_ARABIC_INDIC, (digit) =>
+      String.fromCharCode(digit.charCodeAt(0) - 0x0660 + CASH_INPUT_ASCII_ZERO),
+    )
+    .replace(CASH_INPUT_EASTERN_ARABIC_INDIC, (digit) =>
+      String.fromCharCode(digit.charCodeAt(0) - 0x06f0 + CASH_INPUT_ASCII_ZERO),
+    )
+    .replace(/\u066b/g, ".");
+
+  if (cleaned === "") return null;
+
+  const decimalIndex = cleaned.indexOf(".");
+  const normalized =
+    decimalIndex === -1
+      ? cleaned.replace(CASH_INPUT_GROUP_SEPARATOR, "")
+      : cleaned.slice(0, decimalIndex).replace(CASH_INPUT_GROUP_SEPARATOR, "") +
+        cleaned.slice(decimalIndex);
+
+  if (!CASH_INPUT_DECIMAL_PATTERN.test(normalized)) return null;
+
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed) || parsed < 0) return null;
+
+  const scaled = Math.round(parsed * 100);
+  if (!Number.isSafeInteger(scaled)) return null;
+
+  const rounded = scaled / 100;
+  return rounded === 0 ? 0 : Math.max(0, rounded);
 }
 
 /**
