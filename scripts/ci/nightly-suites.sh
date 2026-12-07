@@ -55,6 +55,7 @@ finish() {
     record_suite_summary error 'Nightly interrupted' "$code"
     node scripts/ci/nightly-result.cjs record "$journal" 'Nightly interrupted' error >/dev/null
   elif [[ $code -ne 0 && $result -eq 0 ]]; then
+    record_suite_summary error 'Nightly setup' "$code"
     node scripts/ci/nightly-result.cjs record "$journal" 'Nightly setup' error >/dev/null
   fi
   node scripts/ci/nightly-result.cjs finish "$journal" "$sha" "$started" "$code"
