@@ -8,6 +8,7 @@ import { MOBILE_V2_KV_KEYS } from '../../apps/fieldops/src/mobile-v2-display-pre
 import { capturePersistedStopVariants } from './helpers/persisted-stop-captures';
 
 const { connection, fieldopsPolicyCategories, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
+const { withFixtureAdminContext } = require('../integration/helpers/tenant-utils');
 const {
   assertionValue, failureEvidence, opaqueId, policyScopes, proofMethods: proofEvidenceMethods, proofRefusal,
   recordCase: writeCase, sqlCode,
@@ -61,6 +62,11 @@ const syncPolicyRpc = 'resolve_mobile_sync_policy';
 const uiEventLogRpc = 'ui_log_events_v1';
 const supervisorQueueRpc = 'resolve_fieldops_supervisor_queue_v1';
 const supervisorDecisionRpc = 'submit_fieldops_supervisor_decision_v1';
+const cashDropReadRpc = 'resolve_fieldops_cash_drop_v1';
+const cashDropWriteRpc = 'sign_fieldops_cash_drop_v2';
+const reconciliationReadRpc = 'resolve_fieldops_eor_v1';
+const reconciliationWriteRpc = 'submit_fieldops_eod_recon_v2';
+const codReconciliationCase = 'cod-reconciliation';
 const proofMethods: readonly string[] = [...proofEvidenceMethods, 'otp'];
 const proofCases = ['proof-denied', 'proof-identity-denied', 'proof-persist'] as const;
 const verifiedRecipientOtp = { entered: true, verified: true, code_length: 4 };
@@ -72,6 +78,7 @@ const observedRpcs = new Set([
   'register_mobile_artifact_v1', proofRpc, incidentSubmitRpc, incidentReadbackRpc,
   'resolve_fieldops_onboarding_readback_v1', 'pass_fieldops_pre_shift_gate_v1',
   'auth_get_active_role_v1', 'auth_set_active_role_v1', supervisorQueueRpc, supervisorDecisionRpc,
+  cashDropReadRpc, cashDropWriteRpc, reconciliationReadRpc, reconciliationWriteRpc,
 ]);
 const observedPolicies = new Set([...policyCategories, 'mobile_attestation_policy']);
 const scanRejections = new Map([
@@ -330,7 +337,7 @@ test('sign in both generated drivers through the web app', { tag: [hosted, '@aut
       cases.push('return-received');
       if (project.name === 'desktop-light') {
         cases.push('today-navigation', 'today-isolation', 'manual-scan', 'handheld-scan', 'denied-scan',
-          ...proofCases, 'failed-delivery', 'incident-report', 'outbox-replay');
+          ...proofCases, 'failed-delivery', 'incident-report', 'outbox-replay', codReconciliationCase);
         recordCase(project.name, 'rider-pickup', 'BLOCKED', 'sign-in', undefined, 'rider');
         recordCase(project.name, 'rider-delivery', 'BLOCKED', 'sign-in', undefined, 'rider');
         for (const category of policyCategories) cases.push(policyCaseName(category, 'a'), policyCaseName(category, 'b'));
@@ -2156,4 +2163,284 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
       await db.end();
     }
   }, evidence);
+});
+
+test.describe('Arabic COD closeout', () => {
+  const locale = 'ar-SA';
+  test.use({ locale });
+
+  test('reopens collected COD, a balanced cash drop and a clean reconciliation after reload',
+    { tag: [hosted, '@proof'] }, async ({ page }, info) => {
+      const { drivers, organizationId } = fixture();
+      const [driver] = drivers;
+      const { id, shipmentId, routeRunId, routeStopId } = driver;
+      const evidence: CaseEvidence = { drivers, rpcs: [] };
+      const { cashDrop, codLedger, codLedgerCard, eor, shell } = AR_STRINGS;
+      const titles = shell.screenTitles;
+      const amount = 1240;
+      const currency = 'SAR';
+      const localizedAmount = new Intl.NumberFormat(locale, { numberingSystem: 'arab' }).format(amount);
+      const compactAmount = `${localizedAmount} ﷼`;
+      const isolatedAmount = `\u2068${compactAmount}\u2069`;
+      const reconciliationAmount = new Intl.NumberFormat(locale, {
+        numberingSystem: 'arab', style: 'currency', currency, currencyDisplay: 'code',
+      }).format(amount);
+      const safeLocation = 'خزنة المركز';
+      const cash = { currency, declared: amount, counted: amount };
+      const collected = { expected_sar: amount, expected_currency: currency, safe_location: safeLocation,
+        route_cash_totals: [{ currency, collected_amount: amount }] };
+      const dropInputs = { currency, expected_sar: amount, actual_sar: amount, variance_sar: 0 };
+      const reconInputs = { route_run_id: routeRunId, parcels_count: driver.parcels.length, mismatch_count: 0,
+        cash_by_currency: [cash], wallet_status: 'synced' };
+      const reconTotals = { ...reconInputs, cash_declared: amount, cash_counted: amount, cash_variance: 0 };
+      const receipt = page.getByTestId('mobile-v2-eor-last-recon');
+      const routeRead = (name: string) => (response: Response) => rpc(name)(response)
+        && response.request().postDataJSON()?.p_context?.route_run_id === routeRunId;
+      const cashRead = routeRead(cashDropReadRpc);
+      const reconRead = routeRead(reconciliationReadRpc);
+      const open = async (title: string) => {
+        await page.getByRole('button', { name: shell.openMenu, exact: true }).click();
+        await page.getByRole('link', { name: title, exact: true }).click();
+        await expect(page.getByText(title, { exact: true })).toBeVisible();
+      };
+      const decisions = `FROM public.decision_log WHERE organization_id = $1
+        AND decision_inputs->>'route_run_id' = $2 AND decision_inputs->>'actor_user_id' = $3
+        AND decision_category IN ('fieldops_cash_drop', 'fieldops_eod_recon')`;
+      const routeActor = [organizationId, routeRunId, id];
+      const policyWrite = `SELECT settings_id, settings_version_id FROM public.upsert_settings_value_v1(
+        'mobile_cash_policy', 'tenant', $1, $2::jsonb, $3, $4)`;
+
+      observeRpcs(page, evidence);
+      await phase(info, codReconciliationCase, async () => {
+        const db = disposableDatabase();
+        await db.connect();
+        try {
+          const { original, policy, temporary, actionId } = await withFixtureAdminContext(db, async (fixtureDb: Client) => {
+            const { rows: [original] } = await fixtureDb.query(
+              `SELECT s.cod_amount, s.cod_currency, rs.metadata, u.user_type
+                 FROM public.route_stops rs
+                 JOIN public.shipments s ON s.id = rs.shipment_id AND s.organization_id = rs.organization_id
+                 JOIN public.route_runs rr ON rr.id = rs.route_run_id AND rr.organization_id = rs.organization_id
+                 JOIN public.users u ON u.id = rr.driver_user_id AND u.organization_id = rr.organization_id
+                WHERE rs.id = $1 AND s.id = $2 AND rr.id = $3 AND u.id = $4 AND u.organization_id = $5`,
+              [routeStopId, shipmentId, routeRunId, id, organizationId],
+            );
+            expect(original).toBeDefined();
+            expect((await fixtureDb.query(`SELECT id ${decisions}`, routeActor)).rows).toEqual([]);
+
+            const { rows: [policy] } = await fixtureDb.query(
+              `SELECT s.scope_type, s.cached_value, sv.schema_version FROM public.settings s
+                 JOIN public.settings_versions sv ON sv.id = s.settings_version_id AND sv.scope_hash = s.scope_hash
+                WHERE s.category = 'mobile_cash_policy'
+                  AND ((s.scope_type = 'tenant' AND s.scope_id = $1) OR s.scope_type = 'global')
+                ORDER BY (s.scope_type = 'tenant') DESC LIMIT 1`,
+              [organizationId],
+            );
+            expect(policy).toBeDefined();
+            const { rows: [temporary] } = await fixtureDb.query<PolicyIds>(policyWrite, [
+              organizationId, { ...policy.cached_value, safe_location: safeLocation },
+              policy.schema_version, 'Generated Arabic cash-drop location',
+            ]);
+            // Use the existing money-driver navigation policy and a generated, delivered COD stop.
+            await fixtureDb.query("UPDATE public.users SET user_type = 'fieldops_money_driver' WHERE organization_id = $1 AND id = $2",
+              [organizationId, id]);
+            await fixtureDb.query('UPDATE public.shipments SET cod_amount = $3, cod_currency = $4 WHERE organization_id = $1 AND id = $2',
+              [organizationId, shipmentId, amount, currency]);
+            await fixtureDb.query(
+              `UPDATE public.route_stops SET metadata = COALESCE(metadata, '{}'::jsonb) || '{"status":"done"}'::jsonb
+                WHERE organization_id = $1 AND id = $2 AND route_run_id = $3`,
+              [organizationId, routeStopId, routeRunId],
+            );
+            const { rows: [action] } = await fixtureDb.query<{ id: string }>(
+              `INSERT INTO public.shipment_actions
+                 (organization_id, client_id, shipment_id, action_type, action_category, canonical_status, action_data, timestamp)
+               SELECT organization_id, client_id, id, 'status_change', 'operational', 'delivered', $3::jsonb, clock_timestamp()
+                 FROM public.shipments WHERE organization_id = $1 AND id = $2
+               RETURNING id`,
+              [organizationId, shipmentId, {
+                route_stop_id: routeStopId,
+                delivery_completion: { payment_collection: { collected_amount: amount, currency } },
+              }],
+            );
+            return { original, policy, temporary, actionId: action.id };
+          });
+
+          try {
+            // Auth storage may contain a mid-flight startup write. Clear the snapshot once.
+            await page.addInitScript(({ keys, displayLocale }) => {
+              window.localStorage.setItem(keys.locale, displayLocale);
+              const resetKey = 'cod-reconciliation-outbox-reset';
+              if (window.sessionStorage.getItem(resetKey) !== null) return;
+              window.sessionStorage.setItem(resetKey, '1');
+              for (const key of Object.keys(window.localStorage)) {
+                if (key.startsWith('fieldops:outbox:v1:')) window.localStorage.removeItem(key);
+              }
+            }, { keys: MOBILE_V2_KV_KEYS, displayLocale: locale });
+            const [tasks, initialCash] = await Promise.all([
+              page.waitForResponse(rpc('resolve_fieldops_tasks_v1')), page.waitForResponse(cashRead), page.goto('/'),
+            ]);
+            expect(tasks.status()).toBe(200);
+            expect(await tasks.json()).toContainEqual(expect.objectContaining({
+              task_id: `stop:${routeStopId}`, meta: expect.objectContaining({
+                route_run_id: routeRunId, cod_currency: currency, cod_amount: amount, route_stop_status: 'done',
+              }),
+            }));
+            expect(initialCash.status()).toBe(200);
+            expect(await responseRow(initialCash)).toMatchObject({ ...collected, latest_drop: null });
+
+            const assertLedger = async () => {
+              await open(titles.codLedger);
+              const collectedMetric = page.getByText(codLedger.collected, { exact: true }).locator('..');
+              await expect(collectedMetric.getByText(localizedAmount, { exact: true })).toBeVisible();
+              const stop = page.getByText(driver.trackingNumber, { exact: true }).locator('../..');
+              await expect(stop.getByText(compactAmount, { exact: true })).toBeVisible();
+            };
+            await assertLedger();
+            await open(titles.cashDrop);
+            await expect(page.getByText(safeLocation, { exact: true })).toBeVisible();
+            await expect(page.getByRole('button', { name: cashDrop.submit, exact: true })).toBeDisabled();
+            await page.getByRole('button', { name: cashDrop.resetToExpected, exact: true }).click();
+            const submitDrop = page.getByRole('button', {
+              name: cashDrop.submitWithAmount.replace('{amount}', isolatedAmount), exact: true,
+            });
+            await expect(submitDrop).toBeEnabled();
+            const [dropWrite] = await Promise.all([page.waitForResponse(rpc(cashDropWriteRpc)), submitDrop.click()]);
+            expect(dropWrite.status(), 'cash-drop write succeeded').toBe(200);
+            expect(dropWrite.request().postDataJSON()).toMatchObject({
+              p_route_run_id: routeRunId, p_currency: currency, p_expected_amount: amount, p_actual_amount: amount,
+            });
+            const drop = await responseRow(dropWrite);
+            expect(drop).toMatchObject({ ok: true, state: 'balanced', currency,
+              variance_amount: 0, decision_log_id: expect.stringMatching(opaqueId) });
+            await expect(page.getByText(cashDrop.latestSaved, { exact: true })).toBeVisible();
+
+            async function reloadReads() {
+              // Match a new document's reads, even when the just-submitted screen is refetching.
+              const navigation = page.waitForEvent('framenavigated', frame => frame === page.mainFrame());
+              const [cashResponse, reconResponse] = await Promise.all([
+                navigation.then(() => page.waitForResponse(cashRead)),
+                navigation.then(() => page.waitForResponse(reconRead)),
+                page.reload(),
+              ]);
+              expect(cashResponse.status()).toBe(200);
+              expect(await responseRow(cashResponse)).toMatchObject({
+                ...collected, latest_drop: { ...dropInputs, state: 'balanced', decision_log_id: drop.decision_log_id },
+              });
+              expect(reconResponse.status()).toBe(200);
+              return responseRow(reconResponse);
+            }
+            const startRecon = await reloadReads();
+            expect(startRecon).toMatchObject({
+              summary: { delivered: 1, failed: 0, total: 1 }, recon: reconInputs, last_recon: null,
+              checklist: ['parcels', 'cash', 'devices', 'sync'].map(id => expect.objectContaining({ id })),
+            });
+            await open(titles.eor);
+            const labels = [eor.checklistParcels, eor.cashHandover, eor.checklistDevices, eor.checklistSync];
+            await expect(page.getByRole('checkbox')).toHaveCount(labels.length);
+            for (const label of labels) {
+              const item = page.getByRole('checkbox', { name: label, exact: true });
+              await expect(item).toHaveAttribute('aria-checked', 'false');
+              await item.click();
+              await expect(item).toHaveAttribute('aria-checked', 'true');
+            }
+            await expect(page.getByText(eor.checklistDevicesSub, { exact: true })).toBeVisible();
+            await expect(page.getByText(eor.checklistSyncOutboxCheck, { exact: true })).toBeVisible();
+            await expect(page.getByRole('checkbox', { name: eor.cashHandover, exact: true })).toContainText(
+              eor.cashCollected.replace('{amount}', `\u2068${reconciliationAmount}\u2069`),
+            );
+            const [reconWrite] = await Promise.all([
+              page.waitForResponse(rpc(reconciliationWriteRpc)),
+              page.getByRole('button', { name: eor.handBackLabel, exact: true }).click(),
+            ]);
+            expect(reconWrite.status(), 'end-of-route reconciliation write succeeded').toBe(200);
+            expect(reconWrite.request().postDataJSON()).toMatchObject({
+              p_route_run_id: routeRunId, p_parcels_count: driver.parcels.length, p_mismatch_count: 0,
+              p_cash_by_currency: [cash], p_wallet_status: 'synced',
+            });
+            const recon = await responseRow(reconWrite);
+            expect(recon).toMatchObject({ ok: true, state: 'clean', route_run_id: routeRunId,
+              cash_variance: 0, decision_log_id: expect.stringMatching(opaqueId) });
+            await expect(receipt).toContainText(eor.reconSaved);
+
+            const { rows } = await db.query(`SELECT id, decision_category, decision_outcome, decision_inputs ${decisions}`, routeActor);
+            expect(rows).toHaveLength(2);
+            expect(rows).toEqual(expect.arrayContaining([
+              { id: drop.decision_log_id, decision_category: 'fieldops_cash_drop', decision_outcome: 'balanced',
+                decision_inputs: { ...dropInputs, route_run_id: routeRunId, actor_user_id: id } },
+              { id: recon.decision_log_id, decision_category: 'fieldops_eod_recon', decision_outcome: 'clean',
+                decision_inputs: { ...reconTotals, actor_user_id: id } },
+            ]));
+
+            mkdirSync(artifactDir(), { recursive: true });
+            for (const project of info.config.projects.filter(project => project.dependencies.includes('auth'))) {
+              const { viewport, colorScheme } = project.use;
+              if (!viewport || (colorScheme !== 'light' && colorScheme !== 'dark')) {
+                throw new Error(`Missing capture viewport or theme for ${project.name}`);
+              }
+              await page.setViewportSize(viewport);
+              await page.evaluate(({ key, theme }) => window.localStorage.setItem(key, theme),
+                { key: MOBILE_V2_KV_KEYS.theme, theme: colorScheme });
+              expect(await reloadReads()).toMatchObject({
+                last_recon: { ...reconTotals, state: 'clean', decision_log_id: recon.decision_log_id },
+              });
+              const capture = async (screen: string) => {
+                await expect(page.locator('html')).toHaveAttribute('lang', locale);
+                await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+                await expect(page.getByRole('tablist')).toHaveCSS('background-color',
+                  colorScheme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+                const identifiers = [driver.trackingNumber, routeStopId, `RT-${routeRunId.slice(0, 8)}`,
+                  drop.decision_log_id.slice(0, 8), currency];
+                const copy = identifiers.reduce((value, token) => value.replaceAll(token, ''), await page.locator('body').innerText());
+                expect(copy, `${screen} visible copy in Arabic`).not.toMatch(/\p{Script=Latin}/u);
+                await page.screenshot({
+                  path: join(artifactDir(), `${project.name}-${screen}-ar.png`), animations: 'disabled',
+                });
+              };
+              await assertLedger();
+              await expect(page.getByText(codLedgerCard.handoffSaved, { exact: true })).toBeVisible();
+              await capture('cod-ledger');
+              await open(titles.cashDrop);
+              await expect(page.getByText(cashDrop.latestSaved, { exact: true })).toBeVisible();
+              await expect(page.getByText(cashDrop.savedAmountAndState
+                .replace('{amount}', isolatedAmount).replace('{state}', codLedgerCard.handoffStates.balanced),
+              { exact: true })).toBeVisible();
+              await expect(page.getByText(cashDrop.latestSaved, { exact: true }).locator('..'))
+                .toContainText(drop.decision_log_id.slice(0, 8));
+              await capture('cash-drop');
+              await open(titles.eor);
+              await expect(receipt).toContainText(eor.reconSaved);
+              await expect(receipt).toContainText(eor.reconStates.clean);
+              await expect(receipt).toContainText(reconciliationAmount);
+              await receipt.scrollIntoViewIfNeeded();
+              await expect(receipt).toBeInViewport();
+              await capture('eor-reconciliation');
+            }
+          } finally {
+            // The same signed-in fixture also serves the other projects.
+            await withFixtureAdminContext(db, async (fixtureDb: Client) => {
+              await fixtureDb.query(`DELETE ${decisions}`, routeActor);
+              await fixtureDb.query('DELETE FROM public.shipment_actions WHERE organization_id = $1 AND shipment_id = $2 AND id = $3',
+                [organizationId, shipmentId, actionId]);
+              await fixtureDb.query('UPDATE public.shipments SET cod_amount = $3, cod_currency = $4 WHERE organization_id = $1 AND id = $2',
+                [organizationId, shipmentId, original.cod_amount, original.cod_currency]);
+              await fixtureDb.query('UPDATE public.route_stops SET metadata = $4 WHERE organization_id = $1 AND id = $2 AND route_run_id = $3',
+                [organizationId, routeStopId, routeRunId, original.metadata]);
+              await fixtureDb.query('UPDATE public.users SET user_type = $3 WHERE organization_id = $1 AND id = $2',
+                [organizationId, id, original.user_type]);
+              if (policy.scope_type === 'tenant') {
+                await fixtureDb.query(policyWrite,
+                  [organizationId, policy.cached_value, policy.schema_version, 'Restore generated tenant cash policy']);
+              } else {
+                await fixtureDb.query('DELETE FROM public.settings WHERE id = $1 AND settings_version_id = $2',
+                  [temporary.settings_id, temporary.settings_version_id]);
+                await fixtureDb.query('DELETE FROM public.settings_versions WHERE id = $1 AND scope_id = $2',
+                  [temporary.settings_version_id, organizationId]);
+              }
+            });
+          }
+        } finally {
+          await db.end();
+        }
+      }, evidence);
+    });
 });
