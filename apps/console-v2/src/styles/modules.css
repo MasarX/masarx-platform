@@ -147,6 +147,10 @@
   flex-wrap: wrap;
   min-width: 0;
 }
+.run-row.is-active .run-row__meta,
+.run-row.dnd-over .run-row__meta {
+  color: var(--ink-2);
+}
 .run-row__meta > span {
   min-width: 0;
   overflow-wrap: anywhere;
