@@ -364,6 +364,7 @@ test('screens every branch push with one unprivileged job and its own event rang
   expect(push.concurrency).toEqual({
     group: '${{ github.workflow }}-${{ github.run_id }}', 'cancel-in-progress': false,
   });
+  expect(push.env).toEqual({ NPM_CONFIG_IGNORE_SCRIPTS: 'true' });
   expect(Object.keys(push.jobs)).toEqual(['privacy']);
   const job = push.jobs.privacy;
   expect(job.if).toBe('${{ !github.event.deleted }}');
