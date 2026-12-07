@@ -76,7 +76,7 @@ test("Arabic cash drop localizes the counted hero and reuses its summary on the 
   });
 
   expect(screen.getByText("المبلغ المعدود")).toBeTruthy();
-  expect(screen.getByText("\u2068٩٠\u2069")).toBeTruthy();
+  expect(screen.getByLabelText<HTMLInputElement>("المبلغ المعدود").value).toBe("٩٠");
   expect(screen.getByText("تم حفظ آخر إيداع نقدي")).toBeTruthy();
   expect(screen.getByText("\u2068٨٩ SAR\u2069 · يوجد فرق")).toBeTruthy();
   expect(screen.getByText("المتوقع: \u2068٩٥ SAR\u2069 · الفرق: \u2068\u061c-٦\u2069")).toBeTruthy();

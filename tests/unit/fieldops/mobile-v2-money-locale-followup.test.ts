@@ -188,14 +188,16 @@ describe("Item 2: ar-AE / ar-SA / ar / en numeral policy consistency", () => {
 
     const ae = render(React.createElement(MobileV2CashDropScreen, { ...base, locale: "ar-AE" }));
     expect(screen.getByText("المبلغ المعدود")).toBeTruthy();
-    expect(screen.getByText("\u206890\u2069")).toBeTruthy();
+    const aeInput = screen.getByLabelText<HTMLInputElement>("المبلغ المعدود");
+    expect(aeInput.value).toBe("90");
+    expect(aeInput.value).not.toMatch(ARABIC_INDIC);
     expect(screen.getByText("المتوقع: \u2068100 SAR\u2069 · الفرق: \u2068\u200e-10\u2069")).toBeTruthy();
     expect(screen.getByRole("button", { name: "تعديل المبلغ المعدود بمقدار \u2068\u200e+10\u2069" })).toBeTruthy();
     expect(ae.container.textContent ?? "").not.toMatch(ARABIC_INDIC);
     ae.unmount();
 
     render(React.createElement(MobileV2CashDropScreen, { ...base, locale: "ar-SA" }));
-    expect(screen.getByText("\u2068٩٠\u2069")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("المبلغ المعدود").value).toBe("٩٠");
     expect(screen.getByText("المتوقع: \u2068١٠٠ SAR\u2069 · الفرق: \u2068\u061c-١٠\u2069")).toBeTruthy();
   });
 
