@@ -29,9 +29,17 @@ type ShipmentResourcePageProps = {
   testIdPrefix: string;
   operatorHandoff?: TrackingOperatorHandoff | null;
   operatorHandoffDestination?: boolean;
+  hideSearchCard?: boolean;
 };
 
 type TimelineTone = "neutral" | "accent" | "success" | "warning" | "danger" | "info";
+
+const PORTAL_TRACKING_VISIBLE_COLUMN_KEYS = [
+  "tracking_number",
+  "status",
+  "promised_delivery_date",
+  "client_reference_number",
+] as const;
 
 function firstValue(value: string | string[] | undefined) {
   if (Array.isArray(value)) return value[0];
@@ -483,6 +491,7 @@ export async function ShipmentResourcePage({
   testIdPrefix,
   operatorHandoff,
   operatorHandoffDestination = false,
+  hideSearchCard = false,
 }: ShipmentResourcePageProps) {
   const ui = createUiServerClient();
   let timelineSelected = false;
@@ -579,33 +588,38 @@ export async function ShipmentResourcePage({
     </Button>
   ) : null;
 
+  const visibleColumnKeys =
+    appKey === "portal" && hideSearchCard ? PORTAL_TRACKING_VISIBLE_COLUMN_KEYS : undefined;
+
   return (
     <div className="space-y-6">
-      <Section
-        title={tSearch("title")}
-        description={canSearchCorrelation
-          ? tSearch("descriptionWithCorrelation")
-          : tSearch("description")}
-        collapsible
-        collapseKey="shipments.search"
-        testId={`${testIdPrefix}-shipment-search`}
-      >
-        <TrackingSearchForm
-          actionHref={searchActionHref}
-          defaultValue={identifier}
-          paramKey="identifier"
-          label={canSearchCorrelation ? t("identifier") : tSearch("identifier")}
-          placeholder={canSearchCorrelation
-            ? tSearch("placeholderWithCorrelation")
-            : tSearch("placeholder")}
-          searchLabel={tSearch("submit")}
-          clearLabel={tSearch("clear")}
-          emptySearchMessage={tSearch("empty")}
-          resourceKey="shipments"
-          filterKey="identifier"
-          testIdPrefix={`${testIdPrefix}-shipment-search`}
-        />
-      </Section>
+      {hideSearchCard ? null : (
+        <Section
+          title={tSearch("title")}
+          description={canSearchCorrelation
+            ? tSearch("descriptionWithCorrelation")
+            : tSearch("description")}
+          collapsible
+          collapseKey="shipments.search"
+          testId={`${testIdPrefix}-shipment-search`}
+        >
+          <TrackingSearchForm
+            actionHref={searchActionHref}
+            defaultValue={identifier}
+            paramKey="identifier"
+            label={canSearchCorrelation ? t("identifier") : tSearch("identifier")}
+            placeholder={canSearchCorrelation
+              ? tSearch("placeholderWithCorrelation")
+              : tSearch("placeholder")}
+            searchLabel={tSearch("submit")}
+            clearLabel={tSearch("clear")}
+            emptySearchMessage={tSearch("empty")}
+            resourceKey="shipments"
+            filterKey="identifier"
+            testIdPrefix={`${testIdPrefix}-shipment-search`}
+          />
+        </Section>
+      )}
       <ResourcePage
         appKey={appKey}
         resourceKey="shipments"
@@ -613,6 +627,7 @@ export async function ShipmentResourcePage({
         appBasePath={appBasePath}
         testIdPrefix={testIdPrefix}
         headerActions={headerActions}
+        visibleColumnKeys={visibleColumnKeys}
         renderDetailFooter={({ detail, detailError }) => {
           if (!detail || detailError || !detailId || !detailOpen) return null;
           const handoffHref = appKey === "portal" && me?.user?.id && detail.id === detailId && operatorHandoff

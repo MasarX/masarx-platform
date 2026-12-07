@@ -39,7 +39,7 @@ export function ExpiryChip({
   className,
   now,
 }: ExpiryChipProps) {
-  const { t, fmtRelative } = useI18n();
+  const { t, tCount, fmtRelative } = useI18n();
   // Resolve canonical UX-presentation thresholds. Caller-supplied `thresholds`
   // wins so storybook + targeted tests can pin specific values.
   const policy = useResolveSettings('ui_presentation_policy', undefined);
@@ -60,11 +60,13 @@ export function ExpiryChip({
       // available for engineers debugging the surface.
       return (
         <Chip
-          label="Expiry policy not configured"
+          label={t('shell.expiry.policyNotConfigured')}
           kind="danger"
           size={size}
           className={className}
-          title="ui_presentation_policy.expiry_thresholds is missing for this scope"
+          title={fill(t('shell.expiry.policyMissingTitle'), {
+            key: 'ui_presentation_policy.expiry_thresholds',
+          })}
         />
       );
     }
@@ -73,7 +75,7 @@ export function ExpiryChip({
   const effectiveThresholds =
     thresholds ?? { warn: warnDays as number, danger: dangerDays as number };
   const at = now == null ? new Date() : new Date(now);
-  const descriptor = computeExpiryDescriptor(expiresAt, effectiveThresholds, at);
+  const descriptor = computeExpiryDescriptor(expiresAt, effectiveThresholds, at, { t, tCount });
   const text = descriptor.expiredAt
     ? fill(t('shell.expired'), { time: fmtRelative(descriptor.expiredAt, at.getTime()) })
     : descriptor.label;

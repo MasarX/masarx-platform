@@ -2870,9 +2870,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       }),
     [connectivitySnapshot.reasons, connectivityStatus, ctx.me.timezone, lastSyncSuccessAt, outboxCount, selectedLocaleMode]
   );
-  const shouldShowConnectivityBanner =
-    connectivityStatus === "offline" ||
-    (connectivityStatus === "degraded" && mobileSyncPolicy.showDegradedBanner);
   const selectedDirectionMode = React.useMemo<MobileDirectionMode>(
     () =>
       resolveEffectiveDirection({
@@ -6147,25 +6144,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           </Pressable>
         </View>
       </View>
-      {shouldShowConnectivityBanner ? (
-        <View
-          accessible
-          accessibilityRole="alert"
-          accessibilityLiveRegion="polite"
-          accessibilityLabel={`${connectivityStatus === "offline" ? strings.shell.offlineMode : strings.shell.degradedTitle}. ${connectivitySummary}`}
-          style={[
-            styles.connectivityBanner,
-            connectivityStatus === "offline"
-              ? styles.connectivityBannerOffline
-              : styles.connectivityBannerDegraded,
-          ]}
-        >
-          <Text style={styles.connectivityBannerTitle}>
-            {connectivityStatus === "offline" ? strings.shell.offlineMode : strings.shell.degradedTitle}
-          </Text>
-          <Text style={styles.connectivityBannerText}>{connectivitySummary}</Text>
-        </View>
-      ) : null}
 
       {isWebPreview ? (
         isNavVisible ? (
@@ -11088,35 +11066,6 @@ function createFieldOpsStyles(FIELDOPS_TOKENS: FieldOpsThemeTokens) {
   headerPillDotOffline: { backgroundColor: FIELDOPS_TOKENS.color.danger },
   headerPillWarning: {
     backgroundColor: FIELDOPS_TOKENS.color.warningSoft,
-  },
-  connectivityBanner: {
-    marginHorizontal: 16,
-    marginTop: 10,
-    marginBottom: 6,
-    borderRadius: FIELDOPS_TOKENS.radius.md,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  connectivityBannerOffline: {
-    borderColor: FIELDOPS_TOKENS.color.danger,
-    backgroundColor: FIELDOPS_TOKENS.color.dangerSoft,
-  },
-  connectivityBannerDegraded: {
-    borderColor: FIELDOPS_TOKENS.color.warning,
-    backgroundColor: FIELDOPS_TOKENS.color.warningSoft,
-  },
-  connectivityBannerTitle: {
-    fontSize: 13,
-    fontWeight: "800",
-    color: FIELDOPS_TOKENS.color.text,
-    fontFamily: FIELDOPS_TOKENS.font.sans,
-  },
-  connectivityBannerText: {
-    marginTop: 2,
-    fontSize: 12,
-    color: FIELDOPS_TOKENS.color.textMuted,
-    fontFamily: FIELDOPS_TOKENS.font.sans,
   },
   avatar: {
     width: 30,

@@ -708,3 +708,116 @@ describe("ResourcePage related reader composition", () => {
     expect(screen.queryByText("Boxes read unavailable")).not.toBeInTheDocument();
   });
 });
+
+describe("ResourcePage visibleColumnKeys table filtering", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+  });
+
+  function seedShipmentResource() {
+    const row = {
+      id: "shipment-2071",
+      tracking_number: "MX-2071",
+      client_reference_number: "ORD-2071",
+      carrier_reference_number: "CAR-2071",
+      client_id: "client-1",
+      sender_id: "sender-1",
+      recipient_id: "recipient-1",
+      status: "pending",
+      promised_delivery_date: "2026-12-10",
+    };
+    const ui = {
+      readRegistry: jest.fn().mockResolvedValue({
+        resources: [
+          {
+            key: "shipments",
+            label: "Shipments",
+            relation: "public.shipments",
+            id_column: "id",
+            capability_read: "shipments.read",
+            columns: [
+              { key: "id", label: "ID" },
+              { key: "tracking_number", label: "Tracking number" },
+              { key: "client_reference_number", label: "Order reference" },
+              { key: "carrier_reference_number", label: "Carrier reference" },
+              { key: "client_id", label: "Client ID" },
+              { key: "sender_id", label: "Sender ID" },
+              { key: "recipient_id", label: "Recipient ID" },
+              { key: "status", label: "Status" },
+              { key: "promised_delivery_date", label: "Promised delivery date" },
+            ],
+          },
+        ],
+      }),
+      me: jest.fn().mockResolvedValue({
+        capabilities: ["shipments.read"],
+        access_scope: { scope_type: "sender", scope_id: "sender-1" },
+      }),
+      settingsPreview: jest.fn().mockResolvedValue({ value: {} }),
+      filterOperators: jest.fn().mockResolvedValue([]),
+      tableViews: jest.fn().mockResolvedValue({ views: [] }),
+      commandRegistry: jest.fn().mockResolvedValue({ commands: [] }),
+      listResource: jest.fn().mockResolvedValue({ items: [row], total: 1, offset: 0 }),
+      getResource: jest.fn().mockResolvedValue(row),
+      relatedResources: jest.fn().mockResolvedValue([]),
+    };
+    mockedCreateUiServerClient.mockReturnValue(ui);
+    (createUiClient as jest.Mock).mockReturnValue(ui);
+  }
+
+  it("filters and orders table columns while keeping full detail columns intact", async () => {
+    seedShipmentResource();
+    const { container } = renderWithIntl(
+      await ResourcePage({
+        appKey: "portal",
+        appBasePath: "/portal",
+        resourceKey: "shipments",
+        searchParams: { id: "shipment-2071", detail_open: "1", paging_mode: "server", limit: "25" },
+        testIdPrefix: "portal-tracking-results",
+        visibleColumnKeys: [
+          "tracking_number",
+          "status",
+          "promised_delivery_date",
+          "client_reference_number",
+        ],
+      })
+    );
+
+    const table = container.querySelector("table");
+    expect(table).not.toBeNull();
+    const tableCellKeys = Array.from(
+      table!.querySelectorAll<HTMLElement>("tbody [data-column-key]")
+    ).map((el) => el.getAttribute("data-column-key"));
+    expect(tableCellKeys).toEqual([
+      "tracking_number",
+      "status",
+      "promised_delivery_date",
+      "client_reference_number",
+    ]);
+    expect(table!.querySelector('[data-column-key$="_id"]')).toBeNull();
+    expect(table!.querySelector('[data-column-key="id"]')).toBeNull();
+
+    const detail = screen.getByTestId("portal-tracking-results-detail");
+    expect(within(detail).getByText("CAR-2071")).toBeInTheDocument();
+  });
+
+  it("falls back to full resolved columns when visibleColumnKeys matches none", async () => {
+    seedShipmentResource();
+    const { container } = renderWithIntl(
+      await ResourcePage({
+        appKey: "portal",
+        appBasePath: "/portal",
+        resourceKey: "shipments",
+        searchParams: { paging_mode: "server", limit: "25" },
+        testIdPrefix: "portal-fallback",
+        visibleColumnKeys: ["non_existent_column"],
+      })
+    );
+
+    const table = container.querySelector("table");
+    expect(table).not.toBeNull();
+    expect(table!.querySelector('[data-column-key="tracking_number"]')).not.toBeNull();
+    expect(table!.querySelector('[data-column-key="client_id"]')).not.toBeNull();
+  });
+});
