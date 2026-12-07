@@ -10,7 +10,7 @@ import { AccessibilityInfo, Platform, Pressable, ScrollView, StyleSheet, Text, V
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 
-import { getStrings } from "./i18n";
+import { getStrings, resolveLocaleCode } from "./i18n";
 import { StatusText } from "./mobile-status-announcement";
 import { MobileV2CodLedgerScreen } from "./mobile-v2-cod-ledger-screen";
 import {
@@ -18,6 +18,7 @@ import {
   type MobileV2DisplayPrefs,
 } from "./mobile-v2-display-prefs";
 import { MobileV2MoreScreen } from "./mobile-v2-more-screen";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { MOBILE_V2_POD_DEFAULT_POLICY } from "./mobile-v2-pod-policy";
 import { MobileV2PodScreen } from "./mobile-v2-pod-screen";
 import { SyncBanner, ToastHost } from "./mobile-v2-shell";
@@ -93,7 +94,7 @@ function useRecordedIosAnnouncements(): ReadonlyArray<string> {
 }
 
 export function MobileIosA11yHarness(): React.ReactElement {
-  const strings = React.useMemo(() => getStrings(HARNESS_LOCALE), []);
+  const strings = React.useMemo(() => getStrings(resolveLocaleCode(HARNESS_LOCALE)), []);
   const announcements = useRecordedIosAnnouncements();
   const [scenarioIndex, setScenarioIndex] = React.useState(0);
   const [sheetDismissed, setSheetDismissed] = React.useState(false);
@@ -313,7 +314,7 @@ export function MobileIosA11yHarness(): React.ReactElement {
                 accessibilityValue={{ text: announcementSummary }}
                 style={styles.logText}
               >
-                {String(announcements.length)}
+                {formatMobileV2Number(announcements.length, HARNESS_LOCALE)}
               </Text>
             </View>
             <Pressable
