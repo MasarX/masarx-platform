@@ -9,12 +9,47 @@ const { nativeCase } = require('./native-case-evidence.cjs');
 const { readAndroidWindowHierarchy } = require('./android-window-hierarchy.cjs');
 
 const visible = matcher => waitFor(element(matcher)).toBeVisible().withTimeout(15_000);
+function readAndroidNodeBounds(testId) {
+  const hierarchy = new DOMParser().parseFromString(readAndroidWindowHierarchy(), 'application/xml');
+  const controls = Array.from(hierarchy.getElementsByTagName('node'))
+    .filter(node => node.getAttribute('resource-id') === testId);
+  if (controls.length !== 1) return null;
+  const bounds = controls[0].getAttribute('bounds') ?? '';
+  const coords = bounds.match(/-?\d+/g)?.map(Number);
+  if (coords?.length !== 4) return null;
+  const [left, top, right, bottom] = coords;
+  return right > left && bottom > top ? bounds : null;
+}
+
+function waitForAndroidBoundsToSettle(testId, timeoutMs = 5_000) {
+  // Detox's Android scroll helper can return while OverScroller is still flinging, causing Android
+  // ScrollView.onInterceptTouchEvent to swallow the next tap. Wait for identical consecutive bounds.
+  const deadline = Date.now() + timeoutMs;
+  let previous = null;
+  let lastObserved = null;
+  let samples = 0;
+  while (samples < 2 || Date.now() < deadline) {
+    const current = readAndroidNodeBounds(testId);
+    samples += 1;
+    if (current !== null && current === previous) return;
+    previous = current;
+    lastObserved = current;
+  }
+  throw new Error(
+    `Android view "${testId}" bounds did not settle within ${timeoutMs}ms (last=${lastObserved ?? 'missing'})`,
+  );
+}
+
 async function scrollTo(matcher, stage, name, testId) {
   stage(name, 'toExist', testId);
   await waitFor(element(matcher)).toExist().withTimeout(15_000);
   stage(name, 'toBeVisible', testId);
   await waitFor(element(matcher)).toBeVisible()
-    .whileElement(by.type('android.widget.ScrollView').withDescendant(matcher)).scroll(200, 'down');
+    .whileElement(by.type('android.widget.ScrollView').withDescendant(matcher)).scroll(120, 'down');
+  if (testId) {
+    stage(`${name}-settled`, 'toBe', testId);
+    waitForAndroidBoundsToSettle(testId);
+  }
 }
 const startShiftId = 'mobile-v2-start-driver-shift';
 const startShift = by.id(startShiftId);
