@@ -1435,6 +1435,8 @@ unzip() { printf 'unpacked\n'; }
     check({ overrides: { 'database-build': { result: 'success' } } }, 1);
     check({ overrides: { unit: { result: 'skipped' } } }, 1);
     check({ overrides: { ui: { result: 'skipped' } } }, 1);
+    check({ overrides: { unit: { result: 'failure' } } }, 1);
+    check({ overrides: { ui: { result: 'failure' } } }, 1);
     check({ overrides: {
       unit: { result: 'skipped' },
       'append-only': { result: 'success', outputs: { unit: 'false' } },
@@ -1675,53 +1677,97 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
-  test('rejects incomplete or invalid Ui Jest shard reports even when the matrix reports success', () => {
-    const gate = workflow.jobs['ci-gate'];
+  test('requires durable Ui Jest evidence even when the matrix reports success', () => {
+    const { ui, 'ci-gate': gate } = workflow.jobs;
     const check = gate.steps.find(step => step.name === 'Require complete Ui Jest shard results');
     expect(check.if).toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && needs.ui.result == 'success' }}");
     expect(check.env.UI_SHARD_COUNT).toBe('${{ needs.ui.outputs.shard_count }}');
-    const code = check.run.split('\n').slice(1, -2).join('\n');
+    const producer = ui.steps.find(step => step.id === 'ui_coverage');
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-shard-'));
     const sha = 'a'.repeat(40);
-    const execute = () => spawnSync('python3', ['-I', '-c', code], {
-      cwd, encoding: 'utf8', env: { ...process.env, UI_SHARD_COUNT: '2', GITHUB_RUN_ID: '1', GITHUB_SHA: sha },
-    });
-    const reports = path.join(cwd, 'ci-reports', 'ui-result');
+    const env = { ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: sha };
+    const reports = path.join(cwd, 'ci-reports');
+    const output = path.join(cwd, 'output');
     const first = 'tests/ui/first.test.tsx';
+    const extra = 'tests/ui/extra.test.tsx';
     const second = 'tests/ui/second.test.tsx';
-    const omitted = 'tests/ui/omitted.test.tsx';
-    function writeInventory(files, inventorySha = sha) {
-      const directory = path.join(reports, 'ui-summary-inventory-1-1');
-      fs.mkdirSync(directory, { recursive: true });
-      fs.writeFileSync(path.join(directory, 'ui-inventory.json'), JSON.stringify({ sha: inventorySha, files }));
+    const evidence = files => ({
+      count: files.length,
+      digest: createHash('sha256').update(JSON.stringify(files)).digest('hex'),
+    });
+    const inventory = { run: '1', sha, shards: [evidence([extra, first]), evidence([second])] };
+    function recordShard(index, files, { ok = true, reportSha = sha, statuses = ['started', 'finished'] } = {}) {
+      fs.mkdirSync(reports, { recursive: true });
+      fs.writeFileSync(output, '');
+      fs.writeFileSync(path.join(reports, 'jest-results.ui.' + index + '-of-2.json'),
+        JSON.stringify({ lane: 'ui', shard: index + '/2', sha: reportSha, ok, suites: files.map(file => ({ file })) }));
+      fs.writeFileSync(path.join(reports, 'ui-progress.jsonl'),
+        files.flatMap(file => statuses.map(status => JSON.stringify({ file, status }))).join('\n'));
+      return spawnSync('bash', ['-c', producer.run.replace('scripts/ci-hosted/ui-jest-coverage.cjs',
+        JSON.stringify(path.resolve(workflowDir, '../../scripts/ci-hosted/ui-jest-coverage.cjs')))], {
+        cwd,
+        encoding: 'utf8',
+        env: { ...env, GITHUB_OUTPUT: output, JEST_SHARD: index + '/2', GITHUB_RUN_ATTEMPT: '1' },
+      });
     }
-    function writeShard(index, file, ok = true, attempt = 1) {
-      const directory = path.join(reports, 'ui-summary-' + index + '-1-' + attempt);
-      fs.mkdirSync(directory, { recursive: true });
-      fs.writeFileSync(path.join(directory, 'jest-results.ui.' + index + '-of-2.json'),
-        JSON.stringify({ lane: 'ui', shard: index + '/2', sha, ok, suites: [{ file }] }));
-      fs.writeFileSync(path.join(directory, 'ui-progress.jsonl'),
-        ['started', 'finished'].map(status => JSON.stringify({ file, status })).join('\n'));
+    const jobOutput = () => fs.readFileSync(output, 'utf8').trim().replace(/^report=/, '');
+    function verify(shards, expected = inventory, attempt = '1') {
+      return spawnSync('bash', ['-c', check.run], {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          ...env,
+          GITHUB_RUN_ATTEMPT: attempt,
+          UI_SHARD_COUNT: '2',
+          UI_INVENTORY: expected ? JSON.stringify(expected) : '',
+          UI_SHARDS: JSON.stringify(shards),
+        },
+      });
     }
     try {
-      writeShard(1, first);
-      expect(execute().stderr).toContain('Missing Ui Jest report for shard 2/2');
-      writeShard(2, first);
-      expect(execute().stderr).toContain('Empty or overlapping Ui Jest results for shard 2/2');
-      writeShard(2, second);
-      expect(execute().stderr).toContain('Missing Ui Jest suite inventory');
-      writeInventory([first, second], 'b'.repeat(40));
-      expect(execute().stderr).toContain('Invalid Ui Jest suite inventory');
-      writeInventory([first, second, omitted]);
-      expect(execute().stderr).toContain('Ui Jest suite inventory mismatch: 1 missing, 0 unexpected');
-      writeInventory([first, omitted]);
-      expect(execute().stderr).toContain('Ui Jest suite inventory mismatch: 1 missing, 1 unexpected');
-      writeInventory([first, second]);
-      expect(execute().status).toBe(0);
-      fs.writeFileSync(path.join(reports, 'ui-summary-2-1-1', 'ui-progress.jsonl'), '');
-      expect(execute().stderr).toContain('Incomplete Ui Jest progress for shard 2/2: started');
-      writeShard(2, second, false, 2);
-      expect(execute().stderr).toContain('Invalid Ui Jest report for shard 2/2');
+      expect(recordShard(1, [first, extra]).status).toBe(0);
+      const ui_shard_1 = jobOutput();
+      expect(verify({ ui_shard_1 }).stderr).toContain('Missing Ui Jest report for shard 2/2');
+      expect(recordShard(2, [extra]).status).toBe(0);
+      const overlapping = { ui_shard_1, ui_shard_2: jobOutput() };
+      expect(verify(overlapping).stderr).toContain('Ui Jest suite inventory mismatch for shard 2/2');
+      expect(recordShard(2, [second, second]).stderr).toContain('Empty, duplicate or invalid Ui Jest files');
+      expect(jobOutput()).toBe('');
+      expect(recordShard(2, [second], { statuses: [] }).stderr).toContain('Incomplete Ui Jest progress for shard 2/2: started');
+      expect(recordShard(2, [second], { statuses: ['started'] }).stderr).toContain('Incomplete Ui Jest progress for shard 2/2: finished');
+      expect(recordShard(2, [second], { ok: false }).stderr).toContain('Invalid Ui Jest report for shard 2/2');
+      expect(jobOutput()).toBe('');
+      expect(recordShard(2, [second], { reportSha: 'b'.repeat(40) }).stderr).toContain('Invalid Ui Jest report for shard 2/2');
+      expect(jobOutput()).toBe('');
+      expect(recordShard(2, [second]).status).toBe(0);
+      const shards = { ui_shard_1, ui_shard_2: jobOutput() };
+      expect(verify(shards, null).stderr).toContain('Missing Ui Jest suite inventory');
+      expect(verify(shards, { ...inventory, sha: 'b'.repeat(40) }).stderr).toContain('Invalid Ui Jest suite inventory');
+      expect(verify(shards, { ...inventory, shards: [evidence([extra, first])] }).stderr).toContain('Invalid Ui Jest suite inventory');
+      expect(verify(shards, { ...inventory, shards: [evidence([extra, first]), evidence([second, 'tests/ui/omitted.test.tsx'])] })
+        .stderr).toContain('Ui Jest suite inventory mismatch for shard 2/2');
+      expect(verify(shards, { ...inventory, shards: [evidence([extra, first]), evidence(['tests/ui/omitted.test.tsx'])] })
+        .stderr).toContain('Ui Jest suite inventory mismatch for shard 2/2');
+      expect(verify(shards).status).toBe(0);
+
+      fs.rmSync(reports, { recursive: true });
+      fs.rmSync(output);
+      expect(verify(shards, inventory, '2').status).toBe(0);
+      expect(verify(overlapping, inventory, '2').stderr).toContain('Ui Jest suite inventory mismatch for shard 2/2');
+      expect(verify({ ui_shard_1 }, inventory, '2').stderr).toContain('Missing Ui Jest report for shard 2/2');
+      expect(verify(shards, null, '2').stderr).toContain('Missing Ui Jest suite inventory');
+      expect(verify({ ...shards, ui_shard_2: ui_shard_1 }, inventory, '2').stderr).toContain('Invalid Ui Jest report for shard 2/2');
+      for (const [changes, error] of [
+        [{ run: '2' }, 'Invalid Ui Jest report'],
+        [{ sha: 'b'.repeat(40) }, 'Invalid Ui Jest report'],
+        [{ digest: 'a'.repeat(64) }, 'Ui Jest suite inventory mismatch'],
+        [{ count: 0 }, 'Ui Jest suite inventory mismatch'],
+      ]) {
+        const ui_shard_2 = JSON.stringify({ ...JSON.parse(shards.ui_shard_2), ...changes });
+        const rerun = verify({ ...shards, ui_shard_2 }, inventory, '2');
+        expect(rerun.status).toBe(1);
+        expect(rerun.stderr).toContain(error);
+      }
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }
@@ -1760,23 +1806,17 @@ unzip() { printf 'unpacked\n'; }
     expect(gate.env.DATABASE_PRESENT).toBe('${{ needs.database-build.outputs.present || needs.database-replay-build.outputs.present }}');
     const downloads = gate.steps.filter(step => step.uses?.startsWith('actions/download-artifact@'));
     expect(downloads.map(step => step.with.pattern)).toEqual([
-      'ui-summary-*-${{ github.run_id }}-*',
       'backend-summary-${{ github.run_id }}-*',
       'pgtap-summary-*-${{ github.run_id }}-*',
     ]);
-    const [uiDownload, ...databaseDownloads] = downloads;
-    for (const step of databaseDownloads) {
+    for (const step of downloads) {
       expect(step.if).toBe("${{ always() && steps.database-checkout.outcome == 'success' && env.DATABASE_PRESENT == 'true' }}");
     }
-    expect(uiDownload).toEqual({
-      name: 'Download Ui Jest inventory and shard summaries',
-      if: "${{ !cancelled() && env.UI_REQUESTED == 'true' && needs.ui.result == 'success' }}",
-      uses: 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333',
-      with: {
-        pattern: 'ui-summary-*-${{ github.run_id }}-*',
-        path: 'ci-reports/ui-result',
-        'merge-multiple': false,
-      },
+    const uiCheck = gate.steps.find(step => step.name === 'Require complete Ui Jest shard results');
+    expect(uiCheck.env).toEqual({
+      UI_SHARD_COUNT: '${{ needs.ui.outputs.shard_count }}',
+      UI_INVENTORY: '${{ needs.unit.outputs.ui_inventory }}',
+      UI_SHARDS: '${{ toJSON(needs.ui.outputs) }}',
     });
     const aggregate = gate.steps.at(-1);
     expect(aggregate.if).toBe("${{ always() && steps.database-checkout.outcome == 'success' }}");
@@ -1787,6 +1827,29 @@ unzip() { printf 'unpacked\n'; }
       PGTAP_RESULT: '${{ needs.database-pgtap.result }}',
     });
     expect(aggregate.run).toBe('node scripts/ci-hosted/database-result.cjs');
+  });
+
+  test('requires run-bound Ui Jest job outputs and keeps the diagnostic uploads at one day', () => {
+    const { unit, ui, 'ci-gate': gate } = workflow.jobs;
+    const check = gate.steps.find(step => step.name === 'Require complete Ui Jest shard results');
+    expect(check['continue-on-error']).toBeUndefined();
+    const producer = ui.steps.find(step => step.id === 'ui_coverage');
+    expect(producer).toEqual({
+      name: 'Record Ui Jest shard coverage',
+      id: 'ui_coverage',
+      if: "${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.jest_gate.outcome == 'success' }}",
+      run: 'node scripts/ci-hosted/ui-jest-coverage.cjs',
+    });
+    expect(ui.steps.indexOf(producer)).toBe(ui.steps.findIndex(step => step.id === 'jest_gate') + 1);
+    expect(ui.outputs).toEqual({
+      shard_count: '${{ strategy.job-total }}',
+      ...Object.fromEntries(ui.strategy.matrix.shard.map(index => [
+        `ui_shard_${index}`, `\${{ matrix.shard == ${index} && steps.ui_coverage.outputs.report || '' }}`,
+      ])),
+    });
+    expect(unit.outputs.ui_inventory).toBe("${{ matrix.shard == 1 && steps.suite_coverage.outputs.ui_inventory || '' }}");
+    expect(unit.steps.find(step => step.name === 'Upload Ui Jest suite inventory').with['retention-days']).toBe(1);
+    expect(ui.steps.find(step => step.name === 'Upload ui-summary').with['retention-days']).toBe(1);
   });
 
   test('shares UI setup while keeping typecheck selection independent', () => {

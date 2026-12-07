@@ -8,6 +8,7 @@ const { browserSuites, appSpeedConfig, listPlaywrightReport } = require('./tasks
 const { shardFiles } = require('./pgtap.cjs');
 const { integrationInventory, exceptionFile, hostedQaShard, hostedQaScripts } = require('./integration.cjs');
 const { rollbackFiles } = require('./rollback.cjs');
+const { fileEvidence } = require('./ui-jest-coverage.cjs');
 
 const policyPath = 'config/ci/test-suite-quarantine.json';
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -71,6 +72,7 @@ function checkUiShards(inventory, shards) {
     }
   }
   assert.equal(remaining.size, 0, 'Unassigned Ui Jest files: ' + [...remaining].map(file => path.relative(process.cwd(), file)).join(', '));
+  return shards;
 }
 
 function selfCheck() {
@@ -145,6 +147,7 @@ function ciCoverage(files, quarantine) {
   const deploy = workflow('deploy');
   const covered = new Set();
   let uiFiles;
+  let uiShards;
   const step = (job, command) => ciStep(ci, job, command, 'ci-gate');
   const addScripts = (manifest, scripts) => scripts.forEach(name => covered.add(manifest + '#' + name));
 
@@ -159,7 +162,8 @@ function ciCoverage(files, quarantine) {
     const coveredFiles = addFiles(covered, inventory);
     if (kind === 'ui') {
       const shards = ci.jobs[job].strategy.matrix.shard;
-      checkUiShards(inventory, shards.map(index => listJest('--shard=' + index + '/' + shards.length)));
+      uiShards = checkUiShards(inventory, shards.map(index => listJest('--shard=' + index + '/' + shards.length)))
+        .map(files => fileEvidence(files.map(file => path.relative(process.cwd(), file).split(path.sep).join('/'))));
       uiFiles = coveredFiles.sort();
     }
     covered.add('config/tooling/' + config);
@@ -313,7 +317,7 @@ function ciCoverage(files, quarantine) {
       for (const file of testFiles) covered.add(file);
     }
   }
-  return { covered, consoleV2Files, uiFiles };
+  return { covered, consoleV2Files, uiFiles, uiShards };
 }
 
 function main() {
@@ -321,7 +325,7 @@ function main() {
   const files = tracked();
   const discovered = inventory(files);
   const quarantine = readJson(policyPath);
-  const { covered, consoleV2Files, uiFiles } = ciCoverage(files, quarantine);
+  const { covered, consoleV2Files, uiFiles, uiShards } = ciCoverage(files, quarantine);
   const errors = coverageErrors(discovered, covered, quarantine, new Date().toISOString().slice(0, 10));
   if (errors.length) throw new Error(errors.join('\n'));
   if (process.env.UI_REQUESTED === 'true') {
@@ -329,6 +333,8 @@ function main() {
     if (sha !== process.env.GITHUB_SHA) throw new Error('Invalid Ui Jest inventory checkout');
     fs.mkdirSync('ci-reports', { recursive: true });
     fs.writeFileSync('ci-reports/ui-inventory.json', JSON.stringify({ sha, files: uiFiles }));
+    const { GITHUB_RUN_ID: run, GITHUB_OUTPUT: output } = process.env;
+    if (output) fs.appendFileSync(output, `ui_inventory=${JSON.stringify({ run, sha, shards: uiShards })}\n`);
   }
   console.log('::group::Console V2 Vitest files covered by the ui job');
   console.log(consoleV2Files.join('\n'));
