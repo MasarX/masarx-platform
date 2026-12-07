@@ -33,6 +33,12 @@ if (!("MessageChannel" in globalThis)) {
   class TestMessageChannel extends NodeMessageChannel {
     constructor() {
       super();
+      // Node calls ref() when a message listener is attached. These ports must
+      // allow Jest to exit even when a suite throws before afterAll can run.
+      for (const port of [this.port1, this.port2]) {
+        port.ref = () => {};
+        port.unref();
+      }
       messageChannels.add(this);
     }
   }
