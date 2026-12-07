@@ -1,4 +1,5 @@
 import { lookupRow } from '@/lib/api';
+import { englishT, type Translate } from '@/lib/i18n-catalog';
 
 export interface WebhookTesterPlugin {
   id: string;
@@ -53,12 +54,13 @@ export function buildResponseEnvelope(
   steps: TraceStep[],
   durationMs: number,
   forcedStatus: ForcedStatus,
+  t: Translate = englishT,
 ) {
   const status = forcedStatus === 'auto' ? deriveResponseStatus(steps) : Number(forcedStatus);
   const ok = status >= 200 && status < 300;
   const body =
     status === 0
-      ? { ok: false, message: 'no run yet' }
+      ? { ok: false, message: t('consoleFinal.webhookEnvelope.noRunYet') }
       : ok
         ? { accepted: true, processed_steps: steps.length, duration_ms: durationMs }
         : {
