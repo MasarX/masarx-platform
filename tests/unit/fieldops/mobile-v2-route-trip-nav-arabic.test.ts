@@ -47,6 +47,9 @@ function renderArabic(child: React.ReactElement) {
   );
 }
 
+// ISO currency code SAR stays Latin by design (#2063).
+const ALLOWED_LATIN = /\bSAR\b/g;
+
 function untranslated(): string[] {
   const values: string[] = [];
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -54,7 +57,7 @@ function untranslated(): string[] {
   for (const el of Array.from(document.body.querySelectorAll("[aria-label],[placeholder]"))) {
     values.push(el.getAttribute("aria-label") ?? "", el.getAttribute("placeholder") ?? "");
   }
-  return values.filter((value) => /[A-Za-z]{2,}/.test(value));
+  return values.filter((value) => /[A-Za-z]{2,}/.test(value.replace(ALLOWED_LATIN, "")));
 }
 
 function expectArabicRtl(view: ReturnType<typeof render>): void {

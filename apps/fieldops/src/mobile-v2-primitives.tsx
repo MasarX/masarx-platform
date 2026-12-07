@@ -71,6 +71,7 @@ const RTL_TEXT_STYLE: TextStyle = { writingDirection: "rtl" };
 // Numeric/amount-first runs like "١٢٠ د.إ" or "+١٨ SAR" start with a digit or
 // sign and stay pinned LTR so trailing symbols never flip ahead of the digits.
 const LEADING_ARABIC_LETTER = /^[\s\u200e\u200f\u061c\u2066-\u2069]*[ؠ-ٟٮ-ۓە-ۯۺ-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-ﻼ]/;
+const IGNORABLE_BIDI_PREFIX = /^[\s\u200e\u200f\u061c\u2066-\u2069]*$/;
 
 export interface FxLtrTextProps extends TextProps {
   /** Optional explicit LTR marker; web always emits dir="ltr" and native sets writingDirection: "ltr". */
@@ -97,10 +98,12 @@ export function resolveFxChipDirection(
   explicitDir?: "ltr" | "rtl",
 ): "ltr" | "rtl" {
   if (explicitDir !== undefined) return explicitDir;
-  const text = React.Children.toArray(children)
-    .filter((child): child is string | number => typeof child === "string" || typeof child === "number")
-    .join("");
-  return LEADING_ARABIC_LETTER.test(text) ? "rtl" : "ltr";
+  for (const child of React.Children.toArray(children)) {
+    if (typeof child === "number") return "ltr";
+    if (typeof child !== "string" || IGNORABLE_BIDI_PREFIX.test(child)) continue;
+    return LEADING_ARABIC_LETTER.test(child) ? "rtl" : "ltr";
+  }
+  return "ltr";
 }
 
 export function FxLtrText(props: FxLtrTextProps): React.ReactElement {

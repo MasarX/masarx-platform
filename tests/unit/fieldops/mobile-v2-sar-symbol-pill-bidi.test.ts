@@ -24,13 +24,13 @@ import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
 jest.mock("react-native", () => jest.requireActual("react-native-web"));
 jest.mock(
   require.resolve("react", {
-    paths: [path.resolve(__dirname, "../../../apps/fieldops")],
+    paths: [require("node:path").resolve(__dirname, "../../../apps/fieldops")],
   }),
   () => jest.requireActual("react"),
 );
 jest.mock(
   require.resolve("expo-camera", {
-    paths: [path.resolve(__dirname, "../../../apps/fieldops/src")],
+    paths: [require("node:path").resolve(__dirname, "../../../apps/fieldops/src")],
   }),
   () => ({
     CameraView: () => null,
@@ -223,9 +223,11 @@ describe("#2063: Cash Drop & COD Ledger Arabic expected-amount pill bidi order",
     expect(enCashDropPill).toBe("\u20681,240 SAR\u2069 expected");
 
     expect(resolveFxChipDirection(arCashDropPill)).toBe("rtl");
+    expect(resolveFxChipDirection([" ", "\u2068", "المبلغ المتوقع: ", "\u2068١٬٢٤٠ SAR\u2069"])).toBe("rtl");
     expect(resolveFxChipDirection("لم تُسجَّل العملة")).toBe("rtl");
     expect(resolveFxChipDirection("تحصيل ٣٢٠ SAR")).toBe("rtl");
     expect(resolveFxChipDirection(enCashDropPill)).toBe("ltr");
+    expect(resolveFxChipDirection([120, " SAR"])).toBe("ltr");
     expect(resolveFxChipDirection("١٬٢٤٠ SAR")).toBe("ltr");
     expect(resolveFxChipDirection("١٢٠ د.إ")).toBe("ltr");
     expect(resolveFxChipDirection("+١٨ SAR")).toBe("ltr");
