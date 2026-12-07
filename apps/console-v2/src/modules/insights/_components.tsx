@@ -17,7 +17,8 @@
 import { useCallback, type ReactNode } from 'react';
 import { Chip } from '@/components/Chip';
 import { pushToast } from '@/components/toastStore';
-import { RANGE_OPTIONS, type RangeKey, type ScopeKey } from './_shared';
+import { useT } from '@/lib/i18n';
+import { getRangeOptions, type RangeKey, type ScopeKey } from './_shared';
 import { useScopeOptions } from './_hooks';
 
 // (Pure helpers + types live in `./_shared` — modules import from both files.)
@@ -43,13 +44,16 @@ const CHIP_BTN_STYLE = {
  * keyboard navigation work for free; the active chip uses the canonical
  * `info` chip kind so it lines up visually with other DataTable filter chips.
  */
-export function RangeChips({ value, onChange, label = 'Time range' }: RangeChipsProps) {
+export function RangeChips({ value, onChange, label }: RangeChipsProps) {
+  const t = useT();
+  const resolvedLabel = label ?? t('insightsCommon.timeRange');
+  const options = getRangeOptions(t);
   return (
-    <div role="group" aria-label={label} className="view-bar__group">
+    <div role="group" aria-label={resolvedLabel} className="view-bar__group">
       <span className="eyebrow" aria-hidden>
-        {label}
+        {resolvedLabel}
       </span>
-      {RANGE_OPTIONS.map((opt) => {
+      {options.map((opt) => {
         const active = opt.key === value;
         return (
           <button
@@ -81,19 +85,23 @@ export interface ScopeChipsProps {
   label?: string;
 }
 
-export function ScopeChips({ value, onChange, label = 'Scope' }: ScopeChipsProps) {
+export function ScopeChips({ value, onChange, label }: ScopeChipsProps) {
+  const t = useT();
+  const resolvedLabel = label ?? t('insightsCommon.scope');
   // W54-D — option list is row-driven via `useScopeOptions()` which
   // subscribes to `scope_type_registry`. Replaces the inline SCOPE_OPTIONS
   // map. Static fallback to SCOPE_OPTIONS happens inside the hook when the
   // registry has not yet resolved, so the chip rail never renders empty.
   const options = useScopeOptions();
   return (
-    <div role="group" aria-label={label} className="view-bar__group">
+    <div role="group" aria-label={resolvedLabel} className="view-bar__group">
       <span className="eyebrow" aria-hidden>
-        {label}
+        {resolvedLabel}
       </span>
       {options.map((opt) => {
         const active = opt.key === value;
+        const chipLabel =
+          opt.key === 'all' ? t('common.all') : t(`scope.${opt.key}`, opt.label);
         return (
           <button
             key={opt.key}
@@ -104,7 +112,7 @@ export function ScopeChips({ value, onChange, label = 'Scope' }: ScopeChipsProps
             style={CHIP_BTN_STYLE}
           >
             <Chip
-              label={opt.label}
+              label={chipLabel}
               kind={active ? 'info' : 'neutral'}
               size="xs"
               className="mono"
@@ -139,18 +147,24 @@ const CURL_PRE_STYLE = {
  * scrollable horizontally so long predicates don't blow out the drawer.
  */
 export function CurlBlock({ value, caption }: CurlBlockProps) {
+  const t = useT();
   const onCopy = useCallback(() => {
     try {
       navigator.clipboard?.writeText(value);
-      pushToast('Copied curl', 'good');
+      pushToast(t('insightsCommon.curl.copied'), 'good');
     } catch {
-      pushToast('Clipboard blocked', 'warn');
+      pushToast(t('insightsCommon.curl.clipboardBlocked'), 'warn');
     }
-  }, [value]);
+  }, [t, value]);
   return (
     <div data-testid="curl-block" style={{ marginTop: '8px' }}>
       {caption ? <h4 className="eyebrow">{caption}</h4> : null}
-      <pre className="mono" aria-label="curl command" style={CURL_PRE_STYLE}>
+      <pre
+        className="mono"
+        dir="ltr"
+        aria-label={t('insightsCommon.curl.commandLabel')}
+        style={CURL_PRE_STYLE}
+      >
         {value}
       </pre>
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '4px' }}>
@@ -158,9 +172,9 @@ export function CurlBlock({ value, caption }: CurlBlockProps) {
           type="button"
           className="btn btn--sm btn--ghost"
           onClick={onCopy}
-          aria-label="Copy curl"
+          aria-label={t('insightsCommon.curl.copyAria')}
         >
-          Copy
+          {t('insightsCommon.curl.copy')}
         </button>
       </div>
     </div>
