@@ -1,5 +1,6 @@
+const { spawnSync } = require('node:child_process');
 const { createHash, createHmac, randomBytes, webcrypto } = require('node:crypto');
-const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { once } = require('node:events');
@@ -69,6 +70,57 @@ test('only protected main push can publish and reruns must repeat the gate', () 
   expect(publish.steps.at(-1)).toMatchObject({ if: "${{ steps.manifest.outcome != 'success' }}" });
   expect(publish.steps.at(-1).run).toContain('exit 1');
   expect(image('publish.sh')).toContain('docker buildx imagetools inspect "$image@$digest" --raw');
+});
+
+test.each(readdirSync(imageDir).filter(name => name.endsWith('.sh')))('%s does not invoke ripgrep', script => {
+  expect(image(script)).not.toMatch(/(?:^|[\s/;&|('"`])rg(?=$|[\s;&|)'"`])/);
+});
+
+const noStore = 'Cache-Control: no-store\r\n';
+const json = 'Content-Type: application/json; charset=utf-8\r\n';
+
+test.each([
+  ['valid CRLF headers', noStore + json, 0],
+  ['CRLF without a content type parameter', noStore + 'Content-Type: application/json\r\n', 0],
+  ['missing Cache-Control', json, 1],
+  ['wrong Cache-Control', 'Cache-Control: no-store-extra\r\n' + json, 1],
+  ['missing Content-Type', noStore, 1],
+  ['wrong Content-Type', noStore + 'Content-Type: application/jsonp\r\n', 1],
+])('frontend smoke check exits as expected for %s', (_case, headers, status) => {
+  const bash = process.platform === 'win32' ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
+  const origin = 'https://console.example.test';
+  const result = spawnSync(bash, ['--noprofile', '--norc', '-s', '--', 'frontend', commit, origin], {
+    cwd: repo,
+    encoding: 'utf8',
+    timeout: 5000,
+    env: { ...process.env, BASH_ENV: '', SMOKE_HEADERS: headers, SMOKE_ORIGIN: origin },
+    input: String.raw`
+docker() {
+  case "$1" in
+    run) printf 'container' ;;
+    port) printf '127.0.0.1:8080' ;;
+    exec|rm) ;;
+    *) return 2 ;;
+  esac
+}
+curl() {
+  case "$*" in
+    */__masarx_health)
+      while [[ "$1" != -D ]]; do shift; done
+      printf '%s' "$SMOKE_HEADERS" > "$2"
+      printf '200'
+      ;;
+    *'%{redirect_url}'*) printf '307 %s/' "$SMOKE_ORIGIN" ;;
+    */assets/missing.js) printf '404' ;;
+  esac
+}
+jq() { return 0; }
+rg() { return 127; }
+source config/ops/images/dev-runtime/smoke-frontends.sh
+`,
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(status);
 });
 
 test('manifest contains exactly the release identity, seven digest references and independent input seals', async () => {

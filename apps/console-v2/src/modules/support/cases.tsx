@@ -1797,7 +1797,7 @@ function SupportMutationReadbackCard({ readback }: { readback: SupportMutationRe
         display: 'grid',
         gap: 8,
         marginTop: 10,
-        borderColor: 'var(--success-line, var(--line))',
+        borderColor: 'var(--good)',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -1997,7 +1997,7 @@ function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
         padding: '10px 12px',
         border: 'none',
         borderBottom: '1px solid var(--line)',
-        background: isActive ? 'var(--bg-3)' : 'transparent',
+        background: isActive ? 'var(--paper-3)' : 'transparent',
         cursor: 'pointer',
       }}
     >
@@ -2125,7 +2125,7 @@ function PublicTrackingReviewPanel({
         display: 'grid',
         gap: 8,
         margin: compact ? '0 14px 10px' : '0 0 14px',
-        borderColor: review.outcome === 'pending_review' ? 'var(--warning-line, var(--line))' : 'var(--line)',
+        borderColor: review.outcome === 'pending_review' ? 'var(--warn)' : 'var(--line)',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -2174,8 +2174,8 @@ function PublicTrackingReviewPanel({
                 minHeight: compact ? 48 : 64,
                 border: '1px solid var(--line)',
                 borderRadius: 6,
-                background: 'var(--bg-2)',
-                color: 'var(--ink-1)',
+                background: 'var(--paper-2)',
+                color: 'var(--ink)',
                 padding: '6px 8px',
               }}
             />
@@ -2452,10 +2452,10 @@ function ThreadPane({
               style={{
                 fontSize: 11,
                 padding: '2px 6px',
-                background: 'var(--bg-2)',
+                background: 'var(--paper-2)',
                 border: '1px solid var(--line)',
                 borderRadius: 4,
-                color: 'var(--ink-1)',
+                color: 'var(--ink)',
               }}
             >
               <option value="">{t('supportCases.threadPane.unassigned')}</option>
@@ -3243,10 +3243,10 @@ function TagEditor({ caseId, tags }: { caseId: string; tags: string[] }) {
             flex: 1,
             fontSize: 11,
             padding: '4px 6px',
-            background: 'var(--bg-2)',
+            background: 'var(--paper-2)',
             border: '1px solid var(--line)',
             borderRadius: 4,
-            color: 'var(--ink-1)',
+            color: 'var(--ink)',
           }}
         />
         <Button
@@ -3348,8 +3348,8 @@ function EditCaseForm({
           aria-label={t('supportCases.editCaseForm.caseSubject')}
           data-testid="support-edit-subject"
           style={{
-            background: 'var(--bg-2)',
-            color: 'var(--ink-1)',
+            background: 'var(--paper-2)',
+            color: 'var(--ink)',
             border: '1px solid var(--line)',
             borderRadius: 4,
             padding: '8px 10px',
@@ -3396,8 +3396,8 @@ function EditCaseForm({
           aria-label={t('supportCases.editCaseForm.statusReason')}
           data-testid="support-edit-status-reason"
           style={{
-            background: 'var(--bg-2)',
-            color: 'var(--ink-1)',
+            background: 'var(--paper-2)',
+            color: 'var(--ink)',
             border: '1px solid var(--line)',
             borderRadius: 4,
             padding: '8px 10px',

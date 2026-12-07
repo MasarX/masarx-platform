@@ -275,7 +275,7 @@ export function OpsScannerPanel({
               aria-pressed={selectedId === match.candidate.id}
               onClick={() => setSelectedId(match.candidate.id)}
               style={{
-                background: 'var(--surface)',
+                background: 'var(--paper)',
                 border: '1px solid var(--line)',
                 borderRadius: 8,
                 padding: 10,

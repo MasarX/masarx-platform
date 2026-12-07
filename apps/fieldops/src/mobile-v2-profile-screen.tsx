@@ -18,7 +18,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 
 import { FxAvatar, FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
-import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Amount, formatMobileV2Number, resolveMobileV2CurrencySymbol } from "./mobile-v2-ops-helpers";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -346,8 +346,7 @@ export function MobileV2ProfileScreen(
   // canonical FieldOps Mobile V2 design symbol (`flow-today.jsx` ScrProfile
   // renders the stat label "COD ﷼"). Resolved via the centralized
   // formatter so no symbol literal is hardcoded.
-  const currencySymbol =
-    formatMobileV2CurrencyCompact(0, props.currency ?? "SAR").split(" ")[1] ?? "SAR";
+  const currencySymbol = resolveMobileV2CurrencySymbol(props.currency ?? "SAR");
   const initials = identity.name
     .split(" ")
     .map((p) => p.charAt(0))

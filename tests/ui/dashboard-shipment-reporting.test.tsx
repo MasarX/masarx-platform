@@ -256,6 +256,63 @@ describe("configured shipment reporting", () => {
     })).toBeNull();
     expect(createUiServerClient).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [
+      "platform default",
+      { delivery_rate_success_threshold: 90, delivery_rate_warning_threshold: 70 },
+      "border-s-[rgb(var(--ui-warning))]",
+    ],
+    [
+      "tenant override",
+      { delivery_rate_success_threshold: 70, delivery_rate_warning_threshold: 50 },
+      "border-s-[rgb(var(--ui-success))]",
+    ],
+  ])(
+    "applies %s dashboard_metrics_policy thresholds to the delivery rate KPI card",
+    async (_label, policyValue, expectedToneClass) => {
+      (getVerifiedUser as jest.Mock).mockResolvedValue({ user: { id: "reader" } });
+      const settingsPreview = jest.fn().mockResolvedValue({
+        category: "dashboard_metrics_policy",
+        value: policyValue,
+      });
+      (createUiServerClient as jest.Mock).mockReturnValue({
+        context: jest.fn().mockResolvedValue({
+          me: {
+            user: { id: "reader" },
+            capabilities: ["shipments.read", "settings.read"],
+            access_scope: { scope_type: "tenant", scope_id: "tenant-a" },
+          },
+          navigation: { sections: [] },
+        }),
+        dashboardConfig: jest.fn().mockResolvedValue({ shipment_reporting: config }),
+        commandRegistry: jest.fn().mockResolvedValue({ commands: [] }),
+        readRegistry: jest.fn().mockResolvedValue(registry),
+        resourceMetrics: metrics(),
+        dashboardMetrics: jest.fn().mockResolvedValue({ metrics: [] }),
+        listResource: jest.fn(),
+        settingsPreview,
+      });
+      const result = await DashboardPage({
+        appLabel: "Console",
+        appKey: "console",
+        appBasePath: "/console",
+        testIdPrefix: "console-dashboard",
+        locale: "en",
+        messages,
+      });
+      renderWithIntl(result as ReactElement);
+      expect(settingsPreview).toHaveBeenCalledWith({
+        category: "dashboard_metrics_policy",
+        scopeType: "tenant",
+        scopeId: "tenant-a",
+      });
+      const section = screen.getByTestId("console-dashboard-shipment-reporting");
+      const rateTitle = within(section).getByText("Delivery rate");
+      const card = rateTitle.closest("div.rounded-lg");
+      expect(card).toHaveClass(expectedToneClass);
+    },
+  );
 });
 
 describe("reporting schema source qualification through the existing settings helper", () => {
