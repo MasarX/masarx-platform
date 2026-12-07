@@ -240,6 +240,103 @@ describe('PR body format validation', () => {
     expect(stripHtmlComments('Real text <!<!<!-- x -->-- y -->-- oops')).toBe('Real text ');
     expect(stripCommentsAndFences('``<!-- 1 -->`\nCloses #99\n')).toBe('');
   });
+
+  test('enforces parity hardening for trailing tags, indented/multiline code, outdented fences, and emphasis', () => {
+    const fields = 'What: w\nWhy: y\nTest: t\n';
+
+    // Trailing status tags and punctuated/padded tags fail; prose uses pass.
+    for (const valid of [
+      'Handle todo: items in the parser',
+      'Add WIP: prefix detection to titles',
+      'Parse status:draft labels',
+      'Add api/draft:',
+      'Track work in progress limits',
+      'Block blocked users',
+    ]) {
+      expect(prTitleGaps(valid)).toEqual([]);
+    }
+    for (const tagged of [
+      'Update docs DRAFT:',
+      'Update docs WIP:',
+      'Update docs wip :',
+      'Update docs TODO:',
+      'Update docs do not merge:',
+      'Update docs In Progress:',
+      'Update docs - WIP:',
+      'Update docs \u2014WIP:',
+      'Update docs [WIP].',
+      'Update docs[WIP]',
+      'Update docs (Draft)!',
+      'Update docs [draft] [dnm]',
+      'Update docs | draft.',
+      'Update docs - in progress',
+      '[ WIP ] Update docs',
+      '(dnm) Update docs',
+      'draft',
+    ]) {
+      expect(prTitleGaps(tagged).some(gap => gap.includes('status tag'))).toBe(true);
+    }
+
+    // Indented code blocks and multi-line inline code spans never supply labels.
+    for (const fake of [
+      '    Changelog: fake',
+      '\tChangelog: fake',
+      '- item\n\n      Changelog: fake',
+      '> quote\n>\n>     Changelog: fake',
+      'Example ``\nChangelog: fake\n``',
+      'Example `` `\nChangelog: fake\n` ``',
+      'Example ```\nChangelog: fake ```.',
+      '> Example ``\n> Changelog: fake\n> ``',
+      '> Example `\nChangelog: lazy fake`',
+      '- Example ``\n  Changelog: fake\n  ``',
+    ]) {
+      expect(prFormatGaps(`Closes #12\n${fields}\n${fake}\n`)).toEqual(['Changelog']);
+    }
+
+    // Multi-line code spans inside a real field value keep their continuation and preserve `<!--`.
+    const spanned = 'Closes #12\nWhat: ``\nWhy: fake\n``\nWhy: real\nTest: t\nChangelog: Add ``--x\n--y`` flags.';
+    expect(prFormatGaps(spanned)).toEqual([]);
+    expect(prFieldValues(spanned).values).toEqual({
+      What: '`` Why: fake ``',
+      Why: 'real',
+      Test: 't',
+      Changelog: 'Add ``--x --y`` flags.',
+    });
+    const commentInMultilineSpan = 'Closes #12\nWhat: use `a\nb <!-- c` here\nWhy: y\nTest: t\nChangelog: Strip ``<!--\n`` markers.\n';
+    expect(prFormatGaps(commentInMultilineSpan)).toEqual([]);
+    expect(prFieldValues(commentInMultilineSpan).values.Changelog).toBe('Strip ``<!-- `` markers.');
+
+    // Outdented prose closes list-item and blockquote fences cleanly.
+    for (const layout of [
+      '- item\n  ```\n  code\nChangelog: Real note.',
+      '- item\n\n  ```sh\n  code\n\nChangelog: Real note.',
+      '1. item\n   ~~~\n   code\nChangelog: Real note.',
+      '> quote\n> ```\n> code\nChangelog: Real note.',
+      '- outer\n  - inner\n    ```\n    code\nChangelog: Real note.',
+    ]) {
+      expect(prFormatGaps(`Closes #12\n${fields}${layout}\n`)).toEqual([]);
+      expect(prFieldValues(`Closes #12\n${fields}${layout}\n`).values.Changelog).toBe('Real note.');
+    }
+
+    // CommonMark emphasis resolution on the leading issue link line.
+    for (const valid of ['****Closes #42****', '***_Closes #42_***', '__**Closes #42**__', '**_Refs #42._**', '*__Closes #42__*']) {
+      expect(prFormatGaps(`${valid}\n${fields}Changelog: none`)).toEqual([]);
+    }
+    for (const invalid of ['****Closes #42**', '**Closes #42', '**Closes #42_**', '`Closes #42`', '\\**Closes #42**', '**Closes #42*']) {
+      expect(prFormatGaps(`${invalid}\n${fields}Changelog: none`)).toEqual(['link']);
+    }
+  });
+
+  test('handles adversarial ReDoS-shaped and deep-container inputs in linear time', () => {
+    const start = performance.now();
+    expect(isMeaningfulValue('[](' + "'".repeat(2000))).toBe(false);
+    expect(isMeaningfulValue('[a](b'.repeat(2000))).toBe(true);
+    expect(isMeaningfulValue('<a '.repeat(2000))).toBe(true);
+    expect(prFormatGaps('* '.repeat(4000) + 'x')).toEqual(['link', 'What', 'Why', 'Test', 'Changelog']);
+    expect(prFormatGaps('- '.repeat(4000) + 'a\n' + '\n'.repeat(4000))).toEqual(['link', 'What', 'Why', 'Test', 'Changelog']);
+    expect(prTitleGaps('Update docs ' + ' '.repeat(4000) + 'draft' + ' .!'.repeat(500)).some(gap => gap.includes('70 characters'))).toBe(true);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
 });
 
 describe('Exempt authors and CLI / CI event handling', () => {
