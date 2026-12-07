@@ -57,9 +57,7 @@ export function formatMobileV2Currency(
 }
 
 /** Isolate a mixed-direction display value from the surrounding text. */
-export function isolateFieldOpsValue(value: string): string {
-  return "\u2068" + value + "\u2069";
-}
+export { isolateFieldOpsValue } from "./i18n";
 
 /** Short form of a saved decision or photo ID. */
 export function shortFieldOpsId(value: string): string {

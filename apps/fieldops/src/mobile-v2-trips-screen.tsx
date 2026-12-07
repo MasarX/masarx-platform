@@ -15,7 +15,7 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsTemplate, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -155,7 +155,7 @@ function TripCard({
   const t = strings.trips;
 
   return (
-    <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel={t.openTrip.replace("{id}", () => trip.id)}>
+    <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel={formatFieldOpsTemplate(t.openTrip, { id: trip.id }, locale)}>
       {/* Outer card wraps both the main info area and the footer slab so
           they share a single rounded border. `overflow: hidden` clips
           the footer's distinct background to the card's rounded
@@ -897,7 +897,7 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
           ) : null}
           {trip.stage === "in-transit" ? (
             <FxButton theme={theme} variant="primary" full size="lg" icon="map" onPress={props.onLiveNav}>
-              {t.liveNav.replace("{destination}", () => trip.dest.name)}
+              {formatFieldOpsTemplate(t.liveNav, { destination: trip.dest.name }, props.locale)}
             </FxButton>
           ) : null}
           {trip.stage === "arrived" ? (

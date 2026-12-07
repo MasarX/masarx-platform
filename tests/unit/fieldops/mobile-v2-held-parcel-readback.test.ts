@@ -237,8 +237,8 @@ describe("MobileV2StopScreen held parcel rendering (#1767)", () => {
   test("renders held state and hold reason in Arabic with RTL direction", () => {
     const { nodes, text } = renderStop(buildStop([UNHELD_PARCEL, HELD_PARCEL]), { locale: "ar-SA" });
     const labels = nodes.map((n) => n.accessibilityLabel);
-    expect(labels).toContain("الطرد TEST-BOX-01 قيد الانتظار");
-    expect(labels).toContain("الطرد TEST-BOX-02 معلّق · مسحوق");
+    expect(labels).toContain("الطرد \u2068TEST-BOX-01\u2069 قيد الانتظار");
+    expect(labels).toContain("الطرد \u2068TEST-BOX-02\u2069 معلّق · مسحوق");
     const reasonNode = nodes.find((n) => n.testID === `mobile-v2-stop-parcel-hold-reason-${HELD_PARCEL.id}`);
     expect(reasonNode).toBeDefined();
     expect(collectText(reasonNode?.children)).toBe("سبب الحجز: مسحوق");
