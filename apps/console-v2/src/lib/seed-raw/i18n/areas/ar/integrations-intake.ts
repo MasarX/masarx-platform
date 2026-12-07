@@ -212,6 +212,21 @@ const messages: CatalogShape<typeof English> = {
       workflowRunStatus: 'حالة سير العمل',
       status: 'الحالة',
     },
+    workspaceToolbar: {
+      workspace: 'مساحة عمل الإدخال الخارجي',
+      groupAria: 'إجراءات الإدخال: {group}',
+      openActionAria: 'فتح {action}',
+      groups: {
+        setup: 'الإعداد',
+        test: 'الاختبار',
+        review: 'المراجعة',
+      },
+      actions: {
+        inboxFailuresReplay: 'إخفاقات الوارد وإعادة التشغيل',
+        apiRequestsReplay: 'طلبات الواجهة البرمجية وإعادة التشغيل',
+        apiAuthFailures: 'إخفاقات مصادقة الواجهة البرمجية',
+      },
+    },
   },
 };
 

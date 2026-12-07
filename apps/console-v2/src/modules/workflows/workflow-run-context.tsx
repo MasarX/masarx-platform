@@ -5,6 +5,7 @@ import type { ChipKind } from '@/components/Chip';
 import { StateView } from '@/components/StateView';
 import type { UseDrawerHandle } from '@/hooks/useOverlay';
 import { lookupRow } from '@/lib/api';
+import { useT, type Translate } from '@/lib/i18n';
 
 export interface WorkflowRunContextRecord {
   id: string;
@@ -40,22 +41,25 @@ export interface OpenWorkflowRunContextDrawerOptions {
   onOpenWorkflowModule?: (() => void) | null;
 }
 
-function canonicalChip(category: string, value: unknown): ReactNode {
+function canonicalChip(t: Translate, category: string, value: unknown): ReactNode {
   const normalized = String(value ?? '').trim();
-  if (!normalized) return 'Waiting for saved result';
+  if (!normalized) return t('workflowRuns.contextDrawer.waitingForSavedResult');
   const row = lookupRow(category, normalized);
   const tone = row?.tone as ChipKind | undefined;
   return tone && row?.label
     ? <Chip label={row.label} kind={tone} size="xs" />
-    : <Chip label="Needs review" kind="danger" size="xs" />;
+    : <Chip label={t('workflowRuns.contextDrawer.needsReview')} kind="danger" size="xs" />;
 }
 
-function workflowTemplateLabel(run: WorkflowRunContextRecord | null | undefined): ReactNode {
-  return (
-    run?.template_name ??
-    run?.workflow_template_key?.replace(/[_-]+/g, ' ') ??
-    'Waiting for saved result'
-  );
+function workflowTemplateLabel(
+  run: WorkflowRunContextRecord | null | undefined,
+  t: Translate,
+): ReactNode {
+  if (run?.template_name) return <bdi>{run.template_name}</bdi>;
+  if (run?.workflow_template_key) {
+    return <bdi>{run.workflow_template_key.replace(/[_-]+/g, ' ')}</bdi>;
+  }
+  return t('workflowRuns.contextDrawer.waitingForSavedResult');
 }
 
 function workflowStatus(run: WorkflowRunContextRecord | null | undefined): string | null {
@@ -68,25 +72,36 @@ export function WorkflowRunContextPanel({
   events = [],
   contextRows = [],
 }: OpenWorkflowRunContextDrawerOptions) {
+  const t = useT();
+  const contextTitle = t('workflowRuns.contextDrawer.title');
+
   return (
-    <div className="rail-body" style={{ paddingBottom: 0 }}>
-      <h4 className="eyebrow">Workflow run context</h4>
-      <div className="kvgrid" aria-label="Workflow run context">
+    <div className="rail-body" style={{ paddingBottom: 0, textAlign: 'start' }}>
+      <h4 className="eyebrow">{contextTitle}</h4>
+      <div className="kvgrid" aria-label={contextTitle}>
         <div className="kvgrid__row">
-          <span className="kvgrid__key mono">Run</span>
-          <span className="kvgrid__val mono">{workflowRunId}</span>
+          <span className="kvgrid__key mono">{t('workflowRuns.runsModule.run')}</span>
+          <span className="kvgrid__val mono">
+            <bdi>{workflowRunId}</bdi>
+          </span>
         </div>
         <div className="kvgrid__row">
-          <span className="kvgrid__key mono">Status</span>
-          <span className="kvgrid__val mono">{canonicalChip('workflow_run_status', workflowStatus(run))}</span>
+          <span className="kvgrid__key mono">{t('workflowRuns.runsModule.status')}</span>
+          <span className="kvgrid__val mono">
+            {canonicalChip(t, 'workflow_run_status', workflowStatus(run))}
+          </span>
         </div>
         <div className="kvgrid__row">
-          <span className="kvgrid__key mono">Template</span>
-          <span className="kvgrid__val mono">{workflowTemplateLabel(run)}</span>
+          <span className="kvgrid__key mono">{t('workflowRuns.runsModule.template')}</span>
+          <span className="kvgrid__val mono">{workflowTemplateLabel(run, t)}</span>
         </div>
         <div className="kvgrid__row">
-          <span className="kvgrid__key mono">Request trail</span>
-          <span className="kvgrid__val mono">{run?.correlation_id ? 'Recorded' : 'Awaiting saved data'}</span>
+          <span className="kvgrid__key mono">{t('workflowRuns.runsModule.requestTrail')}</span>
+          <span className="kvgrid__val mono">
+            {run?.correlation_id
+              ? t('workflowRuns.contextDrawer.recorded')
+              : t('workflowRuns.contextDrawer.awaitingSavedData')}
+          </span>
         </div>
         {contextRows.map((item) => (
           <div key={item.label} className="kvgrid__row">
@@ -96,7 +111,9 @@ export function WorkflowRunContextPanel({
         ))}
       </div>
       <div className="card" style={{ background: 'var(--paper-2)', marginTop: '12px' }}>
-        <h4 className="eyebrow" style={{ marginBottom: '8px' }}>Related activity</h4>
+        <h4 className="eyebrow" style={{ marginBottom: '8px' }}>
+          {t('workflowRuns.contextDrawer.relatedActivity')}
+        </h4>
         {events.length ? (
           <div style={{ display: 'grid', gap: '8px' }}>
             {events.map((event) => (
@@ -105,19 +122,60 @@ export function WorkflowRunContextPanel({
                 className="kvgrid__row"
                 style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px' }}
               >
-                <span className="kvgrid__key mono">{event.event_type ?? 'Activity recorded'}</span>
-                <span className="kvgrid__val mono">Related record: Recorded</span>
+                <span className="kvgrid__key mono">
+                  {event.event_type ? (
+                    <bdi>{event.event_type}</bdi>
+                  ) : (
+                    t('workflowRuns.contextDrawer.activityRecorded')
+                  )}
+                </span>
+                <span className="kvgrid__val mono">
+                  {t('workflowRuns.contextDrawer.relatedRecordRecorded')}
+                </span>
               </div>
             ))}
           </div>
         ) : (
           <StateView
             kind="empty"
-            title="No related activity yet"
-            hint="The workflow run is visible, but no related activity has been saved yet."
+            title={t('workflowRuns.contextDrawer.noRelatedActivityTitle')}
+            hint={t('workflowRuns.contextDrawer.noRelatedActivityHint')}
           />
         )}
       </div>
+    </div>
+  );
+}
+
+function WorkflowRunContextTitle() {
+  const t = useT();
+  return <>{t('workflowRuns.runsModule.workflowRun')}</>;
+}
+
+function WorkflowRunContextFooter({
+  onOpenTrace,
+  onOpenWorkflowModule,
+}: Pick<OpenWorkflowRunContextDrawerOptions, 'onOpenTrace' | 'onOpenWorkflowModule'>) {
+  const t = useT();
+  return (
+    <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
+      {onOpenTrace ? (
+        <Button
+          label={t('workflowRuns.contextDrawer.openActivityHistory')}
+          iconName="trace_tree"
+          kind="ghost"
+          onClick={onOpenTrace}
+        />
+      ) : null}
+      <div style={{ flex: 1 }} />
+      {onOpenWorkflowModule ? (
+        <Button
+          label={t('workflowRuns.contextDrawer.openWorkflowModule')}
+          iconName="external_link"
+          kind="ghost"
+          onClick={onOpenWorkflowModule}
+        />
+      ) : null}
     </div>
   );
 }
@@ -127,25 +185,16 @@ export function openWorkflowRunContextDrawer(
   options: OpenWorkflowRunContextDrawerOptions,
 ): void {
   drawer.open({
-    title: 'Workflow run',
+    title: <WorkflowRunContextTitle />,
     size: 'md',
     deepLink: options.deepLink,
     body: <WorkflowRunContextPanel {...options} />,
-    footer: options.onOpenTrace || options.onOpenWorkflowModule ? (
-      <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
-        {options.onOpenTrace ? (
-          <Button label="Open activity history" iconName="trace_tree" kind="ghost" onClick={options.onOpenTrace} />
-        ) : null}
-        <div style={{ flex: 1 }} />
-        {options.onOpenWorkflowModule ? (
-          <Button
-            label="Open workflow module"
-            iconName="external_link"
-            kind="ghost"
-            onClick={options.onOpenWorkflowModule}
-          />
-        ) : null}
-      </div>
-    ) : undefined,
+    footer:
+      options.onOpenTrace || options.onOpenWorkflowModule ? (
+        <WorkflowRunContextFooter
+          onOpenTrace={options.onOpenTrace}
+          onOpenWorkflowModule={options.onOpenWorkflowModule}
+        />
+      ) : undefined,
   });
 }
