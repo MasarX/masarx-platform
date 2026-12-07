@@ -50,7 +50,7 @@ Follow the [workstation verification rules](../../AGENTS.md#commands) when using
 - Lint: `npm run lint:frontend`, `npm run lint:structure`, `npm run lint:commands`, `npm run lint:docs:ssot`, `npm run lint:db` and `npm run lint:db:managed-grants`.
 - Format Console V2: `npm --prefix apps/console-v2 run format`.
 - Typecheck: `npm run typecheck:frontend`, `npm --prefix apps/console-v2 run typecheck`, or `npm run typecheck:fieldops`.
-- Build: `npm run build` from the Console, Console V2 or Portal app directory, or `npm run build:landing` from the root.
+- Build: `npm run build` from the Console, Console V2 or Portal app directory, or `npm run build:landing` from the root. Landing builds require esbuild and report the source asset and diagnostic when minification fails.
 
 ## Local deploy workflow tests
 

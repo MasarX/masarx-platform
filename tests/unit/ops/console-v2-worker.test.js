@@ -117,6 +117,39 @@ test('pins the provider subdomain and preview URLs off in the Wrangler config', 
   expect(deployScript).toMatch(/^[ \t]+workers_dev: false,\r?\n[ \t]+preview_urls: false,$/m);
 });
 
+test.each([
+  ['CLOUDFLARE_API_TOKEN', undefined],
+  ['CLOUDFLARE_API_TOKEN', ''],
+  ['CLOUDFLARE_API_TOKEN', ' \t'],
+  ['CLOUDFLARE_ACCOUNT_ID', undefined],
+  ['CLOUDFLARE_ACCOUNT_ID', ''],
+  ['CLOUDFLARE_ACCOUNT_ID', ' \t'],
+])('refuses Console V2 deployment when %s is %j', (key, value) => {
+  const credentials = {
+    CLOUDFLARE_API_TOKEN: randomBytes(32).toString('base64url'),
+    CLOUDFLARE_ACCOUNT_ID: randomBytes(16).toString('hex'),
+    GH_TOKEN: randomBytes(32).toString('base64url'),
+  };
+  const deployEnv = {
+    ...credentials,
+    DEPLOY_ENV: 'dev',
+    GITHUB_REF: 'refs/heads/main',
+    CONSOLE_V2_DEV_ORIGIN: origin,
+    CORS_ALLOW_ORIGIN: origin,
+  };
+  if (value === undefined) delete deployEnv[key];
+  else deployEnv[key] = value;
+
+  const script = resolve(__dirname, '../../../scripts/deploy/console-v2-dev.mjs');
+  const result = spawnSync(process.execPath, [script, 'deploy'], { env: deployEnv, encoding: 'utf8' });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(1);
+  const output = result.stdout + result.stderr;
+  expect(Object.values(credentials).some(credential => output.includes(credential))).toBe(false);
+  expect(result.stdout).toBe('');
+  expect(result.stderr.trimEnd()).toBe('Console V2 requires the approved deployment ref, account and deploy credentials.');
+});
+
 test('checks the subdomain without diagnostics when the custom domain matches', async () => {
   const cf = jest.fn().mockResolvedValueOnce([customDomain]).mockResolvedValueOnce({
     enabled: false,
@@ -813,8 +846,11 @@ test('readout cleanup failure overrides readout success with a fixed job exit co
 });
 
 test('the main-branch DEV workflow scopes deploy and readout secrets to their steps', () => {
-  const { on, jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
+  const { on, env: workflowEnv, jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
   const job = jobs['console-v2'];
+  const [guard] = job.steps;
+  const checkout = job.steps.find(step => step.uses?.startsWith('actions/checkout@'));
+  const build = job.steps.find(step => step.run === 'node scripts/deploy/console-v2-dev.mjs build');
   const deploy = job.steps.find(step => step.id === 'deploy');
   const readout = job.steps.find(step => step.run === 'node scripts/deploy/console-v2-dev.mjs readout');
   expect(on).not.toHaveProperty('pull_request');
@@ -823,7 +859,21 @@ test('the main-branch DEV workflow scopes deploy and readout secrets to their st
   expect(job.environment).toBe('dev');
   expect(job.env).not.toHaveProperty('CLOUDFLARE_ACCOUNT_ID');
   expect(job.env).not.toHaveProperty('CLOUDFLARE_API_TOKEN');
-  expect(job.steps[0].env.CONFIGURED).not.toContain('secrets.');
+  expect(guard.name).toBe('Guard Console V2 DEV configuration');
+  expect(guard.if).toBeUndefined();
+  expect(guard['continue-on-error']).toBeUndefined();
+  expect(guard.run).not.toContain('secrets.');
+  expect(job.steps.indexOf(guard)).toBeLessThan(job.steps.indexOf(checkout));
+  expect(job.steps.indexOf(guard)).toBeLessThan(job.steps.indexOf(build));
+  expect(guard.env).toEqual({
+    CONFIGURED: "${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 != '' && vars.CONSOLE_V2_DEV_ORIGIN != '' && "
+      + "vars.SUPABASE_PROJECT_REF != '' && secrets.CLOUDFLARE_CONSOLE_V2_API_TOKEN != '' && "
+      + "secrets.CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID != '' }}",
+  });
+  const otherSteps = job.steps.filter(step => step !== guard && step !== deploy);
+  for (const scope of [workflowEnv, job.env, ...otherSteps]) {
+    expect(JSON.stringify(scope)).not.toMatch(/CLOUDFLARE_(?:CONSOLE_V2_)?(?:API_TOKEN|ACCOUNT_ID)/);
+  }
   expect(deploy.env.CLOUDFLARE_ACCOUNT_ID).toBe('${{ secrets.CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID }}');
   expect(deploy.env.CLOUDFLARE_API_TOKEN).toBe('${{ secrets.CLOUDFLARE_CONSOLE_V2_API_TOKEN }}');
   expect(JSON.stringify(job)).not.toContain('vars.CLOUDFLARE_ACCOUNT_ID');
@@ -847,6 +897,22 @@ test('the main-branch DEV workflow scopes deploy and readout secrets to their st
   expect(JSON.stringify(job)).not.toMatch(/secrets\.SUPABASE_(?:ACCESS_TOKEN|DB_PASSWORD)/);
   expect(job.steps.filter(step => step !== selectCredential).every(step =>
     !JSON.stringify(step).includes('secrets.DEV_SWEEP_JOURNEY_PASSWORDS'))).toBe(true);
+});
+
+test.each([
+  ['true', 0, ''],
+  ['false', 1, '::error::Console V2 deployment requires the main ref, the required DEV variables, '
+    + 'and both Cloudflare deployment secrets (CLOUDFLARE_CONSOLE_V2_API_TOKEN and CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID).'],
+])('the DEV Console V2 pre-build guard exits with CONFIGURED=%s', (configured, status, message) => {
+  const [guard] = stagingWorkflow.jobs['console-v2'].steps;
+  const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', guard.run], {
+    env: { CONFIGURED: configured, DEPLOY_ENV: 'dev', GITHUB_REF: 'refs/heads/main' },
+    encoding: 'utf8',
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(status);
+  expect(result.stdout.trimEnd()).toBe(message);
+  expect(result.stderr).toBe('');
 });
 
 test('the Next.js Console build binds redirect origins to their own environments', () => {

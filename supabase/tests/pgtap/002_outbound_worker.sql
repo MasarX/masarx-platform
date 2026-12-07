@@ -44,7 +44,7 @@ SELECT is(
     'Outbound worker executes successfully with empty queue'
 );
 
--- Set up a pending outbound call (HTTP may fail or remain pending depending on pg_net/network availability)
+-- Set up a pending outbound call (the request can remain pending until the Edge worker has leased it)
 -- This fixture owns client/sender setup itself. Defer the organization insert
 -- bootstrap until that source-binding context exists, then run the canonical
 -- onboarding bootstrap explicitly.
@@ -241,25 +241,17 @@ SET LOCAL statement_timeout TO '120s';
 SELECT :'pg_net_drain_report'::jsonb AS pg_net_before \gset
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 
--- Async polling guard: when async_request_id exists, worker must poll net._http_response
--- instead of re-sending the outbound HTTP request (prevents duplicate sends).
-CREATE TEMP TABLE pgtap_async_req(id BIGINT);
-INSERT INTO pgtap_async_req(id)
-SELECT COALESCE((SELECT max(id) FROM net._http_response), 0) + 100000;
-
--- Seed a deterministic pg_net response row inside this transaction (no external HTTP dependency).
-INSERT INTO net._http_response (id, status_code, headers, content, created)
-SELECT
-  r.id,
-  404,
-  '{}'::jsonb,
-  '{"meta":{"success":false,"http_code":404,"developer_message":"Not Found"}}',
-  now()
-FROM pgtap_async_req r;
+-- Poll a completed leased response inside the transaction. The worker must not resend it.
+CREATE TEMP TABLE pgtap_async_req AS
+SELECT public.dispatch_api_request_v1('https://example.test/leased-result') AS id;
+UPDATE public.outbound_calls
+SET status = 'completed', response_status_code = 404,
+    response_headers = '{}', response_body = '{"meta":{"success":false,"http_code":404,"developer_message":"Not Found"}}'
+WHERE sql_request_id = (SELECT id FROM pgtap_async_req);
 
 SELECT ok(
   COALESCE((public.check_async_response((SELECT id FROM pgtap_async_req LIMIT 1))->>'completed')::BOOLEAN, FALSE),
-  'pg_net response available for async polling'
+  'leased result is available for async polling'
 );
 
 INSERT INTO outbound_calls (
@@ -298,6 +290,9 @@ INSERT INTO outbound_calls (
     'ffffffff-0000-0000-0000-000000000101'
 );
 
+-- An unsettled positive receipt is still counted if the provider already removed the extension.
+UPDATE public.outbound_calls SET context = jsonb_set(context, '{async_request_id}', '1')
+WHERE id = 'ffffffff-0000-0000-0000-000000000003';
 \ir ../../../scripts/deploy/pg-net-drain-status.sql
 SET LOCAL statement_timeout TO '120s';
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
@@ -305,9 +300,10 @@ SELECT ok(NOT :'pg_net_drain_clear'::boolean, 'an unsettled legacy request holds
 SELECT is((:'pg_net_drain_report'::jsonb->>'unsettled_jobs')::bigint,
   (:'pg_net_before'::jsonb->>'unsettled_jobs')::bigint + 1,
   'one outbound job still has a legacy request ID to settle');
-SELECT is((:'pg_net_drain_report'::jsonb->>'retained_responses')::bigint,
-  (:'pg_net_before'::jsonb->>'retained_responses')::bigint + 1,
-  'the retained legacy response is counted without reading its payload');
+SELECT is((:'pg_net_drain_report'::jsonb->>'retained_responses')::bigint, 0::bigint,
+  'the retired schema retains no legacy responses');
+UPDATE public.outbound_calls SET context = jsonb_build_object('async_request_id', (SELECT id FROM pgtap_async_req))
+WHERE id = 'ffffffff-0000-0000-0000-000000000003';
 
 -- Reset throttle and execute worker to poll the async_request_id and complete the job.
 UPDATE cron_config SET last_run_at = NULL WHERE worker_name = 'outbound_worker';
@@ -322,7 +318,7 @@ SELECT is(
 SELECT is(
   (SELECT response_status_code FROM outbound_calls WHERE id = 'ffffffff-0000-0000-0000-000000000003'),
   404,
-  'Outbound worker uses pg_net response for async_request_id polling'
+  'Outbound worker uses the leased result for async_request_id polling'
 );
 
 SELECT ok(
@@ -336,23 +332,18 @@ SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 SELECT is((:'pg_net_drain_report'::jsonb->>'unsettled_jobs')::bigint,
   (:'pg_net_before'::jsonb->>'unsettled_jobs')::bigint,
   'polling settles the job and removes its dependency on the legacy request');
-SELECT ok(NOT :'pg_net_drain_clear'::boolean,
-  'a retained legacy response continues to hold retirement after the job settles');
+SELECT is(:'pg_net_drain_clear'::boolean,
+  (:'pg_net_before'::jsonb = '{"queued_or_sending":0,"retained_responses":0,"unsettled_jobs":0}'),
+  'a fully retired transport stays clear after the job settles');
 
 -- Response processing (SSOT): on successful completion, worker must invoke orchestrate_api_response_processing()
 -- which records comms_attempts (and provider_usage_tracking) for comms_* call types.
-CREATE TEMP TABLE pgtap_async_req_success(id BIGINT);
-INSERT INTO pgtap_async_req_success(id)
-SELECT COALESCE((SELECT max(id) FROM net._http_response), 0) + 100001;
-
-INSERT INTO net._http_response (id, status_code, headers, content, created)
-SELECT
-  r.id,
-  200,
-  '{}'::jsonb,
-  '{"messages":[{"id":"wamid.pgtap.success"}]}',
-  now()
-FROM pgtap_async_req_success r;
+CREATE TEMP TABLE pgtap_async_req_success AS
+SELECT public.dispatch_api_request_v1('https://example.test/leased-comms-result') AS id;
+UPDATE public.outbound_calls
+SET status = 'completed', response_status_code = 200,
+    response_headers = '{}', response_body = '{"messages":[{"id":"wamid.pgtap.success"}]}'
+WHERE sql_request_id = (SELECT id FROM pgtap_async_req_success);
 
 INSERT INTO providers (id, organization_id, name, provider_type, metadata)
 VALUES (

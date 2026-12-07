@@ -58,6 +58,7 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
         '**/gradle.lockfile',
         '**/libs.versions.toml',
         'scripts/ops/mobile/fieldops-android-ci.sh',
+        'scripts/ops/mobile/fieldops-detox-archive.cjs',
         'tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh',
         '.github/workflows/fieldops-android-ci.yml',
         '.github/workflows/fieldops-android-detox.yml',
@@ -221,6 +222,7 @@ test('warms one checksummed Gradle dependency cache on main pushes and restores 
   expect(scope.run).toContain('caches/modules-2,wrapper/dists,cache.sha256');
   expect(restore.with.path).toBe('${{ steps.scope.outputs.paths }}');
   expect(restore.with.key).toContain("hashFiles('package-lock.json', '.nvmrc'");
+  expect(restore.with.key).toContain("'scripts/ops/mobile/fieldops-detox-archive.cjs'");
   expect(restore.with['restore-keys']).toBeUndefined();
   expect(restore.env.SEGMENT_DOWNLOAD_TIMEOUT_MINS).toBe('1');
   expect(verify.run).toContain('sha256sum --check --strict --quiet cache.sha256');

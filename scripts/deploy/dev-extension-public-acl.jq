@@ -43,11 +43,6 @@ def extension:
   type == "object" and keys == ["extension_name", "version"]
   and (.version | . == null or (type == "string" and test("\\A[0-9]+(\\.[0-9]+)+\\z")));
 
-def net_routine:
-  type == "object" and keys == ["anon_execute", "authenticated_execute", "prosecdef", "routine_name"]
-  and (.routine_name | type == "string" and test("\\A[A-Za-z_][A-Za-z_0-9$]{0,62}\\z"))
-  and all(.anon_execute, .authenticated_execute, .prosecdef; type == "boolean");
-
 # Emit the relation array first for existing consumers, after validating both output lines.
 select(length == 1) | .[0] |
 select(type == "object" and keys == ["extensions", "net_routines", "relations", "schemas"]
@@ -56,5 +51,8 @@ select(type == "object" and keys == ["extensions", "net_routines", "relations", 
   ]))
   and (.schemas | type == "array" and all(.[]; schema) and (map(.schema_name) | sort == ["cron", "net"]))
   and (.extensions | type == "array" and all(.[]; extension) and (map(.extension_name) | sort == ["pg_cron", "pg_net"]))
-  and (.net_routines | type == "array" and all(.[]; net_routine)))
+  and (.relations | all(.[]; .present == (.relation_name == "cron.job_run_details")))
+  and (.schemas | all(.[]; (.owner != null) == (.schema_name == "cron")))
+  and (.extensions | all(.[]; (.version != null) == (.extension_name == "pg_cron")))
+  and .net_routines == [])
 | .relations, del(.relations)

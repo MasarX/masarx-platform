@@ -57,13 +57,22 @@ test('owner-authorized repair and every existing postcondition remain byte-ident
   expect(createHash('sha256').update(tail).digest('hex')).toBe('bef797c2f3a7dcfe413d0543b15754b61dbe52e4d656a088f9f68b2cbb55bd02');
 });
 
-test('pgTAP pins the same literal matrix and checks own grants without broad extension exemptions', () => {
-  const literal = fixture.match(/\$platform_defaults\$([\s\S]*?)\$platform_defaults\$::jsonb/)[1];
-  expect(JSON.parse(literal)).toEqual(allowed);
-  expect(fixture).toContain('remaining pg_net exposure is empty or exactly the recorded platform object/role/privilege set');
-  expect(fixture).toContain('executor has no direct net grants or membership path created by the application');
-  expect(fixture).toContain("details->>'classification'='platform_default' AND details->'exposure'=value");
-  expect(fixture).toContain("AND c.relname IN ('_http_response','http_request_queue')");
+test('pgTAP requires absence of the retired extension and keeps unmasked executor access checks', () => {
+  expect(fixture).toContain("to_regnamespace('net') IS NULL");
+  expect(fixture).toContain("NOT EXISTS (SELECT FROM pg_extension WHERE extname='pg_net')");
+  expect(fixture).toContain("NOT EXISTS (SELECT FROM pg_auth_members WHERE member='ui_rpc_executor'::regrole)");
+  expect(fixture).not.toContain('executor_platform_pg_net_defaults_match');
+  expect(fixture).toContain('AND pg_temp.executor_relation_privilege_violation');
+});
+
+test('the retirement drops pg_net and later migrations cannot restore it', () => {
+  const migrations = 'supabase/migrations';
+  const retirement = '20261206183000_retire_pg_net_extension_v1.sql';
+  expect(read(path.join(migrations, retirement))).toMatch(/DROP EXTENSION IF EXISTS pg_net;/i);
+  expect(read(path.join(migrations, retirement))).toMatch(/DROP SCHEMA IF EXISTS net;/i);
+  for (const file of fs.readdirSync(path.join(root, migrations)).filter(file => file.endsWith('.sql') && file > retirement)) {
+    expect(read(path.join(migrations, file))).not.toMatch(/\b(?:CREATE|ALTER)\s+EXTENSION\s+(?:IF\s+NOT\s+EXISTS\s+)?"?pg_net\b/i);
+  }
 });
 
 test('modified-function pgTAP compares resolved identities instead of qualification-sensitive text', () => {

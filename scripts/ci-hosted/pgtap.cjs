@@ -59,6 +59,7 @@ function shardResults(selected, files) {
 }
 
 // Inspect the raw text too, so references in PL/pgSQL, SQL strings and comments are pinned.
+// Keep retirement read-backs on worker zero to verify the original database after replay.
 const sharedState = [
   /\b(?:\w*cron\w*|\w*pg_net\w*|net"?\s*\.|http_(?:get|post|delete|put|head|patch)\b|dblink\w*\b|postgres_fdw\b)/i,
   /\b(?:pg_(?:try_)?advisory_\w+|lock|listen|notify|unlisten|pg_notify|pg_(?:terminate|cancel)_backend|pg_(?:export_snapshot|reload_conf|rotate_logfile|switch_wal))\b/i,

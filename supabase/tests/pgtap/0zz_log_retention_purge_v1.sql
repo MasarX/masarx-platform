@@ -89,7 +89,7 @@ SELECT diag('purge catalog defaults: ' || pg_get_expr(proargdefaults, 0))
 FROM pg_proc WHERE oid='public.purge_log_retention_v1(jsonb,integer)'::regprocedure;
 SELECT is(
   (SELECT jsonb_build_object('targets',targets,'batch',batch) FROM pg_temp.purge_default_arguments()),
-  jsonb_build_object('targets','[{"rel":"public.audit_table_changes","ts":"created_at","keep":"30 days"}, {"rel":"cron.job_run_details","ts":"start_time","keep":"7 days"}, {"rel":"net._http_response","ts":"created","keep":"1 day"}, {"rel":"public.request_contexts","ts":"started_at","keep":"7 days"}]'::jsonb,'batch',50000),
+  jsonb_build_object('targets','[{"rel":"public.audit_table_changes","ts":"created_at","keep":"30 days"}, {"rel":"cron.job_run_details","ts":"start_time","keep":"7 days"}, {"rel":"public.request_contexts","ts":"started_at","keep":"7 days"}]'::jsonb,'batch',50000),
   'purge function defaults are semantically exact'
 );
 
