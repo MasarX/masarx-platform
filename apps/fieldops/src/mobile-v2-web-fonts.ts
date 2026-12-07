@@ -19,11 +19,17 @@ function resolveWebFontStylesheetUrl(): string {
     typeof process !== "undefined" && process.env
       ? (process.env.EXPO_PUBLIC_FIELDOPS_WEB_FONT_STYLESHEET_URL ?? "").trim()
       : "";
-  if (!override) return WEB_FONTS_PUBLIC_ASSETS.fieldopsWebStylesheetUrl;
+  if (!override || override.includes("\\")) return WEB_FONTS_PUBLIC_ASSETS.fieldopsWebStylesheetUrl;
   try {
     const parsed = new URL(override);
-    if (parsed.protocol === "https:" && !parsed.username && !parsed.password && !parsed.hash) {
-      return override;
+    if (
+      parsed.protocol === "https:" &&
+      parsed.origin !== "null" &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.hash
+    ) {
+      return parsed.href;
     }
   } catch {
     // Invalid override falls back to the validated shared public-assets config.

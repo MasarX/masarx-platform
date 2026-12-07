@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { resolveDevServerAllowedHosts } from './dev-server-allowed-hosts';
+import { applyConsoleV2LiveFontsHtml, buildConsoleV2LiveFontsMarkup } from './live-fonts';
 
 function consoleRuntimeChunk(id: string): string | undefined {
   if (id.includes('/node_modules/@tanstack/')) return 'tanstack';
@@ -53,44 +54,13 @@ export default defineConfig(({ command, mode }) => {
 
   const publicAssets = JSON.parse(
     readFileSync(path.resolve(__dirname, '../../packages/config/public-assets.json'), 'utf8'),
-  ) as {
-    webFonts: {
-      preconnectApiOrigin: string;
-      preconnectStaticOrigin: string;
-      consoleV2StylesheetUrl: string;
-    };
-  };
+  );
   const liveFontStylesheetOverride = (
     process.env.VITE_CONSOLE_V2_FONT_STYLESHEET_URL ??
     env.VITE_CONSOLE_V2_FONT_STYLESHEET_URL ??
     ''
   ).trim();
-  const liveFontStylesheetUrl = liveFontStylesheetOverride || publicAssets.webFonts.consoleV2StylesheetUrl;
-  let parsedFontStylesheet: URL;
-  try {
-    parsedFontStylesheet = new URL(liveFontStylesheetUrl);
-  } catch {
-    throw new Error('VITE_CONSOLE_V2_FONT_STYLESHEET_URL must be a clean HTTPS URL.');
-  }
-  if (
-    parsedFontStylesheet.protocol !== 'https:' ||
-    parsedFontStylesheet.username ||
-    parsedFontStylesheet.password ||
-    parsedFontStylesheet.hash
-  ) {
-    throw new Error('VITE_CONSOLE_V2_FONT_STYLESHEET_URL must be a clean HTTPS URL.');
-  }
-  const liveFontsMarkup =
-    parsedFontStylesheet.origin === publicAssets.webFonts.preconnectApiOrigin
-      ? [
-          `<link rel="preconnect" href="${publicAssets.webFonts.preconnectApiOrigin}" />`,
-          `<link rel="preconnect" href="${publicAssets.webFonts.preconnectStaticOrigin}" crossorigin />`,
-          `<link rel="stylesheet" href="${liveFontStylesheetUrl}" />`,
-        ].join('\n    ')
-      : [
-          `<link rel="preconnect" href="${parsedFontStylesheet.origin}" />`,
-          `<link rel="stylesheet" href="${liveFontStylesheetUrl}" />`,
-        ].join('\n    ');
+  const liveFontsMarkup = buildConsoleV2LiveFontsMarkup(publicAssets, liveFontStylesheetOverride);
 
   return {
     root: __dirname,
@@ -102,10 +72,10 @@ export default defineConfig(({ command, mode }) => {
         transformIndexHtml: {
           order: 'pre',
           handler: (html) =>
-            html.replace(
-              /<!-- live-fonts -->(?:[\s\S]*?<!-- \/live-fonts -->)?/,
-              seedEnabled ? '' : liveFontsMarkup,
-            ),
+            applyConsoleV2LiveFontsHtml(html, {
+              seedEnabled,
+              liveFontsMarkup,
+            }),
         },
       },
       TanStackRouterVite({

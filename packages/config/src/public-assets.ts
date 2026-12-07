@@ -56,13 +56,22 @@ function requireNonEmptyString(value: unknown, label: string): string {
 
 function requireHttpsUrl(value: unknown, label: string): string {
   const raw = requireNonEmptyString(value, label);
+  if (raw.includes("\\")) {
+    throw new Error(`Invalid public assets config: ${label} must not contain backslashes`);
+  }
   let parsed: URL;
   try {
     parsed = new URL(raw);
   } catch {
     throw new Error(`Invalid public assets config: ${label} must be a valid HTTPS URL`);
   }
-  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.hash) {
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.origin === "null" ||
+    parsed.username ||
+    parsed.password ||
+    parsed.hash
+  ) {
     throw new Error(`Invalid public assets config: ${label} must be a clean HTTPS URL`);
   }
   return raw;
@@ -79,15 +88,35 @@ function requireHttpsOrigin(value: unknown, label: string): string {
 
 function requireTileTemplate(value: unknown, label: string, requireHttps: boolean): string {
   const raw = requireNonEmptyString(value, label);
+  if (raw.includes("\\")) {
+    throw new Error(`Invalid public assets config: ${label} must not contain backslashes`);
+  }
   for (const token of ["{z}", "{x}", "{y}"]) {
     if (!raw.includes(token)) {
       throw new Error(`Invalid public assets config: ${label} must include ${token}`);
     }
   }
+  const sample = raw.replaceAll("{z}", "0").replaceAll("{x}", "0").replaceAll("{y}", "0");
   if (requireHttps) {
-    requireHttpsUrl(raw.replaceAll("{z}", "0").replaceAll("{x}", "0").replaceAll("{y}", "0"), label);
-  } else if (!raw.startsWith("/") || raw.startsWith("//")) {
-    throw new Error(`Invalid public assets config: ${label} must be a same-origin path`);
+    requireHttpsUrl(sample, label);
+  } else {
+    if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("#")) {
+      throw new Error(`Invalid public assets config: ${label} must be a clean same-origin path`);
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(sample, "https://open-map.invalid");
+    } catch {
+      throw new Error(`Invalid public assets config: ${label} must be a clean same-origin path`);
+    }
+    if (
+      parsed.origin !== "https://open-map.invalid" ||
+      parsed.username ||
+      parsed.password ||
+      parsed.hash
+    ) {
+      throw new Error(`Invalid public assets config: ${label} must be a clean same-origin path`);
+    }
   }
   return raw;
 }

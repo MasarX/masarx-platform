@@ -421,6 +421,47 @@ function patchHtml(html, patch) {
   return out;
 }
 
+function validateLandingMapTileUrl(value, label) {
+  const trimmed = typeof value === "string" ? value.trim() : "";
+  if (!trimmed || trimmed.includes("\\") || trimmed.includes("#") || trimmed.startsWith("//")) {
+    throw new Error(`${label} must be a clean HTTPS tile URL template or same-origin path.`);
+  }
+  for (const token of ["{z}", "{x}", "{y}"]) {
+    if (!trimmed.includes(token)) {
+      throw new Error(`${label} must include ${token}.`);
+    }
+  }
+  const sample = trimmed.replaceAll("{z}", "0").replaceAll("{x}", "0").replaceAll("{y}", "0");
+  if (trimmed.startsWith("/")) {
+    let parsed;
+    try {
+      parsed = new URL(sample, "https://open-map.invalid");
+    } catch {
+      throw new Error(`${label} must be a clean same-origin tile path.`);
+    }
+    if (parsed.origin !== "https://open-map.invalid" || parsed.username || parsed.password || parsed.hash) {
+      throw new Error(`${label} must be a clean same-origin tile path.`);
+    }
+    return trimmed;
+  }
+  let parsed;
+  try {
+    parsed = new URL(sample);
+  } catch {
+    throw new Error(`${label} must be a clean HTTPS tile URL template.`);
+  }
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.origin === "null" ||
+    parsed.username ||
+    parsed.password ||
+    parsed.hash
+  ) {
+    throw new Error(`${label} must be a clean HTTPS tile URL template.`);
+  }
+  return trimmed;
+}
+
 function buildHeaders({
   isDev,
   contactEndpoint,
@@ -452,10 +493,17 @@ function buildHeaders({
 
   const imgOrigins = new Set(["'self'", "data:", "blob:"]);
   if (typeof mapTileUrl === "string" && mapTileUrl.trim()) {
-    try {
-      imgOrigins.add(new URL(mapTileUrl).origin);
-    } catch {
-      // ignore; invalid tile URL is handled at runtime
+    const candidate = mapTileUrl.trim();
+    if (!candidate.startsWith("/") && !candidate.includes("\\") && !candidate.includes("#")) {
+      try {
+        const sample = candidate.replaceAll("{z}", "0").replaceAll("{x}", "0").replaceAll("{y}", "0");
+        const parsed = new URL(sample);
+        if (parsed.protocol === "https:" && parsed.origin !== "null" && !parsed.username && !parsed.password) {
+          imgOrigins.add(parsed.origin);
+        }
+      } catch {
+        // ignore; invalid tile URL is rejected fail-closed in main()
+      }
     }
   }
 
@@ -658,12 +706,26 @@ function main() {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || "",
   ).trim();
   const cspReportUri = String(process.env.LANDING_CSP_REPORT_URI || "").trim();
-  const mapTileUrl = String(
-    process.env.LANDING_MAP_TILE_URL || PUBLIC_ASSETS.openMap.publicTileUrlTemplate
-  ).trim();
+  const openMapAssets = PUBLIC_ASSETS && typeof PUBLIC_ASSETS.openMap === "object" ? PUBLIC_ASSETS.openMap : null;
+  const defaultMapTileUrl = validateLandingMapTileUrl(
+    openMapAssets?.publicTileUrlTemplate,
+    "packages/config/public-assets.json#openMap.publicTileUrlTemplate"
+  );
+  const defaultMapTileAttribution =
+    typeof openMapAssets?.landingAttributionHtml === "string" ? openMapAssets.landingAttributionHtml.trim() : "";
+  if (!defaultMapTileAttribution) {
+    throw new Error("packages/config/public-assets.json#openMap.landingAttributionHtml must be non-empty.");
+  }
+  const mapTileUrlOverride = String(process.env.LANDING_MAP_TILE_URL || "").trim();
+  const mapTileUrl = mapTileUrlOverride
+    ? validateLandingMapTileUrl(mapTileUrlOverride, "LANDING_MAP_TILE_URL")
+    : defaultMapTileUrl;
   const mapTileAttribution = String(
-    process.env.LANDING_MAP_TILE_ATTRIBUTION || PUBLIC_ASSETS.openMap.landingAttributionHtml
+    process.env.LANDING_MAP_TILE_ATTRIBUTION || defaultMapTileAttribution
   ).trim();
+  if (!mapTileAttribution) {
+    throw new Error("LANDING_MAP_TILE_ATTRIBUTION must be non-empty.");
+  }
   const mapDefaultLat = Number.parseFloat(String(process.env.LANDING_MAP_DEFAULT_LAT || "24.7136"));
   const mapDefaultLng = Number.parseFloat(String(process.env.LANDING_MAP_DEFAULT_LNG || "46.6753"));
   const mapDefaultZoom = Number.parseInt(String(process.env.LANDING_MAP_DEFAULT_ZOOM || "11"), 10);
@@ -926,4 +988,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { minify };
+module.exports = { minify, buildHeaders, validateLandingMapTileUrl };
