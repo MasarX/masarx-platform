@@ -1028,7 +1028,7 @@ export function MappingModule() {
                     gridTemplateColumns: 'minmax(0, 1fr) auto',
                     gap: '10px',
                     alignItems: 'center',
-                    border: '1px solid var(--border)',
+                    border: '1px solid var(--line)',
                     borderRadius: '8px',
                     padding: '10px 12px',
                   }}

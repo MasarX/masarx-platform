@@ -3919,7 +3919,7 @@ function LatencyTab({
           // (renders alongside a `(missing-policy)` chip below). Strict no-fallback.
           const downstreamBackground =
             downstreamDominancePct == null
-              ? 'var(--neutral, #8d8d8d)'
+              ? 'var(--ink-3)'
               : downPct > downstreamDominancePct
                 ? 'var(--warn, #d4882a)'
                 : 'var(--good, #48a06a)';

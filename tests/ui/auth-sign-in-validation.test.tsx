@@ -36,7 +36,7 @@ const copyFor = (locale: "en" | "ar") => {
     emailLabel: string;
     passwordLabel: string;
     submit: string;
-    errors: { email: string; signInFailed: string };
+    errors: { email: string; passwordRequired: string; signInFailed: string };
     failure?: Record<"invalidCredentials" | "rateLimited" | "network", string>;
     submitReason?: { email?: string; password?: string };
   };
@@ -69,6 +69,11 @@ describe.each(["en", "ar"] as const)("shared sign-in validation (%s)", (locale) 
     await user.tab();
 
     expect(email).toHaveAttribute("aria-invalid", "true");
+    expect(email).toHaveClass(
+      "border-[rgb(var(--ui-danger))]",
+      "ring-1",
+      "ring-[rgb(var(--ui-danger)/0.2)]"
+    );
     expect(screen.getByRole("alert")).toHaveTextContent(copy.errors.email);
     expect(describedText(email)).toBe(copy.errors.email);
     // The translated message replaces the browser's own bubble.
@@ -80,6 +85,30 @@ describe.each(["en", "ar"] as const)("shared sign-in validation (%s)", (locale) 
     await user.clear(email);
     await user.type(email, "ops@example.com");
     expect(email).toHaveAttribute("aria-invalid", "false");
+    expect(email).not.toHaveClass("border-[rgb(var(--ui-danger))]");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("an invalid password input applies the danger border alongside aria-invalid", async () => {
+    const user = userEvent.setup();
+    renderSignIn(locale, ["password"]);
+    await user.type(screen.getByLabelText(copy.emailLabel), "ops@example.com");
+    const password = screen.getByLabelText(copy.passwordLabel);
+
+    await user.click(password);
+    await user.tab();
+
+    expect(password).toHaveAttribute("aria-invalid", "true");
+    expect(password).toHaveClass(
+      "border-[rgb(var(--ui-danger))]",
+      "ring-1",
+      "ring-[rgb(var(--ui-danger)/0.2)]"
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(copy.errors.passwordRequired);
+
+    await user.type(password, "synthetic-password");
+    expect(password).toHaveAttribute("aria-invalid", "false");
+    expect(password).not.toHaveClass("border-[rgb(var(--ui-danger))]");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -91,6 +120,7 @@ describe.each(["en", "ar"] as const)("shared sign-in validation (%s)", (locale) 
     expect(copy.submitReason?.email).toEqual(expect.any(String));
     expect(copy.submitReason?.password).toEqual(expect.any(String));
     expect(submit).toBeDisabled();
+    expect(submit).toHaveClass("disabled:cursor-not-allowed", "disabled:opacity-50");
     expect(describedText(submit)).toBe(copy.submitReason?.email);
     expect(screen.getByText(copy.submitReason!.email!)).toBeVisible();
 

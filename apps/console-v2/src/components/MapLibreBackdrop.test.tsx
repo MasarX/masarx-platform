@@ -112,4 +112,88 @@ describe('MapLibreBackdrop open map policy', () => {
     expect(container.querySelector('image[href^="/map-tiles/openstreetmap/"]')).toBeTruthy();
     expect(screen.queryByText('Open map policy required')).not.toBeInTheDocument();
   });
+
+  it('rejects insecure URLs, unapproved same-origin proxies, and invalid attribution via shared policy', () => {
+    expect(
+      validateOpenMapTilePolicy({
+        tileUrlTemplate: 'http://tiles.example/{z}/{x}/{y}.png',
+        allowedTileHosts: ['tiles.example'],
+        usageTier: 'local_dev_light',
+        cacheRequired: false,
+        attributionLabel: OSM_ATTRIBUTION,
+        attributionUrl: OSM_ATTRIBUTION_URL,
+      }),
+    ).toMatchObject({
+      ok: false,
+      detail: 'insecure_scheme',
+      reason: 'Use an approved secure map tile source before opening this map.',
+    });
+
+    expect(
+      validateOpenMapTilePolicy({
+        tileUrlTemplate: '//tile.openstreetmap.org/{z}/{x}/{y}.png',
+        allowedTileHosts: ['tile.openstreetmap.org'],
+        usageTier: 'local_dev_light',
+        cacheRequired: false,
+        attributionLabel: OSM_ATTRIBUTION,
+        attributionUrl: OSM_ATTRIBUTION_URL,
+      }),
+    ).toMatchObject({
+      ok: false,
+      detail: 'invalid_url',
+      reason: 'Set a valid map tile source before opening this map.',
+    });
+
+    expect(
+      validateOpenMapTilePolicy({
+        tileUrlTemplate: PRODUCTION_TILE_URL,
+        allowedTileHosts: ['same-origin'],
+        usageTier: 'production_cached',
+        cacheRequired: true,
+        sameOriginProxyAllowed: false,
+        attributionLabel: OSM_ATTRIBUTION,
+        attributionUrl: OSM_ATTRIBUTION_URL,
+      }),
+    ).toMatchObject({
+      ok: false,
+      detail: 'same_origin_proxy_unapproved',
+      reason: 'Same-origin map tile proxy must be approved before this map can render.',
+    });
+
+    expect(
+      validateOpenMapTilePolicy({
+        tileUrlTemplate: PRODUCTION_TILE_URL,
+        allowedTileHosts: ['same-origin'],
+        usageTier: 'production_cached',
+        cacheRequired: true,
+        sameOriginProxyAllowed: true,
+        attributionLabel: OSM_ATTRIBUTION,
+        attributionUrl: 'https://example.invalid/copyright',
+      }),
+    ).toMatchObject({
+      ok: false,
+      detail: 'invalid_attribution_url',
+      reason: 'Show the required OpenStreetMap attribution before opening this map.',
+    });
+  });
+
+  it('blocks invalid map bounds and renders the shared operator guidance message', () => {
+    const { container } = render(
+      <MapLibreBackdrop
+        bounds={{ minLat: 95, maxLat: 100, minLng: 46.55, maxLng: 46.8 }}
+        width={1000}
+        height={600}
+        tileUrlTemplate={PRODUCTION_TILE_URL}
+        allowedTileHosts={['same-origin']}
+        usageTier="production_cached"
+        cacheRequired
+        sameOriginProxyAllowed
+        attributionLabel={OSM_ATTRIBUTION}
+        attributionUrl={OSM_ATTRIBUTION_URL}
+      />,
+    );
+
+    expect(container.querySelector('.maplibre-backdrop')).toHaveAttribute('data-policy-status', 'blocked');
+    expect(screen.getByText('Set a valid default map area before opening the map.')).toBeInTheDocument();
+  });
 });

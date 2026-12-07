@@ -39,6 +39,7 @@ import {
   formatMobileV2CurrencyCompact,
   isolateFieldOpsValue,
   MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
+  resolveMobileV2CurrencySymbol,
   resolveSavedCashDropLines,
   shortFieldOpsId,
 } from "./mobile-v2-ops-helpers";
@@ -117,6 +118,8 @@ export function MobileV2CashDropScreen(
   const { theme, expectedSar, countedSar, lastDrop } = props;
   const locale = resolveLocaleCode(props.locale);
   const strings = getStrings(locale);
+  // Digits follow the full display locale (ar-AE Latin, ar-SA Arabic-Indic); the language picks only the catalog.
+  const displayLocale = props.locale ?? locale;
   const copy = strings.cashDrop;
   const notCounted = countedSar === null;
   const { variance, hasVariance } = computeMobileV2CashVariance(countedSar ?? expectedSar, expectedSar);
@@ -124,9 +127,9 @@ export function MobileV2CashDropScreen(
   const showVariance = currency !== null && hasVariance;
   const showEvidenceCapture = showVariance || props.hasUnrecordedCash === true;
   const signedAmount = (amount: number) =>
-    isolateFieldOpsValue(formatMobileV2Amount(amount === 0 ? 0 : amount, locale, { signDisplay: "always", useGrouping: false, exact: true }));
+    isolateFieldOpsValue(formatMobileV2Amount(amount === 0 ? 0 : amount, displayLocale, { signDisplay: "always", useGrouping: false, exact: true }));
   const currencyAmount = (amount: number, code: string) =>
-    isolateFieldOpsValue(formatMobileV2CurrencyCompact(amount, code, { locale }));
+    isolateFieldOpsValue(formatMobileV2CurrencyCompact(amount, code, { locale: displayLocale }));
   const expectedAndVariance = (expected: number, difference: number | null, code: string) =>
     copy.expectedAndVariance
       .replace("{expected}", () => currencyAmount(expected, code))
@@ -135,7 +138,7 @@ export function MobileV2CashDropScreen(
     : copy.submitWithAmount.replace("{amount}", () => currencyAmount(countedSar, currency));
   const lastDropCurrency = lastDrop?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
   const savedLines = lastDrop
-    ? resolveSavedCashDropLines(lastDrop, formatCashDropSubmittedAt(lastDrop.submittedAt, strings.eor.justNow), locale)
+    ? resolveSavedCashDropLines(lastDrop, formatCashDropSubmittedAt(lastDrop.submittedAt, strings.eor.justNow), displayLocale)
     : null;
   const savedPhotoId = lastDrop?.photoArtifactRegistered === true ? lastDrop.photoId : null;
   const [cameraOpen, setCameraOpen] = React.useState(false);
@@ -215,7 +218,7 @@ export function MobileV2CashDropScreen(
               </Text>
               {props.unrecordedAmount === undefined ? null : (
                 <Text style={{ color: theme.ink }}>
-                  {formatMobileV2Amount(props.unrecordedAmount, locale, { exact: true })}
+                  {formatMobileV2Amount(props.unrecordedAmount, displayLocale, { exact: true })}
                 </Text>
               )}
               <Text style={{ color: theme.ink, writingDirection: resolveDirectionForLocale(locale) }}>
@@ -258,7 +261,7 @@ export function MobileV2CashDropScreen(
                     }}
                   >
                     {countedSar === null ? "—" : isolateFieldOpsValue(
-                      formatMobileV2Amount(countedSar, locale, { exact: true, useGrouping: false }),
+                      formatMobileV2Amount(countedSar, displayLocale, { exact: true, useGrouping: false }),
                     )}
                   </Text>
                   <Text
@@ -270,7 +273,7 @@ export function MobileV2CashDropScreen(
                       paddingBottom: 6,
                     }}
                   >
-                    {isolateFieldOpsValue(formatMobileV2CurrencyCompact(0, currency).split(" ")[1] ?? currency)}
+                    {isolateFieldOpsValue(resolveMobileV2CurrencySymbol(currency))}
                   </Text>
                 </FxRow>
                 <Text

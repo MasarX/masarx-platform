@@ -1,3 +1,9 @@
+import {
+  OPEN_MAP_ATTRIBUTION_LABEL,
+  OPEN_MAP_ATTRIBUTION_URL,
+  OPEN_MAP_DEFAULT_TILE_URL_TEMPLATE,
+  OPEN_MAP_SAME_ORIGIN_HOST,
+} from "@masarx/config";
 import { normalizeMobileOpenMapPolicy, type MobileOpenMapPolicy } from "./mobile-open-map-policy";
 export type MobileVisibilityMode = "assigned_only" | "branch" | "zone" | "organization";
 export type MobileRouteViewMode = "list" | "orders_map";
@@ -138,13 +144,13 @@ export const DEFAULT_MOBILE_MAP_POLICY: MobileMapPolicy = {
     engine: "maplibre",
     provider: "openstreetmap",
     dataProvider: "openstreetmap",
-    urlTemplate: "/map-tiles/openstreetmap/{z}/{x}/{y}.png",
-    attributionLabel: "OpenStreetMap contributors",
-    attributionUrl: "https://www.openstreetmap.org/copyright",
+    urlTemplate: OPEN_MAP_DEFAULT_TILE_URL_TEMPLATE,
+    attributionLabel: OPEN_MAP_ATTRIBUTION_LABEL,
+    attributionUrl: OPEN_MAP_ATTRIBUTION_URL,
     license: "ODbL-1.0",
     usageTier: "production_cached",
     cacheRequired: true,
-    allowedHosts: ["same-origin"],
+    allowedHosts: [OPEN_MAP_SAME_ORIGIN_HOST],
   },
   logisticsStack: {
     spatialSourceOfTruth: "postgis",

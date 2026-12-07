@@ -171,3 +171,29 @@ test('privacy check rejects a different author or a non-final squash footer on p
     base = head;
   }
 });
+
+
+test('the pinned target excludes inherited history while candidate commits are still screened', t => {
+  const { git, scan, write } = fixture(t);
+  git(['commit', '--allow-empty', '-qm', 'Original PR base']);
+  const originalBase = git(['rev-parse', 'HEAD']);
+  git(['commit', '--allow-empty', '-qm', 'Already published on the target'], {
+    GIT_AUTHOR_EMAIL: ['published-fixture', 'example.invalid'].join('@'),
+  });
+  const pinnedBase = git(['rev-parse', 'HEAD']);
+  write('candidate.txt', 'Synthetic change\n');
+  git(['add', '--', 'candidate.txt']);
+  git(['commit', '-qm', 'Candidate']);
+  const pinned = scan(pinnedBase);
+  assert.equal(pinned.status, 0, pinned.stderr);
+  assert.equal(scan(originalBase).stderr, 'author-email commit/' + pinnedBase + ':1\n');
+
+  const token = ['gh', 'p_', randomBytes(18).toString('hex')].join('');
+  write('candidate.txt', token + '\n');
+  git(['add', '--', 'candidate.txt']);
+  git(['commit', '-qm', 'Transient candidate change']);
+  git(['revert', '--no-edit', 'HEAD']);
+  const blocked = scan(pinnedBase);
+  assert.equal(blocked.status, 1);
+  assert.equal(blocked.stderr, 'credential-shape candidate.txt:1\n');
+});

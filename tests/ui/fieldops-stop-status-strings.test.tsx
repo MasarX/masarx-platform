@@ -12,7 +12,11 @@ import {
   formatMobileV2MapStopCoordinateLine,
   formatMobileV2SaveLocationToast,
 } from "../../apps/fieldops/src/mobile-v2-route-map-location";
-import { formatMobileV2StopHeader, MobileV2StopScreen } from "../../apps/fieldops/src/mobile-v2-stop-screen";
+import {
+  formatMobileV2StopHeader,
+  formatMobileV2StopParcelsTotalLabel,
+  MobileV2StopScreen,
+} from "../../apps/fieldops/src/mobile-v2-stop-screen";
 import { MOBILE_V2_PREVIEW_STOP } from "../../apps/fieldops/src/fixtures/mobile-v2-stop-fixtures";
 import { MOBILE_V2_THEMES } from "../../apps/fieldops/src/mobile-v2-themes";
 
@@ -197,6 +201,89 @@ describe.each(LOCATION_CASES)(
       expect(formatMobileV2MapStopCoordinateLine(mapStop, strings, locale)).toBe(stopCoords);
       expect(buildMobileV2StopLocationReadback(mapStop, strings, locale)?.coordinateLine).toBe(stopCoords);
       expect(formatMobileV2MapLocationCoordinateLine(savedLocation, strings, locale)).toBe(locationCoords);
+    });
+  },
+);
+
+const PARCEL_AND_PROGRESS_CASES = [
+  {
+    locale: "en",
+    oneParcel: "1×",
+    weightedParcels: "2× · 2.1 kg",
+    oneOfOne: "Stop 1 of 1",
+    twoOfFive: "Stop 2 of 5",
+    threeOfThree: "Stop 3 of 3",
+    forbidArabicDigits: true,
+    forbidLatinDigits: false,
+  },
+  {
+    locale: "ar-SA",
+    oneParcel: "\u2068١×\u2069",
+    weightedParcels: "\u2068٢×\u2069 · ٢٫١ كغ",
+    oneOfOne: "المحطة ١ من ١",
+    twoOfFive: "المحطة ٢ من ٥",
+    threeOfThree: "المحطة ٣ من ٣",
+    forbidArabicDigits: false,
+    forbidLatinDigits: true,
+  },
+  {
+    locale: "ar-AE",
+    oneParcel: "\u20681×\u2069",
+    weightedParcels: "\u20682×\u2069 · 2.1 كغ",
+    oneOfOne: "المحطة 1 من 1",
+    twoOfFive: "المحطة 2 من 5",
+    threeOfThree: "المحطة 3 من 3",
+    forbidArabicDigits: true,
+    forbidLatinDigits: false,
+  },
+] as const;
+
+describe.each(PARCEL_AND_PROGRESS_CASES)(
+  "FieldOps stop parcel summary and stop header total guard in $locale (#2065)",
+  ({ locale, oneParcel, weightedParcels, oneOfOne, twoOfFive, threeOfThree, forbidArabicDigits, forbidLatinDigits }) => {
+    test("formats RPC 1x and weighted parcel summaries in display-locale digits", () => {
+      expect(formatMobileV2StopParcelsTotalLabel("1x", locale)).toBe(oneParcel);
+      expect(formatMobileV2StopParcelsTotalLabel("2x · 2.1 kg", locale)).toBe(weightedParcels);
+      expect(formatMobileV2StopParcelsTotalLabel("2× · 2.1 kg", locale)).toBe(weightedParcels);
+
+      render(
+        <MobileV2StopScreen
+          theme={MOBILE_V2_THEMES.light}
+          stop={{ ...MOBILE_V2_PREVIEW_STOP, parcelsTotalLabel: "1x" }}
+          locale={locale}
+        />,
+      );
+      const summary = screen.getByTestId("mobile-v2-stop-parcels-total").textContent ?? "";
+      expect(summary).toBe(oneParcel);
+      expect(summary).not.toContain("1x");
+      if (forbidLatinDigits) {
+        expect(summary).not.toMatch(/[0-9]/);
+        expect(summary).not.toMatch(/[A-Za-z]/);
+      }
+      if (forbidArabicDigits) {
+        expect(summary).not.toMatch(/[٠-٩]/);
+      }
+    });
+
+    test("never renders 0 total stops or a total smaller than the active stop sequence", () => {
+      // Stop detail carries its own route stopCount while routeRpc is mid-refetch (totalStops=0).
+      expect(
+        formatMobileV2StopHeader({ seq: 1, stopCount: 1, window: "11:30", etaMinutes: 0 }, 0, locale).title,
+      ).toBe(oneOfOne);
+      expect(
+        formatMobileV2StopHeader({ seq: 2, stopCount: 5, window: "11:30", etaMinutes: 0 }, 0, locale).title,
+      ).toBe(twoOfFive);
+
+      // Without stopCount, totalStops=0 or totalStops < seq still clamps to at least seq (never 0).
+      expect(
+        formatMobileV2StopHeader({ seq: 1, window: "11:30", etaMinutes: 0 }, 0, locale).title,
+      ).toBe(oneOfOne);
+      expect(
+        formatMobileV2StopHeader({ seq: 3, window: "11:30", etaMinutes: 0 }, 1, locale).title,
+      ).toBe(threeOfThree);
+      expect(
+        formatMobileV2StopHeader({ seq: 0, window: "11:30", etaMinutes: 0 }, 0, locale).title,
+      ).toBe(oneOfOne);
     });
   },
 );

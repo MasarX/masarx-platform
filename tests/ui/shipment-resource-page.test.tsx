@@ -332,7 +332,7 @@ describe("ShipmentResourcePage", () => {
       }
       expect(screen.getByText("policy-reference-1")).toBeInTheDocument();
       expect(screen.getByText("workflow-reference-1")).toBeInTheDocument();
-      expect(screen.getByText("Failed").className).toContain("danger");
+      expect(screen.getByText(locale === "ar" ? "فشل" : "Failed").className).toContain("danger");
       expect(screen.getByText("Future Source")).toBeInTheDocument();
       expect(screen.getByText("Future State").className).toContain("info");
       expect(screen.getByRole("link", { name: locale === "ar" ? /فتح سجل النشاط.*activity \/&1/ : /Open activity history.*activity \/&1/ }))

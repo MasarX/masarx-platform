@@ -1,4 +1,5 @@
 export { AppShell } from "./app-shell";
+export { SkipLink } from "./skip-link";
 export { VehicleCreatePage } from "./vehicle-create-page";
 export { PageContainer } from "./page-container";
 export { AccessPage } from "./access-page";
@@ -214,6 +215,23 @@ export { WorkflowTemplateCreatePage } from "./workflow-template-create-page";
 export { WorkflowOverlapExplorerPage } from "./workflow-overlap-explorer-page";
 export { CodReconciliationPage } from "./cod-reconciliation-page";
 export { resolvePaginationSettings } from "./pagination-utils";
+export {
+  loadUiPaginationLimits,
+  resolveUiPaginationLimits,
+} from "./pagination-defaults";
+export type { UiPaginationLimits } from "./pagination-defaults";
+export {
+  buildKpiCards,
+  buildStatusDonut,
+  loadDashboardMetricsPolicy,
+  resolveDashboardMetricsPolicy,
+  resolveDeliveryRateTone,
+} from "./dashboard-metrics-builder";
+export type {
+  DashboardMetricsConfig,
+  DashboardMetricsPolicy,
+  DeliveryRateToneThresholds,
+} from "./dashboard-metrics-builder";
 export { labelFromKey } from "./resource-query";
 export { buildHref } from "./url";
 export { resolveSafeHref } from "./url-guard";

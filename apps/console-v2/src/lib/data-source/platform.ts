@@ -39,6 +39,7 @@ import {
   requireLiveStringField,
   RESOURCE_DATA,
   seed,
+  delay,
   sleep,
   state,
   TENANT_SIGNUP_REVIEW_READBACK_ATTEMPTS,
@@ -242,7 +243,7 @@ async function requireLiveResourceReadbackEventually(
     } catch (err) {
       lastError = err;
       if (attempt < TENANT_SIGNUP_REVIEW_READBACK_ATTEMPTS) {
-        await sleep(TENANT_SIGNUP_REVIEW_READBACK_DELAY_MS);
+        await delay(TENANT_SIGNUP_REVIEW_READBACK_DELAY_MS);
       }
     }
   }
@@ -265,7 +266,7 @@ async function requireLiveTenantSignupReviewReadback(
     observedRequestState = tenantSignupReviewReadbackStates(latest.request, latest.summary);
     if (observedRequestState.includes(expectedDecision)) break;
     if (attempt < TENANT_SIGNUP_REVIEW_READBACK_ATTEMPTS) {
-      await sleep(TENANT_SIGNUP_REVIEW_READBACK_DELAY_MS);
+      await delay(TENANT_SIGNUP_REVIEW_READBACK_DELAY_MS);
     }
   }
   if (!latest || !observedRequestState.includes(expectedDecision)) {
@@ -1182,7 +1183,7 @@ export async function requireLiveUserSecurityActionReadback(
         inviteRedirectMatches;
     });
     if (match) break;
-    if (attempt < 4) await sleep(300);
+    if (attempt < 4) await delay(300);
   }
   if (!match) {
     throw new Error(`${rpcName} backend readback missing user security action`);

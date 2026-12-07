@@ -22,7 +22,7 @@
 //   • RBAC                         — feature_flags.read / feature_flags.write.
 
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('@/lib/supabase', () => ({
@@ -432,6 +432,75 @@ describe('FeatureFlagsModule', () => {
       // must be present. The pre-Phase-G3 literal would have rendered 5/4/3/2.
       expect(ranks).toEqual(expect.arrayContaining([0, 10, 20, 30]));
       expect(ranks).not.toEqual(expect.arrayContaining([5, 4, 3, 2]));
+    });
+  });
+
+  it('stays in loading without flashing threshold error while feature_flags_thresholds is pending (#2076)', async () => {
+    const originalResolve = api.resolveSettings;
+    const originalList = dataSource.ui_list_resource_v1;
+    let releaseSettings!: () => void;
+    const settingsGate = new Promise<void>((resolve) => {
+      releaseSettings = resolve;
+    });
+    let flagsSettled = false;
+
+    vi.spyOn(dataSource, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+      const res = await originalList(resource, opts);
+      if (resource === 'feature_flag_summary') {
+        flagsSettled = true;
+      }
+      return res;
+    });
+    vi.spyOn(api, 'resolveSettings').mockImplementation(async (category, scope) => {
+      if (category === 'feature_flags_thresholds') {
+        await settingsGate;
+      }
+      return originalResolve(category, scope);
+    });
+
+    try {
+      const { queryClient } = renderWithProviders(<FeatureFlagsModule />, {
+        capabilities: ['feature_flags.read', 'feature_flags.write'],
+      });
+
+      await waitFor(() => {
+        expect(flagsSettled).toBe(true);
+        expect(queryClient.isFetching({ queryKey: ['list', 'feature_flag_summary'] })).toBe(0);
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(document.querySelector('.state--loading')).not.toBeNull();
+      expect(document.querySelector('.state--error')).toBeNull();
+
+      releaseSettings();
+      await waitFor(() => {
+        expect(document.querySelector('.state--loading')).toBeNull();
+        expect(screen.getByTestId('ff-kpi-strip')).toBeInTheDocument();
+        expect(screen.getByText('unified_dispatch_v2')).toBeInTheDocument();
+      });
+    } finally {
+      releaseSettings();
+    }
+  });
+
+  it('still shows the loud threshold error when feature_flags_thresholds resolves without complete_pct (#2076)', async () => {
+    const originalResolve = api.resolveSettings;
+    vi.spyOn(api, 'resolveSettings').mockImplementation(async (category, scope) => {
+      const res = await originalResolve(category, scope);
+      if (category === 'feature_flags_thresholds') {
+        return { ...res, value: {} };
+      }
+      return res;
+    });
+
+    renderWithProviders(<FeatureFlagsModule />, {
+      capabilities: ['feature_flags.read', 'feature_flags.write'],
+    });
+
+    await waitFor(() => {
+      expect(document.querySelector('.state--error')).not.toBeNull();
     });
   });
 });
