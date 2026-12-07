@@ -35,10 +35,22 @@ jobs:
       actions: read
       attestations: read
       contents: write
+      issues: read
+      pull-requests: read
     env:
       RELEASE_TAG: ${{ github.ref_name }}
       RELEASE_SHA: ${{ needs.verify.outputs.sha }}
     steps:
+      - name: Check out release-note sources at the verified commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            .github/release.yml
+            scripts/ci-hosted/milestone-release-notes.cjs
+          sparse-checkout-cone-mode: false
       - name: Select the staging run for the exact release commit
         id: candidate
         env:
@@ -96,6 +108,7 @@ jobs:
           STAGING_ATTEMPT: ${{ steps.candidate.outputs.attempt }}
           LANDING_DIGEST: ${{ steps.archive.outputs.digest }}
         run: |
+          node scripts/ci-hosted/milestone-release-notes.cjs > release/notes.md
           ref="$(jq -rn --arg ref "refs/tags/$RELEASE_TAG" '$ref | @uri')"
           if ! current_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$ref" --jq .sha)" ||
              [[ "$current_sha" != "$RELEASE_SHA" ]]; then
@@ -104,4 +117,4 @@ jobs:
           fi
           gh release create "$RELEASE_TAG" release/landing.tar.gz release/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE_TAG" \
-            --notes "Staging-qualified Landing archive from $CANDIDATE_TAG ($RELEASE_SHA), staging run $STAGING_RUN attempt $STAGING_ATTEMPT, SHA-256 $LANDING_DIGEST. The archive contains staging settings."
+            --notes-file release/notes.md

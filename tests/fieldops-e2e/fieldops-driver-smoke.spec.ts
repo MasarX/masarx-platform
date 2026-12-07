@@ -1156,7 +1156,7 @@ test('a returned stop and its audit record persist after reload', { tag: hosted 
           }));
           await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
           await openReturns(locale);
-          const row = page.getByText(new RegExp('^' + returnedId));
+          const row = page.getByText(new RegExp('^' + (locale === 'ar' ? '\u2068' + returnedId + '\u2069' : returnedId)));
           await expect(row).toBeVisible();
           await row.scrollIntoViewIfNeeded();
           await page.screenshot({
