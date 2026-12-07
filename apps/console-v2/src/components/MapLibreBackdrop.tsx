@@ -2,6 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
+  OPEN_MAP_ATTRIBUTION_LABEL,
+  evaluateOpenMapTilePolicy,
+  getOpenMapOperatorMessage,
+  getOpenMapPolicyReasonMessage,
+  isValidOpenMapBounds,
+  normalizeOpenMapTilePolicy,
+  type OpenMapTilePolicyDetail,
+} from '@masarx/config/open-map-policy';
+import {
   OpenStreetMapTileLayer,
   normalizeOpenStreetMapAttributionLabel,
   type MapBounds,
@@ -26,27 +35,8 @@ interface MapLibreBackdropProps {
 interface OpenMapPolicyValidation {
   ok: boolean;
   reason?: string;
+  detail?: OpenMapTilePolicyDetail;
   tileUrlTemplate?: string;
-}
-
-const REQUIRED_OSM_ATTRIBUTION_URL = 'https://www.openstreetmap.org/copyright';
-const PROPRIETARY_TILE_HOST_PATTERN =
-  /mapbox|maps\.google|googleapis|google\.com\/maps|virtualearth|bing\.com|hereapi|here\.com|tomtom|maptiler|arcgis/i;
-const SAME_ORIGIN_TILE_HOST = 'same-origin';
-
-function isValidBounds(bounds: MapBounds): boolean {
-  return (
-    Number.isFinite(bounds.minLng) &&
-    Number.isFinite(bounds.maxLng) &&
-    Number.isFinite(bounds.minLat) &&
-    Number.isFinite(bounds.maxLat) &&
-    bounds.minLng >= -180 &&
-    bounds.maxLng <= 180 &&
-    bounds.minLat >= -85.0511 &&
-    bounds.maxLat <= 85.0511 &&
-    bounds.maxLng > bounds.minLng &&
-    bounds.maxLat > bounds.minLat
-  );
 }
 
 function browserCanRunMapLibre(): boolean {
@@ -55,30 +45,6 @@ function browserCanRunMapLibre(): boolean {
     return false;
   }
   return true;
-}
-
-function normalizeAttribution(label?: string | null): string {
-  return normalizeOpenStreetMapAttributionLabel(label)
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
-}
-
-function operatorPolicyMessage(reason?: string): string {
-  if (!reason) return 'Set a valid default map area before opening the map.';
-  if (reason.includes('approved free/open map provider') || reason.includes('approved free and open provider')) {
-    return 'Use an approved free/open map provider before opening this map.';
-  }
-  if (reason.includes('OpenStreetMap')) {
-    return 'Show the required OpenStreetMap attribution before opening this map.';
-  }
-  if (reason.includes('HTTPS') || reason.includes('same-origin') || reason.includes('allow-list')) {
-    return 'Use an approved secure map tile source before opening this map.';
-  }
-  if (reason.includes('URL template') || reason.includes('url_template')) {
-    return 'Set a valid map tile source before opening this map.';
-  }
-  return 'Check the map setup before opening this map.';
 }
 
 export function validateOpenMapTilePolicy({
@@ -98,59 +64,24 @@ export function validateOpenMapTilePolicy({
   attributionLabel?: string | null;
   attributionUrl?: string | null;
 }): OpenMapPolicyValidation {
-  const template = String(tileUrlTemplate ?? '').trim();
-  if (!template) {
-    return { ok: false, reason: 'Set a valid map tile source before opening this map.' };
+  const normalized = normalizeOpenMapTilePolicy({
+    tileUrlTemplate,
+    allowedTileHosts,
+    usageTier,
+    cacheRequired,
+    sameOriginProxyAllowed,
+    attributionLabel,
+    attributionUrl,
+  });
+  const evaluated = evaluateOpenMapTilePolicy(normalized);
+  if (!evaluated.ok) {
+    return {
+      ok: false,
+      detail: evaluated.detail,
+      reason: getOpenMapPolicyReasonMessage(evaluated.detail),
+    };
   }
-  for (const token of ['{z}', '{x}', '{y}']) {
-    if (!template.includes(token)) {
-      return { ok: false, reason: 'Set a valid map tile source before opening this map.' };
-    }
-  }
-  if (PROPRIETARY_TILE_HOST_PATTERN.test(template)) {
-    return { ok: false, reason: 'Maps must use an approved free and open provider.' };
-  }
-  const allowedHosts = Array.isArray(allowedTileHosts)
-    ? allowedTileHosts.map((host) => String(host).trim().toLowerCase()).filter(Boolean)
-    : [];
-  if (allowedHosts.length === 0) {
-    return { ok: false, reason: 'Approved map tile hosts must be configured before this map can render.' };
-  }
-  const sample = template.replace('{z}', '8').replace('{x}', '128').replace('{y}', '127');
-  try {
-    const parsed = new URL(sample, 'https://console.local');
-    const isSameOrigin = sample.startsWith('/');
-    if (!isSameOrigin && parsed.protocol !== 'https:') {
-      return { ok: false, reason: 'Use an approved secure map tile source before opening this map.' };
-    }
-    if (isSameOrigin) {
-      if (sameOriginProxyAllowed === false || !allowedHosts.includes(SAME_ORIGIN_TILE_HOST)) {
-        return { ok: false, reason: 'Same-origin map tile proxy must be approved before this map can render.' };
-      }
-    } else {
-      const host = parsed.hostname.toLowerCase();
-      if (!allowedHosts.includes(host)) {
-        return { ok: false, reason: 'Approved map tile hosts must be configured before this map can render.' };
-      }
-      if (host === 'tile.openstreetmap.org' && String(usageTier ?? '') !== 'local_dev_light') {
-        return { ok: false, reason: 'Direct public OpenStreetMap tiles are not approved for this tenant environment.' };
-      }
-      if (cacheRequired === true && String(usageTier ?? '') !== 'local_dev_light') {
-        return { ok: false, reason: 'Production maps must use the approved cached tile source.' };
-      }
-    }
-  } catch {
-    return { ok: false, reason: 'Set a valid map tile source before opening this map.' };
-  }
-
-  const label = normalizeAttribution(attributionLabel);
-  if (!label.includes('openstreetmap')) {
-    return { ok: false, reason: 'Show the required OpenStreetMap attribution before opening this map.' };
-  }
-  if (String(attributionUrl ?? '').trim() !== REQUIRED_OSM_ATTRIBUTION_URL) {
-    return { ok: false, reason: 'Show the required OpenStreetMap attribution before opening this map.' };
-  }
-  return { ok: true, tileUrlTemplate: template };
+  return { ok: true, tileUrlTemplate: evaluated.tileUrlTemplate };
 }
 
 export function buildOpenMapRasterStyle(
@@ -171,7 +102,7 @@ export function buildOpenMapRasterStyle(
         type: 'raster',
         tiles: [tileUrlTemplate],
         tileSize: 256,
-        attribution: attributionLabel ?? 'OpenStreetMap contributors',
+        attribution: attributionLabel ?? OPEN_MAP_ATTRIBUTION_LABEL,
         bounds: sourceBounds,
       },
     },
@@ -216,7 +147,7 @@ export function MapLibreBackdrop({
       }),
     [allowedTileHosts, attributionLabel, attributionUrl, cacheRequired, sameOriginProxyAllowed, tileUrlTemplate, usageTier],
   );
-  const validBounds = isValidBounds(bounds);
+  const validBounds = isValidOpenMapBounds(bounds);
   const canUseMapLibre = Boolean(policy.ok && validBounds && browserCanRunMapLibre());
   const safeAttributionLabel = normalizeOpenStreetMapAttributionLabel(attributionLabel);
   const styleSpec = useMemo(
@@ -276,7 +207,7 @@ export function MapLibreBackdrop({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !isValidBounds(bounds)) return;
+    if (!map || !isValidOpenMapBounds(bounds)) return;
     map.fitBounds(
       [
         [bounds.minLng, bounds.minLat],
@@ -295,7 +226,7 @@ export function MapLibreBackdrop({
       {!policy.ok || !validBounds ? (
         <div className="maplibre-backdrop__policy-error" role="status">
           <span className="mono">Map setup needed</span>
-          <small>{operatorPolicyMessage(policy.reason)}</small>
+          <small>{getOpenMapOperatorMessage(policy.ok ? undefined : policy.detail)}</small>
         </div>
       ) : null}
       <div ref={containerRef} className="maplibre-backdrop__canvas" aria-hidden="true" />

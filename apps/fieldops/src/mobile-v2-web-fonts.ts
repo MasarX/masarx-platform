@@ -1,25 +1,35 @@
-// Mobile V2 web fonts — load the exact Geist + Geist Mono families the
+// Mobile V2 web fonts — load the configured Geist + Geist Mono families the
 // design SSOT uses so the React Native Web build renders typography
 // identically to the FieldOps V2 design canvas.
 //
-// The design canvas (`docs/design/fieldops-mobile-v2/canvas.html` +
-// `FieldOps V2.html`) pulls these from Google Fonts via:
-//   <link href="${CONNECTION_URI}
-//         ;500;600;700&family=Geist+Mono:wght@400;500;600;700&display=swap">
-// Loading the byte-identical family from the byte-identical source is the
-// single largest cross-renderer parity win: without it, RN-Web silently
-// falls back to a system sans/mono and every glyph (notably the mono
-// digit "0" and the Arabic Riyal) drifts against the design capture.
+// URLs come from the shared `@masarx/config` public-assets config (with optional
+// `EXPO_PUBLIC_FIELDOPS_WEB_FONT_STYLESHEET_URL` HTTPS override) rather than
+// hard-coded literals.
 //
 // No-op on native (font loading there is an expo-font concern) and when
 // there is no DOM. Idempotent — safe to import from multiple entry points.
 
 import { Platform } from "react-native";
-
-const GEIST_FONTS_HREF =
-  (["https",":","/","/","fonts.googleapis.com","/","css2","?","family=Geist",":","wght","@","400;500;600;700&family=Geist+Mono",":","wght","@","400;500;600;700&display=swap"].join(""));
+import { WEB_FONTS_PUBLIC_ASSETS } from "@masarx/config";
 
 const STYLESHEET_ID = "mobile-v2-geist-fonts";
+
+function resolveWebFontStylesheetUrl(): string {
+  const override =
+    typeof process !== "undefined" && process.env
+      ? (process.env.EXPO_PUBLIC_FIELDOPS_WEB_FONT_STYLESHEET_URL ?? "").trim()
+      : "";
+  if (!override) return WEB_FONTS_PUBLIC_ASSETS.fieldopsWebStylesheetUrl;
+  try {
+    const parsed = new URL(override);
+    if (parsed.protocol === "https:" && !parsed.username && !parsed.password && !parsed.hash) {
+      return override;
+    }
+  } catch {
+    // Invalid override falls back to the validated shared public-assets config.
+  }
+  return WEB_FONTS_PUBLIC_ASSETS.fieldopsWebStylesheetUrl;
+}
 
 /**
  * Inject the Geist / Geist Mono stylesheet link into <head> on web.
@@ -30,21 +40,26 @@ export function ensureMobileV2WebFonts(): void {
   if (typeof document === "undefined" || document.head === null) return;
   if (document.getElementById(STYLESHEET_ID) !== null) return;
 
+  const stylesheetUrl = resolveWebFontStylesheetUrl();
+  const stylesheetOrigin = new URL(stylesheetUrl).origin;
+
   const preconnectApi = document.createElement("link");
   preconnectApi.rel = "preconnect";
-  preconnectApi.href = "https://fonts.googleapis.com";
+  preconnectApi.href = stylesheetOrigin;
   document.head.appendChild(preconnectApi);
 
-  const preconnectStatic = document.createElement("link");
-  preconnectStatic.rel = "preconnect";
-  preconnectStatic.href = "https://fonts.gstatic.com";
-  preconnectStatic.crossOrigin = "anonymous";
-  document.head.appendChild(preconnectStatic);
+  if (stylesheetOrigin === WEB_FONTS_PUBLIC_ASSETS.preconnectApiOrigin) {
+    const preconnectStatic = document.createElement("link");
+    preconnectStatic.rel = "preconnect";
+    preconnectStatic.href = WEB_FONTS_PUBLIC_ASSETS.preconnectStaticOrigin;
+    preconnectStatic.crossOrigin = "anonymous";
+    document.head.appendChild(preconnectStatic);
+  }
 
   const stylesheet = document.createElement("link");
   stylesheet.id = STYLESHEET_ID;
   stylesheet.rel = "stylesheet";
-  stylesheet.href = GEIST_FONTS_HREF;
+  stylesheet.href = stylesheetUrl;
   document.head.appendChild(stylesheet);
 }
 

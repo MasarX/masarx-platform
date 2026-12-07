@@ -8,6 +8,7 @@ const esbuild = require("esbuild");
 const { loadEnv } = require("../utils/load-env");
 const { parseFlagArgs } = require("../utils/cli-args");
 const { readSharedUiTokenCss } = require("./landing-shared-tokens");
+const PUBLIC_ASSETS = require("../../packages/config/public-assets.json");
 
 const DEV_ROBOTS = "noindex, nofollow";
 const DEV_ROBOTS_META = `<meta name="robots" content="${DEV_ROBOTS}">`;
@@ -657,9 +658,11 @@ function main() {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || "",
   ).trim();
   const cspReportUri = String(process.env.LANDING_CSP_REPORT_URI || "").trim();
-  const mapTileUrl = String(process.env.LANDING_MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png").trim();
+  const mapTileUrl = String(
+    process.env.LANDING_MAP_TILE_URL || PUBLIC_ASSETS.openMap.publicTileUrlTemplate
+  ).trim();
   const mapTileAttribution = String(
-    process.env.LANDING_MAP_TILE_ATTRIBUTION || '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    process.env.LANDING_MAP_TILE_ATTRIBUTION || PUBLIC_ASSETS.openMap.landingAttributionHtml
   ).trim();
   const mapDefaultLat = Number.parseFloat(String(process.env.LANDING_MAP_DEFAULT_LAT || "24.7136"));
   const mapDefaultLng = Number.parseFloat(String(process.env.LANDING_MAP_DEFAULT_LNG || "46.6753"));
