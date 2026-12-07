@@ -59,6 +59,8 @@ import {
   type MobileV2StopCloseoutState,
 } from "./mobile-v2-tasks-types";
 import type { MobileV2StopLocationReadback } from "./mobile-v2-route-map-location";
+import type { MobileV2StopIncidentHistoryState } from "./mobile-v2-incident-evidence";
+import { MobileV2StopIncidentHistorySection } from "./mobile-v2-stop-incident-history";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -184,6 +186,12 @@ export interface MobileV2StopScreenProps {
   readonly onDamageHold?: () => void;
   /** Open the delivery reschedule sheet for this stop. */
   readonly onReschedule?: () => void;
+  /** Open the stop-scoped incident report sheet for this stop (#991). */
+  readonly onReportIncident?: () => void;
+  /** Actor-scoped stop incident history and confirmation state (#991). */
+  readonly stopIncidentHistory?: MobileV2StopIncidentHistoryState | null;
+  /** Refresh server confirmation for saved stop incident reports (#991). */
+  readonly onRefreshStopIncidents?: () => void;
   /** Record that a failed/returned stop was received back at the hub. */
   readonly onMarkReturnReceived?: () => void;
   /** Localized reasons for allowed actions that are briefly unavailable (rendered focusable with aria-disabled + aria-describedby). */
@@ -1276,6 +1284,24 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                 testID: "mobile-v2-stop-action-mark-return",
               })
             : null}
+          {!isClosed && props.onReportIncident !== undefined ? (
+            <FxButton
+              theme={theme}
+              variant="outline-danger"
+              icon="alert"
+              size="md"
+              full
+              disabled={props.stopIncidentHistory?.canReport === false}
+              onPress={
+                props.stopIncidentHistory?.canReport === false
+                  ? undefined
+                  : props.onReportIncident
+              }
+              accessibilityLabel={strings.stop.reportIncident}
+            >
+              {strings.stop.reportIncident}
+            </FxButton>
+          ) : null}
         </FxCol>
 
         {paymentCollection !== null ? (
@@ -1431,6 +1457,16 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
             </FxCol>
           </FxCol>
         )}
+
+        {/* Stop incident history (#991) */}
+        {props.stopIncidentHistory !== null && props.stopIncidentHistory !== undefined ? (
+          <MobileV2StopIncidentHistorySection
+            theme={theme}
+            locale={props.locale}
+            history={props.stopIncidentHistory}
+            onRefresh={props.onRefreshStopIncidents}
+          />
+        ) : null}
 
         {/* Timeline */}
         {stop.timeline.length > 0 ? (
