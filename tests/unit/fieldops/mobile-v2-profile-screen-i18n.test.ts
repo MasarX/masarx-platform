@@ -434,13 +434,22 @@ describe("MobileV2ProfileScreen localization (#302)", () => {
           currency: "AED",
         }),
       );
-      const joined = collectVisibleAndAccessibleText().join(" ");
+      const textNodes = collectVisibleAndAccessibleText();
+      const joined = textNodes.join(" ");
+      const vehiclePlate = arIdentity.vehicle ?? "";
+      expect(vehiclePlate.length).toBeGreaterThan(0);
       if (expectsVehicle) {
-        expect(joined).toContain(AR_STRINGS.profileScreen.vehicleHeading);
-        expect(joined).toContain(AR_STRINGS.profileScreen.plateLabel);
+        expect(textNodes).toContain(AR_STRINGS.profileScreen.vehicleHeading);
+        expect(textNodes).toContain(AR_STRINGS.profileScreen.plateLabel);
+        expect(textNodes).toContain(AR_STRINGS.profileScreen.updateVehicleA11y);
+        expect(textNodes).toContain(vehiclePlate);
       } else {
-        expect(joined).not.toContain(AR_STRINGS.profileScreen.vehicleHeading);
+        expect(textNodes).not.toContain(AR_STRINGS.profileScreen.vehicleHeading);
+        expect(textNodes).not.toContain(AR_STRINGS.profileScreen.plateLabel);
+        expect(textNodes).not.toContain(AR_STRINGS.profileScreen.updateVehicleA11y);
         expect(joined).not.toContain(AR_STRINGS.profileScreen.plateLabel);
+        expect(joined).not.toContain(AR_STRINGS.profileScreen.updateVehicleA11y);
+        expect(joined).not.toContain(vehiclePlate);
       }
       expect(untranslatedLatin()).toEqual([]);
     },
