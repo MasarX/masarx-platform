@@ -122,7 +122,7 @@ jobs:
         uses: ./.github/actions/ci-timing
         with:
           phase: setup-node
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         if: steps.subject.outputs.present == 'true'
         with:
           node-version: '24.22.1'
@@ -232,7 +232,7 @@ jobs:
         id: subject
         run: node scripts/ci-hosted/tasks.cjs detect database
       - *timing_node
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         if: steps.subject.outputs.present == 'true'
         with:
           node-version-file: .nvmrc
@@ -391,6 +391,7 @@ jobs:
           node --test scripts/ci-hosted/integration.test.cjs scripts/ci-hosted/chromium-dependencies.test.cjs
           node --test scripts/ci-hosted/privacy-check.test.cjs
           node scripts/ci-hosted/pr-metadata-check.cjs --self-check
+          node scripts/ci-hosted/context-budget-check.cjs --self-check
           node scripts/ci-hosted/review-verdict.cjs --self-check
       - name: Check deploy branch references
         timeout-minutes: 1
@@ -467,7 +468,7 @@ jobs:
       - *timing_node
       - &setup_npm
         id: setup_node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         if: steps.subject.outputs.present == 'true'
         with:
           node-version-file: .nvmrc
@@ -1248,7 +1249,7 @@ jobs:
                 # The database coverage helpers run only outside pull_request.
                 status=0
                 git -C "$comparison" diff-tree --quiet -r --no-renames "$VERDICT_BASE" "$target_sha" -- \
-                  .github/workflows/ config/ci/ scripts/ci-hosted/pr-metadata-check.cjs scripts/ci-hosted/review-verdict.cjs AGENTS.md || status=$?
+                  .github/workflows/ config/ci/ config/docs/ssot-critical-docs.json scripts/ci-hosted/context-budget-check.cjs scripts/ci-hosted/pr-metadata-check.cjs scripts/ci-hosted/review-verdict.cjs AGENTS.md CLAUDE.md || status=$?
                 if [[ "$status" == '1' ]]; then
                   fail 'The target workflows or PR gate inputs changed. Ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
                 fi
@@ -1275,6 +1276,22 @@ jobs:
             git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
             git show "$GITHUB_SHA:scripts/ci-hosted/pr-metadata-check.cjs" > "$RUNNER_TEMP/pr-metadata-check.cjs"
             node "$RUNNER_TEMP/pr-metadata-check.cjs"
+          fi
+      - name: Check context-budget growth
+        id: context-budget
+        if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CONTEXT_BUDGET_BASE: ${{ env.VERDICT_BASE }}
+        run: |
+          if [[ -f scripts/ci-hosted/context-budget-check.cjs ]]; then
+            node scripts/ci-hosted/context-budget-check.cjs
+          else
+            # First-rollout fallback before the target base contains the checker.
+            git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+            git show "$GITHUB_SHA:scripts/ci-hosted/context-budget-check.cjs" > "$RUNNER_TEMP/context-budget-check.cjs"
+            git show "$GITHUB_SHA:config/docs/ssot-critical-docs.json" > "$RUNNER_TEMP/ssot-critical-docs.json"
+            CONTEXT_BUDGET_CONFIG="$RUNNER_TEMP/ssot-critical-docs.json" node "$RUNNER_TEMP/context-budget-check.cjs"
           fi
       - name: Require the critical-change review verdict
         id: review-verdict
@@ -1316,7 +1333,7 @@ jobs:
         uses: ./.github/actions/ci-timing
         with:
           phase: setup-node
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         if: *database_checked_out
         with:
           node-version: '24.22.1'

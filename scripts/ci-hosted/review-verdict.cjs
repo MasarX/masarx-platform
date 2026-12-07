@@ -90,6 +90,7 @@ function gitObjects(root) {
   const entry = (commit, filename) => git(['--literal-pathspecs', 'ls-tree', '-z', commit, '--', filename]);
   const fetch = (...commits) => git(['fetch', '--no-tags', '--depth=1', 'origin', ...new Set(commits)]);
   return {
+    absent: (commit, filename) => entry(commit, filename).length === 0,
     checkout: () => git(['rev-parse', 'HEAD'], 'utf8').trim(),
     files: () => git(['ls-tree', '-r', '-z', '--format=%(objectmode)%x09%(path)', 'HEAD'], 'utf8').split('\0')
       .filter(item => /^100(?:644|755)\t/.test(item))
@@ -200,6 +201,13 @@ function addScriptChanges(changes, objects, beforeCommit, afterCommit) {
   }
 }
 
+async function mergeBase(api, base, commit, purpose) {
+  const comparison = await api.get('/compare/' + base + '...' + commit + '?per_page=1');
+  const found = comparison?.merge_base_commit?.sha;
+  if (!sha.test(found)) throw new Error('Cannot verify ' + purpose);
+  return found;
+}
+
 async function enforce(event, policy, api, objects) {
   if (objects.checkout() !== event.base) throw new Error('Verdict policy checkout does not match event base');
   const endpoint = '/pulls/' + event.number;
@@ -216,11 +224,9 @@ async function enforce(event, policy, api, objects) {
   const proposed = classifyChanges(files, policy);
   if (proposed.manifests.length) {
     // Keep checking the proposed package edits against the PR's fork point.
-    const comparison = await api.get('/compare/' + event.base + '...' + head + '?per_page=1');
-    const mergeBase = comparison.merge_base_commit?.sha;
-    if (!sha.test(mergeBase)) throw new Error('Cannot verify PR merge base for package scripts');
-    objects.fetch(mergeBase, head);
-    addScriptChanges(proposed, objects, mergeBase, head);
+    const forkPoint = await mergeBase(api, event.base, head, 'PR merge base for package scripts');
+    objects.fetch(forkPoint, head);
+    addScriptChanges(proposed, objects, forkPoint, head);
   }
 
   // The REST inventory also protects changes that are absent from the tested merge diff.
@@ -240,9 +246,21 @@ async function enforce(event, policy, api, objects) {
     if (reviewed !== head) {
       if (addedScope) throw new Error('Review verdict is stale for the critical files');
       objects.fetch(reviewed, head);
+      let reviewBase;
       // Compare literal tree entries, including adds, deletions and mode changes.
       for (const filename of critical) {
-        if (!objects.same(reviewed, head, filename)) throw new Error('Review verdict is stale for the critical files');
+        if (objects.same(reviewed, head, filename)) continue;
+        if (!objects.absent(reviewed, filename) || !objects.absent(head, filename)) {
+          throw new Error('Review verdict is stale for the critical files');
+        }
+        // A reviewed deletion stays reviewed only while the target holds the entry the reviewed commit deleted.
+        if (!reviewBase) {
+          reviewBase = await mergeBase(api, event.base, reviewed, 'review merge base for deleted critical files');
+          objects.fetch(reviewBase);
+        }
+        if (!objects.same(reviewBase, event.base, filename)) {
+          throw new Error('Review verdict is stale for the critical files');
+        }
       }
     }
   }
@@ -398,15 +416,21 @@ async function checkVerdicts(temp) {
     id: ++nextId, body, user: { id: author }, created_at: created, updated_at: updated,
   });
   async function check({ comments = [], candidate = unchanged, changedFiles = candidate.files.length,
-    secondHead = candidate.head, state = 'open', request = { ...event, eventHead: candidate.head } } = {}) {
+    secondHead = candidate.head, state = 'open', request = { ...event, eventHead: candidate.head },
+    comparison, routes = [] } = {}) {
     const { number } = event;
     const endpoint = '/pulls/' + number;
+    // The helper compares the target with the PR head or with a commit named by a verdict.
+    const comparable = [candidate.head, ...comments.map(item => /^VERDICT: GO ([a-f0-9]{40})/.exec(item.body)?.[1])];
     let reads = 0;
     const api = {
       get: async route => {
         if (route.startsWith('/compare/')) {
-          assert.equal(route, '/compare/' + base + '...' + candidate.head + '?per_page=1');
-          return { merge_base_commit: { sha: base } };
+          routes.push(route);
+          const right = comparable.find(commit =>
+            commit && route === '/compare/' + request.base + '...' + commit + '?per_page=1');
+          assert.ok(right, 'Unexpected compare route: ' + route);
+          return comparison ?? { merge_base_commit: { sha: git(['merge-base', request.base, right]).trim() } };
         }
         assert.equal(route, endpoint);
         const currentHead = reads++ ? secondHead : candidate.head;
@@ -436,7 +460,11 @@ async function checkVerdicts(temp) {
   }
   const reviewedRemoval = [comment('VERDICT: GO ' + removed.head)];
   assert.match(await check({ candidate: removed, comments: reviewedRemoval }), /accepted/);
-  await assert.rejects(check({ candidate: missingInBoth, comments: reviewedRemoval }), /stale/);
+  assert.match(await check({ candidate: missingInBoth, comments: reviewedRemoval }), /accepted/,
+    'A reviewed deletion carries forward while the target keeps the deleted entry');
+  const unchangedRoutes = [];
+  await check({ comments: reviewed, routes: unchangedRoutes });
+  assert.deepEqual(unchangedRoutes, [], 'Only a deleted critical file reads the review merge base');
   await assert.rejects(check({ candidate: testRemoved }), /Missing review verdict/);
   await assert.rejects(check({ candidate: testRenamed }), /Missing review verdict/);
   await assert.rejects(check({ candidate: testRenamedIn }), /Missing review verdict/);
@@ -475,6 +503,10 @@ async function checkVerdicts(temp) {
   await assert.rejects(check({ comments: [comment('VERDICT: GO ' + head)], secondHead: old }), /PR changed/);
   assert.match(await check({ candidate: manifestOnly }), /No critical/);
   await assert.rejects(check({ candidate: manifestScripts }), /Missing/);
+  const manifestRoutes = [];
+  await assert.rejects(check({ candidate: manifestScripts, routes: manifestRoutes }), /Missing/);
+  assert.deepEqual(manifestRoutes, ['/compare/' + base + '...' + manifestScripts.head + '?per_page=1'],
+    'Package scripts compare the event base with the PR head');
 
   const advanced = buildCase('advanced-target', () => {
     stage(criticalFile, 'reviewed\n');
@@ -520,6 +552,87 @@ async function checkVerdicts(temp) {
   const request = { ...pinned(pinnedMerge('already-on-target', advanced.head, old)), eventHead: old };
   await assert.rejects(check({ candidate: proposedOnly, request }), /Missing review verdict/,
     'The REST inventory still protects a proposed critical edit that is absent from the tested diff');
+
+  // A reviewed deletion followed by a merge from the target (#2119).
+  const targetAddedFile = 'scripts/deploy/target-added.sh';
+  const deletion = buildCase('pr-deletion', () => git(['rm', '--', criticalFile]), base);
+  const otherReview = buildCase('pr-other-critical', () => stage(scopeFile, 'other reviewed edit\n'), base);
+  const targetNote = buildCase('target-note', () => stage('target.md', 'synthetic target note\n'), base).head;
+  const targetAdd = buildCase('target-add', () => stage(targetAddedFile, 'synthetic target addition\n'), base).head;
+  const targetEdit = buildCase('target-edit', () => stage(criticalFile, 'target edit\n'), base).head;
+  function fromTarget(name, target, prHead, resolve = () => {}) {
+    git(['switch', '--detach', prHead]);
+    try {
+      git(['merge', '--no-ff', '--no-commit', target]);
+    } catch {
+      // The modify/delete fixture conflicts. Its resolver keeps the PR's deletion.
+    }
+    resolve();
+    git(['commit', '--no-edit', '-m', name]);
+    const head = git(['rev-parse', 'HEAD']).trim();
+    git(['branch', name, head]);
+    return { head, files: treeInventory(git, target, head) };
+  }
+  function onTarget(target, candidate) {
+    const merge = git(['commit-tree', candidate.head + '^{tree}', '-p', target, '-p', candidate.head,
+      '-m', 'Tested target merge']).trim();
+    git(['branch', 'tested-' + candidate.head, merge]);
+    objects.fetch(target);
+    gitAt(checkout, ['checkout', '--detach', target], 'utf8');
+    return {
+      pr: { ...event, base: target, eventHead: candidate.head, merge },
+      group: readEvent('merge_group', { merge_group: {
+        base_sha: target, head_ref: 'refs/heads/gh-readonly-queue/main/pr-17-' + candidate.head,
+      } }),
+    };
+  }
+  const reviewedDeletion = [comment('VERDICT: GO ' + deletion.head)];
+
+  const kept = fromTarget('kept-deletion', targetNote, deletion.head);
+  const keptRequests = onTarget(targetNote, kept);
+  assert.ok(kept.files.some(file => file.filename === criticalFile && file.status === 'removed'),
+    'Git fixture must keep the reviewed deletion after merging the target');
+  for (const [kind, request] of Object.entries(keptRequests)) {
+    await assert.rejects(check({ candidate: kept, request }), /Missing review verdict/, kind);
+    const routes = [];
+    assert.match(await check({ candidate: kept, request, comments: reviewedDeletion, routes }), /accepted/, kind);
+    assert.deepEqual(routes, ['/compare/' + targetNote + '...' + deletion.head + '?per_page=1'], kind);
+    for (const comparison of [{}, { merge_base_commit: null }, { merge_base_commit: { sha: 'abc' } }]) {
+      await assert.rejects(check({ candidate: kept, request, comments: reviewedDeletion, comparison }),
+        /Cannot verify review merge base for deleted critical files/, kind);
+    }
+  }
+
+  const readded = buildCase('readded', () => stage(criticalFile, 'readded\n'), kept.head);
+  const readdedFiles = { head: readded.head, files: treeInventory(git, targetNote, readded.head) };
+  await assert.rejects(check({ candidate: readdedFiles, request: onTarget(targetNote, readdedFiles).pr,
+    comments: reviewedDeletion }), /stale/, 'A re-added critical file needs a new verdict');
+
+  // Attack 1: the target adds a critical file after the reviewed commit and a later PR commit deletes it.
+  const mergedAdd = fromTarget('merged-target-add', targetAdd, otherReview.head);
+  const deletedAdd = buildCase('deleted-target-add', () => git(['rm', '--', targetAddedFile]), mergedAdd.head);
+  const deletedAddFiles = { head: deletedAdd.head, files: treeInventory(git, targetAdd, deletedAdd.head) };
+  assert.ok(deletedAddFiles.files.some(file => file.filename === targetAddedFile && file.status === 'removed'),
+    'Git fixture must delete the critical file the target added');
+  for (const [kind, request] of Object.entries(onTarget(targetAdd, deletedAddFiles))) {
+    await assert.rejects(check({ candidate: deletedAddFiles, request,
+      comments: [comment('VERDICT: GO ' + otherReview.head)] }), /stale/, 'target-added file ' + kind);
+    assert.match(await check({ candidate: deletedAddFiles, request,
+      comments: [comment('VERDICT: GO ' + deletedAdd.head)] }), /accepted/, kind);
+  }
+
+  // Attack 2: the target edits the file after the reviewed deletion and the PR merge keeps the deletion.
+  const keptOverEdit = fromTarget('kept-over-target-edit', targetEdit, deletion.head,
+    () => git(['rm', '--quiet', '--', criticalFile]));
+  assert.ok(keptOverEdit.files.some(file => file.filename === criticalFile && file.status === 'removed') &&
+    git(['rev-parse', base + ':' + criticalFile]) !== git(['rev-parse', targetEdit + ':' + criticalFile]),
+  'Git fixture must delete the target edit, not the reviewed entry');
+  for (const [kind, request] of Object.entries(onTarget(targetEdit, keptOverEdit))) {
+    await assert.rejects(check({ candidate: keptOverEdit, request, comments: reviewedDeletion }), /stale/,
+      'target-edited file ' + kind);
+    assert.match(await check({ candidate: keptOverEdit, request,
+      comments: [comment('VERDICT: GO ' + keptOverEdit.head)] }), /accepted/, kind);
+  }
 }
 
 async function selfCheck(root, policy) {

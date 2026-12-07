@@ -248,14 +248,15 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 - The [full CI suite](DELIVERY.md#checks) runs Ui Jest shard 2 for the signed-in Next.js Console and Portal specs from `tests/e2e`.
 - These checks named in this file have no CI job yet:
   - The application ESLint configs in section 8 (Lint). [#431](https://github.com/MasarX/masarx-platform/issues/431)
-  - Accessibility of Console, Console V2 and portal screens: rendered contrast, tab order and 24 by 24 pixel targets. Landing E2E covers only landing and public tracking. [#301](https://github.com/MasarX/masarx-platform/issues/301), [#270](https://github.com/MasarX/masarx-platform/issues/270)
+  - Accessibility of uncovered Next.js Console and Portal screens: rendered contrast, tab order and 24 by 24 pixel targets (`console-a11y` already runs in CI and nightly for covered Console V2 routes, and Landing E2E covers landing and public tracking). [#301](https://github.com/MasarX/masarx-platform/issues/301), [#270](https://github.com/MasarX/masarx-platform/issues/270)
   - Daily signed-in captures, coverage of other screens, and captures against a preview using the synthetic sweep accounts. [#432](https://github.com/MasarX/masarx-platform/issues/432)
   - CI comparison of visual baselines. [#683](https://github.com/MasarX/masarx-platform/issues/683)
 
 ### Review and sweeps
 
-- Have the Design lead run one daily sweep across roles, viewports, themes and states.
-- File each finding as an issue and revert a change that breaks a critical user journey.
+- Have the Design lead run a daily dual-track `dev` sweep across roles, viewports, themes, locales (`en` and `ar` RTL) and states, even when no UI change landed:
+  - **Track A (interactive verification):** review the latest `dev` journey captures against this contract and test live interactive user workflows on synthetic `dev` (keyboard, focus, motion, forms, modals, tables and loading, empty, error and permission-denied states). File each finding as an issue and revert a change that breaks a critical user journey.
+  - **Track B (proactive UI/UX improvements):** identify and file or ship 1–3 high-impact UI/UX enhancements per sweep that improve clarity, workflow efficiency, accessibility, responsiveness or bilingual/RTL polish.
 - Delegate the hands-on checks to a worker that reads the CI and preview artifacts and returns only the findings.
 - In the [full CI suite](DELIVERY.md#checks), Ui Jest shard 2 captures one shipments view each for Console, Console V2 and Portal from a runner-local synthetic fixture based on the [sweep roles](config/dev/sweep-roles.json). Each view shows loading, empty, error and permission-denied states in English and Arabic, light and dark, at desktop and phone widths. The `signed-in-previews` artifact is kept for one day.
 - That shard captures the signed-in journeys in the `console-journeys` artifact. The Portal sender shipment list contributes a masked screenshot for each populated and empty state at desktop and phone widths in light and dark. See [the delivery checks](DELIVERY.md#checks).
@@ -269,7 +270,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 
 ## 10. Known gaps
 
-7. Shared reduced-motion handling is selective. The table shimmer, motion-safe overlays and the shared button's loading spinner respect it, while the print progress widget's spinner uses an unconditional spin utility. `packages/ui/src/styles.css`, `packages/ui/src/modal.tsx`, `packages/ui/src/button.tsx`, `packages/ui/src/print-progress-widget.tsx`. See also `docs/product/ux/i18n-rtl-a11y-requirements.md`.
-9. Portal, Landing, public tracking and the Next.js console still differ from the Console V2 look. [#1692](https://github.com/MasarX/masarx-platform/issues/1692)
+1. Shared reduced-motion handling is selective. The table shimmer, motion-safe overlays and the shared button's loading spinner respect it, while the print progress widget's spinner uses an unconditional spin utility. `packages/ui/src/styles.css`, `packages/ui/src/modal.tsx`, `packages/ui/src/button.tsx`, `packages/ui/src/print-progress-widget.tsx`. See also `docs/product/ux/i18n-rtl-a11y-requirements.md`.
+2. Portal, Landing, public tracking and the Next.js console still differ from the Console V2 look. [#1692](https://github.com/MasarX/masarx-platform/issues/1692)
 
 See also `docs/product/ux/console-portal-ia-ux-spec.md`, `docs/product/ux/console-portal-page-matrix.md` and `docs/frontend/ARCHITECTURE.md`.

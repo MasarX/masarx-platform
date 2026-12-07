@@ -3,6 +3,68 @@ set -euo pipefail
 umask 077
 
 here=config/ops/images/dev-runtime
+
+verify_edge_images() {
+  local file="${1:-$here/edge-images.json}"
+  local entries name ref repo raw child_digest child_raw target_ref image_config
+  if ! entries="$(jq -er '
+    if type != "object" or length == 0 then
+      error("edge image inventory must be a non-empty object")
+    else
+      to_entries[] | if (.value | type) != "string" then
+        error("edge image reference must be a string")
+      else
+        "\(.key)\t\(.value)"
+      end
+    end
+  ' "$file")"; then
+    printf 'Invalid edge image inventory: %s.\n' "$file" >&2
+    return 1
+  fi
+  while IFS=$'\t' read -r name ref; do
+    if [[ ! "$ref" =~ ^docker\.io/[a-z0-9][a-z0-9./_-]*@sha256:[0-9a-f]{64}$ ]]; then
+      printf 'Invalid pinned edge image reference for %s.\n' "$name" >&2
+      return 1
+    fi
+    repo="${ref%@*}"
+    if ! raw="$(docker buildx imagetools inspect "$ref" --raw)"; then
+      printf 'Pinned edge image %s (%s) could not be inspected.\n' "$name" "$ref" >&2
+      return 1
+    fi
+    if jq -e 'type == "object" and (.manifests | type) == "array"' >/dev/null 2>&1 <<<"$raw"; then
+      if ! child_digest="$(jq -er '
+        [.manifests[]
+          | select(.platform.os == "linux"
+            and .platform.architecture == "amd64"
+            and ((.platform.variant // "") == "")
+            and ((.annotations["vnd.docker.reference.type"] // "") != "attestation-manifest"))
+          | .digest]
+        | if length > 0 then .[0] else empty end
+      ' <<<"$raw")" || [[ ! "$child_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        printf 'Pinned edge image %s (%s) does not expose a linux/amd64 manifest.\n' "$name" "$ref" >&2
+        return 1
+      fi
+      target_ref="$repo@$child_digest"
+      if ! child_raw="$(docker buildx imagetools inspect "$target_ref" --raw)" ||
+         ! jq -e 'type == "object" and (.config.digest | type) == "string" and (.config.digest | test("^sha256:[0-9a-f]{64}$"))' >/dev/null 2>&1 <<<"$child_raw"; then
+        printf 'Pinned edge image %s linux/amd64 manifest (%s) could not be inspected.\n' "$name" "$target_ref" >&2
+        return 1
+      fi
+    elif jq -e 'type == "object" and (.config.digest | type) == "string" and (.config.digest | test("^sha256:[0-9a-f]{64}$"))' >/dev/null 2>&1 <<<"$raw"; then
+      target_ref="$ref"
+    else
+      printf 'Pinned edge image %s (%s) returned an unrecognized manifest.\n' "$name" "$ref" >&2
+      return 1
+    fi
+    if ! image_config="$(docker buildx imagetools inspect "$target_ref" --format '{{json .Image}}')" ||
+       ! jq -e 'type == "object" and .os == "linux" and .architecture == "amd64"' >/dev/null 2>&1 <<<"$image_config"; then
+      printf 'Pinned edge image %s (%s) is not a linux/amd64 image.\n' "$name" "$target_ref" >&2
+      return 1
+    fi
+  done <<<"$entries"
+}
+
+main() {
 dir=${RUNNER_TEMP:?}/dev-container-images
 sha=${GITHUB_SHA:?}
 registry=ghcr.io/masarx
@@ -12,6 +74,7 @@ products=(console console-v2 portal landing migrate)
    ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_REF_PROTECTED:-} == true &&
    "$sha" =~ ^[a-f0-9]{40}$ && "$(git rev-parse HEAD)" == "$sha" &&
    ${GATE_ATTEMPT:-} == "${GITHUB_RUN_ATTEMPT:?}" && "$(uname -m)" == x86_64 ]]
+verify_edge_images "$here/edge-images.json"
 mkdir -m 700 "$dir"
 
 node --input-type=module <<'NODE'
@@ -85,3 +148,8 @@ for service in "${products[@]}"; do
 done
 
 node "$here/manifest.mjs" "$dir"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi
