@@ -18,7 +18,8 @@
       "^apps/shared/resource-import-route\\.ts$",
       "^apps/console/app/api/automation-marketplace/oauth/_lib/service-client\\.ts$",
       "^apps/shared/tenant-user-invite-provider\\.ts$"
-    ]
+    ],
+    "appContextImport": []
   },
   "allowFromReceivers": [
     "Array",
