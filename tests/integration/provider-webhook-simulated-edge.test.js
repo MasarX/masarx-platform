@@ -6,14 +6,58 @@ const { signHmac } = require('../fixtures/builders/webhook');
 const { getIntegrationFixtureProfile } = require('./helpers/integration-fixtures');
 
 describe('Simulated provider webhook over Edge', () => {
-  const sourceId = randomUUID();
-  const token = randomUUID();
-  const signingSecret = randomUUID();
-  const authConfigId = randomUUID();
   const templateName = 'labels_print_workflow_v2';
   let db;
-  let organizationId;
   let url;
+  let source;
+  let isolatedSource;
+
+  async function createSignedSource(organizationId) {
+    const sourceId = randomUUID();
+    const token = randomUUID();
+    const signingSecret = randomUUID();
+    const authConfigId = randomUUID();
+    const providerId = randomUUID();
+    const mappingId = randomUUID();
+    await db.query(`
+      INSERT INTO public.providers (id, organization_id, name, provider_type, enabled, priority_rank, health_status)
+      VALUES ($1, $2, $3, 'http', true, 10, 'healthy')
+    `, [providerId, organizationId, `simulated-${sourceId}`]);
+    await db.query(`
+      INSERT INTO public.provider_auth_configs (id, provider_id, auth_type, credentials_vault_id)
+      VALUES ($1, $2, 'hmac', vault.create_secret($3, $4, 'Synthetic webhook signer', NULL))
+    `, [authConfigId, providerId, JSON.stringify({ signing_secret: signingSecret }), `simulated-${authConfigId}`]);
+    await db.query(`
+      INSERT INTO public.mapping_configs (id, organization_id, mapping_type, mapping_key, mapping_config, mapping_version)
+      VALUES ($1, $2, 'webhook_inbound', $3, '{}'::jsonb, 1)
+    `, [mappingId, organizationId, `simulated-${sourceId}`]);
+    await db.query(`
+      INSERT INTO public.webhook_sources
+        (id, organization_id, source_identifier, name, provider_type, auth_token, mapping_config_id, enabled)
+      VALUES ($1, $2, $3, 'Simulated provider webhook', 'provider', $4, $5, true)
+    `, [sourceId, organizationId, `simulated-${sourceId}`, token, mappingId]);
+    await upsertSettingValue(db, {
+      category: 'webhook_ingest_policy',
+      scopeType: 'source',
+      scopeId: sourceId,
+      value: {
+        version: 1,
+        ack: { mode: 'accepted_async' },
+        validation: {
+          idempotency: { body_path: 'event.id', required: true },
+          hmac: {
+            enabled: true,
+            header: 'x-signature',
+            algorithm: 'HMAC-SHA256',
+            signature_encoding: 'hex',
+            auth_config_id: authConfigId,
+          },
+        },
+        workflow: { intent: 'labels.print', template_name: templateName },
+      },
+    });
+    return { organizationId, sourceId, token, signingSecret, authConfigId };
+  }
 
   beforeAll(async () => {
     const { DATABASE_URL, SUPABASE_URL, TEST_FIXTURE_MUTATION_MODE } = process.env;
@@ -29,46 +73,12 @@ describe('Simulated provider webhook over Edge', () => {
     try {
       const { rows: [organization] } = await db.query('SELECT id FROM public.organizations WHERE slug = $1', [slug]);
       if (!organization) throw new Error('Expected the hosted synthetic organization');
-      organizationId = organization.id;
-      const providerId = randomUUID();
-      const mappingId = randomUUID();
-      await db.query(`
-        INSERT INTO public.providers (id, organization_id, name, provider_type, enabled, priority_rank, health_status)
-        VALUES ($1, $2, $3, 'http', true, 10, 'healthy')
-      `, [providerId, organization.id, `simulated-${sourceId}`]);
-      await db.query(`
-        INSERT INTO public.provider_auth_configs (id, provider_id, auth_type, credentials_vault_id)
-        VALUES ($1, $2, 'hmac', vault.create_secret($3, $4, 'Synthetic webhook signer', NULL))
-      `, [authConfigId, providerId, JSON.stringify({ signing_secret: signingSecret }), `simulated-${authConfigId}`]);
-      await db.query(`
-        INSERT INTO public.mapping_configs (id, organization_id, mapping_type, mapping_key, mapping_config, mapping_version)
-        VALUES ($1, $2, 'webhook_inbound', $3, '{}'::jsonb, 1)
-      `, [mappingId, organization.id, `simulated-${sourceId}`]);
-      await db.query(`
-        INSERT INTO public.webhook_sources
-          (id, organization_id, source_identifier, name, provider_type, auth_token, mapping_config_id, enabled)
-        VALUES ($1, $2, $3, 'Simulated provider webhook', 'provider', $4, $5, true)
-      `, [sourceId, organization.id, `simulated-${sourceId}`, token, mappingId]);
-      await upsertSettingValue(db, {
-        category: 'webhook_ingest_policy',
-        scopeType: 'source',
-        scopeId: sourceId,
-        value: {
-          version: 1,
-          ack: { mode: 'accepted_async' },
-          validation: {
-            idempotency: { body_path: 'event.id', required: true },
-            hmac: {
-              enabled: true,
-              header: 'x-signature',
-              algorithm: 'HMAC-SHA256',
-              signature_encoding: 'hex',
-              auth_config_id: authConfigId,
-            },
-          },
-          workflow: { intent: 'labels.print', template_name: templateName },
-        },
-      });
+      source = await createSignedSource(organization.id);
+      // Only the denied-origin test uses this organization, so no other suite or earlier async work can write its audit rows.
+      const isolatedOrganizationId = randomUUID();
+      await db.query('INSERT INTO public.organizations (id, name, slug) VALUES ($1, $2, $3)',
+        [isolatedOrganizationId, 'Simulated webhook audit isolation', `simulated-webhook-${isolatedOrganizationId}`]);
+      isolatedSource = await createSignedSource(isolatedOrganizationId);
       await db.query('COMMIT');
     } catch (error) {
       await db.query('ROLLBACK');
@@ -92,7 +102,7 @@ describe('Simulated provider webhook over Edge', () => {
     };
   }
 
-  function post(body, correlationId, headers = {}) {
+  function post(body, correlationId, headers = {}, { token, signingSecret } = source) {
     return fetch(url, {
       method: 'POST',
       redirect: 'error',
@@ -107,7 +117,7 @@ describe('Simulated provider webhook over Edge', () => {
     });
   }
 
-  async function readInbox(eventId) {
+  async function readInbox(eventId, { sourceId } = source) {
     const { rows } = await db.query(`
       SELECT id, idempotency_key, correlation_id, processing_status, workflow_run_id
       FROM public.webhook_inbox
@@ -116,7 +126,7 @@ describe('Simulated provider webhook over Edge', () => {
     return rows;
   }
 
-  async function readInboxByCorrelation(correlationId) {
+  async function readInboxByCorrelation(correlationId, { sourceId } = source) {
     const { rows } = await db.query(`
       SELECT id, idempotency_key, correlation_id, processing_status, workflow_run_id, raw_payload
       FROM public.webhook_inbox
@@ -208,9 +218,9 @@ describe('Simulated provider webhook over Edge', () => {
       SELECT failure_code, http_status, provider_auth_config_id, request_headers ? 'x-signature' AS has_signature
       FROM public.intake_auth_rejections
       WHERE source_id = $1 AND correlation_id = $2
-    `, [sourceId, correlationId]);
+    `, [source.sourceId, correlationId]);
     expect(audit).toEqual([{
-      failure_code: 'hmac_signature_mismatch', http_status: 400, provider_auth_config_id: authConfigId, has_signature: false,
+      failure_code: 'hmac_signature_mismatch', http_status: 400, provider_auth_config_id: source.authConfigId, has_signature: false,
     }]);
   });
 
@@ -221,16 +231,16 @@ describe('Simulated provider webhook over Edge', () => {
       const { rows: [counts] } = await db.query(`
         SELECT (SELECT count(*)::int FROM public.decision_log WHERE organization_id = $1) AS intake_decisions,
                (SELECT count(*)::int FROM public.intake_auth_rejections WHERE source_id = $2) AS auth_rejections
-      `, [organizationId, sourceId]);
+      `, [isolatedSource.organizationId, isolatedSource.sourceId]);
       return counts;
     };
     const auditBefore = await readAuditCounts();
     const correlationId = randomUUID();
-    const rejected = await post(body, correlationId, { origin: 'https://denied.example.test' });
+    const rejected = await post(body, correlationId, { origin: 'https://denied.example.test' }, isolatedSource);
     expect(rejected.status).toBe(403);
     await expect(rejected.json()).resolves.toMatchObject({ code: 'cors_request_denied', correlation_id: correlationId });
-    await expect(readInbox(eventId)).resolves.toEqual([]);
-    await expect(readInboxByCorrelation(correlationId)).resolves.toEqual([]);
+    await expect(readInbox(eventId, isolatedSource)).resolves.toEqual([]);
+    await expect(readInboxByCorrelation(correlationId, isolatedSource)).resolves.toEqual([]);
     await expect(readRuns(eventId)).resolves.toEqual([]);
     await expect(readAuditCounts()).resolves.toEqual(auditBefore);
   });

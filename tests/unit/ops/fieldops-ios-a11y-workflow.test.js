@@ -110,6 +110,19 @@ describe('FieldOps iOS Simulator accessibility audit workflow (#1277)', () => {
     expect(revokeIdx).toBeGreaterThan(installIdx);
     expect(testIdx).toBeGreaterThan(revokeIdx);
 
+    expect(rubyScript).toContain("config.build_settings['PRODUCT_NAME'] = '$(TARGET_NAME)'");
+    expect(rubyScript).toContain("config.build_settings['PRODUCT_MODULE_NAME'] = test_target_name");
+    expect(rubyScript).toContain("config.build_settings['WRAPPER_EXTENSION'] = 'xctest'");
+    expect(rubyScript).toContain("config.build_settings['USES_XCTRUNNER'] = 'YES'");
+    expect(rubyScript).toContain("config.build_settings['BUNDLE_LOADER'] = ''");
+    expect(rubyScript).toContain("config.build_settings['GENERATE_INFOPLIST_FILE'] = 'YES'");
+    expect(rubyScript).toContain("config.build_settings['MARKETING_VERSION'] = '1.0'");
+    expect(rubyScript).toContain("config.build_settings['CURRENT_PROJECT_VERSION'] = '1'");
+    expect(rubyScript).toContain("config.build_settings['LD_RUNPATH_SEARCH_PATHS']");
+    expect(rubyScript).toContain("'@executable_path/Frameworks'");
+    expect(rubyScript).toContain("'@loader_path/Frameworks'");
+    expect(rubyScript).toContain("project.root_object.attributes['TargetAttributes'][test_target.uuid]");
+    expect(rubyScript).toContain("'TestTargetID' => app_target.uuid");
     expect(rubyScript).toContain("config.build_settings['CODE_SIGNING_ALLOWED'] = 'YES'");
     expect(rubyScript).toContain("config.build_settings['CODE_SIGNING_REQUIRED'] = 'NO'");
     expect(rubyScript).toContain("config.build_settings['CODE_SIGN_IDENTITY'] = '-'");
@@ -117,6 +130,16 @@ describe('FieldOps iOS Simulator accessibility audit workflow (#1277)', () => {
     expect(rubyScript).toContain("config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = options[:min_ios]");
     expect(rubyScript).toContain("config.build_settings['TEST_TARGET_NAME'] = app_name");
     expect(rubyScript).toContain(':ui_test_bundle');
+
+    expect(ciScript).toContain('${candidate_rubies[@]+"${candidate_rubies[@]}"}');
+    expect(ciScript).toContain('${candidate_gem_paths[@]+"${candidate_gem_paths[@]}"}');
+    expect(ciScript).not.toContain('${#candidate_rubies[@]}');
+    expect(ciScript).not.toContain('${#candidate_gem_paths[@]}');
+    expect(ciScript).toContain('ONLY_ACTIVE_ARCH=YES');
+    expect(ciScript).toContain('APP_BUNDLE="$PRODUCTS_DIR/${SCHEME}.app"');
+    expect(ciScript).toContain("! -name '*-Runner.app'");
+    expect(ciScript).toContain('XCTEST_BUNDLE="$PRODUCTS_DIR/${TEST_TARGET}-Runner.app/PlugIns/${TEST_TARGET}.xctest"');
+    expect(ciScript).toContain('-xctestrun "$XCTESTRUN_FILE"');
 
     expect(objcObserver).toContain('objc_getClass("RCTAccessibilityManager")');
     expect(objcObserver).toContain('sel_registerName("announceForAccessibility:")');
