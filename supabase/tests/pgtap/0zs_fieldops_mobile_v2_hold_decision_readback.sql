@@ -100,12 +100,15 @@ BEGIN
          'PGTDECIDE' || upper(left(replace(hold.parcel_id::text, '-', ''), 10)), 'delivery', 'pending'
   FROM public.shipment_holds hold
   WHERE hold.id IN (v_hold, v_discard_hold)
-  ON CONFLICT (id) DO NOTHING;
+  ON CONFLICT (id, client_id) DO NOTHING;
   INSERT INTO public.route_stops (organization_id, route_run_id, client_id, shipment_id, stop_kind, sequence_order)
   SELECT v_org, v_decider_route, v_client, hold.parcel_id, 'delivery', row_number() OVER (ORDER BY hold.id)
   FROM public.shipment_holds hold
   WHERE hold.id IN (v_hold, v_discard_hold)
-    AND NOT EXISTS (SELECT 1 FROM public.route_stops rs WHERE rs.shipment_id = hold.parcel_id);
+    AND NOT EXISTS (
+      SELECT 1 FROM public.route_stops rs
+      WHERE (rs.organization_id, rs.client_id, rs.shipment_id) = (v_org, v_client, hold.parcel_id)
+    );
 
   EXECUTE 'SET LOCAL ROLE authenticated';
   PERFORM set_config('request.jwt.claim.sub', v_user::text, true);

@@ -39,6 +39,7 @@ import {
   MobileV2SettlementsScreen,
   type MobileV2SettlementLedgerEnvelope,
 } from "../../../apps/fieldops/src/mobile-v2-settlements-screen";
+import { parseHoldList } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import { MobileV2ThemeProvider } from "../../../apps/fieldops/src/mobile-v2-theme-context";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
 
@@ -419,6 +420,7 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
       parcel: "784512",
       reason: "addr",
       note: arabic ? "العنوان يحتاج تحديثًا من خدمة العملاء." : "Address needs update from CS.",
+      canDecide: true,
       atMs: AT_22_MIN_AGO,
     },
     {
@@ -426,6 +428,7 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
       parcel: "784516",
       reason: "damage",
       note: arabic ? "تضرر الصندوق الخارجي." : "Outer carton crushed.",
+      canDecide: true,
       atMs: AT_22_MIN_AGO,
     },
     {
@@ -433,6 +436,7 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
       parcel: "784520",
       reason: "wrong_route",
       note: arabic ? "تم فرزه لمسار خاطئ." : "Sorted to wrong route.",
+      canDecide: true,
       atMs: AT_22_MIN_AGO,
     },
     {
@@ -440,6 +444,7 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
       parcel: "784524",
       reason: "other",
       note: arabic ? "بانتظار مراجعة المشرف." : "Awaiting supervisor review.",
+      canDecide: true,
       atMs: AT_22_MIN_AGO,
     },
   ];
@@ -531,6 +536,38 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
     }
   });
 
+  test("offers actions only for rows the server marks eligible", () => {
+    const onResolve = jest.fn();
+    const locale = "en-SA";
+    const [eligible, denied, olderPayload] = buildItems(false);
+    renderIn(
+      locale,
+      React.createElement(MobileV2HoldQueueScreen, {
+        theme,
+        locale,
+        items: parseHoldList([
+          { ...eligible, can_decide: true },
+          { ...denied, can_decide: false },
+          olderPayload,
+        ]),
+        onResolve,
+      }),
+    );
+
+    const copy = EN_STRINGS.holdQueueScreen;
+    for (const parcel of [denied, olderPayload]) {
+      expect(screen.getByText(parcel.note)).toBeTruthy();
+      for (const action of [copy.reinductA11y, copy.returnToMerchantA11y, copy.destroyA11y]) {
+        const name = formatFieldOpsTemplate(action, { parcel: parcel.parcel }, locale);
+        expect(screen.queryByRole("button", { name })).toBeNull();
+      }
+    }
+    const name = formatFieldOpsTemplate(copy.reinductA11y, { parcel: eligible.parcel }, locale);
+    fireEvent.click(screen.getByRole("button", { name }));
+    expect(onResolve).toHaveBeenCalledWith(eligible.id, "requeue");
+    expect(screen.getAllByRole("button")).toHaveLength(3);
+  });
+
   test("isolates Latin parcel and decision IDs with bidi markers only in Arabic", () => {
     jest.useFakeTimers({
       now: NOW,
@@ -542,6 +579,7 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
         parcel: "DLX-784512",
         reason: "damage",
         note: "طرد متضرر",
+        canDecide: true,
         atMs: AT_22_MIN_AGO,
       };
       const decision: MobileV2HoldDecisionSummary = {

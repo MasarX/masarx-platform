@@ -13,6 +13,7 @@ export function buildMobileV2PreviewHold(): ReadonlyArray<MobileV2HoldItem> {
       parcel: "DLX-784512",
       reason: "addr" as const,
       note: "GPS resolves to wrong building; courier needs revised pin from CS.",
+      canDecide: true,
       atMs: Date.now() - 22 * 60 * 1000,
     }),
     Object.freeze({
@@ -20,6 +21,7 @@ export function buildMobileV2PreviewHold(): ReadonlyArray<MobileV2HoldItem> {
       parcel: "DLX-784516",
       reason: "damage" as const,
       note: "Outer carton crushed; inner items appear intact.",
+      canDecide: true,
       atMs: Date.now() - 41 * 60 * 1000,
     }),
     Object.freeze({
@@ -27,6 +29,7 @@ export function buildMobileV2PreviewHold(): ReadonlyArray<MobileV2HoldItem> {
       parcel: "DLX-784520",
       reason: "wrong_route" as const,
       note: "Sorted to JED, belongs to RUH south route.",
+      canDecide: true,
       atMs: Date.now() - 8 * 60 * 1000,
     }),
   ]);

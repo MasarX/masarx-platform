@@ -8,7 +8,7 @@ BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(26);
+SELECT plan(49);
 
 CREATE FUNCTION pg_temp.act_as(p_user UUID, p_org UUID)
 RETURNS VOID
@@ -22,20 +22,24 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION pg_temp.decide_sql(p_hold UUID)
+CREATE FUNCTION pg_temp.decide_sql(
+  p_hold UUID, p_key UUID DEFAULT gen_random_uuid(), p_action TEXT DEFAULT 'reinduct', p_note TEXT DEFAULT NULL
+)
 RETURNS TEXT
 LANGUAGE sql
 AS $$
-  SELECT format('SELECT public.submit_fieldops_hold_decision_v1(%L::uuid, %L, NULL, %L::uuid)',
-                p_hold, 'reinduct', gen_random_uuid());
+  SELECT format('SELECT api.submit_fieldops_hold_decision_v1(%L::uuid, %L, %L, %L::uuid)',
+                p_hold, p_action, p_note, p_key);
 $$;
 
-CREATE FUNCTION pg_temp.induct_sql(p_tracking TEXT)
+CREATE FUNCTION pg_temp.induct_sql(
+  p_tracking TEXT, p_key UUID DEFAULT gen_random_uuid(), p_bay TEXT DEFAULT 'BAY-1'
+)
 RETURNS TEXT
 LANGUAGE sql
 AS $$
-  SELECT format('SELECT public.induct_fieldops_parcel_v1(%L, %L, %L::uuid)',
-                'BAY-1', p_tracking, gen_random_uuid());
+  SELECT format('SELECT api.induct_fieldops_parcel_v1(%L, %L, %L::uuid)',
+                p_bay, p_tracking, p_key);
 $$;
 
 CREATE FUNCTION pg_temp.test_fieldops_hold_decision_induction_scope_v1()
@@ -47,6 +51,7 @@ DECLARE
   org_b UUID := gen_random_uuid();
   client_a UUID := gen_random_uuid();
   client_b UUID := gen_random_uuid();
+  client_other UUID := gen_random_uuid();
   warehouse_one UUID := gen_random_uuid();
   warehouse_two UUID := gen_random_uuid();
   warehouse_b UUID := gen_random_uuid();
@@ -64,6 +69,8 @@ DECLARE
   ship_two UUID := gen_random_uuid();
   ship_unrouted UUID := gen_random_uuid();
   ship_b UUID := gen_random_uuid();
+  ship_ambiguous UUID := gen_random_uuid();
+  ship_eligible UUID := gen_random_uuid();
   box_two UUID := gen_random_uuid();
   hold_loader UUID := gen_random_uuid();
   hold_driver UUID := gen_random_uuid();
@@ -71,11 +78,18 @@ DECLARE
   hold_box UUID := gen_random_uuid();
   hold_unrouted UUID := gen_random_uuid();
   hold_b UUID := gen_random_uuid();
+  hold_ambiguous UUID := gen_random_uuid();
   v_prefix TEXT := 'PGTWSCOPE' || upper(left(replace(gen_random_uuid()::text, '-', ''), 8));
   warehouse_role_a UUID;
   warehouse_role_b UUID;
   driver_role UUID;
   dispatcher_role UUID;
+  reader_role UUID;
+  hold_key UUID := gen_random_uuid();
+  hold_decision TEXT;
+  induction_decision TEXT;
+  v_unavailable TEXT := 'induct_fieldops_parcel_v1: shipment is unavailable for induction';
+  v_queue JSONB;
   v_idem UUID := gen_random_uuid();
   v_resp JSONB;
   v_anon_decide TEXT;
@@ -94,6 +108,7 @@ BEGIN
     (warehouse_b, org_b, 'pgt-' || left(warehouse_b::text, 8), 'Warehouse B', 'UTC');
   INSERT INTO public.clients (id, organization_id, name, slug, status) VALUES
     (client_a, org_a, 'Fixture client A', 'pgt-wscope-' || client_a, 'active'),
+    (client_other, org_a, 'Fixture client in tenant A', 'pgt-wscope-' || client_other, 'active'),
     (client_b, org_b, 'Fixture client B', 'pgt-wscope-' || client_b, 'active');
 
   INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
@@ -115,11 +130,14 @@ BEGIN
   SELECT role_id INTO STRICT warehouse_role_b
   FROM public.provision_rbac_roles_from_templates_v1(org_b, ARRAY['warehouse_operator'], loader_b);
 
-  -- driver_one holds a driver role with hold.write; driver_two holds no role.
+  -- Both drivers can read holds. Driver One also has hold.write.
   -- The dispatcher role reads holds and tasks but holds neither write.
   INSERT INTO public.rbac_roles (organization_id, key, name, metadata)
   VALUES (org_a, 'pgt_wscope_driver', 'Writer scope driver', jsonb_build_object('mobile_v2_role', 'driver'))
   RETURNING id INTO driver_role;
+  INSERT INTO public.rbac_roles (organization_id, key, name, metadata)
+  VALUES (org_a, 'pgt_wscope_reader', 'Read-only scope driver', jsonb_build_object('mobile_v2_role', 'driver'))
+  RETURNING id INTO reader_role;
   INSERT INTO public.rbac_roles (organization_id, key, name)
   VALUES (org_a, 'pgt_wscope_dispatcher', 'Writer scope dispatcher')
   RETURNING id INTO dispatcher_role;
@@ -127,6 +145,8 @@ BEGIN
   SELECT org_a, grant_row.role_id, permission.id
   FROM (VALUES
     (driver_role, 'hold.write'),
+    (driver_role, 'hold.read'),
+    (reader_role, 'hold.read'),
     (dispatcher_role, 'hold.read'),
     (dispatcher_role, 'tasks.read')
   ) AS grant_row(role_id, permission_key)
@@ -141,6 +161,7 @@ BEGIN
     (org_a, loader_none, warehouse_role_a),
     (org_b, loader_b, warehouse_role_b),
     (org_a, driver_one, driver_role),
+    (org_a, driver_two, reader_role),
     (org_a, dispatcher, dispatcher_role);
   INSERT INTO public.branch_memberships (branch_id, user_id, role_key, effective_from, effective_to) VALUES
     (warehouse_one, loader_one, 'warehouse_operator', now(), NULL),
@@ -155,7 +176,10 @@ BEGIN
     (ship_one, org_a, client_a, v_prefix || 'A1', 'delivery', 'pending'),
     (ship_two, org_a, client_a, v_prefix || 'A2', 'delivery', 'pending'),
     (ship_unrouted, org_a, client_a, v_prefix || 'A3', 'delivery', 'pending'),
-    (ship_b, org_b, client_b, v_prefix || 'B1', 'delivery', 'pending');
+    (ship_b, org_b, client_b, v_prefix || 'B1', 'delivery', 'pending'),
+    (ship_ambiguous, org_a, client_a, v_prefix || 'A4', 'delivery', 'pending'),
+    (ship_ambiguous, org_a, client_other, v_prefix || 'A5', 'delivery', 'pending'),
+    (ship_eligible, org_a, client_other, v_prefix || 'A2', 'delivery', 'pending');
   INSERT INTO public.shipment_boxes (id, organization_id, client_id, shipment_id, box_number, barcode)
   VALUES (box_two, org_a, client_a, ship_two, 1, v_prefix || 'A2:1');
   INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status, planned_date) VALUES
@@ -165,7 +189,9 @@ BEGIN
   INSERT INTO public.route_stops (organization_id, route_run_id, client_id, shipment_id, stop_kind, sequence_order) VALUES
     (org_a, route_one, client_a, ship_one, 'delivery', 1),
     (org_a, route_two, client_a, ship_two, 'delivery', 1),
-    (org_b, route_b, client_b, ship_b, 'delivery', 1);
+    (org_b, route_b, client_b, ship_b, 'delivery', 1),
+    (org_a, route_one, client_a, ship_ambiguous, 'delivery', 2),
+    (org_a, route_one, client_other, ship_eligible, 'delivery', 3);
 
   INSERT INTO public.shipment_holds (id, organization_id, parcel_id, reported_by_user_id, severity_id, status, note) VALUES
     (hold_loader, org_a, ship_one, loader_one, 'crushed', 'open', 'Synthetic hold for the loader'),
@@ -173,12 +199,24 @@ BEGIN
     (hold_kept, org_a, ship_one, loader_one, 'crushed', 'open', 'Synthetic hold left open'),
     (hold_box, org_a, box_two, loader_two, 'crushed', 'open', 'Synthetic hold on a box'),
     (hold_unrouted, org_a, ship_unrouted, loader_one, 'crushed', 'open', 'Synthetic unrouted hold'),
-    (hold_b, org_b, ship_b, loader_b, 'crushed', 'open', 'Synthetic hold B');
+    (hold_b, org_b, ship_b, loader_b, 'crushed', 'open', 'Synthetic hold B'),
+    (hold_ambiguous, org_a, ship_ambiguous, loader_one, 'crushed', 'open', 'Synthetic ambiguous parcel');
 
   EXECUTE 'SET LOCAL ROLE authenticated';
 
   -- Hold decision: refused callers first, so each hold is still open.
   PERFORM pg_temp.act_as(loader_one, org_a);
+  v_queue := api.resolve_fieldops_hold_v1('loader', '{}'::jsonb);
+  RETURN NEXT ok(
+    v_queue @> jsonb_build_array(jsonb_build_object('id', hold_loader, 'can_decide', TRUE)),
+    'hold queue: loader can act on a hold at their warehouse');
+  RETURN NEXT ok(NOT EXISTS (
+    SELECT 1 FROM jsonb_array_elements(v_queue) entry
+    WHERE (entry->>'id')::uuid IN (hold_box, hold_unrouted, hold_ambiguous, hold_b)
+      AND entry->'can_decide' = 'true'::jsonb
+  ), 'hold queue: mixed holds offer actions only for eligible parcels');
+  RETURN NEXT throws_ok(pg_temp.decide_sql(hold_ambiguous), '42501', NULL,
+    'hold decision: a hold must resolve to one shipment key');
   RETURN NEXT throws_ok(pg_temp.decide_sql(hold_box), '42501', NULL,
     'hold decision: loader cannot decide a hold at another warehouse');
   RETURN NEXT throws_ok(pg_temp.decide_sql(hold_unrouted), '42501', NULL,
@@ -186,10 +224,17 @@ BEGIN
   PERFORM pg_temp.act_as(loader_none, org_a);
   RETURN NEXT throws_ok(pg_temp.decide_sql(hold_kept), '42501', NULL,
     'hold decision: loader with no warehouse cannot decide');
+  PERFORM pg_temp.act_as(driver_one, org_b);
+  RETURN NEXT throws_ok(pg_temp.decide_sql(hold_driver), '42501', NULL,
+    'hold decision: an inconsistent organization claim cannot authorize an assigned route');
   PERFORM pg_temp.act_as(driver_one, org_a);
   RETURN NEXT throws_ok(pg_temp.decide_sql(hold_box), '42501', NULL,
     'hold decision: driver cannot decide a hold on another driver route');
   PERFORM pg_temp.act_as(driver_two, org_a);
+  RETURN NEXT ok(
+    api.resolve_fieldops_hold_v1('driver', '{}'::jsonb)
+      @> jsonb_build_array(jsonb_build_object('id', hold_box, 'can_decide', FALSE)),
+    'hold queue: a driver with hold.read can view a hold on their route without decision actions');
   RETURN NEXT throws_ok(pg_temp.decide_sql(hold_box), '42501', NULL,
     'hold decision: driver without hold.write cannot decide, even on their own route');
   PERFORM pg_temp.act_as(dispatcher, org_a);
@@ -201,9 +246,19 @@ BEGIN
 
   -- Allowed callers.
   PERFORM pg_temp.act_as(loader_one, org_a);
-  v_resp := public.submit_fieldops_hold_decision_v1(hold_loader, 'reinduct', NULL, gen_random_uuid());
+  v_resp := api.submit_fieldops_hold_decision_v1(hold_loader, 'reinduct', NULL, hold_key);
+  hold_decision := v_resp->>'decision_log_id';
   RETURN NEXT is(v_resp->>'hold_status', 'resolved',
     'hold decision: loader decides a hold on a route at their own warehouse');
+  v_resp := api.submit_fieldops_hold_decision_v1(hold_loader, ' REINDUCT ', '', hold_key);
+  RETURN NEXT ok(v_resp->>'state' = 'replayed' AND v_resp->>'decision_log_id' = hold_decision,
+    'hold decision: the same normalized request replays its original decision');
+  RETURN NEXT throws_ok(pg_temp.decide_sql(hold_kept, hold_key), '22023', NULL,
+    'hold decision: a retry key is bound to its original hold');
+  RETURN NEXT throws_ok(pg_temp.decide_sql(hold_loader, hold_key, 'escalate'), '22023', NULL,
+    'hold decision: a retry key is bound to its original action');
+  RETURN NEXT throws_ok(pg_temp.decide_sql(hold_loader, hold_key, 'reinduct', 'Different note'), '22023', NULL,
+    'hold decision: a retry key is bound to its original note');
   PERFORM pg_temp.act_as(loader_two, org_a);
   v_resp := public.submit_fieldops_hold_decision_v1(hold_box, 'escalate', NULL, gen_random_uuid());
   RETURN NEXT is(v_resp->>'hold_status', 'escalated',
@@ -212,6 +267,8 @@ BEGIN
   v_resp := public.submit_fieldops_hold_decision_v1(hold_driver, 'reinduct', NULL, gen_random_uuid());
   RETURN NEXT is(v_resp->>'hold_status', 'resolved',
     'hold decision: driver with hold.write decides a hold on their own route');
+  RETURN NEXT throws_ok(pg_temp.decide_sql(hold_loader, hold_key), '22023', NULL,
+    'hold decision: a retry key is bound to the actor who made the decision');
   PERFORM pg_temp.act_as(loader_b, org_b);
   v_resp := public.submit_fieldops_hold_decision_v1(hold_b, 'reinduct', NULL, gen_random_uuid());
   RETURN NEXT is(v_resp->>'hold_status', 'resolved',
@@ -219,15 +276,17 @@ BEGIN
 
   -- Induction: refused callers.
   PERFORM pg_temp.act_as(loader_one, org_a);
-  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A2'), '42501', NULL,
-    'induction: loader cannot induct a shipment routed at another warehouse');
-  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A3'), '42501', NULL,
+  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A5'), '42501', v_unavailable,
+    'induction: a route for the same shipment ID in another client does not confer access');
+  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A3'), '42501', v_unavailable,
     'induction: loader cannot induct a shipment on no route');
-  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'UNKNOWN'), 'P0001', NULL,
-    'induction: an unknown tracking number is still not found');
+  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'UNKNOWN'), '42501', v_unavailable,
+    'induction: an unavailable tracking number gives the warehouse-scope refusal');
   PERFORM pg_temp.act_as(loader_none, org_a);
-  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A1'), '42501', NULL,
+  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A1'), '42501', v_unavailable,
     'induction: loader with no warehouse cannot induct');
+  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'UNKNOWN'), '42501', v_unavailable,
+    'induction: loader with no warehouse gets the same refusal for an unavailable tracking number');
   PERFORM pg_temp.act_as(driver_one, org_a);
   RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A1'), '42501', NULL,
     'induction: driver cannot induct, even a shipment on their own route');
@@ -235,17 +294,74 @@ BEGIN
   RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A1'), '42501', NULL,
     'induction: dispatcher without route_execution_manifest.load cannot induct');
   PERFORM pg_temp.act_as(loader_b, org_b);
-  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A1'), 'P0001', NULL,
+  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A1'), '42501', v_unavailable,
     'induction: another tenant loader cannot find this tenant shipment');
 
   -- Allowed caller, then replay with the same key.
   PERFORM pg_temp.act_as(loader_one, org_a);
   v_resp := public.induct_fieldops_parcel_v1('BAY-1', v_prefix || 'A1', v_idem);
+  induction_decision := v_resp->>'decision_log_id';
   RETURN NEXT is(v_resp->>'state', 'inducted',
     'induction: loader inducts a shipment on a route at their own warehouse');
   v_resp := public.induct_fieldops_parcel_v1('BAY-1', v_prefix || 'A1', v_idem);
-  RETURN NEXT is(v_resp->>'state', 'replayed',
-    'induction: the same idempotency key replays');
+  RETURN NEXT ok(v_resp->>'state' = 'replayed' AND v_resp->>'decision_log_id' = induction_decision,
+    'induction: the same key and inputs replay the original decision');
+  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A1', v_idem, 'BAY-2'), '22023', NULL,
+    'induction: a retry key is bound to its original bay');
+  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A2', v_idem), '22023', NULL,
+    'induction: a retry key is bound to its original shipment and tracking number');
+  v_resp := api.induct_fieldops_parcel_v1('BAY-1', v_prefix || 'A2', gen_random_uuid());
+  RETURN NEXT is(v_resp->>'shipment_id', ship_eligible::text,
+    'induction: matching tracking numbers outside the authorized warehouses do not affect resolution');
+  PERFORM pg_temp.act_as(loader_two, org_a);
+  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A1'), '42501', v_unavailable,
+    'induction: another warehouse cannot induct the shipment');
+  PERFORM pg_temp.act_as(loader_b, org_b);
+  v_resp := api.induct_fieldops_parcel_v1('BAY-1', v_prefix || 'B1', gen_random_uuid());
+  RETURN NEXT is(v_resp->>'shipment_id', ship_b::text,
+    'induction: a loader can induct at their warehouse in the other tenant');
+
+  EXECUTE 'RESET ROLE';
+  INSERT INTO public.branch_memberships (branch_id, user_id, role_key, effective_from)
+  VALUES (warehouse_two, loader_one, 'warehouse_operator', now());
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM pg_temp.act_as(loader_one, org_a);
+  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A2'), '42501', v_unavailable,
+    'induction: two eligible shipments for the tracking number are ambiguous');
+
+  EXECUTE 'RESET ROLE';
+  UPDATE public.branch_memberships SET is_active = FALSE
+  WHERE branch_id = warehouse_one AND user_id = loader_one;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT throws_ok(pg_temp.decide_sql(hold_loader, hold_key), '42501', NULL,
+    'hold decision: retry is denied after the original warehouse membership is lost');
+  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A1', v_idem), '42501', v_unavailable,
+    'induction: retry is denied after the original warehouse membership is lost');
+
+  EXECUTE 'RESET ROLE';
+  INSERT INTO public.route_run_assignments (organization_id, route_run_id, assignment_mode, assignment_status, driver_user_id)
+  VALUES (org_a, route_two, 'internal_driver', 'accepted', driver_one);
+  UPDATE public.route_runs SET driver_user_id = NULL WHERE id = route_two;
+  INSERT INTO public.shipment_holds (id, organization_id, parcel_id, reported_by_user_id, severity_id)
+  VALUES (gen_random_uuid(), org_a, box_two, driver_one, 'crushed') RETURNING id INTO hold_box;
+  UPDATE public.users SET access_scope_type = 'platform' WHERE id = driver_one;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM pg_temp.act_as(driver_one, org_a);
+  RETURN NEXT throws_ok(pg_temp.decide_sql(hold_box), '42501', NULL,
+    'hold decision: a platform-scoped account cannot decide a tenant hold');
+  EXECUTE 'RESET ROLE';
+  UPDATE public.users SET access_scope_type = 'tenant' WHERE id = driver_one;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  hold_key := gen_random_uuid();
+  v_resp := api.submit_fieldops_hold_decision_v1(hold_box, 'reinduct', NULL, hold_key);
+  RETURN NEXT is(v_resp->>'hold_status', 'resolved',
+    'hold decision: an accepted driver assignment confers own-route eligibility');
+  EXECUTE 'RESET ROLE';
+  UPDATE public.rbac_user_role_assignments SET revoked_at = now()
+  WHERE user_id = driver_one AND role_id = driver_role;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT throws_ok(pg_temp.decide_sql(hold_box, hold_key), '42501', NULL,
+    'hold decision: retry is denied after the driver role is revoked');
 
   -- Anonymous callers are refused.
   v_anon_decide := pg_temp.decide_sql(hold_kept);
@@ -268,10 +384,10 @@ BEGIN
     'hold decision: holds refused to every caller stay open');
   RETURN NEXT is(
     (SELECT count(*)::int FROM public.fieldops_v2_inductions i WHERE i.organization_id IN (org_a, org_b)),
-    1,
-    'induction: only the allowed induction was recorded');
+    3,
+    'induction: only the three allowed inductions were recorded');
   RETURN NEXT is(
-    (SELECT i.inducted_by_user_id FROM public.fieldops_v2_inductions i WHERE i.organization_id = org_a),
+    (SELECT i.inducted_by_user_id FROM public.fieldops_v2_inductions i WHERE i.organization_id = org_a AND i.shipment_id = ship_one),
     loader_one,
     'induction: the recorded induction belongs to the allowed loader');
 
@@ -281,6 +397,11 @@ BEGIN
     AND NOT has_function_privilege('anon', 'api.submit_fieldops_hold_decision_v1(uuid, text, text, uuid)', 'EXECUTE')
     AND NOT has_function_privilege('anon', 'api.induct_fieldops_parcel_v1(text, text, uuid)', 'EXECUTE'),
     'anon has no EXECUTE on the hold decision and induction writers');
+  RETURN NEXT ok(
+    NOT has_function_privilege('anon', 'api.resolve_fieldops_hold_v1(text, jsonb)', 'EXECUTE')
+    AND NOT has_function_privilege('authenticated', 'public.fieldops_hold_ids_in_decision_scope_v1(uuid[])', 'EXECUTE')
+    AND NOT has_function_privilege('authenticated', 'public.fieldops_current_shipment_route_v1(uuid, uuid, uuid)', 'EXECUTE'),
+    'queue eligibility and route scope are internal and the queue requires authentication');
 END;
 $test$;
 
