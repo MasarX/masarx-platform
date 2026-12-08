@@ -1,18 +1,16 @@
+import { randomUUID } from "node:crypto";
 import { test, expect } from "@playwright/test";
-import { loadDemoContext } from "./utils/demo-accounts";
 import { expectSignedIn, signInWithPassword } from "./utils/auth";
 import { getConsoleBasePath } from "./utils/base-paths";
 import { captureViewport, isCaptureEnabled, resolveEvidencePath } from "./utils/evidence";
+import { provisionGeneratedIdentity } from "./utils/generated-identity";
 import {
   approveResourceImport,
   getOperationReportDetails,
-  getDemoClientId,
-  getDemoSenderId,
   uploadCsv,
   waitForOperationReport,
 } from "./utils/resource-import";
 
-const demoContext = loadDemoContext();
 const evidenceGroup = "resource-import";
 
 function buildUniquePhone(unique: string, suffix: string) {
@@ -37,8 +35,10 @@ test.describe("console resource import", () => {
   test("blocks missing required fields before approval and completes a shared-profile import", async ({ page }) => {
     test.setTimeout(120_000); // This case runs two imports and verifies profile reuse.
     const consoleBasePath = getConsoleBasePath();
-    const demoClientId = getDemoClientId();
-    const demoSenderId = getDemoSenderId();
+    // A tenant operator with its own generated client and sender replaces the demo manifest.
+    const user = await provisionGeneratedIdentity("ops_admin", { label: "console-resource-import" });
+    const demoClientId = user.clientId;
+    const demoSenderId = user.senderId;
 
     await page.goto(`${consoleBasePath}/resources/recipients`, {
       waitUntil: "domcontentloaded",
@@ -53,16 +53,13 @@ test.describe("console resource import", () => {
       ).first(),
     ).toBeVisible({ timeout: 30_000 });
 
-    if (demoContext.available && demoContext.users.length > 0 && (await authGate.isVisible().catch(() => false))) {
-      const user = demoContext.users.find((entry) => ["platform", "tenant"].includes(entry.scope_type ?? "")) ?? demoContext.users[0];
-      if (user?.email && demoContext.password) {
-        await signInWithPassword(page, user.email, demoContext.password);
-        await expectSignedIn(page, user.email, user.scope_type);
-        await page.goto(`${consoleBasePath}/resources/recipients`, {
-          waitUntil: "domcontentloaded",
-          timeout: 60_000,
-        });
-      }
+    if (await authGate.isVisible().catch(() => false)) {
+      await signInWithPassword(page, user.email, user.password);
+      await expectSignedIn(page, user.email, user.scope_type);
+      await page.goto(`${consoleBasePath}/resources/recipients`, {
+        waitUntil: "domcontentloaded",
+        timeout: 60_000,
+      });
     }
 
     await expect(ready).toBeVisible({ timeout: 30_000 });
@@ -197,8 +194,10 @@ test.describe("console resource import", () => {
 
   test("uses dynamic related-record pickers and row-specific fixes before approval", async ({ page }) => {
     const consoleBasePath = getConsoleBasePath();
-    const demoClientId = getDemoClientId();
-    const demoSenderId = getDemoSenderId();
+    // A tenant operator with its own generated client and sender replaces the demo manifest.
+    const user = await provisionGeneratedIdentity("ops_admin", { label: "console-resource-import" });
+    const demoClientId = user.clientId;
+    const demoSenderId = user.senderId;
 
     await page.goto(`${consoleBasePath}/resources/shipments`, {
       waitUntil: "domcontentloaded",
@@ -213,16 +212,13 @@ test.describe("console resource import", () => {
       ).first(),
     ).toBeVisible({ timeout: 30_000 });
 
-    if (demoContext.available && demoContext.users.length > 0 && (await authGate.isVisible().catch(() => false))) {
-      const user = demoContext.users.find((entry) => ["platform", "tenant"].includes(entry.scope_type ?? "")) ?? demoContext.users[0];
-      if (user?.email && demoContext.password) {
-        await signInWithPassword(page, user.email, demoContext.password);
-        await expectSignedIn(page, user.email, user.scope_type);
-        await page.goto(`${consoleBasePath}/resources/shipments`, {
-          waitUntil: "domcontentloaded",
-          timeout: 60_000,
-        });
-      }
+    if (await authGate.isVisible().catch(() => false)) {
+      await signInWithPassword(page, user.email, user.password);
+      await expectSignedIn(page, user.email, user.scope_type);
+      await page.goto(`${consoleBasePath}/resources/shipments`, {
+        waitUntil: "domcontentloaded",
+        timeout: 60_000,
+      });
     }
 
     await expect(ready).toBeVisible({ timeout: 30_000 });
@@ -269,8 +265,10 @@ test.describe("console resource import", () => {
   test("lets the user attach a related node manually when auto-detection misses it", async ({ page }) => {
     test.setTimeout(120_000);
     const consoleBasePath = getConsoleBasePath();
-    const demoClientId = getDemoClientId();
-    const demoSenderId = getDemoSenderId();
+    // A tenant operator with its own generated client and sender replaces the demo manifest.
+    const user = await provisionGeneratedIdentity("ops_admin", { label: "console-resource-import" });
+    const demoClientId = user.clientId;
+    const demoSenderId = user.senderId;
 
     await page.goto(`${consoleBasePath}/resources/shipments`, {
       waitUntil: "domcontentloaded",
@@ -285,16 +283,13 @@ test.describe("console resource import", () => {
       ).first(),
     ).toBeVisible({ timeout: 30_000 });
 
-    if (demoContext.available && demoContext.users.length > 0 && (await authGate.isVisible().catch(() => false))) {
-      const user = demoContext.users.find((entry) => ["platform", "tenant"].includes(entry.scope_type ?? "")) ?? demoContext.users[0];
-      if (user?.email && demoContext.password) {
-        await signInWithPassword(page, user.email, demoContext.password);
-        await expectSignedIn(page, user.email, user.scope_type);
-        await page.goto(`${consoleBasePath}/resources/shipments`, {
-          waitUntil: "domcontentloaded",
-          timeout: 60_000,
-        });
-      }
+    if (await authGate.isVisible().catch(() => false)) {
+      await signInWithPassword(page, user.email, user.password);
+      await expectSignedIn(page, user.email, user.scope_type);
+      await page.goto(`${consoleBasePath}/resources/shipments`, {
+        waitUntil: "domcontentloaded",
+        timeout: 60_000,
+      });
     }
 
     await expect(ready).toBeVisible({ timeout: 30_000 });
@@ -351,8 +346,10 @@ test.describe("console resource import", () => {
   test("builds related recipient and destination-address nodes from shipment rows", async ({ page }) => {
     test.setTimeout(120_000);
     const consoleBasePath = getConsoleBasePath();
-    const demoClientId = getDemoClientId();
-    const demoSenderId = getDemoSenderId();
+    // A tenant operator with its own generated client and sender replaces the demo manifest.
+    const user = await provisionGeneratedIdentity("ops_admin", { label: "console-resource-import" });
+    const demoClientId = user.clientId;
+    const demoSenderId = user.senderId;
 
     await page.goto(`${consoleBasePath}/resources/shipments`, {
       waitUntil: "domcontentloaded",
@@ -367,16 +364,13 @@ test.describe("console resource import", () => {
       ).first(),
     ).toBeVisible({ timeout: 30_000 });
 
-    if (demoContext.available && demoContext.users.length > 0 && (await authGate.isVisible().catch(() => false))) {
-      const user = demoContext.users.find((entry) => ["platform", "tenant"].includes(entry.scope_type ?? "")) ?? demoContext.users[0];
-      if (user?.email && demoContext.password) {
-        await signInWithPassword(page, user.email, demoContext.password);
-        await expectSignedIn(page, user.email, user.scope_type);
-        await page.goto(`${consoleBasePath}/resources/shipments`, {
-          waitUntil: "domcontentloaded",
-          timeout: 60_000,
-        });
-      }
+    if (await authGate.isVisible().catch(() => false)) {
+      await signInWithPassword(page, user.email, user.password);
+      await expectSignedIn(page, user.email, user.scope_type);
+      await page.goto(`${consoleBasePath}/resources/shipments`, {
+        waitUntil: "domcontentloaded",
+        timeout: 60_000,
+      });
     }
 
     await expect(ready).toBeVisible({ timeout: 30_000 });
@@ -460,8 +454,14 @@ test.describe("console resource import", () => {
 
   test("platform users can choose the import scope dynamically before upload", async ({ page }) => {
     const consoleBasePath = getConsoleBasePath();
-    const demoClientId = getDemoClientId("demo-client-b");
-    const demoSenderId = getDemoSenderId("Demo Sender B");
+    // A platform user picks a generated organization, client and sender as the import scope.
+    const organizationName = `Import Scope Organization ${randomUUID()}`;
+    const user = await provisionGeneratedIdentity("super_admin", {
+      label: "console-resource-import-scope",
+      names: { organization: organizationName },
+    });
+    const demoClientId = user.clientId;
+    const demoSenderId = user.senderId;
 
     await page.goto(`${consoleBasePath}/resources/shipments`, {
       waitUntil: "domcontentloaded",
@@ -476,23 +476,20 @@ test.describe("console resource import", () => {
       ).first(),
     ).toBeVisible({ timeout: 30_000 });
 
-    if (demoContext.available && demoContext.users.length > 0 && (await authGate.isVisible().catch(() => false))) {
-      const user = demoContext.users.find((entry) => entry.scope_type === "platform") ?? demoContext.users[0];
-      if (user?.email && demoContext.password) {
-        await signInWithPassword(page, user.email, demoContext.password);
-        await expectSignedIn(page, user.email, user.scope_type);
-        await page.goto(`${consoleBasePath}/resources/shipments`, {
-          waitUntil: "domcontentloaded",
-          timeout: 60_000,
-        });
-      }
+    if (await authGate.isVisible().catch(() => false)) {
+      await signInWithPassword(page, user.email, user.password);
+      await expectSignedIn(page, user.email, user.scope_type);
+      await page.goto(`${consoleBasePath}/resources/shipments`, {
+        waitUntil: "domcontentloaded",
+        timeout: 60_000,
+      });
     }
 
     await expect(ready).toBeVisible({ timeout: 30_000 });
     await ready.click();
     await expect(page.getByText("Import scope")).toBeVisible({ timeout: 30_000 });
 
-    await pickComboboxValue(page, "console-resource-scope-tenant", "Demo Organization");
+    await pickComboboxValue(page, "console-resource-scope-tenant", organizationName);
     await pickComboboxValue(page, "console-resource-scope-client", demoClientId);
     await pickComboboxValue(page, "console-resource-scope-sender", demoSenderId);
 
