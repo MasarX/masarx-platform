@@ -6,9 +6,9 @@ import {
   ErrorState,
   PageContainer,
   reportClientError,
-  resolveRequestIdFromDigest,
 } from "@masarx/ui/client";
 import { getPublicConfig, getUiDefaults } from "@masarx/config";
+import { resolveRequestIdFromDigest } from "../../packages/ui/src/reporting";
 import { resolveLocaleDir } from "./i18n/direction";
 
 type ErrorPageProps = {
