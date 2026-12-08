@@ -5,6 +5,7 @@ import {
   CONSOLE_LOGIN_PATH,
   completeConsoleAuthCallback,
   consumeConsoleAuthRedirect,
+  navigateToConsoleAuthTarget,
 } from '@/lib/auth';
 import { useT } from '@/lib/i18n';
 import { useIdentity } from '@/lib/identity';
@@ -23,7 +24,7 @@ export function AuthCallbackModule() {
         await completeConsoleAuthCallback();
         await refreshSession();
         if (!active || typeof window === 'undefined') return;
-        window.location.replace(consumeConsoleAuthRedirect());
+        navigateToConsoleAuthTarget(consumeConsoleAuthRedirect(), 'replace');
       } catch (e) {
         if (active) {
           const message = (e as Error)?.message?.trim();
