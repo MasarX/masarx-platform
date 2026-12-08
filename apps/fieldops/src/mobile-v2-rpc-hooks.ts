@@ -1559,7 +1559,8 @@ export function selectMobileV2RouteTasks(
   const byRouteRun = new Map<string, MobileV2Task[]>();
   let preferredTaskRouteRunId: string | null = null;
   for (const task of tasks) {
-    if (!task.task_id.startsWith("stop:")) continue;
+    // Loader parcel tasks (`parcel:<stop>:<box>`) belong to their route run too.
+    if (!task.task_id.startsWith("stop:") && !task.task_id.startsWith("parcel:")) continue;
     const routeRunId = asNonEmpty(task.meta.route_run_id);
     if (routeRunId === null) continue;
     if (preferredTaskId !== null && task.task_id === preferredTaskId) {

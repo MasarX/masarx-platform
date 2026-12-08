@@ -411,7 +411,7 @@ describe('preview/shared', () => {
       [
         "process.stdout.write('stdout evidence\\n');",
         "process.stderr.write('stderr evidence\\n');",
-        'process.exit(7);',
+        'process.exitCode = 7;',
       ].join('\n'),
       'utf8',
     );
