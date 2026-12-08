@@ -2,7 +2,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 
 const read = (file) => readFileSync(join(__dirname, '../../..', file), 'utf8');
-const sql = read('supabase/migrations/20261208110818_shipments_promised_window_projection_v1.sql');
+const sql = read('supabase/migrations/20261208165425_shipments_promised_window_projection_v1.sql');
 const pgtap = read('supabase/tests/pgtap/0zz_shipments_promised_window_projection_v1.sql');
 const foundation = read('supabase/migrations/202601212350_sla_promise_foundation.sql');
 
@@ -55,7 +55,7 @@ test('native proof reads back the row and covers operator, client, sender, drive
   expect(pgtap).toContain('SET LOCAL ROLE anon;');
   expect(pgtap).toContain("mine.change_reason = 'Project the promised delivery window on shipments'");
   expect(sql).toContain("'Project the promised delivery window on shipments'");
-  expect(sql).toContain("NULL, next_value, 'migration:20261208110818_shipments_promised_window_projection_v1.sql',");
+  expect(sql).toContain("NULL, next_value, 'migration:20261208165425_shipments_promised_window_projection_v1.sql',");
   expect(pgtap).toContain("'the new registry version records the migration as its system actor'");
   expect(pgtap).toContain("'driver', 'tenant', NULL");
   expect(pgtap).toContain("'driver cannot read a foreign tenant shipment window'");

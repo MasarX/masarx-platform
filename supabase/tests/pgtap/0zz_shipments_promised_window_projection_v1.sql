@@ -85,7 +85,7 @@ SELECT is((SELECT jsonb_set(after_resource, '{columns}', COALESCE((
 SELECT is((SELECT sv.system_actor FROM public.settings_versions sv
    WHERE sv.category = 'ui_read_registry' AND sv.scope_type = public.get_root_scope_type_key_v1()
      AND sv.scope_id IS NULL AND sv.change_reason = 'Project the promised delivery window on shipments'),
-  'migration:20261208110818_shipments_promised_window_projection_v1.sql',
+  'migration:20261208165425_shipments_promised_window_projection_v1.sql',
   'the new registry version records the migration as its system actor');
 SELECT is((SELECT array_agg(c.value->>'key' ORDER BY c.ordinal)
     FROM jsonb_array_elements(pg_temp.root_shipments_resource()->'columns') WITH ORDINALITY AS c(value, ordinal)
