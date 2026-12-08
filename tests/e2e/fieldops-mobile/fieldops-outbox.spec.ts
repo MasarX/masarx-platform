@@ -10,8 +10,6 @@ import {
   tab,
 } from "./helpers/app";
 import type { MobileV2MoreOutboxEntry } from "../../../apps/fieldops/src/mobile-v2-more-screen";
-import { MOBILE_V2_PREVIEW_MORE_OUTBOX } from "../../../apps/fieldops/src/fixtures/mobile-v2-more-fixtures";
-import { EN_STRINGS } from "../../../apps/fieldops/src/i18n/strings-en";
 
 // Outbox flow on the V2 More screen: status, sync now, queued entries. The
 // outbox is the offline-first backbone of FieldOps; a regression here
@@ -81,32 +79,31 @@ test.describe("FieldOps mobile outbox", () => {
   });
 });
 
-// #2200: the V2 shell main ships (`PreviewBody`, opened here through the
-// `?v2=preview` entry with its fixtures and no backend) offers "Clear dead" for
-// non-retriable outbox entries on the More screen, behind a confirm step.
+// #2200: the V2 shell offers "Clear dead" for non-retriable outbox entries on
+// the More screen, behind a confirm step. The preview fixtures mark their dead
+// entry "failed", as the More card shows dead writes.
 test.describe("FieldOps mobile outbox: Clear dead on the V2 More screen", () => {
-  const more = EN_STRINGS.more;
-  const copy = EN_STRINGS.outbox;
+  const copy = STRINGS.outbox;
 
-  function outboxHeading(entries: ReadonlyArray<MobileV2MoreOutboxEntry>): string {
+  function outboxHeading(rows: ReadonlyArray<MobileV2MoreOutboxEntry>): string {
     const segments = ([
       ["queued", more.outboxQueued],
       ["in-flight", more.outboxInFlight],
       ["failed", more.outboxFailed],
     ] as const).flatMap(([status, template]) => {
-      const count = entries.filter((entry) => entry.status === status).length;
+      const count = rows.filter((row) => row.status === status).length;
       return count > 0 ? [template.replace("{count}", String(count))] : [];
     });
     return more.outboxHeading.replace("{status}", segments.length > 0 ? segments.join(" · ") : more.outboxClear);
   }
 
-  const before = outboxHeading(MOBILE_V2_PREVIEW_MORE_OUTBOX);
-  const after = outboxHeading(MOBILE_V2_PREVIEW_MORE_OUTBOX.filter((entry) => entry.status !== "failed"));
+  const before = outboxHeading(entries);
+  const after = outboxHeading(entries.filter((entry) => entry.status !== "failed"));
 
   test.beforeEach(async ({ page }) => {
-    await page.goto("/?v2=preview", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("tablist"), "the V2 shell tab bar mounts").toBeVisible({ timeout: 60_000 });
-    await page.getByRole("tab", { name: "More", exact: true }).click();
+    await openShell(page);
+    await tab(page, "More").click();
+    await expect(TAB_SCREENS.More(page), "More screen should open from its tab").toBeVisible();
     await expect(
       page.getByText(before, { exact: true }),
       "More should show the outbox with its non-retriable entry",
