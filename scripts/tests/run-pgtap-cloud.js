@@ -45,37 +45,6 @@ function resolveBootstrapStatementTimeoutMs(env = process.env) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 900_000;
 }
 
-function resolveNodeFileTransientRetries(env = process.env) {
-  const raw = String(env.PGTAP_NODE_FILE_RETRIES || env.PGTAP_RETRY_TRANSIENT || '').trim();
-  if (!raw) return 3;
-  const parsed = parseInt(raw, 10);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 3;
-}
-
-function resolveNodeFileTransientMaxWaitMs(env = process.env) {
-  const raw = String(env.PGTAP_NODE_FILE_MAX_WAIT_MS || '').trim();
-  if (!raw) {
-    return resolveDbReadyTimeoutSeconds(env) * 1000;
-  }
-  const parsed = parseInt(raw, 10);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : resolveDbReadyTimeoutSeconds(env) * 1000;
-}
-
-function resolveNodeFileTransientRetryDelayMs(env = process.env) {
-  const raw = String(env.PGTAP_NODE_FILE_RETRY_DELAY_MS || '').trim();
-  if (!raw) return 1000;
-  const parsed = parseInt(raw, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1000;
-}
-
-function resolveNodeFileDbReadyTimeoutSeconds(env = process.env) {
-  const raw = String(
-    env.PGTAP_NODE_FILE_DB_READY_TIMEOUT_SECONDS || env.PGTAP_DB_READY_TIMEOUT_SECONDS || '15'
-  ).trim();
-  const parsed = parseInt(raw, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 15;
-}
-
 const repoRoot = path.resolve(__dirname, '..', '..');
 const defaultTestsDir = path.join(repoRoot, 'supabase', 'tests', 'pgtap');
 
@@ -295,24 +264,6 @@ async function resolveDatabaseUrlCandidates(env = process.env, options = {}) {
   return out;
 }
 
-function orderDatabaseCandidates(candidates, preferredCandidateName = '') {
-  const list = Array.isArray(candidates) ? candidates.filter(Boolean) : [];
-  const preferred = String(preferredCandidateName || '').trim();
-  if (!preferred || list.length <= 1) return list;
-
-  const ordered = [];
-  let preferredAdded = false;
-  for (const candidate of list) {
-    if (!preferredAdded && String(candidate?.name || '').trim() === preferred) {
-      ordered.unshift(candidate);
-      preferredAdded = true;
-      continue;
-    }
-    ordered.push(candidate);
-  }
-  return ordered;
-}
-
 function waitForDatabaseReadyWithFallback(candidates, maxSeconds = 60) {
   const list = Array.isArray(candidates) ? candidates.filter(Boolean) : [];
   if (list.length === 0) {
@@ -399,25 +350,6 @@ function isRetryableDbConnectError(error) {
     'temporary failure in name resolution',
     'getaddrinfo enotfound',
 ].some((pattern) => message.includes(pattern));
-}
-
-function shouldRetryNodeFileTransientError(options = {}) {
-  const retryable = Boolean(options.retryable);
-  if (!retryable) return false;
-
-  const attempt = Number(options.attempt);
-  const maxRetries = Number(options.maxRetries);
-  const startedAtMs = Number(options.startedAtMs);
-  const nowMs = Number(options.nowMs);
-  const maxWaitMs = Number(options.maxWaitMs);
-
-  if (Number.isFinite(attempt) && Number.isFinite(maxRetries) && attempt < maxRetries) {
-    return true;
-  }
-  if (!Number.isFinite(startedAtMs) || !Number.isFinite(nowMs) || !Number.isFinite(maxWaitMs)) {
-    return false;
-  }
-  return nowMs - startedAtMs < maxWaitMs;
 }
 
 function sleep(ms) {
@@ -663,10 +595,6 @@ function hasTapFailures(text) {
   );
 }
 
-function isPlanTwiceError(text) {
-  return /\byou tried to plan twice\b/i.test(String(text || ''));
-}
-
 function toPsqlPath(filePath) {
   return String(filePath || '').replace(/\\/g, '/');
 }
@@ -804,148 +732,43 @@ function parseBatchOutputSegments(output) {
 }
 
 function runPsqlCapture(libpqDatabaseUrl, args, description) {
-  const maxRetries = (() => {
-    const raw = process.env.PGTAP_RETRY_DEADLOCKS || '2';
-    const parsed = parseInt(raw, 10);
-    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 2;
-  })();
+  const result = spawnSync('psql', args, {
+    env: { ...process.env, DATABASE_URL: libpqDatabaseUrl },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
 
-  const sleepMs = (ms) => {
-    const dur = Number(ms) || 0;
-    if (dur <= 0) return;
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, dur);
-  };
+  const stdout = result.stdout ? result.stdout.toString('utf8') : '';
+  const stderr = result.stderr ? result.stderr.toString('utf8') : '';
+  const combined = `${stdout}\n${stderr}`;
+  if (stdout) process.stdout.write(stdout);
+  if (stderr) process.stderr.write(stderr);
 
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const result = spawnSync('psql', args, {
-      env: { ...process.env, DATABASE_URL: libpqDatabaseUrl },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-
-    const stdout = result.stdout ? result.stdout.toString('utf8') : '';
-    const stderr = result.stderr ? result.stderr.toString('utf8') : '';
-    const combined = `${stdout}\n${stderr}`;
-    if (stdout) process.stdout.write(stdout);
-    if (stderr) process.stderr.write(stderr);
-
-    if (result.error) {
-      throw new Error(`[pgTAP] Failed to run ${description}: ${result.error.message}`);
-    }
-
-    if (result.status === 0) {
-      return { status: 0, stdout, stderr, combined };
-    }
-
-    const canRetry = attempt < maxRetries && isRetryablePsqlFailure(combined);
-    if (!canRetry) {
-      return { status: result.status || 1, stdout, stderr, combined };
-    }
-
-    const delay = 750 * (attempt + 1);
-    console.warn(
-      `[pgTAP] ${description} hit retryable transient DB error; retrying ${attempt + 1}/${maxRetries} after ${delay}ms...`,
-    );
-    sleepMs(delay);
+  if (result.error) {
+    throw new Error(`[pgTAP] Failed to run ${description}: ${result.error.message}`);
   }
-
-  return { status: 1, stdout: '', stderr: '', combined: '' };
+  return { status: result.status ?? 1, stdout, stderr, combined };
 }
 
-function runPsqlCaptureAcrossCandidates(candidates, buildArgs, description, options = {}) {
-  const orderedCandidates = orderDatabaseCandidates(
-    candidates,
-    options.preferredCandidateName || options.preferredCandidate?.name || '',
-  );
-  if (orderedCandidates.length === 0) {
-    throw new Error('[pgTAP] Missing DATABASE_URL/DATABASE_URL_DIRECT/DATABASE_URL_POOLER.');
-  }
-
+function runPsqlForCandidate(candidate, args, description, options = {}) {
   const runPsqlCaptureFn = options.runPsqlCaptureFn || runPsqlCapture;
-  let lastAttempt = null;
-
-  for (let index = 0; index < orderedCandidates.length; index += 1) {
-    const candidate = orderedCandidates[index];
-    const args =
-      typeof buildArgs === 'function' ? buildArgs(candidate.dsn, candidate) : buildArgs;
-    const result = runPsqlCaptureFn(candidate.dsn, args, description);
-    const tapFailures = hasTapFailures(result.combined);
-    const retryableFailure = result.status !== 0 && isRetryablePsqlFailure(result.combined);
-
-    lastAttempt = {
-      candidate,
-      result,
-      tapFailures,
-      retryableFailure,
-    };
-
-    if (result.status === 0 && !tapFailures) {
-      return lastAttempt;
-    }
-    if (tapFailures) {
-      return lastAttempt;
-    }
-
-    const hasMoreCandidates = index < orderedCandidates.length - 1;
-    if (retryableFailure && hasMoreCandidates) {
-      console.warn(
-        `[pgTAP] ${description} hit retryable transient DB failure on ${candidate.name}; trying the next candidate.`,
-      );
-      continue;
-    }
-    return lastAttempt;
-  }
-
-  return lastAttempt;
-}
-
-function runPsqlWithCandidateFallback(candidates, buildArgs, description, options = {}) {
-  const attempt = runPsqlCaptureAcrossCandidates(candidates, buildArgs, description, options);
-  if (!attempt) {
-    throw new Error(`[pgTAP] ${description} did not execute.`);
-  }
-  const outputLines = String(attempt.result.combined || '').split(/\r?\n/);
+  const result = runPsqlCaptureFn(candidate.dsn, args, description);
+  const outputLines = String(result.combined || '').split(/\r?\n/);
   const firstError = outputLines.find(line => /ERROR:|FATAL:/i.test(line))
     || outputLines.find(line => /\bnot ok\b|looks like you (failed|planned)/i.test(line));
   const detail = firstError ? `\n${firstError}` : '';
-  const assessment = options.assessResult?.(attempt.result);
-  if (assessment?.ok) return { ...attempt, assessment };
+  const assessment = options.assessResult?.(result);
+  if (result.status === 0 && assessment?.ok) return assessment;
   let error;
   if (assessment?.errors.length) {
     error = new Error(`[pgTAP] ${description}: ${assessment.errors.join('; ')}${detail}`);
-  } else if (attempt.result.status !== 0) {
-    error = new Error(`[pgTAP] ${description} exited with status ${attempt.result.status} via ${attempt.candidate?.name || 'unknown'}${detail}`);
-  } else if (attempt.tapFailures || assessment) {
+  } else if (result.status !== 0) {
+    error = new Error(`[pgTAP] ${description} exited with status ${result.status} via ${candidate.name}${detail}`);
+  } else if (hasTapFailures(result.combined) || assessment) {
     const firstFailure = assessment?.failures[0];
     error = new Error(`[pgTAP] TAP test failures detected in ${description}${firstFailure ? `\nnot ok ${firstFailure.number} - ${firstFailure.assertion}` : detail}`);
   }
   if (error) { error.assessment = assessment; throw error; }
-  return attempt;
-}
-
-function isRetryablePsqlFailure(text) {
-  const s = String(text || '').toLowerCase();
-  return (
-    isRetryableDbConnectError(s) ||
-    s.includes('deadlock detected') ||
-    s.includes('could not serialize access due to concurrent update') ||
-    s.includes('canceling statement due to lock timeout') ||
-    s.includes('canceling statement due to statement timeout') ||
-    s.includes('server closed the connection unexpectedly') ||
-    s.includes('connection to server was lost') ||
-    s.includes('connection terminated unexpectedly') ||
-    s.includes('terminating connection due to administrator command')
-  );
-}
-
-function runPsql(libpqDatabaseUrl, args, description) {
-  const res = runPsqlCapture(libpqDatabaseUrl, args, description);
-  if (res.status !== 0) {
-    throw new Error(`[pgTAP] ${description} exited with status ${res.status}`);
-  }
-  if (hasTapFailures(res.combined)) {
-    throw new Error(`[pgTAP] TAP test failures detected in ${description}`);
-  }
-  return res;
+  return assessment;
 }
 
 function runFixtureBootstrapScript(scriptPath, env) {
@@ -1108,7 +931,7 @@ async function runSuite(dbCandidates, fullLocal = false, env = process.env, repo
   );
   if (!psqlAvailable) {
     console.warn('[pgTAP] psql not found on PATH; using Node pg runner (no libpq required).');
-    let dbReadyCandidate = await waitForDatabaseReadyWithFallbackPg(dbCandidates, dbReadyTimeoutSeconds);
+    const dbReadyCandidate = await waitForDatabaseReadyWithFallbackPg(dbCandidates, dbReadyTimeoutSeconds);
     console.log('[pgTAP] Database ready via', dbReadyCandidate.name);
     if (!/^(1|true|yes)$/i.test(String(env.PGTAP_SKIP_FIXTURE_BOOTSTRAP || '').trim())) {
       runFixtureBootstrapScript(
@@ -1116,11 +939,6 @@ async function runSuite(dbCandidates, fullLocal = false, env = process.env, repo
         { ...(fullLocal ? { ...env, ENV_FILE: os.devNull, ENV_FILE_OVERRIDE: '0', ENV_FILE_APPEND: '0' } : {}), DATABASE_URL: dbReadyCandidate.dsn },
       );
     }
-    const nodeFileTransientRetries = resolveNodeFileTransientRetries(env);
-    const nodeFileTransientMaxWaitMs = resolveNodeFileTransientMaxWaitMs(env);
-    const nodeFileTransientRetryDelayMs = resolveNodeFileTransientRetryDelayMs(env);
-    const nodeFileDbReadyTimeoutSeconds = resolveNodeFileDbReadyTimeoutSeconds(env);
-
     const clientConfig = {
       connectionString: dbReadyCandidate.dsn,
       connectionTimeoutMillis: 10000,
@@ -1153,73 +971,26 @@ async function runSuite(dbCandidates, fullLocal = false, env = process.env, repo
       const filePath = path.join(testsDir, file);
       console.log(`[pgTAP] Running ${file}...`);
       const startedAt = Date.now();
-      const transientRetryStartedAt = Date.now();
       let status = 'passed';
       let errorSummary = null;
 
-      for (let attempt = 0; ; attempt += 1) {
-        const fileClient = new Client(clientConfig);
-        try {
-          const combinedText = await withPgClientRuntimeErrorCapture(fileClient, async () => {
-            try {
-              await fileClient.connect();
-              return await runTapFileWithPg(fileClient, filePath, { statementTimeoutMs });
-            } finally {
-              try { await fileClient.end(); } catch { /* ignore */ }
-            }
-          });
-          if (hasTapFailures(combinedText)) {
-            throw new Error(`[pgTAP] TAP test failures detected in ${file}`);
+      const fileClient = new Client(clientConfig);
+      try {
+        const combinedText = await withPgClientRuntimeErrorCapture(fileClient, async () => {
+          try {
+            await fileClient.connect();
+            return await runTapFileWithPg(fileClient, filePath, { statementTimeoutMs });
+          } finally {
+            try { await fileClient.end(); } catch { /* ignore */ }
           }
-          status = 'passed';
-          errorSummary = null;
-          break;
-        } catch (err) {
-          const msg = err && err.message ? err.message : String(err);
-          const retryable = isRetryableDbConnectError(err);
-          const nowMs = Date.now();
-          if (
-            shouldRetryNodeFileTransientError({
-              retryable,
-              attempt,
-              maxRetries: nodeFileTransientRetries,
-              startedAtMs: transientRetryStartedAt,
-              nowMs,
-              maxWaitMs: nodeFileTransientMaxWaitMs,
-            })
-          ) {
-            const remainingMs = Math.max(nodeFileTransientMaxWaitMs - (nowMs - transientRetryStartedAt), 0);
-            const delayMs = remainingMs
-              ? Math.min(
-                  nodeFileTransientRetryDelayMs * (attempt + 1),
-                  nodeFileTransientRetryDelayMs * 5,
-                  remainingMs,
-                )
-              : 0;
-            console.warn(
-              `[pgTAP] ${file} transient DB error: ${msg} (attempt ${attempt + 1}, base_retries=${nodeFileTransientRetries}, max_wait_ms=${nodeFileTransientMaxWaitMs}, sleep ${delayMs}ms)`
-            );
-            try {
-              dbReadyCandidate = await waitForDatabaseReadyWithFallbackPg(
-                [dbReadyCandidate],
-                nodeFileDbReadyTimeoutSeconds
-              );
-              clientConfig.connectionString = dbReadyCandidate.dsn;
-            } catch (waitErr) {
-              const waitMessage = sanitizeErrorMessage(waitErr);
-              console.warn(
-                `[pgTAP] ${file} readiness probe still pending before retry: ${waitMessage}`
-              );
-            }
-            if (delayMs > 0) {
-              await sleep(delayMs);
-            }
-            continue;
-          }
-          status = 'failed';
-          errorSummary = `[pgTAP] ${file} failed: ${msg}`;
-          break;
+        });
+        if (hasTapFailures(combinedText)) {
+          throw new Error(`[pgTAP] TAP test failures detected in ${file}`);
         }
+      } catch (err) {
+        const msg = err && err.message ? err.message : String(err);
+        status = 'failed';
+        errorSummary = `[pgTAP] ${file} failed: ${msg}`;
       }
 
       await qa.recordCaseResults(qaSuiteKey, [
@@ -1249,9 +1020,9 @@ async function runSuite(dbCandidates, fullLocal = false, env = process.env, repo
     return;
   }
 
-  let activePsqlCandidate = waitForDatabaseReadyWithFallback(dbCandidates, dbReadyTimeoutSeconds);
-  let libpqDatabaseUrl = activePsqlCandidate.dsn;
-  console.log('[pgTAP] Database ready via', activePsqlCandidate.name);
+  const dbReadyCandidate = waitForDatabaseReadyWithFallback(dbCandidates, dbReadyTimeoutSeconds);
+  const libpqDatabaseUrl = dbReadyCandidate.dsn;
+  console.log('[pgTAP] Database ready via', dbReadyCandidate.name);
   if (!reporter?.prepared) {
     if (!/^(1|true|yes)$/i.test(String(env.PGTAP_SKIP_FIXTURE_BOOTSTRAP || '').trim())) {
       runFixtureBootstrapScript(
@@ -1260,70 +1031,55 @@ async function runSuite(dbCandidates, fullLocal = false, env = process.env, repo
       );
     }
     console.log('[pgTAP] Ensuring pgTAP extension is available...');
-    {
-      const initAttempt = runPsqlWithCandidateFallback(
-        dbCandidates,
-        (candidateDsn) => [
-          '--set',
-          'ON_ERROR_STOP=1',
-          '--no-psqlrc',
-          '--dbname',
-          candidateDsn,
-          '-c',
-          'CREATE EXTENSION IF NOT EXISTS pgtap;',
-        ],
-        'extension initializer',
-        { preferredCandidateName: activePsqlCandidate.name },
-      );
-      activePsqlCandidate = initAttempt.candidate;
-      libpqDatabaseUrl = activePsqlCandidate.dsn;
-    }
+    runPsqlForCandidate(
+      dbReadyCandidate,
+      [
+        '--set',
+        'ON_ERROR_STOP=1',
+        '--no-psqlrc',
+        '--dbname',
+        libpqDatabaseUrl,
+        '-c',
+        'CREATE EXTENSION IF NOT EXISTS pgtap;',
+      ],
+      'extension initializer',
+    );
 
     // Ensure tests can resolve functions from the extensions schema (pgTAP installed there)
-    {
-      const searchPathAttempt = runPsqlWithCandidateFallback(
-        dbCandidates,
-        (candidateDsn) => [
-          '--set',
-          'ON_ERROR_STOP=1',
-          '--no-psqlrc',
-          '--dbname',
-          candidateDsn,
-          '-c',
-          `SET statement_timeout TO ${statementTimeoutMs}`,
-          '-c',
-          'SET jit = off',
-          '-c',
-          'SET search_path TO public, extensions, pgtap, pg_temp',
-        ],
-        'session search_path setup',
-        { preferredCandidateName: activePsqlCandidate.name },
-      );
-      activePsqlCandidate = searchPathAttempt.candidate;
-      libpqDatabaseUrl = activePsqlCandidate.dsn;
-    }
+    runPsqlForCandidate(
+      dbReadyCandidate,
+      [
+        '--set',
+        'ON_ERROR_STOP=1',
+        '--no-psqlrc',
+        '--dbname',
+        libpqDatabaseUrl,
+        '-c',
+        `SET statement_timeout TO ${statementTimeoutMs}`,
+        '-c',
+        'SET jit = off',
+        '-c',
+        'SET search_path TO public, extensions, pgtap, pg_temp',
+      ],
+      'session search_path setup',
+    );
 
     console.log('[pgTAP] Ensuring partitions ahead are present...');
-    {
-      const partitionAttempt = runPsqlWithCandidateFallback(
-        dbCandidates,
-        (candidateDsn) => [
-          '--set',
-          'ON_ERROR_STOP=1',
-          '--no-psqlrc',
-          '--dbname',
-          candidateDsn,
-          '-c',
-          `SET statement_timeout TO ${bootstrapStatementTimeoutMs}`,
-          '-c',
-          'SELECT COUNT(*) FROM public.create_next_partitions();',
-        ],
-        'partition bootstrap',
-        { preferredCandidateName: activePsqlCandidate.name },
-      );
-      activePsqlCandidate = partitionAttempt.candidate;
-      libpqDatabaseUrl = activePsqlCandidate.dsn;
-    }
+    runPsqlForCandidate(
+      dbReadyCandidate,
+      [
+        '--set',
+        'ON_ERROR_STOP=1',
+        '--no-psqlrc',
+        '--dbname',
+        libpqDatabaseUrl,
+        '-c',
+        `SET statement_timeout TO ${bootstrapStatementTimeoutMs}`,
+        '-c',
+        'SELECT COUNT(*) FROM public.create_next_partitions();',
+      ],
+      'partition bootstrap',
+    );
   }
   if (reporter?.prepareOnly) return;
   console.log(`[pgTAP] Executing ${tapFiles.length} pgTAP files from ${testsDir}`);
@@ -1344,14 +1100,14 @@ async function runSuite(dbCandidates, fullLocal = false, env = process.env, repo
       let errorSummary = null;
       let assessment;
       try {
-        const fileAttempt = runPsqlWithCandidateFallback(
-          dbCandidates,
-          (candidateDsn) => [
+        assessment = runPsqlForCandidate(
+          dbReadyCandidate,
+          [
             '--set',
             'ON_ERROR_STOP=1',
             '--no-psqlrc',
             '--dbname',
-            candidateDsn,
+            libpqDatabaseUrl,
             '-c',
             'DISCARD ALL',
             '-c',
@@ -1364,12 +1120,8 @@ async function runSuite(dbCandidates, fullLocal = false, env = process.env, repo
             filePath,
           ],
           file,
-          { preferredCandidateName: activePsqlCandidate.name,
-            assessResult: reporter?.assessResult ? result => reporter.assessResult(file, result) : undefined },
+          { assessResult: reporter?.assessResult ? result => reporter.assessResult(file, result) : undefined },
         );
-        assessment = fileAttempt.assessment;
-        activePsqlCandidate = fileAttempt.candidate;
-        libpqDatabaseUrl = activePsqlCandidate.dsn;
       } catch (err) {
         assessment = err.assessment;
         status = 'failed';
@@ -1408,14 +1160,14 @@ async function runSuite(dbCandidates, fullLocal = false, env = process.env, repo
           let status = 'passed';
           let errorSummary = null;
           try {
-            const isolatedAttempt = runPsqlWithCandidateFallback(
-              dbCandidates,
-              (candidateDsn) => [
+            runPsqlForCandidate(
+              dbReadyCandidate,
+              [
                 '--set',
                 'ON_ERROR_STOP=1',
                 '--no-psqlrc',
                 '--dbname',
-                candidateDsn,
+                libpqDatabaseUrl,
                 '-c',
                 'DISCARD ALL',
                 '-c',
@@ -1428,10 +1180,7 @@ async function runSuite(dbCandidates, fullLocal = false, env = process.env, repo
                 filePath,
               ],
               file,
-              { preferredCandidateName: activePsqlCandidate.name },
             );
-            activePsqlCandidate = isolatedAttempt.candidate;
-            libpqDatabaseUrl = activePsqlCandidate.dsn;
           } catch (err) {
             status = 'failed';
             errorSummary = err.message;
@@ -1468,23 +1217,19 @@ async function runSuite(dbCandidates, fullLocal = false, env = process.env, repo
         fs.writeFileSync(driverPath, driverSql, 'utf8');
 
         const startedAt = Date.now();
-        const batchAttempt = runPsqlCaptureAcrossCandidates(
-          dbCandidates,
-          (candidateDsn) => [
+        const res = runPsqlCapture(
+          libpqDatabaseUrl,
+          [
             '--set',
             'ON_ERROR_STOP=1',
             '--no-psqlrc',
             '--dbname',
-            candidateDsn,
+            libpqDatabaseUrl,
             '-f',
             driverPath,
           ],
           batchLabel,
-          { preferredCandidateName: activePsqlCandidate.name },
         );
-        activePsqlCandidate = batchAttempt.candidate || activePsqlCandidate;
-        libpqDatabaseUrl = activePsqlCandidate.dsn;
-        const res = batchAttempt.result;
         const endedAt = Date.now();
         const durationMs = endedAt - startedAt;
 
@@ -1492,64 +1237,6 @@ async function runSuite(dbCandidates, fullLocal = false, env = process.env, repo
         if (res.status !== 0) {
           const summary = res.combined ? res.combined.slice(-1500) : '';
           const errorSummary = summary ? `[pgTAP] ${batchLabel} exited with status ${res.status}: ${summary}` : `[pgTAP] ${batchLabel} exited with status ${res.status}`;
-          const planTwiceDetected = isPlanTwiceError(res.combined);
-          if (planTwiceDetected) {
-            console.warn(`[pgTAP] ${batchLabel} hit plan-state collision in batched mode; retrying files in isolated mode.`);
-            const fallbackErrors = [];
-            for (const file of batchFiles) {
-              const filePath = path.join(testsDir, file);
-              const singleStartedAt = Date.now();
-              let status = 'passed';
-              let singleErrorSummary = null;
-              try {
-                const fallbackAttempt = runPsqlWithCandidateFallback(
-                  dbCandidates,
-                  (candidateDsn) => [
-                    '--set',
-                    'ON_ERROR_STOP=1',
-                    '--no-psqlrc',
-                    '--dbname',
-                    candidateDsn,
-                    '-c',
-                    `SET statement_timeout TO ${statementTimeoutMs}`,
-                    '-c',
-                    'SET jit = off',
-                    '-c',
-                    'SET search_path TO public, extensions, pgtap, pg_temp',
-                    '-f',
-                    filePath,
-                  ],
-                  `${batchLabel} fallback ${file}`,
-                  { preferredCandidateName: activePsqlCandidate.name },
-                );
-                activePsqlCandidate = fallbackAttempt.candidate;
-                libpqDatabaseUrl = activePsqlCandidate.dsn;
-              } catch (err) {
-                status = 'failed';
-                singleErrorSummary = err.message;
-                fallbackErrors.push(`[pgTAP] ${batchLabel} fallback failed in ${file}: ${singleErrorSummary}`);
-              }
-
-              await qa.recordCaseResults(qaSuiteKey, [
-                {
-                  case_key: file,
-                  status,
-                  started_at: new Date(singleStartedAt).toISOString(),
-                  ended_at: new Date().toISOString(),
-                  duration_ms: Date.now() - singleStartedAt,
-                  metadata: { file, suite: qaSuiteKey, batch: `${batchLabel}-fallback` },
-                  error_summary: singleErrorSummary,
-                },
-              ]);
-            }
-
-            if (!fallbackErrors.length) {
-              continue;
-            }
-            failures.push(...fallbackErrors);
-            continue;
-          }
-
           for (const file of batchFiles) {
             results.push({
               case_key: file,
@@ -1636,12 +1323,7 @@ module.exports = {
   computeLocalSkip,
   discoverTapFiles,
   isRetryableDbConnectError,
-  resolveNodeFileTransientRetries,
-  resolveNodeFileTransientMaxWaitMs,
-  resolveNodeFileTransientRetryDelayMs,
-  resolveNodeFileDbReadyTimeoutSeconds,
   resolveDatabaseUrlCandidates,
-  orderDatabaseCandidates,
   resolveFilesPerSession,
   parseRequestedTapFiles,
   normalizeTapFileInput,
@@ -1649,7 +1331,6 @@ module.exports = {
   chunkArray,
   withPgClientRuntimeErrorCapture,
   hasTapFailures,
-  isPlanTwiceError,
   createPgClientErrorTracker,
   tapFileHasBeginRollback,
   tapFileHasFinish,
@@ -1662,9 +1343,6 @@ module.exports = {
   quotePsqlString,
   runTapFileWithPg,
   isRetryableDbConnectError,
-  isRetryablePsqlFailure,
-  shouldRetryNodeFileTransientError,
   runPsqlCapture,
-  runPsqlCaptureAcrossCandidates,
-  runPsqlWithCandidateFallback,
+  runPsqlForCandidate,
 };

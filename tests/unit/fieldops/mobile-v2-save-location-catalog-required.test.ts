@@ -193,7 +193,7 @@ describe("FieldOps V2 save-location feedback follows the Arabic catalog through 
 
     expect(map.locationReadback).toMatchObject({ status: "saved", message: AR.routeMap.locationSaved });
     expect(map.locationReadback.message).not.toBe(EN.routeMap.locationSaved);
-    expect(toast).toEqual({ id: expect.any(String), kind: "success", message: formatMobileV2SaveLocationToast(stop, AR) });
+    expect(toast).toEqual({ id: expect.any(String), kind: "success", message: "تم حفظ موقع المحطة \u2068٣\u2069 · \u2068Hessa Al-Saud\u2069" });
     expect(toast?.message).not.toBe(formatMobileV2SaveLocationToast(stop, EN));
     unmount();
   });

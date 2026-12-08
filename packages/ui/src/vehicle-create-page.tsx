@@ -6,7 +6,7 @@ import { PageHeader } from "./page-header";
 import { Section } from "./section";
 import { hasCapability, resolveCapabilitySet, resolveResourceReadScopeId } from "./capabilities";
 import { fetchCommandRegistry } from "./command-registry";
-import { VehicleCreateTargetForm } from "./vehicle-create-form";
+import { VehicleCreateReadError, VehicleCreateTargetForm } from "./vehicle-create-form";
 import { createUiTranslator } from "./i18n";
 
 type VehicleCreatePageProps = { testIdPrefix: string };
@@ -14,8 +14,13 @@ type VehicleCreatePageProps = { testIdPrefix: string };
 export async function VehicleCreatePage({ testIdPrefix }: VehicleCreatePageProps) {
   const t = createUiTranslator("ui.vehicleCreate");
   const ui = createUiServerClient();
+  const renderError = (message: string) => (
+    <div role="alert" data-testid={`${testIdPrefix}-error`}>
+      <VehicleCreateReadError message={message} />
+    </div>
+  );
   let me;
-  try { me = await ui.me(); } catch { return <p role="alert" data-testid={`${testIdPrefix}-error`}>{t("page.unavailableRetry")}</p>; }
+  try { me = await ui.me(); } catch { return renderError(t("page.unavailableRetry")); }
   const organizationId = resolveResourceReadScopeId(me.access_scope?.scope_type, me.access_scope?.scope_id, me.org?.id);
   const capabilities = resolveCapabilitySet(me.capabilities);
   const canSelectOrganization = me.access_scope?.scope_type === "platform" && hasCapability(capabilities, "organizations.read");
@@ -25,16 +30,17 @@ export async function VehicleCreatePage({ testIdPrefix }: VehicleCreatePageProps
     return <p role="alert" data-testid={`${testIdPrefix}-blocked`}>{t("page.blocked")}</p>;
   }
   const registry = await fetchCommandRegistry(ui);
+  if (registry.error) return renderError(t("page.unavailableRetry"));
   const command = registry.commands.find(item => item.key === "vehicles.create");
-  if (registry.error || !command?.schema_category || command.capability !== "fleet.write") {
-    return <p role="alert" data-testid={`${testIdPrefix}-error`}>{t("page.notConfigured")}</p>;
+  if (!command?.schema_category || command.capability !== "fleet.write") {
+    return renderError(t("page.notConfigured"));
   }
   let schema;
   try {
     const result = await ui.listResource("vehicle_create_form_schema", { category: command.schema_category, is_active: true }, 1, 0, { key: "version", direction: "desc" });
     schema = result.items[0]?.schema;
-  } catch { return <p role="alert" data-testid={`${testIdPrefix}-error`}>{t("page.schemaLoadFailed")}</p>; }
-  if (!schema) return <p role="alert" data-testid={`${testIdPrefix}-error`}>{t("page.schemaUnavailable")}</p>;
+  } catch { return renderError(t("page.schemaLoadFailed")); }
+  if (!schema) return renderError(t("page.schemaUnavailable"));
   const actorId = me.user.id;
   async function submitAction(targetId: string, value: unknown) {
     "use server";

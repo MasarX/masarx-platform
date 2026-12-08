@@ -13,6 +13,7 @@ import ConsoleIntegrationHealthPage from "../../apps/console/app/integrations/he
 
 const mockRefresh = jest.fn();
 const mockListResource = jest.fn();
+const mockSettingsPreview = jest.fn();
 
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: mockRefresh }),
@@ -22,6 +23,7 @@ jest.mock("@masarx/api/server", () => ({
   createUiServerClient: () => ({
     listLookupValues: async () => [],
     listResource: mockListResource,
+    settingsPreview: mockSettingsPreview,
   }),
 }));
 
@@ -43,6 +45,20 @@ describe("Console integration health page states", () => {
   beforeEach(() => {
     mockRefresh.mockReset();
     mockListResource.mockReset();
+    mockSettingsPreview.mockReset();
+    mockSettingsPreview.mockResolvedValue({
+      category: "ui_pagination",
+      scope_type: "global",
+      value: {
+        max_page_size: 200,
+        default_page_size: 25,
+        allowed_sizes: [10, 25, 50, 100, 200],
+        list_page_size: 50,
+        detail_page_size: 200,
+        map_pin_fetch_limit: 500,
+        autocomplete_page_size: 25,
+      },
+    });
   });
 
   it("shows the error state with a retry when the provider read fails", async () => {
@@ -94,5 +110,33 @@ describe("Console integration health page states", () => {
 
     expect(screen.getByText("Synthetic Carrier")).toBeInTheDocument();
     expect(screen.queryByTestId("console-integration-health-empty")).not.toBeInTheDocument();
+    expect(mockListResource).toHaveBeenCalledWith("providers", {}, 200, 0);
+  });
+
+  it("uses tenant ui_pagination detail_page_size override when fetching providers", async () => {
+    mockSettingsPreview.mockResolvedValue({
+      category: "ui_pagination",
+      scope_type: "tenant",
+      value: {
+        max_page_size: 150,
+        default_page_size: 30,
+        allowed_sizes: [15, 30, 75, 120, 150],
+        list_page_size: 75,
+        detail_page_size: 120,
+        map_pin_fetch_limit: 300,
+        autocomplete_page_size: 15,
+      },
+    });
+    mockListResource.mockResolvedValue({
+      items: [{ id: "prov-1", name: "Synthetic Carrier", provider_type: "carrier", health_status: "healthy" }],
+    });
+    await renderPage();
+
+    expect(mockSettingsPreview).toHaveBeenCalledWith({
+      category: "ui_pagination",
+      scopeType: "tenant",
+      scopeId: null,
+    });
+    expect(mockListResource).toHaveBeenCalledWith("providers", {}, 120, 0);
   });
 });

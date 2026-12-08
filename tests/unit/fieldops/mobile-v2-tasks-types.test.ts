@@ -309,9 +309,9 @@ describe("deriveMobileV2TaskMetaLabel", () => {
     return parseMobileV2Task({ ...RAW_TASK, meta })!;
   }
 
-  test("COD amount takes precedence and renders the raw value + ﷼ + COD", () => {
+  test("COD amount takes precedence and renders the raw value + SAR + COD", () => {
     expect(deriveMobileV2TaskMetaLabel(task({ cod_amount: 1840, cod_currency: "SAR" }))).toBe(
-      "1840 ﷼ COD",
+      "1840 SAR COD",
     );
   });
 
@@ -336,7 +336,7 @@ describe("deriveMobileV2TaskMetaLabel", () => {
   test("COD outranks box count", () => {
     expect(
       deriveMobileV2TaskMetaLabel(task({ cod_amount: 250, cod_currency: "SAR", box_count: 2 })),
-    ).toBe("250 ﷼ COD");
+    ).toBe("250 SAR COD");
   });
 
   test("route-stop terminal readback outranks COD and box count", () => {
@@ -365,7 +365,7 @@ describe("deriveMobileV2TaskMetaLabel", () => {
   test("coerces numeric strings from the JSONB envelope", () => {
     expect(deriveMobileV2TaskMetaLabel(task({ box_count: "2" }))).toBe("2 boxes");
     expect(deriveMobileV2TaskMetaLabel(task({ cod_amount: "540", cod_currency: "SAR" }))).toBe(
-      "540 ﷼ COD",
+      "540 SAR COD",
     );
   });
 });

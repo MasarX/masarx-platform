@@ -358,6 +358,23 @@ describe('webhook full entrypoint canonical identity', () => {
     expect(JSON.stringify(app.logs)).not.toContain('fixture-source-token');
   });
 
+  test('forwards an unbound shipment create receipt without a tracking resource', async () => {
+    const body = {
+      status: 'accepted_async', correlation_id: CANONICAL_ID, workflow_run_id: BODY_ID,
+    };
+    const app = loadHandler({ result: {
+      status: 202, body, canonical_intent: 'shipment.create', ack_outcome: 'ack_sent',
+      response_outcome: 'response_sent', correlation_id: CANONICAL_ID,
+      webhook_id: INBOX_ID, workflow_run_id: BODY_ID,
+    } });
+    const response = await app.handler(request());
+    await app.drain();
+
+    expect(response.status).toBe(202);
+    expect(response.headers.get('x-correlation-id')).toBe(CANONICAL_ID);
+    expect(await response.json()).toEqual(body);
+  });
+
   test.each([
     [{ correlation_id: BODY_ID }, BODY_ID],
     [{ webhook: { correlation_id: BODY_ID } }, BODY_ID],

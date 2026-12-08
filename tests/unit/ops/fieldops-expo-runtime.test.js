@@ -15,6 +15,10 @@ const {
 const {
   resolveProjectRoot,
 } = require('../../../scripts/ops/mobile/fieldops-expo-peer-resolver.cjs');
+const {
+  buildLaunchContext,
+  usesLocalhostHostMode,
+} = require('../../../scripts/ops/mobile/start-fieldops-metro');
 
 describe('FieldOps Expo runtime launcher', () => {
   test('adds the peer resolver to NODE_OPTIONS once', () => {
@@ -72,12 +76,35 @@ describe('FieldOps Expo runtime launcher', () => {
     expect(webServerEnvEnd).toBeGreaterThan(webServerEnvStart);
 
     const webServerEnv = playwrightConfig.slice(webServerEnvStart, webServerEnvEnd);
+    expect(webServerEnv).toContain('BROWSER: "none"');
     expect(webServerEnv).toContain('EXPO_NO_TELEMETRY: "1"');
     expect(webServerEnv).toContain('EXPO_NO_DEPENDENCY_VALIDATION: "1"');
     expect(webServerEnv).toContain('EXPO_NO_METRO_WORKSPACE_ROOT: "1"');
     expect(webServerEnv).toContain('EXPO_NO_DOTENV: "1"');
     expect(playwrightConfig).toContain('"/index.ts.bundle?platform=web&dev=true&hot=false&lazy=true&transform.engine=hermes&transform.routerRoot=app&unstable_transformProfile=hermes-stable"');
     expect(playwrightConfig).toContain('url: bundleReadyUrl,');
+  });
+
+  test('forces IPv4-first DNS resolution in localhost Metro mode so 127.0.0.1 probes connect', () => {
+    const defaultLaunch = buildLaunchContext({ argv: ['--web', '--port', '8081', '--clear'], env: {} });
+    expect(defaultLaunch.args[0]).toBe('--dns-result-order=ipv4first');
+    expect(defaultLaunch.args.slice(2)).toEqual(['start', '--web', '--port', '8081', '--clear', '--localhost']);
+
+    for (const argv of [
+      ['--localhost'],
+      ['--host', 'localhost'],
+      ['--host=localhost'],
+      ['-m', 'localhost'],
+      ['-m=localhost'],
+    ]) {
+      expect(usesLocalhostHostMode(argv)).toBe(true);
+      expect(buildLaunchContext({ argv, env: {} }).args[0]).toBe('--dns-result-order=ipv4first');
+    }
+
+    for (const argv of [['--lan'], ['--tunnel'], ['--host', 'lan'], ['-m=tunnel']]) {
+      expect(usesLocalhostHostMode(argv)).toBe(false);
+      expect(buildLaunchContext({ argv, env: {} }).args[0]).not.toBe('--dns-result-order=ipv4first');
+    }
   });
 });
 
@@ -266,11 +293,12 @@ describe('FieldOps app-local Expo config-plugin peer resolution', () => {
   });
 
   test.each(['', 'http://proxy.example.test:3129'])('FieldOps browser config uses only an explicit proxy (%s)', (server) => {
-    const keys = ['FIELDOPS_E2E_PROXY_SERVER', 'FIELDOPS_PWA_SMOKE'];
+    const keys = ['FIELDOPS_E2E_PROXY_SERVER', 'FIELDOPS_PWA_SMOKE', 'FIELDOPS_WEB_EXPORT_DIR'];
     const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
     try {
       process.env.FIELDOPS_E2E_PROXY_SERVER = ` ${server} `;
       process.env.FIELDOPS_PWA_SMOKE = '0';
+      delete process.env.FIELDOPS_WEB_EXPORT_DIR;
       // Evaluate configuration only, without booting Playwright's singleton runner in Jest.
       jest.doMock('@playwright/test', () => ({ defineConfig: (config) => config, devices: {} }));
       jest.doMock('node:path', () => ({ ...path, __esModule: true, default: path }));
@@ -279,6 +307,34 @@ describe('FieldOps app-local Expo config-plugin peer resolution', () => {
       expect(config.use.proxy).toEqual(server ? { server, bypass: 'localhost,127.0.0.1' } : undefined);
       expect(config.use.ignoreHTTPSErrors).toBeUndefined();
       expect(config.retries).toBe(0);
+      expect(config.webServer.env.BROWSER).toBe('none');
+    } finally {
+      jest.dontMock('@playwright/test');
+      jest.dontMock('node:path');
+      for (const key of keys) {
+        if (previous[key] === undefined) delete process.env[key];
+        else process.env[key] = previous[key];
+      }
+    }
+  });
+
+  test('FieldOps browser config serves FIELDOPS_WEB_EXPORT_DIR statically for standard FieldOps E2E too', () => {
+    const keys = ['FIELDOPS_PWA_SMOKE', 'FIELDOPS_WEB_EXPORT_DIR', 'FIELDOPS_BASE_URL'];
+    const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+    const exportDir = path.resolve('dist/fieldops-web-fixture');
+    try {
+      process.env.FIELDOPS_PWA_SMOKE = '0';
+      process.env.FIELDOPS_WEB_EXPORT_DIR = exportDir;
+      delete process.env.FIELDOPS_BASE_URL;
+      jest.doMock('@playwright/test', () => ({ defineConfig: (config) => config, devices: {} }));
+      jest.doMock('node:path', () => ({ ...path, __esModule: true, default: path }));
+      let config;
+      jest.isolateModules(() => { config = require('../../../playwright.fieldops.config.ts').default; });
+      expect(config.projects.map((project) => project.name)).toEqual(['fieldops']);
+      expect(config.webServer.command).toContain('scripts/frontend/serve-landing.js --skip-build');
+      expect(config.webServer.command).toContain(JSON.stringify(exportDir));
+      expect(config.webServer.env.LANDING_HOST).toBe('127.0.0.1');
+      expect(config.webServer.url).toBe('http://127.0.0.1:8081/');
     } finally {
       jest.dontMock('@playwright/test');
       jest.dontMock('node:path');

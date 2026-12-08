@@ -14,11 +14,19 @@ import * as React from "react";
 import { Text as NativeText, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
 import {
   resolveMobileV2ReceiveSubtitle,
 } from "./mobile-v2-sheet-readiness";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -58,6 +66,8 @@ export interface MobileV2ReceiveSheetProps {
    * label derived from the supplier id.
    */
   readonly subtitle?: string;
+  /** Optional display locale (defaults to theme context locale or "en"). */
+  readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -65,20 +75,32 @@ export function MobileV2ReceiveSheet(
   props: MobileV2ReceiveSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).receiveSheet;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const isRtl = writingDirection === "rtl";
   const pct =
     props.expectedCount > 0
       ? Math.min(1, Math.max(0, props.scannedCount / props.expectedCount))
       : 0;
+  const scannedLabel = formatMobileV2Number(props.scannedCount, displayLocale);
+  const expectedLabel = formatMobileV2Number(props.expectedCount, displayLocale);
+  const missingLabel = formatMobileV2Number(props.missingCount, displayLocale);
+  const surplusLabel = formatMobileV2Number(props.surplusCount, displayLocale);
+  const verifiedLabel = formatMobileV2Number(props.verifiedCount, displayLocale);
 
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Receive inbound truck"
+      title={copy.title}
       subtitle={resolveMobileV2ReceiveSubtitle({
         subtitle: props.subtitle,
         manifestId: props.supplier,
+        locale: displayLocale,
       })}
       style={props.style}
       primary={
@@ -89,9 +111,9 @@ export function MobileV2ReceiveSheet(
           size="lg"
           icon="check"
           onPress={props.onConfirm}
-          accessibilityLabel="Close manifest and seal pallets"
+          accessibilityLabel={copy.closeManifestA11y}
         >
-          Close manifest · seal pallets
+          {copy.closeManifestCta}
         </FxButton>
       }
     >
@@ -109,14 +131,15 @@ export function MobileV2ReceiveSheet(
               letterSpacing: 0.6,
               textTransform: "uppercase",
               fontFamily: MOBILE_V2_FONT_SANS,
+              writingDirection,
             }}
           >
-            Supplier / line-haul ID
+            {copy.supplierLabel}
           </Text>
           <TextInput
             value={props.supplier}
             onChangeText={props.onSupplierChange}
-            accessibilityLabel="Supplier or line-haul ID"
+            accessibilityLabel={copy.supplierA11y}
             placeholderTextColor={theme.muted}
             style={{
               width: "100%",
@@ -129,6 +152,8 @@ export function MobileV2ReceiveSheet(
               fontSize: MOBILE_V2_TYPE_SIZES.body,
               paddingHorizontal: MOBILE_V2_SPACING["2xl"],
               paddingVertical: MOBILE_V2_SPACING.xl,
+              writingDirection,
+              textAlign: isRtl ? "right" : "left",
             }}
           />
         </FxCol>
@@ -142,11 +167,12 @@ export function MobileV2ReceiveSheet(
                 fontSize: MOBILE_V2_TYPE_SIZES.caption,
                 color: theme.muted,
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
               }}
             >
-              Scanned
+              {copy.scannedLabel}
             </Text>
-            <Text
+            <FxLtrText
               style={{
                 fontSize: 24,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -154,7 +180,7 @@ export function MobileV2ReceiveSheet(
                 color: theme.ink,
               }}
             >
-              {props.scannedCount}
+              {scannedLabel}
               <Text
                 style={{
                   color: theme.muted,
@@ -164,9 +190,9 @@ export function MobileV2ReceiveSheet(
                 }}
               >
                 {" "}
-                / {props.expectedCount}
+                / {expectedLabel}
               </Text>
-            </Text>
+            </FxLtrText>
           </FxRow>
           <View
             style={{
@@ -191,23 +217,23 @@ export function MobileV2ReceiveSheet(
             full
             icon="scan"
             onPress={props.onScanParcel}
-            accessibilityLabel="Scan next parcel"
+            accessibilityLabel={copy.scanNextParcelA11y}
             style={{ marginTop: MOBILE_V2_SPACING["2xl"] }}
           >
-            Scan next parcel
+            {copy.scanNextParcelCta}
           </FxButton>
         </FxCard>
 
         {/* Reconciliation chip row — missing / surplus / verified. */}
         <FxRow gap={MOBILE_V2_SPACING.md} wrap>
           <FxChip theme={theme} dense tone="warning">
-            {`${props.missingCount} missing`}
+            {formatFieldOpsTemplate(copy.missingChip, { count: missingLabel }, displayLocale)}
           </FxChip>
           <FxChip theme={theme} dense tone="info">
-            {`${props.surplusCount} surplus → check`}
+            {formatFieldOpsTemplate(copy.surplusChip, { count: surplusLabel }, displayLocale)}
           </FxChip>
           <FxChip theme={theme} dense tone="success">
-            {`${props.verifiedCount} verified`}
+            {formatFieldOpsTemplate(copy.verifiedChip, { count: verifiedLabel }, displayLocale)}
           </FxChip>
         </FxRow>
       </FxCol>

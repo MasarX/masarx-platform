@@ -11,12 +11,11 @@ import * as React from "react";
 import { act, render } from "@testing-library/react";
 
 import { AR_STRINGS, EN_STRINGS } from "../../../apps/fieldops/src/i18n";
-import type { MobileV2NavigationItem, MobileV2NavigationSection } from "../../../apps/fieldops/src/mobile-v2-navigation";
+import type { MobileV2NavigationSection } from "../../../apps/fieldops/src/mobile-v2-navigation";
 import type { MobileV2TodayScreenProps } from "../../../apps/fieldops/src/mobile-v2-today-screen";
 
 const previewModule = "../../../apps/fieldops/src/mobile-v2-preview-screen";
 const shellModule = "../../../apps/fieldops/src/mobile-v2-shell";
-const navigationFixtureModule = "../../../apps/fieldops/src/fixtures/mobile-v2-nav-fixtures";
 const themeContextModule = "../../../apps/fieldops/src/mobile-v2-theme-context";
 
 type NavItem = { readonly id: string; readonly label: string };
@@ -65,27 +64,6 @@ beforeAll(() => {
   jest.doMock("../../../apps/fieldops/src/mobile-storage", () => ({
     createFieldOpsStorage: () => ({ getItem: async () => null, setItem: async () => undefined }),
   }));
-  jest.doMock(navigationFixtureModule, () => {
-    const actual = jest.requireActual(navigationFixtureModule) as typeof import("../../../apps/fieldops/src/fixtures/mobile-v2-nav-fixtures");
-    // Supply the registered driver Today tab, which the showcase fixture omits.
-    const today: MobileV2NavigationItem = {
-      id: "mobile-today",
-      label: "Today",
-      labelAr: "اليوم",
-      href: "/mobile/today",
-      capability: "tasks.read",
-      icon: "calendar",
-      roles: ["driver"],
-      defaultHome: false,
-      disabledReason: null,
-    };
-    return {
-      ...actual,
-      MOBILE_V2_PREVIEW_NAV: actual.MOBILE_V2_PREVIEW_NAV.map((section) =>
-        section.id === "v2-home" ? { ...section, items: [...section.items, today] } : section,
-      ),
-    };
-  });
   jest.doMock(themeContextModule, () => {
     const actual = jest.requireActual(themeContextModule) as typeof import("../../../apps/fieldops/src/mobile-v2-theme-context");
     const { MOBILE_V2_THEMES } = jest.requireActual("../../../apps/fieldops/src/mobile-v2-themes") as typeof import("../../../apps/fieldops/src/mobile-v2-themes");
@@ -146,9 +124,9 @@ test.each(ROWS)("the COD ledger subtitle shows %s digits", (locale, subtitle, co
 });
 
 test.each([
-  ["en", "Waiting: 3"],
-  ["ar-AE", "في الانتظار: 3"],
-  ["ar", "في الانتظار: ٣"],
+  ["en", "3 customers waiting"],
+  ["ar-AE", "3 عملاء بالانتظار"],
+  ["ar", "٣ عملاء بالانتظار"],
 ] as const)("the hub pickup queue subtitle shows %s digits", (locale, subtitle) => {
   mockLocale = locale;
   mockTrees.length = 0;

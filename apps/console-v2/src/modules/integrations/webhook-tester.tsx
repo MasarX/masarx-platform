@@ -962,8 +962,8 @@ export function WebhookTesterModule() {
   );
 
   const responseEnvelope = useMemo(
-    () => buildResponseEnvelope(trace, lastDuration ?? 0, seedDiagnosticsEnabled ? forcedStatus : 'auto'),
-    [trace, lastDuration, forcedStatus, seedDiagnosticsEnabled],
+    () => buildResponseEnvelope(trace, lastDuration ?? 0, seedDiagnosticsEnabled ? forcedStatus : 'auto', t),
+    [trace, lastDuration, forcedStatus, seedDiagnosticsEnabled, t],
   );
 
   async function refreshReceiverInboxCaches() {
@@ -1176,7 +1176,12 @@ export function WebhookTesterModule() {
         setReplayCount((n) => n + 1);
         setLinkedReplayResult(replayResult);
         await refreshReceiverInboxCaches();
-        const toast = formatWebhookReplayToast('Replay', replayResult, `Inbox event ${linkedInboxId}`);
+        const toast = formatWebhookReplayToast(
+          'Replay',
+          replayResult,
+          fill(t('consoleFinal.webhookReplay.inboxEventReference'), { id: linkedInboxId }),
+          t,
+        );
         pushToast(toast.message, toast.tone);
         setTab('response');
         return;
@@ -2165,7 +2170,7 @@ function InspectorTabButton({ id, active, onSelect, children }: InspectorTabButt
         padding: '6px 10px',
         fontSize: '12px',
         fontWeight: active ? 600 : 500,
-        color: active ? 'var(--ink-1)' : 'var(--ink-3)',
+        color: active ? 'var(--ink)' : 'var(--ink-3)',
         cursor: 'pointer',
       }}
     >

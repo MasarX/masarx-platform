@@ -4,29 +4,17 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
+const esbuild = require("esbuild");
 const { loadEnv } = require("../utils/load-env");
 const { parseFlagArgs } = require("../utils/cli-args");
 const { readSharedUiTokenCss } = require("./landing-shared-tokens");
-
-let esbuild;
-try {
-  esbuild = require("esbuild");
-} catch {
-  // esbuild not installed; assets will be served unminified.
-}
-
-loadEnv();
+const PUBLIC_ASSETS = require("../../packages/config/public-assets.json");
 
 const DEV_ROBOTS = "noindex, nofollow";
 const DEV_ROBOTS_META = `<meta name="robots" content="${DEV_ROBOTS}">`;
 
-function minify(source, loader) {
-  if (!esbuild) return source;
-  try {
-    return esbuild.transformSync(source, { loader, minify: true }).code;
-  } catch {
-    return source;
-  }
+function minify(source, loader, sourcefile) {
+  return esbuild.transformSync(source, { loader, minify: true, sourcefile }).code;
 }
 
 function sha8(input) {
@@ -433,6 +421,47 @@ function patchHtml(html, patch) {
   return out;
 }
 
+function validateLandingMapTileUrl(value, label) {
+  const trimmed = typeof value === "string" ? value.trim() : "";
+  if (!trimmed || trimmed.includes("\\") || trimmed.includes("#") || trimmed.startsWith("//")) {
+    throw new Error(`${label} must be a clean HTTPS tile URL template or same-origin path.`);
+  }
+  for (const token of ["{z}", "{x}", "{y}"]) {
+    if (!trimmed.includes(token)) {
+      throw new Error(`${label} must include ${token}.`);
+    }
+  }
+  const sample = trimmed.replaceAll("{z}", "0").replaceAll("{x}", "0").replaceAll("{y}", "0");
+  if (trimmed.startsWith("/")) {
+    let parsed;
+    try {
+      parsed = new URL(sample, "https://open-map.invalid");
+    } catch {
+      throw new Error(`${label} must be a clean same-origin tile path.`);
+    }
+    if (parsed.origin !== "https://open-map.invalid" || parsed.username || parsed.password || parsed.hash) {
+      throw new Error(`${label} must be a clean same-origin tile path.`);
+    }
+    return trimmed;
+  }
+  let parsed;
+  try {
+    parsed = new URL(sample);
+  } catch {
+    throw new Error(`${label} must be a clean HTTPS tile URL template.`);
+  }
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.origin === "null" ||
+    parsed.username ||
+    parsed.password ||
+    parsed.hash
+  ) {
+    throw new Error(`${label} must be a clean HTTPS tile URL template.`);
+  }
+  return trimmed;
+}
+
 function buildHeaders({
   isDev,
   contactEndpoint,
@@ -464,10 +493,17 @@ function buildHeaders({
 
   const imgOrigins = new Set(["'self'", "data:", "blob:"]);
   if (typeof mapTileUrl === "string" && mapTileUrl.trim()) {
-    try {
-      imgOrigins.add(new URL(mapTileUrl).origin);
-    } catch {
-      // ignore; invalid tile URL is handled at runtime
+    const candidate = mapTileUrl.trim();
+    if (!candidate.startsWith("/") && !candidate.includes("\\") && !candidate.includes("#")) {
+      try {
+        const sample = candidate.replaceAll("{z}", "0").replaceAll("{x}", "0").replaceAll("{y}", "0");
+        const parsed = new URL(sample);
+        if (parsed.protocol === "https:" && parsed.origin !== "null" && !parsed.username && !parsed.password) {
+          imgOrigins.add(parsed.origin);
+        }
+      } catch {
+        // ignore; invalid tile URL is rejected fail-closed in main()
+      }
     }
   }
 
@@ -607,6 +643,8 @@ function build404Page({ cssFile, assetBasePath, siteUrl, isDev }) {
 }
 
 function main() {
+  loadEnv();
+
   const args = parseFlagArgs(process.argv.slice(2));
   const repoRoot = process.cwd();
   const outDir = path.resolve(repoRoot, String(args.out || "dist/landing"));
@@ -668,10 +706,26 @@ function main() {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || "",
   ).trim();
   const cspReportUri = String(process.env.LANDING_CSP_REPORT_URI || "").trim();
-  const mapTileUrl = String(process.env.LANDING_MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png").trim();
+  const openMapAssets = PUBLIC_ASSETS && typeof PUBLIC_ASSETS.openMap === "object" ? PUBLIC_ASSETS.openMap : null;
+  const defaultMapTileUrl = validateLandingMapTileUrl(
+    openMapAssets?.publicTileUrlTemplate,
+    "packages/config/public-assets.json#openMap.publicTileUrlTemplate"
+  );
+  const defaultMapTileAttribution =
+    typeof openMapAssets?.landingAttributionHtml === "string" ? openMapAssets.landingAttributionHtml.trim() : "";
+  if (!defaultMapTileAttribution) {
+    throw new Error("packages/config/public-assets.json#openMap.landingAttributionHtml must be non-empty.");
+  }
+  const mapTileUrlOverride = String(process.env.LANDING_MAP_TILE_URL || "").trim();
+  const mapTileUrl = mapTileUrlOverride
+    ? validateLandingMapTileUrl(mapTileUrlOverride, "LANDING_MAP_TILE_URL")
+    : defaultMapTileUrl;
   const mapTileAttribution = String(
-    process.env.LANDING_MAP_TILE_ATTRIBUTION || '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    process.env.LANDING_MAP_TILE_ATTRIBUTION || defaultMapTileAttribution
   ).trim();
+  if (!mapTileAttribution) {
+    throw new Error("LANDING_MAP_TILE_ATTRIBUTION must be non-empty.");
+  }
   const mapDefaultLat = Number.parseFloat(String(process.env.LANDING_MAP_DEFAULT_LAT || "24.7136"));
   const mapDefaultLng = Number.parseFloat(String(process.env.LANDING_MAP_DEFAULT_LNG || "46.6753"));
   const mapDefaultZoom = Number.parseInt(String(process.env.LANDING_MAP_DEFAULT_ZOOM || "11"), 10);
@@ -689,6 +743,9 @@ function main() {
   const appSource = readText(path.join(srcDir, "app.js"));
   const contentSource = readText(path.join(srcDir, "content.js")) +
     (isDev ? "\n" + readText(path.join(srcDir, "content.dev.js")) : "");
+  const cssOut = minify(cssSource, "css", "app.css");
+  const appOut = minify(appSource, "js", "app.js");
+  const contentOut = minify(contentSource, "js", "content.js");
   const landingCfg = extractLandingConfig(contentSource);
   const landingI18n = landingCfg.i18n || {};
   const leafletCssPath = path.join(repoRoot, "node_modules", "leaflet", "dist", "leaflet.css");
@@ -730,10 +787,6 @@ function main() {
       mapLocateZoom: Number.isFinite(mapLocateZoom) ? mapLocateZoom : 16,
       mapMaxZoom: Number.isFinite(mapMaxZoom) ? mapMaxZoom : 19,
     })};\n`;
-
-  const cssOut = minify(cssSource, "css");
-  const appOut = minify(appSource, "js");
-  const contentOut = minify(contentSource, "js");
 
   const cssFile = `app.${sha8(cssOut)}.css`;
   const appFile = `app.${sha8(appOut)}.js`;
@@ -893,11 +946,7 @@ function main() {
   writeFile(path.join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 
   console.log(`[landing] Built -> ${path.relative(repoRoot, outDir)}`);
-  if (esbuild) {
-    console.log("[landing] Assets minified with esbuild.");
-  } else {
-    console.log("[landing] Note: esbuild not found; assets are not minified. Run: npm install -D esbuild");
-  }
+  console.log("[landing] Assets minified with esbuild.");
   if (!siteUrl) {
     console.log("[landing] Note: LANDING_SITE_URL is unset; skipping sitemap.xml canonical URLs.");
   }
@@ -935,4 +984,8 @@ function main() {
   console.log(`  Total: ${(totalRaw / 1024).toFixed(1)} KB -> ${(totalOut / 1024).toFixed(1)} KB (${totalSaved}% saved)`);
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = { minify, buildHeaders, validateLandingMapTileUrl };

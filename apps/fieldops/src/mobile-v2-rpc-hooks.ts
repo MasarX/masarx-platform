@@ -26,6 +26,7 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createSupabaseExecutor } from "@masarx/auth/mobile";
 
 import { getStrings } from "./i18n";
 import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
@@ -34,6 +35,12 @@ import {
   emitMobileV2TraceEvent,
   newMobileV2TraceContext,
 } from "./mobile-v2-trace-context";
+import {
+  canRunMobileSync,
+  resolveMobileSyncOutboxOptions,
+  type MobileSyncPolicy,
+  type MobileSyncTrigger,
+} from "./mobile-sync-policy";
 
 import {
   type MobileV2Pickup,
@@ -109,7 +116,7 @@ import {
 } from "./mobile-v2-incident-types";
 
 /** Any schema: the live client is built with `db.schema` "api" (`createMobileClient`), not the default "public". */
-type MobileV2SupabaseClient = SupabaseClient<any, any, any, any, any>;
+export type MobileV2SupabaseClient = SupabaseClient<any, any, any, any, any>;
 
 export interface MobileV2CashDropEnvelope {
   readonly expectedSar: number;
@@ -415,10 +422,13 @@ export function parseMobileV2ActiveRoleEnvelope(
  * losing connectivity mid-flow (proof submit, hold decision, cash
  * drop, KYC upload, EOD recon, reschedule, reassign) lost their work.
  */
+export type MobileV2OutboxTransport = "rpc" | "edge";
+
 export interface MobileV2OutboxHandle {
   readonly enqueue: (
-    input: { rpc: string; args: Record<string, unknown> },
+    input: { id?: string; rpc: string; args: Record<string, unknown>; transport?: MobileV2OutboxTransport },
   ) => Promise<unknown>;
+  readonly get?: (id: string) => Promise<MobileV2OutboxEntryView | null>;
 }
 
 export interface MobileV2RpcContext {
@@ -445,6 +455,21 @@ export interface MobileV2RpcContext {
    */
   readonly attestRpc?: MobileV2AttestRpc;
   /**
+   * #990: resolves the tenant's mobile_sync_policy through the shared
+   * FieldOps policy reader so automatic reconnect drains and manual sync
+   * follow the same policy contract as the older shell.
+   */
+  readonly readSyncPolicy?: MobileV2ReadSyncPolicy;
+  /**
+   * #991: optional observer invoked after an outbox entry replays and succeeds
+   * so incident receipts persist server-accepted readbacks on both automatic
+   * reconnect drains and manual syncs.
+   */
+  readonly onOutboxEntrySucceeded?: (
+    entry: MobileV2OutboxEntryView,
+    result: unknown,
+  ) => Promise<void>;
+  /**
    * #1030: the device store that keeps the last good lookup lists, so a
    * proof opened offline still offers the handover modes. The native shell
    * wires the app's cache store; preview and gallery omit it.
@@ -462,6 +487,8 @@ export type MobileV2AttestRpc = (
   rpc: string,
   params: Record<string, unknown>,
 ) => Promise<Record<string, unknown>>;
+
+export type MobileV2ReadSyncPolicy = () => Promise<MobileSyncPolicy>;
 
 /** Attests params for V2 calls that use the raw client instead of callRpc. */
 export async function withMobileV2Attestation(
@@ -734,6 +761,7 @@ export function isRetryableRpcError(error: unknown): boolean {
   // workflow/RPC guards without a SQLSTATE in the client-facing message.
   if (
     lc.includes("mobile v2 api rpcs require a supabase client with schema('api') support") ||
+    lc.includes("unsupported outbox transport") ||
     lc.includes("terminal state") ||
     lc.includes("already terminal") ||
     lc.includes("already completed") ||
@@ -741,6 +769,19 @@ export function isRetryableRpcError(error: unknown): boolean {
     lc.includes("route_stop_execute task required")
   ) {
     return false;
+  }
+  // Structured HTTP status from Edge Function or Supabase transport errors
+  // (FunctionsHttpError / FunctionsRelayError normalized by createSupabaseExecutor).
+  const rawStatus = (error as { readonly status?: unknown }).status;
+  const status =
+    typeof rawStatus === "number" && Number.isFinite(rawStatus)
+      ? rawStatus
+      : typeof rawStatus === "string" && /^\d{3}$/.test(rawStatus)
+        ? Number(rawStatus)
+        : null;
+  if (status !== null) {
+    if (status === 429 || (status >= 500 && status < 600)) return true;
+    if (status >= 400 && status < 500) return false;
   }
   // Deterministic Postgres errors (SQLSTATE 42xxx authorization, 22xxx
   // data exception, 23xxx integrity, 28xxx invalid auth, P0xxx
@@ -844,6 +885,7 @@ export async function callRpcOrEnqueue(
 export interface MobileV2OutboxEntryView {
   readonly id: string;
   readonly rpc: string;
+  readonly transport?: MobileV2OutboxTransport;
   readonly args?: Record<string, unknown>;
   readonly status: "queued" | "in_flight" | "succeeded" | "failed" | "dead";
   readonly created_at: string;
@@ -856,8 +898,16 @@ export interface MobileV2OutboxDrainBundle extends MobileV2OutboxHandle {
     executor: (
       rpc: string,
       args: Record<string, unknown>,
+      transport?: MobileV2OutboxTransport,
     ) => Promise<unknown>,
-    options?: { limit?: number; force?: boolean; shouldRetry?: (error: unknown) => boolean },
+    options?: {
+      limit?: number;
+      force?: boolean;
+      shouldRetry?: (error: unknown) => boolean;
+      onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void>;
+      backoff?: { base: number; max: number };
+      maxAttempts?: number;
+    },
   ) => Promise<MobileV2OutboxDrainResult>;
   readonly countPending: () => Promise<number>;
   /**
@@ -876,6 +926,8 @@ export interface MobileV2OutboxDrainResult {
   readonly succeeded: number;
   readonly failed: number;
   readonly dead: number;
+  /** True when the resolved tenant mobile_sync_policy disallowed this drain. */
+  readonly skippedByPolicy?: boolean;
 }
 
 export async function drainMobileV2Outbox(params: {
@@ -885,20 +937,67 @@ export async function drainMobileV2Outbox(params: {
   readonly force?: boolean;
   /** Re-attests each replayed write: challenges are single-use and short-lived, so queued args never carry one. */
   readonly attestRpc?: MobileV2AttestRpc;
+  readonly onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void>;
+  /** #990: what initiated this drain; defaults to "manual" when force=true, else "auto". */
+  readonly trigger?: MobileSyncTrigger;
+  /** #990: pre-resolved tenant mobile_sync_policy (skips calling readSyncPolicy when supplied). */
+  readonly syncPolicy?: MobileSyncPolicy;
+  /** #990: shared policy reader invoked before draining when syncPolicy is omitted. Errors propagate (fail-closed). */
+  readonly readSyncPolicy?: MobileV2ReadSyncPolicy;
 }): Promise<MobileV2OutboxDrainResult> {
-  const { supabase, outbox, limit, force, attestRpc } = params;
+  const { supabase, outbox, limit, force, attestRpc, onSucceeded, syncPolicy, readSyncPolicy } = params;
   if (supabase === null) {
     // No client — drain is impossible. Caller should re-invoke once
     // the client is connected.
     return { attempted: 0, succeeded: 0, failed: 0, dead: 0 };
   }
-  emitMobileV2TraceEvent("rpc.outbox.drain.start", { limit: limit ?? null, force: force === true });
+  const trigger: MobileSyncTrigger = params.trigger ?? (force === true ? "manual" : "auto");
+  let resolvedPolicy: MobileSyncPolicy | undefined = syncPolicy;
+  if (resolvedPolicy === undefined && readSyncPolicy !== undefined) {
+    try {
+      resolvedPolicy = await readSyncPolicy();
+    } catch (error) {
+      emitMobileV2TraceEvent("rpc.outbox.drain.policy_error", {
+        trigger,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
+  }
+  if (resolvedPolicy !== undefined && !canRunMobileSync(resolvedPolicy, trigger)) {
+    emitMobileV2TraceEvent("rpc.outbox.drain.skipped_policy", {
+      trigger,
+      enabled: resolvedPolicy.enabled,
+      autoSyncOnReconnect: resolvedPolicy.autoSyncOnReconnect,
+    });
+    return { attempted: 0, succeeded: 0, failed: 0, dead: 0, skippedByPolicy: true };
+  }
+  const policyOptions =
+    resolvedPolicy !== undefined ? resolveMobileSyncOutboxOptions(resolvedPolicy) : undefined;
+  const effectiveLimit = limit ?? policyOptions?.limit ?? 25;
+  const executeTransport = createSupabaseExecutor(supabase);
+  emitMobileV2TraceEvent("rpc.outbox.drain.start", {
+    limit: limit ?? policyOptions?.limit ?? null,
+    force: force === true,
+    trigger,
+  });
   try {
     const result = await outbox.sync(
-      async (rpc, args) => {
-        return await callRpc({ supabase, schema: "api", name: rpc, params: args, attestRpc });
+      async (rpc, args, transport = "rpc") => {
+        if (transport === "rpc") {
+          return await callRpc({ supabase, schema: "api", name: rpc, params: args, attestRpc });
+        }
+        return await executeTransport(rpc, args, transport);
       },
-      { limit: limit ?? 25, force: force === true, shouldRetry: isRetryableRpcError },
+      {
+        limit: effectiveLimit,
+        force: force === true,
+        shouldRetry: isRetryableRpcError,
+        ...(onSucceeded !== undefined ? { onSucceeded } : {}),
+        ...(policyOptions !== undefined
+          ? { backoff: policyOptions.backoff, maxAttempts: policyOptions.maxAttempts }
+          : {}),
+      },
     );
     emitMobileV2TraceEvent("rpc.outbox.drain.end", {
       attempted: result.attempted,
@@ -929,54 +1028,102 @@ export async function refreshMobileV2QueriesAfterOutboxDrain(params: {
 
 /**
  * React hook that drains the outbox on a low-frequency tick plus
- * whenever the device transitions to online. Mount once at the V2
- * shell root so it survives screen changes. No-op when `outbox` is
- * absent (preview mode) or `supabase` is null (boot phase).
+ * whenever the device transitions to online, honoring the tenant's
+ * mobile_sync_policy (#990). Mount once at the V2 shell root so it
+ * survives screen changes. No-op when `outbox` is absent (preview mode)
+ * or `supabase` is null (boot phase).
  */
 export function useMobileV2OutboxDrainer(params: {
   readonly outbox?: MobileV2OutboxDrainBundle;
   readonly tickMs?: number;
+  readonly onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void>;
+  /** Live device online state (e.g. from expo-network); false->true triggers a reconnect drain. */
+  readonly online?: boolean;
+  /** Optional policy reader override; defaults to MobileV2RpcContext.readSyncPolicy. */
+  readonly readSyncPolicy?: MobileV2ReadSyncPolicy;
 }): void {
   const ctx = useMobileV2Rpc();
   const queryClient = useQueryClient();
   const outbox = params.outbox;
+  const effectiveOnSucceeded = params.onSucceeded ?? ctx.onOutboxEntrySucceeded;
+  const onSucceededRef = React.useRef(effectiveOnSucceeded);
+  onSucceededRef.current = effectiveOnSucceeded;
   const tickMs = params.tickMs ?? 30_000;
+  const readSyncPolicy = params.readSyncPolicy ?? ctx.readSyncPolicy;
+  const onlineRef = React.useRef<boolean | undefined>(params.online);
+  onlineRef.current = params.online;
+  const runRef = React.useRef<((trigger: MobileSyncTrigger) => Promise<void>) | null>(null);
+
   React.useEffect(() => {
-    if (outbox === undefined || ctx.supabase === null) return undefined;
+    if (outbox === undefined || ctx.supabase === null) {
+      runRef.current = null;
+      return undefined;
+    }
     let cancelled = false;
-    const run = async () => {
-      if (cancelled) return;
+    let inFlight = false;
+    const run = async (trigger: MobileSyncTrigger) => {
+      if (cancelled || inFlight) return;
+      if (trigger === "auto" && onlineRef.current === false) return;
+      inFlight = true;
       try {
-        const result = await drainMobileV2Outbox({ supabase: ctx.supabase, outbox, attestRpc: ctx.attestRpc });
+        const result = await drainMobileV2Outbox({
+          supabase: ctx.supabase,
+          outbox,
+          attestRpc: ctx.attestRpc,
+          onSucceeded: onSucceededRef.current,
+          trigger,
+          readSyncPolicy,
+        });
         await refreshMobileV2QueriesAfterOutboxDrain({ queryClient, result });
       } catch {
-        /* drain errors are emitted via trace; no re-throw */
+        /* drain/policy errors are emitted via trace; fail closed with no re-throw */
+      } finally {
+        inFlight = false;
       }
     };
+    runRef.current = run;
     // Initial drain on mount (when there's already a connected client
     // we may have queued entries from a previous offline run).
-    void run();
+    void run("auto");
     const interval = setInterval(() => {
-      void run();
+      void run("auto");
     }, Math.max(5_000, tickMs));
-    // Online event triggers an immediate drain — most browsers/native
+    // Online event triggers an immediate reconnect drain — most browsers/native
     // emit the event before reconnect-dependent React-query refetches.
-    const onlineHandler = () => void run();
-    if (typeof globalThis !== "undefined" && typeof (globalThis as { addEventListener?: unknown }).addEventListener === "function") {
-      (globalThis as unknown as {
-        addEventListener: (e: string, h: () => void) => void;
-      }).addEventListener("online", onlineHandler);
-    }
+    const onlineHandler = () => void run("reconnect");
+    const eventTarget =
+      typeof globalThis !== "undefined" &&
+      typeof (globalThis as { addEventListener?: unknown }).addEventListener === "function"
+        ? (globalThis as unknown as {
+            addEventListener: (e: string, h: () => void) => void;
+            removeEventListener?: (e: string, h: () => void) => void;
+          })
+        : typeof globalThis !== "undefined" &&
+            typeof (globalThis as { window?: { addEventListener?: unknown } }).window?.addEventListener === "function"
+          ? ((globalThis as unknown as {
+              window: {
+                addEventListener: (e: string, h: () => void) => void;
+                removeEventListener?: (e: string, h: () => void) => void;
+              };
+            }).window)
+          : null;
+    eventTarget?.addEventListener("online", onlineHandler);
     return () => {
       cancelled = true;
+      runRef.current = null;
       clearInterval(interval);
-      if (typeof globalThis !== "undefined" && typeof (globalThis as { removeEventListener?: unknown }).removeEventListener === "function") {
-        (globalThis as unknown as {
-          removeEventListener: (e: string, h: () => void) => void;
-        }).removeEventListener("online", onlineHandler);
-      }
+      eventTarget?.removeEventListener?.("online", onlineHandler);
     };
-  }, [outbox, ctx.supabase, ctx.attestRpc, queryClient, tickMs]);
+  }, [outbox, ctx.supabase, ctx.attestRpc, readSyncPolicy, queryClient, tickMs]);
+
+  const prevOnlineRef = React.useRef<boolean | undefined>(params.online);
+  React.useEffect(() => {
+    const wasOnline = prevOnlineRef.current;
+    prevOnlineRef.current = params.online;
+    if (params.online !== true || wasOnline !== false) return;
+    if (runRef.current === null) return;
+    void runRef.current("reconnect");
+  }, [params.online]);
 }
 
 /**
@@ -1131,7 +1278,7 @@ export function useFieldopsTasksRpc(
 export function mapMobileV2TaskToRouteStop(
   task: MobileV2Task,
   index: number,
-  projectEta = createMobileV2RouteEta(),
+  projectEta = createMobileV2RouteEta("en", null),
 ): MobileV2RouteStop {
   const meta = task.meta;
   const seqRaw = meta.sequence_order;
@@ -1859,7 +2006,7 @@ export interface UseFieldopsRouteOptions {
   /** Fallback envelope in preview mode. */
   readonly fallback: MobileV2RouteEnvelope;
   readonly locale?: string;
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly preferredTaskId?: string | null;
   readonly preferredRouteRunId?: string | null;
   readonly query?: Omit<UseQueryOptions<MobileV2RouteEnvelope, Error>, "queryKey" | "queryFn">;
@@ -1874,7 +2021,7 @@ export function fieldopsRouteQuery(
   ctx: Pick<MobileV2RpcContext, "supabase" | "activeRole" | "policyContext">,
   options: Pick<UseFieldopsRouteOptions, "fallback" | "preferredTaskId" | "preferredRouteRunId" | "locale" | "timeZone">,
 ) {
-  const { locale = "en", timeZone = null } = options;
+  const { locale = "en", timeZone } = options;
   return {
     queryKey: [
       "mobile-v2",
@@ -3544,7 +3691,7 @@ export interface UseFieldopsStopDetailOptions {
  * `hazards`, `addressLines`, `parcels`, `proofChecklist`, `timeline`,
  * `etaMinutes`, `distanceKm`, `window` (`window` may be empty). Optional,
  * empty when absent: `customerPhone`, `addressNote`, `parcelsTotalLabel`,
- * `cod`, `paymentCollection` (`stopCount` and `meta` are not read).
+ * `stopCount`, `cod`, `paymentCollection` (`meta` is not read).
  */
 export function parseMobileV2StopDetailEnvelope(raw: unknown): MobileV2StopDetail {
   const r = asRecord(raw);
@@ -3565,17 +3712,42 @@ export function parseMobileV2StopDetailEnvelope(raw: unknown): MobileV2StopDetai
   const distanceKm = num("distanceKm");
   const window = str("window");
   const addressLines = arr<string>("addressLines");
-  const parcels = arr<MobileV2StopDetail["parcels"][number]>("parcels");
+  const rawParcels = arr<unknown>("parcels");
   const proofChecklist = arr<MobileV2StopDetail["proofChecklist"][number]>("proofChecklist");
   const timeline = arr<MobileV2StopDetail["timeline"][number]>("timeline");
   if (
     id === null || id.length === 0 || seq === null || customerInitials === null || customerName === null
     || trackingCode === null || stopTypeRaw === null || stopTypeRaw.length === 0 || hazards === null
     || etaMinutes === null || distanceKm === null || window === null || addressLines === null
-    || parcels === null || proofChecklist === null || timeline === null
+    || rawParcels === null || proofChecklist === null || timeline === null
   ) {
     throw mobileV2MalformedPayload("resolve_fieldops_stop_detail_v1");
   }
+  const parcels = Object.freeze(
+    rawParcels.map((entry): MobileV2StopDetail["parcels"][number] => {
+      const row = asRecord(entry);
+      if (row === null) return entry as MobileV2StopDetail["parcels"][number];
+      const next: Record<string, unknown> = { ...row };
+      if ("state" in row) {
+        const state = asNonEmpty(row.state);
+        if (state !== null) next.state = state;
+        else delete next.state;
+      }
+      if ("reason_code" in row) {
+        next.reason_code = asNonEmpty(row.reason_code);
+      }
+      if ("closed_at" in row) {
+        next.closed_at = asNonEmpty(row.closed_at);
+      }
+      if ("hold_id" in row) {
+        next.hold_id = asNonEmpty(row.hold_id);
+      }
+      if ("hold_status" in row) {
+        next.hold_status = asNonEmpty(row.hold_status);
+      }
+      return Object.freeze(next) as unknown as MobileV2StopDetail["parcels"][number];
+    }),
+  );
   // Stop kinds without their own layout (such as `swap`) render as a
   // delivery, the resolver's own default kind.
   const stopType: MobileV2StopDetail["stopType"] =
@@ -3632,8 +3804,12 @@ export function parseMobileV2StopDetailEnvelope(raw: unknown): MobileV2StopDetai
         })()
       : undefined;
   const closeout = parseMobileV2StopCloseout(r.closeout);
+  const rawStopCount = num("stopCount");
+  const stopCount =
+    rawStopCount !== null && rawStopCount > 0 ? Math.floor(rawStopCount) : undefined;
   return Object.freeze({
     ...(closeout === undefined ? {} : { closeout }),
+    ...(stopCount === undefined ? {} : { stopCount }),
     id,
     seq,
     customerInitials,
@@ -4286,17 +4462,21 @@ export function mobileV2IncidentMatchesWrite(
   typeId: string,
   severity: string,
   statement: string,
+  photoPath?: string | null,
 ): boolean {
   if (latestIncident === null || latestIncident === undefined) return false;
   const incidentId = typeof write.incident_id === "string" ? write.incident_id : null;
   const expectedStatement = statement.trim();
   const latestStatement = latestIncident.statement?.trim() ?? "";
+  const expectedPhotoPath = photoPath === undefined ? undefined : (photoPath?.trim() || null);
+  const latestPhotoPath = latestIncident.photoPath?.trim() || null;
   return (
     latestIncident.decisionLogId === write.decision_log_id &&
     (incidentId === null || latestIncident.incidentId === incidentId) &&
     latestIncident.typeId === typeId &&
     latestIncident.severity === severity &&
-    latestStatement === expectedStatement
+    latestStatement === expectedStatement &&
+    (expectedPhotoPath === undefined || latestPhotoPath === expectedPhotoPath)
   );
 }
 
@@ -4304,7 +4484,8 @@ export function useFieldopsLatestIncidentRpc(
   options: UseFieldopsLatestIncidentOptions = {},
 ): UseQueryResult<MobileV2IncidentReadback | null, Error> {
   const ctx = useMobileV2Rpc();
-  const enabled = options.enabled ?? true;
+  const previewMode = isPreviewMode(ctx.supabase);
+  const enabled = !previewMode && (options.enabled ?? true);
   return useQuery<MobileV2IncidentReadback | null, Error>({
     queryKey: ["mobile-v2", "latest-incident", ctx.activeRole, ctx.policyContext ?? null],
     queryFn: async () => {
@@ -4318,6 +4499,7 @@ export function useFieldopsLatestIncidentRpc(
       return mapFieldopsLatestIncidentEnvelope(raw);
     },
     enabled,
+    staleTime: previewMode ? Infinity : 0,
   });
 }
 

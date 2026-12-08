@@ -10,21 +10,34 @@ import * as React from "react";
 import {
   Pressable,
   ScrollView,
-  Text,
+  Text as NativeText,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
-import { FxCol, FxRow, FxSectionHead } from "./mobile-v2-primitives";
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+  type FieldOpsStrings,
+} from "./i18n";
+import { FxCol, FxLtrText, FxSectionHead } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2SettingsLanguage {
   /** Display label, e.g. "العربية" / "English". */
@@ -52,6 +65,7 @@ export interface MobileV2SettingsAccount {
 
 export interface MobileV2SettingsScreenProps {
   readonly theme: MobileV2Theme;
+  readonly locale?: string;
   readonly language: MobileV2SettingsLanguage;
   readonly notifications: MobileV2SettingsNotificationPrefs;
   readonly shift: MobileV2SettingsShiftStatus;
@@ -73,8 +87,35 @@ interface SettingsRowProps {
   readonly icon: MobileV2IconName;
   readonly label: string;
   readonly sub?: string;
+  readonly subLtr?: boolean;
+  readonly writingDirection: "ltr" | "rtl";
   readonly onPress?: () => void;
   readonly accessibilityLabel: string;
+}
+
+function formatBreakDurationSub(
+  minutes: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["settingsScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, minutes);
+  const template =
+    category === "zero"
+      ? copy.takeBreakSubZero
+      : category === "one"
+        ? copy.takeBreakSubOne
+        : category === "two"
+          ? copy.takeBreakSubTwo
+          : category === "few"
+            ? copy.takeBreakSubFew
+            : category === "many"
+              ? copy.takeBreakSubMany
+              : copy.takeBreakSubOther;
+  return formatFieldOpsTemplate(
+    template,
+    { minutes: formatMobileV2Number(minutes, displayLocale) },
+    displayLocale,
+  );
 }
 
 // Design ScrSettings (flow-extras.jsx:845-851) renders every row with the
@@ -82,8 +123,9 @@ interface SettingsRowProps {
 // Settings screen has no destructive-styled row (the red Sign out treatment
 // is exclusive to the side-menu/drawer surface).
 function SettingsRow(props: SettingsRowProps): React.ReactElement {
-  const { theme: t } = props;
+  const { theme: t, writingDirection } = props;
   const labelColor = t.ink;
+  const textAlign = writingDirection === "rtl" ? "right" : "left";
   return (
     <Pressable
       onPress={props.onPress}
@@ -117,31 +159,43 @@ function SettingsRow(props: SettingsRowProps): React.ReactElement {
             fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
             color: labelColor,
             fontFamily: MOBILE_V2_FONT_SANS,
+            writingDirection,
+            textAlign,
           }}
           numberOfLines={1}
         >
           {props.label}
         </Text>
         {props.sub !== undefined ? (
-          // Pin the sub-line LTR so an embedded currency glyph (e.g. the
-          // Cash drop row's "0 ﷼ collected today") cannot resolve the run
-          // RTL and render the rial sign ﷼ (U+FDFC) symbol-first. Every
-          // settings sub-line is short LTR content, so this is safe.
-          // react-native-web forwards `dir` to the DOM node; RN's
-          // TextProps omits it.
-          <Text
-            // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-            dir="ltr"
-            style={{
-              fontSize: 11,
-              color: t.muted,
-              fontFamily: MOBILE_V2_FONT_SANS,
-              textAlign: "left",
-            }}
-            numberOfLines={1}
-          >
-            {props.sub}
-          </Text>
+          props.subLtr === true ? (
+            // Pin pure LTR identifiers and LTR language labels so RTL containers
+            // never reverse hyphenated codes (e.g. "DRV-2041") while keeping
+            // start alignment with the row label above.
+            <FxLtrText
+              style={{
+                fontSize: 11,
+                color: t.muted,
+                fontFamily: MOBILE_V2_FONT_SANS,
+                textAlign,
+              }}
+              numberOfLines={1}
+            >
+              {props.sub}
+            </FxLtrText>
+          ) : (
+            <Text
+              style={{
+                fontSize: 11,
+                color: t.muted,
+                fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
+                textAlign,
+              }}
+              numberOfLines={1}
+            >
+              {props.sub}
+            </Text>
+          )
         ) : null}
       </FxCol>
       <FxIcon name="chevron-right" size={16} color={t.muted} />
@@ -174,6 +228,23 @@ export function MobileV2SettingsScreen(
   props: MobileV2SettingsScreenProps,
 ): React.ReactElement {
   const { theme, language, notifications, shift, account } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).settingsScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const notificationsRatio = `${formatMobileV2Number(notifications.onCount, displayLocale)}/${formatMobileV2Number(notifications.totalCount, displayLocale)}`;
+  const notificationsSub = formatFieldOpsTemplate(
+    copy.notificationsSub,
+    { ratio: notificationsRatio },
+    displayLocale,
+  );
+  const takeBreakSub = formatBreakDurationSub(shift.breakDurationMin, displayLocale, copy);
+  const cashDropSub = formatFieldOpsTemplate(
+    copy.cashDropSub,
+    { amount: shift.cashCollectedDisplay },
+    displayLocale,
+  );
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -195,7 +266,7 @@ export function MobileV2SettingsScreen(
             Permissions / Notifications. Units + Appearance are exposed
             through dedicated screens (display prefs) rather than as
             top-level settings rows. */}
-        <FxSectionHead theme={theme} label="App" style={SECTION_HEAD_INSET} />
+        <FxSectionHead theme={theme} label={copy.sectionApp} style={SECTION_HEAD_INSET} />
         <RowGroup theme={theme}>
           <SettingsRow
             theme={theme}
@@ -206,18 +277,21 @@ export function MobileV2SettingsScreen(
             // and a `lang` icon there. The `s-settings` route in the gallery
             // renders ScrSettings, so we follow that SSOT here.
             icon="globe"
-            label="Language"
+            label={copy.languageLabel}
             sub={language.label}
+            subLtr={language.direction === "ltr"}
+            writingDirection={writingDirection}
             onPress={props.onOpenLanguage}
-            accessibilityLabel="Change language"
+            accessibilityLabel={copy.languageA11y}
           />
           <SettingsRow
             theme={theme}
             icon="shield"
-            label="Permissions"
-            sub="Camera · Location · Notifications"
+            label={copy.permissionsLabel}
+            sub={copy.permissionsSub}
+            writingDirection={writingDirection}
             onPress={props.onOpenPermissions}
-            accessibilityLabel="Review permissions"
+            accessibilityLabel={copy.permissionsA11y}
           />
           <SettingsRow
             theme={theme}
@@ -226,15 +300,16 @@ export function MobileV2SettingsScreen(
             // Catalog entry added 2026-05-13 in
             // `mobile-v2-icon-specs.ts`.
             icon="bell"
-            label="Notifications"
-            sub={`${notifications.onCount}/${notifications.totalCount} on`}
+            label={copy.notificationsLabel}
+            sub={notificationsSub}
+            writingDirection={writingDirection}
             onPress={props.onOpenNotifications}
-            accessibilityLabel="Notification preferences"
+            accessibilityLabel={copy.notificationsA11y}
           />
         </RowGroup>
 
         {/* Shift */}
-        <FxSectionHead theme={theme} label="Shift" style={SECTION_HEAD_INSET} />
+        <FxSectionHead theme={theme} label={copy.sectionShift} style={SECTION_HEAD_INSET} />
         <RowGroup theme={theme}>
           <SettingsRow
             theme={theme}
@@ -243,59 +318,66 @@ export function MobileV2SettingsScreen(
             // primary CTA is also `pause`). The canvas renders the pause
             // glyph as a circle at this small size; we follow SSOT.
             icon="pause"
-            label="Take a break"
-            sub={`${shift.breakDurationMin}-min mandatory`}
+            label={copy.takeBreakLabel}
+            sub={takeBreakSub}
+            writingDirection={writingDirection}
             onPress={props.onOpenBreak}
-            accessibilityLabel="Start a break"
+            accessibilityLabel={copy.takeBreakA11y}
           />
           <SettingsRow
             theme={theme}
             icon="cash"
-            label="Cash drop"
-            sub={`${shift.cashCollectedDisplay} collected today`}
+            label={copy.cashDropLabel}
+            sub={cashDropSub}
+            writingDirection={writingDirection}
             onPress={props.onOpenCashDrop}
-            accessibilityLabel="Hand over cash"
+            accessibilityLabel={copy.cashDropA11y}
           />
           <SettingsRow
             theme={theme}
             icon="alert"
-            label="Report incident"
-            sub="Collision, theft, breakdown"
+            label={copy.reportIncidentLabel}
+            sub={copy.reportIncidentSub}
+            writingDirection={writingDirection}
             onPress={props.onOpenIncident}
-            accessibilityLabel="Report incident"
+            accessibilityLabel={copy.reportIncidentA11y}
           />
         </RowGroup>
 
         {/* Help */}
-        <FxSectionHead theme={theme} label="Help" style={SECTION_HEAD_INSET} />
+        <FxSectionHead theme={theme} label={copy.sectionHelp} style={SECTION_HEAD_INSET} />
         <RowGroup theme={theme}>
           <SettingsRow
             theme={theme}
             icon="message"
-            label="Dispatch chat"
-            sub={account.dispatchOnline ? "Online · usually replies in 1 min" : "Offline · queues messages"}
+            label={copy.dispatchChatLabel}
+            sub={account.dispatchOnline ? copy.dispatchOnlineSub : copy.dispatchOfflineSub}
+            writingDirection={writingDirection}
             onPress={props.onOpenSupport}
-            accessibilityLabel="Open dispatch chat"
+            accessibilityLabel={copy.dispatchChatA11y}
           />
           <SettingsRow
             theme={theme}
             icon="doc"
-            label="Help articles"
-            sub="POD · COD · escalation policies"
+            label={copy.helpArticlesLabel}
+            sub={copy.helpArticlesSub}
+            writingDirection={writingDirection}
             onPress={props.onOpenHelp}
-            accessibilityLabel="Open help articles"
+            accessibilityLabel={copy.helpArticlesA11y}
           />
           <SettingsRow
             theme={theme}
             icon="logout"
-            label="Sign out"
+            label={copy.signOutLabel}
             sub={account.employeeId}
+            subLtr
+            writingDirection={writingDirection}
             onPress={props.onSignOut}
             // Design ScrSettings (flow-extras.jsx:871) renders Sign out with
             // the plain `row()` helper — default ink, no danger tint. The red
             // logout treatment lives only in the separate side-menu/drawer
             // surface (app-shell.jsx:277), not in standalone Settings.
-            accessibilityLabel="Sign out"
+            accessibilityLabel={copy.signOutA11y}
           />
         </RowGroup>
       </ScrollView>

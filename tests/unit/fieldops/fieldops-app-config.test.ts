@@ -38,6 +38,7 @@ describe("fieldops app config", () => {
     delete process.env.NEXT_PUBLIC_APP_BASE_PATH;
     delete process.env.NEXT_PUBLIC_SUPABASE_FUNCTIONS_URL;
     delete process.env.FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL;
+    delete process.env.EXPO_PUBLIC_FIELDOPS_IOS_A11Y_HARNESS;
     delete process.env.NEXT_PUBLIC_FIELDOPS_DRIVER_SIGNUP_ENDPOINT;
     delete process.env.NEXT_PUBLIC_FIELDOPS_DRIVER_STATUS_ENDPOINT;
     delete process.env.NEXT_PUBLIC_FIELDOPS_DRIVER_SIGNUP_ORIGIN;
@@ -541,5 +542,73 @@ describe("fieldops app config", () => {
     } as any);
 
     expect(output.android?.usesCleartextTraffic).toBeUndefined();
+  });
+
+  test("rejects the iOS accessibility harness env flag during FIELDOPS_BUILD_PROFILE builds (#1277)", async () => {
+    process.env.FIELDOPS_BUILD_PROFILE = "production";
+    process.env.EXPO_PUBLIC_FIELDOPS_IOS_A11Y_HARNESS = "1";
+    process.env.NEXT_PUBLIC_IOS_BUNDLE_IDENTIFIER_FIELDOPS = "com.masarx.fieldops";
+    process.env.NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS = "com.masarx.fieldops";
+    process.env.NEXT_PUBLIC_EAS_PROJECT_ID_FIELDOPS = "7f2e4d62-0a46-40ac-8f74-c98c3e8630f7";
+
+    const buildConfig = await loadBuildConfig();
+
+    expect(() =>
+      buildConfig({
+        config: {
+          name: "Fieldops",
+          slug: "fieldops",
+          version: "1.0.0",
+          plugins: [],
+          android: {},
+          ios: {},
+          extra: {},
+        },
+      } as any)
+    ).toThrow("EXPO_PUBLIC_FIELDOPS_IOS_A11Y_HARNESS is local/CI-simulator-only");
+  });
+
+  test("rejects the iOS accessibility harness env flag during EAS_BUILD builds (#1277)", async () => {
+    process.env.EAS_BUILD = "true";
+    process.env.EXPO_PUBLIC_FIELDOPS_IOS_A11Y_HARNESS = "1";
+    process.env.NEXT_PUBLIC_IOS_BUNDLE_IDENTIFIER_FIELDOPS = "com.masarx.fieldops";
+    process.env.NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS = "com.masarx.fieldops";
+    process.env.NEXT_PUBLIC_EAS_PROJECT_ID_FIELDOPS = "7f2e4d62-0a46-40ac-8f74-c98c3e8630f7";
+
+    const buildConfig = await loadBuildConfig();
+
+    expect(() =>
+      buildConfig({
+        config: {
+          name: "Fieldops",
+          slug: "fieldops",
+          version: "1.0.0",
+          plugins: [],
+          android: {},
+          ios: {},
+          extra: {},
+        },
+      } as any)
+    ).toThrow("EXPO_PUBLIC_FIELDOPS_IOS_A11Y_HARNESS is local/CI-simulator-only");
+  });
+
+  test("allows the iOS accessibility harness env flag only for local/CI simulator prebuilds (#1277)", async () => {
+    process.env.EXPO_PUBLIC_FIELDOPS_IOS_A11Y_HARNESS = "1";
+    process.env.NEXT_PUBLIC_IOS_BUNDLE_IDENTIFIER_FIELDOPS = "com.masarx.fieldops.ci";
+
+    const buildConfig = await loadBuildConfig();
+    const output = buildConfig({
+      config: {
+        name: "Fieldops",
+        slug: "fieldops",
+        version: "1.0.0",
+        plugins: [],
+        android: {},
+        ios: {},
+        extra: {},
+      },
+    } as any);
+
+    expect(output.ios?.bundleIdentifier).toBe("com.masarx.fieldops.ci");
   });
 });

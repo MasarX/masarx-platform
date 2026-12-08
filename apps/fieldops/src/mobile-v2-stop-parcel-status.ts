@@ -1,7 +1,14 @@
+import type { FieldOpsStrings } from "./i18n";
+import {
+  MOBILE_V2_DAMAGE_HOLD_DEFAULT_CATEGORIES,
+  damageSeverityLabel,
+} from "./mobile-v2-damage-hold-policy";
+import type { MobileV2DamageSeverity } from "./mobile-v2-sheet-damage-hold";
 import type {
   MobileV2StopParcel,
   MobileV2StopProofCheckpoint,
 } from "./mobile-v2-stop-screen";
+import type { MobileV2StopCloseoutState } from "./mobile-v2-tasks-types";
 
 export function mobileV2StopProofIsDone(
   proofChecklist: ReadonlyArray<MobileV2StopProofCheckpoint>,
@@ -65,9 +72,112 @@ export function resolveMobileV2StopParcelChoice(
   return selected === undefined ? { kind: "pick" } : { kind: "parcel", parcel: selected };
 }
 
+export type MobileV2StopParcelDisplayStatus =
+  | MobileV2StopParcel["status"]
+  | "held";
+
+export type MobileV2StopParcelDisplayState =
+  | "pending"
+  | "scanned"
+  | "missing"
+  | "damaged"
+  | "delivered"
+  | "failed"
+  | "held"
+  | "returned"
+  | "skipped"
+  | "cancelled";
+
+const KNOWN_PARCEL_DISPLAY_STATES: ReadonlySet<string> = new Set([
+  "pending",
+  "scanned",
+  "missing",
+  "damaged",
+  "delivered",
+  "failed",
+  "held",
+  "returned",
+  "skipped",
+  "cancelled",
+]);
+
+/**
+ * Resolve the parcel's visible status from the server read-back contract.
+ * An open hold (`state === "held"`) takes precedence over the legacy box
+ * status with no client-side inference.
+ */
+export function resolveMobileV2StopParcelDisplayStatus(
+  parcel: MobileV2StopParcel,
+  proofChecklist: ReadonlyArray<MobileV2StopProofCheckpoint>,
+  allParcels: ReadonlyArray<MobileV2StopParcel> = Object.freeze([parcel]),
+): MobileV2StopParcelDisplayStatus {
+  const rawState = typeof parcel.state === "string" ? parcel.state.trim().toLowerCase() : "";
+  if (rawState === "held") return "held";
+  return resolveMobileV2StopParcelStatus(parcel, proofChecklist, allParcels);
+}
+
+export function resolveMobileV2StopParcelDisplayState(
+  parcel: MobileV2StopParcel,
+  proofChecklist: ReadonlyArray<MobileV2StopProofCheckpoint>,
+  allParcels: ReadonlyArray<MobileV2StopParcel>,
+  closeoutState: MobileV2StopCloseoutState,
+): MobileV2StopParcelDisplayState {
+  const rawState = typeof parcel.state === "string" ? parcel.state.trim().toLowerCase() : "";
+  if (rawState !== "" && KNOWN_PARCEL_DISPLAY_STATES.has(rawState)) {
+    if (rawState === "pending" && closeoutState === "open") {
+      return resolveMobileV2StopParcelStatus(parcel, proofChecklist, allParcels);
+    }
+    return rawState as MobileV2StopParcelDisplayState;
+  }
+  const baseStatus = resolveMobileV2StopParcelStatus(parcel, proofChecklist, allParcels);
+  if (closeoutState === "open" || baseStatus !== "pending") {
+    return baseStatus;
+  }
+  if (
+    closeoutState === "delivered"
+    || closeoutState === "failed"
+    || closeoutState === "held"
+    || closeoutState === "returned"
+    || closeoutState === "skipped"
+    || closeoutState === "cancelled"
+  ) {
+    return closeoutState;
+  }
+  return "pending";
+}
+
+/**
+ * Resolve the localized hold reason for a held parcel strictly from the
+ * server-returned `reason_code` and damage-hold severity policy/catalog.
+ * Returns `null` when the parcel is not held or the code is absent/unmapped,
+ * so raw server codes never leak and non-held parcels never infer a reason.
+ */
+export function resolveMobileV2StopParcelHoldReasonLabel(
+  parcel: MobileV2StopParcel,
+  strings: FieldOpsStrings,
+  damageSeverities?: ReadonlyArray<MobileV2DamageSeverity>,
+): string | null {
+  const rawState = typeof parcel.state === "string" ? parcel.state.trim().toLowerCase() : "";
+  if (rawState !== "held") return null;
+  const code = typeof parcel.reason_code === "string" ? parcel.reason_code.trim().toLowerCase() : "";
+  if (code === "") return null;
+  const policyMatch = damageSeverities?.find((entry) => entry.id.trim().toLowerCase() === code);
+  if (policyMatch !== undefined) {
+    return damageSeverityLabel(policyMatch, strings);
+  }
+  const defaultMatch = MOBILE_V2_DAMAGE_HOLD_DEFAULT_CATEGORIES.find((entry) => entry.id === code);
+  if (defaultMatch !== undefined) {
+    return damageSeverityLabel(defaultMatch, strings);
+  }
+  if (Object.hasOwn(strings.damageHold.severity, code)) {
+    return strings.damageHold.severity[code as keyof typeof strings.damageHold.severity];
+  }
+  return null;
+}
+
 export function countMobileV2ResolvedScannedParcels(
   parcels: ReadonlyArray<MobileV2StopParcel>,
   proofChecklist: ReadonlyArray<MobileV2StopProofCheckpoint>,
 ): number {
-  return parcels.filter((parcel) => resolveMobileV2StopParcelStatus(parcel, proofChecklist, parcels) === "scanned").length;
+  return parcels.filter((parcel) => resolveMobileV2StopParcelDisplayStatus(parcel, proofChecklist, parcels) === "scanned").length;
 }

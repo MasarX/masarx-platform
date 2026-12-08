@@ -80,11 +80,26 @@ async function openHistory(copy: Copy, user: ReturnType<typeof userEvent.setup>)
 }
 
 async function openComposer(copy: Copy, user: ReturnType<typeof userEvent.setup>) {
-  const [{ LabelsModule }, { ErrorBoundary }, renderWithProviders] = await Promise.all([
+  const [{ LabelsModule }, { ErrorBoundary }, dataSource, renderWithProviders] = await Promise.all([
     import('../platform/labels'),
     import('@/components/ErrorBoundary'),
+    import('@/lib/data-source'),
     setupLocale(copy.locale),
   ]);
+  vi.spyOn(dataSource, 'label_designer_get_field_catalog').mockResolvedValue({
+    ok: true,
+    value: {
+      version: 1,
+      fields: [{
+        key: 'tracking_number',
+        value_path: 'tracking_number',
+        label_en: 'Tracking Number',
+        label_ar: 'رقم التتبع',
+        group: 'Shipment',
+        data_type: 'string',
+      }],
+    },
+  });
   const tenantId = 'org-label-composer-fixture';
   renderWithProviders(<ErrorBoundary><LabelsModule /></ErrorBoundary>, {
     locale: copy.locale,

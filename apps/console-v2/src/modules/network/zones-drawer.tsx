@@ -565,7 +565,7 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
             fontSize: '11px',
             margin: 0,
             padding: '6px 8px',
-            background: 'var(--surface-2, rgba(0,0,0,0.04))',
+            background: 'var(--paper-2)',
             borderRadius: '4px',
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-all',

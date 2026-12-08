@@ -24,7 +24,7 @@ test('cache prune runs after analysis on every main push and on the schedule', (
   expect(on.push.branches).toEqual(['main']);
   expect(jobs['cache-maintenance'].needs).toBe('analyze');
   expect(jobs['cache-maintenance'].if).toBe(
-    "always() && (github.event_name == 'schedule' || github.event_name == 'push')",
+    "always() && github.workflow == 'CodeQL' && (github.event_name == 'schedule' || github.event_name == 'push')",
   );
   expect(jobs['cache-maintenance'].steps.find(step => step.uses?.startsWith('actions/checkout@')).with)
     .toEqual({ ref: 'refs/heads/main', 'persist-credentials': false });

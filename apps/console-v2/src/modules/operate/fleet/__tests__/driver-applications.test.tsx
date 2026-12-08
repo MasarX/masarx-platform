@@ -30,7 +30,7 @@
 // Pattern mirrors `__tests__/drivers.test.tsx` so the suite stays consistent.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders, type RenderWithProvidersOptions } from '@/test/render';
 import { DriverApplicationsModule } from '../driver-applications';
@@ -1112,5 +1112,79 @@ describe('DriverApplicationsModule (CLAIM-FLEET-DRIVER-APPLICATIONS · D2 close-
     expect(typeof r0.is_rejected).toBe('boolean');
     expect(typeof r0.is_terminal).toBe('boolean');
     expect(typeof r0.sla_breach).toBe('boolean');
+  });
+
+  it('stays in loading without flashing threshold error while driver_kpi_thresholds is pending (#2076)', async () => {
+    const originalResolve = api.resolveSettings;
+    const originalList = ds.ui_list_resource_v1;
+    let releaseSettings!: () => void;
+    const settingsGate = new Promise<void>((resolve) => {
+      releaseSettings = resolve;
+    });
+    let applicationsSettled = false;
+
+    vi.spyOn(ds, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+      const res = await originalList(resource, opts);
+      if (resource === 'driver_application_directory') {
+        applicationsSettled = true;
+      }
+      return res;
+    });
+    vi.spyOn(api, 'resolveSettings').mockImplementation(async (category, scope) => {
+      if (category === 'driver_kpi_thresholds') {
+        await settingsGate;
+      }
+      return originalResolve(category, scope);
+    });
+
+    try {
+      const { queryClient } = renderWithProviders(<DriverApplicationsModule />, {
+        identity: platformIdentity(),
+      });
+
+      // Wait for applicationsQ to settle and commit while driver_kpi_thresholds is still pending.
+      await waitFor(() => {
+        expect(applicationsSettled).toBe(true);
+        expect(queryClient.isFetching({ queryKey: ['list', 'driver_application_directory'] })).toBe(0);
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      // Must stay in loading and never flash the missing-threshold error.
+      expect(document.querySelector('.state--loading')).not.toBeNull();
+      expect(document.querySelector('.state--error')).toBeNull();
+      expect(screen.queryByText(/Driver application thresholds are not configured/i)).toBeNull();
+
+      // Release settings and verify the full surface + seam pills render.
+      releaseSettings();
+      await waitFor(() => {
+        expect(document.querySelector('.state--loading')).toBeNull();
+        expect(document.body.textContent?.includes('Driver application queue')).toBe(true);
+        expect(document.body.textContent?.includes('Review decision workflow')).toBe(true);
+      });
+    } finally {
+      releaseSettings();
+    }
+  });
+
+  it('still shows the loud threshold error when driver_kpi_thresholds resolves without required keys (#2076)', async () => {
+    const originalResolve = api.resolveSettings;
+    vi.spyOn(api, 'resolveSettings').mockImplementation(async (category, scope) => {
+      const res = await originalResolve(category, scope);
+      if (category === 'driver_kpi_thresholds') {
+        return { ...res, value: {} };
+      }
+      return res;
+    });
+
+    renderWithProviders(<DriverApplicationsModule />, {
+      identity: platformIdentity(),
+    });
+
+    expect(
+      await screen.findByText(/Driver application thresholds are not configured/i),
+    ).toBeInTheDocument();
+    expect(document.querySelector('.state--error')).not.toBeNull();
   });
 });

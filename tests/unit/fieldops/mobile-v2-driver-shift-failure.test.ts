@@ -72,7 +72,8 @@ beforeAll(() => {
     SafeAreaProvider: ({ children }: React.PropsWithChildren) => children,
   }));
   jest.doMock("../../../apps/fieldops/src/mobile-background-location", () => ({
-    stopBackgroundLocationTracking: jest.fn(),
+    stopBackgroundLocationTracking: jest.fn().mockResolvedValue(undefined),
+    syncBackgroundLocationTracking: jest.fn().mockResolvedValue({ running: false, reason: "disabled_by_policy_or_device" }),
   }));
   jest.doMock("../../../apps/fieldops/src/mobile-crash-reporting", () => ({
     setMobileCrashReportingUser: jest.fn(),
@@ -112,6 +113,7 @@ function moreTexts(locale: string, driverShift: MobileV2DriverShiftPanel): strin
   const tree = MobileV2MoreScreen({
     theme: MOBILE_V2_THEMES.hivis,
     locale,
+    timeZone: null,
     activeThemeKey: "hivis",
     availableThemeKeys: ["hivis"],
     onSelectTheme: () => undefined,
@@ -139,6 +141,7 @@ function renderShell(apiRpc: jest.Mock): ReturnType<typeof render> {
   const rpc = jest.fn(async (name: string) =>
     name === "resolve_mobile_attestation_policy" ? { data: [], error: null } : { data: null, error: null });
   return render(React.createElement(MobileV2NativeShell, {
+    timeZone: null,
     supabase: { rpc, schema: () => ({ rpc: apiRpc }) } as unknown as React.ComponentProps<typeof MobileV2NativeShell>["supabase"],
     localStores: {
       outboxStore: { clear: jest.fn() },

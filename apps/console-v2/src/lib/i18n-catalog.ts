@@ -2,7 +2,7 @@ export type Locale = 'en' | 'ar';
 export type Translate = (path: string, fallback?: string) => string;
 type Catalog = Record<string, unknown>;
 
-/** The Arabic half of an area catalog must have exactly the English keys. */
+/** The Arabic half of a catalog must have exactly the English keys. */
 export type CatalogShape<T> = { [K in keyof T]: T[K] extends string ? string : CatalogShape<T[K]> };
 
 const areas = {
@@ -10,10 +10,8 @@ const areas = {
   ar: import.meta.glob<Catalog>('./seed-raw/i18n/areas/ar/*.ts', { import: 'default' }),
 };
 const bases = {
-  // @ts-expect-error JS catalogs without types
-  en: () => import('./seed-raw/i18n/en.js').then((module) => module.en as Catalog),
-  // @ts-expect-error JS catalogs without types
-  ar: () => import('./seed-raw/i18n/ar.js').then((module) => module.ar as Catalog),
+  en: () => import('./seed-raw/i18n/en').then((module) => module.en as Catalog),
+  ar: () => import('./seed-raw/i18n/ar').then((module) => module.ar as Catalog),
 };
 const catalogs: Partial<Record<Locale, Catalog>> = {};
 const catalogPromises: Partial<Record<Locale, Promise<Catalog>>> = {};

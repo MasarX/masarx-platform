@@ -36,7 +36,13 @@ describe('modules/auth/LoginModule', () => {
     Object.defineProperty(window, 'location', {
       configurable: true,
       writable: true,
-      value: { ...origLocation, assign: assignFn, href: origLocation.href },
+      value: {
+        ...origLocation,
+        assign: assignFn,
+        href: origLocation.href,
+        origin: origLocation.origin,
+        search: origLocation.search,
+      },
     });
   });
 
@@ -129,5 +135,71 @@ describe('modules/auth/LoginModule', () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /open demo console/i })).toBeNull();
     expect(assignFn).not.toHaveBeenCalled();
+  });
+
+  it('falls back to a verified same-origin location.assign when history.replaceState throws', async () => {
+    localStorage.setItem(CONSOLE_AUTH_REDIRECT_STORAGE_KEY, '/operate/shipments?status=open#panel');
+    const user = userEvent.setup();
+    const refreshSession = vi.fn(async () => {});
+    const replaceStateSpy = vi.spyOn(window.history, 'replaceState').mockImplementationOnce(() => {
+      throw new Error('history blocked');
+    });
+
+    try {
+      renderWithProviders(<LoginModule />, {
+        identity: {
+          authStatus: 'unauthenticated',
+          capabilities: [],
+          refreshSession,
+        },
+      });
+
+      await user.type(screen.getByLabelText(/email/i), 'ops@example.com');
+      await user.type(screen.getByLabelText(/password/i), 'secret');
+      await user.click(screen.getByRole('button', { name: /^sign in$/i }));
+
+      await waitFor(() =>
+        expect(assignFn).toHaveBeenCalledWith(`${origLocation.origin}/operate/shipments?status=open#panel`),
+      );
+    } finally {
+      replaceStateSpy.mockRestore();
+    }
+  });
+
+  it('rejects untrusted redirect_to query values on the location.assign fallback', async () => {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      writable: true,
+      value: {
+        ...origLocation,
+        assign: assignFn,
+        href: `${origLocation.origin}/login?redirect_to=%2F%5Cevil.example`,
+        origin: origLocation.origin,
+        search: '?redirect_to=%2F%5Cevil.example',
+      },
+    });
+    const user = userEvent.setup();
+    const refreshSession = vi.fn(async () => {});
+    const replaceStateSpy = vi.spyOn(window.history, 'replaceState').mockImplementationOnce(() => {
+      throw new Error('history blocked');
+    });
+
+    try {
+      renderWithProviders(<LoginModule />, {
+        identity: {
+          authStatus: 'unauthenticated',
+          capabilities: [],
+          refreshSession,
+        },
+      });
+
+      await user.type(screen.getByLabelText(/email/i), 'ops@example.com');
+      await user.type(screen.getByLabelText(/password/i), 'secret');
+      await user.click(screen.getByRole('button', { name: /^sign in$/i }));
+
+      await waitFor(() => expect(assignFn).toHaveBeenCalledWith(`${origLocation.origin}/`));
+    } finally {
+      replaceStateSpy.mockRestore();
+    }
   });
 });

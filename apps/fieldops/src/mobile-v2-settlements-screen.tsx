@@ -5,17 +5,31 @@ import * as React from "react";
 import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { getStrings, resolveLocaleCode } from "./i18n";
+import {
+  formatFieldOpsDateTime,
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+  type FieldOpsStrings,
+} from "./i18n";
 import { formatSettlementState } from "./mobile-shell-surface-helpers";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import {
+  formatMobileV2CurrencyCompact,
+  formatMobileV2Number,
+  shortFieldOpsId,
+} from "./mobile-v2-ops-helpers";
 import {
   FxButton,
   FxCard,
   FxCol,
+  FxLtrText,
   FxRow,
   FxSectionHead,
   FxStatusDot,
 } from "./mobile-v2-primitives";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -83,6 +97,7 @@ export interface MobileV2SettlementsScreenProps {
   readonly theme: MobileV2Theme;
   readonly data: MobileV2SettlementLedgerEnvelope;
   readonly locale?: string;
+  readonly timeZone?: string | null;
   readonly refreshing?: boolean;
   readonly onRefresh?: () => void;
   readonly style?: StyleProp<ViewStyle>;
@@ -98,21 +113,75 @@ function statusKind(status: string): "done" | "current" | "pending" | "failed" |
   return "pending";
 }
 
-function formatUpdatedAt(value: string | null): string {
-  if (value === null || value.trim().length === 0) return "Update pending";
+function formatUpdatedAt(
+  value: string | null,
+  displayLocale: string,
+  timeZone: string | null,
+  pendingLabel: string,
+): string {
+  if (value === null || value.trim().length === 0) return pendingLabel;
   const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return "Update pending";
-  return parsed.toLocaleString([], {
-    month: "short",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
+  if (Number.isNaN(parsed.getTime())) return pendingLabel;
+  return formatFieldOpsDateTime(value, displayLocale, timeZone);
+}
+
+function formatSettlementAmount(
+  value: number,
+  currency: string,
+  locale?: string,
+  signed = false,
+): string {
+  return formatMobileV2CurrencyCompact(value, currency, {
+    locale,
+    signDisplay: signed ? "exceptZero" : undefined,
   });
 }
 
-function formatVariance(value: number, currency: string): string {
-  const sign = value > 0 ? "+" : "";
-  return `${sign}${formatMobileV2CurrencyCompact(value, currency)}`;
+function formatStatusBatches(
+  count: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["settlements"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? copy.statusBatchesZero
+      : category === "one"
+        ? copy.statusBatchesOne
+        : category === "two"
+          ? copy.statusBatchesTwo
+          : category === "few"
+            ? copy.statusBatchesFew
+            : category === "many"
+              ? copy.statusBatchesMany
+              : copy.statusBatchesOther;
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
+}
+
+function formatSettlementKind(
+  kind: string,
+  copy: FieldOpsStrings["settlements"],
+): string {
+  const normalized = kind.trim().toLowerCase();
+  if (Object.hasOwn(copy.kinds, normalized)) {
+    return copy.kinds[normalized as keyof FieldOpsStrings["settlements"]["kinds"]];
+  }
+  return kind;
+}
+
+function formatSettlementScopeType(
+  scopeType: string,
+  copy: FieldOpsStrings["settlements"],
+): string {
+  const normalized = scopeType.trim().toLowerCase();
+  if (Object.hasOwn(copy.scopeTypes, normalized)) {
+    return copy.scopeTypes[normalized as keyof FieldOpsStrings["settlements"]["scopeTypes"]];
+  }
+  return scopeType;
 }
 
 export function MobileV2SettlementsScreen(
@@ -120,7 +189,12 @@ export function MobileV2SettlementsScreen(
 ): React.ReactElement {
   const { theme, data } = props;
   const currency = data.summary.currency;
-  const copy = getStrings(resolveLocaleCode(props.locale)).settlements;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).settlements;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const timeZone = props.timeZone ?? null;
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -149,11 +223,12 @@ export function MobileV2SettlementsScreen(
                   letterSpacing: 0.6,
                   textTransform: "uppercase",
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                Expected
+                {copy.expectedLabel}
               </Text>
-              <Text
+              <FxLtrText
                 style={{
                   color: theme.onChrome,
                   fontSize: 24,
@@ -161,8 +236,8 @@ export function MobileV2SettlementsScreen(
                   fontFamily: MOBILE_V2_FONT_MONO,
                 }}
               >
-                {formatMobileV2CurrencyCompact(data.summary.expectedAmount, currency)}
-              </Text>
+                {formatSettlementAmount(data.summary.expectedAmount, currency, displayLocale)}
+              </FxLtrText>
             </FxCol>
             <FxCol gap={MOBILE_V2_SPACING.xs}>
               <Text
@@ -174,11 +249,12 @@ export function MobileV2SettlementsScreen(
                   letterSpacing: 0.6,
                   textTransform: "uppercase",
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                Remitted
+                {copy.remittedLabel}
               </Text>
-              <Text
+              <FxLtrText
                 style={{
                   color: theme.onChrome,
                   fontSize: 24,
@@ -186,8 +262,8 @@ export function MobileV2SettlementsScreen(
                   fontFamily: MOBILE_V2_FONT_MONO,
                 }}
               >
-                {formatMobileV2CurrencyCompact(data.summary.remittedAmount, currency)}
-              </Text>
+                {formatSettlementAmount(data.summary.remittedAmount, currency, displayLocale)}
+              </FxLtrText>
             </FxCol>
             <FxCol gap={MOBILE_V2_SPACING.xs}>
               <Text
@@ -199,11 +275,12 @@ export function MobileV2SettlementsScreen(
                   letterSpacing: 0.6,
                   textTransform: "uppercase",
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                Variance
+                {copy.varianceLabel}
               </Text>
-              <Text
+              <FxLtrText
                 style={{
                   color: data.summary.varianceAmount === 0 ? theme.success : theme.warning,
                   fontSize: 24,
@@ -211,8 +288,8 @@ export function MobileV2SettlementsScreen(
                   fontFamily: MOBILE_V2_FONT_MONO,
                 }}
               >
-                {formatVariance(data.summary.varianceAmount, currency)}
-              </Text>
+                {formatSettlementAmount(data.summary.varianceAmount, currency, displayLocale, true)}
+              </FxLtrText>
             </FxCol>
           </FxRow>
         </View>
@@ -229,9 +306,10 @@ export function MobileV2SettlementsScreen(
                     letterSpacing: 0.6,
                     textTransform: "uppercase",
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
-                  Settlement update confirmed
+                  {copy.updateConfirmed}
                 </Text>
                 <Text
                   style={{
@@ -239,10 +317,10 @@ export function MobileV2SettlementsScreen(
                     color: theme.ink,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
-                  Latest status includes {data.readback.count} batch
-                  {data.readback.count === 1 ? "" : "es"}
+                  {formatStatusBatches(data.readback.count, displayLocale, copy)}
                 </Text>
               </FxCol>
               <FxButton
@@ -252,9 +330,9 @@ export function MobileV2SettlementsScreen(
                 icon="refresh"
                 disabled={props.refreshing === true}
                 onPress={props.onRefresh}
-                accessibilityLabel="Refresh settlement status"
+                accessibilityLabel={copy.refreshStatusA11y}
               >
-                Refresh
+                {copy.refresh}
               </FxButton>
             </FxRow>
             <Text
@@ -262,14 +340,26 @@ export function MobileV2SettlementsScreen(
                 fontSize: 11,
                 color: theme.muted,
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
               }}
             >
-              Last resolved {formatUpdatedAt(data.readback.resolvedAt)}
+              {formatFieldOpsTemplate(
+                copy.lastResolved,
+                {
+                  time: formatUpdatedAt(
+                    data.readback.resolvedAt,
+                    displayLocale,
+                    timeZone,
+                    copy.updatePending,
+                  ),
+                },
+                displayLocale,
+              )}
             </Text>
           </FxCol>
         </FxCard>
 
-        <FxSectionHead theme={theme} label="Settlement batches" />
+        <FxSectionHead theme={theme} label={copy.batchesHeading} />
         {data.settlements.length === 0 ? (
           <FxCard theme={theme} soft padding={16}>
             <FxCol gap={MOBILE_V2_SPACING.sm}>
@@ -279,19 +369,20 @@ export function MobileV2SettlementsScreen(
                   fontSize: 14,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                No settlement batches
+                {copy.emptyTitle}
               </Text>
               <Text
                 style={{
                   color: theme.muted,
                   fontSize: 12,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                Settlement status is live. New driver settlement batches appear here
-                when policy makes them visible to this Mobile V2 user.
+                {copy.emptyBody}
               </Text>
             </FxCol>
           </FxCard>
@@ -308,6 +399,7 @@ export function MobileV2SettlementsScreen(
                           fontSize: 14,
                           fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                           fontFamily: MOBILE_V2_FONT_SANS,
+                          writingDirection,
                         }}
                         numberOfLines={2}
                       >
@@ -318,10 +410,19 @@ export function MobileV2SettlementsScreen(
                           color: theme.muted,
                           fontSize: 11,
                           fontFamily: MOBILE_V2_FONT_SANS,
+                          writingDirection,
                         }}
                         numberOfLines={1}
                       >
-                        {row.kind} / {row.scopeType} / {row.windowLabel}
+                        {formatFieldOpsTemplate(
+                          copy.batchMeta,
+                          {
+                            kind: formatSettlementKind(row.kind, copy),
+                            scope: formatSettlementScopeType(row.scopeType, copy),
+                            window: row.windowLabel,
+                          },
+                          displayLocale,
+                        )}
                       </Text>
                     </FxCol>
                     <FxRow gap={MOBILE_V2_SPACING.sm} align="center">
@@ -332,6 +433,7 @@ export function MobileV2SettlementsScreen(
                           fontSize: 11,
                           fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                           fontFamily: MOBILE_V2_FONT_SANS,
+                          writingDirection,
                         }}
                       >
                         {formatSettlementState(row.status, copy)}
@@ -339,14 +441,37 @@ export function MobileV2SettlementsScreen(
                     </FxRow>
                   </FxRow>
                   <FxRow justify="space-between" gap={MOBILE_V2_SPACING.lg} wrap>
-                    <AmountColumn theme={theme} label="Expected" value={row.expectedAmount} currency={row.currency} />
-                    <AmountColumn theme={theme} label="Collected" value={row.collectedAmount} currency={row.currency} />
-                    <AmountColumn theme={theme} label="Remitted" value={row.remittedAmount} currency={row.currency} />
                     <AmountColumn
                       theme={theme}
-                      label="Variance"
+                      label={copy.expectedLabel}
+                      value={row.expectedAmount}
+                      currency={row.currency}
+                      locale={displayLocale}
+                      writingDirection={writingDirection}
+                    />
+                    <AmountColumn
+                      theme={theme}
+                      label={copy.collectedLabel}
+                      value={row.collectedAmount}
+                      currency={row.currency}
+                      locale={displayLocale}
+                      writingDirection={writingDirection}
+                    />
+                    <AmountColumn
+                      theme={theme}
+                      label={copy.remittedLabel}
+                      value={row.remittedAmount}
+                      currency={row.currency}
+                      locale={displayLocale}
+                      writingDirection={writingDirection}
+                    />
+                    <AmountColumn
+                      theme={theme}
+                      label={copy.varianceLabel}
                       value={row.varianceAmount}
                       currency={row.currency}
+                      locale={displayLocale}
+                      writingDirection={writingDirection}
                       tone={row.varianceAmount === 0 ? "success" : "warning"}
                       signed
                     />
@@ -356,9 +481,22 @@ export function MobileV2SettlementsScreen(
                       color: theme.muted,
                       fontSize: 11,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
                     }}
                   >
-                    Settlement batch {row.id.slice(0, 8)} updated {formatUpdatedAt(row.updatedAt)}
+                    {formatFieldOpsTemplate(
+                      copy.batchUpdated,
+                      {
+                        id: shortFieldOpsId(row.id),
+                        time: formatUpdatedAt(
+                          row.updatedAt,
+                          displayLocale,
+                          timeZone,
+                          copy.updatePending,
+                        ),
+                      },
+                      displayLocale,
+                    )}
                   </Text>
                 </FxCol>
               </FxCard>
@@ -375,6 +513,8 @@ function AmountColumn(props: {
   readonly label: string;
   readonly value: number;
   readonly currency: string;
+  readonly locale?: string;
+  readonly writingDirection: "ltr" | "rtl";
   readonly tone?: "success" | "warning";
   readonly signed?: boolean;
 }): React.ReactElement {
@@ -384,9 +524,7 @@ function AmountColumn(props: {
       : props.tone === "warning"
         ? props.theme.warning
         : props.theme.ink;
-  const value = props.signed === true
-    ? formatVariance(props.value, props.currency)
-    : formatMobileV2CurrencyCompact(props.value, props.currency);
+  const value = formatSettlementAmount(props.value, props.currency, props.locale, props.signed === true);
   return (
     <FxCol gap={MOBILE_V2_SPACING.xs} style={{ minWidth: 96 }}>
       <Text
@@ -397,11 +535,12 @@ function AmountColumn(props: {
           letterSpacing: 0.6,
           textTransform: "uppercase",
           fontFamily: MOBILE_V2_FONT_SANS,
+          writingDirection: props.writingDirection,
         }}
       >
         {props.label}
       </Text>
-      <Text
+      <FxLtrText
         style={{
           color,
           fontSize: 14,
@@ -410,7 +549,7 @@ function AmountColumn(props: {
         }}
       >
         {value}
-      </Text>
+      </FxLtrText>
     </FxCol>
   );
 }

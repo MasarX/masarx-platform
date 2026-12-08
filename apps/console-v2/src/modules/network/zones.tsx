@@ -29,6 +29,7 @@ import {
 import { useIdentity, useCapability } from '@/lib/identity';
 import { fill, useI18n, useT } from '@/lib/i18n';
 import { useDrawer } from '@/hooks/useOverlay';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { pushToast } from '@/components/toastStore';
 // W54-E closure: typed accessor for `zone_performance_metrics` (mirrors
 // W34c `resolve_driver_hours_of_service_v1` pattern). Routes through the
@@ -533,18 +534,21 @@ export function ZonesModule() {
   }, [zonePerformanceQuery.data]);
   /** Returns the projected summary row for a zone, or an empty shell so
    *  consumers always have a defined object to read from. */
-  function zoneSummaryFor(zoneId: string): ZoneSummaryRow {
-    return summaryByZone.get(zoneId) ?? {
-      zone_id: zoneId,
-      branch_count: 0,
-      district_count: 0,
-      pending_overrides: 0,
-      last_override_at: null,
-      hub_code: null,
-      color_token: null,
-      geometry: null,
-    };
-  }
+  const zoneSummaryFor = useCallback(
+    (zoneId: string): ZoneSummaryRow => {
+      return summaryByZone.get(zoneId) ?? {
+        zone_id: zoneId,
+        branch_count: 0,
+        district_count: 0,
+        pending_overrides: 0,
+        last_override_at: null,
+        hub_code: null,
+        color_token: null,
+        geometry: null,
+      };
+    },
+    [summaryByZone],
+  );
   const districts = useMemo<ZoneDistrictRow[]>(
     () => districtsQuery.data?.rows ?? [],
     [districtsQuery.data],
@@ -690,11 +694,7 @@ export function ZonesModule() {
         paths: summary.geometry.paths,
         tone: toMapTone(summary.color_token ?? undefined),
       }));
-    // Note: `zoneSummaryFor` reads from `summaryByZone` which is already in the
-    // dep set as `zoneSummaries` upstream — adding `summaryByZone` keeps the
-    // memo invalidation tight and avoids recomputing on unrelated parent renders.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleZones, summaryByZone]);
+  }, [visibleZones, zoneSummaryFor]);
   const mapBounds = mapZones.length === 0 ? mapDefaultViewport : undefined;
 
   // ────── Selection (keeps map polygon + side list row in sync) ──────
@@ -852,7 +852,7 @@ export function ZonesModule() {
       branchZonesByZone,
       overridesByZone,
       performanceByZone,
-      summaryByZone,
+      zoneSummaryFor,
       districtIndex,
       tenantId,
       openDrawer,
@@ -868,6 +868,8 @@ export function ZonesModule() {
     openZone(selectedId);
   }, [isDrawerOpen, selectedId, visibleZones, openZone]);
 
+  const openZoneStable = useLatestCallback(openZone);
+
   // ────── Side list rendering ──────
   useEffect(() => {
     if (!focusParam) {
@@ -877,13 +879,11 @@ export function ZonesModule() {
     if (openedFocusRef.current === focusParam) return undefined;
     if (!focusTarget) return undefined;
     const timer = window.setTimeout(() => {
-      openZone(focusTarget.id);
+      openZoneStable(focusTarget.id);
       openedFocusRef.current = focusParam;
     }, 100);
     return () => window.clearTimeout(timer);
-    // openZone closes over current relation indexes; focus target is the trigger.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusParam, focusTarget]);
+  }, [focusParam, focusTarget, openZoneStable]);
 
   function renderSideList() {
     if (visibleZones.length === 0) {

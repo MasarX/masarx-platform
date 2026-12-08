@@ -48,7 +48,7 @@ export const MOBILE_V2_PREVIEW_EOR: {
       id: "cash",
       icon: "cash" as const,
       label: "Hand over COD cash",
-      sub: "1,240 ﷼ collected",
+      sub: "1,240 SAR collected",
     }),
     Object.freeze({
       id: "devices",

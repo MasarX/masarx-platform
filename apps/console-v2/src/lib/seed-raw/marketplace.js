@@ -109,24 +109,21 @@ export const settlement_events = [
   { id: 'se_98998', batch_id: 'sb_4518', event: 'approved', amount: 184220, occurred_at: '2026-04-25T10:30:00Z', actor: 'usr_admin_rashed' },
 ];
 
-// W17-1 — canonical `public.finance_events` uses `direction`+`amount`, not
-// flat `debit`/`credit`, and has no top-level `batch_id` column (the link
-// flows through `settlement_batch_finance_events`). Seed nests batch_id
-// under `metadata` jsonb; FE resolves via `batchIdOf(row)` in ledger.tsx.
-//
-// W19-4 — renamed FE alias `account` → canonical `account_id` per
-// __audit__/SCHEMA-DRIFT/FINANCE.md §9. Display label still shows the GL
-// account chart-of-accounts key string (`cod_collected_clearing` etc.);
-// production resolves the human label via account lookup join.
-function _fel(id, occurred_at, account_id, direction, amount, batch_id) {
+// Mirrors the `public.finance_events_ledger` projection view
+// (`supabase/migrations/202605051240_console_v2_finance_scope_lineage_v1.sql`),
+// exposing canonical `public.finance_events` (`direction` + `amount`,
+// `account_id`) with projected `settlement_batch_id` and scope lineage from
+// the `settlement_batch_finance_events` / `settlement_batches` joins.
+function _fel(id, occurred_at, account_id, direction, amount, settlement_batch_id) {
   return {
     id,
     occurred_at,
     account_id,
     direction,
     amount,
-    ..._settlementLineageForBatch(batch_id),
-    metadata: { batch_id },
+    settlement_batch_id: settlement_batch_id ?? null,
+    ..._settlementLineageForBatch(settlement_batch_id),
+    metadata: {},
   };
 }
 

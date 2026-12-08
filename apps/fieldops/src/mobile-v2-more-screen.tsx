@@ -9,7 +9,15 @@ import { Pressable, ScrollView, Text as NativeText, View, type StyleProp, type V
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { StatusAnnouncer, StatusText, statusAnnouncementProps } from "./mobile-status-announcement";
-import { formatFieldOpsDateTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import {
+  formatFieldOpsDateTime,
+  formatFieldOpsTemplate,
+  getStrings,
+  isolateFieldOpsValue,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  type FieldOpsStrings,
+} from "./i18n";
 import { formatRelativeAge } from "./mobile-outbox-aging";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { FxIcon } from "./mobile-v2-icon";
@@ -70,7 +78,7 @@ export interface MobileV2MoreScreenProps {
   readonly theme: MobileV2Theme;
   readonly locale?: string;
   /** Organization time zone (`me.timezone` from ui_me_v1) for the shift start time and for dates from 7 days on; UTC when null. */
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly activeThemeKey: MobileV2ThemeKey;
   readonly availableThemeKeys: ReadonlyArray<MobileV2ThemeKey>;
   readonly onSelectTheme: (key: MobileV2ThemeKey) => void;
@@ -109,6 +117,15 @@ export function resolveMobileV2DrawerIdentity(
   return { name: state.kind === "loading" ? state.label : state.message };
 }
 
+/** Resolve a canonical FieldOps role key to its active-catalog display label, falling back safely to the raw value. */
+export function resolveMobileV2RoleLabel(role: string, strings: FieldOpsStrings): string {
+  const key = role.trim().toLowerCase();
+  if (Object.hasOwn(strings.header.roles, key)) {
+    return strings.header.roles[key as keyof FieldOpsStrings["header"]["roles"]];
+  }
+  return role;
+}
+
 const SECTION_HEAD_STYLE = {
   fontSize: 10,
   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -121,8 +138,10 @@ const SECTION_HEAD_STYLE = {
 export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactElement {
   const { theme } = props;
   const locale = resolveLocaleCode(props.locale);
+  const displayLocale = props.locale ?? locale;
   const strings = getStrings(locale);
   const t = strings.more;
+  const activeRoleLabel = resolveMobileV2RoleLabel(props.activeRole, strings);
   const readinessText = (status: string, errorCode?: MobileV2SessionMessageCode | null): string => {
     const shown = errorCode != null ? getMobileV2SessionMessage(t, errorCode) : status;
     return t.readiness.replace("{status}", () => shown);
@@ -131,9 +150,9 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
   const inFlightCount = props.outbox.filter((o) => o.status === "in-flight").length;
   const failedCount = props.outbox.filter((o) => o.status === "failed").length;
   const outboxSegments = [
-    queuedCount > 0 ? t.outboxQueued.replace("{count}", formatMobileV2Number(queuedCount, props.locale)) : null,
-    inFlightCount > 0 ? t.outboxInFlight.replace("{count}", formatMobileV2Number(inFlightCount, props.locale)) : null,
-    failedCount > 0 ? t.outboxFailed.replace("{count}", formatMobileV2Number(failedCount, props.locale)) : null,
+    queuedCount > 0 ? formatFieldOpsTemplate(t.outboxQueued, { count: formatMobileV2Number(queuedCount, props.locale) }, props.locale) : null,
+    inFlightCount > 0 ? formatFieldOpsTemplate(t.outboxInFlight, { count: formatMobileV2Number(inFlightCount, props.locale) }, props.locale) : null,
+    failedCount > 0 ? formatFieldOpsTemplate(t.outboxFailed, { count: formatMobileV2Number(failedCount, props.locale) }, props.locale) : null,
   ].filter((segment): segment is string => segment !== null);
   const outboxLabel = props.deviceStateUnknownLabel
     ?? (outboxSegments.length > 0 ? outboxSegments.join(" · ") : t.outboxClear);
@@ -219,7 +238,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                   fontFamily: MOBILE_V2_FONT_MONO,
                 }}
               >
-                {props.userBadge} · {props.activeRole}
+                {isolateFieldOpsValue(props.userBadge, displayLocale)} · {activeRoleLabel}
               </Text>
             </FxCol>
             )}
@@ -538,9 +557,11 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                     return (
                       <Pressable
                         key={key}
+                        testID={`mobile-v2-theme-option-${key}`}
                         onPress={() => props.onSelectTheme(key)}
                         accessibilityRole="button"
                         accessibilityLabel={t.themeA11y.replace("{theme}", () => t.themeNames[key])}
+                        accessibilityState={{ selected: on }}
                         style={{
                           backgroundColor: on ? theme.accentSoft : theme.surfaceAlt,
                           borderColor: on ? theme.accent : theme.border,
@@ -578,12 +599,14 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
               <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
                 {props.availableRoles.map((r) => {
                   const on = props.activeRole === r;
+                  const roleLabel = resolveMobileV2RoleLabel(r, strings);
                   return (
                     <Pressable
                       key={r}
                       onPress={() => props.onSelectRole(r)}
                       accessibilityRole="button"
-                      accessibilityLabel={t.switchRole.replace("{role}", () => r)}
+                      accessibilityLabel={t.switchRole.replace("{role}", () => roleLabel)}
+                      accessibilityState={{ selected: on }}
                       style={{
                         backgroundColor: on ? theme.accentSoft : theme.surfaceAlt,
                         borderColor: on ? theme.accent : theme.border,
@@ -602,7 +625,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                           textTransform: "capitalize",
                         }}
                       >
-                        {r}
+                        {roleLabel}
                       </Text>
                     </Pressable>
                   );
@@ -651,6 +674,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                 icon={action.icon}
                 onPress={handler}
                 accessibilityLabel={action.accessibilityLabel}
+                testID={action.id === "sign-out" ? "mobile-v2-more-sign-out" : undefined}
               >
                 {action.label}
               </FxButton>

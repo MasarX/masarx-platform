@@ -22,7 +22,7 @@ import {
   parseTripList,
   readFieldopsRiderTodayPayload,
 } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
-import { formatHubPickupReleaseLabel, getStrings, hubPickupCodeErrorMessage } from "../../../apps/fieldops/src/i18n";
+import { getStrings, hubPickupCodeErrorMessage, selectFieldOpsPluralCategory } from "../../../apps/fieldops/src/i18n";
 import { isMobileV2CashDropTabDenied } from "../../../apps/fieldops/src/mobile-v2-navigation";
 import {
   MOBILE_V2_PREVIEW_CASH_DROP,
@@ -258,18 +258,18 @@ test("hub pickup exposes recovery only for a locked challenge offered by the ser
   expect(stale?.codeRecoveryChallengeId).toBeUndefined();
 });
 
-test("hub pickup release labels use localized plural forms without Intl.PluralRules", () => {
+test("hub pickup release labels select localized plural forms without Intl.PluralRules", () => {
   const descriptor = Object.getOwnPropertyDescriptor(Intl, "PluralRules")!;
   Object.defineProperty(Intl, "PluralRules", { ...descriptor, value: undefined });
   try {
-    expect(formatHubPickupReleaseLabel(1, "en")).toBe("Release 1 parcel");
-    expect(formatHubPickupReleaseLabel(2, "en")).toBe("Release 2 parcels");
-    expect(formatHubPickupReleaseLabel(1, "ar")).toBe("سلّم طردًا واحدًا (١)");
-    expect(formatHubPickupReleaseLabel(2, "ar")).toBe("سلّم طردين (٢)");
-    expect(formatHubPickupReleaseLabel(3, "ar")).toBe("سلّم ٣ طرود");
-    expect(formatHubPickupReleaseLabel(3, "ar-AE")).toBe("سلّم 3 طرود");
-    expect(formatHubPickupReleaseLabel(11, "ar")).toBe("سلّم ١١ طردًا");
-    expect(formatHubPickupReleaseLabel(103, "ar")).toBe("سلّم ١٠٣ طرود");
+    expect(selectFieldOpsPluralCategory("en", 1)).toBe("one");
+    expect(selectFieldOpsPluralCategory("en", 2)).toBe("other");
+    expect(selectFieldOpsPluralCategory("ar", 1)).toBe("one");
+    expect(selectFieldOpsPluralCategory("ar", 2)).toBe("two");
+    expect(selectFieldOpsPluralCategory("ar", 3)).toBe("few");
+    expect(selectFieldOpsPluralCategory("ar-AE", 3)).toBe("few");
+    expect(selectFieldOpsPluralCategory("ar", 11)).toBe("many");
+    expect(selectFieldOpsPluralCategory("ar", 103)).toBe("few");
   } finally {
     Object.defineProperty(Intl, "PluralRules", descriptor);
   }

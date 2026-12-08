@@ -7,7 +7,7 @@
 // CLAIM C hardening sweep:
 //   • replaced SEED_QUEUE const with useTasks({task_type:'shipment_amend_review'})
 //     so the queue reflects real backed customer/sender amend requests
-//     (e.g. seeded TSK-3001 in domain-tasks.js)
+//     (e.g. seeded tsk_3001 in domain-tasks.js)
 //   • Pre-flight policy now calls resolveSettings('shipment_operation_policy')
 //     instead of toasting hardcoded values
 //   • drawer dry-run renders the live diff from the RPC response (NOT a
@@ -23,6 +23,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
 import { useDrawer } from '@/hooks/useOverlay';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { pushToast } from '@/components/toastStore';
 import {
   useTasks,
@@ -47,9 +48,14 @@ interface AmendRequestMetadata {
 // Wave 6 schema-drift remediation (OPERATIONS Section 6):
 // AmendTaskRow annotated against canonical `public.tasks`.
 // See __audit__/SCHEMA-DRIFT/OPERATIONS.md §6 (mirrors §4 TaskRow).
+const AMEND_QUEUE_LEGACY_COLUMN_KEYS: Record<string, string> = {
+  task_id: 'id',
+};
+
 export interface AmendTaskRow extends Record<string, unknown> {
   id: string;                       // SSOT: tasks.id
-  task_id: string;                  // SSOT: REMOVE — alias of `id` (W7 cascade)
+  reference?: string | null;        // SSOT: api.tasks_controls_v1.reference
+  task_id?: string;
   task_type: string;                // SSOT: tasks.task_type_id (FK; registry projection NOT yet exposing task_type_key — paired registry task deferred)
   subject?: string;                 // SSOT: REMOVE — not a column; resolve via metadata.subject
   shipment_id?: string;             // SSOT: tasks.resource_id (when resource_type='shipment') — RENAME deferred W7
@@ -93,8 +99,6 @@ function displayReferenceValue(raw: unknown): string {
   if (!value) return '—';
   const shipment = value.match(/^shp[_-](.+)$/i);
   if (shipment) return `SHP-${shipment[1]}`;
-  const task = value.match(/^tsk[_-](.+)$/i);
-  if (task) return `TSK-${task[1]}`;
   const compact = value.length > 14 ? `${value.slice(0, 8)}...${value.slice(-4)}` : value;
   return compact;
 }
@@ -259,7 +263,12 @@ export function AmendCancelModule() {
 
   const columns: Array<DataTableColumn<AmendTaskRow>> = useMemo(
     () => [
-      { key: 'task_id', label: t('amendCancel.columns.task'), sortable: true, render: compactReference },
+      {
+        key: 'id',
+        label: t('amendCancel.columns.task'),
+        sortable: true,
+        render: (raw: unknown, row: AmendTaskRow) => compactReference(row.reference ?? row.task_id ?? raw),
+      },
       { key: 'shipment_id', label: t('amendCancel.columns.shipment'), sortable: true, filterable: true, render: compactReference },
       {
         key: 'op',
@@ -292,13 +301,14 @@ export function AmendCancelModule() {
 
   function openAmendDrawer(row: AmendTaskRow) {
     drawer.open({
-      title: `${compactReferenceText(row.task_id)} · ${compactReferenceText(row.shipment_id)}`,
+      title: `${compactReferenceText(row.reference ?? row.task_id ?? row.id)} · ${compactReferenceText(row.shipment_id)}`,
       size: 'lg',
       body: <AmendDrawerBody task={row} />,
       footer: <AmendDrawerFooter task={row} />,
     });
   }
 
+  const openAmendDrawerStable = useLatestCallback(openAmendDrawer);
   const urlSource = useUrlSource();
   const focusParam = readUrlParam('focus', urlSource);
   useEffect(() => {
@@ -307,8 +317,8 @@ export function AmendCancelModule() {
     const match = queue.find((row) => row.id === focus || row.task_id === focus || row.shipment_id === focus);
     if (!match) return;
     openedFocusRef.current = focus;
-    openAmendDrawer(match);
-  }, [focusParam, isLoading, queue]);
+    openAmendDrawerStable(match);
+  }, [focusParam, isLoading, queue, openAmendDrawerStable]);
 
   // Drawer body — runs the dry-run on mount and renders the live diff +
   // resolved policy values from the response. No hardcoded values.
@@ -323,24 +333,36 @@ export function AmendCancelModule() {
     } | null>(null);
     const [error, setError] = useState<string | null>(null);
 
-    // Fire dry-run once on mount via useMemo([]) (component instance fresh per drawer.open).
+    const runDryRun = useLatestCallback(async (targetTask: AmendTaskRow) => {
+      const args = buildAmendMutationArgs(targetTask, true);
+      if (!args) return { skipped: true as const };
+      const res = await amend.mutateAsync(args);
+      return { skipped: false as const, res: res as typeof preview };
+    });
+    const formatPreviewError = useLatestCallback(() => t('amendCancel.drawer.previewError'));
+
+    // Fire dry-run once per mounted task via useEffect (with cancellation guard).
     // W54-C — only fire dry-run when canonical metadata.requested_op is
     // present. NO inference fallback.
-    useMemo(() => {
-      if (!op) return null;
+    useEffect(() => {
+      if (!op) return undefined;
+      let cancelled = false;
       void (async () => {
         try {
-          const args = buildAmendMutationArgs(task, true);
-          if (!args) return;
-          const res = await amend.mutateAsync(args);
-          setPreview(res as typeof preview);
+          const result = await runDryRun(task);
+          if (!cancelled && !result.skipped) {
+            setPreview(result.res);
+          }
         } catch {
-          setError(t('amendCancel.drawer.previewError'));
+          if (!cancelled) {
+            setError(formatPreviewError());
+          }
         }
       })();
-      return null;
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+      return () => {
+        cancelled = true;
+      };
+    }, [op, task, runDryRun, formatPreviewError]);
 
     if (!op) {
       return (
@@ -536,6 +558,7 @@ export function AmendCancelModule() {
           columns={columns}
           rows={queue}
           viewKey="amend_cancel_queue"
+          legacyColumnKeyMap={AMEND_QUEUE_LEGACY_COLUMN_KEYS}
           entityKind="amend_request"
           onRowClick={openAmendDrawer}
           rowDeepLink={(r) => `/operate/amend-cancel?focus=${encodeURIComponent(r.id)}`}

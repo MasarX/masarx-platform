@@ -117,6 +117,7 @@ import {
   isRealtimeEnabled,
   isSyntheticLiveTailAllowed,
   latencyKind,
+  latencyOf,
   methodKind,
   p95,
   pct,
@@ -127,7 +128,9 @@ import {
   statusClass,
   statusKind,
   synthesizeRow,
+  type ProviderHealthRow,
 } from './_api-gateway.helpers';
+export type { ProviderHealthRow } from './_api-gateway.helpers';
 import { getSupabaseClient } from '@/lib/supabase';
 import { ExternalIntakeWorkspaceToolbar } from '@/modules/integrations/ExternalIntakeWorkspaceToolbar';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
@@ -247,41 +250,6 @@ interface RateLimitRow extends Record<string, unknown> {
   request_count?: number;                            // SSOT: api_gateway_rate_limits.request_count
   saturated: boolean;                                // SSOT: v_api_gateway_rate_limits_summary.saturated (computed)
   window_start: string;                              // SSOT: api_gateway_rate_limits.window_start
-}
-
-// W13-2: dropped top-level `latency_ms` per __audit__/SCHEMA-DRIFT/INSIGHTS.md §3.
-// Canonical `public.provider_health_logs` stores latency only in `metadata`
-// jsonb. The FE row interface mirrors that; consumers read via
-// `latencyOf(row)` which extracts `metadata.latency_ms`.
-interface ProviderHealthRow extends Record<string, unknown> {
-  id: string;                                        // SSOT: provider_health_logs.id
-  provider_id: string;                               // SSOT: provider_health_logs.provider_id
-  occurred_at: string;                               // SSOT: provider_health_logs.created_at (RENAME deferred — cascades through 4 surfaces)
-  status: string;                                    // SSOT: provider_health_logs.status
-  error_message?: string | null;                     // SSOT: provider_health_logs.error_message
-  metadata?: { latency_ms?: number } & Record<string, unknown>;  // SSOT: provider_health_logs.metadata (jsonb; latency lives here)
-}
-
-/**
- * Resolve provider latency through the canonical `metadata.latency_ms` jsonb
- * path. W13-2 closure: there is no top-level `latency_ms` column on
- * `public.provider_health_logs` (per __audit__/SCHEMA-DRIFT/INSIGHTS.md §3).
- *
- * Reads `metadata.latency_ms` first (canonical jsonb path) and falls back to
- * a legacy top-level `latency_ms` so this loader works whether the seed has
- * been migrated to the canonical shape or not. The fallback is removed once
- * the seed-side migration lands fully (paired with the projection RPC).
- */
-function latencyOf(row: ProviderHealthRow | null | undefined): number {
-  if (!row) return 0;
-  const meta = row.metadata;
-  const fromMeta = meta && typeof meta === 'object'
-    ? (meta as { latency_ms?: unknown }).latency_ms
-    : undefined;
-  if (typeof fromMeta === 'number') return fromMeta;
-  // Legacy top-level fallback (transitional; canonical column does NOT exist).
-  const fromTop = (row as { latency_ms?: unknown }).latency_ms;
-  return typeof fromTop === 'number' ? fromTop : 0;
 }
 
 // W13-2: dropped fictional `version` per __audit__/SCHEMA-DRIFT/INSIGHTS.md §4.
@@ -3937,21 +3905,26 @@ function LatencyTab({
   // Segmented bar — gateway own time vs downstream provider time. The
   // canonical gateway projection does not yet split these explicitly so we
   // attribute provider latency to the most-recent provider_health_logs entry
-  // within ±30 minutes (when present).
-  // W13-2: latency resolves via `metadata.latency_ms` (canonical jsonb path).
+  // within ±30 minutes (when `metadata.latency_ms` is present).
   const downstream = latencyOf(provider);
-  const total = Math.max(row.duration_ms, downstream);
-  const ownMs = Math.max(0, row.duration_ms - downstream);
-  const ownPct = total > 0 ? (ownMs / total) * 100 : 100;
-  const downPct = 100 - ownPct;
-  // W-Cycle-E2 (P1 #6) — neutral tone when the canonical threshold is missing
-  // (renders alongside a `(missing-policy)` chip below). Strict no-fallback.
-  const downstreamBackground =
-    downstreamDominancePct == null
-      ? 'var(--neutral, #8d8d8d)'
-      : downPct > downstreamDominancePct
-        ? 'var(--warn, #d4882a)'
-        : 'var(--good, #48a06a)';
+  const breakdown =
+    downstream == null
+      ? null
+      : (() => {
+          const total = Math.max(row.duration_ms, downstream);
+          const ownMs = Math.max(0, row.duration_ms - downstream);
+          const ownPct = total > 0 ? (ownMs / total) * 100 : 100;
+          const downPct = 100 - ownPct;
+          // W-Cycle-E2 (P1 #6) — neutral tone when the canonical threshold is missing
+          // (renders alongside a `(missing-policy)` chip below). Strict no-fallback.
+          const downstreamBackground =
+            downstreamDominancePct == null
+              ? 'var(--ink-3)'
+              : downPct > downstreamDominancePct
+                ? 'var(--warn, #d4882a)'
+                : 'var(--good, #48a06a)';
+          return { downstream, ownMs, ownPct, downPct, downstreamBackground };
+        })();
   return (
     <div data-testid="api-gateway-drawer-latency-tab">
       <div className="eyebrow">{tl('latencyBreakdown')}</div>
@@ -3963,46 +3936,58 @@ function LatencyTab({
           className="mono"
         />
       ) : null}
-      <div
-        aria-label={tl('latencyBreakdown2')}
-        style={{
-          marginTop: 8,
-          display: 'flex',
-          height: 14,
-          background: 'var(--paper-3)',
-          borderRadius: 4,
-          overflow: 'hidden',
-        }}
-      >
+      {breakdown == null ? (
         <div
-          style={{
-            width: `${ownPct}%`,
-            background: 'var(--info, #5b8def)',
-          }}
-          title={fill(tl('gatewayOwnmsMs'), { ownMs: String(ownMs) })}
-        />
-        <div
-          style={{
-            width: `${downPct}%`,
-            // W54-D — downstream dominance threshold resolves through
-            // canonical `api_gateway_thresholds.downstream_dominance_pct`.
-            background: downstreamBackground,
-          }}
-          title={fill(tl('providerTimeDownstreamMs'), { downstream: String(downstream) })}
-        />
-      </div>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          marginTop: 6,
-          fontSize: 11,
-        }}
-        className="mono"
-      >
-        <span>{fill(tl('gatewayOwnmsPct'), { ownMs: String(ownMs), pct: ownPct.toFixed(0) })}</span>
-        <span>{fill(tl('providerTimeDownstreamPct'), { downstream: String(downstream), pct: downPct.toFixed(0) })}</span>
-      </div>
+          className="state__hint"
+          data-testid="api-gateway-drawer-latency-missing"
+          style={{ marginTop: 8 }}
+        >
+          {tl('providerLatencyUnavailable')}
+        </div>
+      ) : (
+        <>
+          <div
+            aria-label={tl('latencyBreakdown2')}
+            style={{
+              marginTop: 8,
+              display: 'flex',
+              height: 14,
+              background: 'var(--paper-3)',
+              borderRadius: 4,
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                width: `${breakdown.ownPct}%`,
+                background: 'var(--info, #5b8def)',
+              }}
+              title={fill(tl('gatewayOwnmsMs'), { ownMs: String(breakdown.ownMs) })}
+            />
+            <div
+              style={{
+                width: `${breakdown.downPct}%`,
+                // W54-D — downstream dominance threshold resolves through
+                // canonical `api_gateway_thresholds.downstream_dominance_pct`.
+                background: breakdown.downstreamBackground,
+              }}
+              title={fill(tl('providerTimeDownstreamMs'), { downstream: String(breakdown.downstream) })}
+            />
+          </div>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              marginTop: 6,
+              fontSize: 11,
+            }}
+            className="mono"
+          >
+            <span>{fill(tl('gatewayOwnmsPct'), { ownMs: String(breakdown.ownMs), pct: breakdown.ownPct.toFixed(0) })}</span>
+            <span>{fill(tl('providerTimeDownstreamPct'), { downstream: String(breakdown.downstream), pct: breakdown.downPct.toFixed(0) })}</span>
+          </div>
+        </>
+      )}
 
       <h4 className="eyebrow" style={{ marginTop: 14 }}>{tl('providerHealthLast30')}</h4>
       {provider ? (
@@ -4010,8 +3995,12 @@ function LatencyTab({
           rows={[
             { key: 'provider_id', label: tl('provider'), value: provider.provider_id, mono: true },
             { key: 'status', label: tl('status'), value: provider.status, lookup: 'provider_health_status' },
-            // W13-2: latency lives in `metadata.latency_ms` jsonb on the canonical table.
-            { key: 'latency_ms', label: tl('latency'), value: fill(t('insightsApiGateway.units.ms'), { ms: String(latencyOf(provider)) }), mono: true },
+            {
+              key: 'latency_ms',
+              label: tl('latency'),
+              value: downstream == null ? '—' : fill(t('insightsApiGateway.units.ms'), { ms: String(downstream) }),
+              mono: true,
+            },
             { key: 'occurred_at', label: tl('when'), value: provider.occurred_at, mono: true },
             { key: 'error_message', label: tl('note'), value: provider.error_message ?? '—' },
           ]}

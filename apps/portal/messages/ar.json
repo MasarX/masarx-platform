@@ -1,21 +1,21 @@
 {
   "app": {
-    "title": "MasarX Portal",
+    "title": "بوابة MasarX",
     "subtitle": "بوابة العملاء لإدارة التوصيل والشحنات",
-    "loading": "Loading portal context.",
+    "loading": "جارٍ تحميل سياق البوابة.",
     "notFound": {
-      "title": "Page not found",
-      "description": "This portal route does not exist or is not available for your scope.",
-      "hint": "Check the URL or return to the portal overview.",
-      "action": "Go to {appLabel}"
+      "title": "الصفحة غير موجودة",
+      "description": "مسار البوابة هذا غير موجود أو غير متاح لنطاقك.",
+      "hint": "تحقّق من الرابط أو عُد إلى النظرة العامة للبوابة.",
+      "action": "الانتقال إلى {appLabel}"
     },
     "configMissing": {
-      "title": "Portal config missing",
-      "description": "Set the required public env values and restart the dev server.",
-      "required": "Required: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, and NEXT_PUBLIC_APP_NAME (or NEXT_PUBLIC_APP_NAME_CONSOLE/PORTAL).",
-      "optional": "Optional: NEXT_PUBLIC_AUTH_METHODS, NEXT_PUBLIC_LOCALE.",
-      "errorLabel": "Error: {error}",
-      "errorFallback": "Missing required public configuration."
+      "title": "تهيئة البوابة مفقودة",
+      "description": "اضبط قيم البيئة العامة المطلوبة وأعد تشغيل خادم التطوير.",
+      "required": "المطلوب: NEXT_PUBLIC_SUPABASE_URL وNEXT_PUBLIC_SUPABASE_ANON_KEY وNEXT_PUBLIC_APP_NAME (أو NEXT_PUBLIC_APP_NAME_CONSOLE/PORTAL).",
+      "optional": "اختياري: NEXT_PUBLIC_AUTH_METHODS وNEXT_PUBLIC_LOCALE.",
+      "errorLabel": "خطأ: {error}",
+      "errorFallback": "التهيئة العامة المطلوبة مفقودة."
     }
   },
   "help": {
@@ -35,8 +35,8 @@
       "sections": {
         "summary": "ملخص النشاط",
         "observability": "أحداث النشاط",
-        "domain": "Domain events",
-        "workflowRuns": "Workflow runs"
+        "domain": "أحداث النطاق",
+        "workflowRuns": "عمليات تشغيل سير العمل"
       },
       "empty": {
         "observability": "لا توجد أحداث نشاط مسجلة لهذا المرجع.",
@@ -45,14 +45,14 @@
       }
     },
     "workflowRun": {
-      "title": "Workflow run",
-      "detailTitle": "Run detail",
-      "description": "Execution detail and step timeline for a single workflow run.",
-      "unavailable": "Workflow run detail unavailable.",
-      "notFound": "Workflow run not found.",
+      "title": "تشغيل سير العمل",
+      "detailTitle": "تفاصيل التشغيل",
+      "description": "تفاصيل التنفيذ والخط الزمني للخطوات لتشغيل سير عمل واحد.",
+      "unavailable": "تفاصيل تشغيل سير العمل غير متاحة.",
+      "notFound": "لم يتم العثور على تشغيل سير العمل.",
       "viewTrace": "عرض الخط الزمني للنشاط",
       "noCorrelation": "لا يوجد مفتاح تتبع لعملية تشغيل سير العمل هذه.",
-      "openTemplate": "Open workflow template",
+      "openTemplate": "فتح قالب سير العمل",
       "summary": {
         "duration": "المدة",
         "steps": "الخطوات",
@@ -67,12 +67,12 @@
         "triggeredVia": "تم التشغيل عبر",
         "sources": {
           "manual": "يدوي",
-          "webhook": "Webhook",
+          "webhook": "ويب هوك (Webhook)",
           "schedule": "جدولة",
           "scheduleManual": "جدولة (يدوي)",
           "workflowRunTrigger": "مشغّل تشغيل سير عمل",
           "unknown": "غير معروف",
-          "api": "API",
+          "api": "واجهة برمجة التطبيقات (API)",
           "worker": "عامل",
           "task": "مهمة"
         },
@@ -116,7 +116,13 @@
           "issuesLabel": "الأخطاء"
         },
         "controls": {
-          "issuesOnly": "الأخطاء فقط"
+          "issuesOnly": "الأخطاء فقط",
+          "replayLabel": "خيارات إعادة التشغيل",
+          "replayLatestIssue": "إعادة أحدث خطأ",
+          "replayFirstIssue": "إعادة أول خطأ",
+          "replayAllIssues": "إعادة كل الأخطاء",
+          "replayModalTitle": "إعادة تشغيل سير العمل",
+          "replayModalDescription": "ابدأ تشغيلًا جديدًا وأرفق سياق الإعادة للخطوات المحددة التي تحتوي على أخطاء."
         },
         "tabs": {
           "simple": "بسيط",
@@ -170,16 +176,16 @@
         }
       },
       "errors": {
-        "loadDetail": "Unable to load workflow run detail.",
-        "loadSteps": "Unable to load workflow run steps."
+        "loadDetail": "تعذّر تحميل تفاصيل تشغيل سير العمل.",
+        "loadSteps": "تعذّر تحميل خطوات تشغيل سير العمل."
       },
       "steps": {
-        "title": "Run steps",
-        "unavailable": "Workflow run steps unavailable.",
-        "count": "Steps loaded: {count}",
-        "countWithTotal": "Steps loaded: {count} of {total}",
-        "empty": "No workflow run steps were recorded.",
-        "openFullView": "Open steps in full view"
+        "title": "خطوات التشغيل",
+        "unavailable": "خطوات تشغيل سير العمل غير متاحة.",
+        "count": "الخطوات المحمّلة: {count}",
+        "countWithTotal": "الخطوات المحمّلة: {count} من {total}",
+        "empty": "لم تُسجَّل أي خطوات لتشغيل سير العمل.",
+        "openFullView": "فتح الخطوات في العرض الكامل"
       }
     }
   }

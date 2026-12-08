@@ -1,4 +1,4 @@
-const { randomBytes, randomUUID } = require('node:crypto');
+const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const supabase = require('../ops/workspace/supabase-api');
@@ -13,6 +13,11 @@ const insertSyntheticShipment = `INSERT INTO public.shipments
 
 const requestTimeoutMs = 30_000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const fixtureDomain = '@example.invalid';
+const randomUuidPattern = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+const devLabelFixture = Object.freeze({ prefix: 'dev-label-probe', marker: 'dev_label_probe' });
+// Console V2 used this marker before it switched to the persistent sweep dispatcher.
+const devConsoleFixture = Object.freeze({ prefix: 'dev-console-v2-probe', marker: 'dev_console_v2_probe' });
 
 class FixtureError extends Error {
   constructor(code, stage) {
@@ -80,39 +85,59 @@ async function seedDatabase(db, fixture, userId, { seedUser, seedExtra }) {
   });
 }
 
-async function cleanDatabase(db, fixture, extraRows) {
+async function cleanFixtureRows(db, fixture, extraRows, remove) {
   const { organizationId, clientId, shipmentId, tag, email } = fixture;
   // Onboarding creates default senders, source configuration and settings under the new tenant.
+  const { rows } = await db.query(`SELECT id FROM public.senders WHERE client_id = $1
+    UNION ALL SELECT id FROM public.webhook_sources WHERE organization_id = $2`, [clientId, organizationId]);
+  const scopeIds = [organizationId, clientId, ...rows.map(({ id }) => id)].filter(Boolean);
+  const owned = {
+    ...extraRows?.(fixture),
+    shipments: ['id = $1 AND organization_id = $2 AND client_id = $3', [shipmentId, organizationId, clientId]],
+    users: ['organization_id = $1 AND email = $2', [organizationId, email]],
+    settings_resolution_log: ['organization_id = $1', [organizationId]],
+    decision_log: ['organization_id = $1', [organizationId]],
+    settings_cache: ['settings_scope_id = ANY($1::uuid[])', [scopeIds]],
+    settings: ['scope_id = ANY($1::uuid[])', [scopeIds]],
+    settings_versions: ['scope_id = ANY($1::uuid[])', [scopeIds]],
+    senders: ['client_id = $1', [clientId]],
+    api_route_packs: ["scope_type = 'tenant' AND scope_id = $1", [organizationId]],
+    webhook_sources: ['organization_id = $1', [organizationId]],
+    providers: ['organization_id = $1', [organizationId]],
+    mapping_configs: ['organization_id = $1', [organizationId]],
+    clients: ['id = $1 AND organization_id = $2 AND slug = $3', [clientId, organizationId, tag]],
+    organizations: ['id = $1 AND slug = $2', [organizationId, tag]],
+  };
+  if (remove) {
+    for (const [table, [where, params]] of Object.entries(owned)) {
+      await db.query(`DELETE FROM public.${table} WHERE ${where}`, params);
+    }
+  }
+  return owned;
+}
+
+async function cleanDatabase(db, fixture, extraRows) {
   return transaction(db, async () => {
     const { rowCount } = await db.query('SELECT 1 FROM public.organizations WHERE id = $1 AND slug = $2 FOR UPDATE',
-      [organizationId, tag]);
-    const { rows } = await db.query(`SELECT id FROM public.senders WHERE client_id = $1
-      UNION ALL SELECT id FROM public.webhook_sources WHERE organization_id = $2`, [clientId, organizationId]);
-    const scopeIds = [organizationId, clientId, ...rows.map(({ id }) => id)];
-    const owned = {
-      ...extraRows?.(fixture),
-      shipments: ['id = $1 AND organization_id = $2 AND client_id = $3', [shipmentId, organizationId, clientId]],
-      users: ['organization_id = $1 AND email = $2', [organizationId, email]],
-      settings_resolution_log: ['organization_id = $1', [organizationId]],
-      decision_log: ['organization_id = $1', [organizationId]],
-      settings_cache: ['settings_scope_id = ANY($1::uuid[])', [scopeIds]],
-      settings: ['scope_id = ANY($1::uuid[])', [scopeIds]],
-      settings_versions: ['scope_id = ANY($1::uuid[])', [scopeIds]],
-      senders: ['client_id = $1', [clientId]],
-      api_route_packs: ["scope_type = 'tenant' AND scope_id = $1", [organizationId]],
-      webhook_sources: ['organization_id = $1', [organizationId]],
-      providers: ['organization_id = $1', [organizationId]],
-      mapping_configs: ['organization_id = $1', [organizationId]],
-      clients: ['id = $1 AND organization_id = $2 AND slug = $3', [clientId, organizationId, tag]],
-      organizations: ['id = $1 AND slug = $2', [organizationId, tag]],
-    };
-    if (rowCount === 1) {
-      for (const [table, [where, params]] of Object.entries(owned)) {
-        await db.query(`DELETE FROM public.${table} WHERE ${where}`, params);
-      }
-    }
-    return owned;
+      [fixture.organizationId, fixture.tag]);
+    return cleanFixtureRows(db, fixture, extraRows, rowCount === 1);
   });
+}
+
+async function verifyDatabase(db, organizationId, owned, code) {
+  const tenantRows = ['organization_id = $1', [organizationId]];
+  const verified = {
+    ...owned,
+    rbac_roles: tenantRows,
+    rbac_role_permissions: tenantRows,
+    rbac_user_role_assignments: tenantRows,
+    canonical_cities: tenantRows,
+    canonical_districts: tenantRows,
+  };
+  for (const [table, [where, params]] of Object.entries(verified)) {
+    const remaining = await db.query(`SELECT 1 FROM public.${table} WHERE ${where} LIMIT 1`, params);
+    requireFixture(remaining.rowCount === 0, code);
+  }
 }
 
 async function cleanup(db, fixture, authUsers, authHeaders, verifiedUserId, { marker, extraRows, exit }) {
@@ -143,19 +168,7 @@ async function cleanup(db, fixture, authUsers, authHeaders, verifiedUserId, { ma
     requireFixture(owned, exit.cleanupVerify);
     const { rowCount } = await db.query('SELECT 1 FROM auth.users WHERE email = $1', [fixture.email]);
     requireFixture(rowCount === 0, exit.cleanupVerify);
-    const tenantRows = ['organization_id = $1', [fixture.organizationId]];
-    const verified = {
-      ...owned,
-      rbac_roles: tenantRows,
-      rbac_role_permissions: tenantRows,
-      rbac_user_role_assignments: tenantRows,
-      canonical_cities: tenantRows,
-      canonical_districts: tenantRows,
-    };
-    for (const [table, [where, params]] of Object.entries(verified)) {
-      const remaining = await db.query(`SELECT 1 FROM public.${table} WHERE ${where} LIMIT 1`, params);
-      requireFixture(remaining.rowCount === 0, exit.cleanupVerify);
-    }
+    await verifyDatabase(db, fixture.organizationId, owned, exit.cleanupVerify);
   } catch {
     errors.push(exit.cleanupVerify);
   }
@@ -176,10 +189,21 @@ function verifyFixtureSession(session, userId, exitCode) {
   return session;
 }
 
-async function withDevFixture(env, options, use) {
-  const { prefix, marker, appMetadata, exit, allowStaging } = options;
+function isDevFixtureRef(env) {
+  return env.DEPLOY_ENV === 'dev' && (!env.DEPLOY_TARGET_ENV || env.DEPLOY_TARGET_ENV === 'dev')
+    && env.GITHUB_REF === 'refs/heads/main';
+}
+
+function sweepTimeout(env, profile, exit) {
+  const value = env.DEV_FIXTURE_TIMEOUT_MINUTES;
+  requireFixture(isDevFixtureRef(env) && [devLabelFixture, devConsoleFixture].includes(profile)
+    && /^[1-9][0-9]*$/.test(value) && Number(value) <= 360, exit.configuration);
+  return Number(value);
+}
+
+async function fixtureConnection(env, exit, { allowStaging, devSweep } = {}) {
   const projectRef = env.SUPABASE_PROJECT_REF;
-  const allowedRef = (env.DEPLOY_ENV === 'dev' && env.GITHUB_REF === 'refs/heads/main')
+  const allowedRef = isDevFixtureRef(env)
     || (allowStaging === true && isStagingDeployRef(env));
   requireFixture(env.GITHUB_ACTIONS === 'true' && allowedRef
     && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA || '') && supabase.isCanonicalSupabaseProjectRef(projectRef)
@@ -194,6 +218,13 @@ async function withDevFixture(env, options, use) {
   const projectUrl = buildSupabaseProjectUrl(projectRef);
   const management = `${supabase.getSupabaseMgmtUrl()}/v1/projects/${projectRef}`;
   const managementHeaders = { authorization: `Bearer ${env.SUPABASE_ACCESS_TOKEN}` };
+  if (devSweep) {
+    // Verify the resolved project independently of the GitHub environment.
+    const secrets = await jsonRequest(`${management}/secrets`, managementHeaders, exit.configuration);
+    const markers = Array.isArray(secrets) ? secrets.filter(secret => secret?.name === 'EDGE_ENVIRONMENT') : [];
+    requireFixture(markers.length === 1
+      && markers[0].value === createHash('sha256').update('dev').digest('hex'), exit.configuration);
+  }
   const keys = await jsonRequest(`${management}/api-keys?reveal=true`, managementHeaders, exit.credentials);
   requireFixture(Array.isArray(keys), exit.credentials);
   const keyFor = (role) => {
@@ -220,18 +251,129 @@ async function withDevFixture(env, options, use) {
   // A closed idle connection is also reported by the next query, where the stage can be logged safely.
   db.on('error', () => {});
 
+  const authUsers = `${projectUrl}/auth/v1/admin/users`;
+  const authHeaders = { apikey: serviceKey, authorization: `Bearer ${serviceKey}` };
+  return { db, projectUrl, anonKey, authUsers, authHeaders };
+}
+
+function connect(db, exit) {
+  return db.connect().catch(() => { throw new FixtureError(exit.database, 'pooler-connect'); });
+}
+
+async function cleanStaleTenant(db, { organizationId, tag, userId, cutoff }, extraRows, exit) {
+  return transaction(db, async () => {
+    const email = tag + fixtureDomain;
+    // Seed commits the tenant and its children together. Recover their exact scope, and
+    // stop before deletion if the tenant now contains a different client, shipment or user.
+    const { rows } = await db.query(`SELECT c.id AS "clientId", s.id AS "shipmentId"
+      FROM public.organizations o
+      LEFT JOIN public.clients c ON c.organization_id = o.id AND c.slug = o.slug AND c.name = o.name
+      LEFT JOIN public.shipments s ON s.organization_id = o.id AND s.client_id = c.id
+        AND s.tracking_number = upper(replace(s.id::text, '-', ''))
+      WHERE o.id = $1 AND o.slug = $2 AND o.name = $2 AND o.created_at < $3::timestamptz
+        AND NOT EXISTS (SELECT 1 FROM public.clients other
+          WHERE other.organization_id = o.id AND other.id IS DISTINCT FROM c.id)
+        AND NOT EXISTS (SELECT 1 FROM public.shipments other
+          WHERE other.organization_id = o.id AND (other.id, other.client_id) IS DISTINCT FROM (s.id, c.id))
+        AND NOT EXISTS (SELECT 1 FROM public.users other WHERE other.organization_id = o.id
+          AND (other.email <> $4 OR other.full_name <> $2 OR ($5::uuid IS NOT NULL AND other.id <> $5)))
+      FOR UPDATE OF o`, [organizationId, tag, cutoff, email, userId]);
+    requireFixture(rows.length === 1, exit.cleanupDatabase);
+    const fixture = { organizationId, tag, email, ...rows[0] };
+    const owned = await cleanFixtureRows(db, fixture, extraRows, true);
+    await verifyDatabase(db, organizationId, owned, exit.cleanupVerify);
+  });
+}
+
+function staleLabelRows({ organizationId, clientId, shipmentId, tag }) {
+  return {
+    label_design_drafts: ["organization_id = $1 AND scope_type = 'tenant' AND scope_id = $1 AND draft_name = $2",
+      [organizationId, tag]],
+    shipment_boxes: [`shipment_id = $1 AND client_id = $2 AND organization_id = $3
+      AND barcode = upper(replace($1::uuid::text, '-', '')) || ':1'`, [shipmentId, clientId, organizationId]],
+  };
+}
+
+async function sweepStaleFixtures({ db, authUsers, authHeaders }, profile, timeout, exit) {
+  const { marker, prefix } = profile;
+  const tagPattern = `^${prefix}-${randomUuidPattern}`;
+  // Keep both halves in the join so a fresh or unmarked counterpart blocks the cleanup.
+  try {
+    const { rows } = await db.query(`WITH fixture_orgs AS (
+        SELECT id, slug, name, created_at FROM public.organizations WHERE slug ~ $2
+      ), fixture_accounts AS (
+        SELECT id, email, raw_app_meta_data->>$1::text AS tag, created_at FROM auth.users WHERE email ~ $5
+      ), expiry AS (
+        SELECT statement_timestamp() - make_interval(mins => $3::integer) AS cutoff
+      )
+      SELECT COALESCE(o.slug, a.tag) AS tag, o.id AS "organizationId", a.id AS "userId", cutoff::text
+      FROM fixture_orgs o FULL JOIN fixture_accounts a ON a.email = o.slug || $4::text
+      CROSS JOIN expiry
+      WHERE (o.id IS NULL OR (o.name = o.slug AND o.created_at < cutoff))
+        AND (a.id IS NULL OR (a.tag = split_part(a.email, '@', 1) AND a.created_at < cutoff))`,
+    [marker, tagPattern + '$', timeout, fixtureDomain, tagPattern + fixtureDomain.replace('.', '[.]') + '$']);
+
+    let tenants = 0;
+    let accounts = 0;
+    for (const fixture of rows) {
+      const { organizationId, userId, tag, cutoff } = fixture;
+      if (organizationId) {
+        await cleanStaleTenant(db, fixture, profile === devLabelFixture ? staleLabelRows : undefined, exit);
+        tenants += 1;
+      }
+      if (userId) {
+        // Only remove the account if its marker and age still match and it has no application user.
+        const { rowCount } = await db.query(`SELECT 1 FROM auth.users a WHERE a.id = $1 AND a.email = $2
+          AND a.raw_app_meta_data->>$3::text = $4 AND a.created_at < $5::timestamptz
+          AND NOT EXISTS (SELECT 1 FROM public.users WHERE id = a.id OR email = a.email)`,
+        [userId, tag + fixtureDomain, marker, tag, cutoff]);
+        requireFixture(rowCount === 1 && uuid.test(userId), exit.cleanupAuth);
+        await jsonRequest(`${authUsers}/${userId}`, authHeaders, exit.cleanupAuth, 'DELETE');
+        const remaining = await db.query('SELECT 1 FROM auth.users WHERE id = $1', [userId]);
+        requireFixture(remaining.rowCount === 0, exit.cleanupVerify);
+        accounts += 1;
+      }
+    }
+    console.log(`DEV_FIXTURE_SWEEP tenants=${tenants} accounts=${accounts}`);
+  } catch (error) {
+    if (error instanceof FixtureError) throw error;
+    throw new FixtureError(exit.database, 'stale-fixture-sweep');
+  }
+}
+
+async function sweepDevFixtures(env, profile, exit) {
+  const timeout = sweepTimeout(env, profile, exit);
+  const connection = await fixtureConnection(env, exit, { devSweep: true });
+  let sweepCompleted = false;
+  try {
+    await connect(connection.db, exit);
+    await sweepStaleFixtures(connection, profile, timeout, exit);
+    sweepCompleted = true;
+  } finally {
+    try {
+      await connection.db.end();
+    } catch {
+      if (sweepCompleted) throw new FixtureError(exit.databaseClose ?? exit.database);
+    }
+  }
+}
+
+async function withDevFixture(env, options, use) {
+  const { prefix, marker, appMetadata, exit, allowStaging, sweep } = options;
+  const timeout = sweep && sweepTimeout(env, sweep, exit);
+  requireFixture(!sweep || (prefix === sweep.prefix && marker === sweep.marker), exit.configuration);
+  const connection = await fixtureConnection(env, exit, { allowStaging, devSweep: Boolean(sweep) });
+  const { db, projectUrl, anonKey, authUsers, authHeaders } = connection;
   const tag = `${prefix}-${randomUUID()}`;
   const shipmentId = randomUUID();
   const fixture = {
-    tag, email: `${tag}@example.invalid`, organizationId: randomUUID(), clientId: randomUUID(), shipmentId,
+    tag, email: tag + fixtureDomain, organizationId: randomUUID(), clientId: randomUUID(), shipmentId,
     tracking: shipmentId.replaceAll('-', '').toUpperCase(), boxId: randomUUID(), draftId: randomUUID(),
   };
   const { email } = fixture;
   const password = `${randomBytes(32).toString('base64url')}aA0!`;
   mask(email, exit.fixture);
   mask(password, exit.fixture);
-  const authUsers = `${projectUrl}/auth/v1/admin/users`;
-  const authHeaders = { apikey: serviceKey, authorization: `Bearer ${serviceKey}` };
   const credentials = { email, password };
   let stage = exit.database;
   let createAttempted = false;
@@ -241,7 +383,8 @@ async function withDevFixture(env, options, use) {
   let error;
   let cleanupErrors = [];
   try {
-    await db.connect().catch(() => { throw new FixtureError(exit.database, 'pooler-connect'); });
+    await connect(db, exit);
+    if (sweep) await sweepStaleFixtures(connection, sweep, timeout, exit);
     stage = exit.authCreate;
     createAttempted = true;
     const created = await jsonRequest(authUsers, authHeaders, stage, 'POST', {
@@ -274,7 +417,7 @@ async function withDevFixture(env, options, use) {
       try {
         await db.end();
       } catch (failure) {
-        if (!cleanupErrors.length) {
+        if (error === undefined && !cleanupErrors.length) {
           throw exit.databaseClose ? new FixtureError(exit.databaseClose) : failure;
         }
       }
@@ -283,4 +426,7 @@ async function withDevFixture(env, options, use) {
   return { result, error, cleanupErrors, cleaned: createAttempted && cleanupErrors.length === 0 };
 }
 
-module.exports = { FixtureError, insertSyntheticShipment, isStagingDeployRef, mask, requireFixture, request, verifyFixtureSession, withDevFixture };
+module.exports = {
+  FixtureError, devConsoleFixture, devLabelFixture, insertSyntheticShipment, isStagingDeployRef, mask, requireFixture,
+  request, sweepDevFixtures, verifyFixtureSession, withDevFixture,
+};

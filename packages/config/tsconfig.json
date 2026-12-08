@@ -6,6 +6,6 @@
     "declarationMap": true,
     "outDir": "dist"
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "schemas/**/*.ts", "messages/**/*.json"],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "schemas/**/*.ts", "messages/**/*.json", "public-assets.json"],
   "exclude": ["node_modules", "dist"]
 }

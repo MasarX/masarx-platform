@@ -19,6 +19,7 @@ jest.mock("@masarx/ui", () => {
   return {
     ...jest.requireActual("../../packages/ui/src/capabilities"),
     ContextStrip: jest.requireActual("../../packages/ui/src/context-strip").ContextStrip,
+    SkipLink: jest.requireActual("../../packages/ui/src/skip-link").SkipLink,
     AppShell, PageContainer: wrap, AuthGate: wrap, NavigationNext: () => null,
   };
 });

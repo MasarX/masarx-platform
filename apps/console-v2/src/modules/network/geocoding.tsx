@@ -2003,7 +2003,7 @@ function PolicySignal({
         borderRadius: '6px',
         padding: '8px',
         minWidth: '180px',
-        background: 'var(--bg-2, transparent)',
+        background: 'var(--paper-2)',
       }}
     >
       <div className="mono" style={{ color: 'var(--ink-3)', fontSize: '10.5px', marginBottom: '4px' }}>
@@ -2194,7 +2194,7 @@ function PolicyWorkflowControls({
               minHeight: '154px',
               flexDirection: 'column',
               gap: '8px',
-              background: 'var(--bg-2, transparent)',
+              background: 'var(--paper-2)',
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
@@ -2453,7 +2453,7 @@ function PolicyValueBlock({ value }: { value: unknown }) {
     return (
       <div
         style={{
-          background: 'var(--bg-2, transparent)',
+          background: 'var(--paper-2)',
           borderRadius: '6px',
           padding: '8px',
         }}

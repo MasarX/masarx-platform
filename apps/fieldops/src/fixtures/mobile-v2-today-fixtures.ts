@@ -28,7 +28,7 @@ const TODAY = Object.freeze({
   }),
 });
 
-export function buildMobileV2PreviewToday(locale: string, timeZone?: string | null) {
+export function buildMobileV2PreviewToday(locale: string, timeZone: string | null) {
   const clock = createFieldOpsTimeFormatter(locale, timeZone);
   const { etaFinishIso, activeStop: { etaIso, ...stop }, ...summary } = TODAY;
   return Object.freeze({
@@ -38,4 +38,4 @@ export function buildMobileV2PreviewToday(locale: string, timeZone?: string | nu
   });
 }
 
-export const MOBILE_V2_PREVIEW_TODAY = buildMobileV2PreviewToday("en");
+export const MOBILE_V2_PREVIEW_TODAY = buildMobileV2PreviewToday("en", null);

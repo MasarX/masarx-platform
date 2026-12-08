@@ -159,7 +159,7 @@ SET status = EXCLUDED.status,
 UPDATE public.outbound_calls SET scheduled_at = now() + interval '100 years'
 WHERE id <> (SELECT job FROM pgtap_edge_worker_fixture)
   AND status IN ('pending', 'pending_edge', 'failed') AND scheduled_at <= now();
-CREATE TEMP TABLE pgtap_edge_worker_baseline AS SELECT count(*) AS total FROM net.http_request_queue;
+CREATE TEMP TABLE pgtap_edge_worker_baseline AS SELECT count(*) AS total FROM public.outbound_calls;
 CREATE TEMP TABLE pgtap_edge_worker_result AS SELECT public.run_outbound_worker() AS result;
 SELECT ok(result->>'status' = 'completed' AND result->>'items_processed' = '1'
   AND EXISTS (SELECT FROM public.outbound_calls o WHERE o.id = f.job
@@ -173,14 +173,15 @@ FROM pgtap_edge_worker_result CROSS JOIN pgtap_edge_worker_fixture f;
 
 CREATE TEMP TABLE pgtap_edge_worker_claim AS SELECT * FROM public.claim_pending_edge_job_ids_v1(1);
 SELECT ok(
-  (SELECT count(*) FROM net.http_request_queue) = (SELECT total FROM pgtap_edge_worker_baseline)
+  (SELECT count(*) FROM public.outbound_calls) = (SELECT total FROM pgtap_edge_worker_baseline)
+  AND to_regnamespace('net') IS NULL
   AND NOT EXISTS (SELECT FROM cron.job WHERE jobname = 'api_caller_batch_tick'
     OR command ~* '\m(run_edge_api_caller_worker|run_api_caller_batch)\M')
   AND (SELECT array_agg(job_id) FROM pgtap_edge_worker_claim WHERE lease_token IS NOT NULL) = ARRAY[f.job]
   AND EXISTS (SELECT FROM pgtap_edge_worker_claim l
     WHERE public.get_claimed_edge_job_call_spec_v1(l.job_id, l.lease_token)
       @> jsonb_build_object('url', f.url, 'method', 'GET', 'headers', '{"accept":"application/json"}'::jsonb)),
-  'the exact handoff claims successfully with the tick absent and no pg_net request')
+  'the exact handoff claims successfully with the tick absent and no additional request')
 FROM pgtap_edge_worker_fixture f;
 
 SELECT * FROM finish();

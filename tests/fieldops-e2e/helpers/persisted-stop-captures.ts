@@ -27,7 +27,9 @@ export async function capturePersistedStopVariants(
       await expect(page.getByRole('tablist')).toHaveCSS(
         'background-color', colorScheme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)',
       );
-      const stopName = strings.route.stopA11y.replace('{seq}', locale === 'ar' ? '١' : '1').replace('{customer}', trackingNumber);
+      const stopName = strings.route.stopA11y
+        .replace('{seq}', locale === 'ar' ? '\u2068١\u2069' : '1')
+        .replace('{customer}', locale === 'ar' ? `\u2068${trackingNumber}\u2069` : trackingNumber);
       await page.getByRole('button', { name: stopName, exact: true }).click();
       await expect(page.getByRole('button', { name: strings.stop[statusLabel], exact: true })).toBeVisible();
       await page.screenshot({ path: join(directory, `viewport-${project.name}-${name}-${locale}.png`), animations: 'disabled' });

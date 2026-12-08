@@ -7,6 +7,7 @@ import {
   CONSOLE_LOGIN_PATH,
   consumeConsoleAuthRedirect,
   getConsoleAuthClient,
+  navigateToConsoleAuthTarget,
   rememberConsoleAuthRedirect,
   sendConsoleMagicLink,
   signInConsoleWithPassword,
@@ -34,7 +35,7 @@ function redirectToStoredTarget() {
     window.history.replaceState(null, '', target);
     window.dispatchEvent(new PopStateEvent('popstate'));
   } catch {
-    window.location.assign(target);
+    navigateToConsoleAuthTarget(target, 'assign');
   }
 }
 
@@ -131,7 +132,7 @@ export function LoginModule() {
     border: `1px solid ${invalid ? 'var(--danger)' : 'var(--line)'}`,
     borderRadius: 6,
     padding: '0 10px',
-    background: 'var(--bg)',
+    background: 'var(--paper)',
     color: 'var(--ink)',
   });
 
@@ -144,7 +145,7 @@ export function LoginModule() {
         display: 'grid',
         placeItems: 'center',
         padding: 24,
-        background: 'var(--bg)',
+        background: 'var(--paper-2)',
       }}
     >
       <section
@@ -153,9 +154,9 @@ export function LoginModule() {
           width: 'min(100%, 420px)',
           border: '1px solid var(--line)',
           borderRadius: 8,
-          background: 'var(--panel)',
+          background: 'var(--paper-raise)',
           padding: 24,
-          boxShadow: 'var(--shadow-sm)',
+          boxShadow: 'var(--shadow-soft)',
         }}
       >
         <div style={{ marginBottom: 20 }}>

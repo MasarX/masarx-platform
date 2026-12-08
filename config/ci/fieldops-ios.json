@@ -1,0 +1,19 @@
+{
+  "bundle_identifier": "com.masarx.fieldops.ci",
+  "test_target_name": "FieldOpsIosA11yUITests",
+  "min_ios_deployment_target": "17.0",
+  "harness_env_flag": "EXPO_PUBLIC_FIELDOPS_IOS_A11Y_HARNESS",
+  "native_announcement_marker": "[FIELDOPS_IOS_A11Y_ANNOUNCE]",
+  "covered_alert_scenarios": [
+    "status_errors",
+    "toast_warning",
+    "toast_danger",
+    "sync_banner",
+    "cod_ledger",
+    "more_device_refusal",
+    "stop_refresh_error",
+    "scan_reasons_error",
+    "scan_submit_error",
+    "pod_capture_error"
+  ]
+}

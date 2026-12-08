@@ -1,6 +1,6 @@
 import { formatList } from "@masarx/config";
 import type { MobileLocaleMode } from "../mobile-shell-display";
-import { formatNumber, resolveNumberingSystem, STATIC_NUMERAL_SYSTEM } from "../numeral-system-policy";
+import { resolveNumberingSystem, STATIC_NUMERAL_SYSTEM } from "../numeral-system-policy";
 import { AR_STRINGS } from "./strings-ar";
 import { EN_STRINGS, type FieldOpsStrings } from "./strings-en";
 
@@ -28,18 +28,6 @@ export function formatFieldOpsList(items: readonly string[], strings: FieldOpsSt
   return formatList(items, strings.listFormat.locale, strings.listFormat);
 }
 
-export function formatHubPickupReleaseLabel(count: number, displayLocale: string): string {
-  const locale = resolveLocaleCode(displayLocale);
-  const messages = getStrings(locale).hubPickup.releaseParcels;
-  // Arabic uses the few form for whole counts ending in 03 through 10.
-  const remainder = count % 100;
-  const template = count === 1 ? messages.one
-    : locale === "ar" && count === 2 ? messages.two
-    : locale === "ar" && remainder >= 3 && remainder <= 10 ? messages.few
-    : messages.other;
-  return template.replace("{count}", formatNumber(STATIC_NUMERAL_SYSTEM, count, displayLocale));
-}
-
 export function hubPickupCodeErrorMessage(error: Error, locale: LocaleCode): string {
   const strings = getStrings(locale).hubPickup;
   const code = (error as Error & { code?: string }).code;
@@ -52,8 +40,24 @@ export function resolveDirectionForLocale(locale: LocaleCode): "ltr" | "rtl" {
   return locale === "ar" ? "rtl" : "ltr";
 }
 
+export type FieldOpsPluralCategory = "zero" | "one" | "two" | "few" | "many" | "other";
+
+/** CLDR cardinal category for the shipped FieldOps catalogs (en, ar); Hermes has no Intl.PluralRules. */
+export function selectFieldOpsPluralCategory(locale: string, count: number): FieldOpsPluralCategory {
+  const normalized = Number.isFinite(count) ? Math.abs(count) : 0;
+  if (resolveLocaleCode(locale) !== "ar") return normalized === 1 ? "one" : "other";
+  if (!Number.isInteger(normalized)) return "other";
+  if (normalized === 0) return "zero";
+  if (normalized === 1) return "one";
+  if (normalized === 2) return "two";
+  const rem = normalized % 100;
+  if (rem >= 3 && rem <= 10) return "few";
+  if (rem >= 11) return "many";
+  return "other";
+}
+
 /** Use the organization zone returned by ui_me_v1, whose default is UTC. */
-export function createFieldOpsTimeFormatter(displayLocale: string, timeZone?: string | null, withDate = false) {
+export function createFieldOpsTimeFormatter(displayLocale: string, timeZone: string | null, withDate = false) {
   const locale = resolveLocaleCode(displayLocale);
   const zone = timeZone ?? "UTC";
   try {
@@ -74,18 +78,19 @@ export function createFieldOpsTimeFormatter(displayLocale: string, timeZone?: st
 }
 
 /** Saved instants use the organization zone returned by ui_me_v1; digits follow the full display locale. */
-export function formatFieldOpsSubmittedTime(value: string | null | undefined, displayLocale: string, timeZone?: string | null): string {
+export function formatFieldOpsSubmittedTime(value: string | null | undefined, displayLocale: string, timeZone: string | null): string {
   const date = value ? new Date(value) : null;
   if (!date || Number.isNaN(date.getTime())) return getStrings(resolveLocaleCode(displayLocale)).eor.justNow;
   return createFieldOpsTimeFormatter(displayLocale, timeZone).format(date);
 }
 
 /** For instants that may fall on another day, such as a shift start. */
-export function formatFieldOpsDateTime(value: string | null | undefined, displayLocale: string, timeZone?: string | null): string {
+export function formatFieldOpsDateTime(value: string | null | undefined, displayLocale: string, timeZone: string | null): string {
   const date = value ? new Date(value) : null;
   if (!date || Number.isNaN(date.getTime())) return getStrings(resolveLocaleCode(displayLocale)).shell.unavailable;
   return createFieldOpsTimeFormatter(displayLocale, timeZone, true).format(date);
 }
 
 export { EN_STRINGS, AR_STRINGS };
+export { formatFieldOpsTemplate, isolateFieldOpsValue } from "./bidi";
 export type { FieldOpsStrings };

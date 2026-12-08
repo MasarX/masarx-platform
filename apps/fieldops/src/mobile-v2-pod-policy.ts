@@ -1,6 +1,6 @@
 // Mobile V2 POD policy parser + helpers — defensively reads the
-// mobile_pod_policy payload returned by
-// resolve_settings_row_from_policy_context_v1('mobile_pod_policy', ctx).value
+// mobile_pod_policy value returned by
+// api.resolve_mobile_pod_policy_v1(p_context)
 // and exposes typed methods + fail-reason taxonomy with per-reason gating
 // flags. Per AGENTS.md Mobile Field Ops Policy Contract: "POD methods + fail
 // reasons are row-driven through mobile_pod_policy; reason flags

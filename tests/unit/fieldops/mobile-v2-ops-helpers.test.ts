@@ -98,11 +98,10 @@ describe("mobile v2 ops helpers", () => {
   });
 
   describe("formatMobileV2CurrencyCompact", () => {
-    test("returns the canonical rial sign (U+FDFC) for SAR code", () => {
+    test("returns font-safe SAR display code (never U+FDFC) for SAR", () => {
       const out = formatMobileV2CurrencyCompact(1240, "SAR");
-      // The FieldOps Mobile V2 design SSOT renders SAR as the Unicode
-      // rial sign ﷼ (U+FDFC), placed AFTER the value.
-      expect(out).toBe("1,240 ﷼");
+      expect(out).toBe("1,240 SAR");
+      expect(out).not.toContain("\ufdfc");
     });
 
     test("supports AED / KWD / USD / EUR from the symbol table", () => {
@@ -117,14 +116,12 @@ describe("mobile v2 ops helpers", () => {
     });
 
     test("groups thousands by default", () => {
-      expect(formatMobileV2CurrencyCompact(1840, "SAR")).toBe("1,840 ﷼");
+      expect(formatMobileV2CurrencyCompact(1840, "SAR")).toBe("1,840 SAR");
     });
 
     test("grouped:false emits the raw value (design route/map COD chip)", () => {
-      // Design `flow-route.jsx` StopRow / ScrMap render `{s.cod} ﷼` —
-      // the raw value with no thousands separator.
-      expect(formatMobileV2CurrencyCompact(1840, "SAR", { grouped: false })).toBe("1840 ﷼");
-      expect(formatMobileV2CurrencyCompact(320, "SAR", { grouped: false })).toBe("320 ﷼");
+      expect(formatMobileV2CurrencyCompact(1840, "SAR", { grouped: false })).toBe("1840 SAR");
+      expect(formatMobileV2CurrencyCompact(320, "SAR", { grouped: false })).toBe("320 SAR");
     });
 
     test("handles non-finite amounts safely", () => {
@@ -133,7 +130,7 @@ describe("mobile v2 ops helpers", () => {
     });
 
     test("trims and uppercases currency input", () => {
-      expect(formatMobileV2CurrencyCompact(75, "  sar  ")).toContain("﷼");
+      expect(formatMobileV2CurrencyCompact(75, "  sar  ")).toBe("75 SAR");
       expect(formatMobileV2CurrencyCompact(75, "usd")).toContain("$");
     });
   });
@@ -142,19 +139,18 @@ describe("mobile v2 ops helpers", () => {
     test("Intl-formats when available", () => {
       // Result varies by Node Intl ICU build. Intl.NumberFormat with
       // ar-SA emits Arabic-Indic digits (١٬٢٤٠); other ICU builds emit
-      // Western digits (1,240). Both contain "240" in their final 3
-      // digits — assert on the SAR symbol presence + non-empty output.
+      // Western digits (1,240). Assert on font-safe SAR and no U+FDFC.
       const out = formatMobileV2Currency(1240, "SAR");
       expect(out.length).toBeGreaterThan(0);
-      expect(out).toMatch(/(ر\.س|SAR|﷼)/);
+      expect(out).toContain("SAR");
+      expect(out).not.toContain("\ufdfc");
     });
 
     test("can opt out of Intl with localized:false", () => {
       const out = formatMobileV2Currency(1240, "SAR", { localized: false });
-      // Output uses toLocaleString() which varies by ICU but must
-      // contain the numeric digits and the canonical SAR rial sign.
       expect(out).toMatch(/1.?240/);
-      expect(out).toContain("﷼");
+      expect(out).toContain("SAR");
+      expect(out).not.toContain("\ufdfc");
     });
 
     test("handles empty/garbage currency without throwing", () => {

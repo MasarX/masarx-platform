@@ -45,7 +45,7 @@ jobs:
           test "$commit" = "$GITHUB_SHA"
           bash scripts/deploy/require-ci-gate.sh "$GITHUB_REPOSITORY" "$commit" gh
           printf 'commit=%s\ntree=%s\n' "$commit" "$tree" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
@@ -54,6 +54,7 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
       - uses: ./.github/actions/fieldops-gradle-cache
+        id: gradle_cache
       - name: Install locked dependencies and Android toolchain
         run: bash scripts/ops/mobile/fieldops-android-ci.sh install
       - name: Read the disposable Supabase fixture key
@@ -110,9 +111,13 @@ jobs:
           SENTRY_DISABLE_AUTO_UPLOAD: 'true'
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ steps.fixture.outputs.anon_key }}
           FIELDOPS_ANDROID_NATIVE_BUILD_ROOT: ${{ runner.temp }}/fieldops-native
-          DETOX_VERSION: '20.51.4'
-          DETOX_ARCHIVE_SHA512: b557acd2c555fa376be47a775ce3510ed2ea2ef6d31d93917c4008998e7431876b520b67ad21f1f07b20a99a80bb0dee95175fa7890de911f93f5b340286a09e
+          FIELDOPS_GRADLE_CACHE_HIT: ${{ steps.gradle_cache.outputs.cache-hit }}
         run: |
+          detox_archive=$(node ../../scripts/ops/mobile/fieldops-detox-archive.cjs --json)
+          DETOX_VERSION=$(jq -er .version <<< "$detox_archive")
+          DETOX_ARCHIVE_URL=$(jq -er .url <<< "$detox_archive")
+          DETOX_ARCHIVE_SHA512=$(jq -er .sha512 <<< "$detox_archive")
+          export DETOX_VERSION
           port=$(python3 -c 'import tomllib; print(tomllib.load(open("../../supabase/config.toml", "rb"))["api"]["port"])')
           export FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL="http://127.0.0.1:$port"
           export EXPO_PUBLIC_SUPABASE_URL="$FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL"
@@ -125,10 +130,15 @@ jobs:
           export DETOX_MAVEN_DIR="$RUNNER_TEMP/package/Detox-android"
           archive="$RUNNER_TEMP/detox.tgz"
           curl --fail --silent --show-error --location --max-time 60 \
-            "https://registry.npmjs.org/detox/-/detox-$DETOX_VERSION.tgz" --output "$archive"
+            "$DETOX_ARCHIVE_URL" --output "$archive"
           printf '%s  %s\n' "$DETOX_ARCHIVE_SHA512" "$archive" | sha512sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP" package/Detox-android
-          android/gradlew -p android --no-daemon --init-script "$DETOX_PROJECT/android.init.gradle" \
+          gradle_args=()
+          if [[ "$FIELDOPS_GRADLE_CACHE_HIT" == true ]]; then
+            gradle_args+=(--offline)
+            echo 'Verified Gradle cache hit. Gradle dependency resolution is offline.'
+          fi
+          android/gradlew -p android --no-daemon "${gradle_args[@]}" --init-script "$DETOX_PROJECT/android.init.gradle" \
             -Pandroid.builder.sdkDownload=false -PreactNativeArchitectures=arm64-v8a,x86_64 \
             :app:assembleRelease :app:assembleAndroidTest
 

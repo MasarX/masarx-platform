@@ -569,6 +569,9 @@ function RescheduleBody({
   // canonical delivery_slot_policy.default_reschedule_offsets row is
   // missing rather than silently substituting FE literals.
   const [error, setError] = useState<string | null>(null);
+  if (slotPolicy.isLoading) {
+    return <StateView kind="loading" />;
+  }
   if (offsets.length === 0) {
     return (
       <StateView

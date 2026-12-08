@@ -10,7 +10,7 @@ import Svg, { Circle } from "react-native-svg";
 
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2Number, formatMobileV2UnrecordedCod, type MobileV2CodTotal } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_DIMENSIONS,
@@ -143,14 +143,23 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
               <Text style={{ fontSize: 11, color: theme.onChrome, opacity: 0.7, letterSpacing: 0.6, textTransform: "uppercase", fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, fontFamily: MOBILE_V2_FONT_SANS }}>
                 {t.title}
               </Text>
-              <View style={{ flexDirection: "row", alignItems: "baseline" }}>
-                <Text style={{ fontSize: 32, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome, letterSpacing: -1 }}>
-                  {formatMobileV2Number(props.done, props.locale)}
-                </Text>
-                <Text style={{ fontSize: 32, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome, opacity: 0.5, letterSpacing: -1 }}>
+              {/* Single LTR-pinned fraction run so Arabic RTL keeps
+                  done/total order instead of mirroring a split flex row (#1960). */}
+              <FxLtrText
+                style={{
+                  fontSize: 32,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                  fontFamily: MOBILE_V2_FONT_MONO,
+                  color: theme.onChrome,
+                  letterSpacing: -1,
+                  alignSelf: "flex-start",
+                }}
+              >
+                {formatMobileV2Number(props.done, props.locale)}
+                <Text style={{ color: theme.onChrome, opacity: 0.5 }}>
                   /{formatMobileV2Number(props.total, props.locale)}
                 </Text>
-              </View>
+              </FxLtrText>
               <Text style={{ fontSize: 12, color: theme.onChrome, opacity: 0.7, fontFamily: MOBILE_V2_FONT_SANS }}>
                 {t.pendingFailed.replace("{pending}", formatMobileV2Number(props.pending, props.locale)).replace("{failed}", formatMobileV2Number(props.failed, props.locale))}
               </Text>
@@ -238,16 +247,13 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
               <FxRow gap={MOBILE_V2_SPACING.lg} wrap style={{ direction: "ltr" }}>
                 {codAmounts.map((amount, i) => (
                   // Pin LTR so the strong-RTL rial sign ﷼ (U+FDFC) cannot
-                  // flip the amount to symbol-first. react-native-web
-                  // forwards `dir` to the DOM node; RN's TextProps omits it.
-                  <Text
+                  // flip the amount to symbol-first on web or native.
+                  <FxLtrText
                     key={amount}
-                    // @ts-expect-error — `dir` is a valid RN-Web Text prop.
-                    dir="ltr"
                     style={{ fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome }}
                   >
                     {i < codAmounts.length - 1 ? `${amount} ·` : amount}
-                  </Text>
+                  </FxLtrText>
                 ))}
               </FxRow>
             </FxCol>

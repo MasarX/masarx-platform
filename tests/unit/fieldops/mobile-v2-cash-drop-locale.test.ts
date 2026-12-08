@@ -45,9 +45,9 @@ test.each([
 });
 
 test.each([
-  ["en", "Expected \u2068100 ﷼\u2069 · variance \u2068-10\u2069", "Submit drop · \u206890 ﷼\u2069"],
-  ["ar-SA", "المتوقع: \u2068١٠٠ ﷼\u2069 · الفرق: \u2068\u061c-١٠\u2069", "إرسال إيداع النقد · \u2068٩٠ ﷼\u2069"],
-])("cash drop puts the default SAR sign after the amount inside its isolate in %s", (locale, summary, submit) => {
+  ["en", "Expected \u2068100 SAR\u2069 · variance \u2068-10\u2069", "Submit drop · \u206890 SAR\u2069"],
+  ["ar-SA", "المتوقع: \u2068١٠٠ SAR\u2069 · الفرق: \u2068\u061c-١٠\u2069", "إرسال إيداع النقد · \u2068٩٠ SAR\u2069"],
+])("cash drop puts the default SAR code after the amount inside its isolate in %s", (locale, summary, submit) => {
   renderCashDrop({ locale, currency: undefined });
 
   expect(screen.getByText(summary)).toBeTruthy();
@@ -76,10 +76,10 @@ test("Arabic cash drop localizes the counted hero and reuses its summary on the 
   });
 
   expect(screen.getByText("المبلغ المعدود")).toBeTruthy();
-  expect(screen.getByText("\u2068٩٠\u2069")).toBeTruthy();
+  expect(screen.getByLabelText<HTMLInputElement>("المبلغ المعدود").value).toBe("٩٠");
   expect(screen.getByText("تم حفظ آخر إيداع نقدي")).toBeTruthy();
-  expect(screen.getByText("\u2068٨٩ ﷼\u2069 · يوجد فرق")).toBeTruthy();
-  expect(screen.getByText("المتوقع: \u2068٩٥ ﷼\u2069 · الفرق: \u2068\u061c-٦\u2069")).toBeTruthy();
+  expect(screen.getByText("\u2068٨٩ SAR\u2069 · يوجد فرق")).toBeTruthy();
+  expect(screen.getByText("المتوقع: \u2068٩٥ SAR\u2069 · الفرق: \u2068\u061c-٦\u2069")).toBeTruthy();
   expect(screen.getByText("تم حفظ القرار syntheti · الآن")).toBeTruthy();
   expect(screen.queryByText(/^(?:Expected |Counted|Latest cash drop saved|Submit drop)/)).toBeNull();
 });

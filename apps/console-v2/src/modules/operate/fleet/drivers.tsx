@@ -33,6 +33,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CAP } from "@/lib/capabilities";
 import { Button } from '@/components/Button';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
@@ -726,8 +727,8 @@ export function DriversModule() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                background: 'var(--bg-2)',
-                border: '1px solid var(--border)',
+                background: 'var(--paper-2)',
+                border: '1px solid var(--line)',
                 fontSize: 10,
                 fontWeight: 600,
                 color: 'var(--ink-2)',
@@ -831,9 +832,21 @@ export function DriversModule() {
     [complianceScoreBands, t],
   );
 
-  function openDriverDrawer(d: DriverProfileRow, tab: TabId = 'profile') {
+  function openDriverDrawer(
+    d: DriverProfileRow,
+    tab: TabId = 'profile',
+    snapshot?: {
+      documents: DriverDocumentRow[];
+      events: DriverComplianceEventRow[];
+      assignments: VehicleAssignmentRow[];
+    },
+  ) {
     setFocusedDriverId(d.id);
     setFocusedDriverTab(tab);
+    const driverDocuments = snapshot?.documents ?? rowsForDriver(documentsByDriver, d);
+    const driverEvents = snapshot?.events ?? rowsForDriver(eventsByDriver, d);
+    const driverAssignments =
+      snapshot?.assignments ?? assignments.filter((a) => assignmentBelongsToDriver(a, d));
     drawer.open({
       title: (
         <span>
@@ -850,11 +863,11 @@ export function DriversModule() {
           driver={d}
           tab={tab}
           onTabChange={setFocusedDriverTab}
-          documents={rowsForDriver(documentsByDriver, d)}
-          events={rowsForDriver(eventsByDriver, d)}
+          documents={driverDocuments}
+          events={driverEvents}
           vehicleLabelById={vehicleLabelById}
           branchLabelById={branchLabelById}
-          assignments={assignments.filter((a) => assignmentBelongsToDriver(a, d))}
+          assignments={driverAssignments}
           orgId={orgId}
           onChanged={async () => {
             const refreshes: Array<Promise<unknown>> = [];
@@ -886,8 +899,11 @@ export function DriversModule() {
     });
   }
 
+  const { isOpen: isDrawerOpen, close: closeDrawer } = drawer;
+  const openDriverDrawerStable = useLatestCallback(openDriverDrawer);
+
   useEffect(() => {
-    if (!focusedDriverId || !drawer.isOpen) return;
+    if (!focusedDriverId || !isDrawerOpen) return;
     const latestDriver = drivers.find(
       (driver) =>
         driver.id === focusedDriverId ||
@@ -896,14 +912,14 @@ export function DriversModule() {
         driver.user_email === focusedDriverId,
     );
     if (!latestDriver) {
-      drawer.close();
+      closeDrawer();
       return;
     }
-    openDriverDrawer(latestDriver, focusedDriverTab);
-    // The drawer body is an imperative snapshot. Re-open from refreshed
-    // backend rows so documents, compliance, HOS, and assignments reconcile
-    // in the same drawer context without a browser reload.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    openDriverDrawerStable(latestDriver, focusedDriverTab, {
+      documents: rowsForDriver(documentsByDriver, latestDriver),
+      events: rowsForDriver(eventsByDriver, latestDriver),
+      assignments: assignments.filter((a) => assignmentBelongsToDriver(a, latestDriver)),
+    });
   }, [
     drivers,
     documentsByDriver,
@@ -911,7 +927,9 @@ export function DriversModule() {
     assignments,
     focusedDriverId,
     focusedDriverTab,
-    drawer.isOpen,
+    isDrawerOpen,
+    closeDrawer,
+    openDriverDrawerStable,
   ]);
 
   function openSuspendModal(rows: DriverProfileRow[]) {
@@ -1034,7 +1052,8 @@ export function DriversModule() {
     driversQ.isLoading ||
     documentsQ.isLoading ||
     eventsQ.isLoading ||
-    assignmentsQ.isLoading
+    assignmentsQ.isLoading ||
+    driverKpiPolicy.isLoading
   ) {
     return <StateView kind="loading" hint={t('fleetDrivers.loading')} />;
   }
@@ -1234,7 +1253,7 @@ function CompactHosCell({ driverId, fallback }: { driverId: string; fallback: st
     | undefined;
   const dailyLimits = policyValue?.hos_limits?.daily;
   const warnPct = policyValue?.hos_warn_pct;
-  if (!data || data.today.length === 0) {
+  if (!data || data.today.length === 0 || policy.isLoading) {
     return <span className="mono" style={{ color: 'var(--ink-3)' }}>{fallback}</span>;
   }
   if (!dailyLimits) {
@@ -1448,7 +1467,7 @@ function ProfileTab({
           alignItems: 'center',
           gap: 12,
           padding: '0 14px 12px',
-          borderBottom: '1px solid var(--border)',
+          borderBottom: '1px solid var(--line)',
           marginBottom: 12,
         }}
       >
@@ -1459,14 +1478,14 @@ function ProfileTab({
             height: 56,
             borderRadius: '50%',
             background:
-              'linear-gradient(135deg, var(--ink-3) 0%, var(--bg-2) 80%)',
+              'linear-gradient(135deg, var(--ink-3) 0%, var(--paper-2) 80%)',
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
             fontSize: 18,
             fontWeight: 600,
-            color: 'var(--ink-1)',
-            border: '1px solid var(--border)',
+            color: 'var(--ink)',
+            border: '1px solid var(--line)',
           }}
         >
           {driver.initials}
@@ -2580,7 +2599,7 @@ function HoursOfServiceTab({ driver, onChanged }: { driver: DriverProfileRow; on
 
       <KvGrid rows={hosReadbackRows} className="driver-hos-readback" />
 
-      {hosQ.isLoading ? (
+      {hosQ.isLoading || policy.isLoading ? (
         <StateView kind="loading" hint={t('fleetDrivers.hos.loading')} />
       ) : hosQ.isError ? (
         <StateView kind="error" hint={t('fleetDrivers.hos.loadError')} />
@@ -2606,7 +2625,9 @@ function HoursOfServiceTab({ driver, onChanged }: { driver: DriverProfileRow; on
       >
         {t('fleetDrivers.hos.rollup')}
       </div>
-      {weekSegments.length === 0 ? (
+      {hosQ.isLoading || policy.isLoading ? (
+        <StateView kind="loading" hint={t('fleetDrivers.hos.loading')} />
+      ) : weekSegments.length === 0 ? (
         <StateView kind="empty" hint={t('fleetDrivers.hos.rollupEmpty')} />
       ) : !hosLimits?.weekly ? (
         <StateView kind="error" title={t('fleetDrivers.hos.weeklyMissing')} hint={t('fleetDrivers.hos.weeklyMissingHint')} />
@@ -2768,9 +2789,9 @@ export function PerformanceTab({
       <div
         style={{
           padding: '10px 12px',
-          border: '1px solid var(--border)',
+          border: '1px solid var(--line)',
           borderRadius: 4,
-          background: 'var(--bg-2)',
+          background: 'var(--paper-2)',
         }}
       >
         <div

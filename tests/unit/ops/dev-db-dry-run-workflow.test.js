@@ -16,10 +16,17 @@ const fixtureRef = 'abcdefghijklmnopqrst';
 const tenantStates = ['ready', 'placeholder_url', 'missing_url', 'missing_secret_ref', 'secret_unreadable', 'pin_mismatch', 'placeholder_secret'];
 
 test('runs one manual dry-run job in dev with only read access and pinned GitHub actions', () => {
-  expect(workflow.on.push).toEqual({ branches: ['main'] });
+  expect(workflow.on.push).toBeUndefined();
   expect(job.if).toBe("github.event_name == 'workflow_dispatch' && inputs.mode == 'dry-run'");
   const inputs = workflow.on.workflow_dispatch.inputs;
-  expect(inputs.mode).toMatchObject({ type: 'choice', required: true, default: 'deploy', options: ['deploy', 'dry-run', 'api-schemas'] });
+  expect(inputs.mode).toMatchObject({ type: 'choice', required: true, default: 'dry-run', options: ['dry-run', 'api-schemas'] });
+  expect(inputs.expected_sha).toBeUndefined();
+  expect(workflow.on.workflow_call.inputs.expected_sha).toEqual({ type: 'string' });
+  expect(workflow.jobs.database.if).toBe(
+    "inputs.mode == 'deploy' && (inputs.environment == 'stg' || "
+    + "(inputs.environment == 'dev' && github.ref == 'refs/heads/main' && "
+    + "github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository)))",
+  );
   expect(inputs.project_ref).toMatchObject({ type: 'string' });
   expect(workflow.permissions).toEqual({ contents: 'read' });
   expect(Object.keys(workflow.jobs).sort()).toEqual([
@@ -57,23 +64,17 @@ test('runs the API proof only after successful DEV health and Edge publication f
   expect(proof.needs).toEqual(['database', 'dev-health']);
   expect(proof.environment).toEqual({ name: 'dev', deployment: false });
   expect(proof.if.trim()).toBe([
-    "(inputs.environment || 'dev') == 'dev' && github.ref == 'refs/heads/main'",
-    "(github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy'))",
+    "inputs.environment == 'dev' && github.ref == 'refs/heads/main'",
     "needs.dev-health.result == 'success' && needs.database.result == 'success'",
     "needs.database.outputs.edge_deployed == 'true'",
   ].join(' && '));
-  const [check, upload, results] = proof.steps.slice(-3);
+  const [check, results] = proof.steps.slice(-2);
   expect(check.run).toBe('node scripts/deploy/dev-api-caller-proof.cjs');
   expect(check.env.API_CALLER_PUBLICATION).toBe('${{ needs.database.outputs.api_caller_publication }}');
   expect(check.env.SUPABASE_PROJECT_REF).toBe('${{ vars.SUPABASE_PROJECT_REF }}');
-  expect(upload.with).toEqual({
-    name: 'dev-api-caller-egress-receipt-${{ github.run_id }}-${{ github.run_attempt }}',
-    path: '${{ runner.temp }}/api-caller-egress-receipt.json',
-    'if-no-files-found': 'error',
-  });
-  expect(upload.if).toBe('${{ !cancelled() }}');
+  expect(proof.steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'))).toEqual([results]);
   expect(results.if).toBe('${{ !cancelled() }}');
-  expect(results.uses).toBe(upload.uses);
+  expect(results.uses).toMatch(/^actions\/upload-artifact@[a-f0-9]{40}$/);
   expect(results.with).toEqual({
     name: 'dev-api-caller-proof-results-${{ github.run_id }}-${{ github.run_attempt }}',
     path: '${{ runner.temp }}/api-caller-proof-results.json',
@@ -246,6 +247,10 @@ const deployment = sha => ({
   entrypoint_path: `supabase/functions/api-caller/index-${sha}.ts`,
 });
 const jsonResponse = data => ({ ok: true, json: async () => data });
+const deployedSecrets = [
+  { name: 'EDGE_ENVIRONMENT', value: createHash('sha256').update('dev').digest('hex') },
+];
+const validPooler = [{ database_type: 'PRIMARY', db_host: ['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.') }];
 
 test('refuses an earlier run after a newer API caller publication', async () => {
   const request = jest.fn().mockResolvedValue(jsonResponse(deployment(newerSha)));
@@ -260,16 +265,19 @@ test('refuses an earlier run after a newer API caller publication', async () => 
 test('starts the proof with the measured live SHA when the publication matches', async () => {
   const request = jest.fn()
     .mockResolvedValueOnce(jsonResponse(deployment(publicationSha)))
-    .mockResolvedValueOnce(jsonResponse([
-      { name: 'EDGE_ENVIRONMENT', value: createHash('sha256').update('dev').digest('hex') },
-    ]))
-    .mockResolvedValueOnce(jsonResponse([{ database_type: 'PRIMARY', db_host: ['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.') }]));
-  const runTests = jest.fn().mockReturnValue({ status: 0 });
+    .mockResolvedValueOnce(jsonResponse(deployedSecrets))
+    .mockResolvedValueOnce(jsonResponse(validPooler));
+  const runTests = jest.fn((_command, _args, { env }) => {
+    fs.writeFileSync(env.API_CALLER_DEPLOYED_EGRESS_PROOF_RECEIPT_PATH, JSON.stringify({ checks: [] }));
+    fs.writeFileSync(path.join(env.RUNNER_TEMP, 'api-caller-jest-raw.json'), JSON.stringify({ testResults: [] }));
+    return { status: 0 };
+  });
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-api-caller-proof-'));
   try {
     await run({ ...rerun, RUNNER_TEMP: temp }, request, runTests);
     const results = JSON.parse(fs.readFileSync(path.join(temp, 'api-caller-proof-results.json'), 'utf8'));
     expect(results).toEqual({ checks: [], failedTests: [] });
+    expect(fs.readdirSync(temp)).toEqual(['api-caller-proof-results.json']);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
@@ -280,15 +288,78 @@ test('starts the proof with the measured live SHA when the publication matches',
   }));
 });
 
+test('retries both deployed configuration reads before starting the API proof', async () => {
+  const request = jest.fn()
+    .mockResolvedValueOnce(jsonResponse(deployment(publicationSha)))
+    .mockRejectedValueOnce(new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }))
+    .mockResolvedValueOnce(jsonResponse(deployedSecrets))
+    .mockResolvedValueOnce({ ok: false, status: 429 })
+    .mockResolvedValueOnce({ ok: true, json: async () => { throw new DOMException('Timed out', 'AbortError'); } })
+    .mockResolvedValueOnce(jsonResponse(validPooler));
+  const runTests = jest.fn().mockReturnValue({ status: 0 });
+  const wait = jest.fn().mockResolvedValue(undefined);
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-api-caller-proof-'));
+  const timeout = jest.spyOn(AbortSignal, 'timeout').mockImplementation(() => new AbortController().signal);
+  try {
+    await run({ ...rerun, RUNNER_TEMP: temp }, request, runTests, wait);
+    expect(timeout.mock.calls).toEqual(Array.from({ length: 6 }, () => [15_000]));
+    expect(request.mock.calls.map(([url]) => new URL(url).pathname.replace('/v1/projects/' + fixtureRef, ''))).toEqual([
+      '/functions/api-caller', '/secrets', '/secrets',
+      '/config/database/pooler', '/config/database/pooler', '/config/database/pooler',
+    ]);
+    expect(new Set(request.mock.calls.map(([, options]) => options.signal)).size).toBe(6);
+    for (const [, options] of request.mock.calls) {
+      expect(options).toMatchObject({ cache: 'no-store', redirect: 'error' });
+    }
+    expect(wait.mock.calls).toEqual([[5_000], [5_000], [15_000]]);
+    expect(runTests).toHaveBeenCalledTimes(1);
+  } finally {
+    timeout.mockRestore();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ['/secrets', 'the deployed egress mode'],
+  ['/config/database/pooler', 'the database pooler'],
+])('stops the API proof after exhausting retries for %s', async (endpoint, read) => {
+  const readPooler = endpoint === '/config/database/pooler';
+  const request = jest.fn().mockResolvedValueOnce(jsonResponse(deployment(publicationSha)));
+  if (readPooler) request.mockResolvedValueOnce(jsonResponse(deployedSecrets));
+  request.mockResolvedValue({ ok: false, status: 503 });
+  const runTests = jest.fn();
+  const wait = jest.fn().mockResolvedValue(undefined);
+  await expect(run(rerun, request, runTests, wait)).rejects.toThrow(
+    `DEV API proof could not read ${read} after 3 attempts`,
+  );
+  expect(request).toHaveBeenCalledTimes(readPooler ? 5 : 4);
+  expect(request.mock.calls.filter(([url]) => url.endsWith(endpoint))).toHaveLength(3);
+  expect(wait.mock.calls).toEqual([[5_000], [15_000]]);
+  expect(runTests).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['permission denied', { ok: false, status: 403 }],
+  ['malformed JSON', { ok: true, json: async () => { throw new SyntaxError('Invalid JSON'); } }],
+])('stops the API proof without retrying a permanent read error (%s)', async (_state, response) => {
+  const request = jest.fn()
+    .mockResolvedValueOnce(jsonResponse(deployment(publicationSha)))
+    .mockResolvedValueOnce(response);
+  const runTests = jest.fn();
+  const wait = jest.fn().mockResolvedValue(undefined);
+  await expect(run(rerun, request, runTests, wait)).rejects.toThrow('DEV API proof could not read the deployed egress mode');
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(wait).not.toHaveBeenCalled();
+  expect(runTests).not.toHaveBeenCalled();
+});
+
 test.each([
   [['nonregional', 'pooler', 'supabase', 'com'].join('.')],
   [['aws-0-fixture', 'pooler', 'supabase', 'com'].join('.') + '.example.invalid'],
 ])('refuses an invalid DEV pooler before running the API proof (%s)', async host => {
   const request = jest.fn()
     .mockResolvedValueOnce(jsonResponse(deployment(publicationSha)))
-    .mockResolvedValueOnce(jsonResponse([
-      { name: 'EDGE_ENVIRONMENT', value: createHash('sha256').update('dev').digest('hex') },
-    ]))
+    .mockResolvedValueOnce(jsonResponse(deployedSecrets))
     .mockResolvedValueOnce(jsonResponse([{ database_type: 'PRIMARY', db_host: host }]));
   const runTests = jest.fn();
   await expect(run(rerun, request, runTests)).rejects.toThrow('DEV API proof database pooler is absent or invalid');
@@ -320,10 +391,8 @@ test('reads egress mode from deployed settings and fails closed on an absent or 
   expect(readDeployedMode([dev, ...proxy.slice(0, 2), { ...proxy[2], value: 'invalid' }])).toBeNull();
 });
 
-test('keeps deploy and its summary on push and on the normal dispatch mode', () => {
-  const deployCondition = "github.event_name == 'push' || inputs.mode == 'deploy'";
-  expect(workflow.jobs.database.if).toBe(deployCondition);
-  expect(workflow.jobs.summary.if).toBe(`\${{ always() && (${deployCondition}) }}`);
+test('reports deployment outcomes on the reusable deploy path', () => {
+  expect(workflow.jobs.summary.if).toBe("${{ always() && inputs.mode == 'deploy' }}");
   for (const target of ['console', 'console-v2', 'portal', 'landing', 'ingress']) {
     const expectedNeeds = target === 'console-v2' ? ['database', 'label-render-probe'] : 'database';
     expect(workflow.jobs[target].needs).toEqual(expectedNeeds);
@@ -468,7 +537,7 @@ test('prints the validated renderer readout before the claims gate and any resol
 });
 
 test('deploy offers no renderer invocation token mint mode or signing step', () => {
-  expect(Object.keys(workflow.on.workflow_dispatch.inputs).sort()).toEqual(['environment', 'expected_sha', 'mode', 'project_ref']);
+  expect(Object.keys(workflow.on.workflow_dispatch.inputs).sort()).toEqual(['environment', 'mode', 'project_ref']);
   expect(workflow.jobs).not.toHaveProperty('renderer-jwt-mint');
   const steps = Object.values(workflow.jobs).flatMap(job => job.steps || []);
   expect(steps.map(step => step.name)).not.toContain('Rotate the DEV renderer invoke credential');

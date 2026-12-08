@@ -14,6 +14,8 @@
 // retry policy, devtools), never directly through `api.*`.
 
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useId,
@@ -45,7 +47,6 @@ import { KPICard } from '@/components/KPICard';
 import { Icon } from '@/components/Icon';
 import { StateView } from '@/components/StateView';
 import { Dot } from '@/components/Dot';
-import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { ReferencePicker, type ReferenceSource } from '@/components/ReferencePicker';
 import {
   RouteStopMap,
@@ -65,7 +66,6 @@ import {
 import {
   useDashboardKpis,
   useCompleteResourceList,
-  useResource,
   useResourceListsByFilters,
   useResourceRowsByIds,
   useResolveSettings,
@@ -124,7 +124,7 @@ import { registerConsoleProofArtifact } from '@/lib/proof-artifacts';
 //   - Risk / risk_note → derived from the active route_run_assignment_events
 //     ledger (cancelled / handoff transitions surface a tone) and not part of
 //     the run row contract anymore.
-interface RouteRunRow extends Record<string, unknown> {
+export interface RouteRunRow extends Record<string, unknown> {
   id: string;
   organization_id?: string;
   branch_id?: string | null;
@@ -147,7 +147,13 @@ interface RouteStopReadbackState {
   closed_at: string | null;
 }
 
-interface RouteStopRow extends Record<string, unknown> {
+interface RouteStopParcelReadbackState extends RouteStopReadbackState {
+  id: string;
+  hold_id?: string | null;
+  hold_status?: string | null;
+}
+
+export interface RouteStopRow extends Record<string, unknown> {
   id: string;
   organization_id?: string;
   route_run_id: string;
@@ -162,7 +168,7 @@ interface RouteStopRow extends Record<string, unknown> {
   last_load_scanned_at?: string | null;
   metadata?: Record<string, unknown> & {
     closeout?: RouteStopReadbackState & { allowed_actions: readonly string[] };
-    parcel_states?: ReadonlyArray<RouteStopReadbackState & { id: string }>;
+    parcel_states?: ReadonlyArray<RouteStopParcelReadbackState>;
   };
   created_at?: string;
   updated_at?: string;
@@ -173,7 +179,7 @@ interface RouteStopRow extends Record<string, unknown> {
 //   • public.route_run_assignments         · 202604061430:49
 //   • public.route_run_assignment_events   · 202604061430:173
 //   • public.route_stop_reassignment_events · 202604101715:274
-interface RouteRunAssignmentRow extends Record<string, unknown> {
+export interface RouteRunAssignmentRow extends Record<string, unknown> {
   id: string;
   route_run_id: string;
   assignment_status: string;
@@ -421,7 +427,7 @@ function nonBlankText(value: unknown): string | undefined {
 
 const ALTERNATE_CAPACITY_ASSIGNMENT_MODE = 'alternate_capacity_pool';
 
-interface RouteRunAlternateCapacityRequest {
+export interface RouteRunAlternateCapacityRequest {
   demandClass?: string;
   marketplaceRequestId: string;
 }
@@ -584,7 +590,7 @@ function routeStopReassignResultTargetRunId(result: unknown): string | null {
 // W14-1 — sibling resource row shapes used for FE-side projection joins. Keep
 // these `Record<string, unknown>`-extensions narrow: they only declare the
 // fields we read here, so they tolerate the canonical column expansion.
-interface DriverLookupRow extends Record<string, unknown> {
+export interface DriverLookupRow extends Record<string, unknown> {
   id: string;
   organization_id?: string | null;
   name?: string;
@@ -594,7 +600,7 @@ interface DriverLookupRow extends Record<string, unknown> {
   status?: string | null;
   vehicle_id?: string;
 }
-interface VehicleLookupRow extends Record<string, unknown> {
+export interface VehicleLookupRow extends Record<string, unknown> {
   id: string;
   organization_id?: string | null;
   plate?: string;
@@ -604,7 +610,7 @@ interface VehicleLookupRow extends Record<string, unknown> {
   vehicle_type_label?: string | null;
   type_name?: string | null;
 }
-interface ShipmentCodLookupRow extends Record<string, unknown> {
+export interface ShipmentCodLookupRow extends Record<string, unknown> {
   id: string;
   tracking_number?: string | null;
   status?: string | null;
@@ -625,7 +631,7 @@ function shipmentAddressIdForDispatchMap(shipment: ShipmentCodLookupRow | undefi
   );
 }
 
-interface BasketLookupRow extends Record<string, unknown> {
+export interface BasketLookupRow extends Record<string, unknown> {
   id: string;
   organization_id?: string | null;
   basket_type?: string | null;
@@ -636,13 +642,13 @@ interface BasketLookupRow extends Record<string, unknown> {
   code?: string | null;
   label?: string | null;
 }
-interface BasketItemLookupRow extends Record<string, unknown> {
+export interface BasketItemLookupRow extends Record<string, unknown> {
   id: string;
   basket_id: string;
   shipment_id: string;
   removed_at?: string | null;
 }
-interface RouteStopTaskRow extends Record<string, unknown> {
+export interface RouteStopTaskRow extends Record<string, unknown> {
   id: string;
   task_id?: string;
   task_type?: string;
@@ -1283,11 +1289,6 @@ function dispatchBracketedValues(message: string, key: string): string[] {
     .filter(Boolean);
 }
 
-function isDispatchPermissionDeniedError(error: unknown): boolean {
-  const message = String(error instanceof Error ? error.message : error ?? '').toLowerCase();
-  return message.includes('permission') || message.includes('capability') || message.includes('denied') || message.includes('forbidden');
-}
-
 function dispatchText(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }
@@ -1321,10 +1322,15 @@ function routeStopTenantActionDisabledReason(
 
 const NO_RUNS: RouteRunRow[] = [];
 const NO_STOPS: RouteStopRow[] = [];
+// Matches AppShell.tsx, shell.css, components.css and DESIGN.md phone breakpoint.
+const PHONE_QUERY = '(max-width: 720px)';
+export type DispatchPhonePane = 'runs' | 'map' | 'stop';
+const DispatchPhoneBoard = lazy(() => import('./dispatch-phone-board'));
+const DispatchContextDrawer = lazy(() => import('./dispatch-context-drawer'));
 
 export function DispatchModule() {
   const fieldId = useId();
-  const { t, tCount, fmtCurrency, fmtDateTime, fmtTime, fmtTimeRange } = useI18n();
+  const { t, tCount, fmtCurrency, fmtTime, fmtTimeRange } = useI18n();
   const { scope, user } = useIdentity();
   const fmtList = useFmtList();
   const queryClient = useQueryClient();
@@ -1503,6 +1509,12 @@ export function DispatchModule() {
   // A picked run that is no longer listed falls back to the first run in the same render.
   const activeRunId =
     pickedRunId && runs.some((run) => run.id === pickedRunId) ? pickedRunId : (runs[0]?.id ?? null);
+  const [isPhone, setIsPhone] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? (window.matchMedia?.(PHONE_QUERY).matches ?? false) : false,
+  );
+  const [phonePane, setPhonePane] = useState<DispatchPhonePane>('runs');
+  const [pickedStopId, setPickedStopId] = useState<string | null | undefined>(undefined);
+  const [phoneReassignOpen, setPhoneReassignOpen] = useState<boolean>(false);
   const [dndOver, setDndOver] = useState<string | null>(null);
   const [selectedStops, setSelectedStops] = useState<Set<string>>(new Set());
   const [bulkMoveTargetRunId, setBulkMoveTargetRunId] = useState('');
@@ -1519,6 +1531,15 @@ export function DispatchModule() {
       isDriverAssignableToRouteRun(driver, selectedRun, scope.tenant?.id ?? null),
     );
   }, [drivers, picker, runs, scope.tenant?.id]);
+
+  useEffect(() => {
+    const query = typeof window !== 'undefined' ? window.matchMedia?.(PHONE_QUERY) : undefined;
+    if (!query) return undefined;
+    const onChange = () => setIsPhone(query.matches);
+    setIsPhone(query.matches);
+    query.addEventListener?.('change', onChange);
+    return () => query.removeEventListener?.('change', onChange);
+  }, []);
 
   // Drop selected stops that are no longer in the canonical list.
   useEffect(() => {
@@ -1701,8 +1722,10 @@ export function DispatchModule() {
     if (!stop) return;
     focusedRouteStopRef.current = focus;
     setActiveRunId(stop.route_run_id);
+    setPickedStopId(stop.id);
     setSelectedStops(new Set([stop.id]));
-  }, [focusParam, stops]);
+    if (isPhone) setPhonePane('stop');
+  }, [focusParam, isPhone, stops]);
 
   // No active run until both core reads are in, so no action or restriction shows early.
   const activeRun = runsLoading || stopsLoading ? undefined : runs.find((r) => r.id === activeRunId);
@@ -2195,6 +2218,8 @@ export function DispatchModule() {
         });
         await refreshDispatchFromCanonical({ throwOnError: true });
         setActiveRunId(routeStopReassignResultTargetRunId(result) ?? targetRunId);
+        setPickedStopId(undefined);
+        setPhoneReassignOpen(false);
         pushToast(fill(t('dispatch.toast.reassignedOne'), { seq: stop.sequence_order, run: routeRunLabel(targetRunId) }), 'good');
       } catch {
         pushToast(t('dispatch.toast.reassignFailed'), 'danger');
@@ -2244,6 +2269,8 @@ export function DispatchModule() {
       });
       await refreshDispatchFromCanonical({ throwOnError: true });
       setActiveRunId(routeStopReassignResultTargetRunId(result) ?? targetRunId);
+      setPickedStopId(undefined);
+      setPhoneReassignOpen(false);
       pushToast(fill(t('dispatch.toast.reassignedMany'), { n: ids.length }), 'good');
       setSelectedStops(new Set());
     } catch {
@@ -2588,7 +2615,7 @@ export function DispatchModule() {
                   <span>{t('dispatch.reconcile.none')}</span>
                 </div>
               ) : (
-                <ul style={{ margin: 0, paddingLeft: '18px' }}>
+                <ul style={{ margin: 0, paddingInlineStart: '18px' }}>
                   {res.discrepancies.map((d, i) => (
                     <li key={i} className="mono" style={{ fontSize: '11px' }}>{d}</li>
                   ))}
@@ -2695,238 +2722,107 @@ export function DispatchModule() {
     });
   }
 
-  function formatContextDate(value: unknown): string {
-    if (!value) return '—';
-    const date = new Date(String(value));
-    return Number.isNaN(date.getTime()) ? String(value) : fmtDateTime(date, NUMERIC_DATE_TIME);
-  }
-
-  function linkedShipmentButtons(linkedStops: RouteStopRow[], emptyLabel: string): ReactNode {
-    if (!linkedStops.length) {
-      return <div className="state__hint">{emptyLabel}</div>;
-    }
-    return (
-      <div style={{ display: 'grid', gap: 8 }}>
-        {linkedStops
-          .slice()
-          .sort((a, b) => a.sequence_order - b.sequence_order)
-          .map((stop) => {
-            const shipment = activeShipmentCodById.get(stop.shipment_id);
-            const scan = routeStopLoadScanStatus(stop, t, tCount);
-            return (
-              <div
-                key={stop.id}
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'minmax(0, 1fr) auto',
-                  gap: 8,
-                  alignItems: 'center',
-                  border: '1px solid var(--line)',
-                  borderRadius: 8,
-                  padding: 10,
-                }}
-              >
-                <div>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <strong>{shipment?.tracking_number ?? shipmentShortLabel(stop.shipment_id, t)}</strong>
-                    <Chip size="xs" kind={scan.tone} label={scan.label} />
-                  </div>
-                  <div className="state__hint">
-                    {fill(t('dispatch.context.stopLine'), {
-                      seq: stop.sequence_order,
-                      kind: stop.stop_kind ?? t('dispatch.scanner.stopKindFallback'),
-                      window: formatContextDate(stop.planned_window_start_at),
-                    })}
-                  </div>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  kind="ghost"
-                  iconName="eye"
-                  label={t('dispatch.context.openShipment')}
-                  capability={CAP.SHIPMENTS_READ}
-                  onClick={() => openShipmentContext(stop.shipment_id)}
-                />
-              </div>
-            );
-          })}
-      </div>
-    );
+  function openContextDrawer(
+    title: string,
+    area: 'route' | 'basket' | 'driver' | 'vehicle',
+    resource: string,
+    id: string,
+    fallback: RouteRunRow | BasketLookupRow | DriverLookupRow | VehicleLookupRow,
+    capability: string,
+  ) {
+    drawer.open({
+      title,
+      body: (
+        <Suspense fallback={<StateView kind="loading" />}>
+          <DispatchContextDrawer
+            area={area}
+            resource={resource}
+            id={id}
+            fallback={fallback}
+            capability={capability}
+            runs={runs}
+            stops={stops}
+            activeRun={activeRun}
+            activeStops={activeStops}
+            activeBasketItems={activeBasketItems}
+            activeShipmentCodById={activeShipmentCodById}
+            assignmentByRunId={assignmentByRunId}
+            codTotalByRunId={codTotalByRunId}
+            tenantCurrencyIso={tenantCurrencyIso}
+            routeRunLabel={routeRunLabel}
+            driverDisplayName={driverDisplayName}
+            vehicleDisplayLabel={vehicleDisplayLabel}
+            stopLoadScanStatus={(stop) => routeStopLoadScanStatus(stop, t, tCount)}
+            onOpenRouteContext={openRouteContext}
+            onOpenShipmentContext={openShipmentContext}
+          />
+        </Suspense>
+      ),
+    });
   }
 
   function openRouteContext(routeRunId: string) {
-    const run = runs.find((row) => row.id === routeRunId)!;
+    const run = runs.find((row) => row.id === routeRunId);
     if (!run) {
       pushToast(t('dispatch.toast.routeUnavailable'), 'warn');
       return;
     }
-    drawer.open({
-      title: fill(t('dispatch.context.routeTitle'), { label: routeRunLabel(routeRunId) }),
-      body: <ContextDrawerBody area="route" resource="route_runs" id={routeRunId} fallback={run} capability={CAP.ROUTES_READ} details={(row) => routeContextDetails(routeRunId, row)} />,
-    });
+    openContextDrawer(
+      fill(t('dispatch.context.routeTitle'), { label: routeRunLabel(routeRunId) }),
+      'route',
+      'route_runs',
+      routeRunId,
+      run,
+      CAP.ROUTES_READ,
+    );
   }
 
   function openBasketContext(basketId: string) {
-    const basket = basketById.get(basketId)!;
+    const basket = basketById.get(basketId);
     if (!basket) {
       pushToast(t('dispatch.toast.basketUnavailable'), 'warn');
       return;
     }
-    drawer.open({
-      title: fill(t('dispatch.context.basketTitle'), { label: basket.label ?? basket.code ?? basket.id }),
-      body: <ContextDrawerBody area="basket" resource="baskets" id={basketId} fallback={basket} capability={CAP.BASKETS_READ} details={(row) => basketContextDetails(basketId, row)} />,
-    });
+    openContextDrawer(
+      fill(t('dispatch.context.basketTitle'), { label: basket.label ?? basket.code ?? basket.id }),
+      'basket',
+      'baskets',
+      basketId,
+      basket,
+      CAP.BASKETS_READ,
+    );
   }
 
   function openDriverContext(driverId: string) {
-    const driver = driverByUserId.get(driverId)!;
+    const driver = driverByUserId.get(driverId);
     if (!driver) {
       pushToast(t('dispatch.toast.driverUnavailable'), 'warn');
       return;
     }
-    drawer.open({
-      title: fill(t('dispatch.context.driverTitle'), { label: driver.name ?? driver.id }),
-      body: <ContextDrawerBody area="driver" resource="drivers" id={driverId} fallback={driver} capability={CAP.FLEET_READ} details={(row) => driverContextDetails(driverId, row)} />,
-    });
+    openContextDrawer(
+      fill(t('dispatch.context.driverTitle'), { label: driver.name ?? driver.id }),
+      'driver',
+      'drivers',
+      driverId,
+      driver,
+      CAP.FLEET_READ,
+    );
   }
 
   function openVehicleContext(vehicleId: string) {
-    const vehicle = vehicleById.get(vehicleId)!;
+    const vehicle = vehicleById.get(vehicleId);
     if (!vehicle) {
       pushToast(t('dispatch.toast.vehicleUnavailable'), 'warn');
       return;
     }
-    drawer.open({
-      title: fill(t('dispatch.context.vehicleTitle'), { label: vehicleDisplayLabel(vehicle.id) }),
-      body: <ContextDrawerBody area="vehicle" resource="vehicle_directory" id={vehicleId} fallback={vehicle} capability={CAP.FLEET_READ} details={(row) => vehicleContextDetails(vehicleId, row)} />,
-    });
-  }
-
-  // One body for the route, basket, driver and vehicle drawers: each reads its record, then lists its facts and stops.
-  function ContextDrawerBody<T>({
-    area,
-    resource,
-    id,
-    fallback,
-    capability,
-    details,
-  }: {
-    area: 'route' | 'basket' | 'driver' | 'vehicle';
-    resource: string;
-    id: string;
-    fallback: T;
-    capability: string;
-    details: (row: T) => { rows: KvRow[]; linkedStops: RouteStopRow[]; routeRunId?: string };
-  }) {
-    const query = useResource<T>(resource, id);
-    if (query.error) {
-      const denied = isDispatchPermissionDeniedError(query.error);
-      return (
-        <StateView
-          kind={denied ? 'denied' : 'error'}
-          title={t(`dispatch.context.${area}.unavailable`)}
-          hint={dispatchReadErrorMessage(query.error, t)}
-          capability={denied ? capability : undefined}
-        />
-      );
-    }
-    const row = query.data ?? (query.isLoading ? fallback : null);
-    if (!row && query.isLoading) return <StateView kind="loading" />;
-    if (!row) {
-      return <StateView kind="empty" title={t(`dispatch.context.${area}.notFound`)} hint={t(`dispatch.context.${area}.notFoundHint`)} />;
-    }
-    const { rows, linkedStops, routeRunId } = details(row);
-    return (
-      <div data-testid={`dispatch-${area}-context-drawer`} style={{ display: 'grid', gap: 14 }}>
-        <p className="state__hint" style={{ margin: 0 }}>
-          {t(`dispatch.context.${area}.intro`)}
-        </p>
-        <KvGrid rows={rows} />
-        {routeRunId ? (
-          <Button
-            type="button"
-            kind="ghost"
-            iconName="route"
-            label={t('dispatch.context.inspectRoute')}
-            capability={CAP.ROUTES_READ}
-            onClick={() => openRouteContext(routeRunId)}
-          />
-        ) : null}
-        <div>
-          <h3 className="state__title" style={{ margin: '0 0 8px' }}>{t(`dispatch.context.${area}.shipments`)}</h3>
-          {linkedShipmentButtons(linkedStops, t(`dispatch.context.${area}.empty`))}
-        </div>
-      </div>
+    openContextDrawer(
+      fill(t('dispatch.context.vehicleTitle'), { label: vehicleDisplayLabel(vehicle.id) }),
+      'vehicle',
+      'vehicle_directory',
+      vehicleId,
+      vehicle,
+      CAP.FLEET_READ,
     );
-  }
-
-  function routeContextDetails(routeRunId: string, run: RouteRunRow) {
-    const assignment = assignmentByRunId.get(routeRunId);
-    const linkedStops = stops.filter((stop) => stop.route_run_id === routeRunId);
-    const rows: KvRow[] = [
-      { key: 'route', label: t('dispatch.kv.route'), value: routeRunLabel(routeRunId), mono: true },
-      { key: 'status', label: t('dispatch.kv.status'), value: run.status, lookup: 'route_run_status' },
-      { key: 'planned_date', label: t('dispatch.kv.plannedDate'), value: run.planned_date ?? '—', mono: true },
-      { key: 'driver', label: t('dispatch.kv.driver'), value: driverDisplayName(run.driver_user_id) },
-      { key: 'vehicle', label: t('dispatch.kv.vehicle'), value: vehicleDisplayLabel(run.vehicle_id) },
-      { key: 'stops', label: t('dispatch.kv.stops'), value: linkedStops.length, mono: true },
-      { key: 'cod_total', label: t('dispatch.kv.codOnRun'), value: `${tenantCurrencyIso ?? '—'} ${codTotalByRunId.get(routeRunId) ?? 0}`, mono: true },
-      { key: 'assignment_mode', label: t('dispatch.kv.assignmentMode'), value: assignment?.assignment_mode ?? '—', lookup: assignment?.assignment_mode ? 'route_assignment_mode' : undefined },
-      { key: 'assignment_status', label: t('dispatch.kv.assignmentStatus'), value: assignment?.assignment_status ?? '—' },
-      { key: 'departure', label: t('dispatch.kv.departure'), value: routeRunDepartureConfirmedAt(run) ? fill(t('dispatch.context.confirmedAt'), { date: formatContextDate(routeRunDepartureConfirmedAt(run)) }) : t('dispatch.context.notConfirmed') },
-    ];
-    return { rows, linkedStops };
-  }
-
-  function basketContextDetails(basketId: string, basket: BasketLookupRow) {
-    const shipmentIdsInBasket = new Set(
-      activeBasketItems
-        .filter((item) => item.basket_id === basketId)
-        .map((item) => item.shipment_id),
-    );
-    const linkedStops = activeStops.filter((stop) => shipmentIdsInBasket.has(stop.shipment_id));
-    const rows: KvRow[] = [
-      { key: 'label', label: t('dispatch.kv.basket'), value: basket.label ?? basket.code ?? basket.id },
-      { key: 'code', label: t('dispatch.kv.code'), value: basket.code ?? basket.barcode ?? basket.id, mono: true },
-      { key: 'type', label: t('dispatch.kv.type'), value: basket.basket_type ?? '—', lookup: basket.basket_type ? 'basket_type' : undefined },
-      { key: 'state', label: t('dispatch.kv.state'), value: basket.state ?? '—', lookup: basket.state ? 'basket_state' : undefined },
-      { key: 'capacity', label: t('dispatch.kv.capacity'), value: `${basket.current_count ?? linkedStops.length} / ${basket.capacity_count ?? '—'}`, mono: true },
-      { key: 'active_route_shipments', label: t('dispatch.kv.onActiveRoute'), value: linkedStops.length, mono: true },
-    ];
-    return { rows, linkedStops };
-  }
-
-  function driverContextDetails(driverId: string, driver: DriverLookupRow) {
-    const runForDriver = activeRun?.driver_user_id === driverId ? activeRun : runs.find((run) => run.driver_user_id === driverId);
-    const linkedStops = runForDriver ? stops.filter((stop) => stop.route_run_id === runForDriver.id) : [];
-    const rows: KvRow[] = [
-      { key: 'name', label: t('dispatch.kv.driver'), value: driver.name ?? driver.id },
-      { key: 'driver_code', label: t('dispatch.kv.driverCode'), value: driver.driver_code ?? '—', mono: true },
-      { key: 'status', label: t('dispatch.kv.status'), value: driver.status ?? '—', lookup: driver.status ? 'driver_status' : undefined },
-      { key: 'phone', label: t('dispatch.kv.phone'), value: driver.phone ?? '—', mono: true },
-      { key: 'email', label: t('dispatch.kv.email'), value: driver.user_email ?? '—', mono: true },
-      { key: 'route', label: t('dispatch.kv.route'), value: runForDriver ? routeRunLabel(runForDriver.id) : t('dispatch.context.noRoute') },
-      { key: 'vehicle', label: t('dispatch.kv.vehicle'), value: runForDriver ? vehicleDisplayLabel(runForDriver.vehicle_id) : '—' },
-      { key: 'stops', label: t('dispatch.kv.assignedStops'), value: linkedStops.length, mono: true },
-    ];
-    return { rows, linkedStops, routeRunId: runForDriver?.id };
-  }
-
-  function vehicleContextDetails(vehicleId: string, vehicle: VehicleLookupRow) {
-    const runForVehicle = activeRun?.vehicle_id === vehicleId ? activeRun : runs.find((run) => run.vehicle_id === vehicleId);
-    const linkedStops = runForVehicle ? stops.filter((stop) => stop.route_run_id === runForVehicle.id) : [];
-    const rows: KvRow[] = [
-      { key: 'vehicle', label: t('dispatch.kv.vehicle'), value: vehicleDisplayLabel(vehicle.id) },
-      { key: 'plate', label: t('dispatch.kv.plate'), value: vehicle.plate_number ?? vehicle.plate ?? '—', mono: true },
-      { key: 'code', label: t('dispatch.kv.code'), value: vehicle.code ?? '—', mono: true },
-      { key: 'type', label: t('dispatch.kv.type'), value: vehicle.vehicle_type_label ?? vehicle.type_name ?? '—' },
-      { key: 'status', label: t('dispatch.kv.status'), value: vehicle.status ?? '—', lookup: vehicle.status ? 'vehicle_status' : undefined },
-      { key: 'route', label: t('dispatch.kv.route'), value: runForVehicle ? routeRunLabel(runForVehicle.id) : t('dispatch.context.noRoute') },
-      { key: 'driver', label: t('dispatch.kv.driver'), value: runForVehicle ? driverDisplayName(runForVehicle.driver_user_id) : '—' },
-      { key: 'stops', label: t('dispatch.kv.routeStops'), value: linkedStops.length, mono: true },
-    ];
-    return { rows, linkedStops, routeRunId: runForVehicle?.id };
   }
 
   function scannerOpenCapability(match: OpsScannerMatch): string | undefined {
@@ -3662,9 +3558,177 @@ export function DispatchModule() {
     ? bulkMoveTargetRunId
     : (bulkReassignTargetRuns[0]?.id ?? '');
 
+  function renderOpsScannerPanel() {
+    return (
+      <OpsScannerPanel
+        title={t('dispatch.scanner.panelTitle')}
+        contextLabel={t('dispatch.scanner.panelContext')}
+        candidates={activeScannerCandidates}
+        capability={CAP.TASKS_COMPLETE}
+        actionDisabled={(match, actionableNoMatch) =>
+          Boolean(activeDepartureConfirmedAt) &&
+          (actionableNoMatch || !match || match.candidate.kind === 'shipment')
+        }
+        actionDisabledReason={t('dispatch.scanner.lockedReason')}
+        actionCapability={(match) => {
+          if (!match) return CAP.TASKS_COMPLETE;
+          return ['basket', 'driver', 'vehicle', 'route'].includes(match.candidate.kind)
+            ? scannerOpenCapability(match)
+            : CAP.TASKS_COMPLETE;
+        }}
+        busy={scanEventMutation.isPending}
+        noMatchActionLabel={t('dispatch.scanner.noMatchAction')}
+        noMatchDescription={t('dispatch.scanner.noMatchDescription')}
+        canOpenCandidate={(match) =>
+          !match.candidate.disabled &&
+          ['shipment', 'basket', 'driver', 'vehicle', 'route'].includes(match.candidate.kind)
+        }
+        openCandidateCapability={scannerOpenCapability}
+        onOpenCandidate={openScannerContext}
+        onCommit={async (match: OpsScannerMatch) => {
+          if (['basket', 'driver', 'vehicle', 'route'].includes(match.candidate.kind)) {
+            openScannerContext(match);
+            return;
+          }
+          const stop = activeStops.find((row) => row.id === match.candidate.id);
+          if (!stop) {
+            pushToast(t('dispatch.toast.scannerNotActionable'), 'warn');
+            return;
+          }
+          try {
+            await recordLoadScan(stop, match.code);
+          } catch (err) {
+            pushToast(t('dispatch.toast.loadScanFailed'), 'danger');
+            throw err;
+          }
+        }}
+        onNoMatchCommit={async (scan) => {
+          try {
+            await recordUnexpectedLoadScan(scan);
+          } catch (err) {
+            pushToast(t('dispatch.toast.unexpectedFailed'), 'danger');
+            throw err;
+          }
+        }}
+      />
+    );
+  }
+
+  function renderInsightRailContent() {
+    if (!activeRun) {
+      return <StateView kind="empty" hint={t('dispatch.insight.selectRun')} />;
+    }
+    return (
+      <>
+        <InsightCard
+          label={t('dispatch.insight.activeRun')}
+          value={routeRunLabel(activeRun.id)}
+          meta={`${
+            isPartnerRun(activeRun.id)
+              ? (partnerNameForRun(activeRun.id) ?? '—')
+              : driverDisplayName(activeRun.driver_user_id ?? null)
+          } · ${
+            isPartnerRun(activeRun.id)
+              ? t('dispatch.partnerVehicle')
+              : vehicleDisplayLabel(activeRun.vehicle_id ?? null)
+          }`}
+        />
+        <InsightCard
+          label={t('dispatch.insight.stops')}
+          value={String(activeRunVisibleStopCount)}
+          meta={
+            activeRun.planned_start_at
+              ? fill(t('dispatch.runs.start'), {
+                time: fmtTime(activeRun.planned_start_at, HOUR_MINUTE),
+              })
+              : undefined
+          }
+        />
+        {codFloatLoading ? (
+          <StateView
+            kind="loading"
+            hint={t('dispatch.insight.codLoading')}
+          />
+        ) : codFloatLimit == null ? (
+          <StateView
+            kind="error"
+            title={t('dispatch.insight.codMissingTitle')}
+            hint={t('dispatch.insight.codMissingHint')}
+          />
+        ) : (
+          <InsightCard
+            label={t('dispatch.insight.codFloat')}
+            value={<bdi>{`${tenantCurrencyIso ?? '—'} ${codTotalByRunId.get(activeRun.id) ?? 0}`}</bdi>}
+            meta={
+              codFloatPolicy
+                ? fill(t('dispatch.insight.codLimitScope'), { limit: codFloatLimit, scope: codFloatPolicy.resolved_from })
+                : fill(t('dispatch.insight.codLimit'), { limit: codFloatLimit })
+            }
+            tone={(codTotalByRunId.get(activeRun.id) ?? 0) > codFloatLimit ? 'warn' : undefined}
+          />
+        )}
+
+        {routePolicy ? (
+          <div className="insight-card">
+            <div className="insight-card__label">{t('dispatch.insight.policy')}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <ScopePill scopeType={routePolicy.resolved_from} />
+              <span style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>{t('dispatch.insight.resolved')}</span>
+            </div>
+            <LadderViz resolution={routePolicy} />
+          </div>
+        ) : null}
+
+        {/* OPERATIONS REAUDIT D4 (W9-4) — assignment projection card.
+             Reads route_run_assignments registry seam for the active
+             run. Surfaces assigned status,
+             assignment_mode, version, partner JSONB. */}
+        <RouteAssignmentInsight
+          runId={activeRun.id}
+          rows={runAssignQuery.data?.rows ?? []}
+          driverLabelForId={driverDisplayName}
+          canRespond={activeRunAssignmentCanRespond && !activeRunLifecycleDisabledReason}
+          respondDisabledReason={activeRunAssignmentResponseDisabledReason}
+          isResponding={runAssignmentResponseMutation.isPending}
+          onRespond={(action) => {
+            if (action === 'route_runs.refuse_assignment') {
+              openRouteAssignmentRefusal(activeRun.id);
+              return;
+            }
+            void handleRouteAssignmentResponse(activeRun.id, action);
+          }}
+        />
+
+        {/* OPERATIONS REAUDIT D4 (W9-4) — append-only assignment
+             event ledger for the active run. Mirrors the governed
+             audit trail (assigned -> departed -> handed_off ->
+             cancelled). */}
+        <RouteAssignmentEventsInsight
+          runId={activeRun.id}
+          rows={runAssignEventsQuery.data?.rows ?? []}
+        />
+
+        {/* OPERATIONS REAUDIT D4 (W9-4) — append-only stop
+             reassignment audit ledger. Filters by source/target
+             run_id so the active run shows both incoming and
+             outgoing reassigns. */}
+        <StopReassignmentInsight
+          runId={activeRun.id}
+          rows={stopReassignEventsQuery.data?.rows ?? []}
+        />
+
+        <FieldopsReassignRequestsInsight
+          runId={activeRun.id}
+          tasks={routeStopTasksQuery.data?.rows ?? []}
+          driverLabelForId={driverDisplayName}
+        />
+      </>
+    );
+  }
+
   if (!canRead) {
     return (
-      <div className="page">
+      <div className="page page--dispatch">
         <PageHeader moduleKey="dispatch" />
         <StateView
           kind="denied"
@@ -3677,7 +3741,7 @@ export function DispatchModule() {
 
   if (dispatchCriticalReadError) {
     return (
-      <div className="page">
+      <div className="page page--dispatch">
         <PageHeader moduleKey="dispatch" />
         <StateView
           kind="error"
@@ -3688,8 +3752,35 @@ export function DispatchModule() {
     );
   }
 
+  const visibleKpis = (kpis ?? []).slice(0, 6);
+  const kpiCards = (
+    <div className="kpi-strip">
+      {visibleKpis.map((k) => (
+        <KPICard
+          key={k.key}
+          label={k.label}
+          value={k.value as string | number}
+          tone={k.tone as 'good' | 'warn' | 'danger' | 'info' | 'neutral' | undefined}
+          delta={k.delta}
+          spark={k.spark}
+        />
+      ))}
+    </div>
+  );
+  const gateHintBanner =
+    activeRun && departureGateStatus !== 'clear' ? (
+      <div className="state__hint" data-testid="departure-gate-hint" style={{ marginTop: '8px' }}>
+        {departureGateHint}
+      </div>
+    ) : null;
+  const enrichmentWarningBanner = dispatchEnrichmentReadError ? (
+    <div className="state__hint" data-testid="dispatch-enrichment-read-warning" style={{ marginTop: '8px' }}>
+      {t('dispatch.enrichmentWarning')}
+    </div>
+  ) : null;
+
   return (
-    <div className="page">
+    <div className="page page--dispatch">
       <PageHeader
         moduleKey="dispatch"
         pills={pills}
@@ -3721,35 +3812,110 @@ export function DispatchModule() {
       />
       <StaleBanner live={live} />
 
-      {/* KPI strip — driven by useDashboardKpis */}
-      <div className="kpi-strip">
-        {(kpis ?? []).slice(0, 6).map((k) => (
-          <KPICard
-            key={k.key}
-            label={k.label}
-            value={k.value as string | number}
-            tone={k.tone as 'good' | 'warn' | 'danger' | 'info' | 'neutral' | undefined}
-            delta={k.delta}
-            spark={k.spark}
-          />
-        ))}
-      </div>
-
-      {activeRun && departureGateStatus !== 'clear' ? (
-        <div className="state__hint" data-testid="departure-gate-hint" style={{ marginTop: '8px' }}>
-          {departureGateHint}
-        </div>
-      ) : null}
-      {dispatchEnrichmentReadError ? (
-        <div className="state__hint" data-testid="dispatch-enrichment-read-warning" style={{ marginTop: '8px' }}>
-          {t('dispatch.enrichmentWarning')}
-        </div>
-      ) : null}
-
-      {runsLoading || stopsLoading ? (
-        <StateView kind="loading" />
+      {isPhone ? (
+        runsLoading || stopsLoading ? (
+          <StateView kind="loading" />
+        ) : (
+          <Suspense fallback={<StateView kind="loading" />}>
+            <DispatchPhoneBoard
+              fieldId={fieldId}
+              runs={runs}
+              heldRuns={heldRuns}
+              stops={stops}
+              activeRun={activeRun}
+              activeRunId={activeRunId}
+              activeRunDirectory={activeRunDirectory}
+              activeStops={activeStops}
+              activeRunVisibleStopCount={activeRunVisibleStopCount}
+              activeStopsRestricted={activeStopsRestricted}
+              activeDepartureConfirmedAt={activeDepartureConfirmedAt}
+              activeShipmentCodById={activeShipmentCodById}
+              activeRouteStopTaskByStopId={activeRouteStopTaskByStopId}
+              shipments={shipments}
+              geocodes={geocodes}
+              mapTileProvider={mapTileProvider}
+              mapDefaultViewport={mapDefaultViewport}
+              runDirectoryById={runDirectoryById}
+              stopsCountByRunId={stopsCountByRunId}
+              assignmentByRunId={assignmentByRunId}
+              selectedStops={selectedStops}
+              selectedStopSourceRunIds={selectedStopSourceRunIds}
+              selectedStopsDisabledReason={selectedStopsDisabledReason}
+              bulkReassignTargetRuns={bulkReassignTargetRuns}
+              bulkMoveTargetRunId={bulkMoveTargetRunId}
+              resolvedBulkMoveTargetRunId={resolvedBulkMoveTargetRunId}
+              setBulkMoveTargetRunId={setBulkMoveTargetRunId}
+              phonePane={phonePane}
+              setPhonePane={setPhonePane}
+              pickedStopId={pickedStopId}
+              setPickedStopId={setPickedStopId}
+              phoneReassignOpen={phoneReassignOpen}
+              setPhoneReassignOpen={setPhoneReassignOpen}
+              setActiveRunId={setActiveRunId}
+              setSelectedStops={setSelectedStops}
+              toggleStopSelection={toggleStopSelection}
+              live={live}
+              writePauseReasonId={writePause.reasonId}
+              canWriteRoutes={canWriteRoutes}
+              dispatchRefreshPending={dispatchRefreshPending}
+              reassignPending={reassignMutation.isPending}
+              runAssignPending={runAssignMutation.isPending}
+              scanEventPending={scanEventMutation.isPending}
+              tenantCurrencyIso={tenantCurrencyIso}
+              departureGateStatus={departureGateStatus}
+              departureGateLabel={departureGateLabel}
+              visibleKpisCount={visibleKpis.length}
+              kpiCards={kpiCards}
+              gateHintBanner={gateHintBanner}
+              enrichmentWarningBanner={enrichmentWarningBanner}
+              scannerPanel={renderOpsScannerPanel()}
+              insightRailContent={renderInsightRailContent()}
+              routeRunLabel={routeRunLabel}
+              vehicleDisplayLabel={vehicleDisplayLabel}
+              isPartnerRun={isPartnerRun}
+              partnerNameForRun={partnerNameForRun}
+              runDriverLabel={(run) => dispatchRunDriverLabel(runDirectoryById.get(run.id), run, driverDisplayName)}
+              statusLabel={statusLabel}
+              statusTone={statusTone}
+              alternateCapacityForRun={routeRunAlternateCapacityRequest}
+              hasReassignOwnerTarget={(run) =>
+                Boolean(routeStopReassignOwnerTargetForRun(run, assignmentByRunId.get(run.id), runDirectoryById.get(run.id)))
+              }
+              lifecycleDisabledReasonForRun={dispatchLifecycleDisabledReasonForRun}
+              lifecycleDisabledReasonForStop={dispatchLifecycleDisabledReasonForStop}
+              lifecycleDisabledReasonForSelectedStops={dispatchLifecycleDisabledReasonForSelectedStops}
+              stopLoadScanStatus={(stop) => routeStopLoadScanStatus(stop, t, tCount)}
+              stopDeliveryOption={(stop) => routeStopDeliveryOption(stop, t)}
+              stopCloseoutDisabledReason={(task) =>
+                routeStopCloseoutDisabledReason(
+                  {
+                    task,
+                    departureConfirmedAt: activeDepartureConfirmedAt,
+                    pending: transitionTaskMutation.isPending,
+                  },
+                  t,
+                )
+              }
+              onRefreshDispatch={handleRefreshDispatch}
+              onBulkReassign={handleBulkReassign}
+              onDropToRun={onDropToRun}
+              onOpenAssignDriver={(runId) => setPicker({ kind: 'assign-driver', runId })}
+              onAssignAlternateCapacity={handleAssignAlternateCapacity}
+              onOpenShipmentContext={openShipmentContext}
+              onOpenStopCloseout={openStopCloseout}
+              onRecordLoadScan={recordLoadScan}
+            />
+          </Suspense>
+        )
       ) : (
-        <div className="three-pane">
+        <>
+          {kpiCards}
+          {gateHintBanner}
+          {enrichmentWarningBanner}
+          {runsLoading || stopsLoading ? (
+            <StateView kind="loading" />
+          ) : (
+            <div className="three-pane">
           {/* Pane 1 — runs list */}
           <div className="pane">
             <div className="pane__header">
@@ -3908,7 +4074,7 @@ export function DispatchModule() {
                       ) : null}
                     </div>
                     <div className="run-row__meta">
-                      <span>{vehicleLabel}</span>
+                      <span><bdi>{vehicleLabel}</bdi></span>
                       <span>{fill(t('dispatch.runs.stopCount'), { n: stopCount })}</span>
                       {r.planned_start_at ? (
                         <span className="mono">
@@ -3953,7 +4119,7 @@ export function DispatchModule() {
                     alignItems: 'center',
                     padding: '10px 14px',
                     borderBottom: '1px solid var(--line)',
-                    background: 'var(--panel-subtle)',
+                    background: 'var(--paper-2)',
                   }}
                 >
                   <label className="field">
@@ -4026,57 +4192,7 @@ export function DispatchModule() {
               ) : (
                 <>
                   <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--line)' }}>
-                    <OpsScannerPanel
-                      title={t('dispatch.scanner.panelTitle')}
-                      contextLabel={t('dispatch.scanner.panelContext')}
-                      candidates={activeScannerCandidates}
-                      capability={CAP.TASKS_COMPLETE}
-                      actionDisabled={(match, actionableNoMatch) =>
-                        Boolean(activeDepartureConfirmedAt) &&
-                        (actionableNoMatch || !match || match.candidate.kind === 'shipment')
-                      }
-                      actionDisabledReason={t('dispatch.scanner.lockedReason')}
-                      actionCapability={(match) => {
-                        if (!match) return CAP.TASKS_COMPLETE;
-                        return ['basket', 'driver', 'vehicle', 'route'].includes(match.candidate.kind)
-                          ? scannerOpenCapability(match)
-                          : CAP.TASKS_COMPLETE;
-                      }}
-                      busy={scanEventMutation.isPending}
-                      noMatchActionLabel={t('dispatch.scanner.noMatchAction')}
-                      noMatchDescription={t('dispatch.scanner.noMatchDescription')}
-                      canOpenCandidate={(match) =>
-                        !match.candidate.disabled &&
-                        ['shipment', 'basket', 'driver', 'vehicle', 'route'].includes(match.candidate.kind)
-                      }
-                      openCandidateCapability={scannerOpenCapability}
-                      onOpenCandidate={openScannerContext}
-                      onCommit={async (match: OpsScannerMatch) => {
-                        if (['basket', 'driver', 'vehicle', 'route'].includes(match.candidate.kind)) {
-                          openScannerContext(match);
-                          return;
-                        }
-                        const stop = activeStops.find((row) => row.id === match.candidate.id);
-                        if (!stop) {
-                          pushToast(t('dispatch.toast.scannerNotActionable'), 'warn');
-                          return;
-                        }
-                        try {
-                          await recordLoadScan(stop, match.code);
-                        } catch (err) {
-                          pushToast(t('dispatch.toast.loadScanFailed'), 'danger');
-                          throw err;
-                        }
-                      }}
-                      onNoMatchCommit={async (scan) => {
-                        try {
-                          await recordUnexpectedLoadScan(scan);
-                        } catch (err) {
-                          pushToast(t('dispatch.toast.unexpectedFailed'), 'danger');
-                          throw err;
-                        }
-                      }}
-                    />
+                    {renderOpsScannerPanel()}
                   </div>
                   <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--line)' }}>
                     <RouteStopMap
@@ -4256,117 +4372,12 @@ export function DispatchModule() {
               <span className="pane__title" id="dispatch-pane-insights-title">{t('dispatch.insight.title')}</span>
             </div>
             <div className="pane__body" role="region" aria-labelledby="dispatch-pane-insights-title" tabIndex={0}>
-              {activeRun ? (
-                <>
-                  <InsightCard
-                    label={t('dispatch.insight.activeRun')}
-                    value={routeRunLabel(activeRun.id)}
-                    meta={`${
-                      isPartnerRun(activeRun.id)
-                        ? (partnerNameForRun(activeRun.id) ?? '—')
-                        : driverDisplayName(activeRun.driver_user_id ?? null)
-                    } · ${
-                      isPartnerRun(activeRun.id)
-                        ? t('dispatch.partnerVehicle')
-                        : vehicleDisplayLabel(activeRun.vehicle_id ?? null)
-                    }`}
-                  />
-                  <InsightCard
-                    label={t('dispatch.insight.stops')}
-                    value={String(activeRunVisibleStopCount)}
-                    meta={
-                      activeRun.planned_start_at
-                        ? fill(t('dispatch.runs.start'), {
-                          time: fmtTime(activeRun.planned_start_at, HOUR_MINUTE),
-                        })
-                        : undefined
-                    }
-                  />
-                  {codFloatLoading ? (
-                    <StateView
-                      kind="loading"
-                      hint={t('dispatch.insight.codLoading')}
-                    />
-                  ) : codFloatLimit == null ? (
-                    <StateView
-                      kind="error"
-                      title={t('dispatch.insight.codMissingTitle')}
-                      hint={t('dispatch.insight.codMissingHint')}
-                    />
-                  ) : (
-                    <InsightCard
-                      label={t('dispatch.insight.codFloat')}
-                      value={`${tenantCurrencyIso ?? '—'} ${codTotalByRunId.get(activeRun.id) ?? 0}`}
-                      meta={
-                        codFloatPolicy
-                          ? fill(t('dispatch.insight.codLimitScope'), { limit: codFloatLimit, scope: codFloatPolicy.resolved_from })
-                          : fill(t('dispatch.insight.codLimit'), { limit: codFloatLimit })
-                      }
-                      tone={(codTotalByRunId.get(activeRun.id) ?? 0) > codFloatLimit ? 'warn' : undefined}
-                    />
-                  )}
-
-                  {routePolicy ? (
-                    <div className="insight-card">
-                      <div className="insight-card__label">{t('dispatch.insight.policy')}</div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <ScopePill scopeType={routePolicy.resolved_from} />
-                        <span style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>{t('dispatch.insight.resolved')}</span>
-                      </div>
-                      <LadderViz resolution={routePolicy} />
-                    </div>
-                  ) : null}
-
-                  {/* OPERATIONS REAUDIT D4 (W9-4) — assignment projection card.
-                       Reads route_run_assignments registry seam for the active
-                       run. Surfaces assigned status,
-                       assignment_mode, version, partner JSONB. */}
-                  <RouteAssignmentInsight
-                    runId={activeRun.id}
-                    rows={runAssignQuery.data?.rows ?? []}
-                    driverLabelForId={driverDisplayName}
-                    canRespond={activeRunAssignmentCanRespond && !activeRunLifecycleDisabledReason}
-                    respondDisabledReason={activeRunAssignmentResponseDisabledReason}
-                    isResponding={runAssignmentResponseMutation.isPending}
-                    onRespond={(action) => {
-                      if (action === 'route_runs.refuse_assignment') {
-                        openRouteAssignmentRefusal(activeRun.id);
-                        return;
-                      }
-                      void handleRouteAssignmentResponse(activeRun.id, action);
-                    }}
-                  />
-
-                  {/* OPERATIONS REAUDIT D4 (W9-4) — append-only assignment
-                       event ledger for the active run. Mirrors the governed
-                       audit trail (assigned -> departed -> handed_off ->
-                       cancelled). */}
-                  <RouteAssignmentEventsInsight
-                    runId={activeRun.id}
-                    rows={runAssignEventsQuery.data?.rows ?? []}
-                  />
-
-                  {/* OPERATIONS REAUDIT D4 (W9-4) — append-only stop
-                       reassignment audit ledger. Filters by source/target
-                       run_id so the active run shows both incoming and
-                       outgoing reassigns. */}
-                  <StopReassignmentInsight
-                    runId={activeRun.id}
-                    rows={stopReassignEventsQuery.data?.rows ?? []}
-                  />
-
-                  <FieldopsReassignRequestsInsight
-                    runId={activeRun.id}
-                    tasks={routeStopTasksQuery.data?.rows ?? []}
-                    driverLabelForId={driverDisplayName}
-                  />
-                </>
-              ) : (
-                <StateView kind="empty" hint={t('dispatch.insight.selectRun')} />
-              )}
+              {renderInsightRailContent()}
             </div>
           </div>
-        </div>
+            </div>
+          )}
+        </>
       )}
 
       {drawer.node}
@@ -4604,7 +4615,7 @@ function RouteAssignmentEventsInsight({
     <div className="insight-card" data-testid="route_run_assignment_events-card">
       <div className="insight-card__label">
         <span>{t('dispatch.assignment.history')}</span>
-        <span style={{ marginLeft: '6px', fontSize: '10px', color: 'var(--ink-3)' }}>
+        <span style={{ marginInlineStart: '6px', fontSize: '10px', color: 'var(--ink-3)' }}>
           {`${filtered.length}/${filteredAll.length}`}
         </span>
       </div>
@@ -4613,7 +4624,7 @@ function RouteAssignmentEventsInsight({
           {t('dispatch.assignment.noEvents')}
         </div>
       ) : (
-        <ul style={{ margin: 0, paddingLeft: '14px', fontSize: '11px' }}>
+        <ul style={{ margin: 0, paddingInlineStart: '14px', fontSize: '11px' }}>
           {filtered.map((ev) => (
             <li key={ev.id} className="mono" style={{ color: 'var(--ink-3)' }}>
               {`${operatorEventLabel(ev.event_type)} · ${ev.from_status ? statusLabel('route_run_assignment_status', ev.from_status) : t('dispatch.assignment.start')}→${statusLabel('route_run_assignment_status', ev.to_status)} · v${ev.assignment_version}`}
@@ -4640,7 +4651,7 @@ function StopReassignmentInsight({
     <div className="insight-card" data-testid="route_stop_reassignment_events-card">
       <div className="insight-card__label">
         <span>{t('dispatch.assignment.reassignHistory')}</span>
-        <span style={{ marginLeft: '6px', fontSize: '10px', color: 'var(--ink-3)' }}>
+        <span style={{ marginInlineStart: '6px', fontSize: '10px', color: 'var(--ink-3)' }}>
           {String(filtered.length)}
         </span>
       </div>
@@ -4649,7 +4660,7 @@ function StopReassignmentInsight({
           {t('dispatch.assignment.noReassigns')}
         </div>
       ) : (
-        <ul style={{ margin: 0, paddingLeft: '14px', fontSize: '11px' }}>
+        <ul style={{ margin: 0, paddingInlineStart: '14px', fontSize: '11px' }}>
           {filtered.slice(-3).map((ev) => {
             const dir = ev.source_route_run_id === runId ? t('dispatch.assignment.movedOut') : t('dispatch.assignment.movedIn');
             return (
@@ -4679,7 +4690,7 @@ function FieldopsReassignRequestsInsight({
     <div className="insight-card" data-testid="fieldops-reassign-requests-card">
       <div className="insight-card__label">
         <span>{t('dispatch.assignment.mobileRequests')}</span>
-        <span style={{ marginLeft: '6px', fontSize: '10px', color: 'var(--ink-3)' }}>
+        <span style={{ marginInlineStart: '6px', fontSize: '10px', color: 'var(--ink-3)' }}>
           {String(requests.length)}
         </span>
       </div>
@@ -4688,7 +4699,7 @@ function FieldopsReassignRequestsInsight({
           {t('dispatch.assignment.noRequests')}
         </div>
       ) : (
-        <ul style={{ margin: 0, paddingLeft: '14px', fontSize: '11px' }}>
+        <ul style={{ margin: 0, paddingInlineStart: '14px', fontSize: '11px' }}>
           {requests.slice(0, 3).map((task) => {
             const metadata = objectRecord(task.metadata) ?? {};
             const targetDriverId = nonBlankText(metadata.target_driver_user_id);

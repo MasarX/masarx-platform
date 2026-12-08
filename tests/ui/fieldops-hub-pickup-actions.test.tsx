@@ -1,7 +1,7 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { formatHubPickupReleaseLabel, getStrings } from "../../apps/fieldops/src/i18n";
-import { formatMobileV2CurrencyCompact } from "../../apps/fieldops/src/mobile-v2-ops-helpers";
+import { formatFieldOpsTemplate, getStrings } from "../../apps/fieldops/src/i18n";
+import { formatMobileV2CurrencyCompact, formatMobileV2Number } from "../../apps/fieldops/src/mobile-v2-ops-helpers";
 import {
   MobileV2HubPickupScreen,
   type MobileV2HubPickupQueueItem,
@@ -26,8 +26,14 @@ const pickup = {
 
 describe.each(["en", "ar"] as const)("hub pickup desk in %s", (locale) => {
   const strings = getStrings(locale).hubPickup;
-  const releaseLabel = formatHubPickupReleaseLabel(pickup.parcels, locale);
-  const collectLabel = strings.collectAmount.replace("{amount}", formatMobileV2CurrencyCompact(pickup.codSar, "SAR", { locale }));
+  const copy = getStrings(locale).hubPickupScreen;
+  const parcels = formatFieldOpsTemplate(copy.parcelCountOne, { count: formatMobileV2Number(pickup.parcels, locale) }, locale);
+  const releaseLabel = formatFieldOpsTemplate(copy.releaseParcelsA11y, { parcels }, locale);
+  const collectLabel = formatFieldOpsTemplate(
+    copy.collectCodA11y,
+    { amount: formatMobileV2CurrencyCompact(pickup.codSar, "SAR", { locale }) },
+    locale,
+  );
   const button = (name: string) => screen.getByRole("button", { name });
   const findButton = (name: string) => screen.queryByRole("button", { name });
 
@@ -52,7 +58,7 @@ describe.each(["en", "ar"] as const)("hub pickup desk in %s", (locale) => {
     const onSend = jest.fn();
     const ready = { ...pickup, hasReleasePermission: true, canRelease: true, codeReissueDispatchId: "dispatch" };
     const { rerender } = render(desk([ready], onSend));
-    expect(screen.getByRole("textbox", { name: strings.enterCode })).toHaveProperty("readOnly", false);
+    expect(screen.getByRole("textbox", { name: copy.otpInputA11y })).toHaveProperty("readOnly", false);
     expect(button(collectLabel)).not.toHaveAttribute("aria-disabled", "true");
     expect(button(releaseLabel)).not.toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText(strings.codeNotReceived)).toBeInTheDocument();
@@ -61,7 +67,7 @@ describe.each(["en", "ar"] as const)("hub pickup desk in %s", (locale) => {
 
     const failed = { ...pickup, hasReleasePermission: true, canRetryCode: true, codeIssue: "dispatch_failed" } as const;
     rerender(desk([failed], onSend));
-    expect(screen.getByRole("textbox", { name: strings.enterCode })).toHaveProperty("readOnly", true);
+    expect(screen.getByRole("textbox", { name: copy.otpInputA11y })).toHaveProperty("readOnly", true);
     expect(screen.queryByText(strings.askDeskToSendCode)).not.toBeInTheDocument();
     fireEvent.click(button(strings.retryCode));
     expect(onSend).toHaveBeenLastCalledWith(failed);
@@ -78,7 +84,7 @@ describe.each(["en", "ar"] as const)("hub pickup desk in %s", (locale) => {
     expect(screen.getByText(strings.verifyRecipientBeforeRecovery)).toBeInTheDocument();
     fireEvent.click(button(strings.recoverCode));
     expect(recover).toHaveBeenCalledWith(locked);
-    expect(screen.queryByLabelText(strings.enterCode)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(copy.otpInputA11y)).not.toBeInTheDocument();
     expect(findButton(collectLabel)).not.toBeInTheDocument();
     expect(findButton(releaseLabel)).not.toBeInTheDocument();
 
@@ -102,7 +108,7 @@ describe.each(["en", "ar"] as const)("hub pickup desk in %s", (locale) => {
     expect(screen.getAllByRole("button")).toHaveLength(1);
 
     rerender(desk([]));
-    expect(screen.getByText(strings.queueEmpty)).toBeInTheDocument();
+    expect(screen.getByText(copy.emptyTitle)).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 });

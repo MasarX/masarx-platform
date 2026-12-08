@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { Breadcrumbs } from "./breadcrumbs";
+import { UiNavigationProvider } from "./ui-navigation-context";
 
 const meta: Meta<typeof Breadcrumbs> = {
   title: "Navigation/Breadcrumbs",
@@ -9,8 +10,8 @@ const meta: Meta<typeof Breadcrumbs> = {
     docs: {
       description: {
         component:
-          "Breadcrumb trail built from navigation sections and current pathname. " +
-          "Resolves matching nav items to build hierarchical segments.",
+          "Shared breadcrumb trail used by AppShell and standalone views. " +
+          "Resolves the deepest matching navigation trail from explicit props or UiNavigationProvider.",
       },
     },
   },
@@ -54,11 +55,12 @@ export const TopLevel: Story = {
   },
 };
 
-export const NestedPath: Story = {
-  args: {
-    appBasePath: "/console",
-    navigationSections: sampleSections,
-  },
+export const FromNavigationContext: Story = {
+  render: () => (
+    <UiNavigationProvider basePath="/console" sections={sampleSections}>
+      <Breadcrumbs />
+    </UiNavigationProvider>
+  ),
 };
 
 export const WithTestId: Story = {

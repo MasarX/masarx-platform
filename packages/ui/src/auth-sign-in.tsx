@@ -379,6 +379,7 @@ export function AuthSignIn({
                 placeholder={t("emailPlaceholder")}
                 aria-describedby={describedBy}
                 aria-invalid={invalid}
+                invalid={invalid}
                 {...field}
               />
             )}
@@ -395,6 +396,7 @@ export function AuthSignIn({
                   autoComplete="current-password"
                   aria-describedby={describedBy}
                   aria-invalid={invalid}
+                  invalid={invalid}
                   {...field}
                 />
               )}

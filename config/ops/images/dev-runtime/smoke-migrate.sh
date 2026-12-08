@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+image=${1:?migration image is required}
+sha=${2:?source SHA is required}
+inventory="sha256:$(sha256sum config/edge/functions.json | cut -d ' ' -f 1)"
+tmp="$(mktemp -d)"
+suffix="$(basename "$tmp" | tr '[:upper:]' '[:lower:]')"
+network="dev-container-images-$suffix"
+db="$network-db"
+edge="$network-edge"
+bundles="$network-bundles"
+cleanup() {
+  docker rm -f "$edge" "$db" >/dev/null 2>&1 || true
+  docker volume rm "$bundles" >/dev/null 2>&1 || true
+  docker network rm "$network" >/dev/null 2>&1 || true
+  rm -r "$tmp"
+}
+trap cleanup EXIT
+
+export PGHOST=db PGPORT=5432 PGDATABASE=postgres PGUSER=supabase_admin
+export PGPASSWORD="$(openssl rand -hex 32)" JWT_SECRET="$(openssl rand -hex 32)"
+export POSTGRES_PASSWORD="$PGPASSWORD"
+export MASARX_DEPLOY_TARGET=dev-runtime MASARX_RELEASE_SHA="$sha" EDGE_FUNCTIONS_SHA256="$inventory"
+export MASARX_SLOT_ID="$(node -p 'crypto.randomUUID()')"
+export EDGE_ENVIRONMENT=dev EDGE_REQUIRE_DB_JWT=1 EDGE_ALLOW_SERVICE_ROLE_FALLBACK=0
+export EDGE_INTERNAL_CALLER_ROLES=edge_api_caller_role
+export MASARX_EDGE_FUNCTIONS_MANIFEST=/run/masarx/edge-functions.json MASARX_EDGE_FUNCTIONS_SHA256="$inventory"
+database_image="$(node -p 'const pin = require("./config/ci/hosted-supabase-images.json").find(p => p.role === "database"); "ghcr.io/" + pin.image + "@" + pin.digest')"
+cli_version="$(docker run --rm "$image" supabase --version)"
+[[ "$cli_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+edge_image="$(node -e '
+  const { resolveEdgeRuntimeCacheImage } = require("./scripts/edge/runtime-image-contract.cjs");
+  const spec = resolveEdgeRuntimeCacheImage(process.cwd(), { SUPABASE_CLI_VERSION: process.argv[1] }, require("node:fs"));
+  process.stdout.write(spec.replace(/^public\.ecr\.aws\/(.+?):[^@]+@/, "ghcr.io/$1@"));
+' "$cli_version")"
+
+docker network create --internal "$network" >/dev/null
+docker volume create "$bundles" >/dev/null
+docker run --detach --rm --network "$network" --network-alias db --name "$db" \
+  -e POSTGRES_PASSWORD -e JWT_SECRET "$database_image" postgres -c config_file=/etc/postgresql/postgresql.conf >/dev/null
+db_query() {
+  docker exec "$db" sh -ec 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -XAtq -v ON_ERROR_STOP=1 -U supabase_admin -d postgres -c "$1"' sh "$1"
+}
+identifier=
+for _ in {1..60}; do
+  if identifier="$(db_query 'SELECT system_identifier FROM pg_control_system()' 2>/dev/null)"; then break; fi
+  sleep 2
+done
+[[ "$identifier" =~ ^[0-9]+$ ]]
+export MASARX_PG_SYSTEM_IDENTIFIER="$identifier"
+common=(--rm --network "$network" -e PGHOST -e PGPORT -e PGDATABASE -e PGUSER -e PGPASSWORD \
+  -e MASARX_DEPLOY_TARGET -e MASARX_RELEASE_SHA -e EDGE_FUNCTIONS_SHA256
+  --mount "type=volume,source=$bundles,target=/app/edge-releases")
+if docker run "${common[@]}" "$image"; then
+  printf '%s\n' 'An unenrolled database accepted release writes.' >&2
+  exit 1
+fi
+openssl rand -hex 32 | docker run -i "${common[@]}" -e MASARX_PG_SYSTEM_IDENTIFIER -e MASARX_SLOT_ID \
+  "$image" /usr/local/bin/masarx-migrate enroll
+docker run "${common[@]}" "$image"
+docker run "${common[@]}" "$image"
+[[ "$(db_query 'SELECT slot_id FROM masarx_dev_slot.identity')" == "$MASARX_SLOT_ID" ]]
+[[ "$(db_query "SELECT count(*) FROM storage.buckets WHERE id IN ('labels','label-render-assets','fieldops-evidence') AND NOT public")" == 3 ]]
+[[ "$(db_query 'SELECT count(*) FROM supabase_migrations.schema_migrations')" == \
+   "$(find supabase/migrations -maxdepth 1 -type f -name '*.sql' | wc -l | tr -d ' ')" ]]
+
+# Bind the registry from the checkout and exercise the native worker over the isolated network.
+docker run --detach --rm --network "$network" --network-alias edge --name "$edge" \
+  -e MASARX_RELEASE_SHA -e MASARX_EDGE_FUNCTIONS_MANIFEST -e MASARX_EDGE_FUNCTIONS_SHA256 \
+  -e JWT_SECRET -e EDGE_ENVIRONMENT -e EDGE_REQUIRE_DB_JWT -e EDGE_ALLOW_SERVICE_ROLE_FALLBACK \
+  -e EDGE_INTERNAL_CALLER_ROLES \
+  --mount "type=bind,source=$PWD/config/edge/functions.json,target=$MASARX_EDGE_FUNCTIONS_MANIFEST,readonly" \
+  --mount "type=volume,source=$bundles,target=/app/edge-releases,readonly" \
+  "$edge_image" start --main-service "/app/edge-releases/$sha/main" --port 9000 >/dev/null
+
+docker run --rm -i --network "$network" -e JWT_SECRET -e MASARX_RELEASE_SHA --entrypoint node "$image" - <<'NODE'
+const assert = require('node:assert/strict');
+const { createHmac } = require('node:crypto');
+const gateway = 'http://edge:9000';
+
+async function main() {
+  const path = gateway + '/functions/v1/release-info';
+  const req = (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(5000) });
+  let up = false;
+  for (let attempt = 0; attempt < 30 && !up; attempt++) {
+    try { up = (await req(gateway + '/_edge_health')).ok; } catch { /* startup */ }
+    if (!up) await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  assert.ok(up, 'Edge dispatcher failed to start');
+  assert.equal((await req(path)).status, 401);
+  const now = Math.floor(Date.now() / 1000);
+  const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const token = claims => {
+    const body = [encode({ alg: 'HS256', typ: 'JWT' }), encode({
+      iss: 'supabase', exp: now + 60, ...claims,
+    })].join('.');
+    return body + '.' + createHmac('sha256', process.env.JWT_SECRET).update(body).digest('base64url');
+  };
+  const jwt = token({ role: 'edge_api_caller_role', aud: 'authenticated', sub: 'edge-function' });
+  const reply = await req(path, { headers: { Authorization: 'Bearer ' + jwt } });
+  assert.equal(reply.status, 200);
+  assert.equal(reply.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(await reply.json(), { commit: process.env.MASARX_RELEASE_SHA, api_caller_egress_mode: 'dev_direct' });
+  assert.equal((await req(gateway + '/outbound-probe-ack')).status, 200);
+
+  const call = bearer => req(gateway + '/functions/v1/api-caller', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(bearer && { Authorization: 'Bearer ' + bearer }) },
+    body: '{}',
+  });
+  const anonymous = token({ role: 'anon', aud: 'anon' });
+  for (const [bearer, status, error] of [
+    [undefined, 401, 'Invalid JWT'],
+    [anonymous, 403, 'Unauthorized role'],
+    [jwt, 422, 'Provide exactly one of job_id or batch'],
+  ]) {
+    const result = await call(bearer);
+    assert.equal(result.status, status);
+    assert.deepEqual(await result.json(), { error });
+  }
+}
+main().catch(error => { console.error(error.message); process.exitCode = 1; });
+NODE

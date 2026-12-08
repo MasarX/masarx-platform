@@ -32,7 +32,8 @@ import { useResourceList } from '@/lib/queries';
 import { useDrawer } from '@/hooks/useOverlay';
 import { useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
-import { clampByRange, type RangeKey } from './_shared';
+import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
+import { clampByRange, getRangeOptions, type RangeKey } from './_shared';
 import { RangeChips } from './_components';
 import { useInsightsSearch, useUpdateSearch } from './_hooks';
 
@@ -75,17 +76,44 @@ function pkLabel(pk: unknown): string {
   return String(pk);
 }
 
-function auditRowDrawer(row: AuditTableChangeRow): ReactNode {
+function auditOpLabel(op: AuditTableChangeRow['op'], t: Translate): ReactNode {
+  if (!op) return t('insightsAudit.drawer.updated');
+  const opStr = String(op);
+  const key = `insightsAudit.op.${opStr}`;
+  const translated = t(key);
+  if (translated !== key) return translated;
+  return <bdi>{opStr}</bdi>;
+}
+
+function auditRowDrawer(
+  row: AuditTableChangeRow,
+  t: Translate,
+  fmtDateTime: (iso: string | number | Date) => string,
+): ReactNode {
   const table = String(row.table_name ?? 'audit_table_changes');
+  const recorded = t('insightsAudit.drawer.recorded');
+  const notAvailable = t('common.notAvailable');
   return (
     <div>
-      <h4 className="eyebrow">Change summary</h4>
-      <div style={{ display: 'grid', gap: '6px', fontSize: '12px' }}>
-        <div>{`Record type: ${table}`}</div>
-        <div>{`Change: ${String(row.op ?? 'Updated')}`}</div>
-        <div>{`Changed by: ${row.changed_by ? 'Recorded' : 'Not available'}`}</div>
-        <div>{`Activity reference: ${row.correlation_id ? 'Recorded' : 'Not available'}`}</div>
-        <div>{`Changed at: ${row.created_at ?? 'Not available'}`}</div>
+      <h4 className="eyebrow">{t('insightsAudit.drawer.heading')}</h4>
+      <div style={{ display: 'grid', gap: '6px', fontSize: '12px', textAlign: 'start' }}>
+        <div>{fillNodes(t('insightsAudit.drawer.recordType'), { table: <bdi>{table}</bdi> })}</div>
+        <div>{fillNodes(t('insightsAudit.drawer.change'), { op: auditOpLabel(row.op, t) })}</div>
+        <div>
+          {fill(t('insightsAudit.drawer.changedBy'), {
+            status: row.changed_by ? recorded : notAvailable,
+          })}
+        </div>
+        <div>
+          {fill(t('insightsAudit.drawer.activityReference'), {
+            status: row.correlation_id ? recorded : notAvailable,
+          })}
+        </div>
+        <div>
+          {fillNodes(t('insightsAudit.drawer.changedAt'), {
+            at: row.created_at ? <bdi>{fmtDateTime(row.created_at)}</bdi> : notAvailable,
+          })}
+        </div>
       </div>
     </div>
   );
@@ -96,6 +124,7 @@ export function AuditModule() {
   // gate. The audit_table_changes registry resource gates on audit_log.read
   // (seed-raw/registry.js); mirror that at module-mount so a capability-less
   // caller sees an explicit denial state rather than a silent empty list.
+  const { t, fmtDateTime } = useI18n();
   const canRead = useCapability(CAP.AUDIT_LOG_READ);
   // Wave 6 W6-3 reconciliation: canonical SSOT read seam. Production swap
   // routes through `ui_list_resource_v1('audit_table_changes')` with
@@ -128,15 +157,20 @@ export function AuditModule() {
 
   const columns = useMemo<Array<DataTableColumn<AuditTableChangeRow>>>(
     () => [
-      { key: 'created_at', label: 'When', format: 'datetime', sortable: true },
-      { key: 'schema_name', label: 'Schema', mono: true, sortable: true, filterable: true },
-      { key: 'table_name', label: 'Table', mono: true, sortable: true, filterable: true },
-      { key: 'op', label: 'Op', sortable: true, filterable: true },
-      { key: 'pk', label: 'PK', mono: true, sortable: true, filterable: true },
-      { key: 'changed_by', label: 'Actor', mono: true, sortable: true, filterable: true },
-      { key: 'correlation_id', label: 'Activity reference', mono: true, sortable: true, filterable: true },
+      { key: 'created_at', label: t('insightsAudit.columns.when'), format: 'datetime', sortable: true },
+      { key: 'schema_name', label: t('insightsAudit.columns.schema'), mono: true, sortable: true, filterable: true },
+      { key: 'table_name', label: t('insightsAudit.columns.table'), mono: true, sortable: true, filterable: true },
+      { key: 'op', label: t('insightsAudit.columns.op'), sortable: true, filterable: true },
+      { key: 'pk', label: t('insightsAudit.columns.pk'), mono: true, sortable: true, filterable: true },
+      { key: 'changed_by', label: t('insightsAudit.columns.actor'), mono: true, sortable: true, filterable: true },
+      { key: 'correlation_id', label: t('insightsAudit.columns.activityReference'), mono: true, sortable: true, filterable: true },
     ],
-    [],
+    [t],
+  );
+
+  const rangeLabel = useMemo(
+    () => getRangeOptions(t).find((opt) => opt.key === range)?.label ?? range,
+    [t, range],
   );
 
   const rows = useMemo<AuditTableChangeRow[]>(() => {
@@ -153,25 +187,20 @@ export function AuditModule() {
 
   const openRow = (row: AuditTableChangeRow) => {
     drawer.open({
-      title: 'Audit activity',
+      title: t('insightsAudit.drawer.title'),
       size: 'lg',
-      body: auditRowDrawer(row),
+      body: auditRowDrawer(row, t, fmtDateTime),
     });
   };
 
   if (!canRead) {
     return (
       <div className="page">
-        <PageHeader
-          moduleKey="audit"
-          eyebrow="Insights"
-          titleAccent="Audit"
-          titlePlain="log"
-        />
+        <PageHeader moduleKey="audit" />
         <StateView
           kind="denied"
           capability={CAP.AUDIT_LOG_READ}
-          hint="You do not have permission to view the audit log."
+          hint={t('insightsAudit.states.deniedNoPermission')}
         />
       </div>
     );
@@ -181,20 +210,17 @@ export function AuditModule() {
     <div className="page">
       <PageHeader
         moduleKey="audit"
-        eyebrow="Insights"
-        titleAccent="Audit"
-        titlePlain="log"
         pills={[
           <Chip
             key="src"
-            label="Audit activity · governed access"
+            label={t('insightsAudit.pills.source')}
             kind="neutral"
             size="xs"
             className="mono"
           />,
           <Chip
             key="range"
-            label={`window · ${range}`}
+            label={fill(t('insightsAudit.pills.window'), { range: rangeLabel })}
             kind="info"
             size="xs"
             className="mono"
@@ -207,12 +233,12 @@ export function AuditModule() {
         <StateView
           kind="denied"
           capability={CAP.AUDIT_LOG_READ}
-          hint="You need audit activity access to view this page."
+          hint={t('insightsAudit.states.deniedNeedAccess')}
         />
       ) : isError ? (
-        <StateView kind="error" hint="Could not load audit activity." />
+        <StateView kind="error" hint={t('insightsAudit.states.errorHint')} />
       ) : isLoading || !listResult ? (
-        <StateView kind="loading" hint="Loading audit log…" />
+        <StateView kind="loading" hint={t('insightsAudit.states.loadingHint')} />
       ) : (
         <>
           <div className="view-bar">

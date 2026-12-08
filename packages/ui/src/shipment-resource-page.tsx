@@ -7,12 +7,12 @@ import type {
   UiShipmentTimelineEvent,
 } from "@masarx/api";
 import { createUiServerClient } from "@masarx/api/server";
-import { getPublicConfig } from "@masarx/config";
+import { getPublicConfig, resolveUiMessages } from "@masarx/config";
 import { Badge } from "./badge";
 import { ContextNotice } from "./context-notice";
 import { Button } from "./button";
 import { canCreateResource, hasCapability, resolveCapabilitySet } from "./capabilities";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, resolveUiLocale } from "./i18n";
 import { formatDateTime } from "./pickup-operations-utils";
 import { ResourcePage } from "./resource-page";
 import { Section } from "./section";
@@ -29,9 +29,17 @@ type ShipmentResourcePageProps = {
   testIdPrefix: string;
   operatorHandoff?: TrackingOperatorHandoff | null;
   operatorHandoffDestination?: boolean;
+  hideSearchCard?: boolean;
 };
 
 type TimelineTone = "neutral" | "accent" | "success" | "warning" | "danger" | "info";
+
+const PORTAL_TRACKING_VISIBLE_COLUMN_KEYS = [
+  "tracking_number",
+  "status",
+  "promised_delivery_date",
+  "client_reference_number",
+] as const;
 
 function firstValue(value: string | string[] | undefined) {
   if (Array.isArray(value)) return value[0];
@@ -57,11 +65,97 @@ function recordValue(value: unknown): Record<string, unknown> | null {
 
 type ResourceTranslator = ReturnType<typeof createUiTranslator>;
 
+type ShipmentCatalogSection =
+  | "timelineEventType"
+  | "timelineStatus"
+  | "podAssetKind"
+  | "shipmentStatus";
+
+function normalizeCatalogToken(value: string): string {
+  return value
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s.-]+/g, "_")
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+function readShipmentCatalogMap(
+  localeKey: string,
+  section: ShipmentCatalogSection
+): Record<string, unknown> | null {
+  try {
+    const messages = resolveUiMessages(localeKey) as {
+      ui?: {
+        shipmentResource?: Record<string, unknown>;
+        portalShipmentList?: { statuses?: unknown };
+      };
+    };
+    const raw =
+      section === "shipmentStatus"
+        ? messages?.ui?.portalShipmentList?.statuses
+        : messages?.ui?.shipmentResource?.[section];
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      return raw as Record<string, unknown>;
+    }
+  } catch {
+    // Fall back to humanized labels when message catalogs are unavailable.
+  }
+  return null;
+}
+
+function lookupShipmentCatalogLabel(
+  value: string,
+  sections: readonly ShipmentCatalogSection[],
+  localeKey: string
+): string | null {
+  const token = normalizeCatalogToken(value);
+  if (!token) return null;
+  for (const section of sections) {
+    const map = readShipmentCatalogMap(localeKey, section);
+    if (!map || !Object.prototype.hasOwnProperty.call(map, token)) continue;
+    const entry = map[token];
+    if (typeof entry === "string" && entry.trim()) {
+      return entry.trim();
+    }
+  }
+  return null;
+}
+
+function resolveUiLocaleKey(): string {
+  const resolved = resolveUiLocale();
+  return resolved.toLowerCase().split("-")[0] ?? "en";
+}
+
 function humanizeLabel(value: string | null, tResource: ResourceTranslator) {
   if (!value) return tResource("unknown");
   return value
     .replace(/_/g, " ")
     .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function resolveLocalizedShipmentLabel(
+  value: string | null,
+  sections: readonly ShipmentCatalogSection[],
+  tResource: ResourceTranslator,
+  localeKey: string
+) {
+  if (!value) return tResource("unknown");
+  return (
+    lookupShipmentCatalogLabel(value, sections, localeKey) ??
+    humanizeLabel(value, tResource)
+  );
+}
+
+function resolveLocalizedFactValue(
+  value: unknown,
+  sections: readonly ShipmentCatalogSection[],
+  localeKey: string
+): string | null {
+  const resolved = displayValue(value);
+  if (!resolved) return null;
+  return lookupShipmentCatalogLabel(resolved, sections, localeKey) ?? resolved;
 }
 
 function resolveTimelineSourceLabel(source: string | null, tResource: ResourceTranslator) {
@@ -104,7 +198,11 @@ function resolveTimelineTone(status: string | null): TimelineTone {
   return "info";
 }
 
-function buildTimelineFacts(event: UiShipmentTimelineEvent, t: ReturnType<typeof createUiTranslator>) {
+function buildTimelineFacts(
+  event: UiShipmentTimelineEvent,
+  t: ReturnType<typeof createUiTranslator>,
+  localeKey: string
+) {
   const facts: Array<{ label: string; value: string }> = [];
   const metadata = recordValue(event.metadata);
 
@@ -118,9 +216,22 @@ function buildTimelineFacts(event: UiShipmentTimelineEvent, t: ReturnType<typeof
 
   switch (event.event_source) {
     case "shipment_action":
-      appendFact(t("category"), metadata?.action_category);
-      appendFact(t("status"), metadata?.canonical_status);
-      appendFact(t("investigation"), metadata?.investigation_status);
+      appendFact(
+        t("category"),
+        resolveLocalizedFactValue(metadata?.action_category, ["timelineStatus"], localeKey)
+      );
+      appendFact(
+        t("status"),
+        resolveLocalizedFactValue(
+          metadata?.canonical_status,
+          ["shipmentStatus", "timelineStatus"],
+          localeKey
+        )
+      );
+      appendFact(
+        t("investigation"),
+        resolveLocalizedFactValue(metadata?.investigation_status, ["timelineStatus"], localeKey)
+      );
       break;
     case "decision_log":
       appendFact(t("decision"), metadata?.decision_point);
@@ -159,6 +270,7 @@ export function renderShipmentTimelineSection(params: {
     params;
   const t = createUiTranslator("ui.shipmentPresentation");
   const tResource = createUiTranslator("ui.shipmentResource");
+  const uiLocaleKey = resolveUiLocaleKey();
   const events = Array.isArray(timeline?.timeline_events) ? timeline.timeline_events : [];
 
   return (
@@ -186,9 +298,23 @@ export function renderShipmentTimelineSection(params: {
             const traceHref = correlationId
               ? `${appBasePath}/observability/trace/${encodeURIComponent(correlationId)}`
               : null;
-            const facts = buildTimelineFacts(event, t);
+            const facts = buildTimelineFacts(event, t, uiLocaleKey);
             const summary = stringValue(event.summary);
-            const eventType = humanizeLabel(stringValue(event.event_type), tResource);
+            const eventType = resolveLocalizedShipmentLabel(
+              stringValue(event.event_type),
+              ["timelineEventType"],
+              tResource,
+              uiLocaleKey
+            );
+            const eventStatus = stringValue(event.status);
+            const eventStatusLabel = eventStatus
+              ? resolveLocalizedShipmentLabel(
+                  eventStatus,
+                  ["timelineStatus", "shipmentStatus"],
+                  tResource,
+                  uiLocaleKey
+                )
+              : null;
             const eventTimeLabel =
               formatDateTime(event.event_time, locale, timeZone) ?? stringValue(event.event_time);
 
@@ -203,9 +329,9 @@ export function renderShipmentTimelineSection(params: {
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge tone="neutral">{sourceLabel}</Badge>
                       <Badge tone="accent">{eventType}</Badge>
-                      {stringValue(event.status) ? (
-                        <Badge tone={resolveTimelineTone(stringValue(event.status))}>
-                          {humanizeLabel(stringValue(event.status), tResource)}
+                      {eventStatus && eventStatusLabel ? (
+                        <Badge tone={resolveTimelineTone(eventStatus)}>
+                          {eventStatusLabel}
                         </Badge>
                       ) : null}
                     </div>
@@ -279,6 +405,7 @@ export function renderShipmentPodAssetSection(params: {
 }) {
   const { appBasePath, assets, assetsError, locale, timeZone, testIdPrefix } = params;
   const tResource = createUiTranslator("ui.shipmentResource");
+  const uiLocaleKey = resolveUiLocaleKey();
 
   return (
     <Section
@@ -320,7 +447,14 @@ export function renderShipmentPodAssetSection(params: {
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge tone="neutral">{resolvePodAssetLabel(asset, tResource)}</Badge>
                       {stringValue(asset.asset_kind) ? (
-                        <Badge tone="accent">{humanizeLabel(stringValue(asset.asset_kind), tResource)}</Badge>
+                        <Badge tone="accent">
+                          {resolveLocalizedShipmentLabel(
+                            stringValue(asset.asset_kind),
+                            ["podAssetKind"],
+                            tResource,
+                            uiLocaleKey
+                          )}
+                        </Badge>
                       ) : null}
                     </div>
                     {stringValue(asset.file_name) ? (
@@ -357,6 +491,7 @@ export async function ShipmentResourcePage({
   testIdPrefix,
   operatorHandoff,
   operatorHandoffDestination = false,
+  hideSearchCard = false,
 }: ShipmentResourcePageProps) {
   const ui = createUiServerClient();
   let timelineSelected = false;
@@ -453,33 +588,38 @@ export async function ShipmentResourcePage({
     </Button>
   ) : null;
 
+  const visibleColumnKeys =
+    appKey === "portal" && hideSearchCard ? PORTAL_TRACKING_VISIBLE_COLUMN_KEYS : undefined;
+
   return (
     <div className="space-y-6">
-      <Section
-        title={tSearch("title")}
-        description={canSearchCorrelation
-          ? tSearch("descriptionWithCorrelation")
-          : tSearch("description")}
-        collapsible
-        collapseKey="shipments.search"
-        testId={`${testIdPrefix}-shipment-search`}
-      >
-        <TrackingSearchForm
-          actionHref={searchActionHref}
-          defaultValue={identifier}
-          paramKey="identifier"
-          label={canSearchCorrelation ? t("identifier") : tSearch("identifier")}
-          placeholder={canSearchCorrelation
-            ? tSearch("placeholderWithCorrelation")
-            : tSearch("placeholder")}
-          searchLabel={tSearch("submit")}
-          clearLabel={tSearch("clear")}
-          emptySearchMessage={tSearch("empty")}
-          resourceKey="shipments"
-          filterKey="identifier"
-          testIdPrefix={`${testIdPrefix}-shipment-search`}
-        />
-      </Section>
+      {hideSearchCard ? null : (
+        <Section
+          title={tSearch("title")}
+          description={canSearchCorrelation
+            ? tSearch("descriptionWithCorrelation")
+            : tSearch("description")}
+          collapsible
+          collapseKey="shipments.search"
+          testId={`${testIdPrefix}-shipment-search`}
+        >
+          <TrackingSearchForm
+            actionHref={searchActionHref}
+            defaultValue={identifier}
+            paramKey="identifier"
+            label={canSearchCorrelation ? t("identifier") : tSearch("identifier")}
+            placeholder={canSearchCorrelation
+              ? tSearch("placeholderWithCorrelation")
+              : tSearch("placeholder")}
+            searchLabel={tSearch("submit")}
+            clearLabel={tSearch("clear")}
+            emptySearchMessage={tSearch("empty")}
+            resourceKey="shipments"
+            filterKey="identifier"
+            testIdPrefix={`${testIdPrefix}-shipment-search`}
+          />
+        </Section>
+      )}
       <ResourcePage
         appKey={appKey}
         resourceKey="shipments"
@@ -487,6 +627,7 @@ export async function ShipmentResourcePage({
         appBasePath={appBasePath}
         testIdPrefix={testIdPrefix}
         headerActions={headerActions}
+        visibleColumnKeys={visibleColumnKeys}
         renderDetailFooter={({ detail, detailError }) => {
           if (!detail || detailError || !detailId || !detailOpen) return null;
           const handoffHref = appKey === "portal" && me?.user?.id && detail.id === detailId && operatorHandoff

@@ -1,16 +1,35 @@
 'use strict';
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { randomBytes } = require('node:crypto');
+const { randomBytes, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { shardOption, suiteRuntimeMs } = require('./jest.cjs');
 const { pgtapDeadline } = require('./pgtap.cjs');
+const { environmentSecrets } = require('./diagnostics.cjs');
 const timing = require('./integration-timings.json');
 const inventoryRoot = 'tests/integration';
 const exceptionFile = 'config/ci/hosted-integration-exceptions.json';
+const hostedQaShard = 1;
+const hostedQaScripts = {
+  'test:edge-smoke': 'scripts/qa/smoke-edge.js',
+  'test:edge-smoke:cloud': 'scripts/qa/smoke-edge.js',
+  'test:qa:cases': 'scripts/qa/run-qa-cases.js',
+  'test:qa:cases:cloud': 'scripts/qa/run-qa-cases.js',
+};
+
+function rendererInvocationEnvironment(jwtSecret) {
+  const { createEdgeDbJwt } = require('../ops/workspace/edge-db-jwt.js');
+  return {
+    LABEL_RENDERER_SIGNING_KEY: randomBytes(32).toString('hex'),
+    LABEL_RENDERER_GATEWAY_JWT: createEdgeDbJwt({
+      secret: jwtSecret, role: 'edge_renderer_gateway_role', ttlSec: 3600,
+    }),
+  };
+}
 
 function integrationEdgeEnvironment(apiPort) {
-  const { buildEdgeDbJwtBundle, createEdgeDbJwt } = require('../ops/workspace/edge-db-jwt.js');
+  const { buildEdgeDbJwtBundle } = require('../ops/workspace/edge-db-jwt.js');
   if (!Number.isInteger(apiPort) || apiPort < 1024 || apiPort > 65535) throw new Error('Invalid local API port');
   const jwtSecret = randomBytes(32).toString('hex');
   const salt = randomBytes(32).toString('hex');
@@ -32,10 +51,7 @@ function integrationEdgeEnvironment(apiPort) {
     MARKETING_TURNSTILE_SECRET_KEY: require('../../supabase/functions/_shared/turnstile-local-test.mjs').LOCAL_MARKETING_TURNSTILE_TEST_SECRET,
     EDGE_REQUIRE_DB_JWT: '1',
     EDGE_INTERNAL_CALLER_ROLES: 'edge_api_gateway_role,edge_webhook_role,edge_api_caller_role,service_role',
-    LABEL_RENDERER_SIGNING_KEY: randomBytes(32).toString('hex'),
-    LABEL_RENDERER_GATEWAY_JWT: createEdgeDbJwt({
-      secret: jwtSecret, role: 'edge_renderer_gateway_role', ttlSec: 3600,
-    }),
+    ...rendererInvocationEnvironment(jwtSecret),
     ...dbJwts,
   } };
 }
@@ -50,14 +66,18 @@ function integrationFunctionConfig(only) {
   });
 }
 
-function integrationShards(inventory, { jobs, seconds, fallbackSeconds } = timing) {
+function integrationShards(inventory, { jobs, seconds, fallbackSeconds, sample } = timing) {
   const weight = file => seconds[file] ?? fallbackSeconds;
+  const { late_start_seconds: lateStart = 0, integration_factor: factor = 1 } = sample?.stress ?? {};
+  if (!Number.isFinite(lateStart) || lateStart < 0 || !Number.isFinite(factor) || factor < 1) {
+    throw new Error('Invalid integration stress timing');
+  }
   // The deadline helper needs a positive job timestamp. Only elapsed time matters here.
   const jobStartSeconds = 1;
   const shards = jobs.map(({ baseSeconds, overheadSeconds }, index) => {
-    const stageStartMs = (jobStartSeconds + baseSeconds) * 1000;
+    const stageStartMs = (jobStartSeconds + baseSeconds + lateStart) * 1000;
     const remainingSeconds = (pgtapDeadline(stageStartMs, jobStartSeconds) - stageStartMs) / 1000;
-    const capacity = remainingSeconds * 0.85;
+    const capacity = remainingSeconds * 0.85 / factor;
     if (!Number.isFinite(baseSeconds) || baseSeconds < 0 || !(capacity > 0)
       || !Number.isFinite(overheadSeconds) || overheadSeconds < 0 || overheadSeconds > capacity) {
       throw new Error(`Invalid integration timing or insufficient headroom for shard ${index + 1}`);
@@ -168,11 +188,55 @@ async function restoreIntegrationDatabase(admin, wait = delay) {
 }
 
 function integrationShardFiles(shard, inventory = integrationInventory()) {
+  const files = integrationShards(inventory);
+  if (shard === 'build' && files.at(-1)?.length) return files.at(-1);
   if (!shardOption(shard)) throw new Error('Missing integration shard');
   const [index, count] = shard.split('/').map(Number);
-  const files = integrationShards(inventory);
-  if (files.length !== count || !files[index - 1]?.length) throw new Error('Invalid hosted integration shard inventory');
+  if (files.length !== count + 1 || !files[index - 1]?.length) throw new Error('Invalid hosted integration shard inventory');
   return files[index - 1];
+}
+
+async function seedSmokeWebhook(client, authToken) {
+  const { createOrganization, createClient, createSender, createMappingConfig, createWebhookSource,
+    withFixtureAdminContext } = require('../../tests/integration/helpers/tenant-utils.js');
+  const key = `edge-smoke-${randomUUID()}`;
+  await withFixtureAdminContext(client, async db => {
+    const organization = await createOrganization(db, 'Synthetic Edge smoke organization', { slug: key });
+    const customer = await createClient(db, organization.id, 'Synthetic Edge smoke client', { slug: key });
+    const senderId = await createSender(db, customer.id, 'Synthetic Edge smoke sender');
+    const mappingConfigId = await createMappingConfig(db, 'webhook_inbound', key);
+    await createWebhookSource(db, { organizationId: organization.id, senderId, mappingConfigId,
+      providerType: 'provider', sourceIdentifier: key, authToken });
+  });
+}
+
+async function runHostedQa(env, withDatabase, checked, remaining, log = console.log) {
+  const { stackEnvironment } = require('../ci/nightly-local.cjs');
+  const local = stackEnvironment({ DB_URL: env.DATABASE_URL, API_URL: env.SUPABASE_URL,
+    ANON_KEY: env.SUPABASE_ANON_KEY, SERVICE_ROLE_KEY: env.SUPABASE_SERVICE_ROLE_KEY });
+  const { API_CALLER_DB_JWT, LABEL_RENDERER_DB_JWT, LABEL_RENDERER_GATEWAY_JWT, LABEL_RENDERER_SIGNING_KEY } = env;
+  const edgeCredentials = { API_CALLER_DB_JWT, LABEL_RENDERER_DB_JWT, LABEL_RENDERER_GATEWAY_JWT, LABEL_RENDERER_SIGNING_KEY };
+  if (!Object.values(edgeCredentials).every(value => typeof value === 'string' && /^\S+$/.test(value))) {
+    throw new Error('Missing disposable Edge smoke credentials');
+  }
+
+  const common = { PATH: env.PATH, HOME: env.HOME, CI: 'true', ENV_FILE: os.devNull,
+    ENV_FILE_APPEND: '0', ENV_FILE_OVERRIDE: '0', NPM_CONFIG_USERCONFIG: os.devNull,
+    NPM_CONFIG_IGNORE_SCRIPTS: 'true', NPM_CONFIG_UPDATE_NOTIFIER: 'false' };
+  const qa = { DATABASE_URL: local.DATABASE_URL, PGSSLMODE: 'disable', QA_CASES_REQUIRED: '1' };
+  const smoke = { ...edgeCredentials, SUPABASE_URL: local.SUPABASE_URL, SUPABASE_ANON_KEY: local.SUPABASE_ANON_KEY,
+    RUN_LOCAL_EDGE_TESTS: 'true', EDGE_SMOKE_REQUIRED: '1', EDGE_REQUIRE_DB_JWT: '1', EDGE_SMOKE_RETRIES: '1',
+    CONSOLE_WEBHOOK_TESTER_ORIGIN: new URL(local.SUPABASE_URL).origin,
+    LABEL_DESIGNER_ORIGIN: new URL(local.SUPABASE_URL).origin, WEBHOOK_SMOKE_TOKEN: randomBytes(24).toString('hex') };
+  const password = decodeURIComponent(new URL(qa.DATABASE_URL).password);
+  for (const secret of new Set([...environmentSecrets(smoke), qa.DATABASE_URL, password].filter(Boolean))) {
+    log(`::add-mask::${secret.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}`);
+  }
+  await withDatabase(client => seedSmokeWebhook(client, smoke.WEBHOOK_SMOKE_TOKEN));
+  for (const script of Object.keys(hostedQaScripts)) {
+    const inputs = script.startsWith('test:edge-smoke') ? smoke : { ...qa, QA_RUN_KEY: script };
+    await checked('npm', ['run', script], { ...common, ...inputs }, remaining(), { logPrefix: `[${script}] ` });
+  }
 }
 
 async function runIntegration(selected, env, checked, remaining, raw) {
@@ -196,11 +260,9 @@ async function runIntegration(selected, env, checked, remaining, raw) {
     INTEGRATION_SKIP_EDGE_SHARED_SYNC: '1',
     INTEGRATION_AUTO_ENABLE_TEST_TOGGLES: '0',
     INTEGRATION_SKIP_FIXTURE_BOOTSTRAP: '0',
-    INTEGRATION_INCLUDE_EDGE_DEPENDENT: '1',
     INTEGRATION_JEST_TEST_PATH_IGNORE: '',
     INTEGRATION_JEST_RUN_IN_BAND: '1',
     INTEGRATION_JEST_SUITE_PROGRESS: '1',
-    INTEGRATION_JEST_RETRY_COUNT: '0',
     JEST_RETRY_TIMES: '0',
   };
   let failure;
@@ -251,4 +313,5 @@ async function runIntegration(selected, env, checked, remaining, raw) {
   }
 }
 
-module.exports = { integrationEdgeEnvironment, integrationFunctionConfig, integrationInventory, integrationShards, integrationShardFiles, integrationCoverage, exceptionFile, restoreIntegrationDatabase, runIntegration };
+module.exports = { rendererInvocationEnvironment, integrationEdgeEnvironment, integrationFunctionConfig, integrationInventory, integrationShards, integrationShardFiles,
+  integrationCoverage, exceptionFile, restoreIntegrationDatabase, runIntegration, hostedQaShard, hostedQaScripts, runHostedQa };

@@ -118,6 +118,7 @@ describe("FieldOps web checkboxes emit aria-checked (#1894)", () => {
   test("MobileV2EorScreen checklist item emits aria-checked", () => {
     const base = {
       theme,
+      timeZone: null,
       summary: { delivered: 4, total: 5, failed: 1 },
       checklist: [{ id: "keys", icon: "check" as const, label: "Keys", sub: "Returned to hub" }],
       onToggle: () => undefined,

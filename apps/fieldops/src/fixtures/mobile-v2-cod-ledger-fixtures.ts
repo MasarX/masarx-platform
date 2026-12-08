@@ -19,11 +19,10 @@ export const MOBILE_V2_PREVIEW_COD_LEDGER: {
 } = Object.freeze({
   collected: 0,
   expected: 4300,
-  // Amounts render `<value> ﷼` via `formatMobileV2CurrencyCompact`
-  // (SAR → U+FDFC) — the canonical FieldOps Mobile V2 design symbol
-  // (`flow-pod.jsx` ScrCOD renders `{s.cod.toLocaleString()} ﷼`). No
-  // per-fixture currency-word override; production cutover keeps the
-  // symbol row-driven via `mobile_wallet_locale_policy`.
+  // Amounts render `<value> SAR` via `formatMobileV2CurrencyCompact`
+  // (SAR → "SAR", avoiding the missing-glyph U+FDFC tofu box on web, #2063).
+  // Production cutover keeps the symbol row-driven via
+  // `mobile_wallet_locale_policy`.
   currency: "SAR",
   stops: Object.freeze([
     Object.freeze({

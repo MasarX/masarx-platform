@@ -572,6 +572,18 @@
   fill: currentColor;
   stroke: none;
 }
+.geo-point-map__marker-hit {
+  fill: transparent;
+  stroke: none;
+}
+.geo-point-map__marker.is-selected circle:first-child {
+  fill: var(--accent);
+  stroke: var(--paper-raise);
+  stroke-width: 3;
+}
+.geo-point-map__marker.is-selected .geo-point-map__marker-core {
+  fill: var(--ink-inv);
+}
 .geo-point-map__marker text {
   fill: var(--ink);
   font-family: var(--font-mono);
@@ -651,6 +663,22 @@
 }
 .geo-point-map__attribution:hover {
   color: var(--ink);
+}
+@media (max-width: 720px) {
+  .geo-point-map__btn {
+    min-width: 36px;
+    min-height: 36px;
+    height: auto;
+    padding-block: 4px;
+    padding-inline: 10px;
+    font-size: 12px;
+  }
+  .geo-point-map__btn--reset {
+    min-width: 56px;
+  }
+  .geo-point-map__marker-hit {
+    r: 40;
+  }
 }
 
 

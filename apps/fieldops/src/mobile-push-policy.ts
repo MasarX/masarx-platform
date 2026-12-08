@@ -77,3 +77,15 @@ export function resolveExpoProjectIdFromConstants(constants: unknown): string | 
   return readProjectId(extraEas.projectId);
 }
 
+export function normalizePushToken(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+export function getExpoPushTokenData(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null;
+  const tokenData = (value as { data?: unknown }).data;
+  return normalizePushToken(tokenData);
+}
+

@@ -23,9 +23,29 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
-import { formatHubPickupReleaseLabel, getStrings, resolveLocaleCode, type StringsSchema } from "./i18n";
-import { formatMobileV2Amount, formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  isolateFieldOpsValue,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+  type FieldOpsStrings,
+  type StringsSchema,
+} from "./i18n";
+import {
+  FxButton,
+  FxCard,
+  FxChip,
+  FxCol,
+  FxLtrText,
+  FxRow,
+} from "./mobile-v2-primitives";
+import {
+  formatMobileV2CurrencyCompact,
+  formatMobileV2Number,
+} from "./mobile-v2-ops-helpers";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -58,12 +78,12 @@ export interface MobileV2HubPickupQueueItem {
 
 export interface MobileV2HubPickupScreenProps {
   readonly theme: MobileV2Theme;
-  readonly locale?: string;
   readonly queue: ReadonlyArray<MobileV2HubPickupQueueItem>;
   readonly activeId: string | null;
   readonly otp: string;
   /** ISO currency code, defaults to SAR. Resolved via mobile_cash_policy. */
   readonly currency?: string;
+  readonly locale?: string;
   readonly onSelect: (id: string) => void;
   readonly onOtpChange: (next: string) => void;
   readonly onRetryCode?: (item: MobileV2HubPickupQueueItem) => void;
@@ -83,22 +103,75 @@ const SECTION_HEAD_STYLE = {
   fontFamily: MOBILE_V2_FONT_SANS,
 };
 
+function formatParcelCount(
+  count: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["hubPickupScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? copy.parcelCountZero
+      : category === "one"
+        ? copy.parcelCountOne
+        : category === "two"
+          ? copy.parcelCountTwo
+          : category === "few"
+            ? copy.parcelCountFew
+            : category === "many"
+              ? copy.parcelCountMany
+              : copy.parcelCountOther;
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
+}
+
+function formatHeldDaysChip(
+  days: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["hubPickupScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, days);
+  const template =
+    category === "zero"
+      ? copy.heldDaysChipZero
+      : category === "one"
+        ? copy.heldDaysChipOne
+        : category === "two"
+          ? copy.heldDaysChipTwo
+          : category === "few"
+            ? copy.heldDaysChipFew
+            : category === "many"
+              ? copy.heldDaysChipMany
+              : copy.heldDaysChipOther;
+  return formatFieldOpsTemplate(
+    template,
+    { days: formatMobileV2Number(days, displayLocale) },
+    displayLocale,
+  );
+}
+
 export function MobileV2HubPickupScreen(
   props: MobileV2HubPickupScreenProps,
 ): React.ReactElement {
-  const { theme, queue, otp, locale = "en" } = props;
-  const strings = getStrings(resolveLocaleCode(locale)).hubPickup;
-  const countLabel = (label: string, count: number) => label.replace("{count}", formatMobileV2Amount(count, locale));
+  const { theme, queue, otp } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).hubPickupScreen;
+  const strings = getStrings(locale).hubPickup;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const itemCurrency = (item: MobileV2HubPickupQueueItem) => item.codCurrency ?? props.currency ?? "SAR";
   const active =
     queue.find((q) => q.id === props.activeId) ?? (queue.length > 0 ? queue[0]! : null);
-  const currency = active?.codCurrency ?? props.currency ?? "SAR";
-  const codAmount = active === null ? "" : formatMobileV2CurrencyCompact(active.codSar, currency, { locale });
-  const parcelCount = active?.parcels;
-  const releaseLabel = React.useMemo(
-    () => parcelCount === undefined ? "" : formatHubPickupReleaseLabel(parcelCount, locale),
-    [locale, parcelCount],
-  );
-  const collectLabel = strings.collectAmount.replace("{amount}", codAmount);
+  const activeCodLabel =
+    active !== null
+      ? formatMobileV2CurrencyCompact(active.codSar, itemCurrency(active), { locale: displayLocale })
+      : "";
+  const activeParcelsLabel =
+    active !== null ? formatParcelCount(active.parcels, displayLocale, copy) : "";
   const hasReleasePermission = active?.hasReleasePermission === true;
   const actionInProgress = props.releasing === true || props.retryingCode === true;
   const releaseDisabled = active?.canRelease !== true || actionInProgress;
@@ -149,7 +222,11 @@ export function MobileV2HubPickupScreen(
                   key={q.id}
                   onPress={() => props.onSelect(q.id)}
                   accessibilityRole="button"
-                  accessibilityLabel={strings.selectCustomer.replace("{customer}", () => q.customer)}
+                  accessibilityLabel={formatFieldOpsTemplate(
+                    copy.selectCustomerA11y,
+                    { customer: q.customer },
+                    displayLocale,
+                  )}
                   accessibilityState={{ selected: on }}
                   style={{
                     backgroundColor: on ? theme.accentSoft : theme.surface,
@@ -179,9 +256,14 @@ export function MobileV2HubPickupScreen(
                           fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                           fontSize: 11,
                           fontFamily: MOBILE_V2_FONT_SANS,
+                          writingDirection,
                         }}
                       >
-                        {countLabel(strings.heldShort, q.heldDays)}
+                        {formatFieldOpsTemplate(
+                          copy.heldDaysCompact,
+                          { days: formatMobileV2Number(q.heldDays, displayLocale) },
+                          displayLocale,
+                        )}
                       </Text>
                     </View>
                     <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
@@ -191,12 +273,13 @@ export function MobileV2HubPickupScreen(
                           fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                           color: theme.ink,
                           fontFamily: MOBILE_V2_FONT_SANS,
+                          writingDirection,
                         }}
                         numberOfLines={1}
                       >
                         {q.customer}
                       </Text>
-                      <Text
+                      <FxLtrText
                         style={{
                           fontSize: 10.5,
                           color: theme.muted,
@@ -205,21 +288,35 @@ export function MobileV2HubPickupScreen(
                         numberOfLines={1}
                       >
                         {q.id}
-                      </Text>
+                      </FxLtrText>
                       <Text
                         style={{
                           fontSize: 10,
                           color: theme.muted,
                           fontFamily: MOBILE_V2_FONT_SANS,
+                          writingDirection,
                         }}
                         numberOfLines={1}
                       >
-                        {countLabel(strings.parcelCount, q.parcels)}
+                        {formatParcelCount(q.parcels, displayLocale, copy)}
                         {q.codSar > 0 ? (
-                          <Text style={{ color: theme.warning, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold }}>
+                          <Text
+                            style={{
+                              color: theme.warning,
+                              fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                              writingDirection,
+                            }}
+                          >
                             {" · "}
-                            {strings.codAmount.replace("{amount}",
-                              formatMobileV2CurrencyCompact(q.codSar, q.codCurrency ?? props.currency ?? "SAR", { locale }))}
+                            {formatFieldOpsTemplate(
+                              copy.queueCodAmount,
+                              {
+                                amount: formatMobileV2CurrencyCompact(q.codSar, itemCurrency(q), {
+                                  locale: displayLocale,
+                                }),
+                              },
+                              displayLocale,
+                            )}
                           </Text>
                         ) : null}
                       </Text>
@@ -246,9 +343,10 @@ export function MobileV2HubPickupScreen(
                         letterSpacing: 0.6,
                         textTransform: "uppercase",
                         fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection,
                       }}
                     >
-                      {strings.selfCollect}
+                      {copy.selfCollectEyebrow}
                     </Text>
                     <Text
                       style={{
@@ -256,6 +354,7 @@ export function MobileV2HubPickupScreen(
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                         color: theme.ink,
                         fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection,
                       }}
                       numberOfLines={1}
                     >
@@ -266,10 +365,13 @@ export function MobileV2HubPickupScreen(
                         fontSize: 11.5,
                         color: theme.muted,
                         fontFamily: MOBILE_V2_FONT_MONO,
+                        writingDirection,
                       }}
                       numberOfLines={1}
                     >
-                      {active.id} · {active.phone}
+                      <FxLtrText>{isolateFieldOpsValue(active.id, displayLocale)}</FxLtrText>
+                      {" · "}
+                      <FxLtrText>{isolateFieldOpsValue(active.phone, displayLocale)}</FxLtrText>
                     </Text>
                   </FxCol>
                   <FxChip
@@ -277,14 +379,16 @@ export function MobileV2HubPickupScreen(
                     dense
                     tone={active.priority === "high" ? "warning" : "neutral"}
                   >
-                    {countLabel(strings.heldDays, active.heldDays)}
+                    {formatHeldDaysChip(active.heldDays, displayLocale, copy)}
                   </FxChip>
                 </FxRow>
                 <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 10 }} />
                 <FxRow gap={MOBILE_V2_SPACING["2xl"]}>
                   <FxCol gap={2}>
-                    <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>{strings.parcels}</Text>
-                    <Text
+                    <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection }]}>
+                      {copy.parcelsLabel}
+                    </Text>
+                    <FxLtrText
                       style={{
                         fontSize: 14,
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -292,13 +396,15 @@ export function MobileV2HubPickupScreen(
                         fontFamily: MOBILE_V2_FONT_MONO,
                       }}
                     >
-                      {formatMobileV2Amount(active.parcels, locale)}
-                    </Text>
+                      {formatMobileV2Number(active.parcels, displayLocale)}
+                    </FxLtrText>
                   </FxCol>
                   {active.codSar > 0 ? (
                     <FxCol gap={2}>
-                      <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>{strings.cod}</Text>
-                      <Text
+                      <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection }]}>
+                        {copy.codLabel}
+                      </Text>
+                      <FxLtrText
                         style={{
                           fontSize: 14,
                           fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -306,8 +412,8 @@ export function MobileV2HubPickupScreen(
                           fontFamily: MOBILE_V2_FONT_MONO,
                         }}
                       >
-                        {codAmount}
-                      </Text>
+                        {activeCodLabel}
+                      </FxLtrText>
                     </FxCol>
                   ) : null}
                 </FxRow>
@@ -319,10 +425,10 @@ export function MobileV2HubPickupScreen(
                   <Text
                     style={[
                       SECTION_HEAD_STYLE,
-                      { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md },
+                      { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md, writingDirection },
                     ]}
                   >
-                    {strings.verifyRecipient}
+                    {copy.verifyRecipientHeading}
                   </Text>
                 ) : null}
                 {hasReleasePermission ? (
@@ -331,13 +437,13 @@ export function MobileV2HubPickupScreen(
                     editable={!releaseDisabled}
                     accessibilityState={{ disabled: releaseDisabled }}
                     onChangeText={props.onOtpChange}
-                    placeholder={strings.enterCode}
+                    placeholder={copy.otpInputA11y}
                     placeholderTextColor={theme.muted}
                     inputMode="numeric"
                     keyboardType="number-pad"
                     maxLength={6}
                     returnKeyType="done"
-                    accessibilityLabel={strings.enterCode}
+                    accessibilityLabel={copy.otpInputA11y}
                     autoComplete="one-time-code"
                     textContentType="oneTimeCode"
                     style={{
@@ -350,6 +456,7 @@ export function MobileV2HubPickupScreen(
                       fontFamily: MOBILE_V2_FONT_MONO,
                       letterSpacing: 4,
                       textAlign: "center",
+                      writingDirection,
                       color: theme.ink,
                       backgroundColor: theme.surface,
                     }}
@@ -358,9 +465,13 @@ export function MobileV2HubPickupScreen(
                 {codeStatus || canSendCode ? (
                   <FxCol gap={MOBILE_V2_SPACING.sm} style={hasReleasePermission ? { marginTop: MOBILE_V2_SPACING.sm } : undefined}>
                     {codeStatus ? (
-                      <Text accessibilityLiveRegion="polite" style={{ color: theme.ink }}>{codeStatus}</Text>
+                      <Text accessibilityLiveRegion="polite" style={{ color: theme.ink, writingDirection }}>
+                        {codeStatus}
+                      </Text>
                     ) : null}
-                    {askDeskToSendCode ? <Text style={{ color: theme.ink }}>{strings.askDeskToSendCode}</Text> : null}
+                    {askDeskToSendCode ? (
+                      <Text style={{ color: theme.ink, writingDirection }}>{strings.askDeskToSendCode}</Text>
+                    ) : null}
                     {canSendCode ? (
                       <FxButton theme={theme} variant="soft" full onPress={() => props.onRetryCode?.(active)}
                         disabled={actionInProgress} accessibilityLabel={codeActionLabel}>
@@ -387,9 +498,17 @@ export function MobileV2HubPickupScreen(
                       icon="cash"
                       onPress={props.onCollectCod}
                       disabled={releaseDisabled}
-                      accessibilityLabel={collectLabel}
+                      accessibilityLabel={formatFieldOpsTemplate(
+                        copy.collectCodA11y,
+                        { amount: activeCodLabel },
+                        displayLocale,
+                      )}
                     >
-                      {collectLabel}
+                      {formatFieldOpsTemplate(
+                        copy.collectCodButton,
+                        { amount: activeCodLabel },
+                        displayLocale,
+                      )}
                     </FxButton>
                   ) : null}
                   <FxButton
@@ -400,9 +519,17 @@ export function MobileV2HubPickupScreen(
                     icon="check"
                     onPress={props.onRelease}
                     disabled={releaseDisabled}
-                    accessibilityLabel={releaseLabel}
+                    accessibilityLabel={formatFieldOpsTemplate(
+                      copy.releaseParcelsA11y,
+                      { parcels: activeParcelsLabel },
+                      displayLocale,
+                    )}
                   >
-                    {releaseLabel}
+                    {formatFieldOpsTemplate(
+                      copy.releaseParcelsButton,
+                      { parcels: activeParcelsLabel },
+                      displayLocale,
+                    )}
                   </FxButton>
                 </FxCol>
               ) : null}
@@ -416,9 +543,21 @@ export function MobileV2HubPickupScreen(
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     color: theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
-                  {strings.queueEmpty}
+                  {copy.emptyTitle}
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 12,
+                    color: theme.muted,
+                    fontFamily: MOBILE_V2_FONT_SANS,
+                    textAlign: "center",
+                    writingDirection,
+                  }}
+                >
+                  {copy.emptyBody}
                 </Text>
               </FxCol>
             </FxCard>

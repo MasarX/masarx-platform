@@ -181,7 +181,7 @@ jobs:
           SDK_ARCHIVES: *sdk_archives
         run: rm -rf -- "$SDK_ARCHIVES"
       - &setup_node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
@@ -232,7 +232,7 @@ jobs:
           APK_COMMIT: ${{ steps.build.outputs.commit }}
           APK_TREE: ${{ steps.build.outputs.tree }}
         run: |
-          version=$(node -p 'require("./package.json").devDependencies.detox')
+          version=$(node scripts/ops/mobile/fieldops-detox-archive.cjs --version)
           test_commit=$(git rev-parse HEAD)
           (
             cd "$FIELDOPS_DETOX_APK_DIR"

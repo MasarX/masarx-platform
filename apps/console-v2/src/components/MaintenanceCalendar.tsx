@@ -10,6 +10,7 @@
 // the `weekStart`. Defaults to the Monday of the current week (UTC). All
 // rendering reads from CSS tokens via `.primitive-cal*` classes.
 import { useCallback, useMemo, useRef, type KeyboardEvent } from 'react';
+import { fill, useT } from '@/lib/i18n';
 
 export type MaintenanceTone = 'good' | 'warn' | 'danger' | 'neutral';
 
@@ -32,7 +33,7 @@ export interface MaintenanceCalendarProps {
   className?: string;
 }
 
-const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const DAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const HOUR_HEIGHT = 22; // mirrors .primitive-cal__hour-cell height
 
@@ -66,7 +67,12 @@ export function MaintenanceCalendar({
   onWindowClick,
   className,
 }: MaintenanceCalendarProps) {
+  const t = useT();
   const bodyRef = useRef<HTMLDivElement>(null);
+  const dayLabels = useMemo(
+    () => DAY_KEYS.map((key) => t(`componentsRemaining.weekdays.${key}`)),
+    [t],
+  );
 
   const weekAnchor = useMemo(() => {
     if (weekStart) return startOfWeekUTC(new Date(weekStart));
@@ -151,7 +157,7 @@ export function MaintenanceCalendar({
   );
 
   const dates = useMemo(() => {
-    return DAY_LABELS.map((_, i) => {
+    return DAY_KEYS.map((_, i) => {
       const d = new Date(weekAnchor.getTime());
       d.setUTCDate(d.getUTCDate() + i);
       return d;
@@ -164,23 +170,23 @@ export function MaintenanceCalendar({
     <div
       className={wrapClasses}
       role="grid"
-      aria-label="Maintenance window schedule, 7 days by 24 hours"
+      aria-label={t('componentsRemaining.maintenanceCalendar.gridLabel')}
       aria-rowcount={25}
       aria-colcount={8}
     >
       <div className="primitive-cal__head" role="row">
         <div className="primitive-cal__head-corner" role="presentation" />
-        {DAY_LABELS.map((label, i) => {
+        {DAY_KEYS.map((key, i) => {
           const date = dates[i]!;
           return (
             <div
-              key={label}
+              key={key}
               role="columnheader"
               className={
                 'primitive-cal__head-cell' + (i === todayIndex ? ' is-today' : '')
               }
             >
-              <span>{label}</span>
+              <span>{dayLabels[i]}</span>
               <span className="primitive-cal__head-day">{date.getUTCDate()}</span>
             </div>
           );
@@ -197,8 +203,8 @@ export function MaintenanceCalendar({
             </div>
           ))}
         </div>
-        {DAY_LABELS.map((label, day) => (
-          <div key={label} className="primitive-cal__day-col" role="presentation">
+        {DAY_KEYS.map((key, day) => (
+          <div key={key} className="primitive-cal__day-col" role="presentation">
             {HOURS.map((hour) => (
               <div
                 key={hour}
@@ -206,7 +212,7 @@ export function MaintenanceCalendar({
                 tabIndex={day === 0 && hour === 0 ? 0 : -1}
                 data-cell-day={day}
                 data-cell-hour={hour}
-                aria-label={`${label} ${formatHourLabel(hour)}`}
+                aria-label={`${dayLabels[day]} ${formatHourLabel(hour)}`}
                 className={
                   'primitive-cal__hour-cell' + (hour % 4 === 3 ? ' is-major' : '')
                 }
@@ -217,11 +223,12 @@ export function MaintenanceCalendar({
           </div>
         ))}
         <div className="primitive-cal__windows">
-          {DAY_LABELS.map((label, day) => (
-            <div key={label} className="primitive-cal__win-col" role="presentation">
+          {DAY_KEYS.map((key, day) => (
+            <div key={key} className="primitive-cal__win-col" role="presentation">
               {(groupedByDay[day] ?? []).map((w) => {
                 const start = new Date(w.start);
                 const end = new Date(w.end);
+                const range = formatTimeRange(start, end);
                 return (
                   <button
                     type="button"
@@ -229,13 +236,14 @@ export function MaintenanceCalendar({
                     className={`primitive-cal__window primitive-cal__window--${w.tone ?? 'neutral'}`}
                     style={{ top: `${w.topPx}px`, height: `${w.heightPx}px` }}
                     onClick={() => onWindowClick?.(w.id)}
-                    aria-label={`${w.title}, ${formatTimeRange(start, end)}`}
-                    title={`${w.title} · ${formatTimeRange(start, end)}`}
+                    aria-label={fill(t('componentsRemaining.maintenanceCalendar.windowAria'), {
+                      title: w.title,
+                      range,
+                    })}
+                    title={`${w.title} · ${range}`}
                   >
                     <span>{w.title}</span>
-                    <span className="primitive-cal__window-time">
-                      {formatTimeRange(start, end)}
-                    </span>
+                    <span className="primitive-cal__window-time">{range}</span>
                   </button>
                 );
               })}

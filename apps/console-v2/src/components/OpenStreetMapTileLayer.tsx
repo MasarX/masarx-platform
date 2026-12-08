@@ -1,9 +1,10 @@
-export interface MapBounds {
-  minLng: number;
-  maxLng: number;
-  minLat: number;
-  maxLat: number;
-}
+import {
+  isValidOpenMapBounds,
+  normalizeOpenMapAttributionLabel,
+  type OpenMapBounds,
+} from '@masarx/config/open-map-policy';
+
+export type MapBounds = OpenMapBounds;
 
 type TileCoord = {
   x: number;
@@ -36,14 +37,7 @@ function lonLatToTilePixel([lng, lat]: [number, number], z: number) {
 }
 
 function isGeographicBounds(bounds: MapBounds): boolean {
-  return (
-    bounds.minLng >= -180 &&
-    bounds.maxLng <= 180 &&
-    bounds.minLat >= -85.0511 &&
-    bounds.maxLat <= 85.0511 &&
-    bounds.maxLng > bounds.minLng &&
-    bounds.maxLat > bounds.minLat
-  );
+  return isValidOpenMapBounds(bounds);
 }
 
 function chooseTileZoom(bounds: MapBounds, width: number, height: number): number {
@@ -145,13 +139,7 @@ export function OpenStreetMapTileLayer({
   );
 }
 
-export function normalizeOpenStreetMapAttributionLabel(label?: string | null): string {
-  return String(label ?? '')
-    .replace(/Ã‚Â©/g, '\u00a9')
-    .replace(/Â©/g, '\u00a9')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+export const normalizeOpenStreetMapAttributionLabel = normalizeOpenMapAttributionLabel;
 
 export function OpenStreetMapAttribution({
   className,

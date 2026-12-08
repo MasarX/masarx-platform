@@ -17,6 +17,7 @@ import { StateView } from '@/components/StateView';
 import { useUiEventLog, useResourceList } from '@/lib/queries';
 import { useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
+import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
 import { useDrawer } from '@/hooks/useOverlay';
 import { clampByRange, type RangeKey } from './_shared';
 import { RangeChips } from './_components';
@@ -83,22 +84,47 @@ function commandOf(row: UiEventRow | null | undefined): string | undefined {
   return typeof fromMeta === 'string' ? fromMeta : undefined;
 }
 
-function uiEventDrawer(row: UiEventRow): ReactNode {
-  const activityReference = String(row.id ?? '').trim() || 'Not available';
+function renderBdiCell(raw: unknown): ReactNode {
+  if (raw == null || raw === '') return '—';
+  return <bdi>{String(raw)}</bdi>;
+}
+
+function rangeLabelNode(range: RangeKey, t: Translate): ReactNode {
+  const key = `insightsEvents.common.rangeValues.${range}`;
+  const translated = t(key);
+  return translated !== key ? translated : <bdi>{range}</bdi>;
+}
+
+function uiEventDrawer(
+  row: UiEventRow,
+  t: Translate,
+  fmtDateTime: (iso: string | number | Date) => string,
+): ReactNode {
+  const rawId = String(row.id ?? '').trim();
+  const activity = commandOf(row) ?? row.event_type;
+  const area = pathOf(row) ?? row.app;
   return (
-    <div>
-      <h4 className="eyebrow">Activity details</h4>
+    <div style={{ textAlign: 'start' }}>
+      <h4 className="eyebrow">{t('insightsEvents.common.activityDetails')}</h4>
       <p className="state__hint">
-        Activity reference: {activityReference}
+        {fillNodes(t('insightsEvents.ui.drawer.activityReference'), {
+          value: rawId ? <bdi>{rawId}</bdi> : t('common.notAvailable'),
+        })}
       </p>
       <p className="state__hint">
-        Activity: {commandOf(row) ?? row.event_type ?? 'Not available'}
+        {fillNodes(t('insightsEvents.ui.drawer.activity'), {
+          value: activity ? <bdi>{activity}</bdi> : t('common.notAvailable'),
+        })}
       </p>
       <p className="state__hint">
-        Area: {pathOf(row) ?? row.app ?? 'Not available'}
+        {fillNodes(t('insightsEvents.ui.drawer.area'), {
+          value: area ? <bdi>{area}</bdi> : t('common.notAvailable'),
+        })}
       </p>
       <p className="state__hint">
-        Recorded: {row.created_at}
+        {fillNodes(t('insightsEvents.ui.drawer.recorded'), {
+          value: row.created_at ? <bdi>{fmtDateTime(row.created_at)}</bdi> : t('common.notAvailable'),
+        })}
       </p>
     </div>
   );
@@ -107,6 +133,7 @@ function uiEventDrawer(row: UiEventRow): ReactNode {
 export function UiEventsModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.OBSERVABILITY_READ);
+  const { t, tCount, fmtDateTime, fmtNumber } = useI18n();
   const { data, isLoading, isError } = useUiEventLog({ limit: 100 });
   const drawer = useDrawer();
   const search = useInsightsSearch();
@@ -140,8 +167,7 @@ export function UiEventsModule() {
 
   const [range, setRange] = useState<RangeKey>(search.range ?? '24h');
   useEffect(() => {
-    if (search.range && search.range !== range) setRange(search.range);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (search.range) setRange(search.range);
   }, [search.range]);
 
   const onRangeChange = (next: RangeKey) => {
@@ -151,9 +177,26 @@ export function UiEventsModule() {
 
   const columns = useMemo<Array<DataTableColumn<UiEventRow>>>(
     () => [
-      { key: 'created_at', label: 'When', format: 'datetime', sortable: true },
-      { key: 'event_type', label: 'Event', sortable: true, filterable: true },
-      { key: 'app', label: 'App', sortable: true, filterable: true },
+      {
+        key: 'created_at',
+        label: t('insightsEvents.common.columns.when'),
+        format: 'datetime',
+        sortable: true,
+      },
+      {
+        key: 'event_type',
+        label: t('insightsEvents.common.columns.event'),
+        sortable: true,
+        filterable: true,
+        render: renderBdiCell,
+      },
+      {
+        key: 'app',
+        label: t('insightsEvents.ui.columns.app'),
+        sortable: true,
+        filterable: true,
+        render: renderBdiCell,
+      },
       // W13-2: Path/Command columns resolve via canonical event_context /
       // event_name (or meta jsonb projection). Sort/filter still work because
       // DataTable falls back to the rendered string when no key value exists.
@@ -161,21 +204,28 @@ export function UiEventsModule() {
       // than the dropped FE-only `path` / `command` aliases.
       {
         key: 'event_context',
-        label: 'Path',
+        label: t('insightsEvents.ui.columns.path'),
         sortable: true,
         filterable: true,
-        render: (_raw, row) => pathOf(row) ?? '—',
+        render: (_raw, row) => renderBdiCell(pathOf(row)),
       },
       {
         key: 'event_name',
-        label: 'Command',
+        label: t('insightsEvents.ui.columns.command'),
         sortable: true,
         filterable: true,
-        render: (_raw, row) => commandOf(row) ?? '—',
+        render: (_raw, row) => renderBdiCell(commandOf(row)),
       },
-      { key: 'user_id', label: 'User', mono: true, sortable: true, filterable: true },
+      {
+        key: 'user_id',
+        label: t('insightsEvents.ui.columns.user'),
+        mono: true,
+        sortable: true,
+        filterable: true,
+        render: renderBdiCell,
+      },
     ],
-    [],
+    [t],
   );
 
   const rows = useMemo<UiEventRow[]>(() => {
@@ -185,25 +235,24 @@ export function UiEventsModule() {
 
   const openRow = (row: UiEventRow) => {
     drawer.open({
-      title: `UI event · ${row.id ?? '—'}`,
+      title: fillNodes(t('insightsEvents.ui.drawerTitle'), {
+        id: row.id ? <bdi>{row.id}</bdi> : '—',
+      }),
       size: 'lg',
-      body: uiEventDrawer(row),
+      body: uiEventDrawer(row, t, fmtDateTime),
     });
   };
 
   if (!canRead) {
     return (
       <div className="page">
-        <PageHeader
-          moduleKey="uiEvents"
-          eyebrow="Insights"
-          titleAccent="UI"
-          titlePlain="events"
-        />
+        <PageHeader moduleKey="uiEvents" />
         <StateView
           kind="denied"
           capability={CAP.OBSERVABILITY_READ}
-          hint="You do not have permission to view UI events (observability.read)."
+          hint={fillNodes(t('insightsEvents.ui.deniedHint'), {
+            capability: <bdi>{CAP.OBSERVABILITY_READ}</bdi>,
+          })}
         />
       </div>
     );
@@ -213,20 +262,19 @@ export function UiEventsModule() {
     <div className="page">
       <PageHeader
         moduleKey="uiEvents"
-        eyebrow="Insights"
-        titleAccent="UI"
-        titlePlain="events"
         pills={[
           <Chip
             key="src"
-            label="UI event stream"
+            label={t('insightsEvents.ui.streamPill')}
             kind="neutral"
             size="xs"
             className="mono"
           />,
           <Chip
             key="range"
-            label={`window · ${range}`}
+            label={fillNodes(t('insightsEvents.common.windowChip'), {
+              range: rangeLabelNode(range, t),
+            })}
             kind="info"
             size="xs"
             className="mono"
@@ -237,12 +285,19 @@ export function UiEventsModule() {
           directoryStats.total > 0 ? (
             <Chip
               key="directory"
-              label={`${directoryStats.actions} actions · ${directoryStats.withResolution} resolved`}
+              label={
+                `${tCount('insightsEvents.ui.actionsCount', directoryStats.actions)}`
+                + ` · ${tCount('insightsEvents.ui.resolvedCount', directoryStats.withResolution)}`
+              }
               kind="info"
               size="xs"
               className="mono"
               data-testid="ui-events-directory-pill"
-              title={`${directoryStats.actions} action events, ${directoryStats.withResolution} with setting resolution, ${directoryStats.withScope} with explicit scope.`}
+              title={fill(t('insightsEvents.ui.directoryPillTitle'), {
+                actions: tCount('insightsEvents.ui.actionEventsCount', directoryStats.actions),
+                resolved: fmtNumber(directoryStats.withResolution),
+                scoped: fmtNumber(directoryStats.withScope),
+              })}
             />
           ) : null,
         ]}
@@ -250,13 +305,17 @@ export function UiEventsModule() {
       />
 
       {isError ? (
-        <StateView kind="error" hint="Could not load UI events." />
+        <StateView kind="error" hint={t('insightsEvents.ui.loadError')} />
       ) : isLoading || !data ? (
-        <StateView kind="loading" hint="Loading UI events…" />
+        <StateView kind="loading" hint={t('insightsEvents.ui.loading')} />
       ) : (
         <>
           <div className="view-bar">
-            <RangeChips value={range} onChange={onRangeChange} />
+            <RangeChips
+              value={range}
+              onChange={onRangeChange}
+              label={t('insightsEvents.common.timeRange')}
+            />
             <div className="view-bar__spacer" />
           </div>
           <DataTable<UiEventRow>

@@ -3,7 +3,7 @@
 // files so unit tests can import them without pulling react-native into
 // the jest unit runner.
 
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { getStrings, resolveLocaleCode, selectFieldOpsPluralCategory } from "./i18n";
 import { STATIC_NUMERAL_SYSTEM, formatNumber } from "./numeral-system-policy";
 
 export function normalizeHubPickupCode(value: string): string {
@@ -15,22 +15,23 @@ export function normalizeHubPickupCode(value: string): string {
 
 /**
  * Format an amount + currency code into a locale-aware string. Per the
- * MasarX AGENTS.md zero-hardcoding rule, screens must never embed the
- * `SAR`/`﷼` symbol as a string literal — they call this helper with the
+ * MasarX AGENTS.md zero-hardcoding rule, screens must never embed a
+ * currency symbol as a string literal — they call this helper with the
  * resolved currency code from policy/profile. Falls back to the raw ISO
  * code when an unknown currency is supplied.
  *
- * Supported by default: SAR (﷼), USD ($), AED (د.إ), EUR (€), GBP (£).
+ * Supported by default: SAR (SAR), USD ($), AED (د.إ), EUR (€), GBP (£).
  * Extend the symbol table here when a new market goes live.
  *
- * SAR resolves to the canonical Unicode rial sign U+FDFC (﷼) — this is
- * the single source of truth used by the FieldOps Mobile V2 design
- * (`docs/design/fieldops-mobile-v2/screens/flow-*.jsx` all render
- * `{amount} ﷼`). Production cutover keeps the symbol row-driven via
- * `mobile_wallet_locale_policy`.
+ * SAR resolves to `"SAR"` rather than U+FDFC (`﷼`): U+FDFC is absent from
+ * the web Arabic font stack and renders as a missing-glyph tofu box (`□`),
+ * whereas `"SAR"` renders cleanly in every Latin/Arabic font and matches
+ * COD Ledger's header pill/subtitle and End of Route Reconciliation
+ * (`DESIGN.md` §4 Cash Handover, #2063). Production cutover keeps the
+ * symbol row-driven via `mobile_wallet_locale_policy`.
  */
 const CURRENCY_SYMBOL_TABLE: Readonly<Record<string, string>> = Object.freeze({
-  SAR: "﷼",
+  SAR: "SAR",
   AED: "د.إ",
   USD: "$",
   EUR: "€",
@@ -41,22 +42,29 @@ const CURRENCY_SYMBOL_TABLE: Readonly<Record<string, string>> = Object.freeze({
   OMR: "ر.ع.",
 });
 
+/** Resolve an ISO currency code to its compact display symbol, falling back to the normalized ISO code. */
+export function resolveMobileV2CurrencySymbol(currency: string | null | undefined): string {
+  const code = (currency ?? "").trim().toUpperCase();
+  return CURRENCY_SYMBOL_TABLE[code] ?? code;
+}
+
 /**
- * @deprecated No app code calls this; a trunk test still pins it. It is the
- * compact formatter's exact path in English: use formatMobileV2CurrencyCompact.
+ * @deprecated No app code calls this; a trunk test still pins it. Delegates to
+ * formatMobileV2CurrencyCompact's exact path: `localized: false` forces English
+ * compact formatting, while `localized: true` (default) uses `options.locale`
+ * (defaulting to `ar-SA`). Use formatMobileV2CurrencyCompact directly.
  */
 export function formatMobileV2Currency(
   amount: number,
   currency: string,
-  _options?: { readonly localized?: boolean },
+  options?: { readonly localized?: boolean; readonly locale?: string },
 ): string {
-  return formatMobileV2CurrencyCompact(amount, currency, { exact: true });
+  const locale = options?.localized === false ? "en" : (options?.locale ?? "ar-SA");
+  return formatMobileV2CurrencyCompact(amount, currency, { exact: true, locale });
 }
 
 /** Isolate a mixed-direction display value from the surrounding text. */
-export function isolateFieldOpsValue(value: string): string {
-  return "\u2068" + value + "\u2069";
-}
+export { isolateFieldOpsValue } from "./i18n";
 
 /** Short form of a saved decision or photo ID. */
 export function shortFieldOpsId(value: string): string {
@@ -116,35 +124,85 @@ export function formatMobileV2Number(value: number, locale?: string, options?: I
   return formatNumber(STATIC_NUMERAL_SYSTEM, value, locale ?? "en", { useGrouping: false, ...options });
 }
 
+export type MobileV2CurrencyDisplay = "symbol" | "code" | "intl-code";
+
+export interface MobileV2CurrencyCompactOptions {
+  readonly grouped?: boolean;
+  readonly locale?: string;
+  readonly exact?: boolean;
+  readonly currencyDisplay?: MobileV2CurrencyDisplay;
+  readonly signDisplay?: Intl.NumberFormatOptions["signDisplay"];
+}
+
 /**
- * Plain compact form used by chips / inline contexts where a full
- * Intl.NumberFormat string is too long (e.g. "12,345 ﷼"). The symbol
- * sits AFTER the value, matching the FieldOps Mobile V2 design.
+ * Unified money amount + currency formatter for FieldOps surfaces.
  *
- * `options.grouped` controls the thousands separator. The design is not
- * uniform: COD-ledger amounts use a grouped value (`flow-pod.jsx` ScrCOD
- * `{s.cod.toLocaleString()} ﷼`) while route / map stop-row COD chips use
- * the raw value (`flow-route.jsx` `{s.cod} ﷼`). Defaults to `true`
- * (grouped) for backward compatibility; pass `grouped: false` for the
- * route/map raw-value chips.
+ * - `currencyDisplay: "symbol"` (default): compact `<amount> <symbol>` form
+ *   used by chips and inline labels (e.g. "12,345 SAR", "100 د.إ").
+ * - `currencyDisplay: "code"`: `<amount> <ISO>` form used by subtitles (e.g. "4,300 SAR").
+ * - `currencyDisplay: "intl-code"`: `Intl.NumberFormat` currency-code form with
+ *   the FieldOps numeral policy applied (e.g. "AED 40.25", "٤٠٫٢٥ AED").
  *
- * `options.locale` is the app locale: digits and separators follow it
- * (DESIGN.md section 9). Without one the value is English, never the
- * device locale.
+ * `options.grouped` controls the thousands separator (defaults to `true`; pass
+ * `grouped: false` for route/map raw-value chips).
+ * `options.signDisplay` delegates sign rendering to `Intl.NumberFormat` so
+ * positive and negative values share one sign mechanism across screens.
+ * `options.locale` is the full display locale (`en`, `ar`, `ar-AE`, `ar-SA`):
+ * digits and separators follow it (DESIGN.md section 9). Without one the value
+ * is English, never the device locale.
  */
 export function formatMobileV2CurrencyCompact(
   amount: number,
   currency: string | null | undefined,
-  options?: { readonly grouped?: boolean; readonly locale?: string; readonly exact?: boolean },
+  options?: MobileV2CurrencyCompactOptions,
 ): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   const code = (currency ?? "").trim().toUpperCase();
-  const sym = CURRENCY_SYMBOL_TABLE[code] ?? code;
-  const value = formatMobileV2Amount(safe, options?.locale ?? "en", {
-    useGrouping: options?.grouped !== false,
+  const locale = options?.locale ?? "en";
+  const useGrouping = options?.grouped !== false;
+  if (options?.currencyDisplay === "intl-code" && /^[A-Z]{3}$/.test(code)) {
+    return formatNumber(STATIC_NUMERAL_SYSTEM, safe, locale, {
+      style: "currency",
+      currency: code,
+      currencyDisplay: "code",
+      useGrouping,
+      ...(options.exact ? { maximumSignificantDigits: 21 } : {}),
+      ...(options.signDisplay !== undefined ? { signDisplay: options.signDisplay } : {}),
+    });
+  }
+  const suffix = options?.currencyDisplay === "code" ? code : resolveMobileV2CurrencySymbol(code);
+  const value = formatMobileV2Amount(safe, locale, {
+    useGrouping,
     exact: options?.exact,
+    ...(options?.signDisplay !== undefined ? { signDisplay: options.signDisplay } : {}),
   });
-  return sym === "" ? value : `${value} ${sym}`;
+  return suffix === "" ? value : `${value} ${suffix}`;
+}
+
+/** Format the COD ledger subtitle with CLDR cardinal plural forms and the full display locale. */
+export function formatMobileV2CodLedgerSubtitle(
+  stopCount: number,
+  expectedAmountLabel: string,
+  locale?: string,
+): string {
+  const displayLocale = locale ?? "en";
+  const copy = getStrings(resolveLocaleCode(displayLocale)).cashDrop;
+  const category = selectFieldOpsPluralCategory(displayLocale, stopCount);
+  const template =
+    category === "zero"
+      ? copy.ledgerSubtitleZero
+      : category === "one"
+        ? copy.ledgerSubtitleOne
+        : category === "two"
+          ? copy.ledgerSubtitleTwo
+          : category === "few"
+            ? copy.ledgerSubtitle
+            : category === "many"
+              ? copy.ledgerSubtitleMany
+              : copy.ledgerSubtitleOther;
+  return template
+    .replace("{count}", () => formatMobileV2Number(stopCount, displayLocale))
+    .replace("{amount}", () => expectedAmountLabel);
 }
 
 /** A COD amount in one currency. */
@@ -201,35 +259,41 @@ export interface MobileV2UnitLabels {
   readonly speed: string;
 }
 
-const UNIT_LABEL_TABLE: Readonly<Record<MobileV2UnitSystem, MobileV2UnitLabels>> = Object.freeze({
-  metric: Object.freeze({ distance: "km", speed: "kph" }),
-  imperial: Object.freeze({ distance: "mi", speed: "mph" }),
-});
-
 export function resolveMobileV2UnitLabels(
   unitSystem: MobileV2UnitSystem | undefined,
+  locale?: string,
 ): MobileV2UnitLabels {
-  return UNIT_LABEL_TABLE[unitSystem ?? "metric"] ?? UNIT_LABEL_TABLE.metric;
+  const unitStrings = getStrings(resolveLocaleCode(locale)).units;
+  if (unitSystem === "imperial") {
+    return Object.freeze({ distance: unitStrings.mi, speed: unitStrings.mph });
+  }
+  return Object.freeze({ distance: unitStrings.km, speed: unitStrings.kph });
 }
 
 export function formatMobileV2Distance(
   value: number,
   unitSystem?: MobileV2UnitSystem,
   decimals: number = 0,
+  locale?: string,
 ): string {
   const safe = Number.isFinite(value) ? value : 0;
-  const labels = resolveMobileV2UnitLabels(unitSystem);
-  const display = decimals > 0 ? safe.toFixed(decimals) : Math.round(safe).toString();
+  const labels = resolveMobileV2UnitLabels(unitSystem, locale);
+  const display = formatMobileV2Number(
+    decimals > 0 ? safe : Math.round(safe),
+    locale,
+    decimals > 0 ? { minimumFractionDigits: decimals, maximumFractionDigits: decimals } : undefined,
+  );
   return `${display} ${labels.distance}`;
 }
 
 export function formatMobileV2Speed(
   value: number,
   unitSystem?: MobileV2UnitSystem,
+  locale?: string,
 ): string {
   const safe = Number.isFinite(value) ? value : 0;
-  const labels = resolveMobileV2UnitLabels(unitSystem);
-  return `${Math.round(safe)} ${labels.speed}`;
+  const labels = resolveMobileV2UnitLabels(unitSystem, locale);
+  return `${formatMobileV2Number(Math.round(safe), locale)} ${labels.speed}`;
 }
 
 
@@ -282,12 +346,63 @@ export function computeMobileV2CashVariance(
 
 /**
  * Clamp a "Counted SAR" nudger so the value never dips below zero.
- * Used by the cash-drop adjust nudger row (-100/-10/-1/+1/+10/+100).
+ * Used by the cash-drop adjust nudger row (-100/-50/-10/+10/+50/+100).
  */
 export function applyMobileV2CashAdjust(currentSar: number, deltaSar: number): number {
   const cur = Number.isFinite(currentSar) ? currentSar : 0;
   const d = Number.isFinite(deltaSar) ? deltaSar : 0;
-  return Math.max(0, cur + d);
+  const next = Math.max(0, cur + d);
+  return Math.round(next * 10000) / 10000;
+}
+
+const CASH_INPUT_ASCII_ZERO = 48;
+const CASH_INPUT_IGNORABLE = /[\s\u00a0\u200e\u200f\u061c\u2066-\u2069]/g;
+const CASH_INPUT_ARABIC_INDIC = /[\u0660-\u0669]/g;
+const CASH_INPUT_EASTERN_ARABIC_INDIC = /[\u06f0-\u06f9]/g;
+const CASH_INPUT_GROUP_SEPARATOR = /[,٬]/g;
+const CASH_INPUT_DECIMAL_PATTERN = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
+
+/**
+ * Parse a driver-entered Cash Drop amount string into a non-negative finite
+ * number rounded to two decimal places, or `null` when empty, incomplete, or
+ * invalid.
+ *
+ * Accepts ASCII digits (`0-9`), Arabic-Indic digits (`٠-٩`), Eastern
+ * Arabic-Indic digits (`۰-۹`), ASCII `.` and Arabic decimal separator `٫`.
+ * Safely strips whitespace, bidi isolate/directional controls, and integer
+ * grouping separators (`,`, `٬`) before validation.
+ */
+export function parseMobileV2CashInput(raw: string): number | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw
+    .replace(CASH_INPUT_IGNORABLE, "")
+    .replace(CASH_INPUT_ARABIC_INDIC, (digit) =>
+      String.fromCharCode(digit.charCodeAt(0) - 0x0660 + CASH_INPUT_ASCII_ZERO),
+    )
+    .replace(CASH_INPUT_EASTERN_ARABIC_INDIC, (digit) =>
+      String.fromCharCode(digit.charCodeAt(0) - 0x06f0 + CASH_INPUT_ASCII_ZERO),
+    )
+    .replace(/\u066b/g, ".");
+
+  if (cleaned === "") return null;
+
+  const decimalIndex = cleaned.indexOf(".");
+  const normalized =
+    decimalIndex === -1
+      ? cleaned.replace(CASH_INPUT_GROUP_SEPARATOR, "")
+      : cleaned.slice(0, decimalIndex).replace(CASH_INPUT_GROUP_SEPARATOR, "") +
+        cleaned.slice(decimalIndex);
+
+  if (!CASH_INPUT_DECIMAL_PATTERN.test(normalized)) return null;
+
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed) || parsed < 0) return null;
+
+  const scaled = Math.round(parsed * 100);
+  if (!Number.isSafeInteger(scaled)) return null;
+
+  const rounded = scaled / 100;
+  return rounded === 0 ? 0 : Math.max(0, rounded);
 }
 
 /**

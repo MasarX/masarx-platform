@@ -1,0 +1,41 @@
+// Console V2 Platform commands catalog (issue #302).
+const messages = {
+  platformCommands: {
+    governedCatalog: 'Governed command catalog',
+    permissionDenied: 'You do not have permission to view the commands catalog.',
+    searchPlaceholder: 'Search commands…',
+    emptyFilterHint: 'No commands match your filter.',
+    countOfTotal: '{filtered}/{total}',
+    moduleAction: 'Module action',
+    automatedAction: 'Automated action',
+    target: 'target: {target}',
+    granted: 'granted',
+    noCapability: 'no capability',
+    ownerWorkflow: 'owner workflow',
+    openOwner: 'Open owner',
+    ownerRequiresSelection: 'This command needs a selected record in its owning module.',
+    otherSection: 'Other',
+    sections: {
+      shipments: 'Shipments',
+      routePlans: 'Route plans',
+      routes: 'Routes',
+      pickups: 'Pickups',
+      exceptions: 'Exceptions',
+      labels: 'Labels',
+      warehouse: 'Warehouse',
+      platform: 'Platform',
+      tasks: 'Tasks',
+      mobile: 'Mobile',
+      externalIntake: 'External Intake',
+      integrations: 'Integrations',
+      workflows: 'Workflows',
+      fleet: 'Fleet',
+      network: 'Network',
+      billing: 'Billing',
+      catalog: 'Catalog',
+      marketplace: 'Marketplace',
+    },
+  },
+};
+
+export default messages;

@@ -20,11 +20,18 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { getStrings, resolveLocaleCode } from "./i18n";
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
 import { StatusText } from "./mobile-status-announcement";
-import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -108,7 +115,15 @@ export function MobileV2SignupScreen(
   props: MobileV2SignupScreenProps,
 ): React.ReactElement {
   const { theme, step } = props;
-  const copy = getStrings(resolveLocaleCode(props.locale)).auth;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const strings = getStrings(locale);
+  const copy = strings.signupScreen;
+  const authCopy = strings.auth;
+  const loginCopy = strings.login;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const textAlign = writingDirection === "rtl" ? ("right" as const) : ("left" as const);
   const valid = validateStep(props);
   const handleSubmit = (): void => {
     if (valid) props.onSubmit();
@@ -128,7 +143,8 @@ export function MobileV2SignupScreen(
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
-          paddingHorizontal: 22,
+          paddingStart: 22,
+          paddingEnd: 22,
           paddingTop: 18,
           paddingBottom: 22,
           flexGrow: 1,
@@ -137,21 +153,27 @@ export function MobileV2SignupScreen(
         {step === "phone" ? (
           <FxCol gap={14}>
             <View>
-              <Text style={[SECTION_LABEL, { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md }]}>
-                Mobile number
+              <Text
+                style={[
+                  SECTION_LABEL,
+                  { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md, writingDirection, textAlign },
+                ]}
+              >
+                {copy.phoneLabel}
               </Text>
               <TextInput
                 value={props.phone}
                 onChangeText={props.onPhoneChange}
-                placeholder="+966 5• ••• ••••"
+                placeholder={copy.phonePlaceholder}
                 placeholderTextColor={theme.muted}
                 keyboardType="phone-pad"
                 autoFocus
                 returnKeyType="next"
-                accessibilityLabel="Mobile number"
+                accessibilityLabel={copy.phoneLabel}
                 style={{
                   width: "100%",
-                  paddingHorizontal: 16,
+                  paddingStart: 16,
+                  paddingEnd: 16,
                   paddingVertical: 14,
                   fontSize: 16,
                   fontFamily: MOBILE_V2_FONT_MONO,
@@ -161,6 +183,8 @@ export function MobileV2SignupScreen(
                   borderWidth: 1,
                   borderRadius: 12,
                   color: theme.ink,
+                  writingDirection: "ltr",
+                  textAlign,
                 }}
               />
             </View>
@@ -174,9 +198,11 @@ export function MobileV2SignupScreen(
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                       color: theme.ink,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    Why we need this
+                    {copy.phoneWhyTitle}
                   </Text>
                   <Text
                     style={{
@@ -184,9 +210,11 @@ export function MobileV2SignupScreen(
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_SANS,
                       lineHeight: 18,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    We send delivery OTPs and dispatch alerts to this number. You'll verify it in the next step.
+                    {copy.phoneWhyBody}
                   </Text>
                 </FxCol>
               </FxRow>
@@ -201,12 +229,24 @@ export function MobileV2SignupScreen(
                 fontSize: 13,
                 color: theme.muted,
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
+                textAlign,
               }}
             >
-              Sent a 6-digit code to{" "}
-              <Text style={{ color: theme.ink, fontFamily: MOBILE_V2_FONT_MONO, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold }}>
+              {formatFieldOpsTemplate(
+                copy.otpSentPrefix,
+                { digits: formatMobileV2Number(6, displayLocale) },
+                displayLocale,
+              )}{" "}
+              <FxLtrText
+                style={{
+                  color: theme.ink,
+                  fontFamily: MOBILE_V2_FONT_MONO,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                }}
+              >
                 {props.phone}
-              </Text>
+              </FxLtrText>
             </Text>
             <TextInput
               value={props.otp}
@@ -217,14 +257,16 @@ export function MobileV2SignupScreen(
               autoFocus
               returnKeyType="done"
               maxLength={6}
-              accessibilityLabel="One-time code"
+              accessibilityLabel={loginCopy.otpLabel}
               style={{
                 width: "100%",
-                paddingHorizontal: 16,
+                paddingStart: 16,
+                paddingEnd: 16,
                 paddingVertical: 14,
                 fontSize: 24,
                 letterSpacing: 8,
                 textAlign: "center",
+                writingDirection: "ltr",
                 fontFamily: MOBILE_V2_FONT_MONO,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                 backgroundColor: theme.surface,
@@ -236,7 +278,15 @@ export function MobileV2SignupScreen(
             />
             {props.autoFillHint !== undefined && props.autoFillHint.length > 0 ? (
               <View style={{ flexDirection: "row", alignItems: "center" }}>
-                <Text style={{ fontSize: 12, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
+                <Text
+                  style={{
+                    fontSize: 12,
+                    color: theme.muted,
+                    fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
+                    textAlign,
+                  }}
+                >
                   {props.autoFillHint}
                   {props.onResend !== undefined ? " · " : ""}
                 </Text>
@@ -244,7 +294,7 @@ export function MobileV2SignupScreen(
                   <Pressable
                     onPress={props.onResend}
                     accessibilityRole="button"
-                    accessibilityLabel="Resend code"
+                    accessibilityLabel={loginCopy.resendCode}
                   >
                     <Text
                       style={{
@@ -252,9 +302,11 @@ export function MobileV2SignupScreen(
                         color: theme.accent,
                         fontFamily: MOBILE_V2_FONT_SANS,
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                        writingDirection,
+                        textAlign,
                       }}
                     >
-                      Resend code
+                      {loginCopy.resendCode}
                     </Text>
                   </Pressable>
                 ) : null}
@@ -266,21 +318,27 @@ export function MobileV2SignupScreen(
         {step === "profile" ? (
           <FxCol gap={14}>
             <View>
-              <Text style={[SECTION_LABEL, { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md }]}>
-                Full name (as on Iqama)
+              <Text
+                style={[
+                  SECTION_LABEL,
+                  { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md, writingDirection, textAlign },
+                ]}
+              >
+                {copy.fullNameLabel}
               </Text>
               <TextInput
                 value={props.name}
                 onChangeText={props.onNameChange}
-                placeholder="e.g. Omar Al-Saadi"
+                placeholder={copy.fullNamePlaceholder}
                 placeholderTextColor={theme.muted}
                 autoCapitalize="words"
                 autoFocus
                 returnKeyType="next"
-                accessibilityLabel="Full name"
+                accessibilityLabel={copy.fullNameA11y}
                 style={{
                   width: "100%",
-                  paddingHorizontal: 16,
+                  paddingStart: 16,
+                  paddingEnd: 16,
                   paddingVertical: 14,
                   fontSize: 15,
                   fontFamily: MOBILE_V2_FONT_SANS,
@@ -289,28 +347,36 @@ export function MobileV2SignupScreen(
                   borderWidth: 1,
                   borderRadius: 12,
                   color: theme.ink,
+                  writingDirection,
+                  textAlign,
                 }}
               />
             </View>
             {props.onEmailChange ? (
               <View>
-                <Text style={[SECTION_LABEL, { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md }]}>
-                  {copy.signupEmailLabel}
+                <Text
+                  style={[
+                    SECTION_LABEL,
+                    { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md, writingDirection, textAlign },
+                  ]}
+                >
+                  {authCopy.signupEmailLabel}
                 </Text>
                 <TextInput
                   value={props.email ?? ""}
                   onChangeText={(t) => props.onEmailChange?.(t.trim().toLowerCase())}
-                  placeholder={copy.signupEmailPlaceholder}
+                  placeholder={authCopy.signupEmailPlaceholder}
                   placeholderTextColor={theme.muted}
                   autoCapitalize="none"
                   autoCorrect={false}
                   keyboardType="email-address"
                   textContentType="emailAddress"
                   returnKeyType="next"
-                  accessibilityLabel={copy.signupEmailLabel}
+                  accessibilityLabel={authCopy.signupEmailLabel}
                   style={{
                     width: "100%",
-                    paddingHorizontal: 16,
+                    paddingStart: 16,
+                    paddingEnd: 16,
                     paddingVertical: 14,
                     fontSize: 15,
                     fontFamily: MOBILE_V2_FONT_SANS,
@@ -319,26 +385,34 @@ export function MobileV2SignupScreen(
                     borderWidth: 1,
                     borderRadius: 12,
                     color: theme.ink,
+                    writingDirection: "ltr",
+                    textAlign,
                   }}
                 />
               </View>
             ) : null}
             {props.onOrganizationNameChange ? (
               <View>
-                <Text style={[SECTION_LABEL, { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md }]}>
-                  Company / fleet
+                <Text
+                  style={[
+                    SECTION_LABEL,
+                    { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md, writingDirection, textAlign },
+                  ]}
+                >
+                  {copy.organizationLabel}
                 </Text>
                 <TextInput
                   value={props.organizationName ?? ""}
                   onChangeText={props.onOrganizationNameChange}
-                  placeholder="e.g. Riyadh Driver Network"
+                  placeholder={copy.organizationPlaceholder}
                   placeholderTextColor={theme.muted}
                   autoCapitalize="words"
                   returnKeyType="next"
-                  accessibilityLabel="Company or fleet"
+                  accessibilityLabel={copy.organizationA11y}
                   style={{
                     width: "100%",
-                    paddingHorizontal: 16,
+                    paddingStart: 16,
+                    paddingEnd: 16,
                     paddingVertical: 14,
                     fontSize: 15,
                     fontFamily: MOBILE_V2_FONT_SANS,
@@ -347,26 +421,34 @@ export function MobileV2SignupScreen(
                     borderWidth: 1,
                     borderRadius: 12,
                     color: theme.ink,
+                    writingDirection,
+                    textAlign,
                   }}
                 />
               </View>
             ) : null}
             <View>
-              <Text style={[SECTION_LABEL, { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md }]}>
-                Employee / contractor ID
+              <Text
+                style={[
+                  SECTION_LABEL,
+                  { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md, writingDirection, textAlign },
+                ]}
+              >
+                {copy.employeeIdLabel}
               </Text>
               <TextInput
                 value={props.employeeId}
                 onChangeText={(t) => props.onEmployeeIdChange(t.toUpperCase())}
-                placeholder="DRV-… or LDR-…"
+                placeholder={copy.employeeIdPlaceholder}
                 placeholderTextColor={theme.muted}
                 autoCapitalize="characters"
                 autoCorrect={false}
                 returnKeyType="done"
-                accessibilityLabel="Employee or contractor ID"
+                accessibilityLabel={copy.employeeIdA11y}
                 style={{
                   width: "100%",
-                  paddingHorizontal: 16,
+                  paddingStart: 16,
+                  paddingEnd: 16,
                   paddingVertical: 14,
                   fontSize: 15,
                   fontFamily: MOBILE_V2_FONT_MONO,
@@ -376,12 +458,19 @@ export function MobileV2SignupScreen(
                   borderWidth: 1,
                   borderRadius: 12,
                   color: theme.ink,
+                  writingDirection: "ltr",
+                  textAlign,
                 }}
               />
             </View>
             <View>
-              <Text style={[SECTION_LABEL, { color: theme.muted, marginBottom: 8 }]}>
-                I will work as
+              <Text
+                style={[
+                  SECTION_LABEL,
+                  { color: theme.muted, marginBottom: 8, writingDirection, textAlign },
+                ]}
+              >
+                {copy.rolesHeading}
               </Text>
               <FxCol gap={MOBILE_V2_SPACING.lg}>
                 {props.roleOptions.map((r) => {
@@ -393,13 +482,18 @@ export function MobileV2SignupScreen(
                       accessibilityRole="checkbox"
                       accessibilityState={{ checked: on }}
                       aria-checked={on}
-                      accessibilityLabel={`${r.label} role`}
+                      accessibilityLabel={formatFieldOpsTemplate(
+                        copy.roleOptionA11y,
+                        { label: r.label },
+                        displayLocale,
+                      )}
                       style={{
                         flexDirection: "row",
                         gap: 12,
                         alignItems: "center",
-                        padding: 12,
-                        paddingHorizontal: 14,
+                        paddingVertical: 12,
+                        paddingStart: 14,
+                        paddingEnd: 14,
                         backgroundColor: on ? theme.accentSoft : theme.surface,
                         borderColor: on ? theme.accent : theme.border,
                         borderWidth: 1,
@@ -439,6 +533,8 @@ export function MobileV2SignupScreen(
                             fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                             color: theme.ink,
                             fontFamily: MOBILE_V2_FONT_SANS,
+                            writingDirection,
+                            textAlign,
                           }}
                         >
                           {r.label}
@@ -448,6 +544,8 @@ export function MobileV2SignupScreen(
                             fontSize: 11,
                             color: theme.muted,
                             fontFamily: MOBILE_V2_FONT_SANS,
+                            writingDirection,
+                            textAlign,
                           }}
                         >
                           {r.sub}
@@ -463,9 +561,11 @@ export function MobileV2SignupScreen(
                   color: theme.muted,
                   fontFamily: MOBILE_V2_FONT_SANS,
                   marginTop: MOBILE_V2_SPACING.lg,
+                  writingDirection,
+                  textAlign,
                 }}
               >
-                Pick both if you cover loading shifts as well as routes — you can switch any time from the side menu.
+                {copy.rolesHint}
               </Text>
             </View>
           </FxCol>
@@ -479,6 +579,8 @@ export function MobileV2SignupScreen(
               color: theme.danger,
               fontFamily: MOBILE_V2_FONT_SANS,
               marginTop: MOBILE_V2_SPACING["3xl"],
+              writingDirection,
+              textAlign,
             }}
           >
             {props.errorMessage}
@@ -488,7 +590,8 @@ export function MobileV2SignupScreen(
 
       <View
         style={{
-          paddingHorizontal: MOBILE_V2_SPACING["4xl"],
+          paddingStart: MOBILE_V2_SPACING["4xl"],
+          paddingEnd: MOBILE_V2_SPACING["4xl"],
           paddingTop: MOBILE_V2_SPACING["2xl"],
           paddingBottom: MOBILE_V2_SPACING["5xl"],
         }}
@@ -503,13 +606,13 @@ export function MobileV2SignupScreen(
           onPress={handleSubmit}
           accessibilityLabel={
             step === "profile"
-              ? props.profileSubmitAccessibilityLabel ?? "Create account and upload docs"
-              : "Continue"
+              ? props.profileSubmitAccessibilityLabel ?? copy.profileSubmitA11y
+              : copy.continueCta
           }
         >
           {step === "profile"
-            ? props.profileSubmitLabel ?? "Create account · upload docs"
-            : "Continue"}
+            ? props.profileSubmitLabel ?? copy.profileSubmitCta
+            : copy.continueCta}
         </FxButton>
       </View>
     </KeyboardAvoidingView>

@@ -76,6 +76,7 @@ export function FxFrame(props: FxFrameProps): React.ReactElement {
   const insets = useSafeAreaInsets();
   return (
     <View
+      testID={`mobile-v2-shell-theme-${ctx.themeKey}`}
       style={{
         flex: 1,
         backgroundColor: theme.bg,
@@ -155,6 +156,7 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
 
   return (
     <View
+      testID={`mobile-v2-appbar-theme-${ctx.themeKey}`}
       style={{
         backgroundColor: bg,
         paddingHorizontal: MOBILE_V2_SPACING["4xl"],

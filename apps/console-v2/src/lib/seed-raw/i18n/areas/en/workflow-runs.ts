@@ -231,6 +231,20 @@ const messages = {
         aria: 'Workflow schedule triggers (cron)',
       },
     },
+    contextDrawer: {
+      title: 'Workflow run context',
+      waitingForSavedResult: 'Waiting for saved result',
+      needsReview: 'Needs review',
+      recorded: 'Recorded',
+      awaitingSavedData: 'Awaiting saved data',
+      relatedActivity: 'Related activity',
+      activityRecorded: 'Activity recorded',
+      relatedRecordRecorded: 'Related record: Recorded',
+      noRelatedActivityTitle: 'No related activity yet',
+      noRelatedActivityHint: 'The workflow run is visible, but no related activity has been saved yet.',
+      openActivityHistory: 'Open activity history',
+      openWorkflowModule: 'Open workflow module',
+    },
   },
 };
 

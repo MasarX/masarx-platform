@@ -303,9 +303,139 @@ test('nightly TERM during Supabase startup preserves captured setup output', () 
   expect(result.suites).toContainEqual(expect.objectContaining({ name: 'Nightly interrupted', status: 'error' }));
 });
 
+test('hosted nightly runs both property files with the recorded seed and extended case count', () => {
+  const npmFixture = [
+    'if [[ "$1 $2" == "run test:unit" ]]; then',
+    '  printf "%s\\n" "$PROPERTY_TEST_SEED" "$PROPERTY_TEST_RUNS" "$@" > property-invocation',
+    'fi',
+  ].join('\n');
+  const run = runNightlyShell(':', ':', { hosted: true, npmFixture });
+
+  expect(run.error).toBeUndefined();
+  const [seed, runs, ...args] = fs.readFileSync(path.join(root, 'property-invocation'), 'utf8').trim().split(/\r?\n/);
+  expect(seed).toBe(String(Number.parseInt(sha.slice(0, 8), 16)));
+  expect(runs).toMatch(/^[1-9][0-9]*$/);
+  expect(Number(runs)).toBeGreaterThanOrEqual(1000);
+  expect(args).toContain('--runTestsByPath');
+  expect(args.slice(args.indexOf('--runTestsByPath') + 1)).toEqual([
+    'tests/unit/ops/nightly-calendar-properties.test.js',
+    'tests/unit/property-contracts.test.js',
+  ]);
+  const name = 'Calendar properties and production contracts';
+  const settingsLine = `[nightly] property settings PROPERTY_TEST_SEED=${seed} PROPERTY_TEST_RUNS=${runs}\n`;
+  const log = fs.readFileSync(path.join(root, 'nightly.log'), 'utf8');
+  expect(safeLabel(name)).toBe(name);
+  expect(log).toContain(settingsLine);
+  expect(run.stdout).toContain(settingsLine);
+  expect(log).toContain(`[nightly] start ${name}\n`);
+  expect(run.stdout).toContain(`[nightly] green ${name}\n`);
+
+  const suite = { name, status: 'red', failed_tests: ['outbox limit normalization rejects non-positive input'] };
+  const secondDay = path.join(root, '2026-01-02');
+  fs.mkdirSync(secondDay);
+  fs.writeFileSync(path.join(daily, 'nightly.log'), `[nightly] red ${name}\n`);
+  fs.writeFileSync(path.join(secondDay, 'nightly.log'), `[nightly] red ${name}\n`);
+  writeResult(path.join(daily, 'result.json'), { ...opts, sha: 'a'.repeat(40), code: '1', suites: [suite] });
+  writeResult(path.join(secondDay, 'result.json'), {
+    sha: 'b'.repeat(40), started: '2026-01-02T00:30:00.000Z', finished: '2026-01-02T01:00:00.000Z', code: '1', suites: [suite],
+  });
+  const firstIssue = issueForDay(daily, day, now);
+  const secondIssue = issueForDay(secondDay, '2026-01-02', new Date('2026-01-02T06:00:00.000Z'));
+  expect(firstIssue?.body).toContain(name);
+  expect(firstIssue?.body).toContain(`[nightly] red ${name}`);
+  expect(firstIssue?.signature).toBeTruthy();
+  expect(secondIssue?.signature).toBe(firstIssue?.signature);
+});
+
+test('nightly stack applies the registered public Edge function settings once', () => {
+  const repo = path.resolve(__dirname, '../../..');
+  const { integrationFunctionConfig } = require('../../../scripts/ci-hosted/integration.cjs');
+  execFileSync(process.execPath, ['scripts/ci/nightly-local.cjs', 'prepare', root], { cwd: repo });
+  const config = fs.readFileSync(path.join(root, 'supabase', 'config.toml'), 'utf8').replaceAll('\r\n', '\n');
+  const configured = config.match(/^\[functions\.[\w-]+\]\nverify_jwt = false$/gm);
+  const expected = integrationFunctionConfig().join('\n').match(/^\[functions\.[\w-]+\]\nverify_jwt = false$/gm);
+  expect(configured.sort()).toEqual(expected.sort());
+});
+
+test('hosted nightly installs WebKit before PWA, reuses FieldOps export, and skips empty visual suite', () => {
+  const npmFixture = [
+    'case "${PLAYWRIGHT_JSON_OUTPUT_NAME##*/}" in',
+    '  fieldops.json)',
+    '    [[ -d "$FIELDOPS_WEB_EXPORT_DIR" && -z "${FIELDOPS_PWA_SMOKE:-}" ]] || exit 16',
+    '    printf "%s\\n" "$FIELDOPS_WEB_EXPORT_DIR" > fieldops-export-used ;;',
+    '  fieldops-pwa.json)',
+    '    [[ -d "$FIELDOPS_WEB_EXPORT_DIR" && "$FIELDOPS_PWA_SMOKE" == 1 ]] || exit 17',
+    '    cat "$NIGHTLY_JOB/browser-install" > pwa-browser-install ;;',
+    '  console-v2-backend.json)',
+    '    [[ "$E2E_CONSOLE_LIVE" == 1 && "$VITE_USE_SEED" == false ]] || exit 18',
+    '    cat "$E2E_CONSOLE_AUTH_MANIFEST" > console-manifest-used ;;',
+    '  console-v2-visual.json)',
+    '    echo "unexpected visual invocation without specs" >&2',
+    '    exit 19 ;;',
+    'esac',
+    'if [[ -n "$PLAYWRIGHT_JSON_OUTPUT_NAME" ]]; then echo \'{"suites":[]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"; fi',
+  ].join('\n');
+  const run = runNightlyShell(':', ':', { hosted: true, npmFixture });
+  expect(run.status).toBe(0);
+  const { devices } = require('@playwright/test');
+  expect(fs.readFileSync(path.join(root, 'fieldops-export-used'), 'utf8').trim()).toMatch(/\/fieldops-web$/);
+  expect(fs.readFileSync(path.join(root, 'pwa-browser-install'), 'utf8').trim().split(' ')).toEqual([
+    'install', '--with-deps', devices['iPhone 13'].defaultBrowserType,
+  ]);
+  expect(fs.readFileSync(path.join(root, 'console-manifest-used'), 'utf8')).toBe('readiness fixture\n');
+  expect(run.stdout).toContain('[nightly] skip Console V2 visual (no visual spec files under apps/console-v2/tests/visual; #683)\n');
+  const artifact = path.join(root, 'ci-reports', 'nightly-extended');
+  expect(fs.readdirSync(artifact)).toEqual(['summary.txt']);
+  const summary = fs.readFileSync(path.join(artifact, 'summary.txt'), 'utf8');
+  expect(summary).toContain('green FieldOps E2E (exit code 0)\n');
+  expect(summary).toContain('green FieldOps PWA (exit code 0)\n');
+  expect(summary).toContain('skip Console V2 visual (exit code 0)\n');
+  const result = JSON.parse(fs.readFileSync(path.join(root, 'result.json'), 'utf8'));
+  expect(validResult(result)).toBe(true);
+  expect(result.status).toBe('green');
+});
+
+test('hosted nightly skips non-spec visual directory contents and runs fail-closed once a visual spec exists', () => {
+  const npmFixture = [
+    'if [[ "${PLAYWRIGHT_JSON_OUTPUT_NAME##*/}" == "console-v2-visual.json" ]]; then',
+    '  echo "visual ran" > visual-ran',
+    '  echo \'{"suites":[]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"',
+    '  exit 29',
+    'fi',
+    'if [[ -n "$PLAYWRIGHT_JSON_OUTPUT_NAME" ]]; then echo \'{"suites":[]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"; fi',
+  ].join('\n');
+  const skipped = runNightlyShell(':', ':', { hosted: true, npmFixture, visualFiles: ['README.md'] });
+  expect(skipped.status).toBe(0);
+  expect(fs.existsSync(path.join(root, 'visual-ran'))).toBe(false);
+  expect(skipped.stdout).toContain('[nightly] skip Console V2 visual (no visual spec files under apps/console-v2/tests/visual; #683)\n');
+
+  fs.rmSync(path.join(root, 'result.json'));
+  fs.rmSync(path.join(root, 'nightly.log'));
+  fs.rmSync(path.join(root, 'ci-reports'), { recursive: true, force: true });
+  const executed = runNightlyShell(':', ':', { hosted: true, npmFixture, visualFiles: ['overview.spec.ts'] });
+  expect(executed.status).toBe(1);
+  expect(fs.readFileSync(path.join(root, 'visual-ran'), 'utf8')).toBe('visual ran\n');
+  expect(executed.stdout).toContain('[nightly] red Console V2 visual\n');
+});
+
+test('hosted nightly records an unexpected setup exit in the result and summary', () => {
+  const run = runNightlyShell(':', ':', { hosted: true, reportDirectoryExitCode: 19 });
+  expect(run.status).toBe(19);
+  const result = JSON.parse(fs.readFileSync(path.join(root, 'result.json'), 'utf8'));
+  expect(result.suites).toContainEqual(expect.objectContaining({ name: 'Nightly setup', status: 'error' }));
+  const summary = fs.readFileSync(path.join(root, 'ci-reports', 'nightly-extended', 'summary.txt'), 'utf8');
+  expect(summary).toContain('error Nightly setup (exit code 19)\n');
+});
+
 test('hosted nightly reports bounded, redacted output for every failed extended suite', () => {
   const bearer = Buffer.from('synthetic nightly fixture').toString('base64');
   const fixtureValue = ['disposable', 'suite', 'value'].join('-');
+  const jwt = ['{"alg":"HS256"}', '{"sub":"synthetic"}', 'synthetic signature']
+    .map(value => Buffer.from(value).toString('base64url')).join('.');
+  const token = ['ghp', Buffer.from('synthetic token').toString('hex')].join('_');
+  const connection = new URL('https://example.invalid/resource');
+  connection.username = 'synthetic-user';
+  connection.password = 'synthetic-password';
   const npmFixture = [
     'case "$*" in',
     '  "run test:edge-smoke")',
@@ -313,6 +443,9 @@ test('hosted nightly reports bounded, redacted output for every failed extended 
     '    for ((line = 0; line < 30; line++)); do echo edge-progress; done',
     '    echo "Authorization: Bearer ' + bearer + '"',
     '    echo "fixture value $SUPABASE_SERVICE_ROLE_KEY"',
+    '    echo "received ' + jwt + '"',
+    '    echo "received ' + token + '"',
+    '    echo "request ' + connection.href + '"',
     '    echo "::warning::edge fixture failed" >&2',
     '    exit 17 ;;',
     '  "run test:unit "*)',
@@ -332,10 +465,15 @@ test('hosted nightly reports bounded, redacted output for every failed extended 
     '  exit 23',
     'fi',
   ].join('\n');
-  const run = runNightlyShell(':', ':', { hosted: true, npmFixture, fixtureValue });
+  const run = runNightlyShell(':', ':', { hosted: true, npmFixture, fixtureValue, visualFiles: ['dashboard.spec.ts'] });
 
   expect(run.error).toBeUndefined();
   expect(run.status).toBe(1);
+  const artifact = path.join(root, 'ci-reports', 'nightly-extended');
+  expect(fs.readdirSync(artifact).sort()).toEqual(['failure-tails.log', 'summary.txt']);
+  const summary = fs.readFileSync(path.join(artifact, 'summary.txt'), 'utf8');
+  const failureTails = fs.readFileSync(path.join(artifact, 'failure-tails.log'), 'utf8');
+  expect(failureTails).toBe(run.stderr);
   for (const [name, status, code] of [
     ['Edge smoke', 'red', 17],
     ['Console Portal shared and accessibility E2E', 'error', 0],
@@ -346,6 +484,7 @@ test('hosted nightly reports bounded, redacted output for every failed extended 
     ['Console V2 visual', 'red', 23],
   ]) {
     expect(run.stdout).toContain(`[nightly] ${status} ${name}\n`);
+    expect(summary).toContain(`${status} ${name} (exit code ${code})\n`);
     expect(run.stderr).toContain(`[nightly] ${name} exited with code ${code}\n| `);
   }
   const edgeTail = run.stderr.split('[nightly] Edge smoke exited with code 17\n')[1].split('\n[nightly]')[0];
@@ -355,11 +494,18 @@ test('hosted nightly reports bounded, redacted output for every failed extended 
   expect(edgeTail).toContain('| ::warning::edge fixture failed');
   expect(run.stdout + run.stderr).not.toContain(bearer);
   expect(run.stdout + run.stderr).not.toContain(fixtureValue);
+  expect(edgeTail).toContain('| received [REDACTED_JWT]');
+  expect(edgeTail).toContain('| received [REDACTED_TOKEN]');
+  expect(edgeTail).toContain('| request [REDACTED_CONNECTION]');
+  for (const secret of [bearer, fixtureValue, jwt, token, connection.username, connection.password]) {
+    expect(run.stdout + failureTails + summary).not.toContain(secret);
+  }
   expect(run.stderr).not.toContain('earliest-edge-output');
   expect(run.stderr).not.toContain('earliest-visual-output');
   expect(run.stderr).toContain('| ' + 'é'.repeat(2047) + '!\n');
   expect(run.stdout).toContain('[nightly] green Calendar properties');
   expect(run.stdout + run.stderr).not.toMatch(/passing-calendar-(?:stdout|stderr)/);
+  expect(run.stdout + failureTails + summary).not.toMatch(/passing-calendar-(?:stdout|stderr)/);
   const localLog = fs.readFileSync(path.join(root, 'nightly.log'), 'utf8');
   expect(localLog).toContain('earliest-edge-output');
   expect(localLog).toContain('passing-calendar-stdout\npassing-calendar-stderr');
@@ -379,17 +525,22 @@ test('nightly reports fresh-checkout failure without publishing credentials or s
 });
 
 function runNightlyShell(signal, supabase = 'exit 1', {
-  hosted = false, npmFixture = ':', fixtureValue = '', preflightFixture = ':',
+  hosted = false, npmFixture = ':', fixtureValue = '', preflightFixture = ':', reportDirectoryExitCode = 0, visualFiles = [],
 } = {}) {
   const bash = process.platform === 'win32'
     ? path.resolve(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0],
       '../../bin/bash.exe')
     : 'bash';
-  fs.mkdirSync(path.join(root, 'bin'));
+  fs.mkdirSync(path.join(root, 'bin'), { recursive: true });
+  for (const visualFile of visualFiles) {
+    const visualPath = path.join(root, 'apps', 'console-v2', 'tests', 'visual', visualFile);
+    fs.mkdirSync(path.dirname(visualPath), { recursive: true });
+    fs.writeFileSync(visualPath, '// synthetic visual fixture\n');
+  }
   const functions = path.join(root, 'supabase', 'functions');
   const shared = path.join(functions, '_shared');
   fs.mkdirSync(shared, { recursive: true });
-  fs.mkdirSync(path.join(functions, 'example'));
+  fs.mkdirSync(path.join(functions, 'example'), { recursive: true });
   fs.writeFileSync(path.join(shared, 'mod.mjs'), 'export {};\n');
   for (const file of ['config/ci/nightly-out-of-scope.json', 'scripts/ci/nightly-full.sh',
     'scripts/ci/nightly-suites.sh', 'scripts/ci/nightly-result.cjs', 'scripts/ci-hosted/diagnostics.cjs',
@@ -409,15 +560,25 @@ function runNightlyShell(signal, supabase = 'exit 1', {
   const command = (name, source) => {
     fs.writeFileSync(path.join(root, 'bin', name), '#!/usr/bin/env bash\n' + source + '\n', { mode: 0o700 });
   };
+  if (reportDirectoryExitCode) {
+    command('mkdir', 'if [[ "$*" == "-p ci-reports" ]]; then exit ' + reportDirectoryExitCode + '; fi\n' +
+      'command -p mkdir "$@"');
+  }
   command('git', 'case "$*" in\n  "rev-parse --show-toplevel") pwd ;;\n  "rev-parse HEAD") echo ' + sha + ' ;;\nesac');
   const realNode = JSON.stringify(process.execPath.replaceAll('\\', '/'));
+  const playwright = path.join(root, 'node_modules', '@playwright', 'test');
+  fs.mkdirSync(playwright, { recursive: true });
+  fs.writeFileSync(path.join(playwright, 'cli.js'),
+    'require("node:fs").writeFileSync(process.env.NIGHTLY_JOB + "/browser-install", process.argv.slice(2).join(" "));');
   command('node', [
     'case "$*" in',
     '  "scripts/ci/nightly-result.cjs record "*)',
     '    if [[ "$NIGHTLY_HOSTED_EXTENDED" == 1 ]]; then exec ' + realNode + ' "$@"; fi',
     '    printf \'{"name":"%s","status":"%s","failed_tests":[],"skipped":0}\\n\' "$4" "$5" >> "$3"; echo "$5" ;;',
     '  "scripts/ci/nightly-result.cjs "*|"-p new Date().toISOString()") exec ' + realNode + ' "$@" ;;',
+    '  *"@playwright/test/cli"*) exec ' + realNode + ' "$@" ;;',
     '  "scripts/ci/nightly-local.cjs fresh-main "*) ' + preflightFixture + ' ;;',
+    '  "scripts/ci/nightly-local.cjs console-readiness "*) echo "readiness fixture" > "$3" ;;',
     '  "scripts/ci/nightly-local.cjs env") echo SUPABASE_URL=http://127.0.0.1:54321; ' +
       'echo ' + JSON.stringify('SUPABASE_SERVICE_ROLE_KEY=' + fixtureValue) + ' ;;',
     '  "-p require("*) echo 2 ;;',
@@ -431,6 +592,7 @@ function runNightlyShell(signal, supabase = 'exit 1', {
     npmFixture + '\n' +
     'case "$*" in\n' +
     '  "run edge:sync-shared") exec ' + realNode + ' scripts/edge/sync-shared.js ;;\n' +
+    '  *"expo export --platform web --output-dir "*) mkdir -p -- "${@: -1}" ;;\n' +
     '  *test:ui:fieldops*) ' + signal + ' ;;\n' +
     '  *"playwright.landing.config.cjs --forbid-only --retries=0") [ "$PLAYWRIGHT_JSON_OUTPUT_NAME" = "$PWD/ci-reports/landing.json" ] || exit 2 ;;\n' +
     '  *playwright.landing.config.cjs*) exit 2 ;;\n' +

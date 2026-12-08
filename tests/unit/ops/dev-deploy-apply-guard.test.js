@@ -28,6 +28,46 @@ const checkHistory = (...jobs) => ({
   })),
 });
 
+test.each([
+  ['earlier failed standalone apply', true, false, 'refused', 'previous apply failed at run 41'],
+  ['later failed Tier 3 apply', false, true, 'refused', 'previous apply failed at run 43'],
+  ['pre-cutover Tier 3 run without any deploy job', false, false, 'allow', 'previous apply at run 41 concluded success'],
+])('uses DEV recovery history across the cutover: %s', async (_label, oldFailure, newFailure, result, detail) => {
+  const decisions = [];
+  const completed = { run_attempt: 1, status: 'completed', conclusion: 'failure', updated_at: latest };
+  const previous = withCheckSuite({ ...completed, id: 41 });
+  const tier3 = withCheckSuite({ ...completed, id: 43, referenced_workflows: [
+    { path: `example/repo/.github/workflows/public-ci.yml@${tip}` },
+  ] });
+  const oldJob = jobRecord(411, { conclusion: oldFailure ? 'failure' : 'success' });
+  const newJob = jobRecord(431, { name: 'promote-dev / database', conclusion: 'failure', completed_at: later });
+  if (newFailure) tier3.referenced_workflows.push({ path: `example/repo/.github/workflows/deploy.yml@${tip}` });
+  const get = jest.fn(endpoint => {
+    const url = new URL(endpoint, 'https://example.test');
+    if (url.pathname === '/git/ref/heads/main') return { object: { sha: tip } };
+    if (url.pathname === '/actions/workflows/nightly.yml/runs') return { workflow_runs: [tier3] };
+    if (url.pathname === '/actions/workflows/deploy.yml/runs') {
+      return { workflow_runs: url.searchParams.get('branch') === 'main' ? [previous] : [] };
+    }
+    if (url.pathname === '/check-suites/141/check-runs') return checkHistory(oldJob);
+    if (url.pathname === '/check-suites/143/check-runs') {
+      return url.searchParams.get('check_name') === newJob.name && newFailure ? checkHistory(newJob) : checkHistory();
+    }
+    if (url.pathname === '/actions/jobs/411') return oldJob;
+    if (url.pathname === '/actions/jobs/431') return newJob;
+    throw new Error('Unexpected endpoint');
+  });
+  const env = {
+    GITHUB_SHA: tip, EXPECTED_SHA: tip, GITHUB_EVENT_NAME: 'schedule',
+    GITHUB_RUN_ID: '44', GITHUB_RUN_ATTEMPT: '1',
+    GITHUB_WORKFLOW_REF: 'example/repo/.github/workflows/nightly.yml@refs/heads/main',
+  };
+  await expect(evaluate(get, env, decision => decisions.push(decision))).resolves.toBe(result);
+  expect(decisions).toEqual(expect.arrayContaining(['G3: Tier 3 SHA matched', 'G2: ' + detail
+    + (result === 'refused' ? '; re-arm required' : '')]));
+  await expect(evaluate(get, { ...env, GITHUB_SHA: stale, EXPECTED_SHA: stale }, () => {})).resolves.toBe('refused');
+});
+
 async function fixture({
   env, newer, previous, rerun, markerConclusion = 'success', deployConclusion, history, checkOverride, jobOverride,
 } = {}) {

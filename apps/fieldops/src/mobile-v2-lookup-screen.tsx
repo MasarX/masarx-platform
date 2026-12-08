@@ -8,8 +8,17 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import { formatRelativeAge } from "./mobile-outbox-aging";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+  type FieldOpsStrings,
+} from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
-import { FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import { FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -50,10 +59,10 @@ export interface MobileV2LookupScreenProps {
   readonly onScanPress?: () => void;
   readonly onOpenRecord: (record: MobileV2LookupRecord) => void;
   readonly onOpenRecent?: (recent: MobileV2LookupRecent) => void;
-  /** Display language for recent-lookup ages; English when omitted. */
+  /** Display language for labels and recent-lookup ages; falls back to theme locale or English. */
   readonly locale?: string;
   /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
-  readonly timeZone?: string | null;
+  readonly timeZone: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -62,8 +71,39 @@ function timeSince(iso: string, locale: string | undefined, timeZone: string | n
   return Number.isFinite(d) ? formatRelativeAge(Date.now() - d, locale, timeZone) : "—";
 }
 
+function formatMatchCount(
+  count: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["lookupScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? copy.matchesZero
+      : category === "one"
+        ? copy.matchesOne
+        : category === "two"
+          ? copy.matchesTwo
+          : category === "few"
+            ? copy.matchesFew
+            : category === "many"
+              ? copy.matchesMany
+              : copy.matchesOther;
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
+}
+
 export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.ReactElement {
   const { theme } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).lookupScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const textAlign = writingDirection === "rtl" ? "right" : "left";
   const trimmed = props.query.trim().toLowerCase();
 
   const matches = React.useMemo(() => {
@@ -85,7 +125,7 @@ export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.Re
             borderColor: theme.border,
             borderWidth: 1,
             borderRadius: MOBILE_V2_RADII.button,
-            paddingLeft: MOBILE_V2_SPACING["2xl"],
+            paddingStart: MOBILE_V2_SPACING["2xl"],
             columnGap: MOBILE_V2_SPACING.lg,
             overflow: "hidden",
           }}
@@ -94,25 +134,27 @@ export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.Re
           <TextInput
             value={props.query}
             onChangeText={props.onQueryChange}
-            placeholder="Waybill · parcel ID · customer · merchant"
+            placeholder={copy.searchPlaceholder}
             placeholderTextColor={theme.muted}
             autoCapitalize="characters"
             autoCorrect={false}
             returnKeyType="search"
             clearButtonMode="while-editing"
-            accessibilityLabel="Search shipments"
+            accessibilityLabel={copy.searchA11y}
             style={{
               flex: 1,
               paddingVertical: MOBILE_V2_SPACING["2xl"],
               color: theme.ink,
               fontFamily: MOBILE_V2_FONT_SANS,
               fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+              writingDirection,
+              textAlign,
             }}
           />
           <Pressable
             onPress={props.onScanPress}
             accessibilityRole="button"
-            accessibilityLabel="Scan label"
+            accessibilityLabel={copy.scanLabel}
             style={{
               backgroundColor: theme.accent,
               paddingHorizontal: MOBILE_V2_SPACING["2xl"],
@@ -130,24 +172,45 @@ export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.Re
                 fontFamily: MOBILE_V2_FONT_SANS,
                 fontSize: MOBILE_V2_TYPE_SIZES.chip,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                writingDirection,
               }}
             >
-              Scan label
+              {copy.scanLabel}
             </Text>
           </Pressable>
         </View>
 
         {trimmed.length === 0 ? (
           <FxCol gap={MOBILE_V2_SPACING.lg}>
-            <Text style={{ fontSize: 10, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, letterSpacing: 0.8, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS, paddingHorizontal: MOBILE_V2_SPACING.xs }}>
-              Recent lookups
+            <Text
+              style={{
+                fontSize: 10,
+                color: theme.muted,
+                fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                letterSpacing: 0.8,
+                textTransform: "uppercase",
+                fontFamily: MOBILE_V2_FONT_SANS,
+                paddingHorizontal: MOBILE_V2_SPACING.xs,
+                writingDirection,
+                textAlign,
+              }}
+            >
+              {copy.recentHeading}
             </Text>
             <FxCard theme={theme} padding={0}>
               {props.recent.length === 0 ? (
                 <View style={{ padding: MOBILE_V2_SPACING["4xl"], alignItems: "center" }}>
                   <FxIcon name="search" size={28} color={theme.mutedSoft} />
-                  <Text style={{ color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS, marginTop: MOBILE_V2_SPACING.lg }}>
-                    Scan or search to start tracking
+                  <Text
+                    style={{
+                      color: theme.muted,
+                      fontFamily: MOBILE_V2_FONT_SANS,
+                      marginTop: MOBILE_V2_SPACING.lg,
+                      writingDirection,
+                      textAlign: "center",
+                    }}
+                  >
+                    {copy.emptyRecent}
                   </Text>
                 </View>
               ) : (
@@ -156,7 +219,7 @@ export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.Re
                     key={r.wb}
                     onPress={props.onOpenRecent !== undefined ? () => props.onOpenRecent!(r) : undefined}
                     accessibilityRole="button"
-                    accessibilityLabel={`Open recent lookup ${r.wb}`}
+                    accessibilityLabel={formatFieldOpsTemplate(copy.openRecentA11y, { wb: r.wb }, displayLocale)}
                   >
                     <FxRow
                       gap={MOBILE_V2_SPACING.lg}
@@ -180,16 +243,44 @@ export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.Re
                       >
                         <FxIcon name="package" size={16} color={theme.ink} />
                       </View>
-                      <FxCol gap={2} style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 12.5, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, color: theme.ink, fontFamily: MOBILE_V2_FONT_MONO }}>
+                      <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
+                        <FxLtrText
+                          style={{
+                            fontSize: 12.5,
+                            fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                            color: theme.ink,
+                            fontFamily: MOBILE_V2_FONT_MONO,
+                            alignSelf: "flex-start",
+                          }}
+                        >
                           {r.wb}
-                        </Text>
-                        <Text style={{ fontSize: 11, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }} numberOfLines={1}>
-                          {r.customer} · {r.stage}
+                        </FxLtrText>
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            color: theme.muted,
+                            fontFamily: MOBILE_V2_FONT_SANS,
+                            writingDirection,
+                            textAlign,
+                          }}
+                          numberOfLines={1}
+                        >
+                          {formatFieldOpsTemplate(
+                            copy.metaPair,
+                            { primary: r.customer, secondary: r.stage },
+                            displayLocale,
+                          )}
                         </Text>
                       </FxCol>
-                      <Text style={{ fontSize: 10.5, color: theme.muted, fontFamily: MOBILE_V2_FONT_MONO }}>
-                        {timeSince(r.atIso, props.locale, props.timeZone)}
+                      <Text
+                        style={{
+                          fontSize: 10.5,
+                          color: theme.muted,
+                          fontFamily: MOBILE_V2_FONT_MONO,
+                          writingDirection,
+                        }}
+                      >
+                        {timeSince(r.atIso, displayLocale, props.timeZone)}
                       </Text>
                     </FxRow>
                   </Pressable>
@@ -199,14 +290,34 @@ export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.Re
           </FxCol>
         ) : (
           <FxCol gap={MOBILE_V2_SPACING.lg}>
-            <Text style={{ fontSize: 10, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, letterSpacing: 0.8, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS, paddingHorizontal: MOBILE_V2_SPACING.xs }}>
-              {formatMobileV2Number(matches.length, props.locale)} match{matches.length === 1 ? "" : "es"}
+            <Text
+              style={{
+                fontSize: 10,
+                color: theme.muted,
+                fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                letterSpacing: 0.8,
+                textTransform: "uppercase",
+                fontFamily: MOBILE_V2_FONT_SANS,
+                paddingHorizontal: MOBILE_V2_SPACING.xs,
+                writingDirection,
+                textAlign,
+              }}
+            >
+              {formatMatchCount(matches.length, displayLocale, copy)}
             </Text>
             <FxCard theme={theme} padding={0}>
               {matches.length === 0 ? (
                 <View style={{ padding: MOBILE_V2_SPACING["4xl"], alignItems: "center" }}>
-                  <Text style={{ fontSize: 12, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
-                    No shipment matches "{props.query}"
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      color: theme.muted,
+                      fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign: "center",
+                    }}
+                  >
+                    {formatFieldOpsTemplate(copy.noMatches, { query: props.query }, displayLocale)}
                   </Text>
                 </View>
               ) : (
@@ -215,7 +326,11 @@ export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.Re
                     key={m.id}
                     onPress={() => props.onOpenRecord(m)}
                     accessibilityRole="button"
-                    accessibilityLabel={`Open ${m.parcel} ${m.customer}`}
+                    accessibilityLabel={formatFieldOpsTemplate(
+                      copy.openMatchA11y,
+                      { parcel: m.parcel, customer: m.customer },
+                      displayLocale,
+                    )}
                   >
                     <FxRow
                       gap={MOBILE_V2_SPACING.lg}
@@ -245,15 +360,35 @@ export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.Re
                       </View>
                       <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
                         <FxRow gap={MOBILE_V2_SPACING.md}>
-                          <Text style={{ fontSize: 12.5, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, color: theme.ink, fontFamily: MOBILE_V2_FONT_MONO }}>
+                          <FxLtrText
+                            style={{
+                              fontSize: 12.5,
+                              fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                              color: theme.ink,
+                              fontFamily: MOBILE_V2_FONT_MONO,
+                            }}
+                          >
                             {m.parcel}
-                          </Text>
+                          </FxLtrText>
                           <FxChip theme={theme} tone="neutral" dense>
-                            {m.kind === "pickup" ? "First-mile" : "Last-mile"}
+                            {m.kind === "pickup" ? copy.kindPickup : copy.kindStop}
                           </FxChip>
                         </FxRow>
-                        <Text style={{ fontSize: 11, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }} numberOfLines={1}>
-                          {m.customer} · {m.area}
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            color: theme.muted,
+                            fontFamily: MOBILE_V2_FONT_SANS,
+                            writingDirection,
+                            textAlign,
+                          }}
+                          numberOfLines={1}
+                        >
+                          {formatFieldOpsTemplate(
+                            copy.metaPair,
+                            { primary: m.customer, secondary: m.area },
+                            displayLocale,
+                          )}
                         </Text>
                       </FxCol>
                       <FxIcon name="chevron-right" size={16} color={theme.muted} />

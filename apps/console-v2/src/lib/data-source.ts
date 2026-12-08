@@ -55,6 +55,7 @@
 // precisely typed; the runtime `seed` reference is permissive (`any`) so
 // existing call sites continue to compile unchanged.
 import { seed as seedNamespace, SEED_MODE_ENABLED } from './seed-loader';
+import { fill, readConsoleLocale, translateAdapterMessage } from './i18n-catalog';
 import { getSupabaseClient } from './supabase';
 import { hostedInviteRedirect } from './hosted-redirect';
 import type { IntegrationPluginMutationOptions } from './data-source/integrations';
@@ -1318,16 +1319,18 @@ function _operationTemplatesCatalog(): ResourceRow[] {
       seen.add(op);
       const kindRaw = (s.kind as string | undefined) ?? 'action';
       const family = op.split('.')[0] ?? 'misc';
-      const description =
+      const locale = readConsoleLocale();
+      const descriptionKey =
         kindRaw === 'trigger'
-          ? `Inbound entrypoint for ${op}`
+          ? 'platformReleaseProof.dataSource.operationTrigger'
           : kindRaw === 'transform'
-            ? `Mapping/transform · ${op}`
+            ? 'platformReleaseProof.dataSource.operationTransform'
             : kindRaw === 'guard'
-              ? `Guard · ${op}`
+              ? 'platformReleaseProof.dataSource.operationGuard'
               : kindRaw === 'manual'
-                ? `Manual review · ${op}`
-                : `Action · ${op}`;
+                ? 'platformReleaseProof.dataSource.operationManual'
+                : 'platformReleaseProof.dataSource.operationAction';
+      const description = fill(translateAdapterMessage(descriptionKey, locale), { op });
       rows.push({
         id: `op_${family}_${op.replace(/\W+/g, '_')}`,
         operation_name: op,
@@ -3609,7 +3612,7 @@ function _projectFeatureFlagSummary(): ResourceRow[] {
       rollout_percentage:
         typeof f.rollout_percentage === 'number' ? f.rollout_percentage : 0,
       targeting: (f.targeting as Record<string, unknown> | undefined) ?? {
-        summary: 'no overrides',
+        summary: translateAdapterMessage('platformReleaseProof.dataSource.noOverrides'),
         scopes: [],
       },
       scope_type: (f.scope_type as string | undefined) ?? 'global',
@@ -3627,15 +3630,12 @@ function _projectFeatureFlagSummary(): ResourceRow[] {
 
 // W11-3 — Project the existing warehouse.js `warehouse_transfers` seed
 // entries into the canonical `v_warehouse_transfer_summary` view shape
-// (supabase/migrations/202604301500_v_warehouse_transfer_summary.sql). The
-// seed entries already carry the FE-shaped aggregate fields inline; the
-// projection synthesizes the canonical column names (transfer_code/
-// from_branch_id/to_branch_id) plus `variance_count` and `posted_at` so
-// callers binding to either alias stay stable across the cutover. In live
-// mode this projection is unused — the live branch reads directly from
-// `v_warehouse_transfer_summary`. Mirrors the SQL view's variance semantics:
-// `variance_flag` only fires for post-arrival statuses
-// (received/reconciled/on_hold).
+// (supabase/migrations/202604301500_v_warehouse_transfer_summary.sql). Emits
+// only canonical columns (`transfer_code`, `from_branch_id`, `to_branch_id`,
+// `variance_count`, `posted_at`, etc.). In live mode this projection is unused
+// — the live branch reads directly from `v_warehouse_transfer_summary`.
+// Mirrors the SQL view's variance semantics: `variance_flag` only fires for
+// post-arrival statuses (received/reconciled/on_hold).
 function _projectWarehouseTransferSummary(): ResourceRow[] {
   const transfers = ((seed as Record<string, unknown>).warehouse_transfers ?? []) as Array<
     Record<string, unknown>
@@ -3652,30 +3652,9 @@ function _projectWarehouseTransferSummary(): ResourceRow[] {
     return {
       id: (t.id as string | undefined) ?? '',
       organization_id: (t.organization_id as string | undefined) ?? null,
-      transfer_code:
-        (t.transfer_code as string | undefined) ??
-        (t.transfer_id as string | undefined) ??
-        null,
-      transfer_id:
-        (t.transfer_id as string | undefined) ??
-        (t.transfer_code as string | undefined) ??
-        null,
-      from_branch_id:
-        (t.from_branch_id as string | undefined) ??
-        (t.origin_hub as string | undefined) ??
-        null,
-      to_branch_id:
-        (t.to_branch_id as string | undefined) ??
-        (t.destination_hub as string | undefined) ??
-        null,
-      origin_hub:
-        (t.origin_hub as string | undefined) ??
-        (t.from_branch_id as string | undefined) ??
-        null,
-      destination_hub:
-        (t.destination_hub as string | undefined) ??
-        (t.to_branch_id as string | undefined) ??
-        null,
+      transfer_code: (t.transfer_code as string | undefined) ?? null,
+      from_branch_id: (t.from_branch_id as string | undefined) ?? null,
+      to_branch_id: (t.to_branch_id as string | undefined) ?? null,
       status,
       dispatched_at: (t.dispatched_at as string | undefined) ?? null,
       received_at: (t.received_at as string | undefined) ?? null,
@@ -6577,7 +6556,7 @@ export async function ui_get_resource_v1<T = ResourceRow>(key: string, id: strin
     const rec = r as Record<string, unknown>;
     return (
       rec.id === id ||
-      rec.transfer_id === id ||
+      rec.transfer_code === id ||
       rec.tracking_number === id ||
       rec.run_id === id ||
       rec.plan_id === id ||
@@ -10426,8 +10405,14 @@ export const lookup_value_promote_v1 = /* @__PURE__ */ lazyAdapter(loadCatalogAd
 export const runCommand = /* @__PURE__ */ lazyAdapter(loadCommandsAdapter, adapter => adapter.runCommand);
 
 // ----------- Helpers -----------
+// Seed adapters keep an async boundary without simulating latency in tests.
 export function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
+  return import.meta.env.MODE === 'test' ? Promise.resolve() : delay(ms);
+}
+
+// Live polling and deadlines use a timer, including under a test clock.
+export function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 // W17-3: pickup seed shapes now mirror canonical RPC projections from

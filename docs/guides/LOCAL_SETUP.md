@@ -2,6 +2,8 @@
 
 Use the Node.js version in the root [`.nvmrc`](../../.nvmrc) and run `npm ci --ignore-scripts` from the repository root. Use a disposable database and generated data for work that writes application state. Follow the [privacy rules](../../AGENTS.md#privacy).
 
+Before pushing, install and verify the [shared pre-push privacy hook](../../DELIVERY.md#public-contribution-screening) from a trusted checkout of the default branch.
+
 Run the application you are changing from the repository root.
 
 | Application | Command |
@@ -47,10 +49,14 @@ Verify one row returns with `enabled = false`, then verify a privileged syntheti
 
 Follow the [workstation verification rules](../../AGENTS.md#commands) when using these commands. See the [testing guide](TESTING_GUIDE.md#hosted-suite-coverage) for verification commands.
 
-- Lint: `npm run lint:frontend`, `npm run lint:structure`, `npm run lint:commands`, `npm run lint:docs:ssot`, `npm run lint:db` and `npm run lint:db:managed-grants`.
+- Lint: `npm run lint:frontend`, `npm run lint:structure`, `npm run lint:commands`, `npm run lint:docs:ssot`, `npm run lint:db` and `npm run lint:db:managed-grants`. Structure lint requires readable, valid rules and Supabase configuration, successful Git file listings, and readable migration inputs. A Git-reported migration deletion may leave its file absent.
+  The docs checker reports `local_link_outside_repo` when a local link in a registered document resolves outside the checkout.
+  Frontend lint requires a valid [policy file](../../config/lint/frontend-lint.json). Errors name the file and identify the invalid field or list entry when applicable.
 - Format Console V2: `npm --prefix apps/console-v2 run format`.
 - Typecheck: `npm run typecheck:frontend`, `npm --prefix apps/console-v2 run typecheck`, or `npm run typecheck:fieldops`.
-- Build: `npm run build` from the Console, Console V2 or Portal app directory, or `npm run build:landing` from the root.
+- Build: `npm run build` from the Console, Console V2 or Portal app directory, or `npm run build:landing` from the root. Landing builds require esbuild and report the source asset and diagnostic when minification fails.
+
+After updating either npm lockfile, run `node scripts/tooling/third-party-notices.js --write` from the repository root to refresh the package table in [THIRD-PARTY-NOTICES](../../THIRD-PARTY-NOTICES). The table reports `Not declared` when the lockfile has no license field. Use `--check` to verify the table.
 
 ## Local deploy workflow tests
 

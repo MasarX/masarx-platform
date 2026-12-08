@@ -45,6 +45,8 @@ interface RouteStopMapProps {
   geocodes: RouteStopMapGeocode[];
   tileProvider?: RouteStopMapTileProvider | null;
   bounds?: MapBounds | null;
+  selectedId?: string | null;
+  onSelect?: (stopId: string) => void;
   height?: number;
   title?: string;
   emptyLabel?: string;
@@ -144,6 +146,8 @@ export function RouteStopMap({
   geocodes,
   tileProvider,
   bounds,
+  selectedId,
+  onSelect,
   height = 220,
   title = 'Route stop map',
   emptyLabel = 'No geocoded stops for this route yet.',
@@ -156,6 +160,8 @@ export function RouteStopMap({
       <GeoPointMap
         points={points}
         bounds={bounds}
+        selectedId={selectedId}
+        onSelect={onSelect}
         height={height}
         title={title}
         emptyLabel={emptyLabel}

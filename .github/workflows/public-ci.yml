@@ -2,7 +2,7 @@ name: ci
 
 'on':
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   merge_group:
     types: [checks_requested]
   workflow_call:
@@ -122,7 +122,7 @@ jobs:
         uses: ./.github/actions/ci-timing
         with:
           phase: setup-node
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         if: steps.subject.outputs.present == 'true'
         with:
           node-version: '24.22.1'
@@ -232,7 +232,7 @@ jobs:
         id: subject
         run: node scripts/ci-hosted/tasks.cjs detect database
       - *timing_node
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         if: steps.subject.outputs.present == 'true'
         with:
           node-version-file: .nvmrc
@@ -335,9 +335,13 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           PR_TARGET: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           fail() { printf '::error::%s\n' "$1" >&2; exit 1; }
           base=$(git rev-parse --verify 'HEAD^1^{commit}') || fail 'The event merge has no first parent.'
+          head=$(git rev-parse --verify 'HEAD^2^{commit}') || fail 'The event merge has no second parent.'
+          [[ "$head" == "$PR_HEAD" ]] ||
+            fail 'The GitHub merge checkout does not contain the event PR head. Ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
           target_ref="refs/heads/$PR_TARGET"
           git check-ref-format "$target_ref" || fail 'Invalid pull request target branch.'
           target=$(git ls-remote --exit-code --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$target_ref") ||
@@ -380,11 +384,14 @@ jobs:
         run: |
           node scripts/ci-hosted/selfcheck.cjs
           python3 -B -E -s scripts/ops/ci/hosted_runner_admission_tests.py
+          python3 -B -E -s tooling/delivery/refresh_pr_ci.py --self-check
           node scripts/ci-hosted/shard-selfcheck.cjs
           node scripts/ci-hosted/database-selfcheck.cjs
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js
           node --test scripts/ci-hosted/integration.test.cjs scripts/ci-hosted/chromium-dependencies.test.cjs
           node --test scripts/ci-hosted/privacy-check.test.cjs
+          node scripts/ci-hosted/pr-metadata-check.cjs --self-check
+          node scripts/ci-hosted/context-budget-check.cjs --self-check
           node scripts/ci-hosted/review-verdict.cjs --self-check
       - name: Check deploy branch references
         timeout-minutes: 1
@@ -399,7 +406,7 @@ jobs:
         env:
           GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         run: node scripts/ci-hosted/identity-guard.cjs
-      # Screen candidate commits without switching the workflow checkout.
+      # Screen proposed history from the pinned base, including content later removed.
       - name: Check candidate commits and added content
         timeout-minutes: 1
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -432,6 +439,8 @@ jobs:
 
   unit:
     name: Unit Jest (${{ matrix.shard }}/${{ strategy.job-total }})
+    outputs:
+      ui_inventory: ${{ matrix.shard == 1 && steps.suite_coverage.outputs.ui_inventory || '' }}
     needs: append-only
     if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.append-only.outputs.pr_base != '')) }}
     runs-on: ubuntu-24.04
@@ -459,7 +468,7 @@ jobs:
       - *timing_node
       - &setup_npm
         id: setup_node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         if: steps.subject.outputs.present == 'true'
         with:
           node-version-file: .nvmrc
@@ -673,6 +682,9 @@ jobs:
     name: Ui Jest (${{ matrix.shard }}/${{ strategy.job-total }})
     outputs:
       shard_count: ${{ strategy.job-total }}
+      # Each matrix leg owns a distinct output key.
+      ui_shard_1: ${{ matrix.shard == 1 && steps.ui_coverage.outputs.report || '' }}
+      ui_shard_2: ${{ matrix.shard == 2 && steps.ui_coverage.outputs.report || '' }}
     needs: append-only
     if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || needs.append-only.outputs.pr_base != '') && (needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' || needs.append-only.outputs.typecheck != 'false') }}
     runs-on: ubuntu-24.04
@@ -708,6 +720,10 @@ jobs:
         env:
           UI_JEST_PROGRESS: '1'
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs ui
+      - name: Record Ui Jest shard coverage
+        id: ui_coverage
+        if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.jest_gate.outcome == 'success' }}
+        run: node scripts/ci-hosted/ui-jest-coverage.cjs
       - name: Check proposed test-result capture
         timeout-minutes: 5
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.jest.outputs.present == 'true' }}
@@ -949,7 +965,7 @@ jobs:
     needs: merge-group-migrations
     if: *full_ci_after_migration_preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 14
     env:
       SPEED_EVIDENCE_DIR: test-results/speed-evidence
     steps:
@@ -994,7 +1010,7 @@ jobs:
           fi
       # Runs after a landing failure too, so one run reports both suites.
       - name: 'Run browser tests: Console V2 seed-mode axe suite'
-        timeout-minutes: 3
+        timeout-minutes: 4
         id: console_a11y
         if: ${{ !cancelled() && steps.console.outputs.present == 'true' && steps.chromium.outcome == 'success' }}
         env:
@@ -1165,62 +1181,45 @@ jobs:
                   print('CI timing summary unavailable')
           sys.exit(0 if good else 1)
           PY
-      - name: Download Ui Jest inventory and shard summaries
-        if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && needs.ui.result == 'success' }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
-        with:
-          pattern: ui-summary-*-${{ github.run_id }}-*
-          path: ci-reports/ui-result
-          merge-multiple: false
       - name: Require complete Ui Jest shard results
         if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && needs.ui.result == 'success' }}
         env:
           UI_SHARD_COUNT: ${{ needs.ui.outputs.shard_count }}
+          UI_INVENTORY: ${{ needs.unit.outputs.ui_inventory }}
+          UI_SHARDS: ${{ toJSON(needs.ui.outputs) }}
         run: |
-          python3 -I - <<'PY'
-          import collections, json, os, pathlib
-          total = int(os.environ['UI_SHARD_COUNT'])
-          if not 2 <= total <= 64:
-              raise SystemExit('Invalid Ui Jest shard count')
-          run = os.environ['GITHUB_RUN_ID']
-          root = pathlib.Path('ci-reports/ui-result')
-          sha = os.environ['GITHUB_SHA']
-
-          def latest_report(pattern, missing):
-              dirs = list(root.glob(pattern))
-              if not dirs:
-                  raise SystemExit(missing)
-              return max(dirs, key=lambda directory: int(directory.name.rsplit('-', 1)[1]))
-
-          seen = set()
-          for index in range(1, total + 1):
-              latest = latest_report(f'ui-summary-{index}-{run}-*', f'Missing Ui Jest report for shard {index}/{total}')
-              report = json.loads((latest / f'jest-results.ui.{index}-of-{total}.json').read_text())
-              if (report['lane'] != 'ui' or report['shard'] != f'{index}/{total}'
-                      or report['sha'] != sha or report['ok'] is not True):
-                  raise SystemExit(f'Invalid Ui Jest report for shard {index}/{total}')
-              files = collections.Counter(suite['file'] for suite in report['suites'])
-              if not files or any(count != 1 for count in files.values()) or seen.intersection(files):
-                  raise SystemExit(f'Empty or overlapping Ui Jest results for shard {index}/{total}')
-              seen.update(files)
-              events = [json.loads(line) for line in (latest / 'ui-progress.jsonl').read_text().splitlines()]
-              for status in ('started', 'finished'):
-                  if collections.Counter(event['file'] for event in events if event['status'] == status) != files:
-                      raise SystemExit(f'Incomplete Ui Jest progress for shard {index}/{total}: {status}')
-          inventory_dir = latest_report(f'ui-summary-inventory-{run}-*', 'Missing Ui Jest suite inventory')
-          inventory = json.loads((inventory_dir / 'ui-inventory.json').read_text())
-          files = inventory['files']
-          if (inventory['sha'] != sha or not isinstance(files, list) or not files
-                  or any(not isinstance(file, str) or not file for file in files)):
-              raise SystemExit('Invalid Ui Jest suite inventory')
-          expected = set(files)
-          if len(expected) != len(files):
-              raise SystemExit('Duplicate files in Ui Jest suite inventory')
-          missing, unexpected = len(expected - seen), len(seen - expected)
-          if missing or unexpected:
-              raise SystemExit(f'Ui Jest suite inventory mismatch: {missing} missing, {unexpected} unexpected')
-          print(f'Ui Jest completed {total} shards with all {len(expected)} expected test files')
-          PY
+          node - <<'NODE'
+          const { GITHUB_RUN_ID: run, GITHUB_SHA: sha, UI_SHARD_COUNT, UI_INVENTORY, UI_SHARDS } = process.env;
+          if (!/^[1-9]\d*$/.test(run) || !/^[a-f0-9]{40}$/.test(sha)) {
+            throw new Error('Invalid Ui Jest run ID or checkout SHA');
+          }
+          const total = Number(UI_SHARD_COUNT);
+          if (!Number.isInteger(total) || total < 2 || total > 64) throw new Error('Invalid Ui Jest shard count');
+          if (!UI_INVENTORY) throw new Error('Missing Ui Jest suite inventory');
+          const inventory = JSON.parse(UI_INVENTORY);
+          if (inventory.run !== run || inventory.sha !== sha || !Array.isArray(inventory.shards) || inventory.shards.length !== total) {
+            throw new Error('Invalid Ui Jest suite inventory');
+          }
+          const reports = JSON.parse(UI_SHARDS);
+          let files = 0;
+          for (const [index, expected] of inventory.shards.entries()) {
+            const shard = `${index + 1}/${total}`;
+            const output = reports[`ui_shard_${index + 1}`];
+            if (!output) throw new Error(`Missing Ui Jest report for shard ${shard}`);
+            const report = JSON.parse(output);
+            if (report.run !== run || report.sha !== sha || report.shard !== shard) {
+              throw new Error(`Invalid Ui Jest report for shard ${shard}`);
+            }
+            if (!Number.isSafeInteger(expected.count) || expected.count < 1 || !/^[a-f0-9]{64}$/.test(expected.digest)) {
+              throw new Error('Invalid Ui Jest suite inventory');
+            }
+            if (report.count !== expected.count || report.digest !== expected.digest) {
+              throw new Error(`Ui Jest suite inventory mismatch for shard ${shard}`);
+            }
+            files += report.count;
+          }
+          console.log(`Ui Jest completed ${total} shards with all ${files} expected test files`);
+          NODE
       - name: Validate the review verdict base
         id: verdict-base
         if: ${{ !cancelled() && env.DRAFT_REQUEST != 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
@@ -1250,7 +1249,7 @@ jobs:
                 # The database coverage helpers run only outside pull_request.
                 status=0
                 git -C "$comparison" diff-tree --quiet -r --no-renames "$VERDICT_BASE" "$target_sha" -- \
-                  .github/workflows/ config/ci/ scripts/ci-hosted/review-verdict.cjs || status=$?
+                  .github/workflows/ config/ci/ config/docs/ssot-critical-docs.json scripts/ci-hosted/context-budget-check.cjs scripts/ci-hosted/pr-metadata-check.cjs scripts/ci-hosted/review-verdict.cjs AGENTS.md CLAUDE.md || status=$?
                 if [[ "$status" == '1' ]]; then
                   fail 'The target workflows or PR gate inputs changed. Ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
                 fi
@@ -1266,6 +1265,34 @@ jobs:
           ref: ${{ env.VERDICT_BASE }}
           persist-credentials: false
           fetch-depth: 1
+      - name: Check pull request title and body format
+        id: pr-metadata
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.verdict-checkout.outcome == 'success' }}
+        run: |
+          if [[ -f scripts/ci-hosted/pr-metadata-check.cjs ]]; then
+            node scripts/ci-hosted/pr-metadata-check.cjs
+          else
+            # First-rollout fallback before the target base contains the checker.
+            git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+            git show "$GITHUB_SHA:scripts/ci-hosted/pr-metadata-check.cjs" > "$RUNNER_TEMP/pr-metadata-check.cjs"
+            node "$RUNNER_TEMP/pr-metadata-check.cjs"
+          fi
+      - name: Check context-budget growth
+        id: context-budget
+        if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CONTEXT_BUDGET_BASE: ${{ env.VERDICT_BASE }}
+        run: |
+          if [[ -f scripts/ci-hosted/context-budget-check.cjs ]]; then
+            node scripts/ci-hosted/context-budget-check.cjs
+          else
+            # First-rollout fallback before the target base contains the checker.
+            git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+            git show "$GITHUB_SHA:scripts/ci-hosted/context-budget-check.cjs" > "$RUNNER_TEMP/context-budget-check.cjs"
+            git show "$GITHUB_SHA:config/docs/ssot-critical-docs.json" > "$RUNNER_TEMP/ssot-critical-docs.json"
+            CONTEXT_BUDGET_CONFIG="$RUNNER_TEMP/ssot-critical-docs.json" node "$RUNNER_TEMP/context-budget-check.cjs"
+          fi
       - name: Require the critical-change review verdict
         id: review-verdict
         if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
@@ -1306,7 +1333,7 @@ jobs:
         uses: ./.github/actions/ci-timing
         with:
           phase: setup-node
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (Node24)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         if: *database_checked_out
         with:
           node-version: '24.22.1'

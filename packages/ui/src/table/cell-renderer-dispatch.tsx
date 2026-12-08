@@ -16,6 +16,11 @@ import {
 /* ── Typed cell display components ── */
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const EMPTY_CELL_VALUE = "\u2014";
+
+function CellEmptyDisplay() {
+  return <span className="text-ui-muted">{EMPTY_CELL_VALUE}</span>;
+}
 
 /**
  * Date-cell title: time since a past instant, through the shared rule (#1453).
@@ -37,7 +42,7 @@ function dateCellTitle(value: string, timeZone: string, nowMs = Date.now()): str
 }
 
 function CellDateDisplay({ value, timeZone }: { value: string; timeZone: string }) {
-  if (!value) return <span className="text-ui-muted">&mdash;</span>;
+  if (!value) return <CellEmptyDisplay />;
   const date = new Date(value);
   if (isNaN(date.getTime())) return <span title={value}>{value}</span>;
   const formatted = formatRelativeDate(date.getTime(), resolveUiLocale(), DATE_ONLY.test(value) ? "UTC" : timeZone);
@@ -50,7 +55,7 @@ function CellDateDisplay({ value, timeZone }: { value: string; timeZone: string 
 
 function CellNumberDisplay({ value }: { value: unknown }) {
   if (value === null || value === undefined || value === "")
-    return <span className="text-ui-muted">&mdash;</span>;
+    return <CellEmptyDisplay />;
   const num = typeof value === "number" ? value : Number(value);
   if (isNaN(num)) return <span>{String(value)}</span>;
   const formatted = num.toLocaleString(resolveUiLocale(), {
@@ -62,7 +67,7 @@ function CellNumberDisplay({ value }: { value: unknown }) {
 }
 
 function CellIdDisplay({ value }: { value: string }) {
-  if (!value) return <span className="text-ui-muted">&mdash;</span>;
+  if (!value) return <CellEmptyDisplay />;
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}/i.test(value);
   const display = isUuid ? `${value.slice(0, 8)}…` : value;
   return (
@@ -76,7 +81,7 @@ function CellIdDisplay({ value }: { value: string }) {
 }
 
 function CellUrlDisplay({ value }: { value: string }) {
-  if (!value) return <span className="text-ui-muted">&mdash;</span>;
+  if (!value) return <CellEmptyDisplay />;
   let display: string;
   try {
     const url = new URL(value);
@@ -105,7 +110,7 @@ function CellUrlDisplay({ value }: { value: string }) {
 }
 
 function CellEmailDisplay({ value }: { value: string }) {
-  if (!value) return <span className="text-ui-muted">&mdash;</span>;
+  if (!value) return <CellEmptyDisplay />;
   return (
     <span className="inline-flex items-center gap-1" title={value}>
       <svg

@@ -19,6 +19,7 @@ import { StateView } from '@/components/StateView';
 import { useResourceList } from '@/lib/queries';
 import { useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
+import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
 import { useDrawer } from '@/hooks/useOverlay';
 import { clampByRange, type RangeKey } from './_shared';
 import { RangeChips } from './_components';
@@ -43,16 +44,51 @@ interface DomainEventRow extends Record<string, unknown> {
   workflow_run_id?: string;      // SSOT: domain_events.workflow_run_id
 }
 
-function domainEventDrawer(row: DomainEventRow): ReactNode {
+function renderBdiCell(raw: unknown): ReactNode {
+  if (raw == null || raw === '') return '—';
+  return <bdi>{String(raw)}</bdi>;
+}
+
+function rangeLabelNode(range: RangeKey, t: Translate): ReactNode {
+  const key = `insightsEvents.common.rangeValues.${range}`;
+  const translated = t(key);
+  return translated !== key ? translated : <bdi>{range}</bdi>;
+}
+
+function domainEventDrawer(
+  row: DomainEventRow,
+  t: Translate,
+  fmtDateTime: (iso: string | number | Date) => string,
+): ReactNode {
   return (
-    <div>
-      <h4 className="eyebrow">Activity details</h4>
-      <div style={{ display: 'grid', gap: '6px', fontSize: '12px' }}>
-        <div>{`Event: ${row.event_type ?? 'Recorded'}`}</div>
-        <div>{`Resource: ${row.resource_type ?? 'Not available'}`}</div>
-        <div>{`Workflow: ${row.workflow_run_id ? 'Recorded' : 'Not available'}`}</div>
-        <div>{`Activity reference: ${row.correlation_id ? 'Recorded' : 'Not available'}`}</div>
-        <div>{`Created at: ${row.created_at ?? 'Not available'}`}</div>
+    <div style={{ textAlign: 'start' }}>
+      <h4 className="eyebrow">{t('insightsEvents.common.activityDetails')}</h4>
+      <div style={{ display: 'grid', gap: '6px', fontSize: '12px', textAlign: 'start' }}>
+        <div>
+          {fillNodes(t('insightsEvents.domain.drawer.event'), {
+            value: row.event_type ? <bdi>{row.event_type}</bdi> : t('insightsEvents.common.recorded'),
+          })}
+        </div>
+        <div>
+          {fillNodes(t('insightsEvents.domain.drawer.resource'), {
+            value: row.resource_type ? <bdi>{row.resource_type}</bdi> : t('common.notAvailable'),
+          })}
+        </div>
+        <div>
+          {fill(t('insightsEvents.domain.drawer.workflow'), {
+            value: row.workflow_run_id ? t('insightsEvents.common.recorded') : t('common.notAvailable'),
+          })}
+        </div>
+        <div>
+          {fill(t('insightsEvents.domain.drawer.activityReference'), {
+            value: row.correlation_id ? t('insightsEvents.common.recorded') : t('common.notAvailable'),
+          })}
+        </div>
+        <div>
+          {fillNodes(t('insightsEvents.domain.drawer.createdAt'), {
+            value: row.created_at ? <bdi>{fmtDateTime(row.created_at)}</bdi> : t('common.notAvailable'),
+          })}
+        </div>
       </div>
     </div>
   );
@@ -61,14 +97,14 @@ function domainEventDrawer(row: DomainEventRow): ReactNode {
 export function DomainEventsModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.OBSERVABILITY_READ);
+  const { t, fmtDateTime } = useI18n();
   const navigate = useNavigate();
   const drawer = useDrawer();
   const search = useInsightsSearch();
   const updateSearch = useUpdateSearch();
   const [range, setRange] = useState<RangeKey>(search.range ?? 'all');
   useEffect(() => {
-    if (search.range && search.range !== range) setRange(search.range);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (search.range) setRange(search.range);
   }, [search.range]);
 
   const { data, isLoading, isError } = useResourceList<DomainEventRow>('domain_events');
@@ -85,26 +121,58 @@ export function DomainEventsModule() {
 
   const columns = useMemo<Array<DataTableColumn<DomainEventRow>>>(
     () => [
-      { key: 'created_at', label: 'When', format: 'datetime', sortable: true },
-      { key: 'event_type', label: 'Event', mono: true, sortable: true, filterable: true },
-      { key: 'resource_type', label: 'Resource type', mono: true, sortable: true, filterable: true },
-      { key: 'resource_id', label: 'Resource', mono: true, sortable: true, filterable: true },
       {
-        key: 'correlation_id',
-        label: 'Activity reference',
+        key: 'created_at',
+        label: t('insightsEvents.common.columns.when'),
+        format: 'datetime',
+        sortable: true,
+      },
+      {
+        key: 'event_type',
+        label: t('insightsEvents.common.columns.event'),
         mono: true,
         sortable: true,
         filterable: true,
+        render: renderBdiCell,
       },
-      { key: 'workflow_run_id', label: 'Workflow run', mono: true },
+      {
+        key: 'resource_type',
+        label: t('insightsEvents.domain.columns.resourceType'),
+        mono: true,
+        sortable: true,
+        filterable: true,
+        render: renderBdiCell,
+      },
+      {
+        key: 'resource_id',
+        label: t('insightsEvents.domain.columns.resource'),
+        mono: true,
+        sortable: true,
+        filterable: true,
+        render: renderBdiCell,
+      },
+      {
+        key: 'correlation_id',
+        label: t('insightsEvents.common.activityReference'),
+        mono: true,
+        sortable: true,
+        filterable: true,
+        render: renderBdiCell,
+      },
+      {
+        key: 'workflow_run_id',
+        label: t('insightsEvents.domain.columns.workflowRun'),
+        mono: true,
+        render: renderBdiCell,
+      },
     ],
-    [],
+    [t],
   );
 
   const rowActions = useMemo<Array<DataTableAction<DomainEventRow>>>(
     () => [
       {
-        label: 'Open activity history',
+        label: t('insightsEvents.domain.actions.openActivityHistory'),
         icon: 'trace_tree',
         onClick: (row) => {
           const cor = row.correlation_id;
@@ -115,7 +183,7 @@ export function DomainEventsModule() {
         },
       },
       {
-        label: 'View workflow run',
+        label: t('insightsEvents.domain.actions.viewWorkflowRun'),
         icon: 'history',
         onClick: (row) => {
           const id = row.workflow_run_id;
@@ -126,30 +194,27 @@ export function DomainEventsModule() {
         },
       },
     ],
-    [navigate],
+    [navigate, t],
   );
 
   const openRow = (row: DomainEventRow) => {
     drawer.open({
-      title: 'Activity details',
+      title: t('insightsEvents.common.activityDetails'),
       size: 'lg',
-      body: domainEventDrawer(row),
+      body: domainEventDrawer(row, t, fmtDateTime),
     });
   };
 
   if (!canRead) {
     return (
       <div className="page">
-        <PageHeader
-          moduleKey="domainEvents"
-          eyebrow="Insights"
-          titleAccent="Domain"
-          titlePlain="events"
-        />
+        <PageHeader moduleKey="domainEvents" />
         <StateView
           kind="denied"
           capability={CAP.OBSERVABILITY_READ}
-          hint="You do not have permission to view domain events (observability.read)."
+          hint={fillNodes(t('insightsEvents.domain.deniedHint'), {
+            capability: <bdi>{CAP.OBSERVABILITY_READ}</bdi>,
+          })}
         />
       </div>
     );
@@ -159,14 +224,19 @@ export function DomainEventsModule() {
     <div className="page">
       <PageHeader
         moduleKey="domainEvents"
-        eyebrow="Insights"
-        titleAccent="Domain"
-        titlePlain="events"
         pills={[
-          <Chip key="src" label="Domain event stream" kind="neutral" size="xs" className="mono" />,
+          <Chip
+            key="src"
+            label={t('insightsEvents.domain.streamPill')}
+            kind="neutral"
+            size="xs"
+            className="mono"
+          />,
           <Chip
             key="range"
-            label={`window · ${range}`}
+            label={fillNodes(t('insightsEvents.common.windowChip'), {
+              range: rangeLabelNode(range, t),
+            })}
             kind="info"
             size="xs"
             className="mono"
@@ -176,13 +246,17 @@ export function DomainEventsModule() {
       />
 
       {isError ? (
-        <StateView kind="error" hint="Could not load domain events." />
+        <StateView kind="error" hint={t('insightsEvents.domain.loadError')} />
       ) : isLoading || !data ? (
-        <StateView kind="loading" hint="Loading domain events…" />
+        <StateView kind="loading" hint={t('insightsEvents.domain.loading')} />
       ) : (
         <>
           <div className="view-bar">
-            <RangeChips value={range} onChange={onRangeChange} />
+            <RangeChips
+              value={range}
+              onChange={onRangeChange}
+              label={t('insightsEvents.common.timeRange')}
+            />
             <div className="view-bar__spacer" />
           </div>
           <DataTable<DomainEventRow>
