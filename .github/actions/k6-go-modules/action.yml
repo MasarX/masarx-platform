@@ -4,6 +4,13 @@ inputs:
   warm:
     description: Build k6 once on a trusted main run and save a missing module cache
     default: 'false'
+outputs:
+  key:
+    description: Exact cache key for the pinned toolchain
+    value: ${{ steps.modules.outputs.key }}
+  path:
+    description: Cached paths, one per line
+    value: ${{ steps.modules.outputs.path }}
 runs:
   using: composite
   steps:

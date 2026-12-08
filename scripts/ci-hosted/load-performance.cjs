@@ -18,15 +18,21 @@ const moduleCachePaths = env => [
   path.join(goPackages(env), 'mod', 'cache', 'download'), path.join(goPackages(env), 'sumdb'),
 ];
 const spec = row => row.module + '@' + row.version;
-function goRunner(env) {
-  const goEnv = { PATH: env.PATH, HOME: env.HOME, GOPATH: path.join(env.HOME, 'go'), GOTOOLCHAIN: 'local',
-    GOWORK: 'off', GOPROXY: toolchain.goProxy, GOSUMDB: toolchain.checksumDatabase, CGO_ENABLED: '0' };
+// Offline Go reads only the restored module cache. The reviewed h1 checksums in the toolchain pins are the trust
+// anchor there, so the proxy and checksum database stay off and a missing module fails instead of downloading.
+function goEnvironment(env, { offline = false } = {}) {
+  return { PATH: env.PATH, HOME: env.HOME, GOPATH: path.join(env.HOME, 'go'), GOTOOLCHAIN: 'local', GOWORK: 'off',
+    GOPROXY: offline ? 'off' : toolchain.goProxy, GOSUMDB: offline ? 'off' : toolchain.checksumDatabase,
+    CGO_ENABLED: '0' };
+}
+function goRunner(env, options) {
+  const goEnv = goEnvironment(env, options);
   return (args, timeout) => run('go', args, { env: goEnv, timeout, quiet: true, printQuietFailure: false });
 }
 
-async function checkPinnedModules(go) {
+async function checkPinnedModules(go, timeout = 60_000) {
   for (const row of [toolchain.builder, ...toolchain.modules]) {
-    const source = JSON.parse(await go(['mod', 'download', '-json', spec(row)], 60_000));
+    const source = JSON.parse(await go(['mod', 'download', '-json', spec(row)], timeout));
     assert(source.Path === row.module && source.Version === row.version && source.Sum === row.checksum,
       'Release checksum mismatch for ' + spec(row));
   }
@@ -37,7 +43,7 @@ function moduleCacheKey() {
   return 'k6-go-modules-' + createHash('sha256').update(JSON.stringify(toolchain)).digest('hex');
 }
 
-async function verifyModuleCache(env, { go = goRunner(env), build = buildK6, log = console.log } = {}) {
+async function verifyModuleCache(env, { goFor = goRunner, build = buildK6, log = console.log } = {}) {
   const warm = env.VERIFIED_CACHE_WARM === 'true';
   const hit = env.VERIFIED_CACHE_HIT === 'true';
   // The warmer only looks up an existing entry, so there is nothing restored to check.
@@ -47,16 +53,19 @@ async function verifyModuleCache(env, { go = goRunner(env), build = buildK6, log
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'k6-warm-'));
     try { await build(directory, env); } finally { fs.rmSync(directory, { recursive: true, force: true }); }
     const usage = await run('du', ['-cb', ...moduleCachePaths(env)], { timeout: 30_000, quiet: true });
-    log('k6 Go module cache size: ' + usage.trim().split('\n').at(-1).split('\t')[0] + ' bytes');
+    // Unpacked bytes; the warmer reads the stored (compressed) entry size back from GitHub after the save.
+    log('k6 Go module cache unpacked size: ' + usage.trim().split('\n').at(-1).split('\t')[0] + ' bytes');
     return 'warmed';
   }
   if (!hit) return 'miss';
+  const go = goFor(env, { offline: true });
   try {
-    // Go reads cached modules and checksum lookups from disk, so a complete cache needs no download here.
-    await checkPinnedModules(go);
+    // An incomplete or altered restore fails here without a network call, so the build's own download stays the
+    // single online fallback and a slow proxy is never tried twice (#2147).
+    await checkPinnedModules(go, 10_000);
     return 'verified';
   } catch (error) {
-    log('::warning::Rejected the restored k6 Go module cache; the build downloads its modules. ' +
+    log('::warning::Treating the restored k6 Go module cache as a miss; the build downloads its modules once. ' +
       sanitize(error.message).split('\n')[0]);
     // The module cache is read-only on disk, so let Go remove it.
     await go(['clean', '-modcache'], 60_000);
@@ -260,4 +269,6 @@ if (require.main === module) {
   });
 }
 
-module.exports = { compare, moduleCacheKey, moduleCachePaths, performanceDatabaseUrl, runPerformance, verifyModuleCache };
+module.exports = {
+  compare, goEnvironment, moduleCacheKey, moduleCachePaths, performanceDatabaseUrl, runPerformance, verifyModuleCache,
+};

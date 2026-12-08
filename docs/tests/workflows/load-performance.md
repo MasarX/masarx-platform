@@ -18,10 +18,11 @@ and HTTP rate budgets. The runner checks release module checksums before buildin
 and verifies the linked modules against those pins. Before the build, the
 [k6 Go modules action](../../../.github/actions/k6-go-modules/action.yml)
 restores the Go module cache for those pins. Only the `main`
-[cache warmer](../../../.github/workflows/warm-ci-npm-cache.yml) saves it. A
+[cache warmer](../../../.github/workflows/warm-ci-npm-cache.yml) saves it, and
+it fails if the saved entry does not restore. The restore is checked offline. A
 restored cache that does not return each pinned module with its reviewed
-checksum is removed, and the build downloads its modules
-([#2147](https://github.com/MasarX/masarx-platform/issues/2147)).
+checksum counts as one miss: it is removed, and only the build downloads its
+modules ([#2147](https://github.com/MasarX/masarx-platform/issues/2147)).
 
 The profile records the p95 ceilings in milliseconds. The k6 scripts also
 enforce their own thresholds, including their p99 limits where declared. The

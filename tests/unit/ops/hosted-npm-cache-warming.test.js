@@ -304,6 +304,16 @@ test.each([
   }
 });
 
+test('every cache warmer job saves only from main', () => {
+  // PRs and merge groups read the default branch's cache scope, so a branch save only adds storage.
+  const { jobs } = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml'));
+  expect(Object.keys(jobs).length).toBeGreaterThanOrEqual(5);
+  for (const [id, job] of Object.entries(jobs)) {
+    expect([id, job.if]).toEqual([id, expect.stringContaining("github.ref == 'refs/heads/main'")]);
+    expect([id, job.if]).not.toEqual([id, expect.stringMatching(/\|\|/)]);
+  }
+});
+
 test('restores the k6 Go modules before each k6 build and only the trusted warmer saves them', () => {
   const action = './.github/actions/k6-go-modules';
   const { jobs } = yaml.parse(read('.github/workflows/public-ci.yml'));
@@ -323,12 +333,28 @@ test('restores the k6 Go modules before each k6 build and only the trusted warme
   const warmer = warmFile.jobs['warm-k6-modules'];
   expect(warmer.needs).toEqual(['warm', 'warm-pgtap-images']);
   expect(warmer.if).toBe("${{ !cancelled() && github.ref == 'refs/heads/main' }}");
-  expect(warmer.steps.at(-1)).toMatchObject({ uses: action, with: { warm: 'true' } });
+  expect(warmer.permissions).toEqual({ actions: 'read', contents: 'read' });
+  const [populate, confirm, readback] = warmer.steps.slice(-3);
+  expect(populate).toMatchObject({ id: 'k6', uses: action, with: { warm: 'true' } });
+  // A warm that leaves no restorable main entry fails the warmer instead of the next merge group.
+  expect(confirm.uses).toMatch(/^actions\/cache\/restore@[0-9a-f]{40} # v/);
+  expect(confirm.with).toEqual({
+    path: '${{ steps.k6.outputs.path }}', key: '${{ steps.k6.outputs.key }}',
+    'lookup-only': 'true', 'fail-on-cache-miss': 'true',
+  });
+  expect(readback.env).toEqual({ GH_TOKEN: '${{ github.token }}', CACHE_KEY: '${{ steps.k6.outputs.key }}' });
+  expect(readback.run).toContain('select(.key == env.CACHE_KEY) | .size_in_bytes');
+  expect(readback.run).toContain('ref=refs/heads/main');
   expect(warmFile.on.push.paths).toEqual(expect.arrayContaining([
     'config/ci/load-performance.json', 'scripts/ci-hosted/load-performance.cjs', '.github/actions/k6-go-modules/action.yml',
   ]));
 
-  const [key, verified] = yaml.parse(read(action + '/action.yml')).runs.steps;
+  const composite = yaml.parse(read(action + '/action.yml'));
+  expect(composite.outputs).toEqual({
+    key: { description: expect.any(String), value: '${{ steps.modules.outputs.key }}' },
+    path: { description: expect.any(String), value: '${{ steps.modules.outputs.path }}' },
+  });
+  const [key, verified] = composite.runs.steps;
   expect(key.run).toBe('node scripts/ci-hosted/load-performance.cjs cache-key');
   expect(verified).toEqual({
     name: 'Use verified k6 Go modules',
@@ -343,11 +369,16 @@ test('restores the k6 Go modules before each k6 build and only the trusted warme
   });
 });
 
-test('keys the k6 module cache on the reviewed pins and falls back to live downloads on a rejected restore', async () => {
-  const { moduleCacheKey, verifyModuleCache } = require('../../../scripts/ci-hosted/load-performance.cjs');
+test('keys the k6 module cache on the reviewed pins and verifies a restore offline, treating a failure as one miss', async () => {
+  const { goEnvironment, moduleCacheKey, verifyModuleCache } = require('../../../scripts/ci-hosted/load-performance.cjs');
   const { toolchain } = JSON.parse(read('config/ci/load-performance.json'));
   const { createHash } = require('node:crypto');
   expect(moduleCacheKey()).toBe('k6-go-modules-' + createHash('sha256').update(JSON.stringify(toolchain)).digest('hex'));
+  // Verification never reaches the proxy or checksum database; the build keeps the reviewed online settings.
+  expect(goEnvironment({ HOME: '/h', PATH: '/bin' }, { offline: true })).toMatchObject({ GOPROXY: 'off', GOSUMDB: 'off' });
+  expect(goEnvironment({ HOME: '/h', PATH: '/bin' })).toMatchObject({
+    GOPROXY: toolchain.goProxy, GOSUMDB: toolchain.checksumDatabase, GOPATH: path.join('/h', 'go'),
+  });
 
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'k6-modules-'));
   try {
@@ -360,26 +391,43 @@ test('keys the k6 module cache on the reviewed pins and falls back to live downl
       + path.join(home, 'go/pkg/mod/cache/download') + '\n' + path.join(home, 'go/pkg/sumdb') + '\nK6_GO_PATHS\n');
 
     const rows = [toolchain.builder, ...toolchain.modules];
-    const download = sum => async args => {
+    // A restored cache that lacks a module makes offline Go fail for it, as GOPROXY=off does.
+    const download = ({ sum, missing } = {}) => jest.fn(async args => {
       if (args[0] !== 'mod') return '';
       const row = rows.find(candidate => args[3] === candidate.module + '@' + candidate.version);
+      if (row === missing) throw new Error(`go: ${args[3]}: module lookup disabled by GOPROXY=off`);
       return JSON.stringify({ Path: row.module, Version: row.version, Sum: sum ?? row.checksum });
-    };
+    });
+    const runner = go => jest.fn(() => go);
     const env = hit => ({ HOME: home, PATH: process.env.PATH, VERIFIED_CACHE_HIT: hit, VERIFIED_CACHE_WARM: 'false' });
     const build = jest.fn();
     const log = jest.fn();
-    expect(await verifyModuleCache(env(''), { go: download(), build, log })).toBe('miss');
-    expect(await verifyModuleCache(env('true'), { go: download(), build, log })).toBe('verified');
-    expect(await verifyModuleCache({ ...env('true'), VERIFIED_CACHE_WARM: 'true' }, { go: download(), build, log }))
+    expect(await verifyModuleCache(env(''), { goFor: runner(download()), build, log })).toBe('miss');
+    const hit = runner(download());
+    expect(await verifyModuleCache(env('true'), { goFor: hit, build, log })).toBe('verified');
+    expect(hit).toHaveBeenCalledWith(expect.anything(), { offline: true });
+    expect(hit.mock.results[0].value.mock.calls.map(([args, timeout]) => [args[3], timeout]))
+      .toEqual(rows.map(row => [row.module + '@' + row.version, 10_000]));
+    expect(await verifyModuleCache({ ...env('true'), VERIFIED_CACHE_WARM: 'true' }, { goFor: runner(download()), build, log }))
       .toBe('present');
     expect(build).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
 
-    const go = jest.fn(download('h1:tampered='));
-    fs.mkdirSync(path.join(home, 'go', 'pkg', 'sumdb'), { recursive: true });
-    expect(await verifyModuleCache(env('true'), { go, build, log })).toBe('rejected');
-    expect(go).toHaveBeenLastCalledWith(['clean', '-modcache'], 60_000);
-    expect(fs.existsSync(path.join(home, 'go', 'pkg', 'sumdb'))).toBe(false);
-    expect(log).toHaveBeenLastCalledWith(expect.stringContaining('::warning::Rejected the restored k6 Go module cache'));
+    // A checksum mismatch stops at the first pin; a missing second pin stops after two lookups.
+    for (const [go, lookups] of [[download({ sum: 'h1:tampered=' }), 1], [download({ missing: rows[1] }), 2]]) {
+      log.mockClear();
+      fs.mkdirSync(path.join(home, 'go', 'pkg', 'sumdb'), { recursive: true });
+      expect(await verifyModuleCache(env('true'), { goFor: runner(go), build, log })).toBe('rejected');
+      // One failed lookup, then cleanup: no module is fetched again before the build's own download.
+      const calls = go.mock.calls.map(([args]) => args.join(' '));
+      expect(calls).toEqual([...rows.slice(0, lookups).map(row => `mod download -json ${row.module}@${row.version}`),
+        'clean -modcache']);
+      expect(go).toHaveBeenLastCalledWith(['clean', '-modcache'], 60_000);
+      expect(fs.existsSync(path.join(home, 'go', 'pkg', 'sumdb'))).toBe(false);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('::warning::Treating the restored k6 Go module cache as a miss'));
+    }
+    expect(build).not.toHaveBeenCalled();
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
