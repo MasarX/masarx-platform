@@ -3,20 +3,19 @@
 import * as fs from "fs";
 import * as path from "path";
 
-import {
-  OUTBOX_EMPTY_STATE_DESCRIPTION,
-  OUTBOX_EMPTY_STATE_TITLE,
-  hasDeadEntries,
-} from "../../apps/fieldops/src/screens/outbox-screen-helpers";
+import { AR_STRINGS, EN_STRINGS } from "../../apps/fieldops/src/i18n";
+import { hasDeadEntries } from "../../apps/fieldops/src/screens/outbox-screen-helpers";
 
 describe("OutboxScreen — branded empty-state copy", () => {
   test("title and description are short, branded, and human-readable", () => {
-    expect(OUTBOX_EMPTY_STATE_TITLE).toBe("All caught up");
-    expect(OUTBOX_EMPTY_STATE_DESCRIPTION).toBe(
+    expect(EN_STRINGS.outbox.emptyTitle).toBe("All caught up");
+    expect(EN_STRINGS.outbox.emptyDescription).toBe(
       "Actions you take offline appear here until synced."
     );
-    expect(OUTBOX_EMPTY_STATE_TITLE.length).toBeLessThanOrEqual(40);
-    expect(OUTBOX_EMPTY_STATE_DESCRIPTION.length).toBeLessThanOrEqual(120);
+    for (const copy of [EN_STRINGS.outbox, AR_STRINGS.outbox]) {
+      expect(copy.emptyTitle.length).toBeLessThanOrEqual(40);
+      expect(copy.emptyDescription.length).toBeLessThanOrEqual(120);
+    }
   });
 
   test("OutboxScreen.tsx wires the branded copy through <EmptyState />", () => {
@@ -25,8 +24,10 @@ describe("OutboxScreen — branded empty-state copy", () => {
       "utf8"
     );
     expect(screenSrc).toMatch(/<EmptyState\b/);
-    expect(screenSrc).toContain("OUTBOX_EMPTY_STATE_TITLE");
-    expect(screenSrc).toContain("OUTBOX_EMPTY_STATE_DESCRIPTION");
+    // One source in every language: the catalog, never separate English constants.
+    expect(screenSrc).toContain("title={copy.emptyTitle}");
+    expect(screenSrc).toContain("description={copy.emptyDescription}");
+    expect(screenSrc).not.toContain("OUTBOX_EMPTY_STATE_");
     expect(screenSrc).toContain('testID="mobile-outbox-empty-state"');
     // Regression guard: the prior plain `<Text>{i18nStrings.outbox.empty}</Text>`
     // empty fallback must be gone.
@@ -75,13 +76,15 @@ describe("hasDeadEntries — Clear-dead button gating", () => {
     ).toBe(false);
   });
 
-  test("OutboxScreen.tsx renders Clear-dead conditionally on showClearDead", () => {
+  test("OutboxScreen.tsx renders localized Clear-dead conditionally on showClearDead", () => {
     const screenSrc = fs.readFileSync(
       path.resolve(__dirname, "../../apps/fieldops/src/screens/OutboxScreen.tsx"),
       "utf8"
     );
     expect(screenSrc).toContain("hasDeadEntries(entries)");
-    // Conditional render guard around the Clear-dead Pressable.
-    expect(screenSrc).toMatch(/\{showClearDead\s*\?[\s\S]*Clear dead[\s\S]*:\s*null\}/);
+    // Conditional render guard around the localized Clear-dead Pressable.
+    expect(screenSrc).toMatch(/\{showClearDead\s*\?[\s\S]*copy\.clearDead[\s\S]*:\s*null\}/);
+    expect(EN_STRINGS.outbox.clearDead).toBe("Clear dead");
+    expect(AR_STRINGS.outbox.clearDead).toMatch(/\p{Script=Arabic}/u);
   });
 });
