@@ -6,7 +6,7 @@
 // with zero English leakage in Arabic and locale-aware bidi isolation.
 import * as React from "react";
 import { AccessibilityInfo } from "react-native";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 import {
@@ -435,7 +435,8 @@ describe("MobileV2TransferSheet localization (#302, #1530)", () => {
         hubs[0]!.etaLabel,
         locale,
       )}`;
-      expect(texts).toContain(expectedMeta);
+      // #2143: the Latin hub code renders in its own monospace run, so match the line's full text.
+      expect(screen.getByText((own, el) => own !== "" && el?.textContent === expectedMeta)).toBeTruthy();
       if (!isArabic) {
         expect(expectedMeta).not.toContain("\u2068");
       }
