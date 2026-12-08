@@ -81,6 +81,7 @@ import {
 } from '@/lib/queries';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
+import { routeLoadScanFailureKey } from './route-load-scan';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useFmtList, useI18n, type FmtList, type Translate } from '@/lib/i18n';
 import { useLiveConnection } from '@/lib/live-connection';
@@ -3598,7 +3599,7 @@ export function DispatchModule() {
           try {
             await recordLoadScan(stop, match.code);
           } catch (err) {
-            pushToast(t('dispatch.toast.loadScanFailed'), 'danger');
+            pushToast(t(routeLoadScanFailureKey(err, 'dispatch.toast.loadScanFailed')), 'danger');
             throw err;
           }
         }}
@@ -3606,7 +3607,7 @@ export function DispatchModule() {
           try {
             await recordUnexpectedLoadScan(scan);
           } catch (err) {
-            pushToast(t('dispatch.toast.unexpectedFailed'), 'danger');
+            pushToast(t(routeLoadScanFailureKey(err, 'dispatch.toast.unexpectedFailed')), 'danger');
             throw err;
           }
         }}
@@ -4332,8 +4333,8 @@ export function DispatchModule() {
                                       }
                                       try {
                                         await recordLoadScan(s);
-                                      } catch {
-                                        pushToast(t('dispatch.toast.loadScanFailed'), 'danger');
+                                      } catch (err) {
+                                        pushToast(t(routeLoadScanFailureKey(err, 'dispatch.toast.loadScanFailed')), 'danger');
                                       }
                                     }}
                                   />

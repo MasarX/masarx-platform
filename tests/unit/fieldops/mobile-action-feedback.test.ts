@@ -98,3 +98,13 @@ test.each([undefined, null, [], "malformed", { actionLabel: 3, targetLabel: " " 
     expect(value.targetLabel).toBe("Legacy target");
   }
 );
+test.each(["en", "ar"] as const)("outbox explains a load scan refused after the route left planned in %s", locale => {
+  const strings = getFieldOpsStrings(locale);
+  const last_error = JSON.stringify({ code: "23514", message: "route_load_not_planned", details: "route_load_not_planned" });
+  for (const status of ["failed", "dead"] as const) {
+    const result = describeMobileOutboxEntry({ ...entry, rpc: "record_scan_event_v1", status, last_error }, strings);
+    expect(result.status).toBe(strings.actionFeedback.routeLoadClosed);
+    expect(result.detail).toBe(strings.actionFeedback.routeLoadClosedDetail);
+  }
+  expect(getFieldOpsStrings("ar").routeLoad.scanClosed).not.toBe(getFieldOpsStrings("en").routeLoad.scanClosed);
+});
