@@ -471,6 +471,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     forced_offline_suffix: "(فرض عدم الاتصال)",
     forced_online_suffix: "(فرض الاتصال)",
     changeView: "{title} — تغيير العرض",
+    changeViewWithSub: "{title}، {sub} — تغيير العرض",
     syncingCount: "جارٍ مزامنة {count}…",
     pendingOffline: "{count} معلّق · غير متصل",
     pendingSync: "{count} معلّق · مزامنة",

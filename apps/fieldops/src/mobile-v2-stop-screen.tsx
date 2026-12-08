@@ -20,6 +20,7 @@ import type { MobileV2DamageSeverity } from "./mobile-v2-sheet-damage-hold";
 import { StatusText } from "./mobile-status-announcement";
 import { MobileV2ScanPolicyFeedback, type MobileV2ScanPolicyNotice } from "./mobile-v2-scan-policy-feedback";
 import { FxIcon } from "./mobile-v2-icon";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
   FxAvatar,
@@ -27,6 +28,7 @@ import {
   FxCard,
   FxChip,
   FxCol,
+  FxIconButton,
   FxRow,
   FxSectionHead,
   FxStickyAction,
@@ -856,36 +858,25 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
               </View>
               {backendCustomerPhone !== null ? (
                 <View style={{ flexDirection: "column", rowGap: MOBILE_V2_SPACING.sm, alignItems: "flex-end" }}>
-                  <Pressable
-                    onPress={props.onCall}
-                    accessibilityRole="button"
+                  {/* #2177: the 38px tiles sit in 44x44 tap boxes. */}
+                  <FxIconButton
+                    icon="phone"
+                    iconSize={16}
+                    slot={38}
+                    tile={{ backgroundColor: theme.successSoft, borderRadius: 11 }}
+                    color={theme.success}
                     accessibilityLabel={strings.detail.call}
-                    style={{
-                      width: 38,
-                      height: 38,
-                      borderRadius: 11,
-                      backgroundColor: theme.successSoft,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <FxIcon name="phone" size={16} color={theme.success} />
-                  </Pressable>
-                  <Pressable
-                    onPress={props.onWhatsApp}
-                    accessibilityRole="button"
+                    onPress={props.onCall}
+                  />
+                  <FxIconButton
+                    icon="whatsapp"
+                    iconSize={16}
+                    slot={38}
+                    tile={{ backgroundColor: theme.infoSoft, borderRadius: 11 }}
+                    color={theme.info}
                     accessibilityLabel={strings.stop.whatsapp}
-                    style={{
-                      width: 38,
-                      height: 38,
-                      borderRadius: 11,
-                      backgroundColor: theme.infoSoft,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <FxIcon name="whatsapp" size={16} color={theme.info} />
-                  </Pressable>
+                    onPress={props.onWhatsApp}
+                  />
                 </View>
               ) : null}
             </FxRow>
@@ -1182,6 +1173,13 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                     accessibilityState={{ disabled: scanDisabled }}
                     testID="mobile-v2-stop-scan-parcel"
                     disabled={scanDisabled}
+                    // #2177: a full 44x44 box with the glyph centred.
+                    style={{
+                      minWidth: MIN_TOUCH_TARGET_PX,
+                      minHeight: MIN_TOUCH_TARGET_PX,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
                   >
                     <FxIcon name="scan" size={18} color={scanDisabled ? theme.muted : theme.accent} />
                   </Pressable>
