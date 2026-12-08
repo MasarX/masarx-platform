@@ -5,7 +5,9 @@ const { git, targetBase } = require('./target-policy.cjs');
 
 const budgetFile = '.github/test-budgets.json';
 const kinds = new Set(['unit', 'component', 'integration', 'pgtap', 'browser']);
-const timingScopes = new Set(['case', 'suite', 'file']);
+const caseIdentity = /^[\w./-]+ :: .+$/;
+const pgtapIdentity = /^supabase\/tests\/pgtap\/[\w.-]+\.sql$/;
+const timeoutIdentity = /^[\w./-]+:[1-9]\d* :: .+$/;
 const maxSeedDays = 30;
 const dayMs = 86_400_000;
 
@@ -15,17 +17,20 @@ function readEntries(source) {
 
   const entries = new Map();
   for (const [index, row] of rows.entries()) {
-    const { test, kind, metric = 'runtime', scope, measured_s, configured_s, expression, cap_s, expires } = row ?? {};
+    const { test, kind, metric = 'runtime', scope, measured_s, configured_s, expression, cap_s, expires, issue } = row ?? {};
     const date = Date.parse(expires);
     if (typeof test !== 'string' || test.trim() !== test || !test ||
         !kinds.has(kind) || !Number.isFinite(cap_s) || cap_s <= 0 ||
+        (issue !== null && (!Number.isSafeInteger(issue) || issue < 1)) ||
         typeof expires !== 'string' || !Number.isFinite(date) ||
         new Date(date).toISOString().slice(0, 10) !== expires) {
       throw new Error(`Invalid budget at entry ${index + 1}`);
     }
-    const runtime = metric === 'runtime' && Number.isFinite(measured_s) && measured_s > cap_s &&
-      (scope === undefined || timingScopes.has(scope)) && configured_s === undefined && expression === undefined;
-    const timeout = metric === 'timeout' && measured_s === undefined && scope === undefined &&
+    const runtimeIdentity = kind === 'pgtap' ? scope === 'file' && pgtapIdentity.test(test)
+      : scope === 'case' && caseIdentity.test(test);
+    const runtime = metric === 'runtime' && runtimeIdentity && Number.isFinite(measured_s) && measured_s > cap_s &&
+      configured_s === undefined && expression === undefined;
+    const timeout = metric === 'timeout' && timeoutIdentity.test(test) && measured_s === undefined && scope === undefined &&
       (expression === undefined
         ? Number.isFinite(configured_s) && configured_s > cap_s
         : configured_s === undefined && typeof expression === 'string' && expression.trim().length > 0);

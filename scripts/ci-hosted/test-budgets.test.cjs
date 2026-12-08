@@ -8,6 +8,8 @@ const today = '2026-12-08';
 const row = {
   test: 'tests/unit/example.test.js :: exercises one case',
   kind: 'unit',
+  scope: 'case',
+  issue: null,
   measured_s: 0.75,
   cap_s: 0.5,
   expires: '2027-01-07',
@@ -44,7 +46,8 @@ test('rejects malformed dates, duplicate identities, and edited measurements', (
 test('keeps observed duration separate from configured timeout exceptions', () => {
   const runtime = { ...row, scope: 'case' };
   const configured = {
-    test: row.test, kind: row.kind, metric: 'timeout', configured_s: 15, cap_s: 10, expires: row.expires,
+    test: 'tests/unit/example.test.js:12 :: test timeout', kind: row.kind, metric: 'timeout',
+    configured_s: 15, cap_s: 10, expires: row.expires, issue: null,
   };
   const before = JSON.stringify([runtime, configured]);
   assert.equal(validateBudgets(before, null, today), 2);
@@ -52,4 +55,6 @@ test('keeps observed duration separate from configured timeout exceptions', () =
   assert.equal(validateBudgets(JSON.stringify([dynamic]), null, today), 1);
   assert.throws(() => validateBudgets(JSON.stringify([dynamic]), before, today), /measurements changed/);
   assert.throws(() => validateBudgets(JSON.stringify([{ ...configured, measured_s: 20 }]), null, today), /Invalid timeout/);
+  assert.throws(() => validateBudgets(JSON.stringify([{ ...runtime, issue: 'private ref' }]), null, today), /Invalid budget/);
+  assert.throws(() => validateBudgets(JSON.stringify([{ ...runtime, scope: 'suite' }]), null, today), /Invalid runtime/);
 });
