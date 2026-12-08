@@ -86,7 +86,8 @@ BEGIN
   next_value := jsonb_set(current_registry.value, ARRAY['resources', shipments_position, 'columns'], next_columns);
   IF next_value IS DISTINCT FROM current_registry.value THEN
     PERFORM public.upsert_settings_value_v1('ui_read_registry', current_registry.scope_type,
-      NULL, next_value, current_registry.schema_version, 'Project the promised delivery window on shipments');
+      NULL, next_value, 'migration:20261208110818_shipments_promised_window_projection_v1.sql',
+      current_registry.schema_version, 'Project the promised delivery window on shipments');
   END IF;
 END;
 $registry$;

@@ -46,7 +46,7 @@ test('adds to the root shipments resource only, leaving every other contract alo
   expect(sql).toContain("DELETE FROM public.settings_cache WHERE cache_key LIKE 'ui_read_registry:%'");
 });
 
-test('native proof reads back the row and covers operator, client, sender and anonymous callers', () => {
+test('native proof reads back the row and covers operator, client, sender, driver and anonymous callers', () => {
   const plan = Number(pgtap.match(/SELECT plan\((\d+)\);/)[1]);
   expect(pgtap.match(/^\s*(?:SELECT|RETURN NEXT)\s+(?:is|ok|col_type_is|throws_ok)\(/gm)).toHaveLength(plan);
   for (const userType of ["'ops_admin', 'tenant'", "'client_admin', 'client'", "'sender_user', 'sender'"]) {
@@ -55,6 +55,10 @@ test('native proof reads back the row and covers operator, client, sender and an
   expect(pgtap).toContain('SET LOCAL ROLE anon;');
   expect(pgtap).toContain("mine.change_reason = 'Project the promised delivery window on shipments'");
   expect(sql).toContain("'Project the promised delivery window on shipments'");
+  expect(sql).toContain("NULL, next_value, 'migration:20261208110818_shipments_promised_window_projection_v1.sql',");
+  expect(pgtap).toContain("'the new registry version records the migration as its system actor'");
+  expect(pgtap).toContain("'driver', 'tenant', NULL");
+  expect(pgtap).toContain("'driver cannot read a foreign tenant shipment window'");
   expect(pgtap).toContain("'the shipments resource changed only by adding the two window fields'");
   expect(pgtap).toContain("'sender user cannot read another sender shipment window in the same client'");
   expect(pgtap).toContain("'client user cannot read a sibling client shipment window'");

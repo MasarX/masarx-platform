@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(34);
+SELECT plan(41);
 
 CREATE FUNCTION pg_temp.root_shipments_resource() RETURNS jsonb LANGUAGE sql STABLE AS $resource$
   SELECT r.value
@@ -82,6 +82,11 @@ SELECT is((SELECT jsonb_set(after_resource, '{columns}', COALESCE((
     FROM pg_temp.window_change()),
   (SELECT before_resource FROM pg_temp.window_change()),
   'the shipments resource changed only by adding the two window fields');
+SELECT is((SELECT sv.system_actor FROM public.settings_versions sv
+   WHERE sv.category = 'ui_read_registry' AND sv.scope_type = public.get_root_scope_type_key_v1()
+     AND sv.scope_id IS NULL AND sv.change_reason = 'Project the promised delivery window on shipments'),
+  'migration:20261208110818_shipments_promised_window_projection_v1.sql',
+  'the new registry version records the migration as its system actor');
 SELECT is((SELECT array_agg(c.value->>'key' ORDER BY c.ordinal)
     FROM jsonb_array_elements(pg_temp.root_shipments_resource()->'columns') WITH ORDINALITY AS c(value, ordinal)
    WHERE c.value->>'key' IN ('promised_delivery_date', 'promised_window_start_at', 'promised_window_end_at')),
@@ -105,6 +110,8 @@ DECLARE
   v_operator uuid := gen_random_uuid();
   v_client_reader uuid := gen_random_uuid();
   v_sender_reader uuid := gen_random_uuid();
+  v_driver uuid := gen_random_uuid();
+  v_unassigned_driver uuid := gen_random_uuid();
   v_own uuid := gen_random_uuid();
   v_none uuid := gen_random_uuid();
   v_second uuid := gen_random_uuid();
@@ -132,7 +139,14 @@ BEGIN
   INSERT INTO public.users(id, organization_id, email, full_name, user_type, access_scope_type, access_scope_id) VALUES
     (v_operator, v_org, 'window-' || v_operator || '@example.com', 'Window operator', 'ops_admin', 'tenant', NULL),
     (v_client_reader, v_org, 'window-' || v_client_reader || '@example.com', 'Window client user', 'client_admin', 'client', v_client),
-    (v_sender_reader, v_org, 'window-' || v_sender_reader || '@example.com', 'Window sender user', 'sender_user', 'sender', v_sender);
+    (v_sender_reader, v_org, 'window-' || v_sender_reader || '@example.com', 'Window sender user', 'sender_user', 'sender', v_sender),
+    (v_driver, v_org, 'window-' || v_driver || '@example.com', 'Window driver', 'driver', 'tenant', NULL),
+    (v_unassigned_driver, v_org, 'window-' || v_unassigned_driver || '@example.com', 'Window driver without role', 'driver', 'tenant', NULL);
+  PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver'], v_driver);
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
+  SELECT v_org, v_driver, r.id, v_driver FROM public.rbac_roles r
+   WHERE r.organization_id = v_org AND r.key = 'driver'
+  ON CONFLICT DO NOTHING;
   INSERT INTO public.shipments(id, organization_id, client_id, sender_id, service_type, tracking_number, status,
     box_count, promised_delivery_date, promised_window_start_at, promised_window_end_at, metadata)
   VALUES
@@ -217,6 +231,33 @@ BEGIN
     'sender user cannot read another sender shipment window in the same client');
   RETURN NEXT ok(api.ui_get_resource_v1('shipments', v_sibling) IS NULL,
     'sender user cannot read a sibling client shipment window');
+
+  -- Driver with the driver role: its own tenant only.
+  EXECUTE 'RESET ROLE';
+  PERFORM set_config('request.jwt.claim.sub', v_driver::text, TRUE);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'sub', v_driver)::text, TRUE);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT ok(public.user_has_resource_capability_v1('shipments', 'read'), 'driver fixture can read shipments');
+  v_list := api.ui_list_resource_v1('shipments', '{}'::jsonb, 50, 0, NULL);
+  RETURN NEXT is(ARRAY(SELECT (i->>'id')::uuid FROM jsonb_array_elements(v_list->'items') i ORDER BY 1),
+    ARRAY(SELECT unnest(ARRAY[v_own, v_none, v_second, v_sibling]) ORDER BY 1),
+    'driver lists only its own tenant shipments');
+  SELECT i INTO v_item FROM jsonb_array_elements(v_list->'items') i WHERE i->>'id' = v_own::text;
+  RETURN NEXT ok((v_item->>'promised_window_start_at')::timestamptz = v_start
+    AND (v_item->>'promised_window_end_at')::timestamptz = v_end,
+    'driver list returns the window for a shipment in its tenant');
+  RETURN NEXT ok(api.ui_get_resource_v1('shipments', v_foreign) IS NULL,
+    'driver cannot read a foreign tenant shipment window');
+
+  -- Driver without a role that grants shipments.read: nothing.
+  EXECUTE 'RESET ROLE';
+  PERFORM set_config('request.jwt.claim.sub', v_unassigned_driver::text, TRUE);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'sub', v_unassigned_driver)::text, TRUE);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT ok(NOT public.user_has_resource_capability_v1('shipments', 'read'),
+    'driver without the driver role has no shipments read');
+  RETURN NEXT throws_ok($denied$SELECT api.ui_list_resource_v1('shipments', '{}'::jsonb, 50, 0, NULL)$denied$,
+    '42501', NULL::text, 'driver without the driver role cannot list shipment windows');
   EXECUTE 'RESET ROLE';
 END;
 $test$;
