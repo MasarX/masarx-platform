@@ -1,8 +1,8 @@
 -- Per-role access to the FieldOps hold, lookup and sortation resolvers.
 -- Hold: loaders with hold.read see open holds on routes at their own
 -- warehouses, drivers with hold.read on their own routes.
--- Lookup: drivers with shipments.read search shipments on their own routes,
--- loaders on routes at their own warehouses.
+-- Lookup: drivers and riders search current assignments with shipments.read.
+-- Loaders search current planned routes at their own warehouses.
 -- Sortation: only the active loader role, with its own inductions and those
 -- of shipments on routes at its own warehouses.
 -- Every other role gets the empty envelope; a role the caller does not hold
@@ -11,7 +11,7 @@ BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(29);
+SELECT plan(58);
 
 CREATE FUNCTION pg_temp.act_as(p_user UUID, p_org UUID)
 RETURNS VOID
@@ -66,6 +66,7 @@ DECLARE
   org_a UUID := gen_random_uuid();
   org_b UUID := gen_random_uuid();
   client_a UUID := gen_random_uuid();
+  client_shadow UUID := gen_random_uuid();
   client_b UUID := gen_random_uuid();
   warehouse_one UUID := gen_random_uuid();
   warehouse_two UUID := gen_random_uuid();
@@ -76,15 +77,29 @@ DECLARE
   loader_two UUID := gen_random_uuid();
   loader_none UUID := gen_random_uuid();
   loader_b UUID := gen_random_uuid();
+  rider UUID := gen_random_uuid();
+  loader_split UUID := gen_random_uuid();
   dispatcher UUID := gen_random_uuid();
   route_one UUID := gen_random_uuid();
   route_two UUID := gen_random_uuid();
   route_b UUID := gen_random_uuid();
+  route_loader_assigned UUID := gen_random_uuid();
+  route_rider UUID := gen_random_uuid();
+  route_completed UUID := gen_random_uuid();
+  route_canceled UUID := gen_random_uuid();
+  ship_reassigned UUID := gen_random_uuid();
+  ship_completed UUID := gen_random_uuid();
+  ship_canceled UUID := gen_random_uuid();
+  ship_closed_stop UUID := gen_random_uuid();
   ship_one UUID := gen_random_uuid();
   ship_two UUID := gen_random_uuid();
   ship_unrouted UUID := gen_random_uuid();
   ship_b UUID := gen_random_uuid();
   box_two UUID := gen_random_uuid();
+  box_shadow UUID := gen_random_uuid();
+  hold_shadow_box UUID := gen_random_uuid();
+  hold_ambiguous UUID := gen_random_uuid();
+  hold_reassigned UUID := gen_random_uuid();
   hold_one UUID := gen_random_uuid();
   hold_two UUID := gen_random_uuid();
   hold_unrouted UUID := gen_random_uuid();
@@ -93,7 +108,11 @@ DECLARE
   warehouse_role_a UUID;
   warehouse_role_b UUID;
   driver_role UUID;
+  driver_without_screen_role UUID;
+  rider_role UUID;
+  loader_split_role UUID;
   dispatcher_role UUID;
+  supervisor_role UUID;
   v_keys TEXT[];
   v_sortation JSONB;
 BEGIN
@@ -110,6 +129,7 @@ BEGIN
     (warehouse_b, org_b, 'pgt-' || left(warehouse_b::text, 8), 'Warehouse B', 'UTC');
   INSERT INTO public.clients (id, organization_id, name, slug, status) VALUES
     (client_a, org_a, 'Fixture client A', 'pgt-rscope-' || client_a, 'active'),
+    (client_shadow, org_a, 'Fixture client shadow', 'pgt-rscope-' || client_shadow, 'active'),
     (client_b, org_b, 'Fixture client B', 'pgt-rscope-' || client_b, 'active');
 
   INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
@@ -121,6 +141,8 @@ BEGIN
     (loader_two, org_a, 'Loader Two'),
     (loader_none, org_a, 'Loader Unplaced'),
     (loader_b, org_b, 'Loader Outside'),
+    (rider, org_a, 'Rider'),
+    (loader_split, org_a, 'Loader Split'),
     (dispatcher, org_a, 'Dispatcher')
   ) actor(id, org, full_name);
 
@@ -131,8 +153,8 @@ BEGIN
   SELECT role_id INTO STRICT warehouse_role_b
   FROM public.provision_rbac_roles_from_templates_v1(org_b, ARRAY['warehouse_operator'], loader_b);
 
-  -- driver_one holds a driver role with the screens' read permissions;
-  -- driver_two holds no RBAC role.
+  -- The second driver holds the persona, with screen permissions granted
+  -- through a dispatcher assignment only.
   INSERT INTO public.rbac_roles (organization_id, key, name, metadata)
   VALUES (org_a, 'pgt_scope_driver', 'Scope fixture driver', jsonb_build_object('mobile_v2_role', 'driver'))
   RETURNING id INTO driver_role;
@@ -144,9 +166,41 @@ BEGIN
   WHERE permission.organization_id IS NULL
     AND permission.value IN ('tasks.read', 'shipments.read', 'hold.read');
 
+  INSERT INTO public.rbac_roles (organization_id, key, name, metadata)
+  VALUES (org_a, 'pgt_driver_without_screen', 'Driver without screen permissions', '{"mobile_v2_role":"driver"}')
+  RETURNING id INTO driver_without_screen_role;
+  INSERT INTO public.rbac_roles (organization_id, key, name)
+  VALUES (org_a, 'rider', 'Rider')
+  RETURNING id INTO rider_role;
+  INSERT INTO public.rbac_roles (organization_id, key, name, metadata)
+  VALUES (org_a, 'pgt_loader_split', 'Loader with split permissions', '{"mobile_v2_role":"loader"}')
+  RETURNING id INTO loader_split_role;
   INSERT INTO public.rbac_roles (organization_id, key, name)
   VALUES (org_a, 'dispatcher', 'Dispatcher')
   RETURNING id INTO dispatcher_role;
+  INSERT INTO public.rbac_roles (organization_id, key, name)
+  VALUES (org_a, 'supervisor', 'Supervisor')
+  RETURNING id INTO supervisor_role;
+
+  INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id)
+  SELECT org_a, grant_row.role_id, permission.id
+  FROM (VALUES
+    (rider_role, 'shipments.read'),
+    (rider_role, 'hold.read'),
+    (supervisor_role, 'hold.read'),
+    (supervisor_role, 'shipments.read'),
+    (supervisor_role, 'tasks.read'),
+    (dispatcher_role, 'tasks.read'),
+    (dispatcher_role, 'hold.read'),
+    (dispatcher_role, 'shipments.read'),
+    (dispatcher_role, 'route_execution_manifest.read'),
+    (loader_split_role, 'hold.read'),
+    (loader_split_role, 'shipments.read')
+  ) grant_row(role_id, permission_key)
+  JOIN public.lookup_values permission
+    ON permission.organization_id IS NULL AND permission.value = grant_row.permission_key
+  JOIN public.lookup_definitions definition
+    ON definition.id = permission.lookup_definition_id AND definition.category = 'rbac_permission';
 
   INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id) VALUES
     (org_a, loader_one, warehouse_role_a),
@@ -154,10 +208,17 @@ BEGIN
     (org_a, loader_none, warehouse_role_a),
     (org_b, loader_b, warehouse_role_b),
     (org_a, driver_one, driver_role),
-    (org_a, dispatcher, dispatcher_role);
+    (org_a, driver_two, driver_without_screen_role),
+    (org_a, driver_two, dispatcher_role),
+    (org_a, rider, rider_role),
+    (org_a, loader_split, loader_split_role),
+    (org_a, loader_split, dispatcher_role),
+    (org_a, dispatcher, dispatcher_role),
+    (org_a, dispatcher, supervisor_role);
   INSERT INTO public.branch_memberships (branch_id, user_id, role_key, effective_from, effective_to) VALUES
     (warehouse_one, loader_one, 'warehouse_operator', now(), NULL),
     (warehouse_two, loader_two, 'warehouse_operator', now(), NULL),
+    (warehouse_one, loader_split, 'dispatcher', now(), NULL),
     (warehouse_b, loader_b, 'warehouse_operator', now(), NULL);
   INSERT INTO public.mobile_v2_active_role (user_id, organization_id, role_key) VALUES
     (driver_one, org_a, 'driver'),
@@ -166,6 +227,8 @@ BEGIN
     (loader_two, org_a, 'loader'),
     (loader_none, org_a, 'loader'),
     (loader_b, org_b, 'loader'),
+    (rider, org_a, 'rider'),
+    (loader_split, org_a, 'loader'),
     (dispatcher, org_a, 'dispatcher');
 
   -- ship_one: route at warehouse one driven by driver_one; ship_two: route at
@@ -175,17 +238,37 @@ BEGIN
     (ship_one, org_a, client_a, v_prefix || 'A1', 'delivery', 'pending'),
     (ship_two, org_a, client_a, v_prefix || 'A2', 'delivery', 'pending'),
     (ship_unrouted, org_a, client_a, v_prefix || 'A3', 'delivery', 'pending'),
+    (ship_two, org_a, client_shadow, v_prefix || 'SHADOW', 'delivery', 'pending'),
+    (ship_reassigned, org_a, client_a, v_prefix || 'MOVED', 'delivery', 'pending'),
+    (ship_completed, org_a, client_a, v_prefix || 'COMPLETE', 'delivery', 'pending'),
+    (ship_canceled, org_a, client_a, v_prefix || 'CANCELED', 'delivery', 'pending'),
+    (ship_closed_stop, org_a, client_a, v_prefix || 'CLOSEDSTOP', 'delivery', 'pending'),
     (ship_b, org_b, client_b, v_prefix || 'B1', 'delivery', 'pending');
   INSERT INTO public.shipment_boxes (id, organization_id, client_id, shipment_id, box_number, barcode)
-  VALUES (box_two, org_a, client_a, ship_two, 1, v_prefix || 'A2:1');
+  VALUES
+    (box_two, org_a, client_a, ship_two, 1, v_prefix || 'A2:1'),
+    (box_shadow, org_a, client_shadow, ship_two, 2, v_prefix || 'SHADOW:2');
   INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status, planned_date) VALUES
     (route_one, org_a, warehouse_one, driver_one, 'planned', CURRENT_DATE),
     (route_two, org_a, warehouse_two, driver_two, 'planned', CURRENT_DATE),
+    (route_rider, org_a, warehouse_two, rider, 'planned', CURRENT_DATE),
+    (route_completed, org_a, warehouse_one, driver_one, 'completed', CURRENT_DATE),
+    (route_canceled, org_a, warehouse_one, driver_one, 'canceled', CURRENT_DATE),
     (route_b, org_b, warehouse_b, NULL, 'planned', CURRENT_DATE);
   INSERT INTO public.route_stops (organization_id, route_run_id, client_id, shipment_id, stop_kind, sequence_order) VALUES
     (org_a, route_one, client_a, ship_one, 'delivery', 1),
     (org_a, route_two, client_a, ship_two, 'delivery', 1),
     (org_b, route_b, client_b, ship_b, 'delivery', 1);
+
+  -- The old route still exists after a newer route takes over the shipment.
+  INSERT INTO public.route_stops (organization_id, route_run_id, client_id, shipment_id, stop_kind, sequence_order, created_at) VALUES
+    (org_a, route_one, client_a, ship_reassigned, 'delivery', 2, now() - interval '2 days'),
+    (org_a, route_rider, client_a, ship_reassigned, 'delivery', 1, now()),
+    (org_a, route_completed, client_a, ship_completed, 'delivery', 1, now()),
+    (org_a, route_canceled, client_a, ship_canceled, 'delivery', 1, now()),
+    (org_a, route_one, client_a, ship_closed_stop, 'delivery', 3, now());
+  UPDATE public.route_stops SET metadata = '{"status":"Done"}'
+  WHERE route_run_id = route_one AND shipment_id = ship_closed_stop;
 
   -- Holds: on a shipment (one), on a box (two), on an unrouted shipment, and
   -- in the other tenant.
@@ -193,7 +276,12 @@ BEGIN
     (hold_one, org_a, ship_one, loader_one, 'crushed', 'open', 'Synthetic hold one'),
     (hold_two, org_a, box_two, loader_two, 'crushed', 'open', 'Synthetic hold two'),
     (hold_unrouted, org_a, ship_unrouted, loader_none, 'crushed', 'open', 'Synthetic unrouted hold'),
+    (hold_shadow_box, org_a, box_shadow, loader_two, 'crushed', 'open', 'Synthetic shadow box hold'),
+    (hold_ambiguous, org_a, ship_two, loader_two, 'crushed', 'open', 'Synthetic ambiguous parcel hold'),
+    (hold_reassigned, org_a, ship_reassigned, loader_one, 'crushed', 'open', 'Synthetic older hold'),
     (hold_b, org_b, ship_b, loader_b, 'crushed', 'open', 'Synthetic hold B');
+
+  UPDATE public.shipment_holds SET created_at = now() - interval '3 days' WHERE id = hold_reassigned;
 
   -- Inductions: one per routed shipment, and loader_none's own induction of
   -- the unrouted shipment.
@@ -201,6 +289,8 @@ BEGIN
     (org_a, client_a, ship_one, 'B1', v_prefix || 'A1', NULL),
     (org_a, client_a, ship_two, 'B2', v_prefix || 'A2', NULL),
     (org_a, client_a, ship_unrouted, 'B3', v_prefix || 'A3', loader_none),
+    (org_a, client_shadow, ship_two, 'B4', v_prefix || 'SHADOW', NULL),
+    (org_a, client_a, ship_unrouted, 'B5', v_prefix || 'SPLIT', loader_split),
     (org_b, client_b, ship_b, 'B9', v_prefix || 'B1', NULL);
 
   EXECUTE 'SET LOCAL ROLE authenticated';
@@ -214,8 +304,8 @@ BEGIN
   RETURN NEXT is(v_keys, ARRAY['atMs', 'id', 'note', 'parcel', 'reason'],
     'hold: each row carries only the fields the Hold queue screen shows');
   PERFORM pg_temp.act_as(loader_two, org_a);
-  RETURN NEXT is(pg_temp.hold_ids('loader'), ARRAY[hold_two],
-    'hold: loader at another warehouse sees only that warehouse hold, matched by box');
+  RETURN NEXT is(pg_temp.hold_ids('loader'), (SELECT array_agg(id ORDER BY id::text) FROM unnest(ARRAY[hold_two, hold_reassigned]) id),
+    'hold: current warehouse sees its own box and the older open hold after reassignment');
   PERFORM pg_temp.act_as(loader_none, org_a);
   RETURN NEXT is(pg_temp.hold_ids('loader'), ARRAY[]::UUID[],
     'hold: loader with no warehouse sees no holds');
@@ -226,7 +316,7 @@ BEGIN
     'hold: driver cannot claim the loader role');
   PERFORM pg_temp.act_as(driver_two, org_a);
   RETURN NEXT is(pg_temp.hold_ids('driver'), ARRAY[]::UUID[],
-    'hold: driver without hold.read sees no holds, even on their own route');
+    'hold: a dispatcher permission cannot authorize the driver persona on its own route');
   PERFORM pg_temp.act_as(dispatcher, org_a);
   RETURN NEXT is(pg_temp.hold_ids('dispatcher'), ARRAY[]::UUID[],
     'hold: dispatcher gets no holds');
@@ -239,8 +329,8 @@ BEGIN
   RETURN NEXT is(pg_temp.lookup_ids('loader', v_prefix), ARRAY[ship_one],
     'lookup: loader finds only shipments on routes at their own warehouse');
   PERFORM pg_temp.act_as(loader_two, org_a);
-  RETURN NEXT is(pg_temp.lookup_ids('loader', v_prefix), ARRAY[ship_two],
-    'lookup: loader at another warehouse finds only that warehouse shipments');
+  RETURN NEXT is(pg_temp.lookup_ids('loader', v_prefix), (SELECT array_agg(id ORDER BY id::text) FROM unnest(ARRAY[ship_two, ship_reassigned]) id),
+    'lookup: current warehouse finds its shipments by full client and shipment key');
   PERFORM pg_temp.act_as(loader_none, org_a);
   RETURN NEXT is(pg_temp.lookup_ids('loader', v_prefix), ARRAY[]::UUID[],
     'lookup: loader with no warehouse finds nothing');
@@ -251,7 +341,7 @@ BEGIN
     'lookup: driver cannot claim the loader role');
   PERFORM pg_temp.act_as(driver_two, org_a);
   RETURN NEXT is(pg_temp.lookup_ids('driver', v_prefix), ARRAY[]::UUID[],
-    'lookup: driver without shipments.read finds nothing, even on their own route');
+    'lookup: a dispatcher permission cannot authorize the driver persona on its own route');
   PERFORM pg_temp.act_as(dispatcher, org_a);
   RETURN NEXT is(pg_temp.lookup_ids('dispatcher', v_prefix), ARRAY[]::UUID[],
     'lookup: dispatcher finds nothing');
@@ -288,6 +378,115 @@ BEGIN
   RETURN NEXT is(pg_temp.sortation_parcels(public.resolve_fieldops_sortation_v1('loader', '{}'::jsonb)),
     ARRAY[v_prefix || 'B1'],
     'sortation: another tenant loader sees only their own tenant inductions');
+
+  PERFORM pg_temp.act_as(dispatcher, org_a);
+  PERFORM api.auth_set_active_role_v1('supervisor');
+  RETURN NEXT ok(
+    pg_temp.hold_ids('supervisor') = ARRAY[]::UUID[]
+    AND pg_temp.lookup_ids('supervisor', v_prefix) = ARRAY[]::UUID[]
+    AND pg_temp.is_empty_sortation(public.resolve_fieldops_sortation_v1('supervisor', '{}')),
+    'hold, lookup and sortation: supervisor gets empty results even with the screen permissions');
+
+  -- Compound shipment identity, current assignments and inactive personas.
+  PERFORM pg_temp.act_as(loader_two, org_a);
+  RETURN NEXT is(pg_temp.lookup_ids('loader', v_prefix || 'SHADOW'), ARRAY[]::UUID[],
+    'lookup: a same-tenant route stop cannot authorize another client shipment with the same ID');
+  RETURN NEXT ok(NOT (pg_temp.hold_ids('loader') && ARRAY[hold_shadow_box, hold_ambiguous]),
+    'hold: another client box and an ambiguous bare shipment ID grant no access');
+  RETURN NEXT ok(NOT (v_prefix || 'SHADOW' = ANY(pg_temp.sortation_parcels(
+    public.resolve_fieldops_sortation_v1('loader', '{}')))),
+    'sortation: a same-tenant route stop cannot authorize another client induction with the same shipment ID');
+  PERFORM pg_temp.act_as(loader_one, org_a);
+  RETURN NEXT is(pg_temp.lookup_ids('loader', v_prefix || 'MOVED'), ARRAY[]::UUID[],
+    'lookup: the former warehouse cannot find a reassigned shipment');
+  RETURN NEXT ok(NOT hold_reassigned = ANY(pg_temp.hold_ids('loader')),
+    'hold: the former warehouse no longer owns the open hold after reassignment');
+  PERFORM pg_temp.act_as(driver_one, org_a);
+  RETURN NEXT is(pg_temp.lookup_ids('driver', v_prefix || 'MOVED'), ARRAY[]::UUID[],
+    'lookup: the former driver cannot find a shipment after reassignment');
+  RETURN NEXT is(pg_temp.lookup_ids('driver', v_prefix || 'COMPLETE'), ARRAY[]::UUID[],
+    'lookup: a completed route does not authorize recipient lookup');
+  RETURN NEXT is(pg_temp.lookup_ids('driver', v_prefix || 'CANCELED'), ARRAY[]::UUID[],
+    'lookup: a canceled route does not authorize recipient lookup');
+  RETURN NEXT is(pg_temp.lookup_ids('driver', v_prefix || 'CLOSEDSTOP'), ARRAY[]::UUID[],
+    'lookup: a completed stop on an active route does not authorize recipient lookup');
+  PERFORM pg_temp.act_as(rider, org_a);
+  RETURN NEXT is(pg_temp.lookup_ids('rider', v_prefix), ARRAY[ship_reassigned],
+    'lookup: the assigned rider sees only the current shipment');
+  RETURN NEXT is(pg_temp.hold_ids('rider'), ARRAY[]::UUID[],
+    'hold: the rider persona has no Hold queue');
+  RETURN NEXT ok(pg_temp.is_empty_sortation(public.resolve_fieldops_sortation_v1('rider', '{}')),
+    'sortation: the rider persona has no Sortation access');
+  RETURN NEXT throws_ok('SELECT pg_temp.hold_ids(''driver'')', '42501', NULL,
+    'hold: a rider cannot borrow the driver persona');
+
+  PERFORM pg_temp.act_as(loader_split, org_a);
+  RETURN NEXT is(pg_temp.hold_ids('loader'), ARRAY[]::UUID[],
+    'hold: a loader cannot borrow tasks or warehouse permissions from a dispatcher role');
+  RETURN NEXT is(pg_temp.lookup_ids('loader', v_prefix), ARRAY[]::UUID[],
+    'lookup: a loader cannot borrow tasks or warehouse permissions from a dispatcher role');
+  RETURN NEXT ok(pg_temp.is_empty_sortation(public.resolve_fieldops_sortation_v1('loader', '{}')),
+    'sortation: a loader cannot borrow tasks.read to see even their own induction');
+
+  EXECUTE 'SET LOCAL ROLE postgres';
+  INSERT INTO public.route_runs (id, organization_id, driver_user_id, status, planned_date)
+  VALUES (route_loader_assigned, org_a, loader_none, 'planned', CURRENT_DATE);
+  INSERT INTO public.route_stops (organization_id, route_run_id, client_id, shipment_id, stop_kind, sequence_order)
+  VALUES (org_a, route_loader_assigned, client_a, ship_unrouted, 'delivery', 1);
+  INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id)
+  SELECT org_a, loader_split_role, permission.id
+  FROM public.lookup_values permission
+  JOIN public.lookup_definitions definition
+    ON definition.id = permission.lookup_definition_id AND definition.category = 'rbac_permission'
+  WHERE permission.organization_id IS NULL AND permission.value = 'tasks.read';
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  VALUES (org_a, driver_one, warehouse_role_a);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+
+  PERFORM pg_temp.act_as(loader_none, org_a);
+  RETURN NEXT throws_ok(format('SELECT pg_temp.lookup_ids(%L, %L)', 'driver', v_prefix), '42501', NULL,
+    'lookup: a loader with shipments.read and a route assignment cannot claim driver');
+  RETURN NEXT throws_ok('SELECT pg_temp.hold_ids(''driver'')', '42501', NULL,
+    'hold: a loader with hold.read and a route assignment cannot claim driver');
+  PERFORM pg_temp.act_as(loader_split, org_a);
+  RETURN NEXT is(pg_temp.hold_ids('loader'), ARRAY[]::UUID[],
+    'hold: an authorized loader cannot borrow another role warehouse membership');
+  RETURN NEXT is(pg_temp.lookup_ids('loader', v_prefix), ARRAY[]::UUID[],
+    'lookup: an authorized loader cannot borrow another role warehouse membership');
+  RETURN NEXT is(pg_temp.sortation_parcels(public.resolve_fieldops_sortation_v1('loader', '{}')),
+    ARRAY[v_prefix || 'SPLIT'],
+    'sortation: tasks.read permits the caller induction, without borrowing another role warehouse membership');
+
+  PERFORM pg_temp.act_as(driver_one, org_a);
+  PERFORM api.auth_set_active_role_v1('loader');
+  RETURN NEXT throws_ok(format('SELECT pg_temp.lookup_ids(%L, %L)', 'driver', v_prefix), '42501', NULL,
+    'lookup: a held driver persona stops authorizing reads after switching to loader');
+  RETURN NEXT throws_ok('SELECT pg_temp.hold_ids(''driver'')', '42501', NULL,
+    'hold: a held driver persona stops authorizing reads after switching to loader');
+  PERFORM api.auth_set_active_role_v1('driver');
+  RETURN NEXT throws_ok('SELECT public.resolve_fieldops_sortation_v1(''loader'', ''{}'')', '42501', NULL,
+    'sortation: a held loader persona stops authorizing reads after switching to driver');
+  RETURN NEXT is(pg_temp.lookup_ids('driver', v_prefix), ARRAY[ship_one],
+    'lookup: switching back to driver restores the current assignment');
+
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.rbac_user_role_assignments SET revoked_at = now()
+  WHERE user_id = driver_one AND role_id = driver_role;
+  INSERT INTO public.route_run_assignments (organization_id, route_run_id, assignment_mode, assignment_status, driver_user_id)
+  VALUES (org_a, route_rider, 'internal_driver', 'refused', rider);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM pg_temp.act_as(rider, org_a);
+  RETURN NEXT is(pg_temp.lookup_ids('rider', v_prefix), ARRAY[]::UUID[],
+    'lookup: a refused route does not authorize the rider even while the route retains their ID');
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.rbac_roles SET is_active = FALSE WHERE id = rider_role;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM pg_temp.act_as(driver_one, org_a);
+  RETURN NEXT throws_ok(format('SELECT pg_temp.lookup_ids(%L, %L)', 'driver', v_prefix), '42501', NULL,
+    'lookup: a revoked driver assignment cannot use its saved selection');
+  PERFORM pg_temp.act_as(rider, org_a);
+  RETURN NEXT throws_ok(format('SELECT pg_temp.lookup_ids(%L, %L)', 'rider', v_prefix), '42501', NULL,
+    'lookup: an inactive rider persona cannot use its saved selection');
 
   -- Anonymous callers are refused.
   PERFORM set_config('request.jwt.claim.role', 'anon', true);
