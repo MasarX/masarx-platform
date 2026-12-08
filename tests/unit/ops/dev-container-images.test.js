@@ -698,14 +698,14 @@ test('migration children report a bounded, redacted output tail on failure', asy
     console.error('connect postgresql://supabase_admin:' + process.env.PGPASSWORD + '@db:5432/postgres failed');
     console.error('startup ' + process.env.GOTRUE_JWT_SECRET);
     console.error('ERROR: deadlock detected (SQLSTATE 40P01)');
-    process.exit(1);`;
+    process.exitCode = 1;`;
   const failure = await run(process.execPath, ['-e', script], { env }).catch(error => error);
   expect(failure.message).toBe(`${process.execPath} failed (1)`);
   expect(failure.outputTail).toContain('ERROR: deadlock detected (SQLSTATE 40P01)');
   expect(failure.outputTail).toContain('applying 199');
   expect(failure.outputTail).not.toContain('applying 150');
   expect(failure.outputTail.split('\n').length).toBeLessThanOrEqual(40);
-  const stdout = await run(process.execPath, ['-e', "console.log('ready ' + process.env.PGPASSWORD); process.exit(3)"], { env })
+  const stdout = await run(process.execPath, ['-e', "console.log('ready ' + process.env.PGPASSWORD); process.exitCode = 3"], { env })
     .catch(error => error);
   expect(stdout.outputTail).toMatch(/^ready \[REDACTED/);
   for (const value of Object.values(env)) {
