@@ -321,6 +321,7 @@ export async function WorkflowRunPage({
             </div>
             <ResourceDetail
               data={detail}
+              timeZone={timeZone}
               emptyMessage={t("observability.workflowRun.notFound")}
               testIdPrefix={resolvedTestIdPrefix || undefined}
             />

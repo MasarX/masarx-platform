@@ -23,7 +23,7 @@ import { ContextNotice } from "./context-notice";
 import { resolveDisplayIdentifier } from "./display-identifiers";
 import { EmptyState } from "./empty-state";
 import { focusRingClasses } from "./form-classes";
-import { createUiTranslator, resolveRowDisplayText } from "./i18n";
+import { createUiTranslator, resolveRowDisplayText, resolveUiTimeZone } from "./i18n";
 import { Input } from "./input";
 import { LoadingState } from "./loading-state";
 import { PageHeader } from "./page-header";
@@ -759,6 +759,7 @@ export async function PortalShipmentListPage({
             <ResourceDetail
               appBasePath={appBasePath}
               locale={locale}
+              timeZone={resolveUiTimeZone(me)}
               title={detailTitle}
               data={detail}
               emptyMessage={detailError ?? tResourcePage("detail.notFound")}
@@ -778,7 +779,7 @@ export async function PortalShipmentListPage({
                 locale: me?.locale ?? locale,
                 timeline,
                 timelineError,
-                timeZone: me?.timezone ?? null,
+                timeZone: resolveUiTimeZone(me),
                 testIdPrefix,
               })}
               {renderShipmentPodAssetSection({
@@ -786,7 +787,7 @@ export async function PortalShipmentListPage({
                 assets: podAssets,
                 assetsError: podAssetsError,
                 locale: me?.locale ?? locale,
-                timeZone: me?.timezone ?? null,
+                timeZone: resolveUiTimeZone(me),
                 testIdPrefix,
               })}
             </div>
