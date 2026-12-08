@@ -6,7 +6,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { I18nProvider, resolveIntlLocale, useI18n } from '../i18n';
+import { I18nProvider, useI18n } from '../i18n';
 import { formatPayloadCount } from '../payload-count';
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -33,13 +33,12 @@ describe('formatPayloadCount', () => {
 
   it('reads every Arabic plural category for items and details', () => {
     const tCount = tCountFor('ar');
-    const num = (n: number) => new Intl.NumberFormat(resolveIntlLocale('ar')).format(n);
     const counts = [0, 1, 2, 3, 11, 100];
     expect(counts.map((n) => formatPayloadCount(list(n), tCount))).toEqual([
-      `${num(0)} عناصر`, 'عنصر واحد', 'عنصران', `${num(3)} عناصر`, `${num(11)} عنصرًا`, `${num(100)} عنصر`,
+      '0 عناصر', 'عنصر واحد', 'عنصران', '3 عناصر', '11 عنصرًا', '100 عنصر',
     ]);
     expect(counts.map((n) => formatPayloadCount(record(n), tCount))).toEqual([
-      `${num(0)} تفاصيل`, 'تفصيل واحد', 'تفصيلان', `${num(3)} تفاصيل`, `${num(11)} تفصيلًا`, `${num(100)} تفصيل`,
+      '0 تفاصيل', 'تفصيل واحد', 'تفصيلان', '3 تفاصيل', '11 تفصيلًا', '100 تفصيل',
     ]);
   });
 });
