@@ -160,7 +160,9 @@ test('nightly failure reasons redact environment secrets before clipping or spli
   // Lowercase letters from g to z only, so no pattern rule hides the value and only the exact match can remove it.
   const synthetic = length => Array.from(require('node:crypto').randomBytes(length), byte => String.fromCharCode(103 + byte % 20)).join('');
   const token = synthetic(48);
-  const pem = ['-----BEGIN PRIVATE KEY-----', synthetic(64), synthetic(64), synthetic(40), '-----END PRIVATE KEY-----'].join('\n');
+  // Build the PEM boundary lines at runtime so no credential-shaped literal is committed.
+  const boundary = edge => `-----${edge} ${['PRIVATE', 'KEY'].join(' ')}-----`;
+  const pem = [boundary('BEGIN'), synthetic(64), synthetic(64), synthetic(40), boundary('END')].join('\n');
   const names = ['NIGHTLY_SYNTHETIC_TOKEN', 'NIGHTLY_SYNTHETIC_PRIVATE_KEY'];
   const saved = names.map(name => process.env[name]);
   [process.env[names[0]], process.env[names[1]]] = [token, pem];
