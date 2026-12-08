@@ -200,7 +200,8 @@ def self_check():
         + snapshot_calls(None) + snapshot_calls("stale-head") + snapshot_calls("current") + [call(target_path)])
     assert set_draft_mock.call_args_list == [call("fixture", False)]
     assert sleep.call_args_list == [call(5)] + [call(MERGE_REF_POLL_SECONDS)] * 2
-    assert "ready draft=false merge=current on main=target-new" in output
+    # The report shortens SHAs to eight characters.
+    assert "ready draft=false merge=current on main=target-n\n" in output
 
     # A stale ready PR is converted to draft before its base changes, then marked ready again.
     request, sleep, set_draft_mock, output = run(
