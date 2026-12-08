@@ -11,6 +11,8 @@ const tsPaths =
     tsconfig.compilerOptions.paths) ||
   {};
 
+const testTimeouts = require('../ci/test-runner-timeouts.json');
+
 module.exports = {
   rootDir: path.join(__dirname, "..", ".."),
   ...(JEST_CACHE_DIRECTORY ? { cacheDirectory: JEST_CACHE_DIRECTORY } : {}),
@@ -20,7 +22,7 @@ module.exports = {
   ...(process.env.UI_JEST_PROGRESS === "1"
     ? { runner: "<rootDir>/config/tooling/jest.ui-progress-runner.cjs" }
     : {}),
-  testTimeout: 15000,
+  testTimeout: testTimeouts.componentMs,
   testMatch: ["**/tests/ui/**/*.test.ts?(x)"],
   testPathIgnorePatterns: WORKTREE_TEMP_IGNORE_PATTERNS,
   modulePathIgnorePatterns: WORKTREE_TEMP_IGNORE_PATTERNS,

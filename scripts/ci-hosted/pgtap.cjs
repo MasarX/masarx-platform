@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { loadExceptions, assessFile } = require('./pgtap-exceptions.cjs');
 const { sanitize } = require('./diagnostics.cjs');
+const { integrationMs } = require('../../config/ci/test-runner-timeouts.json');
 const { seconds, hostedSerialShardLoadFactor } = require('./pgtap-timings.json');
 
 const PGTAP_TIMEOUT = 18 * 60000;
@@ -49,7 +50,8 @@ function shardFiles(files, value, { hosted = false } = {}) {
 function shardEnvironment(env, contract, project, dbPort, selected) {
   return { ...env, ...contract, ENV_FILE: os.devNull, ENV_FILE_OVERRIDE: '0', ENV_FILE_APPEND: '0',
     WORKSPACE_NAME: project, DB_LOCAL_PROJECT_ID: project, DB_LOCAL_DB_PORT: String(dbPort),
-    PGTAP_ONLY_FILES: selected.join(','), PGTAP_TEST_FILES: '' };
+    PGTAP_ONLY_FILES: selected.join(','), PGTAP_TEST_FILES: '',
+    PGTAP_STATEMENT_TIMEOUT_MS: String(integrationMs) };
 }
 
 function shardResults(selected, files) {

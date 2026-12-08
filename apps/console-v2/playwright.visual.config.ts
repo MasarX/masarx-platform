@@ -15,6 +15,7 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
   testDir: './tests/visual',
   timeout: 30_000,
+  retries: 0,
   expect: {
     // 2% pixel-ratio tolerance — generous enough to absorb sub-pixel font rendering
     // differences between Linux and Windows Chromium without masking real regressions.

@@ -1,6 +1,8 @@
 const path = require('path');
 const { WORKTREE_UNIT_JEST_ROOTS, WORKTREE_TEMP_IGNORE_PATTERNS, JEST_CACHE_DIRECTORY, JEST_SCRIPT_WORKERS } = require('./jest.shared');
 
+const testTimeouts = require('../ci/test-runner-timeouts.json');
+
 module.exports = {
   rootDir: path.join(__dirname, '..', '..'),
   ...(JEST_CACHE_DIRECTORY ? { cacheDirectory: JEST_CACHE_DIRECTORY } : {}),
@@ -28,7 +30,7 @@ module.exports = {
   },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json'],
   verbose: false,
-  testTimeout: 10000,
+  testTimeout: testTimeouts.unitMs,
   reporters: ['default', '<rootDir>/config/tooling/jest.qa.reporter.js'],
   collectCoverageFrom: [
     'scripts/**/*.js',

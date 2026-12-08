@@ -23,6 +23,7 @@ const projects = Object.entries(anonymousSpecs).map(([name, spec]) => {
 
 export default defineConfig({
   ...base,
+  retries: 0,
   webServer: undefined,
   outputDir: join(process.env.RUNNER_TEMP, "dev-e2e-test-results"),
   reporter: [["./scripts/ci-hosted/dev-e2e-reporter.cjs", {

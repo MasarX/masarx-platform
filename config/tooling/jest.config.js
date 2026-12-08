@@ -1,6 +1,8 @@
 const path = require('path');
 const { WORKTREE_JEST_ROOTS, WORKTREE_TEMP_IGNORE_PATTERNS, JEST_CACHE_DIRECTORY } = require('./jest.shared');
 
+const testTimeouts = require('../ci/test-runner-timeouts.json');
+
 module.exports = {
   rootDir: path.join(__dirname, '..', '..'),
   ...(JEST_CACHE_DIRECTORY ? { cacheDirectory: JEST_CACHE_DIRECTORY } : {}),
@@ -11,7 +13,7 @@ module.exports = {
   modulePathIgnorePatterns: WORKTREE_TEMP_IGNORE_PATTERNS,
   watchPathIgnorePatterns: WORKTREE_TEMP_IGNORE_PATTERNS,
   verbose: true,
-  testTimeout: 90000, // allow external API calls
+  testTimeout: testTimeouts.integrationMs,
   setupFilesAfterEnv: ['<rootDir>/config/tooling/jest.bootstrap.js'],
   reporters: ['default', '<rootDir>/config/tooling/jest.qa.reporter.js'],
   collectCoverageFrom: [

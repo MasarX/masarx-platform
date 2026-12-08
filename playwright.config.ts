@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import testTimeouts from "./config/ci/test-runner-timeouts.json";
 import { isTruthy, loadE2EEnv } from "./tests/e2e/utils/env";
 import { resolveVercelBypassHeaders } from "./tests/e2e/utils/vercel-bypass";
 import { mergeAllowedDevOrigins } from "./apps/shared/next-dev-origins";
@@ -29,7 +30,7 @@ const webServerTimeoutMs =
 const testTimeoutRaw = Number.parseInt(process.env.E2E_TEST_TIMEOUT_MS ?? "", 10);
 const testTimeoutMs =
   Number.isFinite(testTimeoutRaw) && testTimeoutRaw > 0
-    ? testTimeoutRaw
+    ? Math.min(testTimeoutRaw, testTimeouts.browserMs)
     : 60_000;
 const expectTimeoutRaw = Number.parseInt(process.env.E2E_EXPECT_TIMEOUT_MS ?? "", 10);
 const expectTimeoutMs =

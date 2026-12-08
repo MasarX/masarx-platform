@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import testTimeouts from "./config/ci/test-runner-timeouts.json";
 import path from "node:path";
 import { readDisposableInviteCallback } from "./apps/shared/tenant-user-invite-origin";
 import { requireLoopbackTestUrl } from "./tests/e2e/utils/tenant-user-invite-mail";
@@ -18,7 +19,7 @@ export default defineConfig({
   forbidOnly: true,
   retries: 0,
   workers: 1,
-  timeout: 120_000,
+  timeout: testTimeouts.browserMs,
   reporter: "list",
   use: {
     baseURL: consoleOrigin.origin,

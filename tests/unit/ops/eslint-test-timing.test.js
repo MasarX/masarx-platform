@@ -5,6 +5,8 @@ const WAIT = 'Wait for observable state';
 const TIMER = 'Await the operation or observable state';
 const COUNT = 'Use a retrying assertion';
 const REASON = 'Give a specific reason';
+const JEST_RETRY = 'Jest tests run once';
+const PLAYWRIGHT_RETRY = 'Playwright tests run once';
 const fakeSocketTimer = [
   'jest.useFakeTimers();',
   'try {',
@@ -61,6 +63,9 @@ const probes = [
     'expect(count).toBeGreaterThan(0);',
   ].join('\n'), null],
   ['tests/unit/probe.test.js', 'jest.setTimeout(1000); await jest.advanceTimersByTimeAsync(50);', null],
+  ['tests/unit/probe.test.js', 'jest["retryTimes"](2);', JEST_RETRY],
+  ['tests/e2e/probe.spec.ts', 'test.describe.configure({ retries: 1 });', PLAYWRIGHT_RETRY],
+  ['tests/e2e/probe.spec.ts', 'test.describe.configure({ retries: 0, mode: "parallel" });', null],
 ];
 
 test('test timing lint rejects fixed waits and one-shot counts and accepts retrying checks', () => {

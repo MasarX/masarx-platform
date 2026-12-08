@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { cli, issueForDay, publish, safeLabel, screenIssue } = require('../../../scripts/ci/nightly-report.cjs');
-const { configuredExclusions, failedTests, readSuiteReport, validResult, writeResult } = require('../../../scripts/ci/nightly-result.cjs');
+const { browserTimings, configuredExclusions, failedTests, readSuiteReport, validResult, writeResult } = require('../../../scripts/ci/nightly-result.cjs');
 const { checkInventory, coverageGaps } = require('../../../scripts/ci/nightly-coverage.cjs');
 const { assertPublishedPorts, assertFreshMain, stackEnvironment } = require('../../../scripts/ci/nightly-local.cjs');
 
@@ -136,6 +136,17 @@ test('nightly browser skips are counted from the Playwright report and fail clos
     { file: 'one.spec.ts', specs: [{ title: 'one', tests: [{ status: 'skipped' }] }] },
   ] }));
   expect(readSuiteReport(file, [{ files: ['one.spec.ts'] }])).toMatchObject({ skipped: 2, unexplained: 1 });
+});
+
+test('nightly browser timing evidence only keeps repo-relative source coordinates and first attempt durations', () => {
+  const spec = {
+    id: 'abcd-ab12', title: 'example', line: 3,
+    tests: [{ results: [{ duration: 65000, attachments: [{ path: '/private/file' }] }, { duration: 10 }] }],
+  };
+  expect(browserTimings({
+    config: { rootDir: path.resolve('tests/e2e') },
+    suites: [{ file: 'one.spec.ts', specs: [spec, { ...spec, file: '../../../outside.spec.ts' }] }],
+  })).toEqual([{ file: 'tests/e2e/one.spec.ts', line: 3, id: 'abcd-ab12', durationMs: 65000 }]);
 });
 
 test('nightly accepts only explicit IPv4 loopback bindings and the fresh public main checkout', () => {

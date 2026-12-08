@@ -386,6 +386,7 @@ jobs:
           python3 -B -E -s scripts/ops/ci/hosted_runner_admission_tests.py
           python3 -B -E -s tooling/delivery/refresh_pr_ci.py --self-check
           node scripts/ci-hosted/shard-selfcheck.cjs
+          node --test scripts/ci-hosted/test-runner-policy.test.cjs
           node scripts/ci-hosted/database-selfcheck.cjs
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js
           node --test scripts/ci-hosted/integration.test.cjs scripts/ci-hosted/chromium-dependencies.test.cjs
