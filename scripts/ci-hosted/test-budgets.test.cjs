@@ -40,3 +40,16 @@ test('rejects malformed dates, duplicate identities, and edited measurements', (
   assert.throws(() => validateBudgets(JSON.stringify([row, row]), null, today), /Duplicate budget/);
   assert.throws(() => validateBudgets(JSON.stringify([{ ...row, cap_s: 0.6 }]), baseline, today), /measurements changed/);
 });
+
+test('keeps observed duration separate from configured timeout exceptions', () => {
+  const runtime = { ...row, scope: 'case' };
+  const configured = {
+    test: row.test, kind: row.kind, metric: 'timeout', configured_s: 15, cap_s: 10, expires: row.expires,
+  };
+  const before = JSON.stringify([runtime, configured]);
+  assert.equal(validateBudgets(before, null, today), 2);
+  const dynamic = { ...configured, configured_s: undefined, expression: 'deadlineFromConfig' };
+  assert.equal(validateBudgets(JSON.stringify([dynamic]), null, today), 1);
+  assert.throws(() => validateBudgets(JSON.stringify([dynamic]), before, today), /measurements changed/);
+  assert.throws(() => validateBudgets(JSON.stringify([{ ...configured, measured_s: 20 }]), null, today), /Invalid timeout/);
+});

@@ -5,6 +5,7 @@ const { git, targetBase } = require('./target-policy.cjs');
 
 const budgetFile = '.github/test-budgets.json';
 const kinds = new Set(['unit', 'component', 'integration', 'pgtap', 'browser']);
+const timingScopes = new Set(['case', 'suite', 'file']);
 const maxSeedDays = 30;
 const dayMs = 86_400_000;
 
@@ -14,16 +15,23 @@ function readEntries(source) {
 
   const entries = new Map();
   for (const [index, row] of rows.entries()) {
-    const { test, kind, measured_s, cap_s, expires } = row ?? {};
+    const { test, kind, metric = 'runtime', scope, measured_s, configured_s, expression, cap_s, expires } = row ?? {};
     const date = Date.parse(expires);
     if (typeof test !== 'string' || test.trim() !== test || !test ||
         !kinds.has(kind) || !Number.isFinite(cap_s) || cap_s <= 0 ||
-        !Number.isFinite(measured_s) || measured_s <= cap_s ||
         typeof expires !== 'string' || !Number.isFinite(date) ||
         new Date(date).toISOString().slice(0, 10) !== expires) {
       throw new Error(`Invalid budget at entry ${index + 1}`);
     }
-    const key = JSON.stringify([kind, test]);
+    const runtime = metric === 'runtime' && Number.isFinite(measured_s) && measured_s > cap_s &&
+      (scope === undefined || timingScopes.has(scope)) && configured_s === undefined && expression === undefined;
+    const timeout = metric === 'timeout' && measured_s === undefined && scope === undefined &&
+      (expression === undefined
+        ? Number.isFinite(configured_s) && configured_s > cap_s
+        : configured_s === undefined && typeof expression === 'string' && expression.trim().length > 0);
+    if (!runtime && !timeout) throw new Error(`Invalid ${metric} budget at entry ${index + 1}`);
+
+    const key = JSON.stringify([kind, metric, test]);
     if (entries.has(key)) throw new Error(`Duplicate budget for ${kind}: ${test}`);
     entries.set(key, row);
   }
@@ -36,8 +44,9 @@ function validateBudgets(candidateSource, baseSource, today) {
   const latestSeedExpiry = new Date(Date.parse(today) + maxSeedDays * dayMs)
     .toISOString().slice(0, 10);
 
-  for (const [key, { test, kind, measured_s, cap_s, expires }] of current) {
-    const name = `${kind}: ${test}`;
+  for (const [key, entry] of current) {
+    const { test, kind, metric = 'runtime', expires } = entry;
+    const name = `${kind} ${metric}: ${test}`;
     if (expires < today) throw new Error(`Expired budget (${expires}) for ${name}`);
 
     if (base === null) {
@@ -47,7 +56,9 @@ function validateBudgets(candidateSource, baseSource, today) {
 
     const previous = base.get(key);
     if (!previous) throw new Error(`Added budget for ${name}`);
-    if (measured_s !== previous.measured_s || cap_s !== previous.cap_s || expires > previous.expires) {
+    const measurementChanged = ['scope', 'measured_s', 'configured_s', 'expression', 'cap_s']
+      .some(field => entry[field] !== previous[field]);
+    if (measurementChanged || expires > previous.expires) {
       throw new Error(`Budget measurements changed or expiry extended for ${name}`);
     }
   }
