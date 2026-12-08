@@ -109,10 +109,10 @@ async function readOneMatch(ui: UiServerClient, identifier: string) {
       2
     );
     const items = Array.isArray(list?.items) ? list.items : [];
-    if (items.length !== 1 || list.total_is_estimate || (typeof list.total === "number" && list.total !== 1)) {
+    const [row] = items;
+    if (!row || items.length !== 1 || list.total_is_estimate || (typeof list.total === "number" && list.total !== 1)) {
       return null;
     }
-    const row = items[0];
     const rawId = row[resource.id_column ?? "id"];
     const shipmentId = typeof rawId === "string" || typeof rawId === "number" ? String(rawId).trim() : "";
     return shipmentId ? { row, shipmentId, me } : null;
