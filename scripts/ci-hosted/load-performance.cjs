@@ -12,10 +12,15 @@ const { profile, scenarios, toolchain } = require('../../config/ci/load-performa
 
 // GOPATH/pkg holds the module cache (pkg/mod) and the checksum database state (pkg/sumdb).
 const goPackages = env => path.join(env.HOME, 'go', 'pkg');
+// Cache the module archives and checksum lookups only: Go extracts each module from its archive without a
+// network fetch, so caching the extracted trees as well would roughly double the entry (#2147).
+const moduleCachePaths = env => [
+  path.join(goPackages(env), 'mod', 'cache', 'download'), path.join(goPackages(env), 'sumdb'),
+];
 const spec = row => row.module + '@' + row.version;
-function goRunner(env, goProxy = toolchain.goProxy) {
+function goRunner(env) {
   const goEnv = { PATH: env.PATH, HOME: env.HOME, GOPATH: path.join(env.HOME, 'go'), GOTOOLCHAIN: 'local',
-    GOWORK: 'off', GOPROXY: goProxy, GOSUMDB: toolchain.checksumDatabase, CGO_ENABLED: '0' };
+    GOWORK: 'off', GOPROXY: toolchain.goProxy, GOSUMDB: toolchain.checksumDatabase, CGO_ENABLED: '0' };
   return (args, timeout) => run('go', args, { env: goEnv, timeout, quiet: true, printQuietFailure: false });
 }
 
@@ -41,7 +46,8 @@ async function verifyModuleCache(env, { go = goRunner(env), build = buildK6, log
     // Build once so the saved cache holds every module and checksum lookup that the k6 build needs.
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'k6-warm-'));
     try { await build(directory, env); } finally { fs.rmSync(directory, { recursive: true, force: true }); }
-    log('k6 Go module cache unpacked size: ' + (await run('du', ['-sh', goPackages(env)], { timeout: 30_000, quiet: true })).trim());
+    const usage = await run('du', ['-cb', ...moduleCachePaths(env)], { timeout: 30_000, quiet: true });
+    log('k6 Go module cache size: ' + usage.trim().split('\n').at(-1).split('\t')[0] + ' bytes');
     return 'warmed';
   }
   if (!hit) return 'miss';
@@ -240,7 +246,8 @@ async function runPerformance(env) {
 
 const modes = {
   // Writes the composite action's cache key and path.
-  'cache-key': async env => fs.appendFileSync(env.GITHUB_OUTPUT, 'key=' + moduleCacheKey() + '\npath=' + goPackages(env) + '\n'),
+  'cache-key': async env => fs.appendFileSync(env.GITHUB_OUTPUT,
+    'key=' + moduleCacheKey() + '\npath<<K6_GO_PATHS\n' + moduleCachePaths(env).join('\n') + '\nK6_GO_PATHS\n'),
   'cache-verify': async env => console.log('k6 Go module cache: ' + await verifyModuleCache(env)),
 };
 
@@ -253,4 +260,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { compare, moduleCacheKey, performanceDatabaseUrl, runPerformance, verifyModuleCache };
+module.exports = { compare, moduleCacheKey, moduleCachePaths, performanceDatabaseUrl, runPerformance, verifyModuleCache };

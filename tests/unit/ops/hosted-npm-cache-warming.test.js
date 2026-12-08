@@ -65,6 +65,9 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
         '.github/workflows/fieldops-android-ci.yml',
         '.github/workflows/fieldops-android-detox.yml',
         '.github/actions/fieldops-gradle-cache/action.yml',
+        'config/ci/load-performance.json',
+        'scripts/ci-hosted/load-performance.cjs',
+        '.github/actions/k6-go-modules/action.yml',
         warmFile,
       ],
     },
@@ -348,6 +351,14 @@ test('keys the k6 module cache on the reviewed pins and falls back to live downl
 
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'k6-modules-'));
   try {
+    // The cache holds only the module archives and checksum lookups, not the extracted module trees.
+    const output = path.join(home, 'github-output');
+    execFileSync(process.execPath, [path.join(root, 'scripts/ci-hosted/load-performance.cjs'), 'cache-key'], {
+      env: { PATH: process.env.PATH, HOME: home, GITHUB_OUTPUT: output },
+    });
+    expect(fs.readFileSync(output, 'utf8')).toBe('key=' + moduleCacheKey() + '\npath<<K6_GO_PATHS\n'
+      + path.join(home, 'go/pkg/mod/cache/download') + '\n' + path.join(home, 'go/pkg/sumdb') + '\nK6_GO_PATHS\n');
+
     const rows = [toolchain.builder, ...toolchain.modules];
     const download = sum => async args => {
       if (args[0] !== 'mod') return '';

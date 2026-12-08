@@ -4,8 +4,6 @@ name: CodeQL
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
-  merge_group:
-    types: [checks_requested]
   push:
     branches: [main]
   schedule:
@@ -51,38 +49,8 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: none
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.3 (Node24)
-        id: analyze
         with:
           category: /language:${{ matrix.language }}
-          # A merge group uploads in the next step, which can tell a deleted queue ref from a failed upload (#2149).
-          upload: ${{ github.event_name == 'merge_group' && 'never' || 'always' }}
-      - name: Upload merge-group results
-        id: queue-upload
-        if: github.event_name == 'merge_group'
-        continue-on-error: true
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.3 (Node24)
-        with:
-          sarif_file: ${{ steps.analyze.outputs.sarif-output }}
-          category: /language:${{ matrix.language }}
-      - name: Fail the upload unless GitHub deleted the queue ref
-        if: ${{ !cancelled() && steps.queue-upload.outcome == 'failure' }}
-        timeout-minutes: 1
-        env:
-          GH_TOKEN: ${{ github.token }}
-          QUEUE_REF: ${{ github.ref }}
-        run: |
-          # GitHub deletes a gh-readonly-queue ref when its group merges or is invalidated. Code scanning then
-          # rejects the upload, and nothing can read results for that ref. A live ref keeps the failure.
-          [[ "$QUEUE_REF" =~ ^refs/heads/gh-readonly-queue/[A-Za-z0-9._/-]+$ ]] || { echo "::error::Unexpected merge-group ref."; exit 1; }
-          status=$(printf 'Authorization: Bearer %s\n' "$GH_TOKEN" |
-            curl --silent --output /dev/null --write-out '%{http_code}' --max-time 20 --header @- \
-              --header 'Accept: application/vnd.github+json' \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/git/ref/${QUEUE_REF#refs/}") || status=000
-          case "$status" in
-            404) echo "::notice::$QUEUE_REF was deleted before its results were uploaded; the group no longer exists." ;;
-            200) echo "::error::The CodeQL upload failed while $QUEUE_REF still exists."; exit 1 ;;
-            *) echo "::error::Could not read $QUEUE_REF (HTTP $status), so the failed upload stands."; exit 1 ;;
-          esac
 
   cache-maintenance:
     name: Cap Actions cache usage
@@ -118,10 +86,20 @@ jobs:
               "node", "-p",
               "JSON.stringify(require('./scripts/ci-hosted/backend.cjs').hostedImageCacheInventory())",
           ]))
-          active_image_keys = set(image_inventory["keys"])
+          # FieldOps Detox keys each Android SDK archive on the SHA-1 pinned in its workflow env.
+          sdk_prefix = "fieldops-sdk-v1-"
+          with open(".github/workflows/fieldops-android-detox.yml", encoding="utf-8") as detox:
+              sdk_pins = set(re.findall(r"^  [A-Z_]+_SHA1: ([0-9a-f]{40})$", detox.read(), re.M))
+          # Main caches for these pins are protected only while current main references them.
+          pinned_prefixes = (image_inventory["prefix"], sdk_prefix)
+          active_pinned_keys = set(image_inventory["keys"]) | {
+              f"{sdk_prefix}Linux-X64-{pin}" for pin in sdk_pins
+          }
+          # Warmed main caches whose newest entry is protected; older versions stay prunable.
+          main_families = ("label-renderer-runtime-", "playwright-", "chromium-debs-v1-", "deno-")
 
-          def is_main_image_cache(cache):
-              return cache["ref"] == "refs/heads/main" and cache["key"].startswith(image_inventory["prefix"])
+          def is_main_pinned_cache(cache):
+              return cache["ref"] == "refs/heads/main" and cache["key"].startswith(pinned_prefixes)
 
           pages = json.loads(subprocess.check_output([
               "gh", "api", "--paginate", "--slurp",
@@ -147,20 +125,19 @@ jobs:
                   prefix = key.partition("-npm-")[0] + "-npm-"
               elif ref == "refs/heads/main" and key.startswith(("ci-workspace-dependencies-", "fieldops-gradle-v1-")):
                   prefix = key.rsplit("-", 1)[0] + "-"
-              elif ref == "refs/heads/main" and key.startswith("label-renderer-runtime-"):
-                  prefix = "label-renderer-runtime-"
-              elif is_main_image_cache(cache):
-                  if key in active_image_keys:
+              elif ref == "refs/heads/main" and key.startswith(main_families):
+                  prefix = next(family for family in main_families if key.startswith(family))
+              elif is_main_pinned_cache(cache):
+                  if key in active_pinned_keys:
                       protected.add(cache["id"])
                   continue
-              elif ref == "refs/heads/main":
-                  trap = re.fullmatch(
-                      r"(codeql-trap-[0-9]+-[0-9]+\.[0-9]+\.[0-9]+-[a-z0-9-]+-)[0-9a-f]{40}",
-                      key,
-                  )
-                  # Keep TRAP family tuples distinct from exact keys on main.
-                  prefix = trap.groups() if trap else key
+              elif ref == "refs/heads/main" and (trap := re.fullmatch(
+                  r"(codeql-trap-[0-9]+-[0-9]+\.[0-9]+\.[0-9]+-[a-z0-9-]+-)[0-9a-f]{40}",
+                  key,
+              )):
+                  prefix = trap.groups()
               else:
+                  # Other caches, including unfamiliar main keys such as the k6 Go modules (#2147), stay prunable.
                   continue
               created_at = datetime.fromisoformat(cache["created_at"])
               if newest_by_prefix.setdefault((ref, prefix), created_at) == created_at:
@@ -179,12 +156,12 @@ jobs:
               cache_id = cache["id"]
               if cache_id in protected:
                   continue
-              if is_main_image_cache(cache):
+              if is_main_pinned_cache(cache):
                   live_sha = subprocess.check_output([
                       "gh", "api", f"{repo}/git/ref/heads/main", "--jq", ".object.sha",
                   ], text=True).strip()
                   if live_sha != main_sha:
-                      print("::warning::Image pins may have changed on main; skipping remaining cleanup.", flush=True)
+                      print("::warning::Cache pins may have changed on main; skipping remaining cleanup.", flush=True)
                       raise SystemExit(1)
               size = cache["size_in_bytes"]
               print(f"Deleting cache {cache_id} ({size} bytes)", flush=True)

@@ -995,7 +995,7 @@ unzip() { printf 'unpacked\n'; }
     const externalActions = [
       'actions/cache/restore', 'actions/cache/save', 'actions/checkout', 'actions/dependency-review-action',
       'actions/download-artifact', 'actions/setup-java', 'actions/setup-node', 'actions/upload-artifact',
-      'github/codeql-action/analyze', 'github/codeql-action/init', 'github/codeql-action/upload-sarif',
+      'github/codeql-action/analyze', 'github/codeql-action/init',
     ];
     const checkoutExceptions = {
       // Cache maintenance is limited to push and schedule by its asserted job condition.
@@ -2481,7 +2481,10 @@ unzip() { printf 'unpacked\n'; }
       branches: ['main'],
       types: ['opened', 'synchronize', 'reopened', 'ready_for_review'],
     });
-    expect(codeql.on.merge_group.types).toEqual(['checks_requested']);
+    // No merge_group trigger (#746, #2149): code-scanning merge protection does not apply to merge queue groups
+    // (https://docs.github.com/en/code-security/concepts/code-scanning/merge-protection#exceptions-and-limitations),
+    // and the queue waits only on `ci-gate`, so a group's ref is often deleted before its upload.
+    expect(Object.keys(codeql.on)).toEqual(['pull_request', 'push', 'schedule', 'workflow_call']);
     expect(codeql.on.push.branches).toEqual(['main']);
     expect(codeql.on.schedule).toHaveLength(1);
     expect(codeql.on.workflow_call).toBeNull();
@@ -2496,57 +2499,6 @@ unzip() { printf 'unpacked\n'; }
     expect(analyze.strategy['max-parallel']).toBe("${{ github.event_name == 'pull_request' && 1 || 2 }}");
     expect(analyze.steps.find(step => step.uses?.startsWith('github/codeql-action/analyze@')).with.category)
       .toBe('/language:${{ matrix.language }}');
-  });
-
-  test('uploads live merge-group CodeQL results and accepts a failed upload only for a deleted queue ref', () => {
-    const { steps } = readWorkflow('codeql.yml').jobs.analyze;
-    const analyze = steps.find(step => step.uses?.startsWith('github/codeql-action/analyze@'));
-    const upload = steps.find(step => step.id === 'queue-upload');
-    const accept = steps[steps.indexOf(upload) + 1];
-    expect(analyze.id).toBe('analyze');
-    expect(analyze.with.upload).toBe("${{ github.event_name == 'merge_group' && 'never' || 'always' }}");
-    expect(upload).toEqual({
-      name: 'Upload merge-group results',
-      id: 'queue-upload',
-      if: "github.event_name == 'merge_group'",
-      'continue-on-error': true,
-      uses: analyze.uses.replace('/analyze@', '/upload-sarif@'),
-      with: { sarif_file: '${{ steps.analyze.outputs.sarif-output }}', category: analyze.with.category },
-    });
-    expect(accept.if).toBe("${{ !cancelled() && steps.queue-upload.outcome == 'failure' }}");
-    expect(accept['continue-on-error']).toBeUndefined();
-    expect(accept.env).toEqual({ GH_TOKEN: '${{ github.token }}', QUEUE_REF: '${{ github.ref }}' });
-
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'codeql-queue-ref-'));
-    try {
-      // The stub records the request and answers with the status under test.
-      fs.writeFileSync(path.join(bin, 'curl'), [
-        '#!/usr/bin/env bash',
-        'cat > "$STUB_DIR/stdin"',
-        'printf \'%s\' "${@: -1}" > "$STUB_DIR/url"',
-        'printf \'%s\' "$STUB_STATUS"',
-        'exit "$STUB_EXIT"',
-      ].join('\n') + '\n', { mode: 0o755 });
-      const token = 'synthetic-' + process.pid;
-      const queueRef = 'refs/heads/gh-readonly-queue/main/pr-1-' + 'a'.repeat(40);
-      const check = (ref, status, exit = 0) => spawnSync('bash', ['-e', '-c', accept.run], {
-        env: {
-          PATH: bin + path.delimiter + process.env.PATH, STUB_DIR: bin, STUB_STATUS: status, STUB_EXIT: String(exit),
-          GH_TOKEN: token, QUEUE_REF: ref, GITHUB_API_URL: 'https://api.example.test', GITHUB_REPOSITORY: 'owner/repo',
-        },
-        encoding: 'utf8',
-      }).status;
-      expect(check(queueRef, '404')).toBe(0);
-      expect(fs.readFileSync(path.join(bin, 'url'), 'utf8'))
-        .toBe('https://api.example.test/repos/owner/repo/git/ref/' + queueRef.slice('refs/'.length));
-      expect(fs.readFileSync(path.join(bin, 'stdin'), 'utf8')).toBe('Authorization: Bearer ' + token + '\n');
-      expect(check(queueRef, '200')).toBe(1);
-      expect(check(queueRef, '500')).toBe(1);
-      expect(check(queueRef, '000', 28)).toBe(1);
-      expect(check('refs/heads/main', '404')).toBe(1);
-    } finally {
-      fs.rmSync(bin, { recursive: true, force: true });
-    }
   });
 
   test('routes the Console V2 Worker check from build and imported workspace inputs', () => {
