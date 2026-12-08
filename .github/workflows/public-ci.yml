@@ -386,7 +386,6 @@ jobs:
           python3 -B -E -s scripts/ops/ci/hosted_runner_admission_tests.py
           python3 -B -E -s tooling/delivery/refresh_pr_ci.py --self-check
           node scripts/ci-hosted/shard-selfcheck.cjs
-          node --test scripts/ci-hosted/test-runner-policy.test.cjs
           node scripts/ci-hosted/database-selfcheck.cjs
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js
           node --test scripts/ci-hosted/integration.test.cjs scripts/ci-hosted/chromium-dependencies.test.cjs
@@ -523,6 +522,9 @@ jobs:
         if: ${{ !cancelled() && steps.deno.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}
         run: bash scripts/edge/prepare-frozen-lock-fixture.sh
       - *timing_work
+      - name: Check runner retry and replica policy
+        if: matrix.shard == 1 && steps.install.outcome == 'success'
+        run: node --test scripts/ci-hosted/test-runner-policy.test.cjs
       - name: Run subject
         id: jest_gate
         timeout-minutes: ${{ github.event_name == 'merge_group' && 7 || 5 }}
