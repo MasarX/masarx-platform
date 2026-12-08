@@ -8,8 +8,9 @@ const { fork } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { targetFile, git } = require('./target-policy.cjs');
 const { sanitize, environmentSecrets, ClassifiedFailure } = require('./diagnostics.cjs');
+const { PAUSE_CRON_LAUNCHES, waitForCronPause } = require('./cron-pause.cjs');
 const { run, stage, writeReport } = require('./process.cjs');
-const { captureDatabaseLog, captureIntegrationEdge, captureLabelRenderLogs, integrationServices, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
+const { captureDatabaseLog, captureIntegrationEdge, captureWindowLogs, captureFailedSuiteLogs, integrationServices, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
   isHostedPgtap, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
 const { shardFiles, shardEnvironment, shardResults, hostedBatches, pgtapDeadline } = require('./pgtap.cjs');
 const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardFiles, integrationCoverage,
@@ -111,16 +112,6 @@ async function disableHostedAutovacuum(databaseUrl, dbPort, admin, db, wait = de
   }
   throw new Error('Disposable CI database did not report autovacuum=off before migration replay');
 }
-async function waitForCronPause(db, wait = delay) {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const result = await db.query("SELECT setting, context FROM pg_settings WHERE name = 'cron.launch_active_jobs'");
-    const setting = result.rows[0];
-    if (setting?.context !== 'sighup') throw new Error('Missing reloadable pg_cron launch control');
-    if (setting.setting === 'off') return;
-    if (attempt < 19) await wait(250);
-  }
-  throw new Error('pg_cron did not acknowledge the launch pause');
-}
 
 // Worker clones can spend seconds pre-zeroing each new WAL segment on a slow disk; the shard's database is discarded with its job.
 async function disableHostedWalInitZero(admin) {
@@ -130,7 +121,7 @@ async function disableHostedWalInitZero(admin) {
 }
 
 async function configureHostedDatabase(admin, db, disposableShard) {
-  const commands = ["ALTER SYSTEM SET cron.launch_active_jobs = 'off'"];
+  const commands = [PAUSE_CRON_LAUNCHES];
   if (disposableShard) {
     commands.push(
       'ALTER SYSTEM SET log_connections = on',
@@ -646,6 +637,7 @@ async function qualify(diagnostic) {
   const project = `hosted-${crypto.randomBytes(8).toString('hex')}`;
   const databaseContainer = `supabase_db_${project}`;
   const labelRenderFailureFile = path.join(temp, 'label-renderer-failure.json');
+  const integrationJestReport = path.join(temp, 'integration-jest.json');
   const stackNetwork = performance ? project : nightlyNetwork;
   let performanceNetworkCreated = false;
   const env = { ...process.env, ENV_FILE: os.devNull, ENV_FILE_OVERRIDE: '0', ENV_FILE_APPEND: '0',
@@ -1024,7 +1016,7 @@ async function qualify(diagnostic) {
       await timed(`integration:${integrationPartition}`, async () => {
         const chosen = integrationShardFiles(integrationPartition);
         const files = await runIntegration(chosen, { ...env, LABEL_RENDER_FAILURE_FILE: labelRenderFailureFile },
-          checked, remaining, path.join(temp, 'integration-jest.json'));
+          checked, remaining, integrationJestReport);
         summary.integrationFiles = files;
         const entries = JSON.parse(fs.readFileSync(exceptionFile, 'utf8')).filter(entry => chosen.includes(entry.file));
         const verdict = integrationCoverage([{ shard: integrationPartition, integration: 'passed', integrationFiles: files }], chosen, entries);
@@ -1048,11 +1040,15 @@ async function qualify(diagnostic) {
       if (fs.existsSync(labelRenderFailureFile)) {
         try {
           const request = JSON.parse(fs.readFileSync(labelRenderFailureFile, 'utf8'));
-          diagnostic.labelRenderFailure = { request, logs: await captureLabelRenderLogs({ project, env, request }) };
+          diagnostic.labelRenderFailure = { request, logs: await captureWindowLogs({ project, env, window: request }) };
         } catch (diagnosticError) {
           diagnostic.labelRenderFailure = { error: sanitize(diagnosticError.message, environmentSecrets(env)) };
         }
       }
+      diagnostic.failedSuiteFunctionLogs = await captureFailedSuiteLogs({ project, env, reportFile: integrationJestReport })
+        .catch(diagnosticError => ({ error: sanitize(diagnosticError.message, environmentSecrets(env)) }));
+      console.log(`Function request logs saved for ${Array.isArray(diagnostic.failedSuiteFunctionLogs)
+        ? diagnostic.failedSuiteFunctionLogs.length : 0} failed integration file(s)`);
       saveFailure(diagnostic, error, environmentSecrets(env));
     } else if (started && ['stack-start', 'integration-stack-start'].includes(diagnostic.stage)) {
       diagnostic.startupDiagnostics = await stage(summary, 'stack-diagnostics', () => collectStackDiagnostics({

@@ -1,10 +1,14 @@
 import * as React from "react";
-import { Alert, Pressable, StyleSheet, Text, View, type PressableProps } from "react-native";
+import { Alert, Pressable, StyleSheet, Text as NativeText, View, type PressableProps } from "react-native";
 import * as Location from "expo-location";
 
-import type { FieldOpsStrings } from "../i18n";
+import { formatFieldOpsTemplate, resolveFieldOpsTextDirection, type FieldOpsStrings } from "../i18n";
+import { formatMobileV2Number } from "../mobile-v2-ops-helpers";
+import { createFieldOpsText } from "../mobile-v2-text";
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
+
+const Text = createFieldOpsText(NativeText);
 
 const HEARTBEAT_LIVE_WINDOW_MS = 30_000;
 
@@ -36,6 +40,8 @@ type LocationScreenProps = {
   onCapture: () => Promise<number | null | undefined>;
   captureButton: Pick<PressableProps, "accessibilityRole" | "accessibilityState" | "accessibilityHint">;
   capturing: boolean;
+  /** Display locale for digits and direction; the caller passes the same locale it picked `strings` with. */
+  locale: string;
 };
 
 export function LocationScreen({
@@ -49,8 +55,11 @@ export function LocationScreen({
   onCapture,
   captureButton,
   capturing,
+  locale: displayLocale,
 }: LocationScreenProps) {
   const localStyles = useThemedStyles(createLocationStyles);
+  const textDirection = resolveFieldOpsTextDirection(displayLocale);
+  const dirTextStyle = textDirection.aligned;
   const [latestPing, setLatestPing] = React.useState<{ timestamp: number } | null>(null);
   const [heartbeatNow, setHeartbeatNow] = React.useState(Date.now);
   const heartbeatLive = latestPing != null && heartbeatNow - latestPing.timestamp <= HEARTBEAT_LIVE_WINDOW_MS;
@@ -84,17 +93,25 @@ export function LocationScreen({
   return (
     <View style={localStyles.controls}>
       <View style={localStyles.heartbeat} testID="mobile-location-heartbeat" accessibilityLiveRegion="polite"
-        accessibilityLabel={heartbeatLive ? "Location captured recently" : "No recent location capture"}>
+        accessibilityLabel={heartbeatLive ? strings.location.heartbeatLiveA11y : strings.location.heartbeatIdleA11y}>
         <View style={[localStyles.heartbeatDot, heartbeatLive ? localStyles.heartbeatDotLive : localStyles.heartbeatDotIdle]} />
-        <Text style={localStyles.accuracyCaption}>{heartbeatLive ? "Live" : "Idle"}</Text>
+        <Text style={[localStyles.accuracyCaption, dirTextStyle]}>
+          {heartbeatLive ? strings.location.heartbeatLive : strings.location.heartbeatIdle}
+        </Text>
       </View>
       {effectiveAccuracyThresholdM != null ? (
-        <Text style={localStyles.accuracyCaption}>Required: {effectiveAccuracyThresholdM}m</Text>
+        <Text style={[localStyles.accuracyCaption, dirTextStyle]}>
+          {formatFieldOpsTemplate(
+            strings.location.requiredAccuracy,
+            { meters: formatMobileV2Number(effectiveAccuracyThresholdM, displayLocale) },
+            displayLocale,
+          )}
+        </Text>
       ) : null}
       {showBackgroundUpgradeCta ? (
         <Pressable testID="mobile-location-upgrade-background" style={localStyles.captureButton}
           accessibilityRole="button" onPress={() => { void handleUpgradeBackgroundPermission(); }}>
-          <Text style={localStyles.captureButtonText}>{strings.location.allowBackground}</Text>
+          <Text style={[localStyles.captureButtonText, textDirection.direction]}>{strings.location.allowBackground}</Text>
         </Pressable>
       ) : null}
       <Pressable
@@ -111,7 +128,9 @@ export function LocationScreen({
           setHeartbeatNow(Date.now());
         }}
       >
-        <Text style={localStyles.captureButtonText}>{capturing ? "Working..." : "Capture location"}</Text>
+        <Text style={[localStyles.captureButtonText, textDirection.direction]}>
+          {capturing ? strings.auth.working : strings.location.captureLocation}
+        </Text>
       </Pressable>
     </View>
   );

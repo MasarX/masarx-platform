@@ -199,6 +199,8 @@ beforeAll(() => {
     createFieldOpsStorage: () => mockStorage,
   }));
   jest.doMock("../../../apps/fieldops/src/mobile-v2-theme-context", () => ({
+    // The native shell body reads the display locale from the theme it runs inside.
+    useMobileV2Theme: () => ({ locale: "en-SA" }),
     MobileV2ThemeProvider: function CaptureNativeShell({ children }: React.PropsWithChildren) {
       const body = React.Children.toArray(children).at(-1);
       if (!React.isValidElement(body) || typeof body.type !== "function") {
