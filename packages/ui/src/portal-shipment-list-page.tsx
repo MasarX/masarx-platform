@@ -18,6 +18,7 @@ import {
   hasCapability,
   isResourceReadScopeAllowed,
   resolveCapabilitySet,
+  settleCapabilityRead,
 } from "./capabilities";
 import { ContextNotice } from "./context-notice";
 import { resolveDisplayIdentifier } from "./display-identifiers";
@@ -347,12 +348,19 @@ export async function PortalShipmentListPage({
     errorMessage = formatUiError(registryResult.reason, t("error.title"));
   }
 
-  if (meResult.status === "fulfilled") {
-    me = meResult.value;
+  // A failed ui_me read shows the retryable error state; only a loaded read can deny (#2158).
+  const capabilityRead = settleCapabilityRead(meResult);
+  if (capabilityRead.status === "loaded") {
+    me = capabilityRead.me;
+  } else if (!errorMessage) {
+    isTimeoutError = isStatementTimeoutUiError(capabilityRead.error);
+    isAuthorizationError = isAuthorizationUiError(capabilityRead.error);
+    errorMessage = formatUiError(capabilityRead.error, t("error.title"));
   }
 
   if (
     resource &&
+    capabilityRead.status === "loaded" &&
     !isResourceReadScopeAllowed(
       resource,
       me?.access_scope?.scope_type,

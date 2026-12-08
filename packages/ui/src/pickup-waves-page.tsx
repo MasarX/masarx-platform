@@ -34,7 +34,7 @@ import {
 } from "./pickup-page-shared";
 import { buildTestId } from "./test-ids";
 import { formatCapabilityDenied, formatUiError } from "./utils";
-import { hasCapability, resolveCapabilitySet } from "./capabilities";
+import { hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet } from "./capabilities";
 import { createUiTranslator } from "./i18n";
 
 type SearchParams = Record<string, string | string[] | undefined>;
@@ -66,7 +66,8 @@ export async function PickupWavesPage({
 }) {
   const t = wavesTranslator();
   const ui = createUiServerClient();
-  const meResult = await ui.me().catch(() => null);
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  const meResult = requireCapabilityRead(await readCapabilities(ui)).me;
   const me = normalizeObject(meResult) as PickupUserContext | null;
   const scopeFilters = resolvePickupScopeFilters(me);
   const wavesResult = await loadPickupWaveRows<PickupWaveRow>({

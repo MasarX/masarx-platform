@@ -84,7 +84,7 @@ import {
   resolveSafeAppBasePath,
   resolveSafeHref,
 } from "./url-guard";
-import { canCreateResource, hasCapability, resolveCapabilitySet, isResourceReadScopeAllowed } from "./capabilities";
+import { canCreateResource, hasCapability, resolveCapabilitySet, isResourceReadScopeAllowed, settleCapabilityRead } from "./capabilities";
 
 type SortDirection = "asc" | "desc";
 type ResourceViewEntry = UiTableView & {
@@ -373,7 +373,6 @@ export async function ResourcePage({
 
   let registry: UiReadRegistry | null = null;
   let me: UiMe | null = null;
-  let meError: unknown | null = null;
   let resource: UiReadResource | undefined;
   let list: UiResourceList | null = null;
   let datasetMetrics: UiResourceMetrics | null = null;
@@ -458,13 +457,17 @@ export async function ResourcePage({
     capabilityDenial = getCapabilityDenial(registryResult.reason);
   }
 
-  if (meResult.status === "fulfilled") {
-    me = meResult.value;
-  } else {
-    meError = meResult.reason;
+  // A failed ui_me read shows the retryable error state; only a loaded read can deny (#2158).
+  const capabilityRead = settleCapabilityRead(meResult);
+  if (capabilityRead.status === "loaded") {
+    me = capabilityRead.me;
+  } else if (!errorMessage) {
+    isTimeoutError = isStatementTimeoutUiError(capabilityRead.error);
+    isAuthorizationError = isAuthorizationUiError(capabilityRead.error);
+    errorMessage = formatUiError(capabilityRead.error, t("errors.loadCapabilities"));
   }
 
-  if (resource && !isResourceReadScopeAllowed(
+  if (resource && capabilityRead.status === "loaded" && !isResourceReadScopeAllowed(
     resource, me?.access_scope?.scope_type, me?.access_scope?.scope_id,
     me?.org?.id,
   )) {
@@ -472,9 +475,7 @@ export async function ResourcePage({
   }
 
   if (!errorMessage && !deniedMessage && resource) {
-    if (meError) {
-      viewError = formatUiError(meError, t("errors.loadCapabilities"));
-    } else if (me) {
+    if (me) {
       userCapabilities = Array.isArray(me?.capabilities)
         ? me?.capabilities.filter((capability): capability is string => Boolean(capability))
         : [];

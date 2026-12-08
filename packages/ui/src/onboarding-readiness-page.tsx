@@ -7,7 +7,7 @@ import { PageContainer } from "./page-container";
 import { PageHeader } from "./page-header";
 import { Section } from "./section";
 import { formatUiError } from "./utils";
-import { hasCapability, resolveCapabilitySet } from "./capabilities";
+import { hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet } from "./capabilities";
 import { createUiTranslator } from "./i18n";
 
 type SearchParams = Record<string, string | string[] | undefined>;
@@ -83,21 +83,17 @@ export async function OnboardingReadinessPage({
   const t = createUiTranslator("ui.onboardingReadiness");
   const ui = createUiServerClient();
 
-  let meError: string | null = null;
   let readinessError: string | null = null;
   let capabilities: string[] = [];
   let requestedScopeType = firstValue(searchParams?.scope_type) ?? null;
   let requestedScopeId = firstValue(searchParams?.scope_id) ?? null;
   let readiness: UiOnboardingReadiness | null = null;
 
-  try {
-    const me = await ui.me();
-    capabilities = me?.capabilities ?? [];
-    requestedScopeType ||= me?.access_scope?.scope_type ?? null;
-    requestedScopeId ||= me?.access_scope?.scope_id ?? null;
-  } catch (error) {
-    meError = formatUiError(error, t("errors.loadScope"));
-  }
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  const { me } = requireCapabilityRead(await readCapabilities(ui));
+  capabilities = me?.capabilities ?? [];
+  requestedScopeType ||= me?.access_scope?.scope_type ?? null;
+  requestedScopeId ||= me?.access_scope?.scope_id ?? null;
 
   const capabilitySet = resolveCapabilitySet(capabilities);
   const canReadSettings = hasCapability(capabilitySet, SETTINGS_CAPABILITY);
@@ -111,7 +107,7 @@ export async function OnboardingReadinessPage({
     } catch (error) {
       readinessError = formatUiError(error, t("errors.loadReadiness"));
     }
-  } else if (!meError) {
+  } else {
     readinessError = t("errors.noScope");
   }
 
@@ -199,7 +195,6 @@ export async function OnboardingReadinessPage({
             <div className="mt-1 break-all font-medium text-ui-ink">{readAtIso}</div>
           </div>
         </div>
-        {meError ? <p className="mt-3 text-xs text-ui-muted">{meError}</p> : null}
       </Section>
 
       <Section

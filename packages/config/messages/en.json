@@ -257,7 +257,6 @@
         "refresh": "Refresh this readiness snapshot"
       },
       "errors": {
-        "loadScope": "Unable to load current scope.",
         "loadReadiness": "Unable to load onboarding readiness.",
         "noScope": "No scope could be resolved for the current user."
       },
@@ -5534,7 +5533,6 @@
     },
     "workflowBindings": {
       "errors": {
-        "loadScope": "Unable to load current scope.",
         "loadBindings": "Unable to load workflow bindings.",
         "loadInventory": "Unable to load workflow business action inventory.",
         "cloneFailed": "Workflow binding override clone failed.",
