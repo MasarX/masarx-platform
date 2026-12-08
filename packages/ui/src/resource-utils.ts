@@ -469,9 +469,37 @@ function resolveDateFormatter(
 }
 
 /**
- * The app's date and time format (DESIGN.md section 9): Gregorian calendar, 12-hour clock, in the
- * given display time zone. A calendar date keeps its day by formatting in UTC.
+ * The app's date and time formatter (DESIGN.md section 9): Gregorian calendar and 12-hour clock in the
+ * given display time zone (the organization's, from resolveUiTimeZone), and the app locale when none is
+ * given. Every web date, time and time range formats through it; null for an unusable locale or zone.
  */
+export function resolveAppDateTimeFormatter(
+  locale: string | null | undefined,
+  fields: Intl.DateTimeFormatOptions,
+  timeZone?: string | null
+): Intl.DateTimeFormat | null {
+  return resolveDateFormatter(resolveActiveLocale(locale), {
+    ...fields,
+    calendar: "gregory",
+    hour12: true,
+    timeZone: timeZone?.trim() || undefined,
+  });
+}
+
+/**
+ * A date or instant in the app's format, in the display time zone; `withTime: false` shows only the
+ * date. A calendar date (YYYY-MM-DD) has no time of day, so it shows only its date, formatted in UTC to
+ * keep its day. Null when unreadable.
+ */
+export function formatAppDateTime(
+  value: unknown,
+  locale?: string | null,
+  timeZone?: string | null,
+  withTime = true
+): string | null {
+  return formatDateValue(value, null, resolveActiveLocale(locale), withTime, timeZone);
+}
+
 function formatDateValue(
   value: unknown,
   options: Record<string, unknown> | null | undefined,
@@ -481,21 +509,23 @@ function formatDateValue(
 ) {
   const date = parseDate(value);
   if (!date) return null;
+  const dateOnly = isDateOnlyValue(value);
   const dateStyle = typeof options?.dateStyle === "string" ? options.dateStyle : "medium";
-  const timeStyle = !withTime
+  const timeStyle = !withTime || dateOnly
     ? undefined
     : typeof options?.timeStyle === "string"
       ? options.timeStyle
       : "short";
   const displayZone =
-    typeof options?.timeZone === "string" ? options.timeZone : timeZone?.trim() || undefined;
-  const formatter = resolveDateFormatter(locale, {
-    dateStyle: dateStyle as Intl.DateTimeFormatOptions["dateStyle"],
-    timeStyle: timeStyle as Intl.DateTimeFormatOptions["timeStyle"],
-    timeZone: isDateOnlyValue(value) ? "UTC" : displayZone,
-    calendar: "gregory",
-    hour12: true,
-  });
+    typeof options?.timeZone === "string" ? options.timeZone : timeZone;
+  const formatter = resolveAppDateTimeFormatter(
+    locale,
+    {
+      dateStyle: dateStyle as Intl.DateTimeFormatOptions["dateStyle"],
+      timeStyle: timeStyle as Intl.DateTimeFormatOptions["timeStyle"],
+    },
+    dateOnly ? "UTC" : displayZone
+  );
   return formatter ? formatter.format(date) : null;
 }
 

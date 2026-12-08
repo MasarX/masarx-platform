@@ -44,6 +44,7 @@ import {
 } from "./resource-query";
 import {
   extractLookupLabelMaps,
+  formatAppDateTime,
   formatDisplayIdentifierValue,
   formatIdValue,
   formatReferenceValue,
@@ -79,8 +80,6 @@ type PortalShipmentListLoadingProps = {
   testId?: string;
   locale?: string;
 };
-
-const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function firstValue(value: string | string[] | undefined): string | undefined {
   if (Array.isArray(value)) return value[0];
@@ -134,67 +133,6 @@ function resolveShipmentStatusDisplay(params: {
   };
 }
 
-function formatCalendarDate(
-  rawValue: unknown,
-  locale: string,
-  timeZone?: string | null
-): string | null {
-  const raw = stringValue(rawValue);
-  if (!raw) return null;
-
-  const dateOnlyMatch = DATE_ONLY_PATTERN.exec(raw);
-  if (dateOnlyMatch) {
-    const year = Number(dateOnlyMatch[1]);
-    const month = Number(dateOnlyMatch[2]);
-    const day = Number(dateOnlyMatch[3]);
-    const utcDate = new Date(Date.UTC(year, month - 1, day));
-    if (Number.isNaN(utcDate.getTime())) return null;
-    try {
-      return new Intl.DateTimeFormat(locale, {
-        dateStyle: "medium",
-        calendar: "gregory",
-        timeZone: "UTC",
-      }).format(utcDate);
-    } catch {
-      return null;
-    }
-  }
-
-  const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) return null;
-  try {
-    return new Intl.DateTimeFormat(locale, {
-      dateStyle: "medium",
-      calendar: "gregory",
-      timeZone: timeZone ?? undefined,
-    }).format(parsed);
-  } catch {
-    return null;
-  }
-}
-
-function formatDeliveryDateTime(
-  rawValue: unknown,
-  locale: string,
-  timeZone?: string | null
-): string | null {
-  const raw = stringValue(rawValue);
-  if (!raw) return null;
-  const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) return null;
-  try {
-    return new Intl.DateTimeFormat(locale, {
-      dateStyle: "medium",
-      timeStyle: "short",
-      calendar: "gregory",
-      hour12: true,
-      timeZone: timeZone ?? undefined,
-    }).format(parsed);
-  } catch {
-    return null;
-  }
-}
-
 function resolveShipmentDeliveryTiming(
   item: Record<string, unknown>,
   locale: string,
@@ -212,14 +150,15 @@ function resolveShipmentDeliveryTiming(
     if (formattedWindow) return formattedWindow;
   }
 
-  const promisedDate = formatCalendarDate(
+  const promisedDate = formatAppDateTime(
     item.promised_delivery_date,
     locale,
-    timeZone
+    timeZone,
+    false
   );
   if (promisedDate) return promisedDate;
 
-  const deliveredAt = formatDeliveryDateTime(item.delivered_at, locale, timeZone);
+  const deliveredAt = formatAppDateTime(item.delivered_at, locale, timeZone);
   if (deliveredAt) return deliveredAt;
 
   return null;
@@ -926,7 +865,7 @@ export async function PortalShipmentListPage({
               const deliveryTiming = resolveShipmentDeliveryTiming(
                 item,
                 locale,
-                me?.timezone ?? null
+                resolveUiTimeZone(me)
               );
               const isSelected = Boolean(detailId && rowId === detailId);
 
