@@ -94,6 +94,7 @@ export { buildHref } from "./url";
 export { useOptimisticMutation } from "./optimistic";
 export {
   reportClientError,
+  resolveRequestIdFromDigest,
   reportUiEvent,
   setUiReporter,
   setRequestId,

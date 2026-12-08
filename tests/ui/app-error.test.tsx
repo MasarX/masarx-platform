@@ -44,6 +44,8 @@ jest.mock("@masarx/ui/client", () => ({
   PageContainer,
   ErrorState,
   reportClientError,
+  resolveRequestIdFromDigest: jest.requireActual("../../packages/ui/src/reporting")
+    .resolveRequestIdFromDigest,
 }));
 
 jest.mock("@masarx/config", () => ({
