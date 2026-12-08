@@ -114,6 +114,7 @@ export async function PickupFailuresPage({
           <div className="grid gap-4 lg:grid-cols-2">
             {failuresResult.rows.map((row) => {
               const shipmentId = stringValue(row.shipment_id) ?? "shipment";
+              const rowLabel = stringValue(row.tracking_number) ?? shipmentId;
               const tasks = Array.isArray(row.followup_tasks) ? row.followup_tasks : [];
               const failureActionData = recordValue(row.failure_action_data);
               const pickupRequest = recordValue(row.pickup_request);
@@ -132,7 +133,7 @@ export async function PickupFailuresPage({
                     ) : null}
                   </div>
                   <div className="mt-3 text-sm font-medium text-ui-ink">
-                    {stringValue(row.tracking_number) ?? shipmentId}
+                    {rowLabel}
                   </div>
                   <div className="mt-2 text-sm text-ui-muted">
                     {formatDateTime(row.failed_at, me?.locale, me?.timezone) ?? t("ledger.noTimestamp")}
@@ -164,12 +165,12 @@ export async function PickupFailuresPage({
                       </div>
                     ) : null}
                     {failureActionData ? (
-                      <pre {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.failureAction"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted")}>
+                      <pre {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.failureAction"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted", rowLabel)}>
                         {JSON.stringify(failureActionData, null, 2)}
                       </pre>
                     ) : null}
                     {pickupRequest ? (
-                      <pre {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.pickupRequest"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted")}>
+                      <pre {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.pickupRequest"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted", rowLabel)}>
                         {JSON.stringify(pickupRequest, null, 2)}
                       </pre>
                     ) : null}

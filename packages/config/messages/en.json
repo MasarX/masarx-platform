@@ -689,14 +689,18 @@
       "readLoading": "Loading read registry...",
       "backendReference": "Backend reference: {value}"
     },
+    "scrollRegion": {
+      "rowName": "{label}, {row}",
+      "rowPosition": "{position, number} of {total, number}"
+    },
     "appShell": {
       "breadcrumb": "Breadcrumb",
       "skipToContent": "Skip to content",
       "sidebarHint": "Navigation loads from capability policy and registry.",
       "layoutFullLabel": "Full width",
       "layoutContainedLabel": "Contained width",
-      "layoutFullAria": "Switch to full width",
-      "layoutContainedAria": "Switch to contained width",
+      "layoutFullAria": "Full width, switch layout",
+      "layoutContainedAria": "Contained width, switch layout",
       "pinLabel": "Pin",
       "userMenu": {
         "title": "User menu",
@@ -3841,6 +3845,7 @@
       },
       "preview": {
         "title": "Preview",
+        "documentLabel": "PDF preview",
         "description": "Choose a shipment, load its sample data, and preview the label.",
         "shipment": "Shipment",
         "selectShipment": "Select shipment",
@@ -3893,6 +3898,7 @@
         "mediaCatalog": "label_media_catalog"
       },
       "canvas": {
+        "viewportLabel": "Label canvas",
         "hideGrid": "Hide grid",
         "showGrid": "Show grid",
         "dimensions": "{width}\" × {height}\" @ {dpi} DPI",
@@ -4736,6 +4742,7 @@
       "dismissAriaLabel": "Dismiss onboarding checklist"
     },
     "kanbanBoard": {
+      "boardLabel": "Board columns",
       "noItems": "No items",
       "moveTo": "Move to column…",
       "moveCard": "Move to column: {card}"

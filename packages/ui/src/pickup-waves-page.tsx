@@ -332,6 +332,7 @@ export async function PickupWavesPage({
               const rowChoices = stringValue(row.organization_id) === stringValue(me?.org?.id)
                 ? assignmentChoices.options : { branches: [], drivers: [], vehicles: [], partners: [] };
               const routeRunId = stringValue(row.route_run_id) ?? "route-run";
+              const rowLabel = stringValue(row.name) ?? buildLookupFriendlyLabel(t("ledger.route"), routeRunId);
               const shipments = Array.isArray(row.shipments) ? row.shipments : [];
               const pickupAssignment = recordValue(row.pickup_assignment);
               const pickupAssignmentMode = stringValue(pickupAssignment?.assignment_mode);
@@ -353,7 +354,7 @@ export async function PickupWavesPage({
                     <Badge tone="accent">{t("ledger.shipmentCount", { count: shipments.length })}</Badge>
                   </div>
                   <div data-evidence-mask="record-id" className="mt-3 text-sm font-medium text-ui-ink">
-                    {stringValue(row.name) ?? buildLookupFriendlyLabel(t("ledger.route"), routeRunId)}
+                    {rowLabel}
                   </div>
                   <div className="mt-2 text-sm text-ui-muted">
                     {formatDateTimeRange(
@@ -395,7 +396,7 @@ export async function PickupWavesPage({
                     {pickupAssignment ? (
                       <pre
                         data-evidence-mask="record-id"
-                        {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.pickupAssignment"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted")}
+                        {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.pickupAssignment"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted", rowLabel)}
                       >
                         {JSON.stringify(pickupAssignment, null, 2)}
                       </pre>

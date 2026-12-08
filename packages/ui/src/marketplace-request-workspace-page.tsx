@@ -20,7 +20,7 @@ import {
 import { labelFromKey } from "./resource-query";
 import { formatReferenceValue } from "./resource-utils";
 import { formatUiError } from "./utils";
-import { scrollRegionProps } from "./scroll-region";
+import { scrollRegionProps, scrollRowPosition } from "./scroll-region";
 
 type MarketplaceRequestWorkspacePageProps = {
   appBasePath: string;
@@ -30,9 +30,9 @@ type MarketplaceRequestWorkspacePageProps = {
   actionSourcePrefix?: string;
 };
 
-function renderJson(value: unknown, label: string) {
+function renderJson(value: unknown, label: string, row?: string) {
   return (
-    <pre {...scrollRegionProps(label, "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/60 p-3 text-xs text-ui-muted")}>
+    <pre {...scrollRegionProps(label, "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/60 p-3 text-xs text-ui-muted", row)}>
       {JSON.stringify(value ?? {}, null, 2)}
     </pre>
   );
@@ -304,7 +304,7 @@ export async function MarketplaceRequestWorkspacePage({
           <div className="text-sm text-ui-muted">{t("offers.empty")}</div>
         ) : (
           <div className="grid gap-4">
-            {offers.map((offer) => {
+            {offers.map((offer, index) => {
               const offerId = stringValue(offer.id) ?? "offer";
               const supplier = supplierLabel(offer);
               return (
@@ -315,7 +315,7 @@ export async function MarketplaceRequestWorkspacePage({
                       {supplier ? <Badge>{supplier}</Badge> : null}
                     </div>
                     <div className="text-sm text-ui-muted">{stringValue(offer.message) ?? t("offers.noMessage")}</div>
-                    {renderJson(offer.pricing, t("counter.pricingLabel"))}
+                    {renderJson(offer.pricing, t("counter.pricingLabel"), scrollRowPosition(index + 1, offers.length))}
                   </div>
                   <MarketplaceActionForm
                     action={counterOffer}

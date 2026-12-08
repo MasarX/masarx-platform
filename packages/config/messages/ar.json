@@ -657,6 +657,10 @@
         "portal-marketplace-settlements": "التسويات"
       }
     },
+    "scrollRegion": {
+      "rowName": "{label}، {row}",
+      "rowPosition": "{position, number} من {total, number}"
+    },
     "appShell": {
       "breadcrumb": "مسار التنقل",
       "skipToContent": "انتقل إلى المحتوى",
@@ -3841,6 +3845,7 @@
       },
       "preview": {
         "title": "المعاينة",
+        "documentLabel": "معاينة PDF",
         "description": "اختر شحنة وحمّل بياناتها النموذجية ثم عاين الملصق.",
         "shipment": "الشحنة",
         "selectShipment": "اختر شحنة",
@@ -3893,6 +3898,7 @@
         "mediaCatalog": "دليل الوسائط (label_media_catalog)"
       },
       "canvas": {
+        "viewportLabel": "لوحة تصميم الملصق",
         "hideGrid": "إخفاء الشبكة",
         "showGrid": "إظهار الشبكة",
         "dimensions": "{width}\" × {height}\" بدقة {dpi} DPI",
@@ -4736,6 +4742,7 @@
       "dismissAriaLabel": "تجاهل قائمة الإعداد"
     },
     "kanbanBoard": {
+      "boardLabel": "أعمدة اللوحة",
       "noItems": "لا توجد عناصر",
       "moveTo": "نقل إلى عمود…",
       "moveCard": "نقل إلى عمود: {card}"

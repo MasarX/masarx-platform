@@ -4,10 +4,14 @@ import * as fs from "fs";
 import * as path from "path";
 import type React from "react";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createUiServerClient } from "@masarx/api/server";
 import { AccessPolicyRequestPage } from "../../packages/ui/src/access-policy-request-page";
 import { focusRingClasses } from "../../packages/ui/src/form-classes";
 import { createUiTranslator } from "../../packages/ui/src/i18n";
+import { WorkflowRunLogsPanel } from "../../packages/ui/src/workflow-run-logs-panel";
+import { createWorkflowRunLogsPanelLabels } from "../../packages/ui/src/workflow-run-logs-labels";
+import { renderWithIntl } from "./test-utils";
 
 let mockLocale = "en";
 jest.mock("server-only", () => ({}));
@@ -94,29 +98,115 @@ test("pickup record region names come from both catalogs", () => {
   }
 });
 
-// A <pre> holds only text, and a plain data table holds no control, so either one that scrolls in any direction,
-// sideways included, must be a named, focusable region. The shared scrollRegionProps helper supplies role, tabIndex,
-// aria-label and the focus ring, so a scroll box written with a literal className and no region role is an offender.
-test("no shared UI component scrolls a <pre> or a table, in any direction, without the scroll-region props", () => {
+// A scroll box repeated once per row is a named group whose name adds the row's visible label, so two rows never
+// share a name and no two region landmarks share one (axe landmark-unique).
+describe.each(["en", "ar"])("repeated row scroll boxes (%s)", (locale) => {
+  beforeEach(() => {
+    mockLocale = locale;
+  });
+
+  test("two workflow run steps with the same operation get distinct group names and no duplicate regions", async () => {
+    const user = userEvent.setup();
+    const t = createUiTranslator("ui.workflowStudio", { locale });
+    const labels = createWorkflowRunLogsPanelLabels(t as Parameters<typeof createWorkflowRunLogsPanelLabels>[0], {
+      keyPrefix: "steps.flow.runInspector.logs",
+    });
+    const steps = [1, 2].map((sequence) => ({
+      id: `step-${sequence}`,
+      sequence_order: sequence,
+      operation_name: "notify_client",
+      step_status: "completed",
+      operation_result: { delivered: true, attempt: sequence },
+      metadata: { channel: "sms", sequence },
+    }));
+    renderWithIntl(<WorkflowRunLogsPanel steps={steps} appBasePath="/console" labels={labels} testIdPrefix="run" />, {
+      locale,
+    });
+    await user.click(screen.getByRole("tab", { name: labels.tabs.advanced }));
+
+    const groupNames = (title: string) =>
+      screen
+        .getAllByRole("group", { hidden: true })
+        .filter((element) => element.tagName === "PRE")
+        .map((element) => element.getAttribute("aria-label") ?? "")
+        .filter((name) => name.startsWith(title));
+    for (const title of [labels.step.resultLabel, labels.step.metadataLabel]) {
+      const names = groupNames(title);
+      expect(names).toHaveLength(2);
+      expect(new Set(names).size).toBe(2);
+      for (const name of names) expect(name).not.toBe(title);
+    }
+    for (const element of screen.getAllByRole("group", { hidden: true }).filter((node) => node.tagName === "PRE")) {
+      expect(element.getAttribute("tabindex")).toBe("0");
+    }
+
+    const regionNames = screen.queryAllByRole("region", { hidden: true }).map((element) => element.getAttribute("aria-label"));
+    expect(regionNames.length).toBe(new Set(regionNames).size);
+  });
+});
+
+// Every scroll box in the shared UI (overflow auto or scroll, in a literal or computed className or a style object, on
+// any element) must be reachable by keyboard: it uses the scrollRegionProps helper, sets tabIndex 0 itself, or is
+// listed below because it always holds an enabled control. A new scroll box must take one of those three paths.
+const ALWAYS_HOLDS_CONTROLS: { file: string; fragment: string; reason: string }[] = [
+  { file: "app-shell.tsx", fragment: "lg:h-full lg:overflow-y-auto", reason: "desktop sidebar: holds the navigation links and buttons" },
+  { file: "app-shell.tsx", fragment: "lg:overflow-y-auto lg:pb-10", reason: "page scroll area: holds each page's header actions and links" },
+  { file: "combobox.tsx", fragment: "max-h-[300px] w-full overflow-auto", reason: "listbox popup: opens only from its focused input" },
+  { file: "command-palette.tsx", fragment: "max-h-[60vh] space-y-4 overflow-y-auto", reason: "palette results are buttons; empty and loading states do not scroll" },
+  { file: "drawer.tsx", fragment: "max-w-md overflow-y-auto", reason: "dialog: focus is trapped inside with its controls" },
+  { file: "modal.tsx", fragment: "max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto", reason: "dialog: focus is trapped inside with its controls" },
+  { file: "label-designer/keyboard-shortcuts-modal.tsx", fragment: "max-w-md overflow-y-auto", reason: "dialog with its close button" },
+  { file: "resource-detail-modal.tsx", fragment: "max-h-[85vh] overflow-auto", reason: "dialog: focus is trapped inside with its controls" },
+  { file: "resource-import-launcher.tsx", fragment: "max-w-[min(100vw,1120px)] overflow-y-auto", reason: "dialog: focus is trapped inside with its controls" },
+  { file: "label-designer/asset-picker-modal.tsx", fragment: "grid grid-cols-4 gap-2 overflow-y-auto", reason: "asset tiles are buttons" },
+  { file: "label-designer/block-catalog-sidebar.tsx", fragment: "max-h-48 space-y-0.5 overflow-y-auto", reason: "block entries are buttons" },
+  { file: "label-designer/block-catalog-sidebar.tsx", fragment: "max-h-32 space-y-0.5 overflow-y-auto", reason: "block entries are buttons" },
+  { file: "label-designer/canvas/canvas-layers-panel.tsx", fragment: "max-h-48 overflow-y-auto", reason: "each layer row has visibility and lock buttons" },
+  { file: "mapping-studio/payload-path-picker.tsx", fragment: "max-h-64 space-y-2 overflow-auto", reason: "each path row has a Use button" },
+  { file: "notification-center.tsx", fragment: "max-h-80 overflow-y-auto", reason: "notifications are buttons; the empty state does not scroll" },
+  { file: "resource-detail-client.tsx", fragment: "overflow-auto rounded-md border border-ui-border/20 p-4", reason: "detail body starts with its back-to-list button" },
+  { file: "resource-detail-panel.tsx", fragment: "h-full overflow-y-auto", reason: "detail aside starts with its back-to-list button" },
+  { file: "table/analytics-panel.tsx", fragment: "mt-3 overflow-x-auto rounded-lg", reason: "its element sets tabIndex 0 and aria-label itself" },
+  { file: "table/viewport.tsx", fragment: "max-h-[calc(100vh-14rem)] overflow-auto", reason: "column headers are sort buttons" },
+  { file: "workflow-canvas/palette/operation-palette.tsx", fragment: "max-h-72 space-y-1 overflow-y-auto", reason: "operation matches are buttons; error and loading states do not scroll" },
+  { file: "workflow-canvas/panels/step-editor-panel.tsx", fragment: "flex-1 space-y-4 overflow-y-auto", reason: "step editor form fields" },
+  { file: "workflow-template-steps-builder.tsx", fragment: '"max-h-48 overflow-y-auto"', reason: "operation matches are buttons" },
+  { file: "workflow-template-steps-builder.tsx", fragment: "max-h-72 space-y-1 overflow-y-auto", reason: "palette matches are buttons; error and loading states do not scroll" },
+];
+
+test("every shared UI scroll box is keyboard reachable or listed with a reason", () => {
   const root = path.join(__dirname, "../../packages/ui/src");
+  const token = /\boverflow(?:-[xy])?-(?:auto|scroll)\b|\boverflow[XY]?\s*:\s*["'](?:auto|scroll)["']/g;
   const offenders: string[] = [];
-  const scrolls = (className: string) => className.split(/\s+/).some((name) => /^overflow(-[xy])?-auto$/.test(name));
+  const usedAllowances = new Set<number>();
   const walk = (dir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (entry.name.endsWith(".tsx") && !entry.name.endsWith(".stories.tsx")) {
+      else if (/\.tsx?$/.test(entry.name) && !/\.stories\.tsx$|\.test\.tsx?$/.test(entry.name)) {
         const source = fs.readFileSync(full, "utf8");
-        const file = path.relative(root, full);
-        for (const match of source.matchAll(/<pre\b([^>]*?)className="([^"]*)"([^>]*)>/g)) {
-          if (scrolls(match[2]) && !/role="region"/.test(match[1] + match[3])) offenders.push(`${file}: <pre ${match[2]}>`);
-        }
-        for (const match of source.matchAll(/<div\b([^>]*?)className="([^"]*)"([^>]*)>\s*<table\b/g)) {
-          if (scrolls(match[2]) && !/role="region"/.test(match[1] + match[3])) offenders.push(`${file}: <div ${match[2]}><table>`);
+        const file = path.relative(root, full).split(path.sep).join("/");
+        for (const match of source.matchAll(token)) {
+          const at = match.index ?? 0;
+          const lineStart = source.lastIndexOf("\n", at) + 1;
+          const lineEnd = source.indexOf("\n", at);
+          const line = source.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
+          const tagStart = source.slice(0, at).search(/<[A-Za-z][\w.]*\b[^<]*$/);
+          const tagEnd = source.slice(at).search(/>\s*(\r?\n|<|\{)/);
+          const tag = tagStart >= 0 && tagEnd >= 0 ? source.slice(tagStart, at + tagEnd + 1) : "";
+          if (line.includes("scrollRegionProps(") || /tabIndex=\{0\}/.test(tag)) continue;
+          const allowance = ALWAYS_HOLDS_CONTROLS.findIndex((entry) => entry.file === file && line.includes(entry.fragment));
+          if (allowance >= 0) {
+            usedAllowances.add(allowance);
+            continue;
+          }
+          offenders.push(`${file}:${source.slice(0, at).split("\n").length}: ${line.trim()}`);
         }
       }
     }
   };
   walk(root);
   expect(offenders).toEqual([]);
+  // Each listed box still exists, so the list cannot go stale.
+  expect(ALWAYS_HOLDS_CONTROLS.filter((_, index) => !usedAllowances.has(index))).toEqual([]);
 });
