@@ -110,6 +110,8 @@ The landing build prepends the shared `--ui-*` declarations from `packages/ui/sr
 
 `MOBILE_V2_DIMENSIONS` (`cameraPanelMinHeight` 160 px, `cameraPanelMaxHeight` 320 px) and `MOBILE_V2_CAMERA_PANEL_SHEET_HEIGHT_FRACTION` (0.4) size the stop parcel scan camera panel from the bottom sheet's default height fraction (`MOBILE_V2_BOTTOM_SHEET_DEFAULT_HEIGHT_FRACTION` 0.82) so the viewfinder scales across small and large screens without clipping sheet controls. `apps/fieldops/src/mobile-v2-themes.ts`, `apps/fieldops/src/mobile-v2-bottom-sheet-layering.ts`, `apps/fieldops/src/mobile-v2-stop-parcel-scan-sheet.tsx`
 
+Icon-only controls in the app bar (Back, menu, right-rail actions) and the bottom sheet close use `FxIconButton`. It renders a box of at least `MIN_TOUCH_TARGET_PX` (44 by 44 px, the `mobile-a11y.touch-target-too-small` rule) with the glyph centred, never `hitSlop`, which leaves the web box unchanged. Equal negative margins keep the control's layout slot (`appBarActionSlot` 36 px, `sheetCloseTile` 32 px, or the glyph size), so titles and bar heights do not move. `apps/fieldops/src/mobile-v2-primitives.tsx`, `apps/fieldops/src/mobile-a11y-audit.ts`, `tests/unit/fieldops/mobile-v2-appbar-tap-targets.test.ts`
+
 ## 3. Theming
 
 | Surface | Choice, persistence and application |

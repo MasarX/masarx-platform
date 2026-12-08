@@ -28,6 +28,7 @@ import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
   FxButton,
   FxChip,
+  FxIconButton,
   FxRow,
 } from "./mobile-v2-primitives";
 import {
@@ -171,24 +172,24 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
       }}
       accessibilityRole="header"
     >
+      {/* #2177: FxIconButton gives each lead control a 44x44 box around the
+          22px glyph slot, so the title keeps its position. */}
       {lead === "arrow-left" ? (
-        <Pressable
-          onPress={props.onBack}
-          accessibilityRole="button"
+        <FxIconButton
+          icon="arrow-left"
+          iconSize={22}
+          color={fg}
           accessibilityLabel={shellStrings.back}
-          hitSlop={8}
-        >
-          <FxIcon name="arrow-left" size={22} color={fg} />
-        </Pressable>
+          onPress={props.onBack}
+        />
       ) : lead === "menu" ? (
-        <Pressable
-          onPress={props.onMenu}
-          accessibilityRole="button"
+        <FxIconButton
+          icon="menu"
+          iconSize={22}
+          color={fg}
           accessibilityLabel={shellStrings.openMenu}
-          hitSlop={8}
-        >
-          <FxIcon name="menu" size={22} color={fg} />
-        </Pressable>
+          onPress={props.onMenu}
+        />
       ) : null}
 
       {props.titleIcon !== undefined ? (

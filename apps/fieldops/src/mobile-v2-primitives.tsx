@@ -20,6 +20,7 @@ import {
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { formatMobileV2Amount, resolveMobileV2CurrencySymbol } from "./mobile-v2-ops-helpers";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -263,6 +264,46 @@ export interface FxCardProps {
   /** Optional test handle — forwarded to the underlying View so capture
    *  harnesses can locate the card by an exact element bounding box. */
   readonly testID?: string;
+}
+
+// ---------------------------------------------------------------------------
+// FxIconButton — icon-only control. Its pressable box is at least
+// MIN_TOUCH_TARGET_PX square with the glyph centred (#2177), so the rendered
+// target meets the tap-target rule on web and native without hitSlop. `slot`
+// is the footprint the surrounding layout keeps for the control; an equal
+// negative margin on every side grows the box around it, so a larger target
+// moves no neighbour, title or bar height, in LTR and RTL alike.
+// ---------------------------------------------------------------------------
+
+export interface FxIconButtonProps {
+  readonly icon: MobileV2IconName;
+  readonly iconSize: number;
+  readonly color: string;
+  readonly accessibilityLabel: string;
+  readonly onPress?: () => void;
+  /** Layout footprint (px) the control keeps. Defaults to `iconSize`. */
+  readonly slot?: number;
+}
+
+export function FxIconButton(props: FxIconButtonProps): React.ReactElement {
+  const slot = props.slot ?? props.iconSize;
+  const box = Math.max(slot, MIN_TOUCH_TARGET_PX);
+  return (
+    <Pressable
+      onPress={props.onPress}
+      accessibilityRole="button"
+      accessibilityLabel={props.accessibilityLabel}
+      style={{
+        minWidth: box,
+        minHeight: box,
+        margin: (slot - box) / 2,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <FxIcon name={props.icon} size={props.iconSize} color={props.color} />
+    </Pressable>
+  );
 }
 
 export function FxCard(props: FxCardProps): React.ReactElement {
