@@ -500,8 +500,8 @@ The [shipment-change journey](../../.github/workflows/signed-in-browser.yml)
 starts Console and Portal against the disposable backend. Each case generates a
 tenant operator and shipments. The tests check persisted amendments, soft
 cancellations, the expired cancellation guard and audit attribution. The
-specs run in the [full suite](../../DELIVERY.md#checks) in the same hosted job
-as the FieldOps driver journey. Each job runs ten independent Portal
+specs run in the [full suite](../../DELIVERY.md#checks) in the `console` shard
+of the signed-in journeys job. Each run has ten independent Portal
 cancellation cases with fresh fixtures and zero retries. Failure artifacts
 retain the tested commit, screenshots
 and a Playwright action trace with network and credential-bearing fields
