@@ -1652,6 +1652,8 @@ test.describe('rider pickup', () => {
       await page.getByRole('tab', { name: 'More', exact: true }).click();
       await expect(page.getByTestId('mobile-v2-start-driver-shift'), 'rider device is online and registered')
         .toBeEnabled();
+      await expect(page.getByText(EN_STRINGS.more.driverShift, { exact: true }), 'More shows the shift summary').toBeVisible();
+      await expect(page.getByTestId('mobile-v2-end-driver-shift'), 'More offers ending the shift').toBeVisible();
       await expect(page.getByRole('button', { name: 'Switch to supervisor', exact: true })).toHaveCount(0);
       const riderRead = (response: Response) => rpc('resolve_fieldops_pickups_v1')(response)
         && response.request().postDataJSON().p_active_role === 'rider';

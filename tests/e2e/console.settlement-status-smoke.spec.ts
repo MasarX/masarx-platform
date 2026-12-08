@@ -1,14 +1,23 @@
 import { expect, test } from "@playwright/test";
 import { getConsoleBasePath } from "./utils/base-paths";
-import { loadDemoContext, pickConsoleUser } from "./utils/demo-accounts";
 import { assertNoAppErrorReload } from "./utils/error-guards";
+import { provisionGeneratedIdentity } from "./utils/generated-identity";
 import { fetchLookupValueStrings } from "./utils/lookup";
 import { gotoEnsuringSignedIn } from "./utils/session";
 
 test("Console renders settlement statuses from the lookup", async ({ page }) => {
-  const demo = loadDemoContext();
-  const user = pickConsoleUser(demo);
-  if (!user?.email || !demo.password) throw new Error("A Console demo account is required.");
+  // The operator's own organization holds one open settlement batch for the list to render.
+  const user = await provisionGeneratedIdentity("ops_admin", {
+    label: "settlement-status",
+    seed: async (pool, { organizationId }) => {
+      await pool.query(
+        `INSERT INTO public.settlement_batches (organization_id, kind, scope_type, subject_type, subject_id, status)
+         VALUES ($1::uuid, 'cod', 'driver_shift', 'driver', gen_random_uuid(), 'open')`,
+        [organizationId],
+      );
+      return {};
+    },
+  });
   const statuses = await fetchLookupValueStrings("settlement_status");
   const normalize = (text: string) => text.trim().toLowerCase().replace(/[\s_-]+/g, "_");
   const validStatuses = new Set(statuses.map(normalize));
@@ -18,7 +27,7 @@ test("Console renders settlement statuses from the lookup", async ({ page }) => 
     url: `${getConsoleBasePath()}/marketplace/settlements`,
     authTestId: "console-auth-required",
     email: user.email,
-    password: demo.password,
+    password: user.password,
   });
   const ready = page.getByTestId("console-marketplace-settlements-ready");
   await expect(ready).toBeVisible();
