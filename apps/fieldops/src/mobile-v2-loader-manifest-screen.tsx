@@ -16,11 +16,9 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
-  type FieldOpsStrings,
 } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
-import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Number, formatMobileV2ParcelCount } from "./mobile-v2-ops-helpers";
 import { FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
@@ -79,31 +77,6 @@ function groupByDest(
   });
 }
 
-function formatParcelCount(
-  count: number,
-  displayLocale: string,
-  returnsCopy: FieldOpsStrings["returnsScreen"],
-): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? returnsCopy.parcelCountZero
-      : category === "one"
-        ? returnsCopy.parcelCountOne
-        : category === "two"
-          ? returnsCopy.parcelCountTwo
-          : category === "few"
-            ? returnsCopy.parcelCountFew
-            : category === "many"
-              ? returnsCopy.parcelCountMany
-              : returnsCopy.parcelCountOther;
-  return formatFieldOpsTemplate(
-    template,
-    { count: formatMobileV2Number(count, displayLocale) },
-    displayLocale,
-  );
-}
-
 function formatWeightKg(weightKg: number, displayLocale: string): string {
   return formatMobileV2Number(weightKg, displayLocale, {
     minimumFractionDigits: 1,
@@ -120,6 +93,8 @@ export function MobileV2LoaderManifestScreen(
   const locale = resolveLocaleCode(displayLocale);
   const strings = getStrings(locale);
   const copy = strings.loaderManifestScreen;
+  // The one kg unit label (also used by the stop detail weight line).
+  const unit = strings.routeStopDetail.kg;
   const writingDirection = resolveDirectionForLocale(locale);
   const groups = React.useMemo(() => groupByDest(parcels), [parcels]);
   const coldCount = parcels.filter((p) => p.cold).length;
@@ -156,7 +131,7 @@ export function MobileV2LoaderManifestScreen(
           <FxChip theme={theme} dense>
             {formatFieldOpsTemplate(
               copy.totalWeightChip,
-              { weight: formatWeightKg(totalWeight, displayLocale) },
+              { weight: formatWeightKg(totalWeight, displayLocale), unit },
               displayLocale,
             )}
           </FxChip>
@@ -218,12 +193,9 @@ export function MobileV2LoaderManifestScreen(
                       {formatFieldOpsTemplate(
                         copy.groupSummary,
                         {
-                          parcels: formatParcelCount(
-                            g.items.length,
-                            displayLocale,
-                            strings.returnsScreen,
-                          ),
+                          parcels: formatMobileV2ParcelCount(g.items.length, displayLocale),
                           weight: formatWeightKg(g.weightKg, displayLocale),
+                          unit,
                         },
                         displayLocale,
                       )}
@@ -301,6 +273,7 @@ export function MobileV2LoaderManifestScreen(
                               sku: p.sku,
                               size: p.size,
                               weight: formatMobileV2Number(p.weightKg, displayLocale),
+                              unit,
                             },
                             displayLocale,
                           )}

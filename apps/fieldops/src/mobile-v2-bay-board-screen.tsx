@@ -121,7 +121,7 @@ export function MobileV2BayBoardScreen(
                       )}
                     </Text>
                     <FxChip theme={theme} tone={tone} dense>
-                      {copy.statuses[b.status]}
+                      {b.status === "loading" ? strings.trips.stage.loading : strings.warehouseStatus[b.status]}
                     </FxChip>
                   </FxRow>
                   <Text
@@ -135,8 +135,8 @@ export function MobileV2BayBoardScreen(
                   >
                     {b.route !== null
                       ? formatFieldOpsTemplate(
-                          copy.driverRoute,
-                          { driver: b.driver, route: b.route },
+                          strings.lookupScreen.metaPair,
+                          { primary: b.driver, secondary: b.route },
                           displayLocale,
                         )
                       : b.driver}

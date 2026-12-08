@@ -37,7 +37,6 @@ export type MobileV2ManifestLineStatus = "scanned" | "pending" | "missing" | "ex
 export interface MobileV2ManifestLine {
   readonly id: string;
   readonly status: MobileV2ManifestLineStatus;
-  readonly note?: string;
 }
 
 export interface MobileV2ManifestDetailScreenProps {
@@ -69,40 +68,42 @@ interface LineMeta {
   readonly note: string;
 }
 
+// Status notes come only from the catalog, by status key ("pending" reuses
+// routeLoad.pending); the line carries no display text of its own.
 function lineMeta(
   status: MobileV2ManifestLineStatus,
   theme: MobileV2Theme,
-  copy: FieldOpsStrings["manifestDetailScreen"],
-  customNote?: string,
+  strings: FieldOpsStrings,
 ): LineMeta {
+  const notes = strings.manifestDetailScreen.statusNotes;
   switch (status) {
     case "scanned":
       return {
         soft: theme.successSoft,
         fg: theme.success,
         icon: "check",
-        note: customNote ?? copy.statusNotes.scanned,
+        note: notes.scanned,
       };
     case "missing":
       return {
         soft: theme.dangerSoft,
         fg: theme.danger,
         icon: "alert",
-        note: customNote ?? copy.statusNotes.missing,
+        note: notes.missing,
       };
     case "extra":
       return {
         soft: theme.warningSoft,
         fg: theme.warning,
         icon: "alert",
-        note: customNote ?? copy.statusNotes.extra,
+        note: notes.extra,
       };
     case "pending":
       return {
         soft: theme.surfaceAlt,
         fg: theme.muted,
         icon: "package",
-        note: customNote ?? copy.statusNotes.pending,
+        note: strings.routeLoad.pending,
       };
   }
 }
@@ -157,8 +158,8 @@ export function MobileV2ManifestDetailScreen(
                 numberOfLines={1}
               >
                 {formatFieldOpsTemplate(
-                  copy.originMerchantCity,
-                  { merchant: props.originMerchant, city: props.originCity },
+                  strings.lookupScreen.metaPair,
+                  { primary: props.originMerchant, secondary: props.originCity },
                   displayLocale,
                 )}
               </Text>
@@ -201,7 +202,7 @@ export function MobileV2ManifestDetailScreen(
               },
             ]}
           >
-            {copy.parcelsHeading}
+            {strings.trips.parcels}
           </Text>
           <FxCard theme={theme} padding={0}>
             {lines.length === 0 ? (
@@ -220,7 +221,7 @@ export function MobileV2ManifestDetailScreen(
               </View>
             ) : (
               lines.map((line, i) => {
-                const meta = lineMeta(line.status, theme, copy, line.note);
+                const meta = lineMeta(line.status, theme, strings);
                 const showMissingCta = line.status !== "scanned" && line.status !== "missing";
                 return (
                   <View
@@ -289,7 +290,7 @@ export function MobileV2ManifestDetailScreen(
                             displayLocale,
                           )}
                         >
-                          {copy.markMissing}
+                          {strings.routeLoad.markMissing}
                         </FxButton>
                       ) : null}
                     </FxRow>

@@ -21,7 +21,12 @@ import {
   selectFieldOpsPluralCategory,
   type FieldOpsStrings,
 } from "./i18n";
-import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { reportUncataloguedLabel } from "./mobile-debug";
+import {
+  formatMobileV2Number,
+  formatMobileV2ParcelCount,
+  formatMobileV2WallClock,
+} from "./mobile-v2-ops-helpers";
 import { MobileV2ListStateView } from "./mobile-v2-list-state-view";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -32,7 +37,6 @@ import {
   FxLtrText,
   FxRow,
 } from "./mobile-v2-primitives";
-import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_MONO,
@@ -56,6 +60,7 @@ export type MobileV2LoaderQuickActionId =
 export interface MobileV2LoaderQuickAction {
   readonly id: MobileV2LoaderQuickActionId;
   readonly icon: MobileV2IconName;
+  /** The resolver's English row text; shown only for an id the catalog does not know (logged). */
   readonly label: string;
   readonly sub: string;
 }
@@ -81,7 +86,8 @@ export interface MobileV2LoaderTodayScreenProps {
   /** `null`: the live tile list is missing or malformed, so the section shows its error state (#600). `[]` hides the section. */
   readonly quickActions: ReadonlyArray<MobileV2LoaderQuickAction> | null;
   readonly drivers: ReadonlyArray<MobileV2LoaderDriverQueueEntry>;
-  readonly locale?: string;
+  /** The display locale; every caller passes it (`ctx.locale` in the shell, the gallery locale in preview). */
+  readonly locale: string;
   readonly onRetryQuickActions?: () => void;
   readonly onSelectAction?: (id: MobileV2LoaderQuickActionId) => void;
   readonly style?: StyleProp<ViewStyle>;
@@ -155,29 +161,33 @@ function formatDriversWaiting(
   );
 }
 
-function formatColdChainParcels(
-  count: number,
-  displayLocale: string,
-  returnsCopy: FieldOpsStrings["returnsScreen"],
-): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? returnsCopy.parcelCountZero
-      : category === "one"
-        ? returnsCopy.parcelCountOne
-        : category === "two"
-          ? returnsCopy.parcelCountTwo
-          : category === "few"
-            ? returnsCopy.parcelCountFew
-            : category === "many"
-              ? returnsCopy.parcelCountMany
-              : returnsCopy.parcelCountOther;
-  return formatFieldOpsTemplate(
-    template,
-    { count: formatMobileV2Number(count, displayLocale) },
-    displayLocale,
-  );
+// Tile text comes from the catalog, keyed by the closed tile id. The resolver's
+// rows carry fixed English `label`/`sub` text (migration
+// 202605281800_fieldops_mobile_v2_warehouse_loader_readback_v1.sql), which is
+// shown only for an id this build does not know, and that id is logged.
+function quickActionCopy(
+  action: MobileV2LoaderQuickAction,
+  strings: FieldOpsStrings,
+): { readonly label: string; readonly sub: string } {
+  const tiles = strings.loaderToday.quickActionTiles;
+  const rowId: string = action.id;
+  switch (action.id) {
+    case "loader-scan":
+      return { label: strings.taskViews.typeScanOut, sub: tiles.scanOutSub };
+    case "loader-manifest":
+      return { label: strings.trips.manifest, sub: tiles.manifestSub };
+    case "bay-board":
+      return { label: tiles.bayBoard, sub: tiles.bayBoardSub };
+    case "inbound":
+      return { label: tiles.inboundDock, sub: tiles.inboundDockSub };
+    case "hold":
+      return { label: strings.shell.screenTitles.hold, sub: strings.header.exceptions };
+    case "sync":
+      return { label: strings.taskViews.typeSync, sub: strings.shell.outboxLabel };
+    default:
+      reportUncataloguedLabel("loader_today_quick_action", rowId);
+      return { label: action.label, sub: action.sub };
+  }
 }
 
 function formatLiveRoutes(
@@ -209,8 +219,7 @@ export function MobileV2LoaderTodayScreen(
   props: MobileV2LoaderTodayScreenProps,
 ): React.ReactElement {
   const { theme } = props;
-  const themeCtx = useOptionalMobileV2Theme();
-  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const displayLocale = props.locale;
   const locale = resolveLocaleCode(displayLocale);
   const strings = getStrings(locale);
   const copy = strings.loaderToday;
@@ -288,10 +297,10 @@ export function MobileV2LoaderTodayScreen(
                 }}
               >
                 {formatFieldOpsTemplate(
-                  copy.waveSummary,
+                  strings.lookupScreen.metaPair,
                   {
-                    parcelsLeft: formatParcelsLeft(remaining, displayLocale, copy),
-                    driversWaiting: formatDriversWaiting(props.driversWaiting, displayLocale, copy),
+                    primary: formatParcelsLeft(remaining, displayLocale, copy),
+                    secondary: formatDriversWaiting(props.driversWaiting, displayLocale, copy),
                   },
                   displayLocale,
                 )}
@@ -379,8 +388,9 @@ export function MobileV2LoaderTodayScreen(
               >
                 {/* E6: the loader resolver honestly returns an empty
                     `cutOff` until a loader-wave source table ships — render
-                    a neutral em-dash placeholder rather than a blank cell. */}
-                {props.cutOff.length > 0 ? props.cutOff : "—"}
+                    a neutral em-dash placeholder rather than a blank cell.
+                    The session's "HH:MM" cut-off takes the locale's digits. */}
+                {props.cutOff.length > 0 ? formatMobileV2WallClock(props.cutOff, displayLocale) : "—"}
               </FxLtrText>
             </FxCol>
             <FxCol gap={2}>
@@ -396,7 +406,7 @@ export function MobileV2LoaderTodayScreen(
                   writingDirection,
                 }}
               >
-                {copy.coldChainLabel}
+                {strings.routeLoad.cold}
               </Text>
               <Text
                 style={{
@@ -407,7 +417,7 @@ export function MobileV2LoaderTodayScreen(
                   writingDirection,
                 }}
               >
-                {formatColdChainParcels(props.coldChainCount, displayLocale, strings.returnsScreen)}
+                {formatMobileV2ParcelCount(props.coldChainCount, displayLocale)}
               </Text>
             </FxCol>
             <FxCol gap={2}>
@@ -477,7 +487,9 @@ export function MobileV2LoaderTodayScreen(
               marginVertical: -MOBILE_V2_SPACING.xl / 2,
             }}
           >
-            {quickActions.map((a) => (
+            {quickActions.map((a) => {
+              const tile = quickActionCopy(a, strings);
+              return (
               <View
                 key={a.id}
                 style={{
@@ -490,8 +502,8 @@ export function MobileV2LoaderTodayScreen(
                   onPress={() => props.onSelectAction?.(a.id)}
                   accessibilityRole="button"
                   accessibilityLabel={formatFieldOpsTemplate(
-                    copy.quickActionA11y,
-                    { label: a.label, sub: a.sub },
+                    strings.cleaningScreen.itemA11y,
+                    { label: tile.label, sub: tile.sub },
                     displayLocale,
                   )}
                 >
@@ -520,7 +532,7 @@ export function MobileV2LoaderTodayScreen(
                           }}
                           numberOfLines={1}
                         >
-                          {a.label}
+                          {tile.label}
                         </Text>
                         <Text
                           style={{
@@ -531,14 +543,15 @@ export function MobileV2LoaderTodayScreen(
                           }}
                           numberOfLines={2}
                         >
-                          {a.sub}
+                          {tile.sub}
                         </Text>
                       </FxCol>
                     </FxRow>
                   </FxCard>
                 </Pressable>
               </View>
-            ))}
+              );
+            })}
           </View>
           </>
           )}
@@ -602,7 +615,7 @@ export function MobileV2LoaderTodayScreen(
                     </Text>
                   </FxCol>
                   <FxChip theme={theme} tone={d.status === "loading" ? "info" : "warning"} dense>
-                    {copy.driverStatuses[d.status]}
+                    {d.status === "loading" ? strings.trips.stage.loading : strings.warehouseStatus.waiting}
                   </FxChip>
                 </FxRow>
               </View>

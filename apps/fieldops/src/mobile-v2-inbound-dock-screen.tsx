@@ -3,11 +3,12 @@
 // chrome hero (dock label + arrivals today + hint), then per-truck cards
 // with truck-icon disk, trip id mono, tone-coded stage chip, leg title,
 // vehicle/parcels/seal line, right-aligned ETA, and footer row with
-// driver/planned-arrive + tone-coded CTA hint ("Verify seal · gate-out",
+// driver/planned-arrive + tone-coded CTA hint ("Seal verify · gate-out",
 // "Wait for arrival", "Induct manifest").
 //
-// Stage labels come in as data so caller can resolve i18n upstream. The
-// screen does not embed business literals — list items + dock label are
+// The stage chip and CTA come from the catalog by stage key; a row's own
+// `stageLabel` is shown only for a stage the catalog does not know (logged).
+// The screen does not embed business literals — list items + dock label are
 // pure props.
 
 import * as React from "react";
@@ -22,8 +23,14 @@ import {
   selectFieldOpsPluralCategory,
   type FieldOpsStrings,
 } from "./i18n";
+import { reportUncataloguedLabel } from "./mobile-debug";
 import { FxIcon } from "./mobile-v2-icon";
-import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import {
+  formatMobileV2Eta,
+  formatMobileV2Number,
+  formatMobileV2ParcelCount,
+  formatMobileV2WallClock,
+} from "./mobile-v2-ops-helpers";
 import { FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
@@ -47,8 +54,10 @@ export interface MobileV2InboundTruck {
   readonly totalParcels: number;
   readonly sealNo: string | null;
   readonly stage: MobileV2InboundStage;
+  /** The source's own stage text; shown only for a stage the catalog does not know (logged). */
   readonly stageLabel: string;
   readonly etaMin: number;
+  /** Planned arrival as a wall-clock "HH:MM"; shown with the locale's digits. */
   readonly plannedArrive: string;
 }
 
@@ -67,38 +76,28 @@ const STAGE_TONE: Readonly<Record<MobileV2InboundStage, "info" | "warning" | "su
   "gate-out": "success",
 });
 
-function formatEta(
-  etaMin: number,
-  displayLocale: string,
-  tripsCopy: FieldOpsStrings["trips"],
-): string {
-  if (etaMin > 0) {
-    const h = Math.floor(etaMin / 60);
-    const m = etaMin % 60;
-    if (h > 0) {
-      return formatFieldOpsTemplate(
-        tripsCopy.etaDuration,
-        {
-          hours: formatMobileV2Number(h, displayLocale),
-          minutes: formatMobileV2Number(m, displayLocale),
-        },
-        displayLocale,
-      );
-    }
-    return formatFieldOpsTemplate(
-      tripsCopy.etaMinutes,
-      { minutes: formatMobileV2Number(m, displayLocale) },
-      displayLocale,
-    );
+// Stage chip text by stage key; the row's own text only for an unknown stage.
+function stageChipLabel(truck: MobileV2InboundTruck, strings: FieldOpsStrings): string {
+  const label: string | undefined = strings.trips.stage[truck.stage];
+  if (label !== undefined) return label;
+  reportUncataloguedLabel("inbound_dock_stage", truck.stage);
+  return truck.stageLabel;
+}
+
+// Next-step CTA by stage key; "arrived" reuses trips.sealVerify.
+function stageCtaLabel(stage: MobileV2InboundStage, strings: FieldOpsStrings): string {
+  const stageKey: string = stage;
+  switch (stage) {
+    case "in-transit":
+      return strings.inboundDockScreen.stageCta["in-transit"];
+    case "arrived":
+      return strings.trips.sealVerify;
+    case "gate-out":
+      return strings.inboundDockScreen.stageCta["gate-out"];
+    default:
+      reportUncataloguedLabel("inbound_dock_stage_cta", stageKey);
+      return "";
   }
-  if (etaMin === 0) {
-    return tripsCopy.etaNow;
-  }
-  return formatFieldOpsTemplate(
-    tripsCopy.etaLate,
-    { minutes: formatMobileV2Number(Math.abs(etaMin), displayLocale) },
-    displayLocale,
-  );
 }
 
 function formatTodayArrivals(
@@ -119,31 +118,6 @@ function formatTodayArrivals(
             : category === "many"
               ? copy.todayArrivalsMany
               : copy.todayArrivalsOther;
-  return formatFieldOpsTemplate(
-    template,
-    { count: formatMobileV2Number(count, displayLocale) },
-    displayLocale,
-  );
-}
-
-function formatParcelCount(
-  count: number,
-  displayLocale: string,
-  returnsCopy: FieldOpsStrings["returnsScreen"],
-): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? returnsCopy.parcelCountZero
-      : category === "one"
-        ? returnsCopy.parcelCountOne
-        : category === "two"
-          ? returnsCopy.parcelCountTwo
-          : category === "few"
-            ? returnsCopy.parcelCountFew
-            : category === "many"
-              ? returnsCopy.parcelCountMany
-              : returnsCopy.parcelCountOther;
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },
@@ -222,9 +196,8 @@ export function MobileV2InboundDockScreen(
         <FxCol gap={MOBILE_V2_SPACING.xl}>
           {trucks.map((tr) => {
             const stageTone = STAGE_TONE[tr.stage];
-            const stageCta = copy.stageCta[tr.stage];
-            const stageLabel =
-              tr.stageLabel.trim().length > 0 ? tr.stageLabel : strings.trips.stage[tr.stage];
+            const stageCta = stageCtaLabel(tr.stage, strings);
+            const stageLabel = stageChipLabel(tr, strings);
             return (
               <Pressable
                 key={tr.id}
@@ -305,12 +278,8 @@ export function MobileV2InboundDockScreen(
                             copy.truckMeta,
                             {
                               vehicle: tr.vehicle,
-                              parcels: formatParcelCount(
-                                tr.totalParcels,
-                                displayLocale,
-                                strings.returnsScreen,
-                              ),
-                              seal: tr.sealNo ?? copy.sealPending,
+                              parcels: formatMobileV2ParcelCount(tr.totalParcels, displayLocale),
+                              seal: tr.sealNo ?? strings.stop.parcelStatus.pending,
                             },
                             displayLocale,
                           )}
@@ -339,7 +308,7 @@ export function MobileV2InboundDockScreen(
                             writingDirection,
                           }}
                         >
-                          {formatEta(tr.etaMin, displayLocale, strings.trips)}
+                          {formatMobileV2Eta(tr.etaMin, displayLocale, { showLate: true })}
                         </Text>
                       </FxCol>
                     </FxRow>
@@ -372,7 +341,7 @@ export function MobileV2InboundDockScreen(
                       >
                         {formatFieldOpsTemplate(
                           copy.driverPlannedArrive,
-                          { driver: tr.driver, time: tr.plannedArrive },
+                          { driver: tr.driver, time: formatMobileV2WallClock(tr.plannedArrive, displayLocale) },
                           displayLocale,
                         )}
                       </Text>
