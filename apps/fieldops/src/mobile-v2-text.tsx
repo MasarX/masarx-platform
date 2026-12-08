@@ -90,11 +90,12 @@ export function resolveFieldOpsInputStyle(
  * The children of a monospace run that holds an Arabic word: Arabic words,
  * numbers, separators and punctuation stay in the run (now in the text font);
  * each Latin id or code word and nested element moves into a nested run that
- * keeps the monospace font. A number child stays its own text node.
+ * keeps the monospace font. A number child stays its own text node. The parts
+ * are passed as positional children, so they need no keys.
  */
 export function splitFieldOpsMonoChildren(
   children: React.ReactNode,
-  renderMono: (content: React.ReactNode, key: string) => React.ReactElement,
+  renderMono: (content: React.ReactNode) => React.ReactElement,
 ): React.ReactNode[] {
   const out: React.ReactNode[] = [];
   let text = "";
@@ -102,21 +103,23 @@ export function splitFieldOpsMonoChildren(
     if (text !== "") out.push(text);
     text = "";
   };
-  React.Children.toArray(children).forEach((child, index) => {
+  React.Children.toArray(children).forEach((child) => {
     if (typeof child !== "string") {
       flush();
-      out.push(typeof child === "number" ? String(child) : renderMono(child, `m${index}`));
+      out.push(typeof child === "number" ? child : renderMono(child));
       return;
     }
-    child.split(WORD_SEPARATOR).forEach((part, partIndex) => {
-      // Odd entries are the captured separators.
-      if (partIndex % 2 === 1 || ARABIC_LETTER.test(part) || !LATIN_CODE.test(part)) {
+    let separator = false;
+    // split() with a capturing group alternates words and the separators between them.
+    for (const part of child.split(WORD_SEPARATOR)) {
+      if (separator || ARABIC_LETTER.test(part) || !LATIN_CODE.test(part)) {
         text += part;
-        return;
+      } else {
+        flush();
+        out.push(renderMono(part));
       }
-      flush();
-      out.push(renderMono(part, `m${index}.${partIndex}`));
-    });
+      separator = !separator;
+    }
   });
   flush();
   return out;
@@ -126,18 +129,11 @@ export function splitFieldOpsMonoChildren(
 export function createFieldOpsText(
   NativeText: React.ComponentType<NativeTextProps>,
 ): (props: NativeTextProps) => React.ReactElement {
-  const renderMono = (content: React.ReactNode, key: string): React.ReactElement => (
-    <NativeText key={key} style={MONO_FONT}>
-      {content}
-    </NativeText>
-  );
+  const renderMono = (content: React.ReactNode): React.ReactElement =>
+    React.createElement(NativeText, { style: MONO_FONT }, content);
   return function Text(props) {
     const style = resolveFieldOpsTextStyle(props.style, props.children);
     if (!needsArabicTextFont(props.style, props.children)) return <NativeText {...props} style={style} />;
-    return (
-      <NativeText {...props} style={style}>
-        {splitFieldOpsMonoChildren(props.children, renderMono)}
-      </NativeText>
-    );
+    return React.createElement(NativeText, { ...props, style }, ...splitFieldOpsMonoChildren(props.children, renderMono));
   };
 }

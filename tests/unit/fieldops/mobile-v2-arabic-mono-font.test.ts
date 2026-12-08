@@ -2,8 +2,9 @@
 // #2143: the monospace stack has no Arabic glyphs, and its fallback spaces
 // joined letters apart, so FieldOps renders Arabic words in the text font and
 // keeps monospace only for the Latin id or code part of a mixed line. Checked
-// on the shared rule, on Cash Drop, Supervisor Approvals and Returns in ar-SA
-// and ar-AE, and on every FieldOps file that uses the monospace font.
+// on the shared rule, on Cash Drop, Supervisor Approvals, Returns and the
+// manifest waybill line in ar-SA and ar-AE, and on every FieldOps file that
+// uses the monospace font.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as React from "react";
@@ -14,6 +15,7 @@ import { AR_STRINGS } from "../../../apps/fieldops/src/i18n/strings-ar";
 import { formatRelativeAge } from "../../../apps/fieldops/src/mobile-outbox-aging";
 import { MobileV2CashDropScreen } from "../../../apps/fieldops/src/mobile-v2-cash-drop-screen";
 import { MOBILE_V2_DEFAULT_DISPLAY_PREFS, localeDirectionDefault } from "../../../apps/fieldops/src/mobile-v2-display-prefs";
+import { MobileV2ManifestDetailScreen } from "../../../apps/fieldops/src/mobile-v2-manifest-detail-screen";
 import { MobileV2ReturnsScreen } from "../../../apps/fieldops/src/mobile-v2-returns-screen";
 import { MobileV2SupervisorScreen, type MobileV2SupervisorItem } from "../../../apps/fieldops/src/mobile-v2-supervisor-screen";
 import {
@@ -48,6 +50,8 @@ jest.mock("../../../apps/fieldops/src/mobile-reduced-motion", () => ({
 const theme = MOBILE_V2_THEMES.light;
 const NOW = 1_800_000_000_000;
 const ARABIC_WORD = /[ؠ-ي]{2}/;
+// Literal font stacks, written apart from the theme tokens: the text font and the monospace font.
+const TEXT_FONT = /^Geist, Inter\b/;
 const MONO = /Geist Mono/;
 const storage: MobileStorageAdapter = {
   getItem: async () => null,
@@ -81,13 +85,20 @@ function textNodes(container: HTMLElement, match: (text: string) => boolean): No
   return nodes;
 }
 
-/** Every text node holding an Arabic word renders in the text font, never the monospace stack. */
-function expectArabicWordsInTextFont(container: HTMLElement): void {
+/** Each node renders in the literal text font. */
+function expectTextFont(nodes: ReadonlyArray<Node>): void {
+  expect(nodes.length).toBeGreaterThan(0);
+  for (const node of nodes) {
+    expect({ text: node.textContent, font: fontOf(node) }).toEqual({ text: node.textContent, font: expect.stringMatching(TEXT_FONT) });
+  }
+}
+
+/** No text node holding an Arabic word anywhere on the screen renders in the monospace stack. */
+function expectNoArabicInMono(container: HTMLElement): void {
   const arabic = textNodes(container, (text) => ARABIC_WORD.test(text));
   expect(arabic.length).toBeGreaterThan(0);
   for (const node of arabic) {
-    const font = fontOf(node);
-    expect({ text: node.textContent, mono: MONO.test(font) }).toEqual({ text: node.textContent, mono: false });
+    expect({ text: node.textContent, mono: MONO.test(fontOf(node)) }).toEqual({ text: node.textContent, mono: false });
   }
 }
 
@@ -96,6 +107,14 @@ function expectMonoNode(container: HTMLElement, text: string): void {
   const nodes = textNodes(container, (value) => value === text);
   expect(nodes.length).toBeGreaterThan(0);
   for (const node of nodes) expect(fontOf(node)).toMatch(MONO);
+}
+
+function withTheme(locale: string, child: React.ReactElement) {
+  return render(React.createElement(MobileV2ThemeProvider, {
+    storage,
+    initialPrefs: { ...MOBILE_V2_DEFAULT_DISPLAY_PREFS, locale, direction: localeDirectionDefault(locale) },
+    children: child,
+  }));
 }
 
 describe("FieldOps Arabic words never render in the monospace font (#2143)", () => {
@@ -117,18 +136,17 @@ describe("FieldOps Arabic words never render in the monospace font (#2143)", () 
   });
 
   test("a mixed line keeps only its Latin id and code words and nested runs monospace", () => {
-    const children = ["تم حفظ القرار \u2068a5b83efa\u2069 · الآن ", 3, React.createElement("b", { key: "x" }, "Z")];
-    const out = splitFieldOpsMonoChildren(children, (content, key) => React.createElement("code", { key }, content));
-    const shape = out.map((child) => {
-      if (typeof child === "string") return child;
+    const code = (content: React.ReactNode) => React.createElement("code", null, content);
+    const shape = (out: React.ReactNode[]) => out.map((child) => {
+      if (typeof child === "string" || typeof child === "number") return child;
       const content = (child as React.ReactElement<{ readonly children: React.ReactNode }>).props.children;
       return React.isValidElement(content) ? "<code><b/></code>" : `<code>${String(content)}</code>`;
     });
+    const children = ["تم حفظ القرار \u2068a5b83efa\u2069 · الآن ", 3, React.createElement("b", { key: "x" }, "Z")];
     // A number child stays its own text node, in the text font.
-    expect(shape).toEqual(["تم حفظ القرار \u2068", "<code>a5b83efa</code>", "\u2069 · الآن ", "3", "<code><b/></code>"]);
+    expect(shape(splitFieldOpsMonoChildren(children, code))).toEqual(["تم حفظ القرار \u2068", "<code>a5b83efa</code>", "\u2069 · الآن ", 3, "<code><b/></code>"]);
     // Numbers in either digit system and punctuation stay with the Arabic words in the text font.
-    const code = (content: React.ReactNode, key: string) => React.createElement("code", { key }, content);
-    expect(splitFieldOpsMonoChildren("\u2068٢ طردان\u2069 · RTO-5521", code).length).toBe(2);
+    expect(shape(splitFieldOpsMonoChildren("\u2068٢ طردان\u2069 · RTO-5521", code))).toEqual(["\u2068٢ طردان\u2069 · ", "<code>RTO-5521</code>"]);
     expect(splitFieldOpsMonoChildren("\u20682 طردان\u2069 · 7740", code)).toEqual(["\u20682 طردان\u2069 · 7740"]);
   });
 
@@ -139,11 +157,9 @@ describe("FieldOps Arabic words never render in the monospace font (#2143)", () 
       onCountedChange: jest.fn(), onSupervisorChange: jest.fn(),
     }));
     const prefix = AR_STRINGS.codLedgerCard.decisionSaved.split("{id}")[0].trim();
-    const decision = textNodes(view.container, (text) => text.includes(prefix));
-    expect(decision.length).toBeGreaterThan(0);
-    for (const node of decision) expect(fontOf(node)).not.toMatch(MONO);
+    expectTextFont(textNodes(view.container, (text) => text.includes(prefix)));
     expectMonoNode(view.container, "a5b83efa");
-    expectArabicWordsInTextFont(view.container);
+    expectNoArabicInMono(view.container);
   });
 
   test.each(["ar-SA", "ar-AE"])("the %s Supervisor Approvals relative time shows in the text font and the reference stays monospace", (locale) => {
@@ -160,26 +176,20 @@ describe("FieldOps Arabic words never render in the monospace font (#2143)", () 
     }));
     const age = formatRelativeAge(60_000, locale, null);
     expect(age).toMatch(ARABIC_WORD);
-    const ages = textNodes(view.container, (text) => text.trim() === age);
-    expect(ages.length).toBeGreaterThan(0);
-    for (const node of ages) expect(fontOf(node)).not.toMatch(MONO);
+    expectTextFont(textNodes(view.container, (text) => text.trim() === age));
     expectMonoNode(view.container, "INC-fixture");
-    expectArabicWordsInTextFont(view.container);
+    expectNoArabicInMono(view.container);
   });
 
   test.each(["ar-SA", "ar-AE"])("the %s Returns count line shows its Arabic words in the text font and the return id in monospace", (locale) => {
-    const view = render(React.createElement(MobileV2ThemeProvider, {
-      storage,
-      initialPrefs: { ...MOBILE_V2_DEFAULT_DISPLAY_PREFS, locale, direction: localeDirectionDefault(locale) },
-      children: React.createElement(MobileV2ReturnsScreen, {
-        theme,
-        locale,
-        failed: [],
-        returned: [{ id: "RTO-5521", stopId: "100", customer: "خالد الحربي", parcels: 2 }],
-        codCollected: 0,
-        currency: "SAR",
-        onMarkReturned: jest.fn(),
-      }),
+    const view = withTheme(locale, React.createElement(MobileV2ReturnsScreen, {
+      theme,
+      locale,
+      failed: [],
+      returned: [{ id: "RTO-5521", stopId: "100", customer: "خالد الحربي", parcels: 2 }],
+      codCollected: 0,
+      currency: "SAR",
+      onMarkReturned: jest.fn(),
     }));
     // The count line is the nearest element around the return id that also holds an Arabic word.
     const id = textNodes(view.container, (text) => text.includes("RTO-5521"));
@@ -187,11 +197,26 @@ describe("FieldOps Arabic words never render in the monospace font (#2143)", () 
     let line = id[0].parentElement;
     while (line !== null && !ARABIC_WORD.test(line.textContent ?? "")) line = line.parentElement;
     expect(line).not.toBeNull();
-    const counts = textNodes(line as HTMLElement, (text) => ARABIC_WORD.test(text));
-    expect(counts.length).toBeGreaterThan(0);
-    for (const node of counts) expect(fontOf(node)).not.toMatch(MONO);
+    expectTextFont(textNodes(line as HTMLElement, (text) => ARABIC_WORD.test(text)));
     expectMonoNode(view.container, "RTO-5521");
-    expectArabicWordsInTextFont(view.container);
+    expectNoArabicInMono(view.container);
+  });
+
+  test.each(["ar-SA", "ar-AE"])("the %s manifest waybill line keeps a digits-only id in the text font with its Arabic words", (locale) => {
+    const view = withTheme(locale, React.createElement(MobileV2ManifestDetailScreen, {
+      theme,
+      locale,
+      manifestId: "7740",
+      originMerchant: "متجر ليلى",
+      originCity: "الرياض",
+      waybillId: "7740",
+      lines: [],
+    }));
+    const sealed = AR_STRINGS.manifestDetailScreen.waybillSealedAtHub.replace("{waybillId}", "").replace(/^[\s·]+/, "").trim();
+    const nodes = textNodes(view.container, (text) => text.includes("7740") && text.includes(sealed));
+    expectTextFont(nodes);
+    for (const node of nodes) expect(fontOf(node)).not.toMatch(MONO);
+    expectNoArabicInMono(view.container);
   });
 
   const root = path.resolve(__dirname, "../../../apps/fieldops/src");

@@ -101,7 +101,8 @@ describe("MobileV2MoreScreen role localization (#1760)", () => {
       const onSelectRole = jest.fn();
       render(React.createElement(MobileV2MoreScreen, buildProps({ locale, onSelectRole })));
 
-      expect(screen.getByText("\u2068TEST-042\u2069 · محمّل")).toBeTruthy();
+      // #2143: the Latin badge renders in its own monospace run, so match the line's full text.
+      expect(screen.getByText((own, el) => own !== "" && el?.textContent === "\u2068TEST-042\u2069 · محمّل")).toBeTruthy();
 
       const loaderButton = screen.getByRole("button", { name: "التبديل إلى محمّل" });
       const driverButton = screen.getByRole("button", { name: "التبديل إلى سائق" });
