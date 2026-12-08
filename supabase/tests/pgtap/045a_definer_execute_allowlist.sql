@@ -860,6 +860,8 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.settlement_summary_variance_flag_v1(uuid,uuid,numeric)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.shipment_amend_cancel_options_v1(uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.shipment_amend_cancel_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.shipment_change_request_status_v1(uuid)', '{authenticated}', 'reviewed: Portal sender change-request read; sender scope, shipments.read and customer_shipment_changes.request checked by shipment_change_request_target_v1 (#2133)', 'postgres'),
+  ('public.shipment_change_request_submit_v1(jsonb)', '{authenticated}', 'reviewed: Portal sender amend request into customer change review; same checks as the read, never writes shipments (#2133)', 'postgres'),
   ('public.shipment_return_request_v1(jsonb)', '{authenticated}', 'Scoped shipment mutation and return workflow admission', 'postgres'),
   ('public.shipment_apply_destination_address_change_v1(jsonb)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
   ('public.shipments_apply_service_offering_context_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),

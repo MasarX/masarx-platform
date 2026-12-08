@@ -7,7 +7,7 @@
   "sender_user": {
     "scope": "sender",
     "required": ["shipments.read", "senders.read"],
-    "optional": ["recipients.read", "addresses.read", "labels.read", "labels.download", "label_design.read", "console_metadata.read"]
+    "optional": ["recipients.read", "addresses.read", "labels.read", "labels.download", "label_design.read", "console_metadata.read", "customer_shipment_changes.request"]
   },
   "dispatcher": {
     "scope": "tenant",
