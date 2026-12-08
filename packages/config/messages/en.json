@@ -3225,6 +3225,24 @@
         "lost": "Lost"
       }
     },
+    "shipmentSummary": {
+      "ariaLabel": "Shipment {reference}",
+      "lastUpdate": "Last update",
+      "references": "References",
+      "requestChange": "Request a change",
+      "actions": {
+        "reschedule": "Reschedule",
+        "address": "Update address",
+        "cancel": "Cancel shipment",
+        "return": "Request a return"
+      },
+      "blocked": {
+        "status": "Not available while the shipment is {status}.",
+        "statusNext": "Follow the latest update in View details, or contact support if you still need this change.",
+        "cancelWindow": "The time to cancel this shipment has passed.",
+        "cancelWindowNext": "Contact support if you still need to stop this delivery."
+      }
+    },
     "trackingMap": {
       "title": "Geographic tracking",
       "map": "Geographic map",
