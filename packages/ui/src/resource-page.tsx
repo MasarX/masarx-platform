@@ -463,7 +463,6 @@ export async function ResourcePage({
     me = capabilityRead.me;
   } else if (!errorMessage) {
     isTimeoutError = isStatementTimeoutUiError(capabilityRead.error);
-    isAuthorizationError = isAuthorizationUiError(capabilityRead.error);
     errorMessage = formatUiError(capabilityRead.error, t("errors.loadCapabilities"));
   }
 

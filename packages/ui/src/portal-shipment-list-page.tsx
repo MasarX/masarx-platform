@@ -354,7 +354,6 @@ export async function PortalShipmentListPage({
     me = capabilityRead.me;
   } else if (!errorMessage) {
     isTimeoutError = isStatementTimeoutUiError(capabilityRead.error);
-    isAuthorizationError = isAuthorizationUiError(capabilityRead.error);
     errorMessage = formatUiError(capabilityRead.error, t("error.title"));
   }
 

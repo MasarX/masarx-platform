@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createUiServerClient } from "@masarx/api/server";
+import { readCapabilities, requireCapabilityRead } from "./capabilities";
 import { Badge } from "./badge";
 import { resolveLookupOptionLabel } from "./lookup-friendly-label";
 import { ContextNotice } from "./context-notice";
@@ -50,7 +51,8 @@ export async function PickupFailuresPage({
   const t = createUiTranslator("ui.pickupFailures");
   const unknownStatus = createUiTranslator("ui.pickupOperations")("unknownStatus");
   const ui = createUiServerClient();
-  const meResult = await ui.me().catch(() => null);
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  const meResult = requireCapabilityRead(await readCapabilities(ui)).me;
   const me = normalizeObject(meResult) as PickupUserContext | null;
   const scopeFilters = resolvePickupScopeFilters(me);
   const failuresResult = await loadPickupFailureRows<PickupFailureRow>({
