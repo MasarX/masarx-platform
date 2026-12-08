@@ -1,0 +1,6 @@
+{
+  "quotaBytes": 500000000,
+  "warnRatio": 0.7,
+  "failRatio": 0.9,
+  "growthSince": "2026-11-12"
+}
