@@ -12,7 +12,8 @@
 --     webhook source rows themselves, and settings rows scoped to them.
 -- Live fixture tenants are counted, not deleted: the probe removes stale ones on startup.
 \set ON_ERROR_STOP 1
-SET statement_timeout = '300s';
+-- One scan of the audit ledger on a small instance can take minutes.
+SET statement_timeout = '900s';
 SET lock_timeout = '5s';
 SET search_path = pg_catalog;
 SET TIME ZONE 'UTC';

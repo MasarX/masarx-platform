@@ -40,7 +40,7 @@ jobs:
   size:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.target == 'dev')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     environment:
       name: dev
       deployment: false
@@ -103,7 +103,7 @@ jobs:
               -f scripts/deploy/dev-database-purge.sql > "$RUNNER_TEMP/purge.jsonl" || stop purge
             node scripts/deploy/dev-database-size.cjs purge "$RUNNER_TEMP/purge.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
-          run_sql 300s -v "growth_since=$growth_since" \
+          run_sql 900s -v "growth_since=$growth_since" \
             -f scripts/deploy/dev-database-size-report.sql > "$RUNNER_TEMP/size.jsonl" || stop catalog-query
           status=0
           node scripts/deploy/dev-database-size.cjs report "$RUNNER_TEMP/size.jsonl" > "$RUNNER_TEMP/size.md" || status=$?

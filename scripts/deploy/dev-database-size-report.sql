@@ -2,7 +2,7 @@
 -- Requires the psql variable growth_since (YYYY-MM-DD, UTC). Prints catalog names and counts only, never row values.
 \set ON_ERROR_STOP 1
 BEGIN READ ONLY;
-SET LOCAL statement_timeout = '60s';
+SET LOCAL statement_timeout = '300s';
 SET LOCAL lock_timeout = '2s';
 SET LOCAL search_path = pg_catalog;
 SET LOCAL TIME ZONE 'UTC';
