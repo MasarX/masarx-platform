@@ -21,6 +21,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
@@ -253,35 +254,46 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
               ) : null}
             </View>
           );
+          const subLine = props.sub !== undefined ? (
+            <Text
+              style={{
+                color: subFg,
+                fontFamily: MOBILE_V2_FONT_SANS,
+                fontSize: MOBILE_V2_TYPE_SIZES.appBarSubtitle,
+                // design _kit.jsx FxAppBar sub sets no fontWeight (→ 400).
+                fontWeight: MOBILE_V2_TYPE_WEIGHTS.regular,
+                marginTop: 2,
+              }}
+              numberOfLines={1}
+            >
+              {props.sub}
+            </Text>
+          ) : null;
+          // #2177: the Saved Views button covers the title and subtitle and is
+          // at least MIN_TOUCH_TARGET_PX square, with no hitSlop, so its box
+          // stays inside the bar and clear of the lead control.
           return props.onTitlePress !== undefined ? (
             <Pressable
               onPress={props.onTitlePress}
               accessibilityRole="button"
               accessibilityLabel={shellStrings.changeView.replace("{title}", () => props.title)}
-              hitSlop={6}
-              style={{ alignSelf: "flex-start" }}
+              style={{
+                alignSelf: "flex-start",
+                minWidth: MIN_TOUCH_TARGET_PX,
+                minHeight: MIN_TOUCH_TARGET_PX,
+                justifyContent: "center",
+              }}
             >
               {titleRow}
+              {subLine}
             </Pressable>
           ) : (
-            titleRow
+            <>
+              {titleRow}
+              {subLine}
+            </>
           );
         })()}
-        {props.sub !== undefined ? (
-          <Text
-            style={{
-              color: subFg,
-              fontFamily: MOBILE_V2_FONT_SANS,
-              fontSize: MOBILE_V2_TYPE_SIZES.appBarSubtitle,
-              // design _kit.jsx FxAppBar sub sets no fontWeight (→ 400).
-              fontWeight: MOBILE_V2_TYPE_WEIGHTS.regular,
-              marginTop: 2,
-            }}
-            numberOfLines={1}
-          >
-            {props.sub}
-          </Text>
-        ) : null}
       </View>
 
       {props.right !== undefined ? <View>{props.right}</View> : null}

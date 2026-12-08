@@ -1,13 +1,14 @@
 /** @jest-environment jsdom */
-// #2177: FieldOps V2 icon-only controls (the app bar Back, menu and right-rail
-// actions, the POD step Back and the Stop detail call and WhatsApp tiles) each
-// render a tap box of at least 44x44 (WCAG 2.2 SC 2.5.8, the FieldOps rule
-// `mobile-a11y.touch-target-too-small`) with the glyph centred. hitSlop does
-// not change the rendered box on web, so the box itself must be large enough.
-// Design ruling (8 Dec): the box sits fully inside its bar and overlaps neither
-// the title nor any other tappable element, and the title keeps its place.
+// #2177: FieldOps V2 icon-only controls render a tap box of at least 44x44
+// (WCAG 2.2 SC 2.5.8, the FieldOps rule `mobile-a11y.touch-target-too-small`)
+// with the glyph centred. hitSlop does not change the rendered box on web, so
+// the box itself must be large enough. Design ruling (8 Dec): the box sits
+// fully inside its bar or row and overlaps neither the title nor any other
+// tappable element, and the title keeps its place.
 // jsdom does no layout, so the geometry is checked on the style props the
-// components pass to React Native, which are the same on web and native.
+// components pass to React Native (the same on web and native): for FxAppBar
+// on the element tree it returns, and for rendered screens on the props of
+// the component that drew each DOM button and its container.
 import * as React from "react";
 import { render, screen } from "@testing-library/react";
 import { AccessibilityInfo } from "react-native";
@@ -15,6 +16,8 @@ import { AccessibilityInfo } from "react-native";
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 import { AR_STRINGS, EN_STRINGS, type FieldOpsStrings } from "../../../apps/fieldops/src/i18n";
 import { MIN_TOUCH_TARGET_PX } from "../../../apps/fieldops/src/mobile-a11y-audit";
+import { MobileV2BottomSheet } from "../../../apps/fieldops/src/mobile-v2-bottom-sheet";
+import { MobileV2MapScreen } from "../../../apps/fieldops/src/mobile-v2-map-screen";
 import type { MobileV2PodPolicy } from "../../../apps/fieldops/src/mobile-v2-pod-policy";
 import { MobileV2PodScreen } from "../../../apps/fieldops/src/mobile-v2-pod-screen";
 import { FxIconButton, type FxIconButtonProps } from "../../../apps/fieldops/src/mobile-v2-primitives";
@@ -22,7 +25,7 @@ import { FxAppBar, type FxAppBarProps } from "../../../apps/fieldops/src/mobile-
 import { MobileV2StopScreen, type MobileV2StopDetail } from "../../../apps/fieldops/src/mobile-v2-stop-screen";
 import { MobileV2ThemeProvider } from "../../../apps/fieldops/src/mobile-v2-theme-context";
 import { MOBILE_V2_DEFAULT_DISPLAY_PREFS, localeDirectionDefault } from "../../../apps/fieldops/src/mobile-v2-display-prefs";
-import { MOBILE_V2_DIMENSIONS, MOBILE_V2_SPACING, MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
+import { MOBILE_V2_DIMENSIONS, MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
 
 jest.mock("react-native", () => jest.requireActual("react-native-web"));
 // The app code must share the renderer's React instance.
@@ -49,22 +52,9 @@ jest.mock("react-native-svg", () => {
   };
 });
 jest.mock("react-native-safe-area-context", () => ({
+  SafeAreaProvider: ({ children }: { readonly children?: unknown }) => children,
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
-// Record the props each screen passes to FxIconButton; it still renders.
-const mockIconButtons: FxIconButtonProps[] = [];
-jest.mock("../../../apps/fieldops/src/mobile-v2-primitives", () => {
-  const actual = jest.requireActual<typeof import("../../../apps/fieldops/src/mobile-v2-primitives")>(
-    "../../../apps/fieldops/src/mobile-v2-primitives",
-  );
-  return {
-    ...actual,
-    FxIconButton: (props: FxIconButtonProps) => {
-      mockIconButtons.push(props);
-      return actual.FxIconButton(props);
-    },
-  };
-});
 
 type Locale = "en-SA" | "ar-SA";
 type Style = Readonly<Record<string, unknown>>;
@@ -76,10 +66,13 @@ const LOCALES: ReadonlyArray<readonly [Locale, FieldOpsStrings]> = [
 ];
 // The app bar draws its lead glyphs at 22px; before #2177 that was the lead's slot.
 const LEAD_GLYPH_PX = 22;
-// The POD step header's Back was a 36px box with an 8px start overhang.
+// The POD step header's Back was a 36px box with an 8px start overhang: a 28px
+// slot whose glyph centre sat 10px from the slot start.
 const POD_BACK_SLOT_PX = 28;
-// The Stop detail call and WhatsApp tiles are 38px.
+const POD_BACK_GLYPH_CENTRE_PX = 10;
+// The Stop detail call and WhatsApp tiles are 38px; the map controls are 40px tiles.
 const STOP_TILE_PX = 38;
+const MAP_TILE_PX = 40;
 
 const theme = MOBILE_V2_THEMES.hivis;
 const podPolicy: MobileV2PodPolicy = { version: 1, methods: ["photo"], failReasons: [], codCurrency: "SAR" };
@@ -90,7 +83,6 @@ const storage: MobileStorageAdapter = {
 };
 
 beforeEach(() => {
-  mockIconButtons.length = 0;
   jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(true);
   jest.spyOn(AccessibilityInfo, "addEventListener").mockReturnValue({ remove: () => undefined } as never);
 });
@@ -125,6 +117,39 @@ function childElements(element: AnyElement): AnyElement[] {
   );
 }
 
+function flatStyle(style: unknown): Style {
+  if (Array.isArray(style)) return Object.assign({}, ...style.map(flatStyle)) as Style;
+  return style !== null && typeof style === "object" ? (style as Style) : {};
+}
+
+/** Style of the Pressable an FxIconButton element renders. */
+function iconButtonStyle(element: AnyElement): Style {
+  return flatStyle((FxIconButton(element.props as unknown as FxIconButtonProps) as AnyElement).props.style);
+}
+
+type Fiber = {
+  readonly type: unknown;
+  readonly memoizedProps?: Readonly<Record<string, unknown>> | null;
+  readonly return: Fiber | null;
+};
+
+/** The style prop of the nearest React Native component that drew this DOM node. */
+function nativeStyle(node: Element | null): Style {
+  if (node === null) throw new Error("Expected a DOM node");
+  const key = Object.keys(node).find((name) => name.startsWith("__reactFiber$"));
+  if (key === undefined) throw new Error("Expected a React-rendered DOM node");
+  for (let fiber: Fiber | null = (node as unknown as Record<string, Fiber>)[key]; fiber !== null; fiber = fiber.return) {
+    if (typeof fiber.type === "string") continue;
+    const style = fiber.memoizedProps?.style;
+    if (style !== undefined && style !== null && typeof style !== "function") return flatStyle(style);
+  }
+  throw new Error("Expected a styled React Native component");
+}
+
+function num(style: Style, key: string): number {
+  return typeof style[key] === "number" ? (style[key] as number) : Number.NaN;
+}
+
 type Geometry = {
   readonly label: string;
   readonly width: number;
@@ -139,31 +164,21 @@ type Geometry = {
   readonly otherMargins: ReadonlyArray<string>;
 };
 
-function geometry(props: FxIconButtonProps): Geometry {
-  const pressable = (jest.requireActual("../../../apps/fieldops/src/mobile-v2-primitives") as {
-    readonly FxIconButton: (p: FxIconButtonProps) => AnyElement;
-  }).FxIconButton(props);
-  const style = pressable.props.style as Style;
-  const num = (key: string): number => (typeof style[key] === "number" ? (style[key] as number) : Number.NaN);
-  const width = num("minWidth");
-  const marginStart = num("marginStart");
-  const marginEnd = num("marginEnd");
+function geometry(label: string, style: Style): Geometry {
+  const width = typeof style.minWidth === "number" ? num(style, "minWidth") : num(style, "width");
+  const height = typeof style.minHeight === "number" ? num(style, "minHeight") : num(style, "height");
+  const marginStart = typeof style.marginStart === "number" ? style.marginStart : 0;
+  const marginEnd = typeof style.marginEnd === "number" ? style.marginEnd : 0;
   return {
-    label: props.accessibilityLabel,
+    label,
     width,
-    height: num("minHeight"),
+    height,
     startGrowth: -marginStart,
     endGrowth: -marginEnd,
     footprint: width + marginStart + marginEnd,
     centred: style.alignItems === "center" && style.justifyContent === "center",
-    otherMargins: Object.keys(style).filter((key) => key.startsWith("margin") && key !== "marginStart" && key !== "marginEnd"),
+    otherMargins: Object.keys(style).filter((name) => name.startsWith("margin") && name !== "marginStart" && name !== "marginEnd"),
   };
-}
-
-function recorded(label: string): Geometry {
-  const props = [...mockIconButtons].reverse().find((entry) => entry.accessibilityLabel === label);
-  if (props === undefined) throw new Error(`Expected an FxIconButton named ${label}`);
-  return geometry(props);
 }
 
 function expectTapBox(g: Geometry, slot: number): void {
@@ -177,8 +192,13 @@ function expectTapBox(g: Geometry, slot: number): void {
 }
 
 function expectWithin(g: Geometry, startRoom: number, endRoom: number): void {
-  expect({ label: g.label, start: g.startGrowth <= startRoom, end: g.endGrowth <= endRoom })
-    .toEqual({ label: g.label, start: true, end: true });
+  expect({ label: g.label, startRoom, endRoom, start: g.startGrowth <= startRoom, end: g.endGrowth <= endRoom })
+    .toEqual({ label: g.label, startRoom, endRoom, start: true, end: true });
+}
+
+function rendered(label: string): { readonly g: Geometry; readonly container: Style; readonly button: HTMLElement } {
+  const button = screen.getByRole("button", { name: label });
+  return { g: geometry(label, nativeStyle(button)), container: nativeStyle(button.parentElement), button };
 }
 
 describe("FieldOps icon-only tap targets (#2177)", () => {
@@ -192,19 +212,43 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
       ["menu", { onMenu: () => undefined }, strings.shell.openMenu],
     ] as const)("%s is a 44x44 box inside the bar that does not overlap the title", (_name, handler, label) => {
       const bar = appBarTree(locale, { title: "Synthetic title", ...handler });
-      const barStyle = bar.props.style as Style;
+      const barStyle = flatStyle(bar.props.style);
       const [lead, title] = childElements(bar);
       expect(lead.type).toBe(FxIconButton);
       expect(lead.props.accessibilityLabel).toBe(label);
       // The title column follows the lead, and the bar centres its row vertically with no fixed height.
-      expect((title.props.style as Style).flex).toBe(1);
+      expect(flatStyle(title.props.style).flex).toBe(1);
       expect(barStyle.alignItems).toBe("center");
       expect([barStyle.height, barStyle.maxHeight]).toEqual([undefined, undefined]);
 
-      const g = geometry(lead.props as unknown as FxIconButtonProps);
+      const g = geometry(label, iconButtonStyle(lead));
       expectTapBox(g, LEAD_GLYPH_PX);
       // Start growth stays in the bar's padding; end growth stays in the gap before the title.
-      expectWithin(g, barStyle.paddingHorizontal as number, barStyle.columnGap as number);
+      expectWithin(g, num(barStyle, "paddingHorizontal"), num(barStyle, "columnGap"));
+    });
+
+    test("the Saved Views title button is at least 44x44, has no hitSlop and starts after the menu box", () => {
+      const label = strings.shell.changeView.replace("{title}", () => "Synthetic title");
+      const bar = appBarTree(locale, {
+        title: "Synthetic title",
+        sub: "Synthetic subtitle",
+        onMenu: () => undefined,
+        onTitlePress: () => undefined,
+      });
+      const barStyle = flatStyle(bar.props.style);
+      const [lead, column] = childElements(bar);
+      const [titleButton] = childElements(column);
+      expect(titleButton.props.accessibilityLabel).toBe(label);
+      expect(titleButton.props.hitSlop).toBeUndefined();
+      const style = flatStyle(titleButton.props.style);
+      expect(num(style, "minHeight")).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_PX);
+      expect(num(style, "minWidth")).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_PX);
+      expect(Object.keys(style).filter((name) => name.startsWith("margin"))).toEqual([]);
+      // The subtitle sits inside the button, so the button needs no extra bar height.
+      expect(childElements(titleButton)).toHaveLength(2);
+      // The menu box ends within the column gap, where the title button's box begins.
+      const menu = geometry(strings.shell.openMenu, iconButtonStyle(lead));
+      expectWithin(menu, num(barStyle, "paddingHorizontal"), num(barStyle, "columnGap"));
     });
 
     test("a right-rail icon action is a 44x44 box that overlaps neither the title nor the bar edge", () => {
@@ -220,18 +264,19 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
           onPress: () => undefined,
         }),
       });
-      const barStyle = bar.props.style as Style;
+      const barStyle = flatStyle(bar.props.style);
       const rail = childElements(bar).at(-1);
       const action = rail === undefined ? undefined : childElements(rail)[0];
-      expect(action?.props.accessibilityLabel).toBe(strings.actionAccessibility.openRouteMap);
+      if (action === undefined) throw new Error("Expected the right-rail action");
+      expect(action.props.accessibilityLabel).toBe(strings.actionAccessibility.openRouteMap);
 
-      const g = geometry(action?.props as unknown as FxIconButtonProps);
+      const g = geometry(strings.actionAccessibility.openRouteMap, iconButtonStyle(action));
       expectTapBox(g, MOBILE_V2_DIMENSIONS.appBarActionSlot);
-      expectWithin(g, barStyle.columnGap as number, barStyle.paddingHorizontal as number);
+      expectWithin(g, num(barStyle, "columnGap"), num(barStyle, "paddingHorizontal"));
     });
   });
 
-  test.each(LOCALES)("%s: the POD step Back is a 44x44 box that does not overlap the step title", (locale, strings) => {
+  test.each(LOCALES)("%s: the POD step Back keeps its slot and glyph and stays clear of the step title", (locale, strings) => {
     render(React.createElement(MobileV2PodScreen, {
       theme,
       locale,
@@ -242,14 +287,30 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
       onExit: () => undefined,
       onSubmitFail: () => undefined,
     }));
-    expect(screen.getByRole("button", { name: strings.shell.back })).toBeTruthy();
-    const g = recorded(strings.shell.back);
+    const { g, container } = rendered(strings.shell.back);
     expectTapBox(g, POD_BACK_SLOT_PX);
-    // The step header has 16px side padding and a 10px gap before the title.
-    expectWithin(g, MOBILE_V2_SPACING["4xl"], MOBILE_V2_SPACING.xl);
+    expectWithin(g, num(container, "paddingHorizontal"), num(container, "columnGap"));
+    // The glyph centre stays where the old 36px box at an 8px start overhang put it.
+    expect(g.width / 2 - g.startGrowth).toBe(POD_BACK_GLYPH_CENTRE_PX);
   });
 
-  test.each(LOCALES)("%s: the Stop detail call and WhatsApp tiles sit in 44x44 boxes", (locale, strings) => {
+  test.each(LOCALES)("%s: the POD fail-sheet close is a full 44x44 box in its row", (locale, strings) => {
+    render(React.createElement(MobileV2PodScreen, {
+      theme,
+      locale,
+      policy: podPolicy,
+      failSheetOpen: true,
+      onCloseFailSheet: () => undefined,
+      onCommit: () => undefined,
+      onExit: () => undefined,
+      onSubmitFail: () => undefined,
+    }));
+    const { g } = rendered(strings.pod.closeFailSheet);
+    expectTapBox(g, MIN_TOUCH_TARGET_PX);
+    expectWithin(g, 0, 0);
+  });
+
+  test.each(LOCALES)("%s: the Stop detail call, WhatsApp and parcel scan buttons are 44x44 boxes", (locale, strings) => {
     const stop: MobileV2StopDetail = {
       id: "50fa256f-58e9-4071-a8f8-54be6743210f",
       seq: 1,
@@ -267,13 +328,56 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
       proofChecklist: [],
       timeline: [],
     };
-    render(React.createElement(MobileV2StopScreen, { theme, stop, locale, onPodSubmit: () => undefined }));
+    render(React.createElement(MobileV2StopScreen, { theme, stop, locale, onPodSubmit: () => undefined, onScanParcel: () => undefined }));
     for (const label of [strings.detail.call, strings.stop.whatsapp]) {
-      expect(screen.getByRole("button", { name: label })).toBeTruthy();
-      const g = recorded(label);
+      const { g, button } = rendered(label);
       expectTapBox(g, STOP_TILE_PX);
-      // The tiles stack in a column (no vertical overhang, so their boxes never overlap) after a 10px row gap.
-      expectWithin(g, MOBILE_V2_SPACING.xl, MOBILE_V2_SPACING.xl);
+      // The tiles stack in a column (no vertical overhang, so their boxes never overlap)
+      // after the customer details, separated by the card row's gap.
+      const row = nativeStyle(button.parentElement?.parentElement ?? null);
+      expectWithin(g, num(row, "gap"), num(row, "gap"));
     }
+    const scan = screen.getByTestId("mobile-v2-stop-scan-parcel");
+    expect(scan.getAttribute("aria-label")).toBe(strings.detail.scanParcel);
+    const g = geometry(strings.detail.scanParcel, nativeStyle(scan));
+    expectTapBox(g, MIN_TOUCH_TARGET_PX);
+    expectWithin(g, 0, 0);
+  });
+
+  test.each(LOCALES)("%s: each map control's 40px tile sits in a 44x44 box inside the control rail", (locale, strings) => {
+    render(React.createElement(MobileV2MapScreen, {
+      theme,
+      locale,
+      routeId: "TEST-ROUTE",
+      pendingCount: 0,
+      distanceLeftKm: 0,
+      alerts: [],
+      upcoming: [],
+      active: null,
+      followEnabled: false,
+      trafficEnabled: false,
+    }));
+    const a11y = strings.actionAccessibility;
+    for (const label of [a11y.followLocation, a11y.toggleTraffic, a11y.reoptimizeRoute, a11y.saveCurrentLocation]) {
+      const { g, container } = rendered(label);
+      expectTapBox(g, MAP_TILE_PX);
+      // The rail is inset from the screen edge; the box grows into that inset only.
+      const inset = num(container, "right");
+      expectWithin(g, inset, inset);
+    }
+  });
+
+  test.each(LOCALES)("%s: the bottom sheet close grows within the header gap and padding", (locale, strings) => {
+    render(withTheme(locale, React.createElement(MobileV2BottomSheet, {
+      theme,
+      visible: true,
+      onClose: () => undefined,
+      title: "Synthetic sheet",
+      headerRight: React.createElement("span", null, "Synthetic action"),
+      children: null,
+    })));
+    const { g, container } = rendered(strings.actionAccessibility.closeSheet);
+    expectTapBox(g, MOBILE_V2_DIMENSIONS.sheetCloseTile);
+    expectWithin(g, num(container, "columnGap"), num(container, "paddingHorizontal"));
   });
 });

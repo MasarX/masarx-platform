@@ -276,7 +276,8 @@ export interface FxCardProps {
 //   the slot evenly to both sides, but by at most `endRoom` at the end (the
 //   gap before the next element), so it never overlaps that element; the
 //   rest goes to the start. The margins are logical, so RTL mirrors them.
-// - `tile` draws a filled `slot`-square tile behind the glyph.
+// - `tile` draws a filled `slot`-square tile, optionally bordered, behind
+//   the glyph.
 // ---------------------------------------------------------------------------
 
 export interface FxIconButtonProps {
@@ -285,12 +286,18 @@ export interface FxIconButtonProps {
   readonly color: string;
   readonly accessibilityLabel: string;
   readonly onPress?: () => void;
+  readonly disabled?: boolean;
+  readonly testID?: string;
   /** Width (px) the row keeps for the control. Defaults to `iconSize`. */
   readonly slot?: number;
   /** Most (px) the box may grow past the slot's end. Defaults to half the growth. */
   readonly endRoom?: number;
-  /** Filled `slot`-square tile drawn behind the glyph. */
-  readonly tile?: { readonly backgroundColor: string; readonly borderRadius: number };
+  /** Filled `slot`-square tile drawn behind the glyph; a border colour adds a 1px border. */
+  readonly tile?: {
+    readonly backgroundColor: string;
+    readonly borderRadius: number;
+    readonly borderColor?: string;
+  };
 }
 
 export function FxIconButton(props: FxIconButtonProps): React.ReactElement {
@@ -301,9 +308,12 @@ export function FxIconButton(props: FxIconButtonProps): React.ReactElement {
   const glyph = <FxIcon name={props.icon} size={props.iconSize} color={props.color} />;
   return (
     <Pressable
+      testID={props.testID}
       onPress={props.onPress}
+      disabled={props.disabled}
       accessibilityRole="button"
       accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={props.disabled === undefined ? undefined : { disabled: props.disabled }}
       style={{
         minWidth: box,
         minHeight: box,
@@ -320,6 +330,9 @@ export function FxIconButton(props: FxIconButtonProps): React.ReactElement {
             height: slot,
             borderRadius: props.tile.borderRadius,
             backgroundColor: props.tile.backgroundColor,
+            ...(props.tile.borderColor === undefined
+              ? {}
+              : { borderColor: props.tile.borderColor, borderWidth: 1 }),
             alignItems: "center",
             justifyContent: "center",
           }}

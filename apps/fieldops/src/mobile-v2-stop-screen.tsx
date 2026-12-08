@@ -20,6 +20,7 @@ import type { MobileV2DamageSeverity } from "./mobile-v2-sheet-damage-hold";
 import { StatusText } from "./mobile-status-announcement";
 import { MobileV2ScanPolicyFeedback, type MobileV2ScanPolicyNotice } from "./mobile-v2-scan-policy-feedback";
 import { FxIcon } from "./mobile-v2-icon";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
   FxAvatar,
@@ -1172,6 +1173,13 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                     accessibilityState={{ disabled: scanDisabled }}
                     testID="mobile-v2-stop-scan-parcel"
                     disabled={scanDisabled}
+                    // #2177: a full 44x44 box with the glyph centred.
+                    style={{
+                      minWidth: MIN_TOUCH_TARGET_PX,
+                      minHeight: MIN_TOUCH_TARGET_PX,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
                   >
                     <FxIcon name="scan" size={18} color={scanDisabled ? theme.muted : theme.accent} />
                   </Pressable>

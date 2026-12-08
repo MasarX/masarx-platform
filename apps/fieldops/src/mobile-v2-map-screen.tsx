@@ -21,8 +21,7 @@ import {
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { formatFieldOpsTemplate, getStrings, resolveLocaleCode } from "./i18n";
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
+import { FxButton, FxCard, FxChip, FxCol, FxIconButton, FxRow } from "./mobile-v2-primitives";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -127,24 +126,21 @@ function MapBtn(props: {
 }): React.ReactElement {
   const { theme: t } = props;
   const isActive = props.active === true;
+  // #2177: the 40px bordered tile sits in a 44x44 tap box.
   return (
-    <Pressable
-      onPress={props.onPress}
-      accessibilityRole="button"
-      accessibilityLabel={props.accessibilityLabel}
-      style={{
-        width: 40,
-        height: 40,
-        borderRadius: 12,
+    <FxIconButton
+      icon={props.icon}
+      iconSize={18}
+      slot={40}
+      tile={{
         backgroundColor: isActive ? t.accent : t.surface,
         borderColor: isActive ? t.accent : t.border,
-        borderWidth: 1,
-        alignItems: "center",
-        justifyContent: "center",
+        borderRadius: 12,
       }}
-    >
-      <FxIcon name={props.icon} size={18} color={isActive ? t.accentInk : t.ink} />
-    </Pressable>
+      color={isActive ? t.accentInk : t.ink}
+      accessibilityLabel={props.accessibilityLabel}
+      onPress={props.onPress}
+    />
   );
 }
 

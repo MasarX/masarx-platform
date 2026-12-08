@@ -35,6 +35,7 @@ import Svg, { Path } from "react-native-svg";
 import { ContactlessPodQR } from "./components/ContactlessPodQR";
 import { formatFieldOpsList, formatFieldOpsTemplate, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import {
   buildMobileV2SignatureArtifactCaptureInput,
@@ -578,12 +579,13 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
       >
         {/* #2177: a 44x44 Back in the header's old 28px start slot (a
             36px box less its 8px start overhang), so the title keeps its
-            place; it grows by at most the column gap toward the title. */}
+            place. Growing 4px toward the title and 12px into the 16px
+            padding keeps the glyph 10px from the slot start, as before. */}
         <FxIconButton
           icon="arrow-left"
           iconSize={22}
           slot={28}
-          endRoom={MOBILE_V2_SPACING.xl}
+          endRoom={MOBILE_V2_SPACING.sm}
           color={t.ink}
           accessibilityLabel={strings.shell.back}
           onPress={props.onExit}
@@ -715,9 +717,15 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
                   <Text style={{ ...sansSemibold, color: t.ink, fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong, flex: 1 }}>
                     {strings.pod.failReason}
                   </Text>
-                  <Pressable onPress={props.onCloseFailSheet} accessibilityRole="button" accessibilityLabel={strings.pod.closeFailSheet}>
-                    <FxIcon name="x" size={18} color={t.muted} />
-                  </Pressable>
+                  {/* #2177: a full 44x44 box in the row, no overhang. */}
+                  <FxIconButton
+                    icon="x"
+                    iconSize={18}
+                    slot={MIN_TOUCH_TARGET_PX}
+                    color={t.muted}
+                    accessibilityLabel={strings.pod.closeFailSheet}
+                    onPress={props.onCloseFailSheet}
+                  />
                 </FxRow>
 
                 <FxCol gap={MOBILE_V2_SPACING.md}>
