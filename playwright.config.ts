@@ -201,7 +201,7 @@ const localWebServers = shouldStartLocalServers
 export default defineConfig({
   testDir: "./tests/e2e",
   // Hosted signed-in jobs provision these specs' fixtures (served SHA and generated credentials) and
-  // run them on merge_group, push and schedule; see scripts/ci-hosted/signed-in-journeys.cjs.
+  // run them in full CI on merge_group and the nightly schedule; see scripts/ci-hosted/signed-in-journeys.cjs.
   testIgnore: [/[\\\/]fieldops-mobile[\\\/]/, ...defaultConfigIgnore],
   forbidOnly: strictE2e,
   timeout: testTimeoutMs,

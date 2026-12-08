@@ -58,6 +58,17 @@ test.each(Object.keys(hostedSpecs))('a hosted workflow step runs every spec that
   expect(sweepStepsFor(mode).length).toBeGreaterThan(0);
 });
 
+// Code that needs the hosted signed-in fixture: a served build SHA, the sweep credentials file,
+// the strict sign-in helpers that read it, or a preview-sweep mode flag.
+const hostedFixtureMarker =
+  /\b(?:readServedAppSha|strictConsoleSignIn|strictPortalSenderSignIn|E2E_SWEEP_CREDENTIALS_FILE|SWEEP_[A-Z_]+)\b|strict-console-sign-in/;
+
+test('every routed spec carries a hosted-fixture marker', () => {
+  for (const spec of ownedSpecs) {
+    expect([spec, hostedFixtureMarker.test(readFileSync(join(root, 'tests/e2e', spec), 'utf8'))]).toEqual([spec, true]);
+  }
+});
+
 test('the default Playwright run lists no hosted signed-in spec', () => {
   const result = spawnSync(process.execPath, [
     join(root, 'node_modules', '@playwright', 'test', 'cli.js'), 'test', '--config=playwright.config.ts', '--list',
@@ -72,4 +83,12 @@ test('the default Playwright run lists no hosted signed-in spec', () => {
   // A spec the default run still owns proves the listing covered the portal project.
   expect(result.stdout).toContain('portal-resource-import-smoke.spec.ts');
   for (const spec of ownedSpecs) expect(result.stdout).not.toContain(spec);
+  // A new spec that needs the hosted fixture must be routed through hostedSpecs, not left in the default run.
+  const listed = [...new Set([...result.stdout.matchAll(/› (\S+\.spec\.ts):\d+:\d+ ›/g)].map(match => match[1]))];
+  expect(listed.length).toBeGreaterThan(0);
+  // Listed paths are relative to the config directory; fall back to testDir for older list formats.
+  const files = listed.map(spec => [join(root, spec), join(root, 'tests/e2e', spec)].find(existsSync));
+  expect(files.every(Boolean)).toBe(true);
+  const unrouted = listed.filter((spec, index) => hostedFixtureMarker.test(readFileSync(files[index], 'utf8')));
+  expect(unrouted).toEqual([]);
 }, 70000);

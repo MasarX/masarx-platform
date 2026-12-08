@@ -13,6 +13,9 @@ import {
 const LCP_MAX_MS = Number(process.env.PERF_LCP_MAX_MS || "2500");
 const CLS_MAX = Number(process.env.PERF_CLS_MAX || "0.1");
 const RESOURCE_LIST_LIMIT = Number(process.env.PERF_RESOURCE_LIST_LIMIT || "10");
+// The generated organization starts empty, so seed one full list page for the budget to measure.
+const SEEDED_SHIPMENTS =
+  Number.isFinite(RESOURCE_LIST_LIMIT) && RESOURCE_LIST_LIMIT > 0 ? Math.floor(RESOURCE_LIST_LIMIT) : 10;
 
 const strict = isStrictE2EEnv();
 const STRICT_PAGE_LOAD_MAX_MS = Number(process.env.PERF_PAGE_LOAD_MAX_MS || "3000");
@@ -91,7 +94,16 @@ function definePageLoadPerformanceTests(config: PageLoadConfig) {
         const target = targets.find((entry) => entry.label === targetLabel);
         if (!target) throw new Error("Missing page load target: " + targetLabel);
         test.setTimeout(120_000);
-        const user = await provisionGeneratedIdentity(config.role, { label: `${config.label}-page-load` });
+        const user = await provisionGeneratedIdentity(config.role, {
+          label: `${config.label}-page-load`,
+          seed: async (pool, { organizationId, clientId }) => {
+            const { createShipment } = await import("../../integration/helpers/tenant-utils.js");
+            for (let index = 0; index < SEEDED_SHIPMENTS; index += 1) {
+              await createShipment(pool, { organizationId, clientId });
+            }
+            return {};
+          },
+        });
 
         await page.goto(baseUrl);
         const authGate = page.locator(`[data-testid="${config.authTestId}"]`);

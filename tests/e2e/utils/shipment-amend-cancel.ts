@@ -3,16 +3,10 @@ import { expect, type Page, type TestInfo } from "@playwright/test";
 import type { Pool } from "pg";
 import { getConsoleBasePath, getPortalBasePath } from "./base-paths";
 import { seedBrowserAuthSession } from "./browser-auth";
-import { getDatabaseUrl, getSupabaseUrl } from "./env";
 import { assertLoopbackFixtureTarget, createGeneratedIdentity, openGeneratedFixtureDatabase } from "./generated-identity";
-import { assertE2EMutationsAllowed } from "./mutations";
 
 type Surface = "console" | "portal";
 type Operation = "modify" | "cancel";
-
-function assertFixtureTarget(raw: string, protocols: string[]) {
-  assertLoopbackFixtureTarget(raw, protocols, "Shipment browser fixtures require loopback app, Auth and database targets.");
-}
 
 async function provisionShipments(pool: Pool, supabaseUrl: string) {
   const { email, password, userId, organizationId, clientId, senderId: sender } = await createGeneratedIdentity(
@@ -48,19 +42,12 @@ async function provisionShipments(pool: Pool, supabaseUrl: string) {
 }
 
 export async function exerciseShipmentChange(page: Page, testInfo: TestInfo, surface: Surface, operation: Operation) {
-  const databaseUrl = getDatabaseUrl();
-  const supabaseUrl = getSupabaseUrl();
   const appOrigin = testInfo.project.use.baseURL;
   if (!appOrigin) throw new Error("Shipment browser tests require an application origin.");
-  assertE2EMutationsAllowed({ label: "shipment-amend-cancel" });
-  if (process.env.E2E_ALLOW_MUTATIONS !== "1") {
-    throw new Error("Shipment browser fixtures require E2E_ALLOW_MUTATIONS=1.");
-  }
-  assertFixtureTarget(databaseUrl, ["postgres:", "postgresql:"]);
-  assertFixtureTarget(supabaseUrl, ["http:"]);
-  assertFixtureTarget(appOrigin, ["http:"]);
+  assertLoopbackFixtureTarget(appOrigin, ["http:"], "Shipment browser tests require a loopback application origin.");
 
-  const { pool } = openGeneratedFixtureDatabase("shipment-amend-cancel");
+  // The helper owns the mutation, database and Auth loopback guards.
+  const { pool, supabaseUrl } = openGeneratedFixtureDatabase("shipment-amend-cancel");
   try {
     const { allowed, blocked, email, password, userId } = await provisionShipments(pool, supabaseUrl);
     await seedBrowserAuthSession({ page, surfaceOrigin: appOrigin, email, password, label: surface });

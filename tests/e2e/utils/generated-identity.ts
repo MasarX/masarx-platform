@@ -6,6 +6,7 @@ import { assertE2EMutationsAllowed } from "./mutations";
 
 // Each role gets the access scope its user type signs in with.
 const ROLE_SCOPES = {
+  super_admin: "platform",
   ops_admin: "tenant",
   client_admin: "client",
   sender_user: "sender",
