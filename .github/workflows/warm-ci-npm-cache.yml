@@ -41,6 +41,9 @@ name: Warm CI caches
       - .github/workflows/fieldops-android-ci.yml
       - .github/workflows/fieldops-android-detox.yml
       - .github/actions/fieldops-gradle-cache/action.yml
+      - config/ci/load-performance.json
+      - scripts/ci-hosted/load-performance.cjs
+      - .github/actions/k6-go-modules/action.yml
       - .github/workflows/warm-ci-npm-cache.yml
   schedule:
     - cron: '17 5 * * *'
@@ -157,3 +160,23 @@ jobs:
         if: *gradle_miss
         with:
           save-key: ${{ steps.gradle_cache.outputs.cache-key }}
+
+  warm-k6-modules:
+    # Run after the two existing warming lanes, beside the Gradle warmer.
+    needs: [warm, warm-pgtap-images]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    # The whole k6 stage, cold download and build included, took 104 s in run 47838784795.
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Populate the k6 Go module cache with the pinned build
+        uses: ./.github/actions/k6-go-modules
+        with:
+          warm: 'true'

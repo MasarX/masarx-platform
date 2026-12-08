@@ -300,3 +300,76 @@ test.each([
     fs.rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test('restores the k6 Go modules before each k6 build and only the trusted warmer saves them', () => {
+  const action = './.github/actions/k6-go-modules';
+  const { jobs } = yaml.parse(read('.github/workflows/public-ci.yml'));
+  for (const id of ['database-build', 'database-replay-build']) {
+    const { steps } = jobs[id];
+    const restore = steps.findIndex(step => step.uses === action);
+    expect(restore).toBeGreaterThan(steps.findIndex(step => step.uses === './.github/actions/ci-pgtap-images'));
+    expect(restore).toBeLessThan(steps.findIndex(step => step.id === 'qualification'));
+    expect(steps[restore].if).toBe("steps.image_preflight.outputs.pinned == 'true' && env.LOAD_PERFORMANCE_REQUESTED == 'true'");
+    expect(steps[restore].with).toBeUndefined();
+  }
+  const nightly = yaml.parse(read('.github/workflows/load-performance.yml')).jobs['load-performance'].steps;
+  expect(nightly.findIndex(step => step.uses === action))
+    .toBe(nightly.findIndex(step => step.run === 'node scripts/ci-hosted/backend.cjs performance') - 1);
+
+  const warmFile = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml'));
+  const warmer = warmFile.jobs['warm-k6-modules'];
+  expect(warmer.needs).toEqual(['warm', 'warm-pgtap-images']);
+  expect(warmer.if).toBe("${{ !cancelled() && github.ref == 'refs/heads/main' }}");
+  expect(warmer.steps.at(-1)).toMatchObject({ uses: action, with: { warm: 'true' } });
+  expect(warmFile.on.push.paths).toEqual(expect.arrayContaining([
+    'config/ci/load-performance.json', 'scripts/ci-hosted/load-performance.cjs', '.github/actions/k6-go-modules/action.yml',
+  ]));
+
+  const [key, verified] = yaml.parse(read(action + '/action.yml')).runs.steps;
+  expect(key.run).toBe('node scripts/ci-hosted/load-performance.cjs cache-key');
+  expect(verified).toEqual({
+    name: 'Use verified k6 Go modules',
+    uses: './.github/actions/ci-verified-cache',
+    with: {
+      path: '${{ steps.modules.outputs.path }}',
+      key: '${{ steps.modules.outputs.key }}',
+      run: 'node scripts/ci-hosted/load-performance.cjs cache-verify',
+      warm: '${{ inputs.warm }}',
+      'lookup-only': '${{ inputs.warm }}',
+    },
+  });
+});
+
+test('keys the k6 module cache on the reviewed pins and falls back to live downloads on a rejected restore', async () => {
+  const { moduleCacheKey, verifyModuleCache } = require('../../../scripts/ci-hosted/load-performance.cjs');
+  const { toolchain } = JSON.parse(read('config/ci/load-performance.json'));
+  const { createHash } = require('node:crypto');
+  expect(moduleCacheKey()).toBe('k6-go-modules-' + createHash('sha256').update(JSON.stringify(toolchain)).digest('hex'));
+
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'k6-modules-'));
+  try {
+    const rows = [toolchain.builder, ...toolchain.modules];
+    const download = sum => async args => {
+      if (args[0] !== 'mod') return '';
+      const row = rows.find(candidate => args[3] === candidate.module + '@' + candidate.version);
+      return JSON.stringify({ Path: row.module, Version: row.version, Sum: sum ?? row.checksum });
+    };
+    const env = hit => ({ HOME: home, PATH: process.env.PATH, VERIFIED_CACHE_HIT: hit, VERIFIED_CACHE_WARM: 'false' });
+    const build = jest.fn();
+    const log = jest.fn();
+    expect(await verifyModuleCache(env(''), { go: download(), build, log })).toBe('miss');
+    expect(await verifyModuleCache(env('true'), { go: download(), build, log })).toBe('verified');
+    expect(await verifyModuleCache({ ...env('true'), VERIFIED_CACHE_WARM: 'true' }, { go: download(), build, log }))
+      .toBe('present');
+    expect(build).not.toHaveBeenCalled();
+
+    const go = jest.fn(download('h1:tampered='));
+    fs.mkdirSync(path.join(home, 'go', 'pkg', 'sumdb'), { recursive: true });
+    expect(await verifyModuleCache(env('true'), { go, build, log })).toBe('rejected');
+    expect(go).toHaveBeenLastCalledWith(['clean', '-modcache'], 60_000);
+    expect(fs.existsSync(path.join(home, 'go', 'pkg', 'sumdb'))).toBe(false);
+    expect(log).toHaveBeenLastCalledWith(expect.stringContaining('::warning::Rejected the restored k6 Go module cache'));
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

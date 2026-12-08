@@ -136,6 +136,10 @@ jobs:
         uses: ./.github/actions/ci-pgtap-images
         with:
           integration: ${{ env.LOAD_PERFORMANCE_REQUESTED }}
+      - name: Restore the warmed k6 Go modules
+        # The k6 build otherwise downloads its whole module graph live on every run (#2147).
+        if: steps.image_preflight.outputs.pinned == 'true' && env.LOAD_PERFORMANCE_REQUESTED == 'true'
+        uses: ./.github/actions/k6-go-modules
       - &timing_work
         name: Mark workload timing boundary
         if: always() && steps.timing_prepare.outcome == 'success'

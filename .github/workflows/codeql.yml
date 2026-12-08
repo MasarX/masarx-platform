@@ -51,8 +51,38 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: none
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.3 (Node24)
+        id: analyze
         with:
           category: /language:${{ matrix.language }}
+          # A merge group uploads in the next step, which can tell a deleted queue ref from a failed upload (#2149).
+          upload: ${{ github.event_name == 'merge_group' && 'never' || 'always' }}
+      - name: Upload merge-group results
+        id: queue-upload
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.3 (Node24)
+        with:
+          sarif_file: ${{ steps.analyze.outputs.sarif-output }}
+          category: /language:${{ matrix.language }}
+      - name: Fail the upload unless GitHub deleted the queue ref
+        if: ${{ !cancelled() && steps.queue-upload.outcome == 'failure' }}
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_REF: ${{ github.ref }}
+        run: |
+          # GitHub deletes a gh-readonly-queue ref when its group merges or is invalidated. Code scanning then
+          # rejects the upload, and nothing can read results for that ref. A live ref keeps the failure.
+          [[ "$QUEUE_REF" =~ ^refs/heads/gh-readonly-queue/[A-Za-z0-9._/-]+$ ]] || { echo "::error::Unexpected merge-group ref."; exit 1; }
+          status=$(printf 'Authorization: Bearer %s\n' "$GH_TOKEN" |
+            curl --silent --output /dev/null --write-out '%{http_code}' --max-time 20 --header @- \
+              --header 'Accept: application/vnd.github+json' \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/git/ref/${QUEUE_REF#refs/}") || status=000
+          case "$status" in
+            404) echo "::notice::$QUEUE_REF was deleted before its results were uploaded; the group no longer exists." ;;
+            200) echo "::error::The CodeQL upload failed while $QUEUE_REF still exists."; exit 1 ;;
+            *) echo "::error::Could not read $QUEUE_REF (HTTP $status), so the failed upload stands."; exit 1 ;;
+          esac
 
   cache-maintenance:
     name: Cap Actions cache usage

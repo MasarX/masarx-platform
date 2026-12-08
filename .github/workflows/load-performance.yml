@@ -29,6 +29,7 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - uses: ./.github/actions/ci-pgtap-images
+      - uses: ./.github/actions/k6-go-modules
       - name: Run disposable k6 scenarios
         run: node scripts/ci-hosted/backend.cjs performance
       - name: Upload performance evidence
