@@ -268,7 +268,8 @@ describe("ShipmentAmendCancelForm", () => {
       currentValues={{}} testIdPrefix="policy" />);
     expect(screen.getByTestId("policy-modify-service-type")).toBeDisabled();
     expect(screen.getByTestId("policy-modify-submit")).toBeDisabled();
-    expect(screen.getByText(/address availability was not returned by the backend/)).toBeInTheDocument();
+    expect(screen.getByText("Address update isn't available: the shipment change rules couldn't be checked. Reload to try again."))
+      .toBeInTheDocument();
     expect(screen.getByTestId("policy-address-submit")).toBeDisabled();
   });
 

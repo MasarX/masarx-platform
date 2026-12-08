@@ -6,9 +6,6 @@ const NAMESPACES = ["access", "accessPolicy", "accessPolicyEditor", "accessPolic
 
 // Code tokens that users type, shown as input placeholders; they stay in Latin script.
 const LATIN = new Map([
-  ["accessPolicyEditor.roles.add.keyPlaceholder", "example role key format"],
-  ["accessPolicyEditor.capabilities.add.keyPlaceholder", "example capability key format"],
-  ["accessPolicyEditor.denies.add.capabilityPlaceholder", "example capability key format"],
   ["accessPolicyRequest.scope.typePlaceholder", "scope type values the server accepts"],
 ]);
 
