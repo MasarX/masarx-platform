@@ -51,7 +51,11 @@ const theme = MOBILE_V2_THEMES.light;
 const NOW = 1_800_000_000_000;
 const ARABIC_WORD = /[ؠ-ي]{2}/;
 // Literal font stacks, written apart from the theme tokens: the text font and the monospace font.
-const TEXT_FONT = /^Geist, Inter\b/;
+// The text font as react-native-web renders it: the theme stack "Geist, Inter, System, -apple-system,
+// BlinkMacSystemFont, 'Segoe UI', sans-serif" with its `System` keyword replaced by the web system stack
+// and every entry joined by a plain comma.
+const TEXT_FONT: string =
+  "Geist,Inter,-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
 const MONO = /Geist Mono/;
 const storage: MobileStorageAdapter = {
   getItem: async () => null,
@@ -89,7 +93,7 @@ function textNodes(container: HTMLElement, match: (text: string) => boolean): No
 function expectTextFont(nodes: ReadonlyArray<Node>): void {
   expect(nodes.length).toBeGreaterThan(0);
   for (const node of nodes) {
-    expect({ text: node.textContent, font: fontOf(node) }).toEqual({ text: node.textContent, font: expect.stringMatching(TEXT_FONT) });
+    expect({ text: node.textContent, font: fontOf(node) }).toEqual({ text: node.textContent, font: TEXT_FONT });
   }
 }
 
