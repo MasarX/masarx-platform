@@ -499,7 +499,8 @@ Supabase Free includes 500 MB of database size and 5 GB of uncached egress, paus
 
 ## Security
 
-- The Delivery Lead acts on Dependabot, code scanning and secret scanning alerts from both default and generic patterns. Record new high or critical findings the same day. Report vulnerabilities through the repository's private reporting channel. [dependabot.yml](.github/dependabot.yml) configures weekly grouped npm and Actions updates.
+- The Delivery Lead acts on Dependabot, code scanning and secret scanning alerts from both default and generic patterns. Record new high or critical findings the same day. [dependabot.yml](.github/dependabot.yml) configures weekly grouped npm and Actions updates.
+- Report vulnerabilities through the repository's private reporting channel. Public text (PR, issue, comment, commit) for a security fix describes the change, never the gaps that remain open; open gaps live only in private board drafts.
 - To refresh a Dependabot PR, use the authorized owner login to post `@dependabot rebase` or `@dependabot recreate`. Leave the PR open.
 - On pull requests and merge groups, the privacy check accepts a GitHub squash footer when GitHub web flow is the committer and the final message line exactly repeats the commit author's name and GitHub no-reply address. Stacked pull requests can include those squash commits from `main`.
 - Treat any privacy hit on pushed or published material as an exposure, regardless of how it was found. Revoke and rotate exposed credentials immediately through the authorized owner. Escalate exposed personal data, customer data, hosts or internal names to the owner as a private blocker and propose a remedy. Leave any history rewrite or cache purge to the authorized incident response.
