@@ -40,7 +40,8 @@ test('captures Edge lifecycle and renderer gateway errors without publishing con
   expect(JSON.stringify(result)).not.toContain(privateText);
 });
 
-test('keeps function request logs for each failed integration file window without addresses or host names', () => {
+// Runs captureFailedSuiteLogs over one failed and one passing file with the given synthetic container output.
+async function captureFailedFile({ edgeLines, gatewayLines, env }) {
   const fs = require('node:fs');
   const os = require('node:os');
   const path = require('node:path');
@@ -52,47 +53,84 @@ test('keeps function request logs for each failed integration file window withou
     { name: path.join(temp, 'tests/integration/edge/failing.test.js'), status: 'failed', startTime, endTime: startTime + 16000 },
     { name: path.join(temp, 'tests/integration/edge/passing.test.js'), status: 'passed', startTime, endTime: startTime + 1000 },
   ] }));
-  const secret = 'synthetic-secret-value-for-redaction';
-  const address = ['10', '1', '2', '3'].join('.');
-  const at = '2026-12-08T09:00:12.000000000Z';
-  const functionPath = ['', 'home', 'deno', 'functions', 'driver-signup-intake'].join('/');
   const execute = jest.fn(async (command, args, options) => {
     expect(command).toBe('docker');
     expect(args.slice(0, 6)).toEqual(['logs', '--since', '2026-12-08T09:00:09.000Z', '--until', '2026-12-08T09:00:27.000Z', '--timestamps']);
     expect(options).toMatchObject({ includeStderr: true, printQuietFailure: false });
-    if (args.at(-1) === 'supabase_edge_runtime_synthetic') return [
-      `${at} serving the request with ${functionPath}`,
-      `${at} function console line with ${secret}`,
-      `${at} early termination has been triggered: retiring the worker`,
-      `${at} Listening on http://${address}:9000/`,
-    ].join('\n');
-    return [
-      `${at} ${address} - - "POST /functions/v1/driver-signup-intake HTTP/1.1" 499 0 "-" "node"`,
-      `${at} label_render request_id=synthetic status=499 upstream_status=- upstream_response_time=15.002 request_time=15.002`,
-      `${at} ${address} - - "GET /rest/v1/organizations HTTP/1.1" 200 2 "-" "node"`,
-      `${at} upstream timed out, client: ${address}, server: kong, request: "POST /functions/v1/driver-signup-intake HTTP/1.1", `
-        + `upstream: "http://edge.synthetic.invalid:9000/functions/v1/driver-signup-intake", host: "localhost:54321"`,
-    ].join('\n');
+    return (args.at(-1) === 'supabase_edge_runtime_synthetic' ? edgeLines : gatewayLines).join('\n');
   });
+  try {
+    const [failed, ...rest] = await captureFailedSuiteLogs({ project: 'synthetic', env, reportFile, root: temp, execute });
+    expect(rest).toEqual([]);
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(failed.file).toBe('tests/integration/edge/failing.test.js');
+    return failed;
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
 
-  return captureFailedSuiteLogs({ project: 'synthetic', env: { SYNTHETIC_TOKEN: secret }, reportFile, root: temp, execute })
-    .then(([failed, ...rest]) => {
-      expect(rest).toEqual([]);
-      expect(execute).toHaveBeenCalledTimes(2);
-      expect(failed.file).toBe('tests/integration/edge/failing.test.js');
-      const edge = failed.logs.edge.output.split('\n');
-      expect(edge).toEqual([
-        `${at} serving the request with ${functionPath}`,
-        `${at} early termination has been triggered: retiring the worker`,
-      ]);
-      const gateway = failed.logs.gateway.output;
-      expect(gateway).toContain('"POST /functions/v1/driver-signup-intake HTTP/1.1" 499');
-      expect(gateway).toContain('status=499 upstream_status=- upstream_response_time=15.002 request_time=15.002');
-      expect(gateway).toContain('upstream: "http://[REDACTED_HOST]/functions/v1/driver-signup-intake"');
-      expect(gateway).not.toContain('/rest/v1/');
-      for (const leaked of [secret, address, 'edge.synthetic.invalid', 'localhost']) {
-        expect(JSON.stringify(failed)).not.toContain(leaked);
-      }
-    })
-    .finally(() => fs.rmSync(temp, { recursive: true, force: true }));
+const at = '2026-12-08T09:00:12.000000000Z';
+const functionPath = ['', 'home', 'deno', 'functions', 'driver-signup-intake'].join('/');
+
+test('keeps function request logs for each failed integration file window without addresses or host names', async () => {
+  const secret = 'synthetic-secret-value-for-redaction';
+  const address = ['10', '1', '2', '3'].join('.');
+  const failed = await captureFailedFile({ env: { SYNTHETIC_TOKEN: secret }, edgeLines: [
+    `${at} serving the request with ${functionPath}`,
+    `${at} function console line with ${secret}`,
+    `${at} early termination has been triggered: retiring the worker`,
+    `${at} Listening on http://${address}:9000/`,
+  ], gatewayLines: [
+    `${at} ${address} - - "POST /functions/v1/driver-signup-intake HTTP/1.1" 499 0 "-" "node"`,
+    `${at} label_render request_id=synthetic status=499 upstream_status=- upstream_response_time=15.002 request_time=15.002`,
+    `${at} ${address} - - "GET /rest/v1/organizations HTTP/1.1" 200 2 "-" "node"`,
+    `${at} upstream timed out, client: ${address}, server: kong, request: "POST /functions/v1/driver-signup-intake HTTP/1.1", `
+      + `upstream: "http://edge.synthetic.invalid:9000/functions/v1/driver-signup-intake", host: "localhost:54321"`,
+  ] });
+  const edge = failed.logs.edge.output.split('\n');
+  expect(edge).toEqual([
+    `${at} serving the request with ${functionPath}`,
+    `${at} early termination has been triggered: retiring the worker`,
+  ]);
+  const gateway = failed.logs.gateway.output;
+  expect(gateway).toContain('"POST /functions/v1/driver-signup-intake HTTP/1.1" 499');
+  expect(gateway).toContain('status=499 upstream_status=- upstream_response_time=15.002 request_time=15.002');
+  expect(gateway).toContain('upstream: "http://[REDACTED_HOST]/functions/v1/driver-signup-intake"');
+  expect(gateway).not.toContain('/rest/v1/');
+  for (const leaked of [secret, address, 'edge.synthetic.invalid', 'localhost']) {
+    expect(JSON.stringify(failed)).not.toContain(leaked);
+  }
+});
+
+test('redacts secrets, emails, IPv6, URL userinfo and server fields inside kept lines', async () => {
+  // Built from parts at runtime; no credential-shaped literal is committed.
+  const secret = ['synthetic', 'kept', 'line', 'secret'].join('-');
+  const email = ['synthetic-driver', ['example', 'invalid'].join('.')].join('@');
+  const ipv6 = ['fd00', '', '41'].join(':');
+  const user = ['synthetic', 'user'].join('-');
+  const userinfo = ['synthetic', 'userinfo', 'value'].join('-');
+  const server = ['gateway', 'synthetic', 'invalid'].join('.');
+  const upstreamHost = ['edge', 'synthetic', 'invalid'].join('.');
+  const inspectorHost = ['inspector', 'synthetic', 'invalid'].join('.');
+  const failed = await captureFailedFile({ env: { SYNTHETIC_TOKEN: secret }, edgeLines: [
+    `${at} serving the request with ${functionPath} for ${email} (${secret})`,
+    `${at} worker boot completed, inspector ws://${user}:${userinfo}@${inspectorHost}:9229/ws`,
+  ], gatewayLines: [
+    `${at} ${ipv6} - - "POST /functions/v1/driver-signup-intake HTTP/1.1" 499 0 "-" "node"`,
+    `${at} upstream prematurely closed, client: ${ipv6}, server: ${server}, request: "POST /functions/v1/driver-signup-intake HTTP/1.1", `
+      + `upstream: "http://${user}:${userinfo}@${upstreamHost}:9000/functions/v1/driver-signup-intake"`,
+  ] });
+  expect(failed.logs.edge.output.split('\n')).toEqual([
+    `${at} serving the request with ${functionPath} for [REDACTED_EMAIL] ([REDACTED])`,
+    `${at} worker boot completed, inspector ws://[REDACTED_HOST]/ws`,
+  ]);
+  expect(failed.logs.gateway.output.split('\n')).toEqual([
+    `${at} [REDACTED_ADDRESS] - - "POST /functions/v1/driver-signup-intake HTTP/1.1" 499 0 "-" "node"`,
+    `${at} upstream prematurely closed, client: [REDACTED_HOST], server: [REDACTED_HOST], `
+      + 'request: "POST /functions/v1/driver-signup-intake HTTP/1.1", upstream: "[REDACTED_CONNECTION]"',
+  ]);
+  for (const leaked of [secret, email, ipv6, user, userinfo, server, upstreamHost, inspectorHost]) {
+    expect(JSON.stringify(failed)).not.toContain(leaked);
+  }
 });
