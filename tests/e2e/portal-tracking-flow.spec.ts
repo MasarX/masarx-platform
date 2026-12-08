@@ -72,6 +72,9 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
   const delivery = card.getByTestId("portal-tracking-one-match-delivery");
   const open = card.getByTestId("portal-tracking-one-match-open");
   const trackingCells = page.locator('[data-column-key="tracking_number"]');
+  // The two places that show the user's own query back: the read-back and the applied identifier filter chip.
+  const queryEcho = '[data-testid="portal-tracking-query-readback"], [data-testid="portal-tracking-results-filter-chips"]';
+  const outsideQueryEcho = page.locator(`:not(:is(${queryEcho})):not(:is(${queryEcho}) *)`);
 
   const completed: string[] = [];
   let checkpoint = "open";
@@ -102,10 +105,14 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
     await check("other-reference-count", () => expect(references).toHaveCount(0));
     await check("other-card-count", () => expect(card).toHaveCount(0));
     await check("other-no-leak", async () => {
-      // The only element that shows the other sender's reference is the query read-back.
-      await expect(page.getByText(excludedReference)).toHaveCount(1);
+      // The other sender's reference appears only where the page shows the user's own query back. No row, cell,
+      // link, card or other element carries it, as text or as an accessible name or title.
       await expect(page.getByText(excludedReference).and(readback)).toHaveCount(1);
-      await expect(page.locator(`[aria-label*="${excludedReference}"], [title*="${excludedReference}"]`)).toHaveCount(0);
+      await expect(page.getByText(excludedReference).and(outsideQueryEcho)).toHaveCount(0);
+      await expect(page.getByRole("row").filter({ hasText: excludedReference })).toHaveCount(0);
+      await expect(
+        page.locator(`[aria-label*="${excludedReference}"], [title*="${excludedReference}"]`).and(outsideQueryEcho)
+      ).toHaveCount(0);
     });
     await check("other-no-link", () => expect(page.locator(`a[href*="${fixture.otherId}"]`)).toHaveCount(0));
 
@@ -178,6 +185,7 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
       trackingCells: references.count(),
       ownReferenceMatches: references.getByText(reference, { exact: true }).count(),
       otherReferenceMatches: references.getByText(excludedReference, { exact: true }).count(),
+      otherReferenceOutsideQueryEcho: page.getByText(excludedReference).and(outsideQueryEcho).count(),
       matchingRows: page.getByRole("row").count(),
     };
     const observed = Object.fromEntries(await Promise.all(Object.entries(observations)

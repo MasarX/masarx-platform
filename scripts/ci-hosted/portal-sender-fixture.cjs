@@ -14,7 +14,8 @@ const roles = require('../../config/dev/sweep-roles.json');
 const PROMISED_DELIVERY_DATE = '2026-12-20';
 const PROMISED_WINDOW = ['2026-12-20T11:00:00Z', '2026-12-20T15:00:00Z'];
 const LAST_EVENT_AT = '2026-12-07T09:30:00Z';
-// Shipments that share one generated client reference, so one lookup matches several rows.
+// Shipments that share one generated carrier reference, so one identifier lookup matches several rows. The carrier
+// reference is not unique per client; the tracking number and client reference are.
 const MANY_MATCH_COUNT = 2;
 
 function requireLoopback(value, protocols) {
@@ -78,13 +79,13 @@ async function seed() {
          VALUES ($1::uuid, $2::uuid, $3::uuid, 'status_change', 'operational', 'pending', $4::timestamptz)`,
         [org.id, client.id, shipment.id, LAST_EVENT_AT],
       );
-      const identifier = 'ORD' + randomBytes(5).toString('hex').toUpperCase();
+      const identifier = 'CRN' + randomBytes(5).toString('hex').toUpperCase();
       const trackingNumbers = [];
       for (let index = 0; index < MANY_MATCH_COUNT; index += 1) {
         const { rows: [match] } = await pool.query(
           `INSERT INTO public.shipments
              (organization_id, client_id, sender_id, service_type, service_level, tracking_number, status,
-              client_reference_number)
+              carrier_reference_number)
            VALUES ($1::uuid, $2::uuid, $3::uuid, 'delivery', 'standard', $4, 'pending', $5)
            RETURNING tracking_number`,
           [org.id, client.id, scopeId, 'TRK' + randomBytes(5).toString('hex').toUpperCase(), identifier],
