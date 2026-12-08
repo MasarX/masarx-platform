@@ -116,13 +116,13 @@ async function submitWith(fields: Record<string, string>) {
   return action({ status: 'idle' }, formData);
 }
 
-// Options allow every operation with the given modify fields; the change RPC returns `result`.
+// Options allow every operation but `return` with the given modify fields; the change RPC returns `result`.
 function mockRpc(result: { data?: unknown; error?: unknown } | (() => never)) {
   rpc.mockImplementation(async (name: string) => {
     if (name === 'shipment_amend_cancel_options_v1') {
       return { data: { operations: {
         modify: { allowed: true }, reschedule: { allowed: true }, address: { allowed: true },
-        cancel: { allowed: true }, return: { allowed: true }, bogus: { allowed: true },
+        cancel: { allowed: true }, bogus: { allowed: true },
       }, policy: { modify_allowed_fields: ['service_type'] } }, error: null };
     }
     if (typeof result === 'function') result();
@@ -205,7 +205,7 @@ describe.each(locales)('$name shipment amend and cancel', ({ locale, catalog, me
     await expect(action({ status: 'idle' }, invalid)).resolves.toMatchObject({ message: text(sac, 'chooseValidShipment') });
 
     const cases: Array<[Record<string, string>, string]> = [
-      [{ operation: 'missing' }, text(sac, 'chooseValidOperation')],
+      [{ operation: 'return' }, fill(text(sac, 'blockedNotReturned'), { operation: text(sac, 'operationNames.return') })],
       [{ operation: 'bogus' }, text(sac, 'chooseValidOperation')],
       [{ operation: 'modify' }, text(sac, 'enterFieldToModify')],
       [{ operation: 'modify', cod_amount: '10' }, fill(text(sac, 'modifyFieldsNotAllowed'), { fields: text(sac, 'codAmount') })],

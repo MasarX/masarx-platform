@@ -4,12 +4,16 @@ import consoleAr from "../../apps/console/messages/ar.json";
 import consoleEn from "../../apps/console/messages/en.json";
 import portalAr from "../../apps/portal/messages/ar.json";
 import portalEn from "../../apps/portal/messages/en.json";
+import * as fs from "fs";
+import * as path from "path";
+import * as ts from "typescript";
 
 // User-facing copy never shows an internal identifier (#2140): no snake_case table, policy, RPC or
 // status key, no `_v<n>` function name and no dotted capability key such as `settings.read`.
-// Scope: the shared catalogs and the Next.js Console and Portal catalogs. The Console V2 area
+// Scope: the shared catalogs, the Next.js Console and Portal catalogs, the Portal delivery-signing
+// strings and the top-level Console V2 catalogs. Still excluded, by name: the Console V2 area
 // catalogs (apps/console-v2/src/lib/seed-raw/i18n/areas/*) and the FieldOps catalogs
-// (apps/fieldops/src/i18n/strings-*.ts) still have instances; #2167 fixes them and adds them here.
+// (apps/fieldops/src/i18n/strings-*.ts); #2167 fixes their instances and adds them here.
 
 const CATALOGS = {
   "packages/config/messages/en.json": sharedEn,
@@ -19,6 +23,13 @@ const CATALOGS = {
   "apps/portal/messages/en.json": portalEn,
   "apps/portal/messages/ar.json": portalAr,
 } as const;
+
+// TypeScript catalogs, read as source: their app path aliases do not resolve under this Jest config.
+const TS_CATALOGS = [
+  "apps/console-v2/src/lib/seed-raw/i18n/en.ts",
+  "apps/console-v2/src/lib/seed-raw/i18n/ar.ts",
+  "apps/portal/app/delivery-signing/i18n/strings.ts",
+];
 
 // Reviewed exceptions, by catalog key in every locale of the catalogs above. Keep this list small.
 const ALLOWED: Record<string, string> = {
@@ -41,6 +52,27 @@ function leaves(value: unknown, prefix = ""): Array<[string, string]> {
   return Object.entries(value).flatMap(([key, child]) => leaves(child, prefix ? `${prefix}.${key}` : key));
 }
 
+// Every string a catalog property holds, by key path; a template's `${...}` parts count as arguments.
+function sourceLeaves(file: string): Array<[string, string]> {
+  const text = fs.readFileSync(path.join(__dirname, "../..", file), "utf8");
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const out: Array<[string, string]> = [];
+  const visit = (node: ts.Node, key: string) => {
+    if (key && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))) {
+      out.push([key, node.text]);
+    } else if (key && ts.isTemplateExpression(node)) {
+      out.push([key, node.head.text + node.templateSpans.map((span) => `{}${span.literal.text}`).join("")]);
+    } else if (ts.isPropertyAssignment(node)) {
+      const name = ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : node.name.getText(source);
+      visit(node.initializer, key ? `${key}.${name}` : name);
+    } else {
+      ts.forEachChild(node, (child) => visit(child, key));
+    }
+  };
+  visit(source, "");
+  return out;
+}
+
 function internalIdentifiers(text: string): string[] {
   const shown = text.replace(ICU_ARGUMENT, "{");
   return [SNAKE_CASE, VERSION_SUFFIX, CAPABILITY_KEY].flatMap((pattern) => shown.match(pattern) ?? []);
@@ -50,6 +82,15 @@ describe("user-facing catalog copy has no internal identifiers (#2140)", () => {
   it.each(Object.entries(CATALOGS))("%s", (_name, catalog) => {
     const found = leaves(catalog)
       .filter(([key]) => !(key in ALLOWED))
+      .map(([key, value]) => ({ key, identifiers: internalIdentifiers(value) }))
+      .filter(({ identifiers }) => identifiers.length > 0);
+    expect(found).toEqual([]);
+  });
+
+  it.each(TS_CATALOGS)("%s", (file) => {
+    const strings = sourceLeaves(file);
+    expect(strings.length).toBeGreaterThan(0);
+    const found = strings
       .map(([key, value]) => ({ key, identifiers: internalIdentifiers(value) }))
       .filter(({ identifiers }) => identifiers.length > 0);
     expect(found).toEqual([]);

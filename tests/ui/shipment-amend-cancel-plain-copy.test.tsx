@@ -6,6 +6,8 @@ import * as arRaw from '../../packages/config/messages/ar.json';
 import * as consoleArRaw from '../../apps/console/messages/ar.json';
 import { ShipmentAmendCancelPage } from '../../packages/ui/src/shipment-amend-cancel-page';
 import { ShipmentAmendCancelForm } from '../../packages/ui/src/shipment-amend-cancel-form';
+import { formatShipmentModifyFields } from '../../packages/ui/src/shipment-amend-cancel-policy';
+import { createUiTranslator } from '../../packages/ui/src/i18n';
 import { renderWithIntl } from './test-utils';
 
 // The amend and cancel screen maps server policy, status, reason and field keys to catalog copy (#2140).
@@ -116,3 +118,50 @@ test('server action names the operation and fields, never their keys', () => inL
   });
   expect(rpc).not.toHaveBeenCalledWith('shipment_amend_cancel_v1', expect.anything());
 }));
+
+// Keys the catalogs do not know yet: the lock source falls back to "Unknown"; statuses and fields show words.
+const UNKNOWN = {
+  lockSource: 'route_freeze_lock',
+  status: 'awaiting_customs_hold',
+  field: 'gift_wrap_note',
+};
+const FALLBACK = {
+  en: { lockSource: 'Lock source: Unknown', codAmount: 'COD amount' },
+  ar: { lockSource: 'مصدر القفل: غير معروف', codAmount: 'مبلغ الدفع عند الاستلام' },
+};
+
+describe.each(['en', 'ar'] as const)('%s fallbacks for unknown keys', (locale) => {
+  test('form shows an unknown lock source as Unknown and an unknown status without its key', () => inLocale(locale, () => {
+    formState = { status: 'idle' };
+    const view = renderWithIntl(
+      <ShipmentAmendCancelForm
+        action={jest.fn()}
+        shipmentId={shipmentId}
+        options={{
+          lock_source: UNKNOWN.lockSource,
+          operations: {
+            ...options.operations,
+            reschedule: { allowed: false, reason: 'shipment_status_not_allowed', allowed_statuses: [UNKNOWN.status] },
+          },
+        }}
+        currentValues={{ trackingNumber: 'TRK-123', status: UNKNOWN.status }}
+        testIdPrefix="plain"
+      />,
+      locale === 'ar' ? { locale, messages: arMessages } : { locale },
+    );
+    const shown = view.container.textContent ?? '';
+    expect(shown).toContain(FALLBACK[locale].lockSource);
+    expect(shown).not.toContain(UNKNOWN.lockSource);
+    expect(shown).not.toContain(UNKNOWN.status);
+    expect(shown).not.toMatch(SERVER_KEY);
+    view.unmount();
+  }));
+
+  test('an unknown modify field is named without its key', () => inLocale(locale, () => {
+    const t = createUiTranslator('ui.shipmentAmendCancel');
+    const fields = formatShipmentModifyFields(['cod_amount', UNKNOWN.field], t);
+    expect(fields).toContain(FALLBACK[locale].codAmount);
+    expect(fields).not.toContain(UNKNOWN.field);
+    expect(fields).not.toMatch(SERVER_KEY);
+  }));
+});

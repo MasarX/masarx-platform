@@ -1,4 +1,5 @@
-import { createUiTranslator, formatUiList } from "./i18n";
+import { resolveUiMessages } from "@masarx/config";
+import { createUiTranslator, formatUiList, resolveUiLocale } from "./i18n";
 import { labelFromKey } from "./resource-query";
 import type { ShipmentAmendCancelOptions } from "./shipment-amend-cancel-form";
 
@@ -33,10 +34,22 @@ const MODIFY_FIELD_LABELS: Record<string, string> = {
   references: "referencesJson",
 };
 
+// The label one catalog map holds for a server key in the UI locale, or null when it has none.
+function catalogLabel(mapPath: readonly string[], key: string): string | null {
+  const localeKey = resolveUiLocale().toLowerCase().split("-")[0] || "en";
+  let node: unknown = resolveUiMessages(localeKey);
+  for (const part of mapPath) {
+    node = node && typeof node === "object" ? (node as Record<string, unknown>)[part] : undefined;
+  }
+  const label = node && typeof node === "object" && Object.prototype.hasOwnProperty.call(node, key)
+    ? (node as Record<string, unknown>)[key]
+    : null;
+  return typeof label === "string" && label.trim() ? label : null;
+}
+
 /** A shipment status in the shared status catalog, or the status words when the catalog has no label. */
 export function shipmentStatusLabel(status: string) {
-  const statuses = createUiTranslator("ui.portalShipmentList.statuses");
-  return statuses.has(status) ? statuses(status) : labelFromKey(status);
+  return catalogLabel(["ui", "portalShipmentList", "statuses"], status) ?? labelFromKey(status);
 }
 
 export function formatShipmentStatuses(value: string[] | null | undefined, t: Translator) {
@@ -52,8 +65,7 @@ export function formatShipmentModifyFields(fields: readonly string[], t: Transla
 }
 
 export function shipmentLockSourceLabel(source: string | null | undefined, t: Translator) {
-  const key = `lockSources.${source ?? DEFAULT_LOCK_SOURCE}`;
-  return t.has(key) ? t(key) : t("unknown");
+  return catalogLabel(["ui", "shipmentAmendCancel", "lockSources"], source ?? DEFAULT_LOCK_SOURCE) ?? t("unknown");
 }
 
 /** Why one operation is blocked, in catalog copy; null when the policy allows it. */
