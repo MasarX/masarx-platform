@@ -297,6 +297,44 @@ const cases: Record<string, Expected> = {
     ["0 rows", "1 row", "2 rows"],
     ["0 صفوف", "صف واحد", "صفان", "3 صفوف", "11 صفًا", "100 صف"],
   ],
+  "portalShipmentList.summary.count": [
+    ["0 shipments", "1 shipment", "2 shipments"],
+    ["0 شحنات", "شحنة واحدة", "شحنتان", "3 شحنات", "11 شحنة", "100 شحنة"],
+  ],
+  "workflowStudio.triggers.schedules.intervalHours": [
+    ["Every 0 hours · UTC", "Every 1 hour · UTC", "Every 2 hours · UTC"],
+    ["كل 0 ساعات · UTC", "كل ساعة · UTC", "كل ساعتين · UTC", "كل 3 ساعات · UTC", "كل 11 ساعة · UTC", "كل 100 ساعة · UTC"],
+  ],
+  "workflowStudio.triggers.schedules.intervalMinutes": [
+    ["Every 0 minutes · UTC", "Every 1 minute · UTC", "Every 2 minutes · UTC"],
+    ["كل 0 دقائق · UTC", "كل دقيقة · UTC", "كل دقيقتين · UTC", "كل 3 دقائق · UTC", "كل 11 دقيقة · UTC", "كل 100 دقيقة · UTC"],
+  ],
+  "workflowStudio.triggers.schedules.intervalSeconds": [
+    ["Every 0 seconds · UTC", "Every 1 second · UTC", "Every 2 seconds · UTC"],
+    ["كل 0 ثوانٍ · UTC", "كل ثانية · UTC", "كل ثانيتين · UTC", "كل 3 ثوانٍ · UTC", "كل 11 ثانية · UTC", "كل 100 ثانية · UTC"],
+  ],
+  "addressAutocomplete.minChars": [
+    ["Type at least 0 characters", "Type at least 1 character", "Type at least 2 characters"],
+    [
+      "اكتب 0 أحرف على الأقل",
+      "اكتب حرفًا واحدًا على الأقل",
+      "اكتب حرفين على الأقل",
+      "اكتب 3 أحرف على الأقل",
+      "اكتب 11 حرفًا على الأقل",
+      "اكتب 100 حرف على الأقل",
+    ],
+  ],
+  "resourceFilter.rule.valueAutocompleteHint": [
+    ["Type 0+ characters to search", "Type 1+ characters to search", "Type 2+ characters to search"],
+    [
+      "اكتب 0 أحرف على الأقل للبحث",
+      "اكتب حرفًا واحدًا على الأقل للبحث",
+      "اكتب حرفين على الأقل للبحث",
+      "اكتب 3 أحرف على الأقل للبحث",
+      "اكتب 11 حرفًا على الأقل للبحث",
+      "اكتب 100 حرف على الأقل للبحث",
+    ],
+  ],
 };
 
 const firstSentence = new Set([
@@ -318,6 +356,7 @@ test.each(Object.entries(cases))("renders the cardinal categories for web %s", (
         success: 0, failure: 0, already: 0, queued: 0,
         lanes: 0, totalLanes: count, commands: count,
         timeWindows: count, capacity: count, skills: count, pod: count, customer: count,
+        timezone: "UTC",
       });
       return firstSentence.has(key) ? message.slice(0, message.indexOf(". ") + 1) : message;
     });
