@@ -690,3 +690,222 @@ test('real pending migrations from the baseline pass screening and route receipt
   expect(image('migrate.mjs')).toContain('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;');
   expect(image('migrate.mjs')).toContain('dev-executor-plan-diagnostic.sql');
 });
+
+test('migration children report a bounded, redacted output tail on failure', async () => {
+  const { run } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const env = { PGPASSWORD: randomBytes(32).toString('hex'), GOTRUE_JWT_SECRET: 'Synthetic' + randomBytes(12).toString('base64url') };
+  const script = `for (let i = 0; i < 200; i++) console.error('applying ' + i);
+    console.error('connect postgresql://supabase_admin:' + process.env.PGPASSWORD + '@db:5432/postgres failed');
+    console.error('startup ' + process.env.GOTRUE_JWT_SECRET);
+    console.error('ERROR: deadlock detected (SQLSTATE 40P01)');
+    process.exitCode = 1;`;
+  const failure = await run(process.execPath, ['-e', script], { env }).catch(error => error);
+  expect(failure.message).toBe(`${process.execPath} failed (1)`);
+  expect(failure.outputTail).toContain('ERROR: deadlock detected (SQLSTATE 40P01)');
+  expect(failure.outputTail).toContain('applying 199');
+  expect(failure.outputTail).not.toContain('applying 150');
+  expect(failure.outputTail.split('\n').length).toBeLessThanOrEqual(40);
+  const stdout = await run(process.execPath, ['-e', "console.log('ready ' + process.env.PGPASSWORD); process.exitCode = 3"], { env })
+    .catch(error => error);
+  expect(stdout.outputTail).toMatch(/^ready \[REDACTED/);
+  for (const value of Object.values(env)) {
+    expect(failure.outputTail).not.toContain(value);
+    expect(stdout.outputTail).not.toContain(value);
+  }
+  expect(await run(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)'], { env: {} }, undefined, 't\n'))
+    .toBe('t\n');
+  expect((await run(process.execPath, ['-e', 'process.exit(2)'], { env: {} }).catch(error => error)).outputTail)
+    .toBeUndefined();
+});
+
+// Models the launch control (effective setting and postgresql.auto.conf entry), the marker table and pg_cron backends.
+function cronDb({ setting = 'on', auto = null, file = auto, table = false, running = [] } = {}) {
+  const state = { setting, auto: file, table, marker: null, running: [...running], statements: [], down: false, fail: null };
+  const ok = { rows: [] };
+  const db = { state, query: async (sql, params = []) => {
+    state.statements.push(sql);
+    if (state.down) throw new Error('Connection terminated unexpectedly');
+    if (state.fail?.(sql)) throw Object.assign(new Error('could not write postgresql.auto.conf'), { code: '58030' });
+    if (sql === "ALTER SYSTEM SET cron.launch_active_jobs = 'off'") { state.auto = 'off'; return ok; }
+    if (sql === "ALTER SYSTEM SET cron.launch_active_jobs = 'on'") { state.auto = 'on'; return ok; }
+    if (sql === 'ALTER SYSTEM RESET cron.launch_active_jobs') { state.auto = null; return ok; }
+    if (sql.includes('pg_reload_conf')) { state.setting = state.auto ?? 'on'; return { rows: [{ reloaded: true }] }; }
+    if (sql.includes('pg_file_settings')) return { rows: [{ setting: state.setting, context: 'sighup', auto: state.auto }] };
+    if (sql.includes('pg_settings')) return { rows: [{ setting: state.setting, context: 'sighup' }] };
+    if (sql.includes('pg_stat_activity')) return { rows: [{ running: state.running.shift() ?? 0 }] };
+    if (sql.includes('to_regclass')) return { rows: [{ exists: state.table }] };
+    if (sql.startsWith('CREATE TABLE masarx_dev_slot.cron_pause')) { state.table = true; return ok; }
+    if (sql.startsWith('INSERT INTO masarx_dev_slot.cron_pause')) {
+      if (state.marker) throw new Error('duplicate key value violates unique constraint');
+      state.marker = { paused_by: params[0], prior_auto_setting: params[1] };
+      return ok;
+    }
+    if (sql.startsWith('SELECT prior_auto_setting')) return { rows: state.marker ? [state.marker] : [] };
+    if (sql === 'DELETE FROM masarx_dev_slot.cron_pause') { state.marker = null; return ok; }
+    throw new Error('Unexpected SQL: ' + sql);
+  } };
+  return db;
+}
+const alterSystem = db => db.state.statements.filter(sql => sql.startsWith('ALTER SYSTEM'));
+const noWait = async () => {};
+
+test('migration apply records the cron pause, then restores exactly the prior setting', async () => {
+  const { withCronPaused } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  for (const auto of [null, 'on']) {
+    const db = cronDb({ auto, running: [2, 1] });
+    expect(await withCronPaused(db, commit, async () => {
+      // The marker is durable before ALTER SYSTEM, and running jobs have finished before apply starts.
+      const insert = db.state.statements.findIndex(sql => sql.startsWith('INSERT INTO masarx_dev_slot.cron_pause'));
+      expect(insert).toBeLessThan(db.state.statements.indexOf("ALTER SYSTEM SET cron.launch_active_jobs = 'off'"));
+      expect(db.state.marker).toEqual({ paused_by: commit, prior_auto_setting: auto });
+      expect(db.state.setting).toBe('off');
+      expect(db.state.running).toEqual([]);
+      return 'applied';
+    }, noWait)).toBe('applied');
+    expect(db.state).toMatchObject({ setting: 'on', auto, marker: null, table: true });
+    expect(alterSystem(db).at(-1)).toBe(auto === null
+      ? 'ALTER SYSTEM RESET cron.launch_active_jobs' : "ALTER SYSTEM SET cron.launch_active_jobs = 'on'");
+  }
+  const failed = cronDb({ table: true });
+  const error = Object.assign(new Error('supabase failed (1)'), { outputTail: 'ERROR: deadlock detected' });
+  await expect(withCronPaused(failed, commit, async () => { throw error; }, noWait)).rejects.toBe(error);
+  expect(error.message).toBe('supabase failed (1)');
+  expect(error.cronResumeRefused).toBeUndefined();
+  expect(failed.state).toMatchObject({ setting: 'on', auto: null, marker: null });
+  expect(failed.state.statements.filter(sql => sql.startsWith('CREATE TABLE'))).toEqual([]);
+});
+
+test('a killed or disconnected migrate leaves a marker that the next run restores first', async () => {
+  const { withCronPaused, recoverCronPause } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const killed = cronDb();
+  let started;
+  const applying = new Promise(resolve => { started = resolve; });
+  // The process dies mid-apply: nothing after this point of the first run ever executes.
+  withCronPaused(killed, commit, () => { started(); return new Promise(() => {}); }, noWait);
+  await applying;
+  expect(killed.state).toMatchObject({ setting: 'off', auto: 'off', marker: { paused_by: commit, prior_auto_setting: null } });
+  const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    expect(await recoverCronPause(killed, noWait)).toBe(true);
+    expect(killed.state).toMatchObject({ setting: 'on', auto: null, marker: null });
+    expect(errors).toHaveBeenCalledWith('Restored pg_cron launches left paused by an interrupted migrate');
+    expect(await recoverCronPause(killed, noWait)).toBe(false);
+    expect(await recoverCronPause(cronDb(), noWait)).toBe(false);
+
+    const lost = cronDb({ auto: 'on' });
+    await expect(withCronPaused(lost, commit, async () => {
+      lost.state.down = true;
+      throw new Error('supabase failed (1)');
+    }, noWait)).rejects.toMatchObject({ message: 'supabase failed (1)', cronResumeRefused:
+      'pg_cron launches stay paused until the next migrate restores them (resume refused: Connection terminated unexpectedly)' });
+    expect(lost.state).toMatchObject({ setting: 'off', marker: { prior_auto_setting: 'on' } });
+    lost.state.down = false;
+    expect(await recoverCronPause(lost, noWait)).toBe(true);
+    expect(lost.state).toMatchObject({ setting: 'on', auto: 'on', marker: null });
+  } finally {
+    errors.mockRestore();
+  }
+  expect(image('migrate.mjs')).toMatch(/requireThat\(locked, [^\n]+\n\s+await recoverCronPause\(db\);\n/);
+});
+
+test('a cron resume error fails the run loudly and keeps the marker', async () => {
+  const { withCronPaused, recoverCronPause } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const resetFails = sql => sql === 'ALTER SYSTEM RESET cron.launch_active_jobs';
+  const db = cronDb();
+  db.state.fail = resetFails;
+  await expect(withCronPaused(db, commit, async () => 'applied', noWait)).rejects.toThrow(
+    'Migrations applied, but pg_cron launches stay paused until the next migrate restores them: database SQLSTATE 58030');
+  expect(db.state).toMatchObject({ setting: 'off', marker: { paused_by: commit } });
+
+  const both = cronDb();
+  both.state.fail = resetFails;
+  const error = Object.assign(new Error('supabase failed (1)'), { outputTail: 'ERROR: deadlock detected' });
+  await expect(withCronPaused(both, commit, async () => { throw error; }, noWait)).rejects.toBe(error);
+  expect(error.message).toBe('supabase failed (1)');
+  expect(error.cronResumeRefused).toBe(
+    'pg_cron launches stay paused until the next migrate restores them (resume refused: database SQLSTATE 58030)');
+  expect(image('migrate.mjs')).toContain("if (error.cronResumeRefused) console.error('DEV migration refused:', error.cronResumeRefused);");
+  expect(error.outputTail).toBe('ERROR: deadlock detected');
+
+  await expect(recoverCronPause(db, noWait)).rejects.toThrow(
+    'pg_cron launches stay paused by an interrupted migrate; restore refused: database SQLSTATE 58030');
+  expect(db.state.marker).toEqual({ paused_by: commit, prior_auto_setting: null });
+  db.state.fail = null;
+  const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    expect(await recoverCronPause(db, noWait)).toBe(true);
+  } finally {
+    errors.mockRestore();
+  }
+  expect(db.state).toMatchObject({ setting: 'on', auto: null, marker: null });
+});
+
+test('a cron pause set outside migrate is left exactly as found', async () => {
+  const { withCronPaused } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    for (const operator of [{ setting: 'off', auto: 'off' }, { setting: 'off', auto: null }]) {
+      const db = cronDb({ ...operator, running: [1] });
+      expect(await withCronPaused(db, commit, async () => {
+        expect(db.state.running).toEqual([]);
+        return 'applied';
+      }, noWait)).toBe('applied');
+      expect(db.state).toMatchObject({ ...operator, marker: null, table: false });
+      expect(alterSystem(db)).toEqual([]);
+      await expect(withCronPaused(db, commit, async () => { throw new Error('supabase failed (1)'); }, noWait))
+        .rejects.toThrow('supabase failed (1)');
+      expect(db.state).toMatchObject(operator);
+      expect(alterSystem(db)).toEqual([]);
+    }
+    expect(errors).toHaveBeenCalledWith('pg_cron launches were already paused outside migrate; leaving them as found');
+  } finally {
+    errors.mockRestore();
+  }
+  // An ALTER SYSTEM pause written but not yet reloaded, or a value this runner cannot restore, is refused untouched.
+  for (const unsafe of [{ setting: 'on', file: 'off' }, { setting: 'on', file: 'maybe' }]) {
+    const db = cronDb(unsafe);
+    let applied = false;
+    await expect(withCronPaused(db, commit, async () => { applied = true; }, noWait))
+      .rejects.toThrow(/unapplied or unsupported setting/);
+    expect(applied).toBe(false);
+    expect(alterSystem(db)).toEqual([]);
+    expect(db.state.marker).toBeNull();
+  }
+  const missing = cronDb();
+  const query = missing.query;
+  missing.query = async sql => sql.includes('pg_settings') ? { rows: [] } : query(sql);
+  let applied = false;
+  await expect(withCronPaused(missing, commit, async () => { applied = true; }, noWait))
+    .rejects.toThrow(/Missing reloadable pg_cron/);
+  expect(applied).toBe(false);
+  expect(alterSystem(missing)).toEqual([]);
+});
+
+test('pg_cron jobs still running after the pause stop the apply and resume launches', async () => {
+  const { withCronPaused } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const db = cronDb({ running: Array(240).fill(1) });
+  let applied = false;
+  await expect(withCronPaused(db, commit, async () => { applied = true; }, noWait))
+    .rejects.toThrow('pg_cron jobs were still running after the launch pause');
+  expect(applied).toBe(false);
+  expect(db.state).toMatchObject({ setting: 'on', auto: null, marker: null });
+});
+
+test('the shared cron control is the one hosted CI uses', () => {
+  const cron = require('../../../scripts/ci-hosted/cron-pause.cjs');
+  expect(cron.PAUSE_CRON_LAUNCHES).toBe("ALTER SYSTEM SET cron.launch_active_jobs = 'off'");
+  expect(cron.RESET_CRON_LAUNCHES).toBe('ALTER SYSTEM RESET cron.launch_active_jobs');
+  for (const file of ['backend.cjs', 'integration.cjs']) {
+    const source = readFileSync(join(repo, 'scripts/ci-hosted', file), 'utf8');
+    expect(source).toContain("require('./cron-pause.cjs')");
+    expect(source).not.toMatch(/ALTER SYSTEM (?:SET|RESET) cron\./);
+  }
+});
+
+test('child output tails drop network addresses', () => {
+  const { redactAddresses } = require('../../../scripts/ci-hosted/diagnostics.cjs');
+  const ipv4 = [10, 0, 0, 7].join('.');
+  const ipv6 = ['fd00', '', '7'].join(':');
+  expect(redactAddresses(`dial ${ipv4}:5432 and [${ipv6}]:5432 at 01:17:01.1Z, supabase 2.67.1, std::io`))
+    .toBe('dial [REDACTED_ADDRESS] and [[REDACTED_ADDRESS]]:5432 at 01:17:01.1Z, supabase 2.67.1, std::io');
+});

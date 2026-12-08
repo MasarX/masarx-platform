@@ -62,6 +62,8 @@ openssl rand -hex 32 | docker run -i "${common[@]}" -e MASARX_PG_SYSTEM_IDENTIFI
 docker run "${common[@]}" "$image"
 docker run "${common[@]}" "$image"
 [[ "$(db_query 'SELECT slot_id FROM masarx_dev_slot.identity')" == "$MASARX_SLOT_ID" ]]
+[[ "$(db_query 'SHOW cron.launch_active_jobs')" == on ]]
+[[ "$(db_query 'SELECT count(*) FROM masarx_dev_slot.cron_pause')" == 0 ]]
 [[ "$(db_query "SELECT count(*) FROM storage.buckets WHERE id IN ('labels','label-render-assets','fieldops-evidence') AND NOT public")" == 3 ]]
 [[ "$(db_query 'SELECT count(*) FROM supabase_migrations.schema_migrations')" == \
    "$(find supabase/migrations -maxdepth 1 -type f -name '*.sql' | wc -l | tr -d ' ')" ]]

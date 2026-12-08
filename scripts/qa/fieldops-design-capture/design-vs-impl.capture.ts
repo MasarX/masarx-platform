@@ -1,16 +1,18 @@
 // One-off visual diff harness — captures the design demo
-// (`http://localhost:8090/FieldOps V2.html` with showCanvas=true) and
+// (`FieldOps V2.html` with showCanvas=true on the design server) and
 // our implementation gallery, both at the same viewport, then writes
 // per-screen PNGs into __screenshots__/visual-diff/ for side-by-side
-// review. Run only when both dev servers are up.
+// review. Runs under `design-capture.config.ts`, whose preflight checks
+// that both servers are up.
 
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
 
-const DESIGN_URL = "http://localhost:8090/canvas.html"; // canvas-mode copy with showCanvas=true
-const DESIGN_LIVE_URL = "http://localhost:8090/FieldOps%20V2.html"; // single working prototype frame
+import { designUrl, outDir as OUT_DIR } from "./servers.js";
+
+const DESIGN_URL = `${designUrl}/canvas.html`; // canvas-mode copy with showCanvas=true
+const DESIGN_LIVE_URL = `${designUrl}/FieldOps%20V2.html`; // single working prototype frame
 const IMPL_GALLERY_URL = "/?v2=preview&gallery=1";
-const OUT_DIR = path.resolve(__dirname, "__screenshots__", "visual-diff");
 
 test.use({
   viewport: { width: 2400, height: 1400 },
@@ -117,7 +119,7 @@ const IMPL_SCREENS: ReadonlyArray<readonly [string, string]> = Object.freeze([
 
 for (const [id, label] of IMPL_SCREENS) {
   test(`impl screen · ${id}`, async ({ page, baseURL }) => {
-    // Use the real impl base URL (8082) since baseURL is set up for it.
+    // baseURL is the FieldOps app server from servers.js.
     await page.goto(`${baseURL}${IMPL_GALLERY_URL}`, { waitUntil: "domcontentloaded" });
     const screen = page.getByText(new RegExp(`^${label}$`)).first();
     await screen.click();
@@ -130,10 +132,10 @@ for (const [id, label] of IMPL_SCREENS) {
 // Sheet captures — opens each sheet from the gallery via its "Open <name>
 // sheet" button and screenshots the phone frame with the bottom-sheet
 // rendered. The pixel-diff harness pairs `impl-sheet-<id>.png` with
-// `design-sheet-<id>.png` (captured by capture-design-anchors.spec.ts via
+// `design-sheet-<id>.png` (captured by design-anchors.capture.ts via
 // the `sh-*` artboards). Naming aligns with the gallery `SHEETS` table in
-// `mobile-v2-gallery-flows.spec.ts` so adding a sheet here only requires
-// matching entries in both specs.
+// `tests/fieldops-e2e/mobile-v2-gallery-flows.spec.ts` so adding a sheet
+// here only requires matching entries in both files.
 const IMPL_SHEETS: ReadonlyArray<readonly [string, string]> = Object.freeze([
   ["cash-drop", "Cash drop"],
   ["break", "Break"],

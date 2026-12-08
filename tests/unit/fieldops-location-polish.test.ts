@@ -121,8 +121,14 @@ describe("LocationScreen — live heartbeat indicator", () => {
     );
   });
 
-  test("renders the documented Live / Idle labels", () => {
-    expect(LOCATION_SCREEN_SOURCE).toMatch(/heartbeatLive\s*\?\s*"Live"\s*:\s*"Idle"/);
+  test("renders the localized Live / Idle labels", () => {
+    expect(LOCATION_SCREEN_SOURCE).toMatch(
+      /heartbeatLive\s*\?\s*strings\.location\.heartbeatLive\s*:\s*strings\.location\.heartbeatIdle/,
+    );
+    expect(EN_STRINGS.location.heartbeatLive).toBe("Live");
+    expect(EN_STRINGS.location.heartbeatIdle).toBe("Idle");
+    expect(AR_STRINGS.location.heartbeatLive).toMatch(/\p{Script=Arabic}/u);
+    expect(AR_STRINGS.location.heartbeatIdle).toMatch(/\p{Script=Arabic}/u);
   });
 });
 
@@ -160,13 +166,16 @@ describe("LocationScreen — accuracy gate ladder consistency", () => {
     expect((matches ?? []).length).toBeGreaterThanOrEqual(2);
   });
 
-  test("renders the 'Required: <X>m' caption next to the latest capture", () => {
-    expect(LOCATION_SCREEN_SOURCE).toContain("Required: ");
-    // The caption value is the resolved threshold so it cannot drift
-    // from what the validation gates use.
+  test("renders the localized 'Required: <X>m' caption next to the latest capture", () => {
+    expect(LOCATION_SCREEN_SOURCE).toContain("strings.location.requiredAccuracy");
+    // The caption value is the resolved threshold formatted via the numeral
+    // policy so it cannot drift from what the validation gates use.
     expect(LOCATION_SCREEN_SOURCE).toMatch(
-      /Required:\s*\{effectiveAccuracyThresholdM\}m/,
+      /strings\.location\.requiredAccuracy[\s\S]*?formatMobileV2Number\(effectiveAccuracyThresholdM,\s*displayLocale\)/,
     );
+    expect(EN_STRINGS.location.requiredAccuracy).toBe("Required: {meters}m");
+    expect(AR_STRINGS.location.requiredAccuracy).toMatch(/\p{Script=Arabic}/u);
+    expect(AR_STRINGS.location.requiredAccuracy).toContain("{meters}");
   });
 
   test("accuracy caption uses metaFg token (no inline hex)", () => {
