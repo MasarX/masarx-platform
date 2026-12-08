@@ -1,6 +1,39 @@
-import { WILDCARD_CAPABILITY, hasCapability, resolveCapabilitySet, type UiReadResource } from "@masarx/api";
+import { WILDCARD_CAPABILITY, hasCapability, resolveCapabilitySet, type UiMe, type UiReadResource } from "@masarx/api";
+import { isAccessRefusalUiError } from "./utils";
 
 export { WILDCARD_CAPABILITY, hasCapability, resolveCapabilitySet };
+
+/**
+ * A ui_me read (#2158). "loaded" is the only state that may deny: its capability set is
+ * authoritative, and a server refusal loads as no identity. "failed" is a load failure
+ * (network, timeout, server error): never treat it as "no capabilities".
+ */
+export type LoadedCapabilityRead = { status: "loaded"; me: UiMe | null; capabilities: Set<string> };
+export type CapabilityRead = LoadedCapabilityRead | { status: "failed"; error: unknown };
+
+export function settleCapabilityRead(result: PromiseSettledResult<UiMe | null | undefined>): CapabilityRead {
+  if (result.status === "rejected") {
+    return isAccessRefusalUiError(result.reason)
+      ? { status: "loaded", me: null, capabilities: resolveCapabilitySet(null) }
+      : { status: "failed", error: result.reason };
+  }
+  const me = result.value ?? null;
+  return { status: "loaded", me, capabilities: resolveCapabilitySet(me?.capabilities) };
+}
+
+export async function readCapabilities(ui: { me: () => Promise<UiMe> }): Promise<CapabilityRead> {
+  const [result] = await Promise.allSettled([Promise.resolve().then(() => ui.me())]);
+  return settleCapabilityRead(result);
+}
+
+/**
+ * For pages without their own retry state: a failed read throws to the route error boundary,
+ * whose shared ErrorState "Try again" re-reads ui_me (a refresh, never a resubmit).
+ */
+export function requireCapabilityRead(read: CapabilityRead): LoadedCapabilityRead {
+  if (read.status === "failed") throw read.error;
+  return read;
+}
 
 export function canCreateResource(
   capabilities: Set<string>,

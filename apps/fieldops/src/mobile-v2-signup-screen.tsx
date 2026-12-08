@@ -18,7 +18,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { createFieldOpsText, resolveFieldOpsInputStyle } from "./mobile-v2-text";
 
 import {
   formatFieldOpsTemplate,
@@ -170,22 +170,26 @@ export function MobileV2SignupScreen(
                 autoFocus
                 returnKeyType="next"
                 accessibilityLabel={copy.phoneLabel}
-                style={{
-                  width: "100%",
-                  paddingStart: 16,
-                  paddingEnd: 16,
-                  paddingVertical: 14,
-                  fontSize: 16,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  backgroundColor: theme.surface,
-                  borderColor: theme.border,
-                  borderWidth: 1,
-                  borderRadius: 12,
-                  color: theme.ink,
-                  writingDirection: "ltr",
-                  textAlign,
-                }}
+                style={resolveFieldOpsInputStyle(
+                  {
+                    width: "100%",
+                    paddingStart: 16,
+                    paddingEnd: 16,
+                    paddingVertical: 14,
+                    fontSize: 16,
+                    fontFamily: MOBILE_V2_FONT_MONO,
+                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                    backgroundColor: theme.surface,
+                    borderColor: theme.border,
+                    borderWidth: 1,
+                    borderRadius: 12,
+                    color: theme.ink,
+                    writingDirection: "ltr",
+                    textAlign,
+                  },
+                  props.phone,
+                  copy.phonePlaceholder,
+                )}
               />
             </View>
             <FxCard theme={theme} soft>
@@ -258,23 +262,27 @@ export function MobileV2SignupScreen(
               returnKeyType="done"
               maxLength={6}
               accessibilityLabel={loginCopy.otpLabel}
-              style={{
-                width: "100%",
-                paddingStart: 16,
-                paddingEnd: 16,
-                paddingVertical: 14,
-                fontSize: 24,
-                letterSpacing: 8,
-                textAlign: "center",
-                writingDirection: "ltr",
-                fontFamily: MOBILE_V2_FONT_MONO,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                backgroundColor: theme.surface,
-                borderColor: theme.border,
-                borderWidth: 1,
-                borderRadius: 12,
-                color: theme.ink,
-              }}
+              style={resolveFieldOpsInputStyle(
+                {
+                  width: "100%",
+                  paddingStart: 16,
+                  paddingEnd: 16,
+                  paddingVertical: 14,
+                  fontSize: 24,
+                  letterSpacing: 8,
+                  textAlign: "center",
+                  writingDirection: "ltr",
+                  fontFamily: MOBILE_V2_FONT_MONO,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  color: theme.ink,
+                },
+                props.otp,
+                "••••••",
+              )}
             />
             {props.autoFillHint !== undefined && props.autoFillHint.length > 0 ? (
               <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -445,22 +453,26 @@ export function MobileV2SignupScreen(
                 autoCorrect={false}
                 returnKeyType="done"
                 accessibilityLabel={copy.employeeIdA11y}
-                style={{
-                  width: "100%",
-                  paddingStart: 16,
-                  paddingEnd: 16,
-                  paddingVertical: 14,
-                  fontSize: 15,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  backgroundColor: theme.surface,
-                  borderColor: theme.border,
-                  borderWidth: 1,
-                  borderRadius: 12,
-                  color: theme.ink,
-                  writingDirection: "ltr",
-                  textAlign,
-                }}
+                style={resolveFieldOpsInputStyle(
+                  {
+                    width: "100%",
+                    paddingStart: 16,
+                    paddingEnd: 16,
+                    paddingVertical: 14,
+                    fontSize: 15,
+                    fontFamily: MOBILE_V2_FONT_MONO,
+                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                    backgroundColor: theme.surface,
+                    borderColor: theme.border,
+                    borderWidth: 1,
+                    borderRadius: 12,
+                    color: theme.ink,
+                    writingDirection: "ltr",
+                    textAlign,
+                  },
+                  props.employeeId,
+                  copy.employeeIdPlaceholder,
+                )}
               />
             </View>
             <View>
