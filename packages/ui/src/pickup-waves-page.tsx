@@ -36,6 +36,7 @@ import { buildTestId } from "./test-ids";
 import { formatCapabilityDenied, formatUiError } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { createUiTranslator } from "./i18n";
+import { scrollRegionProps } from "./scroll-region";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 type PickupWaveRow = Record<string, unknown>;
@@ -394,7 +395,7 @@ export async function PickupWavesPage({
                     {pickupAssignment ? (
                       <pre
                         data-evidence-mask="record-id"
-                        className="overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted"
+                        {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.pickupAssignment"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted")}
                       >
                         {JSON.stringify(pickupAssignment, null, 2)}
                       </pre>

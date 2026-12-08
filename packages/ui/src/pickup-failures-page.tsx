@@ -25,6 +25,7 @@ import {
 import { buildTestId } from "./test-ids";
 import { createUiTranslator } from "./i18n";
 import { pickupKindLabel } from "./pickup-text";
+import { scrollRegionProps } from "./scroll-region";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 type PickupFailureRow = Record<string, unknown>;
@@ -163,12 +164,12 @@ export async function PickupFailuresPage({
                       </div>
                     ) : null}
                     {failureActionData ? (
-                      <pre className="overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted">
+                      <pre {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.failureAction"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted")}>
                         {JSON.stringify(failureActionData, null, 2)}
                       </pre>
                     ) : null}
                     {pickupRequest ? (
-                      <pre className="overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted">
+                      <pre {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.pickupRequest"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted")}>
                         {JSON.stringify(pickupRequest, null, 2)}
                       </pre>
                     ) : null}

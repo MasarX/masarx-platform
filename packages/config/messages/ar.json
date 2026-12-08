@@ -4740,6 +4740,11 @@
       "moveCard": "نقل إلى عمود: {card}"
     },
     "pickupOperations": {
+      "regions": {
+        "failureAction": "سجل إجراء الإخفاق",
+        "pickupRequest": "سجل طلب الاستلام",
+        "pickupAssignment": "سجل إسناد الاستلام"
+      },
       "form": {
         "selectBeforeSubmit": "اختر {label} قبل الإرسال.",
         "selectPlaceholder": "اختر {label}",

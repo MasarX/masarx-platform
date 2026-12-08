@@ -4740,6 +4740,11 @@
       "moveCard": "Move to column: {card}"
     },
     "pickupOperations": {
+      "regions": {
+        "failureAction": "Failure action record",
+        "pickupRequest": "Pickup request record",
+        "pickupAssignment": "Pickup assignment record"
+      },
       "form": {
         "selectBeforeSubmit": "Select {label} before submitting.",
         "selectPlaceholder": "Select {label}",

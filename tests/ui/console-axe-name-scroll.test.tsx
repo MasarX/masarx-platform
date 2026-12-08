@@ -173,6 +173,9 @@ test("new region names come from both catalogs", () => {
     ["ui.feedback.error", "detailsRegion"],
     ["ui.webhookTester", "responseBodyLabel"],
     ["ui.labelDesigner.diff", "tableLabel"],
+    ["ui.pickupOperations", "regions.failureAction"],
+    ["ui.pickupOperations", "regions.pickupRequest"],
+    ["ui.pickupOperations", "regions.pickupAssignment"],
   ] as const) {
     const en = createUiTranslator(namespace, { locale: "en" })(key);
     const ar = createUiTranslator(namespace, { locale: "ar" })(key);
@@ -183,22 +186,25 @@ test("new region names come from both catalogs", () => {
   }
 });
 
-// A <pre> holds only text, so a height-capped <pre> that scrolls must be a named, focusable region; the shared
-// scrollRegionProps helper supplies role, tabIndex, aria-label and the focus ring.
-test("no shared UI component caps a <pre> scroll box without the scroll-region props", () => {
+// A <pre> holds only text, and a plain data table holds no control, so either one that scrolls (down or sideways)
+// must be a named, focusable region. The shared scrollRegionProps helper supplies role, tabIndex, aria-label and the
+// focus ring, so a scroll box written with a literal className and no region role is an offender.
+test("no shared UI component scrolls a <pre> or a table without the scroll-region props", () => {
   const root = path.join(__dirname, "../../packages/ui/src");
   const offenders: string[] = [];
+  const scrolls = (className: string) => className.split(/\s+/).some((name) => /^overflow(-[xy])?-auto$/.test(name));
   const walk = (dir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
       else if (entry.name.endsWith(".tsx") && !entry.name.endsWith(".stories.tsx")) {
         const source = fs.readFileSync(full, "utf8");
-        for (const match of source.matchAll(/<pre\b[^>]*?className="([^"]*)"/g)) {
-          const classes = match[1].split(/\s+/);
-          const scrolls = classes.some((name) => /^overflow(-y)?-auto$/.test(name));
-          const capped = classes.some((name) => /^max-h-/.test(name));
-          if (scrolls && capped) offenders.push(`${path.relative(root, full)}: ${match[1]}`);
+        const file = path.relative(root, full);
+        for (const match of source.matchAll(/<pre\b([^>]*?)className="([^"]*)"([^>]*)>/g)) {
+          if (scrolls(match[2]) && !/role="region"/.test(match[1] + match[3])) offenders.push(`${file}: <pre ${match[2]}>`);
+        }
+        for (const match of source.matchAll(/<div\b([^>]*?)className="([^"]*)"([^>]*)>\s*<table\b/g)) {
+          if (scrolls(match[2]) && !/role="region"/.test(match[1] + match[3])) offenders.push(`${file}: <div ${match[2]}><table>`);
         }
       }
     }

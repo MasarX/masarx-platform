@@ -33,6 +33,7 @@ import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { buildLookupFriendlyLabel, resolveLookupOptionLabel } from "./lookup-friendly-label";
 import { createUiTranslator } from "./i18n";
 import { pickupErrorText, pickupKindLabel } from "./pickup-text";
+import { scrollRegionProps } from "./scroll-region";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 type PickupRow = Record<string, unknown>;
@@ -370,7 +371,7 @@ export async function PickupRequestsPage({
                   </div>
                   {pickupRequest ? (
                     <div data-evidence-mask="record-id" className="mt-3">
-                      <pre className="overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted">
+                      <pre {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.pickupRequest"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted")}>
                         {JSON.stringify(pickupRequest, null, 2)}
                       </pre>
                     </div>
