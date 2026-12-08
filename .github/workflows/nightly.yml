@@ -1,18 +1,22 @@
 name: Nightly full suite
+run-name: ${{ inputs.scheduled && 'Scheduled nightly full suite' || 'Nightly full suite' }}
 
 'on':
-  schedule:
-    - cron: '17 */6 * * *'
   workflow_dispatch:
     inputs:
       expected_sha:
         description: Bind promotion to a reviewed main commit (optional)
         type: string
+      scheduled:
+        description: Apply scheduled full-suite checks (set by the scheduler)
+        type: boolean
+        default: false
 
 permissions: {}
 
 concurrency:
   group: tier3-main
+  queue: max
   cancel-in-progress: false
 
 env:
@@ -26,6 +30,8 @@ jobs:
       contents: read
       pull-requests: read
     uses: ./.github/workflows/public-ci.yml
+    with:
+      full_lint: ${{ inputs.scheduled }}
 
   extended-tests:
     name: Extended local browser and Edge tests

@@ -1,0 +1,59 @@
+name: Schedule nightly full suite
+
+'on':
+  schedule:
+    - cron: '8,38 * * * *'
+
+permissions: {}
+
+# Serialize the eligibility read with manual and scheduled Tier 3 runs.
+concurrency:
+  group: tier3-main
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  schedule:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Start the full suite when due
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          nightly="repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml"
+          last=$(gh api "$nightly/runs?branch=main&per_page=1" |
+            jq -ce '.workflow_runs | if type != "array" then error("Missing nightly run history")
+              elif length == 0 then {} else .[0] | objects | select(has("status")) end')
+
+          if [[ "$last" != '{}' ]]; then
+            status=$(jq -er '.status | strings | select(length > 0)' <<< "$last")
+            case "$status" in
+              completed) ;;
+              queued|pending|requested|waiting|in_progress)
+                echo 'A Nightly full suite run is already pending or in progress.'
+                exit 0 ;;
+              *) echo 'Unknown Nightly full suite run status.' >&2; exit 1 ;;
+            esac
+            last_started=$(jq -er '.run_started_at | fromdateiso8601' <<< "$last")
+            if (( $(date -u +%s) - last_started < 6 * 60 * 60 )); then
+              echo 'Less than six hours since the last Nightly full suite started.'
+              exit 0
+            fi
+            last_sha=$(jq -er '.head_sha | strings | select(test("^[a-f0-9]{40}$"))' <<< "$last")
+            main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" |
+              jq -er '.object.sha | strings | select(test("^[a-f0-9]{40}$"))')
+            if [[ "$main_sha" == "$last_sha" ]]; then
+              echo 'Main has not moved since the last Nightly full suite.'
+              exit 0
+            fi
+          fi
+
+          # A schedule event can wait behind CI, so dispatch the live main ref.
+          gh api --silent --method POST "$nightly/dispatches" -f ref=main -f 'inputs[scheduled]=true'

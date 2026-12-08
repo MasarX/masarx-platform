@@ -748,7 +748,7 @@ unzip() { printf 'unpacked\n'; }
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
       .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
     expect(ciCounts).toEqual({ pull_request: 6, merge_group: 19, schedule: 19, workflow_call: 19, workflow_dispatch: 20 });
-    expect(nightlyCounts).toEqual({ schedule: 20, workflow_dispatch: 20 });
+    expect(nightlyCounts).toEqual({ workflow_dispatch: 20 });
     expect(Math.max(...Object.values(ciCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(20);
     for (const name of fullJobs.slice(2)) expect(workflow.jobs[name].if).toBe(fullAfterPreflight);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
@@ -1752,7 +1752,7 @@ unzip() { printf 'unpacked\n'; }
     const inventory = jobs.unit.steps.find(step => step.id === 'suite_coverage');
     expect(inventory.run).toBe('node scripts/ci-hosted/suite-coverage.cjs');
     expect(inventory.if)
-      .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}");
+      .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (env.FULL_LINT == 'true' || steps.lint_base.outcome == 'success') }}");
     const guard = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/suite-coverage.cjs'), 'utf8');
     expect(guard).toContain("checkUiShards(inventory, shards.map(index => listJest('--shard='");
     expect(jobs.unit.env.UI_REQUESTED).toBe(jobs['ci-gate'].env.UI_REQUESTED);
@@ -1765,7 +1765,7 @@ unzip() { printf 'unpacked\n'; }
     });
     expect(jobs.unit.steps.indexOf(upload)).toBeGreaterThan(jobs.unit.steps.indexOf(inventory));
     expect(jobs.unit.steps.find(step => step.id === 'lint_run').if)
-      .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
+      .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (env.FULL_LINT == 'true' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
     const summary = jobs.unit.steps.find(step => step.name === 'Report Unit Jest and Lint outcomes');
     expect(summary.env).toMatchObject({
       UNIT: '${{ steps.jest_gate.outcome }}',

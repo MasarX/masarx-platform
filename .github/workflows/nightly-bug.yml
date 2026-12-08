@@ -14,12 +14,14 @@ env:
 jobs:
   report:
     if: >-
-      github.event.workflow_run.event == 'schedule' &&
+      contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event.workflow_run.event) &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      (github.event.workflow_run.path == '.github/workflows/nightly.yml' ||
-      github.event.workflow_run.path == '.github/workflows/renderer-upgrade-rehearsal.yml' ||
-      github.event.workflow_run.path == '.github/workflows/load-performance.yml') &&
+      ((github.event.workflow_run.path == '.github/workflows/nightly.yml' &&
+      (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.display_title == 'Scheduled nightly full suite')) ||
+      (github.event.workflow_run.event == 'schedule' &&
+      (github.event.workflow_run.path == '.github/workflows/renderer-upgrade-rehearsal.yml' ||
+      github.event.workflow_run.path == '.github/workflows/load-performance.yml'))) &&
       contains(fromJSON('["failure", "timed_out", "cancelled"]'), github.event.workflow_run.conclusion)
     runs-on: ubuntu-24.04
     timeout-minutes: 2

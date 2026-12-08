@@ -6,6 +6,11 @@ name: ci
   merge_group:
     types: [checks_requested]
   workflow_call:
+    inputs:
+      full_lint:
+        description: Run full lint without relying on a diff base
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       regenerate_visual_baselines:
@@ -38,6 +43,7 @@ defaults:
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
   CI: 'true'
+  FULL_LINT: ${{ github.event_name == 'schedule' || inputs.full_lint }}
   DATABASE_REPLAY_REQUESTED: &replay_requested ${{ github.event_name == 'workflow_dispatch' && inputs.reuse_database_replay }}
   ENV_FILE: /dev/null
   ENV_FILE_APPEND: '0'
@@ -486,7 +492,7 @@ jobs:
         uses: ./.github/actions/ci-workspace-dependencies
       - name: Fetch lint base
         id: lint_base
-        if: ${{ !cancelled() && matrix.shard == 1 && steps.checkout.outcome == 'success' && github.event_name != 'schedule' }}
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.checkout.outcome == 'success' && env.FULL_LINT != 'true' }}
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
@@ -501,9 +507,9 @@ jobs:
           printf 'LOCAL_GATE_BASE_SHA=%s\n' "$LOCAL_GATE_BASE_SHA" >> "$GITHUB_ENV"
       - name: Detect deploy Edge preparation changes
         id: edge_prep_inputs
-        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (env.FULL_LINT == 'true' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" != 'schedule' ]] &&
+          if [[ "$FULL_LINT" != 'true' ]] &&
              git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
             .github/workflows/deploy.yml .github/workflows/public-ci.yml \
             .github/actions/label-renderer-runtime .github/actions/pinned-deno .github/actions/ci-verified-cache \
@@ -574,7 +580,7 @@ jobs:
         run: node scripts/ci-hosted/console-v2-format.cjs "$LOCAL_GATE_BASE_SHA" HEAD
       - name: Require CI coverage or an active quarantine for every test suite
         id: suite_coverage
-        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (env.FULL_LINT == 'true' || steps.lint_base.outcome == 'success') }}
         run: node scripts/ci-hosted/suite-coverage.cjs
       - name: Upload Ui Jest suite inventory
         if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.suite_coverage.outcome == 'success' }}
@@ -587,11 +593,11 @@ jobs:
           include-hidden-files: false
       - name: Reject new raw runtime logs
         id: log_boundary
-        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && github.event_name != 'schedule' }}
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.lint_base.outcome == 'success' && env.FULL_LINT != 'true' }}
         run: node scripts/ci-hosted/log-boundary.cjs "$LOCAL_GATE_BASE_SHA"
       - name: Verify Edge npm import lock
         id: import_lock
-        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (env.FULL_LINT == 'true' || steps.lint_base.outcome == 'success') }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]] &&
              git diff --quiet --no-renames "$LOCAL_GATE_BASE_SHA" HEAD -- \
@@ -637,9 +643,9 @@ jobs:
       - name: Run lint
         id: lint_run
         timeout-minutes: 1
-        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (env.FULL_LINT == 'true' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}
         env:
-          MANAGED_GRANTS_LINT_MODE: ${{ github.event_name == 'schedule' && 'full' || 'changed' }}
+          MANAGED_GRANTS_LINT_MODE: ${{ env.FULL_LINT == 'true' && 'full' || 'changed' }}
         run: node scripts/ci-hosted/tasks.cjs lint
       - name: Report Unit Jest and Lint outcomes
         if: ${{ always() && matrix.shard == 1 }}
