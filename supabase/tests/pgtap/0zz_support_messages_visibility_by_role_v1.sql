@@ -3,10 +3,11 @@
 -- non-internal channels for cases they own. Operators of the owning tenant,
 -- platform users and service_role read every message. Other tenants, other
 -- clients, other senders, users without an app profile and anon read none.
+-- A direction added to the lookup later stays operator-only.
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(19);
+SELECT plan(22);
 
 CREATE FUNCTION pg_temp.test_support_messages_visibility_by_role_v1()
 RETURNS SETOF text LANGUAGE plpgsql AS $test$
@@ -31,8 +32,9 @@ DECLARE
   u_other_org_operator uuid := gen_random_uuid();
   u_platform uuid := gen_random_uuid();
   u_customer uuid := gen_random_uuid();
+  v_unlisted_direction text := 'pgtap_unlisted_direction';
   v_all text[] := ARRAY['case1-inbound', 'case1-internal', 'case1-internal-channel', 'case1-outbound',
-                        'case2-inbound', 'case2-internal'];
+                        'case1-unlisted-direction', 'case2-inbound', 'case2-internal'];
   v_case_ids uuid[];
   v_role record;
   v_seen text[];
@@ -64,13 +66,19 @@ BEGIN
   INSERT INTO public.support_cases (id, organization_id, client_id, sender_id, status, priority) VALUES
     (v_case, v_org, v_client, v_sender, 'open', 'medium'),
     (v_sibling_case, v_org, v_client, v_sibling_sender, 'open', 'medium');
-  INSERT INTO public.support_messages (support_case_id, organization_id, direction, channel, actor_user_id, body) VALUES
-    (v_case, v_org, 'inbound', 'in_app', u_sender, 'case1-inbound'),
-    (v_case, v_org, 'outbound', 'email', u_operator, 'case1-outbound'),
-    (v_case, v_org, 'internal', 'internal', u_operator, 'case1-internal'),
-    (v_case, v_org, 'outbound', 'internal', u_operator, 'case1-internal-channel'),
-    (v_sibling_case, v_org, 'inbound', 'in_app', u_sibling_sender, 'case2-inbound'),
-    (v_sibling_case, v_org, 'internal', 'internal', u_operator, 'case2-internal');
+  INSERT INTO public.lookup_values (lookup_definition_id, value, label, status)
+  SELECT ld.id, v_unlisted_direction, 'Unlisted direction fixture', 'active'
+    FROM public.lookup_definitions ld
+   WHERE ld.category = 'support_message_direction';
+  -- Operator-only messages are newer, so last_message_at shows whether they leak.
+  INSERT INTO public.support_messages (support_case_id, organization_id, direction, channel, actor_user_id, body, created_at) VALUES
+    (v_case, v_org, 'inbound', 'in_app', u_sender, 'case1-inbound', now() - interval '4 hours'),
+    (v_case, v_org, 'outbound', 'email', u_operator, 'case1-outbound', now() - interval '3 hours'),
+    (v_case, v_org, 'internal', 'internal', u_operator, 'case1-internal', now() - interval '2 hours'),
+    (v_case, v_org, 'outbound', 'internal', u_operator, 'case1-internal-channel', now() - interval '1 hour'),
+    (v_case, v_org, v_unlisted_direction, 'in_app', u_operator, 'case1-unlisted-direction', now() - interval '30 minutes'),
+    (v_sibling_case, v_org, 'inbound', 'in_app', u_sibling_sender, 'case2-inbound', now() - interval '4 hours'),
+    (v_sibling_case, v_org, 'internal', 'internal', u_operator, 'case2-internal', now() - interval '2 hours');
 
   RETURN NEXT ok(
     EXISTS (
@@ -78,8 +86,9 @@ BEGIN
        WHERE schemaname = 'public' AND tablename = 'support_messages'
          AND policyname = 'support_messages_select' AND cmd = 'SELECT'
          AND 'authenticated' = ANY (roles)
+         AND 'ui_rpc_executor' = ANY (roles)
     ),
-    'support_messages_select still applies to authenticated SELECT'
+    'support_messages_select still applies to authenticated and ui_rpc_executor SELECT'
   );
 
   FOR v_role IN
@@ -116,6 +125,15 @@ BEGIN
   RETURN NEXT is(
     (SELECT s.message_count FROM public.v_support_case_summary s WHERE s.id = v_case), 2,
     'v_support_case_summary counts only customer-facing messages for the owning client');
+  RETURN NEXT is(
+    (SELECT s.last_message_at FROM public.v_support_case_summary s WHERE s.id = v_case), now() - interval '3 hours',
+    'v_support_case_summary last_message_at ignores operator-only messages for the owning client');
+  RETURN NEXT is(
+    (SELECT d.message_count FROM public.v_support_case_directory d WHERE d.id = v_case), 2,
+    'v_support_case_directory counts only customer-facing messages for the owning client');
+  RETURN NEXT is(
+    (SELECT d.last_message_at FROM public.v_support_case_directory d WHERE d.id = v_case), now() - interval '3 hours',
+    'v_support_case_directory last_message_at ignores operator-only messages for the owning client');
   SET LOCAL ROLE postgres;
 
   PERFORM set_config('request.jwt.claim.sub', u_sender::text, true);
@@ -131,7 +149,7 @@ BEGIN
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', u_operator, 'role', 'authenticated')::text, true);
   SET LOCAL ROLE authenticated;
   RETURN NEXT is(
-    (SELECT s.message_count FROM public.v_support_case_summary s WHERE s.id = v_case), 4,
+    (SELECT s.message_count FROM public.v_support_case_summary s WHERE s.id = v_case), 5,
     'v_support_case_summary counts every message for the owning operator');
   SET LOCAL ROLE postgres;
 
