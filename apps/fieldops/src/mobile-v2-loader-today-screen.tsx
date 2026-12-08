@@ -377,21 +377,23 @@ export function MobileV2LoaderTodayScreen(
               >
                 {copy.cutOffLabel}
               </Text>
-              <FxLtrText
+              <Text
                 style={{
                   fontSize: 14,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   fontFamily: MOBILE_V2_FONT_MONO,
                   color: theme.onChrome,
-                  alignSelf: "flex-start",
+                  writingDirection,
                 }}
               >
                 {/* E6: the loader resolver honestly returns an empty
                     `cutOff` until a loader-wave source table ships — render
                     a neutral em-dash placeholder rather than a blank cell.
-                    The session's "HH:MM" cut-off takes the locale's digits. */}
+                    The session's "HH:MM" cut-off takes the locale's digits
+                    and day period ("ص"/"م" in Arabic), so it follows the
+                    screen's direction instead of a forced-LTR run. */}
                 {props.cutOff.length > 0 ? formatMobileV2WallClock(props.cutOff, displayLocale) : "—"}
-              </FxLtrText>
+              </Text>
             </FxCol>
             <FxCol gap={2}>
               <Text
