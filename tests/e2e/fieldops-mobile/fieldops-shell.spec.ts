@@ -1,173 +1,95 @@
 import { expect, test } from "@playwright/test";
 
+import { MOBILE_V2_PREVIEW_CONNECTIVITY } from "../../../apps/fieldops/src/mobile-v2-connectivity";
 import {
-  DEMO_USERS,
+  DRIVER_TABS,
+  STRINGS,
+  appBar,
+  drawerLink,
   expectNoConsoleErrors,
-  signIn,
-  signOut,
-  waitForBundle,
+  expectOnlyScreen,
+  menuButton,
+  openShell,
+  tab,
+  templatePattern,
 } from "./helpers/app";
 
-// Covers the FieldOps mobile shell: header, connectivity/outbox affordances,
-// bottom tab navigation, side drawer, and top-bar sign-out gesture.
-// Rationale: this is the common entrypoint every other module reaches through,
-// so any regression here blocks the rest of the suite.
+// Covers the FieldOps V2 shell: app bar, sync banner, bottom tab navigation,
+// side drawer and its sign-out control. Every other module is reached through
+// this shell, so a regression here blocks the rest of the suite.
 
-test.describe("FieldOps mobile shell", () => {
-  test.beforeEach(async ({ page }) => {
-    await signOut(page);
-    await signIn(page, DEMO_USERS.driver.email, DEMO_USERS.driver.password);
-  });
-
-  test("shell renders app name, role, connectivity, and outbox pill", async ({
+test.describe("FieldOps V2 shell", () => {
+  test("app bar shows the driver's task view; the sync banner shows connectivity and queued writes", async ({
     page,
   }) => {
     const assertNoErrors = expectNoConsoleErrors(page);
+    await openShell(page);
 
-    const shell = page.getByTestId("mobile-shell-ready");
     await expect(
-      shell,
-      "Shell root surface must be visible after sign-in completes",
+      appBar(page).getByText(STRINGS.taskViews.viewSmart, { exact: true }),
+      "App bar should title the active task view",
+    ).toBeVisible();
+    await expect(
+      appBar(page).getByText(templatePattern(STRINGS.header.tasksSub, { role: STRINGS.header.roles.driver })),
+      "App bar subtitle should name the driver role",
     ).toBeVisible();
 
-    // Canonical header title "<app> · <role>" — matches the policy contract in
-    // the plan (mobile shell must stay Version-C parity-stable).
-    const headerTitle = page.getByText("MasarX Field Ops", { exact: true });
+    // The banner names the connectivity state and the queued write count.
+    const { online, queueCount } = MOBILE_V2_PREVIEW_CONNECTIVITY;
+    const count = String(queueCount);
+    const bannerLabel = (online ? STRINGS.shell.pendingSync : STRINGS.shell.pendingOffline).replace("{count}", count);
+    const banner = page.getByRole("button", { name: bannerLabel, exact: true });
+    await expect(banner, "Sync banner should report connectivity with the pending count").toBeVisible();
     await expect(
-      headerTitle.first(),
-      "Top bar should show the canonical FieldOps app title",
-    ).toBeVisible();
-
-    const roleLabel = page.getByText("Driver", { exact: true });
-    await expect(
-      roleLabel.first(),
-      "Top bar should surface the resolved driver role label",
-    ).toBeVisible();
-
-    // Connectivity pill is one of Online | Degraded | Offline — driven by
-    // runtime policy. Asserting that *some* label renders avoids flaking on
-    // local network variance while still catching a missing pill.
-    const connectivityPill = page.getByText(
-      /^(Online|Degraded|Offline)$/,
-    );
-    await expect(
-      connectivityPill.first(),
-      "Connectivity indicator should report Online/Degraded/Offline",
-    ).toBeVisible();
-
-    const outboxPill = page.getByText(/^Outbox:\s*\d+$/);
-    await expect(
-      outboxPill.first(),
-      "Outbox pill should render a numeric pending count",
+      banner.getByText(STRINGS.shell.queuedRequests.replace("{count}", count), { exact: true }),
+      "Sync banner should show the queued write count",
     ).toBeVisible();
 
     assertNoErrors();
   });
 
-  test("bottom tab bar has 6 tabs with correct labels", async ({ page }) => {
-    const expectedTabs: Array<{ key: string; label: string }> = [
-      { key: "home", label: "Home" },
-      { key: "tasks", label: "Tasks" },
-      { key: "route", label: "Route" },
-      { key: "scan", label: "Scan" },
-      { key: "outbox", label: "Outbox" },
-      { key: "more", label: "More" },
-    ];
-
-    for (const { key, label } of expectedTabs) {
-      const tab = page.getByTestId(`mobile-shell-tab-${key}`);
-      await expect(
-        tab,
-        `Tab "${key}" should be mounted in the bottom tab bar`,
-      ).toBeVisible();
-      // The label sibling carries the visible text.
-      const tabLabel = page.getByTestId(`mobile-shell-tab-${key}-label`);
-      await expect(
-        tabLabel,
-        `Tab "${key}" should render the i18n label "${label}"`,
-      ).toHaveText(label);
+  test("bottom tab bar has the driver's five tabs with their labels", async ({ page }) => {
+    await openShell(page);
+    const tabs = page.getByRole("tablist").getByRole("tab");
+    await expect(tabs, "Bottom tab bar should mount one tab per driver tab").toHaveCount(DRIVER_TABS.length);
+    for (const [index, label] of DRIVER_TABS.entries()) {
+      await expect(tabs.nth(index), `Tab #${index} should be "${label}"`).toHaveAccessibleName(label);
+      await expect(tabs.nth(index), `Tab "${label}" should render its label`).toHaveText(label);
     }
   });
 
-  test("clicking each bottom tab navigates without console errors", async ({
-    page,
-  }) => {
+  test("selecting each bottom tab opens its screen without console errors", async ({ page }) => {
     const assertNoErrors = expectNoConsoleErrors(page);
-    const tabs = ["home", "tasks", "route", "scan", "outbox", "more"] as const;
-
-    for (const key of tabs) {
-      const tab = page.getByTestId(`mobile-shell-tab-${key}`);
-      await expect(
-        tab,
-        `Tab "${key}" must be clickable before activation`,
-      ).toBeVisible();
-      await tab.click();
-      // RN-web doesn't always reflect accessibilityState.selected into
-      // `aria-selected`. The deterministic assertion is that the shell-ready
-      // surface stays mounted (no crash/white-screen) after a tab click.
-      await expect(
-        page.getByTestId("mobile-shell-ready"),
-        `Shell root must stay mounted after switching to "${key}" tab`,
-      ).toBeVisible();
+    await openShell(page);
+    for (const label of DRIVER_TABS) {
+      await tab(page, label).click();
+      await expectOnlyScreen(page, label, `after selecting "${label}"`);
     }
-
     assertNoErrors();
   });
 
-  test("hamburger opens the modules drawer; clicking scrim closes it", async ({
-    page,
-  }) => {
-    const menuToggle = page.getByTestId("mobile-menu-toggle");
-    await expect(
-      menuToggle,
-      "Menu toggle (hamburger) should be visible in the header",
-    ).toBeVisible();
-    await menuToggle.click();
+  test("menu button opens the drawer; tapping the scrim closes it", async ({ page }) => {
+    await openShell(page);
+    await expect(menuButton(page), "App bar should show the menu button").toBeVisible();
+    await menuButton(page).click();
 
-    // The Modules text appears both as the drawer title and as a bottom-bar
-    // section label; target the drawer's own title (first match in DOM order).
-    const drawerHeader = page.getByText("Modules", { exact: true }).first();
-    await expect(
-      drawerHeader,
-      "Drawer should surface the Modules section header after opening",
-    ).toBeVisible();
+    const today = drawerLink(page, "Today");
+    await expect(today, "Drawer should list the driver's navigation entries").toBeVisible();
+    await expect(drawerLink(page, "Cash Drop"), "Drawer should list the network operations entries").toBeVisible();
 
-    const drawerClose = page.getByTestId("mobile-menu-close");
-    await expect(
-      drawerClose,
-      "Drawer should expose an explicit close control",
-    ).toBeVisible();
-    await drawerClose.click();
-    await expect(
-      drawerHeader,
-      "Drawer should close when the user taps the close control",
-    ).not.toBeVisible({ timeout: 5_000 });
+    const scrim = page.getByLabel(STRINGS.shell.closeMenu, { exact: true });
+    await expect(scrim, "Drawer should expose a labelled close control").toBeVisible();
+    await scrim.click();
+    await expect(today, "Drawer should close when the user taps the scrim").toHaveCount(0);
+    await expectOnlyScreen(page, "Tasks", "after closing the drawer");
   });
 
-  test("long-press on role avatar exposes a sign-out affordance", async ({
-    page,
-  }) => {
-    // The role avatar has accessibilityLabel "Role <role>. Long press to sign
-    // out." — verify the a11y contract rather than perform the gesture (long
-    // press doesn't reliably fire on web shims; a11y contract is the SSOT).
-    const avatar = page.getByLabel(/Long press to sign out/i).first();
+  test("drawer exposes a labelled sign-out control", async ({ page }) => {
+    await openShell(page);
+    await menuButton(page).click();
     await expect(
-      avatar,
-      "Role avatar must advertise the long-press-to-sign-out gesture via a11y label",
-    ).toBeVisible();
-  });
-
-  test("ui_me_v1 load keeps the shell mounted", async ({ page }) => {
-    // Sanity: after sign-in the header must still report the role, proving
-    // that the mobile UI session bootstrapped from ui_me_v1 (or the equivalent
-    // cached payload) without crashing.
-    await expect(
-      page.getByText("Driver").first(),
-      "Driver role label should render once session metadata loads",
-    ).toBeVisible();
-    await expect(
-      page.getByTestId("mobile-shell-ready"),
-      "Shell must stay stable during session hydration",
+      page.getByRole("button", { name: STRINGS.more.signOut, exact: true }),
+      "Drawer should expose the sign-out action by its accessible name",
     ).toBeVisible();
   });
 });

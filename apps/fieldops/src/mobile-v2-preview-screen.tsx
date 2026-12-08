@@ -35,6 +35,7 @@ import {
   FxCard,
   FxChip,
   FxCol,
+  FxIconButton,
   FxRow,
   FxStatusDot,
 } from "./mobile-v2-primitives";
@@ -90,9 +91,9 @@ import { logDebugFailure } from "./mobile-debug";
 import {
   MOBILE_V2_ROUTE_DEPARTURE_READBACK_FAILED_MESSAGE,
   buildMobileV2RouteDepartureMutationInput,
-  buildMobileV2RouteLoadScanMutationInput,
   mobileV2RouteHasDepartureReadback,
   mobileV2RouteHasReadyScanOutReadback,
+  planMobileV2RouteLoadScans,
 } from "./mobile-v2-route-departure";
 import {
   MOBILE_V2_DEFAULT_DISPLAY_PREFS,
@@ -100,6 +101,7 @@ import {
 } from "./mobile-v2-display-prefs";
 import { useReportMobileWebThemeColor } from "./mobile-web-theme-color";
 import {
+  MOBILE_V2_DIMENSIONS,
   MOBILE_V2_SPACING,
   MOBILE_V2_THEME_KEYS,
 } from "./mobile-v2-themes";
@@ -4980,39 +4982,36 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           routeReadDenied ? null : activeTabId === "mobile-stop" ? (
             // Design ScrStopDetail app bar (flow-route.jsx:319) carries a
             // `map` icon at top-right that opens the live-route map.
-            <Pressable
-              onPress={() => setActiveTabId("mobile-map")}
-              accessibilityRole="button"
+            <FxIconButton
+              icon="map"
+              iconSize={20}
+              slot={MOBILE_V2_DIMENSIONS.appBarActionSlot}
+              color={ctx.theme.ink}
               accessibilityLabel={strings.actionAccessibility.openRouteMap}
-              hitSlop={8}
-              style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
-            >
-              <FxIcon name="map" size={20} color={ctx.theme.ink} />
-            </Pressable>
+              onPress={() => setActiveTabId("mobile-map")}
+            />
           ) : activeTabId === "mobile-route" ? (
             // Design ScrRoute app bar (flow-route.jsx) carries a `map`
             // icon at top-right that opens the live-route map.
-            <Pressable
-              onPress={() => setActiveTabId("mobile-map")}
-              accessibilityRole="button"
+            <FxIconButton
+              icon="map"
+              iconSize={20}
+              slot={MOBILE_V2_DIMENSIONS.appBarActionSlot}
+              color={ctx.theme.ink}
               accessibilityLabel={strings.actionAccessibility.openRouteMap}
-              hitSlop={8}
-              style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
-            >
-              <FxIcon name="map" size={20} color={ctx.theme.ink} />
-            </Pressable>
+              onPress={() => setActiveTabId("mobile-map")}
+            />
           ) : activeTabId === "mobile-map" ? (
             // Design ScrMap app bar carries a `list` icon that returns to
             // the route stop list.
-            <Pressable
-              onPress={() => setActiveTabId("mobile-route")}
-              accessibilityRole="button"
+            <FxIconButton
+              icon="list"
+              iconSize={20}
+              slot={MOBILE_V2_DIMENSIONS.appBarActionSlot}
+              color={ctx.theme.ink}
               accessibilityLabel={strings.actionAccessibility.openRouteList}
-              hitSlop={8}
-              style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
-            >
-              <FxIcon name="list" size={20} color={ctx.theme.ink} />
-            </Pressable>
+              onPress={() => setActiveTabId("mobile-route")}
+            />
           ) : activeTabId === "mobile-pickups" ? (
             <FxChip theme={ctx.theme} tone="info" icon="package" dense>
               {strings.header.firstMile}
@@ -5077,15 +5076,14 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           ) : activeTabId === "mobile-tasks" ? (
             // Design ScrTasks (flow-tasks.jsx:493-496): a `scan` icon
             // button sits at the app-bar top-right. Opens the scan screen.
-            <Pressable
-              onPress={() => setActiveTabId("mobile-scan")}
-              accessibilityRole="button"
+            <FxIconButton
+              icon="scan"
+              iconSize={20}
+              slot={MOBILE_V2_DIMENSIONS.appBarActionSlot}
+              color={ctx.theme.ink}
               accessibilityLabel={strings.tasksScreen.scanBarcode}
-              hitSlop={8}
-              style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
-            >
-              <FxIcon name="scan" size={20} color={ctx.theme.ink} />
-            </Pressable>
+              onPress={() => setActiveTabId("mobile-scan")}
+            />
           ) : activeTabId === "mobile-loader-today" ? (
             // F1: loader-home right chip — design ScrLoaderToday "Loader".
             <FxChip theme={ctx.theme} tone="info" icon="package" dense>
@@ -6790,16 +6788,14 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 }
                 const routeRunId = routeRpc.data?.routeRunId ?? null;
                 const routeTasks = tasksRpc.data ?? [];
-                const inputs = pendingScans.map((scan) =>
-                  buildMobileV2RouteLoadScanMutationInput({
-                    tasks: routeTasks,
-                    routeRunId,
-                    barcode: scan.code,
-                    deviceId: registeredDeviceId,
-                    activeOpsSessionId: activeRouteDepartureOpsSessionId,
-                  }),
-                );
-                if (inputs.some((input) => input === null)) {
+                const loadPlan = planMobileV2RouteLoadScans({
+                  tasks: routeTasks,
+                  routeRunId,
+                  barcodes: pendingScans.map((scan) => scan.code),
+                  deviceId: registeredDeviceId,
+                  activeOpsSessionId: activeRouteDepartureOpsSessionId,
+                });
+                if (loadPlan.kind !== "ready") {
                   emitMobileV2TraceEvent("loader.submit.blocked", {
                     action: effectiveAction,
                     reason: "missing_route_context",
@@ -6814,6 +6810,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   });
                   return;
                 }
+                const inputs = loadPlan.inputs;
                 const submittedCodes = pendingScans.map((scan) => scan.code);
                 void (async () => {
                   setRouteLoadScanReadbackPending(true);
@@ -6824,7 +6821,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                     });
                     const readbacks = [];
                     for (const input of inputs) {
-                      if (input === null) continue;
                       readbacks.push(await recordRouteLoadScanMutation.mutateAsync(input));
                     }
                     const routeReadback = await refreshMobileV2PodReadback([
