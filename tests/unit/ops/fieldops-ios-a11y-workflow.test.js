@@ -32,7 +32,7 @@ describe('FieldOps iOS Simulator accessibility audit workflow (#1277)', () => {
     const jobNames = Object.keys(workflow.jobs);
     expect(jobNames).toEqual(['ios-a11y-audit']);
     const job = workflow.jobs['ios-a11y-audit'];
-    expect(job['runs-on']).toBe('macos-15');
+    expect(job['runs-on']).toBe('macos-26');
     expect(job.permissions).toEqual({ contents: 'read' });
     expect(job['timeout-minutes']).toBeGreaterThanOrEqual(20);
     expect(job['timeout-minutes']).toBeLessThanOrEqual(60);
@@ -102,6 +102,16 @@ describe('FieldOps iOS Simulator accessibility audit workflow (#1277)', () => {
     expect(ciScript).toContain('xcodebuild test-without-building');
     expect(ciScript).toContain('configure-fieldops-ios-xcuitest.rb');
     expect(ciScript).toContain('pod install');
+
+    const xcodeVersionIdx = ciScript.indexOf('xcodebuild -version');
+    const swiftVersionIdx = ciScript.indexOf('xcrun swiftc --version');
+    const buildForTestingIdx = ciScript.indexOf('xcodebuild build-for-testing');
+    expect(xcodeVersionIdx).toBeGreaterThan(-1);
+    expect(swiftVersionIdx).toBeGreaterThan(-1);
+    expect(buildForTestingIdx).toBeGreaterThan(xcodeVersionIdx);
+    expect(buildForTestingIdx).toBeGreaterThan(swiftVersionIdx);
+    expect(ciScript.match(/^xcode_version=\$\{XCODE_VERSION\}$/gm)).toHaveLength(2);
+    expect(ciScript.match(/^swift_version=\$\{SWIFT_VERSION\}$/gm)).toHaveLength(2);
 
     const installIdx = ciScript.indexOf('xcrun simctl install "$SIM_UDID" "$APP_BUNDLE"');
     const revokeIdx = ciScript.indexOf('xcrun simctl privacy "$SIM_UDID" revoke camera "$BUNDLE_ID"');

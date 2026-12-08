@@ -4579,6 +4579,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     return (
       <MobileV2DrivingLockScreen
         theme={ctx.theme}
+        locale={ctx.locale}
         currentSpeedKph={drivingLockKph}
         thresholdKph={lockThresholdKph}
         nextStop={{
@@ -5959,6 +5960,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             breakdown={liveWallet.breakdown}
             latestWithdrawal={liveWallet.latestWithdrawal ?? null}
             locale={ctx.locale}
+            timeZone={props.timeZone}
             withdrawDisabled={liveWallet.wallet.balanceSar <= 0 || requestWithdrawMutation.isPending}
             onWithdrawPress={() => {
               const amount = Math.floor(liveWallet.wallet.balanceSar);
@@ -6287,6 +6289,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           >
           <MobileV2SortationScreen
             theme={ctx.theme}
+            locale={ctx.locale}
             bays={liveSortation.bays}
             recent={liveSortation.recent}
             inductedThisSession={liveSortation.inductedThisSession + sortationInductedBoost}
@@ -7752,6 +7755,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           re-filters / re-sorts / re-groups. */}
       <MobileV2RescheduleSheet
         theme={ctx.theme}
+        locale={ctx.locale}
         visible={rescheduleSheetOpen}
         onClose={() => {
           setRescheduleSheetOpen(false);
@@ -8468,11 +8472,13 @@ function MobileV2NativeShellBody(props: {
   const storage = React.useMemo(() => createFieldOpsStorage(), []);
   const [storedDeviceId, setStoredDeviceId] = React.useState<string | null>(null);
   const deviceId = resolveMobileV2NativeShellDeviceId(props.deviceId, storedDeviceId);
+  const { locale: displayLocale } = useMobileV2Theme();
   useMobileBackgroundLocationTracking({
     client: rpcCtx.supabase,
     policyContext: rpcCtx.policyContext,
     deviceId,
     enabled: Platform.OS !== "web" && deviceId !== null,
+    locale: displayLocale,
   });
   const [deviceRegistrationFailed, setDeviceRegistrationFailed] = React.useState(false);
   const deviceRegistrationAttemptedRef = React.useRef(false);

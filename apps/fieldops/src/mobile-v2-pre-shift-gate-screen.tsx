@@ -12,21 +12,34 @@ import * as React from "react";
 import {
   Pressable,
   ScrollView,
-  Text,
+  Text as NativeText,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+  type FieldOpsStrings,
+} from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2PreShiftBlockerSeverity = "high" | "med" | "low";
 
@@ -64,6 +77,7 @@ export interface MobileV2PreShiftReadbackCard {
 
 export interface MobileV2PreShiftGateScreenProps {
   readonly theme: MobileV2Theme;
+  readonly locale?: string;
   /** Shift identifier (e.g. "RTE-2026-05-04-RUH-08"). */
   readonly shiftId: string;
   /** Stop count, used in the subtitle "<n> stops". */
@@ -97,10 +111,70 @@ function resolveSoftPair(
   }
 }
 
+function formatCadenceSummary(
+  cadence: MobileV2PreShiftCadenceSummary,
+  displayLocale: string,
+  copy: FieldOpsStrings["preShiftGateScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, cadence.photoCadenceDays);
+  const template =
+    category === "zero"
+      ? copy.cadenceSummaryZero
+      : category === "one"
+        ? copy.cadenceSummaryOne
+        : category === "two"
+          ? copy.cadenceSummaryTwo
+          : category === "few"
+            ? copy.cadenceSummaryFew
+            : category === "many"
+              ? copy.cadenceSummaryMany
+              : copy.cadenceSummaryOther;
+  return formatFieldOpsTemplate(
+    template,
+    {
+      days: formatMobileV2Number(cadence.photoCadenceDays, displayLocale),
+      cleaning: cadence.cleaningCadenceLabel,
+    },
+    displayLocale,
+  );
+}
+
+function formatRemainingSteps(
+  count: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["preShiftGateScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? copy.remainingStepsZero
+      : category === "one"
+        ? copy.remainingStepsOne
+        : category === "two"
+          ? copy.remainingStepsTwo
+          : category === "few"
+            ? copy.remainingStepsFew
+            : category === "many"
+              ? copy.remainingStepsMany
+              : copy.remainingStepsOther;
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
+}
+
 export function MobileV2PreShiftGateScreen(
   props: MobileV2PreShiftGateScreenProps,
 ): React.ReactElement {
   const { theme, blockers, cadence, healthOk } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).preShiftGateScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const textAlign = writingDirection === "rtl" ? "right" : "left";
+
   // "health" is a synthetic blocker handled inline.
   const externalBlockers = blockers.filter((b) => b.id !== "health");
   const hasHealthBlocker = blockers.some((b) => b.id === "health");
@@ -110,11 +184,17 @@ export function MobileV2PreShiftGateScreen(
   const canStart = ready && props.submitting !== true;
   const remainingCount =
     externalBlockers.length + (cadence.healthAttestation && !healthOk && hasHealthBlocker ? 1 : 0);
+  const remainingStepsLabel = formatRemainingSteps(remainingCount, displayLocale, copy);
   const ctaLabel = props.submitting
-    ? "Starting route..."
+    ? copy.startingRouteCta
     : ready
-      ? "Start route"
-      : `${remainingCount} step${remainingCount === 1 ? "" : "s"} remaining`;
+      ? copy.startRouteCta
+      : remainingStepsLabel;
+  const ctaA11yLabel = props.submitting
+    ? copy.startingRouteA11y
+    : ready
+      ? copy.startRouteCta
+      : remainingStepsLabel;
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -132,9 +212,11 @@ export function MobileV2PreShiftGateScreen(
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     color: theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
+                    textAlign,
                   }}
                 >
-                  Daily readiness
+                  {copy.dailyReadinessTitle}
                 </Text>
                 <Text
                   style={{
@@ -142,9 +224,11 @@ export function MobileV2PreShiftGateScreen(
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
                     lineHeight: 17,
+                    writingDirection,
+                    textAlign,
                   }}
                 >
-                  Cadences set by your hub admin · photos every {cadence.photoCadenceDays}d, cleaning {cadence.cleaningCadenceLabel}.
+                  {formatCadenceSummary(cadence, displayLocale, copy)}
                 </Text>
               </FxCol>
             </FxRow>
@@ -158,7 +242,11 @@ export function MobileV2PreShiftGateScreen(
                 key={b.id}
                 onPress={() => props.onOpenBlocker(b)}
                 accessibilityRole="button"
-                accessibilityLabel={`${b.title} — ${b.sub}. Required. ${b.cta}.`}
+                accessibilityLabel={formatFieldOpsTemplate(
+                  copy.blockerA11y,
+                  { title: b.title, sub: b.sub, cta: b.cta },
+                  displayLocale,
+                )}
               >
                 <FxCard theme={theme} padding={14}>
                   <FxRow gap={12} align="center">
@@ -184,6 +272,8 @@ export function MobileV2PreShiftGateScreen(
                             fontFamily: MOBILE_V2_FONT_SANS,
                             flex: 1,
                             minWidth: 0,
+                            writingDirection,
+                            textAlign,
                           }}
                         >
                           {b.title}
@@ -193,7 +283,7 @@ export function MobileV2PreShiftGateScreen(
                           dense
                           tone={b.severity === "high" ? "danger" : b.severity === "med" ? "warning" : "neutral"}
                         >
-                          required
+                          {copy.requiredBadge}
                         </FxChip>
                       </FxRow>
                       <Text
@@ -201,6 +291,8 @@ export function MobileV2PreShiftGateScreen(
                           fontSize: 12,
                           color: theme.muted,
                           fontFamily: MOBILE_V2_FONT_SANS,
+                          writingDirection,
+                          textAlign,
                         }}
                       >
                         {b.sub}
@@ -212,6 +304,8 @@ export function MobileV2PreShiftGateScreen(
                             color: theme.accent,
                             fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                             fontFamily: MOBILE_V2_FONT_SANS,
+                            writingDirection,
+                            textAlign,
                           }}
                         >
                           {b.cta}
@@ -248,9 +342,11 @@ export function MobileV2PreShiftGateScreen(
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                       color: theme.ink,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    Fit-to-drive attestation
+                    {copy.healthTitle}
                   </Text>
                   <Text
                     style={{
@@ -258,9 +354,11 @@ export function MobileV2PreShiftGateScreen(
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_SANS,
                       lineHeight: 18,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    Confirm: rested, hydrated, no alcohol or medication that affects driving.
+                    {copy.healthBody}
                   </Text>
                 </FxCol>
               </FxRow>
@@ -269,7 +367,7 @@ export function MobileV2PreShiftGateScreen(
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: healthOk }}
                 aria-checked={healthOk}
-                accessibilityLabel="I confirm I am fit to drive"
+                accessibilityLabel={copy.healthConfirmA11y}
                 style={{
                   flexDirection: "row",
                   gap: 10,
@@ -303,9 +401,11 @@ export function MobileV2PreShiftGateScreen(
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     color: healthOk ? theme.success : theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
+                    textAlign,
                   }}
                 >
-                  I confirm I'm fit to drive
+                  {copy.healthConfirmLabel}
                 </Text>
               </Pressable>
             </FxCard>
@@ -330,9 +430,11 @@ export function MobileV2PreShiftGateScreen(
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                       color: theme.success,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    You're cleared to start
+                    {copy.clearedTitle}
                   </Text>
                   <Text
                     style={{
@@ -340,9 +442,11 @@ export function MobileV2PreShiftGateScreen(
                       color: theme.success,
                       opacity: 0.85,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    Photos fresh · cleaning logged · vehicle ready
+                    {copy.clearedSub}
                   </Text>
                 </FxCol>
               </FxRow>
@@ -367,9 +471,11 @@ export function MobileV2PreShiftGateScreen(
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                       color: theme.danger,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    Confirmation needed
+                    {copy.confirmationNeededTitle}
                   </Text>
                   <Text
                     style={{
@@ -377,6 +483,8 @@ export function MobileV2PreShiftGateScreen(
                       color: theme.danger,
                       lineHeight: 17,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
                     {props.readbackError}
@@ -402,9 +510,11 @@ export function MobileV2PreShiftGateScreen(
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                       color: theme.success,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    Shift start saved
+                    {copy.shiftStartSavedTitle}
                   </Text>
                   <Text
                     style={{
@@ -412,9 +522,15 @@ export function MobileV2PreShiftGateScreen(
                       color: theme.success,
                       lineHeight: 17,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    Shift saved - {props.latestReadback.state}
+                    {formatFieldOpsTemplate(
+                      copy.shiftSavedState,
+                      { state: props.latestReadback.state },
+                      displayLocale,
+                    )}
                   </Text>
                   <Text
                     style={{
@@ -422,9 +538,11 @@ export function MobileV2PreShiftGateScreen(
                       color: theme.success,
                       opacity: 0.8,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    Shift check recorded
+                    {copy.shiftCheckRecorded}
                   </Text>
                 </FxCol>
               </FxRow>
@@ -452,13 +570,7 @@ export function MobileV2PreShiftGateScreen(
           iconRight={canStart ? "arrow-right" : undefined}
           disabled={!canStart}
           onPress={() => canStart && props.onStart()}
-          accessibilityLabel={
-            props.submitting
-              ? "Starting route"
-              : ready
-                ? "Start route"
-                : `${remainingCount} step${remainingCount === 1 ? "" : "s"} remaining`
-          }
+          accessibilityLabel={ctaA11yLabel}
         >
           {ctaLabel}
         </FxButton>

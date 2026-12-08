@@ -157,6 +157,11 @@ EOF
     HARNESS_FLAG="$(read_config harness_env_flag)"
 
     mkdir -p "$REPORT_DIR"
+    XCODE_VERSION="$(xcodebuild -version | tr '\n' ' ')"
+    XCODE_VERSION="${XCODE_VERSION% }"
+    SWIFT_VERSION="$(xcrun swiftc --version 2>&1 | sed -n '1p')"
+    echo "Active Xcode toolchain: ${XCODE_VERSION}"
+    echo "Active Swift compiler: ${SWIFT_VERSION}"
     WORKSPACE="$(find "$APP_DIR/ios" -maxdepth 1 -name '*.xcworkspace' | head -n 1)"
     if [[ -z "$WORKSPACE" ]]; then
       echo '::error::Missing generated iOS xcworkspace under apps/fieldops/ios.' >&2
@@ -229,6 +234,8 @@ PY
       cat > "$REPORT_DIR/summary.txt" <<EOF
 scheme=${SCHEME}
 test_target=${TEST_TARGET}
+xcode_version=${XCODE_VERSION}
+swift_version=${SWIFT_VERSION}
 simulator_udid=${SIM_UDID}
 xcodebuild_status=${BUILD_STATUS}
 native_announcement_count=0
@@ -285,6 +292,8 @@ EOF
     cat > "$REPORT_DIR/summary.txt" <<EOF
 scheme=${SCHEME}
 test_target=${TEST_TARGET}
+xcode_version=${XCODE_VERSION}
+swift_version=${SWIFT_VERSION}
 simulator_udid=${SIM_UDID}
 xcodebuild_status=${XCODEBUILD_STATUS}
 native_announcement_count=${ANNOUNCEMENT_COUNT}

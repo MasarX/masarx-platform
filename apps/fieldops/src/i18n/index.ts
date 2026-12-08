@@ -32,6 +32,12 @@ export function resolveDirectionForLocale(locale: LocaleCode): "ltr" | "rtl" {
   return locale === "ar" ? "rtl" : "ltr";
 }
 
+export function formatFieldOpsVehicleState(state: string, strings: FieldOpsStrings): string {
+  const labels: Readonly<Record<string, string>> = strings.header.vehicleState;
+  const key = state.trim().toLowerCase();
+  return Object.hasOwn(labels, key) ? labels[key]! : strings.header.vehicleState.needsReview;
+}
+
 export type FieldOpsPluralCategory = "zero" | "one" | "two" | "few" | "many" | "other";
 
 /** CLDR cardinal category for the shipped FieldOps catalogs (en, ar); Hermes has no Intl.PluralRules. */
@@ -86,3 +92,20 @@ export function formatFieldOpsDateTime(value: string | null | undefined, display
 export { EN_STRINGS, AR_STRINGS };
 export { formatFieldOpsTemplate, isolateFieldOpsValue } from "./bidi";
 export type { FieldOpsStrings };
+
+export type FieldOpsTextDirection = {
+  /** Writing direction only, for labels, values and buttons. */
+  readonly direction: { readonly writingDirection?: "ltr" | "rtl" };
+  /** Writing direction plus start alignment, for titles and paragraphs. */
+  readonly aligned: { readonly writingDirection?: "ltr" | "rtl"; readonly textAlign?: "left" | "right" };
+};
+
+/** Text direction for a display locale. An unknown locale sets no direction, so the text's own script decides (DESIGN.md: never force LTR). */
+export function resolveFieldOpsTextDirection(locale: string | null | undefined): FieldOpsTextDirection {
+  if (typeof locale !== "string" || !locale.trim()) return { direction: {}, aligned: {} };
+  const writingDirection = resolveDirectionForLocale(resolveLocaleCode(locale));
+  return {
+    direction: { writingDirection },
+    aligned: { writingDirection, textAlign: writingDirection === "rtl" ? "right" : "left" },
+  };
+}

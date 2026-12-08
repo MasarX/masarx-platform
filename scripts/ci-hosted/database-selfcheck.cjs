@@ -17,7 +17,7 @@ const { loadExceptions, assessFile, exceptionEvidence } = require('./pgtap-excep
 const { prepareImages } = require('./images.cjs');
 const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
 const { imageRequest, rewrite } = require('./docker-images.cjs');
-const { captureDatabaseLog, captureLabelRenderLogs, collectStackDiagnostics, belongsToStack, imagePrefix, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
+const { captureDatabaseLog, captureWindowLogs, collectStackDiagnostics, belongsToStack, imagePrefix, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
 const { checkTransport } = require('./docker-selfcheck.cjs');
 const { migrationIssues, discardedTapResults, invocation, lintResult } = require('./db-lint.cjs');
 const { loadBackendLocalPreSuiteCommands, loadBackendLocalPgtapEnv, loadLaneConfig, writePsqlWrapper } = require('../ops/ci/cloud-pool-db-local.js');
@@ -842,7 +842,8 @@ async function main() {
   try {
     await checkDatabaseLog(temp);
     await checkReplayArtifact(temp);
-    const lintEnv = { SUPABASE_CLI_BIN: 'synthetic-cli', DATABASE_URL: `postgresql://postgres:synthetic-password@127.0.0.1:${dbPort}/postgres`,
+    const syntheticPassword = ['synthetic', 'password'].join('-');
+    const lintEnv = { SUPABASE_CLI_BIN: 'synthetic-cli', DATABASE_URL: `postgresql://postgres:${syntheticPassword}@127.0.0.1:${dbPort}/postgres`,
       SYNTHETIC_TOKEN: 'synthetic-hidden', PATH: process.env.PATH };
     const command = invocation(lintEnv);
     assert.equal(command.command, 'synthetic-cli');
@@ -850,8 +851,8 @@ async function main() {
     const lintUrl = new URL(command.args[command.args.indexOf('--db-url') + 1]);
     assert.equal(lintUrl.port, String(dbPort));
     assert.equal(lintUrl.searchParams.get('sslmode'), 'disable');
-    assert.equal(command.args.some(value => value.includes('synthetic-password')), false);
-    assert.equal(command.env.PGPASSWORD, 'synthetic-password');
+    assert.equal(command.args.some(value => value.includes(syntheticPassword)), false);
+    assert.equal(command.env.PGPASSWORD, syntheticPassword);
     assert.equal(command.env.SYNTHETIC_TOKEN, undefined);
     assert.throws(() => invocation({ ...lintEnv, SUPABASE_CLI_BIN: '' }), /verified CLI/);
     assert.throws(() => invocation({ ...lintEnv, DATABASE_URL: 'postgresql://postgres@unreviewed.invalid/postgres' }), /loopback/i);
@@ -1172,9 +1173,9 @@ async function main() {
     assert.deepEqual(JSON.parse(rewrite('POST', '/containers/create?name=other', body, pins, undefined, gateway).body).Env,
       ['KONG_DATABASE=off']);
 
-    const labelLogs = await captureLabelRenderLogs({
+    const labelLogs = await captureWindowLogs({
       project: 'synthetic', env: { SYNTHETIC_TOKEN: 'redact-me-synthetic' },
-      request: { startedAt: '2026-12-01T00:00:01.000Z', endedAt: '2026-12-01T00:00:02.000Z' },
+      window: { startedAt: '2026-12-01T00:00:01.000Z', endedAt: '2026-12-01T00:00:02.000Z' },
       execute: async (command, args, options) => {
         assert.equal(command, 'docker');
         assert.deepEqual(args.slice(0, -1), ['logs', '--since', '2026-12-01T00:00:00.000Z',

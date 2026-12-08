@@ -16,6 +16,15 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+  type FieldOpsPluralCategory,
+  type FieldOpsStrings,
+} from "./i18n";
 import { FxAvatar, FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { formatMobileV2Amount, formatMobileV2Number, resolveMobileV2CurrencySymbol } from "./mobile-v2-ops-helpers";
@@ -91,6 +100,7 @@ export interface MobileV2ProfileScreenProps {
   readonly appVersion: string;
   /** ISO currency code, defaults to "SAR". */
   readonly currency?: string;
+  readonly locale?: string;
   readonly onEditProfile?: () => void;
   readonly onOpenAvatar?: () => void;
   readonly onOpenQr?: () => void;
@@ -110,20 +120,13 @@ export interface MobileV2ProfileScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-const ROLE_LABEL: Readonly<Record<MobileV2ProfileRole, string>> = Object.freeze({
-  driver: "Driver",
-  loader: "Hub loader",
-  rider: "Rider",
-  supervisor: "Supervisor",
-});
-
-const DOC_STATUS_META: Readonly<
-  Record<MobileV2ProfileDocStatus, { readonly label: string; readonly tone: FxChipTone; readonly icon: MobileV2IconName }>
+const DOC_STATUS_STYLE: Readonly<
+  Record<MobileV2ProfileDocStatus, { readonly tone: FxChipTone; readonly icon: MobileV2IconName }>
 > = Object.freeze({
-  approved: Object.freeze({ label: "Approved", tone: "success", icon: "check" }),
-  uploaded: Object.freeze({ label: "In review", tone: "info", icon: "clock" }),
-  rejected: Object.freeze({ label: "Rejected", tone: "danger", icon: "alert" }),
-  pending: Object.freeze({ label: "Required", tone: "warning", icon: "plus" }),
+  approved: Object.freeze({ tone: "success", icon: "check" }),
+  uploaded: Object.freeze({ tone: "info", icon: "clock" }),
+  rejected: Object.freeze({ tone: "danger", icon: "alert" }),
+  pending: Object.freeze({ tone: "warning", icon: "plus" }),
 });
 
 interface ExpiryChip {
@@ -131,14 +134,83 @@ interface ExpiryChip {
   readonly tone: FxChipTone;
 }
 
-function resolveExpiryChip(expiryIso: string | null, locale: string | undefined): ExpiryChip | null {
+function selectPluralTemplate(
+  category: FieldOpsPluralCategory,
+  forms: Readonly<Record<FieldOpsPluralCategory, string>>,
+): string {
+  return forms[category];
+}
+
+function formatStreakDays(
+  days: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["profileScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, days);
+  const template = selectPluralTemplate(category, {
+    zero: copy.streakDaysZero,
+    one: copy.streakDaysOne,
+    two: copy.streakDaysTwo,
+    few: copy.streakDaysFew,
+    many: copy.streakDaysMany,
+    other: copy.streakDaysOther,
+  });
+  return formatFieldOpsTemplate(
+    template,
+    { days: formatMobileV2Number(days, displayLocale) },
+    displayLocale,
+  );
+}
+
+function resolveExpiryChip(
+  expiryIso: string | null,
+  displayLocale: string,
+  copy: FieldOpsStrings["profileScreen"],
+): ExpiryChip | null {
   if (expiryIso === null) return null;
   const expiry = Date.parse(expiryIso);
   if (Number.isNaN(expiry)) return null;
   const days = Math.round((expiry - Date.now()) / 86_400_000);
-  if (days < 0) return { label: "Expired · renew now", tone: "danger" };
-  if (days <= 30) return { label: `Expires in ${formatMobileV2Number(days, locale)}d`, tone: "warning" };
-  if (days <= 90) return { label: `Expires in ${formatMobileV2Number(Math.round(days / 30), locale)}mo`, tone: "info" };
+  if (days < 0) return { label: copy.expiryExpired, tone: "danger" };
+  if (days <= 30) {
+    const category = selectFieldOpsPluralCategory(displayLocale, days);
+    const template = selectPluralTemplate(category, {
+      zero: copy.expiryInDaysZero,
+      one: copy.expiryInDaysOne,
+      two: copy.expiryInDaysTwo,
+      few: copy.expiryInDaysFew,
+      many: copy.expiryInDaysMany,
+      other: copy.expiryInDaysOther,
+    });
+    return {
+      label: formatFieldOpsTemplate(
+        template,
+        { days: formatMobileV2Number(days, displayLocale) },
+        displayLocale,
+      ),
+      tone: "warning",
+    };
+  }
+  if (days <= 90) {
+    const months = Math.round(days / 30);
+    const category = selectFieldOpsPluralCategory(displayLocale, months);
+    const template = selectPluralTemplate(category, {
+      zero: copy.expiryInMonthsZero,
+      one: copy.expiryInMonthsOne,
+      two: copy.expiryInMonthsTwo,
+      few: copy.expiryInMonthsFew,
+      many: copy.expiryInMonthsMany,
+      other: copy.expiryInMonthsOther,
+    });
+    return {
+      label: formatFieldOpsTemplate(
+        template,
+        { months: formatMobileV2Number(months, displayLocale) },
+        displayLocale,
+      ),
+      tone: "info",
+    };
+  }
   return null;
 }
 
@@ -147,6 +219,7 @@ function ProfStatCell(props: {
   readonly value: string;
   readonly label: string;
   readonly tone: "default" | "danger" | "warning" | "success" | "accent";
+  readonly writingDirection: "ltr" | "rtl";
   readonly first?: boolean;
 }): React.ReactElement {
   const { theme: t } = props;
@@ -166,8 +239,8 @@ function ProfStatCell(props: {
         flex: 1,
         paddingVertical: 14,
         paddingHorizontal: 4,
-        borderLeftWidth: props.first === true ? 0 : 1,
-        borderLeftColor: t.border,
+        borderStartWidth: props.first === true ? 0 : 1,
+        borderStartColor: t.border,
         alignItems: "center",
       }}
     >
@@ -178,6 +251,7 @@ function ProfStatCell(props: {
           color,
           lineHeight: 18,
           fontFamily: MOBILE_V2_FONT_SANS,
+          writingDirection: "ltr",
         }}
       >
         {props.value}
@@ -191,6 +265,7 @@ function ProfStatCell(props: {
           textTransform: "uppercase",
           marginTop: 4,
           fontFamily: MOBILE_V2_FONT_SANS,
+          writingDirection: props.writingDirection,
         }}
       >
         {props.label}
@@ -206,6 +281,7 @@ function RowKV(props: {
   readonly value: string;
   readonly sub?: string;
   readonly tone?: "default" | "danger" | "warning" | "success";
+  readonly writingDirection: "ltr" | "rtl";
   readonly onPress?: () => void;
   readonly accessibilityLabel: string;
 }): React.ReactElement {
@@ -254,6 +330,7 @@ function RowKV(props: {
             letterSpacing: 0.3,
             textTransform: "uppercase",
             fontFamily: MOBILE_V2_FONT_SANS,
+            writingDirection: props.writingDirection,
           }}
         >
           {props.label}
@@ -264,6 +341,7 @@ function RowKV(props: {
             color: valueColor,
             fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
             fontFamily: MOBILE_V2_FONT_SANS,
+            writingDirection: props.writingDirection,
           }}
           numberOfLines={1}
         >
@@ -275,6 +353,7 @@ function RowKV(props: {
               fontSize: 11,
               color: t.muted,
               fontFamily: MOBILE_V2_FONT_SANS,
+              writingDirection: props.writingDirection,
             }}
             numberOfLines={1}
           >
@@ -290,11 +369,15 @@ function RowKV(props: {
 function ProfSection(props: {
   readonly theme: MobileV2Theme;
   readonly label: string;
+  readonly displayLocale: string;
+  readonly writingDirection: "ltr" | "rtl";
+  readonly sectionActionA11y: string;
   readonly actionLabel?: string;
   readonly onAction?: () => void;
   readonly children: React.ReactNode;
 }): React.ReactElement {
   const { theme: t } = props;
+  const directionalArrow = props.writingDirection === "rtl" ? "←" : "→";
   return (
     <View style={{ paddingHorizontal: 16, paddingTop: 18, rowGap: MOBILE_V2_SPACING.lg }}>
       <FxRow justify="space-between" align="center">
@@ -306,6 +389,7 @@ function ProfSection(props: {
             letterSpacing: 0.6,
             textTransform: "uppercase",
             fontFamily: MOBILE_V2_FONT_SANS,
+            writingDirection: props.writingDirection,
           }}
         >
           {props.label}
@@ -314,7 +398,11 @@ function ProfSection(props: {
           <Pressable
             onPress={props.onAction}
             accessibilityRole="button"
-            accessibilityLabel={`${props.actionLabel} for ${props.label}`}
+            accessibilityLabel={formatFieldOpsTemplate(
+              props.sectionActionA11y,
+              { action: props.actionLabel, section: props.label },
+              props.displayLocale,
+            )}
           >
             <Text
               style={{
@@ -322,9 +410,10 @@ function ProfSection(props: {
                 color: t.accent,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection: props.writingDirection,
               }}
             >
-              {props.actionLabel} →
+              {`${props.actionLabel} ${directionalArrow}`}
             </Text>
           </Pressable>
         ) : null}
@@ -340,20 +429,35 @@ export function MobileV2ProfileScreen(
   props: MobileV2ProfileScreenProps,
 ): React.ReactElement {
   const { theme, identity, stats, documents, appStatus, role } = props;
-  // #1761: the stats and the expiry chips follow the display locale; outside a theme provider they stay Latin.
-  const locale = useOptionalMobileV2Theme()?.locale;
-  // COD stat label uses the resolved currency symbol (SAR → ﷼) — the
-  // canonical FieldOps Mobile V2 design symbol (`flow-today.jsx` ScrProfile
-  // renders the stat label "COD ﷼"). Resolved via the centralized
-  // formatter so no symbol literal is hardcoded.
+  // #1761: copy, stats, and expiry chips follow the display locale; outside a theme provider they stay English.
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const strings = getStrings(locale);
+  const copy = strings.profileScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
+  // COD stat label uses the resolved currency symbol (SAR → SAR, AED → د.إ)
+  // via the centralized formatter so no symbol literal is hardcoded (#2063).
   const currencySymbol = resolveMobileV2CurrencySymbol(props.currency ?? "SAR");
   const initials = identity.name
     .split(" ")
     .map((p) => p.charAt(0))
     .join("")
     .slice(0, 2);
-  const roleLabel = ROLE_LABEL[role];
   const showVehicle = role === "driver" || role === "rider";
+  const handleAndPhone = formatFieldOpsTemplate(
+    copy.pairedValue,
+    { first: `@${identity.username}`, second: identity.phone },
+    displayLocale,
+  );
+  const emergencyContactValue = formatFieldOpsTemplate(
+    copy.pairedValue,
+    {
+      first: identity.emergencyContactName ?? "—",
+      second: identity.emergencyContactPhone ?? "—",
+    },
+    displayLocale,
+  );
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -369,18 +473,18 @@ export function MobileV2ProfileScreen(
               <Pressable
                 onPress={props.onOpenAvatar}
                 accessibilityRole="button"
-                accessibilityLabel="Change profile photo"
+                accessibilityLabel={copy.changePhotoA11y}
                 style={{ position: "relative" }}
               >
                 <FxAvatar theme={theme} name={initials} size={64} />
                 {/* Camera-icon edit overlay — design canvas ScrProfile renders
-                    a 24px yellow disk anchored bottom-right of the avatar
+                    a 24px yellow disk anchored bottom-end of the avatar
                     (flow-today.jsx:193-195) so the affordance is visible at
                     a glance. */}
                 <View
                   style={{
                     position: "absolute",
-                    right: -2,
+                    insetInlineEnd: -2,
                     bottom: -2,
                     width: 24,
                     height: 24,
@@ -402,6 +506,7 @@ export function MobileV2ProfileScreen(
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     color: theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                   numberOfLines={1}
                 >
@@ -412,10 +517,11 @@ export function MobileV2ProfileScreen(
                     fontSize: 12,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                   numberOfLines={1}
                 >
-                  @{identity.username} · {identity.phone}
+                  {handleAndPhone}
                 </Text>
                 <FxRow
                   gap={MOBILE_V2_SPACING.md}
@@ -423,13 +529,13 @@ export function MobileV2ProfileScreen(
                   style={{ marginTop: MOBILE_V2_SPACING.md, rowGap: MOBILE_V2_SPACING.md }}
                 >
                   <FxChip theme={theme} tone="success" dense icon="check">
-                    KYC verified
+                    {copy.kycVerified}
                   </FxChip>
                   <FxChip theme={theme} tone="info" dense icon="star">
-                    {formatMobileV2Number(stats.rating, locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}★
+                    {`${formatMobileV2Number(stats.rating, displayLocale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}★`}
                   </FxChip>
                   <FxChip theme={theme} tone="accent" dense icon="flame">
-                    {formatMobileV2Number(stats.streakDays, locale)}d streak
+                    {formatStreakDays(stats.streakDays, displayLocale, copy)}
                   </FxChip>
                 </FxRow>
               </FxCol>
@@ -447,11 +553,11 @@ export function MobileV2ProfileScreen(
                 size="sm"
                 icon="user"
                 onPress={props.onEditProfile}
-                accessibilityLabel="Edit profile details"
+                accessibilityLabel={copy.editProfileA11y}
                 full
                 style={{ flex: 1 }}
               >
-                Edit profile
+                {copy.editProfile}
               </FxButton>
               <FxButton
                 theme={theme}
@@ -459,9 +565,9 @@ export function MobileV2ProfileScreen(
                 size="sm"
                 icon="qr"
                 onPress={props.onOpenQr}
-                accessibilityLabel="Show my QR code"
+                accessibilityLabel={copy.showMyQrA11y}
               >
-                My ID
+                {copy.myId}
               </FxButton>
             </FxRow>
           </FxCard>
@@ -478,103 +584,156 @@ export function MobileV2ProfileScreen(
                 letterSpacing: 0.6,
                 textTransform: "uppercase",
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
               }}
             >
-              Today
+              {copy.todayHeading}
             </Text>
-            <Pressable onPress={props.onOpenShift} accessibilityRole="button" accessibilityLabel="Open today shift">
+            <Pressable
+              onPress={props.onOpenShift}
+              accessibilityRole="button"
+              accessibilityLabel={copy.openShiftA11y}
+            >
               <Text
                 style={{
                   fontSize: 11,
                   color: theme.accent,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                Open shift →
+                {copy.openShift}
               </Text>
             </Pressable>
           </FxRow>
           <FxCard theme={theme} padding={0}>
             <FxRow align="stretch">
-              <ProfStatCell theme={theme} value={formatMobileV2Number(stats.deliveredToday, locale)} label="Delivered" tone="success" first />
-              <ProfStatCell theme={theme} value={formatMobileV2Number(stats.failedToday, locale)} label="Failed" tone="warning" />
-              <ProfStatCell theme={theme} value={formatMobileV2Amount(stats.codToday, locale ?? "en")} label={`COD ${currencySymbol}`} tone="accent" />
-              <ProfStatCell theme={theme} value={`${formatMobileV2Number(stats.onTimeRate, locale)}%`} label="On-time" tone="default" />
+              <ProfStatCell
+                theme={theme}
+                value={formatMobileV2Number(stats.deliveredToday, displayLocale)}
+                label={copy.statDelivered}
+                tone="success"
+                writingDirection={writingDirection}
+                first
+              />
+              <ProfStatCell
+                theme={theme}
+                value={formatMobileV2Number(stats.failedToday, displayLocale)}
+                label={copy.statFailed}
+                tone="warning"
+                writingDirection={writingDirection}
+              />
+              <ProfStatCell
+                theme={theme}
+                value={formatMobileV2Amount(stats.codToday, displayLocale)}
+                label={formatFieldOpsTemplate(copy.statCod, { currency: currencySymbol }, displayLocale)}
+                tone="accent"
+                writingDirection={writingDirection}
+              />
+              <ProfStatCell
+                theme={theme}
+                value={`${formatMobileV2Number(stats.onTimeRate, displayLocale)}%`}
+                label={copy.statOnTime}
+                tone="default"
+                writingDirection={writingDirection}
+              />
             </FxRow>
           </FxCard>
         </View>
 
         {/* Personal details */}
-        <ProfSection theme={theme} label="Personal details" actionLabel="Edit" onAction={props.onEditProfile}>
+        <ProfSection
+          theme={theme}
+          label={copy.personalDetailsHeading}
+          displayLocale={displayLocale}
+          writingDirection={writingDirection}
+          sectionActionA11y={copy.sectionActionA11y}
+          actionLabel={copy.editAction}
+          onAction={props.onEditProfile}
+        >
           <RowKV
             theme={theme}
             icon="phone"
-            label="Mobile"
+            label={copy.mobileLabel}
             value={identity.phone}
+            writingDirection={writingDirection}
             onPress={props.onEditProfile}
-            accessibilityLabel="Edit mobile number"
+            accessibilityLabel={copy.editMobileA11y}
           />
           <RowKV
             theme={theme}
             icon="message"
-            label="Email"
+            label={copy.emailLabel}
             value={identity.email}
+            writingDirection={writingDirection}
             onPress={props.onEditProfile}
-            accessibilityLabel="Edit email address"
+            accessibilityLabel={copy.editEmailA11y}
           />
           <RowKV
             theme={theme}
             icon="pin"
-            label="Address"
+            label={copy.addressLabel}
             value={identity.address}
+            writingDirection={writingDirection}
             onPress={props.onEditProfile}
-            accessibilityLabel="Edit home address"
+            accessibilityLabel={copy.editAddressA11y}
           />
           <RowKV
             theme={theme}
             icon="user"
-            label="Date of birth"
+            label={copy.dobLabel}
             value={identity.dob}
+            writingDirection={writingDirection}
             onPress={props.onEditProfile}
-            accessibilityLabel="Edit date of birth"
+            accessibilityLabel={copy.editDobA11y}
           />
           <RowKV
             theme={theme}
             icon="phone"
-            label="Emergency contact"
-            value={`${identity.emergencyContactName ?? "—"} · ${identity.emergencyContactPhone ?? "—"}`}
+            label={copy.emergencyContactLabel}
+            value={emergencyContactValue}
             sub={identity.emergencyContactRelation ?? undefined}
+            writingDirection={writingDirection}
             onPress={props.onOpenEmergency}
-            accessibilityLabel="Edit emergency contact"
+            accessibilityLabel={copy.editEmergencyContactA11y}
           />
           <RowKV
             theme={theme}
             icon="cash"
-            label="Bank for payouts"
+            label={copy.bankPayoutsLabel}
             value={identity.bankIban ?? "—"}
             sub={identity.bankName ?? undefined}
+            writingDirection={writingDirection}
             onPress={props.onOpenBank}
-            accessibilityLabel="Edit bank for payouts"
+            accessibilityLabel={copy.editBankPayoutsA11y}
           />
         </ProfSection>
 
         {/* Identity & documents */}
         <ProfSection
           theme={theme}
-          label="Identity & documents"
-          actionLabel="Re-upload all"
+          label={copy.identityDocsHeading}
+          displayLocale={displayLocale}
+          writingDirection={writingDirection}
+          sectionActionA11y={copy.sectionActionA11y}
+          actionLabel={copy.reuploadAllAction}
           onAction={props.onReuploadDocs}
         >
           {documents.map((d) => {
-            const statusMeta = DOC_STATUS_META[d.status];
-            const expiry = resolveExpiryChip(d.expiryIso, locale);
+            const statusStyle = DOC_STATUS_STYLE[d.status];
+            const statusLabel = copy.docStatus[d.status];
+            const expiry = resolveExpiryChip(d.expiryIso, displayLocale, copy);
             return (
               <Pressable
                 key={d.id}
                 onPress={() => props.onSelectDocument?.(d.id)}
                 accessibilityRole="button"
-                accessibilityLabel={`Document: ${d.label}, ${statusMeta.label}`}
+                accessibilityLabel={formatFieldOpsTemplate(
+                  copy.documentRowA11y,
+                  { label: d.label, status: statusLabel },
+                  displayLocale,
+                )}
                 style={{
                   paddingHorizontal: 16,
                   paddingVertical: 14,
@@ -603,6 +762,7 @@ export function MobileV2ProfileScreen(
                           fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                           color: theme.ink,
                           fontFamily: MOBILE_V2_FONT_SANS,
+                          writingDirection,
                           flex: 1,
                           minWidth: 0,
                         }}
@@ -613,10 +773,10 @@ export function MobileV2ProfileScreen(
                       <FxChip
                         theme={theme}
                         dense
-                        tone={statusMeta.tone}
-                        icon={statusMeta.icon}
+                        tone={statusStyle.tone}
+                        icon={statusStyle.icon}
                       >
-                        {statusMeta.label}
+                        {statusLabel}
                       </FxChip>
                     </FxRow>
                     <Text
@@ -624,6 +784,7 @@ export function MobileV2ProfileScreen(
                         fontSize: 11.5,
                         color: theme.muted,
                         fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection,
                       }}
                       numberOfLines={1}
                     >
@@ -646,61 +807,79 @@ export function MobileV2ProfileScreen(
 
         {/* Vehicle */}
         {showVehicle ? (
-          <ProfSection theme={theme} label="Vehicle">
+          <ProfSection
+            theme={theme}
+            label={copy.vehicleHeading}
+            displayLocale={displayLocale}
+            writingDirection={writingDirection}
+            sectionActionA11y={copy.sectionActionA11y}
+          >
             <RowKV
               theme={theme}
               icon="truck"
-              label="Plate"
+              label={copy.plateLabel}
               value={identity.vehicle ?? "—"}
+              writingDirection={writingDirection}
               onPress={props.onEditProfile}
-              accessibilityLabel="Update vehicle"
+              accessibilityLabel={copy.updateVehicleA11y}
             />
           </ProfSection>
         ) : null}
 
         {/* Account & app */}
-        <ProfSection theme={theme} label="Account & app">
+        <ProfSection
+          theme={theme}
+          label={copy.accountAppHeading}
+          displayLocale={displayLocale}
+          writingDirection={writingDirection}
+          sectionActionA11y={copy.sectionActionA11y}
+        >
           <RowKV
             theme={theme}
             icon="globe"
-            label="Language"
+            label={copy.languageLabel}
             value={appStatus.languageLabel}
             sub={appStatus.languageSub}
+            writingDirection={writingDirection}
             onPress={props.onOpenLanguage}
-            accessibilityLabel="Change language"
+            accessibilityLabel={copy.changeLanguageA11y}
           />
           <RowKV
             theme={theme}
             icon="shield"
-            label="Security"
+            label={copy.securityLabel}
             value={appStatus.securityLabel}
             sub={appStatus.securitySub}
+            writingDirection={writingDirection}
             onPress={props.onOpenSecurity}
-            accessibilityLabel="Open security settings"
+            accessibilityLabel={copy.openSecurityA11y}
           />
           <RowKV
             theme={theme}
             icon="info"
-            label="Notifications"
+            label={copy.notificationsLabel}
             value={appStatus.notificationLabel}
+            writingDirection={writingDirection}
             onPress={props.onOpenNotifications}
-            accessibilityLabel="Change notification settings"
+            accessibilityLabel={copy.changeNotificationsA11y}
           />
           <RowKV
             theme={theme}
             icon="sun"
-            label="Appearance"
+            label={copy.appearanceLabel}
             value={appStatus.appearanceLabel}
+            writingDirection={writingDirection}
             onPress={props.onOpenAppearance}
-            accessibilityLabel="Change appearance"
+            accessibilityLabel={copy.changeAppearanceA11y}
           />
           <RowKV
             theme={theme}
             icon="shield"
-            label="Permissions"
+            label={copy.permissionsLabel}
             value={appStatus.permissionsLabel}
+            writingDirection={writingDirection}
             onPress={props.onOpenPermissions}
-            accessibilityLabel="Review permissions"
+            accessibilityLabel={copy.reviewPermissionsA11y}
           />
         </ProfSection>
 
@@ -710,7 +889,7 @@ export function MobileV2ProfileScreen(
             <Pressable
               onPress={props.onOpenHelp}
               accessibilityRole="button"
-              accessibilityLabel="Open help and support"
+              accessibilityLabel={copy.openHelpA11y}
               style={{
                 paddingHorizontal: 16,
                 paddingVertical: 14,
@@ -739,18 +918,20 @@ export function MobileV2ProfileScreen(
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     color: theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
-                  Help & support
+                  {copy.helpSupportTitle}
                 </Text>
                 <Text
                   style={{
                     fontSize: 11,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
-                  Chat dispatch · policies · escalations
+                  {copy.helpSupportSub}
                 </Text>
               </FxCol>
               <FxIcon name="chevron-right" size={16} color={theme.muted} />
@@ -758,7 +939,7 @@ export function MobileV2ProfileScreen(
             <Pressable
               onPress={props.onOpenAbout}
               accessibilityRole="button"
-              accessibilityLabel="About FieldOps"
+              accessibilityLabel={copy.aboutA11y}
               style={{
                 paddingHorizontal: 16,
                 paddingVertical: 14,
@@ -789,18 +970,24 @@ export function MobileV2ProfileScreen(
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     color: theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
-                  About
+                  {copy.aboutTitle}
                 </Text>
                 <Text
                   style={{
                     fontSize: 11,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
-                  {props.appVersion} · acc {props.accountId}
+                  {formatFieldOpsTemplate(
+                    copy.aboutMeta,
+                    { version: props.appVersion, accountId: props.accountId },
+                    displayLocale,
+                  )}
                 </Text>
               </FxCol>
               <FxIcon name="chevron-right" size={16} color={theme.muted} />
@@ -813,10 +1000,10 @@ export function MobileV2ProfileScreen(
             full
             icon="logout"
             onPress={props.onSignOut}
-            accessibilityLabel="Sign out"
+            accessibilityLabel={strings.more.signOut}
             style={{ marginTop: MOBILE_V2_SPACING["3xl"] }}
           >
-            Sign out
+            {strings.more.signOut}
           </FxButton>
         </View>
       </ScrollView>

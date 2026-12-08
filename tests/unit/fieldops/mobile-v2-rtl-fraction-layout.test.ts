@@ -67,12 +67,15 @@ const LOCALES = [
     one: "١",
     two: "٢",
     three: "٣",
+    four: "٤",
     five: "٥",
     seven: "٧",
     eight: "٨",
     nine: "٩",
     twelve: "١٢",
+    fourteen: "١٤",
     seventeen: "١٧",
+    twenty: "٢٠",
     twentyOne: "٢١",
     strings: AR_STRINGS,
   },
@@ -82,12 +85,15 @@ const LOCALES = [
     one: "1",
     two: "2",
     three: "3",
+    four: "4",
     five: "5",
     seven: "7",
     eight: "8",
     nine: "9",
     twelve: "12",
+    fourteen: "14",
     seventeen: "17",
+    twenty: "20",
     twentyOne: "21",
     strings: AR_STRINGS,
   },
@@ -97,12 +103,15 @@ const LOCALES = [
     one: "1",
     two: "2",
     three: "3",
+    four: "4",
     five: "5",
     seven: "7",
     eight: "8",
     nine: "9",
     twelve: "12",
+    fourteen: "14",
     seventeen: "17",
+    twenty: "20",
     twentyOne: "21",
     strings: EN_STRINGS,
   },
@@ -254,11 +263,12 @@ describe("FieldOps V2 RTL fraction counter layout (#1960)", () => {
 
   test.each(LOCALES)(
     "bay detail hero renders count/capacity as one LTR fraction in $locale",
-    ({ locale, rootDir }) => {
+    ({ locale, rootDir, fourteen, twenty }) => {
       const view = renderInLocale(
         locale,
         React.createElement(MobileV2BayDetailScreen, {
           theme,
+          locale,
           bayId: "B-04",
           bayLabel: "North",
           routeId: null,
@@ -269,7 +279,7 @@ describe("FieldOps V2 RTL fraction counter layout (#1960)", () => {
           recent: [],
         }),
       );
-      expectSingleLtrFraction(view.container, rootDir, "14", "/20");
+      expectSingleLtrFraction(view.container, rootDir, fourteen, `/${twenty}`);
     },
   );
 
@@ -327,7 +337,7 @@ describe("FieldOps V2 RTL fraction counter layout (#1960)", () => {
 
   test.each(LOCALES)(
     "EOD recon and receive sheets pin their inline fractions LTR in $locale",
-    ({ locale, rootDir }) => {
+    ({ locale, rootDir, four, seven, nine, twelve }) => {
       const recon = renderInLocale(
         locale,
         React.createElement(MobileV2EODReconSheet, {
@@ -338,7 +348,7 @@ describe("FieldOps V2 RTL fraction counter layout (#1960)", () => {
           rows: [{ id: "in", label: "Inbound", count: 7, expected: 9, tone: "warning" }],
         }),
       );
-      expectSingleLtrFraction(recon.container, rootDir, "7", " / 9");
+      expectSingleLtrFraction(recon.container, rootDir, seven, ` / ${nine}`);
       recon.unmount();
 
       const receive = renderInLocale(
@@ -358,7 +368,7 @@ describe("FieldOps V2 RTL fraction counter layout (#1960)", () => {
           verifiedCount: 4,
         }),
       );
-      expectSingleLtrFraction(receive.container, rootDir, "4", " / 12");
+      expectSingleLtrFraction(receive.container, rootDir, four, ` / ${twelve}`);
     },
   );
 

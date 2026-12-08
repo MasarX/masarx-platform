@@ -22,6 +22,7 @@ import { FxIcon } from "./mobile-v2-icon";
 import {
   formatMobileV2CurrencyCompact,
   formatMobileV2Number,
+  formatMobileV2ParcelCount,
   shortFieldOpsId,
 } from "./mobile-v2-ops-helpers";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
@@ -99,31 +100,6 @@ function resolveStopUnit(
   return copy.stopUnitOther;
 }
 
-function formatParcelCount(
-  count: number,
-  displayLocale: string,
-  copy: FieldOpsStrings["returnsScreen"],
-): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.parcelCountZero
-      : category === "one"
-        ? copy.parcelCountOne
-        : category === "two"
-          ? copy.parcelCountTwo
-          : category === "few"
-            ? copy.parcelCountFew
-            : category === "many"
-              ? copy.parcelCountMany
-              : copy.parcelCountOther;
-  return formatFieldOpsTemplate(
-    template,
-    { count: formatMobileV2Number(count, displayLocale) },
-    displayLocale,
-  );
-}
-
 export function MobileV2ReturnsScreen(
   props: MobileV2ReturnsScreenProps,
 ): React.ReactElement {
@@ -141,7 +117,7 @@ export function MobileV2ReturnsScreen(
   const stopsUnit = resolveStopUnit(totalStops, displayLocale, copy);
   const heroScanHint = formatFieldOpsTemplate(
     copy.heroScanHint,
-    { parcels: formatParcelCount(totalParcels, displayLocale, copy) },
+    { parcels: formatMobileV2ParcelCount(totalParcels, displayLocale) },
     displayLocale,
   );
   const codAmountLabel = formatMobileV2CurrencyCompact(props.codCollected, props.currency, {
@@ -308,7 +284,7 @@ export function MobileV2ReturnsScreen(
                         {formatFieldOpsTemplate(
                           copy.failedStopMeta,
                           {
-                            parcels: formatParcelCount(s.parcels, displayLocale, copy),
+                            parcels: formatMobileV2ParcelCount(s.parcels, displayLocale),
                             reason: s.failReason,
                           },
                           displayLocale,
@@ -398,7 +374,7 @@ export function MobileV2ReturnsScreen(
                         copy.returnedStopMeta,
                         {
                           id: s.id,
-                          parcels: formatParcelCount(s.parcels, displayLocale, copy),
+                          parcels: formatMobileV2ParcelCount(s.parcels, displayLocale),
                         },
                         displayLocale,
                       )}
@@ -467,7 +443,7 @@ export function MobileV2ReturnsScreen(
                     {
                       customer: props.latestReturn.customer,
                       returnedId: props.latestReturn.returnedId,
-                      parcels: formatParcelCount(props.latestReturn.parcels, displayLocale, copy),
+                      parcels: formatMobileV2ParcelCount(props.latestReturn.parcels, displayLocale),
                     },
                     displayLocale,
                   )}

@@ -176,35 +176,68 @@ export function getConsoleAuthClient() {
   return getSupabaseClient();
 }
 
-export function isConsoleAuthRoute(pathname: string): boolean {
-  return pathname === CONSOLE_LOGIN_PATH || pathname.startsWith('/auth/');
+const FALLBACK_CONSOLE_ORIGIN = 'https://example.invalid';
+const HTTP_ORIGIN_RE = /^https?:\/\//i;
+const ENCODED_BACKSLASH_RE = /%5c/i;
+
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
 }
 
-function isSafeConsoleRedirect(path: string): boolean {
+function hasUnsafeRedirectCharacters(value: string): boolean {
+  return value.includes('\\') || ENCODED_BACKSLASH_RE.test(value) || hasControlCharacter(value);
+}
+
+function resolveConsoleOrigin(): string {
+  if (typeof window !== 'undefined') {
+    const origin = window.location?.origin;
+    if (typeof origin === 'string' && HTTP_ORIGIN_RE.test(origin)) {
+      return origin;
+    }
+  }
+  return FALLBACK_CONSOLE_ORIGIN;
+}
+
+export function isConsoleAuthRoute(pathname: string): boolean {
+  return (
+    pathname === CONSOLE_LOGIN_PATH ||
+    pathname.startsWith(`${CONSOLE_LOGIN_PATH}/`) ||
+    pathname === '/auth' ||
+    pathname.startsWith('/auth/')
+  );
+}
+
+export function normalizeConsoleAuthRedirect(path: unknown): string {
+  if (typeof path !== 'string' || path.length === 0) return '/';
+  if (hasUnsafeRedirectCharacters(path)) return '/';
+  if (!path.startsWith('/') || path.startsWith('//')) return '/';
+
+  const baseOrigin = resolveConsoleOrigin();
   try {
-    const parsed = new URL(path, 'https://console.local');
-    return (
-      parsed.origin === 'https://console.local' &&
-      path.startsWith('/') &&
-      parsed.pathname.startsWith('/') &&
-      !path.startsWith('//') &&
-      !parsed.pathname.startsWith('//') &&
-      !isConsoleAuthRoute(parsed.pathname)
-    );
+    const parsed = new URL(path, baseOrigin);
+    if (parsed.origin !== baseOrigin) return '/';
+    if (parsed.username || parsed.password) return '/';
+    if (!parsed.pathname.startsWith('/') || parsed.pathname.startsWith('//')) return '/';
+    if (isConsoleAuthRoute(parsed.pathname)) return '/';
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
   } catch {
-    return false;
+    return '/';
   }
 }
 
 export function getCurrentConsolePath(): string {
   if (typeof window === 'undefined') return '/';
   const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-  return isConsoleAuthRoute(window.location.pathname) ? '/' : current;
+  return normalizeConsoleAuthRedirect(current);
 }
 
 export function rememberConsoleAuthRedirect(path = getCurrentConsolePath()): void {
   if (typeof window === 'undefined') return;
-  const safePath = isSafeConsoleRedirect(path) ? path : '/';
+  const safePath = normalizeConsoleAuthRedirect(path);
   try {
     window.localStorage.setItem(CONSOLE_AUTH_REDIRECT_STORAGE_KEY, safePath);
   } catch {
@@ -217,9 +250,42 @@ export function consumeConsoleAuthRedirect(): string {
   try {
     const stored = window.localStorage.getItem(CONSOLE_AUTH_REDIRECT_STORAGE_KEY);
     window.localStorage.removeItem(CONSOLE_AUTH_REDIRECT_STORAGE_KEY);
-    return stored && isSafeConsoleRedirect(stored) ? stored : '/';
+    return normalizeConsoleAuthRedirect(stored);
   } catch {
     return '/';
+  }
+}
+
+export function navigateToConsoleAuthTarget(
+  target: unknown,
+  mode: 'assign' | 'replace' = 'replace',
+): void {
+  if (typeof window === 'undefined') return;
+  const normalizedPath = normalizeConsoleAuthRedirect(target);
+  let safeHref = '/';
+
+  if (typeof window.location?.origin === 'string' && HTTP_ORIGIN_RE.test(window.location.origin)) {
+    try {
+      const safeUrl = new URL(normalizedPath, window.location.origin);
+      if (
+        safeUrl.origin === window.location.origin &&
+        !safeUrl.username &&
+        !safeUrl.password &&
+        safeUrl.pathname.startsWith('/') &&
+        !safeUrl.pathname.startsWith('//') &&
+        !isConsoleAuthRoute(safeUrl.pathname)
+      ) {
+        safeHref = `${window.location.origin}/${safeUrl.pathname.slice(1)}${safeUrl.search}${safeUrl.hash}`;
+      }
+    } catch {
+      safeHref = '/';
+    }
+  }
+
+  if (mode === 'replace') {
+    window.location.replace(safeHref);
+  } else {
+    window.location.assign(safeHref);
   }
 }
 
