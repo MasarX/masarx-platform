@@ -3,11 +3,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { randomBytes, randomUUID } = require('node:crypto');
-const { setTimeout: delay } = require('node:timers/promises');
 const { shardOption, suiteRuntimeMs } = require('./jest.cjs');
 const { pgtapDeadline } = require('./pgtap.cjs');
 const { environmentSecrets } = require('./diagnostics.cjs');
-const { RESET_CRON_LAUNCHES } = require('./cron-pause.cjs');
+const { RESET_CRON_LAUNCHES, pollUntil } = require('./cron-pause.cjs');
 const timing = require('./integration-timings.json');
 const inventoryRoot = 'tests/integration';
 const exceptionFile = 'config/ci/hosted-integration-exceptions.json';
@@ -176,16 +175,14 @@ function integrationCoverage(shards, inventory, entries, today = new Date().toIS
   return { ok: expected.size > 0 && errors.length === 0, expected: expected.size, seen: seen.size, ran, skipped, knownFailures, errors };
 }
 
-async function restoreIntegrationDatabase(admin, wait = delay) {
+async function restoreIntegrationDatabase(admin, wait) {
   const reloaded = await admin('ALTER SYSTEM RESET autovacuum', RESET_CRON_LAUNCHES, 'SELECT pg_reload_conf()');
   if (reloaded.trim() !== 't') throw new Error('Could not reload the integration database configuration');
-  for (let attempt = 0; attempt < 20; attempt++) {
+  return pollUntil(async () => {
     const settings = JSON.parse(await admin(`SELECT json_build_object(
       'autovacuum', current_setting('autovacuum'), 'cron', current_setting('cron.launch_active_jobs'))`));
-    if (settings.autovacuum === 'on' && settings.cron === 'on') return settings;
-    if (attempt < 19) await wait(250);
-  }
-  throw new Error('Integration database did not restore autovacuum and pg_cron launches');
+    return settings.autovacuum === 'on' && settings.cron === 'on' && settings;
+  }, 'Integration database did not restore autovacuum and pg_cron launches', wait);
 }
 
 function integrationShardFiles(shard, inventory = integrationInventory()) {

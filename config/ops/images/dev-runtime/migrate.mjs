@@ -209,57 +209,66 @@ function errorReason(error) {
 // A pause this runner made is recorded before ALTER SYSTEM and cleared only after a verified resume,
 // so a killed run, a lost connection or a failed resume leaves a marker that the next run restores.
 const cronMarker = `${cfg}.cron_pause`;
+const cronMarkerSql = () => readFileSync('cron-pause.sql', 'utf8');
+const ownMarker = `${cronMarker} WHERE paused_by = $1 AND paused_at = $2::timestamptz`;
 
 async function cronMarkerExists(db) {
   const { exists } = await getOne(db, `SELECT to_regclass('${cronMarker}') IS NOT NULL AS exists`);
   return exists;
 }
 
-async function resumeRecordedCron(db, prior, wait) {
-  await cron.resumeCronLaunches(db, prior, wait);
-  await db.query(`DELETE FROM ${cronMarker}`);
+// Resumes only a pause that is still the run's own: its marker row is intact and the
+// postgresql.auto.conf entry still holds the 'off' the run wrote. Anything else means an operator
+// took the pause over (deleted the row, or changed the launch control), so the setting is left as found.
+async function resumeRecordedCron(db, { paused_by: pausedBy, paused_at: pausedAt }, wait) {
+  const { rows: [marker] } = await db.query(`SELECT prior_auto_setting FROM ${ownMarker}`, [pausedBy, pausedAt]);
+  if (!marker) {
+    console.error('The pg_cron pause marker was removed during migrate; leaving launches as found');
+    return 'removed';
+  }
+  const current = await cron.readCronLaunch(db);
+  const own = current.auto === 'off';
+  if (own) await cron.resumeCronLaunches(db, marker.prior_auto_setting, wait);
+  else console.error('pg_cron launch control changed after the migrate pause; leaving it as found');
+  await db.query(`DELETE FROM ${ownMarker}`, [pausedBy, pausedAt]);
+  return own ? 'restored' : 'changed';
 }
 
 export async function recoverCronPause(db, wait) {
   if (!await cronMarkerExists(db)) return false;
-  const { rows: [marker] } = await db.query(`SELECT prior_auto_setting FROM ${cronMarker}`);
+  const { rows: [marker] } = await db.query(`SELECT paused_by, paused_at::text AS paused_at FROM ${cronMarker}`);
   if (!marker) return false;
+  let outcome;
   try {
-    await resumeRecordedCron(db, marker.prior_auto_setting, wait);
+    outcome = await resumeRecordedCron(db, marker, wait);
   } catch (error) {
     throw new Error(`pg_cron launches stay paused by an interrupted migrate; restore refused: ${errorReason(error)}`);
   }
-  console.error('Restored pg_cron launches left paused by an interrupted migrate');
+  if (outcome === 'restored') console.error('Restored pg_cron launches left paused by an interrupted migrate');
   return true;
 }
 
 // Scheduled jobs created by earlier migrations must not launch beside later migration DDL.
 // A pause set outside this runner (for example by an operator) is left exactly as found.
-export async function withCronPaused(db, commit, apply, wait) {
+export async function withCronPaused(db, commit, work, wait, markerSql = cronMarkerSql()) {
   const prior = await cron.readCronLaunch(db);
   if (prior.setting === 'off') {
     console.error('pg_cron launches were already paused outside migrate; leaving them as found');
     await cron.waitForCronJobsIdle(db, wait);
-    return apply();
+    return work();
   }
   requireThat(prior.setting === 'on' && (prior.auto === null || prior.auto === 'on'),
     'pg_cron launch control has an unapplied or unsupported setting; reload or reset it before migrating');
-  if (!await cronMarkerExists(db)) {
-    await db.query(`CREATE TABLE ${cronMarker} (
-      singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-      paused_by text NOT NULL CHECK (paused_by ~ '^[0-9a-f]{40}$'),
-      prior_auto_setting text CHECK (prior_auto_setting = 'on'),
-      paused_at timestamptz NOT NULL DEFAULT now()
-    )`);
-  }
-  await db.query(`INSERT INTO ${cronMarker} (paused_by, prior_auto_setting) VALUES ($1, $2)`, [commit, prior.auto]);
+  await db.query(markerSql);
+  const { rows: [marker] } = await db.query(`INSERT INTO ${cronMarker} (paused_by, prior_auto_setting)
+    VALUES ($1, $2) RETURNING paused_by, paused_at::text AS paused_at`, [commit, prior.auto]);
   let result;
   try {
     await cron.pauseCronLaunches(db, wait);
-    result = await apply();
+    result = await work();
   } catch (error) {
     try {
-      await resumeRecordedCron(db, prior.auto, wait);
+      await resumeRecordedCron(db, marker, wait);
     } catch (resumeError) {
       // Kept beside the apply error, so neither the SQLSTATE nor the child output tail is lost.
       error.cronResumeRefused = `pg_cron launches stay paused until the next migrate restores them (resume refused: ${errorReason(resumeError)})`;
@@ -267,11 +276,24 @@ export async function withCronPaused(db, commit, apply, wait) {
     throw error;
   }
   try {
-    await resumeRecordedCron(db, prior.auto, wait);
+    await resumeRecordedCron(db, marker, wait);
   } catch (error) {
-    throw new Error(`Migrations applied, but pg_cron launches stay paused until the next migrate restores them: ${errorReason(error)}`);
+    throw new Error(`DEV release recorded, but pg_cron launches stay paused until the next migrate restores them: ${errorReason(error)}`);
   }
   return result;
+}
+
+// The release is recorded (ledger, release row, in_progress cleared) before launches resume, so a
+// resume that fails after a complete apply is its own failure, restored by the next run, and never
+// strands the release behind in_progress. An interrupt during the pause and job drain writes nothing.
+export async function applyRelease({ db, commit, plan, signal, apply, record, wait, markerSql }) {
+  const work = async () => {
+    signal.throwIfAborted();
+    await apply();
+    await record();
+  };
+  if (plan === 'same') return work();
+  return withCronPaused(db, commit, work, wait, markerSql);
 }
 
 async function verifyExecutorReceipt(password, signal) {
@@ -462,28 +484,28 @@ async function migrate(db, identity, options, env, signal) {
       env: { PATH: process.env.PATH, HOME: '/tmp', PGPASSWORD: options.password, SUPABASE_TELEMETRY_DISABLED: 'true' },
     }, signal);
   };
-  if (plan === 'same') await apply();
-  else await withCronPaused(db, commit, apply);
-
-  const applied = await history(db);
-  requireThat(applied.length === expected.length && applied.every((version, i) => version === expected[i].version),
-    'Post-apply migration order or completeness refused');
-  await transaction(db, async () => {
-    await provisionBuckets(db, policy);
-    if (plan === 'bootstrap') await db.query(readFileSync('proof.sql', 'utf8'));
-    if (expected.length > ledger.length) {
-      await db.query(`INSERT INTO ${cfg}.migration_ledger (ordinal, version, file, digest)
-        SELECT ordinal, data->>'version', data->>'file', data->>'digest'
-        FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS rows(data, ordinal)
-        WHERE ordinal > $2`, [JSON.stringify(expected), ledger.length]);
-    }
-    await db.query(`INSERT INTO ${cfg}.releases (commit_sha, migration_count, inventory) VALUES ($1, $2, $3)
-      ON CONFLICT (commit_sha) DO NOTHING`, [commit, expected.length, seal(expected)]);
-    const receipt = await getOne(db, `SELECT migration_count, inventory FROM ${cfg}.releases WHERE commit_sha = $1`, [commit]);
-    requireThat(receipt.migration_count === expected.length && receipt.inventory === seal(expected), 'Release history refused');
-    installBundle(edgeRoot, bundleSource, commit, edge);
-    await db.query(`UPDATE ${cfg}.state SET current_commit = $1, in_progress = NULL`, [commit]);
-  });
+  const record = async () => {
+    const applied = await history(db);
+    requireThat(applied.length === expected.length && applied.every((version, i) => version === expected[i].version),
+      'Post-apply migration order or completeness refused');
+    await transaction(db, async () => {
+      await provisionBuckets(db, policy);
+      if (plan === 'bootstrap') await db.query(readFileSync('proof.sql', 'utf8'));
+      if (expected.length > ledger.length) {
+        await db.query(`INSERT INTO ${cfg}.migration_ledger (ordinal, version, file, digest)
+          SELECT ordinal, data->>'version', data->>'file', data->>'digest'
+          FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS rows(data, ordinal)
+          WHERE ordinal > $2`, [JSON.stringify(expected), ledger.length]);
+      }
+      await db.query(`INSERT INTO ${cfg}.releases (commit_sha, migration_count, inventory) VALUES ($1, $2, $3)
+        ON CONFLICT (commit_sha) DO NOTHING`, [commit, expected.length, seal(expected)]);
+      const receipt = await getOne(db, `SELECT migration_count, inventory FROM ${cfg}.releases WHERE commit_sha = $1`, [commit]);
+      requireThat(receipt.migration_count === expected.length && receipt.inventory === seal(expected), 'Release history refused');
+      installBundle(edgeRoot, bundleSource, commit, edge);
+      await db.query(`UPDATE ${cfg}.state SET current_commit = $1, in_progress = NULL`, [commit]);
+    });
+  };
+  await applyRelease({ db, commit, plan, signal, apply, record });
 }
 
 export async function main(args, env) {

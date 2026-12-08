@@ -17,15 +17,23 @@ function boolSetting(value) {
   return String(value);
 }
 
+// The one bounded settings poll: hosted CI and the DEV migrate image wait through it, never their own loop.
+async function pollUntil(check, failure, wait = delay, attempts = ATTEMPTS) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const result = await check();
+    if (result) return result;
+    if (attempt < attempts - 1) await wait(INTERVAL_MS);
+  }
+  throw new Error(failure);
+}
+
 async function waitForCronLaunch(db, expected, wait = delay) {
-  for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+  await pollUntil(async () => {
     const result = await db.query("SELECT setting, context FROM pg_settings WHERE name = 'cron.launch_active_jobs'");
     const setting = result.rows[0];
     if (setting?.context !== 'sighup') throw new Error('Missing reloadable pg_cron launch control');
-    if (setting.setting === expected) return;
-    if (attempt < ATTEMPTS - 1) await wait(INTERVAL_MS);
-  }
-  throw new Error(`pg_cron did not acknowledge the launch ${expected === 'off' ? 'pause' : 'resume'}`);
+    return setting.setting === expected;
+  }, `pg_cron did not acknowledge the launch ${expected === 'off' ? 'pause' : 'resume'}`, wait);
 }
 
 const waitForCronPause = (db, wait = delay) => waitForCronLaunch(db, 'off', wait);
@@ -47,13 +55,11 @@ async function reload(db, statement) {
 
 // The launch pause stops new launches only; wait for jobs that were already running to finish.
 async function waitForCronJobsIdle(db, wait = delay, attempts = JOB_IDLE_ATTEMPTS) {
-  for (let attempt = 0; attempt < attempts; attempt++) {
+  await pollUntil(async () => {
     const { rows: [row] } = await db.query(`SELECT count(*)::int AS running FROM pg_stat_activity
       WHERE pid <> pg_backend_pid() AND (backend_type = 'pg_cron' OR application_name = 'pg_cron')`);
-    if (row?.running === 0) return;
-    if (attempt < attempts - 1) await wait(INTERVAL_MS);
-  }
-  throw new Error('pg_cron jobs were still running after the launch pause');
+    return row?.running === 0;
+  }, 'pg_cron jobs were still running after the launch pause', wait, attempts);
 }
 
 async function pauseCronLaunches(db, wait = delay) {
@@ -70,6 +76,6 @@ async function resumeCronLaunches(db, prior, wait = delay) {
 }
 
 module.exports = {
-  PAUSE_CRON_LAUNCHES, RESET_CRON_LAUNCHES, waitForCronLaunch, waitForCronPause, readCronLaunch,
+  PAUSE_CRON_LAUNCHES, RESET_CRON_LAUNCHES, pollUntil, waitForCronLaunch, waitForCronPause, readCronLaunch,
   waitForCronJobsIdle, pauseCronLaunches, resumeCronLaunches,
 };
