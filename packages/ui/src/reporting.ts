@@ -221,12 +221,13 @@ export function reportClientError(
   }
 ) {
   const includeDetails = options?.includeDetails !== false;
-  const message = includeDetails ? sanitizeUiError(error.message) : null;
+  const safeMessage =
+    (includeDetails ? sanitizeUiError(error.message) : null) ?? "Unexpected error";
   reportUiEvent({
     type: "ui.error",
     timestamp: new Date().toISOString(),
     name: includeDetails ? error.name : "Error",
-    message: message ?? "Unexpected error",
+    message: safeMessage,
     context: options?.context,
     digest: options?.digest,
     requestId: options?.requestId,
