@@ -11,23 +11,25 @@
 // Web) render in the same Chromium under Playwright with the same Geist
 // fonts, so a text run's box is directly comparable across the two.
 //
-// Drives the same Playwright config as `capture-design-vs-impl.spec.ts`
-// (design server 8090, impl server on baseURL).
+// Runs under `design-capture.config.ts` with `design-vs-impl.capture.ts`
+// (design server from servers.js, impl server on baseURL).
 
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 
-const DESIGN_URL = "http://localhost:8090/canvas.html";
+import { designUrl, outDir } from "./servers.js";
+
+const DESIGN_URL = `${designUrl}/canvas.html`;
 const IMPL_GALLERY_URL = "/?v2=preview&gallery=1";
-const OUT_DIR = path.resolve(__dirname, "__screenshots__", "visual-diff", "geometry");
+const OUT_DIR = path.join(outDir, "geometry");
 
 test.use({
   viewport: { width: 2400, height: 1400 },
   deviceScaleFactor: 1,
 });
 
-// design anchor id → shared pair name (mirrors capture-design-anchors.spec.ts)
+// design anchor id → shared pair name (mirrors design-anchors.capture.ts)
 const DESIGN_ANCHORS: ReadonlyArray<readonly [string, string]> = Object.freeze([
   ["tk-driver", "tasks"], ["s-login", "login"], ["s-signup", "signup"],
   ["s-role", "role-select"], ["s-check", "checklist"], ["s-kyc-id", "kyc-docs"],
@@ -46,7 +48,7 @@ const DESIGN_ANCHORS: ReadonlyArray<readonly [string, string]> = Object.freeze([
   ["sh-sup", "sheet-support"], ["sh-lang", "sheet-switch-lang"], ["sh-perm", "sheet-permissions"],
 ]);
 
-// impl gallery screen entries (name → visible label) — mirrors capture-design-vs-impl.spec.ts
+// impl gallery screen entries (name → visible label) — mirrors design-vs-impl.capture.ts
 const IMPL_SCREENS: ReadonlyArray<readonly [string, string]> = Object.freeze([
   ["login", "Login"], ["signup", "Signup"], ["role-select", "Role select"],
   ["checklist", "Pre-shift checklist"], ["kyc-docs", "KYC · docs"],

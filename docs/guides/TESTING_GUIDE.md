@@ -256,6 +256,15 @@ request ID, scrubbed response and timestamped Edge Runtime and Kong logs under
 `labelRenderFailure` in `pgtap-diagnostic.json` or `backend-diagnostic.json`. Match the request ID to Kong's
 access row to read the upstream status and response time.
 
+When any hosted integration file fails, the same diagnostic file lists it under `failedSuiteFunctionLogs`
+with the Edge Runtime and Kong logs for that file's run window. Edge rows keep request dispatch and worker
+boot, retire and termination lines. Kong rows keep `/functions/v1/` routes and the status and timing row for
+requests tagged with `x-masarx-test-request-id`. The capture covers at most the first 5 failed files and keeps
+the last 400 matching lines per service for each file; earlier lines are dropped.
+Before storage, the shared CI sanitizer redacts secrets, tokens and email addresses. The capture then redacts IP
+addresses, URL hosts (including any user name and password) and `host`, `server` and `client` field values.
+Other bare host names, such as `connecting to name:9000`, are kept.
+
 The [simulated provider webhook cases](../../tests/integration/provider-webhook-simulated-edge.test.js)
 send synthetic signed deliveries to the disposable Edge URL and check the
 persisted intake, workflow and audit outcomes. They require the disposable
