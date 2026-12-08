@@ -1439,6 +1439,9 @@ BEGIN
   ------------------------------------------------------------------------
   -- 3) induct_fieldops_parcel_v1 — happy path + invalid tracking number.
   ------------------------------------------------------------------------
+  -- Induction is scoped to routes at the loader's warehouses.
+  INSERT INTO public.branch_memberships (branch_id, user_id, role_key, effective_from, effective_to)
+  VALUES (v_branch, v_driver, 'warehouse_operator', now(), NULL);
   v_resp := public.induct_fieldops_parcel_v1('BAY-A1', 'WB' || upper(replace(substr(v_ship::text, 1, 8), '-', '')), v_idem_induct);
   RETURN NEXT ok(
     (v_resp->>'state') = 'inducted'
@@ -1576,6 +1579,8 @@ BEGIN
   ------------------------------------------------------------------------
   -- 6) submit_fieldops_hold_decision_v1 — happy + invalid (discard no note).
   ------------------------------------------------------------------------
+  -- Hold decisions are scoped to holds on the caller's routes or warehouses.
+  UPDATE public.shipment_holds SET parcel_id = v_ship WHERE id = v_hold_id;
   v_resp := public.submit_fieldops_hold_decision_v1(v_hold_id, 'reinduct', NULL, v_idem_hold);
   v_hold_readback := public.resolve_fieldops_hold_v1('loader', '{}'::jsonb);
   RETURN NEXT ok(
