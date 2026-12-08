@@ -1,11 +1,17 @@
 -- Read-only DEV database size report. Each output line is one JSON object with a "section" key.
--- Requires the psql variable growth_since (YYYY-MM-DD, UTC). Prints catalog names and counts only, never row values.
+-- psql variables: stmt (statement limit), full (true or false) and growth_since (YYYY-MM-DD, UTC).
+-- Catalog sections read only file sizes and statistics. Only full=true adds the per-day growth counts and the audit
+-- ledger scan, so the daily check stays cheap. Prints catalog names and counts only, never row values.
 \set ON_ERROR_STOP 1
+-- The server cancels the running statement soon after the client disconnects.
+SET client_connection_check_interval = '10s';
 BEGIN READ ONLY;
-SET LOCAL statement_timeout = '300s';
+SET LOCAL statement_timeout = :'stmt';
 SET LOCAL lock_timeout = '2s';
 SET LOCAL search_path = pg_catalog;
 SET LOCAL TIME ZONE 'UTC';
+
+SELECT jsonb_build_object('section', 'report', 'full', :full)::text;
 
 SELECT jsonb_build_object(
   'section', 'database',
@@ -79,6 +85,7 @@ FROM (
   LIMIT 25
 ) AS r;
 
+\if :full
 -- Rows per UTC day since growth_since for each top table with a creation timestamp column.
 SELECT format($q$
   SELECT jsonb_build_object('section', 'growth', 'relation', %L, 'column', %L,
@@ -111,5 +118,6 @@ FROM (
   ORDER BY 3 DESC
   LIMIT 25
 ) AS w;
+\endif
 
 ROLLBACK;

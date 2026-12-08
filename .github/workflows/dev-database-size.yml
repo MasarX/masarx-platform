@@ -11,7 +11,7 @@ name: DEV database size
         required: true
         options: [dev]
       mode:
-        description: size-report runs SELECTs only; purge runs scripts/deploy/dev-database-purge.sql
+        description: size-report runs SELECTs only; purge previews, and with apply deletes in batches and vacuums
         type: choice
         required: true
         default: size-report
@@ -21,7 +21,7 @@ name: DEV database size
         type: boolean
         default: false
       vacuum_full:
-        description: Purge with apply only. Rewrite the audit partitions with VACUUM FULL instead of VACUUM.
+        description: Purge with apply only. After plain VACUUM, rewrite audit leaves with VACUUM FULL while still above target.
         type: boolean
         default: false
 
@@ -40,7 +40,7 @@ jobs:
   size:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.target == 'dev')
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 180
     environment:
       name: dev
       deployment: false
@@ -54,6 +54,8 @@ jobs:
         env:
           TARGET: ${{ github.event_name == 'schedule' && 'dev' || inputs.target }}
           MODE: ${{ github.event_name == 'schedule' && 'size-report' || inputs.mode }}
+          # The daily check reads only sizes; a dispatched report adds the per-day growth and audit writer scans.
+          FULL_REPORT: ${{ github.event_name == 'workflow_dispatch' }}
           APPLY: ${{ github.event_name == 'workflow_dispatch' && inputs.apply || false }}
           VACUUM_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.vacuum_full || false }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
@@ -70,10 +72,12 @@ jobs:
           [[ "$MODE" == size-report || "$MODE" == purge ]] || stop mode
           [[ "$APPLY" == true || "$APPLY" == false ]] || stop apply
           [[ "$VACUUM_FULL" == true || "$VACUUM_FULL" == false ]] || stop vacuum-full
+          [[ "$FULL_REPORT" == true || "$FULL_REPORT" == false ]] || stop full-report
           [[ "$MODE" == purge || "$APPLY" == false ]] || stop apply-needs-purge
           [[ "$APPLY" == true || "$VACUUM_FULL" == false ]] || stop vacuum-full-needs-apply
           [[ "$SUPABASE_PROJECT_REF" =~ ^[a-z]{20}$ && -n "$SUPABASE_ACCESS_TOKEN" && -n "$PGPASSWORD" ]] || stop configuration
           printf '::add-mask::%s\n' "$SUPABASE_PROJECT_REF"
+          node scripts/deploy/dev-database-size.cjs config growthSince > /dev/null || stop configuration
           management() {
             printf 'Authorization: Bearer %s\n' "$SUPABASE_ACCESS_TOKEN" |
               curl --fail --silent --max-time 20 --header @- \
@@ -85,29 +89,4 @@ jobs:
             jq -e --arg marker "$dev_marker" \
               '[.[] | select(.name == "EDGE_ENVIRONMENT")] | length == 1 and .[0].value == $marker' >/dev/null 2>&1 ||
             stop not-dev
-          pooler="$(management config/database/pooler 2>/dev/null | node scripts/utils/supabase-pooler.js primary)" ||
-            stop pooler
-          ca_file=config/certs/supabase-prod-ca-2021.crt
-          printf '700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7  %s\n' "$ca_file" |
-            sha256sum --check --status 2>/dev/null || stop ca
-          run_sql() {
-            local limit="$1"
-            shift
-            PGHOST="$pooler" PGPORT=5432 PGDATABASE=postgres PGUSER="postgres.$SUPABASE_PROJECT_REF" \
-              PGSSLMODE=verify-full PGSSLROOTCERT="$ca_file" PGGSSENCMODE=disable PGCONNECT_TIMEOUT=8 \
-              PGAPPNAME=dev-database-size timeout "$limit" psql -X -w -A -q -t -v ON_ERROR_STOP=1 "$@" 2>/dev/null
-          }
-          growth_since="$(node scripts/deploy/dev-database-size.cjs config)" || stop configuration
-          if [[ "$MODE" == purge ]]; then
-            run_sql 1500s -v "apply=$APPLY" -v "vacuum_full=$VACUUM_FULL" \
-              -f scripts/deploy/dev-database-purge.sql > "$RUNNER_TEMP/purge.jsonl" || stop purge
-            node scripts/deploy/dev-database-size.cjs purge "$RUNNER_TEMP/purge.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-          run_sql 900s -v "growth_since=$growth_since" \
-            -f scripts/deploy/dev-database-size-report.sql > "$RUNNER_TEMP/size.jsonl" || stop catalog-query
-          status=0
-          node scripts/deploy/dev-database-size.cjs report "$RUNNER_TEMP/size.jsonl" > "$RUNNER_TEMP/size.md" || status=$?
-          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/size.md"
-          # A purge run reports the size afterwards; only the size check fails on the quota thresholds.
-          [[ "$MODE" == purge && "$status" == 1 ]] && status=0
-          exit "$status"
+          exec bash scripts/deploy/dev-database-size.sh
