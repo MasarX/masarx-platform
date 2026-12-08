@@ -43,6 +43,7 @@ import {
 import {
   formatMobileV2CurrencyCompact,
   formatMobileV2Number,
+  formatMobileV2ParcelCount,
 } from "./mobile-v2-ops-helpers";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
@@ -93,31 +94,6 @@ const SECTION_HEAD_STYLE = {
   fontFamily: MOBILE_V2_FONT_SANS,
 };
 
-function formatParcelCount(
-  count: number,
-  displayLocale: string,
-  copy: FieldOpsStrings["hubPickupScreen"],
-): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.parcelCountZero
-      : category === "one"
-        ? copy.parcelCountOne
-        : category === "two"
-          ? copy.parcelCountTwo
-          : category === "few"
-            ? copy.parcelCountFew
-            : category === "many"
-              ? copy.parcelCountMany
-              : copy.parcelCountOther;
-  return formatFieldOpsTemplate(
-    template,
-    { count: formatMobileV2Number(count, displayLocale) },
-    displayLocale,
-  );
-}
-
 function formatHeldDaysChip(
   days: number,
   displayLocale: string,
@@ -160,7 +136,7 @@ export function MobileV2HubPickupScreen(
       ? formatMobileV2CurrencyCompact(active.codSar, currency, { locale: displayLocale })
       : "";
   const activeParcelsLabel =
-    active !== null ? formatParcelCount(active.parcels, displayLocale, copy) : "";
+    active !== null ? formatMobileV2ParcelCount(active.parcels, displayLocale) : "";
 
   return (
     <KeyboardAvoidingView
@@ -267,7 +243,7 @@ export function MobileV2HubPickupScreen(
                         }}
                         numberOfLines={1}
                       >
-                        {formatParcelCount(q.parcels, displayLocale, copy)}
+                        {formatMobileV2ParcelCount(q.parcels, displayLocale)}
                         {q.codSar > 0 ? (
                           <Text
                             style={{

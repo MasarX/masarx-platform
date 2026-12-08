@@ -21,6 +21,7 @@ name: Console V2 Auth stack proof
       - 'scripts/ci-hosted/console-v2-auth-qa-fixture.cjs'
       - 'scripts/ci-hosted/console-v2-auth-qualification.cjs'
       - 'scripts/ci-hosted/console-v2-readiness-fixture.cjs'
+      - 'scripts/ci-hosted/cron-pause.cjs'
       - 'scripts/ci-hosted/database-replay.cjs'
       - 'scripts/ci-hosted/diagnostics.cjs'
       - 'scripts/ci-hosted/docker-images.cjs'
