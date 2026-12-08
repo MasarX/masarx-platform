@@ -7,11 +7,12 @@ import type {
   UiShipmentTimelineEvent,
 } from "@masarx/api";
 import { createUiServerClient } from "@masarx/api/server";
+import { readCapabilities, requireCapabilityRead, settleCapabilityRead } from "./capabilities";
 import { getPublicConfig, resolveUiMessages } from "@masarx/config";
 import { Badge } from "./badge";
 import { ContextNotice } from "./context-notice";
 import { Button } from "./button";
-import { canCreateResource, hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet, settleCapabilityRead } from "./capabilities";
+import { canCreateResource, hasCapability, resolveCapabilitySet } from "./capabilities";
 import { createUiTranslator, resolveUiLocale } from "./i18n";
 import { formatDateTime } from "./pickup-operations-utils";
 import { ResourcePage } from "./resource-page";

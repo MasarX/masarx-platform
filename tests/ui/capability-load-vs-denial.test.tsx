@@ -11,7 +11,6 @@ import { PickupFailuresPage } from "../../packages/ui/src/pickup-failures-page";
 import { PickupRequestsPage } from "../../packages/ui/src/pickup-requests-page";
 import { PickupWavesPage } from "../../packages/ui/src/pickup-waves-page";
 import { PortalShipmentListPage } from "../../packages/ui/src/portal-shipment-list-page";
-import { ResourcePage } from "../../packages/ui/src/resource-page";
 import { SettingsRequestPage } from "../../packages/ui/src/settings-request-page";
 import { ShipmentManualCreatePage } from "../../packages/ui/src/shipment-manual-create-page";
 import { ShipmentResourcePage } from "../../packages/ui/src/shipment-resource-page";
@@ -22,6 +21,17 @@ import { WorkflowRunPage } from "../../packages/ui/src/workflow-run-page";
 import { WorkflowTemplateCreatePage } from "../../packages/ui/src/workflow-template-create-page";
 import { WorkflowTemplateStudioPage } from "../../packages/ui/src/workflow-template-studio-page";
 import OnboardingReadinessRouteError from "../../apps/portal/app/onboarding/readiness/error";
+import SettingsReadinessRouteError from "../../apps/portal/app/settings/readiness/error";
+import ConsoleOnboardingReadinessRouteError from "../../apps/console/app/onboarding/readiness/error";
+import ConsoleOrganizationsReadinessRouteError from "../../apps/console/app/organizations/readiness/error";
+import ConsoleOperateShipmentsRouteError from "../../apps/console/app/operate/shipments/error";
+import ConsoleMarketplaceRouteError from "../../apps/console/app/automation/marketplace/error";
+import ConsoleMarketplaceRequestsRouteError from "../../apps/console/app/marketplace/requests/error";
+import ConsoleResourcesRouteError from "../../apps/console/app/resources/error";
+import PortalWorkflowRunRouteError from "../../apps/portal/app/workflows/runs/[run_id]/error";
+import PortalWorkflowTemplateRouteError from "../../apps/portal/app/workflows/templates/[template_id]/error";
+import ConsoleWorkflowRunRouteError from "../../apps/console/app/workflows/runs/[run_id]/error";
+import ConsoleWorkflowTemplateRouteError from "../../apps/console/app/workflows/templates/[template_id]/error";
 import { renderWithIntl } from "./test-utils";
 
 // #2158: a failed ui_me read is a load failure (error state with a retry that re-reads ui_me),
@@ -181,27 +191,76 @@ describe.each([
   });
 });
 
-describe.each([
-  ["en", enMessages],
-  ["ar", arMessages],
-] as const)("generic Portal resource page gate (%s)", (locale, messages) => {
-  const copy = messages.ui.resourcePage;
-  const renderResource = async (testIdPrefix = "portal-resource") =>
-    renderWithIntl(
-      (await ResourcePage({
+// resource-page.tsx builds its translators when the module loads, so each locale loads its own
+// copy of the page and its React tree (as tests/ui/resource-page-arabic-fallback-heading.test.tsx does).
+function loadResourcePage(locale: "en" | "ar") {
+  process.env.NEXT_PUBLIC_LOCALE = locale;
+  const modules = {} as {
+    React: typeof import("react");
+    markup: typeof import("react-dom/server");
+    intl: typeof import("next-intl");
+    api: typeof import("@masarx/api");
+    server: typeof import("@masarx/api/server");
+    page: typeof import("../../packages/ui/src/resource-page");
+    query: typeof import("../../packages/ui/src/query-provider");
+    toast: typeof import("../../packages/ui/src/use-toast");
+  };
+  jest.isolateModules(() => {
+    Object.assign(modules, {
+      React: require("react"),
+      markup: require("react-dom/server"),
+      intl: require("next-intl"),
+      api: require("@masarx/api"),
+      server: require("@masarx/api/server"),
+      page: require("../../packages/ui/src/resource-page"),
+      query: require("../../packages/ui/src/query-provider"),
+      toast: require("../../packages/ui/src/use-toast"),
+    });
+  });
+  const { React, markup, intl, api, server, page, query, toast } = modules;
+  return {
+    mockClient: (client: object) => {
+      jest.mocked(server.createUiServerClient).mockReturnValue(client as unknown as ReturnType<typeof server.createUiServerClient>);
+      jest.mocked(api.createUiClient).mockReturnValue(client as unknown as ReturnType<typeof api.createUiClient>);
+    },
+    render: async (messages: Record<string, unknown>, testIdPrefix = "portal-resource") => {
+      const element = await page.ResourcePage({
         appKey: "portal",
         resourceKey: "shipments",
         searchParams: {},
         appBasePath: "/portal",
         testIdPrefix,
-      })) as ReactElement,
-      { locale, messages },
-    );
+      });
+      // The isolated tree renders with its own React, so it is mounted as markup and queried in the DOM.
+      document.body.innerHTML = markup.renderToStaticMarkup(
+        React.createElement(
+          intl.NextIntlClientProvider,
+          { locale, messages },
+          React.createElement(query.QueryProvider, null, React.createElement(toast.ToastHost, null, element)),
+        ),
+      );
+      return { unmount: () => { document.body.innerHTML = ""; } };
+    },
+  };
+}
+
+describe.each([
+  ["en", enMessages],
+  ["ar", arMessages],
+] as const)("generic Portal resource page gate (%s)", (locale, messages) => {
+  const copy = messages.ui.resourcePage;
+  let isolated: ReturnType<typeof loadResourcePage>;
+  beforeEach(() => {
+    isolated = loadResourcePage(locale);
+  });
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+  const renderResource = () => isolated.render(messages as unknown as Record<string, unknown>);
 
   it("shows the retryable error state for a failed me(), and access denied only for a loaded read outside the scope", async () => {
-    process.env.NEXT_PUBLIC_LOCALE = locale;
     const failed = shipmentClient(jest.fn().mockRejectedValue(loadFailure()));
-    mockServerClient(failed);
+    isolated.mockClient(failed);
     const { unmount } = await renderResource();
 
     const error = screen.getByTestId("portal-resource-error");
@@ -212,7 +271,7 @@ describe.each([
     expect(failed.listResource).not.toHaveBeenCalled();
     unmount();
 
-    mockServerClient(shipmentClient(jest.fn().mockResolvedValue({
+    isolated.mockClient(shipmentClient(jest.fn().mockResolvedValue({
       ...senderMe,
       access_scope: { scope_type: "client", scope_id: "client-1" },
     })));
@@ -222,9 +281,8 @@ describe.each([
   });
 
   it("retries by re-reading me() through a plain link", async () => {
-    process.env.NEXT_PUBLIC_LOCALE = locale;
     const me = jest.fn().mockRejectedValueOnce(loadFailure()).mockResolvedValue(senderMe);
-    mockServerClient(shipmentClient(me));
+    isolated.mockClient(shipmentClient(me));
     const { unmount } = await renderResource();
     const retry = screen.getByTestId("portal-resource-error-retry");
     expect(retry.tagName).toBe("A");
@@ -238,9 +296,8 @@ describe.each([
   });
 
   it("keeps access denied when the server refuses the me() read", async () => {
-    process.env.NEXT_PUBLIC_LOCALE = locale;
     const refused = shipmentClient(jest.fn().mockRejectedValue(refusal()));
-    mockServerClient(refused);
+    isolated.mockClient(refused);
     await renderResource();
     expect(within(screen.getByTestId("portal-resource-blocked")).getByText(copy.blocked.title)).toBeVisible();
     expect(screen.queryByTestId("portal-resource-error")).not.toBeInTheDocument();
@@ -334,6 +391,29 @@ describe("route-boundary gates", () => {
     expect(me).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId("portal-onboarding-readiness-blocked")).toBeInTheDocument();
     expect(onboardingReadiness).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Portal onboarding readiness", OnboardingReadinessRouteError],
+    ["Portal settings readiness", SettingsReadinessRouteError],
+    ["Console onboarding readiness", ConsoleOnboardingReadinessRouteError],
+    ["Console organizations readiness", ConsoleOrganizationsReadinessRouteError],
+    ["Console operate shipments", ConsoleOperateShipmentsRouteError],
+    ["Console automation marketplace", ConsoleMarketplaceRouteError],
+    ["Console marketplace requests", ConsoleMarketplaceRequestsRouteError],
+    ["Console resources (users)", ConsoleResourcesRouteError],
+    ["Portal workflow run", PortalWorkflowRunRouteError],
+    ["Portal workflow template", PortalWorkflowTemplateRouteError],
+    ["Console workflow run", ConsoleWorkflowRunRouteError],
+    ["Console workflow template", ConsoleWorkflowTemplateRouteError],
+  ])("%s route error retry resets and refreshes, so the page reads me() again", (_name, RouteError) => {
+    process.env.NEXT_PUBLIC_LOCALE = "en";
+    const reset = jest.fn();
+    render(<RouteError error={loadFailure()} reset={reset} />);
+    expect(screen.getByTestId("route-error-page")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: enMessages.ui.feedback.error.action }));
+    expect(reset).toHaveBeenCalledTimes(1);
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
   });
 
   it("onboarding readiness keeps access denied for a server refusal and never for a failed read", async () => {

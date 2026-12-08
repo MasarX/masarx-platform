@@ -67,7 +67,7 @@ test.each([[], ["audit_log.read"], ["settings.read"]])("links only accessible de
   expect(screen.queryByText("Activity: correlation/with space") !== null).toBe(caps.includes("audit_log.read"));
   expect(screen.queryByText("Policy resolution: resolution-1") !== null).toBe(caps.includes("settings.read"));
 });
-// #2158: a server refusal hides the links; a failed read rejects (tests/ui/capability-load-vs-denial.test.tsx).
+// #2158: a server refusal hides the links; a failed read rejects (tests/ui/console-capability-load-vs-denial.test.tsx).
 test("hides investigation links if the server refuses the capability read", async () => {
   me.mockRejectedValue(Object.assign(new Error("permission denied for function ui_me_v1"), { code: "42501" }));
   renderWithIntl(await InvestigationLinks({ detail: context.detail!, appBasePath: "/console" }));

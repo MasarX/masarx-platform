@@ -2,6 +2,7 @@ import "server-only";
 
 import { revalidatePath } from "next/cache";
 import { createUiServerClient } from "@masarx/api/server";
+import { readCapabilities, requireCapabilityRead } from "./capabilities";
 import { Badge } from "./badge";
 import { buildLookupFriendlyLabel } from "./lookup-friendly-label";
 import { ContextNotice } from "./context-notice";
@@ -34,7 +35,7 @@ import {
 } from "./pickup-page-shared";
 import { buildTestId } from "./test-ids";
 import { formatCapabilityDenied, formatUiError } from "./utils";
-import { hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet } from "./capabilities";
+import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { createUiTranslator } from "./i18n";
 
 type SearchParams = Record<string, string | string[] | undefined>;
