@@ -25,13 +25,14 @@ import {
   loadPickupRequestRows,
   pickupErrorMessage,
   resolvePickupScopeFilters,
+  renderDateText,
   renderFieldPairs,
 } from "./pickup-page-shared";
 import { buildTestId } from "./test-ids";
 import { formatCapabilityDenied, formatUiError } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { buildLookupFriendlyLabel, resolveLookupOptionLabel } from "./lookup-friendly-label";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, resolveUiTimeZone } from "./i18n";
 import { pickupErrorText, pickupKindLabel } from "./pickup-text";
 
 type SearchParams = Record<string, string | string[] | undefined>;
@@ -347,12 +348,15 @@ export async function PickupRequestsPage({
                     {formatPickupAddress(originAddress) ?? t("ledger.noOrigin")}
                   </div>
                   <div className="mt-3 text-xs text-ui-muted">
-                    {formatDateTimeRange(
-                      row.requested_window_start_at,
-                      row.requested_window_end_at,
-                      me?.locale,
-                      me?.timezone,
-                    ) ?? t("ledger.noWindow")}
+                    {renderDateText(
+                      formatDateTimeRange(
+                        row.requested_window_start_at,
+                        row.requested_window_end_at,
+                        me?.locale,
+                        resolveUiTimeZone(me),
+                      ),
+                      t("ledger.noWindow"),
+                    )}
                   </div>
                   <div data-evidence-mask="record-id" className="mt-3">
                     {renderFieldPairs([
@@ -361,10 +365,10 @@ export async function PickupRequestsPage({
                       [pickupKindLabel("branch"), stringValue(row.branch_label)],
                       [t("fields.boxCount"), row.box_count],
                       [t("ledger.routeRun"), stringValue(row.route_run_id)],
-                      [t("ledger.plannedDate"), formatDateTime(row.planned_date, me?.locale, me?.timezone)],
+                      [t("ledger.plannedDate"), formatDateTime(row.planned_date, me?.locale, resolveUiTimeZone(me)), true],
                       [pickupKindLabel("driver"), stringValue(row.driver_label) ?? stringValue(row.driver_user_id)],
                       [pickupKindLabel("vehicle"), stringValue(row.vehicle_label) ?? stringValue(row.vehicle_id)],
-                      [t("ledger.failedAt"), formatDateTime(row.failed_at, me?.locale, me?.timezone)],
+                      [t("ledger.failedAt"), formatDateTime(row.failed_at, me?.locale, resolveUiTimeZone(me)), true],
                       [t("ledger.failureReason"), resolveLookupOptionLabel(row.failure_reason, row.failure_reason_label)],
                     ])}
                   </div>

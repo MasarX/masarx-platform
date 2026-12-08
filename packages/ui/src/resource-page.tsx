@@ -1202,6 +1202,7 @@ export async function ResourcePage({
               <ResourceDetail
                 appBasePath={appBasePath}
                 locale={locale}
+                timeZone={resolveUiTimeZone(me)}
                 title={detailTitle}
                 data={detail}
                 emptyMessage={detailError ?? t("detail.notFound")}

@@ -48,7 +48,7 @@ test.each(['merge_group', 'push', 'schedule', 'workflow_dispatch'])(
     }, load => {
       const config = load();
       expect(config.testDir).toBe(resolve(__dirname, '../../../tests/e2e'));
-      expect(config.testMatch).toBe('**/portal-tracking-flow.spec.ts');
+      expect(config.testMatch).toEqual(['**/portal-tracking-flow.spec.ts']);
       expect(config.projects).toHaveLength(4);
     });
     loadSweepConfig(event, {

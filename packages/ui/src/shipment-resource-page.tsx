@@ -12,9 +12,9 @@ import { Badge } from "./badge";
 import { ContextNotice } from "./context-notice";
 import { Button } from "./button";
 import { canCreateResource, hasCapability, resolveCapabilitySet } from "./capabilities";
-import { createUiTranslator, resolveUiLocale } from "./i18n";
-import { formatDateTime } from "./pickup-operations-utils";
+import { createUiTranslator, resolveUiLocale, resolveUiTimeZone } from "./i18n";
 import { ResourcePage } from "./resource-page";
+import { formatResourceValue } from "./resource-utils";
 import { Section } from "./section";
 import { TrackingSearchForm } from "./tracking-search-form";
 import { findRegistryResource } from "./ui-registry-utils";
@@ -56,6 +56,16 @@ function displayValue(value: unknown): string | null {
   if (typeof value === "string") return stringValue(value);
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   return null;
+}
+
+/** An instant in the app's date and time format, in the display time zone; null when absent. */
+function formatShipmentDateTime(
+  value: unknown,
+  locale: string | null | undefined,
+  timeZone: string | null | undefined
+): string | null {
+  if (!stringValue(value)) return null;
+  return formatResourceValue(value, { renderType: "datetime", locale, timeZone });
 }
 
 function recordValue(value: unknown): Record<string, unknown> | null {
@@ -315,8 +325,7 @@ export function renderShipmentTimelineSection(params: {
                   uiLocaleKey
                 )
               : null;
-            const eventTimeLabel =
-              formatDateTime(event.event_time, locale, timeZone) ?? stringValue(event.event_time);
+            const eventTimeLabel = formatShipmentDateTime(event.event_time, locale, timeZone);
 
             return (
               <li
@@ -352,7 +361,11 @@ export function renderShipmentTimelineSection(params: {
                     ) : null}
                   </div>
                   <div className="space-y-2 text-end text-xs text-ui-muted">
-                    {eventTimeLabel ? <div>{eventTimeLabel}</div> : null}
+                    {eventTimeLabel ? (
+                      <div>
+                        <bdi>{eventTimeLabel}</bdi>
+                      </div>
+                    ) : null}
                     {canViewTrace && correlationId && traceHref ? (
                       <a
                         className="inline-flex min-h-6 items-center text-ui-ink underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-accent"
@@ -433,8 +446,7 @@ export function renderShipmentPodAssetSection(params: {
               shipmentId,
               artifactId,
             });
-            const createdAtLabel =
-              formatDateTime(asset.created_at, locale, timeZone) ?? stringValue(asset.created_at);
+            const createdAtLabel = formatShipmentDateTime(asset.created_at, locale, timeZone);
 
             return (
               <li
@@ -465,7 +477,11 @@ export function renderShipmentPodAssetSection(params: {
                     ) : null}
                   </div>
                   <div className="space-y-2 text-end text-xs text-ui-muted">
-                    {createdAtLabel ? <div>{createdAtLabel}</div> : null}
+                    {createdAtLabel ? (
+                      <div>
+                        <bdi>{createdAtLabel}</bdi>
+                      </div>
+                    ) : null}
                     <a
                       className="inline-flex text-ui-ink underline underline-offset-4"
                       href={href}
@@ -653,7 +669,7 @@ export async function ShipmentResourcePage({
                 locale: me?.locale ?? null,
                 timeline,
                 timelineError,
-                timeZone: me?.timezone ?? null,
+                timeZone: resolveUiTimeZone(me),
                 testIdPrefix,
                 selected: timelineSelected,
               })}
@@ -662,7 +678,7 @@ export async function ShipmentResourcePage({
                 assets: Array.isArray(podAssets) ? podAssets : [],
                 assetsError: podAssetsError,
                 locale: me?.locale ?? null,
-                timeZone: me?.timezone ?? null,
+                timeZone: resolveUiTimeZone(me),
                 testIdPrefix,
               })}
             </>

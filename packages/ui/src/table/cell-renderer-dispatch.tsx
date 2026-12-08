@@ -4,6 +4,7 @@ import { formatRelativeDate, formatRelativeUnit } from "@masarx/config";
 import { cn } from "../utils";
 import { formatUiRelativeTime, resolveUiLocale, resolveUiTimeZone } from "../i18n";
 import { formatDateTime } from "../pickup-operations-utils";
+import { isDateOnlyValue } from "../resource-utils";
 import type { CellDisplay } from "./cell-display";
 import type { ResourceColumn } from "./columns";
 import {
@@ -15,7 +16,6 @@ import {
 
 /* ── Typed cell display components ── */
 
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const EMPTY_CELL_VALUE = "\u2014";
 
 function CellEmptyDisplay() {
@@ -31,7 +31,7 @@ function CellEmptyDisplay() {
 function dateCellTitle(value: string, timeZone: string, nowMs = Date.now()): string {
   const atMs = new Date(value).getTime();
   const locale = resolveUiLocale();
-  if (DATE_ONLY.test(value)) {
+  if (isDateOnlyValue(value)) {
     // en-CA writes the calendar date as YYYY-MM-DD.
     const today = new Intl.DateTimeFormat("en-CA", { timeZone }).format(nowMs);
     // Date-only values parse as UTC midnight, so format them in UTC to keep their calendar day.
@@ -45,7 +45,7 @@ function CellDateDisplay({ value, timeZone }: { value: string; timeZone: string 
   if (!value) return <CellEmptyDisplay />;
   const date = new Date(value);
   if (isNaN(date.getTime())) return <span title={value}>{value}</span>;
-  const formatted = formatRelativeDate(date.getTime(), resolveUiLocale(), DATE_ONLY.test(value) ? "UTC" : timeZone);
+  const formatted = formatRelativeDate(date.getTime(), resolveUiLocale(), isDateOnlyValue(value) ? "UTC" : timeZone);
   return (
     <span className="whitespace-nowrap" title={dateCellTitle(value, timeZone)}>
       {formatted}

@@ -1,3 +1,5 @@
+import { getFieldOpsStrings, resolveLocaleCode } from "./i18n";
+
 export type MobileLocationAccuracy = "lowest" | "low" | "balanced" | "high" | "highest";
 
 export type MobileLocationTrackingPolicy = {
@@ -17,22 +19,30 @@ export type MobileLocationTrackingPolicy = {
   backgroundAccuracy: MobileLocationAccuracy;
 };
 
-export const DEFAULT_MOBILE_LOCATION_TRACKING_POLICY: MobileLocationTrackingPolicy = {
-  enabled: false,
-  minIntervalSeconds: 15,
-  maxAccuracyM: 200,
-  backgroundEnabled: false,
-  requestBackgroundPermission: true,
-  backgroundDistanceIntervalM: 50,
-  backgroundTimeIntervalMs: 60_000,
-  backgroundDeferredUpdatesIntervalMs: 60_000,
-  backgroundShowsIndicator: false,
-  backgroundPausesUpdatesAutomatically: true,
-  backgroundNotificationTitle: "Fieldops location tracking",
-  backgroundNotificationBody: "Fieldops captures location updates for operational tasks.",
-  foregroundAccuracy: "balanced",
-  backgroundAccuracy: "balanced",
-};
+export function getDefaultMobileLocationTrackingPolicy(
+  locale?: string
+): MobileLocationTrackingPolicy {
+  const copy = getFieldOpsStrings(resolveLocaleCode(locale)).location;
+  return {
+    enabled: false,
+    minIntervalSeconds: 15,
+    maxAccuracyM: 200,
+    backgroundEnabled: false,
+    requestBackgroundPermission: true,
+    backgroundDistanceIntervalM: 50,
+    backgroundTimeIntervalMs: 60_000,
+    backgroundDeferredUpdatesIntervalMs: 60_000,
+    backgroundShowsIndicator: false,
+    backgroundPausesUpdatesAutomatically: true,
+    backgroundNotificationTitle: copy.backgroundNotificationTitle,
+    backgroundNotificationBody: copy.backgroundNotificationBody,
+    foregroundAccuracy: "balanced",
+    backgroundAccuracy: "balanced",
+  };
+}
+
+export const DEFAULT_MOBILE_LOCATION_TRACKING_POLICY: MobileLocationTrackingPolicy =
+  getDefaultMobileLocationTrackingPolicy("en");
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
@@ -81,61 +91,65 @@ function normalizeAccuracy(value: unknown, fallback: MobileLocationAccuracy): Mo
   return fallback;
 }
 
-export function normalizeMobileLocationTrackingPolicy(value: unknown): MobileLocationTrackingPolicy {
+export function normalizeMobileLocationTrackingPolicy(
+  value: unknown,
+  locale?: string
+): MobileLocationTrackingPolicy {
   const input = asRecord(value);
+  const defaults = getDefaultMobileLocationTrackingPolicy(locale);
   return {
-    enabled: readBoolean(input.enabled, DEFAULT_MOBILE_LOCATION_TRACKING_POLICY.enabled),
+    enabled: readBoolean(input.enabled, defaults.enabled),
     minIntervalSeconds: readPositiveInt(
       input.min_interval_seconds,
-      DEFAULT_MOBILE_LOCATION_TRACKING_POLICY.minIntervalSeconds
+      defaults.minIntervalSeconds
     ),
     maxAccuracyM: readNullablePositiveInt(
       input.max_accuracy_m,
-      DEFAULT_MOBILE_LOCATION_TRACKING_POLICY.maxAccuracyM
+      defaults.maxAccuracyM
     ),
     backgroundEnabled: readBoolean(
       input.background_enabled,
-      DEFAULT_MOBILE_LOCATION_TRACKING_POLICY.backgroundEnabled
+      defaults.backgroundEnabled
     ),
     requestBackgroundPermission: readBoolean(
       input.request_background_permission,
-      DEFAULT_MOBILE_LOCATION_TRACKING_POLICY.requestBackgroundPermission
+      defaults.requestBackgroundPermission
     ),
     backgroundDistanceIntervalM: readPositiveInt(
       input.background_distance_interval_m,
-      DEFAULT_MOBILE_LOCATION_TRACKING_POLICY.backgroundDistanceIntervalM
+      defaults.backgroundDistanceIntervalM
     ),
     backgroundTimeIntervalMs: readPositiveInt(
       input.background_time_interval_ms,
-      DEFAULT_MOBILE_LOCATION_TRACKING_POLICY.backgroundTimeIntervalMs
+      defaults.backgroundTimeIntervalMs
     ),
     backgroundDeferredUpdatesIntervalMs: readPositiveInt(
       input.background_deferred_updates_interval_ms,
-      DEFAULT_MOBILE_LOCATION_TRACKING_POLICY.backgroundDeferredUpdatesIntervalMs
+      defaults.backgroundDeferredUpdatesIntervalMs
     ),
     backgroundShowsIndicator: readBoolean(
       input.background_shows_indicator,
-      DEFAULT_MOBILE_LOCATION_TRACKING_POLICY.backgroundShowsIndicator
+      defaults.backgroundShowsIndicator
     ),
     backgroundPausesUpdatesAutomatically: readBoolean(
       input.background_pauses_updates_automatically,
-      DEFAULT_MOBILE_LOCATION_TRACKING_POLICY.backgroundPausesUpdatesAutomatically
+      defaults.backgroundPausesUpdatesAutomatically
     ),
     backgroundNotificationTitle: readString(
       input.background_notification_title,
-      DEFAULT_MOBILE_LOCATION_TRACKING_POLICY.backgroundNotificationTitle
+      defaults.backgroundNotificationTitle
     ),
     backgroundNotificationBody: readString(
       input.background_notification_body,
-      DEFAULT_MOBILE_LOCATION_TRACKING_POLICY.backgroundNotificationBody
+      defaults.backgroundNotificationBody
     ),
     foregroundAccuracy: normalizeAccuracy(
       input.foreground_accuracy,
-      DEFAULT_MOBILE_LOCATION_TRACKING_POLICY.foregroundAccuracy
+      defaults.foregroundAccuracy
     ),
     backgroundAccuracy: normalizeAccuracy(
       input.background_accuracy,
-      DEFAULT_MOBILE_LOCATION_TRACKING_POLICY.backgroundAccuracy
+      defaults.backgroundAccuracy
     ),
   };
 }

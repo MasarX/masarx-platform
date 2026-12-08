@@ -680,6 +680,7 @@ export async function WorkflowTemplateStudioPage({
           >
             <ResourceDetail
               data={detail}
+              timeZone={timeZone}
               emptyMessage={t("template.notFound")}
               testIdPrefix={resolvedTestIdPrefix || undefined}
             />
