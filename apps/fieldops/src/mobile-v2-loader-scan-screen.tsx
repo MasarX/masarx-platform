@@ -29,7 +29,7 @@ import { isMobileV2LoaderReadbackScanEntry } from "./mobile-v2-loader-readback";
 import { formatMobileV2Bay } from "./mobile-v2-ops-helpers";
 import { normalizeMobileV2LoaderBarcodeInput } from "./mobile-v2-loader-scan-input";
 import { buildMobileV2LoaderSubmitControlState } from "./mobile-v2-loader-submit-control";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { getStrings, resolveLocaleCode, selectFieldOpsPluralForm } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_FONT_MONO,
@@ -111,7 +111,7 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
   // Same wording as submitControl.label, from the catalog.
   const submitLabel = allVisibleScansConfirmed
     ? copy.scansConfirmed
-    : (willConfirmBulk ? copy.confirmScans : pendingScanCount === 1 ? copy.submitScanOne : copy.submitScanOther)
+    : selectFieldOpsPluralForm(copy, willConfirmBulk ? "confirmScans" : "submitScan", resolveLocaleCode(props.locale), pendingScanCount)
         .replace("{count}", () => formatMobileV2Number(pendingScanCount, props.locale));
   const barcodeReady =
     onBarcodeEntry !== undefined && normalizeMobileV2LoaderBarcodeInput(barcodeValue).length > 0;
