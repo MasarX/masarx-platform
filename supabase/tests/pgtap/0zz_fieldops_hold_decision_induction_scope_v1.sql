@@ -339,8 +339,9 @@ BEGIN
     'induction: retry is denied after the original warehouse membership is lost');
 
   EXECUTE 'RESET ROLE';
-  INSERT INTO public.route_run_assignments (organization_id, route_run_id, assignment_mode, assignment_status, driver_user_id)
-  VALUES (org_a, route_two, 'internal_driver', 'accepted', driver_one);
+  INSERT INTO public.route_run_assignments (
+    organization_id, route_run_id, assignment_mode, assignment_status, driver_user_id, responded_by_user_id
+  ) VALUES (org_a, route_two, 'internal_driver', 'accepted', driver_one, driver_one);
   UPDATE public.route_runs SET driver_user_id = NULL WHERE id = route_two;
   INSERT INTO public.shipment_holds (id, organization_id, parcel_id, reported_by_user_id, severity_id)
   VALUES (gen_random_uuid(), org_a, box_two, driver_one, 'crushed') RETURNING id INTO hold_box;
