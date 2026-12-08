@@ -3697,7 +3697,7 @@ export function WorkflowTemplateStepsBuilder({
                     {t("steps.builder.palette.loading")}
                   </div>
                 ) : operationMatches.matches.length > 0 ? (
-                  <div className="max-h-48 overflow-y-auto">
+                  <div {...scrollRegionProps(operationName.trim() ? t("steps.builder.add.matches") : t("steps.builder.add.suggestions"), "max-h-48 overflow-y-auto")}>
                     <div className="px-2 py-1 text-xs font-medium tracking-wide text-ui-muted">
                       {operationName.trim()
                         ? t("steps.builder.add.matches")

@@ -7,6 +7,9 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createUiServerClient } from "@masarx/api/server";
 import { AccessPolicyRequestPage } from "../../packages/ui/src/access-policy-request-page";
+import { BlockCatalogSidebar } from "../../packages/ui/src/label-designer/block-catalog-sidebar";
+import { CanvasLayersPanel } from "../../packages/ui/src/label-designer/canvas/canvas-layers-panel";
+import { KanbanBoard } from "../../packages/ui/src/kanban/kanban-board";
 import { focusRingClasses } from "../../packages/ui/src/form-classes";
 import { createUiTranslator } from "../../packages/ui/src/i18n";
 import { WorkflowRunLogsPanel } from "../../packages/ui/src/workflow-run-logs-panel";
@@ -145,23 +148,86 @@ describe.each(["en", "ar"])("repeated row scroll boxes (%s)", (locale) => {
   });
 });
 
+// In a read-only label designer every field, asset and layer button is disabled, so each list is itself a named,
+// focusable region. jsdom has no layout, so the rows stand in for lists longer than their max-h caps.
+describe.each(["en", "ar"])("read-only label designer lists (%s)", (locale) => {
+  beforeEach(() => {
+    mockLocale = locale;
+  });
+
+  const expectFocusableRegion = (region: HTMLElement) => {
+    expect(region.getAttribute("tabindex")).toBe("0");
+    const classes = Array.from(region.classList);
+    for (const token of focusRingClasses.split(" ")) expect(classes).toContain(token);
+    const buttons = within(region).getAllByRole("button");
+    expect(buttons.length).toBeGreaterThan(8);
+    for (const button of buttons) expect(button).toBeDisabled();
+    region.focus();
+    expect(region).toHaveFocus();
+  };
+
+  test("the block catalog's field and asset lists", () => {
+    const t = createUiTranslator("ui.labelDesigner.canvas", { locale });
+    for (const key of ["fieldListLabel", "assetListLabel", "layerListLabel"]) expect(t(key)).not.toContain(key);
+    const fieldCatalog = Array.from({ length: 20 }, (_, index) => ({ path: `shipment.field_${index}`, label: `Field ${index}` }));
+    const assets = Array.from({ length: 12 }, (_, index) => ({ name: `asset-${index}`, path: `assets/asset-${index}.png` }));
+    render(<BlockCatalogSidebar fieldCatalog={fieldCatalog} assets={assets} readOnly onAddBlock={jest.fn()} />);
+    expectFocusableRegion(screen.getByRole("region", { name: t("fieldListLabel") }));
+    expectFocusableRegion(screen.getByRole("region", { name: t("assetListLabel") }));
+  });
+
+  test("the layers panel", () => {
+    const t = createUiTranslator("ui.labelDesigner.canvas", { locale });
+    const blocks = Array.from({ length: 12 }, (_, index) => ({ type: "text" as const, x: 0, y: index * 20, name: `Layer ${index}` }));
+    render(<CanvasLayersPanel blocks={blocks} selectedIndices={[]} readOnly onSelect={jest.fn()} onBlocksChange={jest.fn()} />);
+    expectFocusableRegion(screen.getByRole("region", { name: t("layerListLabel") }));
+  });
+});
+
+// A kanban card is a button, so a board with cards is reached through them; a board with no card is a named, focusable
+// region itself, since its empty columns can still overflow sideways.
+describe.each(["en", "ar"])("kanban board scroll box (%s)", (locale) => {
+  beforeEach(() => {
+    mockLocale = locale;
+  });
+
+  const emptyColumns = ["pending", "transit", "delivered"].map((id) => ({ id, title: id, cards: [] }));
+
+  test("an empty board takes focus as a named region", () => {
+    const t = createUiTranslator("ui.kanbanBoard", { locale });
+    render(<KanbanBoard columns={emptyColumns} />);
+    const board = screen.getByRole("region", { name: t("boardLabel") });
+    expect(board.getAttribute("tabindex")).toBe("0");
+    expect(within(board).queryAllByRole("button")).toEqual([]);
+    board.focus();
+    expect(board).toHaveFocus();
+  });
+
+  test("a board with a card adds no extra tab stop before the card", async () => {
+    const user = userEvent.setup();
+    const t = createUiTranslator("ui.kanbanBoard", { locale });
+    const columns = emptyColumns.map((column, index) => (index === 0 ? { ...column, cards: [{ id: "1", title: "Card A" }] } : column));
+    render(<KanbanBoard columns={columns} />);
+    expect(screen.getByRole("region", { name: t("boardLabel") }).hasAttribute("tabindex")).toBe(false);
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Card A" })).toHaveFocus();
+  });
+});
+
 // Every scroll box in the shared UI (overflow auto or scroll, in a literal or computed className or a style object, on
 // any element) must be reachable by keyboard: it uses the scrollRegionProps helper, sets tabIndex 0 itself, or is
-// listed below because it always holds an enabled control. A new scroll box must take one of those three paths.
+// listed below because it can never overflow or always holds an enabled control, in every state (read-only, empty,
+// filtered, loading). A new scroll box must take one of those three paths.
 const ALWAYS_HOLDS_CONTROLS: { file: string; fragment: string; reason: string }[] = [
   { file: "app-shell.tsx", fragment: "lg:h-full lg:overflow-y-auto", reason: "desktop sidebar: holds the navigation links and buttons" },
   { file: "app-shell.tsx", fragment: "lg:overflow-y-auto lg:pb-10", reason: "page scroll area: holds each page's header actions and links" },
   { file: "combobox.tsx", fragment: "max-h-[300px] w-full overflow-auto", reason: "listbox popup: opens only from its focused input" },
-  { file: "command-palette.tsx", fragment: "max-h-[60vh] space-y-4 overflow-y-auto", reason: "palette results are buttons; empty and loading states do not scroll" },
   { file: "drawer.tsx", fragment: "max-w-md overflow-y-auto", reason: "dialog: focus is trapped inside with its controls" },
   { file: "modal.tsx", fragment: "max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto", reason: "dialog: focus is trapped inside with its controls" },
   { file: "label-designer/keyboard-shortcuts-modal.tsx", fragment: "max-w-md overflow-y-auto", reason: "dialog with its close button" },
   { file: "resource-detail-modal.tsx", fragment: "max-h-[85vh] overflow-auto", reason: "dialog: focus is trapped inside with its controls" },
   { file: "resource-import-launcher.tsx", fragment: "max-w-[min(100vw,1120px)] overflow-y-auto", reason: "dialog: focus is trapped inside with its controls" },
   { file: "label-designer/asset-picker-modal.tsx", fragment: "grid grid-cols-4 gap-2 overflow-y-auto", reason: "asset tiles are buttons" },
-  { file: "label-designer/block-catalog-sidebar.tsx", fragment: "max-h-48 space-y-0.5 overflow-y-auto", reason: "block entries are buttons" },
-  { file: "label-designer/block-catalog-sidebar.tsx", fragment: "max-h-32 space-y-0.5 overflow-y-auto", reason: "block entries are buttons" },
-  { file: "label-designer/canvas/canvas-layers-panel.tsx", fragment: "max-h-48 overflow-y-auto", reason: "each layer row has visibility and lock buttons" },
   { file: "mapping-studio/payload-path-picker.tsx", fragment: "max-h-64 space-y-2 overflow-auto", reason: "each path row has a Use button" },
   { file: "notification-center.tsx", fragment: "max-h-80 overflow-y-auto", reason: "notifications are buttons; the empty state does not scroll" },
   { file: "resource-detail-client.tsx", fragment: "overflow-auto rounded-md border border-ui-border/20 p-4", reason: "detail body starts with its back-to-list button" },
@@ -170,7 +236,6 @@ const ALWAYS_HOLDS_CONTROLS: { file: string; fragment: string; reason: string }[
   { file: "table/viewport.tsx", fragment: "max-h-[calc(100vh-14rem)] overflow-auto", reason: "column headers are sort buttons" },
   { file: "workflow-canvas/palette/operation-palette.tsx", fragment: "max-h-72 space-y-1 overflow-y-auto", reason: "operation matches are buttons; error and loading states do not scroll" },
   { file: "workflow-canvas/panels/step-editor-panel.tsx", fragment: "flex-1 space-y-4 overflow-y-auto", reason: "step editor form fields" },
-  { file: "workflow-template-steps-builder.tsx", fragment: '"max-h-48 overflow-y-auto"', reason: "operation matches are buttons" },
   { file: "workflow-template-steps-builder.tsx", fragment: "max-h-72 space-y-1 overflow-y-auto", reason: "palette matches are buttons; error and loading states do not scroll" },
 ];
 

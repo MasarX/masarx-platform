@@ -662,6 +662,7 @@
       "description": "Search navigation and workflow commands.",
       "searchPlaceholder": "Search pages, workflows, commands, and backend references",
       "searchAria": "Search command palette",
+      "resultsLabel": "Command palette results",
       "shortcutHint": "Shortcut: {shortcut}",
       "loading": "Loading command registry...",
       "emptyTitle": "No matches",
@@ -3917,6 +3918,9 @@
       },
       "canvas": {
         "viewportLabel": "Label canvas",
+        "fieldListLabel": "Field list",
+        "assetListLabel": "Asset list",
+        "layerListLabel": "Layer list",
         "hideGrid": "Hide grid",
         "showGrid": "Show grid",
         "dimensions": "{width}\" × {height}\" @ {dpi} DPI",

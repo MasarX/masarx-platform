@@ -1216,6 +1216,7 @@
       "description": "ابحث في التنقل وأوامر سير العمل.",
       "searchPlaceholder": "ابحث في الصفحات وسير العمل والأوامر والمراجع الخلفية",
       "searchAria": "البحث في لوحة الأوامر",
+      "resultsLabel": "نتائج لوحة الأوامر",
       "shortcutHint": "اختصار: {shortcut}",
       "loading": "جارٍ تحميل سجل الأوامر...",
       "emptyTitle": "لا توجد نتائج",
@@ -3917,6 +3918,9 @@
       },
       "canvas": {
         "viewportLabel": "لوحة تصميم الملصق",
+        "fieldListLabel": "قائمة الحقول",
+        "assetListLabel": "قائمة الأصول",
+        "layerListLabel": "قائمة الطبقات",
         "hideGrid": "إخفاء الشبكة",
         "showGrid": "إظهار الشبكة",
         "dimensions": "{width}\" × {height}\" بدقة {dpi} DPI",
