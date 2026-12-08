@@ -11,7 +11,7 @@ import * as React from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
-import { AR_STRINGS, EN_STRINGS } from "../../../apps/fieldops/src/i18n";
+import { AR_STRINGS, EN_STRINGS, formatFieldOpsTemplate } from "../../../apps/fieldops/src/i18n";
 import { MOBILE_V2_PREVIEW_MORE_OUTBOX, MOBILE_V2_PREVIEW_USER } from "../../../apps/fieldops/src/fixtures/mobile-v2-more-fixtures";
 import { MOBILE_V2_PREVIEW_PICKUPS } from "../../../apps/fieldops/src/fixtures/mobile-v2-pickups-fixtures";
 import { MOBILE_V2_PREVIEW_ROUTE } from "../../../apps/fieldops/src/fixtures/mobile-v2-route-fixtures";
@@ -282,7 +282,7 @@ const SCREENS: ReadonlyArray<readonly [string, (locale: string) => React.ReactEl
 ];
 
 // The profile stats follow the display locale from the theme context.
-test.each(TODAY_LOCALES)("the profile stats show %s digits", (locale, _strings, d) => {
+test.each(TODAY_LOCALES)("the profile stats show %s digits", (locale, strings, d) => {
   const seed = MOBILE_V2_PREVIEW_PROFILE;
   renderIn(locale, React.createElement(MobileV2ProfileScreen, {
     theme, role: seed.role, identity: seed.identity, documents: seed.documents, appStatus: seed.appStatus,
@@ -290,13 +290,14 @@ test.each(TODAY_LOCALES)("the profile stats show %s digits", (locale, _strings, 
     stats: { deliveredToday: 47, failedToday: 58, codToday: 99, onTimeRate: 38, rating: 8, streakDays: 12 },
   }));
   const text = shown();
-  for (const expected of [d.parcels, d.n58, d.n99, `${d.pct}%`, `${d.km}d streak`, d === LATIN ? "8.0" : "٨٫٠"]) {
+  const streakExpected = formatFieldOpsTemplate(strings.profileScreen.streakDaysMany, { days: d.km }, locale);
+  for (const expected of [d.parcels, d.n58, d.n99, `${d.pct}%`, streakExpected, d === LATIN ? "8.0" : "٨٫٠"]) {
     expect(text).toContain(expected);
   }
 });
 
 // The document expiry chips on the same screen use the same digits: one expires in 12 days, one in 2 months.
-test.each(TODAY_LOCALES)("the profile expiry chips show %s digits", (locale, _strings, d) => {
+test.each(TODAY_LOCALES)("the profile expiry chips show %s digits", (locale, strings, d) => {
   const seed = MOBILE_V2_PREVIEW_PROFILE;
   const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
   renderIn(locale, React.createElement(MobileV2ProfileScreen, {
@@ -305,8 +306,8 @@ test.each(TODAY_LOCALES)("the profile expiry chips show %s digits", (locale, _st
     documents: [{ ...seed.documents[0]!, expiryIso: inDays(12) }, { ...seed.documents[1]!, expiryIso: inDays(60) }],
   }));
   const text = shown();
-  expect(text).toContain(`Expires in ${d.km}d`);
-  expect(text).toContain(`Expires in ${d.sla}mo`);
+  expect(text).toContain(formatFieldOpsTemplate(strings.profileScreen.expiryInDaysMany, { days: d.km }, locale));
+  expect(text).toContain(formatFieldOpsTemplate(strings.profileScreen.expiryInMonthsTwo, { months: d.sla }, locale));
 });
 
 describe.each(SCREENS)("%s", (_name, screenFor) => {
