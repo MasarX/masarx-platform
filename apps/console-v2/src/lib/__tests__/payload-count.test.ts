@@ -35,10 +35,20 @@ describe('formatPayloadCount', () => {
     const tCount = tCountFor('ar');
     const counts = [0, 1, 2, 3, 11, 100];
     expect(counts.map((n) => formatPayloadCount(list(n), tCount))).toEqual([
-      '0 عناصر', 'عنصر واحد', 'عنصران', '3 عناصر', '11 عنصرًا', '100 عنصر',
+      '0 عناصر',
+      'عنصر واحد',
+      'عنصران',
+      '3 عناصر',
+      '11 عنصرًا',
+      '100 عنصر',
     ]);
     expect(counts.map((n) => formatPayloadCount(record(n), tCount))).toEqual([
-      '0 تفاصيل', 'تفصيل واحد', 'تفصيلان', '3 تفاصيل', '11 تفصيلًا', '100 تفصيل',
+      '0 تفاصيل',
+      'تفصيل واحد',
+      'تفصيلان',
+      '3 تفاصيل',
+      '11 تفصيلًا',
+      '100 تفصيل',
     ]);
   });
 });
@@ -47,25 +57,40 @@ describe('formatPayloadCount', () => {
 const COPIED_ARRAY_COUNT = /Array\.isArray\((\w+)\)\)\s*(?:\{\s*)?(?:return|\w+\s*=)\s*fill\(/g;
 
 function copiesIn(source: string): number[] {
-  return [...source.matchAll(COPIED_ARRAY_COUNT)].map((match) => source.slice(0, match.index).split('\n').length);
+  return [...source.matchAll(COPIED_ARRAY_COUNT)].map(
+    (match) => source.slice(0, match.index).split('\n').length,
+  );
 }
 
 describe('payload count source guard', () => {
   it('detects each shape the copies took', () => {
-    expect(copiesIn("if (Array.isArray(value)) return fill(t(value.length === 1 ? 'a.itemOne' : 'a.itemOther'), { n: value.length });")).toEqual([1]);
-    expect(copiesIn("if (Array.isArray(value)) {\n  return fill(t('a.items'), { n: value.length });\n}")).toEqual([1]);
-    expect(copiesIn("else if (Array.isArray(raw)) display = fill(t('a.items'), { n: raw.length });")).toEqual([1]);
+    expect(
+      copiesIn(
+        "if (Array.isArray(value)) return fill(t(value.length === 1 ? 'a.itemOne' : 'a.itemOther'), { n: value.length });",
+      ),
+    ).toEqual([1]);
+    expect(
+      copiesIn("if (Array.isArray(value)) {\n  return fill(t('a.items'), { n: value.length });\n}"),
+    ).toEqual([1]);
+    expect(copiesIn("else if (Array.isArray(raw)) display = fill(t('a.items'), { n: raw.length });")).toEqual(
+      [1],
+    );
     expect(copiesIn("if (typeof value === 'object') return formatPayloadCount(value, tCount);")).toEqual([]);
   });
 
   it('keeps one payload count formatter in Console V2', () => {
     const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
       .map((file) => file.replace(/\\/g, '/'))
-      .filter((file) => /\.(ts|tsx)$/.test(file) && !/\.test\.(ts|tsx)$/.test(file) && !file.startsWith('test/'));
+      .filter(
+        (file) => /\.(ts|tsx)$/.test(file) && !/\.test\.(ts|tsx)$/.test(file) && !file.startsWith('test/'),
+      );
     const offenders = files.flatMap((file) => {
       const source = readFileSync(resolve(SRC, file), 'utf8');
       const copies = copiesIn(source).map((line) => `${file}:${line}`);
-      const directKeys = file !== HELPER && source.includes("'common.payloadCount.") ? [`${file}: reads common.payloadCount directly`] : [];
+      const directKeys =
+        file !== HELPER && source.includes("'common.payloadCount.")
+          ? [`${file}: reads common.payloadCount directly`]
+          : [];
       return [...copies, ...directKeys];
     });
     expect(offenders).toEqual([]);
