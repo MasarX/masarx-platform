@@ -1065,6 +1065,7 @@
       },
       "fields": {
         "id": "ID",
+        "identifier": "Identifier",
         "organization_id": "Organization ID",
         "client_id": "Client",
         "client": "Client",

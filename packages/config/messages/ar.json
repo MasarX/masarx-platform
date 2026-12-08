@@ -1033,6 +1033,7 @@
       },
       "fields": {
         "id": "المعرّف",
+        "identifier": "المعرّف",
         "organization_id": "معرّف المؤسسة",
         "client_id": "العميل",
         "client": "العميل",
