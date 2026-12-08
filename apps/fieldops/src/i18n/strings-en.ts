@@ -1045,9 +1045,12 @@ export const EN_STRINGS = {
   },
   navAccess: {
     unavailableMessage: "This module is unavailable.",
-    unavailableForAccount: "This module is unavailable for your account.",
     noAccess: "No access",
-    noAccessMessage: "Your account does not have access to this module.",
+    deniedMissingCapability: "Your role does not include this module. Ask your operator or supervisor for access.",
+    deniedNoCapabilities: "Your role has no permissions set up yet. Ask your operator or supervisor to set up your access.",
+    deniedNoRoles: "Your account has no role yet. Ask your operator or supervisor to assign you one.",
+    deniedExplicit: "Your organization's access rules block this module for your account. Ask your operator or supervisor if you need it.",
+    deniedNoPolicy: "Access to this module is not set up for your organization yet. Ask your operator or supervisor to set it up.",
   },
   a11yAudit: {
     interactiveMissingLabelMessage: "Interactive element has no accessibilityLabel and no visible text; screen readers will announce nothing.",

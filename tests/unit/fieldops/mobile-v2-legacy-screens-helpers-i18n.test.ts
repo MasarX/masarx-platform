@@ -292,7 +292,14 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
         for (const key of ["stopsRatio", "distanceKm", "durationMinutes", "durationHoursMinutes"]) {
           expect(catalog.moreDashboard).not.toHaveProperty(key);
         }
-        for (const key of ["unavailableTitle", "unavailableBadge", "noAccessTitle", "noAccessBadge"]) {
+        for (const key of [
+          "unavailableTitle",
+          "unavailableBadge",
+          "noAccessTitle",
+          "noAccessBadge",
+          "noAccessMessage",
+          "unavailableForAccount",
+        ]) {
           expect(catalog.navAccess).not.toHaveProperty(key);
         }
       }
@@ -472,7 +479,7 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
       });
       expect(formatMobileNavDisabledReason("missing_capability:tasks.complete", "ar-AE")).toEqual({
         title: "لا توجد صلاحية",
-        message: "لا يملك حسابك صلاحية الوصول إلى هذه الوحدة.",
+        message: "لا يشمل دورك هذه الوحدة. اطلب صلاحية الوصول من المشغّل أو المشرف.",
         badge: "لا توجد صلاحية",
       });
       expect(
@@ -482,7 +489,7 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
         ),
       ).toEqual({
         title: "No access",
-        message: "Your account does not have access to this module.",
+        message: "Your role does not include this module. Ask your operator or supervisor for access.",
         badge: "No access",
       });
       expect(
@@ -492,7 +499,7 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
         ),
       ).toEqual({
         title: "لا توجد صلاحية",
-        message: "لا يملك حسابك صلاحية الوصول إلى هذه الوحدة.",
+        message: "لا يشمل دورك هذه الوحدة. اطلب صلاحية الوصول من المشغّل أو المشرف.",
         badge: "لا توجد صلاحية",
       });
       expect(
@@ -504,12 +511,12 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
       });
       expect(formatMobileNavDisabledReason({ reason: "unknown" }, "ar-SA")).toEqual({
         title: "غير متاح",
-        message: "هذه الوحدة غير متاحة لحسابك.",
+        message: "هذه الوحدة غير متاحة.",
         badge: "غير متاح",
       });
       expect(formatMobileNavDisabledReason("missing_capability", "ar")).toEqual({
         title: "لا توجد صلاحية",
-        message: "لا يملك حسابك صلاحية الوصول إلى هذه الوحدة.",
+        message: "لا يشمل دورك هذه الوحدة. اطلب صلاحية الوصول من المشغّل أو المشرف.",
         badge: "لا توجد صلاحية",
       });
       // Titles and badges reuse the shell's single "Unavailable" entry.
@@ -522,6 +529,75 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
       }
     });
 
+    // access_eval_capability_v1 (supabase/migrations/202601022113_access_control_policy_core.sql)
+    // returns exactly these five denial reasons for a nav item. Each is an access
+    // matter with its own next step, in every locale and in every payload form.
+    const DENIAL_COPY = {
+      missing_capability: {
+        en: "Your role does not include this module. Ask your operator or supervisor for access.",
+        ar: "لا يشمل دورك هذه الوحدة. اطلب صلاحية الوصول من المشغّل أو المشرف.",
+      },
+      no_capabilities: {
+        en: "Your role has no permissions set up yet. Ask your operator or supervisor to set up your access.",
+        ar: "لم تُحدَّد صلاحيات لدورك بعد. اطلب من المشغّل أو المشرف إعداد صلاحياتك.",
+      },
+      no_roles: {
+        en: "Your account has no role yet. Ask your operator or supervisor to assign you one.",
+        ar: "لم يُسنَد دور إلى حسابك بعد. اطلب من المشغّل أو المشرف إسناد دور لك.",
+      },
+      explicit_deny: {
+        en: "Your organization's access rules block this module for your account. Ask your operator or supervisor if you need it.",
+        ar: "تحظر قواعد الوصول في مؤسستك هذه الوحدة على حسابك. تواصل مع المشغّل أو المشرف إذا كنت تحتاج إليها.",
+      },
+      no_policy: {
+        en: "Access to this module is not set up for your organization yet. Ask your operator or supervisor to set it up.",
+        ar: "لم يُعَدّ الوصول إلى هذه الوحدة لمؤسستك بعد. اطلب من المشغّل أو المشرف إعداده.",
+      },
+    } as const;
+    const DENIAL_LOCALES = ["en-SA", "ar", "ar-SA", "ar-AE"] as const;
+    const DENIAL_FORMS: ReadonlyArray<readonly [string, (code: string) => unknown]> = [
+      ["string", (code) => code],
+      ["{ kind }", (code) => ({ kind: code })],
+      ["{ code }", (code) => ({ code })],
+      ["{ reason }", (code) => ({ reason: code })],
+    ];
+    const denialCases = (Object.keys(DENIAL_COPY) as Array<keyof typeof DENIAL_COPY>).flatMap((code) =>
+      DENIAL_LOCALES.flatMap((locale) =>
+        DENIAL_FORMS.map(([form, build]) => ({ code, locale, form, build })),
+      ),
+    );
+
+    test.each(denialCases)(
+      "denial reason $code in $form form shows its own access message in $locale",
+      ({ code, locale, build }) => {
+        const arabic = resolveLocaleCode(locale) === "ar";
+        expect(formatMobileNavDisabledReason(build(code), locale)).toEqual({
+          title: arabic ? "لا توجد صلاحية" : "No access",
+          message: DENIAL_COPY[code][arabic ? "ar" : "en"],
+          badge: arabic ? "لا توجد صلاحية" : "No access",
+        });
+      },
+    );
+
+    test.each(DENIAL_LOCALES)("the five denial reasons show five different messages in %s", (locale) => {
+      const messages = Object.keys(DENIAL_COPY).map((code) => formatMobileNavDisabledReason(code, locale).message);
+      expect(new Set(messages).size).toBe(5);
+    });
+
+    test.each(DENIAL_LOCALES)("an unknown reason shows the same generic copy in every form in %s", (locale) => {
+      const arabic = resolveLocaleCode(locale) === "ar";
+      const generic = {
+        title: arabic ? "غير متاح" : "Unavailable",
+        message: arabic ? "هذه الوحدة غير متاحة." : "This module is unavailable.",
+        badge: arabic ? "غير متاح" : "Unavailable",
+      };
+      for (const [, build] of DENIAL_FORMS) {
+        expect(formatMobileNavDisabledReason(build("unknown_code"), locale)).toEqual(generic);
+      }
+      expect(formatMobileNavDisabledReason({ detail: "Feature disabled by policy" }, locale)).toEqual(generic);
+      expect(formatMobileNavDisabledReason({}, locale)).toEqual(generic);
+    });
+
     test.each(["en-SA", "ar", "ar-SA", "ar-AE"])(
       "never shows server reason codes, capability keys or details in %s",
       (locale) => {
@@ -529,6 +605,9 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
           "maintenance",
           "explicit_deny",
           "no_roles",
+          "no_policy",
+          "no_capabilities",
+          "missing_capability",
           "tasks.read",
           "tasks.complete",
           "finance.read",
@@ -539,6 +618,8 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
           "maintenance",
           "explicit_deny",
           "no_roles",
+          "no_policy",
+          "no_capabilities",
           "missing_capability:tasks.complete",
           { kind: "missing_capability", required_capability: "tasks.read" },
           { capability_key: "finance.read" },

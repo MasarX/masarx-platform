@@ -62,7 +62,7 @@ describe("mobile shell access helpers", () => {
     });
     expect(formatMobileNavDisabledReason("missing_capability:tasks.complete")).toEqual({
       title: "No access",
-      message: "Your account does not have access to this module.",
+      message: "Your role does not include this module. Ask your operator or supervisor for access.",
       badge: "No access",
     });
     expect(formatMobileNavDisabledReason("maintenance")).toEqual({
@@ -80,7 +80,7 @@ describe("mobile shell access helpers", () => {
       })
     ).toEqual({
       title: "No access",
-      message: "Your account does not have access to this module.",
+      message: "Your role does not include this module. Ask your operator or supervisor for access.",
       badge: "No access",
     });
 
@@ -97,7 +97,7 @@ describe("mobile shell access helpers", () => {
 
     expect(formatMobileNavDisabledReason({ reason: "unknown_code" })).toEqual({
       title: "Unavailable",
-      message: "This module is unavailable for your account.",
+      message: "This module is unavailable.",
       badge: "Unavailable",
     });
   });
