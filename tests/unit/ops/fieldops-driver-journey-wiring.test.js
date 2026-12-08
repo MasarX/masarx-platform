@@ -108,6 +108,7 @@ test('the signed-in workflow runs tenant invitations using the shared backend, b
   withHostedPlaywrightConfig({ ...env, ...invite.env, GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted' }, config => {
     expect(config.use).toMatchObject({ baseURL: env.CI_INVITE_CALLBACK_ORIGIN, trace: 'off', screenshot: 'off', video: 'off' });
     expect(config.projects.map(project => project.name)).toEqual(['console']);
+    expect(config.timeout).toBe(120_000);
     expect(config.reporter).toBe('list');
     const consoleServer = config.webServer.find(server => server.url === env.CI_INVITE_CALLBACK_ORIGIN);
     expect(consoleServer).toMatchObject({

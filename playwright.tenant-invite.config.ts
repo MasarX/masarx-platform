@@ -1,8 +1,9 @@
 import { defineConfig } from "@playwright/test";
-import testTimeouts from "./config/ci/test-runner-timeouts.json";
 import path from "node:path";
 import { readDisposableInviteCallback } from "./apps/shared/tenant-user-invite-origin";
 import { requireLoopbackTestUrl } from "./tests/e2e/utils/tenant-user-invite-mail";
+
+const testTimeouts = require("./config/ci/test-runner-timeouts.json") as typeof import("./config/ci/test-runner-timeouts.json");
 
 const callback = readDisposableInviteCallback();
 const temp = process.env.RUNNER_TEMP;

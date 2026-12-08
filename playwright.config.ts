@@ -1,11 +1,12 @@
 import { defineConfig } from "@playwright/test";
-import testTimeouts from "./config/ci/test-runner-timeouts.json";
 import { isTruthy, loadE2EEnv } from "./tests/e2e/utils/env";
 import { resolveVercelBypassHeaders } from "./tests/e2e/utils/vercel-bypass";
 import { mergeAllowedDevOrigins } from "./apps/shared/next-dev-origins";
 import securityHeaders from "./apps/shared/security-headers.js";
 // The one list of specs that only the hosted signed-in jobs can run.
 const { defaultConfigIgnore } = require("./scripts/ci-hosted/signed-in-journeys.cjs") as { defaultConfigIgnore: string[] };
+
+const testTimeouts = require("./config/ci/test-runner-timeouts.json") as typeof import("./config/ci/test-runner-timeouts.json");
 
 const { isLoopbackHostname } = securityHeaders;
 

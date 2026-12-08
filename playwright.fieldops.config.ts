@@ -1,8 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
-import testTimeouts from "./config/ci/test-runner-timeouts.json";
 import path from "node:path";
 
 import { loadEnv } from "./scripts/utils/load-env.js";
+
+const testTimeouts = require("./config/ci/test-runner-timeouts.json") as typeof import("./config/ci/test-runner-timeouts.json");
 
 loadEnv();
 

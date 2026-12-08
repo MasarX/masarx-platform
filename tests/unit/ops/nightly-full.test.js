@@ -481,7 +481,14 @@ test('hosted nightly installs WebKit before PWA, reuses FieldOps export, and ski
   expect(fs.readFileSync(path.join(root, 'console-manifest-used'), 'utf8')).toBe('readiness fixture\n');
   expect(run.stdout).toContain('[nightly] skip Console V2 visual (no visual spec files under apps/console-v2/tests/visual; #683)\n');
   const artifact = path.join(root, 'ci-reports', 'nightly-extended');
-  expect(fs.readdirSync(artifact)).toEqual(['summary.txt']);
+  expect(fs.readdirSync(artifact).sort()).toEqual([
+    'playwright-timings-console-portal.json',
+    'playwright-timings-console-v2-backend.json',
+    'playwright-timings-fieldops-mobile.json',
+    'playwright-timings-fieldops-pwa.json',
+    'playwright-timings-fieldops.json',
+    'summary.txt',
+  ]);
   const summary = fs.readFileSync(path.join(artifact, 'summary.txt'), 'utf8');
   expect(summary).toContain('green FieldOps E2E (exit code 0)\n');
   expect(summary).toContain('green FieldOps PWA (exit code 0)\n');
@@ -566,7 +573,15 @@ test('hosted nightly reports bounded, redacted output for every failed extended 
   expect(run.error).toBeUndefined();
   expect(run.status).toBe(1);
   const artifact = path.join(root, 'ci-reports', 'nightly-extended');
-  expect(fs.readdirSync(artifact).sort()).toEqual(['failure-tails.log', 'summary.txt']);
+  expect(fs.readdirSync(artifact).sort()).toEqual([
+    'failure-tails.log',
+    'playwright-timings-console-v2-backend.json',
+    'playwright-timings-console-v2-visual.json',
+    'playwright-timings-fieldops-mobile.json',
+    'playwright-timings-fieldops-pwa.json',
+    'playwright-timings-fieldops.json',
+    'summary.txt',
+  ]);
   const summary = fs.readFileSync(path.join(artifact, 'summary.txt'), 'utf8');
   const failureTails = fs.readFileSync(path.join(artifact, 'failure-tails.log'), 'utf8');
   expect(failureTails).toBe(run.stderr);
