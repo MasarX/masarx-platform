@@ -156,6 +156,36 @@ test('nightly failure reasons give each failed test its first redacted error lin
   expect(failureReasons(file)).toEqual(['report: missing or invalid test report']);
 });
 
+test('nightly failure reasons redact environment secrets before clipping or splitting lines', () => {
+  // Lowercase letters from g to z only, so no pattern rule hides the value and only the exact match can remove it.
+  const synthetic = length => Array.from(require('node:crypto').randomBytes(length), byte => String.fromCharCode(103 + byte % 20)).join('');
+  const token = synthetic(48);
+  const pem = ['-----BEGIN PRIVATE KEY-----', synthetic(64), synthetic(64), synthetic(40), '-----END PRIVATE KEY-----'].join('\n');
+  const names = ['NIGHTLY_SYNTHETIC_TOKEN', 'NIGHTLY_SYNTHETIC_PRIVATE_KEY'];
+  const saved = names.map(name => process.env[name]);
+  [process.env[names[0]], process.env[names[1]]] = [token, pem];
+  try {
+    const file = path.join(daily, 'secret.json');
+    // The token starts before and ends after the 200-character clip point; the PEM value spans several lines.
+    fs.writeFileSync(file, JSON.stringify({ suites: [{ file: 'secret.spec.ts', specs: [
+      { title: 'x'.repeat(180) + token, line: 1, tests: [{ status: 'unexpected', results: [{
+        error: { message: 'x'.repeat(180) + token + ' end' } }] }] },
+      { title: 'signs in', line: 2, tests: [{ status: 'unexpected', results: [{ error: { message: `Error: bad key\n${pem}\nat signIn` } }] }] },
+    ] }] }));
+    const output = failureReasons(file).join('\n');
+    expect(output).toContain('[REDACTED]');
+    for (const value of [token, ...pem.split('\n')]) {
+      for (let start = 0; start + 8 <= value.length; start++) expect(output).not.toContain(value.slice(start, start + 8));
+    }
+    expect(failedTests(file).join('\n')).not.toContain(token.slice(0, 8));
+  } finally {
+    names.forEach((name, index) => {
+      if (saved[index] === undefined) delete process.env[name];
+      else process.env[name] = saved[index];
+    });
+  }
+});
+
 test('nightly inventory rejects a new gate, test command and browser configuration until declared', () => {
   expect(coverageGaps(['RUN_NEW_E2E', 'test:new', 'playwright.new.config.ts'], '', []))
     .toEqual(['RUN_NEW_E2E', 'test:new', 'playwright.new.config.ts']);

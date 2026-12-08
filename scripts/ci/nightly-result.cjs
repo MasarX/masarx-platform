@@ -73,7 +73,8 @@ function readSuiteReport(file, excluded = configuredExclusions()) {
     && allowed.has((path.isAbsolute(test.file) ? path.relative(process.cwd(), test.file) : test.file).replaceAll('\\', '/'))).length;
   const pending = (report.numPendingTests || 0) + (report.numTodoTests || 0);
   const skipped = Math.max(skippedTests.length, report.skipped || 0, report.stats?.skipped || 0, pending);
-  return { failedTests: [...new Set(names.filter(name => typeof name === 'string').map(name => name.slice(0, 200)))].slice(0, 100),
+  // Redact each whole name before cutting it, so a secret that crosses the cut still matches exactly.
+  return { failedTests: [...new Set(names.filter(name => typeof name === 'string').map(name => sanitize(name).slice(0, 200)))].slice(0, 100),
     skipped, unexplained: skipped - explained };
 }
 
@@ -106,17 +107,20 @@ function failureReasons(file, secrets) {
   } catch {
     return ['report: missing or invalid test report'];
   }
+  // Redact each whole value first: a secret that crosses a line break or the clip point no longer matches exactly.
+  const clean = value => sanitize(String(value ?? '?'), secrets);
   const clip = text => text.length > reasonLimits.chars ? text.slice(0, reasonLimits.chars - 1) + '…' : text;
-  const relative = where => String(where ?? '?').replace(process.cwd() + path.sep, '');
+  const relative = where => where.replace(process.cwd() + path.sep, '');
   const lines = failures.slice(0, reasonLimits.tests).flatMap(({ where, name, message }) => [
-    clip(`failed ${relative(where)} › ${name ?? '?'}`),
-    ...String(message ?? 'no error message').split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+    clip(`failed ${relative(clean(where))} › ${clean(name)}`),
+    ...clean(message ?? 'no error message').split(/\r?\n/).map(line => line.trim()).filter(Boolean)
       .slice(0, reasonLimits.lines).map(line => clip('  ' + line)),
   ]);
   if (failures.length > reasonLimits.tests) lines.push(`… ${failures.length - reasonLimits.tests} more failed tests`);
   const kept = [];
   let bytes = 0;
-  for (const line of sanitize(lines.join('\n'), secrets).split('\n')) {
+  // A test name can hold a line break; split again so every output line gets its own prefix.
+  for (const line of lines.join('\n').split('\n')) {
     bytes += Buffer.byteLength(line) + 1;
     if (bytes > reasonLimits.bytes) break;
     kept.push(line);

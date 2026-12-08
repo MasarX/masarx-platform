@@ -141,11 +141,6 @@ const bundleReadyUrl = new URL(
 ).toString();
 const fieldopsWebDir = path.resolve(__dirname, "apps/fieldops");
 const runPwaSmoke = /^(1|true)$/i.test(process.env.FIELDOPS_PWA_SMOKE ?? "");
-// The capture-*.spec.ts files are design-parity tools, not tests: their design side loads the
-// separate FieldOps V2 prototype from a local server (port 8090) that is not part of this repo.
-// Run them on purpose with FIELDOPS_DESIGN_CAPTURE=1 and both servers up.
-const designCapture = /capture-[^/\\]*\.spec\.ts$/;
-const runDesignCapture = /^(1|true)$/i.test(process.env.FIELDOPS_DESIGN_CAPTURE ?? "");
 const exportedWebDir = process.env.FIELDOPS_WEB_EXPORT_DIR?.trim();
 const proxyServer = process.env.FIELDOPS_E2E_PROXY_SERVER?.trim();
 
@@ -187,11 +182,9 @@ export default hostedShipmentJourney ? hostedShipmentJourneyConfig() : hostedJou
   projects: runPwaSmoke ? [
     { name: "fieldops-android-web", testMatch: /pwa\.spec\.ts/, use: { ...devices["Pixel 7"] } },
     { name: "fieldops-iphone-web", testMatch: /pwa\.spec\.ts/, use: { ...devices["iPhone 13"] } },
-  ] : runDesignCapture ? [
-    { name: "design-capture", testMatch: designCapture, use: { browserName: "chromium" } },
   ] : [{
     name: "fieldops",
-    testIgnore: [/pwa\.spec\.ts/, designCapture],
+    testIgnore: /pwa\.spec\.ts/,
     grepInvert: /@disposable-backend/,
     use: { browserName: "chromium" },
   }],

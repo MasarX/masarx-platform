@@ -289,7 +289,7 @@ describe('FieldOps app-local Expo config-plugin peer resolution', () => {
     expect(source).toContain('url: `${resolvedBaseUrl}/`');
     expect(source).toContain('devices["Pixel 7"]');
     expect(source).toContain('devices["iPhone 13"]');
-    expect(source).toContain('testIgnore: [/pwa\\.spec\\.ts/, designCapture]');
+    expect(source).toContain('testIgnore: /pwa\\.spec\\.ts/');
   });
 
   test.each(['', 'http://proxy.example.test:3129'])('FieldOps browser config uses only an explicit proxy (%s)', (server) => {
@@ -318,29 +318,6 @@ describe('FieldOps app-local Expo config-plugin peer resolution', () => {
     }
   });
 
-  test('FieldOps design capture tools run only in their opt-in project', () => {
-    const keys = ['FIELDOPS_PWA_SMOKE', 'FIELDOPS_DESIGN_CAPTURE'];
-    const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
-    try {
-      process.env.FIELDOPS_PWA_SMOKE = '0';
-      process.env.FIELDOPS_DESIGN_CAPTURE = '1';
-      jest.doMock('@playwright/test', () => ({ defineConfig: (config) => config, devices: {} }));
-      jest.doMock('node:path', () => ({ ...path, __esModule: true, default: path }));
-      let config;
-      jest.isolateModules(() => { config = require('../../../playwright.fieldops.config.ts').default; });
-      expect(config.projects.map((project) => project.name)).toEqual(['design-capture']);
-      expect(config.projects[0].testMatch.test('tests/fieldops-e2e/capture-design-anchors.spec.ts')).toBe(true);
-      expect(config.projects[0].testMatch.test('tests/fieldops-e2e/fieldops-driver-smoke.spec.ts')).toBe(false);
-    } finally {
-      jest.dontMock('@playwright/test');
-      jest.dontMock('node:path');
-      for (const key of keys) {
-        if (previous[key] === undefined) delete process.env[key];
-        else process.env[key] = previous[key];
-      }
-    }
-  });
-
   test('FieldOps browser config serves FIELDOPS_WEB_EXPORT_DIR statically for standard FieldOps E2E too', () => {
     const keys = ['FIELDOPS_PWA_SMOKE', 'FIELDOPS_WEB_EXPORT_DIR', 'FIELDOPS_BASE_URL'];
     const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
@@ -354,11 +331,6 @@ describe('FieldOps app-local Expo config-plugin peer resolution', () => {
       let config;
       jest.isolateModules(() => { config = require('../../../playwright.fieldops.config.ts').default; });
       expect(config.projects.map((project) => project.name)).toEqual(['fieldops']);
-      const [ignorePwa, ignoreCapture] = config.projects[0].testIgnore;
-      expect(ignorePwa.test('tests/fieldops-e2e/pwa.spec.ts')).toBe(true);
-      expect(['capture-design-anchors', 'capture-design-vs-impl', 'capture-screen-geometry']
-        .every((name) => ignoreCapture.test(`tests/fieldops-e2e/${name}.spec.ts`))).toBe(true);
-      expect(ignoreCapture.test('tests/fieldops-e2e/mobile-v2-gallery-flows.spec.ts')).toBe(false);
       expect(config.webServer.command).toContain('scripts/frontend/serve-landing.js --skip-build');
       expect(config.webServer.command).toContain(JSON.stringify(exportDir));
       expect(config.webServer.env.LANDING_HOST).toBe('127.0.0.1');
