@@ -408,16 +408,16 @@ function runExecutorPlan({
       if (args[0] === '--version') {
         writeFileSync(env.FIXTURE_VERSION, 'checked');
         console.log('psql (PostgreSQL) %s.1', env.FIXTURE_PSQL_MAJOR);
-        process.exit(0);
-      }
-      readFileSync(0);
-      writeFileSync(env.FIXTURE_PROBE, JSON.stringify(args));
-      const planPath = args.find(arg => arg.startsWith('planner_fix='))?.slice('planner_fix='.length);
-      const rejectedSql = readFileSync(planPath, 'utf8') === ${JSON.stringify(malformedPlannerSql)};
-      console.log(env.FIXTURE_STATE);
-      if (rejectedSql || env.FIXTURE_STATUS !== '0') {
-        console.error('psql fixture failure: %s %s', env.PGPASSWORD, env.FIXTURE_CONNECTION);
-        process.exitCode = rejectedSql && args.includes('ON_ERROR_STOP=1') ? 3 : Number(env.FIXTURE_STATUS);
+      } else {
+        readFileSync(0);
+        writeFileSync(env.FIXTURE_PROBE, JSON.stringify(args));
+        const planPath = args.find(arg => arg.startsWith('planner_fix='))?.slice('planner_fix='.length);
+        const rejectedSql = readFileSync(planPath, 'utf8') === ${JSON.stringify(malformedPlannerSql)};
+        console.log(env.FIXTURE_STATE);
+        if (rejectedSql || env.FIXTURE_STATUS !== '0') {
+          console.error('psql fixture failure: %s %s', env.PGPASSWORD, env.FIXTURE_CONNECTION);
+          process.exitCode = rejectedSql && args.includes('ON_ERROR_STOP=1') ? 3 : Number(env.FIXTURE_STATUS);
+        }
       }
     `, { mode: 0o755 });
 
