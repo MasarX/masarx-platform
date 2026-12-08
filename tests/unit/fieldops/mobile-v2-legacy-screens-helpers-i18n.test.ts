@@ -304,11 +304,14 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
         }
       }
 
-      // No key this change adds repeats a value (placeholder names ignored) held
-      // elsewhere in the catalog. Plural forms of one count share a family;
-      // findingItem is an ordinal list entry, not supervisorQueue's "item. status" sentence join.
-      const allowed = new Set(["a11yDiagnostics.findingItem"]);
-      const normalize = (text: string) => text.replace(/\{\w+\}/g, "{}").trim().toLowerCase();
+      // No key this change adds repeats a value held elsewhere in the catalog.
+      // Plural forms of one count share a family. A template with words is
+      // compared with placeholder names ignored. A pure
+      // format join such as "{amount} {currency}" or "{index}. {title}" carries its
+      // meaning in the placeholder names, so it is compared with them.
+      const hasWords = (text: string) => /\p{L}/u.test(text.replace(/\{\w+\}/g, ""));
+      const normalize = (text: string) =>
+        (hasWords(text) ? text.replace(/\{\w+\}/g, "{}") : text).trim().toLowerCase();
       const addedPrefixes = sections.filter((section) => section !== "location").map((section) => `${section}.`);
       const addedLocationKeys = new Set([
         "location.heartbeatLiveA11y",
@@ -326,7 +329,7 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
       for (const catalog of [EN_STRINGS, AR_STRINGS]) {
         const leaves = flattenCatalog(catalog);
         for (const [path, value] of leaves) {
-          if (!isAdded(path) || allowed.has(path)) continue;
+          if (!isAdded(path)) continue;
           const duplicates = leaves
             .filter(([other, otherValue]) => other !== path && normalize(otherValue) === normalize(value))
             .map(([other]) => other)
@@ -764,19 +767,29 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
       });
       expect(resolveMobileShellMountDecision({ v2_enabled: true, scope_type: "tenant" }, "ar-SA")).toEqual({
         kind: "v2",
-        badge: "الإصدار الثاني نشط",
-        title: "تشغيل التطبيق بالإصدار الثاني نشط",
-        message: "بيئة تشغيل التطبيق بالإصدار الثاني مفعّلة لهذه الجلسة.",
+        badge: "النسخة المحدّثة نشطة",
+        title: "النسخة المحدّثة من التطبيق نشطة",
+        message: "بيئة تشغيل النسخة المحدّثة مفعّلة لهذه الجلسة.",
         scopeSummary: "tenant",
       });
+      // The blocked message reuses the runtime blocker's entry instead of a copy.
       expect(resolveMobileShellMountDecision(null, "ar-AE")).toEqual({
         kind: "blocked",
-        badge: "الإصدار الثاني مطلوب",
-        title: "يلزم تفعيل الإصدار الثاني",
-        message:
-          "تعذّر تأكيد تفعيل الإصدار الثاني لهذا الحساب. تحقّق من اتصال الجهاز أو اطلب من المشغّل تفعيله لهذه المؤسسة، ثم أعد المحاولة.",
+        badge: "النسخة المحدّثة مطلوبة",
+        title: "يلزم تفعيل النسخة المحدّثة",
+        message: AR_STRINGS.runtimeBlocker.mobileV2UnavailableMessage,
         scopeSummary: "unresolved",
       });
+      expect(resolveMobileShellMountDecision(null, "en-SA")).toEqual({
+        kind: "blocked",
+        badge: "V2 required",
+        title: "Mobile V2 required",
+        message:
+          "Mobile V2 could not be confirmed for this account. Check the device connection or ask an operator to enable this tenant, then retry.",
+        scopeSummary: "unresolved",
+      });
+      expect(EN_STRINGS.shellCutover).not.toHaveProperty("blockedMessage");
+      expect(AR_STRINGS.shellCutover).not.toHaveProperty("blockedMessage");
     });
   });
 

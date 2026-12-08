@@ -81,7 +81,8 @@ export function resolveMobileShellMountDecision(
   locale?: string,
 ): MobileShellMountDecision {
   const scopeSummary = normalizeScopeSummary(policy);
-  const copy = getFieldOpsStrings(resolveLocaleCode(locale)).shellCutover;
+  const strings = getFieldOpsStrings(resolveLocaleCode(locale));
+  const copy = strings.shellCutover;
   if (policy?.v2_enabled === true) {
     return Object.freeze({
       kind: "v2",
@@ -96,7 +97,8 @@ export function resolveMobileShellMountDecision(
     kind: "blocked",
     badge: copy.blockedBadge,
     title: copy.blockedTitle,
-    message: copy.blockedMessage,
+    // The runtime blocker owns this message; one entry for both surfaces.
+    message: strings.runtimeBlocker.mobileV2UnavailableMessage,
     scopeSummary,
   });
 }

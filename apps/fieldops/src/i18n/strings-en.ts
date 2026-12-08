@@ -1201,7 +1201,6 @@ export const EN_STRINGS = {
     activeMessage: "The Mobile V2 runtime is enabled for this session.",
     blockedBadge: "V2 required",
     blockedTitle: "Mobile V2 required",
-    blockedMessage: "Mobile V2 could not be confirmed for this account. Check the device connection or ask an operator to enable this tenant, then retry.",
   },
   reattemptSlots: {
     inOneHour: "In 1 hour",
