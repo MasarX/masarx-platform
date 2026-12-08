@@ -1,0 +1,30 @@
+{
+  "quotaBytes": 500000000,
+  "warnRatio": 0.7,
+  "failRatio": 0.9,
+  "growthSince": "2026-11-12",
+  "disk": {
+    "mountpoints": [
+      "/data",
+      "/"
+    ],
+    "warnRatio": 0.8,
+    "failRatio": 0.9,
+    "readOnlyRatio": 0.95
+  },
+  "report": {
+    "statementSeconds": 300
+  },
+  "purge": {
+    "previewStatementSeconds": 600,
+    "windowHours": 24,
+    "batchRows": 20000,
+    "maxBatches": 600,
+    "reserveBytes": 200000000,
+    "batchStatementSeconds": 240,
+    "vacuumStatementSeconds": 600,
+    "vacuumFullBytesPerSecond": 2000000,
+    "vacuumFullMinSeconds": 30,
+    "vacuumFullMaxSeconds": 180
+  }
+}
