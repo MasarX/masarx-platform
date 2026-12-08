@@ -1047,15 +1047,10 @@ export const AR_STRINGS: FieldOpsStrings = {
     counter_cod: "محصلات الدفع عند التسليم",
   },
   navAccess: {
-    unavailableTitle: "غير متاح",
-    unavailableBadge: "غير متاح",
     unavailableMessage: "هذه الوحدة غير متاحة.",
-    unavailableWithReason: "هذه الوحدة غير متاحة: {reason}",
     unavailableForAccount: "هذه الوحدة غير متاحة لحسابك.",
-    noAccessTitle: "لا توجد صلاحية",
-    noAccessBadge: "لا توجد صلاحية",
+    noAccess: "لا توجد صلاحية",
     noAccessMessage: "لا يملك حسابك صلاحية الوصول إلى هذه الوحدة.",
-    noAccessMissingCapability: "لا يملك حسابك صلاحية الوصول إلى هذه الوحدة. الصلاحية المفقودة: {capability}.",
   },
   a11yAudit: {
     interactiveMissingLabelMessage: "عنصر تفاعلي بدون تسمية لإمكانية الوصول وبدون نص ظاهر؛ لن تعلن قارئات الشاشة عن أي شيء.",
@@ -1087,11 +1082,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     refreshLabel: "تحديث الفحص",
   },
   moreDashboard: {
-    stopsRatio: "{completed}/{total}",
     codWithCurrency: "{amount} {currency}",
-    distanceKm: "{distance} كم",
-    durationMinutes: "{minutes} د",
-    durationHoursMinutes: "{hours} س {minutes} د",
   },
   driverSignupDefaults: {
     defaultRoleLabel: "سائق التوصيل للميل الأخير",
@@ -1104,9 +1095,6 @@ export const AR_STRINGS: FieldOpsStrings = {
     blockedBadge: "الإصدار الثاني مطلوب",
     blockedTitle: "يلزم تفعيل الإصدار الثاني",
     blockedMessage: "تعذّر تأكيد تفعيل الإصدار الثاني لهذا الحساب. تحقّق من اتصال الجهاز أو اطلب من المشغّل تفعيله لهذه المؤسسة، ثم أعد المحاولة.",
-  },
-  shellPolicy: {
-    defaultAddressFieldLabel: "العنوان",
   },
   reattemptSlots: {
     inOneHour: "خلال ساعة واحدة",

@@ -8469,11 +8469,13 @@ function MobileV2NativeShellBody(props: {
   const storage = React.useMemo(() => createFieldOpsStorage(), []);
   const [storedDeviceId, setStoredDeviceId] = React.useState<string | null>(null);
   const deviceId = resolveMobileV2NativeShellDeviceId(props.deviceId, storedDeviceId);
+  const { locale: displayLocale } = useMobileV2Theme();
   useMobileBackgroundLocationTracking({
     client: rpcCtx.supabase,
     policyContext: rpcCtx.policyContext,
     deviceId,
     enabled: Platform.OS !== "web" && deviceId !== null,
+    locale: displayLocale,
   });
   const [deviceRegistrationFailed, setDeviceRegistrationFailed] = React.useState(false);
   const deviceRegistrationAttemptedRef = React.useRef(false);

@@ -11,7 +11,7 @@ import { createFieldOpsText } from "../mobile-v2-text";
 import {
   formatFieldOpsTemplate,
   getFieldOpsStrings,
-  resolveDirectionForLocale,
+  resolveFieldOpsTextDirection,
   resolveLocaleCode,
   type FieldOpsStrings,
 } from "../i18n";
@@ -71,20 +71,22 @@ export type MoreDashboardProps = {
   testID?: string;
 };
 
-type MoreDashboardCopy = FieldOpsStrings["moreDashboard"];
+// Shared catalog formats: a done/expected ratio, distance and duration reuse the
+// `pickupsScreen` and `trips` entries instead of duplicating them here.
+type MoreDashboardCopy = Pick<FieldOpsStrings, "moreDashboard" | "pickupsScreen" | "trips">;
 
 function formatStopsValue(
   stats: MoreDashboardStats,
-  displayLocale: string,
+  displayLocale: string | undefined,
   copy: MoreDashboardCopy,
 ): string {
   const completed = Math.max(0, Math.floor(stats.stopsCompletedToday));
   const total = Math.max(0, Math.floor(stats.stopsTotalToday));
   return formatFieldOpsTemplate(
-    copy.stopsRatio,
+    copy.pickupsScreen.pickedRatio,
     {
-      completed: formatMobileV2Number(completed, displayLocale),
-      total: formatMobileV2Number(total, displayLocale),
+      picked: formatMobileV2Number(completed, displayLocale),
+      expected: formatMobileV2Number(total, displayLocale),
     },
     displayLocale,
   );
@@ -92,7 +94,7 @@ function formatStopsValue(
 
 function formatCodValue(
   stats: MoreDashboardStats,
-  displayLocale: string,
+  displayLocale: string | undefined,
   copy: MoreDashboardCopy,
 ): string {
   if (stats.codCollectedToday === null || stats.codCollectedToday === undefined) {
@@ -104,13 +106,13 @@ function formatCodValue(
   });
   const currency = stats.currency ?? "";
   return currency
-    ? formatFieldOpsTemplate(copy.codWithCurrency, { amount, currency }, displayLocale)
+    ? formatFieldOpsTemplate(copy.moreDashboard.codWithCurrency, { amount, currency }, displayLocale)
     : amount;
 }
 
 function formatDistanceValue(
   stats: MoreDashboardStats,
-  displayLocale: string,
+  displayLocale: string | undefined,
   copy: MoreDashboardCopy,
 ): string {
   if (stats.distanceKmToday === null || stats.distanceKmToday === undefined) {
@@ -120,12 +122,12 @@ function formatDistanceValue(
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
   });
-  return formatFieldOpsTemplate(copy.distanceKm, { distance }, displayLocale);
+  return formatFieldOpsTemplate(copy.trips.distanceKm, { distance }, displayLocale);
 }
 
 function formatShiftValue(
   stats: MoreDashboardStats,
-  displayLocale: string,
+  displayLocale: string | undefined,
   copy: MoreDashboardCopy,
 ): string {
   if (stats.activeShiftMinutes === null || stats.activeShiftMinutes === undefined) {
@@ -136,16 +138,16 @@ function formatShiftValue(
   const remainder = mins % 60;
   const minutes = formatMobileV2Number(remainder, displayLocale);
   if (hours === 0) {
-    return formatFieldOpsTemplate(copy.durationMinutes, { minutes }, displayLocale);
+    return formatFieldOpsTemplate(copy.trips.etaMinutes, { minutes }, displayLocale);
   }
   return formatFieldOpsTemplate(
-    copy.durationHoursMinutes,
+    copy.trips.etaDuration,
     { hours: formatMobileV2Number(hours, displayLocale), minutes },
     displayLocale,
   );
 }
 
-function formatOutboxValue(stats: MoreDashboardStats, displayLocale: string): string {
+function formatOutboxValue(stats: MoreDashboardStats, displayLocale: string | undefined): string {
   return formatMobileV2Number(Math.max(0, Math.floor(stats.outboxPending)), displayLocale);
 }
 
@@ -173,13 +175,12 @@ export function MoreDashboardScreen(props: MoreDashboardProps): React.JSX.Elemen
   } = props;
 
   const themeCtx = useOptionalMobileV2Theme();
-  const displayLocale = locale ?? themeCtx?.locale ?? "en";
-  const resolvedLocale = resolveLocaleCode(displayLocale);
-  const catalog = getFieldOpsStrings(resolvedLocale);
-  const dashboardCopy = catalog.moreDashboard;
-  const writingDirection = resolveDirectionForLocale(resolvedLocale);
-  const textAlign = writingDirection === "rtl" ? ("right" as const) : ("left" as const);
-  const dirTextStyle = { writingDirection, textAlign };
+  const displayLocale = locale ?? themeCtx?.locale;
+  const catalog = getFieldOpsStrings(resolveLocaleCode(displayLocale));
+  // An unknown locale sets no direction, so each run's own script decides.
+  const textDirection = resolveFieldOpsTextDirection(displayLocale);
+  const dirTextStyle = textDirection.aligned;
+  const dirStyle = textDirection.direction;
 
   const shiftLabel = strings.shift_controls;
   const shiftButtonLabel = shiftActive ? catalog.more.endShift : catalog.more.startShift;
@@ -296,25 +297,25 @@ export function MoreDashboardScreen(props: MoreDashboardProps): React.JSX.Elemen
           <View style={styles.statCell} testID="more-dashboard-stat-stops">
             <Text style={[styles.statLabel, dirTextStyle]}>{strings.stat_stops_today}</Text>
             <Text style={[styles.statValue, dirTextStyle]}>
-              {formatStopsValue(stats, displayLocale, dashboardCopy)}
+              {formatStopsValue(stats, displayLocale, catalog)}
             </Text>
           </View>
           <View style={styles.statCell} testID="more-dashboard-stat-cod">
             <Text style={[styles.statLabel, dirTextStyle]}>{strings.stat_cod_today}</Text>
             <Text style={[styles.statValue, dirTextStyle]}>
-              {formatCodValue(stats, displayLocale, dashboardCopy)}
+              {formatCodValue(stats, displayLocale, catalog)}
             </Text>
           </View>
           <View style={styles.statCell} testID="more-dashboard-stat-distance">
             <Text style={[styles.statLabel, dirTextStyle]}>{strings.stat_distance_today}</Text>
             <Text style={[styles.statValue, dirTextStyle]}>
-              {formatDistanceValue(stats, displayLocale, dashboardCopy)}
+              {formatDistanceValue(stats, displayLocale, catalog)}
             </Text>
           </View>
           <View style={styles.statCell} testID="more-dashboard-stat-shift">
             <Text style={[styles.statLabel, dirTextStyle]}>{strings.stat_shift_duration}</Text>
             <Text style={[styles.statValue, dirTextStyle]}>
-              {formatShiftValue(stats, displayLocale, dashboardCopy)}
+              {formatShiftValue(stats, displayLocale, catalog)}
             </Text>
           </View>
         </View>
@@ -322,14 +323,14 @@ export function MoreDashboardScreen(props: MoreDashboardProps): React.JSX.Elemen
 
       <View style={styles.card} testID="more-dashboard-secondary-card">
         <View style={styles.inlineRow} testID="more-dashboard-outbox">
-          <Text style={[styles.inlineLabel, { writingDirection }]}>{strings.stat_outbox_pending}</Text>
-          <Text style={[styles.inlineValue, { writingDirection }]}>
+          <Text style={[styles.inlineLabel, dirStyle]}>{strings.stat_outbox_pending}</Text>
+          <Text style={[styles.inlineValue, dirStyle]}>
             {formatOutboxValue(stats, displayLocale)}
           </Text>
         </View>
         <View style={styles.inlineRow} testID="more-dashboard-last-sync">
-          <Text style={[styles.inlineLabel, { writingDirection }]}>{strings.stat_last_sync}</Text>
-          <Text style={[styles.inlineValue, { writingDirection }]}>{formatLastSyncValue(stats)}</Text>
+          <Text style={[styles.inlineLabel, dirStyle]}>{strings.stat_last_sync}</Text>
+          <Text style={[styles.inlineValue, dirStyle]}>{formatLastSyncValue(stats)}</Text>
         </View>
       </View>
 
@@ -339,11 +340,11 @@ export function MoreDashboardScreen(props: MoreDashboardProps): React.JSX.Elemen
         </Text>
         <View style={styles.identityChipRow}>
           <View style={styles.chip} testID="more-dashboard-role-chip">
-            <Text style={[styles.chipLabel, { writingDirection }]}>{roleLabel}</Text>
+            <Text style={[styles.chipLabel, dirStyle]}>{roleLabel}</Text>
           </View>
           {tenantLabel ? (
             <View style={styles.chip} testID="more-dashboard-tenant-chip">
-              <Text style={[styles.chipLabel, { writingDirection }]}>{tenantLabel}</Text>
+              <Text style={[styles.chipLabel, dirStyle]}>{tenantLabel}</Text>
             </View>
           ) : null}
         </View>
@@ -373,7 +374,7 @@ export function MoreDashboardScreen(props: MoreDashboardProps): React.JSX.Elemen
           accessibilityLabel={strings.account}
           onPress={onOpenSettings}
         >
-          <Text style={[styles.buttonSecondaryLabel, { writingDirection }]}>{strings.account}</Text>
+          <Text style={[styles.buttonSecondaryLabel, dirStyle]}>{strings.account}</Text>
         </Pressable>
       </View>
 

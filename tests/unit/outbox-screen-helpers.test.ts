@@ -4,20 +4,18 @@ import * as fs from "fs";
 import * as path from "path";
 
 import { AR_STRINGS, EN_STRINGS } from "../../apps/fieldops/src/i18n";
-import {
-  OUTBOX_EMPTY_STATE_DESCRIPTION,
-  OUTBOX_EMPTY_STATE_TITLE,
-  hasDeadEntries,
-} from "../../apps/fieldops/src/screens/outbox-screen-helpers";
+import { hasDeadEntries } from "../../apps/fieldops/src/screens/outbox-screen-helpers";
 
 describe("OutboxScreen — branded empty-state copy", () => {
   test("title and description are short, branded, and human-readable", () => {
-    expect(OUTBOX_EMPTY_STATE_TITLE).toBe("All caught up");
-    expect(OUTBOX_EMPTY_STATE_DESCRIPTION).toBe(
+    expect(EN_STRINGS.outbox.emptyTitle).toBe("All caught up");
+    expect(EN_STRINGS.outbox.emptyDescription).toBe(
       "Actions you take offline appear here until synced."
     );
-    expect(OUTBOX_EMPTY_STATE_TITLE.length).toBeLessThanOrEqual(40);
-    expect(OUTBOX_EMPTY_STATE_DESCRIPTION.length).toBeLessThanOrEqual(120);
+    for (const copy of [EN_STRINGS.outbox, AR_STRINGS.outbox]) {
+      expect(copy.emptyTitle.length).toBeLessThanOrEqual(40);
+      expect(copy.emptyDescription.length).toBeLessThanOrEqual(120);
+    }
   });
 
   test("OutboxScreen.tsx wires the branded copy through <EmptyState />", () => {
@@ -26,8 +24,10 @@ describe("OutboxScreen — branded empty-state copy", () => {
       "utf8"
     );
     expect(screenSrc).toMatch(/<EmptyState\b/);
-    expect(screenSrc).toContain("OUTBOX_EMPTY_STATE_TITLE");
-    expect(screenSrc).toContain("OUTBOX_EMPTY_STATE_DESCRIPTION");
+    // One source in every language: the catalog, never separate English constants.
+    expect(screenSrc).toContain("title={copy.emptyTitle}");
+    expect(screenSrc).toContain("description={copy.emptyDescription}");
+    expect(screenSrc).not.toContain("OUTBOX_EMPTY_STATE_");
     expect(screenSrc).toContain('testID="mobile-outbox-empty-state"');
     // Regression guard: the prior plain `<Text>{i18nStrings.outbox.empty}</Text>`
     // empty fallback must be gone.

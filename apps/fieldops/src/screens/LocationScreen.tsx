@@ -2,16 +2,9 @@ import * as React from "react";
 import { Alert, Pressable, StyleSheet, Text as NativeText, View, type PressableProps } from "react-native";
 import * as Location from "expo-location";
 
-import {
-  AR_STRINGS,
-  formatFieldOpsTemplate,
-  resolveDirectionForLocale,
-  resolveLocaleCode,
-  type FieldOpsStrings,
-} from "../i18n";
+import { formatFieldOpsTemplate, resolveFieldOpsTextDirection, type FieldOpsStrings } from "../i18n";
 import { formatMobileV2Number } from "../mobile-v2-ops-helpers";
 import { createFieldOpsText } from "../mobile-v2-text";
-import { useOptionalMobileV2Theme } from "../mobile-v2-theme-context";
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
 
@@ -47,7 +40,8 @@ type LocationScreenProps = {
   onCapture: () => Promise<number | null | undefined>;
   captureButton: Pick<PressableProps, "accessibilityRole" | "accessibilityState" | "accessibilityHint">;
   capturing: boolean;
-  locale?: string;
+  /** Display locale for digits and direction; the caller passes the same locale it picked `strings` with. */
+  locale: string;
 };
 
 export function LocationScreen({
@@ -61,15 +55,11 @@ export function LocationScreen({
   onCapture,
   captureButton,
   capturing,
-  locale,
+  locale: displayLocale,
 }: LocationScreenProps) {
   const localStyles = useThemedStyles(createLocationStyles);
-  const themeCtx = useOptionalMobileV2Theme();
-  const displayLocale = locale ?? themeCtx?.locale ?? (strings === AR_STRINGS ? "ar" : "en");
-  const resolvedLocale = resolveLocaleCode(displayLocale);
-  const writingDirection = resolveDirectionForLocale(resolvedLocale);
-  const textAlign = writingDirection === "rtl" ? ("right" as const) : ("left" as const);
-  const dirTextStyle = { writingDirection, textAlign };
+  const textDirection = resolveFieldOpsTextDirection(displayLocale);
+  const dirTextStyle = textDirection.aligned;
   const [latestPing, setLatestPing] = React.useState<{ timestamp: number } | null>(null);
   const [heartbeatNow, setHeartbeatNow] = React.useState(Date.now);
   const heartbeatLive = latestPing != null && heartbeatNow - latestPing.timestamp <= HEARTBEAT_LIVE_WINDOW_MS;
@@ -121,7 +111,7 @@ export function LocationScreen({
       {showBackgroundUpgradeCta ? (
         <Pressable testID="mobile-location-upgrade-background" style={localStyles.captureButton}
           accessibilityRole="button" onPress={() => { void handleUpgradeBackgroundPermission(); }}>
-          <Text style={[localStyles.captureButtonText, { writingDirection }]}>{strings.location.allowBackground}</Text>
+          <Text style={[localStyles.captureButtonText, textDirection.direction]}>{strings.location.allowBackground}</Text>
         </Pressable>
       ) : null}
       <Pressable
@@ -138,7 +128,7 @@ export function LocationScreen({
           setHeartbeatNow(Date.now());
         }}
       >
-        <Text style={[localStyles.captureButtonText, { writingDirection }]}>
+        <Text style={[localStyles.captureButtonText, textDirection.direction]}>
           {capturing ? strings.auth.working : strings.location.captureLocation}
         </Text>
       </Pressable>

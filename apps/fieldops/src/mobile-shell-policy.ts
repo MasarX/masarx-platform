@@ -204,9 +204,9 @@ export const DEFAULT_MOBILE_COMMUNICATION_POLICY: MobileCommunicationPolicy = {
 };
 
 export function getDefaultMobileAddressPolicy(locale?: string): MobileAddressPolicy {
-  const copy = getFieldOpsStrings(resolveLocaleCode(locale)).shellPolicy;
+  const copy = getFieldOpsStrings(resolveLocaleCode(locale)).detail;
   return {
-    fields: [{ key: "address", label: copy.defaultAddressFieldLabel, required: true }],
+    fields: [{ key: "address", label: copy.address, required: true }],
     showCoordinates: true,
     showAccuracy: true,
   };

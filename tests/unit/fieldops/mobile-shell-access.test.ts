@@ -67,7 +67,7 @@ describe("mobile shell access helpers", () => {
     });
     expect(formatMobileNavDisabledReason("maintenance")).toEqual({
       title: "Unavailable",
-      message: "This module is unavailable: maintenance",
+      message: "This module is unavailable.",
       badge: "Unavailable",
     });
   });
@@ -80,7 +80,7 @@ describe("mobile shell access helpers", () => {
       })
     ).toEqual({
       title: "No access",
-      message: "Your account does not have access to this module. Missing capability: tasks.read.",
+      message: "Your account does not have access to this module.",
       badge: "No access",
     });
 
@@ -91,7 +91,7 @@ describe("mobile shell access helpers", () => {
       })
     ).toEqual({
       title: "Unavailable",
-      message: "This module is unavailable: Feature disabled by policy",
+      message: "This module is unavailable.",
       badge: "Unavailable",
     });
 

@@ -1044,15 +1044,10 @@ export const EN_STRINGS = {
     counter_cod: "COD collected",
   },
   navAccess: {
-    unavailableTitle: "Unavailable",
-    unavailableBadge: "Unavailable",
     unavailableMessage: "This module is unavailable.",
-    unavailableWithReason: "This module is unavailable: {reason}",
     unavailableForAccount: "This module is unavailable for your account.",
-    noAccessTitle: "No access",
-    noAccessBadge: "No access",
+    noAccess: "No access",
     noAccessMessage: "Your account does not have access to this module.",
-    noAccessMissingCapability: "Your account does not have access to this module. Missing capability: {capability}.",
   },
   a11yAudit: {
     interactiveMissingLabelMessage: "Interactive element has no accessibilityLabel and no visible text; screen readers will announce nothing.",
@@ -1084,11 +1079,7 @@ export const EN_STRINGS = {
     refreshLabel: "Refresh audit",
   },
   moreDashboard: {
-    stopsRatio: "{completed}/{total}",
     codWithCurrency: "{amount} {currency}",
-    distanceKm: "{distance} km",
-    durationMinutes: "{minutes}m",
-    durationHoursMinutes: "{hours}h {minutes}m",
   },
   driverSignupDefaults: {
     defaultRoleLabel: "Last-mile driver",
@@ -1101,9 +1092,6 @@ export const EN_STRINGS = {
     blockedBadge: "V2 required",
     blockedTitle: "Mobile V2 required",
     blockedMessage: "Mobile V2 could not be confirmed for this account. Check the device connection or ask an operator to enable this tenant, then retry.",
-  },
-  shellPolicy: {
-    defaultAddressFieldLabel: "Address",
   },
   reattemptSlots: {
     inOneHour: "In 1 hour",

@@ -1,9 +1,4 @@
-import {
-  formatFieldOpsTemplate,
-  getFieldOpsStrings,
-  resolveLocaleCode,
-  type FieldOpsStrings,
-} from "./i18n";
+import { getFieldOpsStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 
 type MobileNavItemLike = {
   label?: unknown;
@@ -94,6 +89,11 @@ export function formatAccessScopeLabel(
   return typeLabel + ": " + (isUuid ? scopeId.slice(0, 8) : scopeId);
 }
 
+/**
+ * Driver-facing copy for a nav item the server disabled. Server reason codes,
+ * capability keys and free-text details are never shown (DESIGN.md: no raw
+ * ids or keys on screen); each case maps to localized catalog copy.
+ */
 export function formatMobileNavDisabledReason(
   reason: unknown,
   locale?: string
@@ -102,14 +102,15 @@ export function formatMobileNavDisabledReason(
   message: string;
   badge: string;
 } {
-  const displayLocale = locale ?? "en";
-  const copy = getFieldOpsStrings(resolveLocaleCode(displayLocale)).navAccess;
+  const strings = getFieldOpsStrings(resolveLocaleCode(locale));
+  const copy = strings.navAccess;
+  const unavailable = strings.shell.unavailable;
 
   if (reason == null) {
     return {
-      title: copy.unavailableTitle,
+      title: unavailable,
       message: copy.unavailableMessage,
-      badge: copy.unavailableBadge,
+      badge: unavailable,
     };
   }
 
@@ -117,15 +118,15 @@ export function formatMobileNavDisabledReason(
     const normalized = reason.trim().toLowerCase();
     if (normalized.includes("missing_capability")) {
       return {
-        title: copy.noAccessTitle,
+        title: copy.noAccess,
         message: copy.noAccessMessage,
-        badge: copy.noAccessBadge,
+        badge: copy.noAccess,
       };
     }
     return {
-      title: copy.unavailableTitle,
-      message: formatFieldOpsTemplate(copy.unavailableWithReason, { reason }, displayLocale),
-      badge: copy.unavailableBadge,
+      title: unavailable,
+      message: copy.unavailableMessage,
+      badge: unavailable,
     };
   }
 
@@ -140,11 +141,9 @@ export function formatMobileNavDisabledReason(
 
   if (kind.includes("missing_capability") || capability) {
     return {
-      title: copy.noAccessTitle,
-      message: capability
-        ? formatFieldOpsTemplate(copy.noAccessMissingCapability, { capability }, displayLocale)
-        : copy.noAccessMessage,
-      badge: copy.noAccessBadge,
+      title: copy.noAccess,
+      message: copy.noAccessMessage,
+      badge: copy.noAccess,
     };
   }
 
@@ -156,15 +155,15 @@ export function formatMobileNavDisabledReason(
 
   if (details) {
     return {
-      title: copy.unavailableTitle,
-      message: formatFieldOpsTemplate(copy.unavailableWithReason, { reason: details }, displayLocale),
-      badge: copy.unavailableBadge,
+      title: unavailable,
+      message: copy.unavailableMessage,
+      badge: unavailable,
     };
   }
 
   return {
-    title: copy.unavailableTitle,
+    title: unavailable,
     message: copy.unavailableForAccount,
-    badge: copy.unavailableBadge,
+    badge: unavailable,
   };
 }
