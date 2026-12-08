@@ -20,10 +20,11 @@ import {
   pickupErrorMessage,
   recordValue,
   resolvePickupScopeFilters,
+  renderDateText,
   renderFieldPairs,
 } from "./pickup-page-shared";
 import { buildTestId } from "./test-ids";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, resolveUiTimeZone } from "./i18n";
 import { pickupKindLabel } from "./pickup-text";
 import { scrollRegionProps } from "./scroll-region";
 
@@ -136,7 +137,10 @@ export async function PickupFailuresPage({
                     {rowLabel}
                   </div>
                   <div className="mt-2 text-sm text-ui-muted">
-                    {formatDateTime(row.failed_at, me?.locale, me?.timezone) ?? t("ledger.noTimestamp")}
+                    {renderDateText(
+                      formatDateTime(row.failed_at, me?.locale, resolveUiTimeZone(me)),
+                      t("ledger.noTimestamp"),
+                    )}
                   </div>
                   <div className="mt-3 space-y-3">
                     {renderFieldPairs([
