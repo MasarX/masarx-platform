@@ -99,9 +99,9 @@ export function MobileV2DriverSignupFlow(
   const [signupResult, setSignupResult] = React.useState<MobileV2DriverSignupResult | null>(null);
   const [applicationStatus, setApplicationStatus] =
     React.useState<MobileV2DriverApplicationStatus | null>(null);
-  const applicationFollowUp = buildMobileV2DriverApplicationFollowUp(applicationStatus);
   const themeCtx = useOptionalMobileV2Theme();
   const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const applicationFollowUp = buildMobileV2DriverApplicationFollowUp(applicationStatus, displayLocale);
   const locale = resolveLocaleCode(displayLocale);
   const strings = getStrings(locale);
   const copy = strings.driverSignupFlow;

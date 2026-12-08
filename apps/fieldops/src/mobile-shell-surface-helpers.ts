@@ -4,6 +4,7 @@ import type {
   MobilePlatform,
 } from "./mobile-shell-policy";
 import type { MobileLocaleMode } from "./mobile-shell-display";
+import { getFieldOpsStrings, resolveLocaleCode } from "./i18n";
 import { formatMobileV2Amount, isolateFieldOpsValue } from "./mobile-v2-ops-helpers";
 
 type JsonRecord = Record<string, unknown>;
@@ -625,14 +626,14 @@ export function extractPhoneNumber(detailValue: unknown): string | null {
   return null;
 }
 
-export function extractCustomerName(detailValue: unknown): string {
+export function extractCustomerName(detailValue: unknown, locale?: string): string {
   const detail = asRecord(detailValue);
   const records = candidateRecords(detail);
   for (const record of records) {
     const name = pickAnyText(record, ["customer_name", "name", "customer"]);
     if (name) return name;
   }
-  return "Customer";
+  return getFieldOpsStrings(resolveLocaleCode(locale)).shellSurface.customerFallback;
 }
 
 export function extractAddressFields(
@@ -952,13 +953,15 @@ export function extractOperationalStopSnapshot(detailValue: unknown): Operationa
 
 export function extractOperationalContacts(
   detailValue: unknown,
-  communicationPolicy?: MobileCommunicationPolicy | null
+  communicationPolicy?: MobileCommunicationPolicy | null,
+  locale?: string
 ): OperationalContactsSnapshot {
   const detail = asRecord(detailValue);
   const metadata = asRecord(detail.metadata);
   const payload = asRecord(detail.payload);
   const fallbackChannels = communicationPolicy?.allowedChannels ?? ["call", "sms", "whatsapp"];
   const stop = extractOperationalStopSnapshot(detailValue);
+  const customerFallback = getFieldOpsStrings(resolveLocaleCode(locale)).shellSurface.customerFallback;
 
   const customer =
     stop.customerName || stop.phone
@@ -966,7 +969,7 @@ export function extractOperationalContacts(
           id: `customer:${stop.phone ?? stop.customerName ?? "recipient"}`,
           source: "customer" as const,
           role: "customer",
-          label: stop.customerName ?? "Customer",
+          label: stop.customerName ?? customerFallback,
           name: stop.customerName,
           phone: stop.phone,
           allowedChannels: fallbackChannels,
