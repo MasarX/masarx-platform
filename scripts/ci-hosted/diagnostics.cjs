@@ -49,6 +49,8 @@ function sanitize(value, secrets = environmentSecrets()) {
     .replace(/\b(?:sb_(?:secret|publishable)_|gh[pousr]_|github_pat_|sk[-_](?:live_|test_|proj-)?)[A-Za-z0-9_-]+/g, '[REDACTED_TOKEN]')
     .replace(/\b([A-Za-z0-9_.-]*(?:key|token|password|passwd|secret|credential|authorization|cookie|session(?:_?id)?|sid|jwt|(?:db|database)_?url|connection_?string|dsn)[A-Za-z0-9_.-]*["']?\s*(?:=>|[:=|│])\s*)(?:\[REDACTED(?:_[A-Z]+)?\]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;|│\[\]{}()]+)/gi, '$1[REDACTED]')
     .replace(/([?&](?:[^=\s&]*(?:key|token|password|secret|credential|signature|sig))=)[^\s&#"']+/gi, '$1[REDACTED]')
+    // Email addresses are personal data. Bounded parts keep long unbroken log text linear.
+    .replace(/\b[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,63}\b/g, '[REDACTED_EMAIL]')
     .replace(/\b[a-f0-9]{32,}\b/gi, '[REDACTED_OPAQUE]')
     .replace(/\b(?=[A-Za-z0-9_+/=-]*[A-Z])(?=[A-Za-z0-9_+/=-]*[a-z])(?=[A-Za-z0-9_+/=-]*[0-9])[A-Za-z0-9_+/=-]{32,}/g, '[REDACTED_OPAQUE]');
 }
@@ -60,7 +62,7 @@ function outputTail(value, secrets, lines = 80, bytes = 16384) {
 }
 // Network addresses in child output (container or host IPs, with an optional port) are not published.
 const octet = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
-const ipv4 = new RegExp(String.raw`(?<![\w.])${octet}(?:\.${octet}){3}(?::\d{1,5})?(?![\w.])`, 'g');
+const ipv4 = new RegExp(String.raw`(?<![\w.])${octet}(?:\.${octet}){3}(?::\d{1,5})?(?!\w|\.\d)`, 'g');
 const hextet = '[0-9a-f]{1,4}';
 const ipv6 = new RegExp(String.raw`(?<![\w:.])(?:(?:${hextet}:){7}${hextet}|(?:${hextet}:){1,6}(?::${hextet}){1,6}|(?:${hextet}:){1,7}:|::(?:${hextet}(?::${hextet}){0,6})?)(?:%\w+)?(?![\w:])`, 'gi');
 function redactAddresses(value) {

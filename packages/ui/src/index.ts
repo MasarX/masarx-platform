@@ -192,6 +192,8 @@ export type {
   ShipmentAmendCancelState,
   ShipmentCurrentValues,
 } from "./shipment-amend-cancel-form";
+export { ShipmentSummary } from "./shipment-summary";
+export type { ShipmentSummaryAction, ShipmentSummaryProps } from "./shipment-summary";
 export { TenantSignupRequestsPage } from "./tenant-signup-requests-page";
 export { TenantSignupReviewForm } from "./tenant-signup-review-form";
 export { LabelDesignerPage } from "./label-designer-page";
