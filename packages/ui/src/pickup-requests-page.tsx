@@ -30,7 +30,7 @@ import {
 } from "./pickup-page-shared";
 import { buildTestId } from "./test-ids";
 import { formatCapabilityDenied, formatUiError } from "./utils";
-import { hasCapability, resolveCapabilitySet } from "./capabilities";
+import { hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet } from "./capabilities";
 import { buildLookupFriendlyLabel, resolveLookupOptionLabel } from "./lookup-friendly-label";
 import { createUiTranslator, resolveUiTimeZone } from "./i18n";
 import { pickupErrorText, pickupKindLabel } from "./pickup-text";
@@ -64,7 +64,8 @@ export async function PickupRequestsPage({
 }) {
   const t = requestsTranslator();
   const ui = createUiServerClient();
-  const meResult = await ui.me().catch(() => null);
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  const meResult = requireCapabilityRead(await readCapabilities(ui)).me;
   const me = normalizeObject(meResult) as PickupUserContext | null;
   const pickupScopeFilters = resolvePickupScopeFilters(me);
   const requestsResult = await loadPickupRequestRows<PickupRow>({
