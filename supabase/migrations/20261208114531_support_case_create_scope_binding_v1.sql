@@ -20,7 +20,7 @@
 --     separate index change.
 --
 -- Compatibility (AGENTS.md rule 3):
---   The body is the latest definition (20261208100544_support_write_scope_by_caller_v1.sql)
+--   The body is the latest definition (20261208140136_support_write_scope_by_caller_v1.sql)
 --   plus these two checks. Signature, return shape and grants are unchanged.
 --   Console V2, the only caller, sends subject, priority, channel, client_id
 --   and sla_minutes, and no idempotency key or resource. Operators keep linking
