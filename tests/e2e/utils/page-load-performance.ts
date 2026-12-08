@@ -1,9 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { expectSignedIn, signInWithPassword } from "./auth";
 import { getConsoleBaseUrl, getPortalBaseUrl } from "./base-urls";
-import { loadDemoContext } from "./demo-accounts";
 import { isStrictE2EEnv } from "./env";
-import { enforceDemoContext } from "./app-test-factory";
+import { provisionGeneratedIdentity, type GeneratedRole } from "./generated-identity";
 import { discoverResourcePath } from "./navigation";
 import {
   assertNavigationPerformance,
@@ -14,8 +13,10 @@ import {
 const LCP_MAX_MS = Number(process.env.PERF_LCP_MAX_MS || "2500");
 const CLS_MAX = Number(process.env.PERF_CLS_MAX || "0.1");
 const RESOURCE_LIST_LIMIT = Number(process.env.PERF_RESOURCE_LIST_LIMIT || "10");
+// The generated organization starts empty, so seed one full list page for the budget to measure.
+const SEEDED_SHIPMENTS =
+  Number.isFinite(RESOURCE_LIST_LIMIT) && RESOURCE_LIST_LIMIT > 0 ? Math.floor(RESOURCE_LIST_LIMIT) : 10;
 
-const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
 const STRICT_PAGE_LOAD_MAX_MS = Number(process.env.PERF_PAGE_LOAD_MAX_MS || "3000");
 const LOCAL_PAGE_LOAD_MAX_MS = Number(
@@ -40,7 +41,7 @@ type PageLoadConfig = {
   label: "console" | "portal";
   baseUrl: () => string;
   authTestId: string;
-  scopeTypes: string[];
+  role: GeneratedRole;
   getResourcePath: () => Promise<string>;
   targets: (baseUrl: string, resourcePath: string) => PageTarget[];
 };
@@ -79,14 +80,6 @@ function withResourceListLimit(path: string) {
 
 function definePageLoadPerformanceTests(config: PageLoadConfig) {
   test.describe(`${config.label} page load performance`, () => {
-    const scopedUsers = demoContext.users.filter((user) =>
-      config.scopeTypes.includes(user.scope_type ?? ""),
-    );
-
-    test.beforeAll(() => enforceDemoContext(config.label, scopedUsers));
-
-    const user = scopedUsers[0];
-
     const baseUrl = config.baseUrl();
     const targetLabels = ["dashboard", "resource list"] as const;
 
@@ -94,9 +87,6 @@ function definePageLoadPerformanceTests(config: PageLoadConfig) {
       test(`${config.label} ${targetLabel} loads within ${PAGE_LOAD_MAX_MS}ms`, async ({
         page,
       }) => {
-        if (!user?.email || !demoContext.password) {
-          throw new Error("A scoped performance test account is required.");
-        }
         const resourcePath = targetLabel === "resource list"
           ? await config.getResourcePath()
           : "/resources/shipments";
@@ -104,11 +94,21 @@ function definePageLoadPerformanceTests(config: PageLoadConfig) {
         const target = targets.find((entry) => entry.label === targetLabel);
         if (!target) throw new Error("Missing page load target: " + targetLabel);
         test.setTimeout(120_000);
+        const user = await provisionGeneratedIdentity(config.role, {
+          label: `${config.label}-page-load`,
+          seed: async (pool, { organizationId, clientId }) => {
+            const { createShipment } = await import("../../integration/helpers/tenant-utils.js");
+            for (let index = 0; index < SEEDED_SHIPMENTS; index += 1) {
+              await createShipment(pool, { organizationId, clientId });
+            }
+            return {};
+          },
+        });
 
         await page.goto(baseUrl);
         const authGate = page.locator(`[data-testid="${config.authTestId}"]`);
         if (await authGate.isVisible()) {
-          await signInWithPassword(page, user.email, demoContext.password || "");
+          await signInWithPassword(page, user.email, user.password);
         }
         await expectSignedIn(page, user.email, user.scope_type);
 
@@ -175,7 +175,7 @@ export function defineConsolePageLoadPerformanceTests() {
     label: "console",
     baseUrl: getConsoleBaseUrl,
     authTestId: "console-auth-required",
-    scopeTypes: ["platform", "tenant"],
+    role: "ops_admin",
     getResourcePath,
     targets: (baseUrl, resourcePath) => [
       {
@@ -200,7 +200,7 @@ export function definePortalPageLoadPerformanceTests() {
     label: "portal",
     baseUrl: getPortalBaseUrl,
     authTestId: "portal-auth-required",
-    scopeTypes: ["client", "sender"],
+    role: "client_admin",
     getResourcePath,
     targets: (baseUrl, resourcePath) => [
       {

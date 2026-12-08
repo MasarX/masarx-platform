@@ -765,7 +765,7 @@
       "placeholder": "Start typing an address...",
       "searching": "Searching addresses...",
       "empty": "No addresses found",
-      "minChars": "Type at least {min} characters",
+      "minChars": "Type at least {min, plural, one {# character} other {# characters}}",
       "manualEntry": "Manual entry — address autocomplete not configured"
     },
     "timePicker": {
@@ -982,7 +982,7 @@
           "bundling": "Combining files into one download.",
           "downloading": "Your file is opening now.",
           "failed": "Please try again.",
-          "readyProgress": "{ready} of {expected} {expected, plural, one {label is ready} other {labels are ready}}.",
+          "readyProgress": "{ready} of {expected, plural, one {# label is ready} other {# labels are ready}}.",
           "queued": "Queued and waiting for workflow output.",
           "checking": "Checking workflow output status.",
           "generating": "Generating labels.",
@@ -1040,7 +1040,7 @@
         "singleTitle": "Label download",
         "singleDescription": "Opening label file.",
         "successTitle": "Downloads ready",
-        "successDescription": "Opened {count} {count, plural, one {label file} other {label files}}.",
+        "successDescription": "Opened {count, plural, one {# label file} other {# label files}}.",
         "partialTitle": "Some labels failed",
         "partialDescription": "Opened {count, plural, one {# file} other {# files}}. {failed} failed.",
         "errorTitle": "Download failed"
@@ -1373,7 +1373,7 @@
         },
         "commands": {
           "label": "Commands",
-          "detail": "{count} {count, plural, one {workflow command} other {workflow commands}} registered.",
+          "detail": "{count, plural, one {# workflow command} other {# workflow commands}} registered.",
           "missing": "Command registry returned no commands."
         },
         "resources": {
@@ -1551,7 +1551,7 @@
         "planningLane": "Open planning lane",
         "riskLane": "Open late-risk lane",
         "runDispatchWorkflows": "Run dispatch workflows",
-        "workflowCount": "{count} {count, plural, one {workflow command} other {workflow commands}}",
+        "workflowCount": "{count, plural, one {# workflow command} other {# workflow commands}}",
         "commandCatalog": "Open command catalog",
         "commandHint": "Run route-monitor workflows from registered commands.",
         "signals": {
@@ -1623,7 +1623,7 @@
         "records": "{count, plural, one {# record} other {# records}}",
         "recordsUnknown": "Metrics unavailable",
         "sectionLabel": "Section: {section}",
-        "laneCommands": "{count} {count, plural, one {workflow command} other {workflow commands}}",
+        "laneCommands": "{count, plural, one {# workflow command} other {# workflow commands}}",
         "openLane": "Open lane",
         "openLaneCommands": "Open workflows ({count})",
         "emptyTitle": "No operations lanes configured.",
@@ -1698,7 +1698,7 @@
         "runManualReview": "Run manual-review workflows",
         "runUnowned": "Run unowned workflows",
         "runAutomationReady": "Run automation-ready workflows",
-        "workflowCount": "{count} {count, plural, one {workflow command} other {workflow commands}}",
+        "workflowCount": "{count, plural, one {# workflow command} other {# workflow commands}}",
         "matrix": {
           "columns": {
             "lane": "Lane",
@@ -1728,7 +1728,7 @@
         "records": "{count, plural, one {# record} other {# records}}",
         "recordsUnknown": "Metrics unavailable",
         "sectionLabel": "Section: {section}",
-        "laneCommands": "{count} {count, plural, one {workflow command} other {workflow commands}}",
+        "laneCommands": "{count, plural, one {# workflow command} other {# workflow commands}}",
         "openLane": "Open lane",
         "openLaneCommands": "Open workflows ({count})",
         "emptyTitle": "No exception lanes configured.",
