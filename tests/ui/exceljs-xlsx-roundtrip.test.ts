@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import path from "node:path";
 import { Readable } from "node:stream";
 import { Blob as NodeBlob } from "node:buffer";
@@ -6,6 +7,8 @@ import { buildExcelExportBlob, parseTabularFileBuffer } from "../../packages/ui/
 
 // Real ExcelJS (no mocks) with synthetic rows: guards the exceljs transitive tree,
 // including the unzipper override that the streaming reader depends on.
+// Lives in the UI lane because packages/ui default-imports CommonJS modules (jszip),
+// which needs that lane's esModuleInterop.
 const header = ["Tracking Number", "الحالة", "Pieces"];
 const rows = [["trk-0001", "قيد التوصيل", 2], ["trk-0002", "delivered", 1]];
 
