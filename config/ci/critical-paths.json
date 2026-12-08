@@ -172,6 +172,7 @@
       "apps/portal/tsconfig.json",
       "config/ci/**",
       "config/dev/console-v2-readout.json",
+      "config/dev/database-size.json",
       "config/dev/sweep-roles.json",
       "config/deploy/destructive-migrations.json",
       "config/deploy/destructive-migrations.schema.json",
