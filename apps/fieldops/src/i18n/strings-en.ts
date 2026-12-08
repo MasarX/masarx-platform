@@ -476,6 +476,7 @@ export const EN_STRINGS = {
     forced_offline_suffix: "(forced offline)",
     forced_online_suffix: "(forced online)",
     changeView: "{title} — change view",
+    changeViewWithSub: "{title}, {sub} — change view",
     syncingCount: "Syncing {count}…",
     pendingOffline: "{count} pending · offline",
     pendingSync: "{count} pending · sync",
