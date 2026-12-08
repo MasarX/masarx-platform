@@ -13,7 +13,7 @@ import { WorkflowTemplateStudioActions } from "./workflow-template-studio-action
 import { WorkflowTemplateStepsBuilder } from "./workflow-template-steps-builder";
 import { WorkflowScheduleTriggersPanel } from "./workflow-schedule-triggers-panel";
 import { WorkflowRunTriggersPanel } from "./workflow-run-triggers-panel";
-import { hasCapability, resolveCapabilitySet } from "./capabilities";
+import { hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet } from "./capabilities";
 import { formatUiError, isolateForLocale } from "./utils";
 import { resolvePaginationSettings } from "./pagination-utils";
 import { resolveColumns } from "./resource-page-utils";
@@ -181,12 +181,11 @@ export async function WorkflowTemplateStudioPage({
     registry = null;
   }
 
-  try {
-    const me = await ui.me();
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  {
+    const { me } = requireCapabilityRead(await readCapabilities(ui));
     userCapabilities = Array.isArray(me?.capabilities) ? me.capabilities : null;
     timeZone = resolveUiTimeZone(me);
-  } catch (_error) {
-    userCapabilities = null;
   }
 
   try {
@@ -680,6 +679,7 @@ export async function WorkflowTemplateStudioPage({
           >
             <ResourceDetail
               data={detail}
+              timeZone={timeZone}
               emptyMessage={t("template.notFound")}
               testIdPrefix={resolvedTestIdPrefix || undefined}
             />

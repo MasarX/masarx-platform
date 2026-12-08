@@ -476,7 +476,7 @@ describe("shipment detail enrichment and safe search contracts", () => {
       expect(trace).toHaveTextContent(presentation.openActivityHistory);
       expect(trace).toHaveAttribute("href", `/${appKey}/observability/trace/corr-1`);
       expect(screen.getByText(new Intl.DateTimeFormat(organizationLocale, {
-        dateStyle: "medium", timeStyle: "short", timeZone: "UTC",
+        dateStyle: "medium", timeStyle: "short", calendar: "gregory", hour12: true, timeZone: "UTC",
       }).format(new Date("2026-04-07T10:00:00.000Z")))).toBeVisible();
     } finally {
       if (previousLocale === undefined) delete process.env.NEXT_PUBLIC_LOCALE;

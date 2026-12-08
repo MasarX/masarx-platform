@@ -2,6 +2,7 @@ import "server-only";
 
 import { revalidatePath } from "next/cache";
 import { createUiServerClient } from "@masarx/api/server";
+import { readCapabilities, requireCapabilityRead } from "./capabilities";
 import { Badge } from "./badge";
 import { buildLookupFriendlyLabel } from "./lookup-friendly-label";
 import { ContextNotice } from "./context-notice";
@@ -28,6 +29,7 @@ import {
   pickupErrorMessage,
   recordValue,
   resolvePickupScopeFilters,
+  renderDateText,
   renderFieldPairs,
   loadPickupAssignmentOptions,
   pickupRelationshipLabel,
@@ -35,7 +37,7 @@ import {
 import { buildTestId } from "./test-ids";
 import { formatCapabilityDenied, formatUiError } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, resolveUiTimeZone } from "./i18n";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 type PickupWaveRow = Record<string, unknown>;
@@ -66,7 +68,8 @@ export async function PickupWavesPage({
 }) {
   const t = wavesTranslator();
   const ui = createUiServerClient();
-  const meResult = await ui.me().catch(() => null);
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  const meResult = requireCapabilityRead(await readCapabilities(ui)).me;
   const me = normalizeObject(meResult) as PickupUserContext | null;
   const scopeFilters = resolvePickupScopeFilters(me);
   const wavesResult = await loadPickupWaveRows<PickupWaveRow>({
@@ -344,7 +347,9 @@ export async function PickupWavesPage({
                   <div className="flex flex-wrap items-center gap-2">
                     {formatStatusBadge(stringValue(row.status))}
                     {stringValue(row.planned_date) ? (
-                      <Badge tone="info">{stringValue(row.planned_date) ?? ""}</Badge>
+                      <Badge tone="info">
+                        {renderDateText(formatDateTime(row.planned_date, me?.locale, resolveUiTimeZone(me)))}
+                      </Badge>
                     ) : null}
                     {stringValue(pickupAssignment?.assignment_mode) ? (
                       <Badge>{pickupAssignmentModeLabel(stringValue(pickupAssignment?.assignment_mode))}</Badge>
@@ -355,12 +360,15 @@ export async function PickupWavesPage({
                     {stringValue(row.name) ?? buildLookupFriendlyLabel(t("ledger.route"), routeRunId)}
                   </div>
                   <div className="mt-2 text-sm text-ui-muted">
-                    {formatDateTimeRange(
-                      row.planned_start_at,
-                      row.planned_end_at,
-                      me?.locale,
-                      me?.timezone,
-                    ) ?? t("ledger.noWindow")}
+                    {renderDateText(
+                      formatDateTimeRange(
+                        row.planned_start_at,
+                        row.planned_end_at,
+                        me?.locale,
+                        resolveUiTimeZone(me),
+                      ),
+                      t("ledger.noWindow"),
+                    )}
                   </div>
                   <div data-evidence-mask="record-id" className="mt-3">
                     {renderFieldPairs([

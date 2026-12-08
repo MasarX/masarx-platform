@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createUiServerClient } from "@masarx/api/server";
+import { readCapabilities, requireCapabilityRead } from "./capabilities";
 import { Badge } from "./badge";
 import { resolveLookupOptionLabel } from "./lookup-friendly-label";
 import { ContextNotice } from "./context-notice";
@@ -20,10 +21,11 @@ import {
   pickupErrorMessage,
   recordValue,
   resolvePickupScopeFilters,
+  renderDateText,
   renderFieldPairs,
 } from "./pickup-page-shared";
 import { buildTestId } from "./test-ids";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, resolveUiTimeZone } from "./i18n";
 import { pickupKindLabel } from "./pickup-text";
 
 type SearchParams = Record<string, string | string[] | undefined>;
@@ -50,7 +52,8 @@ export async function PickupFailuresPage({
   const t = createUiTranslator("ui.pickupFailures");
   const unknownStatus = createUiTranslator("ui.pickupOperations")("unknownStatus");
   const ui = createUiServerClient();
-  const meResult = await ui.me().catch(() => null);
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  const meResult = requireCapabilityRead(await readCapabilities(ui)).me;
   const me = normalizeObject(meResult) as PickupUserContext | null;
   const scopeFilters = resolvePickupScopeFilters(me);
   const failuresResult = await loadPickupFailureRows<PickupFailureRow>({
@@ -134,7 +137,10 @@ export async function PickupFailuresPage({
                     {stringValue(row.tracking_number) ?? shipmentId}
                   </div>
                   <div className="mt-2 text-sm text-ui-muted">
-                    {formatDateTime(row.failed_at, me?.locale, me?.timezone) ?? t("ledger.noTimestamp")}
+                    {renderDateText(
+                      formatDateTime(row.failed_at, me?.locale, resolveUiTimeZone(me)),
+                      t("ledger.noTimestamp"),
+                    )}
                   </div>
                   <div className="mt-3 space-y-3">
                     {renderFieldPairs([
