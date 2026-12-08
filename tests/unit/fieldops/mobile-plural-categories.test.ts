@@ -28,6 +28,47 @@ function sources(): string[] {
   return [join(APP, "App.tsx"), ...files(join(APP, "src"))];
 }
 
+// A count compared with 1 on either side (===, !==, ==, !=, <, >, <=, >=), optionally in brackets,
+// read directly or through a call with arguments, then a ternary choice. Both source guards share it.
+const COUNT = String.raw`[\w.]+(?:\([^()]*\)[\w.]*)*`;
+const COMPARE = String.raw`(?:[=!]==?|[<>]=?)`;
+const COUNT_CHOICE = String.raw`\(?\s*(?:${COUNT}\s*${COMPARE}\s*1\b|\b1\s*${COMPARE}\s*${COUNT})\s*\)?\s*\?\s*`;
+
+function countChoice(branches: string): RegExp {
+  return new RegExp(COUNT_CHOICE + branches, "g");
+}
+
+function choiceSites(pattern: RegExp): Record<string, number> {
+  return Object.fromEntries(
+    sources()
+      .map((path) => [relative(APP, path), readFileSync(path, "utf8").match(pattern)?.length ?? 0] as const)
+      .filter(([, count]) => count > 0),
+  );
+}
+
+// One typed sample per form the guards must catch.
+const KEY_SAMPLES = [
+  "n === 1 ? copy.parcelOne : copy.parcelOther",
+  "1 === n ? copy.parcelOne : copy.parcelOther",
+  "n == 1 ? copy.parcelOne : copy.parcelOther",
+  "(n === 1) ? copy.parcelOne : copy.parcelOther",
+  "n !== 1 ? copy.parcelOther : copy.parcelOne",
+  "n > 1 ? copy.parcelOther : copy.parcelOne",
+  "rows.filter(Boolean).length <= 1 ? t.rowOne : t.rowOther",
+];
+const SUFFIX_SAMPLES = [
+  '${n === 1 ? "" : "s"}',
+  '${n !== 1 ? "s" : ""}',
+  '${n===1?"":"s"}',
+  '${ 1 === n ? "box" : "boxes" }',
+  '${(n === 1) ? "" : "s"}',
+  '${n === 1 ? "Item" : "Items"}',
+  '${rows.filter(Boolean).length === 1 ? "" : "s"}',
+  'const noun = n === 1 ? "parcel" : "parcels"',
+  "n == 1 ? 'stop' : 'stops'",
+  "n > 1 ? `items` : `item`",
+];
+
 function render(strings: FieldOpsStrings, group: keyof FieldOpsStrings, prefix: string, locale: string, count: number): string {
   const forms = strings[group] as unknown as Readonly<Record<string, string>>;
   return selectFieldOpsPluralForm(forms, prefix, locale, count).replace(/\{(?:count|n|days|minutes|months)\}/, String(count));
@@ -179,25 +220,23 @@ describe("FieldOps count messages use one form per CLDR category (#1270)", () =>
   });
 
   test("no FieldOps source picks a One or Other form with a count comparison", () => {
-    const choice = /[=!]==\s*1\s*\?\s*[\w.]+(?:One|Other)\b/;
-    expect(sources().filter((path) => choice.test(readFileSync(path, "utf8")))).toEqual([]);
+    const key = countChoice(String.raw`[\w.]+(?:One|Other)\b`);
+    expect(KEY_SAMPLES.map((text) => text.match(key)?.length ?? 0)).toEqual(KEY_SAMPLES.map(() => 1));
+    expect(choiceSites(key)).toEqual({});
   });
 
-  test("only the tracked English count texts still choose a suffix with a count comparison", () => {
-    // A count compared with 1 on either side (===, !==, ==, !=, <, >, <=, >=) choosing between two words or suffixes.
-    const suffix = /\$\{\s*(?:[\w.]+(?:\(\))?\s*(?:[=!]==?|[<>]=?)\s*1|1\s*(?:[=!]==?|[<>]=?)\s*[\w.]+(?:\(\))?)\s*\?\s*(["'`])[a-z ]*\1\s*:\s*(["'`])[a-z ]*\2\s*\}/g;
-    const sites = Object.fromEntries(
-      sources()
-        .map((path) => [relative(APP, path), readFileSync(path, "utf8").match(suffix)?.length ?? 0] as const)
-        .filter(([, count]) => count > 0),
-    );
-    expect(["${n !== 1 ? \"s\" : \"\"}", "${n===1?\"\":\"s\"}", "${ 1 === n ? \"box\" : \"boxes\" }"].map((text) => text.match(suffix)?.length ?? 0))
-      .toEqual([1, 1, 1]);
-    // #2222 tracks the task box count and preview scan confirmation, #852 the loader submit label.
-    expect(sites).toEqual({
+  test("only the tracked English count texts and two non-text codes choose between words with a count comparison", () => {
+    const suffix = countChoice(String.raw`(["'\x60])[A-Za-z ]*\1\s*:\s*(["'\x60])[A-Za-z ]*\2`);
+    expect(SUFFIX_SAMPLES.map((text) => text.match(suffix)?.length ?? 0)).toEqual(SUFFIX_SAMPLES.map(() => 1));
+    expect(choiceSites(suffix)).toEqual({
+      // English-only count text: #852 tracks the loader submit label, #2222 the other two.
       "src/mobile-v2-loader-submit-control.ts": 1,
       "src/mobile-v2-preview-screen.tsx": 1,
       "src/mobile-v2-tasks-types.ts": 1,
+      // Not shown text: the English branch of the plural selector itself returns "one" or "other".
+      "src/i18n/plural.ts": 1,
+      // Not shown text: a reschedule slot's fit code, "good" or "ok".
+      "src/mobile-v2-reschedule-policy.ts": 1,
     });
   });
 });
