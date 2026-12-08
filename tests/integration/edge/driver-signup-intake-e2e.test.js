@@ -24,24 +24,37 @@ describe('driver signup intake rejections', () => {
     await db?.end();
   });
 
-  async function expectSignupRejection({ origin, entryKey, status, code }) {
+  async function expectSignupRejection({ label, origin, entryKey, status, code }) {
     const email = `driver-${randomUUID()}@example.invalid`;
-    const response = await fetch(new URL('/functions/v1/driver-signup-intake', base), {
-      method: 'POST',
-      redirect: 'error',
-      headers: {
-        'content-type': 'application/json',
-        'x-forwarded-for': '203.0.113.41',
-        ...(origin ? { origin } : {}),
-      },
-      body: JSON.stringify({
-        entry_key: entryKey,
-        email,
-        full_name: 'Synthetic driver',
-        organization_name: 'Synthetic carrier',
-        capabilities_requested: ['fragile'],
-      }),
-    });
+    // Kong logs status and timing for tagged requests; CI keeps those rows when an integration file fails (#2148).
+    const requestId = randomUUID();
+    const startedAt = new Date().toISOString();
+    let response;
+    try {
+      response = await fetch(new URL('/functions/v1/driver-signup-intake', base), {
+        method: 'POST',
+        redirect: 'error',
+        // A diagnostic bound well under the Jest timeout, so a stalled request names its window.
+        signal: AbortSignal.timeout(15_000),
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-for': '203.0.113.41',
+          'x-masarx-test-request-id': requestId,
+          ...(origin ? { origin } : {}),
+        },
+        body: JSON.stringify({
+          entry_key: entryKey,
+          email,
+          full_name: 'Synthetic driver',
+          organization_name: 'Synthetic carrier',
+          capabilities_requested: ['fragile'],
+        }),
+      });
+    } catch (error) {
+      if (error?.name !== 'TimeoutError') throw error;
+      throw new Error(`driver-signup-intake ${label} got no response within 15 s `
+        + `(started ${startedAt}, aborted ${new Date().toISOString()}, request ${requestId})`, { cause: error });
+    }
 
     expect(response.status).toBe(status);
     await expect(response.json()).resolves.toMatchObject({ ok: false, error: { code } });
@@ -54,8 +67,8 @@ describe('driver signup intake rejections', () => {
   test.each([
     ['missing origin', undefined, 'origin_required'],
     ['unlisted origin', `https://${randomUUID()}.example.invalid`, 'origin_not_allowed'],
-  ])('rejects %s before creating a driver application', async (_label, origin, code) => {
-    await expectSignupRejection({ origin, status: 403, code });
+  ])('rejects %s before creating a driver application', async (label, origin, code) => {
+    await expectSignupRejection({ label, origin, status: 403, code });
   });
 
   test('rejects an allowed origin without a challenge response before creating a driver application', async () => {
@@ -93,7 +106,9 @@ describe('driver signup intake rejections', () => {
       changeReason: 'Driver signup rejection fixture',
     });
     try {
-      await expectSignupRejection({ origin: base.origin, entryKey, status: 400, code: 'turnstile_required' });
+      await expectSignupRejection({
+        label: 'allowed origin without a challenge response', origin: base.origin, entryKey, status: 400, code: 'turnstile_required',
+      });
     } finally {
       await upsertSettingValue(db, { ...setting, value: policy.value, changeReason: 'Restore driver signup fixture policy' });
     }

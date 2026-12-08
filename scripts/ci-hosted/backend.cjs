@@ -9,7 +9,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { targetFile, git } = require('./target-policy.cjs');
 const { sanitize, environmentSecrets, ClassifiedFailure } = require('./diagnostics.cjs');
 const { run, stage, writeReport } = require('./process.cjs');
-const { captureDatabaseLog, captureIntegrationEdge, captureLabelRenderLogs, integrationServices, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
+const { captureDatabaseLog, captureIntegrationEdge, captureWindowLogs, captureFailedSuiteLogs, integrationServices, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
   isHostedPgtap, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
 const { shardFiles, shardEnvironment, shardResults, hostedBatches, pgtapDeadline } = require('./pgtap.cjs');
 const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardFiles, integrationCoverage,
@@ -646,6 +646,7 @@ async function qualify(diagnostic) {
   const project = `hosted-${crypto.randomBytes(8).toString('hex')}`;
   const databaseContainer = `supabase_db_${project}`;
   const labelRenderFailureFile = path.join(temp, 'label-renderer-failure.json');
+  const integrationJestReport = path.join(temp, 'integration-jest.json');
   const stackNetwork = performance ? project : nightlyNetwork;
   let performanceNetworkCreated = false;
   const env = { ...process.env, ENV_FILE: os.devNull, ENV_FILE_OVERRIDE: '0', ENV_FILE_APPEND: '0',
@@ -1024,7 +1025,7 @@ async function qualify(diagnostic) {
       await timed(`integration:${integrationPartition}`, async () => {
         const chosen = integrationShardFiles(integrationPartition);
         const files = await runIntegration(chosen, { ...env, LABEL_RENDER_FAILURE_FILE: labelRenderFailureFile },
-          checked, remaining, path.join(temp, 'integration-jest.json'));
+          checked, remaining, integrationJestReport);
         summary.integrationFiles = files;
         const entries = JSON.parse(fs.readFileSync(exceptionFile, 'utf8')).filter(entry => chosen.includes(entry.file));
         const verdict = integrationCoverage([{ shard: integrationPartition, integration: 'passed', integrationFiles: files }], chosen, entries);
@@ -1048,11 +1049,15 @@ async function qualify(diagnostic) {
       if (fs.existsSync(labelRenderFailureFile)) {
         try {
           const request = JSON.parse(fs.readFileSync(labelRenderFailureFile, 'utf8'));
-          diagnostic.labelRenderFailure = { request, logs: await captureLabelRenderLogs({ project, env, request }) };
+          diagnostic.labelRenderFailure = { request, logs: await captureWindowLogs({ project, env, window: request }) };
         } catch (diagnosticError) {
           diagnostic.labelRenderFailure = { error: sanitize(diagnosticError.message, environmentSecrets(env)) };
         }
       }
+      diagnostic.failedSuiteFunctionLogs = await captureFailedSuiteLogs({ project, env, reportFile: integrationJestReport })
+        .catch(diagnosticError => ({ error: sanitize(diagnosticError.message, environmentSecrets(env)) }));
+      console.log(`Function request logs saved for ${Array.isArray(diagnostic.failedSuiteFunctionLogs)
+        ? diagnostic.failedSuiteFunctionLogs.length : 0} failed integration file(s)`);
       saveFailure(diagnostic, error, environmentSecrets(env));
     } else if (started && ['stack-start', 'integration-stack-start'].includes(diagnostic.stage)) {
       diagnostic.startupDiagnostics = await stage(summary, 'stack-diagnostics', () => collectStackDiagnostics({
