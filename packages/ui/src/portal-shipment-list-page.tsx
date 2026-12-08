@@ -100,7 +100,8 @@ function parsePositiveInt(value: string | undefined, fallback: number): number {
   return parsed;
 }
 
-function resolveShipmentStatusDisplay(params: {
+/** A shipment status as badge text, tone and icon, from the shipment_status lookup labels. */
+export function resolveShipmentStatusDisplay(params: {
   rawStatus: string | null;
   locale: string;
   lookupLabels: Record<string, string>;
@@ -195,7 +196,8 @@ function formatDeliveryDateTime(
   }
 }
 
-function resolveShipmentDeliveryTiming(
+/** The promised window as one formatted range, else the promised date, else the delivery time. */
+export function resolveShipmentDeliveryTiming(
   item: Record<string, unknown>,
   locale: string,
   timeZone?: string | null

@@ -4,14 +4,15 @@
 // box so we can pixel-diff one design screen vs one impl screen at
 // matching dimensions.
 //
-// Drives the same Playwright config as `capture-design-vs-impl.spec.ts`
-// — assumes both servers (8090 design / 8082 impl) are already up.
+// Runs under `design-capture.config.ts` with `design-vs-impl.capture.ts`;
+// its preflight checks that the design and app servers are up.
 
 import { test, type Page } from "@playwright/test";
 import path from "node:path";
 
-const DESIGN_URL = "http://localhost:8090/canvas.html";
-const OUT_DIR = path.resolve(__dirname, "__screenshots__", "visual-diff");
+import { designUrl, outDir as OUT_DIR } from "./servers.js";
+
+const DESIGN_URL = `${designUrl}/canvas.html`;
 
 test.use({
   viewport: { width: 2400, height: 1400 },

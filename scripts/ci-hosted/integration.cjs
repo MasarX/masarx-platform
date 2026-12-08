@@ -7,6 +7,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { shardOption, suiteRuntimeMs } = require('./jest.cjs');
 const { pgtapDeadline } = require('./pgtap.cjs');
 const { environmentSecrets } = require('./diagnostics.cjs');
+const { RESET_CRON_LAUNCHES } = require('./cron-pause.cjs');
 const timing = require('./integration-timings.json');
 const inventoryRoot = 'tests/integration';
 const exceptionFile = 'config/ci/hosted-integration-exceptions.json';
@@ -176,7 +177,7 @@ function integrationCoverage(shards, inventory, entries, today = new Date().toIS
 }
 
 async function restoreIntegrationDatabase(admin, wait = delay) {
-  const reloaded = await admin('ALTER SYSTEM RESET autovacuum', 'ALTER SYSTEM RESET cron.launch_active_jobs', 'SELECT pg_reload_conf()');
+  const reloaded = await admin('ALTER SYSTEM RESET autovacuum', RESET_CRON_LAUNCHES, 'SELECT pg_reload_conf()');
   if (reloaded.trim() !== 't') throw new Error('Could not reload the integration database configuration');
   for (let attempt = 0; attempt < 20; attempt++) {
     const settings = JSON.parse(await admin(`SELECT json_build_object(

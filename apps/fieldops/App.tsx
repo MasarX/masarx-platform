@@ -2918,12 +2918,12 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     [uxSafetyPolicyQuery.data]
   );
   const communicationPolicy = React.useMemo(
-    () => normalizeMobileCommunicationPolicy(asRecord(communicationPolicyQuery.data).value ?? null),
-    [communicationPolicyQuery.data]
+    () => normalizeMobileCommunicationPolicy(asRecord(communicationPolicyQuery.data).value ?? null, selectedLocaleMode),
+    [communicationPolicyQuery.data, selectedLocaleMode]
   );
   const addressPolicy = React.useMemo(
-    () => normalizeMobileAddressPolicy(asRecord(addressPolicyQuery.data).value ?? null),
-    [addressPolicyQuery.data]
+    () => normalizeMobileAddressPolicy(asRecord(addressPolicyQuery.data).value ?? null, selectedLocaleMode),
+    [addressPolicyQuery.data, selectedLocaleMode]
   );
 
   const selectedVisibilityMode = React.useMemo(() => {
@@ -3418,9 +3418,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       normalizeMobileCommunicationPolicy(
         asRecord(detailCommunicationPolicyQuery.data).value ??
           asRecord(communicationPolicyQuery.data).value ??
-          null
+          null,
+        selectedLocaleMode
       ),
-    [communicationPolicyQuery.data, detailCommunicationPolicyQuery.data]
+    [communicationPolicyQuery.data, detailCommunicationPolicyQuery.data, selectedLocaleMode]
   );
   const displayedRouteScope = stableStringify({ actor: me?.user?.id, scope: me?.access_scope, resource });
   // Priority and switching cover only the loaded page, never unseen routes.
@@ -5504,7 +5505,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               const unsupportedRoute = routeForItem.kind === "home" || routeForItem.kind === "unknown";
               const disabledByPolicy = Boolean(item.disabled_reason);
               const disabledReason = disabledByPolicy
-                ? formatMobileNavDisabledReason(item.disabled_reason)
+                ? formatMobileNavDisabledReason(item.disabled_reason, selectedLocaleMode)
                 : null;
               const blocked = disabledByPolicy || blockedByDriving || unsupportedRoute;
               return (
@@ -6436,6 +6437,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                     <RouteSurfaceDetailExtensions
                       key={selectedRouteRunId ?? selectedResourceId}
                       strings={strings}
+                      locale={selectedLocaleMode}
                       detail={detailQuery.data.detail}
                       resourceId={selectedResourceId}
                       surfaceLabel={isRouteSurface ? strings.detail.routeStop : strings.detail.taskStop}
@@ -6728,6 +6730,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
             <OutboxScreen
               syncAccessibility={mobileSyncAccessibility(strings.actionAccessibility, syncMutation.isPending, effectiveOnline, mobileSyncPolicy.enabled, outboxCount)}
                       strings={strings}
+              locale={selectedLocaleMode}
               outboxStore={outboxStore}
               outboxCount={outboxCount}
               syncing={syncMutation.isPending}
@@ -6773,6 +6776,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               onClearLocationScope={() => setRouteLocationContext(null)}
               syncAccessibility={mobileSyncAccessibility(strings.actionAccessibility, syncMutation.isPending, effectiveOnline, mobileSyncPolicy.enabled, outboxCount)}
                       strings={strings}
+              locale={selectedLocaleMode}
               client={client}
               outbox={outbox}
               deviceId={deviceId}
@@ -6961,7 +6965,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                 const unsupportedRoute = routeForItem.kind === "home" || routeForItem.kind === "unknown";
                 const disabledByPolicy = Boolean(item.disabled_reason);
                 const disabledReason = disabledByPolicy
-                  ? formatMobileNavDisabledReason(item.disabled_reason)
+                  ? formatMobileNavDisabledReason(item.disabled_reason, selectedLocaleMode)
                   : null;
                 const blocked = disabledByPolicy || blockedByDriving || unsupportedRoute;
                 return (
@@ -7030,6 +7034,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
 function OutboxScreen({
   syncAccessibility,
   strings,
+  locale,
   outboxStore,
   outboxCount,
   syncing,
@@ -7037,6 +7042,7 @@ function OutboxScreen({
   onSync,
 }: {
   strings: FieldOpsStrings;
+  locale: MobileLocaleMode;
   syncAccessibility: ReturnType<typeof mobileSyncAccessibility>;
   outboxStore: ReturnType<typeof createSqliteOutboxStore>;
   outboxCount: number;
@@ -7141,7 +7147,7 @@ function OutboxScreen({
         <OutboxClearDeadButton
           entries={entriesQuery.data}
           onPress={clearDead}
-          label={strings.outbox.clearDead}
+          locale={locale}
           accessibility={mobileActionAccessibility(strings.actionAccessibility.busy, syncing || isClearingOutbox, syncing || isClearingOutbox)}
           style={({ pressed }) => [
             styles.secondaryButton,
@@ -7194,7 +7200,7 @@ function OutboxScreen({
           }}
         />
       ) : (
-        <OutboxEmptyState title={strings.outbox.emptyTitle} description={strings.outbox.emptyDescription} />
+        <OutboxEmptyState locale={locale} />
       )}
     </View>
   );
@@ -7872,6 +7878,7 @@ function LocationScreen({
   onClearLocationScope,
   syncAccessibility,
   strings,
+  locale,
   client,
   outbox,
   deviceId,
@@ -7887,6 +7894,7 @@ function LocationScreen({
   verifyLocationScope?: () => Promise<RouteLocationContext | null>;
   onClearLocationScope?: () => void;
   strings: FieldOpsStrings;
+  locale: MobileLocaleMode;
   syncAccessibility: ReturnType<typeof mobileSyncAccessibility>;
   client: ReturnType<typeof createMobileClient>;
   outbox: ReturnType<typeof createOutbox>;
@@ -7927,6 +7935,7 @@ function LocationScreen({
     deviceId,
     hydrateInitialState: true,
     waitForPolicyResolution: true,
+    locale,
   });
   const backgroundUpgradeAllowed = Platform.OS !== "web" && !!deviceId &&
     backgroundPolicyEnabled && locationPolicy.requestBackgroundPermission &&
@@ -8277,6 +8286,7 @@ function LocationScreen({
       <View style={styles.screenActionsRow}>
         <LocationCaptureControls
           strings={strings}
+          locale={locale}
           locationPolicy={locationPolicy}
           backgroundPolicyEnabled={backgroundUpgradeAllowed && !backgroundSyncing}
           backgroundGranted={backgroundTracking.reason !== "background_permission_denied"}
@@ -9433,6 +9443,7 @@ function RouteManifestReadback({ manifest, strings }: { manifest: unknown; strin
 
 function RouteSurfaceDetailExtensions({
   strings,
+  locale,
   detail,
   resourceId,
   surfaceLabel,
@@ -9456,6 +9467,7 @@ function RouteSurfaceDetailExtensions({
   onConfirmRouteDeparture,
 }: {
   strings: FieldOpsStrings;
+  locale: MobileLocaleMode;
   detail: Record<string, unknown>;
   resourceId: string | null;
   surfaceLabel: string;
@@ -9487,8 +9499,8 @@ function RouteSurfaceDetailExtensions({
   const stop = React.useMemo(() => extractOperationalStopSnapshot(detail), [detail]);
   const routeContext = React.useMemo(() => extractScanContext(detail, resourceId), [detail, resourceId]);
   const contacts = React.useMemo(
-    () => extractOperationalContacts(detail, communicationPolicy),
-    [communicationPolicy, detail]
+    () => extractOperationalContacts(detail, communicationPolicy, locale),
+    [communicationPolicy, detail, locale]
   );
   const coordinates = React.useMemo(() => extractCoordinates(detail), [detail]);
   const addressRows = React.useMemo(
@@ -9529,7 +9541,7 @@ function RouteSurfaceDetailExtensions({
   const supportContacts = contacts.supportContacts;
   const phone = customerContact?.phone ?? stop.phone;
   const customerName =
-    customerContact?.name ?? customerContact?.label ?? stop.customerName ?? extractCustomerName(detail);
+    customerContact?.name ?? customerContact?.label ?? stop.customerName ?? extractCustomerName(detail, locale);
   const navigationProvider = navigationPolicy.providerByPlatform[platform] ?? "google_maps";
   const navigationUrl =
     coordinates != null
