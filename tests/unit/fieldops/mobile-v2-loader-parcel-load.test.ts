@@ -8,8 +8,10 @@ import { planMobileV2RouteLoadScans } from "../../../apps/fieldops/src/mobile-v2
 import type { MobileV2Task } from "../../../apps/fieldops/src/mobile-v2-tasks-types";
 
 // The loader's Load action (#2161): the route comes from the loader's task
-// list, and each typed or scanned parcel barcode must match a parcel task of
-// that route to build a record_scan_event_v1 load scan.
+// list, which has one parcel task per parcel of each planned route at the
+// loader's warehouses (delivery, pickup and transfer alike). Each typed or
+// scanned parcel barcode must match a parcel task of that route to build a
+// record_scan_event_v1 load scan; tracking numbers never do.
 const DELIVERY_ROUTE = "046b311e-33d2-4d07-802f-694d8698a1eb";
 const PICKUP_ROUTE = "7f3d1c2a-5b6e-4f70-8a91-b2c3d4e5f607";
 const BRANCH = "2e2a95ba-b03f-47e4-81ad-60fa5e9a5cbb";
@@ -19,13 +21,22 @@ const STOP_2 = "6dd4c07e-c0d4-47ce-b2a4-d1bbd5a2382b";
 const PICKUP_STOP = "8e5f6a7b-1c2d-4e3f-9a0b-c1d2e3f4a5b6";
 const SHIPMENT_1 = "bc54c170-072d-4ede-b27d-b19f9f35f2aa";
 const SHIPMENT_2 = "cd65d281-183e-4fef-c38e-c2a0a046a3bb";
+const SHIPMENT_3 = "de76e392-294f-4a0f-8d4f-d3b1b157b4cc";
 const DEVICE = "0ee51c33-ab6b-497c-be8d-66deb8040e6a";
 const OPS_SESSION = "3777c339-7366-4a7e-9d90-6638aa40bea8";
 
-function parcelTask(stop: string, shipment: string, box: string, barcode: string, tracking: string): MobileV2Task {
+function parcelTask(
+  stop: string,
+  shipment: string,
+  box: string,
+  barcode: string,
+  tracking: string,
+  routeRunId = DELIVERY_ROUTE,
+  stopKind = "delivery",
+): MobileV2Task {
   return Object.freeze({
     task_id: `parcel:${stop}:${box}`,
-    type: "delivery",
+    type: stopKind,
     title: barcode,
     sub: tracking,
     urgency: "today",
@@ -38,10 +49,10 @@ function parcelTask(stop: string, shipment: string, box: string, barcode: string
     action: "load_scan",
     tone: "neutral",
     meta: Object.freeze({
-      route_run_id: DELIVERY_ROUTE,
+      route_run_id: routeRunId,
       branch_id: BRANCH,
       route_stop_id: stop,
-      stop_kind: "delivery",
+      stop_kind: stopKind,
       shipment_id: shipment,
       client_id: CLIENT,
       shipment_box_id: box,
@@ -58,18 +69,18 @@ const deliveryParcels = [
   parcelTask(STOP_2, SHIPMENT_2, "a1b2c3d4-0000-4000-8000-000000000003", "MXSYN000002:1", "MXSYN000002"),
 ];
 
-// The org-wide pickup row the loader already had keeps its stop id and tracking code.
-const pickupStop: MobileV2Task = Object.freeze({
-  ...deliveryParcels[0]!,
-  task_id: `stop:${PICKUP_STOP}`,
-  type: "pickup",
-  title: "MXSYNPICKUP1",
-  code: "MXSYNPICKUP1",
-  route: `/mobile/loader-scan?stop=${PICKUP_STOP}`,
-  meta: Object.freeze({ route_run_id: PICKUP_ROUTE, shipment_id: SHIPMENT_2, client_id: CLIENT }),
-});
+// A planned pickup route at the same warehouse loads by parcel barcode too.
+const pickupParcel = parcelTask(
+  PICKUP_STOP,
+  SHIPMENT_3,
+  "a1b2c3d4-0000-4000-8000-000000000004",
+  "MXSYNPICKUP1:1",
+  "MXSYNPICKUP1",
+  PICKUP_ROUTE,
+  "pickup",
+);
 
-const loaderTasks = [...deliveryParcels, pickupStop];
+const loaderTasks = [...deliveryParcels, pickupParcel];
 
 const fallback: MobileV2RouteEnvelope = {
   rows: [],
@@ -139,23 +150,33 @@ describe("loader Load action on a delivery route", () => {
 
     expect(plan(["MXSYN000001:1", "MXSYN000001"]).kind).toBe("missing_route_context");
     expect(plan(["MXSYNPICKUP1"]).kind).toBe("missing_route_context");
+    expect(plan(["MXSYNPICKUP1:1"]).kind).toBe("missing_route_context");
     expect(plan(["MXSYN000009:1"]).kind).toBe("missing_route_context");
   });
 
-  test("keeps pickup routes loading by their stop task code", () => {
-    const plan = planMobileV2RouteLoadScans({
-      tasks: [pickupStop],
+  test("loads pickup routes by parcel barcode, not by tracking number", () => {
+    const plan = (barcodes: string[]) => planMobileV2RouteLoadScans({
+      tasks: loaderTasks,
       routeRunId: PICKUP_ROUTE,
-      barcodes: ["MXSYNPICKUP1"],
+      barcodes,
       deviceId: null,
       activeOpsSessionId: null,
     });
 
-    expect(plan).toEqual({
+    expect(plan(["MXSYNPICKUP1:1"])).toEqual({
       kind: "ready",
       inputs: [expect.objectContaining({
-        p_scan: expect.objectContaining({ route_stop_id: PICKUP_STOP, barcode: "MXSYNPICKUP1", route_run_id: PICKUP_ROUTE }),
+        p_scan: expect.objectContaining({
+          route_run_id: PICKUP_ROUTE,
+          route_stop_id: PICKUP_STOP,
+          shipment_id: SHIPMENT_3,
+          branch_id: BRANCH,
+          barcode: "MXSYNPICKUP1:1",
+          scan_type: "load",
+        }),
       })],
     });
+    expect(plan(["MXSYNPICKUP1"]).kind).toBe("missing_route_context");
+    expect(plan(["MXSYN000001:1"]).kind).toBe("missing_route_context");
   });
 });

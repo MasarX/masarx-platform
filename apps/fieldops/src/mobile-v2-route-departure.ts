@@ -121,8 +121,8 @@ export type MobileV2RouteLoadScanPlan =
 
 /**
  * Plans the Load action: one load scan per pending barcode, each backed by a
- * task of the selected route (a parcel task on delivery routes, a stop task on
- * pickup and transfer routes). Any barcode without one blocks the whole submit.
+ * task of the selected route (for the loader, the parcel task whose code is
+ * that parcel barcode). Any barcode without one blocks the whole submit.
  */
 export function planMobileV2RouteLoadScans(input: {
   readonly tasks: ReadonlyArray<MobileV2Task>;
