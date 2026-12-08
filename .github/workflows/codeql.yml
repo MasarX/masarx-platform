@@ -116,7 +116,8 @@ jobs:
               reverse=True,
           )
           newest_by_prefix = {}
-          protected = set()
+          # Protected cache ID -> family label, so a report can name what fills the cap.
+          protected = {}
           for cache in newest_first:
               ref, key = cache["ref"], cache["key"]
               if key.startswith("codeql-overlay-base-database-"):
@@ -129,7 +130,7 @@ jobs:
                   prefix = next(family for family in main_families if key.startswith(family))
               elif is_main_pinned_cache(cache):
                   if key in active_pinned_keys:
-                      protected.add(cache["id"])
+                      protected[cache["id"]] = next(pin for pin in pinned_prefixes if key.startswith(pin))
                   continue
               elif ref == "refs/heads/main" and (trap := re.fullmatch(
                   r"(codeql-trap-[0-9]+-[0-9]+\.[0-9]+\.[0-9]+-[a-z0-9-]+-)[0-9a-f]{40}",
@@ -141,15 +142,32 @@ jobs:
                   continue
               created_at = datetime.fromisoformat(cache["created_at"])
               if newest_by_prefix.setdefault((ref, prefix), created_at) == created_at:
-                  protected.add(cache["id"])
+                  family = "".join(prefix) if isinstance(prefix, tuple) else prefix
+                  protected[cache["id"]] = family if ref == "refs/heads/main" else f"{family} ({ref})"
 
           oldest_first = sorted(
               caches.values(),
               key=lambda cache: (datetime.fromisoformat(cache["last_accessed_at"]), cache["id"]),
           )
-          cap = 6_000_000_000
+          # Delivery decision on #2156: GitHub evicts above the 10 GB repository default, and pinned Android SDK
+          # archives stay protected because they speed up Android builds.
+          cap = 8_000_000_000
           total = sum(cache["size_in_bytes"] for cache in oldest_first)
           print(f"Actions cache snapshot: {total} bytes (target below {cap})", flush=True)
+          protected_total = sum(caches[cache_id]["size_in_bytes"] for cache_id in protected)
+          if protected_total >= cap:
+              # Deleting unprotected entries cannot reach the cap, so keep them and report what fills it.
+              families = {}
+              for cache_id, family in protected.items():
+                  families[family] = families.get(family, 0) + caches[cache_id]["size_in_bytes"]
+              largest = sorted(families.items(), key=lambda item: (-item[1], item[0]))[:5]
+              print(
+                  f"::warning::Protected caches alone use {protected_total} bytes, at or above the {cap}-byte cap, "
+                  "so nothing was deleted. Largest protected families: "
+                  + ", ".join(f"{family} {size} bytes" for family, size in largest),
+                  flush=True,
+              )
+              raise SystemExit(0)
           for cache in oldest_first:
               if total < cap:
                   break
