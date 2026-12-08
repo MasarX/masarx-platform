@@ -36,7 +36,6 @@ import {
 
 // Same window as the older ScanScreen: one label held in view scans once.
 const CAMERA_REPEAT_MS = 1200;
-// WCAG 2.2 target size; the design system's minimum touch target.
 
 /**
  * #1115: size the parcel scan camera panel from the bottom sheet's layout

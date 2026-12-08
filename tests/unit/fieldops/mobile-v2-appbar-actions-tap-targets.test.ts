@@ -145,10 +145,29 @@ function openTab(id: string): void {
   act(() => latestShell().tabs.onPressTab(item));
 }
 
+/** A numeric style value; the key must be set on that style, so a wrong key or container fails here. */
+function num(style: Style, key: string): number {
+  expect({ key, type: typeof style[key] }).toEqual({ key, type: "number" });
+  return style[key] as number;
+}
+
+/** The FxAppBar element tree the shell would draw around this right-rail action. */
+function appBarWith(right: AnyElement): AnyElement {
+  const { FxAppBar } = require(shellModule) as typeof import("../../../apps/fieldops/src/mobile-v2-shell");
+  const captured: { bar?: AnyElement } = {};
+  function Capture(): null {
+    captured.bar = FxAppBar({ title: "Synthetic title", right }) as AnyElement;
+    return null;
+  }
+  render(React.createElement(Capture)).unmount();
+  if (captured.bar === undefined) throw new Error("Expected the app bar tree");
+  return captured.bar;
+}
+
 function expectRightRailTapBox(label: string): void {
   const { FxIconButton } = require(primitivesModule) as typeof import("../../../apps/fieldops/src/mobile-v2-primitives");
   const { MIN_TOUCH_TARGET_PX } = require("../../../apps/fieldops/src/mobile-a11y-audit") as typeof import("../../../apps/fieldops/src/mobile-a11y-audit");
-  const { MOBILE_V2_DIMENSIONS, MOBILE_V2_SPACING } = require("../../../apps/fieldops/src/mobile-v2-themes") as typeof import("../../../apps/fieldops/src/mobile-v2-themes");
+  const { MOBILE_V2_DIMENSIONS } = require("../../../apps/fieldops/src/mobile-v2-themes") as typeof import("../../../apps/fieldops/src/mobile-v2-themes");
   const right = latestShell().right;
   if (!React.isValidElement(right)) throw new Error(`Expected a right-rail action for ${label}`);
   const action = right as AnyElement;
@@ -158,18 +177,23 @@ function expectRightRailTapBox(label: string): void {
 
   const pressable = FxIconButton(action.props as unknown as import("../../../apps/fieldops/src/mobile-v2-primitives").FxIconButtonProps) as AnyElement;
   const style = pressable.props.style as Style;
-  const width = style.minWidth as number;
-  const marginStart = style.marginStart as number;
-  const marginEnd = style.marginEnd as number;
+  const width = num(style, "minWidth");
+  const marginStart = num(style, "marginStart");
+  const marginEnd = num(style, "marginEnd");
   expect(width).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_PX);
-  expect(style.minHeight as number).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_PX);
+  expect(num(style, "minHeight")).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_PX);
   expect([style.alignItems, style.justifyContent]).toEqual(["center", "center"]);
   expect(Object.keys(style).filter((name) => name.startsWith("margin") && name !== "marginStart" && name !== "marginEnd")).toEqual([]);
   // Same slot as before #2177, so the title keeps its width.
   expect(width + marginStart + marginEnd).toBe(MOBILE_V2_DIMENSIONS.appBarActionSlot);
-  // FxAppBar's column gap (before the action) and side padding (after it); mobile-v2-appbar-tap-targets.test.ts reads them from the bar.
-  expect(-marginStart).toBeLessThanOrEqual(MOBILE_V2_SPACING.xl);
-  expect(-marginEnd).toBeLessThanOrEqual(MOBILE_V2_SPACING["4xl"]);
+  // The action is the bar's last item: its start faces the bar's column gap
+  // after the title, and its end the bar's side padding.
+  const bar = appBarWith(action);
+  const items = React.Children.toArray(bar.props.children as React.ReactNode).filter(React.isValidElement) as AnyElement[];
+  expect(React.Children.toArray(items.at(-1)?.props.children as React.ReactNode)).toEqual([expect.objectContaining({ type: FxIconButton })]);
+  const barStyle = bar.props.style as Style;
+  expect(-marginStart).toBeLessThanOrEqual(num(barStyle, "columnGap"));
+  expect(-marginEnd).toBeLessThanOrEqual(num(barStyle, "paddingHorizontal"));
 }
 
 describe.each([

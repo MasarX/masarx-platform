@@ -32,12 +32,6 @@ import type { BottomSheetProps } from "./BottomSheet.types";
 export type { BottomSheetProps } from "./BottomSheet.types";
 
 /**
- * WCAG 2.5.5 (Target Size, AAA) policy floor in density-independent pixels.
- * Mirrors the constant used by AppButton so the close button on the sheet
- * stays consistent with the rest of the FieldOps tap-target policy.
- */
-
-/**
  * Default max-height fraction of the viewport. The sheet caps at 90 % so
  * the backdrop scrim is always visible above it — that residual scrim is
  * the visual affordance that the sheet is dismissible by tap-outside.

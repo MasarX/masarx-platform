@@ -24,8 +24,6 @@ export type {
   AppButtonVariant,
 } from "./AppButton.types";
 
-// Keep the touch target at least 44 density-independent pixels.
-
 /**
  * Per-variant tone palette resolved from the active theme tokens.
  *

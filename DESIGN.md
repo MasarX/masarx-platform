@@ -110,11 +110,24 @@ The landing build prepends the shared `--ui-*` declarations from `packages/ui/sr
 
 `MOBILE_V2_DIMENSIONS` (`cameraPanelMinHeight` 160 px, `cameraPanelMaxHeight` 320 px) and `MOBILE_V2_CAMERA_PANEL_SHEET_HEIGHT_FRACTION` (0.4) size the stop parcel scan camera panel from the bottom sheet's default height fraction (`MOBILE_V2_BOTTOM_SHEET_DEFAULT_HEIGHT_FRACTION` 0.82) so the viewfinder scales across small and large screens without clipping sheet controls. `apps/fieldops/src/mobile-v2-themes.ts`, `apps/fieldops/src/mobile-v2-bottom-sheet-layering.ts`, `apps/fieldops/src/mobile-v2-stop-parcel-scan-sheet.tsx`
 
-Icon-only controls use `FxIconButton`: the app bar Back, menu and right-rail actions, the POD step Back and fail-sheet close, the Stop detail call and WhatsApp tiles, the map controls, and the bottom sheet close. The Stop detail parcel scan, the damage-hold scan and the support send button keep their own `Pressable` with the same `MIN_TOUCH_TARGET_PX` box. The app bar's Saved Views title button covers the title and subtitle, is at least `MIN_TOUCH_TARGET_PX` square and has no `hitSlop`. It renders a box of at least `MIN_TOUCH_TARGET_PX` (44 by 44 px, the `mobile-a11y.touch-target-too-small` rule) with the glyph centred. It never relies on `hitSlop`, which leaves the web box unchanged. The box sits fully inside its bar and never overlaps the title or another tappable element:
-- Vertically it has no negative margin, so a row shorter than 44 px grows to it, with the title centred.
-- Horizontally the row keeps the control's old slot (the glyph size, `appBarActionSlot` 36 px, `sheetCloseTile` 32 px, or a 38 px or 40 px tile). Logical start and end margins let the box grow past the slot by at most `endRoom` (the gap before the next element) at the end, and the rest into the start padding. Titles keep their horizontal place, and RTL mirrors the margins.
+Icon-only controls use `FxIconButton`: the app bar Back, menu and right-rail actions, the POD step Back and fail-sheet close, the Stop detail call and WhatsApp tiles, the map controls, and the bottom sheet close. The Stop detail parcel scan, the damage-hold scan and the support send button keep their own `Pressable` with the same `MIN_TOUCH_TARGET_PX` box.
 
-`apps/fieldops/src/mobile-v2-primitives.tsx`, `apps/fieldops/src/mobile-a11y-audit.ts`, `tests/unit/fieldops/mobile-v2-appbar-tap-targets.test.ts`
+`FxIconButton` renders a box of at least `MIN_TOUCH_TARGET_PX` (44 by 44 px, the `mobile-a11y.touch-target-too-small` rule) with the glyph centred. `FxIconButton` never relies on `hitSlop`, which leaves the web box unchanged. Its box sits fully inside its bar or row and never overlaps the title or another tappable element:
+- Vertically the box has no negative margin, so a row shorter than 44 px grows to it, with the title centred.
+- Horizontally the row keeps the control's slot. Logical start and end margins let the box grow past the slot by at most `endRoom` (the gap before the next element) at the end, and the rest into the start padding. Titles keep their horizontal place, and RTL mirrors the margins. The slots are:
+  - the 22 px glyph for the app bar Back and menu;
+  - 28 px for the POD step Back, which keeps its glyph 10 px from the slot start;
+  - `appBarActionSlot` (36 px) for the app bar right-rail actions;
+  - `sheetCloseTile` (32 px) for the bottom sheet close;
+  - the 38 px tile for the Stop detail call and WhatsApp;
+  - the 40 px tile for the map controls;
+  - the full 44 px box, with no growth, for the POD fail-sheet close.
+
+The map control rail, the stop carousel and the active-stop card share one column, so the rail always ends a row gap above the carousel. On a short map the rail wraps into more columns instead.
+
+The app bar's Saved Views title button covers the title and subtitle, is at least `MIN_TOUCH_TARGET_PX` square and has no `hitSlop`. Its accessible name starts with the visible title, then the subtitle, then the action (`shell.changeViewWithSub`, or `shell.changeView` with no subtitle), so screen readers still announce the subtitle.
+
+`apps/fieldops/src/mobile-v2-primitives.tsx`, `apps/fieldops/src/mobile-a11y-audit.ts`, `apps/fieldops/src/mobile-v2-shell.tsx`, `apps/fieldops/src/mobile-v2-map-screen.tsx`, `tests/unit/fieldops/mobile-v2-appbar-tap-targets.test.ts`, `tests/unit/fieldops/mobile-v2-appbar-actions-tap-targets.test.ts`
 
 ## 3. Theming
 

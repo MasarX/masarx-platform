@@ -16,8 +16,6 @@ const Text = createFieldOpsText(NativeText);
 // lives in `FormField.types.ts` so non-rendering consumers do not pull JSX.
 export type { FormFieldProps } from "./FormField.types";
 
-// Keep the touch target at least 44 density-independent pixels.
-
 /**
  * Stylesheet factory — invoked through `useThemedStyles` so styles refresh
  * whenever the active tokens change (theme mode swap, density swap, etc.).

@@ -22,7 +22,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
 import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsTemplate, getStrings, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -271,12 +271,18 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
           ) : null;
           // #2177: the Saved Views button covers the title and subtitle and is
           // at least MIN_TOUCH_TARGET_PX square, with no hitSlop, so its box
-          // stays inside the bar and clear of the lead control.
+          // stays inside the bar and clear of the lead control. Its name starts
+          // with the visible title, then the subtitle, so screen readers still
+          // announce both (Design ruling, 8 Dec).
+          const viewName =
+            props.sub !== undefined && props.sub !== ""
+              ? formatFieldOpsTemplate(shellStrings.changeViewWithSub, { title: props.title, sub: props.sub }, ctx.locale)
+              : formatFieldOpsTemplate(shellStrings.changeView, { title: props.title }, ctx.locale);
           return props.onTitlePress !== undefined ? (
             <Pressable
               onPress={props.onTitlePress}
               accessibilityRole="button"
-              accessibilityLabel={shellStrings.changeView.replace("{title}", () => props.title)}
+              accessibilityLabel={viewName}
               style={{
                 alignSelf: "flex-start",
                 minWidth: MIN_TOUCH_TARGET_PX,

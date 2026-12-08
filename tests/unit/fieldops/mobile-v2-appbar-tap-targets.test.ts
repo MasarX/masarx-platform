@@ -14,18 +14,20 @@ import { render, screen } from "@testing-library/react";
 import { AccessibilityInfo } from "react-native";
 
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
-import { AR_STRINGS, EN_STRINGS, type FieldOpsStrings } from "../../../apps/fieldops/src/i18n";
+import { AR_STRINGS, EN_STRINGS, formatFieldOpsTemplate, type FieldOpsStrings } from "../../../apps/fieldops/src/i18n";
 import { MIN_TOUCH_TARGET_PX } from "../../../apps/fieldops/src/mobile-a11y-audit";
 import { MobileV2BottomSheet } from "../../../apps/fieldops/src/mobile-v2-bottom-sheet";
-import { MobileV2MapScreen } from "../../../apps/fieldops/src/mobile-v2-map-screen";
+import { MobileV2MapScreen, type MobileV2MapStop } from "../../../apps/fieldops/src/mobile-v2-map-screen";
+import { formatMobileV2Number } from "../../../apps/fieldops/src/mobile-v2-ops-helpers";
 import type { MobileV2PodPolicy } from "../../../apps/fieldops/src/mobile-v2-pod-policy";
 import { MobileV2PodScreen } from "../../../apps/fieldops/src/mobile-v2-pod-screen";
 import { FxIconButton, type FxIconButtonProps } from "../../../apps/fieldops/src/mobile-v2-primitives";
 import { FxAppBar, type FxAppBarProps } from "../../../apps/fieldops/src/mobile-v2-shell";
 import { MobileV2StopScreen, type MobileV2StopDetail } from "../../../apps/fieldops/src/mobile-v2-stop-screen";
+import { getMobileV2RouteSortLabel, getMobileV2RouteViewName } from "../../../apps/fieldops/src/mobile-v2-tasks-views";
 import { MobileV2ThemeProvider } from "../../../apps/fieldops/src/mobile-v2-theme-context";
 import { MOBILE_V2_DEFAULT_DISPLAY_PREFS, localeDirectionDefault } from "../../../apps/fieldops/src/mobile-v2-display-prefs";
-import { MOBILE_V2_DIMENSIONS, MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
+import { MOBILE_V2_DIMENSIONS, MOBILE_V2_SPACING, MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
 
 jest.mock("react-native", () => jest.requireActual("react-native-web"));
 // The app code must share the renderer's React instance.
@@ -146,9 +148,22 @@ function nativeStyle(node: Element | null): Style {
   throw new Error("Expected a styled React Native component");
 }
 
+/** A numeric style value; the key must be set on that style, so a wrong key or container fails here. */
 function num(style: Style, key: string): number {
-  return typeof style[key] === "number" ? (style[key] as number) : Number.NaN;
+  expect({ key, type: typeof style[key] }).toEqual({ key, type: "number" });
+  return style[key] as number;
 }
+
+/** Every string a host element tree renders, in order. */
+function textLeaves(node: React.ReactNode): string[] {
+  if (typeof node === "string") return [node];
+  if (Array.isArray(node)) return node.flatMap(textLeaves);
+  if (React.isValidElement(node)) return textLeaves((node as AnyElement).props.children as React.ReactNode);
+  return [];
+}
+
+// The template formatter wraps values in bidi isolates (FSI ... PDI) in Arabic.
+const withoutIsolates = (text: string): string => text.replace(/[⁨⁩]/g, "");
 
 type Geometry = {
   readonly label: string;
@@ -228,7 +243,6 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
     });
 
     test("the Saved Views title button is at least 44x44, has no hitSlop and starts after the menu box", () => {
-      const label = strings.shell.changeView.replace("{title}", () => "Synthetic title");
       const bar = appBarTree(locale, {
         title: "Synthetic title",
         sub: "Synthetic subtitle",
@@ -238,7 +252,6 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
       const barStyle = flatStyle(bar.props.style);
       const [lead, column] = childElements(bar);
       const [titleButton] = childElements(column);
-      expect(titleButton.props.accessibilityLabel).toBe(label);
       expect(titleButton.props.hitSlop).toBeUndefined();
       const style = flatStyle(titleButton.props.style);
       expect(num(style, "minHeight")).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_PX);
@@ -249,6 +262,35 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
       // The menu box ends within the column gap, where the title button's box begins.
       const menu = geometry(strings.shell.openMenu, iconButtonStyle(lead));
       expectWithin(menu, num(barStyle, "paddingHorizontal"), num(barStyle, "columnGap"));
+    });
+
+    test("the Saved Views title button's name is the visible title, then the subtitle, then the action", () => {
+      // Catalog values, as the Route screen builds them for its default saved view.
+      const title = getMobileV2RouteViewName("route", "route", strings);
+      const sub = strings.header.routeSub
+        .replace("{visible}", () => "3")
+        .replace("{total}", () => "5")
+        .replace("{sort}", () => getMobileV2RouteSortLabel("sequence", strings).toLowerCase());
+      expect(title).not.toBe("route");
+      const bar = appBarTree(locale, { title, sub, onMenu: () => undefined, onTitlePress: () => undefined });
+      const [, column] = childElements(bar);
+      const [titleButton] = childElements(column);
+      const [titleRow, subLine] = childElements(titleButton);
+      // The name is built from the same values the button shows.
+      expect(textLeaves(titleRow)).toContain(title);
+      expect(textLeaves(subLine)).toEqual([sub]);
+      const name = titleButton.props.accessibilityLabel as string;
+      expect(name).toBe(formatFieldOpsTemplate(strings.shell.changeViewWithSub, { title, sub }, locale));
+      // Visible text first: the title, then the subtitle (so screen readers announce it), then the action.
+      const plain = withoutIsolates(name);
+      expect(plain.startsWith(title)).toBe(true);
+      expect(plain.indexOf(sub, title.length)).toBeGreaterThan(title.length - 1);
+      expect(plain.length).toBeGreaterThan(title.length + sub.length);
+
+      // Without a subtitle the name is the title, then the action.
+      const plainBar = appBarTree(locale, { title, onMenu: () => undefined, onTitlePress: () => undefined });
+      const [plainButton] = childElements(childElements(plainBar)[1]);
+      expect(plainButton.props.accessibilityLabel).toBe(formatFieldOpsTemplate(strings.shell.changeView, { title }, locale));
     });
 
     test("a right-rail icon action is a 44x44 box that overlaps neither the title nor the bar edge", () => {
@@ -332,10 +374,16 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
     for (const label of [strings.detail.call, strings.stop.whatsapp]) {
       const { g, button } = rendered(label);
       expectTapBox(g, STOP_TILE_PX);
-      // The tiles stack in a column (no vertical overhang, so their boxes never overlap)
-      // after the customer details, separated by the card row's gap.
-      const row = nativeStyle(button.parentElement?.parentElement ?? null);
-      expectWithin(g, num(row, "gap"), num(row, "gap"));
+      // The tiles stack in a column (no vertical overhang, so their boxes never overlap).
+      // The column is the last item in the card's top row: its start faces the row's
+      // column gap and its end the card's padding (the row fills the card's FxCol).
+      const column = button.parentElement;
+      const row = column?.parentElement ?? null;
+      const card = row?.parentElement?.parentElement ?? null;
+      expect(row?.lastElementChild).toBe(column);
+      expect(nativeStyle(row).flexDirection).toBe("row");
+      expect(nativeStyle(row?.parentElement ?? null).flexDirection).toBe("column");
+      expectWithin(g, num(nativeStyle(row), "columnGap"), num(nativeStyle(card), "padding"));
     }
     const scan = screen.getByTestId("mobile-v2-stop-scan-parcel");
     expect(scan.getAttribute("aria-label")).toBe(strings.detail.scanParcel);
@@ -344,27 +392,54 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
     expectWithin(g, 0, 0);
   });
 
-  test.each(LOCALES)("%s: each map control's 40px tile sits in a 44x44 box inside the control rail", (locale, strings) => {
+  test.each(LOCALES)("%s: each map control's 40px tile sits in a 44x44 box, and the rail never meets the stop carousel", (locale, strings) => {
+    const stop: MobileV2MapStop = { id: "stop-1", seq: 1, customer: "Preview Recipient", address: "Preview address", sla: "10:00", etaMin: 5, distanceKm: 1, cod: 0 };
     render(React.createElement(MobileV2MapScreen, {
       theme,
       locale,
       routeId: "TEST-ROUTE",
-      pendingCount: 0,
-      distanceLeftKm: 0,
+      pendingCount: 1,
+      distanceLeftKm: 1,
       alerts: [],
-      upcoming: [],
-      active: null,
+      upcoming: [stop],
+      active: stop,
       followEnabled: false,
       trafficEnabled: false,
     }));
     const a11y = strings.actionAccessibility;
-    for (const label of [a11y.followLocation, a11y.toggleTraffic, a11y.reoptimizeRoute, a11y.saveCurrentLocation]) {
-      const { g, container } = rendered(label);
+    const labels = [a11y.followLocation, a11y.toggleTraffic, a11y.reoptimizeRoute, a11y.saveCurrentLocation];
+    for (const label of labels) {
+      // The active-stop card also has a save-location button; the rail's comes first.
+      const button = screen.getAllByRole("button", { name: label })[0];
+      const g = geometry(label, nativeStyle(button));
+      const container = nativeStyle(button.parentElement);
       expectTapBox(g, MAP_TILE_PX);
-      // The rail is inset from the screen edge; the box grows into that inset only.
-      const inset = num(container, "right");
-      expectWithin(g, inset, inset);
+      // The box grows into the rail's edge inset at the end and, when the rail
+      // wraps, into the gap before the neighbouring column at the start.
+      expectWithin(g, num(container, "columnGap"), num(container, "paddingHorizontal"));
     }
+
+    // The rail, the carousel and the active-stop card are items of one column
+    // (none positioned on its own), so the rail ends a row gap above the
+    // carousel at any map height. On a short map the rail wraps into more
+    // columns instead of running down into the carousel.
+    const rail = screen.getByRole("button", { name: labels[0] }).parentElement;
+    const overlay = rail?.parentElement ?? null;
+    if (rail === null || overlay === null) throw new Error("Expected the control rail in its column");
+    const carouselCard = screen.getByRole("button", {
+      name: formatFieldOpsTemplate(a11y.stopCustomer, { seq: formatMobileV2Number(stop.seq, locale), name: stop.customer }, locale),
+    });
+    const openStop = screen.getAllByRole("button", { name: strings.currentStopBanner.open_cta }).at(-1) ?? null;
+    const items = Array.from(overlay.children);
+    const indexOf = (node: Element | null): number => items.findIndex((item) => node !== null && item.contains(node));
+    expect([indexOf(rail), indexOf(carouselCard), indexOf(openStop)]).toEqual([0, 1, 2]);
+    expect(items.map((item) => nativeStyle(item).position)).toEqual([undefined, undefined, undefined]);
+    const overlayStyle = nativeStyle(overlay);
+    expect(overlayStyle.position).toBe("absolute");
+    expect(num(overlayStyle, "rowGap")).toBeGreaterThanOrEqual(MOBILE_V2_SPACING.lg);
+    const railStyle = nativeStyle(rail);
+    expect([railStyle.flex, railStyle.flexDirection, railStyle.flexWrap]).toEqual([1, "column", "wrap"]);
+    expect(num(railStyle, "minHeight")).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_PX);
   });
 
   test.each(LOCALES)("%s: the bottom sheet close grows within the header gap and padding", (locale, strings) => {
