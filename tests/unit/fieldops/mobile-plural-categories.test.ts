@@ -184,9 +184,20 @@ describe("FieldOps count messages use one form per CLDR category (#1270)", () =>
   });
 
   test("only the tracked English count texts still choose a suffix with a count comparison", () => {
-    const suffix = /\$\{[\w.]+\s*[=!]==\s*1\s*\?\s*"[a-z]*"\s*:\s*"[a-z]+"\s*\}/;
-    const offenders = sources().filter((path) => suffix.test(readFileSync(path, "utf8"))).map((path) => relative(APP, path)).sort();
+    // A count compared with 1 on either side (===, !==, ==, !=, <, >, <=, >=) choosing between two words or suffixes.
+    const suffix = /\$\{\s*(?:[\w.]+(?:\(\))?\s*(?:[=!]==?|[<>]=?)\s*1|1\s*(?:[=!]==?|[<>]=?)\s*[\w.]+(?:\(\))?)\s*\?\s*(["'`])[a-z ]*\1\s*:\s*(["'`])[a-z ]*\2\s*\}/g;
+    const sites = Object.fromEntries(
+      sources()
+        .map((path) => [relative(APP, path), readFileSync(path, "utf8").match(suffix)?.length ?? 0] as const)
+        .filter(([, count]) => count > 0),
+    );
+    expect(["${n !== 1 ? \"s\" : \"\"}", "${n===1?\"\":\"s\"}", "${ 1 === n ? \"box\" : \"boxes\" }"].map((text) => text.match(suffix)?.length ?? 0))
+      .toEqual([1, 1, 1]);
     // #2222 tracks the task box count and preview scan confirmation, #852 the loader submit label.
-    expect(offenders).toEqual(["src/mobile-v2-loader-submit-control.ts", "src/mobile-v2-preview-screen.tsx", "src/mobile-v2-tasks-types.ts"]);
+    expect(sites).toEqual({
+      "src/mobile-v2-loader-submit-control.ts": 1,
+      "src/mobile-v2-preview-screen.tsx": 1,
+      "src/mobile-v2-tasks-types.ts": 1,
+    });
   });
 });

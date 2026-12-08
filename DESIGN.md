@@ -201,7 +201,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 
 - Digits follow each product's `Intl` locale, as [section 7](#7-language-and-direction) describes. Console V2 uses the user's preferred regional variant of the UI language through `resolveIntlLocale`, else the bare language. Public tracking and landing use the document language `ar`.
 - FieldOps formats every shown number with the display locale, language plus region, through `resolveNumberingSystem` in `apps/fieldops/src/numeral-system-policy.ts`, so `ar-AE` shows Latin digits and `ar-SA` Arabic-Indic. The app language picks only the catalog and the text direction.
-- Count messages pick their CLDR plural category: Arabic zero, one, two, few, many and other; English one and other. The Arabic one and two forms name the count in the noun and show no numeral ("طرد واحد", "طردان"). FieldOps picks the form with `selectFieldOpsPluralForm` in `apps/fieldops/src/i18n/plural.ts`, because Hermes has no `Intl.PluralRules`.
+- Count messages pick their CLDR plural category: Arabic zero, one, two, few, many and other; English one and other. The Arabic one and two forms name the count in the noun and show no numeral ("طرد واحد", "طردان"). A negative count uses the `other` form and keeps its sign ("-1 دقيقة"). FieldOps picks the form with `selectFieldOpsPluralForm` in `apps/fieldops/src/i18n/plural.ts`, because Hermes has no `Intl.PluralRules`.
 - Use a 12-hour clock and the Gregorian calendar. Format time ranges with `Intl.DateTimeFormat#formatRange`.
 - Format every date, time and number with the app's i18n formatter. Never use `toLocale*([])` or the browser default.
 - Keep identifiers in Latin characters.
