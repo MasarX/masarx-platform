@@ -205,6 +205,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 - Keep identifiers in Latin characters.
 - In RTL, mirror forward and back arrows and chevrons in the shared icon component, never in callers. Never mirror vertical or non-directional icons. FieldOps V2 lists them in `MOBILE_V2_ICON_MIRRORS_RTL` in `apps/fieldops/src/mobile-v2-icon-specs.ts`.
 - Never track Arabic text: Arabic letters join, and letter spacing pulls them apart. FieldOps renders text through the `Text` that `createFieldOpsText` in `apps/fieldops/src/mobile-v2-text.tsx` builds from each file's own React Native `Text`; it sets zero letter spacing on any run that contains Arabic letters. Landing and public tracking reset letter spacing on every `:lang(ar)` element with one rule in `docs/marketing/landing-v2/app.css`. Latin text and digits keep their tracking.
+- Never set Arabic words in a monospace font: monospace stacks have no Arabic glyphs, and their fallback spaces joined letters apart. The same FieldOps `Text` renders a monospace run that holds an Arabic word in the text font and keeps only its Latin id and code words monospace, in nested runs; single unjoined letters, such as a currency symbol, keep the run's font. Monospace FieldOps text inputs pass their style through `resolveFieldOpsInputStyle`, which applies the same rule to the value or placeholder they show.
 - In RTL text, wrap every Latin, masked or mixed-direction value, such as IDs, masked names, times and amounts, in a plain `<bdi>`. Never force `direction: ltr`.
 
 ### Accessibility
