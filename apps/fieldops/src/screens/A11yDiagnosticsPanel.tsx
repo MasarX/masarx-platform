@@ -11,7 +11,6 @@ import {
 } from "../i18n";
 import type { A11yFinding, A11ySeverity } from "../mobile-a11y-audit";
 import { formatMobileV2Number } from "../mobile-v2-ops-helpers";
-import { useOptionalMobileV2Theme } from "../mobile-v2-theme-context";
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
 
@@ -26,7 +25,7 @@ export type A11yDiagnosticsPanelProps = {
   onRefresh: () => void;
   /** Optional override for the root testID (defaults to `a11y-diagnostics-panel`). */
   testID?: string;
-  /** Display locale (falls back to the Mobile V2 theme locale; without one, copy is English and no direction is forced). */
+  /** Display locale, passed by the parent screen (MoreDashboardScreen); without one, copy is English and no direction is forced. */
   locale?: string;
 };
 
@@ -110,8 +109,7 @@ export function A11yDiagnosticsPanel(
 ): React.JSX.Element {
   const { findings, onRefresh, testID } = props;
   const styles = useThemedStyles(buildPanelStyles);
-  const themeCtx = useOptionalMobileV2Theme();
-  const displayLocale = props.locale ?? themeCtx?.locale;
+  const displayLocale = props.locale;
   const copy = getFieldOpsStrings(resolveLocaleCode(displayLocale)).a11yDiagnostics;
   // An unknown locale sets no direction, so each run's own script decides.
   const textDirection = resolveFieldOpsTextDirection(displayLocale);

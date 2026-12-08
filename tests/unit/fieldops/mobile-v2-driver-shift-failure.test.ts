@@ -86,6 +86,8 @@ beforeAll(() => {
     logDebugFailure: mockLogDebugFailure,
   }));
   jest.doMock("../../../apps/fieldops/src/mobile-v2-theme-context", () => ({
+    // The native shell body reads the display locale from the theme it runs inside.
+    useMobileV2Theme: () => ({ locale: "en-SA" }),
     MobileV2ThemeProvider: function CaptureNativeShell({ children }: React.PropsWithChildren) {
       // Run the native shell body's hooks here and keep the panel it hands to the preview body.
       const body = React.Children.toArray(children).at(-1);

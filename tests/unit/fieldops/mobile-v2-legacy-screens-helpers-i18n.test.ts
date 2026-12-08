@@ -976,6 +976,7 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
         React.createElement(A11yDiagnosticsPanel, {
           findings: sampleFindings,
           onRefresh: () => undefined,
+          locale: tc.locale,
         }),
       );
 
@@ -1008,7 +1009,7 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
     test("renders clean empty state in en-SA and ar-SA", () => {
       const enView = renderIn(
         "en-SA",
-        React.createElement(A11yDiagnosticsPanel, { findings: [], onRefresh: () => undefined }),
+        React.createElement(A11yDiagnosticsPanel, { findings: [], onRefresh: () => undefined, locale: "en-SA" }),
       );
       expect(enView.getByTestId("a11y-diagnostics-empty").textContent).toBe("No findings — audit clean.");
       expect(enView.getByTestId("a11y-diagnostics-finding-count").textContent).toBe("0 findings");
@@ -1016,7 +1017,7 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
 
       const arView = renderIn(
         "ar-SA",
-        React.createElement(A11yDiagnosticsPanel, { findings: [], onRefresh: () => undefined }),
+        React.createElement(A11yDiagnosticsPanel, { findings: [], onRefresh: () => undefined, locale: "ar-SA" }),
       );
       expect(arView.getByTestId("a11y-diagnostics-empty").textContent).toBe("لا توجد ملاحظات — الفحص سليم.");
       expect(arView.getByTestId("a11y-diagnostics-finding-count").textContent).toBe("\u2068٠\u2069 ملاحظات");
