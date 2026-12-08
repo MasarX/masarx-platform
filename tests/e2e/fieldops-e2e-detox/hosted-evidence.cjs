@@ -1,7 +1,5 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { DOMParser } = require('@xmldom/xmldom');
-const sharp = require('sharp');
 const { environmentSecrets, sanitize } = require('../../../scripts/ci-hosted/diagnostics.cjs');
 const { connection, fixtureDirectory } = require('../../../scripts/ci-hosted/fieldops-fixture.cjs');
 
@@ -19,14 +17,15 @@ if (mode === 'fixture') {
 const privateValues = [...new Set(secrets.filter(Boolean).flatMap(value => [
   value, encodeURIComponent(value), JSON.stringify(value).slice(1, -1),
 ]))];
+// The shared sanitizer redacts secrets and email addresses; only fixture names are specific to this evidence.
 function redacted(text) {
   return sanitize(text, privateValues)
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[REDACTED_ADDRESS]')
     .replace(/\b(?:Synthetic Driver [AB]|FieldOps CI (?:Org|Client|Branch|Sender))\b/gi, '[REDACTED_NAME]');
 }
 
 function hierarchy(file) {
   if (!fs.existsSync(file)) return null;
+  const { DOMParser } = require('@xmldom/xmldom');
   const xml = new DOMParser().parseFromString(fs.readFileSync(file, 'utf8'), 'application/xml');
   const root = xml.documentElement;
   if (!['ViewHierarchy', 'hierarchy'].includes(root.tagName)) return null;
@@ -49,6 +48,7 @@ function hierarchy(file) {
 }
 
 async function publishScreenshot(source, target, views) {
+  const sharp = require('sharp');
   if (mode === 'smoke') {
     // The signed smoke case runs on a clean emulator and never enters credentials.
     fs.copyFileSync(source, target);
@@ -121,7 +121,10 @@ async function publish() {
   }
 }
 
-publish().catch(() => {
-  console.error('Detox evidence preparation failed.');
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  publish().catch(() => {
+    console.error('Detox evidence preparation failed.');
+    process.exitCode = 1;
+  });
+}
+module.exports = { redacted };

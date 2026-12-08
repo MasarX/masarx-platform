@@ -261,7 +261,8 @@ with the Edge Runtime and Kong logs for that file's run window. Edge rows keep r
 boot, retire and termination lines. Kong rows keep `/functions/v1/` routes and the status and timing row for
 requests tagged with `x-masarx-test-request-id`. The capture covers at most the first 5 failed files and keeps
 the last 400 matching lines per service for each file; earlier lines are dropped.
-Before storage, the shared CI sanitizer redacts secrets, tokens and email addresses. The capture then redacts IP
+Before storage, the shared CI sanitizer redacts secrets, tokens and email addresses (also percent-encoded or on
+internationalized domains). The capture then redacts IP
 addresses, URL hosts (including any user name and password) and `host`, `server` and `client` field values.
 Other bare host names, such as `connecting to name:9000`, are kept.
 
