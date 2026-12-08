@@ -9,9 +9,28 @@ set -euo pipefail
 : "${MODE:?}" "${FULL_REPORT:?}" "${APPLY:?}" "${SUPABASE_PROJECT_REF:?}"
 : "${SUPABASE_ACCESS_TOKEN:?}" "${PGPASSWORD:?}" "${GITHUB_STEP_SUMMARY:?}" "${RUNNER_TEMP:?}"
 helper=scripts/deploy/dev-database-size.cjs
+disk() {
+  local metrics="$RUNNER_TEMP/metrics.txt"
+  : > "$metrics"
+  if [[ "${DEV_PURGE_METRICS_AUTH:-unreadable}" != unreadable ]]; then
+    printf 'Authorization: Basic %s\n' "${DEV_PURGE_METRICS_AUTH:-unreadable}" |
+      curl --fail --silent --max-time 20 --header @- \
+        "https://$SUPABASE_PROJECT_REF.supabase.co/customer/v1/privileged/metrics" > "$metrics" 2>/dev/null ||
+      : > "$metrics"
+  fi
+  node "$helper" disk "$metrics"
+}
+
+# psql calls this read-only entry point from inside the guarded transaction. It reuses the
+# already masked credential and returns just one number, never a DSN, token or row value.
+if [[ "${1:-}" == disk-headroom ]]; then
+  snapshot="$(node "$helper" headroom "$(disk)" 0)" || :
+  jq -er '.free_bytes // -1' <<< "$snapshot"
+  exit
+fi
+
 out="$RUNNER_TEMP/dev-database-size.jsonl"
 : > "$out"
-
 stop() {
   printf 'DEV_DATABASE_SIZE=UNREADABLE reason=%s\n' "$1" | tee -a "$GITHUB_STEP_SUMMARY"
   exit 1
@@ -43,27 +62,16 @@ sql() {
 # Disk usage from the provider's metrics endpoint (HTTP Basic, service_role and a secret API key).
 # https://supabase.com/docs/guides/telemetry/metrics
 # The key is read and masked here, outside any command substitution, so the runner sees the mask commands.
-metrics_auth=unreadable
+DEV_PURGE_METRICS_AUTH=unreadable
 key="$(management 'api-keys?reveal=true' 2>/dev/null | jq -er '
   ([.[] | select(.type == "secret") | .api_key] + [.[] | select(.name == "service_role") | .api_key])
   | map(select(type == "string" and length > 0)) | first' 2>/dev/null)" || key=''
 if [[ -n "$key" ]]; then
   printf '::add-mask::%s\n' "$key"
-  metrics_auth="$(printf 'service_role:%s' "$key" | base64 -w0)"
-  printf '::add-mask::%s\n' "$metrics_auth"
+  DEV_PURGE_METRICS_AUTH="$(printf 'service_role:%s' "$key" | base64 -w0)"
+  printf '::add-mask::%s\n' "$DEV_PURGE_METRICS_AUTH"
 fi
 unset key
-disk() {
-  local metrics="$RUNNER_TEMP/metrics.txt"
-  : > "$metrics"
-  if [[ "$metrics_auth" != unreadable ]]; then
-    printf 'Authorization: Basic %s\n' "$metrics_auth" |
-      curl --fail --silent --max-time 20 --header @- \
-        "https://$SUPABASE_PROJECT_REF.supabase.co/customer/v1/privileged/metrics" > "$metrics" 2>/dev/null ||
-      : > "$metrics"
-  fi
-  node "$helper" disk "$metrics"
-}
 
 report() {
   sql "$(conf report.statementSeconds)" -v "full=$1" -v "growth_since=$(conf growthSince)" \
@@ -80,11 +88,27 @@ if [[ "$MODE" == size-report ]]; then
   exit
 fi
 
-# Preview always uses a read-only snapshot. Apply repeats the plan under locks after admitting its disk and WAL budget.
+# Before the read-only plan, leave room for its bounded executor spill.
 emit "{\"section\":\"purge\",\"apply\":$APPLY}"
-plan_args=(-v "row_overhead=$(conf purge.copyRowOverheadBytes)" -v "leaf_overhead=$(conf purge.copyLeafOverheadBytes)")
+spill_bytes="$(conf purge.spillBytes)"
+cushion_bytes="$(conf purge.reserveBytes)"
+if ! planning_headroom="$(node "$helper" headroom "$(disk)" "$((spill_bytes + cushion_bytes))")"; then
+  emit "$planning_headroom"
+  emit '{"section":"stop","reason":"low-disk-headroom-before-preview"}'
+  node "$helper" purge "$out" | tee -a "$GITHUB_STEP_SUMMARY"
+  exit 1
+fi
+plan_args=(-v "row_overhead=$(conf purge.copyRowOverheadBytes)" -v "leaf_overhead=$(conf purge.copyLeafOverheadBytes)"
+  -v "scope_rows=$(conf purge.scopeRows)" -v "max_leaves=$(conf purge.maxLeaves)"
+  -v "work_mem=$(conf purge.workMemKiB)kB" -v "maintenance_work_mem=$(conf purge.maintenanceWorkMemKiB)kB"
+  -v "spill_limit=$((spill_bytes / 1024))kB")
 purge_sql=scripts/deploy/dev-database-purge-preview.sql
-preview="$(sql "$(conf purge.previewStatementSeconds)" -v apply=false "${plan_args[@]}" -f "$purge_sql")" || stop preview
+if ! preview="$(sql "$(conf purge.previewStatementSeconds)" -v apply=false "${plan_args[@]}" -f "$purge_sql")"; then
+  [[ -z "$preview" ]] || emit "$preview"
+  emit '{"section":"stop","reason":"preview-failed"}'
+  node "$helper" purge "$out" | tee -a "$GITHUB_STEP_SUMMARY"
+  exit 1
+fi
 emit "$preview"
 budgets="$(node "$helper" reserve "$preview")" || stop rewrite-reserve
 reserve="$(field .reserve_bytes "$budgets")" || stop rewrite-reserve
@@ -98,15 +122,19 @@ if ((status != 0)); then
   free="$(jq -r '.free_bytes // empty' <<< "$headroom")"
   emit "{\"section\":\"stop\",\"reason\":\"low-disk-headroom\"${free:+,\"free_bytes\":$free}}"
 elif [[ "$APPLY" == true && "$(field .matched "$preview")" != 0 ]]; then
-  if result="$(sql "$(conf purge.rewriteStatementSeconds)" -v apply=true "${plan_args[@]}" \
-      -v "cutoff=$(field .cutoff_epoch "$preview")" -v "copy_limit=$(field .copy_bytes "$preview")" \
+  leaf_script="$(mktemp "$RUNNER_TEMP/purge-leaves.XXXXXX")"
+  batch_script="$(mktemp "$RUNNER_TEMP/purge-batches.XXXXXX")"
+  trap 'rm -f -- "$leaf_script" "$batch_script"' EXIT
+  export DEV_PURGE_METRICS_AUTH
+  if ! result="$(sql "$(conf purge.rewriteStatementSeconds)" -v apply=true "${plan_args[@]}" \
+      -v "cutoff=$(field .cutoff_epoch "$preview")" -v "copy_limit=$(field .copy_limit "$budgets")" \
       -v "wal_bytes=$(field .wal_bytes "$preview")" -v "wal_insert_bytes=$(field .wal_insert_bytes "$preview")" \
       -v "wal_limit=$(field .wal_limit "$budgets")" -v "batch_rows=$(conf purge.rewriteBatchRows)" \
-      -v "batch_payload_limit=$(conf purge.rewriteBatchPayloadBytes)" -f "$purge_sql")"; then
-    emit "$result"
-  else
-    emit '{"section":"stop","reason":"rewrite-failed"}'
+      -v "batch_payload_limit=$(conf purge.rewriteBatchPayloadBytes)" -v "spill_bytes=$spill_bytes" \
+      -v "cushion_bytes=$cushion_bytes" -v "leaf_script=$leaf_script" -v "batch_script=$batch_script" -f "$purge_sql")"; then
+    [[ -n "$result" ]] || result='{"section":"stop","reason":"rewrite-failed"}'
   fi
+  emit "$result"
 fi
 
 status=0

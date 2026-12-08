@@ -1,4 +1,6 @@
-const { readFileSync } = require('node:fs');
+const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const { tmpdir } = require('node:os');
 const path = require('node:path');
 const yaml = require('yaml');
 const size = require('../../../scripts/deploy/dev-database-size.cjs');
@@ -41,6 +43,7 @@ test('the size configuration is valid, warns before it fails and stays below the
   expect(() => size.loadConfig(JSON.stringify({ ...config, growthSince: '12 Nov' }))).toThrow('invalid');
   expect(() => size.loadConfig(JSON.stringify({ ...config, disk: { ...config.disk, failRatio: 0.96 } }))).toThrow('invalid');
   expect(() => size.loadConfig(JSON.stringify({ ...config, purge: { ...config.purge, rewriteBatchRows: 0 } }))).toThrow('invalid');
+  expect(() => size.loadConfig(JSON.stringify({ ...config, purge: { ...config.purge, spillBytes: 1 } }))).toThrow('invalid');
 });
 
 test.each([
@@ -126,8 +129,9 @@ test('the survivor budget fits the 8 Dec DEV disk sample and refuses near the re
     avail_bytes: 657_936_793 + Math.ceil(2_077_065_216 * (1 - config.disk.readOnlyRatio)) };
   const budget = size.rewriteReserve(preview, config);
   expect(budget).toEqual({
-    wal_limit: 160 * 2 ** 20,
-    reserve_bytes: 288 * 2 ** 20 + config.purge.reserveBytes,
+    copy_limit: 65 * 2 ** 20,
+    wal_limit: 162 * 2 ** 20,
+    reserve_bytes: 292 * 2 ** 20 + config.purge.spillBytes + config.purge.reserveBytes,
   });
   expect(size.headroom(disk, budget.reserve_bytes, config)).toMatchObject({ free_bytes: 657_936_793, ok: true });
   expect(size.headroom({ ...disk, avail_bytes: Math.floor(disk.size_bytes * 0.051) }, budget.reserve_bytes, config).ok)
@@ -136,6 +140,36 @@ test('the survivor budget fits the 8 Dec DEV disk sample and refuses near the re
     .toMatchObject({ unreadable: true, ok: false });
   for (const key of ['wal_bytes', 'wal_insert_bytes', 'wal_segment_bytes', 'copy_bytes']) {
     expect(() => size.rewriteReserve({ ...preview, [key]: null }, config)).toThrow('missing rewrite size or WAL readings');
+  }
+});
+
+test('the psql disk probe samples filesystem metrics again and fails closed on missing metrics', () => {
+  const temp = mkdtempSync(path.join(tmpdir(), 'dev-purge-metrics-'));
+  try {
+    writeFileSync(path.join(temp, 'curl'), '#!/bin/sh\ncat >/dev/null\ncat "$RUNNER_TEMP/filesystem"\n', { mode: 0o700 });
+    const snapshot = available => {
+      const metrics = available == null ? '' : [
+        'node_filesystem_size_bytes{service_type="db",mountpoint="/data"} 2000000000',
+        `node_filesystem_avail_bytes{service_type="db",mountpoint="/data"} ${available}`,
+      ].join('\n');
+      writeFileSync(path.join(temp, 'filesystem'), metrics);
+      const result = spawnSync('bash', ['scripts/deploy/dev-database-size.sh', 'disk-headroom'], {
+        cwd: root, encoding: 'utf8', env: {
+          ...process.env, PATH: `${temp}${path.delimiter}${process.env.PATH}`,
+          MODE: 'purge', FULL_REPORT: 'false', APPLY: 'true', RUNNER_TEMP: temp,
+          GITHUB_STEP_SUMMARY: path.join(temp, 'summary'),
+          SUPABASE_PROJECT_REF: 'fixture', SUPABASE_ACCESS_TOKEN: 'fixture',
+          PGPASSWORD: 'fixture', DEV_PURGE_METRICS_AUTH: 'fixture',
+        },
+      });
+      expect(result.status).toBe(0);
+      return Number(result.stdout.trim());
+    };
+    expect(snapshot(500_000_000)).toBe(400_000_000);
+    expect(snapshot(102_000_000)).toBe(2_000_000);
+    expect(snapshot(null)).toBe(-1);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
   }
 });
 
@@ -173,8 +207,9 @@ test('the purge scope is keyed by the fixture markers and leaves live tenants al
   const markers = [...read('scripts/deploy/dev-database-purge-scope.sql').matchAll(/'\^\(([^)]+)\)-\[0-9a-f\]\{8\}/g)]
     .map(match => match[1]);
   expect(markers).toEqual([`${devLabelFixture.prefix}|${devConsoleFixture.prefix}`]);
-  expect(sql).toContain('WHERE NOT EXISTS (SELECT 1 FROM public.organizations AS o WHERE o.id::text = f.id)');
-  expect(sql).toMatch(/\\gset\s*$/);
+  expect(sql).toContain('NOT EXISTS (SELECT 1 FROM public.organizations AS o WHERE o.id = f.id)');
+  expect(sql.match(/LIMIT :scope_rows \+ 1/g)).toHaveLength(4);
+  expect(sql).toContain('AS scope_complete');
   expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE|TRUNCATE|DROP|ALTER|CREATE|VACUUM)\b/i);
 });
 
@@ -198,23 +233,53 @@ test('the dry run stays read-only and the rewrite repeats the same plan under lo
   expect(sql).not.toMatch(/SET\s+(SESSION\s+|LOCAL\s+)?(default_)?transaction_read_only|ALTER (SYSTEM|DATABASE|ROLE)/i);
 });
 
-test('the rewrite stages only survivors and retains the original leaf, with storage and WAL limits', () => {
-  const sql = statements('scripts/deploy/dev-database-purge-rewrite.sql');
-  expect(sql).toContain("(parameters ->> 'copy_bytes')::bigint > copy_limit");
-  expect(sql).toContain('JOIN pg_publication_tables');
-  expect(sql).toContain('t.relid = leaf.oid AND t.isleaf');
-  const stage = sql.indexOf('CREATE TEMP TABLE dev_purge_survivors');
-  const truncate = sql.indexOf('TRUNCATE TABLE ONLY %s CONTINUE IDENTITY RESTRICT');
-  const restore = sql.indexOf('INSERT INTO %s (%s) SELECT (audit_row).*');
-  expect(stage).toBeGreaterThan(0);
-  expect(truncate).toBeGreaterThan(stage);
-  expect(restore).toBeGreaterThan(truncate);
-  expect(sql).toContain('WHERE (%s) IS NOT TRUE');
-  expect(sql).toContain('scratch_written > copy_limit');
-  expect(sql).toContain('copy_written + pg_total_relation_size(relation) > copy_limit');
-  expect(sql.slice(truncate, restore)).toContain('batch_payload > batch_payload_limit');
-  expect(sql.slice(truncate, restore)).toContain("pg_wal_lsn_diff(pg_current_wal_insert_lsn(), '0/0')");
-  expect(sql).toMatch(/COMMIT;\s+SELECT jsonb_build_object\('section', 'rewrite'/);
+test('the plan caps spill in the transaction and keeps executor inputs bounded on managed PostgreSQL', () => {
+  const plan = statements('scripts/deploy/dev-database-purge-preview.sql');
+  expect(plan).toContain("SET LOCAL work_mem = :'work_mem';");
+  expect(plan).toContain("SET LOCAL maintenance_work_mem = :'maintenance_work_mem';");
+  expect(plan).toContain("has_parameter_privilege('temp_file_limit', 'SET')");
+  expect(plan).toContain("SET LOCAL temp_file_limit = :'spill_limit';");
+  expect(plan).toContain('SET LOCAL max_parallel_workers_per_gather = 0;');
+  expect(plan).toContain('SET LOCAL max_parallel_maintenance_workers = 0;');
+  expect(plan).toContain('WHERE isleaf LIMIT :max_leaves + 1');
+  expect(plan).toContain('FROM ONLY %s a) AS classified');
+  expect(plan).not.toMatch(/GROUP BY/i);
+});
+
+test('every rewrite phase reads fresh disk and WAL before it can allocate or drop storage', () => {
+  const guard = statements('scripts/deploy/dev-database-purge-guard.sql');
+  expect(guard).toContain('bash scripts/deploy/dev-database-size.sh disk-headroom');
+  expect(guard).toContain('pg_ls_waldir()');
+  expect(guard).toContain('pg_current_wal_insert_lsn()');
+  expect(guard).toContain(":'disk_free'::bigint >= reserve_bytes");
+  expect(guard).toContain('wal_used < :wal_limit');
+  expect(guard).toContain('2 * :copy_limit - :scratch_done - :scratch_now - :durable_done - :durable_now');
+  expect(guard).toContain(':wal_limit - greatest(0, wal.files) + :spill_bytes + :cushion_bytes');
+  expect(guard).toContain('ROLLBACK;');
+  const leaf = statements('scripts/deploy/dev-database-purge-leaf.sql');
+  const restore = statements('scripts/deploy/dev-database-purge-restore.sql');
+  const rewrite = statements('scripts/deploy/dev-database-purge-rewrite.sql');
+  const precedes = (body, next) => {
+    const guardLine = String.raw`\ir dev-database-purge-guard.sql`;
+    const stop = body.indexOf(next);
+    expect(stop).toBeGreaterThan(0);
+    expect(body.slice(0, stop).trimEnd().endsWith(guardLine)).toBe(true);
+  };
+  precedes(leaf, 'CREATE TEMP TABLE');
+  precedes(leaf, "SELECT format('INSERT INTO pg_temp");
+  precedes(leaf, "SELECT format('TRUNCATE TABLE ONLY");
+  precedes(leaf, 'DROP TABLE pg_temp');
+  precedes(restore, "SELECT format('WITH restored");
+  precedes(rewrite, 'COMMIT;');
+  expect(leaf).toContain('GENERATED ALWAYS AS IDENTITY PRIMARY KEY');
+  expect(leaf).toContain('WHERE (%s) IS NOT TRUE');
+  expect(leaf).toContain('CONTINUE IDENTITY RESTRICT');
+  expect(leaf).toContain(':scratch_done + :leaf_limit <= :copy_limit');
+  expect(leaf).toContain(':durable_done + :leaf_limit <= :copy_limit');
+  expect(restore).toContain(':durable_now + 2 * coalesce(sum(octet_length(audit_row::text)), 0)');
+  expect(restore.indexOf('AS batch_valid')).toBeLessThan(restore.indexOf('INSERT INTO'));
+  expect(rewrite).toContain('JOIN pg_publication_tables');
+  expect(leaf).toContain('t.relid = :leaf_oid::regclass AND t.isleaf');
 });
 
 test('the driver samples WAL and disk before applying and passes those budgets into the rewrite', () => {
@@ -229,10 +294,12 @@ test('the driver samples WAL and disk before applying and passes those budgets i
   expect(apply).toBeGreaterThan(guard);
   expect(script).toContain('headroom="$(node "$helper" headroom "$disk_line" "$reserve")" || status=$?');
   expect(script).toContain('elif [[ "$APPLY" == true && "$(field .matched "$preview")" != 0 ]]; then');
-  expect(script).toContain('-v "copy_limit=$(field .copy_bytes "$preview")"');
+  expect(script).toContain('-v "copy_limit=$(field .copy_limit "$budgets")"');
   expect(script).toContain('-v "wal_bytes=$(field .wal_bytes "$preview")"');
   expect(script).toContain('-v "wal_insert_bytes=$(field .wal_insert_bytes "$preview")"');
   expect(script).toContain('-v "wal_limit=$(field .wal_limit "$budgets")"');
+  expect(script).toContain('headroom "$(disk)" "$((spill_bytes + cushion_bytes))"');
+  expect(script).toContain('-v "spill_bytes=$spill_bytes"');
   expect(script).toContain('timeout --kill-after=10s "$((seconds + 60))s" psql');
 });
 

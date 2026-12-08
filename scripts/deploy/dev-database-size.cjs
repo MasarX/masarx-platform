@@ -21,14 +21,17 @@ function loadConfig(text = readFileSync(configPath, 'utf8')) {
   const config = JSON.parse(text);
   const { quotaBytes, warnRatio, failRatio, growthSince, disk, report, purge } = config;
   const purgeKeys = ['previewStatementSeconds', 'rewriteStatementSeconds', 'reserveBytes', 'copyRowOverheadBytes',
-    'copyLeafOverheadBytes', 'rewriteBatchRows', 'rewriteBatchPayloadBytes'];
+    'copyLeafOverheadBytes', 'rewriteBatchRows', 'rewriteBatchPayloadBytes', 'scopeRows', 'maxLeaves',
+    'workMemKiB', 'maintenanceWorkMemKiB', 'spillBytes'];
   if (!positive(quotaBytes) || !ratio(warnRatio) || !ratio(failRatio) || warnRatio >= failRatio
     || !/^\d{4}-\d{2}-\d{2}$/.test(growthSince) || Number.isNaN(Date.parse(`${growthSince}T00:00:00Z`))
     || !Array.isArray(disk?.mountpoints) || !disk.mountpoints.length
     || !disk.mountpoints.every(point => typeof point === 'string' && /^\/[\w/-]*$/.test(point))
     || ![disk.warnRatio, disk.failRatio, disk.readOnlyRatio].every(ratio)
     || !(disk.warnRatio < disk.failRatio && disk.failRatio < disk.readOnlyRatio)
-    || !positive(report?.statementSeconds) || !purgeKeys.every(key => positive(purge?.[key]))) {
+    || !positive(report?.statementSeconds) || !purgeKeys.every(key => positive(purge?.[key]))
+    || purge.spillBytes < Math.max(purge.scopeRows * 8192, 2 * purge.maintenanceWorkMemKiB * 1024,
+      4 * purge.workMemKiB * 1024)) {
     throw new Error('invalid DEV database size configuration');
   }
   return config;
@@ -78,10 +81,12 @@ function diskFromMetrics(text, config) {
 function rewriteReserve(preview, config) {
   if (!isBytes(preview?.copy_bytes) || !isBytes(preview.wal_bytes) || !isBytes(preview.wal_insert_bytes)
     || !positive(preview.wal_segment_bytes)) throw new Error('missing rewrite size or WAL readings');
-  const walLimit = 2 * preview.copy_bytes + 2 * preview.wal_segment_bytes;
-  const reserveBytes = 2 * preview.copy_bytes + walLimit + config.purge.reserveBytes;
+  // One leaf's overhead allows for small changes between preview and the locked plan.
+  const copyLimit = preview.copy_bytes + config.purge.copyLeafOverheadBytes;
+  const walLimit = 2 * copyLimit + 2 * preview.wal_segment_bytes;
+  const reserveBytes = 2 * copyLimit + walLimit + config.purge.spillBytes + config.purge.reserveBytes;
   if (!isBytes(reserveBytes)) throw new Error('invalid rewrite reserve');
-  return { wal_limit: walLimit, reserve_bytes: reserveBytes };
+  return { copy_limit: copyLimit, wal_limit: walLimit, reserve_bytes: reserveBytes };
 }
 
 function headroom(disk, reserveBytes, config) {
@@ -168,6 +173,12 @@ function summarizeReport(lines, config) {
 }
 
 function summarizePurge(lines) {
+  const stops = lines.filter(line => line.section === 'stop');
+  const stopMessage = stop => `stopped: ${stop.reason}${stop.free_bytes === undefined ? '' : ` free_bytes=${stop.free_bytes}`}`
+    + (stop.reserve_bytes === undefined ? '' : ` reserve_bytes=${stop.reserve_bytes} wal_used_bytes=${stop.wal_used_bytes}`);
+  if (stops.length && !lines.some(line => line.section === 'preview')) {
+    return { stopped: true, text: stops.map(stopMessage).join('\n') };
+  }
   const preview = one(lines, 'preview');
   const { apply } = one(lines, 'purge');
   if (typeof apply !== 'boolean' || !['matched', 'leaves', 'copy_bytes', 'database_bytes'].every(key => isBytes(preview[key]))) {
@@ -176,7 +187,6 @@ function summarizePurge(lines) {
   const rewrites = lines.filter(line => line.section === 'rewrite');
   if (rewrites.length > 1 || (rewrites.length && !apply)
     || !rewrites.every(row => isBytes(row.deleted) && isBytes(row.leaves))) throw new Error('invalid rewrite counts');
-  const stops = lines.filter(line => line.section === 'stop');
   const checks = lines.filter(line => line.section === 'headroom');
   const out = [
     `DEV_DATABASE_PURGE apply=${apply} read_only_mode=${preview.read_only_default} database_bytes=${preview.database_bytes}`,
@@ -187,7 +197,7 @@ function summarizePurge(lines) {
       : `headroom free_bytes=${check.free_bytes} reserve_bytes=${check.reserve_bytes} ok=${check.ok}`);
   }
   for (const row of rewrites) out.push(`rewritten_leaves=${row.leaves} deleted=${row.deleted}`);
-  for (const stop of stops) out.push(`stopped: ${stop.reason}${stop.free_bytes === undefined ? '' : ` free_bytes=${stop.free_bytes}`}`);
+  for (const stop of stops) out.push(stopMessage(stop));
   return { stopped: stops.length > 0, text: out.join('\n') };
 }
 
