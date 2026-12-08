@@ -460,7 +460,8 @@ test('each signed-in driver sees only their assigned stop', { tag: hosted }, asy
 });
 
 test('counter staff release a queued pickup and read back the saved release', { tag: [hosted, '@hub-handoff'] }, async ({ browser, baseURL }, info) => {
-  const context = await browser.newContext({ baseURL, serviceWorkers: 'block' });
+  // The project's storageState is driver A's session and newContext inherits it; the counter operator starts signed out.
+  const context = await browser.newContext({ baseURL, serviceWorkers: 'block', storageState: { cookies: [], origins: [] } });
   const name = 'hub-pickup-release';
   const db = new Client({ connectionString: connection().DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000 });
   try {

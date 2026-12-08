@@ -346,8 +346,13 @@ async function seedHubPickup({ organizationId, branchId, clientId, senderId }, p
     const mapping = randomUUID();
     const shipment = randomUUID();
     const customer = 'Synthetic Pickup Recipient ' + parcelCount;
+    // Recipients are unique per client phone; each seeded pickup takes the next free fictional 555-01XX number.
+    const { rows: [{ phone }] } = await db.query(`SELECT $2::text || n::text AS phone FROM generate_series(100, 199) AS n
+      WHERE NOT EXISTS (SELECT 1 FROM public.recipients r WHERE r.client_id = $1
+        AND r.phone_number_normalized = public.normalize_phone_number($2::text || n::text))
+      ORDER BY n LIMIT 1`, [clientId, ['+1', '202', '555', '0'].join('')]);
     await db.query('INSERT INTO public.recipients(id,organization_id,client_id,name,phone_number) VALUES ($1,$2,$3,$4,$5)',
-      [recipient, organizationId, clientId, customer, ['+1', '202', '555', '0147'].join('')]);
+      [recipient, organizationId, clientId, customer, phone]);
     await db.query("INSERT INTO public.providers(id,organization_id,name,provider_type) VALUES ($1,$2,'Synthetic SMS','comms')",
       [provider, organizationId]);
     await db.query(`INSERT INTO public.mapping_configs(id,mapping_type,mapping_key,mapping_config,mapping_version)
