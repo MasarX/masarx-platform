@@ -129,6 +129,26 @@ test('uploads masked Portal evidence and the checkpoint trace after a browser fa
   ]);
 });
 
+test('uploads Portal shipment detail evidence after a browser failure and names each checkpoint', () => {
+  const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
+  const { steps } = workflow.jobs.fieldops;
+  const run = steps.find((step) => step.id === 'portal-shipment-detail');
+  const filtered = run.run.match(/ROUTE_ASSERTION_FAILED\\\/portal-detail-\(([a-z|-]+)\)\)\$/)[1].split('|');
+  const spec = read('tests/e2e/sender-shipment-detail.spec.ts');
+  const named = new Set([...spec.matchAll(/(?:check\(|checkpoint = )"([a-z-]+)"/g)].map((match) => match[1]));
+  expect(filtered).toEqual([...named]);
+  expect(filtered.slice(0, 4)).toEqual(['open', 'url', 'locale', 'detail-record']);
+  const upload = steps.find((step) => step.name === 'Upload Portal shipment detail evidence');
+  expect(upload.if).toBe(
+    "${{ !cancelled() && (steps.portal-shipment-detail.outcome == 'success' || steps.portal-shipment-detail.outcome == 'failure') }}",
+  );
+  expect(upload.with['if-no-files-found']).toBe("${{ steps.portal-shipment-detail.outcome == 'success' && 'error' || 'warn' }}");
+  expect(upload.with.path.trim().split('\n')).toEqual([
+    '${{ runner.temp }}/portal-shipment-detail-results/*/*.png',
+    '${{ runner.temp }}/portal-shipment-detail-results/*/*.json',
+  ]);
+});
+
 test('the signed-in workflow selects Console V2 live readiness and uploads its results', () => {
   const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
   const { steps } = workflow.jobs.fieldops;

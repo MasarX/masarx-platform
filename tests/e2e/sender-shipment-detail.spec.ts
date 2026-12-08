@@ -1,8 +1,13 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { captureRouteEvidence } from "./utils/evidence";
+import { captureRouteEvidence, portalTrackingEvidenceMask } from "./utils/evidence";
 import { strictPortalSenderSignIn } from "./utils/strict-console-sign-in";
+
+const { environmentSecrets, sanitize } = require("../../scripts/ci-hosted/diagnostics.cjs") as {
+  environmentSecrets: () => string[];
+  sanitize: (value: unknown, secrets: string[]) => string;
+};
 
 type ShipmentDetailFixture = {
   ownId: string;
@@ -21,7 +26,7 @@ type ShipmentDetailFixture = {
 
 const route = "/resources/shipments";
 
-test("Portal sender reads the shipment timeline and retrieves proof", async ({ context }) => {
+test("Portal sender reads the shipment timeline and retrieves proof", async ({ context }, info) => {
   const { detail: fixture } = JSON.parse(readFileSync(process.env.E2E_SWEEP_CREDENTIALS_FILE!, "utf8")) as {
     detail: ShipmentDetailFixture;
   };
@@ -30,16 +35,26 @@ test("Portal sender reads the shipment timeline and retrieves proof", async ({ c
   const target = new URL(route, page.url());
   target.searchParams.set("id", fixture.ownId);
   target.searchParams.set("detail_layout", "full");
-  let checkpoint = "own-detail";
+  const detail = page.getByTestId("portal-resource-detail");
+  const primaryIdentifier = detail.getByTestId("resource-detail-primary-identifier");
+
+  const completed: string[] = [];
+  let checkpoint = "open";
+  async function check(label: string, action: () => Promise<unknown>) {
+    checkpoint = label;
+    await action();
+    completed.push(label);
+  }
 
   try {
-    await page.goto(target.href, { waitUntil: "domcontentloaded" });
-    await expect(page).toHaveURL(target.href);
-    await expect(page.locator("html")).toHaveAttribute("lang", "ar");
-    await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-    const detail = page.getByTestId("portal-resource-detail");
-    await expect(detail.getByTestId("resource-detail-primary-identifier")
-      .getByText(reference, { exact: true })).toBeVisible();
+    await check("open", () => page.goto(target.href, { waitUntil: "domcontentloaded" }));
+    await check("url", () => expect(page).toHaveURL(target.href));
+    await check("locale", async () => {
+      await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+      await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+    });
+    await check("detail-record", () => expect(primaryIdentifier
+      .getByText(reference, { exact: true })).toBeVisible());
 
     checkpoint = "timeline";
     const timeline = page.getByTestId("portal-resource-shipment-timeline");
@@ -99,7 +114,44 @@ test("Portal sender reads the shipment timeline and retrieves proof", async ({ c
     await expect(timeline).toHaveCount(0);
     await expect(asset).toHaveCount(0);
     expect(await page.content()).not.toContain(excludedReference);
-  } catch {
+  } catch (error) {
+    // Record only checkpoints, locator observations and a redacted first error line.
+    // Browser traces can contain session credentials.
+    const html = page.locator("html");
+    const observations = {
+      urlMatches: Promise.resolve(page.url() === target.href),
+      lang: html.getAttribute("lang", { timeout: 1_000 }),
+      dir: html.getAttribute("dir", { timeout: 1_000 }),
+      resourceReady: page.getByTestId("portal-resource-ready").isVisible(),
+      resourceBlocked: page.getByTestId("portal-resource-blocked").isVisible(),
+      resourceError: page.getByTestId("portal-resource-error").isVisible(),
+      detailPanels: detail.count(),
+      primaryIdentifiers: primaryIdentifier.count(),
+      ownReferenceMatches: primaryIdentifier.getByText(reference, { exact: true }).count(),
+    };
+    const observed = Object.fromEntries(await Promise.all(Object.entries(observations)
+      .map(async ([key, value]) => [key, await value.catch(() => null)])));
+    const screenshot = await page.screenshot({
+      path: info.outputPath("portal-detail-failure.png"),
+      timeout: 3_000,
+      animations: "disabled",
+      mask: [...portalTrackingEvidenceMask(page), primaryIdentifier, page.locator("input")],
+      style: "nextjs-portal { display: none }",
+    }).then(() => true, () => false);
+    const privateValues = [
+      ...environmentSecrets(), target.href, target.origin, reference, excludedReference,
+      fixture.ownId, fixture.otherId, fixture.proof.id, fixture.proof.storageKey, fixture.proof.fileName,
+    ].filter(Boolean).flatMap((value) => [value, encodeURIComponent(value)]);
+    const message = error instanceof Error ? error.message : String(error);
+    writeFileSync(info.outputPath("portal-detail-failure.json"), JSON.stringify({
+      checkoutSha: process.env.GITHUB_SHA,
+      variant: info.project.name,
+      completed,
+      checkpoint,
+      error: sanitize(message.split(/\r?\n/, 1)[0], privateValues).slice(0, 300),
+      observed,
+      screenshot,
+    }));
     throw new Error("ROUTE_ASSERTION_FAILED/portal-detail-" + checkpoint);
   }
 });
