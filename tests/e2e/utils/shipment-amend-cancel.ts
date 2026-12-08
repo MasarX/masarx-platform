@@ -1,52 +1,33 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { expect, type Page, type TestInfo } from "@playwright/test";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
-import { Pool } from "pg";
+import type { Pool } from "pg";
 import { getConsoleBasePath, getPortalBasePath } from "./base-paths";
 import { seedBrowserAuthSession } from "./browser-auth";
 import { getDatabaseUrl, getSupabaseUrl } from "./env";
+import { assertLoopbackFixtureTarget, createGeneratedIdentity, openGeneratedFixtureDatabase } from "./generated-identity";
 import { assertE2EMutationsAllowed } from "./mutations";
 
 type Surface = "console" | "portal";
 type Operation = "modify" | "cancel";
 
 function assertFixtureTarget(raw: string, protocols: string[]) {
-  const url = new URL(raw);
-  if (!protocols.includes(url.protocol) || url.search || url.hash || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
-    throw new Error("Shipment browser fixtures require loopback app, Auth and database targets.");
-  }
+  assertLoopbackFixtureTarget(raw, protocols, "Shipment browser fixtures require loopback app, Auth and database targets.");
 }
 
 async function provisionShipments(pool: Pool, supabaseUrl: string) {
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!serviceKey) throw new Error("Shipment browser fixtures require an isolated Auth Admin binding.");
-
-  const service = createSupabaseClient(supabaseUrl, serviceKey, {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    global: { fetch: (input, init) => fetch(input, {
-      ...init, redirect: "error", signal: AbortSignal.timeout(10_000),
-    }) },
-  });
-  const email = `shipment-ci-${randomUUID()}@example.invalid`;
-  const password = randomBytes(24).toString("base64url") + "A1!";
-  const { data, error } = await service.auth.admin.createUser({ email, password, email_confirm: true });
-  if (error || !data.user) throw new Error("Generated shipment operator could not be provisioned.");
-
-  const { createClient, createOrganization, createSender, createUser } = await import(
-    "../../integration/helpers/tenant-utils.js"
+  const { email, password, userId, organizationId, clientId, senderId: sender } = await createGeneratedIdentity(
+    pool, supabaseUrl, "ops_admin", {
+      label: "shipment-amend-cancel",
+      emailPrefix: "shipment-ci",
+      names: { organization: "Shipment Browser Test", client: "Shipment Browser Client", sender: "Shipment Browser Sender" },
+    },
   );
-  const organization = await createOrganization(pool, "Shipment Browser Test", { locale: "en" });
-  const client = await createClient(pool, organization.id, "Shipment Browser Client");
-  const sender = await createSender(pool, client.id, "Shipment Browser Sender");
-  await createUser(pool, organization.id, email, {
-    id: data.user.id, accessScopeType: "tenant", userType: "ops_admin", rbacTemplateKey: "ops_admin",
-  });
 
   const { rows: [policy] } = await pool.query<{ window_hours: number }>(
     `SELECT (public.resolve_shipment_operation_policy_v1(
         jsonb_build_object('organization_id', $1::uuid, 'client_id', $2::uuid, 'sender_id', $3::uuid)
       ) #>> '{delete,window_hours}')::int AS window_hours`,
-    [organization.id, client.id, sender],
+    [organizationId, clientId, sender],
   );
   if (!Number.isInteger(policy?.window_hours) || policy.window_hours <= 0) {
     throw new Error("The shipment fixture requires a positive cancellation window.");
@@ -61,9 +42,9 @@ async function provisionShipments(pool: Pool, supabaseUrl: string) {
        ($1::uuid, $3::uuid, $4::uuid, $5::uuid, 'delivery', 'standard', $1::text, 'pending', statement_timestamp()),
        ($2::uuid, $3::uuid, $4::uuid, $5::uuid, 'delivery', 'standard', $2::text, 'pending',
         statement_timestamp() - make_interval(hours => $6::int))`,
-    [allowed, blocked, organization.id, client.id, sender, policy.window_hours + 1],
+    [allowed, blocked, organizationId, clientId, sender, policy.window_hours + 1],
   );
-  return { allowed, blocked, email, password, userId: data.user.id };
+  return { allowed, blocked, email, password, userId };
 }
 
 export async function exerciseShipmentChange(page: Page, testInfo: TestInfo, surface: Surface, operation: Operation) {
@@ -79,10 +60,7 @@ export async function exerciseShipmentChange(page: Page, testInfo: TestInfo, sur
   assertFixtureTarget(supabaseUrl, ["http:"]);
   assertFixtureTarget(appOrigin, ["http:"]);
 
-  const pool = new Pool({
-    connectionString: databaseUrl, application_name: "e2e:shipment-amend-cancel",
-    connectionTimeoutMillis: 5_000, query_timeout: 5_000,
-  });
+  const { pool } = openGeneratedFixtureDatabase("shipment-amend-cancel");
   try {
     const { allowed, blocked, email, password, userId } = await provisionShipments(pool, supabaseUrl);
     await seedBrowserAuthSession({ page, surfaceOrigin: appOrigin, email, password, label: surface });
