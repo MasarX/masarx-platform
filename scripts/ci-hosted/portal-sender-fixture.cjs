@@ -10,6 +10,14 @@ const {
 } = require('../../tests/integration/helpers/tenant-utils.js');
 const roles = require('../../config/dev/sweep-roles.json');
 
+// Fixed times for the one-match card, so the journey can assert exact Arabic text. Synthetic test data only.
+const PROMISED_DELIVERY_DATE = '2026-12-20';
+const PROMISED_WINDOW = ['2026-12-20T11:00:00Z', '2026-12-20T15:00:00Z'];
+const LAST_EVENT_AT = '2026-12-07T09:30:00Z';
+// Shipments that share one generated carrier reference, so one identifier lookup matches several rows. The carrier
+// reference is not unique per client; the tracking number and client reference are.
+const MANY_MATCH_COUNT = 2;
+
 function requireLoopback(value, protocols) {
   const url = new URL(value);
   if (url.hostname !== '127.0.0.1' || !protocols.includes(url.protocol) || url.search || url.hash) {
@@ -55,12 +63,39 @@ async function seed() {
       const reference = 'TRK' + randomBytes(5).toString('hex').toUpperCase();
       const { rows: [shipment] } = await pool.query(
         `INSERT INTO public.shipments
-           (organization_id, client_id, sender_id, service_type, service_level, tracking_number, status)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, 'delivery', 'standard', $4, 'pending')
-         RETURNING tracking_number`,
-        [org.id, client.id, scopeId, reference],
+           (organization_id, client_id, sender_id, service_type, service_level, tracking_number, status,
+            promised_delivery_date, promised_window_start_at, promised_window_end_at)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'delivery', 'standard', $4, 'pending',
+                 $5::date, $6::timestamptz, $7::timestamptz)
+         RETURNING id, tracking_number`,
+        [org.id, client.id, scopeId, reference, PROMISED_DELIVERY_DATE, ...PROMISED_WINDOW],
       );
       accounts[key] = { email, password, scopeId, shipment };
+      if (key !== role) continue;
+
+      await pool.query(
+        `INSERT INTO public.shipment_actions
+           (organization_id, client_id, shipment_id, action_type, action_category, canonical_status, timestamp)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'status_change', 'operational', 'pending', $4::timestamptz)`,
+        [org.id, client.id, shipment.id, LAST_EVENT_AT],
+      );
+      const identifier = 'CRN' + randomBytes(5).toString('hex').toUpperCase();
+      const trackingNumbers = [];
+      for (let index = 0; index < MANY_MATCH_COUNT; index += 1) {
+        const { rows: [match] } = await pool.query(
+          `INSERT INTO public.shipments
+             (organization_id, client_id, sender_id, service_type, service_level, tracking_number, status,
+              carrier_reference_number)
+           VALUES ($1::uuid, $2::uuid, $3::uuid, 'delivery', 'standard', $4, 'pending', $5)
+           RETURNING tracking_number`,
+          [org.id, client.id, scopeId, 'TRK' + randomBytes(5).toString('hex').toUpperCase(), identifier],
+        );
+        trackingNumbers.push(match.tracking_number);
+      }
+      if (new Set([reference, ...trackingNumbers]).size !== MANY_MATCH_COUNT + 1) {
+        throw new Error('Generated tracking numbers collided');
+      }
+      accounts[key].many = { identifier, trackingNumbers };
     }
     await writeFile(E2E_SWEEP_CREDENTIALS_FILE, JSON.stringify(accounts), { mode: 0o600, flag: 'wx' });
   } finally {
