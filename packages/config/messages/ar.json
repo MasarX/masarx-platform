@@ -1034,6 +1034,7 @@
       },
       "fields": {
         "id": "المعرّف",
+        "identifier": "المعرّف",
         "organization_id": "معرّف المؤسسة",
         "client_id": "العميل",
         "client": "العميل",
@@ -3219,6 +3220,24 @@
         "returned_to_branch": "مرتجع إلى الفرع",
         "returned_to_sender": "مرتجع إلى المرسل",
         "lost": "مفقودة"
+      }
+    },
+    "shipmentSummary": {
+      "ariaLabel": "الشحنة {reference}",
+      "lastUpdate": "آخر تحديث",
+      "references": "المراجع",
+      "requestChange": "طلب تغيير",
+      "actions": {
+        "reschedule": "إعادة الجدولة",
+        "address": "تحديث العنوان",
+        "cancel": "إلغاء الشحنة",
+        "return": "طلب إرجاع"
+      },
+      "blocked": {
+        "status": "غير متاح بينما حالة الشحنة {status}.",
+        "statusNext": "تابع آخر تحديث في عرض التفاصيل، أو تواصل مع الدعم إذا كنت لا تزال تحتاج إلى هذا التغيير.",
+        "cancelWindow": "انتهت مهلة إلغاء هذه الشحنة.",
+        "cancelWindowNext": "تواصل مع الدعم إذا كنت لا تزال تحتاج إلى إيقاف هذا التسليم."
       }
     },
     "trackingMap": {

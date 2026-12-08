@@ -153,6 +153,16 @@ function createShipmentAmendCancelClient() {
   return createServerClient({ allowCookieSet: false }).schema("api");
 }
 
+/** The server's amend and cancel options for one shipment. The RPC decides access; an error grants nothing. */
+export function readShipmentAmendCancelOptions(
+  shipmentId: string,
+  client: ReturnType<typeof createShipmentAmendCancelClient> = createShipmentAmendCancelClient(),
+) {
+  return client.rpc("shipment_amend_cancel_options_v1", {
+    p_shipment_id: shipmentId,
+  });
+}
+
 type Translator = ReturnType<typeof createUiTranslator>;
 
 
@@ -200,9 +210,7 @@ export async function ShipmentAmendCancelPage({
     let requestStarted = false;
     try {
       const client = createShipmentAmendCancelClient();
-      const { data: optionsData, error: optionsError } = await client.rpc("shipment_amend_cancel_options_v1", {
-        p_shipment_id: actionShipmentId,
-      });
+      const { data: optionsData, error: optionsError } = await readShipmentAmendCancelOptions(actionShipmentId, client);
       if (optionsError) return { status: "error", message: formatUiError(optionsError, t("policyUnavailable")) };
       const actionOptions = normalizeOptions(recordValue(optionsData));
       const operationState = actionOptions.operations?.[operation as keyof NonNullable<ShipmentAmendCancelOptions["operations"]>];
@@ -339,10 +347,7 @@ export async function ShipmentAmendCancelPage({
     );
   }
 
-  const client = createShipmentAmendCancelClient();
-  const { data, error } = await client.rpc("shipment_amend_cancel_options_v1", {
-    p_shipment_id: shipmentId,
-  });
+  const { data, error } = await readShipmentAmendCancelOptions(shipmentId);
 
   if (error) {
     return (
