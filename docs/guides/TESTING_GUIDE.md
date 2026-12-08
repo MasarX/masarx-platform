@@ -57,8 +57,8 @@ runners, the post-DEV browser report and the
 [suite quarantine](../../config/ci/test-suite-quarantine.json). The inventory step
 uses the runners' file-listing mode.
 
-Typecheck runs in its own job. The suite inventory checks that the Ui Jest
-shards partition the whole suite. Console V2 Vitest derives its shard count
+Typecheck shares setup with a Console V2 Vitest shard and has independent affected selection.
+The suite inventory checks that the Ui Jest shards partition the whole suite. Console V2 Vitest derives its shard count
 from the [hosted timing sample](../../.github/ci-timings.json). The gate requires
 every selected shard to finish and checks that each Vitest file appears exactly
 once across the actual shard results.
