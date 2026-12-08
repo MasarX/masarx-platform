@@ -7,7 +7,11 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(22);
+SELECT plan(24);
+
+-- Exercise the invoker views as the UI read RPC owner. Roll back this SET
+-- membership with the fixtures. The browser role has no SELECT on users.
+GRANT ui_rpc_executor TO postgres WITH INHERIT FALSE, SET TRUE;
 
 CREATE FUNCTION pg_temp.test_support_messages_visibility_by_role_v1()
 RETURNS SETOF text LANGUAGE plpgsql AS $test$
@@ -38,6 +42,8 @@ DECLARE
   v_case_ids uuid[];
   v_role record;
   v_seen text[];
+  v_message_count int;
+  v_last_message_at timestamptz;
 BEGIN
   v_case_ids := ARRAY[v_case, v_sibling_case];
 
@@ -118,32 +124,37 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', u_client::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', u_client, 'role', 'authenticated')::text, true);
   SET LOCAL ROLE authenticated;
-  SELECT COALESCE(array_agg(d.body ORDER BY d.body), ARRAY[]::text[]) INTO v_seen
-    FROM public.v_support_message_directory d WHERE d.support_case_id = ANY (v_case_ids);
-  RETURN NEXT is(v_seen, ARRAY['case1-inbound', 'case1-outbound', 'case2-inbound'],
-    'v_support_message_directory hides operator-only messages from the owning client');
+  RETURN NEXT throws_ok('SELECT count(*) FROM public.v_support_message_directory', '42501', NULL,
+    'authenticated cannot directly query the support message directory');
+  RETURN NEXT throws_ok('SELECT count(*) FROM public.v_support_case_directory', '42501', NULL,
+    'authenticated cannot directly query the support case directory');
   RETURN NEXT is(
     (SELECT s.message_count FROM public.v_support_case_summary s WHERE s.id = v_case), 2,
     'v_support_case_summary counts only customer-facing messages for the owning client');
   RETURN NEXT is(
     (SELECT s.last_message_at FROM public.v_support_case_summary s WHERE s.id = v_case), now() - interval '3 hours',
     'v_support_case_summary last_message_at ignores operator-only messages for the owning client');
-  RETURN NEXT is(
-    (SELECT d.message_count FROM public.v_support_case_directory d WHERE d.id = v_case), 2,
-    'v_support_case_directory counts only customer-facing messages for the owning client');
-  RETURN NEXT is(
-    (SELECT d.last_message_at FROM public.v_support_case_directory d WHERE d.id = v_case), now() - interval '3 hours',
-    'v_support_case_directory last_message_at ignores operator-only messages for the owning client');
+  SET LOCAL ROLE ui_rpc_executor;
+  SELECT COALESCE(array_agg(d.body ORDER BY d.body), ARRAY[]::text[]) INTO v_seen
+    FROM public.v_support_message_directory d WHERE d.support_case_id = ANY (v_case_ids);
+  SELECT d.message_count, d.last_message_at INTO v_message_count, v_last_message_at
+    FROM public.v_support_case_directory d WHERE d.id = v_case;
   SET LOCAL ROLE postgres;
+  RETURN NEXT is(v_seen, ARRAY['case1-inbound', 'case1-outbound', 'case2-inbound'],
+    'v_support_message_directory under UI executor hides operator-only messages from the owning client');
+  RETURN NEXT is(v_message_count, 2,
+    'v_support_case_directory under UI executor counts only customer-facing messages for the owning client');
+  RETURN NEXT is(v_last_message_at, now() - interval '3 hours',
+    'v_support_case_directory under UI executor last_message_at ignores operator-only messages for the owning client');
 
   PERFORM set_config('request.jwt.claim.sub', u_sender::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', u_sender, 'role', 'authenticated')::text, true);
-  SET LOCAL ROLE authenticated;
+  SET LOCAL ROLE ui_rpc_executor;
   SELECT COALESCE(array_agg(d.body ORDER BY d.body), ARRAY[]::text[]) INTO v_seen
     FROM public.v_support_message_directory d WHERE d.support_case_id = ANY (v_case_ids);
-  RETURN NEXT is(v_seen, ARRAY['case1-inbound', 'case1-outbound'],
-    'v_support_message_directory hides operator-only messages from the owning sender');
   SET LOCAL ROLE postgres;
+  RETURN NEXT is(v_seen, ARRAY['case1-inbound', 'case1-outbound'],
+    'v_support_message_directory under UI executor hides operator-only messages from the owning sender');
 
   PERFORM set_config('request.jwt.claim.sub', u_operator::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', u_operator, 'role', 'authenticated')::text, true);
