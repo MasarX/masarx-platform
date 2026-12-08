@@ -308,25 +308,31 @@ describe("MobileV2ManifestDetailScreen localization (#302)", () => {
 });
 
 describe("MobileV2LoaderTodayScreen localization (#302)", () => {
-  const buildQuickActions = (isArabic: boolean): ReadonlyArray<MobileV2LoaderQuickAction> => [
+  const buildQuickActions = (
+    isArabic: boolean,
+    locale: string,
+  ): ReadonlyArray<MobileV2LoaderQuickAction> => [
     {
       id: "loader-scan",
       icon: "scan",
       label: isArabic ? "المسح للخروج" : "Scan-out",
-      sub: isArabic ? "٤ قيد الانتظار" : "4 pending",
+      sub: isArabic ? `${formatMobileV2Number(4, locale)} قيد الانتظار` : "4 pending",
     },
   ];
 
-  const buildDrivers = (isArabic: boolean): ReadonlyArray<MobileV2LoaderDriverQueueEntry> => [
+  const buildDrivers = (
+    isArabic: boolean,
+    locale: string,
+  ): ReadonlyArray<MobileV2LoaderDriverQueueEntry> => [
     {
       name: isArabic ? "عمر السعدي" : "Omar Al-Saadi",
-      route: isArabic ? "مسار-١" : "RT-01",
+      route: isArabic ? `مسار-${formatMobileV2Number(1, locale)}` : "RT-01",
       pct: 88,
       status: "loading",
     },
     {
       name: isArabic ? "يوسف خالد" : "Yousef Khalid",
-      route: isArabic ? "مسار-٢" : "RT-02",
+      route: isArabic ? `مسار-${formatMobileV2Number(2, locale)}` : "RT-02",
       pct: 0,
       status: "waiting",
     },
@@ -345,15 +351,15 @@ describe("MobileV2LoaderTodayScreen localization (#302)", () => {
         React.createElement(MobileV2LoaderTodayScreen, {
           theme,
           locale,
-          waveLabel: isArabic ? "الموجة ٣" : "Wave 3",
+          waveLabel: isArabic ? `الموجة ${formatMobileV2Number(3, locale)}` : "Wave 3",
           cutOff: "07:30",
           coldChainCount: 3,
           liveRoutes: 1,
           totalParcels: 9,
           scannedParcels: 5,
           driversWaiting: 2,
-          quickActions: buildQuickActions(isArabic),
-          drivers: buildDrivers(isArabic),
+          quickActions: buildQuickActions(isArabic, locale),
+          drivers: buildDrivers(isArabic, locale),
         }),
       );
 
@@ -412,7 +418,7 @@ describe("MobileV2LoaderTodayScreen localization (#302)", () => {
         formatFieldOpsTemplate(
           copy.driverRouteLoaded,
           {
-            route: isArabic ? "مسار-١" : "RT-01",
+            route: isArabic ? `مسار-${formatMobileV2Number(1, locale)}` : "RT-01",
             pct: formatMobileV2Number(88, locale),
           },
           locale,
@@ -737,11 +743,14 @@ describe("MobileV2LoaderManifestScreen localization (#302)", () => {
 });
 
 describe("MobileV2BayDetailScreen localization (#302)", () => {
-  const buildRecent = (isArabic: boolean): ReadonlyArray<MobileV2BayDetailInduction> => [
+  const buildRecent = (
+    isArabic: boolean,
+    locale: string,
+  ): ReadonlyArray<MobileV2BayDetailInduction> => [
     {
       id: "ind-1",
       parcel: "441020",
-      dest: isArabic ? "العليا · ٧٨٢١" : "Al Olaya · 7821",
+      dest: isArabic ? `العليا · ${formatMobileV2Number(7821, locale)}` : "Al Olaya · 7821",
       ageMs: 22000,
     },
   ];
@@ -766,7 +775,7 @@ describe("MobileV2BayDetailScreen localization (#302)", () => {
           exception: false,
           count: 42,
           capacity: 80,
-          recent: buildRecent(isArabic),
+          recent: buildRecent(isArabic, locale),
           onContinue: jest.fn(),
           onSealBay: jest.fn(),
         }),
@@ -844,19 +853,19 @@ describe("MobileV2BayDetailScreen localization (#302)", () => {
 });
 
 describe("MobileV2BayBoardScreen localization (#302)", () => {
-  const buildBays = (isArabic: boolean): ReadonlyArray<MobileV2BayEntry> => [
+  const buildBays = (isArabic: boolean, locale: string): ReadonlyArray<MobileV2BayEntry> => [
     { id: "1", driver: "—", route: null, status: "free", pct: 0 },
     {
       id: "12",
       driver: isArabic ? "عمر السعدي" : "Omar Al-Saadi",
-      route: isArabic ? "مسار-١" : "RT-01",
+      route: isArabic ? `مسار-${formatMobileV2Number(1, locale)}` : "RT-01",
       status: "loading",
       pct: 88,
     },
     {
       id: "3",
       driver: isArabic ? "يوسف خالد" : "Yousef Khalid",
-      route: isArabic ? "مسار-٣" : "RT-03",
+      route: isArabic ? `مسار-${formatMobileV2Number(3, locale)}` : "RT-03",
       status: "waiting",
       pct: 0,
     },
@@ -882,7 +891,7 @@ describe("MobileV2BayBoardScreen localization (#302)", () => {
         React.createElement(MobileV2BayBoardScreen, {
           theme,
           locale,
-          bays: buildBays(isArabic),
+          bays: buildBays(isArabic, locale),
         }),
       );
 
@@ -907,7 +916,7 @@ describe("MobileV2BayBoardScreen localization (#302)", () => {
           copy.driverRoute,
           {
             driver: isArabic ? "عمر السعدي" : "Omar Al-Saadi",
-            route: isArabic ? "مسار-١" : "RT-01",
+            route: isArabic ? `مسار-${formatMobileV2Number(1, locale)}` : "RT-01",
           },
           locale,
         ),
