@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import pg from 'pg';
 import screen from '../../../../scripts/deploy/check-pending-migrations.cjs';
+import cron from '../../../../scripts/ci-hosted/cron-pause.cjs';
+import diagnostics from '../../../../scripts/ci-hosted/diagnostics.cjs';
 import approvals from '../../../../config/deploy/destructive-migrations.json' with { type: 'json' };
 import baseline from './migration-baseline.json' with { type: 'json' };
 import { COMMIT, sha256 } from './profile.mjs';
@@ -21,6 +23,7 @@ const connection = 'postgresql://supabase_admin@db:5432/postgres?sslmode=disable
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LOCK = 1849679201;
 const firstReceiptRevision = '20261114121000';
+const childOutputChars = 64 * 1024;
 
 function requireThat(condition, message) {
   if (!condition) throw new Error(message);
@@ -165,40 +168,72 @@ async function enroll(db, identity, env) {
   });
 }
 
-function run(command, args, options, signal) {
+// A failed child reports a bounded tail of its combined output, redacted with the hosted CI rules.
+export function childFailure(command, code, output, env = {}) {
+  const error = new Error(`${command} failed (${code})`);
+  const secrets = [...diagnostics.environmentSecrets(process.env), ...diagnostics.environmentSecrets(env)];
+  const tail = diagnostics.outputTail(output, secrets, 40, 8192).trim();
+  if (tail) error.outputTail = tail;
+  return error;
+}
+
+export function run(command, args, options, signal, input) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { ...options, signal, stdio: 'ignore' });
+    const child = spawn(command, args, { ...options, signal, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let output = '';
+    const keep = chunk => { output = (output + chunk).slice(-childOutputChars); };
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', chunk => {
+      if (input !== undefined) stdout += chunk;
+      keep(chunk);
+    });
+    child.stderr.on('data', keep);
     child.once('error', reject);
-    child.once('exit', code => code === 0 ? resolve() : reject(new Error(`${command} failed (${code})`)));
+    child.once('close', code => code === 0 ? resolve(stdout) : reject(childFailure(command, code, output, options.env)));
+    if (input !== undefined) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(input);
+    }
   });
 }
 
-function runOutput(command, args, options, input, signal) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { ...options, signal, stdio: ['pipe', 'pipe', 'ignore'] });
-    let stdout = '';
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', chunk => { stdout += chunk; });
-    child.stdin.on('error', () => {});
-    child.once('error', reject);
-    child.once('close', code => code === 0 ? resolve(stdout) : reject(new Error(`${command} failed (${code})`)));
-    child.stdin.end(input);
-  });
+// Scheduled jobs created by earlier migrations must not launch beside later migration DDL.
+export async function withCronPaused(db, apply, wait) {
+  const reload = async command => {
+    await db.query(command);
+    const { reloaded } = await getOne(db, 'SELECT pg_reload_conf() AS reloaded');
+    requireThat(reloaded === true, 'pg_cron launch control reload refused');
+  };
+  const resume = () => reload('ALTER SYSTEM RESET cron.launch_active_jobs');
+  await reload("ALTER SYSTEM SET cron.launch_active_jobs = 'off'");
+  let result;
+  try {
+    await cron.waitForCronPause(db, wait);
+    result = await apply();
+  } catch (error) {
+    await resume().catch(() => {});
+    throw error;
+  }
+  await resume();
+  return result;
 }
 
 async function verifyExecutorReceipt(password, signal) {
-  const output = await runOutput('psql', [
-    '--no-psqlrc', '--no-password', '--quiet', '--no-align', '--tuples-only', '--set=ON_ERROR_STOP=1',
-  ], {
-    env: { PATH: process.env.PATH, PGHOST: 'db', PGPORT: '5432', PGDATABASE: 'postgres',
-      PGUSER: 'supabase_admin', PGPASSWORD: password, PGCONNECT_TIMEOUT: '8' },
-  }, [
+  const input = [
     'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;',
     '\\i dev-executor-plan-diagnostic.sql',
     'ROLLBACK;',
     '\\echo :executor_plan_ok',
     '',
-  ].join('\n'), signal);
+  ].join('\n');
+  const output = await run('psql', [
+    '--no-psqlrc', '--no-password', '--quiet', '--no-align', '--tuples-only', '--set=ON_ERROR_STOP=1',
+  ], {
+    env: { PATH: process.env.PATH, PGHOST: 'db', PGPORT: '5432', PGDATABASE: 'postgres',
+      PGUSER: 'supabase_admin', PGPASSWORD: password, PGCONNECT_TIMEOUT: '8' },
+  }, signal, input);
   requireThat(output.trim() === 't', 'DEV executor receipt preflight refused this release');
 }
 
@@ -368,9 +403,9 @@ async function migrate(db, identity, options, env, signal) {
   await verifyServiceSchemas(db);
   await verifyServiceLogins(options);
   if (plan !== 'same') {
-    await run('supabase', ['migration', 'up', '--db-url', connection, '--workdir', '/app', '--yes'], {
+    await withCronPaused(db, () => run('supabase', ['migration', 'up', '--db-url', connection, '--workdir', '/app', '--yes'], {
       env: { PATH: process.env.PATH, HOME: '/tmp', PGPASSWORD: options.password, SUPABASE_TELEMETRY_DISABLED: 'true' },
-    }, signal);
+    }, signal));
   }
 
   const applied = await history(db);
@@ -424,6 +459,7 @@ if (process.env.MASARX_RUN_MIGRATION_ENTRYPOINT === '1') {
   main(process.argv.slice(2), process.env).catch(error => {
     console.error('DEV migration refused:', /^[0-9A-Z]{5}$/.test(error.code ?? '')
       ? 'database SQLSTATE ' + error.code : error.message);
+    if (error.outputTail) console.error('Last child output (redacted):\n' + error.outputTail);
     process.exitCode = 1;
   });
 }

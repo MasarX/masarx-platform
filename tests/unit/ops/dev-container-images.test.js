@@ -690,3 +690,61 @@ test('real pending migrations from the baseline pass screening and route receipt
   expect(image('migrate.mjs')).toContain('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;');
   expect(image('migrate.mjs')).toContain('dev-executor-plan-diagnostic.sql');
 });
+
+test('migration children report a bounded, redacted output tail on failure', async () => {
+  const { run } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const env = { PGPASSWORD: randomBytes(32).toString('hex'), GOTRUE_JWT_SECRET: 'Synthetic' + randomBytes(12).toString('base64url') };
+  const script = `for (let i = 0; i < 200; i++) console.error('applying ' + i);
+    console.error('connect postgresql://supabase_admin:' + process.env.PGPASSWORD + '@db:5432/postgres failed');
+    console.error('startup ' + process.env.GOTRUE_JWT_SECRET);
+    console.error('ERROR: deadlock detected (SQLSTATE 40P01)');
+    process.exit(1);`;
+  const failure = await run(process.execPath, ['-e', script], { env }).catch(error => error);
+  expect(failure.message).toBe(`${process.execPath} failed (1)`);
+  expect(failure.outputTail).toContain('ERROR: deadlock detected (SQLSTATE 40P01)');
+  expect(failure.outputTail).toContain('applying 199');
+  expect(failure.outputTail).not.toContain('applying 150');
+  expect(failure.outputTail.split('\n').length).toBeLessThanOrEqual(40);
+  const stdout = await run(process.execPath, ['-e', "console.log('ready ' + process.env.PGPASSWORD); process.exit(3)"], { env })
+    .catch(error => error);
+  expect(stdout.outputTail).toMatch(/^ready \[REDACTED/);
+  for (const value of Object.values(env)) {
+    expect(failure.outputTail).not.toContain(value);
+    expect(stdout.outputTail).not.toContain(value);
+  }
+  expect(await run(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)'], { env: {} }, undefined, 't\n'))
+    .toBe('t\n');
+  expect((await run(process.execPath, ['-e', 'process.exit(2)'], { env: {} }).catch(error => error)).outputTail)
+    .toBeUndefined();
+});
+
+test('migration apply pauses pg_cron launches and always resumes them', async () => {
+  const { withCronPaused } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const statements = [];
+  const settings = [];
+  const db = { query: async sql => {
+    statements.push(sql);
+    if (sql.includes('pg_reload_conf')) return { rows: [{ reloaded: true }] };
+    if (sql.includes('pg_settings')) return { rows: [{ setting: settings.shift() ?? 'off', context: 'sighup' }] };
+    return { rows: [] };
+  } };
+  const system = () => statements.filter(sql => sql.startsWith('ALTER SYSTEM'));
+  settings.push('on');
+  expect(await withCronPaused(db, async () => {
+    expect(system()).toEqual(["ALTER SYSTEM SET cron.launch_active_jobs = 'off'"]);
+    return 'applied';
+  }, async () => {})).toBe('applied');
+  expect(system().at(-1)).toBe('ALTER SYSTEM RESET cron.launch_active_jobs');
+  expect(statements.at(-1)).toContain('pg_reload_conf');
+  statements.length = 0;
+  await expect(withCronPaused(db, async () => { throw new Error('supabase failed (1)'); }, async () => {}))
+    .rejects.toThrow('supabase failed (1)');
+  expect(system()).toEqual(["ALTER SYSTEM SET cron.launch_active_jobs = 'off'", 'ALTER SYSTEM RESET cron.launch_active_jobs']);
+  statements.length = 0;
+  const missing = { query: async sql => sql.includes('pg_settings') ? { rows: [] } : db.query(sql) };
+  let applied = false;
+  await expect(withCronPaused(missing, async () => { applied = true; }, async () => {}))
+    .rejects.toThrow(/Missing reloadable pg_cron/);
+  expect(applied).toBe(false);
+  expect(system().at(-1)).toBe('ALTER SYSTEM RESET cron.launch_active_jobs');
+});
