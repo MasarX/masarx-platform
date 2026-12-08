@@ -78,7 +78,8 @@ function hostedShipmentJourneyConfig() {
     },
     projects: surfaces.flatMap(({ name, baseURL }) => {
       const project = { name, testMatch: `**/${name}-shipment-amend-cancel.spec.ts`, use: { baseURL } };
-      if (name !== "portal") return [project];
+      // The same generated ops_admin setup scans the legacy Console pages still in use when signed in.
+      if (name !== "portal") return [project, { name: "console-signed-in-a11y", testMatch: "**/console-signed-in-a11y.spec.ts", use: { baseURL } }];
       const cancellation = /@portal-cancel\b/;
       return [
         { ...project, grepInvert: cancellation },

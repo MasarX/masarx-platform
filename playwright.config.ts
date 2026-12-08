@@ -198,8 +198,8 @@ const localWebServers = shouldStartLocalServers
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  // The signed-in hosted job provisions the exact sender and runs this case in the nightly workflow.
-  testIgnore: [/[\\\/]fieldops-mobile[\\\/]/, "**/portal-tracking-flow.spec.ts"],
+  // The signed-in hosted job provisions the exact sender or operator and runs these cases in the nightly workflow.
+  testIgnore: [/[\\\/]fieldops-mobile[\\\/]/, "**/portal-tracking-flow.spec.ts", "**/console-signed-in-a11y.spec.ts"],
   forbidOnly: strictE2e,
   timeout: testTimeoutMs,
   expect: {
