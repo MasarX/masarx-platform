@@ -226,6 +226,8 @@ Hosted CI replays migrations from zero and checks `PUBLIC EXECUTE` in the Data A
 
 ### 3) Integration Tests (Jest, cloud DB)
 
+The [runner timing configuration](../../config/ci/test-runner-timeouts.json) supplies Jest's integration timeout and hosted pgTAP's statement and per-file process deadlines. The integration bootstrap loads its environment and pool guard. Deprecated `JEST_TIMEOUT` and `JEST_RETRY_TIMES` overrides have no effect. Hosted integration summaries include per-case durations when Jest reports them.
+
 Integration tests exercise workflow orchestration, settings/policies, webhook intake behavior,
 and worker flows against the cloud database.
 

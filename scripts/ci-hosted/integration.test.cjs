@@ -253,7 +253,7 @@ test('counts suite-level teardown failures from the single cloud wrapper attempt
   const failure = Object.assign(new Error('Synthetic test failed'), { failure: { exitCode: 1 } });
   const report = { wasInterrupted: false, numFailedTestSuites: 1, success: false, testResults: [{
     name: path.resolve(file), status: 'failed', message: 'Synthetic afterAll failure', startTime: 10, endTime: 20,
-    assertionResults: [{ status: 'passed' }],
+    assertionResults: [{ status: 'passed', fullName: 'reads the generated record', duration: 5 }],
   }] };
   const invoke = () => runIntegration([file], {}, async (command, args, env, timeout) => {
     assert.equal(command, process.execPath);
@@ -265,9 +265,10 @@ test('counts suite-level teardown failures from the single cloud wrapper attempt
     fs.writeFileSync(raw, JSON.stringify(report));
     throw failure;
   }, () => 1234, raw);
-  assert.deepEqual(await invoke(), [{ file, passed: 1, skipped: 0, failed: 1, durationMs: 10 }]);
+  const cases = [{ name: 'reads the generated record', status: 'passed', durationMs: 5 }];
+  assert.deepEqual(await invoke(), [{ file, passed: 1, skipped: 0, failed: 1, durationMs: 10, cases }]);
   report.testResults[0].endTime = report.testResults[0].startTime;
-  assert.deepEqual(await invoke(), [{ file, passed: 1, skipped: 0, failed: 1, durationMs: null }]);
+  assert.deepEqual(await invoke(), [{ file, passed: 1, skipped: 0, failed: 1, durationMs: null, cases }]);
   failure.failure.timeout = true;
   await assert.rejects(invoke, failure);
   failure.failure.timeout = false;

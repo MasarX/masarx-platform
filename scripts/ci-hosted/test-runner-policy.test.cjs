@@ -1,10 +1,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const { test } = require('node:test');
 const ts = require('typescript');
 const { git, targetBase } = require('./target-policy.cjs');
+const { inventory } = require('./test-timeout-overrides.cjs');
 const timeouts = require('../../config/ci/test-runner-timeouts.json');
 
 const tracked = git(['ls-files', '-z']).split('\0').filter(Boolean);
@@ -24,6 +25,14 @@ function browserPolicy(file, source) {
   function visit(node) {
     if (ts.isComputedPropertyName(node)) {
       assert.fail(`${file} has a computed property name that can hide a runner option`);
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+      const target = node.left;
+      if ((ts.isPropertyAccessExpression(target) && ['retries', 'repeatEach'].includes(target.name.text)) ||
+          (ts.isElementAccessExpression(target) && target.expression.getText() !== 'process.env')) {
+        assert.fail(`${file} must declare runner options in its config object`);
+      }
     }
     if (node.name && (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name))) {
       const option = node.name.text;
@@ -61,6 +70,27 @@ function verifyBrowserPolicy(file, source, readTarget) {
   }
 }
 
+function policyBase() {
+  return process.env.GITHUB_EVENT_NAME ? targetBase()
+    : git(['merge-base', 'HEAD', 'origin/main']).trim();
+}
+
+function targetSource(file, base) {
+  return git(['ls-tree', '--name-only', base, '--', file])
+    ? git(['show', `${base}:${file}`]) : '';
+}
+
+function verifyTimeoutOverrides(file, source, previousSource) {
+  const identity = ({ test, configured_s, expression }) =>
+    JSON.stringify([test.split(' :: ')[1], configured_s ?? expression]);
+  const before = inventory(file, previousSource).map(identity);
+  for (const row of inventory(file, source)) {
+    const index = before.indexOf(identity(row));
+    assert.notEqual(index, -1, `New or enlarged ${row.kind} timeout: ${row.test}`);
+    before.splice(index, 1);
+  }
+}
+
 test('Jest and Vitest use the v5 runner timeouts', () => {
   assert.deepEqual(timeouts, { unitMs: 10_000, componentMs: 15_000, integrationMs: 60_000, browserMs: 120_000 });
   for (const [config, key] of [
@@ -76,16 +106,24 @@ test('Jest and Vitest use the v5 runner timeouts', () => {
   const vitest = readFileSync('apps/console-v2/vitest.config.ts', 'utf8');
   assert.deepEqual(settings(vitest, 'retry'), ['0']);
   assert.deepEqual(settings(vitest, 'testTimeout'), ['testTimeouts.componentMs']);
+  assert.equal(require('../../tests/e2e/fieldops-e2e-detox/jest.detox.config.js').testTimeout, timeouts.browserMs);
 });
 
 test('Playwright configs explicitly disable retries and cannot add replicas', () => {
-  const base = process.env.GITHUB_EVENT_NAME ? targetBase()
-    : git(['merge-base', 'HEAD', 'origin/main']).trim();
+  const base = policyBase();
   assert.ok(browserConfigs.length, 'Playwright configs were not discovered');
 
   for (const { file, source } of browserConfigs) {
-    verifyBrowserPolicy(file, source, () => git(['ls-tree', '--name-only', base, '--', file])
-      ? git(['show', `${base}:${file}`]) : null);
+    verifyBrowserPolicy(file, source, () => targetSource(file, base) || null);
+  }
+});
+
+test('changed test files cannot add or enlarge timeouts above the runner caps', () => {
+  const base = policyBase();
+  const changed = git(['diff', '--name-only', '--no-renames', '-z', base]).split('\0')
+    .filter(file => /\.(?:test|spec|e2e)\.[cm]?[jt]sx?$/.test(file) && existsSync(file));
+  for (const file of changed) {
+    verifyTimeoutOverrides(file, readFileSync(file, 'utf8'), targetSource(file, base));
   }
 });
 
@@ -105,4 +143,15 @@ test('computed property names and retry values fail even when retries is also se
   ]) {
     assert.throws(() => verifyBrowserPolicy('example.config.cjs', source, () => null), /computed property|numeric literal/);
   }
+  assert.throws(() => verifyBrowserPolicy('example.config.cjs',
+    'const config = { retries: 0 }; config["retr" + "ies"] = 2;', () => null), /declare runner options/);
+});
+
+test('the timeout guard preserves existing settings and rejects widened, indirect and per-case overrides', () => {
+  const old = 'jest.setTimeout(150_000);';
+  assert.doesNotThrow(() => verifyTimeoutOverrides('tests/integration/example.test.js', old, old));
+  assert.throws(() => verifyTimeoutOverrides('tests/integration/example.test.js', 'jest.setTimeout(151_000);', old), /enlarged/);
+  assert.throws(() => verifyTimeoutOverrides('tests/unit/example.test.js', 'test("case", () => {}, 11_000);', ''), /unit timeout/);
+  assert.throws(() => verifyTimeoutOverrides('tests/e2e/example.spec.ts', 'test.setTimeout(config.timeout);', ''), /browser timeout/);
+  assert.doesNotThrow(() => verifyTimeoutOverrides('tests/e2e/example.spec.ts', 'test.setTimeout(Math.min(config.timeout, 120_000));', ''));
 });

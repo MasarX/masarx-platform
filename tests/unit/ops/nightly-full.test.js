@@ -220,12 +220,18 @@ test('nightly browser skips are counted from the Playwright report and fail clos
 test('nightly browser timing evidence only keeps repo-relative source coordinates and first attempt durations', () => {
   const spec = {
     id: 'abcd-ab12', title: 'example', line: 3,
-    tests: [{ results: [{ duration: 65000, attachments: [{ path: '/private/file' }] }, { duration: 10 }] }],
+    tests: [
+      { projectId: 'desktop-light', results: [{ duration: 65000, attachments: [{ path: '/private/file' }] }, { duration: 10 }] },
+      { projectId: 'phone-dark', results: [{ duration: 39000 }] },
+    ],
   };
   expect(browserTimings({
     config: { rootDir: path.resolve('tests/e2e') },
     suites: [{ file: 'one.spec.ts', specs: [spec, { ...spec, file: '../../../outside.spec.ts' }] }],
-  })).toEqual([{ file: 'tests/e2e/one.spec.ts', line: 3, id: 'abcd-ab12', durationMs: 65000 }]);
+  })).toEqual([
+    { file: 'tests/e2e/one.spec.ts', line: 3, id: 'abcd-ab12', project: 'desktop-light', durationMs: 65000 },
+    { file: 'tests/e2e/one.spec.ts', line: 3, id: 'abcd-ab12', project: 'phone-dark', durationMs: 39000 },
+  ]);
 });
 
 test('nightly accepts only explicit IPv4 loopback bindings and the fresh public main checkout', () => {

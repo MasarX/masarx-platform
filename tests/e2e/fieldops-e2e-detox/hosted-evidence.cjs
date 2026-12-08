@@ -73,7 +73,8 @@ async function publish() {
   const report = fs.existsSync(reportFile) ? JSON.parse(fs.readFileSync(reportFile, 'utf8')) : {};
   const suites = report.testResults || [];
   const cases = suites.flatMap(suite => suite.assertionResults || []).map((test, i) => ({
-    id: 'case-' + (i + 1), name: test.fullName, status: test.status,
+    id: 'case-' + (i + 1), name: redacted(test.fullName), status: test.status,
+    ...(Number.isFinite(test.duration) && test.duration >= 0 ? { durationMs: test.duration } : {}),
     failures: (test.failureMessages || []).map(redacted),
   }));
   fs.writeFileSync(path.join(destination, 'results.json'), JSON.stringify({
