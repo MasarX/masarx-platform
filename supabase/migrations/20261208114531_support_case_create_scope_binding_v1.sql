@@ -7,18 +7,26 @@
 --     scope fails with 42501 support_case_scope_denied instead of returning
 --     that case's id. Retries within the caller's scope still return
 --     already_processed.
---   - Resource binding: a shipment or recipient must exist in the case's
---     organization. Client and sender callers may link only a shipment or
---     recipient they can read (shipments_select and recipients_select scope
---     rules), and no other resource kind. Failures raise 42501
---     support_case_resource_denied.
+--   - Resource binding: an empty resource_id means no link (the type is not
+--     kept). A shipment or recipient must exist in the case's organization and
+--     be readable by the caller under shipments_select / recipients_select
+--     (user_has_resource_capability_v1 read plus the same scope branches).
+--     Client and sender callers may link no other resource kind. Every refusal,
+--     including an unknown id, raises 42501 support_case_resource_denied.
+--   - The idempotency refusal returns no case id, but still shows that the key
+--     is taken in the organization: keys are unique per organization
+--     (idx_support_cases_org_idempotency), so any create with a taken key
+--     fails. Hiding that needs keys unique per caller scope, which is a
+--     separate index change.
 --
 -- Compatibility (AGENTS.md rule 3):
 --   The body is the latest definition (20261208100544_support_write_scope_by_caller_v1.sql)
 --   plus these two checks. Signature, return shape and grants are unchanged.
---   Console V2, the only caller, sends neither an idempotency key nor a
---   resource, and operators keep linking resource kinds other than shipment
---   and recipient as before.
+--   Console V2, the only caller, sends subject, priority, channel, client_id
+--   and sla_minutes, and no idempotency key or resource. Operators keep linking
+--   resource kinds other than shipment and recipient as before. Operators who
+--   name a shipment or recipient must now give an id that exists in the
+--   organization and that they can read; before, any id was stored.
 --
 -- Grants: public.create_support_case_v1(JSONB): REVOKE ALL from PUBLIC and
 --   anon; GRANT EXECUTE to authenticated, service_role (as before).
@@ -112,14 +120,26 @@ BEGIN
   v_channel := lower(NULLIF(btrim(COALESCE(v_args->>'channel', '')), ''));
   v_resource_type := lower(NULLIF(btrim(COALESCE(v_args->>'resource_type', '')), ''));
 
-  -- Resource binding: a shipment or recipient must be in the case's organization
-  -- and, for client and sender callers, belong to the caller (the same rule as
-  -- shipments_select and recipients_select). Client and sender callers may link
-  -- no other resource kind.
+  -- Resource binding. An empty resource_id means no link, so the type is not kept;
+  -- a non-empty id that is not a UUID is refused.
+  -- A shipment or recipient must be in the case's organization and readable by
+  -- the caller under shipments_select / recipients_select (the same read
+  -- capability helper and scope branches). Client and sender callers may link
+  -- no other resource kind. Every refusal raises the same error, so it does not
+  -- tell a missing record from one outside the caller's scope.
+  IF v_resource_id IS NULL
+     AND NULLIF(btrim(COALESCE(v_args->>'resource_id', '')), '') IS NOT NULL THEN
+    RAISE EXCEPTION 'create_support_case_v1: support_case_resource_denied' USING ERRCODE = '42501';
+  END IF;
+  IF v_resource_id IS NULL THEN
+    v_resource_type := NULL;
+  END IF;
   IF v_resource_type IN ('shipment', 'recipient') OR (v_scope <> 'operator' AND (
        v_resource_type IS NOT NULL OR v_resource_id IS NOT NULL)) THEN
     IF NOT (
-      (v_resource_type = 'shipment' AND EXISTS (
+      (v_resource_type = 'shipment'
+       AND public.user_has_resource_capability_v1('shipments', 'read')
+       AND EXISTS (
         SELECT 1 FROM public.shipments sh
          WHERE sh.id = v_resource_id
            AND sh.organization_id = v_org_id
@@ -127,7 +147,9 @@ BEGIN
              OR (v_scope = 'client' AND sh.client_id = v_client_id
                  AND (v_sender_id IS NULL OR sh.sender_id = v_sender_id))
              OR (v_scope = 'sender' AND sh.sender_id = v_sender_id))))
-      OR (v_resource_type = 'recipient' AND EXISTS (
+      OR (v_resource_type = 'recipient'
+       AND public.user_has_resource_capability_v1('recipients', 'read')
+       AND EXISTS (
         SELECT 1 FROM public.recipients r
          WHERE r.id = v_resource_id
            AND r.organization_id = v_org_id
@@ -193,8 +215,11 @@ BEGIN
   END IF;
 
   -- 5) Idempotency: short-circuit if same key already used in this org. The key is
-  --    unique per organization, so a match outside the caller's scope is denied
-  --    instead of returning that case.
+  --    unique per organization (idx_support_cases_org_idempotency), so a match
+  --    outside the caller's scope is denied without returning that case. The
+  --    refusal still shows that the key is taken; an insert would fail on the
+  --    unique index for the same reason. Hiding that needs keys unique per
+  --    caller scope, which is an index change for a separate two-step migration.
   IF v_idempotency_key IS NOT NULL THEN
     SELECT sc.id, public.support_case_write_scope_v1(sc.organization_id, sc.client_id, sc.sender_id)
       INTO v_existing_id, v_existing_scope

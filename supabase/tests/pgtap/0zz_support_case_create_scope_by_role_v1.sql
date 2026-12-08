@@ -4,12 +4,15 @@
 -- caller. An idempotency key used by a case outside the caller's scope is
 -- denied instead of returning that case. Sender callers cannot write on
 -- another sender's case of the same client, or on a case with no sender.
--- Operators of another tenant and users without an app profile are denied;
--- platform users and client outbound messages are allowed.
+-- Linking also needs the shipments or recipients read capability. An empty
+-- resource id means no link. The same idempotency key in another organization
+-- creates a separate case. Operators of another tenant and users without an
+-- app profile are denied; platform users and client outbound messages are
+-- allowed.
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(35);
+SELECT plan(49);
 
 CREATE FUNCTION pg_temp.scc_act(p_user uuid)
 RETURNS void LANGUAGE plpgsql AS $act$
@@ -44,6 +47,7 @@ DECLARE
   v_rec_own uuid := gen_random_uuid();
   v_rec_sibling uuid := gen_random_uuid();
   v_rec_other_client uuid := gen_random_uuid();
+  v_rec_other_org uuid := gen_random_uuid();
   v_ship_own uuid := gen_random_uuid();
   v_ship_sibling uuid := gen_random_uuid();
   v_ship_other_client uuid := gen_random_uuid();
@@ -54,14 +58,19 @@ DECLARE
   u_other_org_operator uuid := gen_random_uuid();
   u_platform uuid := gen_random_uuid();
   u_customer uuid := gen_random_uuid();
+  u_billing uuid := gen_random_uuid();
   v_key_other_client text := 'scc-other-client-' || gen_random_uuid();
   v_key_no_sender text := 'scc-no-sender-' || gen_random_uuid();
   v_key_client text := 'scc-client-' || gen_random_uuid();
+  v_key_sender text := 'scc-sender-' || gen_random_uuid();
+  v_key_sibling text := 'scc-sibling-' || gen_random_uuid();
   v_role text := 'pgtap_scc_' || replace(gen_random_uuid()::text, '-', '');
   v_policy jsonb;
   v_schema int;
   v_first jsonb;
   v_retry jsonb;
+  v_other_org_case jsonb;
+  v_result jsonb;
   v_seen text[];
 BEGIN
   INSERT INTO public.organizations (id, name, slug) VALUES
@@ -80,12 +89,14 @@ BEGIN
     (u_client, v_org, u_client || '@example.test', 'Client writer', 'client_admin', 'active', 'client', v_client),
     (u_sender, v_org, u_sender || '@example.test', 'Sender writer', 'sender_user', 'active', 'sender', v_sender),
     (u_other_org_operator, v_other_org, u_other_org_operator || '@example.test', 'Other tenant operator', 'ops_admin', 'active', 'tenant', NULL),
-    (u_platform, v_other_org, u_platform || '@example.test', 'Platform user', 'super_admin', 'active', 'platform', NULL);
+    (u_platform, v_other_org, u_platform || '@example.test', 'Platform user', 'super_admin', 'active', 'platform', NULL),
+    (u_billing, v_org, u_billing || '@example.test', 'Billing viewer with support write', 'billing_viewer', 'active', 'tenant', NULL);
 
   INSERT INTO public.recipients (id, organization_id, client_id, name, phone_number) VALUES
     (v_rec_own, v_org, v_client, 'Own recipient', '+966500000101'),
     (v_rec_sibling, v_org, v_client, 'Sibling recipient', '+966500000102'),
-    (v_rec_other_client, v_org, v_other_client, 'Other client recipient', '+966500000103');
+    (v_rec_other_client, v_org, v_other_client, 'Other client recipient', '+966500000103'),
+    (v_rec_other_org, v_other_org, v_other_org_client, 'Other tenant recipient', '+966500000104');
   INSERT INTO public.shipments (id, organization_id, client_id, sender_id, recipient_id, service_type, tracking_number, status) VALUES
     (v_ship_own, v_org, v_client, v_sender, v_rec_own, 'delivery', 'SCC' || upper(left(v_ship_own::text, 8)), 'pending'),
     (v_ship_sibling, v_org, v_client, v_sibling_sender, v_rec_sibling, 'delivery', 'SCC' || upper(left(v_ship_sibling::text, 8)), 'pending'),
@@ -94,7 +105,7 @@ BEGIN
 
   INSERT INTO public.support_cases (id, organization_id, client_id, sender_id, status, priority, idempotency_key) VALUES
     (v_case, v_org, v_client, v_sender, 'open', 'medium', NULL),
-    (v_sibling_case, v_org, v_client, v_sibling_sender, 'open', 'medium', NULL),
+    (v_sibling_case, v_org, v_client, v_sibling_sender, 'open', 'medium', v_key_sibling),
     (v_no_sender_case, v_org, v_client, NULL, 'open', 'medium', v_key_no_sender),
     (v_other_client_case, v_org, v_other_client, v_other_client_sender, 'open', 'medium', v_key_other_client);
 
@@ -107,7 +118,8 @@ BEGIN
   v_policy := jsonb_set(v_policy, '{assignments}', COALESCE(v_policy->'assignments', '{}'::jsonb) || jsonb_build_object(
     'user_id', COALESCE(v_policy#>'{assignments,user_id}', '{}'::jsonb) || jsonb_build_object(
       u_client::text, jsonb_build_array(v_role),
-      u_sender::text, jsonb_build_array(v_role))));
+      u_sender::text, jsonb_build_array(v_role),
+      u_billing::text, jsonb_build_array(v_role))));
   PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', v_org, v_policy, v_schema, 'Rollback-only support write grant');
   PERFORM public.upsert_settings_value_v1('access_control_policy', 'client', v_client, v_policy, v_schema, 'Rollback-only support write grant');
   PERFORM public.upsert_settings_value_v1('access_control_policy', 'sender', v_sender, v_policy, v_schema, 'Rollback-only support write grant');
@@ -148,6 +160,10 @@ BEGIN
       'client_id', v_client, 'resource_type', 'recipient', 'resource_id', v_rec_other_client)),
     '42501', 'create_support_case_v1: support_case_resource_denied',
     'client cannot link a case to another client''s recipient');
+  RETURN NEXT throws_ok(pg_temp.scc_call('create_support_case_v1', jsonb_build_object(
+      'client_id', v_client, 'resource_type', 'recipient', 'resource_id', v_rec_other_org)),
+    '42501', 'create_support_case_v1: support_case_resource_denied',
+    'client cannot link a case to another tenant''s recipient');
   RETURN NEXT throws_ok(pg_temp.scc_call('create_support_case_v1', jsonb_build_object(
       'client_id', v_client, 'resource_type', 'route', 'resource_id', gen_random_uuid())),
     '42501', 'create_support_case_v1: support_case_resource_denied',
@@ -192,6 +208,25 @@ BEGIN
       'client_id', v_client, 'sender_id', v_sender, 'idempotency_key', v_key_no_sender)),
     '42501', 'create_support_case_v1: support_case_scope_denied',
     'sender cannot reuse the idempotency key of its client''s case');
+  RETURN NEXT throws_ok(pg_temp.scc_call('create_support_case_v1', jsonb_build_object(
+      'client_id', v_client, 'sender_id', v_sender, 'idempotency_key', v_key_sibling)),
+    '42501', 'create_support_case_v1: support_case_scope_denied',
+    'sender cannot reuse a sibling sender''s idempotency key');
+  v_result := public.create_support_case_v1(jsonb_build_object(
+    'client_id', v_client, 'sender_id', v_sender, 'subject', 'sender-idempotent', 'idempotency_key', v_key_sender));
+  RETURN NEXT is(
+    public.create_support_case_v1(jsonb_build_object(
+      'client_id', v_client, 'sender_id', v_sender, 'subject', 'sender-idempotent', 'idempotency_key', v_key_sender))->>'support_case_id',
+    v_result->>'support_case_id',
+    'sender retry with its own idempotency key returns its case');
+  RETURN NEXT throws_ok(pg_temp.scc_call('create_support_case_v1', jsonb_build_object(
+      'client_id', v_client, 'sender_id', v_sender, 'resource_type', 'route', 'resource_id', gen_random_uuid())),
+    '42501', 'create_support_case_v1: support_case_resource_denied',
+    'sender cannot link a case to another resource kind');
+  RETURN NEXT throws_ok(pg_temp.scc_call('create_support_case_v1', jsonb_build_object(
+      'client_id', v_client, 'sender_id', v_sender, 'resource_id', v_ship_own)),
+    '42501', 'create_support_case_v1: support_case_resource_denied',
+    'sender cannot link a resource id with no type');
   RETURN NEXT throws_ok(pg_temp.scc_call('send_support_message_v1', jsonb_build_object(
       'support_case_id', v_sibling_case, 'direction', 'inbound', 'channel', 'in_app', 'body', 'sender-sibling-case')),
     '42501', 'send_support_message_v1: support_case_scope_denied',
@@ -224,6 +259,41 @@ BEGIN
       'client_id', v_other_client, 'idempotency_key', v_key_other_client))->>'support_case_id',
     v_other_client_case::text,
     'operator retry with a tenant idempotency key returns that case');
+  v_result := public.create_support_case_v1(jsonb_build_object(
+    'client_id', v_client, 'subject', 'console-new-case', 'priority', 'medium', 'channel', 'email', 'sla_minutes', 60));
+  RETURN NEXT ok(
+    EXISTS (SELECT 1 FROM public.support_cases sc
+             WHERE sc.id = (v_result->>'support_case_id')::uuid
+               AND sc.resource_type IS NULL AND sc.resource_id IS NULL),
+    'operator creates a case with the Console V2 payload and no resource link');
+  v_result := public.create_support_case_v1(jsonb_build_object(
+    'client_id', v_client, 'resource_type', 'shipment', 'resource_id', ''));
+  RETURN NEXT ok(
+    EXISTS (SELECT 1 FROM public.support_cases sc
+             WHERE sc.id = (v_result->>'support_case_id')::uuid
+               AND sc.resource_type IS NULL AND sc.resource_id IS NULL),
+    'operator with an empty resource id creates a case with no link');
+  RETURN NEXT throws_ok(pg_temp.scc_call('create_support_case_v1', jsonb_build_object(
+      'client_id', v_client, 'resource_type', 'shipment', 'resource_id', 'not-a-uuid')),
+    '42501', 'create_support_case_v1: support_case_resource_denied',
+    'operator cannot link a malformed resource id');
+  SET LOCAL ROLE postgres;
+
+  -- Tenant user with support.write but no shipments or recipients read.
+  PERFORM pg_temp.scc_act(u_billing);
+  SET LOCAL ROLE authenticated;
+  RETURN NEXT ok(
+    public.user_has_capability_v1('support.write')
+    AND NOT public.user_has_resource_capability_v1('shipments', 'read')
+    AND NOT public.user_has_resource_capability_v1('recipients', 'read'),
+    'billing viewer holds support.write but not shipments or recipients read');
+  RETURN NEXT throws_ok(pg_temp.scc_call('create_support_case_v1', jsonb_build_object(
+      'client_id', v_client, 'resource_type', 'shipment', 'resource_id', v_ship_own)),
+    '42501', 'create_support_case_v1: support_case_resource_denied',
+    'user without shipments read cannot link a shipment');
+  RETURN NEXT lives_ok(pg_temp.scc_call('create_support_case_v1', jsonb_build_object(
+      'client_id', v_client, 'subject', 'billing-no-link')),
+    'user without shipments read still creates a case with no link');
   SET LOCAL ROLE postgres;
 
   -- Operator of another tenant.
@@ -233,6 +303,18 @@ BEGIN
       'support_case_id', v_case, 'direction', 'outbound', 'channel', 'email', 'body', 'other-tenant-outbound')),
     '42501', NULL,
     'operator of another tenant cannot write on the case');
+  RETURN NEXT throws_ok(pg_temp.scc_call('create_support_case_v1', jsonb_build_object(
+      'organization_id', v_org, 'client_id', v_client, 'subject', 'other-tenant-create')),
+    '42501', NULL,
+    'operator of another tenant cannot create a case in the tenant');
+  v_other_org_case := public.create_support_case_v1(jsonb_build_object(
+    'client_id', v_other_org_client, 'subject', 'other-tenant-same-key', 'idempotency_key', v_key_client));
+  RETURN NEXT ok(
+    v_other_org_case->>'support_case_id' IS DISTINCT FROM v_first->>'support_case_id'
+    AND NOT COALESCE((v_other_org_case->>'already_processed')::boolean, false)
+    AND EXISTS (SELECT 1 FROM public.support_cases sc
+                 WHERE sc.id = (v_other_org_case->>'support_case_id')::uuid AND sc.organization_id = v_other_org),
+    'the same idempotency key in another tenant creates a separate case');
   SET LOCAL ROLE postgres;
 
   -- Platform user.
@@ -243,6 +325,13 @@ BEGIN
   RETURN NEXT lives_ok(pg_temp.scc_call('send_support_message_v1', jsonb_build_object(
       'support_case_id', v_case, 'direction', 'outbound', 'channel', 'email', 'body', 'platform-outbound')),
     'platform user writes on a tenant case');
+  v_result := public.create_support_case_v1(jsonb_build_object(
+    'organization_id', v_org, 'client_id', v_client, 'resource_type', 'shipment', 'resource_id', v_ship_own));
+  RETURN NEXT ok(
+    EXISTS (SELECT 1 FROM public.support_cases sc
+             WHERE sc.id = (v_result->>'support_case_id')::uuid
+               AND sc.organization_id = v_org AND sc.resource_type = 'shipment' AND sc.resource_id = v_ship_own),
+    'platform user creates a tenant case linked to a tenant shipment');
   SET LOCAL ROLE postgres;
 
   -- User without an app profile.
