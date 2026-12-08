@@ -49,6 +49,7 @@ import {
   FxCard,
   FxChip,
   FxCol,
+  FxIconButton,
   FxPhotoCapture,
   FxRow,
   FxSectionHead,
@@ -575,20 +576,18 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
           backgroundColor: t.bg,
         }}
       >
-        <Pressable
-          onPress={props.onExit}
-          accessibilityRole="button"
+        {/* #2177: a 44x44 Back in the header's old 28px start slot (a
+            36px box less its 8px start overhang), so the title keeps its
+            place; it grows by at most the column gap toward the title. */}
+        <FxIconButton
+          icon="arrow-left"
+          iconSize={22}
+          slot={28}
+          endRoom={MOBILE_V2_SPACING.xl}
+          color={t.ink}
           accessibilityLabel={strings.shell.back}
-          style={{
-            width: 36,
-            height: 36,
-            marginLeft: -8,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <FxIcon name="arrow-left" size={22} color={t.ink} />
-        </Pressable>
+          onPress={props.onExit}
+        />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text
             style={{

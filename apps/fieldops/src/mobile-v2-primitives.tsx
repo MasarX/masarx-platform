@@ -267,12 +267,16 @@ export interface FxCardProps {
 }
 
 // ---------------------------------------------------------------------------
-// FxIconButton — icon-only control. Its pressable box is at least
-// MIN_TOUCH_TARGET_PX square with the glyph centred (#2177), so the rendered
-// target meets the tap-target rule on web and native without hitSlop. `slot`
-// is the footprint the surrounding layout keeps for the control; an equal
-// negative margin on every side grows the box around it, so a larger target
-// moves no neighbour, title or bar height, in LTR and RTL alike.
+// FxIconButton — icon-only control (#2177). Its pressable box is at least
+// MIN_TOUCH_TARGET_PX square with the glyph centred, so the rendered target
+// meets the tap-target rule on web and native without hitSlop.
+// - Vertically the box takes its full height: a row shorter than the box
+//   grows to fit it, so the box stays inside its container.
+// - Horizontally the row keeps `slot` px for the control. The box grows past
+//   the slot evenly to both sides, but by at most `endRoom` at the end (the
+//   gap before the next element), so it never overlaps that element; the
+//   rest goes to the start. The margins are logical, so RTL mirrors them.
+// - `tile` draws a filled `slot`-square tile behind the glyph.
 // ---------------------------------------------------------------------------
 
 export interface FxIconButtonProps {
@@ -281,13 +285,20 @@ export interface FxIconButtonProps {
   readonly color: string;
   readonly accessibilityLabel: string;
   readonly onPress?: () => void;
-  /** Layout footprint (px) the control keeps. Defaults to `iconSize`. */
+  /** Width (px) the row keeps for the control. Defaults to `iconSize`. */
   readonly slot?: number;
+  /** Most (px) the box may grow past the slot's end. Defaults to half the growth. */
+  readonly endRoom?: number;
+  /** Filled `slot`-square tile drawn behind the glyph. */
+  readonly tile?: { readonly backgroundColor: string; readonly borderRadius: number };
 }
 
 export function FxIconButton(props: FxIconButtonProps): React.ReactElement {
   const slot = props.slot ?? props.iconSize;
   const box = Math.max(slot, MIN_TOUCH_TARGET_PX);
+  const grow = box - slot;
+  const endBleed = Math.min(grow / 2, Math.max(0, props.endRoom ?? grow));
+  const glyph = <FxIcon name={props.icon} size={props.iconSize} color={props.color} />;
   return (
     <Pressable
       onPress={props.onPress}
@@ -296,12 +307,26 @@ export function FxIconButton(props: FxIconButtonProps): React.ReactElement {
       style={{
         minWidth: box,
         minHeight: box,
-        margin: (slot - box) / 2,
+        marginStart: endBleed - grow,
+        marginEnd: 0 - endBleed,
         alignItems: "center",
         justifyContent: "center",
       }}
     >
-      <FxIcon name={props.icon} size={props.iconSize} color={props.color} />
+      {props.tile === undefined ? glyph : (
+        <View
+          style={{
+            width: slot,
+            height: slot,
+            borderRadius: props.tile.borderRadius,
+            backgroundColor: props.tile.backgroundColor,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          {glyph}
+        </View>
+      )}
     </Pressable>
   );
 }

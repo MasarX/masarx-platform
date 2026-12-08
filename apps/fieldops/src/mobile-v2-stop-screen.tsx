@@ -27,6 +27,7 @@ import {
   FxCard,
   FxChip,
   FxCol,
+  FxIconButton,
   FxRow,
   FxSectionHead,
   FxStickyAction,
@@ -856,36 +857,25 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
               </View>
               {backendCustomerPhone !== null ? (
                 <View style={{ flexDirection: "column", rowGap: MOBILE_V2_SPACING.sm, alignItems: "flex-end" }}>
-                  <Pressable
-                    onPress={props.onCall}
-                    accessibilityRole="button"
+                  {/* #2177: the 38px tiles sit in 44x44 tap boxes. */}
+                  <FxIconButton
+                    icon="phone"
+                    iconSize={16}
+                    slot={38}
+                    tile={{ backgroundColor: theme.successSoft, borderRadius: 11 }}
+                    color={theme.success}
                     accessibilityLabel={strings.detail.call}
-                    style={{
-                      width: 38,
-                      height: 38,
-                      borderRadius: 11,
-                      backgroundColor: theme.successSoft,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <FxIcon name="phone" size={16} color={theme.success} />
-                  </Pressable>
-                  <Pressable
-                    onPress={props.onWhatsApp}
-                    accessibilityRole="button"
+                    onPress={props.onCall}
+                  />
+                  <FxIconButton
+                    icon="whatsapp"
+                    iconSize={16}
+                    slot={38}
+                    tile={{ backgroundColor: theme.infoSoft, borderRadius: 11 }}
+                    color={theme.info}
                     accessibilityLabel={strings.stop.whatsapp}
-                    style={{
-                      width: 38,
-                      height: 38,
-                      borderRadius: 11,
-                      backgroundColor: theme.infoSoft,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <FxIcon name="whatsapp" size={16} color={theme.info} />
-                  </Pressable>
+                    onPress={props.onWhatsApp}
+                  />
                 </View>
               ) : null}
             </FxRow>

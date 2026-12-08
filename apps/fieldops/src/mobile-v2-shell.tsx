@@ -154,6 +154,8 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
   const subFg = accent ? theme.onChrome : theme.muted;
   const bg = accent ? theme.chrome : theme.surface;
   const borderColor = accent ? theme.chrome : theme.border;
+  // design _kit.jsx FxAppBar uses gap:10 between lead/title/right.
+  const columnGap = MOBILE_V2_SPACING.xl;
 
   return (
     <View
@@ -167,17 +169,19 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
         borderBottomColor: borderColor,
         flexDirection: "row",
         alignItems: "center",
-        // design _kit.jsx FxAppBar uses gap:10 between lead/title/right.
-        columnGap: MOBILE_V2_SPACING.xl,
+        columnGap,
       }}
       accessibilityRole="header"
     >
-      {/* #2177: FxIconButton gives each lead control a 44x44 box around the
-          22px glyph slot, so the title keeps its position. */}
+      {/* #2177: each lead control is a 44x44 box in the 22px glyph slot. It
+          grows into the start padding and at most the column gap, so the
+          title keeps its place and is never overlapped; the bar row grows
+          to the box height with the title centred. */}
       {lead === "arrow-left" ? (
         <FxIconButton
           icon="arrow-left"
           iconSize={22}
+          endRoom={columnGap}
           color={fg}
           accessibilityLabel={shellStrings.back}
           onPress={props.onBack}
@@ -186,6 +190,7 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
         <FxIconButton
           icon="menu"
           iconSize={22}
+          endRoom={columnGap}
           color={fg}
           accessibilityLabel={shellStrings.openMenu}
           onPress={props.onMenu}
