@@ -147,7 +147,7 @@ describe("createUiTranslator", () => {
       ["collapseAllLabel", "طي الكل"],
       ["expandAllLabel", "توسيع الكل"],
       ["openMobileLabel", "فتح القائمة"],
-      ["openMobileAria", "فتح قائمة التنقل"],
+      ["openMobileAria", "فتح القائمة الجانبية للتنقل"],
       ["closeMobileLabel", "إغلاق"],
       ["closeMobileAria", "إغلاق قائمة التنقل"],
     ]) {

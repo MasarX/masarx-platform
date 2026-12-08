@@ -585,7 +585,6 @@
       "pinAria": "Pin to favorites",
       "unpinAria": "Remove from favorites",
       "commandPaletteLabel": "Search",
-      "commandPaletteAria": "Open search",
       "fallbackResourcesLabel": "Registry resources",
       "disabled": {
         "noRoute": "This page is currently unavailable.",
@@ -3710,7 +3709,8 @@
         "detailsShow": "Show details",
         "detailsHide": "Hide details",
         "detailsCopy": "Copy details",
-        "detailsCopied": "Copied"
+        "detailsCopied": "Copied",
+        "detailsRegion": "Error details"
       },
       "empty": {
         "title": "Nothing here yet.",
@@ -4010,7 +4010,8 @@
         "changes": "{count, plural, one {# change} other {# changes}}",
         "showUnchanged": "Show unchanged",
         "key": "Key",
-        "noDifferences": "No differences found."
+        "noDifferences": "No differences found.",
+        "tableLabel": "Draft differences"
       }
     },
     "charts": {
@@ -4697,7 +4698,8 @@
       "urlLabel": "Webhook URL",
       "payloadLabel": "Payload (JSON)",
       "send": "Send test webhook",
-      "durationMs": "{ms}ms"
+      "durationMs": "{ms}ms",
+      "responseBodyLabel": "Response body"
     },
     "pickupStatus": {
       "unknown": "Unknown",

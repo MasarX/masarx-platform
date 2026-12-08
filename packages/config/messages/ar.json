@@ -573,7 +573,6 @@
       "pinAria": "إضافة إلى المفضلة",
       "unpinAria": "إزالة من المفضلة",
       "commandPaletteLabel": "بحث",
-      "commandPaletteAria": "فتح البحث",
       "fallbackResourcesLabel": "الموارد المتاحة",
       "disabled": {
         "noRoute": "هذه الصفحة غير متاحة حاليًا.",
@@ -589,7 +588,7 @@
       "collapseSectionAria": "طي قسم {section}",
       "expandSectionAria": "توسيع قسم {section}",
       "openMobileLabel": "فتح القائمة",
-      "openMobileAria": "فتح قائمة التنقل",
+      "openMobileAria": "فتح القائمة الجانبية للتنقل",
       "closeMobileLabel": "إغلاق",
       "closeMobileAria": "إغلاق قائمة التنقل",
       "mainLabel": "التنقل الرئيسي",
@@ -3710,7 +3709,8 @@
         "detailsShow": "عرض التفاصيل",
         "detailsHide": "إخفاء التفاصيل",
         "detailsCopy": "نسخ التفاصيل",
-        "detailsCopied": "تم النسخ"
+        "detailsCopied": "تم النسخ",
+        "detailsRegion": "تفاصيل الخطأ"
       },
       "empty": {
         "title": "لا يوجد شيء هنا بعد.",
@@ -4010,7 +4010,8 @@
         "changes": "{count, plural, zero {# تغييرات} one {# تغيير} two {# تغييران} few {# تغييرات} many {# تغييرًا} other {# تغيير}}",
         "showUnchanged": "إظهار غير المتغير",
         "key": "المفتاح",
-        "noDifferences": "لم يتم العثور على اختلافات."
+        "noDifferences": "لم يتم العثور على اختلافات.",
+        "tableLabel": "الفروقات في المسودة"
       }
     },
     "charts": {
@@ -4697,7 +4698,8 @@
       "urlLabel": "عنوان URL للويبهوك",
       "payloadLabel": "الحمولة (JSON)",
       "send": "إرسال ويبهوك تجريبي",
-      "durationMs": "{ms} مللي ثانية"
+      "durationMs": "{ms} مللي ثانية",
+      "responseBodyLabel": "نص الاستجابة"
     },
     "pickupStatus": {
       "unknown": "غير معروف",

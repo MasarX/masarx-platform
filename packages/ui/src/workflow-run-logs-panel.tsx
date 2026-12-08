@@ -30,6 +30,7 @@ import {
   resolveReplayIssueSteps,
   type WorkflowRunStepReplayConfig,
 } from "./workflow-run-replay";
+import { scrollRegionProps } from "./scroll-region";
 
 type WorkflowRunLogsEmptyLabels = {
   title: string;
@@ -279,7 +280,7 @@ function StepJsonBlock({
   return (
     <div className="space-y-2">
       <div className="text-xs font-medium text-ui-muted">{title}</div>
-      <pre className="max-h-72 overflow-auto whitespace-pre rounded-xl border border-ui-border bg-ui-paper/60 p-3 font-mono text-xs leading-5 text-ui-ink">
+      <pre {...scrollRegionProps(title, "max-h-72 overflow-auto whitespace-pre rounded-xl border border-ui-border bg-ui-paper/60 p-3 font-mono text-xs leading-5 text-ui-ink")}>
         {formatted}
       </pre>
     </div>
