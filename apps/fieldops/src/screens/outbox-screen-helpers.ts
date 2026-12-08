@@ -1,8 +1,4 @@
-/** Expose branded empty-state copy and dead-entry gating to the screen. */
-
-export const OUTBOX_EMPTY_STATE_TITLE = "All caught up";
-export const OUTBOX_EMPTY_STATE_DESCRIPTION =
-  "Actions you take offline appear here until synced.";
+/** Dead-entry gating for the Outbox screen; its empty-state copy lives in the FieldOps catalogs (`outbox.emptyTitle`, `outbox.emptyDescription`). */
 
 export function hasDeadEntries(
   entries: ReadonlyArray<{ status?: string | null }> | null | undefined
