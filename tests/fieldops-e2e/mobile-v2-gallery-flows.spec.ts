@@ -112,6 +112,31 @@ for (const screen of SCREENS) {
   });
 }
 
+// Gallery screens with no content assertion yet. These checks moved here
+// from the local design-capture harness (#2151) so CI still selects each
+// entry and renders its phone frame.
+const FRAME_ONLY_SCREENS: ReadonlyArray<readonly [string, string]> = Object.freeze([
+  ["tasks", "Tasks"],
+  ["pod", "POD composer"],
+  ["stop-detail", "Stop detail"],
+  ["pickups", "Pickups"],
+  ["pickup-detail", "Pickup detail"],
+  ["trips", "Trips"],
+  ["wallet", "Wallet"],
+  ["more", "More"],
+]);
+
+for (const [id, label] of FRAME_ONLY_SCREENS) {
+  test(`gallery · screen · ${id} selects + renders frame`, async ({ page }) => {
+    await gotoGallery(page);
+    const entry = page.getByText(new RegExp(`^${label}$`)).first();
+    await entry.click();
+    // The active rail entry uses the gallery's semibold weight.
+    await expect(entry).toHaveCSS("font-weight", "600");
+    await expect(page.getByTestId("mobile-v2-pixel-frame").first()).toBeVisible();
+  });
+}
+
 for (const sheet of SHEETS) {
   test(`gallery · sheet · ${sheet.id} opens + screenshots + closes`, async ({ page }) => {
     await gotoGallery(page);

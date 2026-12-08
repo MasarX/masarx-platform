@@ -2,7 +2,7 @@
 // FieldOps V2 element-geometry diff.
 //
 // Reads the design + impl text-run geometry captured by
-// `capture-screen-geometry.spec.ts` and reports, per screen, the exact px
+// `fieldops-design-capture/screen-geometry.capture.ts` and reports, per screen, the exact px
 // delta of each rendered text run between the design SSOT and the impl.
 //
 // Both sides render in the same Chromium with the same Geist fonts, so a
@@ -25,16 +25,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const GEO_DIR = path.resolve(
-  __dirname,
-  "..",
-  "..",
-  "tests",
-  "fieldops-e2e",
-  "__screenshots__",
-  "visual-diff",
-  "geometry",
-);
+const { outDir } = require("./fieldops-design-capture/servers.js");
+
+const GEO_DIR = path.join(outDir, "geometry");
 
 // Same cross-state exclusions as fieldops-v2-pixel-diff.js: the design and
 // impl deliberately render different lifecycle/role states, so a geometry
@@ -48,7 +41,7 @@ const SIZE_TOL = 3;
 function loadJson(name) {
   const p = path.join(GEO_DIR, name);
   if (!fs.existsSync(p)) {
-    console.error(`Missing ${p} — run: npx playwright test -c playwright.fieldops.config.ts capture-screen-geometry`);
+    console.error(`Missing ${p} — start the design and app servers, then run: npx playwright test -c scripts/qa/fieldops-design-capture/design-capture.config.ts screen-geometry`);
     process.exit(1);
   }
   return JSON.parse(fs.readFileSync(p, "utf8"));
