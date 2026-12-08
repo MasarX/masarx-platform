@@ -3,7 +3,13 @@
 // files so unit tests can import them without pulling react-native into
 // the jest unit runner.
 
-import { getStrings, resolveLocaleCode, selectFieldOpsPluralCategory } from "./i18n";
+import {
+  createFieldOpsTimeFormatter,
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+} from "./i18n";
 import { STATIC_NUMERAL_SYSTEM, formatNumber } from "./numeral-system-policy";
 
 export function normalizeHubPickupCode(value: string): string {
@@ -300,10 +306,20 @@ export function formatMobileV2Speed(
 /**
  * Format an integer minute count as "Xh Ym" / "Ym" / "Now" in the app
  * locale: words and units from the `trips` catalog, digits from Intl.
- * Used by mobile-v2-trip-nav-screen for the ETA hero label.
+ * Used by mobile-v2-trip-nav-screen for the ETA hero label. With
+ * `showLate`, a negative count reads as `trips.etaLate` (the inbound dock's
+ * overdue trucks); without it a negative count reads "Now", as before.
  */
-export function formatMobileV2Eta(etaMin: number, locale?: string): string {
+export function formatMobileV2Eta(
+  etaMin: number,
+  locale?: string,
+  options?: { readonly showLate?: boolean },
+): string {
   const t = getStrings(resolveLocaleCode(locale)).trips;
+  if (options?.showLate === true && Number.isFinite(etaMin) && etaMin < 0) {
+    const late = formatMobileV2Number(Math.floor(Math.abs(etaMin)), locale);
+    return t.etaLate.replace("{minutes}", () => late);
+  }
   if (!Number.isFinite(etaMin) || etaMin <= 0) return t.etaNow;
   const total = Math.floor(etaMin);
   const digits = (n: number): string => formatMobileV2Number(n, locale);
@@ -312,6 +328,52 @@ export function formatMobileV2Eta(etaMin: number, locale?: string): string {
   return t.etaDuration
     .replace("{hours}", () => digits(Math.floor(total / 60)))
     .replace("{minutes}", () => minutes);
+}
+
+/**
+ * A parcel count with its CLDR plural form ("1 parcel", "٣ طرود"): words from
+ * `returnsScreen.parcelCount*`, digits from the full display locale.
+ */
+export function formatMobileV2ParcelCount(count: number, locale?: string): string {
+  const displayLocale = locale ?? "en";
+  const copy = getStrings(resolveLocaleCode(displayLocale)).returnsScreen;
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? copy.parcelCountZero
+      : category === "one"
+        ? copy.parcelCountOne
+        : category === "two"
+          ? copy.parcelCountTwo
+          : category === "few"
+            ? copy.parcelCountFew
+            : category === "many"
+              ? copy.parcelCountMany
+              : copy.parcelCountOther;
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
+}
+
+/**
+ * A wall-clock "HH:MM" value (a planned arrival or a loading cut-off: a time of
+ * day, not an instant) through the FieldOps time formatter, so its digits and
+ * day period follow the display locale (bare `ar` and `ar-SA` give
+ * Arabic-Indic, `ar-AE` and `en` Latin). It has no zone, so it is anchored and
+ * shown in UTC and reads exactly as given. Text that is not a valid "HH:MM"
+ * (or "HH:MM:SS") clock is returned unchanged.
+ */
+export function formatMobileV2WallClock(value: string, locale?: string): string {
+  const match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(value.trim());
+  if (match === null) return value;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return value;
+  return createFieldOpsTimeFormatter(locale ?? "en", "UTC").format(
+    new Date(Date.UTC(2000, 0, 1, hours, minutes)),
+  );
 }
 
 /**

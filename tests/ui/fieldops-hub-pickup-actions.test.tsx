@@ -1,7 +1,7 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { formatFieldOpsTemplate, getStrings } from "../../apps/fieldops/src/i18n";
-import { formatMobileV2CurrencyCompact, formatMobileV2Number } from "../../apps/fieldops/src/mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, formatMobileV2ParcelCount } from "../../apps/fieldops/src/mobile-v2-ops-helpers";
 import {
   MobileV2HubPickupScreen,
   type MobileV2HubPickupQueueItem,
@@ -27,7 +27,7 @@ const pickup = {
 describe.each(["en", "ar"] as const)("hub pickup desk in %s", (locale) => {
   const strings = getStrings(locale).hubPickup;
   const copy = getStrings(locale).hubPickupScreen;
-  const parcels = formatFieldOpsTemplate(copy.parcelCountOne, { count: formatMobileV2Number(pickup.parcels, locale) }, locale);
+  const parcels = formatMobileV2ParcelCount(pickup.parcels, locale);
   const releaseLabel = formatFieldOpsTemplate(copy.releaseParcelsA11y, { parcels }, locale);
   const collectLabel = formatFieldOpsTemplate(
     copy.collectCodA11y,

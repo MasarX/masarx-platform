@@ -8,6 +8,7 @@ const { fork } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { targetFile, git } = require('./target-policy.cjs');
 const { sanitize, environmentSecrets, ClassifiedFailure } = require('./diagnostics.cjs');
+const { PAUSE_CRON_LAUNCHES, waitForCronPause } = require('./cron-pause.cjs');
 const { run, stage, writeReport } = require('./process.cjs');
 const { captureDatabaseLog, captureIntegrationEdge, captureLabelRenderLogs, integrationServices, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
   isHostedPgtap, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
@@ -111,16 +112,6 @@ async function disableHostedAutovacuum(databaseUrl, dbPort, admin, db, wait = de
   }
   throw new Error('Disposable CI database did not report autovacuum=off before migration replay');
 }
-async function waitForCronPause(db, wait = delay) {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const result = await db.query("SELECT setting, context FROM pg_settings WHERE name = 'cron.launch_active_jobs'");
-    const setting = result.rows[0];
-    if (setting?.context !== 'sighup') throw new Error('Missing reloadable pg_cron launch control');
-    if (setting.setting === 'off') return;
-    if (attempt < 19) await wait(250);
-  }
-  throw new Error('pg_cron did not acknowledge the launch pause');
-}
 
 // Worker clones can spend seconds pre-zeroing each new WAL segment on a slow disk; the shard's database is discarded with its job.
 async function disableHostedWalInitZero(admin) {
@@ -130,7 +121,7 @@ async function disableHostedWalInitZero(admin) {
 }
 
 async function configureHostedDatabase(admin, db, disposableShard) {
-  const commands = ["ALTER SYSTEM SET cron.launch_active_jobs = 'off'"];
+  const commands = [PAUSE_CRON_LAUNCHES];
   if (disposableShard) {
     commands.push(
       'ALTER SYSTEM SET log_connections = on',
