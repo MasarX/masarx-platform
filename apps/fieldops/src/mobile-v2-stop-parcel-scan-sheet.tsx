@@ -11,6 +11,7 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 
 import { StatusText } from "./mobile-status-announcement";
 import { getStrings, resolveLocaleCode } from "./i18n";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import type { MobilePlatform } from "./mobile-shell-policy";
 import {
   MOBILE_SCAN_CAMERA_BARCODE_TYPES,
@@ -38,8 +39,6 @@ const Text = createFieldOpsText(NativeText);
 
 // Same window as the older ScanScreen: one label held in view scans once.
 const CAMERA_REPEAT_MS = 1200;
-// WCAG 2.2 target size; the design system's minimum touch target.
-const MIN_TARGET = 44;
 
 /**
  * #1115: size the parcel scan camera panel from the bottom sheet's layout
@@ -162,7 +161,7 @@ export function MobileV2StopParcelScanSheet(
     color: theme.inkSoft,
   } as const;
   const inputStyle = {
-    minHeight: MIN_TARGET,
+    minHeight: MIN_TOUCH_TARGET_PX,
     borderColor: theme.border,
     borderWidth: 1,
     borderRadius: MOBILE_V2_RADII.input,
@@ -198,7 +197,7 @@ export function MobileV2StopParcelScanSheet(
                 accessibilityRole="button"
                 accessibilityState={{ selected: mode === option }}
                 hitSlop={8}
-                style={{ minHeight: MIN_TARGET, justifyContent: "center" }}
+                style={{ minHeight: MIN_TOUCH_TARGET_PX, justifyContent: "center" }}
               >
                 <FxChip theme={theme} tone={mode === option ? "accent" : "neutral"}>
                   {option === "camera"
@@ -334,7 +333,7 @@ export function MobileV2StopParcelScanSheet(
                         accessibilityState={{ checked: active }}
                         testID={`mobile-v2-stop-scan-reason-${reason.code}`}
                         style={{
-                          minHeight: MIN_TARGET,
+                          minHeight: MIN_TOUCH_TARGET_PX,
                           justifyContent: "center",
                           borderWidth: 1,
                           borderColor: active ? theme.accent : theme.border,
