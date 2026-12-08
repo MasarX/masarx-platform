@@ -135,7 +135,7 @@ export const AR_STRINGS: FieldOpsStrings = {
       broadcast: "التعميمات",
     },
     unreadNotificationA11y: "{title}، غير مقروء",
-    onlineStatus: "متصل · يرد عادة خلال {minutes} دقيقة",
+    onlineStatus: "متصل · يرد عادة خلال {minutes}",
     offlineStatus: "غير متصل · تُحفظ الرسائل في قائمة الانتظار وتُرسل عند عودة الاتصال",
     emptyChat: "أرسل رسالة سريعة إلى مركز التوزيع.",
     chatTimeQueued: "{time} · قيد الانتظار",

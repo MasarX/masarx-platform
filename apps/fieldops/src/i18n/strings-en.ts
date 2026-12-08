@@ -134,7 +134,7 @@ export const EN_STRINGS = {
       broadcast: "Broadcasts",
     },
     unreadNotificationA11y: "{title}, unread",
-    onlineStatus: "Online · usually replies in {minutes} min",
+    onlineStatus: "Online · usually replies in {minutes}",
     offlineStatus: "Offline · messages queue and send when back",
     emptyChat: "Send a quick message to the hub.",
     chatTimeQueued: "{time} · queued",

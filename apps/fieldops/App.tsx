@@ -268,7 +268,7 @@ import {
 } from "./src/mobile-theme";
 import { ThemeProvider, useTheme, type ThemeContextValue } from "./src/mobile-theme-context";
 import { FieldOpsDrawerCloseButton } from "./src/mobile-drawer-close-button";
-import { EN_STRINGS, formatFieldOpsList, formatFieldOpsTemplate, getFieldOpsStrings, selectFieldOpsPluralForm, type FieldOpsStrings } from "./src/i18n";
+import { EN_STRINGS, formatFieldOpsList, formatFieldOpsTemplate, getFieldOpsStrings, selectFieldOpsPluralForm, selectFieldOpsPluralText, type FieldOpsStrings } from "./src/i18n";
 import { isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
 import { mobileActionAccessibility, mobileSyncAccessibility } from "./src/mobile-action-accessibility";
 import { buildSignaturePdf } from "./src/mobile-signature-pdf";
@@ -1279,7 +1279,10 @@ function formatConnectivitySummary(input: {
   }
   if (input.status === "offline") {
     return input.outboxCount > 0
-      ? `${input.outboxCount} action${input.outboxCount === 1 ? "" : "s"} queued for retry`
+      ? selectFieldOpsPluralText("en", input.outboxCount, {
+          one: "1 action queued for retry",
+          other: `${input.outboxCount} actions queued for retry`,
+        })
       : "Actions will queue until connectivity returns";
   }
   const text = input.reasons.map(formatConnectivityReason).filter(Boolean).join(", ");
@@ -9618,7 +9621,7 @@ function RouteSurfaceDetailExtensions({
     stop.kind ? formatKeyLabel(stop.kind) : null,
     stop.etaMin != null ? `${Math.round(stop.etaMin)}m ETA` : null,
     stop.packageCount != null
-      ? `${stop.packageCount} package${stop.packageCount === 1 ? "" : "s"}`
+      ? selectFieldOpsPluralText("en", stop.packageCount, { one: "1 package", other: `${stop.packageCount} packages` })
       : null,
     formatMoneyLabel(stop.codAmount, stop.currency)
       ? `${formatMoneyLabel(stop.codAmount, stop.currency)} COD`

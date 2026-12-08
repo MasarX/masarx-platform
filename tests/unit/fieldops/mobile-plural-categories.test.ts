@@ -2,13 +2,14 @@
 // few, many and other; English one and other. Arabic one and two name the count in the noun
 // ("طرد واحد", "طردان"), so those forms carry no numeral. Every expected value is typed here.
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 import {
   AR_STRINGS,
   EN_STRINGS,
   selectFieldOpsPluralCategory,
   selectFieldOpsPluralForm,
+  selectFieldOpsPluralText,
   type FieldOpsStrings,
 } from "../../../apps/fieldops/src/i18n";
 import { formatAuthErrorMessage } from "../../../apps/fieldops/src/mobile-auth-errors";
@@ -16,6 +17,16 @@ import { formatMobileV2StopIncidentEvidenceCount } from "../../../apps/fieldops/
 
 const APP = resolve(__dirname, "../../../apps/fieldops");
 const COUNTS = [0, 1, 2, 3, 11, 100] as const;
+
+function sources(): string[] {
+  const files = (dir: string): string[] =>
+    readdirSync(dir).flatMap((name) => {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) return files(path);
+      return /\.tsx?$/.test(name) ? [path] : [];
+    });
+  return [join(APP, "App.tsx"), ...files(join(APP, "src"))];
+}
 
 function render(strings: FieldOpsStrings, group: keyof FieldOpsStrings, prefix: string, locale: string, count: number): string {
   const forms = strings[group] as unknown as Readonly<Record<string, string>>;
@@ -150,15 +161,32 @@ describe("FieldOps count messages use one form per CLDR category (#1270)", () =>
       .toContain("يجب أن تتكون كلمة المرور من 11 حرفًا على الأقل.");
   });
 
+  test("inbox online status names one minute in the noun", () => {
+    const oneMinute = render(AR_STRINGS, "breakSheet", "durationMin", "ar-SA", 1);
+    expect(oneMinute).toBe("دقيقة واحدة");
+    expect(AR_STRINGS.inboxScreen.onlineStatus.replace("{minutes}", oneMinute)).toBe("متصل · يرد عادة خلال دقيقة واحدة");
+    expect(EN_STRINGS.inboxScreen.onlineStatus.replace("{minutes}", render(EN_STRINGS, "breakSheet", "durationMin", "en", 1)))
+      .toBe("Online · usually replies in 1 min");
+  });
+
+  test("an overdue banner ETA keeps its minus sign", () => {
+    const app = readFileSync(join(APP, "App.tsx"), "utf8");
+    expect(app).toContain(
+      'eta_minutes: (count: number) => selectFieldOpsPluralForm(strings.breakSheet, "durationMin", selectedLocaleMode, count).replace("{minutes}", String(count)),');
+    expect([-1, -2].map((count) => render(AR_STRINGS, "breakSheet", "durationMin", "ar-SA", count))).toEqual(["-1 دقيقة", "-2 دقيقة"]);
+    expect([-1, -2].map((count) => render(EN_STRINGS, "breakSheet", "durationMin", "en", count))).toEqual(["-1 min", "-2 min"]);
+    expect(selectFieldOpsPluralText("ar", -2, { two: "طردان", other: "{n} طرد" })).toBe("{n} طرد");
+  });
+
   test("no FieldOps source picks a One or Other form with a count comparison", () => {
-    const files = (dir: string): string[] =>
-      readdirSync(dir).flatMap((name) => {
-        const path = join(dir, name);
-        if (statSync(path).isDirectory()) return files(path);
-        return /\.tsx?$/.test(name) ? [path] : [];
-      });
     const choice = /[=!]==\s*1\s*\?\s*[\w.]+(?:One|Other)\b/;
-    const offenders = [join(APP, "App.tsx"), ...files(join(APP, "src"))].filter((path) => choice.test(readFileSync(path, "utf8")));
-    expect(offenders).toEqual([]);
+    expect(sources().filter((path) => choice.test(readFileSync(path, "utf8")))).toEqual([]);
+  });
+
+  test("only the tracked English count texts still choose a suffix with a count comparison", () => {
+    const suffix = /\$\{[\w.]+\s*[=!]==\s*1\s*\?\s*"[a-z]*"\s*:\s*"[a-z]+"\s*\}/;
+    const offenders = sources().filter((path) => suffix.test(readFileSync(path, "utf8"))).map((path) => relative(APP, path)).sort();
+    // #2222 tracks the task box count and preview scan confirmation, #852 the loader submit label.
+    expect(offenders).toEqual(["src/mobile-v2-loader-submit-control.ts", "src/mobile-v2-preview-screen.tsx", "src/mobile-v2-tasks-types.ts"]);
   });
 });
