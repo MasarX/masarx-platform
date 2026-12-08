@@ -87,13 +87,8 @@ afterEach(() => {
 });
 
 const SCOPED_SHIPMENTS = {
-  key: "shipments",
-  label: "Shipments",
-  label_ar: "الشحنات",
-  relation: "public.shipments",
-  id_column: "id",
-  capability_read: "shipments.read",
-  capability_write: "shipments.write",
+  key: "shipments", label: "Shipments", label_ar: "الشحنات", relation: "public.shipments", id_column: "id",
+  capability_read: "shipments.read", capability_write: "shipments.write",
   read_scope_types: ["sender"],
   scope_columns: { tenant: "organization_id", client: "client_id", sender: "sender_id" },
   filters: [{ key: "tracking_number", column: "tracking_number", op: "ilike" }],
@@ -101,9 +96,7 @@ const SCOPED_SHIPMENTS = {
 };
 
 const senderMe = {
-  user: { id: "user-sender-1" },
-  org: { id: "org-1" },
-  access_scope: { scope_type: "sender", scope_id: "sender-1" },
+  user: { id: "user-sender-1" }, org: { id: "org-1" }, access_scope: { scope_type: "sender", scope_id: "sender-1" },
   capabilities: ["shipments.read"],
 };
 
@@ -123,11 +116,11 @@ function shipmentClient(me: jest.Mock) {
   };
 }
 
+// Expected copy is typed here, not read from the catalogs the page renders (QA 4b).
 describe.each([
-  ["en", enMessages],
-  ["ar", arMessages],
-] as const)("Portal shipment list gate (%s)", (locale, messages) => {
-  const copy = messages.ui.portalShipmentList;
+  ["en", enMessages, { error: "Unable to load shipments.", denied: "You do not have access to shipments." }],
+  ["ar", arMessages, { error: "تعذّر تحميل الشحنات.", denied: "ليست لديك صلاحية عرض الشحنات." }],
+] as const)("Portal shipment list gate (%s)", (locale, messages, literal) => {
   const renderList = async () =>
     renderWithIntl(
       (await PortalShipmentListPage({ appBasePath: "/portal", searchParams: {}, testIdPrefix: "portal-resource" })) as ReactElement,
@@ -141,10 +134,10 @@ describe.each([
     const { unmount } = await renderList();
 
     const error = screen.getByTestId("portal-resource-error");
-    expect(within(error).getByText(copy.error.title)).toBeVisible();
+    expect(within(error).getByText(literal.error)).toBeVisible();
     expect(screen.getByTestId("portal-resource-error-retry")).toHaveAttribute("href", "/portal/resources/shipments");
     expect(screen.queryByTestId("portal-resource-blocked")).not.toBeInTheDocument();
-    expect(screen.queryByText(copy.denied.title)).not.toBeInTheDocument();
+    expect(screen.queryByText(literal.denied)).not.toBeInTheDocument();
     expect(failed.listResource).not.toHaveBeenCalled();
     unmount();
 
@@ -153,7 +146,7 @@ describe.each([
       access_scope: { scope_type: "client", scope_id: "client-1" },
     })));
     await renderList();
-    expect(within(screen.getByTestId("portal-resource-blocked")).getByText(copy.denied.title)).toBeVisible();
+    expect(within(screen.getByTestId("portal-resource-blocked")).getByText(literal.denied)).toBeVisible();
     expect(screen.queryByTestId("portal-resource-error")).not.toBeInTheDocument();
   });
 
@@ -182,12 +175,6 @@ describe.each([
     await renderList();
     expect(screen.getByTestId("portal-resource-blocked")).toBeVisible();
     expect(screen.queryByTestId("portal-resource-error")).not.toBeInTheDocument();
-    // A failed read of the same page must not reach this state (first case above).
-    mockServerClient(shipmentClient(jest.fn().mockRejectedValue(loadFailure())));
-    const again = await PortalShipmentListPage({ appBasePath: "/portal", searchParams: {}, testIdPrefix: "portal-load" });
-    renderWithIntl(again as ReactElement, { locale, messages });
-    expect(screen.getByTestId("portal-load-error")).toBeInTheDocument();
-    expect(screen.queryByTestId("portal-load-blocked")).not.toBeInTheDocument();
   });
 });
 
@@ -245,10 +232,9 @@ function loadResourcePage(locale: "en" | "ar") {
 }
 
 describe.each([
-  ["en", enMessages],
-  ["ar", arMessages],
-] as const)("generic Portal resource page gate (%s)", (locale, messages) => {
-  const copy = messages.ui.resourcePage;
+  ["en", enMessages, { unavailable: "Resource view unavailable.", blocked: "Resource view is not available for your role." }],
+  ["ar", arMessages, { unavailable: "عرض المورد غير متاح.", blocked: "عرض المورد غير متاح لدورك." }],
+] as const)("generic Portal resource page gate (%s)", (locale, messages, literal) => {
   let isolated: ReturnType<typeof loadResourcePage>;
   beforeEach(() => {
     isolated = loadResourcePage(locale);
@@ -264,10 +250,10 @@ describe.each([
     const { unmount } = await renderResource();
 
     const error = screen.getByTestId("portal-resource-error");
-    expect(within(error).getByText(copy.unavailable.title)).toBeVisible();
+    expect(within(error).getByText(literal.unavailable)).toBeVisible();
     expect(screen.getByTestId("portal-resource-error-retry").tagName).toBe("A");
     expect(screen.queryByTestId("portal-resource-blocked")).not.toBeInTheDocument();
-    expect(screen.queryByText(copy.blocked.title)).not.toBeInTheDocument();
+    expect(screen.queryByText(literal.blocked)).not.toBeInTheDocument();
     expect(failed.listResource).not.toHaveBeenCalled();
     unmount();
 
@@ -276,7 +262,7 @@ describe.each([
       access_scope: { scope_type: "client", scope_id: "client-1" },
     })));
     await renderResource();
-    expect(within(screen.getByTestId("portal-resource-blocked")).getByText(copy.blocked.title)).toBeVisible();
+    expect(within(screen.getByTestId("portal-resource-blocked")).getByText(literal.blocked)).toBeVisible();
     expect(screen.queryByTestId("portal-resource-error")).not.toBeInTheDocument();
   });
 
@@ -299,7 +285,7 @@ describe.each([
     const refused = shipmentClient(jest.fn().mockRejectedValue(refusal()));
     isolated.mockClient(refused);
     await renderResource();
-    expect(within(screen.getByTestId("portal-resource-blocked")).getByText(copy.blocked.title)).toBeVisible();
+    expect(within(screen.getByTestId("portal-resource-blocked")).getByText(literal.blocked)).toBeVisible();
     expect(screen.queryByTestId("portal-resource-error")).not.toBeInTheDocument();
     expect(refused.listResource).not.toHaveBeenCalled();
   });
@@ -382,7 +368,7 @@ describe("route-boundary gates", () => {
     render(<OnboardingReadinessRouteError error={failure as Error} reset={reset} />);
     expect(screen.getByTestId("route-error-page")).toBeInTheDocument();
     expect(screen.queryByText(enMessages.ui.onboardingReadiness.summary.readRequired)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: enMessages.ui.feedback.error.action }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(reset).toHaveBeenCalledTimes(1);
     expect(mockRefresh).toHaveBeenCalledTimes(1);
 
@@ -393,27 +379,27 @@ describe("route-boundary gates", () => {
     expect(onboardingReadiness).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["Portal onboarding readiness", OnboardingReadinessRouteError],
-    ["Portal settings readiness", SettingsReadinessRouteError],
-    ["Console onboarding readiness", ConsoleOnboardingReadinessRouteError],
-    ["Console organizations readiness", ConsoleOrganizationsReadinessRouteError],
-    ["Console operate shipments", ConsoleOperateShipmentsRouteError],
-    ["Console automation marketplace", ConsoleMarketplaceRouteError],
-    ["Console marketplace requests", ConsoleMarketplaceRequestsRouteError],
-    ["Console resources (users)", ConsoleResourcesRouteError],
-    ["Portal workflow run", PortalWorkflowRunRouteError],
-    ["Portal workflow template", PortalWorkflowTemplateRouteError],
-    ["Console workflow run", ConsoleWorkflowRunRouteError],
-    ["Console workflow template", ConsoleWorkflowTemplateRouteError],
-  ])("%s route error retry resets and refreshes, so the page reads me() again", (_name, RouteError) => {
-    process.env.NEXT_PUBLIC_LOCALE = "en";
-    const reset = jest.fn();
-    render(<RouteError error={loadFailure()} reset={reset} />);
-    expect(screen.getByTestId("route-error-page")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: enMessages.ui.feedback.error.action }));
-    expect(reset).toHaveBeenCalledTimes(1);
-    expect(mockRefresh).toHaveBeenCalledTimes(1);
+  describe.each([
+    ["en", "Try again"],
+    ["ar", "أعد المحاولة"],
+  ])("route error retry (%s)", (locale, tryAgain) => {
+    it.each([
+      ["Portal onboarding readiness", OnboardingReadinessRouteError], ["Portal settings readiness", SettingsReadinessRouteError],
+      ["Console onboarding readiness", ConsoleOnboardingReadinessRouteError],
+      ["Console organizations readiness", ConsoleOrganizationsReadinessRouteError],
+      ["Console operate shipments", ConsoleOperateShipmentsRouteError], ["Console automation marketplace", ConsoleMarketplaceRouteError],
+      ["Console marketplace requests", ConsoleMarketplaceRequestsRouteError], ["Console resources (users)", ConsoleResourcesRouteError],
+      ["Portal workflow run", PortalWorkflowRunRouteError], ["Portal workflow template", PortalWorkflowTemplateRouteError],
+      ["Console workflow run", ConsoleWorkflowRunRouteError], ["Console workflow template", ConsoleWorkflowTemplateRouteError],
+    ])("%s route error retry resets and refreshes, so the page reads me() again", (_name, RouteError) => {
+      process.env.NEXT_PUBLIC_LOCALE = locale;
+      const reset = jest.fn();
+      render(<RouteError error={loadFailure()} reset={reset} />);
+      expect(screen.getByTestId("route-error-page")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: tryAgain }));
+      expect(reset).toHaveBeenCalledTimes(1);
+      expect(mockRefresh).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("onboarding readiness keeps access denied for a server refusal and never for a failed read", async () => {
@@ -429,20 +415,17 @@ describe("route-boundary gates", () => {
   // Every other gate without an in-page retry state hands a failed read to its route boundary,
   // whose "Try again" re-renders the page (shown above for onboarding readiness).
   const translate = (key: string) => key;
-  const loadedMe = {
-    user: { id: "user-1" },
-    org: { id: "org-1" },
-    access_scope: { scope_type: "tenant", scope_id: "tenant-1" },
-    capabilities: [],
-  };
+  const loadedMe = { user: { id: "user-1" }, org: { id: "org-1" }, access_scope: { scope_type: "tenant", scope_id: "tenant-1" }, capabilities: [] };
   // Other reads resolve empty, so only the me() read decides whether the page rejects.
   const empty = { items: [], total: 0, offset: 0, resources: [], commands: [], views: {}, operators: [] };
-  const gateClient = (me: jest.Mock) => {
+  type Reads = Record<string, (...args: unknown[]) => Promise<unknown>>;
+  const gateClient = (me: jest.Mock, overrides: Reads = {}) => {
     const reads: Record<string, jest.Mock> = {
       me,
       listLookupValues: jest.fn(async () => []),
       getShipmentPodAssets: jest.fn(async () => []),
       relatedResources: jest.fn(async () => []),
+      ...Object.fromEntries(Object.entries(overrides).map(([key, read]) => [key, jest.fn(read)])),
     };
     return new Proxy(reads, {
       get: (target, prop) => {
@@ -451,46 +434,120 @@ describe("route-boundary gates", () => {
       },
     });
   };
-  const gates: Array<[string, () => Promise<unknown>]> = [
-    ["workflow bindings", () => WorkflowBindingsPage({ ...readinessProps, baseHref: "/portal/workflows/bindings", testIdPrefix: "wb" })],
-    ["access policy request action", () => AccessPolicyPage({ appLabel: "Portal", testIdPrefix: "ap", requestHref: "/portal/access-policy/request", requestCapability: "access_policy.request" })],
-    ["access policy request form", () => AccessPolicyRequestPage({ appLabel: "Portal", testIdPrefix: "apr" })],
-    ["settings request", () => SettingsRequestPage({ appLabel: "Portal", testIdPrefix: "sr", searchParams: {}, requestHref: "/portal/settings/request" })],
-    ["pickup requests", () => PickupRequestsPage({ appKey: "portal", appBasePath: "/portal", searchParams: {}, testIdPrefix: "pr" })],
-    ["pickup waves", () => PickupWavesPage({ appKey: "portal", appBasePath: "/portal", searchParams: {}, testIdPrefix: "pw" })],
-    ["pickup failures", () => PickupFailuresPage({ appBasePath: "/portal", searchParams: {}, testIdPrefix: "pf" })],
-    ["warehouse transfers", () => WarehouseTransferResourcePage({ appKey: "portal", appBasePath: "/portal", searchParams: {}, testIdPrefix: "wt" })],
-    ["warehouse transfer manifest create", () => WarehouseTransferManifestCreatePage({ appBasePath: "/portal", returnTo: "/portal", testIdPrefix: "wtc" })],
-    ["manual shipment create", () => ShipmentManualCreatePage({ appBasePath: "/portal", returnTo: "/portal", testIdPrefix: "smc" })],
-    ["shipment workspace actions", () => ShipmentResourcePage({ appKey: "console", appBasePath: "/console", searchParams: {}, testIdPrefix: "srp" })],
-    ["shipment operator handoff", () => ShipmentResourcePage({ appKey: "console", appBasePath: "/console", searchParams: {}, testIdPrefix: "srh", operatorHandoffDestination: true })],
-    ["workflow run actions", () => WorkflowRunPage({ runId: "run-1", appBasePath: "/portal", t: translate as never })],
-    ["workflow template create", () => WorkflowTemplateCreatePage({ appBasePath: "/portal", testIdPrefix: "wtpl" })],
-    ["workflow template studio", () => WorkflowTemplateStudioPage({ templateId: "template-1", appBasePath: "/portal", testIdPrefix: "wts" })],
+  // The element a gate resolves to, walked without rendering its children: test ids, copy and the
+  // props it hands down (a disabled action, header actions, the capabilities a form or action checks).
+  type View = { testIds: string[]; text: string; props: Array<Record<string, unknown>> };
+  const inspect = (node: unknown): View => {
+    const view: View = { testIds: [], text: "", props: [] };
+    const walk = (value: unknown): void => {
+      if (typeof value === "string" || typeof value === "number") view.text += `${value}\n`;
+      else if (Array.isArray(value)) value.forEach(walk);
+      else if (value && typeof value === "object" && "type" in value && "props" in value) {
+        const props = ((value as { props?: Record<string, unknown> }).props ?? {});
+        view.props.push(props);
+        const testId = props["data-testid"] ?? props.testId;
+        if (typeof testId === "string") view.testIds.push(testId);
+        Object.values(props).forEach(walk);
+      }
+    };
+    walk(node);
+    return view;
+  };
+  type Denial = "refusal" | "loaded";
+  // The form or action that renders the denial receives capabilities without `capability`; its own
+  // tests pin the denied notice for that input (for example shipment-manual-create-catalog.test.tsx).
+  const expectHandsOverWithout = (view: View, key: string, capability: string) => {
+    const handed = view.props.filter((props) => key in props);
+    expect(handed.length).toBeGreaterThan(0);
+    for (const props of handed) expect(props.capabilities ?? []).not.toContain(capability);
+  };
+  const expectNoHeaderAction = (view: View, testId: string) => {
+    expect(view.props.find((props) => "headerActions" in props)?.headerActions).toBeNull();
+    expect(view.testIds).not.toContain(testId);
+  };
+  const expectPickupBlocked = (prefix: string, capability: string) => (view: View, denial: Denial) => {
+    const detail = String(view.props.find((props) => props.testId === `${prefix}-blocked`)?.detail);
+    if (denial === "loaded") expect(detail).toBe(`Capability denied: ${capability}`);
+    else expect(detail).toBe("Your session could not be loaded.");
+    expect(view.props.some((props) => props.testIdPrefix === `${prefix}-create`)).toBe(false);
+  };
+  const registry = (...resources: object[]): Reads => ({ readRegistry: async () => ({ resources }) });
+  const shipments = { key: "shipments", capability_read: "shipments.read", capability_write: "shipments.write" };
+  const gates: Array<[string, () => Promise<unknown>, Reads, (view: View, denial: Denial) => void]> = [
+    ["workflow bindings", () => WorkflowBindingsPage({ ...readinessProps, baseHref: "/portal/workflows/bindings", testIdPrefix: "wb" }), {}, (view) => {
+      expect(view.text).toContain("This surface requires the `workflow_runs.read` capability.");
+      expect(view.text).toContain("read missing");
+    }],
+    ["access policy request action", () => AccessPolicyPage({ appLabel: "Portal", testIdPrefix: "ap", requestHref: "/portal/access-policy/request", requestCapability: "access_policy.request" }), {}, (view) => {
+      expect(view.props.find((props) => props["data-testid"] === "ap-request")).toEqual(
+        expect.objectContaining({ disabled: true, title: "Requires access_policy.request capability." }));
+      expect(view.props.some((props) => props.href === "/portal/access-policy/request")).toBe(false);
+    }],
+    // A loaded read is denied by the server policy read; a refusal never makes that read.
+    ["access policy request form", () => AccessPolicyRequestPage({ appLabel: "Portal", testIdPrefix: "apr" }), {
+      accessPolicy: async () => { throw new Error("Missing required capability: access_policy.read"); },
+    }, (view) => {
+      expect(view.testIds).toContain("apr-blocked");
+      expect(view.testIds).not.toContain("apr-ready");
+      expect(view.props.some((props) => "lockScope" in props)).toBe(false);
+    }],
+    ["settings request", () => SettingsRequestPage({ appLabel: "Portal", testIdPrefix: "sr", searchParams: {}, requestHref: "/portal/settings/request" }), {
+      listResource: async () => ({ items: [{ category: "branding", request_capability: "settings.request", allowed_scopes: ["tenant"] }], total: 1 }),
+    }, (view) => {
+      expect(view.props.find((props) => props.testId === "sr-blocked-notice")?.detail).toBe("Capability denied: settings.request");
+      expect(view.testIds).toContain("sr-blocked");
+      expect(view.testIds).not.toContain("sr-ready");
+    }],
+    ["pickup requests", () => PickupRequestsPage({ appKey: "portal", appBasePath: "/portal", searchParams: {}, testIdPrefix: "pr" }), {}, expectPickupBlocked("pr", "shipments.write")],
+    ["pickup waves", () => PickupWavesPage({ appKey: "portal", appBasePath: "/portal", searchParams: {}, testIdPrefix: "pw" }), {}, expectPickupBlocked("pw", "fleet.write")],
+    // A read-only ledger with no client-side denial: rows come only from the server-scoped read, and no action renders.
+    ["pickup failures", () => PickupFailuresPage({ appBasePath: "/portal", searchParams: {}, testIdPrefix: "pf" }), {}, (view) => {
+      expect(view.testIds).toContain("pf-ready");
+      expect(view.props.some((props) => typeof props.action === "function")).toBe(false);
+    }],
+    ["warehouse transfers", () => WarehouseTransferResourcePage({ appKey: "portal", appBasePath: "/portal", searchParams: {}, testIdPrefix: "wt" }),
+      registry({ key: "warehouse_transfers", capability_write: "warehouse_transfers.write" }), (view) => expectNoHeaderAction(view, "wt-create-action")],
+    ["warehouse transfer manifest create", () => WarehouseTransferManifestCreatePage({ appBasePath: "/portal", returnTo: "/portal", testIdPrefix: "wtc" }),
+      registry({ key: "warehouse_transfers", capability_write: "warehouse_transfers.write" }), (view) => expectHandsOverWithout(view, "capabilityWrite", "warehouse_transfers.write")],
+    ["manual shipment create", () => ShipmentManualCreatePage({ appBasePath: "/portal", returnTo: "/portal", testIdPrefix: "smc" }),
+      registry(shipments), (view) => expectHandsOverWithout(view, "capabilityWrite", "shipments.write")],
+    ["shipment workspace actions", () => ShipmentResourcePage({ appKey: "console", appBasePath: "/console", searchParams: {}, testIdPrefix: "srp" }),
+      registry(shipments), (view) => expectNoHeaderAction(view, "srp-create-action")],
+    ["shipment operator handoff", () => ShipmentResourcePage({ appKey: "console", appBasePath: "/console", searchParams: {}, testIdPrefix: "srh", operatorHandoffDestination: true }),
+      registry(shipments), (view) => expect(view.testIds).toEqual(["srh-blocked", "srh-handoff-unavailable"])],
+    ["workflow run actions", () => WorkflowRunPage({ runId: "run-1", appBasePath: "/portal", t: translate as never }), {
+      getResource: async () => ({ id: "run-1", workflow_template_id: "template-1", payload: { source: "replay" } }),
+    }, (view) => expectHandsOverWithout(view, "capabilities", "workflow_runs.write")],
+    ["workflow template create", () => WorkflowTemplateCreatePage({ appBasePath: "/portal", testIdPrefix: "wtpl" }),
+      registry({ key: "workflow_templates", capability_write: "workflow_templates.write" }), (view) => expectHandsOverWithout(view, "capabilityWrite", "workflow_templates.write")],
+    ["workflow template studio", () => WorkflowTemplateStudioPage({ templateId: "template-1", appBasePath: "/portal", testIdPrefix: "wts" }), {}, (view) => {
+      expect(view.props.some((props) => props.webhookTriggersDeniedReason === "webhooks.read") ||
+        view.text.includes("Webhook triggers unavailable. Requires webhooks.read capability.")).toBe(true);
+    }],
   ];
 
-  it.each(gates)("%s rejects a failed me() to the route error state instead of a denial", async (_name, renderPage) => {
+  it.each(gates)("%s rejects a failed me() to the route error state instead of a denial", async (_name, renderPage, reads) => {
     process.env.NEXT_PUBLIC_LOCALE = "en";
     const me = jest.fn().mockRejectedValue(loadFailure());
-    mockServerClient(gateClient(me));
+    mockServerClient(gateClient(me, reads));
     await expect(renderPage()).rejects.toEqual(loadFailure());
     expect(me).toHaveBeenCalledTimes(1);
   });
 
-  it.each(gates)("%s re-reads me() on retry and renders from the loaded read", async (_name, renderPage) => {
+  it.each(gates)("%s re-reads me() on retry and denies from a loaded read without the capability", async (_name, renderPage, reads, expectDenied) => {
     process.env.NEXT_PUBLIC_LOCALE = "en";
     const me = jest.fn().mockRejectedValueOnce(loadFailure()).mockResolvedValue(loadedMe);
-    mockServerClient(gateClient(me));
+    mockServerClient(gateClient(me, reads));
     await expect(renderPage()).rejects.toEqual(loadFailure());
-    await expect(renderPage()).resolves.toBeDefined();
+    expectDenied(inspect(await renderPage()), "loaded");
     expect(me).toHaveBeenCalledTimes(2);
   });
 
-  it.each(gates)("%s keeps its denied state for a server refusal and never rejects", async (_name, renderPage) => {
+  it.each(gates)("%s shows its denied state for a server refusal and never rejects", async (_name, renderPage, reads, expectDenied) => {
     process.env.NEXT_PUBLIC_LOCALE = "en";
     const me = jest.fn().mockRejectedValue(refusal());
-    mockServerClient(gateClient(me));
-    await expect(renderPage()).resolves.toBeDefined();
+    mockServerClient(gateClient(me, reads));
+    expectDenied(inspect(await renderPage()), "refusal");
     expect(me).toHaveBeenCalledTimes(1);
   });
 });
