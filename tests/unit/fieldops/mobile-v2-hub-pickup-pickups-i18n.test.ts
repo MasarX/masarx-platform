@@ -208,6 +208,7 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
       expect(joined).toContain(expectedBadge);
       expect(joined).toContain(expectedHeldChip);
       expect(joined).toContain(expectedParcelsText);
+      expect(collectVisibleAndAccessibleText()).toContain(expectedParcelsText);
       expect(joined).toContain(copy.parcelsLabel);
       expect(joined).toContain(copy.codLabel);
       expect(joined).toContain(expectedCodDigits);
@@ -306,6 +307,7 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
       );
       const joined = collectVisibleAndAccessibleText().join(" ");
       expect(joined).toContain(expectedParcelsAr);
+      expect(collectVisibleAndAccessibleText()).toContain(expectedParcelsAr);
       expect(joined).toContain(expectedHeldAr);
       expect(untranslatedLatin()).toEqual([]);
       cleanup();

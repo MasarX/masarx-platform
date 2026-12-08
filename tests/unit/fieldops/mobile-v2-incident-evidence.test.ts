@@ -866,6 +866,7 @@ describe("FieldOps V2 stop incident history UI copy & Arabic/English localizatio
     const arSaJoined = arSaTexts.join("\n");
     expect(arSaJoined).toContain("بلاغات حوادث المحطة");
     expect(arSaJoined).toContain("بلاغان");
+    expect(arSaTexts).toContain("بلاغان");
     expect(arSaJoined).toContain("تلف الطرد");
     expect(arSaJoined).toContain("مؤكد");
     expect(arSaJoined).toContain("المراجعة: قيد المراجعة · صورتا دليل");
@@ -885,6 +886,7 @@ describe("FieldOps V2 stop incident history UI copy & Arabic/English localizatio
       }),
     ).join("\n");
     expect(arAeJoined).toContain("بلاغان");
+    expect(arAeJoined.split("\n")).toContain("بلاغان");
     expect(arAeJoined).toContain("المراجعة: قيد المراجعة · صورتا دليل");
     expect(arAeJoined).not.toMatch(/[٠-٩]/);
   });
