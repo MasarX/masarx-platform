@@ -139,11 +139,12 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
     const ports = await hostedStackPorts(undefined, withInviteMailbox);
     step = 'prepare: Docker data root';
     const dockerRoot = (await quiet('docker', ['info', '--format', '{{.DockerRootDir}}'])).trim();
+    const imageSummary = {};
     const imageFailures = [];
     const [cliResult, imagesResult] = await Promise.allSettled([
       installHostedCli(quiet, env, workdir, bin),
       prepareImages(pins, { env, checked: quiet, timed: (_, action) => action(),
-        summary: {}, dockerRoot, quiet: true, onImageFailure(pin, error) {
+        summary: imageSummary, dockerRoot, cacheRoot: process.env.RUNNER_TEMP, quiet: true, onImageFailure(pin, error) {
           const image = /^[a-z0-9]+(?:[._/-][a-z0-9]+)*$/.test(pin.image) ? pin.image : 'unknown';
           imageFailures.push(describeFailure(`prepare: image ${image}`, error));
         } }),
@@ -156,6 +157,8 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
       for (const message of imageFailures) console.error(message);
       return false;
     }
+    const cachedImages = imageSummary.images.filter(({ served }) => served === 'cache').length;
+    console.log(`Disposable backend image archives: ${cachedImages}/${pins.length} loaded from cache`);
     step = 'start: stack configuration';
     const jwtSecret = randomBytes(32).toString('hex');
     const edgeEnv = withEdgeRuntime ? {

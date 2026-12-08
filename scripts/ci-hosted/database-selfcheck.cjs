@@ -496,7 +496,11 @@ async function checkDisposableFailures(inChild = false) {
     const processStub = { cwd: process.cwd, argv: ['node', filename, command, ...args], platform: 'linux', env: { ...fixtureEnv } };
     const errors = [];
     const logs = [];
-    const requires = { 'node:fs': fixtureFs, './backend.cjs': backend, './images.cjs': { prepareImages: async () => {} },
+    const requires = { 'node:fs': fixtureFs, './backend.cjs': backend, './images.cjs': {
+      async prepareImages(requested, { summary }) {
+        summary.images = requested.map(pin => ({ served: pin.mirror }));
+      },
+    },
       './process.cjs': { run: cliRun }, '../ci/nightly-local.cjs': stack, '../ops/ci/cloud-pool-db-local.js': settings,
       '../ops/workspace/edge-db-jwt.js': { ...edgeJwt, isJwtSignedWithSecret: () => true }, pg: { Client }, ...dependencies };
     const requireStub = id => Object.hasOwn(requires, id) ? requires[id] : fallback(id);
@@ -622,7 +626,11 @@ async function checkDisposableFailures(inChild = false) {
           assert.equal(options.env.EDGE_SUPABASE_URL, 'http://kong:8000');
           assert.equal(options.env.EDGE_PUBLIC_SUPABASE_URL, values.SUPABASE_URL);
         }),
-        './images.cjs': { async prepareImages(requested) { observed.prepared.push(...requested); } },
+        './images.cjs': { async prepareImages(requested, { cacheRoot, summary }) {
+          observed.prepared.push(...requested);
+          observed.cacheRoot = cacheRoot;
+          summary.images = requested.map((pin, index) => ({ served: index === 0 ? 'cache' : pin.mirror }));
+        } },
         '../ops/ci/cloud-pool-db-local.js': { ...settings, loadLaneConfig },
         pg: { Client: class extends Client {
           query(sql, bindings) {
@@ -664,6 +672,7 @@ async function checkDisposableFailures(inChild = false) {
   assert.equal(observed.errors.length, 0, 'Signer-enabled disposable backend should start');
   assert(signerPins.some(pin => pin.role === 'edge-runtime'));
   assert(signerPins.some(pin => pin.role === 'storage'));
+  assert.equal(observed.cacheRoot, fixtureEnv.RUNNER_TEMP, 'Disposable backend must use the workflow image archive directory');
   assert.deepEqual(observed.prepared, signerPins);
   assert.deepEqual(observed.guarded, signerPins);
   assert.deepEqual(observed.starts, [exclude, exclude.filter(service => !['postgrest', 'edge-runtime'].includes(service))]);
@@ -674,6 +683,7 @@ async function checkDisposableFailures(inChild = false) {
     'Edge Runtime must receive both gateway URLs');
   assert(/^\[functions\.ui-resource-download\]\nverify_jwt = false$/m.test(config), 'Signer must handle its own JWT validation');
   assert.deepEqual(observed.health, [values.SUPABASE_URL + '/auth/v1/health', values.SUPABASE_URL + '/rest/v1/', signerUrl]);
+  assert(observed.logs.includes(`Disposable backend image archives: 1/${signerPins.length} loaded from cache`));
   assert(observed.logs.includes('Disposable backend ready'));
   assert.equal(observed.logs.some(line => [secret, derived].some(value => line.includes(value))), false);
 
