@@ -17,6 +17,11 @@ DECLARE
   v_sender UUID := gen_random_uuid();
   v_hold UUID := gen_random_uuid();
   v_discard_hold UUID := gen_random_uuid();
+  v_branch UUID := gen_random_uuid();
+  v_route UUID := gen_random_uuid();
+  v_ship UUID := gen_random_uuid();
+  v_discard_ship UUID := gen_random_uuid();
+  v_hold_role UUID;
   v_idem UUID := gen_random_uuid();
   v_idem_discard UUID := gen_random_uuid();
   v_idem_repeat UUID := gen_random_uuid();
@@ -68,12 +73,37 @@ BEGIN
     'pgtap:fieldops-mobile-hold-decision-readback-fixture-bootstrap'
   );
 
+  -- The hold queue is scoped: the driver reads holds on parcels of routes
+  -- assigned to them, with hold.read.
+  INSERT INTO public.rbac_roles (organization_id, key, name, metadata)
+  VALUES (v_org, 'pgt_hold_driver', 'Hold queue driver', jsonb_build_object('mobile_v2_role', 'driver'))
+  RETURNING id INTO v_hold_role;
+  INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id)
+  SELECT v_org, v_hold_role, permission.id
+  FROM public.lookup_values permission
+  JOIN public.lookup_definitions definition
+    ON definition.id = permission.lookup_definition_id AND definition.category = 'rbac_permission'
+  WHERE permission.organization_id IS NULL AND permission.value = 'hold.read';
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  VALUES (v_org, v_user, v_hold_role);
+
+  INSERT INTO public.branches (id, organization_id, code, name, timezone)
+  VALUES (v_branch, v_org, 'pgt-' || left(v_branch::text, 8), 'Hold decision warehouse', 'UTC');
+  INSERT INTO public.shipments (id, organization_id, client_id, tracking_number, service_type, status) VALUES
+    (v_ship, v_org, v_client, 'PGTHOLD' || upper(left(replace(v_ship::text, '-', ''), 8)), 'delivery', 'pending'),
+    (v_discard_ship, v_org, v_client, 'PGTHOLD' || upper(left(replace(v_discard_ship::text, '-', ''), 8)), 'delivery', 'pending');
+  INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status, planned_date)
+  VALUES (v_route, v_org, v_branch, v_user, 'planned', CURRENT_DATE);
+  INSERT INTO public.route_stops (organization_id, route_run_id, client_id, shipment_id, stop_kind, sequence_order) VALUES
+    (v_org, v_route, v_client, v_ship, 'delivery', 1),
+    (v_org, v_route, v_client, v_discard_ship, 'delivery', 2);
+
   INSERT INTO public.shipment_holds (
     id, organization_id, parcel_id, reported_by_user_id, severity_id, status, note, photo_storage_path
   )
   VALUES
-    (v_hold, v_org, gen_random_uuid(), v_user, 'crushed', 'open', 'hold decision reinduct readback', 'hold/reinduct.jpg'),
-    (v_discard_hold, v_org, gen_random_uuid(), v_user, 'destroyed', 'open', 'hold decision discard readback', 'hold/discard.jpg');
+    (v_hold, v_org, v_ship, v_user, 'crushed', 'open', 'hold decision reinduct readback', 'hold/reinduct.jpg'),
+    (v_discard_hold, v_org, v_discard_ship, v_user, 'destroyed', 'open', 'hold decision discard readback', 'hold/discard.jpg');
 
   EXECUTE 'SET LOCAL ROLE authenticated';
   PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
@@ -84,18 +114,18 @@ BEGIN
     true
   );
 
-  v_before := api.resolve_fieldops_hold_v1('loader', '{}'::jsonb);
+  v_before := api.resolve_fieldops_hold_v1('driver', '{}'::jsonb);
   RETURN NEXT ok(
     EXISTS (
       SELECT 1
         FROM jsonb_array_elements(v_before) AS item(row)
-       WHERE item.row->>'hold_id' = v_hold::text
+       WHERE item.row->>'id' = v_hold::text
     ),
     'resolve_fieldops_hold_v1 exposes open hold before decision'
   );
 
   v_resp := api.submit_fieldops_hold_decision_v1(v_hold, 'reinduct', NULL, v_idem);
-  v_after := api.resolve_fieldops_hold_v1('loader', '{}'::jsonb);
+  v_after := api.resolve_fieldops_hold_v1('driver', '{}'::jsonb);
 
   RETURN NEXT ok(
     (v_resp->>'ok')::boolean
@@ -109,7 +139,7 @@ BEGIN
     NOT EXISTS (
       SELECT 1
         FROM jsonb_array_elements(v_after) AS item(row)
-       WHERE item.row->>'hold_id' = v_hold::text
+       WHERE item.row->>'id' = v_hold::text
     ),
     'resolve_fieldops_hold_v1 removes decided hold after backend mutation'
   );

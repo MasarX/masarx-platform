@@ -1594,7 +1594,7 @@ BEGIN
     AND NOT EXISTS (
       SELECT 1
         FROM jsonb_array_elements(v_hold_readback) AS item(row)
-       WHERE item.row->>'hold_id' = v_hold_id::text
+       WHERE item.row->>'id' = v_hold_id::text
     ),
     'submit_fieldops_hold_decision_v1 transitions hold row and resolver removes it after backend readback'
   );

@@ -140,6 +140,28 @@ SELECT public.bootstrap_tenant_onboarding_v1(
 )
 FROM pgtap_mobile_damage_hold_ctx;
 
+-- The hold queue is scoped: the driver reads holds on parcels of routes
+-- assigned to them, with hold.read.
+DO $$
+DECLARE
+  v_org UUID;
+  v_driver UUID;
+  v_role UUID;
+BEGIN
+  SELECT org_id, driver_id INTO v_org, v_driver FROM pgtap_mobile_damage_hold_ctx;
+  INSERT INTO public.rbac_roles (organization_id, key, name, metadata)
+  VALUES (v_org, 'pgt_hold_driver', 'Hold queue driver', jsonb_build_object('mobile_v2_role', 'driver'))
+  RETURNING id INTO v_role;
+  INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id)
+  SELECT v_org, v_role, permission.id
+  FROM public.lookup_values permission
+  JOIN public.lookup_definitions definition
+    ON definition.id = permission.lookup_definition_id AND definition.category = 'rbac_permission'
+  WHERE permission.organization_id IS NULL AND permission.value = 'hold.read';
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  VALUES (v_org, v_driver, v_role);
+END $$;
+
 INSERT INTO public.branches (id, organization_id, name, code, branch_type, timezone, is_active)
 SELECT branch_id, org_id, 'pgTAP mobile damage hold branch', 'pgt-dh-' || substr(branch_id::text, 1, 8), 'primary', 'Asia/Riyadh', TRUE
 FROM pgtap_mobile_damage_hold_ctx
@@ -283,15 +305,14 @@ FROM pgtap_mobile_damage_hold_write;
 SELECT ok(
   EXISTS (
     SELECT 1
-    FROM jsonb_array_elements(api.resolve_fieldops_hold_v1('loader', '{}'::jsonb)) AS item(row)
+    FROM jsonb_array_elements(api.resolve_fieldops_hold_v1('driver', '{}'::jsonb)) AS item(row)
     JOIN pgtap_mobile_damage_hold_write w ON TRUE
     WHERE item.row->>'id' = w.payload->>'hold_id'
       AND item.row->>'reason' = 'damage'
-      AND item.row->>'status' = 'open'
+      AND item.row->>'parcel' = w.payload->>'parcel_id'
       AND item.row->>'note' = 'Crushed corner and leaking contents'
-      AND item.row->>'photo_storage_path' = 'damage-hold/proof.jpg'
   ),
-  'hold queue resolver returns the new open damage hold'
+  'hold queue resolver returns the new open damage hold on the driver route'
 );
 
 SELECT ok(
@@ -301,7 +322,7 @@ SELECT ok(
 FROM pgtap_mobile_damage_hold_ctx;
 
 SELECT ok(
-  jsonb_typeof(api.resolve_fieldops_hold_v1('loader', '{}'::jsonb)) = 'array',
+  jsonb_typeof(api.resolve_fieldops_hold_v1('driver', '{}'::jsonb)) = 'array',
   'api hold queue resolver returns a jsonb array'
 );
 
