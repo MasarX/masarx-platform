@@ -14,17 +14,27 @@ import * as React from "react";
 import {
   Pressable,
   ScrollView,
-  Text,
+  Text as NativeText,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  type FieldOpsStrings,
+} from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { formatClockTime, formatRelativeAge } from "./mobile-outbox-aging";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -32,6 +42,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2InboxCategory = "sla" | "route" | "broadcast" | "other";
 
@@ -73,7 +85,7 @@ export interface MobileV2InboxScreenProps {
   readonly onSelectTab?: (tab: MobileV2InboxTab) => void;
   readonly onSelectNotification?: (id: string) => void;
   readonly onSelectQuickReply?: (id: string) => void;
-  /** Display language for notification ages and chat times; English when omitted. */
+  /** Display language for inbox copy, notification ages, and chat times; falls back to theme context or English. */
   readonly locale?: string;
   /** Organization time zone (`me.timezone`) for chat times and for dates from 7 days on; UTC when null. */
   readonly timeZone: string | null;
@@ -117,28 +129,29 @@ function formatAge(atMs: number, locale: string | undefined, timeZone: string | 
   return Number.isFinite(atMs) ? formatRelativeAge(Date.now() - atMs, locale, timeZone) : "—";
 }
 
-const TABS: ReadonlyArray<{ readonly id: MobileV2InboxTab; readonly label: string }> = [
-  { id: "notif", label: "Notifications" },
-  { id: "chat", label: "Dispatch" },
-  { id: "broadcast", label: "Broadcasts" },
-];
+const TAB_IDS: ReadonlyArray<MobileV2InboxTab> = ["notif", "chat", "broadcast"];
 
 function NotificationRow(props: {
   readonly theme: MobileV2Theme;
   readonly notif: MobileV2InboxNotification;
-  readonly locale?: string;
+  readonly copy: FieldOpsStrings["inboxScreen"];
+  readonly displayLocale: string;
+  readonly writingDirection: "ltr" | "rtl";
   /** Organization time zone (`me.timezone`) for dates from 7 days on; UTC when null. */
   readonly timeZone: string | null;
   readonly onPress?: () => void;
 }): React.ReactElement {
-  const { theme: t, notif } = props;
+  const { theme: t, notif, copy, displayLocale, writingDirection } = props;
   const meta = CATEGORY_META[notif.category];
   const colors = resolveCategorySoft(t, meta.tone);
+  const rowLabel = notif.read
+    ? notif.title
+    : formatFieldOpsTemplate(copy.unreadNotificationA11y, { title: notif.title }, displayLocale);
   return (
     <Pressable
       onPress={props.onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${notif.title}${notif.read ? "" : ", unread"}`}
+      accessibilityLabel={rowLabel}
       style={{
         backgroundColor: t.surface,
         paddingHorizontal: 16,
@@ -170,6 +183,7 @@ function NotificationRow(props: {
               fontFamily: MOBILE_V2_FONT_SANS,
               flex: 1,
               minWidth: 0,
+              writingDirection,
             }}
             numberOfLines={1}
           >
@@ -180,9 +194,10 @@ function NotificationRow(props: {
               fontSize: 10.5,
               color: t.muted,
               fontFamily: MOBILE_V2_FONT_MONO,
+              writingDirection,
             }}
           >
-            {formatAge(notif.atMs, props.locale, props.timeZone)}
+            {formatAge(notif.atMs, displayLocale, props.timeZone)}
           </Text>
         </FxRow>
         <Text
@@ -191,6 +206,7 @@ function NotificationRow(props: {
             color: t.muted,
             fontFamily: MOBILE_V2_FONT_SANS,
             lineHeight: 17,
+            writingDirection,
           }}
         >
           {notif.body}
@@ -217,10 +233,19 @@ function ChatThread(props: {
   readonly online: boolean;
   readonly quickReplies: ReadonlyArray<MobileV2InboxChatQuickReply>;
   readonly onSelectQuickReply?: (id: string) => void;
-  readonly locale: string | undefined;
+  readonly copy: FieldOpsStrings["inboxScreen"];
+  readonly displayLocale: string;
+  readonly writingDirection: "ltr" | "rtl";
   readonly timeZone: string | null;
 }): React.ReactElement {
-  const { theme: t, chat, online, quickReplies } = props;
+  const { theme: t, chat, online, quickReplies, copy, displayLocale, writingDirection } = props;
+  const statusText = online
+    ? formatFieldOpsTemplate(
+        copy.onlineStatus,
+        { minutes: formatMobileV2Number(1, displayLocale) },
+        displayLocale,
+      )
+    : copy.offlineStatus;
   return (
     <FxCol gap={MOBILE_V2_SPACING["2xl"]} style={{ padding: 16 }}>
       <FxCard theme={t} soft>
@@ -232,11 +257,10 @@ function ChatThread(props: {
               color: t.muted,
               fontFamily: MOBILE_V2_FONT_SANS,
               flex: 1,
+              writingDirection,
             }}
           >
-            {online
-              ? "Online · usually replies in 1 min"
-              : "Offline · messages queue and send when back"}
+            {statusText}
           </Text>
         </FxRow>
       </FxCard>
@@ -249,15 +273,20 @@ function ChatThread(props: {
               color: t.muted,
               fontFamily: MOBILE_V2_FONT_SANS,
               textAlign: "center",
+              writingDirection,
             }}
           >
-            Send a quick message to the hub.
+            {copy.emptyChat}
           </Text>
         </FxCard>
       ) : (
         <FxCol gap={MOBILE_V2_SPACING.lg}>
           {chat.map((m) => {
             const me = m.who === "me";
+            const formattedTime = formatClockTime(m.atMs, displayLocale, props.timeZone);
+            const timeLine = m.pending
+              ? formatFieldOpsTemplate(copy.chatTimeQueued, { time: formattedTime }, displayLocale)
+              : formattedTime;
             return (
               <View
                 key={m.id}
@@ -281,6 +310,7 @@ function ChatThread(props: {
                       color: me ? t.accentInk : t.ink,
                       lineHeight: 18,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
                     }}
                   >
                     {m.body}
@@ -292,10 +322,10 @@ function ChatThread(props: {
                       opacity: 0.7,
                       marginTop: 3,
                       fontFamily: MOBILE_V2_FONT_MONO,
+                      writingDirection,
                     }}
                   >
-                    {formatClockTime(m.atMs, props.locale, props.timeZone)}
-                    {m.pending ? " · queued" : ""}
+                    {timeLine}
                   </Text>
                 </View>
               </View>
@@ -310,7 +340,7 @@ function ChatThread(props: {
             key={q.id}
             onPress={() => props.onSelectQuickReply?.(q.id)}
             accessibilityRole="button"
-            accessibilityLabel={`Quick reply: ${q.label}`}
+            accessibilityLabel={formatFieldOpsTemplate(copy.quickReplyA11y, { label: q.label }, displayLocale)}
           >
             <FxChip theme={t} dense>
               {q.label}
@@ -324,6 +354,11 @@ function ChatThread(props: {
 
 export function MobileV2InboxScreen(props: MobileV2InboxScreenProps): React.ReactElement {
   const { theme, activeTab, notifications } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).inboxScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
 
   // Filter notif list by tab (notif tab => non-broadcast, broadcast tab => broadcast)
   const filteredNotifs = activeTab === "broadcast"
@@ -350,18 +385,19 @@ export function MobileV2InboxScreen(props: MobileV2InboxScreenProps): React.Reac
           columnGap: MOBILE_V2_SPACING.lg,
         }}
       >
-        {TABS.map((tab) => {
-          const isActive = activeTab === tab.id;
+        {TAB_IDS.map((tabId) => {
+          const isActive = activeTab === tabId;
+          const tabLabel = copy.tabs[tabId];
           return (
             <Pressable
-              key={tab.id}
-              onPress={() => props.onSelectTab?.(tab.id)}
+              key={tabId}
+              onPress={() => props.onSelectTab?.(tabId)}
               accessibilityRole="tab"
-              accessibilityLabel={tab.label}
+              accessibilityLabel={tabLabel}
               accessibilityState={{ selected: isActive }}
               style={{
                 paddingVertical: 10,
-                marginRight: 18,
+                marginEnd: 18,
                 borderBottomWidth: 2,
                 borderBottomColor: isActive ? theme.accent : "transparent",
               }}
@@ -372,9 +408,10 @@ export function MobileV2InboxScreen(props: MobileV2InboxScreenProps): React.Reac
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   color: isActive ? theme.accent : theme.muted,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                {tab.label}
+                {tabLabel}
               </Text>
             </Pressable>
           );
@@ -389,7 +426,9 @@ export function MobileV2InboxScreen(props: MobileV2InboxScreenProps): React.Reac
             online={props.chatOnline}
             quickReplies={props.chatQuickReplies}
             onSelectQuickReply={props.onSelectQuickReply}
-            locale={props.locale}
+            copy={copy}
+            displayLocale={displayLocale}
+            writingDirection={writingDirection}
             timeZone={props.timeZone}
           />
         ) : (
@@ -399,7 +438,9 @@ export function MobileV2InboxScreen(props: MobileV2InboxScreenProps): React.Reac
                 key={n.id}
                 theme={theme}
                 notif={n}
-                locale={props.locale}
+                copy={copy}
+                displayLocale={displayLocale}
+                writingDirection={writingDirection}
                 timeZone={props.timeZone}
                 onPress={() => props.onSelectNotification?.(n.id)}
               />
@@ -412,9 +453,10 @@ export function MobileV2InboxScreen(props: MobileV2InboxScreenProps): React.Reac
                     color: theme.muted,
                     textAlign: "center",
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
-                  {activeTab === "broadcast" ? "No broadcasts." : "No notifications."}
+                  {activeTab === "broadcast" ? copy.emptyBroadcasts : copy.emptyNotifications}
                 </Text>
               </View>
             ) : null}

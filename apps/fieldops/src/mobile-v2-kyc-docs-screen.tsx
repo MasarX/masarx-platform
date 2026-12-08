@@ -21,10 +21,18 @@ import {
 import { createFieldOpsText } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  type FieldOpsStrings,
+} from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
@@ -56,6 +64,7 @@ export interface MobileV2KycDocumentCapture {
 
 export interface MobileV2KycDocsScreenProps {
   readonly theme: MobileV2Theme;
+  readonly locale?: string;
   readonly docs: ReadonlyArray<MobileV2KycDocSpec>;
   /** Key currently uploading (for optimistic UI). */
   readonly busyKey?: string | null;
@@ -73,17 +82,20 @@ interface StatusMeta {
   readonly label: string;
 }
 
-function statusMeta(s: MobileV2KycDocStatus): StatusMeta {
+function statusMeta(
+  s: MobileV2KycDocStatus,
+  copy: FieldOpsStrings["kycDocsScreen"],
+): StatusMeta {
   switch (s) {
     case "approved":
-      return { tone: "success", label: "Approved" };
+      return { tone: "success", label: copy.statusApproved };
     case "uploaded":
-      return { tone: "info", label: "In review" };
+      return { tone: "info", label: copy.statusInReview };
     case "rejected":
-      return { tone: "danger", label: "Rejected · re-upload" };
+      return { tone: "danger", label: copy.statusRejected };
     case "pending":
     default:
-      return { tone: "warning", label: "Required" };
+      return { tone: "warning", label: copy.statusRequired };
   }
 }
 
@@ -95,15 +107,20 @@ interface DocCardProps {
   readonly theme: MobileV2Theme;
   readonly doc: MobileV2KycDocSpec;
   readonly busy: boolean;
+  readonly displayLocale: string;
+  readonly writingDirection: "ltr" | "rtl";
+  readonly textAlign: "left" | "right";
+  readonly copy: FieldOpsStrings["kycDocsScreen"];
+  readonly sharedCopy: FieldOpsStrings["kycOnboarding"];
   readonly onScan: () => void;
   readonly onUpload: () => void;
 }
 
 function DocCard(props: DocCardProps): React.ReactElement {
-  const { theme, doc } = props;
+  const { theme, doc, displayLocale, writingDirection, textAlign, copy, sharedCopy } = props;
   // Optimistic display: while busy, render as uploaded.
   const effectiveStatus: MobileV2KycDocStatus = props.busy ? "uploaded" : doc.status;
-  const meta = statusMeta(effectiveStatus);
+  const meta = statusMeta(effectiveStatus, copy);
   const showCta = effectiveStatus === "pending" || effectiveStatus === "rejected";
 
   return (
@@ -131,6 +148,8 @@ function DocCard(props: DocCardProps): React.ReactElement {
                 fontFamily: MOBILE_V2_FONT_SANS,
                 flex: 1,
                 minWidth: 0,
+                writingDirection,
+                textAlign,
               }}
             >
               {doc.title}
@@ -144,6 +163,8 @@ function DocCard(props: DocCardProps): React.ReactElement {
               fontSize: 11.5,
               color: theme.muted,
               fontFamily: MOBILE_V2_FONT_SANS,
+              writingDirection,
+              textAlign,
             }}
           >
             {doc.sub}
@@ -156,6 +177,8 @@ function DocCard(props: DocCardProps): React.ReactElement {
                 fontFamily: MOBILE_V2_FONT_SANS,
                 fontStyle: "italic",
                 marginTop: 2,
+                writingDirection,
+                textAlign,
               }}
             >
               {doc.hint}
@@ -171,10 +194,14 @@ function DocCard(props: DocCardProps): React.ReactElement {
             size="sm"
             icon="scan"
             onPress={props.onScan}
-            accessibilityLabel={`Scan ${doc.title} with camera`}
+            accessibilityLabel={formatFieldOpsTemplate(
+              copy.scanDocA11y,
+              { title: doc.title },
+              displayLocale,
+            )}
             style={{ flex: 1 }}
           >
-            Scan with camera
+            {copy.scanWithCameraCta}
           </FxButton>
           <FxButton
             theme={theme}
@@ -182,9 +209,13 @@ function DocCard(props: DocCardProps): React.ReactElement {
             size="sm"
             icon="doc"
             onPress={props.onUpload}
-            accessibilityLabel={`Upload ${doc.title} file`}
+            accessibilityLabel={formatFieldOpsTemplate(
+              copy.uploadDocA11y,
+              { title: doc.title },
+              displayLocale,
+            )}
           >
-            Upload
+            {sharedCopy.uploadCta}
           </FxButton>
         </FxRow>
       ) : null}
@@ -199,9 +230,11 @@ function DocCard(props: DocCardProps): React.ReactElement {
             paddingVertical: 8,
             backgroundColor: theme.surfaceAlt,
             borderRadius: 8,
+            writingDirection,
+            textAlign,
           }}
         >
-          Verifier reviews within 1 business hour. You'll be notified.
+          {copy.inReviewNotice}
         </Text>
       ) : null}
     </FxCard>
@@ -212,6 +245,14 @@ export function MobileV2KycDocsScreen(
   props: MobileV2KycDocsScreenProps,
 ): React.ReactElement {
   const { theme, docs } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const strings = getStrings(locale);
+  const copy = strings.kycDocsScreen;
+  const sharedCopy = strings.kycOnboarding;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const textAlign = writingDirection === "rtl" ? "right" : "left";
   const [cameraDocKey, setCameraDocKey] = React.useState<string | null>(null);
   const [cameraError, setCameraError] = React.useState<string | null>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -232,17 +273,17 @@ export function MobileV2KycDocsScreen(
     if (cameraPermission?.granted !== true) {
       const nextPermission = await requestCameraPermission();
       if (nextPermission.granted !== true) {
-        setCameraError("Camera permission is required to capture identity evidence.");
+        setCameraError(copy.cameraPermissionError);
         return;
       }
     }
     setCameraDocKey(key);
-  }, [busy, cameraPermission?.granted, props, requestCameraPermission]);
+  }, [busy, cameraPermission?.granted, copy.cameraPermissionError, props, requestCameraPermission]);
   const captureCameraPhoto = React.useCallback(async (): Promise<void> => {
     if (busy || cameraDocKey === null) return;
     const camera = cameraRef.current;
     if (camera?.takePictureAsync === undefined) {
-      setCameraError("Camera is not ready yet.");
+      setCameraError(sharedCopy.cameraNotReadyError);
       return;
     }
     try {
@@ -253,7 +294,7 @@ export function MobileV2KycDocsScreen(
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
-        throw new Error("Camera capture did not return image data.");
+        throw new Error(sharedCopy.cameraNoImageError);
       }
       await props.onScan(cameraDocKey, {
         base64,
@@ -265,10 +306,17 @@ export function MobileV2KycDocsScreen(
     } catch (error) {
       setCameraError(redactDisplayErrorText(
         error instanceof Error ? error.message : undefined,
-        "Unable to capture identity evidence.",
+        copy.cameraCaptureFailedError,
       ));
     }
-  }, [busy, cameraDocKey, props]);
+  }, [
+    busy,
+    cameraDocKey,
+    copy.cameraCaptureFailedError,
+    props,
+    sharedCopy.cameraNoImageError,
+    sharedCopy.cameraNotReadyError,
+  ]);
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -286,9 +334,11 @@ export function MobileV2KycDocsScreen(
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     color: theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
+                    textAlign,
                   }}
                 >
-                  Why we collect this
+                  {copy.whyWeCollectTitle}
                 </Text>
                 <Text
                   style={{
@@ -296,10 +346,11 @@ export function MobileV2KycDocsScreen(
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
                     lineHeight: 18,
+                    writingDirection,
+                    textAlign,
                   }}
                 >
-                  SAMA + Ministry of Transport require verified identity for COD handling and on-road
-                  driver eligibility. Encrypted in transit, stored only as long as you're active.
+                  {copy.whyWeCollectBody}
                 </Text>
               </FxCol>
             </FxRow>
@@ -311,6 +362,11 @@ export function MobileV2KycDocsScreen(
               theme={theme}
               doc={d}
               busy={props.busyKey === d.key}
+              displayLocale={displayLocale}
+              writingDirection={writingDirection}
+              textAlign={textAlign}
+              copy={copy}
+              sharedCopy={sharedCopy}
               onScan={() => { void handleScanPress(d.key); }}
               onUpload={() => props.onUpload(d.key)}
             />
@@ -334,7 +390,13 @@ export function MobileV2KycDocsScreen(
                     disabled={busy}
                     onPress={() => { void captureCameraPhoto(); }}
                   >
-                    {busy ? "Registering..." : `Capture ${activeCameraDoc?.title ?? "document"}`}
+                    {busy
+                      ? sharedCopy.registering
+                      : formatFieldOpsTemplate(
+                          copy.captureDocCta,
+                          { title: activeCameraDoc?.title ?? copy.documentFallback },
+                          displayLocale,
+                        )}
                   </FxButton>
                   <FxButton
                     theme={theme}
@@ -344,7 +406,7 @@ export function MobileV2KycDocsScreen(
                     disabled={busy}
                     onPress={() => setCameraDocKey(null)}
                   >
-                    Cancel
+                    {sharedCopy.cancel}
                   </FxButton>
                   {busy ? <ActivityIndicator color={theme.accent} /> : null}
                 </FxRow>
@@ -368,6 +430,8 @@ export function MobileV2KycDocsScreen(
                     lineHeight: 17,
                     flex: 1,
                     minWidth: 0,
+                    writingDirection,
+                    textAlign,
                   }}
                 >
                   {captureError}
@@ -385,19 +449,48 @@ export function MobileV2KycDocsScreen(
                 letterSpacing: 0.6,
                 textTransform: "uppercase",
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
+                textAlign,
               }}
             >
-              Tips
+              {copy.tipsHeading}
             </Text>
-            <FxCol gap={0} style={{ paddingLeft: 18 }}>
-              <Text style={{ color: theme.muted, fontSize: 12, fontFamily: MOBILE_V2_FONT_SANS, lineHeight: 19 }}>
-                • Place document on a flat, dark surface
+            <FxCol gap={0} style={{ paddingStart: 18 }}>
+              <Text
+                style={{
+                  color: theme.muted,
+                  fontSize: 12,
+                  fontFamily: MOBILE_V2_FONT_SANS,
+                  lineHeight: 19,
+                  writingDirection,
+                  textAlign,
+                }}
+              >
+                {copy.tipFlatSurface}
               </Text>
-              <Text style={{ color: theme.muted, fontSize: 12, fontFamily: MOBILE_V2_FONT_SANS, lineHeight: 19 }}>
-                • Use natural light · avoid flash glare
+              <Text
+                style={{
+                  color: theme.muted,
+                  fontSize: 12,
+                  fontFamily: MOBILE_V2_FONT_SANS,
+                  lineHeight: 19,
+                  writingDirection,
+                  textAlign,
+                }}
+              >
+                {copy.tipNaturalLight}
               </Text>
-              <Text style={{ color: theme.muted, fontSize: 12, fontFamily: MOBILE_V2_FONT_SANS, lineHeight: 19 }}>
-                • OCR fills your name + ID number automatically
+              <Text
+                style={{
+                  color: theme.muted,
+                  fontSize: 12,
+                  fontFamily: MOBILE_V2_FONT_SANS,
+                  lineHeight: 19,
+                  writingDirection,
+                  textAlign,
+                }}
+              >
+                {copy.tipOcrAutoFill}
               </Text>
             </FxCol>
           </FxCol>
@@ -422,11 +515,9 @@ export function MobileV2KycDocsScreen(
           iconRight="arrow-right"
           disabled={!allDone}
           onPress={() => allDone && props.onContinue()}
-          accessibilityLabel={
-            allDone ? "Continue to vehicle registration" : "Upload required documents"
-          }
+          accessibilityLabel={allDone ? copy.continueA11y : copy.uploadRequiredA11y}
         >
-          {allDone ? "Continue · vehicle registration" : "Upload required documents"}
+          {allDone ? copy.continueCta : copy.uploadRequiredCta}
         </FxButton>
       </View>
     </View>

@@ -1,3 +1,5 @@
+import { getStrings, resolveLocaleCode } from "./i18n";
+
 export type MobileV2RuntimeBlockerKind =
   | "configuration"
   | "clientCredential"
@@ -13,31 +15,30 @@ export type MobileV2RuntimeBlockerCopy = {
 export function resolveMobileV2RuntimeBlockerCopy(input: {
   readonly kind: MobileV2RuntimeBlockerKind;
   readonly appName?: string | null;
+  readonly locale?: string;
 }): MobileV2RuntimeBlockerCopy {
-  const title = input.appName?.trim() || "FieldOps";
+  const copy = getStrings(resolveLocaleCode(input.locale ?? "en")).runtimeBlocker;
+  const title = input.appName?.trim() || copy.defaultAppName;
   if (input.kind === "clientCredential") {
     return {
       title,
-      heading: "Workspace connection needs attention",
-      message:
-        "This app cannot start with the current workspace connection. Ask your MasarX administrator to publish the FieldOps mobile client configuration, then restart the app.",
-      actionLabel: "Restart after update",
+      heading: copy.clientCredentialHeading,
+      message: copy.clientCredentialMessage,
+      actionLabel: copy.clientCredentialAction,
     };
   }
   if (input.kind === "mobileV2Unavailable") {
     return {
       title,
-      heading: "FieldOps Mobile V2 is not available",
-      message:
-        "Mobile V2 could not be confirmed for this account. Check the device connection or ask an operator to enable this tenant, then retry.",
-      actionLabel: "Retry",
+      heading: copy.mobileV2UnavailableHeading,
+      message: copy.mobileV2UnavailableMessage,
+      actionLabel: copy.mobileV2UnavailableAction,
     };
   }
   return {
     title,
-    heading: "Setup needed before FieldOps can start",
-    message:
-      "This app is missing required workspace connection settings. Ask your MasarX administrator to update the FieldOps mobile configuration, then restart the app.",
-    actionLabel: "Restart after update",
+    heading: copy.configurationHeading,
+    message: copy.configurationMessage,
+    actionLabel: copy.configurationAction,
   };
 }

@@ -10,20 +10,31 @@ import * as React from "react";
 import {
   Pressable,
   ScrollView,
-  Text,
+  Text as NativeText,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2ChecklistItem {
   readonly id: string;
@@ -35,6 +46,7 @@ export interface MobileV2PreShiftChecklistScreenProps {
   readonly theme: MobileV2Theme;
   readonly items: ReadonlyArray<MobileV2ChecklistItem>;
   readonly checkedIds: ReadonlyArray<string>;
+  readonly locale?: string;
   readonly onToggle: (id: string) => void;
   readonly onConfirm: () => void;
   readonly onBack?: () => void;
@@ -45,8 +57,18 @@ export function MobileV2PreShiftChecklistScreen(
   props: MobileV2PreShiftChecklistScreenProps,
 ): React.ReactElement {
   const { theme, items, checkedIds } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).checklistScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
   const checkedSet = React.useMemo(() => new Set(checkedIds), [checkedIds]);
   const allChecked = items.length > 0 && items.every((i) => checkedSet.has(i.id));
+  const whyBodyText = formatFieldOpsTemplate(
+    copy.whyBody,
+    { percent: formatMobileV2Number(80, displayLocale) },
+    displayLocale,
+  );
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -67,7 +89,11 @@ export function MobileV2PreShiftChecklistScreen(
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: on }}
                 aria-checked={on}
-                accessibilityLabel={`${i.label} — ${i.sub}`}
+                accessibilityLabel={formatFieldOpsTemplate(
+                  copy.itemA11y,
+                  { label: i.label, sub: i.sub },
+                  displayLocale,
+                )}
                 style={{
                   backgroundColor: theme.surface,
                   paddingHorizontal: 16,
@@ -98,6 +124,7 @@ export function MobileV2PreShiftChecklistScreen(
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                       color: theme.ink,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
                     }}
                   >
                     {i.label}
@@ -107,6 +134,7 @@ export function MobileV2PreShiftChecklistScreen(
                       fontSize: 11.5,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
                     }}
                   >
                     {i.sub}
@@ -128,9 +156,10 @@ export function MobileV2PreShiftChecklistScreen(
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     color: theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
-                  Why this matters
+                  {copy.whyTitle}
                 </Text>
                 <Text
                   style={{
@@ -138,9 +167,10 @@ export function MobileV2PreShiftChecklistScreen(
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
                     lineHeight: 18,
+                    writingDirection,
                   }}
                 >
-                  Pre-shift checks prevent 80% of route blockers. Skipping is logged.
+                  {whyBodyText}
                 </Text>
               </FxCol>
             </FxRow>
@@ -166,11 +196,9 @@ export function MobileV2PreShiftChecklistScreen(
           icon={allChecked ? "check" : "alert"}
           disabled={!allChecked}
           onPress={() => allChecked && props.onConfirm()}
-          accessibilityLabel={
-            allChecked ? "Confirm and start shift" : "Tick all items to continue"
-          }
+          accessibilityLabel={allChecked ? copy.confirmA11y : copy.incompleteA11y}
         >
-          {allChecked ? "Confirm & start shift" : "Tick all items to continue"}
+          {allChecked ? copy.confirmCta : copy.incompleteCta}
         </FxButton>
       </View>
     </View>

@@ -9,13 +9,26 @@ import * as React from "react";
 import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
-import { formatMobileV2CurrencyCompact, resolveMobileV2CurrencySymbol } from "./mobile-v2-ops-helpers";
+import {
+  formatFieldOpsDateTime,
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  type FieldOpsStrings,
+} from "./i18n";
+import { FxButton, FxCard, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
+import {
+  formatMobileV2CurrencyCompact,
+  formatMobileV2Number,
+  resolveMobileV2CurrencySymbol,
+  shortFieldOpsId,
+} from "./mobile-v2-ops-helpers";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_SIZES,
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
@@ -65,8 +78,10 @@ export interface MobileV2WalletScreenProps {
   readonly week: ReadonlyArray<MobileV2WalletWeekBar>;
   readonly breakdown: ReadonlyArray<MobileV2WalletBreakdownRow>;
   readonly latestWithdrawal?: MobileV2WalletWithdrawal | null;
-  /** Optional BCP-47 locale; controls weekday-label formatting. */
+  /** Optional BCP-47 locale; controls labels, numerals, and weekday formatting. */
   readonly locale?: string;
+  /** Organization time zone (`me.timezone`) for withdrawal timestamps; UTC when null/omitted. */
+  readonly timeZone?: string | null;
   /**
    * ISO currency code. Defaults to "SAR". Per AGENTS.md zero-hardcoding,
    * the currency symbol is resolved via formatMobileV2CurrencyCompact
@@ -77,12 +92,12 @@ export interface MobileV2WalletScreenProps {
    * Currency display mode for in-screen value suffixes.
    *
    * - `"symbol"` (default, legacy contract): uses the symbol resolved by
-   *   `formatMobileV2CurrencyCompact` (e.g. SAR → "﷼"). Matches the
+   *   `formatMobileV2CurrencyCompact` (e.g. SAR → "SAR"). Matches the
    *   row-driven canonical currency rendering used by the route / COD /
    *   today surfaces.
    * - `"code"`: prints the ISO code literal (e.g. "SAR"). Mirrors the
    *   design `ScrWallet` artboard which renders "SAR" plainly alongside
-   *   the value rather than the rial sign.
+   *   the value rather than a currency symbol.
    */
   readonly currencyDisplay?: "symbol" | "code";
   readonly withdrawDisabled?: boolean;
@@ -126,38 +141,40 @@ const SECTION_HEAD_STYLE = {
   paddingHorizontal: MOBILE_V2_SPACING.sm,
 };
 
-function formatWalletWithdrawalState(state: string): string {
-  const normalized = state.trim().toLowerCase().replace(/[_-]+/g, " ");
-  if (normalized.length === 0) return "Requested";
-  return normalized.replace(/\b\w/g, (letter) => letter.toUpperCase());
+function formatWalletWithdrawalState(
+  state: string,
+  copy: FieldOpsStrings["walletScreen"],
+): string {
+  const normalized = state.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (normalized.length === 0) return copy.withdrawalStates.requested;
+  if (Object.hasOwn(copy.withdrawalStates, normalized)) {
+    return copy.withdrawalStates[normalized as keyof FieldOpsStrings["walletScreen"]["withdrawalStates"]];
+  }
+  return state.trim();
 }
 
-function formatWalletWithdrawalRequestedAt(value: string | null): string {
-  if (value === null) return "Just now";
+function formatWalletWithdrawalRequestedAt(
+  value: string | null,
+  displayLocale: string,
+  timeZone: string | null,
+  justNowLabel: string,
+): string {
+  if (value === null || value.trim().length === 0) return justNowLabel;
   const timestamp = Date.parse(value);
-  if (Number.isNaN(timestamp)) return "Just now";
-  if (typeof Intl === "undefined" || typeof Intl.DateTimeFormat !== "function") {
-    return new Date(timestamp).toISOString();
-  }
-  try {
-    return new Intl.DateTimeFormat(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(timestamp));
-  } catch {
-    return new Date(timestamp).toISOString();
-  }
-}
-
-function shortWalletReadbackId(value: string): string {
-  const trimmed = value.trim();
-  return trimmed.length <= 8 ? trimmed : trimmed.slice(0, 8);
+  if (Number.isNaN(timestamp)) return justNowLabel;
+  return formatFieldOpsDateTime(value, displayLocale, timeZone);
 }
 
 export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.ReactElement {
   const { theme, wallet, week, breakdown } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).walletScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const textAlign = writingDirection === "rtl" ? "right" : "left";
+  const timeZone = props.timeZone ?? null;
+
   const latestWithdrawal = props.latestWithdrawal ?? null;
   const currency = props.currency ?? "SAR";
   const currencyDisplay = props.currencyDisplay ?? "symbol";
@@ -166,9 +183,11 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
       ? currency
       : resolveMobileV2CurrencySymbol(currency);
   const formatAmount = (n: number): string =>
-    currencyDisplay === "code"
-      ? `${n} ${currency}`
-      : formatMobileV2CurrencyCompact(n, currency, { locale: props.locale });
+    formatMobileV2CurrencyCompact(n, currency, {
+      locale: displayLocale,
+      currencyDisplay,
+      grouped: currencyDisplay !== "code",
+    });
   const maxSar = React.useMemo(() => {
     let m = 1;
     for (const w of week) {
@@ -205,12 +224,18 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                   textTransform: "uppercase",
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
+                  textAlign,
                 }}
               >
-                Today
+                {copy.today}
               </Text>
-              <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-                <Text
+              <FxRow
+                gap={MOBILE_V2_SPACING.md}
+                align="center"
+                style={{ direction: "ltr", alignSelf: "flex-start" }}
+              >
+                <FxLtrText
                   style={{
                     fontSize: 36,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -219,9 +244,9 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                     letterSpacing: -1,
                   }}
                 >
-                  {wallet.balanceSar}
-                </Text>
-                <Text
+                  {formatMobileV2Number(wallet.balanceSar, displayLocale)}
+                </FxLtrText>
+                <FxLtrText
                   style={{
                     fontSize: 14,
                     color: theme.onChrome,
@@ -230,7 +255,7 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                   }}
                 >
                   {currencySuffix}
-                </Text>
+                </FxLtrText>
               </FxRow>
               <Text
                 style={{
@@ -238,10 +263,18 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                   color: theme.onChrome,
                   opacity: 0.7,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
+                  textAlign,
                 }}
               >
-                {wallet.postsToBankLabel} ·{" "}
-                {formatAmount(wallet.weekToDateSar)} week to date
+                {formatFieldOpsTemplate(
+                  copy.heroSubtitle,
+                  {
+                    postsToBank: wallet.postsToBankLabel,
+                    amount: formatAmount(wallet.weekToDateSar),
+                  },
+                  displayLocale,
+                )}
               </Text>
             </FxCol>
             <FxButton
@@ -251,9 +284,9 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
               icon="arrow-up-right"
               disabled={props.withdrawDisabled}
               onPress={props.onWithdrawPress}
-              accessibilityLabel="Withdraw earnings"
+              accessibilityLabel={copy.withdrawA11y}
             >
-              Withdraw
+              {copy.withdraw}
             </FxButton>
           </FxRow>
         </View>
@@ -272,9 +305,11 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                       letterSpacing: 0.6,
                       textTransform: "uppercase",
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    Latest withdrawal requested
+                    {copy.latestWithdrawalHeading}
                   </Text>
                   <Text
                     style={{
@@ -282,12 +317,14 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                       color: theme.ink,
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    {formatWalletWithdrawalState(latestWithdrawal.state)}
+                    {formatWalletWithdrawalState(latestWithdrawal.state, copy)}
                   </Text>
                 </FxCol>
-                <Text
+                <FxLtrText
                   style={{
                     fontSize: 18,
                     color: theme.ink,
@@ -296,7 +333,7 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                   }}
                 >
                   {formatAmount(latestWithdrawal.amountSar)}
-                </Text>
+                </FxLtrText>
               </FxRow>
               <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
                 <Text
@@ -304,18 +341,28 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                     fontSize: 11,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
-                  Request {shortWalletReadbackId(latestWithdrawal.requestId)}
+                  {formatFieldOpsTemplate(
+                    copy.requestRef,
+                    { id: shortFieldOpsId(latestWithdrawal.requestId.trim()) },
+                    displayLocale,
+                  )}
                 </Text>
                 <Text
                   style={{
                     fontSize: 11,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
-                  Decision {shortWalletReadbackId(latestWithdrawal.decisionLogId)}
+                  {formatFieldOpsTemplate(
+                    copy.decisionRef,
+                    { id: shortFieldOpsId(latestWithdrawal.decisionLogId.trim()) },
+                    displayLocale,
+                  )}
                 </Text>
               </FxRow>
               <Text
@@ -323,22 +370,37 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                   fontSize: 11,
                   color: theme.muted,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
+                  textAlign,
                 }}
               >
-                Saved {formatWalletWithdrawalRequestedAt(latestWithdrawal.requestedAt)}
+                {formatFieldOpsTemplate(
+                  copy.savedAt,
+                  {
+                    time: formatWalletWithdrawalRequestedAt(
+                      latestWithdrawal.requestedAt,
+                      displayLocale,
+                      timeZone,
+                      copy.justNow,
+                    ),
+                  },
+                  displayLocale,
+                )}
               </Text>
             </FxCol>
           </FxCard>
         ) : null}
 
         <FxCol gap={MOBILE_V2_SPACING.lg}>
-          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>This week</Text>
+          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection, textAlign }]}>
+            {copy.thisWeekHeading}
+          </Text>
           <FxCard theme={theme} padding={14}>
             <FxRow gap={MOBILE_V2_SPACING.sm} align="flex-end" style={{ height: 80 }}>
               {week.map((d) => {
                 const pct = Math.max(4, (d.sar / maxSar) * 100);
                 const filled = d.sar > 0;
-                const label = resolveMobileV2WalletDayLabel(d, props.locale);
+                const label = resolveMobileV2WalletDayLabel(d, displayLocale);
                 return (
                   <View
                     key={`${d.weekdayIndex ?? "x"}-${d.day}`}
@@ -367,6 +429,7 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                         color: theme.muted,
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                         fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection,
                       }}
                     >
                       {label}
@@ -380,7 +443,9 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
 
         {/* Today's breakdown */}
         <FxCol gap={MOBILE_V2_SPACING.lg}>
-          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>Today&apos;s breakdown</Text>
+          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection, textAlign }]}>
+            {copy.todayBreakdownHeading}
+          </Text>
           <FxCard theme={theme} padding={0}>
             {breakdown.map((b, idx) => (
               <FxRow
@@ -401,6 +466,8 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                       color: theme.ink,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
                     {b.label}
@@ -410,12 +477,14 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                       fontSize: 11,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
                     {b.meta}
                   </Text>
                 </FxCol>
-                <Text
+                <FxLtrText
                   style={{
                     fontSize: 14,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -423,8 +492,8 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                     color: theme.ink,
                   }}
                 >
-                  +{b.sar}
-                </Text>
+                  {formatMobileV2Number(b.sar, displayLocale, { signDisplay: "always" })}
+                </FxLtrText>
               </FxRow>
             ))}
           </FxCard>
@@ -438,10 +507,10 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
           full
           icon="doc"
           onPress={props.onStatementPress}
-          accessibilityLabel="Download statement PDF"
+          accessibilityLabel={copy.downloadStatementA11y}
           style={{ marginTop: -10 }}
         >
-          Statement · download PDF
+          {copy.downloadStatement}
         </FxButton>
       </ScrollView>
     </View>

@@ -24,6 +24,8 @@ import {
   completeConsoleAuthCallback,
   consumeConsoleAuthRedirect,
   hydrateConsoleIdentity,
+  navigateToConsoleAuthTarget,
+  normalizeConsoleAuthRedirect,
   normalizeUiMePayload,
   rememberConsoleAuthRedirect,
   sendConsoleMagicLink,
@@ -264,6 +266,12 @@ describe('lib/auth', () => {
     rememberConsoleAuthRedirect('/operate/shipments?status=open');
     expect(consumeConsoleAuthRedirect()).toBe('/operate/shipments?status=open');
 
+    rememberConsoleAuthRedirect('/operate/shipments?status=open#panel-1');
+    expect(consumeConsoleAuthRedirect()).toBe('/operate/shipments?status=open#panel-1');
+
+    rememberConsoleAuthRedirect('/operate/../dispatch?tab=1#top');
+    expect(consumeConsoleAuthRedirect()).toBe('/dispatch?tab=1#top');
+
     rememberConsoleAuthRedirect('https://evil.example/path');
     expect(consumeConsoleAuthRedirect()).toBe('/');
 
@@ -272,5 +280,108 @@ describe('lib/auth', () => {
 
     rememberConsoleAuthRedirect('/login');
     expect(consumeConsoleAuthRedirect()).toBe('/');
+  });
+
+  it.each([
+    ['empty string', ''],
+    ['null', null],
+    ['undefined', undefined],
+    ['non-string', 42],
+    ['protocol-relative', '//evil.example'],
+    ['triple-slash protocol-relative', '///evil.example'],
+    ['dot-segment protocol-relative', '/.//evil.example'],
+    ['leading backslash', '/\\evil.example'],
+    ['percent-encoded lowercase backslash', '/%5cevil.example'],
+    ['percent-encoded uppercase backslash', '/%5Cevil.example'],
+    ['embedded backslash', '/operate\\shipments'],
+    ['newline control character', '/\n'],
+    ['carriage-return control character', '/\r'],
+    ['newline prefix bypass', '/\n/evil.example'],
+    ['tab control character', '/\t/evil.example'],
+    ['null byte control character', '\u0000/operate'],
+    ['DEL control character', '/operate\u007f'],
+    ['cross-origin https URL', 'https://evil.example/path'],
+    ['cross-origin http URL', 'http://evil.example/path'],
+    ['URL with credentials', 'https://user:pass@evil.example/path'],
+    ['javascript scheme', 'javascript:alert(1)'],
+    ['data scheme', 'data:text/html,boom'],
+    ['login route', '/login'],
+    ['login route with query', '/login?redirect_to=/operate'],
+    ['login subpath', '/login/mfa'],
+    ['auth root route', '/auth'],
+    ['auth callback route', '/auth/callback'],
+    ['auth callback with query', '/auth/callback?code=abc'],
+    ['dot-segment login loop', '/operate/../login'],
+    ['dot-segment auth callback loop', '/operate/../auth/callback'],
+  ])('rejects unsafe redirect input (%s) and falls back to root', (_label, candidate) => {
+    expect(normalizeConsoleAuthRedirect(candidate)).toBe('/');
+    if (typeof candidate === 'string') {
+      localStorage.setItem(CONSOLE_AUTH_REDIRECT_STORAGE_KEY, candidate);
+      expect(consumeConsoleAuthRedirect()).toBe('/');
+      expect(localStorage.getItem(CONSOLE_AUTH_REDIRECT_STORAGE_KEY)).toBeNull();
+    }
+  });
+
+  it('navigates only to verified same-origin targets via replace or assign', () => {
+    const origLocation = window.location;
+    const assignFn = vi.fn();
+    const replaceFn = vi.fn();
+    const origin = 'https://console.example.invalid';
+
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      writable: true,
+      value: {
+        ...origLocation,
+        origin,
+        href: `${origin}/auth/callback`,
+        assign: assignFn,
+        replace: replaceFn,
+      },
+    });
+
+    try {
+      navigateToConsoleAuthTarget('/operate/shipments?status=open#row-1', 'replace');
+      expect(replaceFn).toHaveBeenLastCalledWith(`${origin}/operate/shipments?status=open#row-1`);
+
+      navigateToConsoleAuthTarget('/dispatch?view=board', 'assign');
+      expect(assignFn).toHaveBeenLastCalledWith(`${origin}/dispatch?view=board`);
+
+      navigateToConsoleAuthTarget('//evil.example/phish', 'replace');
+      expect(replaceFn).toHaveBeenLastCalledWith(`${origin}/`);
+
+      navigateToConsoleAuthTarget('/\\evil.example', 'assign');
+      expect(assignFn).toHaveBeenLastCalledWith(`${origin}/`);
+
+      navigateToConsoleAuthTarget('/%5cevil.example', 'replace');
+      expect(replaceFn).toHaveBeenLastCalledWith(`${origin}/`);
+
+      navigateToConsoleAuthTarget('javascript:alert(1)', 'assign');
+      expect(assignFn).toHaveBeenLastCalledWith(`${origin}/`);
+
+      navigateToConsoleAuthTarget('/auth/callback', 'replace');
+      expect(replaceFn).toHaveBeenLastCalledWith(`${origin}/`);
+
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        writable: true,
+        value: {
+          ...origLocation,
+          origin: 'null',
+          href: 'about:blank',
+          assign: assignFn,
+          replace: replaceFn,
+        },
+      });
+
+      navigateToConsoleAuthTarget('/operate/shipments', 'replace');
+      expect(replaceFn).toHaveBeenLastCalledWith('/');
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        writable: true,
+        value: origLocation,
+      });
+    }
   });
 });
