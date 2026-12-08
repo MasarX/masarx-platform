@@ -8,7 +8,7 @@ const { fork } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const { targetFile, git } = require('./target-policy.cjs');
 const { sanitize, environmentSecrets, ClassifiedFailure } = require('./diagnostics.cjs');
-const { waitForCronPause } = require('./cron-pause.cjs');
+const { PAUSE_CRON_LAUNCHES, waitForCronPause } = require('./cron-pause.cjs');
 const { run, stage, writeReport } = require('./process.cjs');
 const { captureDatabaseLog, captureIntegrationEdge, captureLabelRenderLogs, integrationServices, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
   isHostedPgtap, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
@@ -121,7 +121,7 @@ async function disableHostedWalInitZero(admin) {
 }
 
 async function configureHostedDatabase(admin, db, disposableShard) {
-  const commands = ["ALTER SYSTEM SET cron.launch_active_jobs = 'off'"];
+  const commands = [PAUSE_CRON_LAUNCHES];
   if (disposableShard) {
     commands.push(
       'ALTER SYSTEM SET log_connections = on',

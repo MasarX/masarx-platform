@@ -172,7 +172,7 @@ async function enroll(db, identity, env) {
 export function childFailure(command, code, output, env = {}) {
   const error = new Error(`${command} failed (${code})`);
   const secrets = [...diagnostics.environmentSecrets(process.env), ...diagnostics.environmentSecrets(env)];
-  const tail = diagnostics.outputTail(output, secrets, 40, 8192).trim();
+  const tail = diagnostics.redactAddresses(diagnostics.outputTail(output, secrets, 40, 8192)).trim();
   if (tail) error.outputTail = tail;
   return error;
 }
@@ -180,18 +180,21 @@ export function childFailure(command, code, output, env = {}) {
 export function run(command, args, options, signal, input) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { ...options, signal, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+    // One bounded buffer per stream, so a chunk from one stream never splits a value on the other.
     let stdout = '';
-    let output = '';
-    const keep = chunk => { output = (output + chunk).slice(-childOutputChars); };
+    let out = '';
+    let err = '';
+    const keep = (text, chunk) => (text + chunk).slice(-childOutputChars);
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', chunk => {
       if (input !== undefined) stdout += chunk;
-      keep(chunk);
+      out = keep(out, chunk);
     });
-    child.stderr.on('data', keep);
+    child.stderr.on('data', chunk => { err = keep(err, chunk); });
     child.once('error', reject);
-    child.once('close', code => code === 0 ? resolve(stdout) : reject(childFailure(command, code, output, options.env)));
+    child.once('close', code => code === 0 ? resolve(stdout)
+      : reject(childFailure(command, code, `${out}\n${err}`, options.env)));
     if (input !== undefined) {
       child.stdin.on('error', () => {});
       child.stdin.end(input);
@@ -199,24 +202,75 @@ export function run(command, args, options, signal, input) {
   });
 }
 
+function errorReason(error) {
+  return /^[0-9A-Z]{5}$/.test(error?.code ?? '') ? 'database SQLSTATE ' + error.code : String(error?.message ?? error);
+}
+
+// A pause this runner made is recorded before ALTER SYSTEM and cleared only after a verified resume,
+// so a killed run, a lost connection or a failed resume leaves a marker that the next run restores.
+const cronMarker = `${cfg}.cron_pause`;
+
+async function cronMarkerExists(db) {
+  const { exists } = await getOne(db, `SELECT to_regclass('${cronMarker}') IS NOT NULL AS exists`);
+  return exists;
+}
+
+async function resumeRecordedCron(db, prior, wait) {
+  await cron.resumeCronLaunches(db, prior, wait);
+  await db.query(`DELETE FROM ${cronMarker}`);
+}
+
+export async function recoverCronPause(db, wait) {
+  if (!await cronMarkerExists(db)) return false;
+  const { rows: [marker] } = await db.query(`SELECT prior_auto_setting FROM ${cronMarker}`);
+  if (!marker) return false;
+  try {
+    await resumeRecordedCron(db, marker.prior_auto_setting, wait);
+  } catch (error) {
+    throw new Error(`pg_cron launches stay paused by an interrupted migrate; restore refused: ${errorReason(error)}`);
+  }
+  console.error('Restored pg_cron launches left paused by an interrupted migrate');
+  return true;
+}
+
 // Scheduled jobs created by earlier migrations must not launch beside later migration DDL.
-export async function withCronPaused(db, apply, wait) {
-  const reload = async command => {
-    await db.query(command);
-    const { reloaded } = await getOne(db, 'SELECT pg_reload_conf() AS reloaded');
-    requireThat(reloaded === true, 'pg_cron launch control reload refused');
-  };
-  const resume = () => reload('ALTER SYSTEM RESET cron.launch_active_jobs');
-  await reload("ALTER SYSTEM SET cron.launch_active_jobs = 'off'");
+// A pause set outside this runner (for example by an operator) is left exactly as found.
+export async function withCronPaused(db, commit, apply, wait) {
+  const prior = await cron.readCronLaunch(db);
+  if (prior.setting === 'off') {
+    console.error('pg_cron launches were already paused outside migrate; leaving them as found');
+    await cron.waitForCronJobsIdle(db, wait);
+    return apply();
+  }
+  requireThat(prior.setting === 'on' && (prior.auto === null || prior.auto === 'on'),
+    'pg_cron launch control has an unapplied or unsupported setting; reload or reset it before migrating');
+  if (!await cronMarkerExists(db)) {
+    await db.query(`CREATE TABLE ${cronMarker} (
+      singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+      paused_by text NOT NULL CHECK (paused_by ~ '^[0-9a-f]{40}$'),
+      prior_auto_setting text CHECK (prior_auto_setting = 'on'),
+      paused_at timestamptz NOT NULL DEFAULT now()
+    )`);
+  }
+  await db.query(`INSERT INTO ${cronMarker} (paused_by, prior_auto_setting) VALUES ($1, $2)`, [commit, prior.auto]);
   let result;
   try {
-    await cron.waitForCronPause(db, wait);
+    await cron.pauseCronLaunches(db, wait);
     result = await apply();
   } catch (error) {
-    await resume().catch(() => {});
+    try {
+      await resumeRecordedCron(db, prior.auto, wait);
+    } catch (resumeError) {
+      // Kept beside the apply error, so neither the SQLSTATE nor the child output tail is lost.
+      error.cronResumeRefused = `pg_cron launches stay paused until the next migrate restores them (resume refused: ${errorReason(resumeError)})`;
+    }
     throw error;
   }
-  await resume();
+  try {
+    await resumeRecordedCron(db, prior.auto, wait);
+  } catch (error) {
+    throw new Error(`Migrations applied, but pg_cron launches stay paused until the next migrate restores them: ${errorReason(error)}`);
+  }
   return result;
 }
 
@@ -396,17 +450,20 @@ async function migrate(db, identity, options, env, signal) {
   if (screenOutcome === 'verify-receipt') await verifyExecutorReceipt(options.password, signal);
 
   signal.throwIfAborted();
-  // The lock remains live while child processes run. A failed or interrupted run
-  // leaves a durable marker for operator review before any further apply.
-  await db.query(`UPDATE ${cfg}.state SET in_progress = $1`, [commit]);
-  if (plan === 'bootstrap') await migrateUpstream(db, options.password, signal);
-  await verifyServiceSchemas(db);
-  await verifyServiceLogins(options);
-  if (plan !== 'same') {
-    await withCronPaused(db, () => run('supabase', ['migration', 'up', '--db-url', connection, '--workdir', '/app', '--yes'], {
+  const apply = async () => {
+    // The lock remains live while child processes run. A failed or interrupted run
+    // leaves a durable marker for operator review before any further apply.
+    await db.query(`UPDATE ${cfg}.state SET in_progress = $1`, [commit]);
+    if (plan === 'bootstrap') await migrateUpstream(db, options.password, signal);
+    await verifyServiceSchemas(db);
+    await verifyServiceLogins(options);
+    if (plan === 'same') return;
+    await run('supabase', ['migration', 'up', '--db-url', connection, '--workdir', '/app', '--yes'], {
       env: { PATH: process.env.PATH, HOME: '/tmp', PGPASSWORD: options.password, SUPABASE_TELEMETRY_DISABLED: 'true' },
-    }, signal));
-  }
+    }, signal);
+  };
+  if (plan === 'same') await apply();
+  else await withCronPaused(db, commit, apply);
 
   const applied = await history(db);
   requireThat(applied.length === expected.length && applied.every((version, i) => version === expected[i].version),
@@ -444,6 +501,7 @@ export async function main(args, env) {
     await verifyUpstream(db);
     const { locked } = await getOne(db, 'SELECT pg_try_advisory_lock($1) AS locked', [LOCK]);
     requireThat(locked, 'Another migration owns the database lock');
+    await recoverCronPause(db);
     if (args[0] === 'enroll') await enroll(db, identity, env);
     else await migrate(db, identity, options, env, guard.signal);
     guard.signal.throwIfAborted();
@@ -457,8 +515,8 @@ export async function main(args, env) {
 
 if (process.env.MASARX_RUN_MIGRATION_ENTRYPOINT === '1') {
   main(process.argv.slice(2), process.env).catch(error => {
-    console.error('DEV migration refused:', /^[0-9A-Z]{5}$/.test(error.code ?? '')
-      ? 'database SQLSTATE ' + error.code : error.message);
+    console.error('DEV migration refused:', errorReason(error));
+    if (error.cronResumeRefused) console.error('DEV migration refused:', error.cronResumeRefused);
     if (error.outputTail) console.error('Last child output (redacted):\n' + error.outputTail);
     process.exitCode = 1;
   });
