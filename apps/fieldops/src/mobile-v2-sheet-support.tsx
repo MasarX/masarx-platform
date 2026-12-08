@@ -17,7 +17,13 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { getStrings, resolveLocaleCode } from "./i18n";
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -35,6 +41,8 @@ import {
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 
 const Text = createFieldOpsText(NativeText);
+
+const TYPICAL_REPLY_MINUTES = 1;
 
 export type MobileV2SupportSeverity = "high" | "med" | "low";
 
@@ -85,6 +93,8 @@ export interface MobileV2SupportSheetProps {
   readonly quickReplies?: ReadonlyArray<string>;
   /** Called when the driver taps a quick-reply chip. Defaults to `onMessageChange` so the chip text appears in the composer. */
   readonly onQuickReply?: (text: string) => void;
+  /** Optional display locale (defaults to theme context locale or "en"). */
+  readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -96,9 +106,17 @@ export function MobileV2SupportSheet(
   props: MobileV2SupportSheetProps,
 ): React.ReactElement {
   const { theme, topics } = props;
-  // #1139: names follow the display locale from the theme context; outside
-  // a provider the English catalog applies.
-  const a11y = getStrings(resolveLocaleCode(useOptionalMobileV2Theme()?.locale)).actionAccessibility;
+  // #1139: names follow the display locale from props or the theme context;
+  // outside a provider the English catalog applies.
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const strings = getStrings(locale);
+  const a11y = strings.actionAccessibility;
+  const copy = strings.supportSheet;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const isRtl = writingDirection === "rtl";
+  const replyMinutesLabel = formatMobileV2Number(TYPICAL_REPLY_MINUTES, displayLocale);
   const mode: MobileV2SupportMode = props.mode ?? "topic-picker";
   const isChat = mode === "chat";
   const picked = topics.find((x) => x.id === props.selectedTopicId);
@@ -106,12 +124,16 @@ export function MobileV2SupportSheet(
     ? props.message.trim().length > 0
     : picked !== undefined && props.message.trim().length > 2;
   const title =
-    props.title ?? (isChat ? "Dispatch chat" : "Contact support");
+    props.title ?? (isChat ? copy.chatTitle : copy.topicTitle);
   const subtitle =
     props.subtitle
     ?? (isChat
-      ? "Online · usually replies in 1 min"
-      : "Dispatch + supervisor get notified · queued when offline");
+      ? formatFieldOpsTemplate(
+          copy.chatSubtitle,
+          { minutes: replyMinutesLabel },
+          displayLocale,
+        )
+      : copy.topicSubtitle);
 
   if (isChat) {
     const messages = props.chatMessages ?? [];
@@ -130,8 +152,9 @@ export function MobileV2SupportSheet(
         <TextInput
           value={props.message}
           onChangeText={props.onMessageChange}
-          placeholder="Type a message…"
+          placeholder={copy.chatInputPlaceholder}
           placeholderTextColor={theme.muted}
+          accessibilityLabel={copy.chatInputPlaceholder}
           style={{
             flex: 1,
             borderColor: theme.border,
@@ -143,6 +166,8 @@ export function MobileV2SupportSheet(
             fontSize: MOBILE_V2_TYPE_SIZES.body,
             paddingHorizontal: MOBILE_V2_SPACING["2xl"],
             paddingVertical: MOBILE_V2_SPACING.xl,
+            writingDirection,
+            textAlign: isRtl ? "right" : "left",
           }}
         />
         <Pressable
@@ -160,7 +185,7 @@ export function MobileV2SupportSheet(
           }}
         >
           <FxIcon
-            name="arrow-right"
+            name={isRtl ? "arrow-left" : "arrow-right"}
             size={18}
             color={ready ? theme.accentInk : theme.muted}
           />
@@ -198,6 +223,7 @@ export function MobileV2SupportSheet(
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     color: theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
                   {m.text}
@@ -208,6 +234,7 @@ export function MobileV2SupportSheet(
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
                     marginTop: 3,
+                    writingDirection,
                   }}
                 >
                   {m.timeLabel}
@@ -228,7 +255,11 @@ export function MobileV2SupportSheet(
                     }
                   }}
                   accessibilityRole="button"
-                  accessibilityLabel={`Quick reply ${r}`}
+                  accessibilityLabel={formatFieldOpsTemplate(
+                    copy.quickReplyA11y,
+                    { reply: r },
+                    displayLocale,
+                  )}
                 >
                   <FxChip theme={theme} tone="neutral">
                     {r}
@@ -280,7 +311,11 @@ export function MobileV2SupportSheet(
               key={tp.id}
               onPress={() => props.onSelectTopic(tp.id)}
               accessibilityRole="button"
-              accessibilityLabel={`Select ${tp.label} support topic`}
+              accessibilityLabel={formatFieldOpsTemplate(
+                copy.selectTopicA11y,
+                { topic: tp.label },
+                displayLocale,
+              )}
               accessibilityState={{ selected: on }}
               style={{
                 backgroundColor: theme.surface,
@@ -310,12 +345,13 @@ export function MobileV2SupportSheet(
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     color: theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
                   {tp.label}
                 </Text>
                 <FxChip theme={theme} tone={chipToneForSeverity(tp.severity)} dense>
-                  {tp.severity}
+                  {copy.severities[tp.severity]}
                 </FxChip>
               </FxCol>
               {on ? <FxIcon name="check" size={18} color={theme.accent} /> : null}
@@ -335,15 +371,17 @@ export function MobileV2SupportSheet(
                 letterSpacing: 0.4,
                 textTransform: "uppercase",
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
               }}
             >
-              Describe the issue
+              {copy.describeIssueHeading}
             </Text>
             <TextInput
               value={props.message}
               onChangeText={props.onMessageChange}
-              placeholder="Brief context · what / where / who"
+              placeholder={copy.describeIssuePlaceholder}
               placeholderTextColor={theme.muted}
+              accessibilityLabel={copy.describeIssueHeading}
               multiline
               numberOfLines={4}
               style={{
@@ -357,6 +395,8 @@ export function MobileV2SupportSheet(
                 padding: MOBILE_V2_SPACING["2xl"],
                 minHeight: 88,
                 textAlignVertical: "top",
+                writingDirection,
+                textAlign: isRtl ? "right" : "left",
               }}
             />
           </FxCol>
@@ -369,9 +409,14 @@ export function MobileV2SupportSheet(
                   color: theme.ink,
                   fontFamily: MOBILE_V2_FONT_SANS,
                   flex: 1,
+                  writingDirection,
                 }}
               >
-                Replies usually arrive within 1 min when online. Offline messages queue.
+                {formatFieldOpsTemplate(
+                  copy.onlineReplyHint,
+                  { minutes: replyMinutesLabel },
+                  displayLocale,
+                )}
               </Text>
             </FxRow>
           </FxCard>
@@ -386,9 +431,9 @@ export function MobileV2SupportSheet(
             full
             icon="phone"
             onPress={props.onCallSupport}
-            accessibilityLabel="Call support"
+            accessibilityLabel={copy.callA11y}
           >
-            Call
+            {copy.callCta}
           </FxButton>
         </View>
         <View style={{ flex: 2 }}>
@@ -400,9 +445,9 @@ export function MobileV2SupportSheet(
             icon="message"
             disabled={!ready}
             onPress={props.onSubmit}
-            accessibilityLabel="Submit support request"
+            accessibilityLabel={copy.submitA11y}
           >
-            {ready ? "Send to dispatch" : "Pick topic + message"}
+            {ready ? copy.sendToDispatchCta : copy.pickTopicAndMessageCta}
           </FxButton>
         </View>
       </FxRow>

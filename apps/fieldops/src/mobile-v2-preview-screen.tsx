@@ -7752,6 +7752,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           re-filters / re-sorts / re-groups. */}
       <MobileV2RescheduleSheet
         theme={ctx.theme}
+        locale={ctx.locale}
         visible={rescheduleSheetOpen}
         onClose={() => {
           setRescheduleSheetOpen(false);
