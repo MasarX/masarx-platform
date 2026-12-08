@@ -153,7 +153,7 @@ test.each(TODAY_LOCALES)("today shows every count and the distance in %s digits"
     `${d.pct}%`,
     t.pendingFailed.replace("{pending}", d.pending).replace("{failed}", d.failed),
     strings.stop.distanceKm.replace("{km}", d.km),
-    t.slaRiskOther.replace("{count}", d.sla),
+    t.slaRiskTwo.replace("{count}", d.sla),
     t.continueA11y.replace("{seq}", d.seq),
     t.continueStop.replace("{seq}", d.seq),
     t.parcels.replace("{count}", d.parcels),

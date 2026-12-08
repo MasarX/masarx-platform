@@ -313,6 +313,7 @@ import {
   formatMobileV2CodLedgerSubtitle,
   formatMobileV2CurrencyCompact,
   formatMobileV2Number,
+  formatMobileV2ParcelCount,
   isolateFieldOpsValue,
   resolveMobileV2CodHandover,
 } from "./mobile-v2-ops-helpers";
@@ -563,7 +564,7 @@ import {
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
-import { formatFieldOpsList, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsList, getStrings, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 
 export function formatMobileV2VehicleReadbackState(
   state: string,
@@ -4775,20 +4776,20 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                     ? (() => {
                         if (hubPickupRpc.data === undefined) return "";
                         const remaining = liveHubPickup.filter((q) => !hubPickupResolved.has(q.id)).length;
-                        return (remaining === 1 ? strings.header.customersWaitingOne : strings.header.customersWaitingOther).replace("{count}", () => headerNumber(remaining));
+                        return selectFieldOpsPluralForm(strings.header, "customersWaiting", ctx.locale, remaining).replace("{count}", () => headerNumber(remaining));
                       })()
                     : activeTabId === "mobile-hold"
                       ? (() => {
                           if (holdRpc.data === undefined) return "";
                           const remaining = liveHold.filter((h) => !holdResolved.has(h.id)).length;
-                          return (remaining === 1 ? strings.header.holdOne : strings.header.holdOther).replace("{count}", () => headerNumber(remaining));
+                          return selectFieldOpsPluralForm(strings.header, "hold", ctx.locale, remaining).replace("{count}", () => headerNumber(remaining));
                         })()
                       : activeTabId === "mobile-cash-drop"
                         ? liveCashDrop.safeLocation
                         : activeTabId === "mobile-cod-ledger"
                           ? liveCodLedgerSubtitle
                         : activeTabId === "mobile-settlements"
-                          ? (liveSettlements.summary.count === 1 ? strings.header.settlementsOne : strings.header.settlementsOther)
+                          ? selectFieldOpsPluralForm(strings.header, "settlements", ctx.locale, liveSettlements.summary.count)
                               .replace("{count}", () => headerNumber(liveSettlements.summary.count))
                               .replace("{amount}", () => formatMobileV2Amount(liveSettlements.summary.varianceAmount, ctx.locale))
                               .replace("{currency}", () => liveSettlements.summary.currency)
@@ -4814,7 +4815,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                 : activeTabId === "mobile-tasks"
                                   ? tasksSubtitle
                                   : activeTabId === "mobile-pre-shift"
-                                    ? (routeTotalStops === 1 ? strings.header.preShiftOne : strings.header.preShiftOther)
+                                    ? selectFieldOpsPluralForm(strings.header, "preShift", ctx.locale, routeTotalStops)
                                         .replace("{shift}", () => preShiftShiftId ?? strings.header.shiftNotStarted)
                                         .replace("{count}", () => headerNumber(routeTotalStops))
                                     : activeTabId === "mobile-cleaning"
@@ -4849,7 +4850,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                         // subtitle — degrade to a live-routes count descriptor.
                                         ? (liveLoaderToday.waveLabel.length > 0
                                             ? liveLoaderToday.waveLabel
-                                            : strings.header.loaderStagingSub.replace("{count}", () => headerNumber(liveLoaderToday.liveRoutes)))
+                                            : selectFieldOpsPluralForm(strings.header, "loaderStagingSub", ctx.locale, liveLoaderToday.liveRoutes).replace("{count}", () => headerNumber(liveLoaderToday.liveRoutes)))
                                         : activeTabId === "mobile-rider-today"
                                           // Join non-empty segments only: the rider resolver honestly
                                           // returns an empty `employeeId` until a rider-gig source
@@ -4972,7 +4973,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               const p = livePickups.find((x) => x.id === activePickupId);
               return p !== undefined ? (
                 <FxChip theme={ctx.theme} tone={p.priority === "high" ? "warning" : "info"} icon="package" dense>
-                  {strings.header.parcels.replace("{count}", () => headerNumber(p.expectedQty))}
+                  {formatMobileV2ParcelCount(p.expectedQty, ctx.locale)}
                 </FxChip>
               ) : null;
             })()
@@ -4985,7 +4986,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           ) : activeTabId === "mobile-returns" ? (
             returnsRpc.data === undefined ? null : (
             <FxChip theme={ctx.theme} tone="warning" icon="package" dense>
-              {strings.header.parcels.replace("{count}", () => headerNumber(liveReturns.failed.reduce((n, s) => n + s.parcels, 0) + liveReturns.returned.reduce((n, s) => n + s.parcels, 0)))}
+              {formatMobileV2ParcelCount(liveReturns.failed.reduce((n, s) => n + s.parcels, 0) + liveReturns.returned.reduce((n, s) => n + s.parcels, 0), ctx.locale)}
             </FxChip>
             )
           ) : activeTabId === "mobile-hub-pickup" ? (
@@ -5010,7 +5011,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             </FxChip>
           ) : activeTabId === "mobile-settlements" ? (
             <FxChip theme={ctx.theme} tone={liveSettlements.summary.varianceAmount === 0 ? "success" : "warning"} icon="cash" dense mono>
-              {strings.header.batches.replace("{count}", () => headerNumber(liveSettlements.summary.count))}
+              {selectFieldOpsPluralForm(strings.header, "batches", ctx.locale, liveSettlements.summary.count).replace("{count}", () => headerNumber(liveSettlements.summary.count))}
             </FxChip>
           ) : activeTabId === "mobile-trip-nav" ? (
             <FxChip theme={ctx.theme} tone="accent" icon="truck" dense>

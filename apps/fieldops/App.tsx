@@ -268,7 +268,7 @@ import {
 } from "./src/mobile-theme";
 import { ThemeProvider, useTheme, type ThemeContextValue } from "./src/mobile-theme-context";
 import { FieldOpsDrawerCloseButton } from "./src/mobile-drawer-close-button";
-import { EN_STRINGS, formatFieldOpsList, formatFieldOpsTemplate, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
+import { EN_STRINGS, formatFieldOpsList, formatFieldOpsTemplate, getFieldOpsStrings, selectFieldOpsPluralForm, type FieldOpsStrings } from "./src/i18n";
 import { isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
 import { mobileActionAccessibility, mobileSyncAccessibility } from "./src/mobile-action-accessibility";
 import { buildSignaturePdf } from "./src/mobile-signature-pdf";
@@ -4650,7 +4650,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
 
     if (composerArtifacts.length < composerMinArtifactCount) {
       return finish(
-        (composerMinArtifactCount === 1 ? strings.composer.minProofItemsOne : strings.composer.minProofItemsOther).replace("{count}", () => String(composerMinArtifactCount))
+        selectFieldOpsPluralForm(strings.composer, "minProofItems", selectedLocaleMode, composerMinArtifactCount).replace("{count}", () => String(composerMinArtifactCount))
       );
     }
 
@@ -5354,7 +5354,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   } : null;
   const currentStopBannerStrings = {
     ...strings.currentStopBanner,
-    eta_minutes: (count: number) => strings.currentStopBanner.eta_minutes.replace("{n}", String(count)),
+    eta_minutes: (count: number) => selectFieldOpsPluralForm(strings.breakSheet, "durationMin", selectedLocaleMode, count).replace("{minutes}", String(count)),
     sequence_prefix: (count: number) => strings.currentStopBanner.sequence_prefix.replace("{n}", String(count)),
   };
   const resourceHeaderTitle =

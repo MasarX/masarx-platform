@@ -13,7 +13,7 @@ import { Pressable, ScrollView, StyleSheet, Text as NativeText, View } from "rea
 import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "react-native-svg";
 
-import { EN_STRINGS, getStrings, resolveDirectionForLocale, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { EN_STRINGS, getStrings, resolveDirectionForLocale, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2Number, isolateFieldOpsValue } from "./mobile-v2-ops-helpers";
 import type { MobileV2PodFailReason } from "./mobile-v2-pod-policy";
 import type { MobileV2DamageSeverity } from "./mobile-v2-sheet-damage-hold";
@@ -656,7 +656,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
   const actionLoggedText =
     intentReadback === null
       ? ""
-      : (intentReadback.eventCount === 1 ? strings.stop.actionLoggedOne : strings.stop.actionLoggedOther)
+      : selectFieldOpsPluralForm(strings.stop, "actionLogged", localeCode, intentReadback.eventCount)
           // An unknown server status shows the review label, never the raw value.
           .replace("{status}", () => (Object.hasOwn(actionStatus, intentReadback.status) ? actionStatus[intentReadback.status] : strings.stop.actionStatus.readback_mismatch))
           .replace("{count}", () => formatMobileV2Number(intentReadback.eventCount, props.locale));
