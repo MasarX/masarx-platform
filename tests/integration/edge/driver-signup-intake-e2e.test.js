@@ -29,35 +29,39 @@ describe('driver signup intake rejections', () => {
     // Kong logs status and timing for tagged requests; CI keeps those rows when an integration file fails (#2148).
     const requestId = randomUUID();
     const startedAt = new Date().toISOString();
-    let response;
-    try {
-      response = await fetch(new URL('/functions/v1/driver-signup-intake', base), {
-        method: 'POST',
-        redirect: 'error',
-        // A diagnostic bound well under the Jest timeout, so a stalled request names its window.
-        signal: AbortSignal.timeout(15_000),
-        headers: {
-          'content-type': 'application/json',
-          'x-forwarded-for': '203.0.113.41',
-          'x-masarx-test-request-id': requestId,
-          ...(origin ? { origin } : {}),
-        },
-        body: JSON.stringify({
-          entry_key: entryKey,
-          email,
-          full_name: 'Synthetic driver',
-          organization_name: 'Synthetic carrier',
-          capabilities_requested: ['fragile'],
-        }),
-      });
-    } catch (error) {
-      if (error?.name !== 'TimeoutError') throw error;
-      throw new Error(`driver-signup-intake ${label} got no response within 15 s `
-        + `(started ${startedAt}, aborted ${new Date().toISOString()}, request ${requestId})`, { cause: error });
-    }
+    // A diagnostic bound well under the Jest timeout. One signal covers the headers and the body,
+    // so a stall in either phase names the phase and its window.
+    const signal = AbortSignal.timeout(15_000);
+    const bounded = async (phase, read) => {
+      try {
+        return await read();
+      } catch (error) {
+        if (error?.name !== 'TimeoutError') throw error;
+        throw new Error(`driver-signup-intake ${label} got no response ${phase} within 15 s `
+          + `(started ${startedAt}, aborted ${new Date().toISOString()}, request ${requestId})`, { cause: error });
+      }
+    };
+    const response = await bounded('headers', () => fetch(new URL('/functions/v1/driver-signup-intake', base), {
+      method: 'POST',
+      redirect: 'error',
+      signal,
+      headers: {
+        'content-type': 'application/json',
+        'x-forwarded-for': '203.0.113.41',
+        'x-masarx-test-request-id': requestId,
+        ...(origin ? { origin } : {}),
+      },
+      body: JSON.stringify({
+        entry_key: entryKey,
+        email,
+        full_name: 'Synthetic driver',
+        organization_name: 'Synthetic carrier',
+        capabilities_requested: ['fragile'],
+      }),
+    }));
 
     expect(response.status).toBe(status);
-    await expect(response.json()).resolves.toMatchObject({ ok: false, error: { code } });
+    await expect(bounded('body', () => response.json())).resolves.toMatchObject({ ok: false, error: { code } });
     const { rows } = await db.query(
       'SELECT id FROM public.marketplace_participant_requests WHERE lower(email) = $1', [email],
     );

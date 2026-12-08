@@ -908,4 +908,6 @@ test('child output tails drop network addresses', () => {
   const ipv6 = ['fd00', '', '7'].join(':');
   expect(redactAddresses(`dial ${ipv4}:5432 and [${ipv6}]:5432 at 01:17:01.1Z, supabase 2.67.1, std::io`))
     .toBe('dial [REDACTED_ADDRESS] and [[REDACTED_ADDRESS]]:5432 at 01:17:01.1Z, supabase 2.67.1, std::io');
+  // A sentence-final address is still an address; a five-part version is not.
+  expect(redactAddresses(`retrying ${ipv4}. Version 1.2.3.4.5`)).toBe('retrying [REDACTED_ADDRESS]. Version 1.2.3.4.5');
 });
