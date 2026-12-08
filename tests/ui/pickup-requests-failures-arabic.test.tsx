@@ -132,7 +132,7 @@ describe.each(locales)('$name pickup pages', ({ locale, catalog, messages }: Loc
     for (const path of ['eyebrow', 'title', 'description', 'ledger.title', 'ledger.noTimestamp', 'ledger.organization']) {
       expect(screen.getAllByText(text(fail, path)).length).toBeGreaterThan(0);
     }
-    expect(screen.getByText(locale === 'ar' ? '1 صف في هذه الصفحة.' : '1 row on this page.')).toBeInTheDocument();
+    expect(screen.getByText(locale === 'ar' ? 'صف واحد في هذه الصفحة.' : '1 row on this page.')).toBeInTheDocument();
     expect(screen.getByText(locale === 'ar' ? 'مهمتا متابعة' : '2 follow-up tasks')).toBeInTheDocument();
     if (locale === 'ar') expectNoEnglish(view.container);
     view.unmount();
