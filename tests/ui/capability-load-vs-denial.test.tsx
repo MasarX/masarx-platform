@@ -21,17 +21,6 @@ import { WorkflowRunPage } from "../../packages/ui/src/workflow-run-page";
 import { WorkflowTemplateCreatePage } from "../../packages/ui/src/workflow-template-create-page";
 import { WorkflowTemplateStudioPage } from "../../packages/ui/src/workflow-template-studio-page";
 import OnboardingReadinessRouteError from "../../apps/portal/app/onboarding/readiness/error";
-import SettingsReadinessRouteError from "../../apps/portal/app/settings/readiness/error";
-import ConsoleOnboardingReadinessRouteError from "../../apps/console/app/onboarding/readiness/error";
-import ConsoleOrganizationsReadinessRouteError from "../../apps/console/app/organizations/readiness/error";
-import ConsoleOperateShipmentsRouteError from "../../apps/console/app/operate/shipments/error";
-import ConsoleMarketplaceRouteError from "../../apps/console/app/automation/marketplace/error";
-import ConsoleMarketplaceRequestsRouteError from "../../apps/console/app/marketplace/requests/error";
-import ConsoleResourcesRouteError from "../../apps/console/app/resources/error";
-import PortalWorkflowRunRouteError from "../../apps/portal/app/workflows/runs/[run_id]/error";
-import PortalWorkflowTemplateRouteError from "../../apps/portal/app/workflows/templates/[template_id]/error";
-import ConsoleWorkflowRunRouteError from "../../apps/console/app/workflows/runs/[run_id]/error";
-import ConsoleWorkflowTemplateRouteError from "../../apps/console/app/workflows/templates/[template_id]/error";
 import { renderWithIntl } from "./test-utils";
 
 // #2158: a failed ui_me read is a load failure (error state with a retry that re-reads ui_me),
@@ -384,14 +373,14 @@ describe("route-boundary gates", () => {
     ["ar", "أعد المحاولة"],
   ])("route error retry (%s)", (locale, tryAgain) => {
     it.each([
-      ["Portal onboarding readiness", OnboardingReadinessRouteError], ["Portal settings readiness", SettingsReadinessRouteError],
-      ["Console onboarding readiness", ConsoleOnboardingReadinessRouteError],
-      ["Console organizations readiness", ConsoleOrganizationsReadinessRouteError],
-      ["Console operate shipments", ConsoleOperateShipmentsRouteError], ["Console automation marketplace", ConsoleMarketplaceRouteError],
-      ["Console marketplace requests", ConsoleMarketplaceRequestsRouteError], ["Console resources (users)", ConsoleResourcesRouteError],
-      ["Portal workflow run", PortalWorkflowRunRouteError], ["Portal workflow template", PortalWorkflowTemplateRouteError],
-      ["Console workflow run", ConsoleWorkflowRunRouteError], ["Console workflow template", ConsoleWorkflowTemplateRouteError],
-    ])("%s route error retry resets and refreshes, so the page reads me() again", (_name, RouteError) => {
+      ["Portal onboarding readiness", "portal/app/onboarding/readiness"], ["Portal settings readiness", "portal/app/settings/readiness"],
+      ["Console onboarding readiness", "console/app/onboarding/readiness"], ["Console organizations readiness", "console/app/organizations/readiness"],
+      ["Console operate shipments", "console/app/operate/shipments"], ["Console automation marketplace", "console/app/automation/marketplace"],
+      ["Console marketplace requests", "console/app/marketplace/requests"], ["Console resources (users)", "console/app/resources"],
+      ["Portal workflow run", "portal/app/workflows/runs/[run_id]"], ["Portal workflow template", "portal/app/workflows/templates/[template_id]"],
+      ["Console workflow run", "console/app/workflows/runs/[run_id]"], ["Console workflow template", "console/app/workflows/templates/[template_id]"],
+    ])("%s route error retry resets and refreshes, so the page reads me() again", (_name, route) => {
+      const RouteError = require(`../../apps/${route}/error`).default as typeof OnboardingReadinessRouteError;
       process.env.NEXT_PUBLIC_LOCALE = locale;
       const reset = jest.fn();
       render(<RouteError error={loadFailure()} reset={reset} />);
@@ -454,13 +443,18 @@ describe("route-boundary gates", () => {
     return view;
   };
   type Denial = "refusal" | "loaded";
-  // The form or action that renders the denial receives capabilities without `capability`; its own
-  // tests pin the denied notice for that input (for example shipment-manual-create-catalog.test.tsx).
-  const expectHandsOverWithout = (view: View, key: string, capability: string) => {
-    const handed = view.props.filter((props) => key in props);
-    expect(handed.length).toBeGreaterThan(0);
-    for (const props of handed) expect(props.capabilities ?? []).not.toContain(capability);
-  };
+  // Renders the form the gate hands its capabilities to, in EN and AR. A refusal hands it `null` and a
+  // loaded read hands it `[]`; both must show the form's own denial, so a form reading `null` as allowed fails.
+  const expectFormDenied = (literal: { en: string; ar: string }, disabledTestIds: string[] = []) =>
+    (_view: View, _denial: Denial, element: unknown) => {
+      for (const [locale, messages] of [["en", enMessages], ["ar", arMessages]] as const) {
+        process.env.NEXT_PUBLIC_LOCALE = locale;
+        const { unmount } = renderWithIntl(element as ReactElement, { locale, messages });
+        expect(screen.getAllByText(literal[locale]).length).toBeGreaterThan(0);
+        for (const testId of disabledTestIds) expect(screen.getByTestId(testId)).toBeDisabled();
+        unmount();
+      }
+    };
   const expectNoHeaderAction = (view: View, testId: string) => {
     expect(view.props.find((props) => "headerActions" in props)?.headerActions).toBeNull();
     expect(view.testIds).not.toContain(testId);
@@ -473,7 +467,7 @@ describe("route-boundary gates", () => {
   };
   const registry = (...resources: object[]): Reads => ({ readRegistry: async () => ({ resources }) });
   const shipments = { key: "shipments", capability_read: "shipments.read", capability_write: "shipments.write" };
-  const gates: Array<[string, () => Promise<unknown>, Reads, (view: View, denial: Denial) => void]> = [
+  const gates: Array<[string, () => Promise<unknown>, Reads, (view: View, denial: Denial, element: unknown) => void]> = [
     ["workflow bindings", () => WorkflowBindingsPage({ ...readinessProps, baseHref: "/portal/workflows/bindings", testIdPrefix: "wb" }), {}, (view) => {
       expect(view.text).toContain("This surface requires the `workflow_runs.read` capability.");
       expect(view.text).toContain("read missing");
@@ -508,18 +502,18 @@ describe("route-boundary gates", () => {
     ["warehouse transfers", () => WarehouseTransferResourcePage({ appKey: "portal", appBasePath: "/portal", searchParams: {}, testIdPrefix: "wt" }),
       registry({ key: "warehouse_transfers", capability_write: "warehouse_transfers.write" }), (view) => expectNoHeaderAction(view, "wt-create-action")],
     ["warehouse transfer manifest create", () => WarehouseTransferManifestCreatePage({ appBasePath: "/portal", returnTo: "/portal", testIdPrefix: "wtc" }),
-      registry({ key: "warehouse_transfers", capability_write: "warehouse_transfers.write" }), (view) => expectHandsOverWithout(view, "capabilityWrite", "warehouse_transfers.write")],
+      registry({ key: "warehouse_transfers", capability_write: "warehouse_transfers.write" }), expectFormDenied({ en: "You do not have permission to create warehouse transfers from this surface.", ar: "ليست لديك صلاحية إنشاء عمليات نقل المستودعات من هذه الواجهة." })],
     ["manual shipment create", () => ShipmentManualCreatePage({ appBasePath: "/portal", returnTo: "/portal", testIdPrefix: "smc" }),
-      registry(shipments), (view) => expectHandsOverWithout(view, "capabilityWrite", "shipments.write")],
+      registry(shipments), expectFormDenied({ en: "You do not have permission to create shipments from this surface.", ar: "ليس لديك صلاحية لإنشاء شحنات من هذا السطح." })],
     ["shipment workspace actions", () => ShipmentResourcePage({ appKey: "console", appBasePath: "/console", searchParams: {}, testIdPrefix: "srp" }),
       registry(shipments), (view) => expectNoHeaderAction(view, "srp-create-action")],
     ["shipment operator handoff", () => ShipmentResourcePage({ appKey: "console", appBasePath: "/console", searchParams: {}, testIdPrefix: "srh", operatorHandoffDestination: true }),
       registry(shipments), (view) => expect(view.testIds).toEqual(["srh-blocked", "srh-handoff-unavailable"])],
-    ["workflow run actions", () => WorkflowRunPage({ runId: "run-1", appBasePath: "/portal", t: translate as never }), {
+    ["workflow run actions", () => WorkflowRunPage({ runId: "run-1", appBasePath: "/portal", t: translate as never, testIdPrefix: "wr" }), {
       getResource: async () => ({ id: "run-1", workflow_template_id: "template-1", payload: { source: "replay" } }),
-    }, (view) => expectHandsOverWithout(view, "capabilities", "workflow_runs.write")],
+    }, expectFormDenied({ en: "Change status", ar: "تغيير الحالة" }, ["wr-replay-test-run", "wr-replay-status"])],
     ["workflow template create", () => WorkflowTemplateCreatePage({ appBasePath: "/portal", testIdPrefix: "wtpl" }),
-      registry({ key: "workflow_templates", capability_write: "workflow_templates.write" }), (view) => expectHandsOverWithout(view, "capabilityWrite", "workflow_templates.write")],
+      registry({ key: "workflow_templates", capability_write: "workflow_templates.write" }), expectFormDenied({ en: "You do not have permission to create workflows in this scope.", ar: "ليس لديك صلاحية لإنشاء سير عمل في هذا النطاق." }, ["wtpl-name", "wtpl-clone", "wtpl-submit"])],
     ["workflow template studio", () => WorkflowTemplateStudioPage({ templateId: "template-1", appBasePath: "/portal", testIdPrefix: "wts" }), {}, (view) => {
       expect(view.props.some((props) => props.webhookTriggersDeniedReason === "webhooks.read") ||
         view.text.includes("Webhook triggers unavailable. Requires webhooks.read capability.")).toBe(true);
@@ -539,7 +533,8 @@ describe("route-boundary gates", () => {
     const me = jest.fn().mockRejectedValueOnce(loadFailure()).mockResolvedValue(loadedMe);
     mockServerClient(gateClient(me, reads));
     await expect(renderPage()).rejects.toEqual(loadFailure());
-    expectDenied(inspect(await renderPage()), "loaded");
+    const element = await renderPage();
+    expectDenied(inspect(element), "loaded", element);
     expect(me).toHaveBeenCalledTimes(2);
   });
 
@@ -547,7 +542,8 @@ describe("route-boundary gates", () => {
     process.env.NEXT_PUBLIC_LOCALE = "en";
     const me = jest.fn().mockRejectedValue(refusal());
     mockServerClient(gateClient(me, reads));
-    expectDenied(inspect(await renderPage()), "refusal");
+    const element = await renderPage();
+    expectDenied(inspect(element), "refusal", element);
     expect(me).toHaveBeenCalledTimes(1);
   });
 });
