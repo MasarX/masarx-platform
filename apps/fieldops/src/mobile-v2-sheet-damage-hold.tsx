@@ -19,6 +19,7 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
 import {
@@ -290,7 +291,8 @@ export function MobileV2DamageHoldSheet(
                 accessibilityRole="button"
                 accessibilityLabel={copy.scanParcelBarcode}
                 style={{
-                  width: 44,
+                  width: MIN_TOUCH_TARGET_PX,
+                  minHeight: MIN_TOUCH_TARGET_PX,
                   alignItems: "center",
                   justifyContent: "center",
                   borderColor: theme.border,
