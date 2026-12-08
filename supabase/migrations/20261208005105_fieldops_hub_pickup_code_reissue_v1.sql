@@ -233,7 +233,7 @@ WITH patched AS (
   WHERE s.category = 'ui_read_registry' AND jsonb_typeof(sv.value->'resources') = 'array'
 )
 SELECT public.upsert_settings_value_v1('ui_read_registry', scope_type, scope_id, next_value,
-  'migration:20261205184250_fieldops_hub_pickup_code_reissue_v1.sql', schema_version,
+  'migration:20261208005105_fieldops_hub_pickup_code_reissue_v1.sql', schema_version,
   'Expose the hub pickup intake outcome in the branch queue')
 FROM patched WHERE next_value IS DISTINCT FROM value;
 
