@@ -58,6 +58,14 @@ function outputTail(value, secrets, lines = 80, bytes = 16384) {
   while ((tail[start] & 0xc0) === 0x80) start++;
   return tail.toString('utf8', start);
 }
+// Network addresses in child output (container or host IPs, with an optional port) are not published.
+const octet = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
+const ipv4 = new RegExp(String.raw`(?<![\w.])${octet}(?:\.${octet}){3}(?::\d{1,5})?(?![\w.])`, 'g');
+const hextet = '[0-9a-f]{1,4}';
+const ipv6 = new RegExp(String.raw`(?<![\w:.])(?:(?:${hextet}:){7}${hextet}|(?:${hextet}:){1,6}(?::${hextet}){1,6}|(?:${hextet}:){1,7}:|::(?:${hextet}(?::${hextet}){0,6})?)(?:%\w+)?(?![\w:])`, 'gi');
+function redactAddresses(value) {
+  return String(value ?? '').replace(ipv4, '[REDACTED_ADDRESS]').replace(ipv6, '[REDACTED_ADDRESS]');
+}
 function failureDetails(result, secrets) {
   return { exitCode: result.status ?? null, signal: result.signal ?? null,
     timeout: result.error?.code === 'ETIMEDOUT', errorCode: result.error?.code || null,
@@ -90,4 +98,4 @@ function failureClass(error) {
   if (error?.name === 'TypeError' && ['fetch failed', 'terminated'].includes(error.message)) return 'network request failed';
   return 'operation error';
 }
-module.exports = { sanitize, environmentSecrets, outputTail, failureDetails, ClassifiedFailure, failureClass };
+module.exports = { sanitize, environmentSecrets, outputTail, redactAddresses, failureDetails, ClassifiedFailure, failureClass };

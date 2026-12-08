@@ -13,8 +13,18 @@ import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } 
 import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle } from "react-native-svg";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+  type FieldOpsStrings,
+} from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
-import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
+import { formatMobileV2Bay, formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { FxButton, FxCard, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -30,7 +40,7 @@ export interface MobileV2BayDetailInduction {
   readonly id: string;
   readonly parcel: string;
   readonly dest: string;
-  /** Milliseconds since induction. Displayed as `${seconds}s`. */
+  /** Milliseconds since induction. Displayed as localized seconds. */
   readonly ageMs: number;
 }
 
@@ -44,6 +54,7 @@ export interface MobileV2BayDetailScreenProps {
   readonly count: number;
   readonly capacity: number;
   readonly recent: ReadonlyArray<MobileV2BayDetailInduction>;
+  readonly locale?: string;
   readonly onContinue?: () => void;
   readonly onSealBay?: () => void;
   readonly style?: StyleProp<ViewStyle>;
@@ -58,10 +69,40 @@ const SECTION_HEAD_STYLE = {
   paddingHorizontal: MOBILE_V2_SPACING.sm,
 };
 
+function formatSlotsRemaining(
+  count: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["bayDetailScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? copy.slotsRemainingZero
+      : category === "one"
+        ? copy.slotsRemainingOne
+        : category === "two"
+          ? copy.slotsRemainingTwo
+          : category === "few"
+            ? copy.slotsRemainingFew
+            : category === "many"
+              ? copy.slotsRemainingMany
+              : copy.slotsRemainingOther;
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
+}
+
 export function MobileV2BayDetailScreen(
   props: MobileV2BayDetailScreenProps,
 ): React.ReactElement {
   const { theme } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).bayDetailScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
   const pct =
     props.capacity > 0
       ? Math.max(0, Math.min(100, Math.round((props.count / props.capacity) * 100)))
@@ -71,14 +112,7 @@ export function MobileV2BayDetailScreen(
   const circumference = 2 * Math.PI * 42;
   const dashLen = (pct / 100) * circumference;
 
-  const headerSub =
-    props.routeId !== null
-      ? props.routeId
-      : props.transfer
-      ? "Inter-hub transfer"
-      : "Exception · review";
-  const tone = props.exception ? "danger" : pct >= 90 ? "warning" : "success";
-  const continueLabel = props.transfer ? "View trip" : "Continue induction";
+  const continueLabel = props.transfer ? copy.viewTrip : copy.continueInduction;
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -118,9 +152,10 @@ export function MobileV2BayDetailScreen(
                   textTransform: "uppercase",
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                Inducted into bay
+                {copy.inductedIntoBay}
               </Text>
               {/* Single LTR-pinned fraction run so Arabic RTL keeps
                   count/capacity order instead of mirroring a split flex row (#1960). */}
@@ -134,14 +169,14 @@ export function MobileV2BayDetailScreen(
                   alignSelf: "flex-start",
                 }}
               >
-                {props.count}
+                {formatMobileV2Number(props.count, displayLocale)}
                 <Text
                   style={{
                     color: theme.onChrome,
                     opacity: 0.45,
                   }}
                 >
-                  /{props.capacity}
+                  /{formatMobileV2Number(props.capacity, displayLocale)}
                 </Text>
               </FxLtrText>
               <Text
@@ -150,9 +185,10 @@ export function MobileV2BayDetailScreen(
                   color: theme.onChrome,
                   opacity: 0.7,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
-                {remaining} slots remaining
+                {formatSlotsRemaining(remaining, displayLocale, copy)}
               </Text>
             </FxCol>
 
@@ -190,7 +226,7 @@ export function MobileV2BayDetailScreen(
                   transform="rotate(-90 45 45)"
                 />
               </Svg>
-              <Text
+              <FxLtrText
                 style={{
                   fontSize: 18,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -198,8 +234,8 @@ export function MobileV2BayDetailScreen(
                   color: theme.onChrome,
                 }}
               >
-                {pct}%
-              </Text>
+                {formatMobileV2Number(pct, displayLocale)}%
+              </FxLtrText>
             </View>
           </FxRow>
         </View>
@@ -222,9 +258,13 @@ export function MobileV2BayDetailScreen(
             icon="check"
             onPress={props.onSealBay}
             style={{ flexGrow: 1, flexBasis: 0 }}
-            accessibilityLabel={`Seal bay ${props.bayId}`}
+            accessibilityLabel={formatFieldOpsTemplate(
+              copy.sealBayA11y,
+              { bay: formatMobileV2Bay(props.bayId, displayLocale) },
+              displayLocale,
+            )}
           >
-            Seal bay
+            {copy.sealBay}
           </FxButton>
         </FxRow>
 
@@ -232,8 +272,12 @@ export function MobileV2BayDetailScreen(
             margin:'18px 4px 8px'; the 18px top + 8px bottom are applied
             as the column marginTop and the head→card gap. */}
         <FxCol gap={MOBILE_V2_SPACING.lg} style={{ marginTop: MOBILE_V2_SPACING["5xl"] }}>
-          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>
-            {`Recent inductions in this bay · ${props.recent.length}`}
+          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection }]}>
+            {formatFieldOpsTemplate(
+              copy.recentInductionsHeading,
+              { count: formatMobileV2Number(props.recent.length, displayLocale) },
+              displayLocale,
+            )}
           </Text>
           <FxCard theme={theme} padding={0}>
             {props.recent.length === 0 ? (
@@ -244,9 +288,10 @@ export function MobileV2BayDetailScreen(
                     fontSize: 12,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
-                  No parcels inducted to this bay yet.
+                  {copy.emptyRecent}
                 </Text>
               </View>
             ) : (
@@ -274,22 +319,24 @@ export function MobileV2BayDetailScreen(
                       <FxIcon name="package" size={14} color={theme.muted} />
                     </View>
                     <FxCol gap={1} style={{ flex: 1, minWidth: 0 }}>
-                      <Text
+                      <FxLtrText
                         style={{
                           fontSize: 12.5,
                           fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                           fontFamily: MOBILE_V2_FONT_MONO,
                           color: theme.ink,
+                          alignSelf: "flex-start",
                         }}
                         numberOfLines={1}
                       >
                         {r.parcel}
-                      </Text>
+                      </FxLtrText>
                       <Text
                         style={{
                           fontSize: 11,
                           color: theme.muted,
                           fontFamily: MOBILE_V2_FONT_SANS,
+                          writingDirection,
                         }}
                         numberOfLines={1}
                       >
@@ -301,9 +348,19 @@ export function MobileV2BayDetailScreen(
                         fontSize: 10.5,
                         color: theme.muted,
                         fontFamily: MOBILE_V2_FONT_MONO,
+                        writingDirection,
                       }}
                     >
-                      {Math.max(0, Math.round(r.ageMs / 1000))}s
+                      {formatFieldOpsTemplate(
+                        copy.ageSeconds,
+                        {
+                          seconds: formatMobileV2Number(
+                            Math.max(0, Math.round(r.ageMs / 1000)),
+                            displayLocale,
+                          ),
+                        },
+                        displayLocale,
+                      )}
                     </Text>
                   </FxRow>
                 </View>
