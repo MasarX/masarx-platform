@@ -319,7 +319,8 @@ describe("MobileV2ManifestDetailScreen localization (#302)", () => {
 
     const completeTexts = collectLeafTexts();
     expect(completeTexts).toContain(AR_STRINGS.manifestDetailScreen.complete);
-    expect(completeTexts).toContain(
+    // #2143: the Latin waybill id renders in its own monospace run, so match the line's full text.
+    expect(Array.from(document.body.querySelectorAll("*"), (el) => el.textContent)).toContain(
       AR_STRINGS.manifestDetailScreen.waybillSealedAtHub.replace(
         "{waybillId}",
         isolateFieldOpsValue("WB-RYD-7740", "ar-SA"),

@@ -6,9 +6,10 @@
 // - Monospace (#2143): the monospace stack has no Arabic glyphs, and its
 //   fallback spaces joined letters apart, so a monospace run whose own text
 //   contains an Arabic word (two or more joined letters) renders in the text
-//   font. Only its Latin id and code words (a Latin letter or a Latin digit)
-//   keep the monospace font, in nested runs; bidi isolates stay in the outer
-//   run around them. Single unjoined letters, such as the currency symbol
+//   font. Only its Latin id and code words (words with a Latin letter, such as
+//   "RTO-5521") keep the monospace font, in nested runs; bidi isolates stay in
+//   the outer run around them. Numbers in the sentence follow the text font in
+//   both digit systems. Single unjoined letters, such as the currency symbol
 //   "د.إ", keep the run's font.
 
 // This module loads no "react-native" at run time: each caller passes the Text
@@ -23,8 +24,8 @@ import { MOBILE_V2_FONT_MONO, MOBILE_V2_FONT_SANS } from "./mobile-v2-themes";
 const ARABIC_LETTER = /[ؠ-ٟٮ-ۓە-ۯۺ-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-ﻼ]/;
 // An Arabic word: two Arabic letters in a row, which join.
 const ARABIC_WORD = new RegExp(`${ARABIC_LETTER.source}{2}`);
-// A word that keeps the monospace font: it holds a Latin letter or a Latin digit.
-const LATIN_CODE = /[A-Za-z0-9]/;
+// A word that keeps the monospace font: it holds a Latin letter.
+const LATIN_CODE = /[A-Za-z]/;
 // Word separators: whitespace, the Arabic letter mark, LRM/RLM and the bidi isolates.
 const WORD_SEPARATOR = /([\s\u061c\u200e\u200f\u2066-\u2069]+)/;
 const NO_LETTER_SPACING = { letterSpacing: 0 } as const;
@@ -87,9 +88,9 @@ export function resolveFieldOpsInputStyle(
 
 /**
  * The children of a monospace run that holds an Arabic word: Arabic words,
- * separators and punctuation stay in the run (now in the text font); each Latin
- * id or code word, number child and nested element moves into a nested run that
- * keeps the monospace font.
+ * numbers, separators and punctuation stay in the run (now in the text font);
+ * each Latin id or code word and nested element moves into a nested run that
+ * keeps the monospace font. A number child stays its own text node.
  */
 export function splitFieldOpsMonoChildren(
   children: React.ReactNode,
@@ -104,7 +105,7 @@ export function splitFieldOpsMonoChildren(
   React.Children.toArray(children).forEach((child, index) => {
     if (typeof child !== "string") {
       flush();
-      out.push(renderMono(typeof child === "number" ? String(child) : child, `m${index}`));
+      out.push(typeof child === "number" ? String(child) : renderMono(child, `m${index}`));
       return;
     }
     child.split(WORD_SEPARATOR).forEach((part, partIndex) => {

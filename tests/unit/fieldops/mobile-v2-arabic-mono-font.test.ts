@@ -116,7 +116,7 @@ describe("FieldOps Arabic words never render in the monospace font (#2143)", () 
     expect(resolveFieldOpsInputStyle(mono, "", "DRV-…")).toBe(mono);
   });
 
-  test("a mixed line keeps only its Latin id and code words, numbers and nested runs monospace", () => {
+  test("a mixed line keeps only its Latin id and code words and nested runs monospace", () => {
     const children = ["تم حفظ القرار \u2068a5b83efa\u2069 · الآن ", 3, React.createElement("b", { key: "x" }, "Z")];
     const out = splitFieldOpsMonoChildren(children, (content, key) => React.createElement("code", { key }, content));
     const shape = out.map((child) => {
@@ -124,9 +124,12 @@ describe("FieldOps Arabic words never render in the monospace font (#2143)", () 
       const content = (child as React.ReactElement<{ readonly children: React.ReactNode }>).props.children;
       return React.isValidElement(content) ? "<code><b/></code>" : `<code>${String(content)}</code>`;
     });
-    expect(shape).toEqual(["تم حفظ القرار \u2068", "<code>a5b83efa</code>", "\u2069 · الآن ", "<code>3</code>", "<code><b/></code>"]);
-    // Arabic-Indic digits and punctuation stay with the Arabic words in the text font.
-    expect(splitFieldOpsMonoChildren("\u2068٢ طردان\u2069 · RTO-5521", (content, key) => React.createElement("code", { key }, content)).length).toBe(2);
+    // A number child stays its own text node, in the text font.
+    expect(shape).toEqual(["تم حفظ القرار \u2068", "<code>a5b83efa</code>", "\u2069 · الآن ", "3", "<code><b/></code>"]);
+    // Numbers in either digit system and punctuation stay with the Arabic words in the text font.
+    const code = (content: React.ReactNode, key: string) => React.createElement("code", { key }, content);
+    expect(splitFieldOpsMonoChildren("\u2068٢ طردان\u2069 · RTO-5521", code).length).toBe(2);
+    expect(splitFieldOpsMonoChildren("\u20682 طردان\u2069 · 7740", code)).toEqual(["\u20682 طردان\u2069 · 7740"]);
   });
 
   test.each(["ar-SA", "ar-AE"])("the %s cash drop decision line shows its Arabic words in the text font and the decision id in monospace", (locale) => {
@@ -194,8 +197,6 @@ describe("FieldOps Arabic words never render in the monospace font (#2143)", () 
   const root = path.resolve(__dirname, "../../../apps/fieldops/src");
   const files = (fs.readdirSync(root, { recursive: true }) as string[]).filter((f) => f.endsWith(".tsx"));
   const monoFiles = files.filter((file) => fs.readFileSync(path.join(root, file), "utf8").includes("MOBILE_V2_FONT_MONO"));
-  // #2127 moves these files to the FieldOps Text and input rule; remove each entry when it lands.
-  const PENDING_2127 = new Set(["mobile-v2-bay-board-screen.tsx", "mobile-v2-hub-pickup-screen.tsx"]);
 
   test("every FieldOps file that uses the monospace font renders the FieldOps Text", () => {
     const offenders = monoFiles.filter((file) => {
@@ -206,7 +207,7 @@ describe("FieldOps Arabic words never render in the monospace font (#2143)", () 
       return bareText || unwrapped;
     });
     expect(monoFiles.length).toBeGreaterThan(40);
-    expect(offenders.filter((file) => !PENDING_2127.has(file))).toEqual([]);
+    expect(offenders).toEqual([]);
   });
 
   test("every monospace FieldOps text input resolves its style through the shared input rule", () => {
@@ -215,7 +216,7 @@ describe("FieldOps Arabic words never render in the monospace font (#2143)", () 
     expect(AR_STRINGS.login.employeeIdPlaceholder).not.toMatch(ARABIC_WORD);
     const offenders: string[] = [];
     for (const file of monoFiles) {
-      if (PENDING_2127.has(file) || LATIN_ONLY_INPUTS.has(file)) continue;
+      if (LATIN_ONLY_INPUTS.has(file)) continue;
       const source = fs.readFileSync(path.join(root, file), "utf8");
       // A JSX element opens with an attribute (`<TextInput value=...`); a type argument (`useRef<TextInput>`) does not.
       for (const tag of source.match(/<TextInput\s+[A-Za-z]+=[\s\S]*?\/>/g) ?? []) {
