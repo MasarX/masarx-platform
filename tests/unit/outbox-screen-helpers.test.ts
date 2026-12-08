@@ -3,6 +3,7 @@
 import * as fs from "fs";
 import * as path from "path";
 
+import { AR_STRINGS, EN_STRINGS } from "../../apps/fieldops/src/i18n";
 import {
   OUTBOX_EMPTY_STATE_DESCRIPTION,
   OUTBOX_EMPTY_STATE_TITLE,
@@ -75,13 +76,15 @@ describe("hasDeadEntries — Clear-dead button gating", () => {
     ).toBe(false);
   });
 
-  test("OutboxScreen.tsx renders Clear-dead conditionally on showClearDead", () => {
+  test("OutboxScreen.tsx renders localized Clear-dead conditionally on showClearDead", () => {
     const screenSrc = fs.readFileSync(
       path.resolve(__dirname, "../../apps/fieldops/src/screens/OutboxScreen.tsx"),
       "utf8"
     );
     expect(screenSrc).toContain("hasDeadEntries(entries)");
-    // Conditional render guard around the Clear-dead Pressable.
-    expect(screenSrc).toMatch(/\{showClearDead\s*\?[\s\S]*Clear dead[\s\S]*:\s*null\}/);
+    // Conditional render guard around the localized Clear-dead Pressable.
+    expect(screenSrc).toMatch(/\{showClearDead\s*\?[\s\S]*copy\.clearDead[\s\S]*:\s*null\}/);
+    expect(EN_STRINGS.outbox.clearDead).toBe("Clear dead");
+    expect(AR_STRINGS.outbox.clearDead).toMatch(/\p{Script=Arabic}/u);
   });
 });

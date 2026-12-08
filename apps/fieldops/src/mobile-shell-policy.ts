@@ -4,6 +4,7 @@ import {
   OPEN_MAP_DEFAULT_TILE_URL_TEMPLATE,
   OPEN_MAP_SAME_ORIGIN_HOST,
 } from "@masarx/config";
+import { getFieldOpsStrings, resolveLocaleCode } from "./i18n";
 import { normalizeMobileOpenMapPolicy, type MobileOpenMapPolicy } from "./mobile-open-map-policy";
 export type MobileVisibilityMode = "assigned_only" | "branch" | "zone" | "organization";
 export type MobileRouteViewMode = "list" | "orders_map";
@@ -202,11 +203,17 @@ export const DEFAULT_MOBILE_COMMUNICATION_POLICY: MobileCommunicationPolicy = {
   supportContacts: [],
 };
 
-export const DEFAULT_MOBILE_ADDRESS_POLICY: MobileAddressPolicy = {
-  fields: [{ key: "address", label: "Address", required: true }],
-  showCoordinates: true,
-  showAccuracy: true,
-};
+export function getDefaultMobileAddressPolicy(locale?: string): MobileAddressPolicy {
+  const copy = getFieldOpsStrings(resolveLocaleCode(locale)).shellPolicy;
+  return {
+    fields: [{ key: "address", label: copy.defaultAddressFieldLabel, required: true }],
+    showCoordinates: true,
+    showAccuracy: true,
+  };
+}
+
+export const DEFAULT_MOBILE_ADDRESS_POLICY: MobileAddressPolicy =
+  getDefaultMobileAddressPolicy("en");
 
 export const DEFAULT_MOBILE_DIAGNOSTICS_POLICY: MobileDiagnosticsPolicy = {
   enabled: false,
@@ -247,12 +254,15 @@ function readString(value: unknown): string | null {
   return trimmed ? trimmed : null;
 }
 
-function readLocalizedString(value: unknown): string | null {
+function readLocalizedString(value: unknown, locale?: string): string | null {
   const direct = readString(value);
   if (direct) return direct;
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
-  const orderedCandidates: unknown[] = [record.en, record.ar, record.default];
+  const orderedCandidates: unknown[] =
+    resolveLocaleCode(locale) === "ar"
+      ? [record.ar, record.en, record.default]
+      : [record.en, record.ar, record.default];
   for (const candidate of Object.values(record)) orderedCandidates.push(candidate);
   for (const candidate of orderedCandidates) {
     const next = readString(candidate);
@@ -580,7 +590,10 @@ export function normalizeMobileNavigationPolicy(value: unknown): MobileNavigatio
   };
 }
 
-export function normalizeMobileCommunicationPolicy(value: unknown): MobileCommunicationPolicy {
+export function normalizeMobileCommunicationPolicy(
+  value: unknown,
+  locale?: string
+): MobileCommunicationPolicy {
   const input = asRecord(value);
   const allowedChannels = normalizeUniqueStrings(input.allowed_channels);
   const templatesRaw = Array.isArray(input.templates) ? input.templates : [];
@@ -592,25 +605,25 @@ export function normalizeMobileCommunicationPolicy(value: unknown): MobileCommun
     const template = asRecord(templateValue);
     const id = readString(template.id);
     if (!id) continue;
-    const label = readLocalizedString(template.label) ?? id;
-    const message = readLocalizedString(template.message) ?? "";
+    const label = readLocalizedString(template.label, locale) ?? id;
+    const message = readLocalizedString(template.message, locale) ?? "";
     templates.push({ id, label, message });
   }
 
   for (let index = 0; index < supportContactsRaw.length; index += 1) {
     const contact = asRecord(supportContactsRaw[index]);
     const role = readString(contact.role) ?? "support";
-    const name = readLocalizedString(contact.name);
+    const name = readLocalizedString(contact.name, locale);
     const phone =
       readString(contact.phone_number) ??
       readString(contact.phone) ??
       readString(contact.mobile);
     const label =
-      readLocalizedString(contact.label) ??
+      readLocalizedString(contact.label, locale) ??
       name ??
       role;
     const id = readString(contact.id) ?? `${role}-${index + 1}`;
-    const notes = readLocalizedString(contact.notes);
+    const notes = readLocalizedString(contact.notes, locale);
     const contactChannels = normalizeUniqueStrings(contact.allowed_channels);
 
     supportContacts.push({
@@ -634,8 +647,12 @@ export function normalizeMobileCommunicationPolicy(value: unknown): MobileCommun
   };
 }
 
-export function normalizeMobileAddressPolicy(value: unknown): MobileAddressPolicy {
+export function normalizeMobileAddressPolicy(
+  value: unknown,
+  locale?: string
+): MobileAddressPolicy {
   const input = asRecord(value);
+  const defaults = getDefaultMobileAddressPolicy(locale);
   const fieldsRaw = Array.isArray(input.fields) ? input.fields : [];
   const fields: MobileAddressField[] = [];
 
@@ -645,18 +662,18 @@ export function normalizeMobileAddressPolicy(value: unknown): MobileAddressPolic
     if (!key) continue;
     fields.push({
       key,
-      label: readLocalizedString(field.label) ?? key,
+      label: readLocalizedString(field.label, locale) ?? key,
       required: readBoolean(field.required, false),
     });
   }
 
   return {
-    fields: fields.length > 0 ? fields : DEFAULT_MOBILE_ADDRESS_POLICY.fields,
+    fields: fields.length > 0 ? fields : defaults.fields,
     showCoordinates: readBoolean(
       input.show_coordinates,
-      DEFAULT_MOBILE_ADDRESS_POLICY.showCoordinates
+      defaults.showCoordinates
     ),
-    showAccuracy: readBoolean(input.show_accuracy, DEFAULT_MOBILE_ADDRESS_POLICY.showAccuracy),
+    showAccuracy: readBoolean(input.show_accuracy, defaults.showAccuracy),
   };
 }
 

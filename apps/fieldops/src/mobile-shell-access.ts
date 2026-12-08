@@ -1,4 +1,9 @@
-import type { FieldOpsStrings } from "./i18n";
+import {
+  formatFieldOpsTemplate,
+  getFieldOpsStrings,
+  resolveLocaleCode,
+  type FieldOpsStrings,
+} from "./i18n";
 
 type MobileNavItemLike = {
   label?: unknown;
@@ -89,28 +94,38 @@ export function formatAccessScopeLabel(
   return typeLabel + ": " + (isUuid ? scopeId.slice(0, 8) : scopeId);
 }
 
-export function formatMobileNavDisabledReason(reason: unknown): {
+export function formatMobileNavDisabledReason(
+  reason: unknown,
+  locale?: string
+): {
   title: string;
   message: string;
   badge: string;
 } {
+  const displayLocale = locale ?? "en";
+  const copy = getFieldOpsStrings(resolveLocaleCode(displayLocale)).navAccess;
+
   if (reason == null) {
-    return { title: "Unavailable", message: "This module is unavailable.", badge: "Unavailable" };
+    return {
+      title: copy.unavailableTitle,
+      message: copy.unavailableMessage,
+      badge: copy.unavailableBadge,
+    };
   }
 
   if (typeof reason === "string") {
     const normalized = reason.trim().toLowerCase();
     if (normalized.includes("missing_capability")) {
       return {
-        title: "No access",
-        message: "Your account does not have access to this module.",
-        badge: "No access",
+        title: copy.noAccessTitle,
+        message: copy.noAccessMessage,
+        badge: copy.noAccessBadge,
       };
     }
     return {
-      title: "Unavailable",
-      message: `This module is unavailable: ${reason}`,
-      badge: "Unavailable",
+      title: copy.unavailableTitle,
+      message: formatFieldOpsTemplate(copy.unavailableWithReason, { reason }, displayLocale),
+      badge: copy.unavailableBadge,
     };
   }
 
@@ -124,11 +139,12 @@ export function formatMobileNavDisabledReason(reason: unknown): {
     null;
 
   if (kind.includes("missing_capability") || capability) {
-    const suffix = capability ? ` Missing capability: ${capability}.` : "";
     return {
-      title: "No access",
-      message: `Your account does not have access to this module.${suffix}`,
-      badge: "No access",
+      title: copy.noAccessTitle,
+      message: capability
+        ? formatFieldOpsTemplate(copy.noAccessMissingCapability, { capability }, displayLocale)
+        : copy.noAccessMessage,
+      badge: copy.noAccessBadge,
     };
   }
 
@@ -140,15 +156,15 @@ export function formatMobileNavDisabledReason(reason: unknown): {
 
   if (details) {
     return {
-      title: "Unavailable",
-      message: `This module is unavailable: ${details}`,
-      badge: "Unavailable",
+      title: copy.unavailableTitle,
+      message: formatFieldOpsTemplate(copy.unavailableWithReason, { reason: details }, displayLocale),
+      badge: copy.unavailableBadge,
     };
   }
 
   return {
-    title: "Unavailable",
-    message: "This module is unavailable for your account.",
-    badge: "Unavailable",
+    title: copy.unavailableTitle,
+    message: copy.unavailableForAccount,
+    badge: copy.unavailableBadge,
   };
 }

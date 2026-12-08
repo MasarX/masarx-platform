@@ -8,7 +8,16 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "../mobile-v2-text";
 
+import {
+  formatFieldOpsTemplate,
+  getFieldOpsStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  type FieldOpsStrings,
+} from "../i18n";
 import { runA11yAudit, type A11yFinding } from "../mobile-a11y-audit";
+import { formatMobileV2Number } from "../mobile-v2-ops-helpers";
+import { useOptionalMobileV2Theme } from "../mobile-v2-theme-context";
 import { A11yDiagnosticsPanel } from "./A11yDiagnosticsPanel";
 
 const Text = createFieldOpsText(NativeText);
@@ -58,44 +67,86 @@ export type MoreDashboardProps = {
   onOpenHelp: () => void;
   onReportIssue: () => void;
   strings: MoreDashboardStrings;
+  locale?: string;
   testID?: string;
 };
 
-function formatStopsValue(stats: MoreDashboardStats): string {
+type MoreDashboardCopy = FieldOpsStrings["moreDashboard"];
+
+function formatStopsValue(
+  stats: MoreDashboardStats,
+  displayLocale: string,
+  copy: MoreDashboardCopy,
+): string {
   const completed = Math.max(0, Math.floor(stats.stopsCompletedToday));
   const total = Math.max(0, Math.floor(stats.stopsTotalToday));
-  return `${completed}/${total}`;
+  return formatFieldOpsTemplate(
+    copy.stopsRatio,
+    {
+      completed: formatMobileV2Number(completed, displayLocale),
+      total: formatMobileV2Number(total, displayLocale),
+    },
+    displayLocale,
+  );
 }
 
-function formatCodValue(stats: MoreDashboardStats): string {
+function formatCodValue(
+  stats: MoreDashboardStats,
+  displayLocale: string,
+  copy: MoreDashboardCopy,
+): string {
   if (stats.codCollectedToday === null || stats.codCollectedToday === undefined) {
     return "-";
   }
-  const amount = stats.codCollectedToday;
+  const amount = formatMobileV2Number(stats.codCollectedToday, displayLocale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
   const currency = stats.currency ?? "";
-  return currency ? `${amount.toFixed(2)} ${currency}` : amount.toFixed(2);
+  return currency
+    ? formatFieldOpsTemplate(copy.codWithCurrency, { amount, currency }, displayLocale)
+    : amount;
 }
 
-function formatDistanceValue(stats: MoreDashboardStats): string {
+function formatDistanceValue(
+  stats: MoreDashboardStats,
+  displayLocale: string,
+  copy: MoreDashboardCopy,
+): string {
   if (stats.distanceKmToday === null || stats.distanceKmToday === undefined) {
     return "-";
   }
-  return `${stats.distanceKmToday.toFixed(1)} km`;
+  const distance = formatMobileV2Number(stats.distanceKmToday, displayLocale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  return formatFieldOpsTemplate(copy.distanceKm, { distance }, displayLocale);
 }
 
-function formatShiftValue(stats: MoreDashboardStats): string {
+function formatShiftValue(
+  stats: MoreDashboardStats,
+  displayLocale: string,
+  copy: MoreDashboardCopy,
+): string {
   if (stats.activeShiftMinutes === null || stats.activeShiftMinutes === undefined) {
     return "-";
   }
   const mins = Math.max(0, Math.floor(stats.activeShiftMinutes));
   const hours = Math.floor(mins / 60);
   const remainder = mins % 60;
-  if (hours === 0) return `${remainder}m`;
-  return `${hours}h ${remainder}m`;
+  const minutes = formatMobileV2Number(remainder, displayLocale);
+  if (hours === 0) {
+    return formatFieldOpsTemplate(copy.durationMinutes, { minutes }, displayLocale);
+  }
+  return formatFieldOpsTemplate(
+    copy.durationHoursMinutes,
+    { hours: formatMobileV2Number(hours, displayLocale), minutes },
+    displayLocale,
+  );
 }
 
-function formatOutboxValue(stats: MoreDashboardStats): string {
-  return String(Math.max(0, Math.floor(stats.outboxPending)));
+function formatOutboxValue(stats: MoreDashboardStats, displayLocale: string): string {
+  return formatMobileV2Number(Math.max(0, Math.floor(stats.outboxPending)), displayLocale);
 }
 
 function formatLastSyncValue(stats: MoreDashboardStats): string {
@@ -117,11 +168,21 @@ export function MoreDashboardScreen(props: MoreDashboardProps): React.JSX.Elemen
     onOpenHelp,
     onReportIssue,
     strings,
+    locale,
     testID,
   } = props;
 
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = locale ?? themeCtx?.locale ?? "en";
+  const resolvedLocale = resolveLocaleCode(displayLocale);
+  const catalog = getFieldOpsStrings(resolvedLocale);
+  const dashboardCopy = catalog.moreDashboard;
+  const writingDirection = resolveDirectionForLocale(resolvedLocale);
+  const textAlign = writingDirection === "rtl" ? ("right" as const) : ("left" as const);
+  const dirTextStyle = { writingDirection, textAlign };
+
   const shiftLabel = strings.shift_controls;
-  const shiftButtonLabel = shiftActive ? "End shift" : "Start shift";
+  const shiftButtonLabel = shiftActive ? catalog.more.endShift : catalog.more.startShift;
 
   // Development builds expose live accessibility check results without adding runtime checks to production.
   const [a11yFindings, setA11yFindings] = React.useState<A11yFinding[]>([]);
@@ -139,7 +200,7 @@ export function MoreDashboardScreen(props: MoreDashboardProps): React.JSX.Elemen
             accessibilityLabel: shiftLabel,
             accessibilityRole: "button",
             accessibilityState: null,
-            text: shiftActive ? "End shift" : "Start shift",
+            text: shiftButtonLabel,
             testID: "more-dashboard-action-shift",
             widthPx: 160,
             heightPx: 56,
@@ -205,9 +266,9 @@ export function MoreDashboardScreen(props: MoreDashboardProps): React.JSX.Elemen
           },
         ],
       },
-    });
+    }, displayLocale);
     setA11yFindings(findings);
-  }, [shiftActive, shiftLabel, strings.account, strings.help_center, strings.report_issue, strings.sign_out]);
+  }, [displayLocale, shiftButtonLabel, shiftLabel, strings.account, strings.help_center, strings.report_issue, strings.sign_out]);
 
   React.useEffect(() => {
     if (!__DEV__) return;
@@ -221,62 +282,72 @@ export function MoreDashboardScreen(props: MoreDashboardProps): React.JSX.Elemen
       testID={testID ?? "more-dashboard-screen"}
     >
       <View style={styles.header} testID="more-dashboard-header">
-        <Text style={styles.title} testID="more-dashboard-title">
+        <Text style={[styles.title, dirTextStyle]} testID="more-dashboard-title">
           {strings.title}
         </Text>
-        <Text style={styles.subtitle} testID="more-dashboard-subtitle">
+        <Text style={[styles.subtitle, dirTextStyle]} testID="more-dashboard-subtitle">
           {strings.subtitle}
         </Text>
       </View>
 
       <View style={styles.card} testID="more-dashboard-hero-card">
-        <Text style={styles.sectionTitle}>{strings.stats_title}</Text>
+        <Text style={[styles.sectionTitle, dirTextStyle]}>{strings.stats_title}</Text>
         <View style={styles.statsGrid}>
           <View style={styles.statCell} testID="more-dashboard-stat-stops">
-            <Text style={styles.statLabel}>{strings.stat_stops_today}</Text>
-            <Text style={styles.statValue}>{formatStopsValue(stats)}</Text>
+            <Text style={[styles.statLabel, dirTextStyle]}>{strings.stat_stops_today}</Text>
+            <Text style={[styles.statValue, dirTextStyle]}>
+              {formatStopsValue(stats, displayLocale, dashboardCopy)}
+            </Text>
           </View>
           <View style={styles.statCell} testID="more-dashboard-stat-cod">
-            <Text style={styles.statLabel}>{strings.stat_cod_today}</Text>
-            <Text style={styles.statValue}>{formatCodValue(stats)}</Text>
+            <Text style={[styles.statLabel, dirTextStyle]}>{strings.stat_cod_today}</Text>
+            <Text style={[styles.statValue, dirTextStyle]}>
+              {formatCodValue(stats, displayLocale, dashboardCopy)}
+            </Text>
           </View>
           <View style={styles.statCell} testID="more-dashboard-stat-distance">
-            <Text style={styles.statLabel}>{strings.stat_distance_today}</Text>
-            <Text style={styles.statValue}>{formatDistanceValue(stats)}</Text>
+            <Text style={[styles.statLabel, dirTextStyle]}>{strings.stat_distance_today}</Text>
+            <Text style={[styles.statValue, dirTextStyle]}>
+              {formatDistanceValue(stats, displayLocale, dashboardCopy)}
+            </Text>
           </View>
           <View style={styles.statCell} testID="more-dashboard-stat-shift">
-            <Text style={styles.statLabel}>{strings.stat_shift_duration}</Text>
-            <Text style={styles.statValue}>{formatShiftValue(stats)}</Text>
+            <Text style={[styles.statLabel, dirTextStyle]}>{strings.stat_shift_duration}</Text>
+            <Text style={[styles.statValue, dirTextStyle]}>
+              {formatShiftValue(stats, displayLocale, dashboardCopy)}
+            </Text>
           </View>
         </View>
       </View>
 
       <View style={styles.card} testID="more-dashboard-secondary-card">
         <View style={styles.inlineRow} testID="more-dashboard-outbox">
-          <Text style={styles.inlineLabel}>{strings.stat_outbox_pending}</Text>
-          <Text style={styles.inlineValue}>{formatOutboxValue(stats)}</Text>
+          <Text style={[styles.inlineLabel, { writingDirection }]}>{strings.stat_outbox_pending}</Text>
+          <Text style={[styles.inlineValue, { writingDirection }]}>
+            {formatOutboxValue(stats, displayLocale)}
+          </Text>
         </View>
         <View style={styles.inlineRow} testID="more-dashboard-last-sync">
-          <Text style={styles.inlineLabel}>{strings.stat_last_sync}</Text>
-          <Text style={styles.inlineValue}>{formatLastSyncValue(stats)}</Text>
+          <Text style={[styles.inlineLabel, { writingDirection }]}>{strings.stat_last_sync}</Text>
+          <Text style={[styles.inlineValue, { writingDirection }]}>{formatLastSyncValue(stats)}</Text>
         </View>
       </View>
 
       <View style={styles.card} testID="more-dashboard-identity-card">
-        <Text style={styles.identityEmail} testID="more-dashboard-email">
+        <Text style={[styles.identityEmail, dirTextStyle]} testID="more-dashboard-email">
           {userEmail ?? "-"}
         </Text>
         <View style={styles.identityChipRow}>
           <View style={styles.chip} testID="more-dashboard-role-chip">
-            <Text style={styles.chipLabel}>{roleLabel}</Text>
+            <Text style={[styles.chipLabel, { writingDirection }]}>{roleLabel}</Text>
           </View>
           {tenantLabel ? (
             <View style={styles.chip} testID="more-dashboard-tenant-chip">
-              <Text style={styles.chipLabel}>{tenantLabel}</Text>
+              <Text style={[styles.chipLabel, { writingDirection }]}>{tenantLabel}</Text>
             </View>
           ) : null}
         </View>
-        <Text style={styles.identityVersion} testID="more-dashboard-version">
+        <Text style={[styles.identityVersion, dirTextStyle]} testID="more-dashboard-version">
           {strings.app_version(appVersion)}
         </Text>
       </View>
@@ -289,10 +360,10 @@ export function MoreDashboardScreen(props: MoreDashboardProps): React.JSX.Elemen
           accessibilityLabel={shiftLabel}
           onPress={shiftActive ? onEndShift : onStartShift}
         >
-          <Text style={styles.buttonPrimaryLabel}>
-            {shiftActive ? "End shift" : "Start shift"}
+          <Text style={[styles.buttonPrimaryLabel, dirTextStyle]}>
+            {shiftButtonLabel}
           </Text>
-          <Text style={styles.buttonCaption}>{shiftButtonLabel}</Text>
+          <Text style={[styles.buttonCaption, dirTextStyle]}>{shiftButtonLabel}</Text>
         </Pressable>
 
         <Pressable
@@ -302,12 +373,12 @@ export function MoreDashboardScreen(props: MoreDashboardProps): React.JSX.Elemen
           accessibilityLabel={strings.account}
           onPress={onOpenSettings}
         >
-          <Text style={styles.buttonSecondaryLabel}>{strings.account}</Text>
+          <Text style={[styles.buttonSecondaryLabel, { writingDirection }]}>{strings.account}</Text>
         </Pressable>
       </View>
 
       <View style={styles.card} testID="more-dashboard-help-card">
-        <Text style={styles.sectionTitle}>{strings.section_help}</Text>
+        <Text style={[styles.sectionTitle, dirTextStyle]}>{strings.section_help}</Text>
         <Pressable
           style={styles.linkRow}
           testID="more-dashboard-action-help"
@@ -315,7 +386,7 @@ export function MoreDashboardScreen(props: MoreDashboardProps): React.JSX.Elemen
           accessibilityLabel={strings.help_center}
           onPress={onOpenHelp}
         >
-          <Text style={styles.linkLabel}>{strings.help_center}</Text>
+          <Text style={[styles.linkLabel, dirTextStyle]}>{strings.help_center}</Text>
         </Pressable>
         <Pressable
           style={styles.linkRow}
@@ -324,7 +395,7 @@ export function MoreDashboardScreen(props: MoreDashboardProps): React.JSX.Elemen
           accessibilityLabel={strings.report_issue}
           onPress={onReportIssue}
         >
-          <Text style={styles.linkLabel}>{strings.report_issue}</Text>
+          <Text style={[styles.linkLabel, dirTextStyle]}>{strings.report_issue}</Text>
         </Pressable>
         <Pressable
           style={styles.linkRow}
@@ -333,7 +404,7 @@ export function MoreDashboardScreen(props: MoreDashboardProps): React.JSX.Elemen
           accessibilityLabel={strings.sign_out}
           onPress={onSignOut}
         >
-          <Text style={[styles.linkLabel, styles.linkDanger]}>
+          <Text style={[styles.linkLabel, styles.linkDanger, dirTextStyle]}>
             {strings.sign_out}
           </Text>
         </Pressable>
@@ -343,6 +414,7 @@ export function MoreDashboardScreen(props: MoreDashboardProps): React.JSX.Elemen
         <A11yDiagnosticsPanel
           findings={a11yFindings}
           onRefresh={runAudit}
+          locale={displayLocale}
         />
       ) : null}
     </ScrollView>

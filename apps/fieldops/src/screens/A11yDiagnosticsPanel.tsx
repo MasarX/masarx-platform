@@ -2,7 +2,16 @@ import * as React from "react";
 import { Pressable, StyleSheet, Text as NativeText, View } from "react-native";
 import { createFieldOpsText } from "../mobile-v2-text";
 
+import {
+  formatFieldOpsTemplate,
+  getFieldOpsStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+} from "../i18n";
 import type { A11yFinding, A11ySeverity } from "../mobile-a11y-audit";
+import { formatMobileV2Number } from "../mobile-v2-ops-helpers";
+import { useOptionalMobileV2Theme } from "../mobile-v2-theme-context";
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
 
@@ -17,6 +26,8 @@ export type A11yDiagnosticsPanelProps = {
   onRefresh: () => void;
   /** Optional override for the root testID (defaults to `a11y-diagnostics-panel`). */
   testID?: string;
+  /** Optional display locale override (falls back to Mobile V2 theme locale, then `"en"`). */
+  locale?: string;
 };
 
 export type A11ySeverityCounts = {
@@ -99,9 +110,38 @@ export function A11yDiagnosticsPanel(
 ): React.JSX.Element {
   const { findings, onRefresh, testID } = props;
   const styles = useThemedStyles(buildPanelStyles);
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const resolvedLocale = resolveLocaleCode(displayLocale);
+  const copy = getFieldOpsStrings(resolvedLocale).a11yDiagnostics;
+  const writingDirection = resolveDirectionForLocale(resolvedLocale);
+  const textAlign = writingDirection === "rtl" ? ("right" as const) : ("left" as const);
+  const dirTextStyle = { writingDirection, textAlign };
 
   const counts = React.useMemo(() => summarizeSeverityCounts(findings), [findings]);
   const titles = React.useMemo(() => topFindingTitles(findings), [findings]);
+
+  const findingCountTemplate = (() => {
+    switch (selectFieldOpsPluralCategory(displayLocale, counts.total)) {
+      case "zero":
+        return copy.findingCountZero;
+      case "one":
+        return copy.findingCountOne;
+      case "two":
+        return copy.findingCountTwo;
+      case "few":
+        return copy.findingCountFew;
+      case "many":
+        return copy.findingCountMany;
+      default:
+        return copy.findingCountOther;
+    }
+  })();
+  const findingCountLabel = formatFieldOpsTemplate(
+    findingCountTemplate,
+    { count: formatMobileV2Number(counts.total, displayLocale) },
+    displayLocale,
+  );
 
   const criticalTone = severityToneStyle("critical", styles);
   const majorTone = severityToneStyle("major", styles);
@@ -111,15 +151,15 @@ export function A11yDiagnosticsPanel(
     <View
       style={styles.card}
       testID={testID ?? "a11y-diagnostics-panel"}
-      accessibilityLabel="Accessibility diagnostics panel"
+      accessibilityLabel={copy.panelA11y}
     >
       <View style={styles.header}>
-        <Text style={styles.title}>A11y diagnostics</Text>
+        <Text style={[styles.title, dirTextStyle]}>{copy.title}</Text>
         <Text
-          style={styles.findingCount}
+          style={[styles.findingCount, { writingDirection }]}
           testID="a11y-diagnostics-finding-count"
         >
-          {`${counts.total} finding${counts.total === 1 ? "" : "s"}`}
+          {findingCountLabel}
         </Text>
       </View>
 
@@ -128,45 +168,55 @@ export function A11yDiagnosticsPanel(
           style={[styles.severityBox, criticalTone.box]}
           testID="a11y-diagnostics-severity-critical"
         >
-          <Text style={[styles.severityValue, criticalTone.label]}>
-            {counts.critical}
+          <Text style={[styles.severityValue, criticalTone.label, { writingDirection }]}>
+            {formatMobileV2Number(counts.critical, displayLocale)}
           </Text>
-          <Text style={[styles.severityLabel, criticalTone.label]}>Critical</Text>
+          <Text style={[styles.severityLabel, criticalTone.label, { writingDirection }]}>
+            {copy.severityCritical}
+          </Text>
         </View>
         <View
           style={[styles.severityBox, majorTone.box]}
           testID="a11y-diagnostics-severity-major"
         >
-          <Text style={[styles.severityValue, majorTone.label]}>
-            {counts.major}
+          <Text style={[styles.severityValue, majorTone.label, { writingDirection }]}>
+            {formatMobileV2Number(counts.major, displayLocale)}
           </Text>
-          <Text style={[styles.severityLabel, majorTone.label]}>Major</Text>
+          <Text style={[styles.severityLabel, majorTone.label, { writingDirection }]}>
+            {copy.severityMajor}
+          </Text>
         </View>
         <View
           style={[styles.severityBox, minorTone.box]}
           testID="a11y-diagnostics-severity-minor"
         >
-          <Text style={[styles.severityValue, minorTone.label]}>
-            {counts.minor}
+          <Text style={[styles.severityValue, minorTone.label, { writingDirection }]}>
+            {formatMobileV2Number(counts.minor, displayLocale)}
           </Text>
-          <Text style={[styles.severityLabel, minorTone.label]}>Minor</Text>
+          <Text style={[styles.severityLabel, minorTone.label, { writingDirection }]}>
+            {copy.severityMinor}
+          </Text>
         </View>
       </View>
 
       {titles.length === 0 ? (
-        <Text style={styles.emptyLabel} testID="a11y-diagnostics-empty">
-          No findings — audit clean.
+        <Text style={[styles.emptyLabel, dirTextStyle]} testID="a11y-diagnostics-empty">
+          {copy.emptyClean}
         </Text>
       ) : (
         <View style={styles.findingList} testID="a11y-diagnostics-finding-list">
           {titles.map((title, index) => (
             <Text
               key={`${index}-${title}`}
-              style={styles.findingItem}
+              style={[styles.findingItem, dirTextStyle]}
               testID={`a11y-diagnostics-finding-${index}`}
               numberOfLines={2}
             >
-              {`${index + 1}. ${title}`}
+              {formatFieldOpsTemplate(
+                copy.findingItem,
+                { index: formatMobileV2Number(index + 1, displayLocale), title },
+                displayLocale,
+              )}
             </Text>
           ))}
         </View>
@@ -176,10 +226,10 @@ export function A11yDiagnosticsPanel(
         style={styles.refreshButton}
         testID="a11y-diagnostics-refresh"
         accessibilityRole="button"
-        accessibilityLabel="Refresh accessibility audit"
+        accessibilityLabel={copy.refreshA11y}
         onPress={onRefresh}
       >
-        <Text style={styles.refreshLabel}>Refresh audit</Text>
+        <Text style={[styles.refreshLabel, { writingDirection }]}>{copy.refreshLabel}</Text>
       </Pressable>
     </View>
   );
