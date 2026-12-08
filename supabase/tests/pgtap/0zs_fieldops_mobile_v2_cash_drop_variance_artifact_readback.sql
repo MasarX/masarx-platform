@@ -83,7 +83,15 @@ BEGIN
     'pgtap:fieldops-cash-variance-fixture-bootstrap'
   );
 
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  SELECT v_org, v_driver, role_id
+  FROM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['fieldops_money_driver'], NULL)
+  ON CONFLICT DO NOTHING;
+
   v_storage_key := v_org::text || '/cash-drop/envelope-' || v_artifact::text || '.jpg';
+
+  INSERT INTO storage.objects (bucket_id, name, owner)
+  VALUES ('fieldops-evidence', v_storage_key, v_driver);
 
   INSERT INTO public.artifacts (
     id, organization_id, storage_bucket, storage_key, mime_type, size_bytes, created_by_user_id, source_system, metadata

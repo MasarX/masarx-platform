@@ -169,6 +169,30 @@ SELECT other_driver_id, org_id, 'pgt-mobile-onboard-' || substr(other_driver_id:
 FROM pgtap_mobile_onboarding_ctx
 ON CONFLICT DO NOTHING;
 
+INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+SELECT org_id, driver_id, role_id
+FROM pgtap_mobile_onboarding_ctx
+CROSS JOIN LATERAL public.provision_rbac_roles_from_templates_v1(org_id, ARRAY['driver'], NULL)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.artifacts
+  (organization_id, storage_bucket, storage_key, created_by_user_id, source_system, metadata)
+SELECT org_id, 'fieldops-evidence', org_id || '/kyc/' || filename, driver_id,
+  'fieldops_mobile_v2', metadata
+FROM pgtap_mobile_onboarding_ctx
+CROSS JOIN (VALUES
+  ('id-front.jpg', '{"artifact_kind":"identity","doc_key":"idDoc"}'::jsonb),
+  ('license-front.jpg', '{"artifact_kind":"identity","doc_key":"licenseDoc"}'::jsonb),
+  ('istimara.jpg', '{"artifact_kind":"identity","document_type":"istimara"}'::jsonb)
+) evidence(filename, metadata);
+
+INSERT INTO storage.objects (bucket_id, name, owner)
+SELECT a.storage_bucket, a.storage_key, a.created_by_user_id
+FROM public.artifacts a
+JOIN pgtap_mobile_onboarding_ctx ctx
+  ON ctx.org_id = a.organization_id AND ctx.driver_id = a.created_by_user_id
+WHERE a.metadata->>'artifact_kind' = 'identity';
+
 UPDATE public.settings_versions sv
    SET effective_until = GREATEST(now(), sv.effective_from + interval '1 millisecond')
   FROM pgtap_mobile_onboarding_ctx ctx
@@ -312,9 +336,9 @@ SELECT throws_like(
 
 CREATE TEMP TABLE pgtap_mobile_onboarding_writes AS
 SELECT
-  public.submit_fieldops_kyc_doc_v1('idDoc', 'kyc/id-front.jpg', doc_key) AS doc_payload,
-  public.submit_fieldops_kyc_doc_v1('licenseDoc', 'kyc/license-front.jpg', license_key) AS license_payload,
-  public.submit_fieldops_kyc_vehicle_v1('ABC-123', 'VIN00000001', '2026', 'Toyota Hiace', 'kyc/istimara.jpg', vehicle_key) AS vehicle_payload,
+  public.submit_fieldops_kyc_doc_v1('idDoc', org_id || '/kyc/id-front.jpg', doc_key) AS doc_payload,
+  public.submit_fieldops_kyc_doc_v1('licenseDoc', org_id || '/kyc/license-front.jpg', license_key) AS license_payload,
+  public.submit_fieldops_kyc_vehicle_v1('ABC-123', 'VIN00000001', '2026', 'Toyota Hiace', org_id || '/kyc/istimara.jpg', vehicle_key) AS vehicle_payload,
   public.submit_fieldops_vehicle_photos_v1(
     jsonb_build_object(
       'front', 'vehicle/front.jpg',

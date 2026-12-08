@@ -320,7 +320,7 @@ async function seed(db, values, stage, browser) {
 }
 
 async function onboardDrivers(db, { organizationId, drivers }, stage) {
-  const { setAuthContext } = require('../../tests/integration/helpers/tenant-utils');
+  const { setAuthContext, withFixtureAdminContext } = require('../../tests/integration/helpers/tenant-utils');
   const docKeys = { national_id: 'idDoc', iqama: 'iqamaDoc', driving_licence: 'licenseDoc' };
   for (const driver of drivers) {
     await setAuthContext(db, driver.id, { organization_id: organizationId });
@@ -338,18 +338,33 @@ async function onboardDrivers(db, { organizationId, drivers }, stage) {
       assert.equal(value.ok, true);
     };
     const proof = () => 'fieldops-ci/' + driver.id + '/' + randomUUID() + '.jpg';
+    const identityProof = async (kind) => {
+      const storageKey = `${organizationId}/${proof()}`;
+      const metadata = { artifact_kind: 'identity', ...kind };
+      await withFixtureAdminContext(db, async (fixtureDb) => {
+        await fixtureDb.query(`INSERT INTO storage.objects (bucket_id, name, owner)
+          VALUES ('fieldops-evidence', $1, $2)`, [storageKey, driver.id]);
+        await fixtureDb.query(`INSERT INTO public.artifacts
+          (organization_id, storage_bucket, storage_key, created_by_user_id, source_system, metadata)
+          VALUES ($1, 'fieldops-evidence', $2, $3, 'fieldops_mobile_v2', $4)`,
+        [organizationId, storageKey, driver.id, metadata]);
+      });
+      return storageKey;
+    };
 
     stage('read generated driver onboarding requirements');
     const { policy, requirements } = await readback();
     stage('submit generated driver documents');
     for (const key of policy.required_documents.map(kind => docKeys[kind]).filter(Boolean)) {
-      await write('SELECT api.submit_fieldops_kyc_doc_v1($1, $2, $3) AS value', [key, proof()]);
+      const storageKey = await identityProof({ doc_key: key });
+      await write('SELECT api.submit_fieldops_kyc_doc_v1($1, $2, $3) AS value', [key, storageKey]);
     }
 
     stage('submit generated vehicle registration');
     const vehicleRef = randomBytes(8).toString('hex').toUpperCase();
+    const istimara = await identityProof({ document_type: 'istimara' });
     await write('SELECT api.submit_fieldops_kyc_vehicle_v1($1, $2, $3, $4, $5, $6) AS value',
-      ['CI-' + vehicleRef.slice(0, 6), 'C' + vehicleRef, '2026', 'Fixture vehicle', proof()]);
+      ['CI-' + vehicleRef.slice(0, 6), 'C' + vehicleRef, '2026', 'Fixture vehicle', istimara]);
 
     stage('submit generated vehicle angle photos');
     const photos = Object.fromEntries(policy.vehicle_photo_angles.map(angle => [angle, proof()]));

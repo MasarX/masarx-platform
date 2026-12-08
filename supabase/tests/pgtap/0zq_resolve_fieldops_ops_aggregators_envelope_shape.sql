@@ -436,6 +436,11 @@ BEGIN
     'pgtap:fieldops-eor-envelope-fixture-bootstrap'
   );
 
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  SELECT v_org, v_driver, role_id
+  FROM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['fieldops_money_driver'], NULL)
+  ON CONFLICT DO NOTHING;
+
   INSERT INTO public.branches (id, organization_id, name, code, branch_type, timezone, is_active)
   VALUES (v_branch, v_org, 'Mobile V2 EOR Hub', 'pgt-eor-' || substr(v_branch::text, 1, 8), 'primary', 'Asia/Riyadh', TRUE);
 

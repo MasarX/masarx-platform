@@ -158,6 +158,19 @@ BEGIN
   END;
 
   -- Org-A owns a route_run that user-B will try to advance.
+
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  SELECT v_org_b, v_user_b, role_id
+  FROM public.provision_rbac_roles_from_templates_v1(v_org_b, ARRAY['fieldops_money_driver'], NULL)
+  ON CONFLICT DO NOTHING;
+
+  PERFORM public.record_finance_event_v1(jsonb_build_object(
+    'organization_id', v_org_b, 'event_type', 'payout', 'direction', 'in',
+    'amount', 50, 'currency', 'SAR', 'account_type', 'driver', 'account_id', v_user_b,
+    'subject_type', 'driver_shift', 'subject_id', v_user_b,
+    'idempotency_key', 'pgtap-cross-org-wallet-' || v_user_b
+  ));
+
   BEGIN
     INSERT INTO public.route_runs (organization_id, driver_user_id, status, planned_start_at, metadata)
     VALUES (v_org_a, v_user_a, 'planned', now(), jsonb_build_object('kind', 'trip'))

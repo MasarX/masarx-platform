@@ -156,6 +156,7 @@ Outbox diagnostics preserve the complete fixed messages `AssertionError`, `Asser
 ## Security model (enterprise)
 - No service-role secrets on device.
 - All reads/writes via authenticated user JWT + RLS + SECURITY DEFINER RPCs with least-privilege grants.
+- Cash drops require `cash_drop.write`. Route-based drops require the caller's assigned route, and variance photos must belong to the caller. Wallet withdrawals require `finance.withdrawal.request` and use the caller's balance. KYC submissions require `kyc.write` and the caller's registered document or vehicle evidence. The FieldOps sign-in RPC checks the code through its internal verifier.
 - The outbox redactor handles accidental credential disclosure in supported diagnostic formats. Keep arbitrary ASCII rewrites of credential field names outside that contract. Treat messages from untrusted sources as untrusted data and use typed error codes for user-facing diagnostics.
 - Device registration via `register_user_device_v1` (store push token + versions + metadata; policy-gated).
 - Device attestation foundation is policy-driven (`mobile_attestation_policy`) and enforced server-side on mobile ingest ledgers:

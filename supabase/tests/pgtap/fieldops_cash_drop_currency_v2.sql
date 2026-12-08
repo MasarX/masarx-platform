@@ -81,6 +81,15 @@ BEGIN
   INSERT INTO public.senders (id, client_id, name, brand_name, auto_provisioned, status)
   VALUES (v_sender, v_client, 'Fixture sender', 'Fixture sender', TRUE, 'active');
   PERFORM public.bootstrap_tenant_onboarding_v1(v_org, 'pgtap:cash-drop-currency');
+
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  SELECT v_org, driver, role_id
+  FROM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['fieldops_money_driver'], NULL)
+  CROSS JOIN unnest(ARRAY[v_driver, v_legacy_driver]) drivers(driver)
+  ON CONFLICT DO NOTHING;
+
+  INSERT INTO storage.objects (bucket_id, name, owner)
+  VALUES ('fieldops-evidence', v_org || '/cash-drop/' || v_artifact || '.jpg', v_driver);
   PERFORM public.upsert_settings_value_v1(
     'tenant_currency', 'global', NULL, '{"iso_code":"AED"}'::jsonb, 1, 'pgTAP cash-drop fallback'
   );
