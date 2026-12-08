@@ -789,6 +789,11 @@ export const EN_STRINGS = {
     pending: (n: number) => `Pending: ${n}`,
     clearDead: "Clear dead",
     clear_dead: "Clear dead",
+    clearDeadConfirmTitle: "Clear dead entries?",
+    clearDeadConfirmBody: "This removes non-retriable entries from this device.",
+    clearDeadConfirmCta: "Clear",
+    clearDeadCancel: "Cancel",
+    clearDeadFailedToast: "Unable to clear outbox entries.",
   },
   settlements: {
     summaryTitle: "Settlement summary",

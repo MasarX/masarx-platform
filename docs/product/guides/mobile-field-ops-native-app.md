@@ -123,6 +123,7 @@ Native tool routes (mobile `href`)
 - Sync rules:
   - Idempotent server RPCs are mandatory (dedupe on `(org,idempotency_key)` or equivalent).
   - The app must surface "Queued / Syncing / Failed" states; failures become actionable.
+  - A write the server refuses for good is marked dead and stays on the device. While any dead entry is held, the older Outbox screen and the V2 More outbox card and Sync queue show "Clear dead" in English and Arabic. It asks the driver to confirm, then removes only dead entries through the shared `clearDeadOutboxEntries` call (`src/screens/outbox-screen-helpers.ts`); queued and retrying writes stay. A dead departure request from the older screens keeps its route's queue ID, so it blocks a new request for that route until it is cleared. A V2 departure request queued offline gets a new queue ID each time, and V2 gates departure only on the server's route readback. Clearing keeps no server record of the dropped write ([#2201](https://github.com/MasarX/masarx-platform/issues/2201)).
   - Never "fake success" when offline; show pending state until server confirmation or explicit policy allows optimistic UI. An item is synced only when its ID appears in that sync invocation’s positive completion receipt after execution and queue removal; an absent or cleared row is not proof.
   - Route/settlement interaction telemetry (`mobile_route_navigate`, `mobile_route_contact`, `mobile_settlement_counted`) is queued through `ui_log_events_v1` for auditability and diagnostics.
 
