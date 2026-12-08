@@ -1,64 +1,59 @@
--- Read-only preview of the DEV purge (#1534). psql variable: stmt (statement limit).
--- Prints one JSON line with the matched counts, the age cutoff, the window start, WAL and the audit leaves.
--- Counts and sizes only, never row values. The two scoped conditions match dev-database-purge-batch.sql exactly.
+-- Plan a DEV fixture ledger rewrite, either read-only or again under the apply transaction's locks.
+-- Output contains aggregate counts and sizes only. The scope predicate is reused for the survivor copy.
 \set ON_ERROR_STOP 1
--- The server cancels the running statement soon after the client disconnects.
 SET client_connection_check_interval = '10s';
 SET lock_timeout = '2s';
 SET statement_timeout = :'stmt';
 SET search_path = pg_catalog;
 SET TIME ZONE 'UTC';
--- Rows newer than one hour stay, so a running probe keeps its fixture history.
-SELECT current_setting('default_transaction_read_only') AS read_only_default,
-  floor(extract(epoch FROM now() - interval '1 hour'))::bigint AS cutoff
+SET row_security = off;
+\if :apply
+-- Supabase can leave default_transaction_read_only enabled after disk usage drops below its limit.
+-- https://supabase.com/docs/guides/platform/database-size#disabling-read-only-mode
+BEGIN READ WRITE;
+SET LOCAL transaction_timeout = :'stmt';
+-- Keep deleted fixture tenants absent and all audit rows stable from classification through commit.
+LOCK TABLE public.organizations IN SHARE MODE;
+LOCK TABLE public.audit_table_changes IN ACCESS EXCLUSIVE MODE;
+\else
+SELECT floor(extract(epoch FROM now() - interval '1 hour'))::bigint AS cutoff
 \gset
-BEGIN READ ONLY;
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+\endif
 \ir dev-database-purge-scope.sql
-WITH org_rows AS (
-  SELECT a.tableoid, a.ctid, a.created_at FROM public.audit_table_changes AS a
-  WHERE a.created_at < to_timestamp(:cutoff)
-    -- scoped condition: tenant
-    AND a.organization_id = ANY (ARRAY(SELECT jsonb_array_elements_text(:'scope'::jsonb -> 'orgs'))::uuid[])
-    AND a.table_name <> ALL (ARRAY['organizations', 'clients', 'senders', 'webhook_sources'])
-), table_rows AS (
-  SELECT a.tableoid, a.ctid, a.created_at FROM public.audit_table_changes AS a
-  WHERE a.created_at < to_timestamp(:cutoff)
-    -- scoped condition: settings
-    AND a.schema_name = 'public' AND a.table_name = ANY (ARRAY(SELECT jsonb_array_elements_text(:'scope'::jsonb -> 'tables')))
-    AND (COALESCE(a.row_new, a.row_old) ->> 'scope_id' = ANY (ARRAY(SELECT jsonb_array_elements_text(:'scope'::jsonb -> 'scopes')))
-      OR COALESCE(a.row_new, a.row_old) ->> 'settings_scope_id' = ANY (ARRAY(SELECT jsonb_array_elements_text(:'scope'::jsonb -> 'scopes'))))
-), identity_rows AS (
-  SELECT a.tableoid, a.ctid, a.created_at FROM public.audit_table_changes AS a
-  WHERE a.created_at < to_timestamp(:cutoff)
-    AND a.schema_name = 'public' AND a.table_name = ANY (ARRAY['organizations', 'clients', 'senders', 'webhook_sources'])
-    AND COALESCE(a.row_new, a.row_old) ->> 'id' = ANY (ARRAY(SELECT jsonb_array_elements_text(:'scope'::jsonb -> 'scopes')))
-), scoped AS (
-  SELECT * FROM org_rows UNION SELECT * FROM table_rows
+
+WITH classified AS (
+  SELECT a.tableoid AS leaf, a AS audit_row, (:fixture_match) IS TRUE AS remove
+  FROM public.audit_table_changes AS a
+), leaves AS (
+  SELECT leaf, count(*) FILTER (WHERE remove) AS matched,
+    count(*) FILTER (WHERE NOT remove) AS kept,
+    COALESCE(sum(octet_length(audit_row::text)) FILTER (WHERE NOT remove), 0) AS payload
+  FROM classified GROUP BY leaf HAVING bool_or(remove)
 )
+SELECT coalesce(jsonb_agg(jsonb_build_object('oid', leaf, 'matched', matched, 'kept', kept)
+    ORDER BY pg_total_relation_size(leaf)), '[]'::jsonb) AS rewrites,
+  coalesce(sum(matched), 0) AS matched,
+  -- Uncompressed row text plus room for packing, indexes and relation metadata.
+  coalesce(sum(2 * payload + :'row_overhead'::bigint * kept + :'leaf_overhead'::bigint), 0) AS copy_bytes
+FROM leaves
+\gset
+
+\if :apply
+\ir dev-database-purge-rewrite.sql
+\else
 SELECT jsonb_build_object(
   'section', 'preview',
-  'read_only_default', :'read_only_default' = 'on',
+  'read_only_default', current_setting('default_transaction_read_only') = 'on',
   'cutoff_epoch', :cutoff,
   'removed_fixture_tenants', jsonb_array_length(:'scope'::jsonb -> 'orgs'),
-  'scope_ids', jsonb_array_length(:'scope'::jsonb -> 'scopes'),
-  'live_fixture_tenants', (SELECT count(*) FROM public.organizations
-    WHERE slug ~ '^(dev-label-probe|dev-console-v2-probe)-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'),
-  'matched_scoped', (SELECT count(*) FROM scoped),
-  'matched_identity', (SELECT count(*) FROM identity_rows),
-  'oldest_epoch', (SELECT floor(extract(epoch FROM min(created_at)))::bigint FROM scoped),
+  'matched', :matched,
+  'leaves', jsonb_array_length(:'rewrites'::jsonb),
+  'copy_bytes', :copy_bytes,
   'database_bytes', pg_database_size(current_database()),
-  'max_wal_bytes', pg_size_bytes(current_setting('max_wal_size')),
-  'wal_bytes', CASE WHEN has_function_privilege('pg_ls_waldir()', 'EXECUTE')
-    THEN (SELECT COALESCE(sum(size), 0) FROM pg_ls_waldir()) END,
-  -- The leaf that receives this month's audit writes is listed last, so its rewrite lock comes last.
-  'leaves', (SELECT jsonb_agg(jsonb_build_object('relation', relation, 'bytes', bytes, 'current', is_current)
-      ORDER BY is_current, bytes)
-    FROM (
-      SELECT format('%I.%I', n.nspname, c.relname) AS relation, pg_total_relation_size(c.oid) AS bytes,
-        c.relname = 'audit_table_changes_' || to_char(now(), 'YYYY_MM') AS is_current
-      FROM pg_partition_tree('public.audit_table_changes'::regclass) AS t
-      JOIN pg_class AS c ON c.oid = t.relid JOIN pg_namespace AS n ON n.oid = c.relnamespace
-      WHERE t.isleaf
-    ) AS l)
+  'wal_bytes', (SELECT COALESCE(sum(size), 0) FROM pg_ls_waldir()),
+  'wal_insert_bytes', pg_wal_lsn_diff(pg_current_wal_insert_lsn(), '0/0'),
+  'wal_segment_bytes', pg_size_bytes(current_setting('wal_segment_size'))
 )::text;
 ROLLBACK;
+\endif

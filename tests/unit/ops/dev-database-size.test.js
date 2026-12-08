@@ -34,13 +34,13 @@ test('the size configuration is valid, warns before it fails and stays below the
   expect(config.warnRatio).toBe(0.7);
   expect(config.failRatio).toBe(0.9);
   expect(config.disk.failRatio).toBeLessThan(config.disk.readOnlyRatio);
-  expect(size.configValue(config, 'targetBytes')).toBe(450_000_000);
-  expect(size.configValue(config, 'purge.batchRows')).toBe(config.purge.batchRows);
+  expect(config.quotaBytes * config.failRatio).toBe(450_000_000);
+  expect(size.configValue(config, 'purge.rewriteBatchRows')).toBe(config.purge.rewriteBatchRows);
   expect(() => size.configValue(config, 'purge')).toThrow('unknown configuration path');
   expect(() => size.loadConfig(JSON.stringify({ ...config, warnRatio: 0.95 }))).toThrow('invalid');
   expect(() => size.loadConfig(JSON.stringify({ ...config, growthSince: '12 Nov' }))).toThrow('invalid');
   expect(() => size.loadConfig(JSON.stringify({ ...config, disk: { ...config.disk, failRatio: 0.96 } }))).toThrow('invalid');
-  expect(() => size.loadConfig(JSON.stringify({ ...config, purge: { ...config.purge, batchRows: 0 } }))).toThrow('invalid');
+  expect(() => size.loadConfig(JSON.stringify({ ...config, purge: { ...config.purge, rewriteBatchRows: 0 } }))).toThrow('invalid');
 });
 
 test.each([
@@ -117,35 +117,43 @@ test('headroom is the free space below the read-only mark and must cover the res
   expect(size.headroom({ section: 'disk', unreadable: true }, 1, config)).toMatchObject({ unreadable: true, ok: false });
 });
 
-test('the WAL reserve is max_wal_size less the WAL already on disk, plus the configured reserve', () => {
-  const { reserveBytes } = config.purge;
-  expect(size.walReserve({ max_wal_bytes: 1e9, wal_bytes: 3e8 }, config)).toBe(7e8 + reserveBytes);
-  expect(size.walReserve({ max_wal_bytes: 1e9, wal_bytes: 2e9 }, config)).toBe(reserveBytes);
-  // Without a WAL reading the whole max_wal_size counts.
-  expect(size.walReserve({ max_wal_bytes: 1e9, wal_bytes: null }, config)).toBe(1e9 + reserveBytes);
-  expect(() => size.walReserve({ wal_bytes: 0 }, config)).toThrow('missing max_wal_bytes');
+test('the survivor budget fits the 8 Dec DEV disk sample and refuses near the read-only mark', () => {
+  // Run 48094266453 measured this free space below the mark and 128 MiB of WAL already on disk.
+  // A 64 MiB copy allowance is a synthetic test input. The workflow sizes the real survivors.
+  const preview = { copy_bytes: 64 * 2 ** 20, wal_bytes: 128 * 2 ** 20, wal_insert_bytes: 900_000_000,
+    wal_segment_bytes: 16 * 2 ** 20 };
+  const disk = { section: 'disk', size_bytes: 2_077_065_216,
+    avail_bytes: 657_936_793 + Math.ceil(2_077_065_216 * (1 - config.disk.readOnlyRatio)) };
+  const budget = size.rewriteReserve(preview, config);
+  expect(budget).toEqual({
+    wal_limit: 160 * 2 ** 20,
+    reserve_bytes: 288 * 2 ** 20 + config.purge.reserveBytes,
+  });
+  expect(size.headroom(disk, budget.reserve_bytes, config)).toMatchObject({ free_bytes: 657_936_793, ok: true });
+  expect(size.headroom({ ...disk, avail_bytes: Math.floor(disk.size_bytes * 0.051) }, budget.reserve_bytes, config).ok)
+    .toBe(false);
+  expect(size.headroom({ ...disk, avail_bytes: disk.size_bytes + 1 }, budget.reserve_bytes, config))
+    .toMatchObject({ unreadable: true, ok: false });
+  for (const key of ['wal_bytes', 'wal_insert_bytes', 'wal_segment_bytes', 'copy_bytes']) {
+    expect(() => size.rewriteReserve({ ...preview, [key]: null }, config)).toThrow('missing rewrite size or WAL readings');
+  }
 });
 
-test('the purge summary rejects deletions in a dry run and reports stops', () => {
+test('the purge summary rejects writes in a dry run and reports a refused rewrite', () => {
   const lines = (apply, extra = []) => [
     { section: 'purge', apply },
-    { section: 'preview', read_only_default: false, matched_scoped: 7, matched_identity: 2, removed_fixture_tenants: 3,
-      live_fixture_tenants: 0, database_bytes: 9e8 },
+    { section: 'preview', read_only_default: false, matched: 9, leaves: 1, removed_fixture_tenants: 3,
+      copy_bytes: 1e7, database_bytes: 9e8, wal_bytes: 134_217_728 },
     { section: 'headroom', free_bytes: 5e8, reserve_bytes: 3e8, ok: true },
     ...extra,
   ];
-  const batch = { section: 'batch', phase: 'scoped', deleted: 7, full: false };
-  expect(() => size.summarizePurge(lines(false, [batch]))).toThrow('invalid purge counts');
+  const rewrite = { section: 'rewrite', deleted: 9, leaves: 1 };
+  expect(() => size.summarizePurge(lines(false, [rewrite]))).toThrow('invalid rewrite counts');
   expect(size.summarizePurge(lines(false))).toMatchObject({ stopped: false });
-  const applied = size.summarizePurge(lines(true, [batch,
-    { section: 'vacuum', relation: 'public.audit_table_changes_2026_12', full: false, phase: 'before', bytes: 9e8 },
-    { section: 'vacuum', relation: 'public.audit_table_changes_2026_12', full: false, phase: 'after', bytes: 9e8, dead_rows: 0 },
-    { section: 'stop', reason: 'low-disk-headroom', free_bytes: 1 },
-  ]));
-  expect(applied.stopped).toBe(true);
-  expect(applied.text).toContain('batches=1 deleted=7');
-  expect(applied.text).toContain('| public.audit_table_changes_2026_12 | plain | 900.00 MB | 900.00 MB | 0 |');
-  expect(applied.text).toContain('stopped: low-disk-headroom free_bytes=1');
+  expect(size.summarizePurge(lines(true, [rewrite])).text).toContain('rewritten_leaves=1 deleted=9');
+  const stopped = size.summarizePurge(lines(true, [{ section: 'stop', reason: 'low-disk-headroom', free_bytes: 1 }]));
+  expect(stopped.stopped).toBe(true);
+  expect(stopped.text).toContain('stopped: low-disk-headroom free_bytes=1');
   expect(() => size.summarizePurge(lines(true).slice(0, 1))).toThrow('missing preview section');
 });
 
@@ -170,93 +178,62 @@ test('the purge scope is keyed by the fixture markers and leaves live tenants al
   expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE|TRUNCATE|DROP|ALTER|CREATE|VACUUM)\b/i);
 });
 
-test('the preview is read-only and counts exactly what the batches delete', () => {
-  const preview = statements('scripts/deploy/dev-database-purge-preview.sql');
-  expect(preview).toContain('BEGIN READ ONLY;');
-  expect(preview.trim()).toMatch(/ROLLBACK;$/);
-  expect(preview).not.toMatch(/\b(INSERT|UPDATE|DELETE|TRUNCATE|DROP|ALTER|CREATE|VACUUM|COMMIT)\b|READ WRITE/i);
-  const condition = (file, name) => {
-    const lines = read(file).split('\n');
-    const start = lines.findIndex(line => line.trim() === `-- scoped condition: ${name}`);
-    const end = lines.findIndex((line, index) => index > start && /^\s*(LIMIT\b|\))/.test(line));
-    return lines.slice(start + 1, end).map(line => line.trim()).join('\n');
-  };
-  for (const name of ['tenant', 'settings']) {
-    const batch = condition('scripts/deploy/dev-database-purge-batch.sql', name);
-    expect(batch.length).toBeGreaterThan(40);
-    expect(condition('scripts/deploy/dev-database-purge-preview.sql', name)).toBe(batch);
-  }
-  expect(preview).toContain("now() - interval '1 hour'");
-  expect(preview).toContain("pg_size_bytes(current_setting('max_wal_size'))");
+test('the dry run stays read-only and the rewrite repeats the same plan under locks', () => {
+  const sql = statements('scripts/deploy/dev-database-purge-preview.sql');
+  const start = sql.slice(0, sql.indexOf(String.raw`\ir dev-database-purge-scope.sql`));
+  const apply = start.slice(start.indexOf(String.raw`\if :apply`), start.indexOf(String.raw`\else`));
+  expect(apply).toContain('BEGIN READ WRITE;');
+  expect(apply).toContain("SET LOCAL transaction_timeout = :'stmt';");
+  expect(apply).toContain('LOCK TABLE public.organizations IN SHARE MODE;');
+  expect(apply).toContain('LOCK TABLE public.audit_table_changes IN ACCESS EXCLUSIVE MODE;');
+  expect(start).toContain('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;');
+  expect(start).toContain("now() - interval '1 hour'");
+  expect(sql).toContain('SET row_security = off;');
+  expect(sql).toContain("pg_current_wal_insert_lsn()");
+  expect(sql).toContain("pg_ls_waldir()");
+  expect(sql).toContain(String.raw`\if :apply
+\ir dev-database-purge-rewrite.sql
+\else`);
+  expect(sql.trimEnd().split('\n').slice(-2)).toEqual(['ROLLBACK;', String.raw`\endif`]);
+  expect(sql).not.toMatch(/SET\s+(SESSION\s+|LOCAL\s+)?(default_)?transaction_read_only|ALTER (SYSTEM|DATABASE|ROLE)/i);
 });
 
-test('read-write is scoped to the delete transaction, so a failed script leaves no read-write session behind', () => {
-  const files = ['dev-database-size-report', 'dev-database-purge-scope', 'dev-database-purge-preview',
-    'dev-database-purge-batch', 'dev-database-purge-vacuum'].map(name => `scripts/deploy/${name}.sql`);
-  for (const file of files) {
-    const body = statements(file);
-    // Session-level settings are limited to timeouts and the search path; none of them changes read-only mode.
-    const sessionSettings = [...body.matchAll(/^\s*SET (?!LOCAL\b)(\w+)/gim)].map(match => match[1].toLowerCase());
-    expect(sessionSettings.every(name => ['client_connection_check_interval', 'lock_timeout', 'statement_timeout',
-      'search_path', 'time'].includes(name))).toBe(true);
-    expect(body).not.toMatch(
-      /SESSION CHARACTERISTICS|\bSET\s+(SESSION\s+|LOCAL\s+)?(default_)?transaction_read_only|set_config\s*\(\s*'(default_)?transaction_read_only|ALTER (SYSTEM|DATABASE|ROLE)/i);
-    expect(body.match(/READ WRITE/g) ?? []).toEqual(file.endsWith('-batch.sql') ? ['READ WRITE'] : []);
-  }
-  const batch = statements('scripts/deploy/dev-database-purge-batch.sql');
-  expect(batch).toContain('BEGIN READ WRITE;');
-  for (const file of ['scripts/deploy/dev-database-purge-batch.sql', 'scripts/deploy/dev-database-purge-vacuum.sql']) {
-    const body = statements(file);
-    expect(read(file)).toContain('https://supabase.com/docs/guides/platform/database-size#disabling-read-only-mode');
-    expect(body).toContain("SET client_connection_check_interval = '10s';");
-    expect(body).toContain("SET statement_timeout = :'stmt';");
-    expect(body).toContain("SET lock_timeout = '2s';");
-  }
-  expect(read('scripts/deploy/dev-database-purge-vacuum.sql'))
-    .toContain('https://www.postgresql.org/docs/current/sql-set-transaction.html');
+test('the rewrite stages only survivors and retains the original leaf, with storage and WAL limits', () => {
+  const sql = statements('scripts/deploy/dev-database-purge-rewrite.sql');
+  expect(sql).toContain("(parameters ->> 'copy_bytes')::bigint > copy_limit");
+  expect(sql).toContain('JOIN pg_publication_tables');
+  expect(sql).toContain('t.relid = leaf.oid AND t.isleaf');
+  const stage = sql.indexOf('CREATE TEMP TABLE dev_purge_survivors');
+  const truncate = sql.indexOf('TRUNCATE TABLE ONLY %s CONTINUE IDENTITY RESTRICT');
+  const restore = sql.indexOf('INSERT INTO %s (%s) SELECT (audit_row).*');
+  expect(stage).toBeGreaterThan(0);
+  expect(truncate).toBeGreaterThan(stage);
+  expect(restore).toBeGreaterThan(truncate);
+  expect(sql).toContain('WHERE (%s) IS NOT TRUE');
+  expect(sql).toContain('scratch_written > copy_limit');
+  expect(sql).toContain('copy_written + pg_total_relation_size(relation) > copy_limit');
+  expect(sql.slice(truncate, restore)).toContain('batch_payload > batch_payload_limit');
+  expect(sql.slice(truncate, restore)).toContain("pg_wal_lsn_diff(pg_current_wal_insert_lsn(), '0/0')");
+  expect(sql).toMatch(/COMMIT;\s+SELECT jsonb_build_object\('section', 'rewrite'/);
 });
 
-test('each batch deletes a bounded number of audit rows in its own transaction', () => {
-  const sql = statements('scripts/deploy/dev-database-purge-batch.sql');
-  expect(sql.match(/\bDELETE FROM \S+/g)).toEqual(['DELETE FROM public.audit_table_changes', 'DELETE FROM public.audit_table_changes']);
-  expect(sql.match(/LIMIT :batch/g)).toHaveLength(3);
-  expect(sql.match(/a\.created_at < to_timestamp\(:cutoff\)/g)).toHaveLength(3);
-  expect(sql).toMatch(/BEGIN READ WRITE;[\s\S]*COMMIT;\s*$/);
-  expect(sql.match(/\bCOMMIT;/g)).toHaveLength(1);
-});
-
-test('VACUUM runs per leaf outside a transaction, and FULL only when asked', () => {
-  const sql = statements('scripts/deploy/dev-database-purge-vacuum.sql');
-  expect(sql).not.toMatch(/\bBEGIN\b/);
-  expect(sql).toContain(`${String.raw`\if :full`}\nVACUUM (FULL, ANALYZE) :relation;\n${String.raw`\else`}\nVACUUM (ANALYZE) :relation;`);
-});
-
-test('the purge driver checks headroom before and between batches and runs VACUUM FULL only where still needed', () => {
+test('the driver samples WAL and disk before applying and passes those budgets into the rewrite', () => {
   const script = read('scripts/deploy/dev-database-size.sh');
-  const firstCheck = script.indexOf('if ! check_headroom "$reserve"; then');
-  const applyGate = script.indexOf('[[ "$APPLY" == true && -z "$halted" ]] || summary');
-  const firstBatch = script.indexOf('run_batch -v identity=false');
-  expect(firstCheck).toBeGreaterThan(0);
-  expect(firstCheck).toBeLessThan(applyGate);
-  expect(applyGate).toBeLessThan(firstBatch);
-  expect(script).toContain('reserve="$(node "$helper" reserve "$preview")" || stop preview');
-  expect(script).toContain('check_headroom "$reserve" || { halt low-disk-headroom; return 1; }');
-  // The client limit exceeds the server's statement_timeout, so the server stops each statement first.
+  const plan = script.indexOf('-v apply=false');
+  const disk = script.indexOf('disk_line="$(disk)"');
+  const guard = script.indexOf('if ((status != 0)); then');
+  const apply = script.indexOf('-v apply=true');
+  expect(plan).toBeGreaterThan(0);
+  expect(disk).toBeGreaterThan(plan);
+  expect(guard).toBeGreaterThan(disk);
+  expect(apply).toBeGreaterThan(guard);
+  expect(script).toContain('headroom="$(node "$helper" headroom "$disk_line" "$reserve")" || status=$?');
+  expect(script).toContain('elif [[ "$APPLY" == true && "$(field .matched "$preview")" != 0 ]]; then');
+  expect(script).toContain('-v "copy_limit=$(field .copy_bytes "$preview")"');
+  expect(script).toContain('-v "wal_bytes=$(field .wal_bytes "$preview")"');
+  expect(script).toContain('-v "wal_insert_bytes=$(field .wal_insert_bytes "$preview")"');
+  expect(script).toContain('-v "wal_limit=$(field .wal_limit "$budgets")"');
   expect(script).toContain('timeout --kill-after=10s "$((seconds + 60))s" psql');
-  expect(script).toContain('-v "stmt=${seconds}s"');
-  expect(script).toContain(String.raw`[[ "$relation" =~ ^public\.audit_table_changes_[a-z0-9_]+$ ]]`);
-  const plain = script.indexOf('vacuum "$leaf" false');
-  const notNeeded = script.indexOf('if ((database_bytes <= target)); then');
-  const full = script.indexOf('vacuum "$leaf" true "$seconds"');
-  expect(plain).toBeGreaterThan(firstBatch);
-  expect(plain).toBeLessThan(notNeeded);
-  expect(notNeeded).toBeLessThan(full);
-  expect(script).toContain('elif [[ "$VACUUM_FULL" != true ]]; then');
-  // A rewrite needs room for the leaf's copy and for the WAL it writes.
-  expect(script).toContain('if ! check_headroom "$((bytes + reserve))"; then');
-  expect(script).not.toMatch(/check_headroom "\$bytes"/);
-  expect(script).toContain('((seconds <= $(conf purge.vacuumFullMaxSeconds))) || seconds="$(conf purge.vacuumFullMaxSeconds)"');
-  expect(script).toContain('for table in senders webhook_sources clients organizations; do');
 });
 
 test('the workflow only targets DEV from main and defaults to read-only', () => {
@@ -266,7 +243,6 @@ test('the workflow only targets DEV from main and defaults to read-only', () => 
   expect(inputs.target.options).toEqual(['dev']);
   expect(inputs.mode.default).toBe('size-report');
   expect(inputs.apply.default).toBe(false);
-  expect(inputs.vacuum_full.default).toBe(false);
   expect(workflow.permissions).toEqual({ contents: 'read' });
   const job = workflow.jobs.size;
   expect(job.if).toBe("github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.target == 'dev')");
@@ -278,7 +254,6 @@ test('the workflow only targets DEV from main and defaults to read-only', () => 
   expect(run).toContain('[[ "$TARGET" == dev && "$GITHUB_REF" == refs/heads/main ]] || stop target');
   expect(run).toContain('select(.name == "EDGE_ENVIRONMENT")');
   expect(run).toContain('[[ "$MODE" == purge || "$APPLY" == false ]] || stop apply-needs-purge');
-  expect(run).toContain('[[ "$APPLY" == true || "$VACUUM_FULL" == false ]] || stop vacuum-full-needs-apply');
   expect(run.trim().split('\n').at(-1).trim()).toBe('exec bash scripts/deploy/dev-database-size.sh');
   expect(run.indexOf('stop not-dev')).toBeLessThan(run.indexOf('exec bash'));
 });

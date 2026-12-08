@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # DEV database size report and fixture audit purge (#1534). Only .github/workflows/dev-database-size.yml runs this,
 # after its DEV target, ref, environment-marker and input checks.
-# Environment: MODE (size-report or purge), FULL_REPORT, APPLY, VACUUM_FULL (true or false), SUPABASE_PROJECT_REF,
+# Environment: MODE (size-report or purge), FULL_REPORT, APPLY (true or false), SUPABASE_PROJECT_REF,
 # SUPABASE_ACCESS_TOKEN, PGPASSWORD, GITHUB_STEP_SUMMARY and RUNNER_TEMP.
 # Limits and thresholds come from config/dev/database-size.json. Output is counts and sizes only.
 set -euo pipefail
 
-: "${MODE:?}" "${FULL_REPORT:?}" "${APPLY:?}" "${VACUUM_FULL:?}" "${SUPABASE_PROJECT_REF:?}"
+: "${MODE:?}" "${FULL_REPORT:?}" "${APPLY:?}" "${SUPABASE_PROJECT_REF:?}"
 : "${SUPABASE_ACCESS_TOKEN:?}" "${PGPASSWORD:?}" "${GITHUB_STEP_SUMMARY:?}" "${RUNNER_TEMP:?}"
 helper=scripts/deploy/dev-database-size.cjs
 out="$RUNNER_TEMP/dev-database-size.jsonl"
@@ -65,17 +65,6 @@ disk() {
   node "$helper" disk "$metrics"
 }
 
-# Records the disk figure and headroom below the provider's read-only mark. Returns 0 only with enough headroom.
-check_headroom() {
-  local line result status=0
-  line="$(disk)"
-  emit "$line"
-  result="$(node "$helper" headroom "$line" "$1")" || status=$?
-  emit "$result"
-  last_headroom="$result"
-  return "$status"
-}
-
 report() {
   sql "$(conf report.statementSeconds)" -v "full=$1" -v "growth_since=$(conf growthSince)" \
     -f scripts/deploy/dev-database-size-report.sql >> "$out" || stop catalog-query
@@ -91,108 +80,42 @@ if [[ "$MODE" == size-report ]]; then
   exit
 fi
 
-# Purge. The preview is read-only; deletion and VACUUM need apply=true.
+# Preview always uses a read-only snapshot. Apply repeats the plan under locks after admitting its disk and WAL budget.
 emit "{\"section\":\"purge\",\"apply\":$APPLY}"
-preview="$(sql "$(conf purge.previewStatementSeconds)" -f scripts/deploy/dev-database-purge-preview.sql)" || stop preview
+plan_args=(-v "row_overhead=$(conf purge.copyRowOverheadBytes)" -v "leaf_overhead=$(conf purge.copyLeafOverheadBytes)")
+purge_sql=scripts/deploy/dev-database-purge-preview.sql
+preview="$(sql "$(conf purge.previewStatementSeconds)" -v apply=false "${plan_args[@]}" -f "$purge_sql")" || stop preview
 emit "$preview"
-cutoff="$(field .cutoff_epoch "$preview")" || stop preview
-reserve="$(node "$helper" reserve "$preview")" || stop preview
-batch="$(conf purge.batchRows)"
-max_batches="$(conf purge.maxBatches)"
-window="$(($(conf purge.windowHours) * 3600))"
-batch_seconds="$(conf purge.batchStatementSeconds)"
-batches=0
-halted=''
+budgets="$(node "$helper" reserve "$preview")" || stop rewrite-reserve
+reserve="$(field .reserve_bytes "$budgets")" || stop rewrite-reserve
+disk_line="$(disk)"
+emit "$disk_line"
+status=0
+headroom="$(node "$helper" headroom "$disk_line" "$reserve")" || status=$?
+emit "$headroom"
 
-halt() {
-  local free
-  free="$(jq -r '.free_bytes // empty' <<< "${last_headroom:-null}" 2>/dev/null)" || free=''
-  emit "{\"section\":\"stop\",\"reason\":\"$1\"${free:+,\"free_bytes\":$free}}"
-  halted=1
-}
+if ((status != 0)); then
+  free="$(jq -r '.free_bytes // empty' <<< "$headroom")"
+  emit "{\"section\":\"stop\",\"reason\":\"low-disk-headroom\"${free:+,\"free_bytes\":$free}}"
+elif [[ "$APPLY" == true && "$(field .matched "$preview")" != 0 ]]; then
+  if result="$(sql "$(conf purge.rewriteStatementSeconds)" -v apply=true "${plan_args[@]}" \
+      -v "cutoff=$(field .cutoff_epoch "$preview")" -v "copy_limit=$(field .copy_bytes "$preview")" \
+      -v "wal_bytes=$(field .wal_bytes "$preview")" -v "wal_insert_bytes=$(field .wal_insert_bytes "$preview")" \
+      -v "wal_limit=$(field .wal_limit "$budgets")" -v "batch_rows=$(conf purge.rewriteBatchRows)" \
+      -v "batch_payload_limit=$(conf purge.rewriteBatchPayloadBytes)" -f "$purge_sql")"; then
+    emit "$result"
+  else
+    emit '{"section":"stop","reason":"rewrite-failed"}'
+  fi
+fi
 
-# Summarizes the purge, then reads the size back. Only a stop fails the run here; the daily check owns the thresholds.
-summary() {
-  local status=0
-  node "$helper" purge "$out" > "$RUNNER_TEMP/purge.md" || status=$?
-  tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/purge.md"
-  : > "$out"
+status=0
+node "$helper" purge "$out" > "$RUNNER_TEMP/purge.md" || status=$?
+tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/purge.md"
+: > "$out"
+if [[ "$APPLY" == true ]] && ((status == 0)); then
+  report false
+else
   report false || :
   exit "$status"
-}
-
-# Deleting writes WAL, so every batch needs room below the mark for the WAL still allowed before a checkpoint
-# (max_wal_size less the WAL on disk) plus the configured reserve. At or near the mark this always stops.
-if ! check_headroom "$reserve"; then
-  halt low-disk-headroom
 fi
-[[ "$APPLY" == true && -z "$halted" ]] || summary
-
-run_batch() {
-  local line
-  ((batches < max_batches)) || { halt max-batches; return 1; }
-  line="$(sql "$batch_seconds" -v "cutoff=$cutoff" -v "batch=$batch" "$@" \
-    -f scripts/deploy/dev-database-purge-batch.sql)" || { halt batch-failed; return 1; }
-  emit "$line"
-  batches=$((batches + 1))
-  check_headroom "$reserve" || { halt low-disk-headroom; return 1; }
-  [[ "$(field .full "$line")" == true ]]
-}
-
-oldest="$(jq -r '.oldest_epoch // empty' <<< "$preview")"
-if [[ -n "$oldest" ]]; then
-  for ((start = oldest - oldest % 86400; start < cutoff; start += window)); do
-    [[ -z "$halted" ]] || break
-    while [[ -z "$halted" ]] && run_batch -v identity=false -v "window_start=$start" -v "window_end=$((start + window))"; do :; done
-  done
-fi
-# The identity rows define the scope, so they go last: senders and webhook sources, then clients, then tenants.
-for table in senders webhook_sources clients organizations; do
-  while [[ -z "$halted" ]] && run_batch -v identity=true -v "identity_table=$table"; do :; done
-done
-[[ -z "$halted" ]] || summary
-
-target="$(conf targetBytes)"
-vacuum() {
-  local relation="$1" full="$2" seconds="$3" line
-  [[ "$relation" =~ ^public\.audit_table_changes_[a-z0-9_]+$ ]] || { halt invalid-relation; return 1; }
-  line="$(sql "$seconds" -v "relation=$relation" -v "full=$full" -f scripts/deploy/dev-database-purge-vacuum.sql)" || {
-    emit "{\"section\":\"note\",\"reason\":\"vacuum-failed full=$full\",\"relation\":\"$relation\"}"
-    return 1
-  }
-  while IFS= read -r part; do [[ -n "$part" ]] && emit "$part"; done <<< "$line"
-  database_bytes="$(jq -sr 'map(select(.phase == "after")) | last | .database_bytes' <<< "$line")"
-  relation_bytes="$(jq -sr 'map(select(.phase == "after")) | last | .bytes' <<< "$line")"
-}
-
-# Plain VACUUM first on every leaf. It does not block writes and marks the deleted space reusable.
-mapfile -t leaves < <(jq -r '.leaves[]?.relation' <<< "$preview")
-declare -A leaf_bytes=()
-database_bytes="$(field .database_bytes "$preview")"
-for leaf in "${leaves[@]}"; do
-  if vacuum "$leaf" false "$(conf purge.vacuumStatementSeconds)"; then leaf_bytes[$leaf]="$relation_bytes"; fi
-done
-
-# VACUUM FULL returns the space to the disk, one leaf at a time with the current month's leaf last, and only while
-# the measured size is still above the target and the leaf's copy plus the WAL reserve fits below the read-only mark.
-# The rewrite is WAL-logged and the old files are released only at commit, so it needs both.
-if ((database_bytes <= target)); then
-  emit '{"section":"note","reason":"vacuum-full-not-needed"}'
-elif [[ "$VACUUM_FULL" != true ]]; then
-  emit '{"section":"note","reason":"vacuum-full-not-requested"}'
-else
-  for leaf in "${leaves[@]}"; do
-    ((database_bytes > target)) || break
-    bytes="${leaf_bytes[$leaf]:-}"
-    [[ -n "$bytes" ]] || continue
-    if ! check_headroom "$((bytes + reserve))"; then
-      emit "{\"section\":\"note\",\"reason\":\"vacuum-full-skipped-low-disk\",\"relation\":\"$leaf\"}"
-      continue
-    fi
-    seconds=$(((bytes + $(conf purge.vacuumFullBytesPerSecond) - 1) / $(conf purge.vacuumFullBytesPerSecond)))
-    ((seconds >= $(conf purge.vacuumFullMinSeconds))) || seconds="$(conf purge.vacuumFullMinSeconds)"
-    ((seconds <= $(conf purge.vacuumFullMaxSeconds))) || seconds="$(conf purge.vacuumFullMaxSeconds)"
-    vacuum "$leaf" true "$seconds" || break
-  done
-fi
-summary

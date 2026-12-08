@@ -1,4 +1,4 @@
--- Fixture scope of the DEV purge (#1534), shared by the preview and the batches through the psql variable scope.
+-- Fixture scope of the DEV purge (#1534), shared by the read-only plan and rewrite through the psql variable scope.
 -- Deploy probe tenants are organizations whose slug and name are the fixture tag: dev-label-probe-<uuid4>, or the
 -- retired dev-console-v2-probe-<uuid4> (scripts/deploy/dev-synthetic-fixture.cjs). Only tenants already removed from
 -- public.organizations qualify, so live tenants, the persistent probe tenant, the sweep tenant and its accounts and
@@ -37,4 +37,18 @@ SELECT jsonb_build_object(
     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
       AND (c.relname LIKE 'settings%' OR c.relname = 'api_route_packs')), '[]'::jsonb)
 )::text AS scope
+\gset
+
+-- Match only old audit history with a proven fixture scope. UNKNOWN preserves the row.
+SELECT format($predicate$
+  a.created_at < to_timestamp(%1$L) AND (
+    (a.organization_id = ANY (ARRAY(SELECT jsonb_array_elements_text(%2$L::jsonb -> 'orgs'))::uuid[])
+      AND a.table_name <> ALL (ARRAY['organizations', 'clients', 'senders', 'webhook_sources']))
+    OR (a.schema_name = 'public' AND a.table_name = ANY (ARRAY(SELECT jsonb_array_elements_text(%2$L::jsonb -> 'tables')))
+      AND (COALESCE(a.row_new, a.row_old) ->> 'scope_id' = ANY (ARRAY(SELECT jsonb_array_elements_text(%2$L::jsonb -> 'scopes')))
+        OR COALESCE(a.row_new, a.row_old) ->> 'settings_scope_id' = ANY (ARRAY(SELECT jsonb_array_elements_text(%2$L::jsonb -> 'scopes')))))
+    OR (a.schema_name = 'public' AND a.table_name = ANY (ARRAY['organizations', 'clients', 'senders', 'webhook_sources'])
+      AND COALESCE(a.row_new, a.row_old) ->> 'id' = ANY (ARRAY(SELECT jsonb_array_elements_text(%2$L::jsonb -> 'scopes'))))
+  )
+$predicate$, :'cutoff', :'scope') AS fixture_match
 \gset

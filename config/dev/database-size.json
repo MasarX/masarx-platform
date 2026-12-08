@@ -17,14 +17,11 @@
   },
   "purge": {
     "previewStatementSeconds": 600,
-    "windowHours": 24,
-    "batchRows": 20000,
-    "maxBatches": 600,
+    "rewriteStatementSeconds": 180,
     "reserveBytes": 200000000,
-    "batchStatementSeconds": 240,
-    "vacuumStatementSeconds": 600,
-    "vacuumFullBytesPerSecond": 2000000,
-    "vacuumFullMinSeconds": 30,
-    "vacuumFullMaxSeconds": 180
+    "copyRowOverheadBytes": 512,
+    "copyLeafOverheadBytes": 1048576,
+    "rewriteBatchRows": 32,
+    "rewriteBatchPayloadBytes": 4194304
   }
 }
