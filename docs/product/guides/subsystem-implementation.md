@@ -14,7 +14,7 @@ Required Tables/Views
 
 Entry Patterns
 - External: insert into `webhook_inbox` (Edge function or proxy) -> intake template starts -> steps materialized.
-- Internal: call a SECDEF `enqueue_*` function that inserts into `domain_events` -> `run_domain_events_worker()` consults policy in `settings` and starts the configured template.
+- Internal: call a SECDEF `enqueue_*` function that inserts into `domain_events` -> `run_domain_events_worker()` consults policy in `settings` and starts the configured template. Call `enqueue_domain_event` only from SECDEF functions or `service_role`: `anon` and `authenticated` cannot execute it or write `domain_events` directly.
 
 Handler Pattern
 - Register a handler in `operation_handlers` with key + schema + function signature `(workflow_run_steps, workflow_runs, jsonb)`.

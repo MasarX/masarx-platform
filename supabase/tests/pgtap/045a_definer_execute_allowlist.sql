@@ -451,7 +451,6 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.enforce_workflow_guardrails()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.engage_kill_switch_v1(jsonb)', '{authenticated}', 'reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3)', 'postgres'),
   ('public.enqueue_comms_attempt_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
-  ('public.enqueue_domain_event(uuid,text,text,uuid,jsonb,uuid)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
   ('public.enqueue_manual_review(uuid,uuid,text,uuid,text,text,jsonb)', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.enqueue_ops_quarantine(uuid,text,uuid,text,text,jsonb,uuid)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
   ('public.enqueue_webhook_shipment_created_domain_event_from_shipment_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
