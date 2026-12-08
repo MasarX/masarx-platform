@@ -6,8 +6,10 @@
 // per-pixel RGB delta. Outputs a percentage similarity + worst-area
 // rectangle so the audit can speak in numbers, not adjectives.
 //
+// Capture first (design and app servers running):
+//   `npx playwright test -c scripts/qa/fieldops-design-capture/design-capture.config.ts`
 // Run: `node scripts/qa/fieldops-v2-pixel-diff.js`
-// Output: `tests/fieldops-e2e/__screenshots__/visual-diff/pixel-diff-report.json`
+// Output: `scripts/qa/fieldops-design-capture/__screenshots__/visual-diff/pixel-diff-report.json`
 //
 // METHODOLOGY HISTORY (similarity scores are not apples-to-apples across
 // these breakpoints — compare only within the same methodology era):
@@ -34,8 +36,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { PNG } = require("pngjs");
 
-const ROOT = path.resolve(__dirname, "..", "..");
-const DIR = path.join(ROOT, "tests", "fieldops-e2e", "__screenshots__", "visual-diff");
+const { outDir: DIR } = require("./fieldops-design-capture/servers.js");
 
 // Pairs: [outName, designFile, implFile]. The impl captures show a full
 // 2400×1400 viewport with the gallery sidebar on the left and the
@@ -46,7 +47,7 @@ const DIR = path.join(ROOT, "tests", "fieldops-e2e", "__screenshots__", "visual-
 //
 // Pairs are derived dynamically: any `design-<name>.png` that also has
 // `impl-<name>.png` is a pair. Honors AGENTS.md "zero hardcoding" —
-// adding a new design anchor to `capture-design-anchors.spec.ts` and a
+// adding a new design anchor to `fieldops-design-capture/design-anchors.capture.ts` and a
 // matching impl gallery entry is enough; this script auto-picks them
 // up on next run.
 //
