@@ -69,10 +69,11 @@ test.each([
   expect(summary.text).toContain(`DEV_DATABASE_DISK ${gb - disk.avail_bytes}/${gb}`);
 });
 
-test('an unreadable disk figure warns without failing the check', () => {
+test('an unreadable or missing disk figure fails the check', () => {
   const summary = size.summarizeReport(report(1e8, { disk: { section: 'disk', unreadable: true } }), config);
-  expect(summary.level).toBe('warn');
-  expect(summary.text).toContain('DEV_DATABASE_DISK unreadable level=warn');
+  expect(summary.level).toBe('fail');
+  expect(summary.text).toContain('DEV_DATABASE_DISK unreadable level=fail');
+  expect(size.summarizeReport(report(1e8, { disk: null }), config).level).toBe('fail');
 });
 
 test('the daily summary report needs no growth or audit ledger scan', () => {
@@ -114,6 +115,15 @@ test('headroom is the free space below the read-only mark and must cover the res
     { section: 'headroom', free_bytes: 4e8, reserve_bytes: 4e8, used_bytes: 1.5e9, ok: true });
   expect(size.headroom(disk, 4e8 + 1, config).ok).toBe(false);
   expect(size.headroom({ section: 'disk', unreadable: true }, 1, config)).toMatchObject({ unreadable: true, ok: false });
+});
+
+test('the WAL reserve is max_wal_size less the WAL already on disk, plus the configured reserve', () => {
+  const { reserveBytes } = config.purge;
+  expect(size.walReserve({ max_wal_bytes: 1e9, wal_bytes: 3e8 }, config)).toBe(7e8 + reserveBytes);
+  expect(size.walReserve({ max_wal_bytes: 1e9, wal_bytes: 2e9 }, config)).toBe(reserveBytes);
+  // Without a WAL reading the whole max_wal_size counts.
+  expect(size.walReserve({ max_wal_bytes: 1e9, wal_bytes: null }, config)).toBe(1e9 + reserveBytes);
+  expect(() => size.walReserve({ wal_bytes: 0 }, config)).toThrow('missing max_wal_bytes');
 });
 
 test('the purge summary rejects deletions in a dry run and reports stops', () => {
@@ -180,17 +190,30 @@ test('the preview is read-only and counts exactly what the batches delete', () =
   expect(preview).toContain("pg_size_bytes(current_setting('max_wal_size'))");
 });
 
-test('each apply session switches only itself to read-write, as the provider documents, and restores it', () => {
-  for (const file of ['scripts/deploy/dev-database-purge-batch.sql', 'scripts/deploy/dev-database-purge-vacuum.sql']) {
-    expect(read(file)).toContain('https://supabase.com/docs/guides/platform/database-size#disabling-read-only-mode');
+test('read-write is scoped to the delete transaction, so a failed script leaves no read-write session behind', () => {
+  const files = ['dev-database-size-report', 'dev-database-purge-scope', 'dev-database-purge-preview',
+    'dev-database-purge-batch', 'dev-database-purge-vacuum'].map(name => `scripts/deploy/${name}.sql`);
+  for (const file of files) {
     const body = statements(file);
+    // Session-level settings are limited to timeouts and the search path; none of them changes read-only mode.
+    const sessionSettings = [...body.matchAll(/^\s*SET (?!LOCAL\b)(\w+)/gim)].map(match => match[1].toLowerCase());
+    expect(sessionSettings.every(name => ['client_connection_check_interval', 'lock_timeout', 'statement_timeout',
+      'search_path', 'time'].includes(name))).toBe(true);
+    expect(body).not.toMatch(
+      /SESSION CHARACTERISTICS|\bSET\s+(SESSION\s+|LOCAL\s+)?(default_)?transaction_read_only|set_config\s*\(\s*'(default_)?transaction_read_only|ALTER (SYSTEM|DATABASE|ROLE)/i);
+    expect(body.match(/READ WRITE/g) ?? []).toEqual(file.endsWith('-batch.sql') ? ['READ WRITE'] : []);
+  }
+  const batch = statements('scripts/deploy/dev-database-purge-batch.sql');
+  expect(batch).toContain('BEGIN READ WRITE;');
+  for (const file of ['scripts/deploy/dev-database-purge-batch.sql', 'scripts/deploy/dev-database-purge-vacuum.sql']) {
+    const body = statements(file);
+    expect(read(file)).toContain('https://supabase.com/docs/guides/platform/database-size#disabling-read-only-mode');
     expect(body).toContain("SET client_connection_check_interval = '10s';");
     expect(body).toContain("SET statement_timeout = :'stmt';");
     expect(body).toContain("SET lock_timeout = '2s';");
-    expect(body.indexOf('SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE;')).toBeGreaterThan(0);
-    expect(body.trim()).toMatch(/RESET default_transaction_read_only;$/);
-    expect(body).not.toMatch(/\bSET default_transaction_read_only|ALTER (SYSTEM|DATABASE|ROLE)/i);
   }
+  expect(read('scripts/deploy/dev-database-purge-vacuum.sql'))
+    .toContain('https://www.postgresql.org/docs/current/sql-set-transaction.html');
 });
 
 test('each batch deletes a bounded number of audit rows in its own transaction', () => {
@@ -198,7 +221,7 @@ test('each batch deletes a bounded number of audit rows in its own transaction',
   expect(sql.match(/\bDELETE FROM \S+/g)).toEqual(['DELETE FROM public.audit_table_changes', 'DELETE FROM public.audit_table_changes']);
   expect(sql.match(/LIMIT :batch/g)).toHaveLength(3);
   expect(sql.match(/a\.created_at < to_timestamp\(:cutoff\)/g)).toHaveLength(3);
-  expect(sql).toMatch(/BEGIN READ WRITE;[\s\S]*COMMIT;\s*RESET default_transaction_read_only;\s*$/);
+  expect(sql).toMatch(/BEGIN READ WRITE;[\s\S]*COMMIT;\s*$/);
   expect(sql.match(/\bCOMMIT;/g)).toHaveLength(1);
 });
 
@@ -216,7 +239,7 @@ test('the purge driver checks headroom before and between batches and runs VACUU
   expect(firstCheck).toBeGreaterThan(0);
   expect(firstCheck).toBeLessThan(applyGate);
   expect(applyGate).toBeLessThan(firstBatch);
-  expect(script).toContain('reserve="$((max_wal + $(conf purge.reserveBytes)))"');
+  expect(script).toContain('reserve="$(node "$helper" reserve "$preview")" || stop preview');
   expect(script).toContain('check_headroom "$reserve" || { halt low-disk-headroom; return 1; }');
   // The client limit exceeds the server's statement_timeout, so the server stops each statement first.
   expect(script).toContain('timeout --kill-after=10s "$((seconds + 60))s" psql');
@@ -229,7 +252,9 @@ test('the purge driver checks headroom before and between batches and runs VACUU
   expect(plain).toBeLessThan(notNeeded);
   expect(notNeeded).toBeLessThan(full);
   expect(script).toContain('elif [[ "$VACUUM_FULL" != true ]]; then');
-  expect(script).toContain('if ! check_headroom "$bytes"; then');
+  // A rewrite needs room for the leaf's copy and for the WAL it writes.
+  expect(script).toContain('if ! check_headroom "$((bytes + reserve))"; then');
+  expect(script).not.toMatch(/check_headroom "\$bytes"/);
   expect(script).toContain('((seconds <= $(conf purge.vacuumFullMaxSeconds))) || seconds="$(conf purge.vacuumFullMaxSeconds)"');
   expect(script).toContain('for table in senders webhook_sources clients organizations; do');
 });

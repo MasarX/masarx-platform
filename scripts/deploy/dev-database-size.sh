@@ -96,8 +96,7 @@ emit "{\"section\":\"purge\",\"apply\":$APPLY}"
 preview="$(sql "$(conf purge.previewStatementSeconds)" -f scripts/deploy/dev-database-purge-preview.sql)" || stop preview
 emit "$preview"
 cutoff="$(field .cutoff_epoch "$preview")" || stop preview
-max_wal="$(field .max_wal_bytes "$preview")" || stop preview
-reserve="$((max_wal + $(conf purge.reserveBytes)))"
+reserve="$(node "$helper" reserve "$preview")" || stop preview
 batch="$(conf purge.batchRows)"
 max_batches="$(conf purge.maxBatches)"
 window="$(($(conf purge.windowHours) * 3600))"
@@ -122,7 +121,8 @@ summary() {
   exit "$status"
 }
 
-# Deleting writes WAL, so every batch needs room for max_wal_size plus the configured reserve below the mark.
+# Deleting writes WAL, so every batch needs room below the mark for the WAL still allowed before a checkpoint
+# (max_wal_size less the WAL on disk) plus the configured reserve. At or near the mark this always stops.
 if ! check_headroom "$reserve"; then
   halt low-disk-headroom
 fi
@@ -174,7 +174,8 @@ for leaf in "${leaves[@]}"; do
 done
 
 # VACUUM FULL returns the space to the disk, one leaf at a time with the current month's leaf last, and only while
-# the measured size is still above the target and the leaf's copy fits below the read-only mark.
+# the measured size is still above the target and the leaf's copy plus the WAL reserve fits below the read-only mark.
+# The rewrite is WAL-logged and the old files are released only at commit, so it needs both.
 if ((database_bytes <= target)); then
   emit '{"section":"note","reason":"vacuum-full-not-needed"}'
 elif [[ "$VACUUM_FULL" != true ]]; then
@@ -184,7 +185,7 @@ else
     ((database_bytes > target)) || break
     bytes="${leaf_bytes[$leaf]:-}"
     [[ -n "$bytes" ]] || continue
-    if ! check_headroom "$bytes"; then
+    if ! check_headroom "$((bytes + reserve))"; then
       emit "{\"section\":\"note\",\"reason\":\"vacuum-full-skipped-low-disk\",\"relation\":\"$leaf\"}"
       continue
     fi

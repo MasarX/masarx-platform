@@ -10,11 +10,11 @@ SET client_connection_check_interval = '10s';
 SET lock_timeout = '2s';
 SET statement_timeout = :'stmt';
 SET search_path = pg_catalog;
--- Supabase read-only mode sets default_transaction_read_only=on. As its docs describe for freeing space, this session
--- alone switches to read-write; the RESET below restores the session default and the platform setting is untouched.
--- https://supabase.com/docs/guides/platform/database-size#disabling-read-only-mode
-SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE;
 \ir dev-database-purge-scope.sql
+-- Supabase read-only mode sets default_transaction_read_only=on
+-- (https://supabase.com/docs/guides/platform/database-size#disabling-read-only-mode). BEGIN READ WRITE makes only this
+-- transaction read-write, so nothing outlives it, even when the script stops early; the session and platform defaults
+-- are never changed.
 BEGIN READ WRITE;
 \if :identity
 WITH target AS (
@@ -59,4 +59,3 @@ SELECT jsonb_build_object('section', 'batch', 'phase', 'scoped', 'window_start',
   'full', (SELECT count(*) FROM org_target) = :batch OR (SELECT count(*) FROM table_target) = :batch)::text;
 \endif
 COMMIT;
-RESET default_transaction_read_only;

@@ -3,6 +3,7 @@
 // Usage:
 //   config <path>              print one configured number or string, for example purge.batchRows, or targetBytes
 //   disk <metrics-file>        print the disk JSON line from the provider's Prometheus metrics (or unreadable)
+//   reserve <preview-json>     print the WAL reserve every write step needs below the read-only mark
 //   headroom <disk-json> <reserve-bytes>
 //                              print free bytes below the read-only mark; exit 0 when at least the reserve, 3 when
 //                              lower and 2 when the disk figure is unreadable
@@ -74,6 +75,14 @@ function diskFromMetrics(text, config) {
   return { section: 'disk', mountpoint, size_bytes: size, avail_bytes: Math.min(avail, size) };
 }
 
+// Room a write step needs below the read-only mark for the WAL it may add: max_wal_size less the WAL already on disk
+// (the disk figure counts it), plus the configured reserve. Without a WAL reading the whole max_wal_size counts.
+function walReserve(preview, config) {
+  if (!isBytes(preview?.max_wal_bytes)) throw new Error('missing max_wal_bytes');
+  const onDisk = isBytes(preview.wal_bytes) ? preview.wal_bytes : 0;
+  return Math.max(0, preview.max_wal_bytes - onDisk) + config.purge.reserveBytes;
+}
+
 function headroom(disk, reserveBytes, config) {
   if (!disk || disk.unreadable || !isBytes(disk.size_bytes) || !isBytes(disk.avail_bytes)) {
     return { section: 'headroom', unreadable: true, reserve_bytes: reserveBytes, ok: false };
@@ -93,8 +102,9 @@ function evaluate(bytes, config) {
   return { ratio: share, level };
 }
 
+// An unreadable disk figure fails: the daily run reaches people only by failing, and disk use caused the 2 Dec outage.
 function evaluateDisk(disk, config) {
-  if (!disk || disk.unreadable) return { level: 'warn', unreadable: true };
+  if (!disk || disk.unreadable) return { level: 'fail', unreadable: true };
   const share = (disk.size_bytes - disk.avail_bytes) / disk.size_bytes;
   const level = share >= config.disk.failRatio ? 'fail' : share >= config.disk.warnRatio ? 'warn' : 'ok';
   return { ratio: share, level };
@@ -202,6 +212,10 @@ function main(argv) {
     write(JSON.stringify(diskFromMetrics(readFileSync(args[0], 'utf8'), config)));
     return 0;
   }
+  if (command === 'reserve') {
+    write(String(walReserve(parseLines(args[0])[0], config)));
+    return 0;
+  }
   if (command === 'headroom') {
     const reserve = Number(args[1]);
     if (!isBytes(reserve)) throw new Error('invalid reserve');
@@ -235,4 +249,5 @@ if (require.main === module) {
 
 module.exports = {
   configValue, diskFromMetrics, evaluate, evaluateDisk, headroom, loadConfig, parseLines, summarizePurge, summarizeReport,
+  walReserve,
 };

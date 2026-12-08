@@ -8,9 +8,9 @@ SET client_connection_check_interval = '10s';
 SET lock_timeout = '2s';
 SET statement_timeout = :'stmt';
 SET search_path = pg_catalog;
--- Session-only read-write, as in dev-database-purge-batch.sql, so VACUUM also runs in Supabase read-only mode.
--- https://supabase.com/docs/guides/platform/database-size#disabling-read-only-mode
-SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE;
+-- VACUUM is not among the commands a read-only transaction disallows
+-- (https://www.postgresql.org/docs/current/sql-set-transaction.html), so it also runs in Supabase read-only mode
+-- (https://supabase.com/docs/guides/platform/database-size#disabling-read-only-mode) without changing any default.
 SELECT jsonb_build_object('section', 'vacuum', 'relation', :'relation', 'full', :full, 'phase', 'before',
   'bytes', pg_total_relation_size(:'relation'::regclass))::text;
 \if :full
@@ -22,4 +22,3 @@ SELECT jsonb_build_object('section', 'vacuum', 'relation', :'relation', 'full', 
   'bytes', pg_total_relation_size(:'relation'::regclass),
   'dead_rows', (SELECT n_dead_tup FROM pg_stat_all_tables WHERE relid = :'relation'::regclass),
   'database_bytes', pg_database_size(current_database()))::text;
-RESET default_transaction_read_only;
