@@ -89,9 +89,9 @@ import { logDebugFailure } from "./mobile-debug";
 import {
   MOBILE_V2_ROUTE_DEPARTURE_READBACK_FAILED_MESSAGE,
   buildMobileV2RouteDepartureMutationInput,
-  buildMobileV2RouteLoadScanMutationInput,
   mobileV2RouteHasDepartureReadback,
   mobileV2RouteHasReadyScanOutReadback,
+  planMobileV2RouteLoadScans,
 } from "./mobile-v2-route-departure";
 import {
   MOBILE_V2_DEFAULT_DISPLAY_PREFS,
@@ -6734,16 +6734,14 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 }
                 const routeRunId = routeRpc.data?.routeRunId ?? null;
                 const routeTasks = tasksRpc.data ?? [];
-                const inputs = pendingScans.map((scan) =>
-                  buildMobileV2RouteLoadScanMutationInput({
-                    tasks: routeTasks,
-                    routeRunId,
-                    barcode: scan.code,
-                    deviceId: registeredDeviceId,
-                    activeOpsSessionId: activeRouteDepartureOpsSessionId,
-                  }),
-                );
-                if (inputs.some((input) => input === null)) {
+                const loadPlan = planMobileV2RouteLoadScans({
+                  tasks: routeTasks,
+                  routeRunId,
+                  barcodes: pendingScans.map((scan) => scan.code),
+                  deviceId: registeredDeviceId,
+                  activeOpsSessionId: activeRouteDepartureOpsSessionId,
+                });
+                if (loadPlan.kind !== "ready") {
                   emitMobileV2TraceEvent("loader.submit.blocked", {
                     action: effectiveAction,
                     reason: "missing_route_context",
@@ -6758,6 +6756,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   });
                   return;
                 }
+                const inputs = loadPlan.inputs;
                 const submittedCodes = pendingScans.map((scan) => scan.code);
                 void (async () => {
                   setRouteLoadScanReadbackPending(true);
@@ -6768,7 +6767,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                     });
                     const readbacks = [];
                     for (const input of inputs) {
-                      if (input === null) continue;
                       readbacks.push(await recordRouteLoadScanMutation.mutateAsync(input));
                     }
                     const routeReadback = await refreshMobileV2PodReadback([
