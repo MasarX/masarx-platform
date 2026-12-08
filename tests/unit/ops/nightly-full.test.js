@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { cli, issueForDay, publish, safeLabel, screenIssue } = require('../../../scripts/ci/nightly-report.cjs');
-const { configuredExclusions, failedTests, readSuiteReport, validResult, writeResult } = require('../../../scripts/ci/nightly-result.cjs');
+const { configuredExclusions, failedTests, failureReasons, readSuiteReport, validResult, writeResult } = require('../../../scripts/ci/nightly-result.cjs');
 const { checkInventory, coverageGaps } = require('../../../scripts/ci/nightly-coverage.cjs');
 const { assertPublishedPorts, assertFreshMain, stackEnvironment } = require('../../../scripts/ci/nightly-local.cjs');
 
@@ -108,6 +108,85 @@ test('nightly result reads failed browser test names from nested suites', () => 
     { title: 'loads a list', tests: [{ status: 'expected' }] },
   ] }] }] }));
   expect(failedTests(file)).toEqual(['opens a shipment']);
+});
+
+test('nightly failure reasons give each failed test its first redacted error lines within bounds', () => {
+  const file = path.join(daily, 'browser.json');
+  const jwt = ['{"alg":"HS256"}', '{"sub":"synthetic"}', 'synthetic signature']
+    .map(value => Buffer.from(value).toString('base64url')).join('.');
+  const failing = index => ({ title: `opens screen ${index}`, line: index, tests: [{ status: 'unexpected', results: [{
+    error: { message: `\u001b[31mError: expect(locator).toBeVisible() failed\u001b[39m\n\nLocator: getByTestId('screen-${index}')\n` +
+      `Expected: visible\nReceived: <element(s) not found>\nCall log: ${jwt}` },
+  }] }] });
+  fs.writeFileSync(file, JSON.stringify({ suites: [{ file: 'shell.spec.ts', suites: [{ specs: [
+    failing(1),
+    { title: 'loads a list', tests: [{ status: 'expected', results: [{ error: { message: 'not reported' } }] }] },
+    { title: '##[group]runner command', line: 9, tests: [{ status: 'unexpected', results: [{ errors: [{ message: 'x'.repeat(500) }] }] }] },
+  ] }] }] }));
+  const reasons = failureReasons(file);
+  expect(reasons).toEqual([
+    'failed shell.spec.ts:1 › opens screen 1',
+    '  Error: expect(locator).toBeVisible() failed',
+    "  Locator: getByTestId('screen-1')",
+    '  Expected: visible',
+    '  Received: <element(s) not found>',
+    'failed shell.spec.ts:9 › ##[group]runner command',
+    '  ' + 'x'.repeat(197) + '…',
+  ]);
+  expect(reasons.join('\n')).not.toContain('not reported');
+
+  fs.writeFileSync(file, JSON.stringify({ suites: [{ file: 'many.spec.ts', specs:
+    Array.from({ length: 30 }, (_, index) => ({ ...failing(index), tests: [{ status: 'unexpected', results: [{
+      error: { message: `Call log: ${jwt}\n${'é'.repeat(150)}` } }] }] })) }] }));
+  const bounded = failureReasons(file);
+  expect(bounded.join('\n')).toContain('[REDACTED_JWT]');
+  expect(bounded.join('\n')).not.toContain(jwt);
+  expect(Buffer.byteLength(bounded.map(line => line + '\n').join(''))).toBeLessThanOrEqual(4096);
+  expect(bounded[0]).toBe('failed many.spec.ts:0 › opens screen 0');
+
+  fs.writeFileSync(file, JSON.stringify({ testResults: [{ name: 'tests/unit/one.test.js', assertionResults: [
+    { status: 'failed', fullName: 'adds rows', failureMessages: ['Error: expected 2\n    at one.test.js:4:5\n    at a\n    at b\n    at c'] },
+    { status: 'passed', fullName: 'reads rows', failureMessages: [] },
+  ] }] }));
+  expect(failureReasons(file)).toEqual([
+    'failed tests/unit/one.test.js › adds rows', '  Error: expected 2', '  at one.test.js:4:5', '  at a', '  at b',
+  ]);
+  expect(failureReasons(path.join(daily, 'absent.json'))).toEqual([]);
+  fs.writeFileSync(file, '{');
+  expect(failureReasons(file)).toEqual(['report: missing or invalid test report']);
+});
+
+test('nightly failure reasons redact environment secrets before clipping or splitting lines', () => {
+  // Lowercase letters from g to z only, so no pattern rule hides the value and only the exact match can remove it.
+  const synthetic = length => Array.from(require('node:crypto').randomBytes(length), byte => String.fromCharCode(103 + byte % 20)).join('');
+  const token = synthetic(48);
+  // Build the PEM boundary lines at runtime so no credential-shaped literal is committed.
+  const boundary = edge => `-----${edge} ${['PRIVATE', 'KEY'].join(' ')}-----`;
+  const pem = [boundary('BEGIN'), synthetic(64), synthetic(64), synthetic(40), boundary('END')].join('\n');
+  const names = ['NIGHTLY_SYNTHETIC_TOKEN', 'NIGHTLY_SYNTHETIC_PRIVATE_KEY'];
+  const saved = names.map(name => process.env[name]);
+  [process.env[names[0]], process.env[names[1]]] = [token, pem];
+  try {
+    const file = path.join(daily, 'secret.json');
+    // The token starts before and ends after the 200-character clip point; the PEM value spans several lines.
+    fs.writeFileSync(file, JSON.stringify({ suites: [{ file: 'secret.spec.ts', specs: [
+      { title: 'x'.repeat(180) + token, line: 1, tests: [{ status: 'unexpected', results: [{
+        error: { message: 'x'.repeat(180) + token + ' end' } }] }] },
+      { title: 'signs in', line: 2, tests: [{ status: 'unexpected', results: [{ error: { message: `Error: bad key\n${pem}\nat signIn` } }] }] },
+    ] }] }));
+    const output = failureReasons(file).join('\n');
+    expect(output).toContain('[REDACTED]');
+    for (const printed of [output, failedTests(file).join('\n')]) {
+      for (const value of [token, ...pem.split('\n')]) {
+        for (let start = 0; start + 8 <= value.length; start++) expect(printed).not.toContain(value.slice(start, start + 8));
+      }
+    }
+  } finally {
+    names.forEach((name, index) => {
+      if (saved[index] === undefined) delete process.env[name];
+      else process.env[name] = saved[index];
+    });
+  }
 });
 
 test('nightly inventory rejects a new gate, test command and browser configuration until declared', () => {
