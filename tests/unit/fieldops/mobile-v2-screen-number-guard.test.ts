@@ -99,7 +99,6 @@ const PENDING: Readonly<Record<string, { readonly max: number; readonly item: st
   "src/mobile-shell-surface-helpers.ts": { max: 5, item: "#1191 money, value, ETA and priority labels" },
   "src/mobile-v2-driver-signup.ts": { max: 1, item: "#1191 signup error fallback text" },
   "src/mobile-v2-loader-scan-input.ts": { max: 1, item: "#1191 loader scan time" },
-  "src/mobile-v2-ops-helpers.ts": { max: 3, item: "#1191 distance and speed labels" },
   "src/mobile-v2-reschedule-policy.ts": { max: 2, item: "#1191 reschedule labels" },
   "src/mobile-v2-route-map-location.ts": { max: 1, item: "#1153 stored route_stop_label metadata in buildMobileV2RouteStopStoredLabel (fallback read at :448)" },
   "src/mobile-v2-rpc-hooks.ts": { max: 5, item: "#1191 scan-out labels" },
@@ -109,7 +108,6 @@ const PENDING: Readonly<Record<string, { readonly max: number; readonly item: st
   "src/mobile-status-announcement.tsx": { max: 1, item: "#1191 iOS status text assembled from numeric children" },
   "src/mobile-v2-cash-drop-screen.tsx": { max: 1, item: "#1653 device-locale time" },
   "src/mobile-v2-loader-today-screen.tsx": { max: 6, item: "#1191 English-only screen" },
-  "src/mobile-v2-wallet-screen.tsx": { max: 4, item: "#1191 English-only screen (3), #1653 device-locale date (1)" },
   "src/mobile-v2-sheet-damage-hold.tsx": { max: 1, item: "#1653 device-locale time" },
   "src/mobile-v2-preview-gallery.tsx": { max: 3, item: "#1191 English-only audit gallery" },
 };
