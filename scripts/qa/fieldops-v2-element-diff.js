@@ -48,7 +48,7 @@ const SIZE_TOL = 3;
 function loadJson(name) {
   const p = path.join(GEO_DIR, name);
   if (!fs.existsSync(p)) {
-    console.error(`Missing ${p} — run: npx playwright test -c playwright.fieldops.config.ts capture-screen-geometry`);
+    console.error(`Missing ${p} — run: FIELDOPS_DESIGN_CAPTURE=1 npx playwright test -c playwright.fieldops.config.ts capture-screen-geometry`);
     process.exit(1);
   }
   return JSON.parse(fs.readFileSync(p, "utf8"));

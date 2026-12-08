@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { outputTail } = require('../ci-hosted/diagnostics.cjs');
+const { outputTail, sanitize } = require('../ci-hosted/diagnostics.cjs');
 
 const statuses = ['green', 'red', 'error'];
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -79,6 +79,51 @@ function readSuiteReport(file, excluded = configuredExclusions()) {
 
 const failedTests = file => readSuiteReport(file).failedTests;
 
+const reasonLimits = { tests: 20, lines: 4, chars: 200, bytes: 4096 };
+
+function reportFailures(report) {
+  const firstError = test => (test.results || []).flatMap(result => [result.error, ...(result.errors || [])])
+    .find(error => error?.message)?.message;
+  const browser = (suites, file) => suites.flatMap(suite => [
+    ...(suite.specs || []).flatMap(spec => (spec.tests || [])
+      .filter(test => test.status === 'unexpected' || test.status === 'failed')
+      .map(test => ({ where: `${spec.file || suite.file || file}:${spec.line ?? '?'}`, name: spec.title,
+        message: firstError(test) }))),
+    ...browser(suite.suites || [], suite.file || file),
+  ]);
+  const unit = (report.testResults || []).flatMap(suite => (suite.assertionResults || [])
+    .filter(test => test.status === 'failed')
+    .map(test => ({ where: suite.name, name: test.fullName, message: (test.failureMessages || [])[0] })));
+  return [...browser(report.suites || []), ...unit];
+}
+
+// Each failed test's first error lines from its report; the output tail alone ends at the failed-test list.
+function failureReasons(file, secrets) {
+  if (!file || !fs.existsSync(file)) return [];
+  let failures;
+  try {
+    failures = reportFailures(JSON.parse(fs.readFileSync(file, 'utf8')));
+  } catch {
+    return ['report: missing or invalid test report'];
+  }
+  const clip = text => text.length > reasonLimits.chars ? text.slice(0, reasonLimits.chars - 1) + '…' : text;
+  const relative = where => String(where ?? '?').replace(process.cwd() + path.sep, '');
+  const lines = failures.slice(0, reasonLimits.tests).flatMap(({ where, name, message }) => [
+    clip(`failed ${relative(where)} › ${name ?? '?'}`),
+    ...String(message ?? 'no error message').split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+      .slice(0, reasonLimits.lines).map(line => clip('  ' + line)),
+  ]);
+  if (failures.length > reasonLimits.tests) lines.push(`… ${failures.length - reasonLimits.tests} more failed tests`);
+  const kept = [];
+  let bytes = 0;
+  for (const line of sanitize(lines.join('\n'), secrets).split('\n')) {
+    bytes += Buffer.byteLength(line) + 1;
+    if (bytes > reasonLimits.bytes) break;
+    kept.push(line);
+  }
+  return kept;
+}
+
 function writeResult(file, { sha, started, finished, code, suites }) {
   const status = !sha || suites.some(suite => suite.status === 'error') ? 'error'
     : code !== '0' ? 'red' : 'green';
@@ -110,11 +155,12 @@ if (require.main === module) {
     fs.appendFileSync(journal, JSON.stringify({ name, status, failed_tests, skipped }) + '\n');
     console.log(status);
   } else if (command === 'failure-output') {
-    const [name, code, failureLog] = args;
+    const [name, code, failureLog, report] = args;
     const output = fs.readFileSync(journal, 'utf8').replace(/\r\n?/g, '\n');
     const tail = outputTail(output, undefined, 12, 4096).trimEnd().replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+    const reasons = failureReasons(report).map(line => line.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ''));
     // Prefix every line so child output cannot issue runner commands.
-    const lines = tail ? tail.replaceAll('##[', '# #[').split('\n').map(line => '| ' + line) : [];
+    const lines = [...(tail ? tail.split('\n') : []), ...reasons].map(line => '| ' + line.replaceAll('##[', '# #['));
     const diagnostic = [`[nightly] ${name} exited with code ${code}`, ...lines].join('\n');
     console.error(diagnostic);
     if (failureLog) fs.appendFileSync(failureLog, diagnostic + '\n');
@@ -129,4 +175,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { configuredExclusions, failedTests, isDay, readSuiteReport, validResult, writeResult };
+module.exports = { configuredExclusions, failedTests, failureReasons, isDay, readSuiteReport, validResult, writeResult };
