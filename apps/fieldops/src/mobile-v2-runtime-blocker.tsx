@@ -1,23 +1,36 @@
 import React from "react";
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text as NativeText, View } from "react-native";
 
+import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import {
   resolveMobileV2RuntimeBlockerCopy,
   type MobileV2RuntimeBlockerKind,
 } from "./mobile-v2-runtime-blocker-copy";
+import { createFieldOpsText } from "./mobile-v2-text";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
+
+const Text = createFieldOpsText(NativeText);
 
 export function MobileV2RuntimeBlockerScreen(props: {
   readonly kind: MobileV2RuntimeBlockerKind;
   readonly appName?: string | null;
+  readonly locale?: string;
   readonly retrying?: boolean;
   readonly onRetry?: () => void;
   readonly testID?: string;
 }): React.ReactElement {
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const blockerStrings = getStrings(locale).runtimeBlocker;
+  const writingDirection = resolveDirectionForLocale(locale);
   const copy = resolveMobileV2RuntimeBlockerCopy({
     kind: props.kind,
     appName: props.appName,
+    locale: displayLocale,
   });
   const canRetry = typeof props.onRetry === "function";
+  const actionText = props.retrying ? blockerStrings.checking : copy.actionLabel;
 
   return (
     <View
@@ -25,13 +38,13 @@ export function MobileV2RuntimeBlockerScreen(props: {
       style={blockerStyles.container}
       testID={props.testID ?? "mobile-v2-runtime-blocker"}
     >
-      <Text style={blockerStyles.appName}>{copy.title}</Text>
-      <Text style={blockerStyles.heading}>{copy.heading}</Text>
-      <Text style={blockerStyles.message}>{copy.message}</Text>
+      <Text style={[blockerStyles.appName, { writingDirection }]}>{copy.title}</Text>
+      <Text style={[blockerStyles.heading, { writingDirection }]}>{copy.heading}</Text>
+      <Text style={[blockerStyles.message, { writingDirection }]}>{copy.message}</Text>
       {canRetry ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={copy.actionLabel}
+          accessibilityLabel={actionText}
           disabled={props.retrying}
           onPress={props.onRetry}
           style={({ pressed }) => [
@@ -41,8 +54,8 @@ export function MobileV2RuntimeBlockerScreen(props: {
           ]}
         >
           {props.retrying ? <ActivityIndicator color="#ffffff" size="small" /> : null}
-          <Text style={blockerStyles.buttonText}>
-            {props.retrying ? "Checking..." : copy.actionLabel}
+          <Text style={[blockerStyles.buttonText, { writingDirection }]}>
+            {actionText}
           </Text>
         </Pressable>
       ) : null}

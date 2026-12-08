@@ -12,6 +12,9 @@ jest.mock("../../apps/fieldops/src/mobile-theme-context", () => {
   const { getTokensForTheme } = jest.requireActual("../../apps/fieldops/src/mobile-theme");
   return { useThemedStyles: (factory: (tokens: unknown) => unknown) => factory(getTokensForTheme("light")) };
 });
+jest.mock("../../apps/fieldops/src/mobile-v2-theme-context", () => ({
+  useOptionalMobileV2Theme: () => null,
+}));
 
 const skeletonModule = "../../apps/fieldops/src/components/Skeleton";
 const reactPath = require.resolve("react", { paths: [dirname(require.resolve(skeletonModule))] });
