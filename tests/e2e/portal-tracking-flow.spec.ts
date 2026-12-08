@@ -12,7 +12,8 @@ const LAST_UPDATE_AR = "آخر تحديث";
 // LAST_EVENT_AT 2026-12-07T09:30:00Z, isolated by the Arabic field join (U+2068 ... U+2069).
 const LAST_EVENT_TIME_AR = "\u206807\u200f/12\u200f/2026، 12:30 م\u2069";
 const DELIVERY_DATE_LABEL_AR = "تاريخ التسليم";
-// PROMISED_DELIVERY_DATE 2026-12-20. The shipments read projects promised_delivery_date but not the promised window.
+// PROMISED_DELIVERY_DATE 2026-12-20. The shipments read projects promised_delivery_date but not the promised window;
+// https://github.com/MasarX/masarx-platform/issues/2183 projects it and replaces this with the exact window literal.
 const DELIVERY_DATE_AR = "20\u200f/12\u200f/2026";
 const BLOCKED_REASON_AR =
   `غير متاح بينما حالة الشحنة ${PENDING_AR}. ` +
@@ -75,6 +76,7 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
   // The two places that show the user's own query back: the read-back and the applied identifier filter chip.
   const queryEcho = '[data-testid="portal-tracking-query-readback"], [data-testid="portal-tracking-results-filter-chips"]';
   const outsideQueryEcho = page.locator(`:not(:is(${queryEcho})):not(:is(${queryEcho}) *)`);
+  const filterChips = page.getByTestId("portal-tracking-results-filter-chips");
 
   const completed: string[] = [];
   let checkpoint = "open";
@@ -113,6 +115,20 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
       await expect(
         page.locator(`[aria-label*="${excludedReference}"], [title*="${excludedReference}"]`).and(outsideQueryEcho)
       ).toHaveCount(0);
+    });
+    await check("other-query-echo", async () => {
+      // The applied identifier chip is the second echo: it shows the user's own query once as text and once as title.
+      await expect(filterChips.getByText(excludedReference, { exact: true })).toHaveCount(1);
+      await expect(filterChips.locator(`[title="${excludedReference}"]`)).toHaveCount(1);
+    });
+    await check("other-no-data", async () => {
+      // None of the other shipment's data: its id, its promised date, any data cell in any column, or a status badge.
+      await expect(page.getByText(fixture.otherId)).toHaveCount(0);
+      await expect(page.locator(["href", "title", "aria-label", "value"]
+        .map((name) => `[${name}*="${fixture.otherId}"]`).join(", "))).toHaveCount(0);
+      await expect(page.getByText(DELIVERY_DATE_AR)).toHaveCount(0);
+      await expect(result.locator("[data-column-key]")).toHaveCount(0);
+      await expect(page.getByTestId("portal-tracking-one-match-status")).toHaveCount(0);
     });
     await check("other-no-link", () => expect(page.locator(`a[href*="${fixture.otherId}"]`)).toHaveCount(0));
 
@@ -186,6 +202,9 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
       ownReferenceMatches: references.getByText(reference, { exact: true }).count(),
       otherReferenceMatches: references.getByText(excludedReference, { exact: true }).count(),
       otherReferenceOutsideQueryEcho: page.getByText(excludedReference).and(outsideQueryEcho).count(),
+      otherReferenceChipMatches: filterChips.getByText(excludedReference, { exact: true }).count(),
+      otherIdMatches: page.getByText(fixture.otherId).count(),
+      dataCells: result.locator("[data-column-key]").count(),
       matchingRows: page.getByRole("row").count(),
     };
     const observed = Object.fromEntries(await Promise.all(Object.entries(observations)
