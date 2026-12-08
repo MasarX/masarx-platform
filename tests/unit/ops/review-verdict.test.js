@@ -87,15 +87,29 @@ const criticalInputs = [
   'tsconfig.base.json',
 ];
 
-function verdictWithoutReview(filename) {
+// Run the verdict step on a synthetic PR. `before` and `after` hold file contents at the fork point and the head.
+function verdictFor(files, { before = {}, after = {}, comments = [] } = {}) {
   const base = 'a'.repeat(40);
   const head = 'b'.repeat(40);
+  const forkPoint = 'c'.repeat(40);
   const event = { number: 17, base, eventHead: head };
   const api = {
-    get: async () => ({ number: event.number, state: 'open', head: { sha: head }, changed_files: 1 }),
-    list: async route => route.endsWith('/files') ? [{ filename, status: 'modified' }] : [],
+    get: async route => route.startsWith('/compare/') ? { merge_base_commit: { sha: forkPoint } } :
+      { number: event.number, state: 'open', head: { sha: head }, changed_files: files.length },
+    list: async route => route.endsWith('/files') ? files : comments,
   };
-  return enforce(event, policy, api, { checkout: () => base });
+  const trees = { [forkPoint]: before, [head]: after };
+  const objects = {
+    checkout: () => base,
+    fetch: () => {},
+    contents: (commit, names) => new Map(names.filter(name => Object.hasOwn(trees[commit], name))
+      .map(name => [name, trees[commit][name]])),
+  };
+  return enforce(event, policy, api, objects);
+}
+
+function verdictWithoutReview(filename) {
+  return verdictFor([{ filename, status: 'modified' }]);
 }
 
 test.each(criticalInputs)('changing %s requires a review verdict', async filename => {
@@ -107,4 +121,112 @@ test.each([
   'scripts/tooling/schema-inventory-from-migrations.js',
 ])('changing %s leaves the path outside the verdict requirement', async filename => {
   await expect(verdictWithoutReview(filename)).resolves.toBe('No critical files changed');
+});
+
+const spec = 'apps/example/src/widget.spec.ts';
+const cases = (...titles) => titles.map(title => `test('${title}', async () => {\n  expect(1).toBe(1);\n});\n`).join('');
+const pgtap = (planned, assertions) => `begin;\nselect plan(${planned});\n` +
+  Array.from({ length: assertions }, (_, index) => `select ok(true, 'case ${index}');\n`).join('') + 'rollback;\n';
+
+test.each([
+  ['a deleted test file', [{ filename: spec, status: 'removed' }], { before: { [spec]: cases('one', 'two') } },
+    spec + ': deleted test file (test cases 2)'],
+  ['a test file renamed away from test paths', [{ filename: 'apps/example/src/widget.ts', previous_filename: spec,
+    status: 'renamed' }], { before: { [spec]: cases('one') }, after: { 'apps/example/src/widget.ts': cases('one') } },
+  spec + ' -> apps/example/src/widget.ts: renamed away from test paths (test cases 1)'],
+  ['a moved test file that drops a case', [{ filename: 'tests/unit/widget.spec.ts', previous_filename: spec,
+    status: 'renamed' }], { before: { [spec]: cases('one', 'two') }, after: { 'tests/unit/widget.spec.ts': cases('one') } },
+  spec + ' -> tests/unit/widget.spec.ts: moved test file without all its cases (test cases 2), test cases 2 -> 1'],
+  ['a lowered test case count', [{ filename: spec, status: 'modified' }],
+    { before: { [spec]: cases('one', 'two') }, after: { [spec]: cases('one') } }, spec + ': test cases 2 -> 1'],
+  ['a commented-out test case', [{ filename: spec, status: 'modified' }],
+    { before: { [spec]: cases('one', 'two') }, after: { [spec]: cases('one') + '// ' + cases('two') } },
+    spec + ': test cases 2 -> 1'],
+  ['a lowered pgTAP plan', [{ filename: 'supabase/tests/pgtap/900_example.sql', status: 'modified' }],
+    { before: { 'supabase/tests/pgtap/900_example.sql': pgtap(3, 3) },
+      after: { 'supabase/tests/pgtap/900_example.sql': pgtap(2, 3) } },
+    'supabase/tests/pgtap/900_example.sql: pgTAP plan 3 -> 2'],
+  ['a lowered pgTAP assertion count', [{ filename: 'supabase/tests/pgtap/900_example.sql', status: 'modified' }],
+    { before: { 'supabase/tests/pgtap/900_example.sql': pgtap(3, 3) },
+      after: { 'supabase/tests/pgtap/900_example.sql': pgtap(3, 2) } },
+    'supabase/tests/pgtap/900_example.sql: pgTAP assertions 3 -> 2'],
+  ['an added pgTAP skip', [{ filename: 'supabase/tests/pgtap/900_example.sql', status: 'modified' }],
+    { before: { 'supabase/tests/pgtap/900_example.sql': pgtap(3, 3) },
+      after: { 'supabase/tests/pgtap/900_example.sql': pgtap(3, 3) + "select skip('later', 1);\n" } },
+    'supabase/tests/pgtap/900_example.sql: skip or focus markers 0 -> 1'],
+  ['an added Playwright testIgnore entry', [{ filename: 'apps/example/playwright.config.ts', status: 'modified' }],
+    { before: { 'apps/example/playwright.config.ts': "export default { testIgnore: ['legacy/**'] };\n" },
+      after: { 'apps/example/playwright.config.ts': "export default { testIgnore: ['legacy/**', 'flaky/**'] };\n" } },
+    'apps/example/playwright.config.ts: test ignore entries 1 -> 2'],
+  ['an added Jest testPathIgnorePatterns entry', [{ filename: 'apps/example/package.json', status: 'modified' }],
+    { before: { 'apps/example/package.json': '{"jest":{}}\n' },
+      after: { 'apps/example/package.json': '{"jest":{"testPathIgnorePatterns":["/widget/"]}}\n' } },
+    'apps/example/package.json: test ignore entries 0 -> 1'],
+])('%s needs a review verdict and names the files and counts', async (_, files, contents, detail) => {
+  await expect(verdictFor(files, contents)).rejects.toThrow(
+    'Missing review verdict\nTest changes that need the critical-change review:\n- ' + detail);
+});
+
+test.each([
+  ['.skip', "test.skip('two', () => {});\n"],
+  ['.only', "test.only('two', () => {});\n"],
+  ['test.fixme', "test.fixme('two', () => {});\n"],
+  ['xit', "xit('two', () => {});\n"],
+  ['xdescribe', "xdescribe('group', () => {});\n"],
+  ['a describe .skip', "describe.skip('group', () => {});\n"],
+])('adding %s needs a review verdict', async (_, marker) => {
+  const files = [{ filename: spec, status: 'modified' }];
+  await expect(verdictFor(files, { before: { [spec]: cases('one') }, after: { [spec]: cases('one') + marker } }))
+    .rejects.toThrow(spec + ': skip or focus markers 0 -> 1');
+});
+
+test.each(policy.guardLists)('changing the test guard or quarantine list %s needs a review verdict', async filename => {
+  await expect(verdictFor([{ filename, status: 'modified' }]))
+    .rejects.toThrow(filename + ': test guard or quarantine list changed');
+});
+
+test('a pure move whose cases appear at the new path stays non-critical', async () => {
+  const files = [{ filename: 'tests/unit/widget.spec.ts', previous_filename: spec, status: 'renamed' }];
+  await expect(verdictFor(files, { before: { [spec]: cases('one', 'two') },
+    after: { 'tests/unit/widget.spec.ts': cases('two', 'one') } })).resolves.toBe('No critical files changed');
+});
+
+test('a move that keeps the count but replaces a case title needs a review verdict', async () => {
+  const files = [{ filename: 'tests/unit/widget.spec.ts', previous_filename: spec, status: 'renamed' }];
+  await expect(verdictFor(files, { before: { [spec]: cases('one', 'two') },
+    after: { 'tests/unit/widget.spec.ts': cases('one', 'three') } })).rejects.toThrow('moved test file without all its cases');
+});
+
+test('editing tests without removing cases, skips or ignore entries stays non-critical', async () => {
+  const files = [{ filename: spec, status: 'modified' }, { filename: 'apps/example/playwright.config.ts', status: 'modified' }];
+  await expect(verdictFor(files, {
+    before: { [spec]: cases('one'), 'apps/example/playwright.config.ts': "export default { testIgnore: ['a/**'] };\n" },
+    after: { [spec]: cases('one', 'two'), 'apps/example/playwright.config.ts': "export default { testIgnore: ['b/**'] };\n" },
+  })).resolves.toBe('No critical files changed');
+});
+
+// #2178 retires settlement-count-rpc.spec.ts (its cases at :50 and :122) and fieldops-shell.spec.ts:160.
+test('the #2178 test retirements need a review verdict', async () => {
+  const settlement = 'tests/e2e/fieldops-mobile/regression-guards/settlement-count-rpc.spec.ts';
+  const shell = 'tests/e2e/fieldops-mobile/fieldops-shell.spec.ts';
+  const helper = 'tests/e2e/fieldops-mobile/helpers/app.ts';
+  const shellCases = ['shell renders', 'bottom tab bar', 'clicking each tab', 'hamburger', 'long-press'];
+  const files = [
+    { filename: settlement, status: 'removed' },
+    { filename: shell, status: 'modified' },
+    { filename: helper, status: 'modified' },
+  ];
+  const before = {
+    [settlement]: cases('App.tsx source lock', 'calls record_settlement_count_v1') +
+      "test.skip(process.env.CI === undefined, 'needs the app');\n",
+    [shell]: cases(...shellCases, 'ui_me_v1 load keeps the shell mounted'),
+    [helper]: 'export async function openShell(page) {\n  await page.goto("/");\n}\n',
+  };
+  const after = { [shell]: cases(...shellCases), [helper]: 'export async function openShell(page) {}\n' };
+  const comments = [{ id: 1, body: 'Review notes', user: { id: 1 }, created_at: '2026-12-08T00:00:00Z',
+    updated_at: '2026-12-08T00:00:00Z' }];
+  await expect(verdictFor(files, { before, after, comments })).rejects.toThrow(
+    'Missing review verdict\nTest changes that need the critical-change review:\n' +
+    '- ' + settlement + ': deleted test file (test cases 2)\n' +
+    '- ' + shell + ': test cases 6 -> 5');
 });

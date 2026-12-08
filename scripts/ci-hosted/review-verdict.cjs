@@ -12,20 +12,26 @@ const filePath = value => typeof value === 'string' && value.split('/').every(
   part => part && part !== '.' && part !== '..' && !part.includes('\0'),
 );
 
-function readPolicy({ paths, packageScriptFiles, verdictAccountIds, verdictSource }) {
+function readPolicy({ paths, packageScriptFiles, testRules, verdictAccountIds, verdictSource }) {
   if (!paths || typeof paths !== 'object' || Array.isArray(paths) || !Object.values(paths).every(Array.isArray)) {
     throw new Error('Invalid critical-path categories');
   }
   const patterns = Object.values(paths).flat();
   const collectVerdicts = verdictSources.get(verdictSource);
+  const { testPaths, guardLists } = testRules ?? {};
   if (!patterns.length || !patterns.every(pattern => typeof pattern === 'string' &&
     filePath(pattern.replace(/\/\*\*$/, '')) && !pattern.replace(/\/\*\*$/, '').includes('*')) ||
     !Array.isArray(packageScriptFiles) || !packageScriptFiles.every(filePath) ||
+    !Array.isArray(testPaths) || !testPaths.length || !testPaths.every(source => typeof source === 'string' && source) ||
+    !Array.isArray(guardLists) || !guardLists.length || !guardLists.every(filePath) ||
     !Array.isArray(verdictAccountIds) || !verdictAccountIds.length || !verdictAccountIds.every(numericId) ||
     !collectVerdicts) {
     throw new Error('Invalid critical-path policy');
   }
-  return { patterns, packageScriptFiles, verdictAccountIds: new Set(verdictAccountIds), collectVerdicts };
+  return {
+    patterns, packageScriptFiles, testPaths: testPaths.map(source => new RegExp(source)), guardLists,
+    verdictAccountIds: new Set(verdictAccountIds), collectVerdicts,
+  };
 }
 
 function readEvent(eventName, event) {
@@ -79,19 +85,43 @@ function githubClient(repository, token, send = fetch) {
   };
 }
 
-function gitAt(root, args, encoding) {
+function gitAt(root, args, encoding, input) {
   return execFileSync('git', args, {
-    cwd: root, encoding, timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: root, encoding, input, timeout: 60000, maxBuffer: 512 * 1024 * 1024,
+    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
   });
 }
 
 function gitObjects(root) {
-  const git = (args, encoding) => gitAt(root, args, encoding);
+  const git = (args, encoding, input) => gitAt(root, args, encoding, input);
   const entry = (commit, filename) => git(['--literal-pathspecs', 'ls-tree', '-z', commit, '--', filename]);
   const fetch = (...commits) => git(['fetch', '--no-tags', '--depth=1', 'origin', ...new Set(commits)]);
   return {
     absent: (commit, filename) => entry(commit, filename).length === 0,
     checkout: () => git(['rev-parse', 'HEAD'], 'utf8').trim(),
+    // Read regular-file contents at a commit. Missing and non-regular entries are left out.
+    contents(commit, filenames) {
+      const wanted = new Set(filenames);
+      const blobs = [];
+      for (const item of git(['ls-tree', '-r', '-z', '--format=%(objectmode) %(objectname)%x09%(path)', commit], 'utf8')
+        .split('\0')) {
+        const match = /^100(?:644|755) ([a-f0-9]{40})\t(.+)$/s.exec(item);
+        if (match && wanted.has(match[2])) blobs.push(match.slice(1));
+      }
+      const found = new Map();
+      if (!blobs.length) return found;
+      const output = git(['cat-file', '--batch'], undefined, blobs.map(([id]) => id).join('\n') + '\n');
+      let offset = 0;
+      for (const [id, filename] of blobs) {
+        const end = output.indexOf(10, offset);
+        const header = /^([a-f0-9]{40}) blob (\d+)$/.exec(output.subarray(offset, end).toString('utf8'));
+        if (!header || header[1] !== id) throw new Error('Unexpected Git object read');
+        const size = Number(header[2]);
+        found.set(filename, output.subarray(end + 1, end + 1 + size).toString('utf8'));
+        offset = end + 2 + size;
+      }
+      return found;
+    },
     files: () => git(['ls-tree', '-r', '-z', '--format=%(objectmode)%x09%(path)', 'HEAD'], 'utf8').split('\0')
       .filter(item => /^100(?:644|755)\t/.test(item))
       .map(item => item.slice(item.indexOf('\t') + 1)),
@@ -135,9 +165,175 @@ function matchesCriticalPath(policy, filename) {
   return policy.patterns.some(pattern => matchesPattern(pattern, filename));
 }
 
-function isTestPath(filename) {
-  return /(?:^|\/)(?:test|tests|__tests__|fixtures|__fixtures__|__mocks__|__snapshots__)\//.test(filename) ||
-    /\.(?:test|spec)\.[^/.]+$/.test(filename) || filename.endsWith('.snap');
+function isTestPath(policy, filename) {
+  return policy.testPaths.some(pattern => pattern.test(filename));
+}
+
+// Test-runner configuration (testIgnore, testPathIgnorePatterns) lives in script and JSON files.
+const scriptFile = /\.(?:[cm]?[jt]sx?|json)$/;
+const jsCase = /(?<![\w$.])(?:test|it)\s*\(/g;
+const jsTitle = /(?<![\w$.])(?:test|it)\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/g;
+const jsSkip = /\.(?:skip|only|fixme)\b|(?<![\w$.])x(?:it|test|describe)\s*\(/g;
+const sqlPlan = /(?<![\w.])plan\s*\(\s*(\d+)\s*\)/gi;
+const sqlSkip = /(?<![\w.])skip\s*\(/gi;
+const sqlAssertion = new RegExp('(?<![\\w.])(?:' + [
+  'ok', 'is', 'isnt', 'matches', 'imatches', 'doesnt_match', 'doesnt_imatch', 'alike', 'ialike', 'unalike',
+  'unialike', 'cmp_ok', 'pass', 'fail', 'isa_ok', 'throws_ok', 'throws_like', 'throws_ilike', 'throws_matching',
+  'throws_imatching', 'lives_ok', 'performs_ok', 'performs_within', 'results_eq', 'results_ne', 'set_eq', 'set_ne',
+  'set_has', 'set_hasnt', 'bag_eq', 'bag_ne', 'bag_has', 'bag_hasnt', 'is_empty', 'isnt_empty', 'row_eq',
+  '(?:has|hasnt)_(?:table|view|column|function|index|trigger|extension|schema|type|sequence|role|pk|fk|rule)',
+  'col_(?:type_is|not_null|is_null|has_default|hasnt_default|default_is|is_pk|isnt_pk|is_fk|isnt_fk|is_unique)',
+  'fk_ok', '(?:tables|views|columns|functions|schemas|indexes|triggers|policies|roles)_are', 'function_returns',
+  'function_lang_is', 'is_definer', 'isnt_definer', 'volatility_is', 'trigger_is', 'index_is_(?:unique|primary)',
+  'is_indexed', '(?:function|table|schema|column|sequence)_privs_are',
+].join('|') + ')\\s*\\(', 'gi');
+const ignoreKey = /(?<![\w$])["']?(?:testIgnore|testPathIgnorePatterns)["']?\s*[:=]\s*/g;
+const ignoreToken = /\s+|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|[[\]{}(),]|[^\s'"`[\]{}(),]+/y;
+
+function stripComments(text, sql) {
+  let code = '';
+  for (let i = 0; i < text.length;) {
+    const pair = text.slice(i, i + 2);
+    if (text[i] === "'" || text[i] === '"' || (!sql && text[i] === '`')) {
+      let end = i + 1;
+      while (end < text.length && text[end] !== text[i]) end += !sql && text[end] === '\\' ? 2 : 1;
+      code += text.slice(i, end + 1);
+      i = end + 1;
+    } else if (pair === (sql ? '--' : '//')) {
+      while (i < text.length && text[i] !== '\n') i++;
+    } else if (pair === '/*') {
+      const end = text.indexOf('*/', i + 2);
+      i = end < 0 ? text.length : end + 2;
+    } else {
+      code += text[i++];
+    }
+  }
+  return code;
+}
+
+// Count the elements of each testIgnore or testPathIgnorePatterns array. Any other value counts once.
+function ignoreEntries(code) {
+  let total = 0;
+  for (const match of code.matchAll(ignoreKey)) {
+    ignoreToken.lastIndex = match.index + match[0].length;
+    let depth = 0;
+    let filled = false;
+    for (let token; (token = ignoreToken.exec(code));) {
+      const [text] = token;
+      if (/^\s/.test(text)) continue;
+      if (!depth && text !== '[') {
+        total++;
+        break;
+      }
+      if ('[{('.includes(text)) {
+        if (depth++) filled = true;
+      } else if (')}]'.includes(text)) {
+        if (!--depth) {
+          total += filled ? 1 : 0;
+          break;
+        }
+      } else if (text === ',' && depth === 1) {
+        total += filled ? 1 : 0;
+        filled = false;
+      } else {
+        filled = true;
+      }
+    }
+  }
+  return total;
+}
+
+function measure(filename, text, test) {
+  const counts = { cases: 0, plan: 0, assertions: 0, skips: 0, ignores: 0, titles: [] };
+  if (typeof text !== 'string' || text.includes('\0')) return counts;
+  const sql = /\.sql$/i.test(filename);
+  const code = sql || scriptFile.test(filename) ? stripComments(text, sql) : text;
+  const count = pattern => (code.match(pattern) || []).length;
+  if (!sql) counts.ignores = ignoreEntries(code);
+  if (!test) return counts;
+  if (sql) {
+    for (const [, planned] of code.matchAll(sqlPlan)) counts.plan += Number(planned);
+    counts.assertions = count(sqlAssertion);
+    counts.skips = count(sqlSkip);
+  } else {
+    counts.cases = count(jsCase);
+    counts.titles = [...code.matchAll(jsTitle)].map(([, , title]) => title);
+    counts.skips = count(jsSkip);
+  }
+  return counts;
+}
+
+const lowered = [['cases', 'test cases'], ['plan', 'pgTAP plan'], ['assertions', 'pgTAP assertions']];
+const raised = [['skips', 'skip or focus markers'], ['ignores', 'test ignore entries']];
+
+function weakenings(before, after) {
+  return [
+    ...lowered.filter(([key]) => after[key] < before[key]),
+    ...raised.filter(([key]) => after[key] > before[key]),
+  ].map(([key, label]) => label + ' ' + before[key] + ' -> ' + after[key]);
+}
+
+function describeCounts(counts) {
+  const parts = lowered.filter(([key]) => counts[key]).map(([key, label]) => label + ' ' + counts[key]);
+  return parts.length ? ' (' + parts.join(', ') + ')' : '';
+}
+
+function keepsTitles(before, after) {
+  const remaining = [...after];
+  return before.every(title => {
+    const index = remaining.indexOf(title);
+    return index >= 0 && remaining.splice(index, 1);
+  });
+}
+
+// Name the file contents each test rule compares. A file that is critical by path needs no content.
+function contentPaths(file, policy) {
+  const previous = file.status === 'renamed' ? file.previous_filename : file.filename;
+  if ([previous, file.filename].some(name => policy.guardLists.includes(name)) ||
+    (matchesCriticalPath(policy, previous) && matchesCriticalPath(policy, file.filename))) return {};
+  const readable = name => isTestPath(policy, name) || scriptFile.test(name);
+  return {
+    before: !['added', 'copied'].includes(file.status) && readable(previous) ? previous : undefined,
+    after: file.status !== 'removed' && readable(file.filename) ? file.filename : undefined,
+  };
+}
+
+// Apply the test-removal rules (DELIVERY.md#branching-and-merging) to one file inventory.
+function testFindings(files, policy, before, after) {
+  const findings = [];
+  for (const file of files) {
+    const { filename, status } = file;
+    const previous = status === 'renamed' ? file.previous_filename : filename;
+    const names = status === 'renamed' ? [previous, filename] : [filename];
+    const label = names.join(' -> ') + ': ';
+    if (names.some(name => policy.guardLists.includes(name))) {
+      findings.push({ files: names, detail: label + 'test guard or quarantine list changed' });
+      continue;
+    }
+    const wasTest = !['added', 'copied'].includes(status) && isTestPath(policy, previous);
+    const isTest = status !== 'removed' && isTestPath(policy, filename);
+    const paths = contentPaths(file, policy);
+    const old = measure(previous, paths.before && before.get(paths.before), wasTest);
+    const now = measure(filename, paths.after && after.get(paths.after), isTest);
+    if (status === 'removed') {
+      if (wasTest) findings.push({ files: names, detail: label + 'deleted test file' + describeCounts(old) });
+      continue;
+    }
+    const weakened = weakenings(old, now);
+    if (status === 'renamed' && (wasTest || isTest)) {
+      // A pure move keeps every case, title and marker at a path the test rules still cover.
+      if (wasTest && isTest && paths.before && paths.after && !weakened.length && keepsTitles(old.titles, now.titles)) {
+        continue;
+      }
+      const kind = !isTest ? 'renamed away from test paths' : !wasTest ? 'renamed into test paths' :
+        'moved test file without all its cases';
+      findings.push({ files: names, detail: label + kind + describeCounts(old) +
+        (wasTest && isTest && weakened.length ? ', ' + weakened.join(', ') : '') });
+      continue;
+    }
+    if (weakened.length) findings.push({ files: names, detail: label + weakened.join(', ') });
+  }
+  return findings;
 }
 
 async function collectCommentVerdicts(api, number, identities) {
@@ -168,9 +364,9 @@ function reviewedSha(verdicts) {
   return newest.sha;
 }
 
-function classifyChanges(files, policy) {
+function inventoryChanges(files, policy) {
   const filenames = new Set();
-  const testChanges = new Set();
+  const reads = { before: new Set(), after: new Set() };
   for (const file of files) {
     if (!filePath(file?.filename) || typeof file.status !== 'string' ||
       (file.status === 'renamed' && !filePath(file.previous_filename))) {
@@ -178,17 +374,24 @@ function classifyChanges(files, policy) {
     }
     filenames.add(file.filename);
     if (file.status === 'renamed') filenames.add(file.previous_filename);
-    const removed = file.status === 'renamed' ? file.previous_filename : file.filename;
-    if ((file.status === 'removed' && isTestPath(removed)) ||
-      (file.status === 'renamed' && (isTestPath(removed) || isTestPath(file.filename)))) {
-      testChanges.add(removed);
-      testChanges.add(file.filename);
-    }
+    const paths = contentPaths(file, policy);
+    if (paths.before) reads.before.add(paths.before);
+    if (paths.after) reads.after.add(paths.after);
   }
-
-  const critical = [...filenames].filter(filename => testChanges.has(filename) || matchesCriticalPath(policy, filename));
   const manifests = policy.packageScriptFiles.filter(filename => filenames.has(filename));
-  return { critical, manifests };
+  return { files, filenames, reads, manifests, needsTrees: Boolean(manifests.length || reads.before.size || reads.after.size) };
+}
+
+function classifyChanges(inventory, policy, objects, beforeCommit, afterCommit) {
+  const read = (commit, names) => names.size ? objects.contents(commit, [...names]) : new Map();
+  const findings = testFindings(inventory.files, policy, read(beforeCommit, inventory.reads.before),
+    read(afterCommit, inventory.reads.after));
+  const flagged = new Set(findings.flatMap(finding => finding.files));
+  const critical = [...inventory.filenames].filter(filename => flagged.has(filename) ||
+    matchesCriticalPath(policy, filename));
+  const changes = { critical, manifests: inventory.manifests, findings };
+  addScriptChanges(changes, objects, beforeCommit, afterCommit);
+  return changes;
 }
 
 function addScriptChanges(changes, objects, beforeCommit, afterCommit) {
@@ -221,47 +424,37 @@ async function enforce(event, policy, api, objects) {
   if (files.length !== pr.changed_files || new Set(files.map(file => file?.filename)).size !== files.length) {
     throw new Error('Incomplete PR file inventory');
   }
-  const proposed = classifyChanges(files, policy);
-  if (proposed.manifests.length) {
-    // Keep checking the proposed package edits against the PR's fork point.
-    const forkPoint = await mergeBase(api, event.base, head, 'PR merge base for package scripts');
+  const inventory = inventoryChanges(files, policy);
+  let forkPoint;
+  if (inventory.needsTrees) {
+    // Keep checking the proposed package and test edits against the PR's fork point.
+    forkPoint = await mergeBase(api, event.base, head, 'PR merge base for package scripts and tests');
     objects.fetch(forkPoint, head);
-    addScriptChanges(proposed, objects, forkPoint, head);
   }
+  const proposed = classifyChanges(inventory, policy, objects, forkPoint, head);
 
   // The REST inventory also protects changes that are absent from the tested merge diff.
   const critical = new Set(proposed.critical);
+  const findings = new Set(proposed.findings.map(finding => finding.detail));
   let addedScope = false;
   if (event.merge) {
-    const tested = classifyChanges(objects.mergeFiles(event.base, head, event.merge), policy);
-    addScriptChanges(tested, objects, event.base, event.merge);
+    const merged = inventoryChanges(objects.mergeFiles(event.base, head, event.merge), policy);
+    const tested = classifyChanges(merged, policy, objects, event.base, event.merge);
     // A carried verdict can only establish coverage for files in the PR inventory.
     addedScope = tested.critical.some(filename => !critical.has(filename));
     for (const filename of tested.critical) critical.add(filename);
+    for (const finding of tested.findings) findings.add(finding.detail);
   }
+  // Name each test removal, skip or ignore entry so the reviewer sees what the verdict covers.
+  const report = findings.size ? '\nTest changes that need the critical-change review:\n- ' +
+    [...findings].join('\n- ') : '';
 
   if (critical.size) {
-    const verdicts = await policy.collectVerdicts(api, event.number, policy.verdictAccountIds);
-    const reviewed = reviewedSha(verdicts);
-    if (reviewed !== head) {
-      if (addedScope) throw new Error('Review verdict is stale for the critical files');
-      objects.fetch(reviewed, head);
-      let reviewBase;
-      // Compare literal tree entries, including adds, deletions and mode changes.
-      for (const filename of critical) {
-        if (objects.same(reviewed, head, filename)) continue;
-        if (!objects.absent(reviewed, filename) || !objects.absent(head, filename)) {
-          throw new Error('Review verdict is stale for the critical files');
-        }
-        // A reviewed deletion stays reviewed only while the target holds the entry the reviewed commit deleted.
-        if (!reviewBase) {
-          reviewBase = await mergeBase(api, event.base, reviewed, 'review merge base for deleted critical files');
-          objects.fetch(reviewBase);
-        }
-        if (!objects.same(reviewBase, event.base, filename)) {
-          throw new Error('Review verdict is stale for the critical files');
-        }
-      }
+    try {
+      await requireVerdict(event, policy, api, objects, head, critical, addedScope);
+    } catch (error) {
+      error.message += report;
+      throw error;
     }
   }
 
@@ -269,7 +462,32 @@ async function enforce(event, policy, api, objects) {
   if (current.head?.sha !== head || current.state !== 'open' || current.changed_files !== pr.changed_files) {
     throw new Error('PR changed while reading verdict evidence');
   }
-  return critical.size ? 'Critical-file review verdict accepted' : 'No critical files changed';
+  return (critical.size ? 'Critical-file review verdict accepted' : 'No critical files changed') + report;
+}
+
+async function requireVerdict(event, policy, api, objects, head, critical, addedScope) {
+  const verdicts = await policy.collectVerdicts(api, event.number, policy.verdictAccountIds);
+  const reviewed = reviewedSha(verdicts);
+  if (reviewed !== head) {
+    if (addedScope) throw new Error('Review verdict is stale for the critical files');
+    objects.fetch(reviewed, head);
+    let reviewBase;
+    // Compare literal tree entries, including adds, deletions and mode changes.
+    for (const filename of critical) {
+      if (objects.same(reviewed, head, filename)) continue;
+      if (!objects.absent(reviewed, filename) || !objects.absent(head, filename)) {
+        throw new Error('Review verdict is stale for the critical files');
+      }
+      // A reviewed deletion stays reviewed only while the target holds the entry the reviewed commit deleted.
+      if (!reviewBase) {
+        reviewBase = await mergeBase(api, event.base, reviewed, 'review merge base for deleted critical files');
+        objects.fetch(reviewBase);
+      }
+      if (!objects.same(reviewBase, event.base, filename)) {
+        throw new Error('Review verdict is stale for the critical files');
+      }
+    }
+  }
 }
 
 function checkDocumentedPaths(docs, policy) {
@@ -286,7 +504,7 @@ function checkDocumentedPaths(docs, policy) {
 }
 
 function checkPolicyPaths(policy, files) {
-  const unmatched = [...policy.patterns, ...policy.packageScriptFiles].filter(pattern =>
+  const unmatched = [...policy.patterns, ...policy.packageScriptFiles, ...policy.guardLists].filter(pattern =>
     !files.some(filename => matchesPattern(pattern, filename)));
   assert.deepEqual(unmatched, [], 'Critical policy paths absent from the candidate tree: ' + unmatched.join(', '));
 }
@@ -323,6 +541,8 @@ async function checkVerdicts(temp) {
   const scopeFile = 'scripts/deploy/scope.sh';
   const testFile = 'tests/fixture.test.js';
   const mockFile = 'apps/example/src/__mocks__/fixture.js';
+  const casesFile = 'tests/cases.test.js';
+  const guardFile = 'config/ci/quarantine.json';
   const write = (filename, content) => writeFileSync(path.join(source, filename), content);
   const stage = (filename, content) => {
     write(filename, content);
@@ -342,6 +562,9 @@ async function checkVerdicts(temp) {
   mkdirSync(path.dirname(path.join(source, mockFile)), { recursive: true });
   stage(mockFile, 'synthetic test double\n');
   stage('package.json', '{}\n');
+  stage(casesFile, "test('first case', () => {});\ntest('second case', () => {});\n");
+  mkdirSync(path.join(source, 'config/ci'), { recursive: true });
+  stage(guardFile, '[]\n');
   const base = commit('Fixture base');
   git(['switch', '--detach', base]);
   stage(criticalFile, 'reviewed\n');
@@ -374,6 +597,12 @@ async function checkVerdicts(temp) {
   const nonCritical = buildCase('non-critical', () => stage('note.md', 'synthetic note\n'), base);
   const manifestOnly = buildCase('manifest-metadata', () => stage('package.json', '{"private":true}\n'), base);
   const manifestScripts = buildCase('manifest-scripts', () => stage('package.json', '{"scripts":{"lint":"check"}}\n'), base);
+  const casesLowered = buildCase('cases-lowered', () => stage(casesFile, "test('first case', () => {});\n"), base);
+  const casesMoved = buildCase('cases-moved', () => {
+    mkdirSync(path.join(source, 'tests/moved'), { recursive: true });
+    git(['mv', '--', casesFile, 'tests/moved/cases.test.js']);
+  }, base);
+  const guardEdited = buildCase('guard-edited', () => stage(guardFile, '[{"file":"tests/cases.test.js"}]\n'), base);
   assert.ok(renamed.files.some(file => file.status === 'renamed' && file.previous_filename === renameFile),
     'Git fixture must report a rename out of the critical paths');
   assert.ok(!unchanged.files.some(file => file.filename === scopeFile) &&
@@ -395,11 +624,14 @@ async function checkVerdicts(temp) {
   const config = {
     paths: { production: ['scripts/deploy/**'] },
     packageScriptFiles: ['package.json'],
+    testRules: { testPaths: ['(?:^|/)(?:tests|__mocks__)/', '\\.(?:test|spec)\\.[^/.]+$'], guardLists: [guardFile] },
     verdictAccountIds: [11],
     verdictSource: 'comments',
   };
   const policy = readPolicy(config);
   assert.throws(() => readPolicy({ ...config, verdictSource: 'unknown' }), /Invalid critical-path policy/);
+  assert.throws(() => readPolicy({ ...config, testRules: { ...config.testRules, guardLists: [] } }),
+    /Invalid critical-path policy/);
   const docs = '## Critical changes (fixture)\nRecognize `scripts/deploy/`.\n**Not critical on their own.**';
   checkDocumentedPaths(docs, policy);
   assert.throws(() => checkDocumentedPaths(docs, { ...policy, patterns: ['.github/workflows/**'] }),
@@ -409,6 +641,8 @@ async function checkVerdicts(temp) {
     /Critical policy paths absent from the candidate tree: scripts\/deploy\/typo\.sh/);
   assert.throws(() => checkPolicyPaths({ ...policy, patterns: ['scripts/empty/**'] }, objects.files()),
     /Critical policy paths absent from the candidate tree: scripts\/empty\/\*\*/);
+  assert.throws(() => checkPolicyPaths({ ...policy, guardLists: ['config/ci/missing.json'] }, objects.files()),
+    /Critical policy paths absent from the candidate tree: config\/ci\/missing\.json/);
   let nextId = 0;
   const earlier = '2026-01-01T00:00:00Z';
   const later = '2026-01-02T00:00:00Z';
@@ -472,6 +706,15 @@ async function checkVerdicts(temp) {
   assert.match(await check({ candidate: testEdited }), /No critical/);
   await assert.rejects(check({ candidate: mockRemoved }), /Missing review verdict/);
   assert.match(await check({ candidate: mockEdited }), /No critical/);
+  await assert.rejects(check({ candidate: casesLowered }),
+    /Missing review verdict\n.*\n- tests\/cases\.test\.js: test cases 2 -> 1$/);
+  assert.match(await check({ candidate: casesLowered, comments: [comment('VERDICT: GO ' + casesLowered.head)] }),
+    /^Critical-file review verdict accepted\n.*\n- tests\/cases\.test\.js: test cases 2 -> 1$/);
+  assert.ok(casesMoved.files.some(file => file.status === 'renamed' && file.previous_filename === casesFile),
+    'Git fixture must report the test file move as a rename');
+  assert.equal(await check({ candidate: casesMoved }), 'No critical files changed', 'A pure test move stays non-critical');
+  await assert.rejects(check({ candidate: guardEdited }),
+    /Missing review verdict\n.*\n- config\/ci\/quarantine\.json: test guard or quarantine list changed$/);
   await assert.rejects(check({ comments: [comment('VERDICT: GO ' + head), comment('VERDICT: GO abc')] }), /Malformed/);
   assert.match(await check({ comments: [comment('VERDICT: GO ' + head + '\r\nVERDICT: NO_GO ' + head)] }), /accepted/);
   const laterLine = comment('Review notes\nVERDICT: NO_GO ' + head, 11, later);
@@ -527,6 +770,8 @@ async function checkVerdicts(temp) {
   const testedScripts = buildCase('tested-scripts',
     () => stage('package.json', '{"scripts":{"lint":"merge-check"}}\n'), tested);
   const testedTestRemoval = buildCase('tested-test-removal', () => git(['rm', '--', testFile]), tested);
+  const testedCasesLowered = buildCase('tested-cases-lowered',
+    () => stage(casesFile, "test('second case', () => {});\n"), tested);
   const pinned = merge => ({ ...event, base: advanced.head, eventHead: nonCritical.head, merge });
 
   objects.fetch(advanced.head);
@@ -540,7 +785,7 @@ async function checkVerdicts(temp) {
   await assert.rejects(check({ candidate: nonCritical, request: pinned(pinnedMerge('wrong-head', tested, old)) }),
     /Verdict merge parents do not match/);
 
-  for (const [name, tree] of Object.entries({ testedEdit, testedScripts, testedTestRemoval })) {
+  for (const [name, tree] of Object.entries({ testedEdit, testedScripts, testedTestRemoval, testedCasesLowered })) {
     const request = pinned(pinnedMerge(name, tree.head, nonCritical.head));
     await assert.rejects(check({ candidate: nonCritical, request }), /Missing review verdict/, name);
     await assert.rejects(check({ candidate: nonCritical, request, comments: reviewed }), /stale/, name);
