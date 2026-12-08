@@ -15,9 +15,26 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+  type FieldOpsStrings,
+} from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
-import { FxCard, FxChip, FxChipButton, FxCol, FxRow } from "./mobile-v2-primitives";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import {
+  FxCard,
+  FxChip,
+  FxChipButton,
+  FxCol,
+  FxLtrText,
+  FxRow,
+} from "./mobile-v2-primitives";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -66,6 +83,7 @@ export interface MobileV2PickupsScreenProps {
   readonly onQueryChange: (next: string) => void;
   readonly tab: MobileV2PickupsTab;
   readonly onTabChange: (tab: MobileV2PickupsTab) => void;
+  readonly locale?: string;
   readonly onScanPress?: () => void;
   readonly onOpenPickup: (pickup: MobileV2Pickup) => void;
   readonly onOpenMap?: () => void;
@@ -79,13 +97,69 @@ function rowTone(p: MobileV2Pickup): FxChipTone {
   return "neutral";
 }
 
+function formatPickupCount(
+  count: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["pickupsScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? copy.pickupCountZero
+      : category === "one"
+        ? copy.pickupCountOne
+        : category === "two"
+          ? copy.pickupCountTwo
+          : category === "few"
+            ? copy.pickupCountFew
+            : category === "many"
+              ? copy.pickupCountMany
+              : copy.pickupCountOther;
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
+}
+
+function formatParcelCount(
+  count: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["pickupsScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? copy.parcelCountZero
+      : category === "one"
+        ? copy.parcelCountOne
+        : category === "two"
+          ? copy.parcelCountTwo
+          : category === "few"
+            ? copy.parcelCountFew
+            : category === "many"
+              ? copy.parcelCountMany
+              : copy.parcelCountOther;
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
+}
+
 function PickupRow({
   theme,
   pickup,
+  displayLocale,
+  copy,
+  writingDirection,
   onOpen,
 }: {
   readonly theme: MobileV2Theme;
   readonly pickup: MobileV2Pickup;
+  readonly displayLocale: string;
+  readonly copy: FieldOpsStrings["pickupsScreen"];
+  readonly writingDirection: "ltr" | "rtl";
   readonly onOpen: () => void;
 }): React.ReactElement {
   const tone = rowTone(pickup);
@@ -95,7 +169,11 @@ function PickupRow({
     <Pressable
       onPress={onOpen}
       accessibilityRole="button"
-      accessibilityLabel={`Open pickup ${pickup.id} ${pickup.merchant}`}
+      accessibilityLabel={formatFieldOpsTemplate(
+        copy.openPickupA11y,
+        { id: pickup.id, merchant: pickup.merchant },
+        displayLocale,
+      )}
     >
       <View
         style={{
@@ -117,7 +195,7 @@ function PickupRow({
           <FxRow justify="space-between" align="flex-start">
             <FxCol gap={MOBILE_V2_SPACING.xs} style={{ flex: 1, minWidth: 0 }}>
               <FxRow gap={MOBILE_V2_SPACING.md}>
-                <Text
+                <FxLtrText
                   style={{
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_MONO,
@@ -127,15 +205,15 @@ function PickupRow({
                   }}
                 >
                   {pickup.id}
-                </Text>
+                </FxLtrText>
                 {pickup.priority === "high" ? (
                   <FxChip theme={theme} tone="warning" icon="flame" dense>
-                    Priority
+                    {copy.priorityBadge}
                   </FxChip>
                 ) : null}
                 {pickup.sealRequired ? (
                   <FxChip theme={theme} tone="neutral" icon="shield" dense>
-                    Seal
+                    {copy.sealBadge}
                   </FxChip>
                 ) : null}
               </FxRow>
@@ -146,6 +224,7 @@ function PickupRow({
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   fontFamily: MOBILE_V2_FONT_SANS,
                   marginTop: 2,
+                  writingDirection,
                 }}
               >
                 {pickup.merchant}
@@ -163,15 +242,23 @@ function PickupRow({
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
                     fontSize: 11.5,
+                    writingDirection,
+                    flexShrink: 1,
                   }}
                   numberOfLines={1}
                 >
-                  {pickup.address} · {pickup.area}
+                  {formatFieldOpsTemplate(
+                    copy.addressMeta,
+                    { address: pickup.address, area: pickup.area },
+                    displayLocale,
+                  )}
                 </Text>
               </View>
             </FxCol>
-            <FxChip theme={theme} tone={tone} dense mono>
-              {pickup.picked}/{pickup.expectedQty}
+            <FxChip theme={theme} tone={tone} dense mono dir="ltr">
+              {copy.pickedRatio
+                .replace("{picked}", () => formatMobileV2Number(pickup.picked, displayLocale))
+                .replace("{expected}", () => formatMobileV2Number(pickup.expectedQty, displayLocale))}
             </FxChip>
           </FxRow>
         </View>
@@ -190,10 +277,10 @@ function PickupRow({
             columnGap: MOBILE_V2_SPACING["2xl"],
           }}
         >
-          <FxRow gap={MOBILE_V2_SPACING.xl}>
+          <FxRow gap={MOBILE_V2_SPACING.xl} style={{ flex: 1, minWidth: 0 }}>
             <FxRow gap={MOBILE_V2_SPACING.sm} align="center">
               <FxIcon name="clock" size={12} color={theme.muted} />
-              <Text
+              <FxLtrText
                 style={{
                   color: theme.ink,
                   fontFamily: MOBILE_V2_FONT_MONO,
@@ -202,7 +289,7 @@ function PickupRow({
                 }}
               >
                 {pickup.window}
-              </Text>
+              </FxLtrText>
             </FxRow>
             {pickup.instructions !== undefined ? (
               <Text
@@ -210,6 +297,8 @@ function PickupRow({
                   color: theme.muted,
                   fontFamily: MOBILE_V2_FONT_SANS,
                   fontSize: 11,
+                  writingDirection,
+                  flexShrink: 1,
                 }}
                 numberOfLines={1}
               >
@@ -219,11 +308,11 @@ function PickupRow({
           </FxRow>
           {pickup.status === "completed" ? (
             <FxChip theme={theme} tone="success" icon="check" dense>
-              Picked up
+              {copy.statusPickedUp}
             </FxChip>
           ) : pickup.status === "failed" ? (
             <FxChip theme={theme} tone="danger" icon="alert" dense>
-              Failed
+              {copy.statusFailed}
             </FxChip>
           ) : (
             <Text
@@ -232,9 +321,10 @@ function PickupRow({
                 fontFamily: MOBILE_V2_FONT_SANS,
                 fontSize: 11,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                writingDirection,
               }}
             >
-              Tap to start →
+              {copy.tapToStart}
             </Text>
           )}
         </View>
@@ -252,6 +342,11 @@ function PickupRow({
 
 export function MobileV2PickupsScreen(props: MobileV2PickupsScreenProps): React.ReactElement {
   const { theme } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).pickupsScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
   const trimmed = props.query.trim().toLowerCase();
 
   const base = React.useMemo(
@@ -267,6 +362,7 @@ export function MobileV2PickupsScreen(props: MobileV2PickupsScreenProps): React.
   const done = base.filter((p) => p.status !== "pending");
   const priority = base.filter((p) => p.priority === "high");
   const visible = props.tab === "done" ? done : props.tab === "priority" ? priority : pending;
+  const collectedParcels = props.pickups.reduce((n, p) => n + p.picked, 0);
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -296,8 +392,8 @@ export function MobileV2PickupsScreen(props: MobileV2PickupsScreenProps): React.
             borderColor: theme.border,
             borderWidth: 1,
             borderRadius: 11,
-            paddingLeft: MOBILE_V2_SPACING["2xl"],
-            paddingRight: MOBILE_V2_SPACING.sm,
+            paddingStart: MOBILE_V2_SPACING["2xl"],
+            paddingEnd: MOBILE_V2_SPACING.sm,
             columnGap: MOBILE_V2_SPACING.lg,
             overflow: "hidden",
           }}
@@ -306,24 +402,26 @@ export function MobileV2PickupsScreen(props: MobileV2PickupsScreenProps): React.
           <TextInput
             value={props.query}
             onChangeText={props.onQueryChange}
-            placeholder="Search merchant, waybill, area…"
+            placeholder={copy.searchPlaceholder}
             placeholderTextColor={theme.muted}
             autoCorrect={false}
             returnKeyType="search"
             clearButtonMode="while-editing"
-            accessibilityLabel="Search pickups"
+            accessibilityLabel={copy.searchA11y}
             style={{
               flex: 1,
               paddingVertical: 0,
               color: theme.ink,
               fontFamily: MOBILE_V2_FONT_SANS,
               fontSize: MOBILE_V2_TYPE_SIZES.body,
+              writingDirection,
+              textAlign: writingDirection === "rtl" ? "right" : "left",
             }}
           />
           <Pressable
             onPress={props.onScanPress}
             accessibilityRole="button"
-            accessibilityLabel="Scan a waybill"
+            accessibilityLabel={copy.scanWaybillA11y}
             style={{
               backgroundColor: theme.accent,
               height: 32,
@@ -342,9 +440,10 @@ export function MobileV2PickupsScreen(props: MobileV2PickupsScreenProps): React.
                 fontFamily: MOBILE_V2_FONT_SANS,
                 fontSize: 11.5,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                writingDirection,
               }}
             >
-              Scan
+              {copy.scanButton}
             </Text>
           </Pressable>
         </View>
@@ -355,42 +454,54 @@ export function MobileV2PickupsScreen(props: MobileV2PickupsScreenProps): React.
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{
             columnGap: MOBILE_V2_SPACING.md,
-            paddingRight: MOBILE_V2_SPACING.lg,
+            paddingEnd: MOBILE_V2_SPACING.lg,
             paddingBottom: MOBILE_V2_SPACING.px,
           }}
         >
           <FxChipButton
             theme={theme}
             icon="clock"
-            label={`Pending · ${pending.length}`}
+            label={formatFieldOpsTemplate(
+              copy.tabPending,
+              { count: formatMobileV2Number(pending.length, displayLocale) },
+              displayLocale,
+            )}
             active={props.tab === "pending"}
             onPress={() => props.onTabChange("pending")}
-            accessibilityLabel="Show pending pickups"
+            accessibilityLabel={copy.tabPendingA11y}
           />
           <FxChipButton
             theme={theme}
             icon="check"
-            label={`Done · ${done.length}`}
+            label={formatFieldOpsTemplate(
+              copy.tabDone,
+              { count: formatMobileV2Number(done.length, displayLocale) },
+              displayLocale,
+            )}
             active={props.tab === "done"}
             onPress={() => props.onTabChange("done")}
-            accessibilityLabel="Show completed pickups"
+            accessibilityLabel={copy.tabDoneA11y}
           />
           <FxChipButton
             theme={theme}
             icon="flame"
-            label={`Priority · ${priority.length}`}
+            label={formatFieldOpsTemplate(
+              copy.tabPriority,
+              { count: formatMobileV2Number(priority.length, displayLocale) },
+              displayLocale,
+            )}
             active={props.tab === "priority"}
             onPress={() => props.onTabChange("priority")}
-            accessibilityLabel="Show priority pickups"
+            accessibilityLabel={copy.tabPriorityA11y}
           />
           {props.onOpenMap !== undefined ? (
             <FxChipButton
               theme={theme}
               icon="map"
-              label="Map view"
+              label={copy.mapView}
               active={false}
               onPress={props.onOpenMap}
-              accessibilityLabel="Open pickups map view"
+              accessibilityLabel={copy.mapViewA11y}
             />
           ) : null}
         </ScrollView>
@@ -431,13 +542,14 @@ export function MobileV2PickupsScreen(props: MobileV2PickupsScreenProps): React.
                 fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
                 fontFamily: MOBILE_V2_FONT_SANS,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                writingDirection,
               }}
             >
               {props.tab === "done"
-                ? "No completed pickups yet"
+                ? copy.emptyDoneTitle
                 : props.tab === "priority"
-                  ? "No priority pickups"
-                  : "All pickups complete"}
+                  ? copy.emptyPriorityTitle
+                  : copy.emptyPendingTitle}
             </Text>
             <Text
               style={{
@@ -446,16 +558,32 @@ export function MobileV2PickupsScreen(props: MobileV2PickupsScreenProps): React.
                 fontFamily: MOBILE_V2_FONT_SANS,
                 marginTop: MOBILE_V2_SPACING.sm,
                 textAlign: "center",
+                writingDirection,
               }}
             >
               {props.tab === "pending"
-                ? `${done.length} pickups · ${props.pickups.reduce((n, p) => n + p.picked, 0)} parcels collected`
-                : "Switch tabs to see other pickups."}
+                ? formatFieldOpsTemplate(
+                    copy.emptyPendingSummary,
+                    {
+                      pickups: formatPickupCount(done.length, displayLocale, copy),
+                      parcels: formatParcelCount(collectedParcels, displayLocale, copy),
+                    },
+                    displayLocale,
+                  )
+                : copy.emptyOtherBody}
             </Text>
           </FxCard>
         ) : (
           visible.map((p) => (
-            <PickupRow key={p.id} theme={theme} pickup={p} onOpen={() => props.onOpenPickup(p)} />
+            <PickupRow
+              key={p.id}
+              theme={theme}
+              pickup={p}
+              displayLocale={displayLocale}
+              copy={copy}
+              writingDirection={writingDirection}
+              onOpen={() => props.onOpenPickup(p)}
+            />
           ))
         )}
       </ScrollView>

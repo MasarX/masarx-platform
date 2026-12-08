@@ -15,9 +15,19 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { FxAvatar, FxButton, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+  type FieldOpsStrings,
+} from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { FxAvatar, FxButton, FxChip, FxCol } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -60,36 +70,76 @@ export interface MobileV2ReassignSheetProps {
   readonly subtitle?: string;
   /** When false, hides the reason-for-reassignment field. Defaults true. */
   readonly showReason?: boolean;
+  /** Optional display locale (defaults to theme context locale or "en"). */
+  readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
 function avatarInitials(name: string): string {
   return name
     .split(" ")
+    .filter(Boolean)
     .map((x) => x[0] ?? "")
     .join("")
     .slice(0, 2)
     .toUpperCase();
 }
 
+function formatCapacityLeft(
+  count: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["reassignSheet"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? copy.capacityZero
+      : category === "one"
+        ? copy.capacityOne
+        : category === "two"
+          ? copy.capacityTwo
+          : category === "few"
+            ? copy.capacityFew
+            : category === "many"
+              ? copy.capacityMany
+              : copy.capacityOther;
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
+}
+
 export function MobileV2ReassignSheet(
   props: MobileV2ReassignSheetProps,
 ): React.ReactElement {
   const { theme, candidates } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).reassignSheet;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const isRtl = writingDirection === "rtl";
   const showReason = props.showReason !== false;
   // When the reason field is hidden (design-parity flow), the CTA is gated
   // on driver selection alone — dispatch captures the reason post-handoff.
   const ready =
     props.selectedDriverId !== null &&
     (!showReason || props.reasonText.trim().length > 2);
-  const subtitle = props.subtitle ?? `${props.stopRef} · pick a nearby driver`;
+  const subtitle =
+    props.subtitle
+    ?? formatFieldOpsTemplate(
+      copy.defaultSubtitle,
+      { stopRef: props.stopRef },
+      displayLocale,
+    );
 
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Reassign stop"
+      title={copy.title}
       subtitle={subtitle}
       style={props.style}
       primary={
@@ -105,21 +155,31 @@ export function MobileV2ReassignSheet(
           icon="user"
           disabled={!ready}
           onPress={props.onConfirm}
-          accessibilityLabel="Send reassignment to dispatch"
+          accessibilityLabel={copy.submitA11y}
         >
-          Send request to dispatch
+          {copy.submitCta}
         </FxButton>
       }
     >
       <FxCol gap={MOBILE_V2_SPACING.md} style={{ paddingVertical: MOBILE_V2_SPACING.lg }}>
         {candidates.map((d) => {
           const on = props.selectedDriverId === d.id;
+          const distanceLabel = formatMobileV2Number(d.distanceKm, displayLocale, {
+            minimumFractionDigits: 1,
+            maximumFractionDigits: 1,
+          });
+          const capacityLabel = formatCapacityLeft(d.capacityLeft, displayLocale, copy);
+          const etaLabel = formatMobileV2Number(d.etaMin, displayLocale);
           return (
             <Pressable
               key={d.id}
               onPress={() => props.onSelectDriver(d.id)}
               accessibilityRole="button"
-              accessibilityLabel={`Select driver ${d.name}`}
+              accessibilityLabel={formatFieldOpsTemplate(
+                copy.selectDriverA11y,
+                { name: d.name },
+                displayLocale,
+              )}
               accessibilityState={{ selected: on }}
               style={{
                 flexDirection: "row",
@@ -141,6 +201,7 @@ export function MobileV2ReassignSheet(
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     color: theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
                   {d.name}
@@ -150,13 +211,18 @@ export function MobileV2ReassignSheet(
                     fontSize: MOBILE_V2_TYPE_SIZES.label,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_MONO,
+                    writingDirection,
                   }}
                 >
-                  {d.id} · {d.distanceKm.toFixed(1)} km away · {d.capacityLeft} stops
+                  {formatFieldOpsTemplate(
+                    copy.candidateMeta,
+                    { id: d.id, distance: distanceLabel, capacity: capacityLabel },
+                    displayLocale,
+                  )}
                 </Text>
               </FxCol>
               <FxChip theme={theme} dense tone="info">
-                ETA +{d.etaMin}m
+                {formatFieldOpsTemplate(copy.etaChip, { minutes: etaLabel }, displayLocale)}
               </FxChip>
             </Pressable>
           );
@@ -172,15 +238,17 @@ export function MobileV2ReassignSheet(
                 letterSpacing: 0.4,
                 textTransform: "uppercase",
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
               }}
             >
-              Reason for reassignment
+              {copy.reasonHeading}
             </Text>
             <TextInput
               value={props.reasonText}
               onChangeText={props.onReasonChange}
-              placeholder="Why are you handing this off?"
+              placeholder={copy.reasonPlaceholder}
               placeholderTextColor={theme.muted}
+              accessibilityLabel={copy.reasonHeading}
               multiline
               numberOfLines={3}
               style={{
@@ -194,6 +262,8 @@ export function MobileV2ReassignSheet(
                 padding: MOBILE_V2_SPACING["2xl"],
                 minHeight: 72,
                 textAlignVertical: "top",
+                writingDirection,
+                textAlign: isRtl ? "right" : "left",
               }}
             />
           </FxCol>
@@ -220,9 +290,10 @@ export function MobileV2ReassignSheet(
               color: theme.muted,
               fontFamily: MOBILE_V2_FONT_SANS,
               flex: 1,
+              writingDirection,
             }}
           >
-            Dispatch must approve before the customer is notified.
+            {copy.dispatchApprovalHint}
           </Text>
         </View>
       ) : null}

@@ -23,8 +23,28 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
-import { formatMobileV2CurrencyCompact } from "./mobile-v2-ops-helpers";
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  isolateFieldOpsValue,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+  type FieldOpsStrings,
+} from "./i18n";
+import {
+  FxButton,
+  FxCard,
+  FxChip,
+  FxCol,
+  FxLtrText,
+  FxRow,
+} from "./mobile-v2-primitives";
+import {
+  formatMobileV2CurrencyCompact,
+  formatMobileV2Number,
+} from "./mobile-v2-ops-helpers";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -54,6 +74,7 @@ export interface MobileV2HubPickupScreenProps {
   readonly otp: string;
   /** ISO currency code, defaults to SAR. Resolved via mobile_cash_policy. */
   readonly currency?: string;
+  readonly locale?: string;
   readonly onSelect: (id: string) => void;
   readonly onOtpChange: (next: string) => void;
   readonly onScanId?: () => void;
@@ -72,13 +93,74 @@ const SECTION_HEAD_STYLE = {
   fontFamily: MOBILE_V2_FONT_SANS,
 };
 
+function formatParcelCount(
+  count: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["hubPickupScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? copy.parcelCountZero
+      : category === "one"
+        ? copy.parcelCountOne
+        : category === "two"
+          ? copy.parcelCountTwo
+          : category === "few"
+            ? copy.parcelCountFew
+            : category === "many"
+              ? copy.parcelCountMany
+              : copy.parcelCountOther;
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
+}
+
+function formatHeldDaysChip(
+  days: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["hubPickupScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, days);
+  const template =
+    category === "zero"
+      ? copy.heldDaysChipZero
+      : category === "one"
+        ? copy.heldDaysChipOne
+        : category === "two"
+          ? copy.heldDaysChipTwo
+          : category === "few"
+            ? copy.heldDaysChipFew
+            : category === "many"
+              ? copy.heldDaysChipMany
+              : copy.heldDaysChipOther;
+  return formatFieldOpsTemplate(
+    template,
+    { days: formatMobileV2Number(days, displayLocale) },
+    displayLocale,
+  );
+}
+
 export function MobileV2HubPickupScreen(
   props: MobileV2HubPickupScreenProps,
 ): React.ReactElement {
   const { theme, queue, otp } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).hubPickupScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
   const currency = props.currency ?? "SAR";
   const active =
     queue.find((q) => q.id === props.activeId) ?? (queue.length > 0 ? queue[0]! : null);
+  const activeCodLabel =
+    active !== null
+      ? formatMobileV2CurrencyCompact(active.codSar, currency, { locale: displayLocale })
+      : "";
+  const activeParcelsLabel =
+    active !== null ? formatParcelCount(active.parcels, displayLocale, copy) : "";
 
   return (
     <KeyboardAvoidingView
@@ -110,7 +192,11 @@ export function MobileV2HubPickupScreen(
                   key={q.id}
                   onPress={() => props.onSelect(q.id)}
                   accessibilityRole="button"
-                  accessibilityLabel={`Select ${q.customer}`}
+                  accessibilityLabel={formatFieldOpsTemplate(
+                    copy.selectCustomerA11y,
+                    { customer: q.customer },
+                    displayLocale,
+                  )}
                   style={{
                     backgroundColor: on ? theme.accentSoft : theme.surface,
                     borderColor: on ? theme.accent : theme.border,
@@ -139,9 +225,14 @@ export function MobileV2HubPickupScreen(
                           fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                           fontSize: 11,
                           fontFamily: MOBILE_V2_FONT_SANS,
+                          writingDirection,
                         }}
                       >
-                        {q.heldDays}d
+                        {formatFieldOpsTemplate(
+                          copy.heldDaysCompact,
+                          { days: formatMobileV2Number(q.heldDays, displayLocale) },
+                          displayLocale,
+                        )}
                       </Text>
                     </View>
                     <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
@@ -151,12 +242,13 @@ export function MobileV2HubPickupScreen(
                           fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                           color: theme.ink,
                           fontFamily: MOBILE_V2_FONT_SANS,
+                          writingDirection,
                         }}
                         numberOfLines={1}
                       >
                         {q.customer}
                       </Text>
-                      <Text
+                      <FxLtrText
                         style={{
                           fontSize: 10.5,
                           color: theme.muted,
@@ -165,20 +257,35 @@ export function MobileV2HubPickupScreen(
                         numberOfLines={1}
                       >
                         {q.id}
-                      </Text>
+                      </FxLtrText>
                       <Text
                         style={{
                           fontSize: 10,
                           color: theme.muted,
                           fontFamily: MOBILE_V2_FONT_SANS,
+                          writingDirection,
                         }}
                         numberOfLines={1}
                       >
-                        {q.parcels} parcel{q.parcels === 1 ? "" : "s"}
+                        {formatParcelCount(q.parcels, displayLocale, copy)}
                         {q.codSar > 0 ? (
-                          <Text style={{ color: theme.warning, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold }}>
+                          <Text
+                            style={{
+                              color: theme.warning,
+                              fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                              writingDirection,
+                            }}
+                          >
                             {" · "}
-                            {formatMobileV2CurrencyCompact(q.codSar, currency)} COD
+                            {formatFieldOpsTemplate(
+                              copy.queueCodAmount,
+                              {
+                                amount: formatMobileV2CurrencyCompact(q.codSar, currency, {
+                                  locale: displayLocale,
+                                }),
+                              },
+                              displayLocale,
+                            )}
                           </Text>
                         ) : null}
                       </Text>
@@ -205,9 +312,10 @@ export function MobileV2HubPickupScreen(
                         letterSpacing: 0.6,
                         textTransform: "uppercase",
                         fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection,
                       }}
                     >
-                      Self-collect
+                      {copy.selfCollectEyebrow}
                     </Text>
                     <Text
                       style={{
@@ -215,6 +323,7 @@ export function MobileV2HubPickupScreen(
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                         color: theme.ink,
                         fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection,
                       }}
                       numberOfLines={1}
                     >
@@ -225,10 +334,13 @@ export function MobileV2HubPickupScreen(
                         fontSize: 11.5,
                         color: theme.muted,
                         fontFamily: MOBILE_V2_FONT_MONO,
+                        writingDirection,
                       }}
                       numberOfLines={1}
                     >
-                      {active.id} · {active.phone}
+                      <FxLtrText>{isolateFieldOpsValue(active.id, displayLocale)}</FxLtrText>
+                      {" · "}
+                      <FxLtrText>{isolateFieldOpsValue(active.phone, displayLocale)}</FxLtrText>
                     </Text>
                   </FxCol>
                   <FxChip
@@ -236,14 +348,16 @@ export function MobileV2HubPickupScreen(
                     dense
                     tone={active.priority === "high" ? "warning" : "neutral"}
                   >
-                    {active.heldDays}d held
+                    {formatHeldDaysChip(active.heldDays, displayLocale, copy)}
                   </FxChip>
                 </FxRow>
                 <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 10 }} />
                 <FxRow gap={MOBILE_V2_SPACING["2xl"]}>
                   <FxCol gap={2}>
-                    <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>Parcels</Text>
-                    <Text
+                    <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection }]}>
+                      {copy.parcelsLabel}
+                    </Text>
+                    <FxLtrText
                       style={{
                         fontSize: 14,
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -251,13 +365,15 @@ export function MobileV2HubPickupScreen(
                         fontFamily: MOBILE_V2_FONT_MONO,
                       }}
                     >
-                      {active.parcels}
-                    </Text>
+                      {formatMobileV2Number(active.parcels, displayLocale)}
+                    </FxLtrText>
                   </FxCol>
                   {active.codSar > 0 ? (
                     <FxCol gap={2}>
-                      <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>COD</Text>
-                      <Text
+                      <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection }]}>
+                        {copy.codLabel}
+                      </Text>
+                      <FxLtrText
                         style={{
                           fontSize: 14,
                           fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -265,8 +381,8 @@ export function MobileV2HubPickupScreen(
                           fontFamily: MOBILE_V2_FONT_MONO,
                         }}
                       >
-                        {formatMobileV2CurrencyCompact(active.codSar, currency)}
-                      </Text>
+                        {activeCodLabel}
+                      </FxLtrText>
                     </FxCol>
                   ) : null}
                 </FxRow>
@@ -277,10 +393,10 @@ export function MobileV2HubPickupScreen(
                 <Text
                   style={[
                     SECTION_HEAD_STYLE,
-                    { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md },
+                    { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md, writingDirection },
                   ]}
                 >
-                  Verify recipient
+                  {copy.verifyRecipientHeading}
                 </Text>
                 <FxButton
                   theme={theme}
@@ -288,21 +404,21 @@ export function MobileV2HubPickupScreen(
                   full
                   icon="scan"
                   onPress={props.onScanId}
-                  accessibilityLabel="Scan ID or IQAMA"
+                  accessibilityLabel={copy.scanIdA11y}
                   style={{ marginBottom: MOBILE_V2_SPACING.md }}
                 >
-                  Scan ID card · IQAMA
+                  {copy.scanIdButton}
                 </FxButton>
                 <TextInput
                   value={otp}
                   onChangeText={props.onOtpChange}
-                  placeholder="Or enter SMS OTP"
+                  placeholder={copy.otpPlaceholder}
                   placeholderTextColor={theme.muted}
                   inputMode="numeric"
                   keyboardType="number-pad"
                   maxLength={6}
                   returnKeyType="done"
-                  accessibilityLabel="Enter SMS OTP"
+                  accessibilityLabel={copy.otpInputA11y}
                   autoComplete="one-time-code"
                   textContentType="oneTimeCode"
                   style={{
@@ -315,6 +431,7 @@ export function MobileV2HubPickupScreen(
                     fontFamily: MOBILE_V2_FONT_MONO,
                     letterSpacing: 4,
                     textAlign: "center",
+                    writingDirection,
                     color: theme.ink,
                     backgroundColor: theme.surface,
                   }}
@@ -326,10 +443,14 @@ export function MobileV2HubPickupScreen(
                   icon="message"
                   full
                   onPress={props.onResendOtp}
-                  accessibilityLabel="Resend OTP"
+                  accessibilityLabel={copy.resendOtpA11y}
                   style={{ marginTop: 6 }}
                 >
-                  Resend OTP to {active.phone.slice(-4)}
+                  {formatFieldOpsTemplate(
+                    copy.resendOtpButton,
+                    { last4: active.phone.slice(-4) },
+                    displayLocale,
+                  )}
                 </FxButton>
               </FxCard>
 
@@ -343,9 +464,17 @@ export function MobileV2HubPickupScreen(
                     size="lg"
                     icon="cash"
                     onPress={props.onCollectCod}
-                    accessibilityLabel={`Collect ${formatMobileV2CurrencyCompact(active.codSar, currency)}`}
+                    accessibilityLabel={formatFieldOpsTemplate(
+                      copy.collectCodA11y,
+                      { amount: activeCodLabel },
+                      displayLocale,
+                    )}
                   >
-                    Collect {formatMobileV2CurrencyCompact(active.codSar, currency)} · cash or card
+                    {formatFieldOpsTemplate(
+                      copy.collectCodButton,
+                      { amount: activeCodLabel },
+                      displayLocale,
+                    )}
                   </FxButton>
                 ) : null}
                 <FxButton
@@ -355,9 +484,17 @@ export function MobileV2HubPickupScreen(
                   size="lg"
                   icon="check"
                   onPress={props.onRelease}
-                  accessibilityLabel={`Release ${active.parcels} parcels`}
+                  accessibilityLabel={formatFieldOpsTemplate(
+                    copy.releaseParcelsA11y,
+                    { parcels: activeParcelsLabel },
+                    displayLocale,
+                  )}
                 >
-                  Release {active.parcels} parcel{active.parcels === 1 ? "" : "s"}
+                  {formatFieldOpsTemplate(
+                    copy.releaseParcelsButton,
+                    { parcels: activeParcelsLabel },
+                    displayLocale,
+                  )}
                 </FxButton>
                 <FxButton
                   theme={theme}
@@ -365,9 +502,9 @@ export function MobileV2HubPickupScreen(
                   full
                   icon="x"
                   onPress={props.onNotPresent}
-                  accessibilityLabel="Customer not present"
+                  accessibilityLabel={copy.customerNotPresent}
                 >
-                  Customer not present
+                  {copy.customerNotPresent}
                 </FxButton>
               </FxCol>
             </>
@@ -380,9 +517,10 @@ export function MobileV2HubPickupScreen(
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     color: theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
-                  Queue empty
+                  {copy.emptyTitle}
                 </Text>
                 <Text
                   style={{
@@ -390,9 +528,10 @@ export function MobileV2HubPickupScreen(
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
                     textAlign: "center",
+                    writingDirection,
                   }}
                 >
-                  All customers served.
+                  {copy.emptyBody}
                 </Text>
               </FxCol>
             </FxCard>

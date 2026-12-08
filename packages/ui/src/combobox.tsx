@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { getPublicConfig, resolveUiMessages } from "@masarx/config";
 import { useTranslations } from "next-intl";
 import { useCombobox, type ComboboxOption } from "./use-combobox";
 import { resolveTagColor } from "./tag-colors";
@@ -27,18 +28,40 @@ export type ComboboxProps = {
   "aria-invalid"?: boolean;
 };
 
-// English labels for renders without a translation provider; keys match ui.combobox.
-const FALLBACK_TEXT = {
-  placeholder: "Select…",
-  searchAria: "Search options",
-  clearAria: "Clear selection",
-  removeAria: "Remove {label}",
-  createOption: "Create “{query}”",
-  empty: "No results",
-  loading: "Loading…",
-  listAria: "Options",
-} as const;
-type ComboboxTextKey = keyof typeof FALLBACK_TEXT;
+type ComboboxTextKey =
+  | "placeholder"
+  | "searchAria"
+  | "clearAria"
+  | "removeAria"
+  | "createOption"
+  | "empty"
+  | "loading"
+  | "listAria";
+
+function resolveComboboxLocale(): string {
+  try {
+    return getPublicConfig().locale || "en";
+  } catch {
+    return "en";
+  }
+}
+
+function readComboboxCatalogText(key: ComboboxTextKey, values?: Record<string, string>): string {
+  let template: string | null = null;
+  try {
+    const locale = resolveComboboxLocale();
+    const read = (loc: string) => {
+      const ui = resolveUiMessages(loc).ui as { combobox?: Record<string, unknown> } | undefined;
+      const entry = ui?.combobox?.[key];
+      return typeof entry === "string" ? entry : null;
+    };
+    template = read(locale) ?? (locale !== "en" ? read("en") : null);
+  } catch {
+    // Shared messages may be omitted in narrow test mocks without resolveUiMessages.
+  }
+  if (!template) return "";
+  return template.replace(/\{(\w+)\}/g, (_, name: string) => values?.[name] ?? "");
+}
 
 function useOptionalComboboxTranslations() {
   try {
@@ -52,10 +75,10 @@ function useOptionalComboboxTranslations() {
 function useComboboxText() {
   const t = useOptionalComboboxTranslations();
   return (key: ComboboxTextKey, values?: Record<string, string>) => {
-    // A missing key comes back as its path (next-intl's default fallback and the test mock's); show English then.
+    // A missing key comes back as its path (next-intl's default fallback and the test mock's); read the shared catalog then.
     const text = t?.(key, values);
     if (text && text !== `ui.combobox.${key}`) return text;
-    return FALLBACK_TEXT[key].replace(/\{(\w+)\}/g, (_, name: string) => values?.[name] ?? "");
+    return readComboboxCatalogText(key, values);
   };
 }
 
