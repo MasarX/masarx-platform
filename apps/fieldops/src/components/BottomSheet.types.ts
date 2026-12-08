@@ -56,6 +56,8 @@ export type BottomSheetProps = {
   maxHeightPct?: number;
   /** Override the default `bottom-sheet` testID. Suffixed for nested nodes. */
   testID?: string;
-  /** Override the default a11y label. Falls back to `title` then "Bottom sheet". */
+  /** Override the default a11y label. Falls back to `title` then localized "Bottom sheet". */
   accessibilityLabel?: string;
+  /** Optional display locale override. Falls back to the active theme locale, then "en". */
+  locale?: string;
 };

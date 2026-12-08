@@ -18,9 +18,17 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  isolateFieldOpsValue,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
+import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -47,6 +55,7 @@ export interface MobileV2RoleSelectScreenProps {
   /** Signed-in user summary rendered at the bottom: "<Employee ID> · <Name>". */
   readonly employeeId: string;
   readonly displayName: string;
+  readonly locale?: string;
   readonly onSelect: (id: string) => void;
   readonly onStart: () => void;
   readonly style?: StyleProp<ViewStyle>;
@@ -56,17 +65,24 @@ export function MobileV2RoleSelectScreen(
   props: MobileV2RoleSelectScreenProps,
 ): React.ReactElement {
   const { theme, availableRoles, selectedRoleId } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).roleSelectScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
   const valid = selectedRoleId !== null && selectedRoleId.length > 0;
   const multiRole = availableRoles.length > 1;
-  const headingText = `Pick your role${multiRole ? "s" : ""}`;
-  const subtitleText = multiRole
-    ? "Select one to start. Switch any time from the side menu."
-    : "Confirm to begin your shift.";
+  const headingText = multiRole ? copy.headingMulti : copy.headingSingle;
+  const subtitleText = multiRole ? copy.subtitleMulti : copy.subtitleSingle;
   const selectedOption = availableRoles.find((r) => r.id === selectedRoleId) ?? null;
   const ctaLabel =
     props.startCtaLabel !== undefined && props.startCtaLabel.length > 0
       ? props.startCtaLabel
       : selectedOption?.title ?? availableRoles[0]?.title ?? "";
+  const startCtaText =
+    ctaLabel.length > 0
+      ? formatFieldOpsTemplate(copy.startShiftAs, { role: ctaLabel }, displayLocale)
+      : copy.startShift;
 
   return (
     <View
@@ -91,6 +107,7 @@ export function MobileV2RoleSelectScreen(
           letterSpacing: -0.4,
           color: theme.ink,
           fontFamily: MOBILE_V2_FONT_SANS,
+          writingDirection,
         }}
       >
         {headingText}
@@ -101,6 +118,7 @@ export function MobileV2RoleSelectScreen(
           color: theme.muted,
           fontFamily: MOBILE_V2_FONT_SANS,
           marginTop: MOBILE_V2_SPACING.sm,
+          writingDirection,
         }}
       >
         {subtitleText}
@@ -118,7 +136,11 @@ export function MobileV2RoleSelectScreen(
               onPress={() => props.onSelect(r.id)}
               accessibilityRole="radio"
               accessibilityState={{ selected: on }}
-              accessibilityLabel={`${r.title} — ${r.sub}`}
+              accessibilityLabel={formatFieldOpsTemplate(
+                copy.roleOptionA11y,
+                { title: r.title, sub: r.sub },
+                displayLocale,
+              )}
             >
               <FxCard theme={theme} accent={on}>
                 <FxRow gap={14}>
@@ -145,6 +167,7 @@ export function MobileV2RoleSelectScreen(
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                         color: theme.ink,
                         fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection,
                       }}
                     >
                       {r.title}
@@ -154,6 +177,7 @@ export function MobileV2RoleSelectScreen(
                         fontSize: 12,
                         color: theme.muted,
                         fontFamily: MOBILE_V2_FONT_SANS,
+                        writingDirection,
                       }}
                     >
                       {r.sub}
@@ -161,7 +185,7 @@ export function MobileV2RoleSelectScreen(
                   </FxCol>
                   {on ? (
                     <FxChip theme={theme} tone="accent" dense icon="check">
-                      Selected
+                      {copy.selected}
                     </FxChip>
                   ) : (
                     <FxIcon name="chevron-right" size={18} color={theme.muted} />
@@ -181,9 +205,9 @@ export function MobileV2RoleSelectScreen(
         iconRight="arrow-right"
         disabled={!valid}
         onPress={() => valid && props.onStart()}
-        accessibilityLabel={`Start shift as ${ctaLabel}`}
+        accessibilityLabel={startCtaText}
       >
-        Start shift as {ctaLabel}
+        {startCtaText}
       </FxButton>
       <Text
         style={{
@@ -192,17 +216,29 @@ export function MobileV2RoleSelectScreen(
           fontFamily: MOBILE_V2_FONT_SANS,
           textAlign: "center",
           marginTop: MOBILE_V2_SPACING.xl,
+          writingDirection,
         }}
       >
-        Signed in as{" "}
+        {copy.signedInAsPrefix}{" "}
         <Text
           style={{
             color: theme.ink,
             fontFamily: MOBILE_V2_FONT_MONO,
             fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+            writingDirection,
           }}
         >
-          {props.employeeId} · {props.displayName}
+          <FxLtrText
+            style={{
+              color: theme.ink,
+              fontFamily: MOBILE_V2_FONT_MONO,
+              fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+            }}
+          >
+            {props.employeeId}
+          </FxLtrText>
+          {" · "}
+          {isolateFieldOpsValue(props.displayName, displayLocale)}
         </Text>
       </Text>
     </View>

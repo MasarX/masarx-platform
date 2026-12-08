@@ -8,11 +8,19 @@
 import * as React from "react";
 import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  type FieldOpsStrings,
+} from "./i18n";
 import { FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_MONO,
@@ -65,6 +73,7 @@ export interface MobileV2PermissionsSheetProps {
    * cutover resolves this via `mobile_permissions_policy.show_helper`.
    */
   readonly helperEnabled?: boolean;
+  readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -72,14 +81,26 @@ function chipToneForStatus(s: MobileV2PermissionStatus): FxChipTone {
   return s === "granted" ? "success" : s === "pending" ? "warning" : "danger";
 }
 
-function chipLabelForStatus(s: MobileV2PermissionStatus): string {
-  return s === "granted" ? "Granted" : s === "pending" ? "Tap to allow" : "Denied";
+function chipLabelForStatus(
+  s: MobileV2PermissionStatus,
+  copy: FieldOpsStrings["permissionsSheet"],
+): string {
+  return s === "granted"
+    ? copy.statusGranted
+    : s === "pending"
+      ? copy.statusPending
+      : copy.statusDenied;
 }
 
 export function MobileV2PermissionsSheet(
   props: MobileV2PermissionsSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).permissionsSheet;
+  const writingDirection = resolveDirectionForLocale(locale);
   const helperEnabled = props.helperEnabled !== false;
 
   return (
@@ -87,14 +108,15 @@ export function MobileV2PermissionsSheet(
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Permissions"
-      subtitle="Required for field work · review or remediate"
+      title={copy.title}
+      subtitle={copy.subtitle}
       style={props.style}
     >
       <FxCol gap={MOBILE_V2_SPACING.md} style={{ paddingVertical: MOBILE_V2_SPACING.lg }}>
         {props.items.map((it) => {
           const interactive = it.status !== "granted";
           const tone = chipToneForStatus(it.status);
+          const statusLabel = chipLabelForStatus(it.status, copy);
           const iconBg =
             it.status === "granted"
               ? theme.successSoft
@@ -113,7 +135,11 @@ export function MobileV2PermissionsSheet(
               key={it.id}
               onPress={interactive ? () => props.onRequest(it.id) : undefined}
               accessibilityRole="button"
-              accessibilityLabel={`${it.label} permission · ${chipLabelForStatus(it.status)}`}
+              accessibilityLabel={formatFieldOpsTemplate(
+                copy.permissionA11y,
+                { label: it.label, status: statusLabel },
+                displayLocale,
+              )}
               accessibilityState={{ disabled: !interactive }}
               style={{
                 flexDirection: "row",
@@ -157,6 +183,7 @@ export function MobileV2PermissionsSheet(
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     color: theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
                   {it.label}
@@ -166,13 +193,14 @@ export function MobileV2PermissionsSheet(
                     fontSize: MOBILE_V2_TYPE_SIZES.label,
                     color: theme.muted,
                     fontFamily: it.description ? MOBILE_V2_FONT_SANS : MOBILE_V2_FONT_MONO,
+                    writingDirection,
                   }}
                 >
-                  {it.description ?? (it.required ? "Required" : "Optional")}
+                  {it.description ?? (it.required ? copy.requiredLabel : copy.optionalLabel)}
                 </Text>
               </FxCol>
               <FxChip theme={theme} tone={tone} dense>
-                {chipLabelForStatus(it.status)}
+                {statusLabel}
               </FxChip>
             </Pressable>
           );
@@ -187,9 +215,10 @@ export function MobileV2PermissionsSheet(
                 color: theme.muted,
                 fontFamily: MOBILE_V2_FONT_SANS,
                 flex: 1,
+                writingDirection,
               }}
             >
-              Denied permissions can be re-enabled from the device Settings app.
+              {copy.settingsHelper}
             </Text>
           </FxRow>
         ) : null}

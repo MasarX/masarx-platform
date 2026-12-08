@@ -12,9 +12,17 @@ import * as React from "react";
 import { Pressable, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
 import { FxButton, FxChip, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
@@ -53,6 +61,7 @@ export interface MobileV2TaskFiltersSheetProps {
   readonly onChange: (next: MobileV2FilterState) => void;
   /** Apply CTA — host closes the sheet (the filter state is already live). */
   readonly onApply: () => void;
+  readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -60,6 +69,12 @@ export function MobileV2TaskFiltersSheet(
   props: MobileV2TaskFiltersSheetProps,
 ): React.ReactElement {
   const { theme, filters } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).taskFiltersSheet;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const activeCountLabel = formatMobileV2Number(props.activeCount, displayLocale);
 
   const toggleEnum = (key: string, value: string): void => {
     const cur = filters[key];
@@ -85,8 +100,12 @@ export function MobileV2TaskFiltersSheet(
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title={props.title ?? "Filters"}
-      subtitle={`${props.activeCount} active`}
+      title={props.title ?? copy.defaultTitle}
+      subtitle={formatFieldOpsTemplate(
+        copy.activeSubtitle,
+        { count: activeCountLabel },
+        displayLocale,
+      )}
       style={props.style}
       secondary={
         <FxButton
@@ -94,9 +113,9 @@ export function MobileV2TaskFiltersSheet(
           variant="ghost"
           full
           onPress={() => props.onChange({})}
-          accessibilityLabel="Clear all filters"
+          accessibilityLabel={copy.clearAllA11y}
         >
-          Clear
+          {copy.clearCta}
         </FxButton>
       }
       primary={
@@ -106,9 +125,9 @@ export function MobileV2TaskFiltersSheet(
           full
           icon="check"
           onPress={props.onApply}
-          accessibilityLabel="Apply filters"
+          accessibilityLabel={copy.applyA11y}
         >
-          Apply
+          {copy.applyCta}
         </FxButton>
       }
     >
@@ -133,6 +152,7 @@ export function MobileV2TaskFiltersSheet(
                 textTransform: "uppercase",
                 marginBottom: MOBILE_V2_SPACING.lg,
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
               }}
             >
               {field.label}
@@ -147,7 +167,11 @@ export function MobileV2TaskFiltersSheet(
                       key={o.value}
                       onPress={() => toggleEnum(field.key, o.value)}
                       accessibilityRole="button"
-                      accessibilityLabel={`${field.label} ${o.label}`}
+                      accessibilityLabel={formatFieldOpsTemplate(
+                        copy.optionA11y,
+                        { field: field.label, option: o.label },
+                        displayLocale,
+                      )}
                       accessibilityState={{ selected: on }}
                     >
                       <FxChip
@@ -167,9 +191,10 @@ export function MobileV2TaskFiltersSheet(
                       fontSize: 12,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
                     }}
                   >
-                    No options
+                    {copy.noOptions}
                   </Text>
                 ) : null}
               </FxRow>
@@ -183,6 +208,7 @@ export function MobileV2TaskFiltersSheet(
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                       color: theme.ink,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
                     }}
                   >
                     {field.label}

@@ -9,9 +9,16 @@
 import * as React from "react";
 import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
 import { FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_SANS,
@@ -35,6 +42,7 @@ export interface MobileV2NotifPrefsSheetProps {
   readonly onClose: () => void;
   readonly channels: ReadonlyArray<MobileV2NotifChannel>;
   readonly onToggle: (id: string) => void;
+  readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -42,14 +50,19 @@ export function MobileV2NotifPrefsSheet(
   props: MobileV2NotifPrefsSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).notifPrefsSheet;
+  const writingDirection = resolveDirectionForLocale(locale);
 
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="Notification preferences"
-      subtitle="Critical alerts can't be muted"
+      title={copy.title}
+      subtitle={copy.subtitle}
       style={props.style}
     >
       <View
@@ -80,6 +93,7 @@ export function MobileV2NotifPrefsSheet(
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   color: theme.ink,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
                 {c.label}
@@ -89,6 +103,7 @@ export function MobileV2NotifPrefsSheet(
                   fontSize: MOBILE_V2_TYPE_SIZES.label,
                   color: theme.muted,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
                 {c.description}
@@ -97,7 +112,11 @@ export function MobileV2NotifPrefsSheet(
             <Pressable
               onPress={() => props.onToggle(c.id)}
               accessibilityRole="switch"
-              accessibilityLabel={`Toggle ${c.label}`}
+              accessibilityLabel={formatFieldOpsTemplate(
+                copy.toggleChannelA11y,
+                { label: c.label },
+                displayLocale,
+              )}
               accessibilityState={{ checked: c.enabled }}
               style={{
                 width: MOBILE_V2_DIMENSIONS.toggleTrackWidth,
@@ -132,9 +151,10 @@ export function MobileV2NotifPrefsSheet(
             color: theme.muted,
             fontFamily: MOBILE_V2_FONT_SANS,
             flex: 1,
+            writingDirection,
           }}
         >
-          Changes apply immediately and sync to all your devices.
+          {copy.syncHint}
         </Text>
       </FxRow>
 
@@ -153,7 +173,7 @@ export function MobileV2NotifPrefsSheet(
         <Pressable
           onPress={props.onClose}
           accessibilityRole="button"
-          accessibilityLabel="Done editing preferences"
+          accessibilityLabel={copy.doneA11y}
           style={{
             paddingVertical: MOBILE_V2_SPACING.xl,
             paddingHorizontal: MOBILE_V2_SPACING["4xl"],
@@ -167,9 +187,10 @@ export function MobileV2NotifPrefsSheet(
               fontFamily: MOBILE_V2_FONT_SANS,
               fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
               color: theme.accent,
+              writingDirection,
             }}
           >
-            Done
+            {copy.doneCta}
           </Text>
         </Pressable>
       </View>

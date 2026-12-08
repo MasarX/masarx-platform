@@ -11,8 +11,14 @@ import {
   type ViewStyle,
 } from "react-native";
 
+import {
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "../i18n";
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
+import { useOptionalMobileV2Theme } from "../mobile-v2-theme-context";
 import { FIELDOPS_WEB_MODAL_OVERLAY_STYLE, useWebModalFocus } from "../mobile-web-modal-focus";
 
 import type { BottomSheetProps } from "./BottomSheet.types";
@@ -116,9 +122,9 @@ export function buildBottomSheetStyles(tokens: ThemeTokens) {
       fontWeight: "600",
       color: tokens.color.text,
       fontFamily: tokens.font.sans,
-      // Padding right so a long title never visually collides with the
-      // close button on the right edge of the header row.
-      paddingRight: tokens.spacing.md,
+      // Padding at the trailing edge so a long title never visually collides
+      // with the close button in either LTR or RTL.
+      paddingEnd: tokens.spacing.md,
     },
     closeButton: {
       width: MIN_TOUCH_TARGET,
@@ -223,9 +229,15 @@ export function BottomSheet(props: BottomSheetProps): React.JSX.Element {
     maxHeightPct,
     testID = "bottom-sheet",
     accessibilityLabel,
+    locale,
   } = props;
 
   const styles = useThemedStyles(buildBottomSheetStyles);
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = locale ?? themeCtx?.locale ?? "en";
+  const localeCode = resolveLocaleCode(displayLocale);
+  const copy = getStrings(localeCode).bottomSheet;
+  const writingDirection = resolveDirectionForLocale(localeCode);
 
   // Compute the effective max-height in pixels. Computed inside the body
   // (not memoised) because the cost is a single multiplication and the
@@ -236,9 +248,9 @@ export function BottomSheet(props: BottomSheetProps): React.JSX.Element {
   const viewportHeight = getViewportHeight();
   const maxHeightPx = Math.floor(viewportHeight * effectiveMaxHeightPct);
 
-  // Resolved a11y label: explicit override > title > generic fallback.
+  // Resolved a11y label: explicit override > title > localized generic fallback.
   const resolvedA11yLabel =
-    accessibilityLabel ?? title ?? "Bottom sheet";
+    accessibilityLabel ?? title ?? copy.defaultLabel;
 
   // Backdrop press handler. Skipped (no-op) when dismissOnBackdrop is
   // false so callers can lock the sheet against accidental dismissal
@@ -259,7 +271,7 @@ export function BottomSheet(props: BottomSheetProps): React.JSX.Element {
     <Pressable
       testID={`${testID}-backdrop`}
       accessibilityRole="button"
-      accessibilityLabel="Close bottom sheet"
+      accessibilityLabel={copy.closeBackdropA11y}
       onPress={handleBackdropPress}
       style={styles.backdrop}
     />
@@ -273,7 +285,7 @@ export function BottomSheet(props: BottomSheetProps): React.JSX.Element {
       {title ? (
         <Text
           testID={`${testID}-title`}
-          style={styles.title}
+          style={[styles.title, { writingDirection }]}
           numberOfLines={1}
         >
           {title}
@@ -284,7 +296,7 @@ export function BottomSheet(props: BottomSheetProps): React.JSX.Element {
       <Pressable
         testID={`${testID}-close`}
         accessibilityRole="button"
-        accessibilityLabel="Close"
+        accessibilityLabel={copy.closeA11y}
         onPress={handleClosePress}
         style={styles.closeButton}
       >
