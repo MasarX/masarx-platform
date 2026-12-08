@@ -336,6 +336,11 @@ async function seedHubPickup({ organizationId, branchId, clientId, senderId }, p
     await db.query('INSERT INTO public.branch_memberships(branch_id,user_id,role_key) VALUES ($1,$2,$3)',
       [branchId, actor, 'warehouse_operator']);
     await db.query(`UPDATE public.branches SET metadata = COALESCE(metadata,'{}') || '{"pickup_enabled":true}' WHERE id = $1`, [branchId]);
+    // Branch intake resolves an active warehouse location; give the generated branch the Returns QC location
+    // that warehouse onboarding provisions.
+    await db.query(`INSERT INTO public.warehouse_locations(organization_id,branch_id,code,name,location_type,is_active)
+      VALUES ($1,$2,'returns-qc','Returns QC','returns_qc',true) ON CONFLICT (branch_id, code) DO NOTHING`,
+    [organizationId, branchId]);
     const recipient = randomUUID();
     const provider = randomUUID();
     const mapping = randomUUID();

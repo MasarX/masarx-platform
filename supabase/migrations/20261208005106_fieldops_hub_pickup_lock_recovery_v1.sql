@@ -18,7 +18,8 @@ SELECT t.id, p.id, '{"seed":true}'::jsonb
 FROM public.rbac_role_templates t
 JOIN public.lookup_definitions d ON d.category = 'rbac_permission'
 JOIN public.lookup_values p ON p.lookup_definition_id = d.id
-WHERE t.key = 'supervisor' AND p.value IN ('hub_pickup.read', 'hub_pickup.recover')
+WHERE (t.key = 'supervisor' AND p.value IN ('hub_pickup.read', 'hub_pickup.recover'))
+  OR (t.key = 'super_admin' AND p.value = 'hub_pickup.recover')
 ON CONFLICT (role_template_id, permission_id) DO NOTHING;
 
 INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id, metadata)

@@ -389,4 +389,57 @@ $function$;
 REVOKE ALL ON FUNCTION api.reissue_fieldops_hub_pickup_code_v1(uuid, uuid) FROM PUBLIC, anon, service_role;
 GRANT EXECUTE ON FUNCTION api.reissue_fieldops_hub_pickup_code_v1(uuid, uuid) TO authenticated;
 
+-- The branch queue view now calls the intake outcome function, so the UI executor plan gains one
+-- EXECUTE dependency. Extend the sealed executor receipt by exactly that entry.
+DO $receipt$
+DECLARE
+  prior_seal text;
+  prior_before jsonb;
+  prior_after jsonb;
+  allowed_dependency jsonb := jsonb_build_array(jsonb_build_object(
+    'object_kind', 'function', 'object_id', 'public.fieldops_hub_pickup_intake_issue_v1(uuid,uuid,uuid)'::regprocedure::oid,
+    'privilege', 'EXECUTE', 'column_name', NULL));
+  current_plan jsonb;
+  expected_after jsonb;
+  digest text;
+BEGIN
+  LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
+  IF (SELECT relowner FROM pg_class WHERE oid = 'public.marketplace_review_readback_state_v1'::regclass)
+      IS DISTINCT FROM current_user::regrole::oid THEN
+    RAISE EXCEPTION 'Hub pickup intake receipt extension requires the existing receipt owner' USING ERRCODE = '42501';
+  END IF;
+  prior_seal := obj_description('public.marketplace_review_readback_state_v1'::regclass, 'pg_class');
+  SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
+    INTO digest FROM public.marketplace_review_readback_state_v1;
+  IF prior_seal IS DISTINCT FROM 'marketplace_review_readback_state_v1:sha256:' || digest THEN
+    RAISE EXCEPTION 'Marketplace predecessor receipt integrity mismatch';
+  END IF;
+  SELECT value INTO STRICT prior_before FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_before';
+  SELECT value INTO STRICT prior_after FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after';
+  SELECT jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name)
+    INTO current_plan FROM public.ui_rpc_executor_privilege_plan_v1() AS p;
+  SELECT jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
+    entry->>'privilege', entry->>'column_name') INTO expected_after
+  FROM jsonb_array_elements(prior_after || allowed_dependency) AS plan(entry);
+  IF current_plan IS DISTINCT FROM expected_after THEN
+    RAISE EXCEPTION 'Unexpected executor plan after adding the hub pickup intake outcome';
+  END IF;
+
+  INSERT INTO public.marketplace_review_readback_state_v1(key, value) VALUES (
+    'fieldops_hub_pickup_intake_issue_extension_v1',
+    jsonb_build_object('predecessor_seal', prior_seal, 'plan_before', prior_before,
+      'plan_after', prior_after, 'added', allowed_dependency)
+  );
+  UPDATE public.marketplace_review_readback_state_v1 SET value = (
+    SELECT jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
+      entry->>'privilege', entry->>'column_name')
+    FROM jsonb_array_elements(value || allowed_dependency) AS plan(entry)
+  ) WHERE key IN ('plan_before', 'plan_after');
+  SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
+    INTO digest FROM public.marketplace_review_readback_state_v1;
+  EXECUTE format('COMMENT ON TABLE public.marketplace_review_readback_state_v1 IS %L',
+    'marketplace_review_readback_state_v1:sha256:' || digest);
+END;
+$receipt$;
+
 COMMIT;

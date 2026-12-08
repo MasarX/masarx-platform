@@ -16,7 +16,7 @@ SELECT r.id, p.id, '{"seed":true}'::jsonb
 FROM public.rbac_role_templates r
 JOIN public.lookup_definitions d ON d.category = 'rbac_permission'
 JOIN public.lookup_values p ON p.lookup_definition_id = d.id
-WHERE r.key = 'warehouse_operator' AND p.value IN ('hub_pickup.read', 'hub_pickup.release')
+WHERE r.key IN ('warehouse_operator', 'super_admin') AND p.value IN ('hub_pickup.read', 'hub_pickup.release')
 ON CONFLICT (role_template_id, permission_id) DO NOTHING;
 
 INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id, metadata)
@@ -91,12 +91,15 @@ CREATE INDEX fieldops_hub_pickups_pending_idx
   ON public.fieldops_hub_pickups (organization_id, branch_id, created_at, id) WHERE released_at IS NULL;
 CREATE INDEX fieldops_hub_pickups_recipient_idx ON public.fieldops_hub_pickups (recipient_id);
 CREATE INDEX fieldops_hub_pickups_branch_idx ON public.fieldops_hub_pickups (branch_id);
-CREATE INDEX fieldops_hub_pickups_actor_idx ON public.fieldops_hub_pickups (released_by) WHERE released_by IS NOT NULL;
+CREATE INDEX fieldops_hub_pickups_organization_idx ON public.fieldops_hub_pickups (organization_id);
+CREATE INDEX fieldops_hub_pickups_actor_idx ON public.fieldops_hub_pickups (released_by);
 CREATE UNIQUE INDEX fieldops_hub_pickups_release_request_idx
   ON public.fieldops_hub_pickups (organization_id, released_by, release_key) WHERE release_key IS NOT NULL;
 ALTER TABLE public.fieldops_hub_pickups ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.fieldops_hub_pickups FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.fieldops_hub_pickups TO postgres;
+CREATE POLICY fieldops_hub_pickups_internal ON public.fieldops_hub_pickups
+  AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
 INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
 VALUES ('public', 'fieldops_hub_pickups', TRUE, FALSE, FALSE,
   'Private verification state. Completed handoffs are audited by decision_log.');
