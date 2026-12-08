@@ -9,6 +9,7 @@ import { Section } from "./section";
 import { formatUiError } from "./utils";
 import { hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet } from "./capabilities";
 import { createUiTranslator } from "./i18n";
+import { scrollRegionProps } from "./scroll-region";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
@@ -419,7 +420,7 @@ export async function OnboardingReadinessPage({
             </div>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div {...scrollRegionProps(t("plugins.title"), "overflow-x-auto")}>
             <table className="min-w-full text-start text-sm" data-testid={`${testIdPrefix}-plugins-table`}>
               <thead className="text-xs uppercase tracking-wide text-ui-muted">
                 <tr className="border-b border-ui-border/60">

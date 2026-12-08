@@ -4,6 +4,7 @@ import * as React from "react";
 import { Badge } from "../badge";
 import { createUiTranslator } from "../i18n";
 import { cn } from "../utils";
+import { scrollRegionProps } from "../scroll-region";
 
 export type CodEntry = {
   id: string;
@@ -66,7 +67,7 @@ export function CodReconciliation({
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded-lg border border-ui-border/40">
+      <div {...scrollRegionProps(t("tableCaption"), "overflow-x-auto rounded-lg border border-ui-border/40")}>
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-ui-border/30 bg-ui-highlight/30">

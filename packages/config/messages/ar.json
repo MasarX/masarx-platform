@@ -572,7 +572,6 @@
       "pinAria": "إضافة إلى المفضلة",
       "unpinAria": "إزالة من المفضلة",
       "commandPaletteLabel": "بحث",
-      "commandPaletteAria": "فتح البحث",
       "fallbackResourcesLabel": "الموارد المتاحة",
       "disabled": {
         "noRoute": "هذه الصفحة غير متاحة حاليًا.",
@@ -588,7 +587,7 @@
       "collapseSectionAria": "طي قسم {section}",
       "expandSectionAria": "توسيع قسم {section}",
       "openMobileLabel": "فتح القائمة",
-      "openMobileAria": "فتح قائمة التنقل",
+      "openMobileAria": "فتح القائمة الجانبية للتنقل",
       "closeMobileLabel": "إغلاق",
       "closeMobileAria": "إغلاق قائمة التنقل",
       "mainLabel": "التنقل الرئيسي",
@@ -656,6 +655,10 @@
         "portal-marketplace-private-pools": "المجموعات الخاصة",
         "portal-marketplace-settlements": "التسويات"
       }
+    },
+    "scrollRegion": {
+      "rowName": "{label}، {row}",
+      "rowPosition": "{position, number} من {total, number}"
     },
     "appShell": {
       "breadcrumb": "مسار التنقل",
@@ -1212,6 +1215,7 @@
       "description": "ابحث في التنقل وأوامر سير العمل.",
       "searchPlaceholder": "ابحث في الصفحات وسير العمل والأوامر والمراجع الخلفية",
       "searchAria": "البحث في لوحة الأوامر",
+      "resultsLabel": "نتائج لوحة الأوامر",
       "shortcutHint": "اختصار: {shortcut}",
       "loading": "جارٍ تحميل سجل الأوامر...",
       "emptyTitle": "لا توجد نتائج",
@@ -3728,7 +3732,8 @@
         "detailsShow": "عرض التفاصيل",
         "detailsHide": "إخفاء التفاصيل",
         "detailsCopy": "نسخ التفاصيل",
-        "detailsCopied": "تم النسخ"
+        "detailsCopied": "تم النسخ",
+        "detailsRegion": "تفاصيل الخطأ"
       },
       "empty": {
         "title": "لا يوجد شيء هنا بعد.",
@@ -3858,6 +3863,7 @@
       },
       "preview": {
         "title": "المعاينة",
+        "documentLabel": "معاينة PDF",
         "description": "اختر شحنة وحمّل بياناتها النموذجية ثم عاين الملصق.",
         "shipment": "الشحنة",
         "selectShipment": "اختر شحنة",
@@ -3910,6 +3916,10 @@
         "mediaCatalog": "دليل الوسائط (label_media_catalog)"
       },
       "canvas": {
+        "viewportLabel": "لوحة تصميم الملصق",
+        "fieldListLabel": "قائمة الحقول",
+        "assetListLabel": "قائمة الأصول",
+        "layerListLabel": "قائمة الطبقات",
         "hideGrid": "إخفاء الشبكة",
         "showGrid": "إظهار الشبكة",
         "dimensions": "{width}\" × {height}\" بدقة {dpi} DPI",
@@ -4028,7 +4038,8 @@
         "changes": "{count, plural, zero {# تغييرات} one {تغيير واحد} two {تغييران} few {# تغييرات} many {# تغييرًا} other {# تغيير}}",
         "showUnchanged": "إظهار غير المتغير",
         "key": "المفتاح",
-        "noDifferences": "لم يتم العثور على اختلافات."
+        "noDifferences": "لم يتم العثور على اختلافات.",
+        "tableLabel": "الفروقات في المسودة"
       }
     },
     "charts": {
@@ -4715,7 +4726,8 @@
       "urlLabel": "عنوان URL للويبهوك",
       "payloadLabel": "الحمولة (JSON)",
       "send": "إرسال ويبهوك تجريبي",
-      "durationMs": "{ms} مللي ثانية"
+      "durationMs": "{ms} مللي ثانية",
+      "responseBodyLabel": "نص الاستجابة"
     },
     "pickupStatus": {
       "unknown": "غير معروف",
@@ -4751,11 +4763,17 @@
       "dismissAriaLabel": "تجاهل قائمة الإعداد"
     },
     "kanbanBoard": {
+      "boardLabel": "أعمدة اللوحة",
       "noItems": "لا توجد عناصر",
       "moveTo": "نقل إلى عمود…",
       "moveCard": "نقل إلى عمود: {card}"
     },
     "pickupOperations": {
+      "regions": {
+        "failureAction": "سجل إجراء الإخفاق",
+        "pickupRequest": "سجل طلب الاستلام",
+        "pickupAssignment": "سجل إسناد الاستلام"
+      },
       "form": {
         "selectBeforeSubmit": "اختر {label} قبل الإرسال.",
         "selectPlaceholder": "اختر {label}",
