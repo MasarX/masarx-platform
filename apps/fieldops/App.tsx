@@ -72,6 +72,7 @@ import { createMobileUiClient, normalizeNavigation } from "@masarx/api/mobile";
 import { createMobileClient, createSupabaseExecutor } from "@masarx/auth/mobile";
 import { createFieldOpsLocationExecutor, verifyRouteLocationContext, type RouteLocationContext } from "./src/mobile-location-context";
 import { createRouteDepartureExecutor, enqueueRouteDeparture, routeDepartureQueueId, routeDepartureRequestState, ROUTE_DEPARTURE_RPC } from "./src/mobile-route-departure";
+import { clearDeadOutboxEntries } from "./src/mobile-outbox-dead-clear";
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 import {
   createCacheKey,
@@ -6736,6 +6737,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               syncing={syncMutation.isPending}
               diagnosticsEnabled={diagnosticsEnabled}
               onSync={() => syncMutation.mutate()}
+              onSendQueued={async () => {
+                if (effectiveOnline && mobileSyncPolicy.enabled && !syncMutation.isPending) await syncMutation.mutateAsync();
+              }}
             />
           ) : activeScreen === "scan" ? (
             <ScanScreen
@@ -7040,6 +7044,7 @@ function OutboxScreen({
   syncing,
   diagnosticsEnabled,
   onSync,
+  onSendQueued,
 }: {
   strings: FieldOpsStrings;
   locale: MobileLocaleMode;
@@ -7049,6 +7054,7 @@ function OutboxScreen({
   syncing: boolean;
   diagnosticsEnabled: boolean;
   onSync: () => void;
+  onSendQueued: () => Promise<unknown>;
 }) {
   const styles = useFieldOpsStyles();
   const queryClient = useQueryClient();
@@ -7088,14 +7094,14 @@ function OutboxScreen({
         style: "destructive",
         onPress: () => {
           void withOutboxClearLock(async () => {
-            await outboxStore.clear({ status: ["dead"] });
+            await clearDeadOutboxEntries(outboxStore, onSendQueued);
             queryClient.invalidateQueries({ queryKey: ["outbox", "entries"] });
             queryClient.invalidateQueries({ queryKey: ["outbox", "count"] });
           });
         },
       },
     ]);
-  }, [outboxStore, queryClient, withOutboxClearLock]);
+  }, [onSendQueued, outboxStore, queryClient, withOutboxClearLock]);
 
   const clearAll = React.useCallback(() => {
     Alert.alert(

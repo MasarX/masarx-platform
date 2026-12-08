@@ -636,6 +636,10 @@ For end-of-route cash, sign a cash drop for a synthetic single-currency route an
 
 For supervisor approvals, use a synthetic tenant account with the active supervisor role, route read access and the tenant permission `fieldops_approvals.decide`. Confirm that a supervisor with route read access alone can read Approvals and has no decision controls. On a pending route change or incident, request clarification with a reason, reload and check that the item remains open with **Clarification requested**. Request clarification a second time and reload to verify the item is still open and both requests were recorded. When the answer arrives, use **Record received answer** and reload to check **Clarification received**. Approve one clarified item and reject another, checking after reload that each has left Approvals and any associated route review task has cleared. Check the labels and feedback in English and Arabic. Verify each receipt against its audit row for the reason or answer, authenticated recorder and server timestamp. Hosted coverage is tracked in [#1704](https://github.com/MasarX/masarx-platform/issues/1704).
 
+##### Cleared dead outbox entries
+
+Use a synthetic driver with an assigned route and a stop action that the server rejects, so that the action shows as dead in the outbox. Clear dead entries while offline and check that they leave the device while one queued record per cleared entry stays in the outbox. Go online and sync. As a synthetic operator of the same tenant with shipment and audit log read access, open the shipment timeline and confirm one dropped-action event per cleared entry with its failure reason. Confirm that an operator of another tenant cannot open that shipment. The [pgTAP role matrix](../../supabase/tests/pgtap/0zz_fieldops_dead_outbox_entry_record_2201.sql) covers the server contract and the [unit test](../../tests/unit/fieldops/mobile-outbox-dead-clear.test.ts) covers the client clear path.
+
 #### Writing new tests
 
 - Put focused unit tests in `tests/unit/<area>/` with a `.test.js`, `.test.ts`, or `.test.tsx` suffix.
