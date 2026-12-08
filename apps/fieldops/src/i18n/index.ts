@@ -32,6 +32,12 @@ export function resolveDirectionForLocale(locale: LocaleCode): "ltr" | "rtl" {
   return locale === "ar" ? "rtl" : "ltr";
 }
 
+export function formatFieldOpsVehicleState(state: string, strings: FieldOpsStrings): string {
+  const labels: Readonly<Record<string, string>> = strings.header.vehicleState;
+  const key = state.trim().toLowerCase();
+  return Object.hasOwn(labels, key) ? labels[key]! : strings.header.vehicleState.needsReview;
+}
+
 export type FieldOpsPluralCategory = "zero" | "one" | "two" | "few" | "many" | "other";
 
 /** CLDR cardinal category for the shipped FieldOps catalogs (en, ar); Hermes has no Intl.PluralRules. */

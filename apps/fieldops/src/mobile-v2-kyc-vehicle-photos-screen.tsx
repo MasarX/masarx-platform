@@ -13,22 +13,36 @@ import {
   ActivityIndicator,
   Pressable,
   ScrollView,
-  Text,
+  Text as NativeText,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import Svg, { Circle, G, Path, Rect } from "react-native-svg";
 
+import {
+  formatFieldOpsTemplate,
+  formatFieldOpsVehicleState,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+  type FieldOpsStrings,
+} from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2VehicleAngleId = "front" | "rear" | "left" | "right";
 
@@ -55,6 +69,7 @@ export interface MobileV2VehiclePhotosReadbackCard {
 
 export interface MobileV2KycVehiclePhotosScreenProps {
   readonly theme: MobileV2Theme;
+  readonly locale?: string;
   /**
    * Source list of all four angles — matches the design source vocabulary.
    * Pass the canonical 4-angle list via props so per-tenant fleets (e.g.
@@ -124,10 +139,63 @@ function VehicleSilhouette(props: {
   );
 }
 
+function formatPhotoCount(
+  count: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["kycVehiclePhotosScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? copy.photoCountZero
+      : category === "one"
+        ? copy.photoCountOne
+        : category === "two"
+          ? copy.photoCountTwo
+          : category === "few"
+            ? copy.photoCountFew
+            : category === "many"
+              ? copy.photoCountMany
+              : copy.photoCountOther;
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
+}
+
+function resolveAngleLabel(
+  angleId: MobileV2VehicleAngleId,
+  angles: ReadonlyArray<MobileV2VehicleAngle>,
+  copy: FieldOpsStrings["kycVehiclePhotosScreen"],
+): string {
+  const matched = angles.find((angle) => angle.id === angleId);
+  if (matched !== undefined) return matched.label;
+  switch (angleId) {
+    case "front":
+      return copy.angleFront;
+    case "rear":
+      return copy.angleRear;
+    case "left":
+      return copy.angleLeft;
+    case "right":
+    default:
+      return copy.angleRight;
+  }
+}
+
 export function MobileV2KycVehiclePhotosScreen(
   props: MobileV2KycVehiclePhotosScreenProps,
 ): React.ReactElement {
   const { theme, angles, capturedAngleIds } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const strings = getStrings(locale);
+  const copy = strings.kycVehiclePhotosScreen;
+  const sharedCopy = strings.kycOnboarding;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const textAlign = writingDirection === "rtl" ? "right" : "left";
   const [cameraAngle, setCameraAngle] = React.useState<MobileV2VehicleAngleId | null>(null);
   const [cameraError, setCameraError] = React.useState<string | null>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -136,11 +204,14 @@ export function MobileV2KycVehiclePhotosScreen(
   const allDone = angles.length > 0 && angles.every((a) => capturedSet.has(a.id));
   const captureCount = capturedAngleIds.length;
   const totalCount = angles.length;
+  const formattedCaptureCount = formatMobileV2Number(captureCount, displayLocale);
+  const formattedTotalCount = formatMobileV2Number(totalCount, displayLocale);
+  const progressLabel = `${formattedCaptureCount}/${formattedTotalCount}`;
   const hasBackendReadback = props.latestReadback !== null && props.latestReadback !== undefined;
-  const submitCtaLabel = hasBackendReadback ? "Continue to cleaning" : "Submit photos - continue";
+  const submitCtaLabel = hasBackendReadback ? copy.continueCleaningCta : copy.submitPhotosCta;
   const submitAccessibilityLabel = hasBackendReadback
-    ? "Continue to cleaning"
-    : "Submit photos and continue";
+    ? copy.continueCleaningA11y
+    : copy.submitPhotosA11y;
   const busy =
     props.submitting === true
     || (props.captureBusyAngleId !== null && props.captureBusyAngleId !== undefined);
@@ -155,17 +226,17 @@ export function MobileV2KycVehiclePhotosScreen(
     if (cameraPermission?.granted !== true) {
       const nextPermission = await requestCameraPermission();
       if (nextPermission.granted !== true) {
-        setCameraError("Camera permission is required to capture vehicle evidence.");
+        setCameraError(copy.cameraPermissionError);
         return;
       }
     }
     setCameraAngle(angle);
-  }, [busy, cameraPermission?.granted, props, requestCameraPermission]);
+  }, [busy, cameraPermission?.granted, copy.cameraPermissionError, props, requestCameraPermission]);
   const captureCameraPhoto = React.useCallback(async (): Promise<void> => {
     if (busy || cameraAngle === null) return;
     const camera = cameraRef.current;
     if (camera?.takePictureAsync === undefined) {
-      setCameraError("Camera is not ready yet.");
+      setCameraError(sharedCopy.cameraNotReadyError);
       return;
     }
     try {
@@ -176,7 +247,7 @@ export function MobileV2KycVehiclePhotosScreen(
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
-        throw new Error("Camera capture did not return image data.");
+        throw new Error(sharedCopy.cameraNoImageError);
       }
       await props.onSnap(cameraAngle, {
         base64,
@@ -188,10 +259,17 @@ export function MobileV2KycVehiclePhotosScreen(
     } catch (error) {
       setCameraError(redactDisplayErrorText(
         error instanceof Error ? error.message : undefined,
-        "Unable to capture vehicle evidence.",
+        copy.cameraCaptureFailedError,
       ));
     }
-  }, [busy, cameraAngle, props]);
+  }, [
+    busy,
+    cameraAngle,
+    copy.cameraCaptureFailedError,
+    props,
+    sharedCopy.cameraNoImageError,
+    sharedCopy.cameraNotReadyError,
+  ]);
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -210,10 +288,11 @@ export function MobileV2KycVehiclePhotosScreen(
                   lineHeight: 18,
                   flex: 1,
                   minWidth: 0,
+                  writingDirection,
+                  textAlign,
                 }}
               >
-                Daylight · clean vehicle · plate clearly visible. Photos are time-stamped and
-                geo-tagged so we don't need a re-shoot every time you're audited.
+                {copy.guidanceBody}
               </Text>
             </FxRow>
           </FxCard>
@@ -236,7 +315,13 @@ export function MobileV2KycVehiclePhotosScreen(
                     disabled={busy}
                     onPress={() => { void captureCameraPhoto(); }}
                   >
-                    {busy ? "Registering..." : `Capture ${cameraAngle}`}
+                    {busy
+                      ? sharedCopy.registering
+                      : formatFieldOpsTemplate(
+                          copy.captureAngleCta,
+                          { angle: resolveAngleLabel(cameraAngle, angles, copy) },
+                          displayLocale,
+                        )}
                   </FxButton>
                   <FxButton
                     theme={theme}
@@ -246,7 +331,7 @@ export function MobileV2KycVehiclePhotosScreen(
                     disabled={busy}
                     onPress={() => setCameraAngle(null)}
                   >
-                    Cancel
+                    {sharedCopy.cancel}
                   </FxButton>
                   {busy ? <ActivityIndicator color={theme.accent} /> : null}
                 </FxRow>
@@ -272,7 +357,11 @@ export function MobileV2KycVehiclePhotosScreen(
                     onPress={() => { void handleAnglePress(a.id); }}
                     disabled={busy}
                     accessibilityRole="button"
-                    accessibilityLabel={`Capture ${a.label} angle — ${a.hint}`}
+                    accessibilityLabel={formatFieldOpsTemplate(
+                      copy.captureAngleA11y,
+                      { label: a.label, hint: a.hint },
+                      displayLocale,
+                    )}
                     accessibilityState={{ selected: has }}
                   >
                     <FxCard theme={theme} padding={0} style={{ overflow: "hidden" }}>
@@ -294,9 +383,9 @@ export function MobileV2KycVehiclePhotosScreen(
                                 onChrome={theme.onChrome}
                               />
                             </View>
-                            <View style={{ position: "absolute", top: 6, right: 6 }}>
+                            <View style={{ position: "absolute", top: 6, end: 6 }}>
                               <FxChip theme={theme} tone="success" dense icon="check">
-                                Captured
+                                {copy.capturedBadge}
                               </FxChip>
                             </View>
                           </>
@@ -308,9 +397,10 @@ export function MobileV2KycVehiclePhotosScreen(
                                 fontSize: 11,
                                 color: theme.muted,
                                 fontFamily: MOBILE_V2_FONT_SANS,
+                                writingDirection,
                               }}
                             >
-                              Tap to capture
+                              {copy.tapToCapture}
                             </Text>
                           </FxCol>
                         )}
@@ -322,6 +412,8 @@ export function MobileV2KycVehiclePhotosScreen(
                             fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                             color: theme.ink,
                             fontFamily: MOBILE_V2_FONT_SANS,
+                            writingDirection,
+                            textAlign,
                           }}
                         >
                           {a.label}
@@ -331,6 +423,8 @@ export function MobileV2KycVehiclePhotosScreen(
                             fontSize: 11,
                             color: theme.muted,
                             fontFamily: MOBILE_V2_FONT_SANS,
+                            writingDirection,
+                            textAlign,
                           }}
                         >
                           {a.hint}
@@ -359,6 +453,8 @@ export function MobileV2KycVehiclePhotosScreen(
                     lineHeight: 17,
                     flex: 1,
                     minWidth: 0,
+                    writingDirection,
+                    textAlign,
                   }}
                 >
                   {captureError}
@@ -383,6 +479,8 @@ export function MobileV2KycVehiclePhotosScreen(
                     lineHeight: 17,
                     flex: 1,
                     minWidth: 0,
+                    writingDirection,
+                    textAlign,
                   }}
                 >
                   {props.readbackError}
@@ -406,18 +504,29 @@ export function MobileV2KycVehiclePhotosScreen(
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                       color: theme.success,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    Photo update confirmed
+                    {copy.updateConfirmedTitle}
                   </Text>
                   <Text
                     style={{
                       fontSize: 11,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                      textAlign,
                     }}
                   >
-                    {props.latestReadback.state} - {props.latestReadback.photoCount} photos
+                    {formatFieldOpsTemplate(
+                      copy.readbackSummary,
+                      {
+                        state: formatFieldOpsVehicleState(props.latestReadback.state, strings),
+                        photos: formatPhotoCount(props.latestReadback.photoCount, displayLocale, copy),
+                      },
+                      displayLocale,
+                    )}
                   </Text>
                 </FxCol>
               </FxRow>
@@ -454,14 +563,22 @@ export function MobileV2KycVehiclePhotosScreen(
           accessibilityLabel={
             allDone
               ? submitAccessibilityLabel
-              : `Capture all ${totalCount} angles, ${captureCount} so far`
+              : formatFieldOpsTemplate(
+                  copy.captureAllAnglesA11y,
+                  { total: formattedTotalCount, captured: formattedCaptureCount },
+                  displayLocale,
+                )
           }
         >
           {props.submitting === true
-            ? "Saving photos..."
+            ? copy.savingPhotos
             : allDone
               ? submitCtaLabel
-              : `Capture all ${totalCount} angles (${captureCount}/${totalCount})`}
+              : formatFieldOpsTemplate(
+                  copy.captureAllAnglesCta,
+                  { total: formattedTotalCount, progress: progressLabel },
+                  displayLocale,
+                )}
         </FxButton>
       </View>
     </View>

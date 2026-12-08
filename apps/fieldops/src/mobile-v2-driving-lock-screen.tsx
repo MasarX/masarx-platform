@@ -9,8 +9,15 @@ import * as React from "react";
 import { Pressable, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
-import { FxButton, FxRow } from "./mobile-v2-primitives";
+import { FxButton, FxLtrText, FxRow } from "./mobile-v2-primitives";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -22,6 +29,7 @@ import {
   type MobileV2Theme,
 } from "./mobile-v2-themes";
 import {
+  formatMobileV2Number,
   formatMobileV2Speed,
   type MobileV2UnitSystem,
 } from "./mobile-v2-ops-helpers";
@@ -47,6 +55,7 @@ export interface MobileV2DrivingLockProps {
    * never embeds a unit literal — `formatMobileV2Speed` resolves it.
    */
   readonly unitSystem?: MobileV2UnitSystem;
+  readonly locale?: string;
   readonly onNavigate?: () => void;
   /** Logs a safety-bypass via decision_log + collapses the lock view. */
   readonly onSafetyBypass?: () => void;
@@ -55,7 +64,27 @@ export interface MobileV2DrivingLockProps {
 
 export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): React.ReactElement {
   const { theme, currentSpeedKph, thresholdKph, nextStop } = props;
-  const lockLabel = `speed ${formatMobileV2Speed(currentSpeedKph, props.unitSystem)} · lock ≥ ${formatMobileV2Speed(thresholdKph, props.unitSystem)}`;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const strings = getStrings(locale);
+  const copy = strings.drivingLockScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
+  const textAlign = writingDirection === "rtl" ? "right" : "left";
+
+  const lockLabel = formatFieldOpsTemplate(
+    copy.speedLockStatus,
+    {
+      speed: formatMobileV2Speed(currentSpeedKph, props.unitSystem, displayLocale),
+      threshold: formatMobileV2Speed(thresholdKph, props.unitSystem, displayLocale),
+    },
+    displayLocale,
+  );
+  const formattedDistance = formatMobileV2Number(nextStop.distanceKm, displayLocale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  const formattedEta = formatMobileV2Number(nextStop.etaMinutes, displayLocale);
 
   const sansSemibold = {
     fontFamily: MOBILE_V2_FONT_SANS,
@@ -89,9 +118,11 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
               color: "#FFFFFF",
               fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
               letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.appBarTitle,
+              writingDirection,
+              textAlign,
             }}
           >
-            Driving · do not interact
+            {copy.hazardTitle}
           </Text>
           <Text
             style={{
@@ -100,6 +131,8 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
               fontSize: MOBILE_V2_TYPE_SIZES.chip,
               marginTop: 2,
               letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.chip,
+              writingDirection,
+              textAlign,
             }}
           >
             {lockLabel}
@@ -120,7 +153,7 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
           position: "relative",
         }}
         accessibilityRole="image"
-        accessibilityLabel="Active route map"
+        accessibilityLabel={copy.activeRouteMapA11y}
       >
         {/* Faux route polyline using border to evoke a path; production wires
             react-native-maps + map_policy.clustering. */}
@@ -184,7 +217,7 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
           style={{
             position: "absolute",
             bottom: MOBILE_V2_SPACING["3xl"],
-            left: MOBILE_V2_SPACING["3xl"],
+            start: MOBILE_V2_SPACING["3xl"],
             backgroundColor: theme.surface,
             paddingHorizontal: MOBILE_V2_SPACING["2xl"],
             paddingVertical: MOBILE_V2_SPACING.md,
@@ -203,9 +236,19 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
               color: theme.ink,
               fontSize: MOBILE_V2_TYPE_SIZES.chip,
               letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.chip,
+              writingDirection,
             }}
           >
-            {nextStop.distanceKm.toFixed(1)} km · {nextStop.etaMinutes} min
+            {formatFieldOpsTemplate(
+              copy.mapOverlaySummary,
+              {
+                distance: formattedDistance,
+                distanceUnit: strings.units.km,
+                eta: formattedEta,
+                etaUnit: copy.minUnit,
+              },
+              displayLocale,
+            )}
           </Text>
         </View>
       </View>
@@ -225,53 +268,89 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
       >
         <FxRow gap={MOBILE_V2_SPACING.md} align="center">
           <FxIcon name="pin" size={18} color={theme.accent} />
-          <Text style={{ ...sansSemibold, color: theme.muted, fontSize: MOBILE_V2_TYPE_SIZES.sectionHead, letterSpacing: 0.8, textTransform: "uppercase" }}>
-            Next stop
+          <Text
+            style={{
+              ...sansSemibold,
+              color: theme.muted,
+              fontSize: MOBILE_V2_TYPE_SIZES.sectionHead,
+              letterSpacing: 0.8,
+              textTransform: "uppercase",
+              writingDirection,
+            }}
+          >
+            {copy.nextStop}
           </Text>
           <View style={{ flex: 1 }} />
-          <Text style={{ ...monoBold, color: theme.accent, fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong }}>
+          <FxLtrText style={{ ...monoBold, color: theme.accent, fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong }}>
             {nextStop.tracking}
-          </Text>
+          </FxLtrText>
         </FxRow>
 
-        <Text style={{ ...sansSemibold, color: theme.ink, fontSize: 22 }}>
+        <Text style={{ ...sansSemibold, color: theme.ink, fontSize: 22, writingDirection, textAlign }}>
           {nextStop.addressLine1}
         </Text>
 
         <FxRow gap={MOBILE_V2_SPACING["3xl"]}>
           <View>
-            <Text style={{ color: theme.muted, fontSize: MOBILE_V2_TYPE_SIZES.chip, fontFamily: MOBILE_V2_FONT_SANS }}>
-              ETA
+            <Text
+              style={{
+                color: theme.muted,
+                fontSize: MOBILE_V2_TYPE_SIZES.chip,
+                fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
+                textAlign,
+              }}
+            >
+              {copy.etaLabel}
             </Text>
-            <Text style={{ ...monoBold, color: theme.ink, fontSize: 28 }}>
-              {nextStop.etaMinutes}
-              <Text style={{ fontSize: 14, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium }}> min</Text>
+            <Text style={{ ...monoBold, color: theme.ink, fontSize: 28, writingDirection }}>
+              {formattedEta}
+              <Text style={{ fontSize: 14, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium }}>
+                {` ${copy.minUnit}`}
+              </Text>
             </Text>
           </View>
           <View>
-            <Text style={{ color: theme.muted, fontSize: MOBILE_V2_TYPE_SIZES.chip, fontFamily: MOBILE_V2_FONT_SANS }}>
-              Distance
+            <Text
+              style={{
+                color: theme.muted,
+                fontSize: MOBILE_V2_TYPE_SIZES.chip,
+                fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
+                textAlign,
+              }}
+            >
+              {copy.distanceLabel}
             </Text>
-            <Text style={{ ...monoBold, color: theme.ink, fontSize: 28 }}>
-              {nextStop.distanceKm.toFixed(1)}
-              <Text style={{ fontSize: 14, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium }}> km</Text>
+            <Text style={{ ...monoBold, color: theme.ink, fontSize: 28, writingDirection }}>
+              {formattedDistance}
+              <Text style={{ fontSize: 14, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium }}>
+                {` ${strings.units.km}`}
+              </Text>
             </Text>
           </View>
           <View style={{ flex: 1, alignItems: "flex-end" }}>
-            <Text style={{ color: theme.muted, fontSize: MOBILE_V2_TYPE_SIZES.chip, fontFamily: MOBILE_V2_FONT_SANS }}>
-              Window
+            <Text
+              style={{
+                color: theme.muted,
+                fontSize: MOBILE_V2_TYPE_SIZES.chip,
+                fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
+              }}
+            >
+              {copy.windowLabel}
             </Text>
-            <Text style={{ ...monoBold, color: theme.ink, fontSize: 18 }}>
+            <FxLtrText style={{ ...monoBold, color: theme.ink, fontSize: 18 }}>
               {nextStop.window}
-            </Text>
+            </FxLtrText>
           </View>
         </FxRow>
 
         <FxButton theme={theme} variant="primary" full size="lg" icon="navigate" onPress={props.onNavigate}>
-          Navigate
+          {copy.navigate}
         </FxButton>
 
-        <Pressable onPress={props.onSafetyBypass} accessibilityRole="button" accessibilityLabel="Safety bypass">
+        <Pressable onPress={props.onSafetyBypass} accessibilityRole="button" accessibilityLabel={copy.safetyBypassA11y}>
           <Text
             style={{
               textAlign: "center",
@@ -281,9 +360,10 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
               fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
               letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.chip,
               textTransform: "uppercase",
+              writingDirection,
             }}
           >
-            Slow down to interact · Safety bypass is recorded
+            {copy.safetyBypassNotice}
           </Text>
         </Pressable>
       </View>

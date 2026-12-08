@@ -252,35 +252,41 @@ export interface MobileV2UnitLabels {
   readonly speed: string;
 }
 
-const UNIT_LABEL_TABLE: Readonly<Record<MobileV2UnitSystem, MobileV2UnitLabels>> = Object.freeze({
-  metric: Object.freeze({ distance: "km", speed: "kph" }),
-  imperial: Object.freeze({ distance: "mi", speed: "mph" }),
-});
-
 export function resolveMobileV2UnitLabels(
   unitSystem: MobileV2UnitSystem | undefined,
+  locale?: string,
 ): MobileV2UnitLabels {
-  return UNIT_LABEL_TABLE[unitSystem ?? "metric"] ?? UNIT_LABEL_TABLE.metric;
+  const unitStrings = getStrings(resolveLocaleCode(locale)).units;
+  if (unitSystem === "imperial") {
+    return Object.freeze({ distance: unitStrings.mi, speed: unitStrings.mph });
+  }
+  return Object.freeze({ distance: unitStrings.km, speed: unitStrings.kph });
 }
 
 export function formatMobileV2Distance(
   value: number,
   unitSystem?: MobileV2UnitSystem,
   decimals: number = 0,
+  locale?: string,
 ): string {
   const safe = Number.isFinite(value) ? value : 0;
-  const labels = resolveMobileV2UnitLabels(unitSystem);
-  const display = decimals > 0 ? safe.toFixed(decimals) : Math.round(safe).toString();
+  const labels = resolveMobileV2UnitLabels(unitSystem, locale);
+  const display = formatMobileV2Number(
+    decimals > 0 ? safe : Math.round(safe),
+    locale,
+    decimals > 0 ? { minimumFractionDigits: decimals, maximumFractionDigits: decimals } : undefined,
+  );
   return `${display} ${labels.distance}`;
 }
 
 export function formatMobileV2Speed(
   value: number,
   unitSystem?: MobileV2UnitSystem,
+  locale?: string,
 ): string {
   const safe = Number.isFinite(value) ? value : 0;
-  const labels = resolveMobileV2UnitLabels(unitSystem);
-  return `${Math.round(safe)} ${labels.speed}`;
+  const labels = resolveMobileV2UnitLabels(unitSystem, locale);
+  return `${formatMobileV2Number(Math.round(safe), locale)} ${labels.speed}`;
 }
 
 
