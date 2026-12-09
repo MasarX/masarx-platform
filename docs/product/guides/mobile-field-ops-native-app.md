@@ -88,6 +88,9 @@ Native tool routes (mobile `href`)
 - Assigned drivers can share a short-lived customer signing link or show its QR code from the delivery task when the tenant opts in through `customer_device_sign_policy`. The Portal submits the signature to the configured intake, which stores the evidence privately. FieldOps shows receipt when the server confirms it.
 - With `mid_route_injection_policy` enabled, FieldOps checks for pending offers on the driver's active route. The driving safety policy controls when FieldOps can announce an offer.
 
+- Assigned drivers with `tasks.complete` can advance a trip or reschedule an eligible stop. Scoped route managers can also advance trips. Warehouse members with manifest load permission can record loading or sealing at their assigned branch.
+- FieldOps incident reports require `tasks.complete`. General reports can omit the stop. A stop-specific report requires an assigned stop or route-management access. Damage holds require an assigned parcel or matching warehouse membership. The server checks that the caller owns the registered photo.
+
 ## Driver reassignment requests
 - The row-driven route-stop command uses the existing composer and scoped candidate RPC, retaining active same-organization driver identity, capacity remaining, ETA, and distance. Missing lookup data is not an unrestricted driver chooser.
 - The durable Edge command records the enqueue-time actor as an expectation. The user-authenticated preparation RPC compares it to the verified caller and stores immutable stop/source-assignment/target/reason intent with a stable client idempotency key.

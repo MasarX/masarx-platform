@@ -286,7 +286,7 @@ DECLARE
   v_stop_b UUID := gen_random_uuid();
   v_ship   UUID := gen_random_uuid();
   v_ship_b UUID := gen_random_uuid();
-  v_parcel UUID := gen_random_uuid();
+  v_parcel UUID := v_ship;
   v_resp   JSONB;
   v_resp2  JSONB;
   v_log_id UUID;
@@ -331,6 +331,20 @@ BEGIN
     (v_driver,       v_org,   'pgt-fow2-' || substr(v_driver::text, 1, 8) || '@e.test', 'Driver A', 'active'),
     (v_other_driver, v_org,   'pgt-fow2-' || substr(v_other_driver::text, 1, 8) || '@e.test', 'Driver A2', 'active')
   ON CONFLICT DO NOTHING;
+
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  SELECT v_org, v_driver, provisioned.role_id
+  FROM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver'], NULL) provisioned
+  ON CONFLICT DO NOTHING;
+
+  INSERT INTO public.artifacts (organization_id, storage_bucket, storage_key, created_by_user_id, source_system, metadata)
+  VALUES
+    (v_org, 'fieldops-evidence', 'incidents/p1.jpg', v_driver, 'fieldops_mobile_v2',
+      jsonb_build_object('surface', 'mobile_v2_incident', 'artifact_kind', 'photo', 'route_stop_id', v_stop)),
+    (v_org, 'fieldops-evidence', 'dh/photo.jpg', v_driver, 'fieldops_mobile_v2',
+      jsonb_build_object('surface', 'mobile_v2_damage_hold', 'artifact_kind', 'photo', 'route_stop_id', v_stop, 'parcel_id', v_parcel));
+  INSERT INTO storage.objects (bucket_id, name, owner) VALUES
+    ('fieldops-evidence', 'incidents/p1.jpg', v_driver), ('fieldops-evidence', 'dh/photo.jpg', v_driver);
 
   INSERT INTO public.clients (id, organization_id, name, slug)
   VALUES
