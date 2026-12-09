@@ -4,14 +4,23 @@ import type {
   MobilePlatform,
 } from "./mobile-shell-policy";
 import type { MobileLocaleMode } from "./mobile-shell-display";
-import { getFieldOpsStrings, resolveLocaleCode } from "./i18n";
-import { formatMobileV2Amount, isolateFieldOpsValue } from "./mobile-v2-ops-helpers";
+import { formatFieldOpsTemplate, getFieldOpsStrings, resolveLocaleCode, selectFieldOpsPluralForm } from "./i18n";
+import {
+  formatMobileV2Amount,
+  formatMobileV2CurrencyCompact,
+  formatMobileV2Number,
+  formatMobileV2ParcelCount,
+  isolateFieldOpsValue,
+} from "./mobile-v2-ops-helpers";
 
 type JsonRecord = Record<string, unknown>;
 
+// A stop record without a currency reads in this one.
+const DEFAULT_MONEY_CURRENCY = "SAR";
+
 export function formatMoneyLabel(amount: number | null, currency: string | null | undefined) {
   if (amount == null || !Number.isFinite(amount)) return null;
-  const code = currency ?? "SAR";
+  const code = currency ?? DEFAULT_MONEY_CURRENCY;
   const decimals = /^[a-z]{3}$/i.test(code) && typeof Intl !== "undefined" && typeof Intl.NumberFormat === "function"
     ? new Intl.NumberFormat("en", { style: "currency", currency: code }).resolvedOptions().maximumFractionDigits ?? 2
     : 2;
@@ -1096,6 +1105,58 @@ export function extractTaskCardSnapshot(detailValue: unknown): TaskCardSnapshot 
     packageCount: stop.packageCount,
     codBadge: codLabel != null ? `${codLabel} COD` : null,
   };
+}
+
+/**
+ * A route stop's ETA in the display language ("ETA · 5 min", "الوصول المتوقع · ٥ دقائق"),
+ * shared by the route list and the stop detail. Minutes take their plural form and the locale's digits.
+ */
+export function formatRouteStopEta(etaMin: number, locale: string): string {
+  const strings = getFieldOpsStrings(resolveLocaleCode(locale));
+  const minutes = Math.round(etaMin) || 0;
+  const duration = formatFieldOpsTemplate(
+    selectFieldOpsPluralForm(strings.breakSheet, "durationMin", locale, minutes),
+    { minutes: formatMobileV2Number(minutes, locale) },
+    locale,
+  );
+  return strings.route.stopEta.replace("{duration}", () => duration);
+}
+
+/**
+ * The route stop detail chips in order: status, stop number, kind, ETA, parcels and COD.
+ * The caller passes the status and kind labels; every other chip comes from the catalog,
+ * with the display locale's digits and the currency's own minor units.
+ */
+export function formatRouteStopDetailChips(
+  stop: Pick<OperationalStopSnapshot, "sequence" | "etaMin" | "packageCount" | "codAmount" | "currency">,
+  labels: { readonly status: string | null; readonly kind: string | null },
+  locale: string,
+): string[] {
+  const strings = getFieldOpsStrings(resolveLocaleCode(locale));
+  const cod =
+    stop.codAmount != null && Number.isFinite(stop.codAmount)
+      ? formatFieldOpsTemplate(
+          strings.taskControls.codAmount,
+          {
+            amount: formatMobileV2CurrencyCompact(stop.codAmount, stop.currency ?? DEFAULT_MONEY_CURRENCY, {
+              currencyDisplay: "intl-code",
+              grouped: false,
+              locale,
+            }),
+          },
+          locale,
+        )
+      : null;
+  return [
+    labels.status,
+    stop.sequence != null
+      ? formatFieldOpsTemplate(strings.stop.stopSeq, { seq: formatMobileV2Number(stop.sequence, locale) }, locale)
+      : null,
+    labels.kind,
+    stop.etaMin != null ? formatRouteStopEta(stop.etaMin, locale) : null,
+    stop.packageCount != null ? formatMobileV2ParcelCount(stop.packageCount, locale) : null,
+    cod,
+  ].filter((chip): chip is string => Boolean(chip));
 }
 
 export function buildNavigationUrl(params: {
