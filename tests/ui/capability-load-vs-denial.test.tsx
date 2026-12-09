@@ -469,7 +469,7 @@ describe("route-boundary gates", () => {
   const shipments = { key: "shipments", capability_read: "shipments.read", capability_write: "shipments.write" };
   const gates: Array<[string, () => Promise<unknown>, Reads, (view: View, denial: Denial, element: unknown) => void]> = [
     ["workflow bindings", () => WorkflowBindingsPage({ ...readinessProps, baseHref: "/portal/workflows/bindings", testIdPrefix: "wb" }), {}, (view) => {
-      expect(view.text).toContain("This surface requires the `workflow_runs.read` capability.");
+      expect(view.text).toContain("You need permission to view workflow runs to see this page.");
       expect(view.text).toContain("read missing");
     }],
     ["access policy request action", () => AccessPolicyPage({ appLabel: "Portal", testIdPrefix: "ap", requestHref: "/portal/access-policy/request", requestCapability: "access_policy.request" }), {}, (view) => {

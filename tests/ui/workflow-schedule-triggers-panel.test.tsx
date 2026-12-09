@@ -159,7 +159,7 @@ describe("WorkflowScheduleTriggersPanel", () => {
     expect(screen.getByText("Recurring shipments")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "This workflow template already reserves a shipment id and tracking number before create_shipment runs."
+        "This workflow template reserves a shipment ID and tracking number before it creates the shipment."
       )
     ).toBeInTheDocument();
     expect(screen.getByText("Recurring shipment smoke")).toBeInTheDocument();

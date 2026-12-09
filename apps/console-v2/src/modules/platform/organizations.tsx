@@ -37,6 +37,7 @@ import { getLookups, getSettingsCategories, lookupRow } from '@/lib/api';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 
 // W10-5 schema-drift remediation (PLATFORM §6) — applies the SCHEMA-DRIFT
 // inventory verdict for `public.organizations`:
@@ -894,18 +895,12 @@ function intakeContextLabel(key: string, t: Translate): string {
     .replace(/\b\w/g, (match) => match.toUpperCase());
 }
 
-function intakeContextValue(value: unknown, t: Translate): string {
+function intakeContextValue(value: unknown, t: Translate, tCount: TranslateCount): string {
   if (value == null || value === '') return t('platformOrganizations.signupDrawerBody.notProvided');
   if (typeof value === 'boolean') return value ? t('platformOrganizations.signupDrawerBody.yes') : t('platformOrganizations.signupDrawerBody.no');
   if (typeof value === 'number') return String(value);
   if (typeof value === 'string') return value.replace(/[_-]+/g, ' ');
-  if (Array.isArray(value)) {
-    return fill(t(value.length === 1 ? 'platformOrganizations.signupDrawerBody.itemOne' : 'platformOrganizations.signupDrawerBody.itemOther'), { count: value.length });
-  }
-  if (typeof value === 'object') {
-    const size = Object.keys(value as Record<string, unknown>).length;
-    return fill(t(size === 1 ? 'platformOrganizations.signupDrawerBody.detailOne' : 'platformOrganizations.signupDrawerBody.detailOther'), { count: size });
-  }
+  if (typeof value === 'object') return formatPayloadCount(value, tCount);
   return String(value);
 }
 
@@ -981,7 +976,7 @@ function IntakeContextGrid({
   emptyText: string;
   testId: string;
 }) {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const entries = Object.entries(values).filter(([, value]) => value != null && value !== '');
   if (entries.length === 0) {
     return <div className="state__hint" data-testid={testId}>{emptyText}</div>;
@@ -990,7 +985,7 @@ function IntakeContextGrid({
     <div className="kvgrid" data-testid={testId}>
       {entries.map(([key, value]) => (
         <KvRow key={key} label={intakeContextLabel(key, t)}>
-          <span>{intakeContextValue(value, t)}</span>
+          <span>{intakeContextValue(value, t, tCount)}</span>
         </KvRow>
       ))}
     </div>
