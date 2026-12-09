@@ -22,7 +22,7 @@ import { afterAll, afterEach, beforeAll, expect, inject, vi } from 'vitest';
 expect.extend(jestDomMatchers);
 
 import { cleanup } from '@testing-library/react';
-import { cacheConsoleCatalog } from '../lib/i18n-catalog';
+import { cacheConsoleCatalog, loadConsoleCatalog } from '../lib/i18n-catalog';
 import { server } from './msw/server';
 
 vi.stubEnv('VITE_USE_SEED', 'true');
@@ -30,9 +30,13 @@ vi.stubEnv('VITE_SUPABASE_URL', '');
 vi.stubEnv('VITE_SUPABASE_ANON_KEY', '');
 
 // Every isolated file starts with both catalogs available for synchronous renders.
-const { en, ar } = inject('consoleCatalogs');
-cacheConsoleCatalog('en', en);
-cacheConsoleCatalog('ar', ar);
+const catalogs = inject('consoleCatalogs');
+if (catalogs) {
+  cacheConsoleCatalog('en', catalogs.en);
+  cacheConsoleCatalog('ar', catalogs.ar);
+} else {
+  await Promise.all([loadConsoleCatalog('en'), loadConsoleCatalog('ar')]);
+}
 
 // ---------- jsdom polyfills ----------
 // cmdk's CommandList uses ResizeObserver to auto-size; jsdom does not provide
