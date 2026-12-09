@@ -18,12 +18,13 @@ import {
   hasCapability,
   isResourceReadScopeAllowed,
   resolveCapabilitySet,
+  settleCapabilityRead,
 } from "./capabilities";
 import { ContextNotice } from "./context-notice";
 import { resolveDisplayIdentifier } from "./display-identifiers";
 import { EmptyState } from "./empty-state";
 import { focusRingClasses } from "./form-classes";
-import { createUiTranslator, resolveRowDisplayText } from "./i18n";
+import { createUiTranslator, resolveRowDisplayText, resolveUiTimeZone } from "./i18n";
 import { Input } from "./input";
 import { LoadingState } from "./loading-state";
 import { PageHeader } from "./page-header";
@@ -44,6 +45,7 @@ import {
 } from "./resource-query";
 import {
   extractLookupLabelMaps,
+  formatAppDateTime,
   formatDisplayIdentifierValue,
   formatIdValue,
   formatReferenceValue,
@@ -80,8 +82,6 @@ type PortalShipmentListLoadingProps = {
   locale?: string;
 };
 
-const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
-
 function firstValue(value: string | string[] | undefined): string | undefined {
   if (Array.isArray(value)) return value[0];
   return value;
@@ -100,7 +100,8 @@ function parsePositiveInt(value: string | undefined, fallback: number): number {
   return parsed;
 }
 
-function resolveShipmentStatusDisplay(params: {
+/** A shipment status as badge text, tone and icon, from the shipment_status lookup labels. */
+export function resolveShipmentStatusDisplay(params: {
   rawStatus: string | null;
   locale: string;
   lookupLabels: Record<string, string>;
@@ -134,68 +135,8 @@ function resolveShipmentStatusDisplay(params: {
   };
 }
 
-function formatCalendarDate(
-  rawValue: unknown,
-  locale: string,
-  timeZone?: string | null
-): string | null {
-  const raw = stringValue(rawValue);
-  if (!raw) return null;
-
-  const dateOnlyMatch = DATE_ONLY_PATTERN.exec(raw);
-  if (dateOnlyMatch) {
-    const year = Number(dateOnlyMatch[1]);
-    const month = Number(dateOnlyMatch[2]);
-    const day = Number(dateOnlyMatch[3]);
-    const utcDate = new Date(Date.UTC(year, month - 1, day));
-    if (Number.isNaN(utcDate.getTime())) return null;
-    try {
-      return new Intl.DateTimeFormat(locale, {
-        dateStyle: "medium",
-        calendar: "gregory",
-        timeZone: "UTC",
-      }).format(utcDate);
-    } catch {
-      return null;
-    }
-  }
-
-  const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) return null;
-  try {
-    return new Intl.DateTimeFormat(locale, {
-      dateStyle: "medium",
-      calendar: "gregory",
-      timeZone: timeZone ?? undefined,
-    }).format(parsed);
-  } catch {
-    return null;
-  }
-}
-
-function formatDeliveryDateTime(
-  rawValue: unknown,
-  locale: string,
-  timeZone?: string | null
-): string | null {
-  const raw = stringValue(rawValue);
-  if (!raw) return null;
-  const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) return null;
-  try {
-    return new Intl.DateTimeFormat(locale, {
-      dateStyle: "medium",
-      timeStyle: "short",
-      calendar: "gregory",
-      hour12: true,
-      timeZone: timeZone ?? undefined,
-    }).format(parsed);
-  } catch {
-    return null;
-  }
-}
-
-function resolveShipmentDeliveryTiming(
+/** The promised window as one formatted range, else the promised date, else the delivery time. */
+export function resolveShipmentDeliveryTiming(
   item: Record<string, unknown>,
   locale: string,
   timeZone?: string | null
@@ -212,14 +153,15 @@ function resolveShipmentDeliveryTiming(
     if (formattedWindow) return formattedWindow;
   }
 
-  const promisedDate = formatCalendarDate(
+  const promisedDate = formatAppDateTime(
     item.promised_delivery_date,
     locale,
-    timeZone
+    timeZone,
+    false
   );
   if (promisedDate) return promisedDate;
 
-  const deliveredAt = formatDeliveryDateTime(item.delivered_at, locale, timeZone);
+  const deliveredAt = formatAppDateTime(item.delivered_at, locale, timeZone);
   if (deliveredAt) return deliveredAt;
 
   return null;
@@ -347,12 +289,18 @@ export async function PortalShipmentListPage({
     errorMessage = formatUiError(registryResult.reason, t("error.title"));
   }
 
-  if (meResult.status === "fulfilled") {
-    me = meResult.value;
+  // A failed ui_me read shows the retryable error state; only a loaded read can deny (#2158).
+  const capabilityRead = settleCapabilityRead(meResult);
+  if (capabilityRead.status === "loaded") {
+    me = capabilityRead.me;
+  } else if (!errorMessage) {
+    isTimeoutError = isStatementTimeoutUiError(capabilityRead.error);
+    errorMessage = formatUiError(capabilityRead.error, t("error.title"));
   }
 
   if (
     resource &&
+    capabilityRead.status === "loaded" &&
     !isResourceReadScopeAllowed(
       resource,
       me?.access_scope?.scope_type,
@@ -759,6 +707,7 @@ export async function PortalShipmentListPage({
             <ResourceDetail
               appBasePath={appBasePath}
               locale={locale}
+              timeZone={resolveUiTimeZone(me)}
               title={detailTitle}
               data={detail}
               emptyMessage={detailError ?? tResourcePage("detail.notFound")}
@@ -778,7 +727,7 @@ export async function PortalShipmentListPage({
                 locale: me?.locale ?? locale,
                 timeline,
                 timelineError,
-                timeZone: me?.timezone ?? null,
+                timeZone: resolveUiTimeZone(me),
                 testIdPrefix,
               })}
               {renderShipmentPodAssetSection({
@@ -786,7 +735,7 @@ export async function PortalShipmentListPage({
                 assets: podAssets,
                 assetsError: podAssetsError,
                 locale: me?.locale ?? locale,
-                timeZone: me?.timezone ?? null,
+                timeZone: resolveUiTimeZone(me),
                 testIdPrefix,
               })}
             </div>
@@ -925,7 +874,7 @@ export async function PortalShipmentListPage({
               const deliveryTiming = resolveShipmentDeliveryTiming(
                 item,
                 locale,
-                me?.timezone ?? null
+                resolveUiTimeZone(me)
               );
               const isSelected = Boolean(detailId && rowId === detailId);
 

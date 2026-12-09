@@ -257,7 +257,6 @@
         "refresh": "Refresh this readiness snapshot"
       },
       "errors": {
-        "loadScope": "Unable to load current scope.",
         "loadReadiness": "Unable to load onboarding readiness.",
         "noScope": "No scope could be resolved for the current user."
       },
@@ -585,7 +584,6 @@
       "pinAria": "Pin to favorites",
       "unpinAria": "Remove from favorites",
       "commandPaletteLabel": "Search",
-      "commandPaletteAria": "Open search",
       "fallbackResourcesLabel": "Registry resources",
       "disabled": {
         "noRoute": "This page is currently unavailable.",
@@ -663,6 +661,7 @@
       "description": "Search navigation and workflow commands.",
       "searchPlaceholder": "Search pages, workflows, commands, and backend references",
       "searchAria": "Search command palette",
+      "resultsLabel": "Command palette results",
       "shortcutHint": "Shortcut: {shortcut}",
       "loading": "Loading command registry...",
       "emptyTitle": "No matches",
@@ -690,14 +689,18 @@
       "readLoading": "Loading read registry...",
       "backendReference": "Backend reference: {value}"
     },
+    "scrollRegion": {
+      "rowName": "{label}, {row}",
+      "rowPosition": "{position, number} of {total, number}"
+    },
     "appShell": {
       "breadcrumb": "Breadcrumb",
       "skipToContent": "Skip to content",
       "sidebarHint": "Navigation loads from capability policy and registry.",
       "layoutFullLabel": "Full width",
       "layoutContainedLabel": "Contained width",
-      "layoutFullAria": "Switch to full width",
-      "layoutContainedAria": "Switch to contained width",
+      "layoutFullAria": "Full width, switch layout",
+      "layoutContainedAria": "Contained width, switch layout",
       "pinLabel": "Pin",
       "userMenu": {
         "title": "User menu",
@@ -766,7 +769,7 @@
       "placeholder": "Start typing an address...",
       "searching": "Searching addresses...",
       "empty": "No addresses found",
-      "minChars": "Type at least {min} characters",
+      "minChars": "Type at least {min, plural, one {# character} other {# characters}}",
       "manualEntry": "Manual entry — address autocomplete not configured"
     },
     "timePicker": {
@@ -983,7 +986,7 @@
           "bundling": "Combining files into one download.",
           "downloading": "Your file is opening now.",
           "failed": "Please try again.",
-          "readyProgress": "{ready} of {expected} {expected, plural, one {label is ready} other {labels are ready}}.",
+          "readyProgress": "{ready} of {expected, plural, one {# label is ready} other {# labels are ready}}.",
           "queued": "Queued and waiting for workflow output.",
           "checking": "Checking workflow output status.",
           "generating": "Generating labels.",
@@ -1041,7 +1044,7 @@
         "singleTitle": "Label download",
         "singleDescription": "Opening label file.",
         "successTitle": "Downloads ready",
-        "successDescription": "Opened {count} {count, plural, one {label file} other {label files}}.",
+        "successDescription": "Opened {count, plural, one {# label file} other {# label files}}.",
         "partialTitle": "Some labels failed",
         "partialDescription": "Opened {count, plural, one {# file} other {# files}}. {failed} failed.",
         "errorTitle": "Download failed"
@@ -1066,6 +1069,7 @@
       },
       "fields": {
         "id": "ID",
+        "identifier": "Identifier",
         "organization_id": "Organization ID",
         "client_id": "Client",
         "client": "Client",
@@ -1373,7 +1377,7 @@
         },
         "commands": {
           "label": "Commands",
-          "detail": "{count} {count, plural, one {workflow command} other {workflow commands}} registered.",
+          "detail": "{count, plural, one {# workflow command} other {# workflow commands}} registered.",
           "missing": "Command registry returned no commands."
         },
         "resources": {
@@ -1551,7 +1555,7 @@
         "planningLane": "Open planning lane",
         "riskLane": "Open late-risk lane",
         "runDispatchWorkflows": "Run dispatch workflows",
-        "workflowCount": "{count} {count, plural, one {workflow command} other {workflow commands}}",
+        "workflowCount": "{count, plural, one {# workflow command} other {# workflow commands}}",
         "commandCatalog": "Open command catalog",
         "commandHint": "Run route-monitor workflows from registered commands.",
         "signals": {
@@ -1623,7 +1627,7 @@
         "records": "{count, plural, one {# record} other {# records}}",
         "recordsUnknown": "Metrics unavailable",
         "sectionLabel": "Section: {section}",
-        "laneCommands": "{count} {count, plural, one {workflow command} other {workflow commands}}",
+        "laneCommands": "{count, plural, one {# workflow command} other {# workflow commands}}",
         "openLane": "Open lane",
         "openLaneCommands": "Open workflows ({count})",
         "emptyTitle": "No operations lanes configured.",
@@ -1698,7 +1702,7 @@
         "runManualReview": "Run manual-review workflows",
         "runUnowned": "Run unowned workflows",
         "runAutomationReady": "Run automation-ready workflows",
-        "workflowCount": "{count} {count, plural, one {workflow command} other {workflow commands}}",
+        "workflowCount": "{count, plural, one {# workflow command} other {# workflow commands}}",
         "matrix": {
           "columns": {
             "lane": "Lane",
@@ -1728,7 +1732,7 @@
         "records": "{count, plural, one {# record} other {# records}}",
         "recordsUnknown": "Metrics unavailable",
         "sectionLabel": "Section: {section}",
-        "laneCommands": "{count} {count, plural, one {workflow command} other {workflow commands}}",
+        "laneCommands": "{count, plural, one {# workflow command} other {# workflow commands}}",
         "openLane": "Open lane",
         "openLaneCommands": "Open workflows ({count})",
         "emptyTitle": "No exception lanes configured.",
@@ -3221,6 +3225,24 @@
         "lost": "Lost"
       }
     },
+    "shipmentSummary": {
+      "ariaLabel": "Shipment {reference}",
+      "lastUpdate": "Last update",
+      "references": "References",
+      "requestChange": "Request a change",
+      "actions": {
+        "reschedule": "Reschedule",
+        "address": "Update address",
+        "cancel": "Cancel shipment",
+        "return": "Request a return"
+      },
+      "blocked": {
+        "status": "Not available while the shipment is {status}.",
+        "statusNext": "Follow the latest update in View details, or contact support if you still need this change.",
+        "cancelWindow": "The time to cancel this shipment has passed.",
+        "cancelWindowNext": "Contact support if you still need to stop this delivery."
+      }
+    },
     "trackingMap": {
       "title": "Geographic tracking",
       "map": "Geographic map",
@@ -3710,7 +3732,8 @@
         "detailsShow": "Show details",
         "detailsHide": "Hide details",
         "detailsCopy": "Copy details",
-        "detailsCopied": "Copied"
+        "detailsCopied": "Copied",
+        "detailsRegion": "Error details"
       },
       "empty": {
         "title": "Nothing here yet.",
@@ -3840,6 +3863,7 @@
       },
       "preview": {
         "title": "Preview",
+        "documentLabel": "PDF preview",
         "description": "Choose a shipment, load its sample data, and preview the label.",
         "shipment": "Shipment",
         "selectShipment": "Select shipment",
@@ -3892,6 +3916,10 @@
         "mediaCatalog": "label_media_catalog"
       },
       "canvas": {
+        "viewportLabel": "Label canvas",
+        "fieldListLabel": "Field list",
+        "assetListLabel": "Asset list",
+        "layerListLabel": "Layer list",
         "hideGrid": "Hide grid",
         "showGrid": "Show grid",
         "dimensions": "{width}\" × {height}\" @ {dpi} DPI",
@@ -4010,7 +4038,8 @@
         "changes": "{count, plural, one {# change} other {# changes}}",
         "showUnchanged": "Show unchanged",
         "key": "Key",
-        "noDifferences": "No differences found."
+        "noDifferences": "No differences found.",
+        "tableLabel": "Draft differences"
       }
     },
     "charts": {
@@ -4697,7 +4726,8 @@
       "urlLabel": "Webhook URL",
       "payloadLabel": "Payload (JSON)",
       "send": "Send test webhook",
-      "durationMs": "{ms}ms"
+      "durationMs": "{ms}ms",
+      "responseBodyLabel": "Response body"
     },
     "pickupStatus": {
       "unknown": "Unknown",
@@ -4733,11 +4763,17 @@
       "dismissAriaLabel": "Dismiss onboarding checklist"
     },
     "kanbanBoard": {
+      "boardLabel": "Board columns",
       "noItems": "No items",
       "moveTo": "Move to column…",
       "moveCard": "Move to column: {card}"
     },
     "pickupOperations": {
+      "regions": {
+        "failureAction": "Failure action record",
+        "pickupRequest": "Pickup request record",
+        "pickupAssignment": "Pickup assignment record"
+      },
       "form": {
         "selectBeforeSubmit": "Select {label} before submitting.",
         "selectPlaceholder": "Select {label}",
@@ -5534,7 +5570,6 @@
     },
     "workflowBindings": {
       "errors": {
-        "loadScope": "Unable to load current scope.",
         "loadBindings": "Unable to load workflow bindings.",
         "loadInventory": "Unable to load workflow business action inventory.",
         "cloneFailed": "Workflow binding override clone failed.",

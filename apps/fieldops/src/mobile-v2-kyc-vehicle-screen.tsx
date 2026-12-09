@@ -20,7 +20,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { createFieldOpsText, resolveFieldOpsInputStyle } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
 import {
@@ -358,19 +358,23 @@ export function MobileV2KycVehicleScreen(
                 autoCapitalize="characters"
                 autoCorrect={false}
                 accessibilityLabel={copy.plateA11y}
-                style={[
-                  INPUT_BASE,
-                  {
-                    fontSize: 15,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                    backgroundColor: theme.surface,
-                    borderColor: theme.border,
-                    color: theme.ink,
-                    writingDirection: "ltr",
-                    textAlign,
-                  },
-                ]}
+                style={resolveFieldOpsInputStyle(
+                  [
+                    INPUT_BASE,
+                    {
+                      fontSize: 15,
+                      fontFamily: MOBILE_V2_FONT_MONO,
+                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                      backgroundColor: theme.surface,
+                      borderColor: theme.border,
+                      color: theme.ink,
+                      writingDirection: "ltr",
+                      textAlign,
+                    },
+                  ],
+                  plate,
+                  platePlaceholder,
+                )}
               />
             </View>
             <FxRow gap={MOBILE_V2_SPACING.xl}>
@@ -388,18 +392,21 @@ export function MobileV2KycVehicleScreen(
                   onChangeText={(t) => props.onYearChange(t.replace(/\D/g, "").slice(0, 4))}
                   keyboardType="number-pad"
                   accessibilityLabel={copy.yearA11y}
-                  style={[
-                    INPUT_BASE,
-                    {
-                      fontSize: 15,
-                      fontFamily: MOBILE_V2_FONT_MONO,
-                      backgroundColor: theme.surface,
-                      borderColor: theme.border,
-                      color: theme.ink,
-                      writingDirection: "ltr",
-                      textAlign,
-                    },
-                  ]}
+                  style={resolveFieldOpsInputStyle(
+                    [
+                      INPUT_BASE,
+                      {
+                        fontSize: 15,
+                        fontFamily: MOBILE_V2_FONT_MONO,
+                        backgroundColor: theme.surface,
+                        borderColor: theme.border,
+                        color: theme.ink,
+                        writingDirection: "ltr",
+                        textAlign,
+                      },
+                    ],
+                    year,
+                  )}
                 />
               </View>
               <View style={{ flex: 2 }}>
@@ -445,18 +452,21 @@ export function MobileV2KycVehicleScreen(
                 autoCapitalize="characters"
                 autoCorrect={false}
                 accessibilityLabel={copy.vinA11y}
-                style={[
-                  INPUT_BASE,
-                  {
-                    fontSize: 13,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    backgroundColor: theme.surface,
-                    borderColor: theme.border,
-                    color: theme.ink,
-                    writingDirection: "ltr",
-                    textAlign,
-                  },
-                ]}
+                style={resolveFieldOpsInputStyle(
+                  [
+                    INPUT_BASE,
+                    {
+                      fontSize: 13,
+                      fontFamily: MOBILE_V2_FONT_MONO,
+                      backgroundColor: theme.surface,
+                      borderColor: theme.border,
+                      color: theme.ink,
+                      writingDirection: "ltr",
+                      textAlign,
+                    },
+                  ],
+                  vin,
+                )}
               />
             </View>
           </FxCol>
