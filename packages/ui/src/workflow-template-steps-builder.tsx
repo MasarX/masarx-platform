@@ -69,6 +69,7 @@ import { WorkflowCanvas } from "./workflow-canvas/workflow-canvas";
 import { OperationPalette } from "./workflow-canvas/palette/operation-palette";
 import { CopyFieldButton } from "./detail/copy-field-button";
 import { focusRingClasses } from "./form-classes";
+import { scrollRegionProps } from "./scroll-region";
 
 type WorkflowTemplateStepsBuilderProps = {
   workflowTemplateId: string;
@@ -3081,7 +3082,7 @@ export function WorkflowTemplateStepsBuilder({
                             <summary className="cursor-pointer select-none text-xs font-medium text-ui-ink">
                               {t("steps.flow.runPreview.lastError")}
                             </summary>
-                            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-ui-paper p-2 text-xs leading-5 text-ui-ink">
+                            <pre {...scrollRegionProps(t("steps.flow.runPreview.lastError"), "mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-ui-paper p-2 text-xs leading-5 text-ui-ink")}>
                               {stepEditorRunLastError}
                             </pre>
                           </details>
@@ -3092,7 +3093,7 @@ export function WorkflowTemplateStepsBuilder({
                             <summary className="cursor-pointer select-none text-xs font-medium text-ui-ink">
                               {t("steps.flow.runPreview.operationResult")}
                             </summary>
-                            <pre className="mt-2 max-h-72 overflow-auto whitespace-pre rounded-md bg-ui-paper p-2 text-xs leading-5 text-ui-ink">
+                            <pre {...scrollRegionProps(t("steps.flow.runPreview.operationResult"), "mt-2 max-h-72 overflow-auto whitespace-pre rounded-md bg-ui-paper p-2 text-xs leading-5 text-ui-ink")}>
                               {formatPrettyJson(stepEditorRunOperationResult)}
                             </pre>
                           </details>
@@ -3101,7 +3102,7 @@ export function WorkflowTemplateStepsBuilder({
                           <summary className="cursor-pointer select-none text-xs font-medium text-ui-ink">
                             {t("steps.flow.runPreview.raw")}
                           </summary>
-                          <pre className="mt-2 max-h-72 overflow-auto whitespace-pre rounded-md bg-ui-paper p-2 text-xs leading-5 text-ui-ink">
+                          <pre {...scrollRegionProps(t("steps.flow.runPreview.raw"), "mt-2 max-h-72 overflow-auto whitespace-pre rounded-md bg-ui-paper p-2 text-xs leading-5 text-ui-ink")}>
                             {stepEditorRunRawJson}
                           </pre>
                         </details>
@@ -3696,7 +3697,7 @@ export function WorkflowTemplateStepsBuilder({
                     {t("steps.builder.palette.loading")}
                   </div>
                 ) : operationMatches.matches.length > 0 ? (
-                  <div className="max-h-48 overflow-y-auto">
+                  <div {...scrollRegionProps(operationName.trim() ? t("steps.builder.add.matches") : t("steps.builder.add.suggestions"), "max-h-48 overflow-y-auto")}>
                     <div className="px-2 py-1 text-xs font-medium tracking-wide text-ui-muted">
                       {operationName.trim()
                         ? t("steps.builder.add.matches")

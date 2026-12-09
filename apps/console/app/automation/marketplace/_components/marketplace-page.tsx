@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { getVerifiedAccessToken } from "@masarx/auth";
 import { createUiServerClient } from "@masarx/api/server";
-import { Button, EmptyState, createUiTranslator, hasCapability, isAccessRefusalUiError, resolveCapabilitySet, resolveSafeHref } from "@masarx/ui";
+import { Button, EmptyState, createUiTranslator, hasCapability, isAccessRefusalUiError, readCapabilities, requireCapabilityRead, resolveCapabilitySet, resolveSafeHref } from "@masarx/ui";
 import { ResourcePage } from "../../../_components/resource-page";
 import type { MarketplaceAccess } from "./marketplace-form";
 
@@ -64,12 +64,15 @@ export async function MarketplacePage({ capability, children }: { capability: st
 export async function MarketplacePublishLink({ appBasePath, sourceId, assetKind }: { appBasePath: string; sourceId: string; assetKind: "integration_plugin" | "workflow_template" }) {
   const href = marketplaceHref(appBasePath, `/publish?asset_kind=${assetKind}&source_id=${encodeURIComponent(sourceId)}`);
   if (!sourceId || !href) return null;
+  let userId: string;
   try {
     const { user, accessToken } = await getVerifiedAccessToken({ allowCookieSet: false });
     if (!user || !accessToken) return null;
-    const me = await createUiServerClient().me();
-    if (me?.user?.id !== user.id || !hasCapability(resolveCapabilitySet(me.capabilities), "automation_marketplace.publish")) return null;
+    userId = user.id;
   } catch { return null; }
+  // A refused ui_me read hides the link; a failed read throws to the route error boundary (#2158).
+  const { me, capabilities } = requireCapabilityRead(await readCapabilities(createUiServerClient()));
+  if (me?.user?.id !== userId || !hasCapability(capabilities, "automation_marketplace.publish")) return null;
   const t = createUiTranslator("ui.automationMarketplace");
   return <a className="ms-3 text-sm text-ui-ink underline underline-offset-4" href={href}>{t("publish")}</a>;
 }

@@ -19,7 +19,7 @@ import {
   getCapabilityDenial,
   isSchemaCacheFunctionUnavailableError,
 } from "./utils";
-import { hasCapability, resolveCapabilitySet } from "./capabilities";
+import { hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet } from "./capabilities";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
@@ -155,11 +155,8 @@ export async function SettingsRequestPage({
   const ui = createUiServerClient();
   let me: UiMe | null = null;
 
-  try {
-    me = await ui.me();
-  } catch (_error) {
-    me = null;
-  }
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  me = requireCapabilityRead(await readCapabilities(ui)).me;
 
   try {
     categories = await loadSettingsCategories(ui);
