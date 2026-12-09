@@ -68,6 +68,7 @@ import {
 } from '@/modules/workflows/workflow-run-context';
 import { ImportCancelReasonForm } from './imports-cancel';
 import { englishT, fill, useFmtList, useI18n, type Translate } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 
 type FormatNumber = ReturnType<typeof useI18n>['fmtNumber'];
 
@@ -226,24 +227,20 @@ function importSummaryLabel(key: string): string {
     .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
-function importSummaryValue(value: unknown, t: Translate, fmtNumber: FormatNumber): string {
+function importSummaryValue(value: unknown, t: Translate, fmtNumber: FormatNumber, tCount: TranslateCount): string {
   if (value == null || value === '') return '-';
   if (typeof value === 'boolean') return value ? t('platformImports.importSummary.yes') : t('platformImports.importSummary.no');
   if (typeof value === 'number') return Number.isFinite(value) ? fmtNumber(value) : '-';
   if (typeof value === 'string') return value;
-  if (Array.isArray(value)) return fill(value.length === 1 ? t('platformImports.importSummary.itemsOne') : t('platformImports.importSummary.itemsOther'), { count: fmtNumber(value.length) });
-  if (typeof value === 'object') {
-    const count = Object.keys(objectRecord(value)).length;
-    return fill(count === 1 ? t('platformImports.importSummary.fieldsOne') : t('platformImports.importSummary.fieldsOther'), { count: fmtNumber(count) });
-  }
+  if (typeof value === 'object') return formatPayloadCount(value, tCount);
   return String(value);
 }
 
-function importSummaryRows(value: Record<string, unknown>, t: Translate, fmtNumber: FormatNumber): KvRow[] {
+function importSummaryRows(value: Record<string, unknown>, t: Translate, fmtNumber: FormatNumber, tCount: TranslateCount): KvRow[] {
   return Object.entries(value).map(([key, entry]) => ({
     key,
     label: importSummaryLabel(key),
-    value: importSummaryValue(entry, t, fmtNumber),
+    value: importSummaryValue(entry, t, fmtNumber, tCount),
     editable: false,
   }));
 }
@@ -1698,7 +1695,7 @@ function ImportFileRunDrawerBody({
   onOpenWorkflowRun: (workflowRunId: string, context: { importRunId: string; recordId: string; rowNumber: string }) => void;
   onRunRefresh?: () => Promise<unknown>;
 }) {
-  const { t, fmtNumber, fmtDateTime } = useI18n();
+  const { t, fmtNumber, fmtDateTime, tCount } = useI18n();
   const detailQuery = useResource<TabularImportRunDetailRow>('tabular_import_runs', initialRun.id);
   const cancelMutation = useResourceImportStudioCancel();
   const modal = useModal();
@@ -1968,7 +1965,7 @@ function ImportFileRunDrawerBody({
       </div>
       {summary ? (
         <div data-testid="imports-file-run-summary" style={{ margin: '4px 14px' }}>
-          <KvGrid rows={importSummaryRows(summary, t, fmtNumber)} />
+          <KvGrid rows={importSummaryRows(summary, t, fmtNumber, tCount)} />
         </div>
       ) : (
         <div className="state__hint" style={{ padding: '6px 14px' }}>
@@ -1981,7 +1978,7 @@ function ImportFileRunDrawerBody({
       </div>
       {report ? (
         <div data-testid="imports-file-run-report" style={{ margin: '4px 14px' }}>
-          <KvGrid rows={importSummaryRows(report, t, fmtNumber)} />
+          <KvGrid rows={importSummaryRows(report, t, fmtNumber, tCount)} />
         </div>
       ) : (
         <div className="state__hint" style={{ padding: '6px 14px' }}>
@@ -1996,7 +1993,7 @@ function ImportFileRunDrawerBody({
 
 export function ImportsModule() {
   const fieldId = useId();
-  const { t, fmtNumber, fmtDateTime } = useI18n();
+  const { t, fmtNumber, fmtDateTime, tCount } = useI18n();
   const jobColumns = useMemo(() => importJobColumns(t), [t]);
   const runColumns = useMemo(() => fileRunColumns(t), [t]);
   const drawer = useDrawer();
@@ -2224,7 +2221,7 @@ export function ImportsModule() {
           </div>
           {errSummary ? (
             <div data-testid="imports-job-error-summary" style={{ margin: '4px 14px' }}>
-              <KvGrid rows={importSummaryRows(errSummary, t, fmtNumber)} />
+              <KvGrid rows={importSummaryRows(errSummary, t, fmtNumber, tCount)} />
             </div>
           ) : (
             <div className="state__hint" style={{ padding: '6px 14px' }}>

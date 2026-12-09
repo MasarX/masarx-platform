@@ -9,10 +9,6 @@ const messages: CatalogShape<typeof English> = {
       notConfigured: 'غير مُعدّ',
       enabled: 'مفعّل',
       disabled: 'معطّل',
-      itemOne: 'عنصر واحد ({n})',
-      itemOther: '{n} عناصر',
-      nestedOne: 'إعداد فرعي واحد ({n})',
-      nestedOther: '{n} إعدادات فرعية',
       none: 'لا توجد إعدادات مخصصة',
     },
     field: {

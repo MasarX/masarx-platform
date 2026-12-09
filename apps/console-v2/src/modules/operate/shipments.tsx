@@ -68,7 +68,8 @@ import {
   refreshShipmentOperationReadModels,
 } from '@/lib/queries';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { englishT, fill, useFmtList, useI18n, useT, type FmtList, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useFmtList, useI18n, useT, useTCount, type FmtList, type Translate } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useHeldRows } from './live-rows';
 import { LiveChip, NewRowsStrip, StaleBanner, StaleLabel, useWritePause } from '@/components/LiveStatus';
@@ -434,7 +435,7 @@ function workflowMutationProofRows(
   return rows.filter((row) => row.value !== t('shipments.workflow.notApplicable'));
 }
 
-function previewSummaryRows(value: Record<string, unknown> | null | undefined, t: Translate = englishT): KvRow[] {
+function previewSummaryRows(value: Record<string, unknown> | null | undefined, t: Translate = englishT, tCount: TranslateCount = englishTCount): KvRow[] {
   const record = value ?? {};
   const importantKeys = [
     'status',
@@ -456,7 +457,7 @@ function previewSummaryRows(value: Record<string, unknown> | null | undefined, t
     rows.push({
       key,
       label: titleCaseKey(key, undefined, t),
-      value: previewSummaryValue(key, record[key], t),
+      value: previewSummaryValue(key, record[key], t, tCount),
     });
   }
   for (const [key, raw] of Object.entries(record)) {
@@ -465,7 +466,7 @@ function previewSummaryRows(value: Record<string, unknown> | null | undefined, t
     rows.push({
       key,
       label: titleCaseKey(key, undefined, t),
-      value: previewSummaryValue(key, raw, t),
+      value: previewSummaryValue(key, raw, t, tCount),
     });
   }
   return rows.length > 0
@@ -473,7 +474,7 @@ function previewSummaryRows(value: Record<string, unknown> | null | undefined, t
     : [{ key: 'result', label: t('shipments.workflow.result'), value: t('shipments.workflow.noVisibleChangesReturned') }];
 }
 
-function previewSummaryValue(key: string, value: unknown, t: Translate = englishT): string {
+function previewSummaryValue(key: string, value: unknown, t: Translate = englishT, tCount: TranslateCount = englishTCount): string {
   if (value == null || value === '') return t('shipments.workflow.notReported');
   if (typeof value === 'boolean') return value ? t('common.yes') : t('common.no');
   if (typeof value === 'number') return String(value);
@@ -483,15 +484,7 @@ function previewSummaryValue(key: string, value: unknown, t: Translate = english
     }
     return titleCaseKey(value, undefined, t);
   }
-  if (Array.isArray(value)) {
-    return fill(value.length === 1 ? t('shipments.workflow.itemCountOne') : t('shipments.workflow.itemCountOther'), {
-      count: value.length,
-    });
-  }
-  if (typeof value === 'object') {
-    const count = Object.keys(value as Record<string, unknown>).length;
-    return fill(count === 1 ? t('shipments.workflow.detailCountOne') : t('shipments.workflow.detailCountOther'), { count });
-  }
+  if (typeof value === 'object') return formatPayloadCount(value, tCount);
   return String(value);
 }
 
@@ -3029,6 +3022,7 @@ export function ShipmentsModule() {
 
     function AmendShipmentForm() {
       const t = useT();
+      const tCount = useTCount();
       const serviceOptions = (getLookups('service_type') as Array<{ value: string; label?: string }>).filter(
         (row) => row.value,
       );
@@ -3189,7 +3183,7 @@ export function ShipmentsModule() {
           </div>
           {preview ? (
             <div style={{ marginTop: 12 }}>
-              <KvGrid rows={previewSummaryRows((preview.diff ?? preview) as Record<string, unknown>, t)} />
+              <KvGrid rows={previewSummaryRows((preview.diff ?? preview) as Record<string, unknown>, t, tCount)} />
             </div>
           ) : null}
           {err ? <div style={{ color: 'var(--danger-ink)', fontSize: 11, padding: '8px 4px 0' }}>{err}</div> : null}

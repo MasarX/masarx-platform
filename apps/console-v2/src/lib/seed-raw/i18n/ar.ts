@@ -174,6 +174,25 @@ export const ar: CatalogShape<typeof en> = {
     run: 'تشغيل',
     test: 'اختبار',
     execute: 'تنفيذ',
+    // One and two name the count in the noun ("عنصر واحد", "عنصران"), so they carry no numeral.
+    payloadCount: {
+      items: {
+        zero: '{count} عناصر',
+        one: 'عنصر واحد',
+        two: 'عنصران',
+        few: '{count} عناصر',
+        many: '{count} عنصرًا',
+        other: '{count} عنصر',
+      },
+      details: {
+        zero: '{count} تفاصيل',
+        one: 'تفصيل واحد',
+        two: 'تفصيلان',
+        few: '{count} تفاصيل',
+        many: '{count} تفصيلًا',
+        other: '{count} تفصيل',
+      },
+    },
   },
   states: {
     empty: { title: 'لا توجد عناصر بعد', hint: 'عند توفّر البيانات ستظهر هنا.' },

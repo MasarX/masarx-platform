@@ -149,10 +149,6 @@ const messages = {
       severity: 'Severity',
       system: 'System',
       notSet: 'Not set',
-      itemOne: '{n} item',
-      itemOther: '{n} items',
-      detailOne: '{n} detail',
-      detailOther: '{n} details',
     },
     documents: {
       documentFallback: 'Driver document',
@@ -449,10 +445,6 @@ const messages = {
     },
     payload: {
       redacted: '[redacted]',
-      itemOne: '{n} item',
-      itemOther: '{n} items',
-      detailOne: '{n} detail',
-      detailOther: '{n} details',
       none: 'No payload',
       moreHidden: '{n} more details hidden',
       fallbackKey: 'Payload',

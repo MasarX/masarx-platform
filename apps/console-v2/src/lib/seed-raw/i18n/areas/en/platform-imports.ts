@@ -304,10 +304,6 @@ const messages = {
     importSummary: {
       yes: 'Yes',
       no: 'No',
-      itemsOne: '{count} item',
-      itemsOther: '{count} items',
-      fieldsOne: '{count} field',
-      fieldsOther: '{count} fields',
       issue: 'Issue {number}',
       row: 'Row {row}',
     },
