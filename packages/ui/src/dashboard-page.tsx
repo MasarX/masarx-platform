@@ -45,6 +45,7 @@ import {
   resolveDeliveryRateTone,
 } from "./dashboard-metrics-builder";
 import { DashboardMetricsPanel } from "./dashboard-metrics-panel";
+import { resolveUiRoleLabel } from "./role-label";
 import { formatUiError, cn } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { resolveSafeAppBasePath, resolveSafeHref } from "./url-guard";
@@ -614,7 +615,7 @@ export async function DashboardPage({
               {formatValue(me.user?.email, t)}
             </div>
             <div className="mt-2 text-xs text-ui-muted">
-              {t("identityRole", { role: formatValue(me.user?.user_type, t) })}
+              {t("identityRole", { role: resolveUiRoleLabel(me.user?.user_type, { locale, messages }) })}
             </div>
           </div>
           <div

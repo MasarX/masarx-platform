@@ -44,12 +44,14 @@ export default defineConfig(({ command, mode }) => {
   const seedMode = process.env.VITE_USE_SEED ?? env.VITE_USE_SEED;
   const seedEnabled = seedMode !== 'false';
   const cspNonce = process.env.CONSOLE_V2_CSP_NONCE_PLACEHOLDER;
-  // Console V2 uses the shared UI for label design. All other screens use its own catalogs.
+  // Console V2 uses the shared UI for label design and the shared role labels (#2261). All other screens use its
+  // own catalogs.
   const sharedUiMessages = Object.fromEntries(['en', 'ar'].map((locale) => {
     const catalogPath = path.resolve(__dirname, '../../packages/config/messages', `${locale}.json`);
     const { ui } = JSON.parse(readFileSync(catalogPath, 'utf8'));
     if (!ui?.labelDesigner) throw new Error(`Missing labelDesigner messages in ${locale}`);
-    return [locale, { ui: { labelDesigner: ui.labelDesigner } }];
+    if (!ui?.roleLabels) throw new Error(`Missing roleLabels messages in ${locale}`);
+    return [locale, { ui: { labelDesigner: ui.labelDesigner, roleLabels: ui.roleLabels } }];
   }));
 
   const publicAssets = JSON.parse(

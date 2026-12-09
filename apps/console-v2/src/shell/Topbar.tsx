@@ -9,6 +9,7 @@ import { useTheme } from '@/lib/theme';
 import { useIdentity } from '@/lib/identity';
 import { buildRouteBreadcrumbs, type RouteBreadcrumb } from '@/lib/route-meta';
 import { useLocation } from '@tanstack/react-router';
+import { resolveUiRoleLabel } from '@masarx/ui/role-label';
 import { TenantPicker } from './TenantPicker';
 
 export interface TopbarProps {
@@ -57,7 +58,7 @@ export function Topbar({
   const themeLabel = t(`app.themeCycle.${theme}`);
 
   const initials = useMemo(() => initialsOf(user?.name ?? ''), [user?.name]);
-  const role = user?.role ?? 'user';
+  const roleLabel = resolveUiRoleLabel(user?.role, { locale });
   // With no tenant row the pill shows neutral catalog labels ("Active tenant", "Tenant scope"), never a seeded tenant.
   const tenantLabel = scope?.tenant?.label?.trim() || t('shell.topbar.activeTenant');
   const subLabel =
@@ -107,7 +108,7 @@ export function Topbar({
         <span className="brand-sep">/</span>
         <span className="brand-app">{t('shell.topbar.console')}</span>
         <span className="brand-sep">·</span>
-        <span className="brand-role mono" dir="ltr">{role}</span>
+        <span className="brand-role">{roleLabel}</span>
       </div>
 
       <nav className="topbar__crumbs" aria-label={t('shell.topbar.breadcrumb')}>
