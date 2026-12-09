@@ -1,12 +1,17 @@
 /** @jest-environment node */
 import path from "node:path";
-import { Duplex, Readable } from "node:stream";
+import { type Duplex, Readable } from "node:stream";
 import { Blob as NodeBlob } from "node:buffer";
 import * as ExcelJS from "exceljs";
 import { buildExcelExportBlob, parseTabularFileBuffer } from "../../packages/ui/src/tabular-file";
 
-// Real ExcelJS (no mocks) with synthetic rows: guards the exceljs transitive tree,
-// including the unzipper override that the streaming reader depends on.
+// ExcelJS 4.4.0's iterator stops at unzipper's early `end` and drops unread ZIP
+// entries. Node's iterator drains them before completing. WorkbookReader is only
+// used in this suite, so keep the adapter here (exceljs/exceljs#3064).
+jest.mock("exceljs/lib/utils/iterate-stream", () => (stream: Readable) => stream[Symbol.asyncIterator]());
+
+// Real XLSX writing and reading with synthetic rows guards the ExcelJS transitive
+// tree, including the unzipper override that the streaming reader depends on.
 // Lives in the UI lane because packages/ui default-imports CommonJS modules (jszip),
 // which needs that lane's esModuleInterop.
 const header = ["Tracking Number", "الحالة", "Pieces"];
@@ -58,6 +63,7 @@ async function readStreamingWorkbook() {
   });
   const read: unknown[][] = [];
   for await (const worksheet of reader) {
+    expect(worksheet).toMatchObject({ name: "Shipments" });
     for await (const row of worksheet) read.push((row.values as unknown[]).slice(1));
   }
   return read;
@@ -75,10 +81,14 @@ test("streaming reader keeps workbook metadata buffered during worksheet deferra
   const createTempFile = tmp.file;
 
   let markZipFinished!: () => void;
+  let bufferedEntries = 0;
   const zipFinished = new Promise<void>((resolve) => { markZipFinished = resolve; });
   const parserSpy = jest.spyOn(unzipper, "Parse").mockImplementation((options) => {
     const parser = parse(options);
-    parser.once("finish", markZipFinished);
+    parser.once("finish", () => {
+      bufferedEntries = parser.readableLength;
+      markZipFinished();
+    });
     return parser;
   });
   // ExcelJS writes workbook.xml after the worksheet. Keep ExcelJS paused on the
@@ -92,6 +102,7 @@ test("streaming reader keeps workbook metadata buffered during worksheet deferra
   try {
     await expect(readStreamingWorkbook()).resolves.toEqual([header, ...rows]);
     expect(tempFileSpy).toHaveBeenCalledTimes(1);
+    expect(bufferedEntries).toBeGreaterThan(0);
   } finally {
     tempFileSpy.mockRestore();
     parserSpy.mockRestore();
