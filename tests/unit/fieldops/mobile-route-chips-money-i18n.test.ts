@@ -21,16 +21,30 @@ const PDI = "⁩";
 const RLM = "‏";
 const NBSP = " ";
 const COUNTS = [0, 1, 2, 3, 11, 100] as const;
+// Bare `ar` and `ar-SA` both map to Arabic-Indic digits in the numeral policy.
+const ARABIC_INDIC_LOCALES = ["ar", "ar-SA"] as const;
 
 describe("money labels", () => {
-  test("Arabic amounts use Arabic-Indic digits and the currency's minor units", () => {
-    expect(formatMoneyLabel(12.5, "SAR", "ar")).toBe(`${RLM}١٢٫٥٠${NBSP}SAR`);
-    expect(formatMoneyLabel(12.3456, "KWD", "ar")).toBe(
-      `${RLM}١٢٫٣٤٦${NBSP}KWD`,
-    );
-    expect(formatMoneyLabel(12.3456, "JPY", "ar")).toBe(`${RLM}١٢${NBSP}JPY`);
-    // A stop without a currency reads in SAR.
-    expect(formatMoneyLabel(12.5, null, "ar")).toBe(`${RLM}١٢٫٥٠${NBSP}SAR`);
+  test.each(ARABIC_INDIC_LOCALES)(
+    "%s amounts use Arabic-Indic digits and the currency's minor units",
+    (locale) => {
+      expect(formatMoneyLabel(12.5, "SAR", locale)).toBe(
+        `${RLM}١٢٫٥٠${NBSP}SAR`,
+      );
+      expect(formatMoneyLabel(12.3456, "KWD", locale)).toBe(
+        `${RLM}١٢٫٣٤٦${NBSP}KWD`,
+      );
+      expect(formatMoneyLabel(12.3456, "JPY", locale)).toBe(
+        `${RLM}١٢${NBSP}JPY`,
+      );
+      // A stop without a currency reads in SAR.
+      expect(formatMoneyLabel(12.5, null, locale)).toBe(
+        `${RLM}١٢٫٥٠${NBSP}SAR`,
+      );
+    },
+  );
+
+  test("the region policy applies to money", () => {
     // The region policy applies: ar-AE keeps Latin digits.
     expect(formatMoneyLabel(12.5, "SAR", "ar-AE")).toBe(
       `${RLM}12.50${NBSP}SAR`,
@@ -46,9 +60,11 @@ describe("money labels", () => {
   });
 
   test("the COD suffix comes from the catalog", () => {
-    expect(formatCodAmountLabel(12.5, "SAR", "ar")).toBe(
-      `${FSI}${RLM}١٢٫٥٠${NBSP}SAR${PDI} دفع عند الاستلام`,
-    );
+    for (const locale of ARABIC_INDIC_LOCALES) {
+      expect(formatCodAmountLabel(12.5, "SAR", locale)).toBe(
+        `${FSI}${RLM}١٢٫٥٠${NBSP}SAR${PDI} دفع عند الاستلام`,
+      );
+    }
     expect(formatCodAmountLabel(12.5, "SAR", "en")).toBe(`SAR${NBSP}12.50 COD`);
     expect(formatCodAmountLabel(null, "SAR", "ar")).toBeNull();
   });
@@ -77,25 +93,30 @@ describe("money labels", () => {
       currency: "SAR",
     };
     const labels = { status: null, kind: null };
-    expect(formatRouteStopDetailChips(stop, labels, "ar")).toEqual([
-      formatCodAmountLabel(12.5, "SAR", "ar"),
-    ]);
+    for (const locale of ["ar", "ar-SA", "en"]) {
+      expect(formatRouteStopDetailChips(stop, labels, locale)).toEqual([
+        formatCodAmountLabel(12.5, "SAR", locale),
+      ]);
+    }
   });
 });
 
 describe("parcel counts and stop numbers", () => {
-  test("Arabic parcel counts take their plural form and Arabic-Indic digits", () => {
-    expect(
-      COUNTS.map((count) => formatMobileV2ParcelCount(count, "ar")),
-    ).toEqual([
-      `${FSI}٠${PDI} طرود`,
-      "طرد واحد",
-      "طردان",
-      `${FSI}٣${PDI} طرود`,
-      `${FSI}١١${PDI} طردًا`,
-      `${FSI}١٠٠${PDI} طرد`,
-    ]);
-  });
+  test.each(ARABIC_INDIC_LOCALES)(
+    "%s parcel counts take their plural form and Arabic-Indic digits",
+    (locale) => {
+      expect(
+        COUNTS.map((count) => formatMobileV2ParcelCount(count, locale)),
+      ).toEqual([
+        `${FSI}٠${PDI} طرود`,
+        "طرد واحد",
+        "طردان",
+        `${FSI}٣${PDI} طرود`,
+        `${FSI}١١${PDI} طردًا`,
+        `${FSI}١٠٠${PDI} طرد`,
+      ]);
+    },
+  );
 
   test("English parcel counts take their plural form", () => {
     expect(
@@ -112,6 +133,7 @@ describe("parcel counts and stop numbers", () => {
 
   test("stop numbers come from the catalog", () => {
     expect(formatRouteStopNumber(12, "ar")).toBe(`المحطة ${FSI}١٢${PDI}`);
+    expect(formatRouteStopNumber(12, "ar-SA")).toBe(`المحطة ${FSI}١٢${PDI}`);
     expect(formatRouteStopNumber(12, "en")).toBe("Stop 12");
   });
 });
@@ -130,6 +152,7 @@ describe("status and kind chips", () => {
     (status, reason, english, arabic) => {
       expect(formatOperationalStatusChip(status, reason, "en")).toBe(english);
       expect(formatOperationalStatusChip(status, reason, "ar")).toBe(arabic);
+      expect(formatOperationalStatusChip(status, reason, "ar-SA")).toBe(arabic);
     },
   );
 
@@ -146,6 +169,7 @@ describe("status and kind chips", () => {
   ] as const)("kind %p reads %p and %p", (kind, english, arabic) => {
     expect(formatRouteStopKind(kind, "en")).toBe(english);
     expect(formatRouteStopKind(kind, "ar")).toBe(arabic);
+    expect(formatRouteStopKind(kind, "ar-SA")).toBe(arabic);
   });
 
   test("a stop without a kind has no kind chip", () => {

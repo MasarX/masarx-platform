@@ -9560,12 +9560,10 @@ function RouteSurfaceDetailExtensions({
     [strings, interactionLocked, onEnqueueUiEvents, platform, withRouteActionLock]
   );
 
+  const operationalStatus = formatOperationalStatusChip(stop.status, stop.statusReason, locale);
   const statusChips = formatRouteStopDetailChips(
     stop,
-    {
-      status: formatOperationalStatusChip(stop.status, stop.statusReason, locale),
-      kind: formatRouteStopKind(stop.kind, locale),
-    },
+    { status: operationalStatus, kind: formatRouteStopKind(stop.kind, locale) },
     locale,
   );
   const expectedCodLabel = formatMoneyLabel(stop.expectedAmount ?? stop.codAmount, stop.currency, locale);
