@@ -31,7 +31,7 @@ import {
 
 import { getStrings, resolveLocaleCode } from "./i18n";
 import { useReducedMotion } from "./mobile-reduced-motion";
-import { FxIcon } from "./mobile-v2-icon";
+import { FxIconButton } from "./mobile-v2-primitives";
 import {
   MOBILE_V2_BOTTOM_SHEET_BACKDROP_ELEVATION,
   MOBILE_V2_BOTTOM_SHEET_BACKDROP_Z_INDEX,
@@ -343,22 +343,16 @@ export function MobileV2BottomSheet(
               {/* U-q: the design `FxSheet` close (app-shell.jsx:297) is a
                   bare 32x32 hit area — `all:'unset'`, no fill, no radius —
                   with the `x` glyph inheriting `currentColor` (ink). The
-                  tap target + hitSlop stay; the surfaceAlt tile + radius
-                  are dropped and the glyph uses the bright ink token. */}
-              <Pressable
-                onPress={props.onClose}
-                accessibilityRole="button"
+                  32x32 slot stays and FxIconButton grows the tap box to
+                  44x44 around it (#2177); no fill or radius. */}
+              <FxIconButton
+                icon="x"
+                iconSize={MOBILE_V2_SPACING["4xl"]}
+                slot={MOBILE_V2_DIMENSIONS.sheetCloseTile}
+                color={theme.ink}
                 accessibilityLabel={a11y.closeSheet}
-                hitSlop={MOBILE_V2_SPACING.lg}
-                style={{
-                  width: MOBILE_V2_DIMENSIONS.sheetCloseTile,
-                  height: MOBILE_V2_DIMENSIONS.sheetCloseTile,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <FxIcon name="x" size={MOBILE_V2_SPACING["4xl"]} color={theme.ink} />
-              </Pressable>
+                onPress={props.onClose}
+              />
             </View>
           ) : null}
 

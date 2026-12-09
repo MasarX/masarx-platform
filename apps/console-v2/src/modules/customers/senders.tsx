@@ -27,7 +27,8 @@ import { getLookups } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
-import { englishT, fill, useT, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useT, useTCount, type Translate } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
 import { RelatedShipmentsPanel, type CustomerRelatedShipmentRow } from './related-shipments';
 
@@ -150,18 +151,14 @@ function humanizeSettingKey(key: string): string {
     .replace(/\b\w/g, (m) => m.toUpperCase());
 }
 
-function formatSummaryValue(value: unknown, t: Translate = englishT): string {
+function formatSummaryValue(value: unknown, t: Translate = englishT, tCount: TranslateCount = englishTCount): string {
   if (value == null || value === '') return t('customers.settings.notConfigured');
   if (typeof value === 'boolean') return value ? t('customers.settings.enabled') : t('customers.settings.disabled');
-  if (Array.isArray(value)) return fill(t(value.length === 1 ? 'customers.settings.itemOne' : 'customers.settings.itemOther'), { n: value.length });
-  if (typeof value === 'object') {
-    const count = Object.keys(value as Record<string, unknown>).length;
-    return fill(t(count === 1 ? 'customers.settings.nestedOne' : 'customers.settings.nestedOther'), { n: count });
-  }
+  if (typeof value === 'object') return formatPayloadCount(value, tCount);
   return String(value);
 }
 
-function objectSummaryRows(value: Record<string, unknown> | null | undefined, prefix: string, t: Translate = englishT): KvRow[] {
+function objectSummaryRows(value: Record<string, unknown> | null | undefined, prefix: string, t: Translate = englishT, tCount: TranslateCount = englishTCount): KvRow[] {
   const entries = Object.entries(value ?? {});
   if (entries.length === 0) {
     return [{ key: `${prefix}-empty`, label: t('customers.field.status'), value: t('customers.settings.none'), editable: false }];
@@ -169,7 +166,7 @@ function objectSummaryRows(value: Record<string, unknown> | null | undefined, pr
   return entries.map(([key, val]) => ({
     key: `${prefix}-${key}`,
     label: humanizeSettingKey(key),
-    value: formatSummaryValue(val, t),
+    value: formatSummaryValue(val, t, tCount),
     editable: false,
   }));
 }
@@ -202,6 +199,7 @@ interface NewSenderDraft {
 export function SendersModule() {
   const { scope, currentTenantId } = useIdentity();
   const t = useT();
+  const tCount = useTCount();
   const drawer = useDrawer();
   const modal = useModal();
   const go = useConsoleNavigator();
@@ -631,7 +629,7 @@ export function SendersModule() {
           />
 
           <div className="section-eyebrow" style={{ marginTop: 12 }}>{t('senders.settings')}</div>
-          <KvGrid rows={objectSummaryRows(s.settings_override, 'sender-setting', t)} />
+          <KvGrid rows={objectSummaryRows(s.settings_override, 'sender-setting', t, tCount)} />
 
           <div className="section-eyebrow" style={{ marginTop: 12 }}>{t('customers.section.relatedShipments')}</div>
           <div style={{ padding: '0 14px' }}>
