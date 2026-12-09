@@ -228,7 +228,7 @@ export function MobileV2BreakSheet(
           icon="pause"
           onPress={props.onStart}
           accessibilityLabel={formatFieldOpsTemplate(
-            copy.startBreakA11y,
+            selectFieldOpsPluralForm(copy, "startBreakA11y", displayLocale, props.durationMin),
             { minutes: durationLabel },
             displayLocale,
           )}
@@ -288,7 +288,7 @@ export function MobileV2BreakSheet(
                 key={m}
                 accessibilityRole="button"
                 accessibilityLabel={formatFieldOpsTemplate(
-                  copy.durationOptionA11y,
+                  selectFieldOpsPluralForm(copy, "durationOptionA11y", displayLocale, m),
                   { minutes: optionLabel },
                   displayLocale,
                 )}
