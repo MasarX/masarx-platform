@@ -150,6 +150,32 @@ test('redacts percent-encoded and internationalized emails in kept function rows
   expect(JSON.stringify(failed)).not.toMatch(/@|%40/);
 });
 
+test('redacts email forms as a whole in captured function logs', async () => {
+  const domain = ['example', 'invalid'].join('.');
+  const mailbox = ['synthetic', 'operator'].join('.');
+  const addresses = [
+    `+${mailbox}@${domain}٢`,
+    `${mailbox}@${domain}é2`,
+    `${mailbox}@${['l·l', 'invalid'].join('.')}`,
+    ...['\u3002', '\uff0e', '\uff61'].map(dot => `${mailbox}@${['bücher', 'invalid'].join(dot)}`),
+  ];
+  const row = contact => `${at} serving the request with ${functionPath} for ${contact}.`;
+  const failed = await captureFailedFile({ env: {}, edgeLines: addresses.map(row), gatewayLines: [] });
+  expect(failed.logs.edge.output.split('\n')).toEqual(addresses.map(() => row('[REDACTED_EMAIL]')));
+});
+
+test('redacts SQL arguments in captured function logs containing quoted and truncated statements', async () => {
+  const value = ['synthetic', 'argument', 'value'].join('-');
+  const call = argument => `crypt('${argument}')`;
+  const row = sql => `${at} serving the request with ${functionPath} ${sql}`;
+  const quoted = argument => `set_config('application_name', $sample$${call(argument)}$sample$, false)`;
+  const identifier = argument => `set_config("${call(argument)}", 'setting', false)`;
+  const truncated = argument => `set_config('application_name', 'truncated crypt('${argument}'`;
+  const statements = [quoted, identifier, truncated];
+  const failed = await captureFailedFile({ env: {}, edgeLines: statements.map(statement => row(statement(value))), gatewayLines: [] });
+  expect(failed.logs.edge.output.split('\n')).toEqual(statements.map(statement => row(statement('[REDACTED]'))));
+});
+
 test('reads a long kept line in linear time and still redacts its URL authority', async () => {
   // A rule that rescans the line from every start costs about 100x for 10x the input; allow 30x over the best of
   // three runs so a loaded runner cannot fail a linear rule.

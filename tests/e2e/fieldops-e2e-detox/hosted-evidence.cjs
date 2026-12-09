@@ -23,9 +23,8 @@ function redacted(text) {
     .replace(/\b(?:Synthetic Driver [AB]|FieldOps CI (?:Org|Client|Branch|Sender))\b/gi, '[REDACTED_NAME]');
 }
 
-function hierarchy(file) {
+function hierarchy(file, DOMParser) {
   if (!fs.existsSync(file)) return null;
-  const { DOMParser } = require('@xmldom/xmldom');
   const xml = new DOMParser().parseFromString(fs.readFileSync(file, 'utf8'), 'application/xml');
   const root = xml.documentElement;
   if (!['ViewHierarchy', 'hierarchy'].includes(root.tagName)) return null;
@@ -47,8 +46,7 @@ function hierarchy(file) {
   });
 }
 
-async function publishScreenshot(source, target, views) {
-  const sharp = require('sharp');
+async function publishScreenshot(sharp, source, target, views) {
   if (mode === 'smoke') {
     // The signed smoke case runs on a clean emulator and never enters credentials.
     fs.copyFileSync(source, target);
@@ -68,6 +66,8 @@ async function publishScreenshot(source, target, views) {
 }
 
 async function publish() {
+  const sharp = require('sharp');
+  const { DOMParser } = require('@xmldom/xmldom');
   fs.mkdirSync(destination, { mode: 0o700 });
   const reportFile = path.join(raw, 'results.json');
   const report = fs.existsSync(reportFile) ? JSON.parse(fs.readFileSync(reportFile, 'utf8')) : {};
@@ -105,18 +105,18 @@ async function publish() {
     }
     if (entry.name.endsWith('.png') && mode === 'smoke') {
       fs.mkdirSync(targetDirectory, { recursive: true });
-      await publishScreenshot(source, path.join(targetDirectory, entry.name));
+      await publishScreenshot(sharp, source, path.join(targetDirectory, entry.name));
     }
     if (testCase && entry.name === 'testDone.png' && mode === 'fixture') {
       fs.mkdirSync(targetDirectory, { recursive: true });
-      const views = hierarchy(path.join(raw, testCase.id + '.xml'));
-      await publishScreenshot(source, path.join(targetDirectory, 'testDone-redacted.png'), views);
+      const views = hierarchy(path.join(raw, testCase.id + '.xml'), DOMParser);
+      await publishScreenshot(sharp, source, path.join(targetDirectory, 'testDone-redacted.png'), views);
     }
   }
   for (const test of cases.filter(test => test.status === 'failed')) {
     const target = path.join(destination, test.id);
     fs.mkdirSync(target, { recursive: true });
-    const views = hierarchy(path.join(raw, test.id + '.xml'));
+    const views = hierarchy(path.join(raw, test.id + '.xml'), DOMParser);
     fs.writeFileSync(path.join(target, 'hierarchy.json'), JSON.stringify({ available: Boolean(views), views }, null, 2));
   }
 }
