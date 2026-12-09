@@ -566,7 +566,7 @@ import {
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
-import { formatFieldOpsList, getStrings, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsList, formatFieldOpsTemplate, getStrings, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 
 export function formatMobileV2VehicleReadbackState(
   state: string,
@@ -6690,6 +6690,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               const actionLabel =
                 loaderPolicy.actions.find((candidate) => candidate.key === effectiveAction)?.label ?? effectiveAction;
               const submitRpc = getLoaderActionSubmitRpc(loaderPolicy, effectiveAction);
+              const actionConfirmed = (count: number): string =>
+                formatFieldOpsTemplate(
+                  selectFieldOpsPluralForm(strings.loaderScan, "actionConfirmed", ctx.locale, count),
+                  { action: actionLabel, count: headerNumber(count) },
+                  ctx.locale,
+                );
               emitMobileV2TraceEvent("loader.submit.press", {
                 action: effectiveAction,
                 submitRpc,
@@ -6807,7 +6813,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                     );
                     setToast({
                       id: `route-load-submit-${Date.now()}`,
-                      message: `${actionLabel} confirmed - ${submittedCodes.length} scan${submittedCodes.length === 1 ? "" : "s"}`,
+                      message: actionConfirmed(submittedCodes.length),
                       kind: "success",
                     });
                   } catch (err) {
@@ -6896,7 +6902,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   setLoaderScans([...readback.scans]);
                   setToast({
                     id: `loader-submit-${Date.now()}`,
-                    message: `${actionLabel} confirmed - ${count} scans`,
+                    message: actionConfirmed(count),
                     kind: "success",
                   });
                 })

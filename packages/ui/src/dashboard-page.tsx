@@ -1,4 +1,5 @@
 import "server-only";
+import type { ReactNode } from "react";
 import { createUiServerClient } from "@masarx/api/server";
 import { getVerifiedUser } from "@masarx/auth";
 import {
@@ -49,6 +50,13 @@ import { formatUiError, cn } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { resolveSafeAppBasePath, resolveSafeHref } from "./url-guard";
 import { focusRingClasses } from "./form-classes";
+import {
+  buildOnboardingCompletionQueries,
+  resolveOnboardingSteps,
+  selectOnboardingSteps,
+  type OnboardingStepDefinition,
+  type ResolvedOnboardingStep,
+} from "./onboarding/onboarding-steps";
 
 type DashboardPageProps = {
   appLabel: string;
@@ -59,6 +67,11 @@ type DashboardPageProps = {
   maxItemsPerSection?: number;
   locale?: string;
   messages?: AbstractIntlMessages;
+  /** Getting started steps; the page offers only those the role can act on (#2259). */
+  onboarding?: {
+    steps: OnboardingStepDefinition[];
+    render: (steps: ResolvedOnboardingStep[]) => ReactNode;
+  };
 };
 
 type ActionCard = {
@@ -325,6 +338,7 @@ export async function DashboardPage({
   maxSections,
   locale,
   messages,
+  onboarding,
 }: DashboardPageProps) {
   const t = createUiTranslator("ui.dashboard", { locale, messages });
   let hasSession = false;
@@ -452,6 +466,18 @@ export async function DashboardPage({
     capabilities,
   ).slice(0, dashboardConfig.maxMetrics);
   const userId = me.user?.id;
+  const onboardingAccess = {
+    capabilities,
+    readRegistry,
+    commands: canonicalCommands,
+  };
+  const onboardingSteps = onboarding
+    ? selectOnboardingSteps(onboarding.steps, onboardingAccess)
+    : [];
+  const onboardingQueries = buildOnboardingCompletionQueries(
+    onboardingSteps,
+    onboardingAccess,
+  );
   const readAssignedReviews =
     Boolean(userId) && metricResourceKeys.includes("manual_review_tasks");
   const [
@@ -459,6 +485,7 @@ export async function DashboardPage({
     shipmentReporting,
     dashboardMetricsPolicy,
     assignedReviewCount,
+    onboardingCounts,
   ] = await Promise.all([
     fetchResourceMetrics(ui, metricResourceKeys),
     resolveShipmentReporting(dashboardConfig.shipmentReporting, appKey, readRegistry, capabilities, ui.resourceMetrics),
@@ -476,6 +503,9 @@ export async function DashboardPage({
           )
           .catch(() => null)
       : Promise.resolve(null),
+    fetchResourceMetrics(ui, Object.keys(onboardingQueries), {
+      syntheticMetrics: onboardingQueries,
+    }),
   ]);
   if (readAssignedReviews) {
     resourceCounts.set("manual_review_tasks.assigned", assignedReviewCount);
@@ -550,6 +580,11 @@ export async function DashboardPage({
         title={t("title", { appLabel })}
         description={t("subtitle")}
       />
+      {onboarding && onboardingSteps.length > 0
+        ? onboarding.render(
+            resolveOnboardingSteps(onboardingSteps, onboardingCounts),
+          )
+        : null}
       {shipmentReporting ? (
         <div id="shipment-reporting" data-testid={`${testIdPrefix}-shipment-reporting`}>
           <Section title={t("reporting.title")} variant="plain">
