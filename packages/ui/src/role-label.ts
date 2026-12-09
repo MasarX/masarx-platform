@@ -1,20 +1,31 @@
-import { createUiTranslator, resolveUiTranslatorMessages } from "./i18n";
+import { createUiTranslator } from "./i18n";
+import { extractLookupLabelMaps, resolveLookupValueLabel, type LookupLabelRow } from "./resource-utils";
 
-type RoleLabelOptions = Parameters<typeof createUiTranslator>[1];
+/** The governed lookup category whose rows name each role key. */
+export const ROLE_LOOKUP_CATEGORY = "user_type";
 
-/** An own member only, so a key such as "constructor" never reads an inherited one. */
-const readOwn = (value: unknown, key: string): unknown =>
-  value && typeof value === "object" && Object.hasOwn(value, key) ? (value as Record<string, unknown>)[key] : undefined;
+type RoleLabelOptions = Parameters<typeof createUiTranslator>[1] & {
+  /** The `user_type` lookup rows; their labels win over the shared catalog's `ui.resourceDetail.values.user_type`. */
+  lookupRows?: readonly LookupLabelRow[] | null;
+};
 
 /**
- * The signed-in user's role as its catalog label (`ui.roleLabels.roles`) in the active language, or the translated
- * "Team member" fallback for an empty or unlisted key; never the raw role key (#2261). Display only: access stays
- * decided on the server.
+ * The signed-in user's role as the `user_type` lookup names it, in the active language: the lookup row label, else
+ * the shared lookup-value catalog, else the translated "Team member" fallback; never the raw key (#2261). Display
+ * only: access stays decided on the server.
  */
-export function resolveUiRoleLabel(roleKey: string | null | undefined, options?: RoleLabelOptions): string {
-  const labels = readOwn(readOwn(readOwn(resolveUiTranslatorMessages(options), "ui"), "roleLabels"), "roles");
-  const key = (roleKey ?? "").trim().toLowerCase();
-  const label = key ? readOwn(labels, key) : undefined;
-  if (typeof label === "string" && label.trim()) return label;
-  return createUiTranslator("ui.roleLabels", options)("fallback");
+export function resolveUiRoleLabel(roleKey: string | null | undefined, options: RoleLabelOptions = {}): string {
+  const { lookupRows, ...translatorOptions } = options;
+  const { lookupLabels, lookupLabelsAr } = extractLookupLabelMaps(lookupRows);
+  const label = roleKey?.trim()
+    ? resolveLookupValueLabel(roleKey, {
+        locale: translatorOptions.locale,
+        formatOptions: {
+          lookup_category: ROLE_LOOKUP_CATEGORY,
+          lookup_labels: lookupLabels,
+          lookup_labels_ar: lookupLabelsAr,
+        },
+      })
+    : null;
+  return label ?? createUiTranslator("ui.signedInRole", translatorOptions)("fallback");
 }

@@ -1182,6 +1182,16 @@
         "box_status": {
           "scanned": "تم المسح",
           "missing": "مفقود"
+        },
+        "user_type": {
+          "super_admin": "المسؤول العام",
+          "ops_admin": "مسؤول العمليات",
+          "account_manager": "مدير الحساب",
+          "client_admin": "مسؤول العميل",
+          "sender_user": "مستخدم مُرسِل",
+          "driver": "سائق",
+          "dispatcher": "منسق التوزيع",
+          "finance_viewer": "عارض المالية"
         }
       },
       "media": {
@@ -1303,18 +1313,8 @@
       "readStatusLabel": "حالة سجل القراءة لدليل الأوامر",
       "noTargetDescription": "هذا الأمر مسجل ولكن ليس له مسار طلب في {appLabel}، فلا يمكن فتحه من هذا التطبيق."
     },
-    "roleLabels": {
-      "fallback": "عضو الفريق",
-      "roles": {
-        "super_admin": "المسؤول العام",
-        "ops_admin": "مسؤول العمليات",
-        "account_manager": "مدير الحساب",
-        "dispatcher": "منسق التوزيع",
-        "finance_viewer": "عارض المالية",
-        "client_admin": "مسؤول العميل",
-        "sender_user": "مستخدم مُرسِل",
-        "driver": "سائق"
-      }
+    "signedInRole": {
+      "fallback": "عضو الفريق"
     },
     "dashboard": {
       "reporting": {

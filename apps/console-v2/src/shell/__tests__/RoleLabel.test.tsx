@@ -1,5 +1,6 @@
-// #2261: the top bar and the user menu name the signed-in role by its shared catalog label in English and Arabic, in
-// the text font, or the translated "Team member" fallback; never the raw role key.
+// #2261: the top bar and the user menu name the signed-in role as its user_type lookup row or the shared lookup-value
+// catalog names it, in English and Arabic, in the text font, or the translated "Team member" fallback; never the raw
+// role key.
 import { screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,6 +19,13 @@ import type { IdentityProviderMockValue } from '@/lib/identity';
 import { Topbar } from '../Topbar';
 import { UserMenuDrawer } from '../UserMenuDrawer';
 
+// A role added later as a governed lookup row, with no entry in the shared catalog.
+const LOOKUP_ONLY_ROW = {
+  value: 'warehouse_lead',
+  label: 'Warehouse Lead',
+  metadata: { label_ar: 'قائد المستودع' },
+};
+
 function identityWithRole(role: string): IdentityProviderMockValue {
   return {
     capabilities: ['all'],
@@ -34,9 +42,14 @@ function identityWithRole(role: string): IdentityProviderMockValue {
   };
 }
 
+// The seed user_type rows name ops_admin; dispatcher has no seed row, so the shared catalog names it.
 const CASES = [
+  ['en', 'ops_admin', 'Ops Admin'],
+  ['ar', 'ops_admin', 'مسؤول العمليات'],
   ['en', 'dispatcher', 'Dispatcher'],
   ['ar', 'dispatcher', 'منسق التوزيع'],
+  ['en', 'warehouse_lead', 'Warehouse Lead'],
+  ['ar', 'warehouse_lead', 'قائد المستودع'],
   ['en', 'tenant_integrations_approver', 'Team member'],
   ['ar', 'tenant_integrations_approver', 'عضو الفريق'],
 ] as const;
@@ -45,6 +58,10 @@ describe('signed-in role label (#2261)', () => {
   beforeEach(() => {
     vi.spyOn(api, 'hasConsoleLiveBackend').mockReturnValue(false);
     vi.spyOn(api, 'hydrateConsoleLiveMetadata').mockResolvedValue(undefined);
+    const seedLookups = api.getLookups;
+    vi.spyOn(api, 'getLookups').mockImplementation((category: string) =>
+      category === 'user_type' ? [...seedLookups(category), LOOKUP_ONLY_ROW] : seedLookups(category),
+    );
   });
 
   afterEach(() => {

@@ -1215,6 +1215,16 @@
         "box_status": {
           "scanned": "Scanned",
           "missing": "Missing"
+        },
+        "user_type": {
+          "super_admin": "Super Admin",
+          "ops_admin": "Ops Admin",
+          "account_manager": "Account Manager",
+          "client_admin": "Client Admin",
+          "sender_user": "Sender User",
+          "driver": "Driver",
+          "dispatcher": "Dispatcher",
+          "finance_viewer": "Finance Viewer"
         }
       },
       "media": {
@@ -1303,18 +1313,8 @@
       "readStatusLabel": "Command catalog read registry status",
       "noTargetDescription": "This command is registered but has no {appLabel} request route, so it cannot be opened from this app."
     },
-    "roleLabels": {
-      "fallback": "Team member",
-      "roles": {
-        "super_admin": "Super admin",
-        "ops_admin": "Operations admin",
-        "account_manager": "Account manager",
-        "dispatcher": "Dispatcher",
-        "finance_viewer": "Finance viewer",
-        "client_admin": "Client admin",
-        "sender_user": "Sender user",
-        "driver": "Driver"
-      }
+    "signedInRole": {
+      "fallback": "Team member"
     },
     "dashboard": {
       "reporting": {

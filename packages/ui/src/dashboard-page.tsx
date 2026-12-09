@@ -45,7 +45,7 @@ import {
   resolveDeliveryRateTone,
 } from "./dashboard-metrics-builder";
 import { DashboardMetricsPanel } from "./dashboard-metrics-panel";
-import { resolveUiRoleLabel } from "./role-label";
+import { ROLE_LOOKUP_CATEGORY, resolveUiRoleLabel } from "./role-label";
 import { formatUiError, cn } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { resolveSafeAppBasePath, resolveSafeHref } from "./url-guard";
@@ -460,6 +460,7 @@ export async function DashboardPage({
     shipmentReporting,
     dashboardMetricsPolicy,
     assignedReviewCount,
+    roleLookupRows,
   ] = await Promise.all([
     fetchResourceMetrics(ui, metricResourceKeys),
     resolveShipmentReporting(dashboardConfig.shipmentReporting, appKey, readRegistry, capabilities, ui.resourceMetrics),
@@ -476,6 +477,10 @@ export async function DashboardPage({
               : list.items.length,
           )
           .catch(() => null)
+      : Promise.resolve(null),
+    // The role's name comes from its user_type lookup row; without rows it falls back to the shared catalog.
+    typeof ui.listLookupValues === "function"
+      ? ui.listLookupValues(ROLE_LOOKUP_CATEGORY).catch(() => null)
       : Promise.resolve(null),
   ]);
   if (readAssignedReviews) {
@@ -615,7 +620,9 @@ export async function DashboardPage({
               {formatValue(me.user?.email, t)}
             </div>
             <div className="mt-2 text-xs text-ui-muted">
-              {t("identityRole", { role: resolveUiRoleLabel(me.user?.user_type, { locale, messages }) })}
+              {t("identityRole", {
+                role: resolveUiRoleLabel(me.user?.user_type, { locale, messages, lookupRows: roleLookupRows }),
+              })}
             </div>
           </div>
           <div

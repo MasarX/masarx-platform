@@ -33,7 +33,8 @@ import { getSupabaseClient } from '@/lib/supabase';
 import { CONSOLE_LOGIN_PATH, signOutConsole } from '@/lib/auth';
 import { pushToast } from '@/components/toastStore';
 import { fill, useI18n } from '@/lib/i18n';
-import { resolveUiRoleLabel } from '@masarx/ui/role-label';
+import { ROLE_LOOKUP_CATEGORY, resolveUiRoleLabel } from '@masarx/ui/role-label';
+import * as api from '@/lib/api';
 
 // Quick-link target spec. Each entry resolves to a route path or to a callback
 // (e.g. open the keyboard-shortcuts modal). We declare them in one place so
@@ -129,7 +130,7 @@ export function UserMenuDrawer({ open, onClose, onOpenShortcuts }: UserMenuDrawe
   const senderLabel = scope?.sender?.label;
 
   const initials = initialsOf(user?.name ?? '', user?.initials);
-  const roleLabel = resolveUiRoleLabel(user?.role, { locale });
+  const roleLabel = resolveUiRoleLabel(user?.role, { locale, lookupRows: api.getLookups(ROLE_LOOKUP_CATEGORY) });
   const scopeText = scopeLabel({
     scopeType: identity.currentScopeType(),
     tenantLabel,
