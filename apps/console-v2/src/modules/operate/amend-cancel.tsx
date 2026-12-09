@@ -407,6 +407,7 @@ export function AmendCancelModule() {
 
   function AmendDrawerFooter({ task }: { task: AmendTaskRow }) {
     const t = useT();
+    const tCount = useTCount();
     const op = readRequestedOp(task);
     const mutationArgs = buildAmendMutationArgs(task);
     // W54-C — actions disabled when canonical requested_op is missing.
@@ -658,7 +659,7 @@ export function AmendCancelModule() {
                   }
                   await Promise.all(args.map((arg) => amend.mutateAsync(arg!)));
                 }
-                pushToast(fill(t('amendCancel.toast.previewed'), { n: rs.length }), 'info');
+                pushToast(tCount('amendCancel.toast.previewed', rs.length), 'info');
               },
             },
             {
@@ -682,7 +683,7 @@ export function AmendCancelModule() {
                   }
                   await Promise.all(args.map((arg) => amend.mutateAsync(arg!)));
                 }
-                pushToast(fill(t('amendCancel.toast.startedRuns'), { n: rs.length }), 'good');
+                pushToast(tCount('amendCancel.toast.startedRuns', rs.length), 'good');
                 await Promise.all(
                   rs.map((r) => transition.mutateAsync({ taskId: r.id, transition: { next_status: taskActionNextStatus('approve') } })),
                 );
