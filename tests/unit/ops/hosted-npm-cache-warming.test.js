@@ -337,7 +337,8 @@ test('restores the k6 Go modules before each k6 build and only the trusted warme
   const [populate, confirm, readback] = warmer.steps.slice(-3);
   expect(populate).toMatchObject({ id: 'k6', uses: action, with: { warm: 'true' } });
   // A warm that leaves no restorable main entry fails the warmer instead of the next merge group.
-  expect(confirm.uses).toMatch(/^actions\/cache\/restore@[0-9a-f]{40} # v/);
+  // The YAML parser drops the version comment, so the value is the bare pinned SHA.
+  expect(confirm.uses).toMatch(/^actions\/cache\/restore@[0-9a-f]{40}$/);
   expect(confirm.with).toEqual({
     path: '${{ steps.k6.outputs.path }}', key: '${{ steps.k6.outputs.key }}',
     'lookup-only': 'true', 'fail-on-cache-miss': 'true',
