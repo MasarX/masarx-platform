@@ -2,6 +2,7 @@ import type { UiCommandDefinition } from "@masarx/api";
 import type { OutboxEntry, OutboxSyncResult } from "@masarx/mobile-core";
 import { classifyOutboxErrorText, normalizeOutboxDisplay } from "@masarx/mobile-core";
 import type { FieldOpsStrings } from "./i18n";
+import { isRouteLoadNotPlannedError } from "./mobile-route-load-refusal";
 
 const text = (value: unknown): string => typeof value === "string" ? value.trim() : "";
 const record = (value: unknown): Record<string, unknown> =>
@@ -109,8 +110,7 @@ export function describeMobileOutboxEntry(entry: OutboxEntry, strings: FieldOpsS
   const targetLabel = display?.targetLabel || displayTarget || (count > 1 ? copy.selectedCount(count) : contextTarget || copy.noTarget);
   const error = text(entry.last_error);
   const category = classifyOutboxErrorText(error);
-  // record_scan_event_v1 refuses load scans once a route is not planned (#2186).
-  const routeLoadClosed = /\broute_load_not_planned\b/.test(error);
+  const routeLoadClosed = isRouteLoadNotPlannedError(error);
   let status = copy.unknown, detail = copy.unknownDetail;
   if (entry.status === "queued") { status = copy.queued; detail = copy.queuedDetail; }
   else if (entry.status === "in_flight") { status = copy.inFlight; detail = copy.inFlightDetail; }

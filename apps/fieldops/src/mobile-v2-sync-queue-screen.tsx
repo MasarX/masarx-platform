@@ -56,6 +56,8 @@ export interface MobileV2SyncEntry {
   readonly atMs: number;
   readonly status: MobileV2SyncEntryStatus;
   readonly retryCount: number;
+  /** Server refusal the queue explains in the user's language (#2186). */
+  readonly refusal?: "route_load_not_planned";
 }
 
 export interface MobileV2SyncQueueScreenProps {
@@ -130,6 +132,7 @@ export function MobileV2SyncQueueScreen(
   const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
   const locale = resolveLocaleCode(displayLocale);
   const copy = getStrings(locale).outbox;
+  const refusalCopy = getStrings(locale).actionFeedback;
   const timeFormatter = React.useMemo(
     () => createFieldOpsTimeFormatter(displayLocale, props.timeZone),
     [displayLocale, props.timeZone],
@@ -313,6 +316,11 @@ export function MobileV2SyncQueueScreen(
                     >
                       {metaParts.join(" · ")}
                     </Text>
+                    {entry.refusal === "route_load_not_planned" ? (
+                      <Text style={{ fontSize: 12, color: theme.ink, fontFamily: MOBILE_V2_FONT_SANS }}>
+                        {refusalCopy.routeLoadClosedDetail}
+                      </Text>
+                    ) : null}
                   </FxCol>
                   <FxChip theme={theme} tone={tone} dense>
                     {resolveEntryStatusLabel(entry.status, copy)}

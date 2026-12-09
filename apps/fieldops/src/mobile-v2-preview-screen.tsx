@@ -567,6 +567,7 @@ import {
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
 import { formatFieldOpsList, getStrings, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
+import { mobileV2RouteLoadScanFailureMessage } from "./mobile-route-load-refusal";
 
 export function formatMobileV2VehicleReadbackState(
   state: string,
@@ -6813,7 +6814,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   } catch (err) {
                     setToast({
                       id: `route-load-err-${Date.now()}`,
-                      message: redactDisplayErrorText(err instanceof Error ? err.message : undefined, "Route load scan failed"),
+                      message: mobileV2RouteLoadScanFailureMessage(err, strings),
                       kind: "danger",
                     });
                   } finally {
@@ -8563,6 +8564,7 @@ function MobileV2NativeShellBody(props: {
           created_at: r.created_at,
           args: r.args,
           attempt_count: r.attempt_count,
+          last_error: r.last_error,
         }),
       );
     },

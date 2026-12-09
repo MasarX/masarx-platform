@@ -2,7 +2,7 @@
 BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(22);
+SELECT plan(24);
 
 CREATE FUNCTION pg_temp.p2186_act(p_user UUID)
 RETURNS VOID LANGUAGE plpgsql AS $act$
@@ -23,7 +23,7 @@ DECLARE
   v_driver UUID := gen_random_uuid(); v_loader UUID := gen_random_uuid(); v_dispatch UUID := gen_random_uuid();
   v_outside_driver UUID := gen_random_uuid(); v_outside_dispatch UUID := gen_random_uuid();
   v_warehouse_role UUID; v_route UUID; v_shipments UUID[]; v_boxes UUID[]; v_stops UUID[]; v_barcodes TEXT[];
-  v_device JSONB := '{}'::jsonb; v_actor RECORD; v_status TEXT; v_scan RECORD; v_loader_scan UUID;
+  v_device JSONB := '{}'::jsonb; v_actor RECORD; v_status TEXT; v_scan RECORD; v_loader_scan UUID; v_driver_scan UUID;
   v_scan_input JSONB; v_result JSONB;
 BEGIN
   EXECUTE 'SET LOCAL ROLE postgres';
@@ -99,10 +99,27 @@ BEGIN
   v_loader_scan := v_scan.scan_event_id;
   RETURN NEXT ok(v_scan.created, 'warehouse loader can load a parcel on a planned route');
   PERFORM pg_temp.p2186_act(v_driver);
-  RETURN NEXT ok((SELECT created FROM public.record_scan_event_v1(jsonb_build_object(
+  SELECT * INTO v_scan FROM public.record_scan_event_v1(jsonb_build_object(
     'organization_id', v_org, 'route_run_id', v_route, 'route_stop_id', v_stops[2], 'scan_type', 'load',
-    'barcode', v_barcodes[2], 'device_id', v_device->>v_driver::text, 'idempotency_key', 'p2186-planned-driver'))),
-    'assigned driver can load a parcel on a planned route');
+    'barcode', v_barcodes[2], 'device_id', v_device->>v_driver::text, 'idempotency_key', 'p2186-planned-driver'));
+  v_driver_scan := v_scan.scan_event_id;
+  RETURN NEXT ok(v_scan.created, 'assigned driver can load a parcel on a planned route');
+
+  -- A concurrent same-key retry needs a second session; this proves the precondition it relies on:
+  -- the first attempt holds its (organization, idempotency key) lock until commit, so the retry waits
+  -- and then reads the committed receipt before it reaches the planned-route guard.
+  EXECUTE 'SET LOCAL ROLE postgres';
+  RETURN NEXT ok(EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_locks held
+    CROSS JOIN LATERAL (
+      SELECT hashtextextended('record_scan_event_v1:load:' || v_org::text || ':p2186-planned-driver', 0) AS h
+    ) lock_key
+    WHERE held.pid = pg_backend_pid() AND held.locktype = 'advisory'
+      AND held.mode = 'ExclusiveLock' AND held.granted AND held.objsubid = 1
+      AND held.classid = ((lock_key.h >> 32) & 4294967295)::oid
+      AND held.objid = (lock_key.h & 4294967295)::oid
+  ), 'a load scan holds its same-key lock until commit, so a concurrent retry waits for the first receipt');
   PERFORM pg_temp.p2186_act(v_dispatch);
   RETURN NEXT ok((SELECT created FROM public.record_scan_event_v1(jsonb_build_object(
     'organization_id', v_org, 'route_run_id', v_route, 'route_stop_id', v_stops[3], 'scan_type', 'load',
@@ -118,6 +135,11 @@ BEGIN
     'organization_id', v_org, 'route_run_id', v_route, 'route_stop_id', v_stops[1], 'scan_type', 'load',
     'barcode', v_barcodes[1], 'device_id', v_device->>v_loader::text, 'idempotency_key', 'p2186-planned-loader'))
     WHERE NOT created), v_loader_scan, 'an offline replay of a load recorded before departure returns the recorded scan');
+  PERFORM pg_temp.p2186_act(v_driver);
+  RETURN NEXT is((SELECT scan_event_id FROM public.record_scan_event_v1(jsonb_build_object(
+    'organization_id', v_org, 'route_run_id', v_route, 'route_stop_id', v_stops[2], 'scan_type', 'load',
+    'barcode', v_barcodes[2], 'device_id', v_device->>v_driver::text, 'idempotency_key', 'p2186-planned-driver'))
+    WHERE NOT created), v_driver_scan, 'a driver same-key retry after departure returns the recorded receipt, not a refusal');
 
   FOREACH v_status IN ARRAY ARRAY['in_progress', 'completed', 'canceled'] LOOP
     EXECUTE 'SET LOCAL ROLE postgres';

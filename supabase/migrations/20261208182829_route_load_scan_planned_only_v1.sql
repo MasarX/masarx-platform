@@ -1,6 +1,7 @@
 -- Load scans are real loads only while a route is still planned (#2186).
 -- Post-departure corrections use ui_record_route_load_action_v1 (mark_missing or report_discrepancy with a reason).
--- Body: 20261207101502_warehouse_route_load_scan_v1.sql plus the planned-route guard before ops-session resolution.
+-- Body: 20261207101502_warehouse_route_load_scan_v1.sql plus a same-key load lock before the dedupe read
+-- and the planned-route guard before ops-session resolution.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
@@ -131,6 +132,15 @@ BEGIN
 
   IF v_idempotency IS NULL THEN
     RAISE EXCEPTION 'record_scan_event_v1 requires idempotency_key' USING ERRCODE = '23514';
+  END IF;
+
+  -- A same-key load retry waits here until the first attempt commits or rolls back, so the dedupe
+  -- read below returns the first attempt's receipt instead of the planned-route guard refusing a
+  -- scan that was recorded before departure took the route lock.
+  IF lower(btrim(COALESCE(v_in->>'scan_type', ''))) = 'load' THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+      'record_scan_event_v1:load:' || v_org::text || ':' || v_idempotency, 0
+    ));
   END IF;
 
   BEGIN v_stop_id := NULLIF(v_in->>'route_stop_id', '')::uuid; EXCEPTION WHEN others THEN v_stop_id := NULL; END;

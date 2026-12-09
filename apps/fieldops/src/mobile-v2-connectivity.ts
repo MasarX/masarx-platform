@@ -22,6 +22,8 @@
 // All functions here are pure / React-free so the jest unit runner can
 // cover them without rendering a React Native tree.
 
+import { isRouteLoadNotPlannedError } from "./mobile-route-load-refusal";
+
 /**
  * Connectivity snapshot consumed by the V2 shell. `online` reflects the
  * real device network reachability; `queueCount` is the count of
@@ -221,11 +223,14 @@ export interface MobileV2SyncQueueDisplayEntry {
   readonly atMs: number;
   readonly status: MobileV2SyncQueueEntryStatus;
   readonly retryCount: number;
+  /** Set when the server refused the command for a known reason the queue explains (#2186). */
+  readonly refusal?: "route_load_not_planned";
 }
 
 export interface MobileV2RawOutboxSyncEntry extends MobileV2RawOutboxEntry {
   readonly args?: Record<string, unknown>;
   readonly attempt_count?: number;
+  readonly last_error?: string | null;
 }
 
 function readObject(value: unknown): Record<string, unknown> | null {
@@ -345,6 +350,9 @@ export function projectMobileV2SyncQueueEntries(
           typeof entry.attempt_count === "number" && Number.isFinite(entry.attempt_count)
             ? Math.max(0, Math.floor(entry.attempt_count))
             : 0,
+        ...(typeof entry.last_error === "string" && isRouteLoadNotPlannedError(entry.last_error)
+          ? { refusal: "route_load_not_planned" as const }
+          : {}),
       }),
     );
   }
