@@ -655,10 +655,6 @@ const messages = {
     notSet: 'Not set',
     enabled: 'Enabled',
     disabled: 'Disabled',
-    itemOne: '{n} item',
-    itemOther: '{n} items',
-    settingOne: '{n} setting',
-    settingOther: '{n} settings',
   },
 };
 

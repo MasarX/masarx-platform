@@ -6,9 +6,6 @@ const messages: CatalogShape<typeof English> = {
   marketplace: {
     detail: {
       notProvided: 'غير مقدَّم',
-      itemOne: '{n} عنصر',
-      itemOther: '{n} عناصر',
-      details: '{n} تفاصيل',
     },
     chip: {
       missing: '{category}/{value} (مفقود)',
@@ -601,8 +598,6 @@ const messages: CatalogShape<typeof English> = {
       explicitOnly: 'الصريحة فقط',
     },
     valueBlock: {
-      items: '{label}: {n} عناصر',
-      settings: '{label}: {n} إعدادات',
       enabled: 'مفعّل',
       off: 'معطّل',
       saved: '{n} إعدادات سياسة محفوظة',
