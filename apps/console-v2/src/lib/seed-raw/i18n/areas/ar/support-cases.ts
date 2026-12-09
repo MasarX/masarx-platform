@@ -264,10 +264,6 @@ const messages: CatalogShape<typeof English> = {
     },
     formatPayloadValue: {
       notSet: 'غير محدد',
-      oneItem: '{count} عنصر',
-      items: '{count} عناصر',
-      oneDetail: '{count} تفصيل',
-      details: '{count} تفاصيل',
     },
   },
 };

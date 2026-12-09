@@ -262,10 +262,6 @@ const messages = {
     },
     formatPayloadValue: {
       notSet: 'Not set',
-      oneItem: '{count} item',
-      items: '{count} items',
-      oneDetail: '{count} detail',
-      details: '{count} details',
     },
   },
 };

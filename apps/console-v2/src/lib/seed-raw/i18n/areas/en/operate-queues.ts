@@ -333,10 +333,6 @@ const messages = {
     missingDetails: 'Missing details',
     values: {
       notSet: 'Not set',
-      itemOne: '{n} item',
-      itemOther: '{n} items',
-      detailOne: '{n} detail',
-      detailOther: '{n} details',
       notRecorded: 'Not recorded',
       ready: 'Ready',
       passed: 'Passed',

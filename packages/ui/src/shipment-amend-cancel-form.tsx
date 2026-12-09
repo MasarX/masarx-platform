@@ -2,11 +2,17 @@
 
 import * as React from "react";
 import { Button } from "./button";
-import { createUiTranslator, formatUiList } from "./i18n";
+import { createUiTranslator } from "./i18n";
 import { Input } from "./input";
 import { Section } from "./section";
 import { Textarea } from "./textarea";
-import { getShipmentModifyAllowedFields } from "./shipment-amend-cancel-policy";
+import {
+  formatShipmentStatuses as formatStatuses,
+  getShipmentModifyAllowedFields,
+  shipmentLockSourceLabel,
+  shipmentOperationBlockedMessage as blockedMessage,
+  shipmentStatusLabel,
+} from "./shipment-amend-cancel-policy";
 
 export type ShipmentAmendCancelState = {
   status: "idle" | "error" | "success";
@@ -71,42 +77,9 @@ type ShipmentAmendCancelFormProps = {
 
 const initialState: ShipmentAmendCancelState = { status: "idle" };
 
-type Translator = ReturnType<typeof createUiTranslator>;
-type ShipmentOperation = "modify" | "reschedule" | "address" | "cancel" | "return";
-
-// Data examples and the policy name are technical tokens, not translated copy.
-const DEFAULT_LOCK_SOURCE = "shipment_operation_policy";
+// Data examples are technical tokens, not translated copy.
 const METADATA_JSON_EXAMPLE = '{"priority":"vip"}';
 const REFERENCES_JSON_EXAMPLE = '{"logistics_reference_number":["REF-001"]}';
-
-function formatStatuses(value: string[] | null | undefined, t: Translator) {
-  const items = Array.isArray(value) ? value.filter(Boolean) : [];
-  return items.length ? formatUiList(items) : t("noStatusesConfigured");
-}
-
-function blockedMessage(
-  operation: ShipmentOperation,
-  state: OperationState | null | undefined,
-  options: ShipmentAmendCancelOptions,
-  t: Translator,
-) {
-  const operationName = t(`operationNames.${operation}`);
-  if (!state) return t("blockedNotReturned", { operation: operationName });
-  if (state.allowed === true) return null;
-  if (state.reason === "shipment_delete_window_expired") {
-    const hours = state.window_hours ?? options.policy?.delete_window_hours ?? null;
-    return hours
-      ? t("blockedCancelWindowHours", { hours })
-      : t("blockedCancelWindowExpired");
-  }
-  if (state.reason === "shipment_status_not_allowed") {
-    return t("blockedStatuses", {
-      operation: operationName,
-      statuses: formatStatuses(state.allowed_statuses, t),
-    });
-  }
-  return t("blockedReason", { reason: state.reason ?? t("operationUnavailable") });
-}
 
 export function ShipmentAmendCancelForm({
   action,
@@ -138,8 +111,8 @@ export function ShipmentAmendCancelForm({
             <div>
               {t("tracking")}: <span className="font-medium text-ui-ink">{currentValues.trackingNumber ?? shipmentId}</span>
             </div>
-            <div>{t("currentStatus")}: {currentValues.status ?? t("unknown")}</div>
-            <div>{t("lockSource")}: {options.lock_source ?? DEFAULT_LOCK_SOURCE}</div>
+            <div>{t("currentStatus")}: {currentValues.status ? shipmentStatusLabel(currentValues.status) : t("unknown")}</div>
+            <div>{t("lockSource")}: {shipmentLockSourceLabel(options.lock_source, t)}</div>
           </div>
 
           <form action={formAction} className="space-y-3" data-testid={`${testIdPrefix}-modify-form`}>

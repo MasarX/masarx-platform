@@ -10,6 +10,9 @@
  * semantics of existing severities so historical audits remain comparable.
  */
 
+import { formatFieldOpsTemplate, getFieldOpsStrings, resolveLocaleCode } from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+
 export type A11ySeverity = "critical" | "major" | "minor";
 
 export type A11yTargetKind = "role" | "testID" | "label";
@@ -49,7 +52,8 @@ export type A11yCheckInput = {
   };
 };
 
-const MIN_TOUCH_TARGET_PX = 44;
+/** FieldOps tap-target floor (CSS px / dp); FxIconButton sizes icon-only controls from it. */
+export const MIN_TOUCH_TARGET_PX = 44;
 const WCAG_AA_NORMAL = 4.5;
 const WCAG_AA_LARGE = 3;
 const LARGE_TEXT_MIN_PT = 18;
@@ -211,7 +215,7 @@ function isLargeText(element: A11yElement): boolean {
 function hasDisabledVisualCue(element: A11yElement): boolean {
   const sanitizedLabel = sanitizeA11yLabel(element.accessibilityLabel ?? "");
   const sanitizedText = sanitizeA11yLabel(element.text ?? "");
-  const qualifier = /(disabled|unavailable|blocked|locked)/i;
+  const qualifier = /(disabled|unavailable|blocked|locked|معط[لّ]|غير متاح|محظور|مقفل)/i;
   if (qualifier.test(sanitizedLabel)) return true;
   if (qualifier.test(sanitizedText)) return true;
   // Opacity/tint cues are not encoded in the ARIA tree directly; callers
@@ -232,10 +236,15 @@ function pushFinding(
  * Runs every WCAG 2.1 AA rule supported by this module over the provided
  * input and returns a stable, insertion-ordered list of findings.
  */
-export function runA11yAudit(input: A11yCheckInput): A11yFinding[] {
+export function runA11yAudit(input: A11yCheckInput, locale?: string): A11yFinding[] {
   const findings: A11yFinding[] = [];
   const elements = input?.dom?.elements;
   if (!Array.isArray(elements) || elements.length === 0) return findings;
+
+  const displayLocale = locale ?? "en";
+  const copy = getFieldOpsStrings(resolveLocaleCode(displayLocale)).a11yAudit;
+  const minTouchPx = formatMobileV2Number(MIN_TOUCH_TARGET_PX, displayLocale);
+  const oneText = formatMobileV2Number(1, displayLocale);
 
   for (const element of elements) {
     if (!element || typeof element !== "object") continue;
@@ -252,11 +261,9 @@ export function runA11yAudit(input: A11yCheckInput): A11yFinding[] {
           id: "mobile-a11y.interactive-missing-label",
           severity: "critical",
           criterion: "WCAG 4.1.2",
-          message:
-            "Interactive element has no accessibilityLabel and no visible text; screen readers will announce nothing.",
+          message: copy.interactiveMissingLabelMessage,
           target,
-          fix_hint:
-            "Add accessibilityLabel=\"<action>\" or render a visible text child so the control announces.",
+          fix_hint: copy.interactiveMissingLabelFixHint,
         });
       }
     }
@@ -264,14 +271,23 @@ export function runA11yAudit(input: A11yCheckInput): A11yFinding[] {
     // MAJOR: Touch target below 44 x 44 baseline.
     if (isInteractive(element)) {
       if (!hasMinTouchTarget(element.widthPx, element.heightPx)) {
+        const width = formatMobileV2Number(element.widthPx, displayLocale);
+        const height = formatMobileV2Number(element.heightPx, displayLocale);
         pushFinding(findings, {
           id: "mobile-a11y.touch-target-too-small",
           severity: "major",
           criterion: "WCAG 2.5.5",
-          message: `Interactive element is ${element.widthPx}x${element.heightPx}px; minimum is 44x44.`,
+          message: formatFieldOpsTemplate(
+            copy.touchTargetTooSmallMessage,
+            { width, height, min: minTouchPx },
+            displayLocale
+          ),
           target,
-          fix_hint:
-            "Increase hitSlop or padding so the pressable rect is at least 44x44 CSS px.",
+          fix_hint: formatFieldOpsTemplate(
+            copy.touchTargetTooSmallFixHint,
+            { min: minTouchPx },
+            displayLocale
+          ),
         });
       }
     }
@@ -281,14 +297,28 @@ export function runA11yAudit(input: A11yCheckInput): A11yFinding[] {
       const ratio = computeContrastRatio(element.fgColor, element.bgColor);
       const large = isLargeText(element);
       if (!meetsWcagAa(ratio, large)) {
+        const ratioText = formatMobileV2Number(ratio, displayLocale, {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+        const thresholdText = formatMobileV2Number(
+          large ? WCAG_AA_LARGE : WCAG_AA_NORMAL,
+          displayLocale
+        );
         pushFinding(findings, {
           id: "mobile-a11y.contrast-below-aa",
           severity: "major",
           criterion: "WCAG 1.4.3",
-          message: `Contrast ratio ${ratio.toFixed(2)}:1 is below AA (${large ? WCAG_AA_LARGE : WCAG_AA_NORMAL}:1).`,
+          message: formatFieldOpsTemplate(
+            copy.contrastBelowAaMessage,
+            {
+              ratio: `${ratioText}:${oneText}`,
+              threshold: `${thresholdText}:${oneText}`,
+            },
+            displayLocale
+          ),
           target,
-          fix_hint:
-            "Use FIELDOPS_TOKENS.color palette values to pick a foreground that clears AA for this surface.",
+          fix_hint: copy.contrastBelowAaFixHint,
         });
       }
     }
@@ -304,11 +334,9 @@ export function runA11yAudit(input: A11yCheckInput): A11yFinding[] {
           id: "mobile-a11y.disabled-missing-cue",
           severity: "major",
           criterion: "WCAG 1.4.1",
-          message:
-            "Button is marked disabled via accessibilityState but has no visible disabled cue (opacity, label qualifier, or disabled-* testID).",
+          message: copy.disabledMissingCueMessage,
           target,
-          fix_hint:
-            "Add a disabled-* testID or include a \"disabled\"/\"unavailable\" qualifier in the label, plus a reduced opacity style.",
+          fix_hint: copy.disabledMissingCueFixHint,
         });
       }
     }
@@ -319,11 +347,9 @@ export function runA11yAudit(input: A11yCheckInput): A11yFinding[] {
         id: "mobile-a11y.testid-missing-label",
         severity: "minor",
         criterion: "WCAG 4.1.2",
-        message:
-          "Element exposes a testID but no accessibilityLabel; automation can target it but assistive tech cannot describe it.",
+        message: copy.testIdMissingLabelMessage,
         target,
-        fix_hint:
-          "Add accessibilityLabel alongside the testID so screen readers match the automation contract.",
+        fix_hint: copy.testIdMissingLabelFixHint,
       });
     }
   }

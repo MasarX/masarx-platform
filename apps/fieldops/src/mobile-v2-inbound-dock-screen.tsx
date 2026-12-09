@@ -3,19 +3,36 @@
 // chrome hero (dock label + arrivals today + hint), then per-truck cards
 // with truck-icon disk, trip id mono, tone-coded stage chip, leg title,
 // vehicle/parcels/seal line, right-aligned ETA, and footer row with
-// driver/planned-arrive + tone-coded CTA hint ("Verify seal · gate-out",
+// driver/planned-arrive + tone-coded CTA hint ("Seal verify · gate-out",
 // "Wait for arrival", "Induct manifest").
 //
-// Stage labels come in as data so caller can resolve i18n upstream. The
-// screen does not embed business literals — list items + dock label are
+// The stage chip and CTA come from the catalog by stage key; a row's own
+// `stageLabel` is shown only for a stage the catalog does not know (logged).
+// The screen does not embed business literals — list items + dock label are
 // pure props.
 
 import * as React from "react";
 import { Pressable, ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+  selectFieldOpsPluralCategory,
+  type FieldOpsStrings,
+} from "./i18n";
+import { reportUncataloguedLabel } from "./mobile-debug";
 import { FxIcon } from "./mobile-v2-icon";
-import { FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import {
+  formatMobileV2Eta,
+  formatMobileV2Number,
+  formatMobileV2ParcelCount,
+  formatMobileV2WallClock,
+} from "./mobile-v2-ops-helpers";
+import { FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -37,8 +54,10 @@ export interface MobileV2InboundTruck {
   readonly totalParcels: number;
   readonly sealNo: string | null;
   readonly stage: MobileV2InboundStage;
+  /** The source's own stage text; shown only for a stage the catalog does not know (logged). */
   readonly stageLabel: string;
   readonly etaMin: number;
+  /** Planned arrival as a wall-clock "HH:MM"; shown with the locale's digits. */
   readonly plannedArrive: string;
 }
 
@@ -46,37 +65,76 @@ export interface MobileV2InboundDockScreenProps {
   readonly theme: MobileV2Theme;
   readonly dockLabel: string;
   readonly trucks: ReadonlyArray<MobileV2InboundTruck>;
+  readonly locale?: string;
   readonly onSelectTruck?: (id: string) => void;
   readonly style?: StyleProp<ViewStyle>;
 }
 
-interface StageMeta {
-  readonly tone: "info" | "warning" | "success";
-  readonly cta: string;
-}
-
-const STAGE_META: Readonly<Record<MobileV2InboundStage, StageMeta>> = Object.freeze({
-  "in-transit": { tone: "info", cta: "Wait for arrival" },
-  arrived: { tone: "warning", cta: "Verify seal · gate-out" },
-  "gate-out": { tone: "success", cta: "Induct manifest" },
+const STAGE_TONE: Readonly<Record<MobileV2InboundStage, "info" | "warning" | "success">> = Object.freeze({
+  "in-transit": "info",
+  arrived: "warning",
+  "gate-out": "success",
 });
 
-function formatEta(etaMin: number): string {
-  if (etaMin > 0) {
-    const h = Math.floor(etaMin / 60);
-    const m = etaMin % 60;
-    return `${h}h ${m}m`;
+// Stage chip text by stage key; the row's own text only for an unknown stage.
+function stageChipLabel(truck: MobileV2InboundTruck, strings: FieldOpsStrings): string {
+  const label: string | undefined = strings.trips.stage[truck.stage];
+  if (label !== undefined) return label;
+  reportUncataloguedLabel("inbound_dock_stage", truck.stage);
+  return truck.stageLabel;
+}
+
+// Next-step CTA by stage key; "arrived" reuses trips.sealVerify.
+function stageCtaLabel(stage: MobileV2InboundStage, strings: FieldOpsStrings): string {
+  const stageKey: string = stage;
+  switch (stage) {
+    case "in-transit":
+      return strings.inboundDockScreen.stageCta["in-transit"];
+    case "arrived":
+      return strings.trips.sealVerify;
+    case "gate-out":
+      return strings.inboundDockScreen.stageCta["gate-out"];
+    default:
+      reportUncataloguedLabel("inbound_dock_stage_cta", stageKey);
+      return "";
   }
-  if (etaMin === 0) {
-    return "Now";
-  }
-  return `${Math.abs(etaMin)}m late`;
+}
+
+function formatTodayArrivals(
+  count: number,
+  displayLocale: string,
+  copy: FieldOpsStrings["inboundDockScreen"],
+): string {
+  const category = selectFieldOpsPluralCategory(displayLocale, count);
+  const template =
+    category === "zero"
+      ? copy.todayArrivalsZero
+      : category === "one"
+        ? copy.todayArrivalsOne
+        : category === "two"
+          ? copy.todayArrivalsTwo
+          : category === "few"
+            ? copy.todayArrivalsFew
+            : category === "many"
+              ? copy.todayArrivalsMany
+              : copy.todayArrivalsOther;
+  return formatFieldOpsTemplate(
+    template,
+    { count: formatMobileV2Number(count, displayLocale) },
+    displayLocale,
+  );
 }
 
 export function MobileV2InboundDockScreen(
   props: MobileV2InboundDockScreenProps,
 ): React.ReactElement {
   const { theme, trucks } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const strings = getStrings(locale);
+  const copy = strings.inboundDockScreen;
+  const writingDirection = resolveDirectionForLocale(locale);
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
       <ScrollView
@@ -104,6 +162,7 @@ export function MobileV2InboundDockScreen(
                 textTransform: "uppercase",
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
               }}
             >
               {props.dockLabel}
@@ -114,9 +173,10 @@ export function MobileV2InboundDockScreen(
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                 color: theme.onChrome,
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
               }}
             >
-              Today · {trucks.length} arrival{trucks.length === 1 ? "" : "s"}
+              {formatTodayArrivals(trucks.length, displayLocale, copy)}
             </Text>
             <Text
               style={{
@@ -124,9 +184,10 @@ export function MobileV2InboundDockScreen(
                 color: theme.onChrome,
                 opacity: 0.7,
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
               }}
             >
-              Tap a truck to gate-in · seal verify · induct manifest
+              {copy.heroHint}
             </Text>
           </FxCol>
         </View>
@@ -134,13 +195,19 @@ export function MobileV2InboundDockScreen(
         {/* Truck cards */}
         <FxCol gap={MOBILE_V2_SPACING.xl}>
           {trucks.map((tr) => {
-            const meta = STAGE_META[tr.stage];
+            const stageTone = STAGE_TONE[tr.stage];
+            const stageCta = stageCtaLabel(tr.stage, strings);
+            const stageLabel = stageChipLabel(tr, strings);
             return (
               <Pressable
                 key={tr.id}
                 onPress={() => props.onSelectTruck?.(tr.id)}
                 accessibilityRole="button"
-                accessibilityLabel={`Truck ${tr.id} — ${meta.cta}`}
+                accessibilityLabel={formatFieldOpsTemplate(
+                  copy.truckCardA11y,
+                  { id: tr.id, action: stageCta },
+                  displayLocale,
+                )}
               >
                 <FxCard theme={theme} padding={0}>
                   {/* Body — design source FxRow uses the default center
@@ -163,7 +230,7 @@ export function MobileV2InboundDockScreen(
                       </View>
                       <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
                         <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-                          <Text
+                          <FxLtrText
                             style={{
                               fontSize: 10.5,
                               color: theme.muted,
@@ -173,9 +240,9 @@ export function MobileV2InboundDockScreen(
                             numberOfLines={1}
                           >
                             {tr.id}
-                          </Text>
-                          <FxChip theme={theme} tone={meta.tone} dense>
-                            {tr.stageLabel}
+                          </FxLtrText>
+                          <FxChip theme={theme} tone={stageTone} dense>
+                            {stageLabel}
                           </FxChip>
                         </FxRow>
                         <Text
@@ -185,6 +252,7 @@ export function MobileV2InboundDockScreen(
                             marginTop: 2,
                             color: theme.ink,
                             fontFamily: MOBILE_V2_FONT_SANS,
+                            writingDirection,
                           }}
                           numberOfLines={2}
                         >
@@ -195,6 +263,7 @@ export function MobileV2InboundDockScreen(
                             fontSize: 11.5,
                             color: theme.muted,
                             fontFamily: MOBILE_V2_FONT_SANS,
+                            writingDirection,
                           }}
                           // Design canvas ScrInbound wraps the
                           // vehicle/parcels/seal line to a second
@@ -205,7 +274,15 @@ export function MobileV2InboundDockScreen(
                           // so impl mirrors design wrap behavior.
                           numberOfLines={2}
                         >
-                          {tr.vehicle} · {tr.totalParcels} parcels · seal {tr.sealNo ?? "pending"}
+                          {formatFieldOpsTemplate(
+                            copy.truckMeta,
+                            {
+                              vehicle: tr.vehicle,
+                              parcels: formatMobileV2ParcelCount(tr.totalParcels, displayLocale),
+                              seal: tr.sealNo ?? strings.stop.parcelStatus.pending,
+                            },
+                            displayLocale,
+                          )}
                         </Text>
                       </FxCol>
                       <FxCol gap={2} style={{ alignItems: "flex-end" }}>
@@ -217,9 +294,10 @@ export function MobileV2InboundDockScreen(
                             letterSpacing: 0.6,
                             textTransform: "uppercase",
                             fontFamily: MOBILE_V2_FONT_SANS,
+                            writingDirection,
                           }}
                         >
-                          ETA
+                          {strings.trips.eta}
                         </Text>
                         <Text
                           style={{
@@ -227,9 +305,10 @@ export function MobileV2InboundDockScreen(
                             fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                             color: theme.ink,
                             fontFamily: MOBILE_V2_FONT_MONO,
+                            writingDirection,
                           }}
                         >
-                          {formatEta(tr.etaMin)}
+                          {formatMobileV2Eta(tr.etaMin, displayLocale, { showLate: true })}
                         </Text>
                       </FxCol>
                     </FxRow>
@@ -256,10 +335,15 @@ export function MobileV2InboundDockScreen(
                           fontFamily: MOBILE_V2_FONT_SANS,
                           flex: 1,
                           minWidth: 0,
+                          writingDirection,
                         }}
                         numberOfLines={1}
                       >
-                        {tr.driver} · planned {tr.plannedArrive}
+                        {formatFieldOpsTemplate(
+                          copy.driverPlannedArrive,
+                          { driver: tr.driver, time: formatMobileV2WallClock(tr.plannedArrive, displayLocale) },
+                          displayLocale,
+                        )}
                       </Text>
                       <Text
                         style={{
@@ -267,9 +351,10 @@ export function MobileV2InboundDockScreen(
                           color: theme.accent,
                           fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                           fontFamily: MOBILE_V2_FONT_SANS,
+                          writingDirection,
                         }}
                       >
-                        {meta.cta} →
+                        {formatFieldOpsTemplate(copy.ctaWithArrow, { cta: stageCta }, displayLocale)}
                       </Text>
                     </FxRow>
                   </View>
@@ -287,18 +372,20 @@ export function MobileV2InboundDockScreen(
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     color: theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
-                  No trucks expected
+                  {copy.emptyTitle}
                 </Text>
                 <Text
                   style={{
                     fontSize: 11.5,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
+                    writingDirection,
                   }}
                 >
-                  Inbound dock is clear.
+                  {copy.emptyBody}
                 </Text>
               </FxCol>
             </FxCard>

@@ -60,7 +60,7 @@ describe("createUiTranslator", () => {
       ["contextStrip.details.scopeType", "نوع النطاق"],
       ["contextStrip.details.scopeId", "معرّف النطاق"],
       ["contextStrip.details.settingsResolutionId", "معرّف تحديد الإعدادات"],
-      ["commandCatalog.description", "دليل أوامر سير العمل المستند إلى سجل ui_command_registry."],
+      ["commandCatalog.description", "أوامر سير العمل المتاحة في مساحة عملك."],
       ["commandCatalog.filters.searchLabel", "البحث في الأوامر"],
       ["commandCatalog.filters.searchPlaceholder", "ابحث بالاسم أو المفتاح أو سير العمل أو الصلاحية"],
       ["commandCatalog.filters.categoryLabel", "الفئة"],
@@ -147,7 +147,7 @@ describe("createUiTranslator", () => {
       ["collapseAllLabel", "طي الكل"],
       ["expandAllLabel", "توسيع الكل"],
       ["openMobileLabel", "فتح القائمة"],
-      ["openMobileAria", "فتح قائمة التنقل"],
+      ["openMobileAria", "فتح القائمة الجانبية للتنقل"],
       ["closeMobileLabel", "إغلاق"],
       ["closeMobileAria", "إغلاق قائمة التنقل"],
     ]) {
