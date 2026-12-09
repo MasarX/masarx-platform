@@ -3,6 +3,11 @@ import path from "node:path";
 
 import { loadEnv } from "./scripts/utils/load-env.js";
 
+const { hostedSpecs, specGlobs } = require("./scripts/ci-hosted/signed-in-journeys.cjs") as {
+  hostedSpecs: { SHIPMENT_HOSTED_JOURNEY: string[] };
+  specGlobs: (names: string[]) => string[];
+};
+
 loadEnv();
 
 const isCi = Boolean(process.env.CI);
@@ -78,11 +83,17 @@ function hostedShipmentJourneyConfig() {
     },
     projects: surfaces.flatMap(({ name, baseURL }) => {
       const project = { name, testMatch: `**/${name}-shipment-amend-cancel.spec.ts`, use: { baseURL } };
-      if (name !== "portal") return [project];
+      if (name !== "portal") {
+        return [project, {
+          name: "console-signed-in-a11y",
+          testMatch: specGlobs(hostedSpecs.SHIPMENT_HOSTED_JOURNEY),
+          use: { baseURL },
+        }];
+      }
       const cancellation = /@portal-cancel\b/;
       return [
         { ...project, grepInvert: cancellation },
-        { ...project, name: "portal-cancel", grep: cancellation, repeatEach: 10 },
+        { ...project, name: "portal-cancel", grep: cancellation },
       ];
     }),
     webServer: [

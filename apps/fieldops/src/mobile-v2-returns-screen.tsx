@@ -14,7 +14,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -91,13 +91,7 @@ function resolveStopUnit(
   displayLocale: string,
   copy: FieldOpsStrings["returnsScreen"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  if (category === "zero") return copy.stopUnitZero;
-  if (category === "one") return copy.stopUnitOne;
-  if (category === "two") return copy.stopUnitTwo;
-  if (category === "few") return copy.stopUnitFew;
-  if (category === "many") return copy.stopUnitMany;
-  return copy.stopUnitOther;
+  return selectFieldOpsPluralForm(copy, "stopUnit", displayLocale, count);
 }
 
 export function MobileV2ReturnsScreen(
