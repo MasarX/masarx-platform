@@ -950,7 +950,7 @@ export function RecipientsModule() {
             {directory ? (
               <>
                 <Chip
-                  label={fill(t('recipients.chip.shipments'), { n: directory.total_shipments ?? 0 })}
+                  label={tCount('recipients.chip.shipments', directory.total_shipments ?? 0)}
                   kind="info"
                   size="xs"
                 />

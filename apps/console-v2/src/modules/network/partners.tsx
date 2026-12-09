@@ -302,7 +302,7 @@ function CanonicalChip({
 export function PartnersModule() {
   const { scope } = useIdentity();
   const go = useConsoleNavigator();
-  const { t, fmtNumber, fmtCurrency, fmtDateTime } = useI18n();
+  const { t, tCount, fmtNumber, fmtCurrency, fmtDateTime } = useI18n();
   const drawer = useDrawer();
   // W54-E closure: capability scope alignment with marketplace.tsx — partners
   // module reads from `marketplace_participants` (canonical
@@ -943,7 +943,7 @@ export function PartnersModule() {
             <KPICard
               label={t('partners.kpi.activeListings')}
               value={fmtNumber(activeListings)}
-              delta={fill(t('partners.kpi.ofPartners'), { n: fmtNumber(partners.length) })}
+              delta={tCount('partners.kpi.ofPartners', partners.length)}
               tone={activeListings > 0 ? 'good' : 'warn'}
             />
             <KPICard
