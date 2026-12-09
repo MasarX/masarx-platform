@@ -94,6 +94,12 @@ SELECT other_driver_id, org_id, 'pgt-mobile-inc-' || substr(other_driver_id::tex
 FROM pgtap_mobile_incident_ctx
 ON CONFLICT DO NOTHING;
 
+INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+SELECT org_id, driver_id, provisioned.role_id
+FROM pgtap_mobile_incident_ctx
+CROSS JOIN LATERAL public.provision_rbac_roles_from_templates_v1(org_id, ARRAY['driver'], NULL) provisioned
+ON CONFLICT DO NOTHING;
+
 DO $$
 DECLARE
   v_driver_id UUID;

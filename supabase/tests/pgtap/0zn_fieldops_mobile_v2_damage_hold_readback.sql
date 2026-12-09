@@ -221,6 +221,19 @@ SELECT
 FROM pgtap_mobile_damage_hold_ctx
 ON CONFLICT DO NOTHING;
 
+INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+SELECT org_id, driver_id, provisioned.role_id
+FROM pgtap_mobile_damage_hold_ctx
+CROSS JOIN LATERAL public.provision_rbac_roles_from_templates_v1(org_id, ARRAY['driver'], NULL) provisioned
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.artifacts (organization_id, storage_bucket, storage_key, created_by_user_id, source_system, metadata)
+SELECT org_id, 'fieldops-evidence', 'damage-hold/proof.jpg', driver_id, 'fieldops_mobile_v2',
+  jsonb_build_object('surface', 'mobile_v2_damage_hold', 'artifact_kind', 'photo', 'parcel_id', parcel_id, 'route_stop_id', route_stop_id)
+FROM pgtap_mobile_damage_hold_ctx;
+INSERT INTO storage.objects (bucket_id, name, owner)
+SELECT 'fieldops-evidence', 'damage-hold/proof.jpg', driver_id FROM pgtap_mobile_damage_hold_ctx;
+
 DO $$
 DECLARE
   v_driver_id UUID;
