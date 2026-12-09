@@ -155,8 +155,20 @@ jobs:
         with:
           name: portal-shipment-detail-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/portal-shipment-detail-results/*/*.png
-            ${{ runner.temp }}/portal-shipment-detail-results/*/*.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-light.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-dark.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-light.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-dark.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/portal-detail-failure.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-light.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-dark.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-light.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-dark.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-light-not-in-view.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-dark-not-in-view.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-light-not-in-view.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-dark-not-in-view.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/portal-detail-failure.json
           if-no-files-found: ${{ steps.portal-shipment-detail.outcome == 'success' && 'error' || 'warn' }}
           retention-days: 1
           include-hidden-files: false
