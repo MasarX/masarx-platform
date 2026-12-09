@@ -313,7 +313,7 @@ interface EditPriceDraft {
 
 export function ServiceOfferingsModule() {
   const { scope, currentTenantId } = useIdentity();
-  const { fmtNumber, fmtCurrency, fmtDateTime } = useI18n();
+  const { tCount, fmtNumber, fmtCurrency, fmtDateTime } = useI18n();
   const t = useOfferingsT();
   const drawer = useDrawer();
   const modal = useModal();
@@ -634,7 +634,7 @@ export function ServiceOfferingsModule() {
   }
   async function bulkToggleAvailability() {
     if (!canWrite || offerings.length === 0) return;
-    setBulkPending(fill(t('serviceOfferingsModule.togglingAvailabilityAcross'), { count: String(offerings.length) }));
+    setBulkPending(tCount('catalogServiceOfferings.serviceOfferingsModule.togglingAvailabilityAcross', offerings.length));
     try {
       // Each toggle is its own canonical RPC call (matches backend semantics).
       const results = await Promise.allSettled(
@@ -656,7 +656,7 @@ export function ServiceOfferingsModule() {
           },
         );
       }
-      setBulkPending(fill(t(fail ? 'serviceOfferingsModule.toggledOfferingsWithFailures' : 'serviceOfferingsModule.toggledOfferings'), { ok: String(ok), count: String(offerings.length), fail: String(fail) }));
+      setBulkPending(fill(tCount(`catalogServiceOfferings.serviceOfferingsModule.${fail ? 'toggledOfferingsWithFailures' : 'toggledOfferings'}`, offerings.length), { ok: fmtNumber(ok), fail: fmtNumber(fail) }));
       pushToast(fill(t('serviceOfferingsModule.toggledAvailabilityOkLength'), { ok: String(ok), length: String(offerings.length) }), fail ? 'warn' : 'good');
     } catch (err) {
       pushToast((err as Error).message, 'danger');
@@ -673,7 +673,7 @@ export function ServiceOfferingsModule() {
       pushToast(t('serviceOfferingsModule.noActiveOfferingsTo'), 'info');
       return;
     }
-    setBulkPending(fill(t('serviceOfferingsModule.archivingActiveOfferings'), { count: String(targets.length) }));
+    setBulkPending(tCount('catalogServiceOfferings.serviceOfferingsModule.archivingActiveOfferings', targets.length));
     try {
       const results = await Promise.allSettled(
         targets.map((o) => archiveMut.mutateAsync({ service_offering_id: o.id, reason: 'bulk_archive' })),
@@ -689,7 +689,7 @@ export function ServiceOfferingsModule() {
           (row) => !isOfferingActive(row),
         );
       }
-      setBulkPending(fill(t(fail ? 'serviceOfferingsModule.archivedOfferingsWithFailures' : 'serviceOfferingsModule.archivedOfferings'), { ok: String(ok), count: String(targets.length), fail: String(fail) }));
+      setBulkPending(fill(tCount(`catalogServiceOfferings.serviceOfferingsModule.${fail ? 'archivedOfferingsWithFailures' : 'archivedOfferings'}`, targets.length), { ok: fmtNumber(ok), fail: fmtNumber(fail) }));
       pushToast(fill(t('serviceOfferingsModule.archivedOkLength'), { ok: String(ok), length: String(targets.length) }), fail ? 'warn' : 'good');
     } catch (err) {
       pushToast((err as Error).message, 'danger');
@@ -1718,7 +1718,7 @@ export function ServiceOfferingsModule() {
                       }
                       kind={dTone}
                       size="xs"
-                      title={fill(t('serviceOfferingsModule.valueCountActiveOfferings'), { value: String(serviceLevelChipTitle(d.level, d.label, t)), count: String(d.count) })}
+                      title={fill(tCount('catalogServiceOfferings.serviceOfferingsModule.valueCountActiveOfferings', d.count), { value: String(serviceLevelChipTitle(d.level, d.label, t)) })}
                     />
                   );
                 })
