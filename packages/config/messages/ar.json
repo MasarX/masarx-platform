@@ -2784,9 +2784,6 @@
         "placeholder": "البحث في الصفوف",
         "aria": "البحث في الصفوف",
         "clearAria": "مسح البحث السريع",
-        "debounceLabel": "تأخير البحث",
-        "debounceInstant": "فوري",
-        "debounceOption": "{ms} مللي ثانية",
         "filtered": "تمت تصفية {filtered} من أصل {total}",
         "filteredPage": "(الصفحة)",
         "rows": "الصفوف {count}"
