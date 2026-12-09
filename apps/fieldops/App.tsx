@@ -207,7 +207,11 @@ import {
   extractScanContext,
   extractSettlementSnapshot,
   extractTaskCardSnapshot,
+  formatCodAmountLabel,
   formatMoneyLabel,
+  formatOperationalStatusChip,
+  formatRouteStopKind,
+  formatRouteStopNumber,
   formatSettlementAmount,
   formatSettlementLabels,
   formatSettlementState,
@@ -271,7 +275,7 @@ import {
 import { ThemeProvider, useTheme, type ThemeContextValue } from "./src/mobile-theme-context";
 import { FieldOpsDrawerCloseButton } from "./src/mobile-drawer-close-button";
 import { EN_STRINGS, formatFieldOpsList, formatFieldOpsTemplate, getFieldOpsStrings, selectFieldOpsPluralForm, type FieldOpsStrings } from "./src/i18n";
-import { formatMobileV2Number, isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
+import { formatMobileV2Number, formatMobileV2ParcelCount, isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
 import { mobileActionAccessibility, mobileSyncAccessibility } from "./src/mobile-action-accessibility";
 import { buildSignaturePdf } from "./src/mobile-signature-pdf";
 import { resolveComposerEvidence, composerRetryArgs, buildComposerEvidenceMap, normalizeSelfKycFields, validateSelfKycFields } from "./src/mobile-composer-evidence";
@@ -1412,22 +1416,6 @@ function formatOperationalTitle(input: {
 
 function normalizeTaskStateToken(value: unknown) {
   return coerceValueText(value)?.trim().toLowerCase() ?? null;
-}
-
-function formatOperationalStatusChip(status: string | null | undefined, statusReason?: string | null) {
-  const normalizedStatus = normalizeTaskStateToken(status);
-  const normalizedReason = normalizeTaskStateToken(statusReason);
-
-  if (normalizedStatus === "in_progress" && normalizedReason) {
-    return formatKeyLabel(normalizedReason);
-  }
-  if (normalizedStatus) {
-    return formatKeyLabel(normalizedStatus);
-  }
-  if (normalizedReason) {
-    return formatKeyLabel(normalizedReason);
-  }
-  return null;
 }
 
 function isRouteStopExecutionTask(detailValue: unknown) {
@@ -5291,10 +5279,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     if (!items.length) return false;
     return items.some((entry) => {
       if (isRouteSurface) {
-        return Boolean(extractRouteCardSnapshot(entry).codBadge);
+        return extractRouteCardSnapshot(entry).codAmount != null;
       }
       if (resource === "tasks" && !isRouteSurface && !isSettlementsSurface) {
-        return Boolean(extractTaskCardSnapshot(entry).codBadge);
+        return extractTaskCardSnapshot(entry).codAmount != null;
       }
       return false;
     });
@@ -9572,15 +9560,17 @@ function RouteSurfaceDetailExtensions({
     [strings, interactionLocked, onEnqueueUiEvents, platform, withRouteActionLock]
   );
 
-  const operationalStatus = formatOperationalStatusChip(stop.status, stop.statusReason);
   const statusChips = formatRouteStopDetailChips(
     stop,
-    { status: operationalStatus, kind: stop.kind ? formatKeyLabel(stop.kind) : null },
+    {
+      status: formatOperationalStatusChip(stop.status, stop.statusReason, locale),
+      kind: formatRouteStopKind(stop.kind, locale),
+    },
     locale,
   );
-  const expectedCodLabel = formatMoneyLabel(stop.expectedAmount ?? stop.codAmount, stop.currency);
-  const collectedCodLabel = formatMoneyLabel(stop.collectedAmount, stop.currency);
-  const varianceCodLabel = formatMoneyLabel(stop.varianceAmount, stop.currency);
+  const expectedCodLabel = formatMoneyLabel(stop.expectedAmount ?? stop.codAmount, stop.currency, locale);
+  const collectedCodLabel = formatMoneyLabel(stop.collectedAmount, stop.currency, locale);
+  const varianceCodLabel = formatMoneyLabel(stop.varianceAmount, stop.currency, locale);
   const proofArtifactLabel =
     stop.proofArtifactCount != null
       ? String(stop.proofArtifactCount)
@@ -9891,7 +9881,7 @@ function RouteSurfaceDetailExtensions({
             <Text style={styles.noticeSubtext}>{strings.routeStopDetail.collectionNotRequired}</Text>
           ) : (
             <Text style={styles.noticeSubtext}>
-              {expectedCodLabel ? strings.routeStopDetail.expectedAmount.replace("{amount}", () => String(expectedCodLabel)) : strings.routeStopDetail.collectionDetails}
+              {expectedCodLabel ? formatFieldOpsTemplate(strings.routeStopDetail.expectedAmount, { amount: expectedCodLabel }, locale) : strings.routeStopDetail.collectionDetails}
             </Text>
           )}
           {stop.paymentModeLabel ? (
@@ -9906,12 +9896,12 @@ function RouteSurfaceDetailExtensions({
           ) : null}
           {collectedCodLabel ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              {strings.routeStopDetail.collectedAmount.replace("{amount}", () => String(collectedCodLabel))}
+              {formatFieldOpsTemplate(strings.routeStopDetail.collectedAmount, { amount: collectedCodLabel }, locale)}
             </Text>
           ) : null}
           {varianceCodLabel ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              {strings.routeStopDetail.varianceAmount.replace("{amount}", () => String(varianceCodLabel))}
+              {formatFieldOpsTemplate(strings.routeStopDetail.varianceAmount, { amount: varianceCodLabel }, locale)}
             </Text>
           ) : null}
           {stop.discrepancyKind ? (
@@ -10558,8 +10548,9 @@ function ResourceListView({
                 })
                 .map((entry) => {
                   const meta: string[] = [];
-                  if (entry.route.kind) meta.push(entry.route.kind);
-                  if (entry.route.sequence != null) meta.push(`#${entry.route.sequence}`);
+                  const kindLabel = formatRouteStopKind(entry.route.kind, locale);
+                  if (kindLabel) meta.push(kindLabel);
+                  if (entry.route.sequence != null) meta.push(formatRouteStopNumber(entry.route.sequence, locale));
                   if (entry.route.etaMin != null) meta.push(formatRouteStopEta(entry.route.etaMin, locale));
                   return (
                     <Pressable
@@ -10581,17 +10572,21 @@ function ResourceListView({
                         ))}
                         {entry.route.packageCount != null ? (
                           <View style={styles.chip}>
-                            <Text style={styles.chipText}>{entry.route.packageCount} pkg</Text>
+                            <Text style={styles.chipText}>{formatMobileV2ParcelCount(entry.route.packageCount, locale)}</Text>
                           </View>
                         ) : null}
-                        {entry.route.codBadge ? (
+                        {entry.route.codAmount != null ? (
                           <View style={styles.chip}>
-                            <Text style={styles.chipText}>{entry.route.codBadge}</Text>
+                            <Text style={styles.chipText}>
+                              {formatCodAmountLabel(entry.route.codAmount, entry.route.currency, locale)}
+                            </Text>
                           </View>
                         ) : null}
                         {entry.route.status ? (
                           <View style={styles.chip}>
-                            <Text style={styles.chipText}>{entry.route.status}</Text>
+                            <Text style={styles.chipText}>
+                              {formatOperationalStatusChip(entry.route.status, entry.route.statusReason, locale)}
+                            </Text>
                           </View>
                         ) : null}
                       </View>
@@ -10643,12 +10638,14 @@ function ResourceListView({
               ].filter(Boolean) as string[];
               const meta: string[] = [];
               if (route.reference) meta.push(route.reference);
-              if (route.kind) meta.push(route.kind);
-              if (route.sequence != null) meta.push(`#${route.sequence}`);
+              const kindLabel = formatRouteStopKind(route.kind, locale);
+              if (kindLabel) meta.push(kindLabel);
+              if (route.sequence != null) meta.push(formatRouteStopNumber(route.sequence, locale));
               if (route.etaMin != null) meta.push(formatRouteStopEta(route.etaMin, locale));
-              if (route.packageCount != null) meta.push(`${route.packageCount} pkg`);
-              if (route.codBadge) meta.push(route.codBadge);
-              const routeStatusChip = formatOperationalStatusChip(route.status, route.statusReason);
+              if (route.packageCount != null) meta.push(formatMobileV2ParcelCount(route.packageCount, locale));
+              const codLabel = formatCodAmountLabel(route.codAmount, route.currency, locale);
+              if (codLabel) meta.push(codLabel);
+              const routeStatusChip = formatOperationalStatusChip(route.status, route.statusReason, locale);
               if (routeStatusChip) meta.push(routeStatusChip);
 
               return (
@@ -10722,11 +10719,11 @@ function ResourceListView({
               ].filter(Boolean) as string[];
               const chips = [
                 task.reference,
-                formatOperationalStatusChip(task.status, task.statusReason),
+                formatOperationalStatusChip(task.status, task.statusReason, locale),
                 task.priority,
                 task.due,
-                task.packageCount != null ? `${task.packageCount} pkg` : null,
-                task.codBadge,
+                task.packageCount != null ? formatMobileV2ParcelCount(task.packageCount, locale) : null,
+                formatCodAmountLabel(task.codAmount, task.currency, locale),
               ].filter(Boolean) as string[];
 
               return (
