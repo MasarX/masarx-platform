@@ -13,7 +13,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
@@ -76,19 +76,12 @@ function formatMatchCount(
   displayLocale: string,
   copy: FieldOpsStrings["lookupScreen"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.matchesZero
-      : category === "one"
-        ? copy.matchesOne
-        : category === "two"
-          ? copy.matchesTwo
-          : category === "few"
-            ? copy.matchesFew
-            : category === "many"
-              ? copy.matchesMany
-              : copy.matchesOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "matches",
+    displayLocale,
+    count,
+  );
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },
