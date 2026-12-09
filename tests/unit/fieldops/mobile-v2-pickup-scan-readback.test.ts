@@ -289,7 +289,7 @@ describe("pickup detail actions", () => {
     expect(textNode(nodes, en.scanNotAllowed)?.politeness).toBe("polite");
     expect(textNode(nodes, en.scanPolicyRetry)).toBeUndefined();
     // 7da15c7 leaves "Continue scanning" enabled with no scan path.
-    expect(textNode(nodes, en.continueScanning.replace("{n}", "2"))?.disabled).toBe(true);
+    expect(textNode(nodes, "Continue scanning · 2 left")?.disabled).toBe(true);
   });
 
   test("shows no reason when the scan policy allows a scan", () => {

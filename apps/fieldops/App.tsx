@@ -21,7 +21,6 @@ import { assertMobileCommandSelection, hasMobileCommandDisabledState, validateMo
   isMobileOutboxSyncBatchSuccessful, describeMobileActionReceiptStatus, formatMobileActionReceipt,
   describeMobileOutboxEntry, type MobileActionReceipt } from "./src/mobile-action-feedback";
 import { normalizeOutboxDisplay } from "@masarx/mobile-core";
-import { formatRelativeAge } from "./src/mobile-outbox-aging";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
@@ -203,6 +202,8 @@ import {
   extractOperationalStopSnapshot,
   extractPhoneNumber,
   extractRouteCardSnapshot,
+  formatRouteStopDetailChips,
+  formatRouteStopEta,
   extractScanContext,
   extractSettlementSnapshot,
   extractTaskCardSnapshot,
@@ -240,6 +241,7 @@ import {
   resolveModuleLabelsFromSections,
 } from "./src/mobile-shell-access";
 import {
+  formatConnectivitySummary,
   type MobileConnectivityStatus,
   resolveConnectivitySnapshot,
 } from "./src/mobile-shell-connectivity";
@@ -268,8 +270,8 @@ import {
 } from "./src/mobile-theme";
 import { ThemeProvider, useTheme, type ThemeContextValue } from "./src/mobile-theme-context";
 import { FieldOpsDrawerCloseButton } from "./src/mobile-drawer-close-button";
-import { EN_STRINGS, formatFieldOpsList, formatFieldOpsTemplate, getFieldOpsStrings, type FieldOpsStrings } from "./src/i18n";
-import { isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
+import { EN_STRINGS, formatFieldOpsList, formatFieldOpsTemplate, getFieldOpsStrings, selectFieldOpsPluralForm, type FieldOpsStrings } from "./src/i18n";
+import { formatMobileV2Number, isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
 import { mobileActionAccessibility, mobileSyncAccessibility } from "./src/mobile-action-accessibility";
 import { buildSignaturePdf } from "./src/mobile-signature-pdf";
 import { resolveComposerEvidence, composerRetryArgs, buildComposerEvidenceMap, normalizeSelfKycFields, validateSelfKycFields } from "./src/mobile-composer-evidence";
@@ -1243,47 +1245,6 @@ function formatConnectivityStatusLabel(status: MobileConnectivityStatus, strings
   if (status === "online") return strings.shell.online;
   if (status === "degraded") return strings.shell.degraded;
   return strings.shell.offline;
-}
-
-function formatConnectivityReason(reason: string): string {
-  switch (String(reason || "").trim().toLowerCase()) {
-    case "network_unavailable":
-      return "Network unavailable";
-    case "sync_errors":
-      return "Recent sync errors";
-    case "queue_pressure":
-      return "Queue pressure";
-    case "stale_sync":
-      return "Sync is stale";
-    case "missing_sync_baseline":
-      return "Sync baseline missing";
-    default:
-      return formatKeyLabel(reason);
-  }
-}
-
-function formatConnectivitySummary(input: {
-  status: MobileConnectivityStatus;
-  reasons: string[];
-  outboxCount: number;
-  lastSyncSuccessAt: string | null;
-  locale: MobileLocaleMode;
-  timeZone: string | null | undefined;
-}): string {
-  if (input.status === "online") {
-    if (!input.lastSyncSuccessAt) return "Healthy connection";
-    const lastSyncMs = Date.parse(input.lastSyncSuccessAt);
-    if (!Number.isFinite(lastSyncMs)) return "Healthy connection";
-    const time = formatRelativeAge(Date.now() - lastSyncMs, input.locale, input.timeZone);
-    return getFieldOpsStrings(input.locale).shell.lastSync.replace("{time}", () => time);
-  }
-  if (input.status === "offline") {
-    return input.outboxCount > 0
-      ? `${input.outboxCount} action${input.outboxCount === 1 ? "" : "s"} queued for retry`
-      : "Actions will queue until connectivity returns";
-  }
-  const text = input.reasons.map(formatConnectivityReason).filter(Boolean).join(", ");
-  return text || "Connection is degraded";
 }
 
 function pickFirstTextValue(values: unknown[]): string | null {
@@ -4650,7 +4611,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
 
     if (composerArtifacts.length < composerMinArtifactCount) {
       return finish(
-        (composerMinArtifactCount === 1 ? strings.composer.minProofItemsOne : strings.composer.minProofItemsOther).replace("{count}", () => String(composerMinArtifactCount))
+        selectFieldOpsPluralForm(strings.composer, "minProofItems", selectedLocaleMode, composerMinArtifactCount).replace("{count}", () => String(composerMinArtifactCount))
       );
     }
 
@@ -5354,7 +5315,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   } : null;
   const currentStopBannerStrings = {
     ...strings.currentStopBanner,
-    eta_minutes: (count: number) => strings.currentStopBanner.eta_minutes.replace("{n}", String(count)),
+    eta_minutes: (count: number) => selectFieldOpsPluralForm(strings.breakSheet, "durationMin", selectedLocaleMode, count).replace("{minutes}", String(count)),
     sequence_prefix: (count: number) => strings.currentStopBanner.sequence_prefix.replace("{n}", String(count)),
   };
   const resourceHeaderTitle =
@@ -8963,11 +8924,11 @@ function MoreScreen({
       <View style={styles.noticeCard}>
         <Text style={styles.noticeText}>{strings.more.connectivityOutbox}</Text>
         <Text style={styles.noticeSubtext}>
-          Network: {formatConnectivityStatusLabel(connectivityStatus, strings).toLowerCase()}
+          {strings.shell.network_label}: {formatConnectivityStatusLabel(connectivityStatus, strings).toLowerCase()}
         </Text>
         <Text style={styles.noticeSubtext}>{connectivitySummary}</Text>
         <Text style={styles.noticeSubtext}>
-          Pending actions: {outboxCount}
+          {strings.shell.pending_actions}: {formatMobileV2Number(outboxCount, selectedLocaleMode)}
         </Text>
         <View style={[styles.screenActionsRow, { marginTop: 8 }]}>
           <Pressable
@@ -9612,18 +9573,11 @@ function RouteSurfaceDetailExtensions({
   );
 
   const operationalStatus = formatOperationalStatusChip(stop.status, stop.statusReason);
-  const statusChips = [
-    operationalStatus,
-    stop.sequence != null ? `Stop #${stop.sequence}` : null,
-    stop.kind ? formatKeyLabel(stop.kind) : null,
-    stop.etaMin != null ? `${Math.round(stop.etaMin)}m ETA` : null,
-    stop.packageCount != null
-      ? `${stop.packageCount} package${stop.packageCount === 1 ? "" : "s"}`
-      : null,
-    formatMoneyLabel(stop.codAmount, stop.currency)
-      ? `${formatMoneyLabel(stop.codAmount, stop.currency)} COD`
-      : null,
-  ].filter(Boolean) as string[];
+  const statusChips = formatRouteStopDetailChips(
+    stop,
+    { status: operationalStatus, kind: stop.kind ? formatKeyLabel(stop.kind) : null },
+    locale,
+  );
   const expectedCodLabel = formatMoneyLabel(stop.expectedAmount ?? stop.codAmount, stop.currency);
   const collectedCodLabel = formatMoneyLabel(stop.collectedAmount, stop.currency);
   const varianceCodLabel = formatMoneyLabel(stop.varianceAmount, stop.currency);
@@ -10606,7 +10560,7 @@ function ResourceListView({
                   const meta: string[] = [];
                   if (entry.route.kind) meta.push(entry.route.kind);
                   if (entry.route.sequence != null) meta.push(`#${entry.route.sequence}`);
-                  if (entry.route.etaMin != null) meta.push(`${entry.route.etaMin}m ETA`);
+                  if (entry.route.etaMin != null) meta.push(formatRouteStopEta(entry.route.etaMin, locale));
                   return (
                     <Pressable
                       key={`route-entry-${entry.id}`}
@@ -10691,7 +10645,7 @@ function ResourceListView({
               if (route.reference) meta.push(route.reference);
               if (route.kind) meta.push(route.kind);
               if (route.sequence != null) meta.push(`#${route.sequence}`);
-              if (route.etaMin != null) meta.push(`${route.etaMin}m ETA`);
+              if (route.etaMin != null) meta.push(formatRouteStopEta(route.etaMin, locale));
               if (route.packageCount != null) meta.push(`${route.packageCount} pkg`);
               if (route.codBadge) meta.push(route.codBadge);
               const routeStatusChip = formatOperationalStatusChip(route.status, route.statusReason);

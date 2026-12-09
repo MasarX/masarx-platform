@@ -125,9 +125,12 @@ describe.each(["en", "ar"])("shared root layout (%s)", (locale) => {
     expect(dom.queryByTestId("navigation-list")).toBeNull();
     expect(dom.queryByTestId("ui-context-strip")).toBeNull();
     expect(dom.queryByTestId(`${appKey}-app-shell-account-open`)).toBeNull();
-    for (const name of [nav("collapseAria"), nav("openMobileAria"), nav("commandPaletteAria"), shell("layoutFullAria")]) {
+    for (const name of [nav("collapseAria"), nav("openMobileAria"), shell("layoutFullAria")]) {
       expect(dom.queryAllByRole("button", { name })).toHaveLength(0);
     }
+    // The search button is named by its visible search text, with any shortcut after it (#2213).
+    const searchText = nav("searchPlaceholder");
+    expect(dom.queryAllByRole("button", { name: (accessibleName) => accessibleName.startsWith(searchText) })).toHaveLength(0);
   });
 
   test.each([

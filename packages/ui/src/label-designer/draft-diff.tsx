@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { createUiTranslator } from "../i18n";
+import { scrollRegionProps } from "../scroll-region";
 
 const t = createUiTranslator("ui.labelDesigner.diff");
 
@@ -121,7 +122,7 @@ export function DraftDiff({
           {t("showUnchanged")}
         </label>
       </div>
-      <div className="max-h-64 overflow-auto rounded border border-ui-border/50">
+      <div {...scrollRegionProps(t("tableLabel"), "max-h-64 overflow-auto rounded border border-ui-border/50")}>
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b border-ui-border/50 bg-ui-paper/50">

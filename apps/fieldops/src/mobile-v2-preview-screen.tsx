@@ -33,6 +33,7 @@ import {
   FxCard,
   FxChip,
   FxCol,
+  FxIconButton,
   FxRow,
   FxStatusDot,
 } from "./mobile-v2-primitives";
@@ -98,6 +99,7 @@ import {
 } from "./mobile-v2-display-prefs";
 import { useReportMobileWebThemeColor } from "./mobile-web-theme-color";
 import {
+  MOBILE_V2_DIMENSIONS,
   MOBILE_V2_SPACING,
   MOBILE_V2_THEME_KEYS,
 } from "./mobile-v2-themes";
@@ -313,6 +315,7 @@ import {
   formatMobileV2CodLedgerSubtitle,
   formatMobileV2CurrencyCompact,
   formatMobileV2Number,
+  formatMobileV2ParcelCount,
   isolateFieldOpsValue,
   normalizeHubPickupCode,
   resolveMobileV2CodHandover,
@@ -565,7 +568,7 @@ import {
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
-import { formatFieldOpsList, getStrings, hubPickupCodeErrorMessage, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsList, getStrings, hubPickupCodeErrorMessage, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 
 export function formatMobileV2VehicleReadbackState(
   state: string,
@@ -4778,20 +4781,20 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                     ? (() => {
                         if (hubPickupRpc.data === undefined) return "";
                         const remaining = liveHubPickup.filter((q) => !hubPickupResolved.has(q.id)).length;
-                        return (remaining === 1 ? strings.header.customersWaitingOne : strings.header.customersWaitingOther).replace("{count}", () => headerNumber(remaining));
+                        return selectFieldOpsPluralForm(strings.header, "customersWaiting", ctx.locale, remaining).replace("{count}", () => headerNumber(remaining));
                       })()
                     : activeTabId === "mobile-hold"
                       ? (() => {
                           if (holdRpc.data === undefined) return "";
                           const remaining = liveHold.filter((h) => !holdResolved.has(h.id)).length;
-                          return (remaining === 1 ? strings.header.holdOne : strings.header.holdOther).replace("{count}", () => headerNumber(remaining));
+                          return selectFieldOpsPluralForm(strings.header, "hold", ctx.locale, remaining).replace("{count}", () => headerNumber(remaining));
                         })()
                       : activeTabId === "mobile-cash-drop"
                         ? liveCashDrop.safeLocation
                         : activeTabId === "mobile-cod-ledger"
                           ? liveCodLedgerSubtitle
                         : activeTabId === "mobile-settlements"
-                          ? (liveSettlements.summary.count === 1 ? strings.header.settlementsOne : strings.header.settlementsOther)
+                          ? selectFieldOpsPluralForm(strings.header, "settlements", ctx.locale, liveSettlements.summary.count)
                               .replace("{count}", () => headerNumber(liveSettlements.summary.count))
                               .replace("{amount}", () => formatMobileV2Amount(liveSettlements.summary.varianceAmount, ctx.locale))
                               .replace("{currency}", () => liveSettlements.summary.currency)
@@ -4817,7 +4820,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                 : activeTabId === "mobile-tasks"
                                   ? tasksSubtitle
                                   : activeTabId === "mobile-pre-shift"
-                                    ? (routeTotalStops === 1 ? strings.header.preShiftOne : strings.header.preShiftOther)
+                                    ? selectFieldOpsPluralForm(strings.header, "preShift", ctx.locale, routeTotalStops)
                                         .replace("{shift}", () => preShiftShiftId ?? strings.header.shiftNotStarted)
                                         .replace("{count}", () => headerNumber(routeTotalStops))
                                     : activeTabId === "mobile-cleaning"
@@ -4852,7 +4855,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                         // subtitle — degrade to a live-routes count descriptor.
                                         ? (liveLoaderToday.waveLabel.length > 0
                                             ? liveLoaderToday.waveLabel
-                                            : strings.header.loaderStagingSub.replace("{count}", () => headerNumber(liveLoaderToday.liveRoutes)))
+                                            : selectFieldOpsPluralForm(strings.header, "loaderStagingSub", ctx.locale, liveLoaderToday.liveRoutes).replace("{count}", () => headerNumber(liveLoaderToday.liveRoutes)))
                                         : activeTabId === "mobile-rider-today"
                                           // Join non-empty segments only: the rider resolver honestly
                                           // returns an empty `employeeId` until a rider-gig source
@@ -4933,39 +4936,36 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           routeReadDenied ? null : activeTabId === "mobile-stop" ? (
             // Design ScrStopDetail app bar (flow-route.jsx:319) carries a
             // `map` icon at top-right that opens the live-route map.
-            <Pressable
-              onPress={() => setActiveTabId("mobile-map")}
-              accessibilityRole="button"
+            <FxIconButton
+              icon="map"
+              iconSize={20}
+              slot={MOBILE_V2_DIMENSIONS.appBarActionSlot}
+              color={ctx.theme.ink}
               accessibilityLabel={strings.actionAccessibility.openRouteMap}
-              hitSlop={8}
-              style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
-            >
-              <FxIcon name="map" size={20} color={ctx.theme.ink} />
-            </Pressable>
+              onPress={() => setActiveTabId("mobile-map")}
+            />
           ) : activeTabId === "mobile-route" ? (
             // Design ScrRoute app bar (flow-route.jsx) carries a `map`
             // icon at top-right that opens the live-route map.
-            <Pressable
-              onPress={() => setActiveTabId("mobile-map")}
-              accessibilityRole="button"
+            <FxIconButton
+              icon="map"
+              iconSize={20}
+              slot={MOBILE_V2_DIMENSIONS.appBarActionSlot}
+              color={ctx.theme.ink}
               accessibilityLabel={strings.actionAccessibility.openRouteMap}
-              hitSlop={8}
-              style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
-            >
-              <FxIcon name="map" size={20} color={ctx.theme.ink} />
-            </Pressable>
+              onPress={() => setActiveTabId("mobile-map")}
+            />
           ) : activeTabId === "mobile-map" ? (
             // Design ScrMap app bar carries a `list` icon that returns to
             // the route stop list.
-            <Pressable
-              onPress={() => setActiveTabId("mobile-route")}
-              accessibilityRole="button"
+            <FxIconButton
+              icon="list"
+              iconSize={20}
+              slot={MOBILE_V2_DIMENSIONS.appBarActionSlot}
+              color={ctx.theme.ink}
               accessibilityLabel={strings.actionAccessibility.openRouteList}
-              hitSlop={8}
-              style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
-            >
-              <FxIcon name="list" size={20} color={ctx.theme.ink} />
-            </Pressable>
+              onPress={() => setActiveTabId("mobile-route")}
+            />
           ) : activeTabId === "mobile-pickups" ? (
             <FxChip theme={ctx.theme} tone="info" icon="package" dense>
               {strings.header.firstMile}
@@ -4975,7 +4975,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               const p = livePickups.find((x) => x.id === activePickupId);
               return p !== undefined ? (
                 <FxChip theme={ctx.theme} tone={p.priority === "high" ? "warning" : "info"} icon="package" dense>
-                  {strings.header.parcels.replace("{count}", () => headerNumber(p.expectedQty))}
+                  {formatMobileV2ParcelCount(p.expectedQty, ctx.locale)}
                 </FxChip>
               ) : null;
             })()
@@ -4988,7 +4988,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           ) : activeTabId === "mobile-returns" ? (
             returnsRpc.data === undefined ? null : (
             <FxChip theme={ctx.theme} tone="warning" icon="package" dense>
-              {strings.header.parcels.replace("{count}", () => headerNumber(liveReturns.failed.reduce((n, s) => n + s.parcels, 0) + liveReturns.returned.reduce((n, s) => n + s.parcels, 0)))}
+              {formatMobileV2ParcelCount(liveReturns.failed.reduce((n, s) => n + s.parcels, 0) + liveReturns.returned.reduce((n, s) => n + s.parcels, 0), ctx.locale)}
             </FxChip>
             )
           ) : activeTabId === "mobile-hub-pickup" ? (
@@ -5013,7 +5013,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             </FxChip>
           ) : activeTabId === "mobile-settlements" ? (
             <FxChip theme={ctx.theme} tone={liveSettlements.summary.varianceAmount === 0 ? "success" : "warning"} icon="cash" dense mono>
-              {strings.header.batches.replace("{count}", () => headerNumber(liveSettlements.summary.count))}
+              {selectFieldOpsPluralForm(strings.header, "batches", ctx.locale, liveSettlements.summary.count).replace("{count}", () => headerNumber(liveSettlements.summary.count))}
             </FxChip>
           ) : activeTabId === "mobile-trip-nav" ? (
             <FxChip theme={ctx.theme} tone="accent" icon="truck" dense>
@@ -5030,15 +5030,14 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           ) : activeTabId === "mobile-tasks" ? (
             // Design ScrTasks (flow-tasks.jsx:493-496): a `scan` icon
             // button sits at the app-bar top-right. Opens the scan screen.
-            <Pressable
-              onPress={() => setActiveTabId("mobile-scan")}
-              accessibilityRole="button"
+            <FxIconButton
+              icon="scan"
+              iconSize={20}
+              slot={MOBILE_V2_DIMENSIONS.appBarActionSlot}
+              color={ctx.theme.ink}
               accessibilityLabel={strings.tasksScreen.scanBarcode}
-              hitSlop={8}
-              style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
-            >
-              <FxIcon name="scan" size={20} color={ctx.theme.ink} />
-            </Pressable>
+              onPress={() => setActiveTabId("mobile-scan")}
+            />
           ) : activeTabId === "mobile-loader-today" ? (
             // F1: loader-home right chip — design ScrLoaderToday "Loader".
             <FxChip theme={ctx.theme} tone="info" icon="package" dense>

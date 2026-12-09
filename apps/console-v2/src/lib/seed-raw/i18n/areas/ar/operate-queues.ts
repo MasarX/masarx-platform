@@ -335,10 +335,6 @@ const messages: CatalogShape<typeof English> = {
     missingDetails: 'تفاصيل مفقودة',
     values: {
       notSet: 'غير محدد',
-      itemOne: '{n} عنصر',
-      itemOther: '{n} عناصر',
-      detailOne: '{n} تفصيل',
-      detailOther: '{n} تفاصيل',
       notRecorded: 'غير مسجّل',
       ready: 'جاهز',
       passed: 'ناجح',

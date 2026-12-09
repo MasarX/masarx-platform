@@ -6,10 +6,6 @@ const messages = {
       notConfigured: 'Not configured',
       enabled: 'Enabled',
       disabled: 'Disabled',
-      itemOne: '{n} item',
-      itemOther: '{n} items',
-      nestedOne: '{n} nested setting',
-      nestedOther: '{n} nested settings',
       none: 'No custom settings configured',
     },
     field: {

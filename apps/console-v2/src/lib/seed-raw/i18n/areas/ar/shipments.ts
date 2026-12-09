@@ -211,10 +211,6 @@ const messages: CatalogShape<typeof English> = {
       notQueuedInPreview: 'غير مُضاف إلى قائمة الانتظار في المعاينة',
     },
     workflow: {
-      itemCountOne: 'عدد العناصر: {count}',
-      itemCountOther: 'عدد العناصر: {count}',
-      detailCountOne: 'عدد التفاصيل: {count}',
-      detailCountOther: 'عدد التفاصيل: {count}',
       workflowStatus: 'حالة سير العمل',
       workflowDefinition: 'تعريف سير العمل',
       workflowPath: 'مسار سير العمل',
