@@ -9,7 +9,7 @@ import {
   resolveLocaleCode,
   selectFieldOpsPluralCategory,
 } from "../i18n";
-import type { A11yFinding, A11ySeverity } from "../mobile-a11y-audit";
+import { MIN_TOUCH_TARGET_PX, type A11yFinding, type A11ySeverity } from "../mobile-a11y-audit";
 import { formatMobileV2Number } from "../mobile-v2-ops-helpers";
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
@@ -320,8 +320,8 @@ function buildPanelStyles(tokens: ThemeTokens) {
       alignSelf: "flex-start",
       paddingHorizontal: 14,
       paddingVertical: 10,
-      minHeight: 44,
-      minWidth: 44,
+      minHeight: MIN_TOUCH_TARGET_PX,
+      minWidth: MIN_TOUCH_TARGET_PX,
       justifyContent: "center",
       borderRadius: radius.sm,
       backgroundColor: color.control,

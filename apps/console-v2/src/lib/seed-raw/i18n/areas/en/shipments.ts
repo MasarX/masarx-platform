@@ -209,10 +209,6 @@ const messages = {
       notQueuedInPreview: 'Not queued in preview',
     },
     workflow: {
-      itemCountOne: '{count} item',
-      itemCountOther: '{count} items',
-      detailCountOne: '{count} detail',
-      detailCountOther: '{count} details',
       workflowStatus: 'Workflow status',
       workflowDefinition: 'Workflow definition',
       workflowPath: 'Workflow path',
