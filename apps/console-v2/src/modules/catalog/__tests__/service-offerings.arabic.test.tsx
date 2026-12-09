@@ -41,8 +41,8 @@ describe('ServiceOfferingsModule in Arabic', () => {
 
   it('keeps the English copy and reads Arabic from the catalog', () => {
     const keys: Array<[string, string]> = [
-      ['catalogServiceOfferings.serviceOfferingsModule.toggledOfferingsWithFailures', 'Toggled {ok} of {count} offerings ({fail} failed).'],
-      ['catalogServiceOfferings.serviceOfferingsModule.archivedOfferings', 'Archived {ok} of {count} offerings.'],
+      ['catalogServiceOfferings.serviceOfferingsModule.toggledOfferingsWithFailures.other', 'Toggled {ok} of {count} offerings ({fail} failed).'],
+      ['catalogServiceOfferings.serviceOfferingsModule.archivedOfferings.other', 'Archived {ok} of {count} offerings.'],
       ['catalogServiceOfferings.serviceOfferingsModule.noServiceLevelsCreate', 'No service levels — create the first via "New level".'],
       ['catalogServiceOfferings.serviceLevelChipTitle.serviceLevelLabelNotLinked', 'Service level {label} is not linked'],
       ['catalogServiceOfferings.drawerTabs.slaTerms', 'SLA terms'],
