@@ -19,12 +19,15 @@ import type { IdentityProviderMockValue } from '@/lib/identity';
 import { Topbar } from '../Topbar';
 import { UserMenuDrawer } from '../UserMenuDrawer';
 
-// A role added later as a governed lookup row, with no entry in the shared catalog.
+// A seeded row as the migrations write it: an English label only, no label_ar.
+const SEEDED_ROW = { value: 'fleet_manager', label: 'Fleet Manager' };
+// A role added later as a governed lookup row, with no entry in the shared catalog, with and without an Arabic label.
 const LOOKUP_ONLY_ROW = {
   value: 'warehouse_lead',
   label: 'Warehouse Lead',
   metadata: { label_ar: 'قائد المستودع' },
 };
+const LOOKUP_ONLY_ENGLISH_ROW = { value: 'warehouse_assistant', label: 'Warehouse Assistant' };
 
 function identityWithRole(role: string): IdentityProviderMockValue {
   return {
@@ -50,6 +53,11 @@ const CASES = [
   ['ar', 'dispatcher', 'منسق التوزيع'],
   ['en', 'warehouse_lead', 'Warehouse Lead'],
   ['ar', 'warehouse_lead', 'قائد المستودع'],
+  ['en', 'fleet_manager', 'Fleet Manager'],
+  ['ar', 'fleet_manager', 'مدير الأسطول'],
+  // A row with no Arabic name reads as the translated fallback in Arabic, never as English text.
+  ['en', 'warehouse_assistant', 'Warehouse Assistant'],
+  ['ar', 'warehouse_assistant', 'عضو الفريق'],
   ['en', 'tenant_integrations_approver', 'Team member'],
   ['ar', 'tenant_integrations_approver', 'عضو الفريق'],
 ] as const;
@@ -60,7 +68,9 @@ describe('signed-in role label (#2261)', () => {
     vi.spyOn(api, 'hydrateConsoleLiveMetadata').mockResolvedValue(undefined);
     const seedLookups = api.getLookups;
     vi.spyOn(api, 'getLookups').mockImplementation((category: string) =>
-      category === 'user_type' ? [...seedLookups(category), LOOKUP_ONLY_ROW] : seedLookups(category),
+      category === 'user_type'
+        ? [...seedLookups(category), SEEDED_ROW, LOOKUP_ONLY_ROW, LOOKUP_ONLY_ENGLISH_ROW]
+        : seedLookups(category),
     );
   });
 

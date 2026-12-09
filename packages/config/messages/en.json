@@ -1224,7 +1224,11 @@
           "sender_user": "Sender User",
           "driver": "Driver",
           "dispatcher": "Dispatcher",
-          "finance_viewer": "Finance Viewer"
+          "finance_viewer": "Finance Viewer",
+          "fleet_manager": "Fleet Manager",
+          "billing_viewer": "Billing Viewer",
+          "tenant_integrations_approver": "Tenant Integrations Approver",
+          "fieldops_money_driver": "FieldOps Money Driver"
         }
       },
       "media": {

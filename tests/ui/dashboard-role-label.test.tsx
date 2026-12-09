@@ -17,8 +17,11 @@ jest.mock("tailwind-merge", () => ({ twMerge: (value: string) => value }), { vir
 const mockedGetVerifiedUser = getVerifiedUser as jest.Mock;
 const mockedCreateUiServerClient = createUiServerClient as jest.Mock;
 
-// A role added later as a governed lookup row, with no entry in the shared catalog.
+// A seeded row as the migrations write it: an English label only, no label_ar.
+const SEEDED_ROW = { value: "fleet_manager", label: "Fleet Manager" };
+// A role added later as a governed lookup row, with no entry in the shared catalog, with and without an Arabic label.
 const LOOKUP_ONLY_ROW = { value: "warehouse_lead", label: "Warehouse Lead", metadata: { label_ar: "قائد المستودع" } };
+const LOOKUP_ONLY_ENGLISH_ROW = { value: "warehouse_assistant", label: "Warehouse Assistant" };
 const CATALOGS = { en: messages, ar: arMessages };
 
 type Case = {
@@ -78,6 +81,23 @@ describe("dashboard Identity card role (#2261)", () => {
     { appKey: "portal", locale: "ar", userType: "sender_user", lookupRows: null, text: "الدور: مستخدم مُرسِل" },
     { appKey: "console", locale: "en", userType: "warehouse_lead", lookupRows: [LOOKUP_ONLY_ROW], text: "Role: Warehouse Lead" },
     { appKey: "console", locale: "ar", userType: "warehouse_lead", lookupRows: [LOOKUP_ONLY_ROW], text: "الدور: قائد المستودع" },
+    { appKey: "console", locale: "en", userType: "fleet_manager", lookupRows: [SEEDED_ROW], text: "Role: Fleet Manager" },
+    { appKey: "console", locale: "ar", userType: "fleet_manager", lookupRows: [SEEDED_ROW], text: "الدور: مدير الأسطول" },
+    {
+      appKey: "portal",
+      locale: "en",
+      userType: "warehouse_assistant",
+      lookupRows: [LOOKUP_ONLY_ENGLISH_ROW],
+      text: "Role: Warehouse Assistant",
+    },
+    // A row with no Arabic name reads as the translated fallback in Arabic, never as English text.
+    {
+      appKey: "portal",
+      locale: "ar",
+      userType: "warehouse_assistant",
+      lookupRows: [LOOKUP_ONLY_ENGLISH_ROW],
+      text: "الدور: عضو الفريق",
+    },
     { appKey: "console", locale: "en", userType: "tenant_operator", lookupRows: [], text: "Role: Team member" },
     { appKey: "console", locale: "ar", userType: "tenant_operator", lookupRows: [], text: "الدور: عضو الفريق" },
     { appKey: "portal", locale: "en", userType: null, lookupRows: [], text: "Role: Team member" },
@@ -105,6 +125,17 @@ describe("resolveUiRoleLabel (#2261)", () => {
   it("names a role that exists only as a lookup row", () => {
     expect(resolveUiRoleLabel("warehouse_lead", { locale: "en", lookupRows: [LOOKUP_ONLY_ROW] })).toBe("Warehouse Lead");
     expect(resolveUiRoleLabel("warehouse_lead", { locale: "ar", lookupRows: [LOOKUP_ONLY_ROW] })).toBe("قائد المستودع");
+  });
+
+  it("names a seeded row with an English label only from the shared catalog in Arabic", () => {
+    expect(resolveUiRoleLabel("fleet_manager", { locale: "en", lookupRows: [SEEDED_ROW] })).toBe("Fleet Manager");
+    expect(resolveUiRoleLabel("fleet_manager", { locale: "ar", lookupRows: [SEEDED_ROW] })).toBe("مدير الأسطول");
+  });
+
+  it("shows the Arabic fallback, not English, for a lookup-only row without an Arabic label", () => {
+    const lookupRows = [LOOKUP_ONLY_ENGLISH_ROW];
+    expect(resolveUiRoleLabel("warehouse_assistant", { locale: "en", lookupRows })).toBe("Warehouse Assistant");
+    expect(resolveUiRoleLabel("warehouse_assistant", { locale: "ar", lookupRows })).toBe("عضو الفريق");
   });
 
   it("matches a key whatever its case or surrounding space", () => {

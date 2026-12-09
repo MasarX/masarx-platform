@@ -1191,7 +1191,11 @@
           "sender_user": "مستخدم مُرسِل",
           "driver": "سائق",
           "dispatcher": "منسق التوزيع",
-          "finance_viewer": "عارض المالية"
+          "finance_viewer": "عارض المالية",
+          "fleet_manager": "مدير الأسطول",
+          "billing_viewer": "عارض الفوترة",
+          "tenant_integrations_approver": "معتمد تكاملات المستأجر",
+          "fieldops_money_driver": "سائق التحصيل النقدي"
         }
       },
       "media": {

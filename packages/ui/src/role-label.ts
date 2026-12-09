@@ -11,8 +11,9 @@ type RoleLabelOptions = Parameters<typeof createUiTranslator>[1] & {
 
 /**
  * The signed-in user's role as the `user_type` lookup names it, in the active language: the lookup row label, else
- * the shared lookup-value catalog, else the translated "Team member" fallback; never the raw key (#2261). Display
- * only: access stays decided on the server.
+ * the shared lookup-value catalog, else the translated "Team member" fallback; never the raw key (#2261). A row with
+ * only an English label therefore reads "Team member" in Arabic, never English text. Display only: access stays
+ * decided on the server.
  */
 export function resolveUiRoleLabel(roleKey: string | null | undefined, options: RoleLabelOptions = {}): string {
   const { lookupRows, ...translatorOptions } = options;

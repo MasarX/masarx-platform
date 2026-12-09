@@ -381,7 +381,17 @@ function formatLookupFallbackValue(value: unknown) {
   }
 }
 
-/** The lookup row label in the locale, else the shared catalog value for its category, else (Arabic) the row label. */
+/** The lookup row label in the locale's language, else the shared catalog value for its category. */
+function resolveLocalizedLookupLabel(
+  value: unknown,
+  options: Record<string, unknown> | null | undefined,
+  meta: ResourceFormatMeta | undefined,
+  localeKey: string
+) {
+  return resolveLookupLabel(value, options, localeKey) ?? resolveCatalogEnumLabel(value, meta, localeKey, true);
+}
+
+/** The localized lookup label, else (Arabic) the row's default label. */
 function resolveLookupChainLabel(
   value: unknown,
   options: Record<string, unknown> | null | undefined,
@@ -389,19 +399,19 @@ function resolveLookupChainLabel(
   localeKey: string
 ) {
   return (
-    resolveLookupLabel(value, options, localeKey) ??
-    resolveCatalogEnumLabel(value, meta, localeKey, true) ??
+    resolveLocalizedLookupLabel(value, options, meta, localeKey) ??
     (localeKey === "ar" ? resolveDefaultLookupFallback(value, options) : null)
   );
 }
 
 /**
- * A lookup value's label from its rows (`formatOptions.lookup_labels` / `lookup_labels_ar`) and the shared catalog of
- * its `lookup_category`, as lookup fields render it; null when neither names the value, so the caller picks the fallback.
+ * A lookup value's label in the locale's language, from its rows (`formatOptions.lookup_labels` /
+ * `lookup_labels_ar`) or the shared catalog of its `lookup_category`. Null when neither names the value in that
+ * language, so the caller picks a translated fallback rather than showing another language's row label.
  */
 export function resolveLookupValueLabel(value: unknown, meta?: ResourceFormatMeta): string | null {
   const localeKey = resolveLocaleKey(resolveActiveLocale(meta?.locale));
-  return resolveLookupChainLabel(value, meta?.formatOptions ?? null, meta, localeKey);
+  return resolveLocalizedLookupLabel(value, meta?.formatOptions ?? null, meta, localeKey);
 }
 
 function formatLookupValue(
