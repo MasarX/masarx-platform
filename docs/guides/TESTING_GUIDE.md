@@ -503,8 +503,8 @@ starts Console and Portal against the disposable backend. Each case generates a
 tenant operator and shipments. The tests check persisted amendments, soft
 cancellations, the expired cancellation guard and audit attribution. The
 specs run in the [full suite](../../DELIVERY.md#checks) in the same hosted job
-as the FieldOps driver journey. Each job runs ten independent Portal
-cancellation cases with fresh fixtures and zero retries. Failure artifacts
+as the FieldOps driver journey. The Portal cancellation case runs once per job
+with fresh fixtures and zero retries. Failure artifacts
 retain the tested commit, screenshots
 and a Playwright action trace with network and credential-bearing fields
 removed for one day.

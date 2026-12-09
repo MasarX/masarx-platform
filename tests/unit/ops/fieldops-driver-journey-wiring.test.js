@@ -75,7 +75,8 @@ test('the signed-in workflow selects both shipment specs and their evidence help
     expect(cancel.testMatch).toBe(portal.testMatch);
     expect(portal.grepInvert.test('@portal-cancel')).toBe(true);
     expect(cancel.grep.test('@portal-cancel')).toBe(true);
-    expect(cancel.repeatEach).toBe(10);
+    expect(cancel.repeatEach).toBeUndefined();
+    expect(cancel.retries ?? config.retries).toBe(0);
     expect(config.webServer.map(server => server.command)).toContain('node scripts/ci-hosted/deny-egress.cjs');
   });
 });
