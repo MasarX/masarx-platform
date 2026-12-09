@@ -14,7 +14,6 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
   selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
@@ -65,19 +64,12 @@ function formatBreakDuration(
   displayLocale: string,
   copy: FieldOpsStrings["breakSheet"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, minutes);
-  const template =
-    category === "zero"
-      ? copy.durationMinZero
-      : category === "one"
-        ? copy.durationMinOne
-        : category === "two"
-          ? copy.durationMinTwo
-          : category === "few"
-            ? copy.durationMinFew
-            : category === "many"
-              ? copy.durationMinMany
-              : copy.durationMinOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "durationMin",
+    displayLocale,
+    minutes,
+  );
   return formatFieldOpsTemplate(
     template,
     { minutes: formatMobileV2Number(minutes, displayLocale) },
@@ -90,19 +82,12 @@ function formatDrivingHours(
   displayLocale: string,
   copy: FieldOpsStrings["breakSheet"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, hours);
-  const template =
-    category === "zero"
-      ? copy.drivingHoursZero
-      : category === "one"
-        ? copy.drivingHoursOne
-        : category === "two"
-          ? copy.drivingHoursTwo
-          : category === "few"
-            ? copy.drivingHoursFew
-            : category === "many"
-              ? copy.drivingHoursMany
-              : copy.drivingHoursOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "drivingHours",
+    displayLocale,
+    hours,
+  );
   return formatFieldOpsTemplate(
     template,
     { hours: formatMobileV2Number(hours, displayLocale) },
