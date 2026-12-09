@@ -24,19 +24,23 @@ describe("actual FieldOps task card identity rendering", () => {
   taskBranch(functions.get("ResourceListView"));
   if (branches.length !== 1) throw new Error("Expected exactly one actual task card render branch");
   const helpers = ["asRecord", "pickFirstTextValue", "pickResourceId", "formatOperationalTitle",
-    "coerceValueText", "normalizeTaskStateToken", "formatKeyLabel", "formatOperationalStatusChip"];
+    "coerceValueText", "normalizeTaskStateToken", "formatKeyLabel"];
+  const surfaceHelpers = require("../../../apps/fieldops/src/mobile-shell-surface-helpers");
   const code = helpers.map(name => {
     const declaration = functions.get(name);
     if (!declaration) throw new Error("Missing actual App helper " + name);
     return declaration.getText(source);
-  }).join("\n") + "\nmodule.exports = (item, list, openItem) => { const surfaceKind = 'tasks'; "
+  }).join("\n") + "\nmodule.exports = (item, list, openItem) => { const surfaceKind = 'tasks'; const locale = 'en'; "
     + branches[0].getText(source) + " };";
   const compiled = ts.transpileModule(code, { compilerOptions: {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React,
   } }).outputText;
   const exported = { exports: undefined as any };
   vm.runInNewContext(compiled, { React, ...native, styles: {},
-    extractTaskCardSnapshot: require("../../../apps/fieldops/src/mobile-shell-surface-helpers").extractTaskCardSnapshot,
+    extractTaskCardSnapshot: surfaceHelpers.extractTaskCardSnapshot,
+    formatOperationalStatusChip: surfaceHelpers.formatOperationalStatusChip,
+    formatCodAmountLabel: surfaceHelpers.formatCodAmountLabel,
+    formatMobileV2ParcelCount: require("../../../apps/fieldops/src/mobile-v2-ops-helpers").formatMobileV2ParcelCount,
     module: exported });
   const card = exported.exports;
   const financialMaps: any[] = [];

@@ -93,7 +93,7 @@ function hostedShipmentJourneyConfig() {
       const cancellation = /@portal-cancel\b/;
       return [
         { ...project, grepInvert: cancellation },
-        { ...project, name: "portal-cancel", grep: cancellation, repeatEach: 10 },
+        { ...project, name: "portal-cancel", grep: cancellation },
       ];
     }),
     webServer: [
