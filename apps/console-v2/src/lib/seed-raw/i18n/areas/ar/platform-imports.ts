@@ -306,10 +306,6 @@ const messages: CatalogShape<typeof English> = {
     importSummary: {
       yes: 'نعم',
       no: 'لا',
-      itemsOne: 'عنصر واحد ({count})',
-      itemsOther: '{count} عناصر',
-      fieldsOne: 'حقل واحد ({count})',
-      fieldsOther: '{count} حقول',
       issue: 'المشكلة {number}',
       row: 'الصف {row}',
     },

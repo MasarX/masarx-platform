@@ -1650,7 +1650,7 @@ describe('ImportsModule (W16-5)', () => {
     const drawer = await screen.findByTestId('imports-job-drawer');
     const errPane = within(drawer).getByTestId('imports-job-error-summary');
     expect(errPane.textContent).toMatch(/Csv Header Missing/);
-    expect(errPane.textContent).toMatch(/2 fields/);
+    expect(errPane.textContent).toMatch(/2 details/);
   });
 
   // 6. New import is capability-gated

@@ -66,6 +66,7 @@ import { getLookups } from '@/lib/api';
 import type { ChipKind } from '@/components/Chip';
 import { openShipmentContextDrawer, type Shipment } from '@/modules/operate/shipments';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 
 // ─── Strict canonical lookup resolvers (NO fallback constants) ────────────
 //
@@ -403,16 +404,10 @@ function formatScopeLabel(value: string | null | undefined, t: Translate): strin
   return fill(t('supportCases.formatScopeLabel.scopePolicy'), { scope: humanizeKey(value) });
 }
 
-function formatPayloadValue(key: string, value: unknown, t: Translate): string {
+function formatPayloadValue(key: string, value: unknown, t: Translate, tCount: TranslateCount): string {
   if (value == null || value === '') return t('supportCases.formatPayloadValue.notSet');
   void key;
-  if (Array.isArray(value)) {
-    return fill(t(value.length === 1 ? 'supportCases.formatPayloadValue.oneItem' : 'supportCases.formatPayloadValue.items'), { count: String(value.length) });
-  }
-  if (typeof value === 'object') {
-    const count = Object.keys(value as Record<string, unknown>).length;
-    return fill(t(count === 1 ? 'supportCases.formatPayloadValue.oneDetail' : 'supportCases.formatPayloadValue.details'), { count: String(count) });
-  }
+  if (typeof value === 'object') return formatPayloadCount(value, tCount);
   return String(value);
 }
 
@@ -2103,7 +2098,7 @@ function PublicTrackingReviewPanel({
   onReasonChange,
   onReview,
 }: PublicTrackingReviewPanelProps) {
-  const { t, fmtList } = useI18n();
+  const { t, fmtList, tCount } = useI18n();
   const rows: KvRow[] = [
     { key: 'tracking', label: t('supportCases.publicTrackingReviewPanel.tracking'), value: review.trackingNumber, mono: true },
     { key: 'type', label: t('supportCases.publicTrackingReviewPanel.request'), value: review.requestType ? humanizeKey(review.requestType) : null },
@@ -2154,7 +2149,7 @@ function PublicTrackingReviewPanel({
             <div key={row.label}>
               <div className="eyebrow">{row.label}</div>
               <div className="mono" style={{ whiteSpace: 'pre-wrap' }}>
-                {formatPayloadValue(row.label, row.value, t)}
+                {formatPayloadValue(row.label, row.value, t, tCount)}
               </div>
             </div>
           ))}
@@ -2908,7 +2903,7 @@ function DetailDrawerBody({
   events,
   now,
 }: DetailDrawerBodyProps) {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const reviewInfo = publicTrackingReviewInfo(caseRow);
   // W26 — prefer the projection's author_label for the attachment "from"
   // breadcrumb so the drawer renders the canonical user name resolution
@@ -2976,7 +2971,7 @@ function DetailDrawerBody({
                         <div key={key}>
                           <span style={{ color: 'var(--ink-3)' }}>{humanizeKey(key)}: </span>
                           <span>
-                            {formatPayloadValue(key, value, t)}
+                            {formatPayloadValue(key, value, t, tCount)}
                           </span>
                         </div>
                       ))}
