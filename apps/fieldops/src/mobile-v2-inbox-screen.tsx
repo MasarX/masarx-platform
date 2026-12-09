@@ -26,6 +26,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
@@ -130,6 +131,8 @@ function formatAge(atMs: number, locale: string | undefined, timeZone: string | 
 }
 
 const TAB_IDS: ReadonlyArray<MobileV2InboxTab> = ["notif", "chat", "broadcast"];
+// Dispatch's usual reply time shown in the online chat status.
+const TYPICAL_REPLY_MINUTES = 1;
 
 function NotificationRow(props: {
   readonly theme: MobileV2Theme;
@@ -239,13 +242,13 @@ function ChatThread(props: {
   readonly timeZone: string | null;
 }): React.ReactElement {
   const { theme: t, chat, online, quickReplies, copy, displayLocale, writingDirection } = props;
-  const statusText = online
-    ? formatFieldOpsTemplate(
-        copy.onlineStatus,
-        { minutes: formatMobileV2Number(1, displayLocale) },
-        displayLocale,
-      )
-    : copy.offlineStatus;
+  // The reply time picks its plural form, so Arabic reads "دقيقة واحدة" with no numeral (#1270).
+  const replyTime = formatFieldOpsTemplate(
+    selectFieldOpsPluralForm(getStrings(resolveLocaleCode(displayLocale)).breakSheet, "durationMin", displayLocale, TYPICAL_REPLY_MINUTES),
+    { minutes: formatMobileV2Number(TYPICAL_REPLY_MINUTES, displayLocale) },
+    displayLocale,
+  );
+  const statusText = online ? copy.onlineStatus.replace("{minutes}", () => replyTime) : copy.offlineStatus;
   return (
     <FxCol gap={MOBILE_V2_SPACING["2xl"]} style={{ padding: 16 }}>
       <FxCard theme={t} soft>

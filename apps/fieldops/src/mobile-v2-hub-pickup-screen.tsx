@@ -21,7 +21,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { createFieldOpsText, resolveFieldOpsInputStyle } from "./mobile-v2-text";
 
 import {
   formatFieldOpsTemplate,
@@ -397,20 +397,24 @@ export function MobileV2HubPickupScreen(
                   accessibilityLabel={copy.otpInputA11y}
                   autoComplete="one-time-code"
                   textContentType="oneTimeCode"
-                  style={{
-                    paddingHorizontal: 12,
-                    paddingVertical: 10,
-                    borderColor: theme.border,
-                    borderWidth: 1,
-                    borderRadius: 10,
-                    fontSize: 14,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    letterSpacing: 4,
-                    textAlign: "center",
-                    writingDirection,
-                    color: theme.ink,
-                    backgroundColor: theme.surface,
-                  }}
+                  style={resolveFieldOpsInputStyle(
+                    {
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                      borderColor: theme.border,
+                      borderWidth: 1,
+                      borderRadius: 10,
+                      fontSize: 14,
+                      fontFamily: MOBILE_V2_FONT_MONO,
+                      letterSpacing: 4,
+                      textAlign: "center",
+                      writingDirection,
+                      color: theme.ink,
+                      backgroundColor: theme.surface,
+                    },
+                    otp,
+                    copy.otpPlaceholder,
+                  )}
                 />
                 <FxButton
                   theme={theme}
