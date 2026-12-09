@@ -154,6 +154,7 @@ import {
 } from "./src/mobile-crash-reporting";
 import { MobileErrorBoundary } from "./src/mobile-error-boundary";
 import { OutboxClearDeadButton, OutboxEmptyState } from "./src/screens/OutboxScreen";
+import { clearDeadOutboxEntries } from "./src/screens/outbox-screen-helpers";
 import { ShellPill } from "./src/components/ShellPill";
 import { CurrentStopBanner } from "./src/components/CurrentStopBanner";
 import { EmptyState } from "./src/components/EmptyState";
@@ -7091,7 +7092,7 @@ function OutboxScreen({
         style: "destructive",
         onPress: () => {
           void withOutboxClearLock(async () => {
-            await outboxStore.clear({ status: ["dead"] });
+            await clearDeadOutboxEntries(outboxStore);
             queryClient.invalidateQueries({ queryKey: ["outbox", "entries"] });
             queryClient.invalidateQueries({ queryKey: ["outbox", "count"] });
           });

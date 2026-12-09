@@ -89,6 +89,10 @@ export interface MobileV2MoreScreenProps {
   readonly online: boolean;
   readonly outbox: ReadonlyArray<MobileV2MoreOutboxEntry>;
   readonly onSyncNow?: () => void;
+  /** #2200: set while the outbox holds non-retriable entries; shows "Clear dead", which confirms before clearing. */
+  readonly onClearDead?: () => void;
+  /** #2200: true while a clear runs. */
+  readonly clearingDead?: boolean;
   readonly onOpenIncident?: () => void;
   readonly onOpenDiagnostics?: () => void;
   readonly onSignOut?: () => void;
@@ -331,6 +335,22 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                 </FxChip>
               </FxRow>
             ))}
+            {props.onClearDead !== undefined ? (
+              <FxButton
+                theme={theme}
+                variant="outline-danger"
+                size="md"
+                full
+                icon="x"
+                onPress={props.onClearDead}
+                disabled={props.clearingDead === true}
+                accessibilityLabel={strings.outbox.clearDead}
+                testID="mobile-v2-more-outbox-clear-dead"
+                style={{ marginTop: MOBILE_V2_SPACING.md }}
+              >
+                {strings.outbox.clearDead}
+              </FxButton>
+            ) : null}
           </FxCard>
         </FxCol>
 

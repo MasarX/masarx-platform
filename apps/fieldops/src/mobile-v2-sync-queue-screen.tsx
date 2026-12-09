@@ -66,6 +66,10 @@ export interface MobileV2SyncQueueScreenProps {
   readonly lastSyncMs: number | null;
   readonly onToggleConnectivity?: () => void;
   readonly onFlushNow?: () => void;
+  /** #2200: set while the outbox holds non-retriable entries; shows "Clear dead", which confirms before clearing. */
+  readonly onClearDead?: () => void;
+  /** #2200: true while a clear runs. */
+  readonly clearingDead?: boolean;
   readonly locale?: string;
   readonly timeZone: string | null;
   readonly style?: StyleProp<ViewStyle>;
@@ -208,6 +212,22 @@ export function MobileV2SyncQueueScreen(
             {copy.flushNow}
           </FxButton>
         </FxRow>
+
+        {props.onClearDead !== undefined ? (
+          <FxButton
+            theme={theme}
+            variant="outline-danger"
+            size="md"
+            full
+            icon="x"
+            onPress={props.onClearDead}
+            disabled={props.clearingDead === true}
+            accessibilityLabel={copy.clearDead}
+            testID="mobile-v2-sync-queue-clear-dead"
+          >
+            {copy.clearDead}
+          </FxButton>
+        ) : null}
 
         {/* Empty state or stacked list */}
         {queue.length === 0 ? (

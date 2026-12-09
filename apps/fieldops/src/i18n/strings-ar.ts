@@ -848,6 +848,11 @@ export const AR_STRINGS: FieldOpsStrings = {
     pending: (n: number) => `قيد الانتظار: ${n}`,
     clearDead: "مسح الإدخالات غير القابلة لإعادة المحاولة",
     clear_dead: "مسح المعلّقة",
+    clearDeadConfirmTitle: "مسح الإدخالات غير القابلة لإعادة المحاولة؟",
+    clearDeadConfirmBody: "يزيل هذا الإجراء الإدخالات غير القابلة لإعادة المحاولة من هذا الجهاز.",
+    clearDeadConfirmCta: "مسح",
+    clearDeadCancel: "إلغاء",
+    clearDeadFailedToast: "تعذّر مسح إدخالات صندوق الصادر.",
   },
   settlements: {
     summaryTitle: "ملخص التسوية",
