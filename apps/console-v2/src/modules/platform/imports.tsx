@@ -1000,7 +1000,7 @@ function ImportSubmitPanel({
   organizationId?: string | null;
 }) {
   const fieldId = useId();
-  const { t, fmtNumber } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
   const [kind, setKind] = useState('shipments');
   const fmtList = useFmtList();
   const [source, setSource] = useState(defaultImportSource);
@@ -1229,7 +1229,7 @@ function ImportSubmitPanel({
           setSelectedProfileId(profileId(defaultProfile));
           setSaveProfileName(profileName(defaultProfile) || fallbackProfileName(kind, t));
           const rows = preparedRowCount(res);
-          pushToast(fill(t('platformImports.importSubmitPanel.importFilePreparedRows'), { kind: String(kind), value: fmtNumber(rows ?? 0) }), 'good');
+          pushToast(fill(tCount('platformImports.importSubmitPanel.importFilePreparedRows', rows ?? 0), { kind: String(kind) }), 'good');
         },
         onError: (err: Error) =>
           pushToast(fill(t('platformImports.importSubmitPanel.importFilePrepareFailed'), { message: String(err.message) }), 'danger'),
@@ -1487,16 +1487,18 @@ function ImportSubmitPanel({
         </div>
         <label className="mono">{t('platformImports.importSubmitPanel.preparedRun')}</label>
         <div className="state__hint" data-testid="resource-import-studio-run">
-          {runId ? fill(t('platformImports.importSubmitPanel.rows'), { runId: String(runId), value: fmtNumber(preparedRows ?? 0) }) : t('platformImports.importSubmitPanel.noPreparedFileRun')}
+          {runId ? fill(tCount('platformImports.importSubmitPanel.rows', preparedRows ?? 0), { runId: String(runId) }) : t('platformImports.importSubmitPanel.noPreparedFileRun')}
         </div>
         <label className="mono">{t('platformImports.importSubmitPanel.validation')}</label>
         <div className="state__hint" data-testid="resource-import-studio-validation">
           {!prepared ? (
             t('platformImports.importSubmitPanel.prepareAFileTo')
           ) : hasPreparedBlockingIssues ? (
-            fill(t('platformImports.importSubmitPanel.blockedRowsStartIs'), { value: fmtNumber(preparedBlockedCount ?? 0) })
+            tCount('platformImports.importSubmitPanel.blockedRowsStartIs', preparedBlockedCount ?? 0)
           ) : (
-            fill(t('platformImports.importSubmitPanel.readyRowsWarnings'), { value: fmtNumber(preparedRows ?? 0), value2: fmtNumber(preparedWarningCount ?? 0) })
+            fill(tCount('platformImports.importSubmitPanel.readyRowsWarnings', preparedRows ?? 0), {
+              warnings: tCount('platformImports.importSubmitPanel.warningCount', preparedWarningCount ?? 0),
+            })
           )}
         </div>
         <label className="mono">{t('platformImports.importSubmitPanel.plan')}</label>
