@@ -58,8 +58,9 @@ const CASES = [
   // A row with no Arabic name reads as the translated fallback in Arabic, never as English text.
   ['en', 'warehouse_assistant', 'Warehouse Assistant'],
   ['ar', 'warehouse_assistant', 'عضو الفريق'],
-  ['en', 'tenant_integrations_approver', 'Team member'],
-  ['ar', 'tenant_integrations_approver', 'عضو الفريق'],
+  // No lookup row and no catalog entry, so the translated fallback.
+  ['en', 'tenant_operator', 'Team member'],
+  ['ar', 'tenant_operator', 'عضو الفريق'],
 ] as const;
 
 describe('signed-in role label (#2261)', () => {
