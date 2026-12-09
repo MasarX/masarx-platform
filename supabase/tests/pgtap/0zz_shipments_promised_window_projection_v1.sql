@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(41);
+SELECT plan(43);
 
 CREATE FUNCTION pg_temp.root_shipments_resource() RETURNS jsonb LANGUAGE sql STABLE AS $resource$
   SELECT r.value
@@ -121,6 +121,8 @@ DECLARE
   v_end timestamptz := '2026-12-10 13:00:00+00';
   v_meta_start timestamptz := '2026-12-11 14:00:00+00';
   v_meta_end timestamptz := '2026-12-11 18:00:00+00';
+  v_access_policy jsonb;
+  v_access_schema integer;
   v_list jsonb;
   v_item jsonb;
 BEGIN
@@ -141,12 +143,22 @@ BEGIN
     (v_client_reader, v_org, 'window-' || v_client_reader || '@example.com', 'Window client user', 'client_admin', 'client', v_client),
     (v_sender_reader, v_org, 'window-' || v_sender_reader || '@example.com', 'Window sender user', 'sender_user', 'sender', v_sender),
     (v_driver, v_org, 'window-' || v_driver || '@example.com', 'Window driver', 'driver', 'tenant', NULL),
-    (v_unassigned_driver, v_org, 'window-' || v_unassigned_driver || '@example.com', 'Window driver without role', 'driver', 'tenant', NULL);
-  PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver'], v_driver);
-  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
-  SELECT v_org, v_driver, r.id, v_driver FROM public.rbac_roles r
-   WHERE r.organization_id = v_org AND r.key = 'driver'
-  ON CONFLICT DO NOTHING;
+    (v_unassigned_driver, v_org, 'window-' || v_unassigned_driver || '@example.com', 'Window driver without read access', 'driver', 'tenant', NULL);
+
+  -- Assign the capability in the policy that the shipment API evaluates.
+  SELECT public.resolve_settings_merged('access_control_policy', 'tenant', v_org) INTO v_access_policy;
+  SELECT version INTO STRICT v_access_schema FROM public.schema_registry
+   WHERE category = 'access_control_policy' AND is_active ORDER BY version DESC LIMIT 1;
+  v_access_policy := jsonb_set(v_access_policy, '{roles}', v_access_policy->'roles' || jsonb_build_array(
+    jsonb_build_object('key', 'promised_window_fixture_reader', 'capability_keys', jsonb_build_array('shipments.read'))));
+  v_access_policy := jsonb_set(v_access_policy, '{assignments}',
+    COALESCE(v_access_policy->'assignments', '{}'::jsonb) || jsonb_build_object('user_id',
+      COALESCE(v_access_policy#>'{assignments,user_id}', '{}'::jsonb) || jsonb_build_object(
+        v_driver::text, jsonb_build_array('promised_window_fixture_reader'),
+        v_unassigned_driver::text, '[]'::jsonb)));
+  PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', v_org, v_access_policy,
+    v_access_schema, 'Rollback-only promised window driver fixture');
+
   INSERT INTO public.shipments(id, organization_id, client_id, sender_id, service_type, tracking_number, status,
     box_count, promised_delivery_date, promised_window_start_at, promised_window_end_at, metadata)
   VALUES
@@ -232,7 +244,7 @@ BEGIN
   RETURN NEXT ok(api.ui_get_resource_v1('shipments', v_sibling) IS NULL,
     'sender user cannot read a sibling client shipment window');
 
-  -- Driver with the driver role: its own tenant only.
+  -- Driver with shipments.read: its own tenant only.
   EXECUTE 'RESET ROLE';
   PERFORM set_config('request.jwt.claim.sub', v_driver::text, TRUE);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'sub', v_driver)::text, TRUE);
@@ -246,18 +258,24 @@ BEGIN
   RETURN NEXT ok((v_item->>'promised_window_start_at')::timestamptz = v_start
     AND (v_item->>'promised_window_end_at')::timestamptz = v_end,
     'driver list returns the window for a shipment in its tenant');
+  v_item := api.ui_get_resource_v1('shipments', v_own);
+  RETURN NEXT ok((v_item->>'promised_window_start_at')::timestamptz = v_start
+    AND (v_item->>'promised_window_end_at')::timestamptz = v_end,
+    'driver detail returns the window for a shipment in its tenant');
   RETURN NEXT ok(api.ui_get_resource_v1('shipments', v_foreign) IS NULL,
     'driver cannot read a foreign tenant shipment window');
 
-  -- Driver without a role that grants shipments.read: nothing.
+  -- The empty user assignment overrides the user-type fallback.
   EXECUTE 'RESET ROLE';
   PERFORM set_config('request.jwt.claim.sub', v_unassigned_driver::text, TRUE);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'sub', v_unassigned_driver)::text, TRUE);
   EXECUTE 'SET LOCAL ROLE authenticated';
   RETURN NEXT ok(NOT public.user_has_resource_capability_v1('shipments', 'read'),
-    'driver without the driver role has no shipments read');
+    'driver with an empty policy assignment has no shipments read');
   RETURN NEXT throws_ok($denied$SELECT api.ui_list_resource_v1('shipments', '{}'::jsonb, 50, 0, NULL)$denied$,
-    '42501', NULL::text, 'driver without the driver role cannot list shipment windows');
+    '42501', 'Capability denied: shipments.read', 'driver without shipments.read cannot list shipment windows');
+  RETURN NEXT throws_ok(format('SELECT api.ui_get_resource_v1(%L, %L::uuid)', 'shipments', v_own),
+    '42501', 'Capability denied: shipments.read', 'driver without shipments.read cannot read an in-tenant shipment window');
   EXECUTE 'RESET ROLE';
 END;
 $test$;
