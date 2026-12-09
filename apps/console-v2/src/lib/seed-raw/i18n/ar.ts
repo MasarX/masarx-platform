@@ -9,11 +9,11 @@ export const ar: CatalogShape<typeof en> = {
     webhookReceiverTimeoutReadback:
       'انتهت مهلة استدعاء webhook-receiver؛ يُستخدم سجلّ صندوق الوارد المعتمد للتحقق من النتيجة',
     workflowStep: 'الخطوة',
-    labelDesignInvalid: 'يجب أن يكون label_design كائنًا',
-    labelTemplatesMissing: 'لا يوجد label_design.templates',
+    labelDesignInvalid: 'تصميم الملصق غير صالح.',
+    labelTemplatesMissing: 'لا يحتوي تصميم الملصق على قوالب.',
     labelTemplateInvalid: 'يجب أن يكون القالب كائنًا',
-    labelPageMissing: 'لا يوجد renderer_config.page',
-    labelBlocksMissing: 'لا يوجد renderer_config.blocks',
+    labelPageMissing: 'أحد قوالب الملصق لا يحتوي على إعدادات الصفحة.',
+    labelBlocksMissing: 'أحد قوالب الملصق لا يحتوي على عناصر.',
     labelDraftNotFound: 'لم يتم العثور على المسودة',
     labelDraftNotEditable: 'يمكن تعديل المسودات فقط',
     labelDraftNotArchivable: 'يمكن أرشفة المسودات فقط',
@@ -174,6 +174,25 @@ export const ar: CatalogShape<typeof en> = {
     run: 'تشغيل',
     test: 'اختبار',
     execute: 'تنفيذ',
+    // One and two name the count in the noun ("عنصر واحد", "عنصران"), so they carry no numeral.
+    payloadCount: {
+      items: {
+        zero: '{count} عناصر',
+        one: 'عنصر واحد',
+        two: 'عنصران',
+        few: '{count} عناصر',
+        many: '{count} عنصرًا',
+        other: '{count} عنصر',
+      },
+      details: {
+        zero: '{count} تفاصيل',
+        one: 'تفصيل واحد',
+        two: 'تفصيلان',
+        few: '{count} تفاصيل',
+        many: '{count} تفصيلًا',
+        other: '{count} تفصيل',
+      },
+    },
   },
   states: {
     empty: { title: 'لا توجد عناصر بعد', hint: 'عند توفّر البيانات ستظهر هنا.' },

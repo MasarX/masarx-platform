@@ -15,8 +15,8 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { formatFieldOpsTemplate, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
-import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { formatFieldOpsTemplate, getStrings, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
+import { formatMobileV2Number, formatMobileV2ParcelCount } from "./mobile-v2-ops-helpers";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { FxButton, FxCard, FxChip, FxChipButton, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
@@ -805,7 +805,9 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
             <FxRow justify="space-between" style={{ paddingHorizontal: MOBILE_V2_SPACING["3xl"], paddingVertical: MOBILE_V2_SPACING["2xl"] }}>
               <FxCol gap={2}>
                 <Text style={{ fontSize: 13, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, color: theme.ink, fontFamily: MOBILE_V2_FONT_SANS }}>
-                  {t.manifestSummary.replace("{parcels}", () => formatMobileV2Number(trip.totalParcels, props.locale)).replace("{manifests}", () => formatMobileV2Number(trip.manifest.length, props.locale))}
+                  {getStrings(resolveLocaleCode(props.locale)).lookupScreen.metaPair
+                    .replace("{primary}", () => formatMobileV2ParcelCount(trip.totalParcels, props.locale))
+                    .replace("{secondary}", () => selectFieldOpsPluralForm(t, "subManifestCount", resolveLocaleCode(props.locale), trip.manifest.length).replace("{count}", () => formatMobileV2Number(trip.manifest.length, props.locale)))}
                 </Text>
                 <Text style={{ fontSize: 11, color: theme.muted, fontFamily: MOBILE_V2_FONT_MONO }}>
                   {t.scannedSummary.replace("{scanned}", () => formatMobileV2Number(trip.scanned, props.locale)).replace("{total}", () => formatMobileV2Number(trip.totalParcels, props.locale)).replace("{pct}", () => formatMobileV2Number(pct, props.locale))}
@@ -836,7 +838,7 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
                     {m.wb}
                   </Text>
                   <Text style={{ fontSize: 11, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
-                    {t.manifestParcels.replace("{count}", () => formatMobileV2Number(m.count, props.locale))}
+                    {formatMobileV2ParcelCount(m.count, props.locale)}
                   </Text>
                 </FxCol>
                 <FxIcon name="chevron-right" size={16} color={theme.muted} />

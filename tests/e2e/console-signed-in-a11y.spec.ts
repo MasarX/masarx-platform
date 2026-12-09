@@ -1,11 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { Pool } from "pg";
 import { getConsoleBasePath } from "./utils/base-paths";
 import { seedBrowserAuthSession } from "./utils/browser-auth";
-import { getDatabaseUrl, getSupabaseUrl } from "./utils/env";
-import { assertLoopbackFixtureTarget, provisionGeneratedOpsAdmin } from "./utils/generated-operator";
-import { assertE2EMutationsAllowed } from "./utils/mutations";
+import { assertLoopbackFixtureTarget, provisionGeneratedIdentity } from "./utils/generated-identity";
 
 // Signed-in accessibility baseline for the legacy Console pages still in use: Console V2 does not yet
 // replace the access overview and access-policy pages (#1727 rows 44-46, tracked in #1742). The other
@@ -22,29 +19,13 @@ const pages = [
 ] as const;
 
 async function signInGeneratedOperator(page: Page, appOrigin: string) {
-  const databaseUrl = getDatabaseUrl();
-  const supabaseUrl = getSupabaseUrl();
-  assertE2EMutationsAllowed({ label: "console-signed-in-a11y" });
-  if (process.env.E2E_ALLOW_MUTATIONS !== "1") {
-    throw new Error(`${FIXTURE} fixtures require E2E_ALLOW_MUTATIONS=1.`);
-  }
-  assertLoopbackFixtureTarget(databaseUrl, ["postgres:", "postgresql:"], FIXTURE);
-  assertLoopbackFixtureTarget(supabaseUrl, ["http:"], FIXTURE);
-  assertLoopbackFixtureTarget(appOrigin, ["http:"], FIXTURE);
-
-  const pool = new Pool({
-    connectionString: databaseUrl, application_name: "e2e:console-signed-in-a11y",
-    connectionTimeoutMillis: 5_000, query_timeout: 5_000,
+  assertLoopbackFixtureTarget(appOrigin, ["http:"], `${FIXTURE} tests require a loopback application origin.`);
+  const { email, password } = await provisionGeneratedIdentity("ops_admin", {
+    label: "console-signed-in-a11y",
+    emailPrefix: "console-a11y-ci",
+    names: { organization: "Console Accessibility Test" },
   });
-  try {
-    const { email, password } = await provisionGeneratedOpsAdmin(pool, supabaseUrl, {
-      fixture: FIXTURE, operator: "Console operator", emailPrefix: "console-a11y-ci",
-      organizationName: "Console Accessibility Test",
-    });
-    await seedBrowserAuthSession({ page, surfaceOrigin: appOrigin, email, password, label: "console" });
-  } finally {
-    await pool.end();
-  }
+  await seedBrowserAuthSession({ page, surfaceOrigin: appOrigin, email, password, label: "console" });
 }
 
 // Waits until exactly one final state is visible, then requires the page's ready state,

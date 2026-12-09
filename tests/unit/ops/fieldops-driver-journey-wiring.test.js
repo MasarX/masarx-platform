@@ -73,7 +73,7 @@ test('the signed-in workflow selects both shipment specs and their evidence help
       expect(existsSync(path.join(root, config.testDir, file))).toBe(true);
     }
     // The legacy Console access pages are scanned signed in against the same built Console.
-    expect(consoleA11y.testMatch).toBe('**/console-signed-in-a11y.spec.ts');
+    expect(consoleA11y.testMatch).toEqual(['**/console-signed-in-a11y.spec.ts']);
     expect(consoleA11y.use.baseURL).toBe(console.use.baseURL);
     expect(existsSync(path.join(root, config.testDir, 'console-signed-in-a11y.spec.ts'))).toBe(true);
     expect(cancel.testMatch).toBe(portal.testMatch);
