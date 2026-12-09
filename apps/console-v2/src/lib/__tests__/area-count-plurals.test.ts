@@ -29,6 +29,13 @@ const QUEUE = ' من طابور الطباعة';
 const PREPARED = 'جُهّز ملف الاستيراد - {kind} - ';
 const BLOCKED_EN = ' Start is disabled until the file or mapping is fixed.';
 const BLOCKED_AR = ' البدء معطل حتى يُصلح الملف أو التحويل.';
+const SUPPORT_EN = ' recorded for support review.';
+const SUPPORT_AR = ' لمراجعة الدعم.';
+const TRACE_TAIL = ' · {domain} · {workflows}';
+const USAGE_EN = ' while usage confirmation is unavailable; refresh before disabling.';
+const USAGE_AR = ' لأن تأكيد الاستخدام غير متاح؛ حدّث قبل التعطيل.';
+const LIVE_EN = '; review each impact before disabling.';
+const LIVE_AR = ' مباشرة؛ راجع أثر كل منها قبل التعطيل.';
 
 const ROWS: readonly Row[] = [
   // finance
@@ -173,6 +180,272 @@ const ROWS: readonly Row[] = [
       `تم تصدير 11 قيدًا${LEDGER}`,
       `تم تصدير 100 قيد${LEDGER}`,
     ],
+  ],
+  // insights api gateway
+  [
+    'insightsApiGateway.kpiStrip.errorsCount',
+    ['1 error', '2 errors'],
+    ['0 أخطاء', 'خطأ واحد', 'خطآن', '3 أخطاء', '11 خطأً', '100 خطأ'],
+  ],
+  // insights audit reporting
+  [
+    'insightsReporting.pills.activeDefinitionCount',
+    ['1 active definition', '2 active definitions'],
+    [
+      '0 تعريفات نشطة',
+      'تعريف نشط واحد',
+      'تعريفان نشطان',
+      '3 تعريفات نشطة',
+      '11 تعريفًا نشطًا',
+      '100 تعريف نشط',
+    ],
+  ],
+  // insights decisions resolutions
+  [
+    'insightsResolutions.pills.directorySummary',
+    ['1 override · {breakdown}', '2 overrides · {breakdown}'],
+    [
+      '0 تجاوزات · {breakdown}',
+      'تجاوز واحد · {breakdown}',
+      'تجاوزان · {breakdown}',
+      '3 تجاوزات · {breakdown}',
+      '11 تجاوزًا · {breakdown}',
+      '100 تجاوز · {breakdown}',
+    ],
+  ],
+  // insights events
+  [
+    'insightsEvents.ui.actionsCount',
+    ['1 action', '2 actions'],
+    ['0 إجراءات', 'إجراء واحد', 'إجراءان', '3 إجراءات', '11 إجراءً', '100 إجراء'],
+  ],
+  [
+    'insightsEvents.ui.actionEventsCount',
+    ['1 action event', '2 action events'],
+    ['0 أحداث إجراءات', 'حدث إجراء واحد', 'حدثا إجراء', '3 أحداث إجراءات', '11 حدث إجراء', '100 حدث إجراء'],
+  ],
+  // insights traces
+  [
+    'insightsTraces.eventDrawerBody.additionalDetailsCount',
+    [`1 additional detail${SUPPORT_EN}`, `2 additional details${SUPPORT_EN}`],
+    [
+      `0 تفاصيل إضافية مسجّلة${SUPPORT_AR}`,
+      `تفصيل إضافي واحد مسجّل${SUPPORT_AR}`,
+      `تفصيلان إضافيان مسجّلان${SUPPORT_AR}`,
+      `3 تفاصيل إضافية مسجّلة${SUPPORT_AR}`,
+      `11 تفصيلًا إضافيًا مسجّلًا${SUPPORT_AR}`,
+      `100 تفصيل إضافي مسجّل${SUPPORT_AR}`,
+    ],
+  ],
+  [
+    'insightsTraces.tracesModule.eventCounts',
+    [`1 event${TRACE_TAIL}`, `2 events${TRACE_TAIL}`],
+    [
+      `0 أحداث${TRACE_TAIL}`,
+      `حدث واحد${TRACE_TAIL}`,
+      `حدثان${TRACE_TAIL}`,
+      `3 أحداث${TRACE_TAIL}`,
+      `11 حدثًا${TRACE_TAIL}`,
+      `100 حدث${TRACE_TAIL}`,
+    ],
+  ],
+  [
+    'insightsTraces.tracesModule.domainEventCount',
+    ['1 domain event', '2 domain events'],
+    ['0 أحداث نطاق', 'حدث نطاق واحد', 'حدثا نطاق', '3 أحداث نطاق', '11 حدث نطاق', '100 حدث نطاق'],
+  ],
+  [
+    'insightsTraces.tracesModule.workflowCount',
+    ['1 workflow', '2 workflows'],
+    [
+      '0 عمليات سير عمل',
+      'عملية سير عمل واحدة',
+      'عمليتا سير عمل',
+      '3 عمليات سير عمل',
+      '11 عملية سير عمل',
+      '100 عملية سير عمل',
+    ],
+  ],
+  // integrations customer migration
+  [
+    'integrationsCustomerMigration.customerMigrationModule.rows',
+    ['{status} / 1 row', '{status} / 2 rows'],
+    [
+      '{status} / 0 صفوف',
+      '{status} / صف واحد',
+      '{status} / صفان',
+      '{status} / 3 صفوف',
+      '{status} / 11 صفًا',
+      '{status} / 100 صف',
+    ],
+  ],
+  // integrations intake
+  [
+    'integrationsIntake.replayLedgerCell.replayCount',
+    ['1 replay', '2 replays'],
+    [
+      '0 إعادات تشغيل',
+      'إعادة تشغيل واحدة',
+      'إعادتا تشغيل',
+      '3 إعادات تشغيل',
+      '11 إعادة تشغيل',
+      '100 إعادة تشغيل',
+    ],
+  ],
+  // integrations mapping
+  [
+    'integrationsMapping.mappingModule.sourcesRulesApiRoutes',
+    ['1 source - {rules} - {apiRoutes}', '2 sources - {rules} - {apiRoutes}'],
+    [
+      '0 مصادر - {rules} - {apiRoutes}',
+      'مصدر واحد - {rules} - {apiRoutes}',
+      'مصدران - {rules} - {apiRoutes}',
+      '3 مصادر - {rules} - {apiRoutes}',
+      '11 مصدرًا - {rules} - {apiRoutes}',
+      '100 مصدر - {rules} - {apiRoutes}',
+    ],
+  ],
+  [
+    'integrationsMapping.mappingModule.sourcesRulesApiRoutes2',
+    ['1 source · {rules} · {apiRoutes}', '2 sources · {rules} · {apiRoutes}'],
+    [
+      '0 مصادر · {rules} · {apiRoutes}',
+      'مصدر واحد · {rules} · {apiRoutes}',
+      'مصدران · {rules} · {apiRoutes}',
+      '3 مصادر · {rules} · {apiRoutes}',
+      '11 مصدرًا · {rules} · {apiRoutes}',
+      '100 مصدر · {rules} · {apiRoutes}',
+    ],
+  ],
+  [
+    'integrationsMapping.mappingModule.ruleCount',
+    ['1 rule', '2 rules'],
+    ['0 قواعد', 'قاعدة واحدة', 'قاعدتان', '3 قواعد', '11 قاعدةً', '100 قاعدة'],
+  ],
+  [
+    'integrationsMapping.mappingModule.apiRouteCount',
+    ['1 API route', '2 API routes'],
+    ['0 مسارات API', 'مسار API واحد', 'مسارا API', '3 مسارات API', '11 مسار API', '100 مسار API'],
+  ],
+  [
+    'integrationsMapping.mappingModule.fieldRules',
+    ['1 field rule{value2}', '2 field rules{value2}'],
+    [
+      '0 قواعد حقول{value2}',
+      'قاعدة حقل واحدة{value2}',
+      'قاعدتا حقل{value2}',
+      '3 قواعد حقول{value2}',
+      '11 قاعدة حقل{value2}',
+      '100 قاعدة حقل{value2}',
+    ],
+  ],
+  [
+    'integrationsMapping.mappingModule.rulesActive',
+    ['{ok}/1 rule active', '{ok}/2 rules active'],
+    [
+      '{ok} نشطة من أصل 0 قواعد',
+      '{ok} نشطة من أصل قاعدة واحدة',
+      '{ok} نشطة من أصل قاعدتين',
+      '{ok} نشطة من أصل 3 قواعد',
+      '{ok} نشطة من أصل 11 قاعدةً',
+      '{ok} نشطة من أصل 100 قاعدة',
+    ],
+  ],
+  [
+    'integrationsMapping.mappingModule.skippedMappingWhileUsage',
+    [`Skipped 1 mapping${USAGE_EN}`, `Skipped 2 mappings${USAGE_EN}`],
+    [
+      `تم تخطي 0 تحويلات${USAGE_AR}`,
+      `تم تخطي تحويل واحد${USAGE_AR}`,
+      `تم تخطي تحويلين${USAGE_AR}`,
+      `تم تخطي 3 تحويلات${USAGE_AR}`,
+      `تم تخطي 11 تحويلًا${USAGE_AR}`,
+      `تم تخطي 100 تحويل${USAGE_AR}`,
+    ],
+  ],
+  [
+    'integrationsMapping.mappingModule.skippedLiveUsedMapping',
+    [`Skipped 1 live-used mapping${LIVE_EN}`, `Skipped 2 live-used mappings${LIVE_EN}`],
+    [
+      `تم تخطي 0 تحويلات مستخدمة${LIVE_AR}`,
+      `تم تخطي تحويل واحد مستخدم${LIVE_AR}`,
+      `تم تخطي تحويلين مستخدمين${LIVE_AR}`,
+      `تم تخطي 3 تحويلات مستخدمة${LIVE_AR}`,
+      `تم تخطي 11 تحويلًا مستخدمًا${LIVE_AR}`,
+      `تم تخطي 100 تحويل مستخدم${LIVE_AR}`,
+    ],
+  ],
+  [
+    'integrationsMapping.mappingModule.disabledMappings',
+    ['Disabled {ok}/1 mapping', 'Disabled {ok}/2 mappings'],
+    [
+      'تم تعطيل {ok} من أصل 0 تحويلات',
+      'تم تعطيل {ok} من أصل تحويل واحد',
+      'تم تعطيل {ok} من أصل تحويلين',
+      'تم تعطيل {ok} من أصل 3 تحويلات',
+      'تم تعطيل {ok} من أصل 11 تحويلًا',
+      'تم تعطيل {ok} من أصل 100 تحويل',
+    ],
+  ],
+  [
+    'integrationsMapping.mappingModule.enabledMappings',
+    ['Enabled {ok}/1 mapping', 'Enabled {ok}/2 mappings'],
+    [
+      'تم تفعيل {ok} من أصل 0 تحويلات',
+      'تم تفعيل {ok} من أصل تحويل واحد',
+      'تم تفعيل {ok} من أصل تحويلين',
+      'تم تفعيل {ok} من أصل 3 تحويلات',
+      'تم تفعيل {ok} من أصل 11 تحويلًا',
+      'تم تفعيل {ok} من أصل 100 تحويل',
+    ],
+  ],
+  [
+    'integrationsMapping.mappingModule.exportedMappings',
+    ['Exported 1 mapping', 'Exported 2 mappings'],
+    [
+      'تم تصدير 0 تحويلات',
+      'تم تصدير تحويل واحد',
+      'تم تصدير تحويلين',
+      'تم تصدير 3 تحويلات',
+      'تم تصدير 11 تحويلًا',
+      'تم تصدير 100 تحويل',
+    ],
+  ],
+  // integrations plugin studio
+  [
+    'integrationsPluginStudio.pluginStudioModule.inferredMappingField',
+    ['Inferred · 1 mapping field', 'Inferred · 2 mapping fields'],
+    [
+      'تم الاستنتاج · 0 حقول تحويل',
+      'تم الاستنتاج · حقل تحويل واحد',
+      'تم الاستنتاج · حقلا تحويل',
+      'تم الاستنتاج · 3 حقول تحويل',
+      'تم الاستنتاج · 11 حقل تحويل',
+      'تم الاستنتاج · 100 حقل تحويل',
+    ],
+  ],
+  [
+    'integrationsPluginStudio.pluginStudioModule.cannotSaveBlockingReview',
+    ['Cannot save · 1 blocking review item', 'Cannot save · 2 blocking review items'],
+    [
+      'تعذّر الحفظ · 0 عناصر مراجعة مانعة',
+      'تعذّر الحفظ · عنصر مراجعة مانع واحد',
+      'تعذّر الحفظ · عنصرا مراجعة مانعان',
+      'تعذّر الحفظ · 3 عناصر مراجعة مانعة',
+      'تعذّر الحفظ · 11 عنصر مراجعة مانعًا',
+      'تعذّر الحفظ · 100 عنصر مراجعة مانع',
+    ],
+  ],
+  [
+    'integrationsPluginStudio.pluginStudioModule.coercionCount',
+    ['1 coercion', '2 coercions'],
+    ['0 تحويلات أنواع', 'تحويل نوع واحد', 'تحويلا نوع', '3 تحويلات أنواع', '11 تحويل نوع', '100 تحويل نوع'],
+  ],
+  // integrations webhook tester
+  [
+    'integrationsWebhookTester.webhookTesterModule.stepCount',
+    ['(1 step)', '(2 steps)'],
+    ['(0 خطوات)', '(خطوة واحدة)', '(خطوتان)', '(3 خطوات)', '(11 خطوةً)', '(100 خطوة)'],
   ],
   // platform labels
   [
