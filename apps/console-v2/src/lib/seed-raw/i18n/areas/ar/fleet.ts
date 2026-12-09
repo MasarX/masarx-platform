@@ -151,10 +151,6 @@ const messages: CatalogShape<typeof English> = {
       severity: 'الخطورة',
       system: 'النظام',
       notSet: 'غير محدد',
-      itemOne: '{n} عنصر',
-      itemOther: '{n} عناصر',
-      detailOne: '{n} تفصيل',
-      detailOther: '{n} تفاصيل',
     },
     documents: {
       documentFallback: 'مستند السائق',
@@ -451,10 +447,6 @@ const messages: CatalogShape<typeof English> = {
     },
     payload: {
       redacted: '[محجوب]',
-      itemOne: '{n} عنصر',
-      itemOther: '{n} عناصر',
-      detailOne: '{n} تفصيل',
-      detailOther: '{n} تفاصيل',
       none: 'لا توجد بيانات',
       moreHidden: '{n} تفاصيل أخرى مخفية',
       fallbackKey: 'البيانات',

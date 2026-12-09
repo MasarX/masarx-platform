@@ -47,7 +47,8 @@ import {
   useResolveSettings,
 } from '@/lib/queries';
 import { useIdentity, useCapability } from '@/lib/identity';
-import { englishT, fill, useFmtFields, useFmtList, useI18n, useT, type Translate } from '@/lib/i18n';
+import { englishT, fill, useFmtFields, useFmtList, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { CAP } from '@/lib/capabilities';
 import type { ScopeType, SettingsResolution } from '@/types/domain';
@@ -2436,6 +2437,7 @@ function PolicySnapshot({ label, query }: PolicySnapshotProps) {
 
 function PolicyValueBlock({ value }: { value: unknown }) {
   const t = useT();
+  const tCount = useTCount();
   if (value == null) {
     return <StateView kind="empty" hint={t('geocoding.state.nullValue')} />;
   }
@@ -2443,8 +2445,7 @@ function PolicyValueBlock({ value }: { value: unknown }) {
     const entries = Object.entries(value as Record<string, unknown>);
     const summary = entries.slice(0, 6).map(([key, entry]) => {
       const label = policyDisplayLabel(key, t);
-      if (Array.isArray(entry)) return fill(t('geocoding.valueBlock.items'), { label, n: entry.length });
-      if (entry && typeof entry === 'object') return fill(t('geocoding.valueBlock.settings'), { label, n: Object.keys(entry).length });
+      if (entry && typeof entry === 'object') return `${label}: ${formatPayloadCount(entry, tCount)}`;
       if (typeof entry === 'boolean') return `${label}: ${entry ? t('geocoding.valueBlock.enabled') : t('geocoding.valueBlock.off')}`;
       if (typeof entry === 'string') return `${label}: ${policyDisplayLabel(entry, t)}`;
       if (entry == null) return `${label}: ${t('geocoding.value.notConfigured')}`;
