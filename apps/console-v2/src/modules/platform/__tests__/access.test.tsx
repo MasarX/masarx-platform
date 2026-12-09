@@ -1500,7 +1500,7 @@ describe('AccessModule', () => {
       const assignCount = within(drawerBody).getByTestId(
         'rbac-role-drawer-assignment-count',
       );
-      expect(assignCount.textContent).toMatch(/\d+ assignees/);
+      expect(assignCount.textContent).toMatch(/\d+ assignee\b/);
       // Tier chip is sourced from metadata.tier projection (default
       // 'functional'; ops_admin metadata declares `tier: 'admin'`).
       const tierChip = within(drawerBody).getByTestId('rbac-role-drawer-tier');
