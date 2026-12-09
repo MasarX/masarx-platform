@@ -820,6 +820,44 @@ jobs:
           if-no-files-found: ${{ steps.console-journeys.outcome == 'success' && 'error' || 'ignore' }}
           retention-days: 1
           include-hidden-files: false
+      - name: Capture nightly Console route screenshots
+        id: console-rotation
+        if: >-
+          ${{ !cancelled() && steps.chromium.outcome == 'success' && github.ref == 'refs/heads/main'
+          && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        shell: bash
+        env:
+          SWEEP_CONSOLE_JOURNEYS: '1'
+          SWEEP_CONSOLE_ROTATION: '1'
+          FORCE_COLOR: '0'
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          result=0
+          for locale in en ar; do
+            echo "Console route screenshot locale: $locale"
+            fixture_dir=$(mktemp -d "$RUNNER_TEMP/console-rotation-$locale.XXXXXX")
+            RUNNER_TEMP="$fixture_dir" SWEEP_LOCALE="$locale" node node_modules/@playwright/test/cli.js test \
+              -c scripts/ci-hosted/preview-sweep.config.cjs --project=desktop-light \
+              --output="$RUNNER_TEMP/console-rotation-results/$locale" \
+              console-signed-in-coverage.spec.ts console-pickup-batch2.spec.ts 2>&1 |
+              sed -u -nE \
+                -e '/^Running [0-9]+ tests? using [0-9]+ worker/p' \
+                -e '/^  [0-9]+ (passed|failed)( \([0-9.ms]+\))?$/p' \
+                -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/[a-z0-9-]+|EVIDENCE_FAILED\/[A-Z_]+)$/p' ||
+              result=1
+          done
+          exit "$result"
+      - name: Upload nightly Console route screenshots
+        if: ${{ !cancelled() && (steps.console-rotation.outcome == 'success' || steps.console-rotation.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: console-route-screenshots-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/console-rotation-results/*/*/[0-9]*.png
+            ${{ runner.temp }}/console-rotation-results/*/*/[0-9]*.json
+          if-no-files-found: ${{ steps.console-rotation.outcome == 'success' && 'error' || 'ignore' }}
+          retention-days: 7
+          include-hidden-files: false
       - *timing_report
       - name: Typecheck present apps sequentially
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.typecheck-subject.outputs.present == 'true' }}

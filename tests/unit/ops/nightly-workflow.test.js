@@ -72,6 +72,24 @@ test('always uploads only redacted extended suite diagnostics with policy retent
   );
 });
 
+test('keeps commit-bound Console screenshot attachments through the Design rotation', () => {
+  const steps = publicCi.jobs.ui.steps;
+  const capture = steps.find(step => step.id === 'console-rotation');
+  const upload = steps[steps.indexOf(capture) + 1];
+  expect(capture.if).toContain("github.ref == 'refs/heads/main'");
+  expect(capture.if).toContain("github.event_name == 'schedule'");
+  expect(capture.run).toContain('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"');
+  expect(capture.run).toContain('for locale in en ar');
+  expect(upload.with.name).toContain('${{ github.sha }}');
+  expect(upload.with.path.trim().split('\n')).toEqual([
+    '${{ runner.temp }}/console-rotation-results/*/*/[0-9]*.png',
+    '${{ runner.temp }}/console-rotation-results/*/*/[0-9]*.json',
+  ]);
+  const retention = artifactRetention.rules.find(({ pattern }) => new RegExp(pattern).test(upload.with.name));
+  expect(upload.with['retention-days']).toBeGreaterThan(3);
+  expect(upload.with['retention-days'] * 24).toBeLessThanOrEqual(retention.max_age_hours);
+});
+
 test('requires the hosted suite, extended tests and exact-commit CodeQL before DEV promotion', () => {
   expect(nightly.jobs.codeql.permissions).toEqual({ actions: 'write', contents: 'read', 'security-events': 'write' });
   const gate = nightly.jobs['code-scanning-gate'];
