@@ -2191,7 +2191,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     ledgerSubtitleZero: "لا توجد محطات تحصيل نقدي - المتوقع {amount}",
     ledgerSubtitleOne: "محطة تحصيل نقدي واحدة - المتوقع {amount}",
     ledgerSubtitleTwo: "محطتا تحصيل نقدي - المتوقع {amount}",
-    ledgerSubtitle: "{count} محطات تحصيل نقدي - المتوقع {amount}",
+    ledgerSubtitleFew: "{count} محطات تحصيل نقدي - المتوقع {amount}",
     ledgerSubtitleMany: "{count} محطة تحصيل نقدي - المتوقع {amount}",
     ledgerSubtitleOther: "{count} محطة تحصيل نقدي - المتوقع {amount}",
     expectedAmount: "المبلغ المتوقع: {amount}",

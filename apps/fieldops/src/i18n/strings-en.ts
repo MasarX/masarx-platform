@@ -2163,7 +2163,7 @@ export const EN_STRINGS = {
     ledgerSubtitleZero: "{count} cash stops - {amount} expected",
     ledgerSubtitleOne: "{count} cash stop - {amount} expected",
     ledgerSubtitleTwo: "{count} cash stops - {amount} expected",
-    ledgerSubtitle: "{count} cash stops - {amount} expected",
+    ledgerSubtitleFew: "{count} cash stops - {amount} expected",
     ledgerSubtitleMany: "{count} cash stops - {amount} expected",
     ledgerSubtitleOther: "{count} cash stops - {amount} expected",
     countedEmpty: "Count the cash and enter the amount to submit",

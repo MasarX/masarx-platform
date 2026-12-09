@@ -7,7 +7,7 @@ import {
   getFieldOpsStrings,
   resolveFieldOpsTextDirection,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
 } from "../i18n";
 import type { A11yFinding, A11ySeverity } from "../mobile-a11y-audit";
 import { formatMobileV2Number } from "../mobile-v2-ops-helpers";
@@ -119,22 +119,12 @@ export function A11yDiagnosticsPanel(
   const counts = React.useMemo(() => summarizeSeverityCounts(findings), [findings]);
   const titles = React.useMemo(() => topFindingTitles(findings), [findings]);
 
-  const findingCountTemplate = (() => {
-    switch (selectFieldOpsPluralCategory(resolveLocaleCode(displayLocale), counts.total)) {
-      case "zero":
-        return copy.findingCountZero;
-      case "one":
-        return copy.findingCountOne;
-      case "two":
-        return copy.findingCountTwo;
-      case "few":
-        return copy.findingCountFew;
-      case "many":
-        return copy.findingCountMany;
-      default:
-        return copy.findingCountOther;
-    }
-  })();
+  const findingCountTemplate = selectFieldOpsPluralForm(
+    copy,
+    "findingCount",
+    resolveLocaleCode(displayLocale),
+    counts.total,
+  );
   const findingCountLabel = formatFieldOpsTemplate(
     findingCountTemplate,
     { count: formatMobileV2Number(counts.total, displayLocale) },
