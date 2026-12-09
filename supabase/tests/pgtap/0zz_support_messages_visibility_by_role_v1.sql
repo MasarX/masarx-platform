@@ -137,7 +137,7 @@ BEGIN
   SET LOCAL ROLE ui_rpc_executor;
   SELECT COALESCE(array_agg(d.body ORDER BY d.body), ARRAY[]::text[]) INTO v_seen
     FROM public.v_support_message_directory d WHERE d.support_case_id = ANY (v_case_ids);
-  SELECT d.message_count, d.last_message_at INTO v_message_count, v_last_message_at
+  SELECT d.message_count, d.last_message_at INTO STRICT v_message_count, v_last_message_at
     FROM public.v_support_case_directory d WHERE d.id = v_case;
   SET LOCAL ROLE postgres;
   RETURN NEXT is(v_seen, ARRAY['case1-inbound', 'case1-outbound', 'case2-inbound'],
