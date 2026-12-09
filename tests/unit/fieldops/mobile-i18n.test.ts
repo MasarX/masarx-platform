@@ -111,9 +111,11 @@ describe("FieldOps typed locale catalogs", () => {
     expect(EN_STRINGS.route.subtitle(count)).toBe(`${count} stop${count === 1 ? "" : "s"}`);
     for (const locale of ["en", "ar"] as const) {
       const strings = getFieldOpsStrings(locale);
+      // Arabic one and two name the count in the noun ("عنصر واحد", "عنصران"); the table below pins them.
+      const naturalArabic = locale === "ar" && (count === 1 || count === 2);
       for (const formatted of [
-        strings.tasks.itemsCount(count), strings.route.subtitle(count), strings.outbox.pending(count),
-        strings.realMap.excluded(count), strings.realMap.group(count),
+        ...(naturalArabic ? [] : [strings.tasks.itemsCount(count), strings.route.subtitle(count), strings.realMap.group(count)]),
+        strings.outbox.pending(count), strings.realMap.excluded(count),
       ]) {
         expect(formatted.trim().length).toBeGreaterThan(String(count).length);
         expect(formatted).toContain(String(count));
@@ -123,8 +125,8 @@ describe("FieldOps typed locale catalogs", () => {
   });
 
   test.each([
-    [1, "1 عنصر", "1 محطة"],
-    [2, "2 عنصران", "2 محطتان"],
+    [1, "عنصر واحد", "محطة واحدة"],
+    [2, "عنصران", "محطتان"],
     [3, "3 عناصر", "3 محطات"],
   ])("keeps selected Arabic count copy for %i", (count, items, stops) => {
     expect(AR_STRINGS.tasks.itemsCount(count as number)).toBe(items);
