@@ -1,4 +1,3 @@
-import fs from "fs";
 import path from "path";
 import { execFileSync } from "child_process";
 import { expect, type Page } from "@playwright/test";
@@ -13,44 +12,6 @@ export function getOperationReportDetails(page: Page) {
   return page.locator("details").filter({
     has: page.locator("summary").filter({ hasText: messagePattern(reportMessages.map((messages) => messages.reportDetails)) }),
   });
-}
-
-type DemoClient = {
-  slug?: string;
-  id?: string;
-};
-
-type DemoManifest = {
-  clients?: DemoClient[];
-  senders?: { id?: string; sender_name?: string }[];
-};
-
-function readDemoManifest(): DemoManifest {
-  const manifestPath =
-    process.env.DEMO_ACCOUNTS_PATH ??
-    path.join(process.cwd(), "tmp", "demo-accounts.json");
-  if (!fs.existsSync(manifestPath)) {
-    throw new Error(`Demo manifest not found at ${manifestPath}`);
-  }
-  return JSON.parse(fs.readFileSync(manifestPath, "utf8")) as DemoManifest;
-}
-
-export function getDemoClientId(slug = "demo-client-a") {
-  const manifest = readDemoManifest();
-  const match = (manifest.clients ?? []).find((client) => client.slug === slug);
-  if (!match?.id) {
-    throw new Error(`Demo client ${slug} missing from manifest.`);
-  }
-  return match.id;
-}
-
-export function getDemoSenderId(senderName = "Demo Sender A") {
-  const manifest = readDemoManifest();
-  const match = (manifest.senders ?? []).find((sender) => sender.sender_name === senderName);
-  if (!match?.id) {
-    throw new Error(`Demo sender ${senderName} missing from manifest.`);
-  }
-  return match.id;
 }
 
 export function buildCsvPayload(headers: string[], rows: string[][]) {
