@@ -2,6 +2,7 @@ import "server-only";
 
 import { revalidatePath } from "next/cache";
 import { createUiServerClient } from "@masarx/api/server";
+import { readCapabilities, requireCapabilityRead } from "./capabilities";
 import { Badge } from "./badge";
 import { buildLookupFriendlyLabel } from "./lookup-friendly-label";
 import { ContextNotice } from "./context-notice";
@@ -37,6 +38,7 @@ import { buildTestId } from "./test-ids";
 import { formatCapabilityDenied, formatUiError } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { createUiTranslator, resolveUiTimeZone } from "./i18n";
+import { scrollRegionProps } from "./scroll-region";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 type PickupWaveRow = Record<string, unknown>;
@@ -67,7 +69,8 @@ export async function PickupWavesPage({
 }) {
   const t = wavesTranslator();
   const ui = createUiServerClient();
-  const meResult = await ui.me().catch(() => null);
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  const meResult = requireCapabilityRead(await readCapabilities(ui)).me;
   const me = normalizeObject(meResult) as PickupUserContext | null;
   const scopeFilters = resolvePickupScopeFilters(me);
   const wavesResult = await loadPickupWaveRows<PickupWaveRow>({
@@ -332,6 +335,7 @@ export async function PickupWavesPage({
               const rowChoices = stringValue(row.organization_id) === stringValue(me?.org?.id)
                 ? assignmentChoices.options : { branches: [], drivers: [], vehicles: [], partners: [] };
               const routeRunId = stringValue(row.route_run_id) ?? "route-run";
+              const rowLabel = stringValue(row.name) ?? buildLookupFriendlyLabel(t("ledger.route"), routeRunId);
               const shipments = Array.isArray(row.shipments) ? row.shipments : [];
               const pickupAssignment = recordValue(row.pickup_assignment);
               const pickupAssignmentMode = stringValue(pickupAssignment?.assignment_mode);
@@ -355,7 +359,7 @@ export async function PickupWavesPage({
                     <Badge tone="accent">{t("ledger.shipmentCount", { count: shipments.length })}</Badge>
                   </div>
                   <div data-evidence-mask="record-id" className="mt-3 text-sm font-medium text-ui-ink">
-                    {stringValue(row.name) ?? buildLookupFriendlyLabel(t("ledger.route"), routeRunId)}
+                    {rowLabel}
                   </div>
                   <div className="mt-2 text-sm text-ui-muted">
                     {renderDateText(
@@ -400,7 +404,7 @@ export async function PickupWavesPage({
                     {pickupAssignment ? (
                       <pre
                         data-evidence-mask="record-id"
-                        className="overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted"
+                        {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.pickupAssignment"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted", rowLabel)}
                       >
                         {JSON.stringify(pickupAssignment, null, 2)}
                       </pre>
