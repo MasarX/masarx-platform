@@ -11,7 +11,7 @@ BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(58);
+SELECT plan(68);
 
 CREATE FUNCTION pg_temp.act_as(p_user UUID, p_org UUID)
 RETURNS VOID
@@ -30,7 +30,7 @@ RETURNS UUID[]
 LANGUAGE sql
 AS $$
   SELECT COALESCE(array_agg((item->>'id')::uuid ORDER BY item->>'id'), ARRAY[]::UUID[])
-  FROM jsonb_array_elements(public.resolve_fieldops_hold_v1(p_role, '{}'::jsonb)) item;
+  FROM jsonb_array_elements(api.resolve_fieldops_hold_v1(p_role, '{}'::jsonb)) item;
 $$;
 
 CREATE FUNCTION pg_temp.lookup_ids(p_role TEXT, p_query TEXT)
@@ -38,7 +38,7 @@ RETURNS UUID[]
 LANGUAGE sql
 AS $$
   SELECT COALESCE(array_agg((item->>'id')::uuid ORDER BY item->>'id'), ARRAY[]::UUID[])
-  FROM jsonb_array_elements(public.resolve_fieldops_lookup_v1(p_role, '{}'::jsonb, p_query)->'records') item;
+  FROM jsonb_array_elements(api.resolve_fieldops_lookup_v1(p_role, '{}'::jsonb, p_query)->'records') item;
 $$;
 
 CREATE FUNCTION pg_temp.sortation_parcels(p_envelope JSONB)
@@ -113,6 +113,9 @@ DECLARE
   loader_split_role UUID;
   dispatcher_role UUID;
   supervisor_role UUID;
+  closeout RECORD;
+  closeout_shipment UUID;
+  closeout_stop UUID;
   v_keys TEXT[];
   v_sortation JSONB;
 BEGIN
@@ -204,10 +207,12 @@ BEGIN
 
   INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id) VALUES
     (org_a, loader_one, warehouse_role_a),
+    (org_a, loader_one, dispatcher_role),
     (org_a, loader_two, warehouse_role_a),
     (org_a, loader_none, warehouse_role_a),
     (org_b, loader_b, warehouse_role_b),
     (org_a, driver_one, driver_role),
+    (org_a, driver_one, dispatcher_role),
     (org_a, driver_two, driver_without_screen_role),
     (org_a, driver_two, dispatcher_role),
     (org_a, rider, rider_role),
@@ -221,9 +226,7 @@ BEGIN
     (warehouse_one, loader_split, 'dispatcher', now(), NULL),
     (warehouse_b, loader_b, 'warehouse_operator', now(), NULL);
   INSERT INTO public.mobile_v2_active_role (user_id, organization_id, role_key) VALUES
-    (driver_one, org_a, 'driver'),
     (driver_two, org_a, 'driver'),
-    (loader_one, org_a, 'loader'),
     (loader_two, org_a, 'loader'),
     (loader_none, org_a, 'loader'),
     (loader_b, org_b, 'loader'),
@@ -282,6 +285,35 @@ BEGIN
     (hold_b, org_b, ship_b, loader_b, 'crushed', 'open', 'Synthetic hold B');
 
   UPDATE public.shipment_holds SET created_at = now() - interval '3 days' WHERE id = hold_reassigned;
+  UPDATE public.route_stops SET metadata = '{"status":"held"}'
+  WHERE route_run_id = route_one AND shipment_id = ship_one;
+
+  -- Console closeout records each completed stop independently of its run.
+  -- Keep the other stop's open hold in the queue throughout.
+  FOR closeout IN SELECT * FROM (VALUES
+    (4, 'CONSOLEFULL', 'full'),
+    (5, 'CONSOLEPARTIAL', 'partial'),
+    (6, 'CONSOLEFAILED', NULL)
+  ) AS cases(sequence_order, suffix, completion_kind)
+  LOOP
+    closeout_shipment := gen_random_uuid();
+    INSERT INTO public.shipments (id, organization_id, client_id, tracking_number, service_type, status)
+    VALUES (closeout_shipment, org_a, client_a, v_prefix || closeout.suffix, 'delivery', 'out_for_delivery');
+    INSERT INTO public.route_stops (organization_id, route_run_id, client_id, shipment_id, stop_kind, sequence_order, metadata)
+    VALUES (org_a, route_one, client_a, closeout_shipment, 'delivery', closeout.sequence_order,
+      CASE WHEN closeout.completion_kind IS NULL THEN '{}'::jsonb
+        ELSE jsonb_build_object('delivery_completion',
+          jsonb_build_object('completion_kind', closeout.completion_kind, 'completed_at', now())) END)
+    RETURNING id INTO closeout_stop;
+    IF closeout.completion_kind IS NULL THEN
+      INSERT INTO public.shipment_actions (organization_id, client_id, shipment_id, action_type, action_category,
+        canonical_status, action_data, timestamp)
+      VALUES (org_a, client_a, closeout_shipment, 'exception', 'exception', 'delivery_failed',
+        jsonb_build_object('route_stop_id', closeout_stop, 'outcome_reason', 'access_restricted'), now());
+    END IF;
+    INSERT INTO public.shipment_holds (organization_id, parcel_id, reported_by_user_id, severity_id, status, note)
+    VALUES (org_a, closeout_shipment, loader_one, 'crushed', 'open', 'Synthetic closeout hold');
+  END LOOP;
 
   -- Inductions: one per routed shipment, and loader_none's own induction of
   -- the unrouted shipment.
@@ -297,10 +329,13 @@ BEGIN
 
   -- Hold queue.
   PERFORM pg_temp.act_as(loader_one, org_a);
+  RETURN NEXT is(api.auth_get_active_role_v1() - ARRAY['organization_id', 'switched_at'],
+    '{"active_role":null,"assigned_roles":["loader"]}'::jsonb,
+    'active role: a first-use loader with dispatcher has only loader in the mobile role list');
   RETURN NEXT is(pg_temp.hold_ids('loader'), ARRAY[hold_one],
-    'hold: loader sees only the hold on a route at their own warehouse');
+    'hold: first-use loader with dispatcher sees only the current hold at their warehouse');
   SELECT array_agg(k ORDER BY k) INTO v_keys
-  FROM jsonb_object_keys(public.resolve_fieldops_hold_v1('loader', '{}'::jsonb)->0) k;
+  FROM jsonb_object_keys(api.resolve_fieldops_hold_v1('loader', '{}'::jsonb)->0) k;
   RETURN NEXT is(v_keys, ARRAY['atMs', 'id', 'note', 'parcel', 'reason'],
     'hold: each row carries only the fields the Hold queue screen shows');
   PERFORM pg_temp.act_as(loader_two, org_a);
@@ -310,8 +345,11 @@ BEGIN
   RETURN NEXT is(pg_temp.hold_ids('loader'), ARRAY[]::UUID[],
     'hold: loader with no warehouse sees no holds');
   PERFORM pg_temp.act_as(driver_one, org_a);
+  RETURN NEXT is(api.auth_get_active_role_v1() - ARRAY['organization_id', 'switched_at'],
+    '{"active_role":null,"assigned_roles":["driver"]}'::jsonb,
+    'active role: a first-use driver with dispatcher has only driver in the mobile role list');
   RETURN NEXT is(pg_temp.hold_ids('driver'), ARRAY[hold_one],
-    'hold: driver with hold.read sees only the hold on their own route');
+    'hold: first-use driver with dispatcher sees only the current hold on their route');
   RETURN NEXT throws_ok('SELECT pg_temp.hold_ids(''loader'')', '42501', NULL,
     'hold: driver cannot claim the loader role');
   PERFORM pg_temp.act_as(driver_two, org_a);
@@ -351,9 +389,9 @@ BEGIN
 
   -- Sortation.
   PERFORM pg_temp.act_as(loader_one, org_a);
-  v_sortation := public.resolve_fieldops_sortation_v1('loader', '{}'::jsonb);
+  v_sortation := api.resolve_fieldops_sortation_v1('loader', '{}'::jsonb);
   RETURN NEXT is(pg_temp.sortation_parcels(v_sortation), ARRAY[v_prefix || 'A1'],
-    'sortation: loader sees only inductions on routes at their own warehouse');
+    'sortation: first-use loader with dispatcher sees only inductions at their warehouse');
   RETURN NEXT ok(v_sortation->'bays' @> '[{"id":"B1","count":1}]'::jsonb
       AND jsonb_array_length(v_sortation->'bays') = 1
       AND (v_sortation->>'inducted')::int = 1,
@@ -410,6 +448,17 @@ BEGIN
     'lookup: a canceled route does not authorize recipient lookup');
   RETURN NEXT is(pg_temp.lookup_ids('driver', v_prefix || 'CLOSEDSTOP'), ARRAY[]::UUID[],
     'lookup: a completed stop on an active route does not authorize recipient lookup');
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.route_runs SET status = 'in_progress', started_at = now() WHERE id = route_one;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT is(pg_temp.lookup_ids('driver', v_prefix || 'CONSOLEFULL'), ARRAY[]::UUID[],
+    'lookup: Console full completion closes a stop on an in-progress route');
+  RETURN NEXT is(pg_temp.lookup_ids('driver', v_prefix || 'CONSOLEPARTIAL'), ARRAY[]::UUID[],
+    'lookup: Console partial completion closes a stop on an in-progress route');
+  RETURN NEXT is(pg_temp.lookup_ids('driver', v_prefix || 'CONSOLEFAILED'), ARRAY[]::UUID[],
+    'lookup: the canonical failure action closes a stop on an in-progress route');
+  RETURN NEXT is(pg_temp.hold_ids('driver'), ARRAY[hold_one],
+    'hold: an in-progress route keeps its actionable hold and excludes all Console-closed stops');
   PERFORM pg_temp.act_as(rider, org_a);
   RETURN NEXT is(pg_temp.lookup_ids('rider', v_prefix), ARRAY[ship_reassigned],
     'lookup: the assigned rider sees only the current shipment');
@@ -458,6 +507,8 @@ BEGIN
     'sortation: tasks.read permits the caller induction, without borrowing another role warehouse membership');
 
   PERFORM pg_temp.act_as(driver_one, org_a);
+  RETURN NEXT throws_ok(format('SELECT pg_temp.lookup_ids(%L, %L)', 'driver', v_prefix), '42501', NULL,
+    'lookup: a first-use account with multiple mobile roles needs a saved selection');
   PERFORM api.auth_set_active_role_v1('loader');
   RETURN NEXT throws_ok(format('SELECT pg_temp.lookup_ids(%L, %L)', 'driver', v_prefix), '42501', NULL,
     'lookup: a held driver persona stops authorizing reads after switching to loader');
@@ -469,11 +520,25 @@ BEGIN
   RETURN NEXT is(pg_temp.lookup_ids('driver', v_prefix), ARRAY[ship_one],
     'lookup: switching back to driver restores the current assignment');
 
+  -- Mid-execution reassignment moves the existing stop to the target run.
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.route_stops SET route_run_id = route_rider, sequence_order = 2
+  WHERE route_run_id = route_one AND shipment_id = ship_one;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT is(pg_temp.lookup_ids('driver', v_prefix), ARRAY[]::UUID[],
+    'lookup: source driver loses access when the existing stop moves');
+  RETURN NEXT is(pg_temp.hold_ids('driver'), ARRAY[]::UUID[],
+    'hold: source driver loses the hold when the existing stop moves');
+  PERFORM pg_temp.act_as(rider, org_a);
+  RETURN NEXT is(pg_temp.lookup_ids('rider', v_prefix || 'A1'), ARRAY[ship_one],
+    'lookup: target rider sees the stop moved to their active route');
+
   EXECUTE 'SET LOCAL ROLE postgres';
   UPDATE public.rbac_user_role_assignments SET revoked_at = now()
   WHERE user_id = driver_one AND role_id = driver_role;
-  INSERT INTO public.route_run_assignments (organization_id, route_run_id, assignment_mode, assignment_status, driver_user_id)
-  VALUES (org_a, route_rider, 'internal_driver', 'refused', rider);
+  INSERT INTO public.route_run_assignments (organization_id, route_run_id, assignment_mode, assignment_status, driver_user_id,
+    responded_by_user_id, refusal_reason)
+  VALUES (org_a, route_rider, 'internal_driver', 'refused', rider, rider, 'Synthetic refusal');
   EXECUTE 'SET LOCAL ROLE authenticated';
   PERFORM pg_temp.act_as(rider, org_a);
   RETURN NEXT is(pg_temp.lookup_ids('rider', v_prefix), ARRAY[]::UUID[],

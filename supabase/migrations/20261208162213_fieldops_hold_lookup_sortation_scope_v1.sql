@@ -46,7 +46,9 @@ BEGIN
          CASE WHEN count(DISTINCT persona) = 1 THEN min(persona) END
   INTO v_held_role_ids, v_sole_role
   FROM held
-  WHERE persona IN ('driver', 'rider', 'loader', 'supervisor', 'dispatcher');
+  -- Use the personas offered by auth_get_active_role_v1. Console roles
+  -- such as dispatcher cannot be selected in the FieldOps role switcher.
+  WHERE persona IN ('driver', 'loader', 'rider', 'supervisor');
 
   IF v_held_role_ids IS NULL OR COALESCE(v_saved_role, v_sole_role) IS DISTINCT FROM p_role THEN
     RAISE EXCEPTION 'FieldOps screen read requires an authorized active role' USING ERRCODE = '42501';
@@ -144,7 +146,8 @@ SECURITY INVOKER
 SET search_path TO public, extensions, pg_temp
 AS $function$
   WITH latest AS (
-    SELECT rs.route_run_id, rs.metadata
+    SELECT rs.id, rs.route_run_id, rs.metadata,
+      NULLIF(lower(btrim(rs.metadata->>'status')), '') AS recorded_status
     FROM public.route_stops rs
     WHERE (rs.organization_id, rs.client_id, rs.shipment_id) = (p_org, p_client_id, p_shipment_id)
     ORDER BY rs.created_at DESC
@@ -159,8 +162,25 @@ AS $function$
     WHERE (SELECT count(*) FROM latest) = 1
       AND rr.status IN ('planned', 'in_progress') AND rr.ended_at IS NULL
       AND NULLIF(btrim(stop.metadata->>'shipment_action'), '') IS NULL
-      AND COALESCE(NULLIF(lower(btrim(stop.metadata->>'status')), ''), 'pending')
-        IN ('open', 'pending', 'assigned', 'in_progress', 'held')
+      AND COALESCE(stop.recorded_status, 'pending') IN ('open', 'pending', 'assigned', 'in_progress', 'held')
+      -- Mirror the Console closeout fallback in route_stop_state_readback_v1
+      -- without using its separate stop-detail access and capability checks.
+      AND (stop.recorded_status IS NOT NULL OR (
+        COALESCE(stop.metadata #>> '{delivery_completion,completion_kind}', '') NOT IN ('full', 'partial')
+        AND NOT COALESCE((
+          SELECT sa.action_data->>'outcome' = 'failed'
+            OR sa.delivery_attempt_outcome = 'failed'
+            OR (sa.delivery_attempt_outcome = 'not_delivered'
+              AND (sa.canonical_status = 'delivery_failed' OR sa.action_type = 'exception'))
+          FROM public.shipment_actions sa
+          WHERE (sa.organization_id, sa.client_id, sa.shipment_id) = (p_org, p_client_id, p_shipment_id)
+            AND sa.action_data->>'route_stop_id' = stop.id::text
+            AND (sa.delivery_attempt_outcome IS NOT NULL
+              OR sa.action_data->>'outcome' IN ('delivered', 'failed', 'partial'))
+          ORDER BY sa.timestamp DESC, sa.created_at DESC, sa.id DESC
+          LIMIT 1
+        ), FALSE)
+      ))
       AND CASE p_role
         WHEN 'loader' THEN rr.status = 'planned' AND rr.branch_id = ANY(p_branch_ids)
         WHEN 'driver' THEN rr.driver_user_id = auth.uid()
