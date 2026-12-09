@@ -9,7 +9,7 @@
 //     the toolbar where the "Snoozed" filter chip would falsely match).
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { ReviewQueueModule } from './review-queue';
@@ -771,7 +771,7 @@ describe('ReviewQueueModule', () => {
       await user.clear(amount);
       await user.type(amount, '4820');
       const reference = within(dialog).getByLabelText(/Receipt or bag reference/i);
-      await user.type(reference, 'cash-bag-4521');
+      fireEvent.change(reference, { target: { value: 'cash-bag-4521' } });
       await user.click(within(dialog).getByRole('button', { name: /Record handover/i }));
 
       await waitFor(() => {
@@ -907,9 +907,9 @@ describe('ReviewQueueModule', () => {
       await user.clear(amount);
       await user.type(amount, '222.10');
       const reference = within(dialog).getByLabelText(/Deposit slip reference/i);
-      await user.type(reference, 'DSL-5700');
+      fireEvent.change(reference, { target: { value: 'DSL-5700' } });
       const notes = within(dialog).getByLabelText(/Notes/i);
-      await user.type(notes, 'Posted by branch cashier');
+      fireEvent.change(notes, { target: { value: 'Posted by branch cashier' } });
       await user.click(within(dialog).getByRole('button', { name: /Record deposit slip/i }));
 
       await waitFor(() => {
@@ -979,7 +979,7 @@ describe('ReviewQueueModule', () => {
       const amount = within(dialog).getByLabelText(/Deposit amount/i);
       await user.clear(amount);
       await user.type(amount, '222.10');
-      await user.type(within(dialog).getByLabelText(/Deposit slip reference/i), 'DSL-WAKE-FAIL');
+      fireEvent.change(within(dialog).getByLabelText(/Deposit slip reference/i), { target: { value: 'DSL-WAKE-FAIL' } });
       await user.click(within(dialog).getByRole('button', { name: /Record deposit slip/i }));
 
       await waitFor(() => {

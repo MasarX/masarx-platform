@@ -319,7 +319,7 @@ describe('UsersModule', () => {
     const suspendBtn = within(actions).getByRole('button', { name: /Suspend/i });
     await user.click(suspendBtn);
     const confirm = await screen.findByTestId('users-suspend-confirm');
-    await user.type(within(confirm).getByLabelText(/^Reason$/i), 'Security review');
+    fireEvent.change(within(confirm).getByLabelText(/^Reason$/i), { target: { value: 'Security review' } });
     await user.click(within(confirm).getByRole('button', { name: /Confirm suspend/i }));
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const args = spy.mock.calls[0]?.[0];
@@ -362,7 +362,7 @@ describe('UsersModule', () => {
     const drawer = await screen.findByTestId('users-drawer');
     await user.click(within(drawer).getByRole('button', { name: /Suspend/i }));
     const confirm = await screen.findByTestId('users-suspend-confirm');
-    await user.type(within(confirm).getByLabelText(/^Reason$/i), 'Backend readback proof');
+    fireEvent.change(within(confirm).getByLabelText(/^Reason$/i), { target: { value: 'Backend readback proof' } });
     await user.click(within(confirm).getByRole('button', { name: /Confirm suspend/i }));
 
     await waitFor(() => expect(spy).toHaveBeenCalled());
@@ -569,7 +569,7 @@ describe('UsersModule', () => {
     const resetBtn = within(actions).getByRole('button', { name: /Force password reset/i });
     await user.click(resetBtn);
     const confirm = await screen.findByTestId('users-force-password-reset-confirm');
-    await user.type(within(confirm).getByLabelText(/Reason/i), 'Security review');
+    fireEvent.change(within(confirm).getByLabelText(/Reason/i), { target: { value: 'Security review' } });
     await user.click(within(confirm).getByRole('button', { name: /Confirm reset/i }));
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const args = spy.mock.calls[0]?.[0];
@@ -659,7 +659,7 @@ describe('UsersModule', () => {
     const deviceRow = await within(devicesContainer).findByTestId('user-devices-list-item-dev_layla_ops');
     await user.click(within(deviceRow).getByRole('button', { name: /Revoke device IOS-LAYLA-OPS-01/i }));
     const form = await within(deviceRow).findByTestId('user-devices-revoke-form-dev_layla_ops');
-    await user.type(within(form).getByLabelText(/Revocation reason/i), 'Security rotation');
+    fireEvent.change(within(form).getByLabelText(/Revocation reason/i), { target: { value: 'Security rotation' } });
     await user.click(within(form).getByRole('button', { name: /Confirm revoke/i }));
 
     await waitFor(() => expect(revokeSpy).toHaveBeenCalledWith('dev_layla_ops', 'Security rotation'));
@@ -759,7 +759,7 @@ describe('UsersModule', () => {
     const sessionRow = await within(sessionsContainer).findByTestId(`sessions-list-item-${sessionId}`);
     await user.click(within(sessionRow).getByLabelText(`Revoke session ${sessionId}`));
     const sessionRevokeForm = await within(sessionRow).findByTestId(`sessions-list-revoke-form-${sessionId}`);
-    await user.type(within(sessionRevokeForm).getByLabelText(/Revocation reason/i), 'Operator security rotation');
+    fireEvent.change(within(sessionRevokeForm).getByLabelText(/Revocation reason/i), { target: { value: 'Operator security rotation' } });
     await user.click(within(sessionRevokeForm).getByRole('button', { name: /Confirm revoke/i }));
 
     await waitFor(() =>
@@ -862,7 +862,7 @@ describe('UsersModule', () => {
     expect(confirm).toBeDisabled();
     expect(revokeSpy).not.toHaveBeenCalled();
 
-    await user.type(within(sessionRevokeForm).getByLabelText(/Revocation reason/i), 'Security review');
+    fireEvent.change(within(sessionRevokeForm).getByLabelText(/Revocation reason/i), { target: { value: 'Security review' } });
     expect(confirm).toBeEnabled();
   });
 

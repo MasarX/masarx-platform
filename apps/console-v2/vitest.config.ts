@@ -27,6 +27,7 @@ const repoRoot = toVitePath(path.resolve(appRoot, '../..'));
 const realRepoRoot = toVitePath(fs.realpathSync.native(repoRoot));
 const appTestCache = toVitePath(path.resolve(appRoot, '.vitest'));
 const appTestSetup = toVitePath(path.resolve(appRoot, './src/test/setup.ts'));
+const catalogSetup = toVitePath(path.resolve(appRoot, './src/test/catalogs.global-setup.ts'));
 
 export default defineConfig({
   root: appRoot,
@@ -62,6 +63,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    globalSetup: [catalogSetup],
     setupFiles: [appTestSetup],
     include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs'],
     coverage: {

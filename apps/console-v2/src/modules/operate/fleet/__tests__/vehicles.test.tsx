@@ -14,7 +14,7 @@
 //        scheduled_kind }` payload
 
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { VehiclesModule } from '../vehicles';
@@ -338,7 +338,7 @@ describe('VehiclesModule (CLAIM-FLEET-VEHICLES)', () => {
     expect(modal).not.toBeNull();
     const plate = modal!.querySelector('input[type="text"]') as HTMLInputElement | null;
     expect(plate).not.toBeNull();
-    await user.type(plate!, 'MX-UNIT-900');
+    fireEvent.change(plate!, { target: { value: 'MX-UNIT-900' } });
     await user.click(within(modal!).getByRole('button', { name: /Create vehicle/i }));
 
     await waitFor(() => {
@@ -535,7 +535,7 @@ describe('VehiclesModule (CLAIM-FLEET-VEHICLES)', () => {
     await user.click(screen.getByRole('button', { name: /New vehicle/i }));
     const modal = document.querySelector('.modal') as HTMLElement | null;
     if (!modal) throw new Error('New vehicle modal missing');
-    await user.type(within(modal).getAllByRole('textbox')[0]!, 'MX-READBACK-901');
+    fireEvent.change(within(modal).getAllByRole('textbox')[0]!, { target: { value: 'MX-READBACK-901' } });
     await user.click(within(modal).getByRole('button', { name: /Create vehicle/i }));
 
     await waitFor(() => {
@@ -622,7 +622,7 @@ describe('VehiclesModule (CLAIM-FLEET-VEHICLES)', () => {
     await user.click(await screen.findByRole('option', { name: /^Mark out-of-service/ }));
     const modal = document.querySelector('.modal') as HTMLElement | null;
     expect(modal).not.toBeNull();
-    await user.type(within(modal!).getByLabelText(/Out-of-service reason/i), 'Live maintenance hold');
+    fireEvent.change(within(modal!).getByLabelText(/Out-of-service reason/i), { target: { value: 'Live maintenance hold' } });
     await user.click(within(modal!).getByRole('button', { name: /^Mark out-of-service$/i }));
 
     await waitFor(() => {
@@ -799,8 +799,8 @@ describe('VehiclesModule (CLAIM-FLEET-VEHICLES)', () => {
     const modal = document.querySelector('.modal') as HTMLElement | null;
     if (!modal) throw new Error('Attach document modal missing');
     const textboxes = within(modal).getAllByRole('textbox');
-    await user.type(textboxes[0]!, 'Fleet Authority');
-    await user.type(textboxes[1]!, '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830');
+    fireEvent.change(textboxes[0]!, { target: { value: 'Fleet Authority' } });
+    fireEvent.change(textboxes[1]!, { target: { value: '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830' } });
     await user.click(within(modal).getByRole('button', { name: /Attach document/i }));
 
     await waitFor(() => {
@@ -920,8 +920,8 @@ describe('VehiclesModule (CLAIM-FLEET-VEHICLES)', () => {
     const modal = document.querySelector('.modal') as HTMLElement | null;
     if (!modal) throw new Error('Attach document modal missing');
     const textboxes = within(modal).getAllByRole('textbox');
-    await user.type(textboxes[0]!, 'Fleet Authority');
-    await user.type(textboxes[1]!, '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830');
+    fireEvent.change(textboxes[0]!, { target: { value: 'Fleet Authority' } });
+    fireEvent.change(textboxes[1]!, { target: { value: '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830' } });
     await user.click(within(modal).getByRole('button', { name: /Attach document/i }));
 
     await waitFor(() => {

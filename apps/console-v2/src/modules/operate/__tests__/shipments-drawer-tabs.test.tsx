@@ -14,7 +14,7 @@
 // without needing MSW for purely client-side flows.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { clearToasts, getToasts } from '@/components/toastStore';
@@ -1133,6 +1133,7 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
       return defaultShipmentDrawerList(resource, opts);
     });
 
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
       await openFirstShipmentDrawer(user);
@@ -1147,6 +1148,9 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
       expect(within(drawer).getByText('Latest job: Pending')).toBeTruthy();
 
       jobCompleted = true;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4_000);
+      });
 
       await waitFor(() => {
         expect(within(drawer).getByText('Active label v3')).toBeTruthy();
@@ -1156,6 +1160,7 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
         expect(within(drawer).getByText('Superseded')).toBeTruthy();
       }, { timeout: 7000 });
     } finally {
+      vi.useRealTimers();
       LIST_SPY.mockImplementation(REAL_LIST);
     }
   });
@@ -2514,7 +2519,7 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
     expect(window.location.pathname).not.toBe('/operate/amend-cancel');
     const carrierRef = within(form).getByLabelText(/Carrier reference/i);
     await user.clear(carrierRef);
-    await user.type(carrierRef, 'CARR-LOCAL-1');
+    fireEvent.change(carrierRef, { target: { value: 'CARR-LOCAL-1' } });
     await user.click(within(form).getByRole('button', { name: /Apply amend/i }));
 
     await waitFor(() => {
