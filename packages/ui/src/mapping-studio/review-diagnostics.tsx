@@ -4,6 +4,7 @@ import * as React from "react";
 import type { MappingStudioReview } from "@masarx/api";
 import { Badge } from "../badge";
 import { createUiTranslator } from "../i18n";
+import { scrollRegionProps } from "../scroll-region";
 import { stringifyPretty, summarizeReview } from "./utils";
 
 type ReviewDiagnosticsProps = {
@@ -98,7 +99,7 @@ export function ReviewDiagnostics({
       <section className="grid gap-4 lg:grid-cols-2">
         <div className="space-y-2 rounded-2xl border border-ui-border/60 bg-ui-surface/70 p-4">
           <div className="text-sm font-semibold text-ui-ink">{t("savedTitle")}</div>
-          <pre className="max-h-80 overflow-auto rounded-xl border border-ui-border/40 bg-ui-paper/70 p-3 text-xs text-ui-ink">
+          <pre {...scrollRegionProps(t("savedTitle"), "max-h-80 overflow-auto rounded-xl border border-ui-border/40 bg-ui-paper/70 p-3 text-xs text-ui-ink")}>
             {stringifyPretty(runtimeMapping, "{}")}
           </pre>
         </div>
@@ -116,7 +117,7 @@ export function ReviewDiagnostics({
           {requestConfig ? (
             <details className="rounded-xl border border-ui-border/40 bg-ui-paper/70 p-3">
               <summary className="cursor-pointer text-xs font-medium text-ui-ink">{t("requestConfigPreview")}</summary>
-              <pre className="mt-2 max-h-64 overflow-auto text-xs text-ui-ink">{stringifyPretty(requestConfig, "{}")}</pre>
+              <pre {...scrollRegionProps(t("requestConfigPreview"), "mt-2 max-h-64 overflow-auto text-xs text-ui-ink")}>{stringifyPretty(requestConfig, "{}")}</pre>
             </details>
           ) : null}
         </div>

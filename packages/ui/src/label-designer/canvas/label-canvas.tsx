@@ -18,6 +18,7 @@ import { bringForward, sendBackward, bringToFront, sendToBack } from "./canvas-u
 import { useAlignmentGuides } from "./use-alignment-guides";
 import { CanvasContextMenu } from "./canvas-context-menu";
 import { fitBlockToPage, prepareAddedBlock } from "./block-geometry";
+import { scrollRegionProps } from "../../scroll-region";
 
 const t = createUiTranslator("ui.labelDesigner.canvas");
 
@@ -734,7 +735,7 @@ export function LabelCanvas({
       {/* Canvas with rulers */}
       <div
         ref={viewportRef}
-        className="relative overflow-auto rounded-lg border border-ui-border/50 bg-white"
+        {...scrollRegionProps(t("viewportLabel"), "relative overflow-auto rounded-lg border border-ui-border/50 bg-white")}
         data-testid={`${prefix}-viewport`}
         style={{ cursor: isPanning || spaceDownRef.current ? "grab" : undefined }}
         onDragOver={handleDragOver}

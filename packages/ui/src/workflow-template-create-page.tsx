@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createUiServerClient } from "@masarx/api/server";
+import { requireCapabilityRead, settleCapabilityRead } from "./capabilities";
 import type { UiReadRegistry } from "@masarx/api";
 import { createUiTranslator } from "./i18n";
 import { PageHeader } from "./page-header";
@@ -56,12 +57,9 @@ export async function WorkflowTemplateCreatePage({
   {
     const [meResult, registryResult] = await Promise.allSettled([ui.me(), ui.readRegistry()]);
 
-    if (meResult.status === "fulfilled") {
-      const me = meResult.value;
-      userCapabilities = Array.isArray(me?.capabilities) ? me.capabilities : null;
-    } else {
-      userCapabilities = null;
-    }
+    // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+    const { me } = requireCapabilityRead(settleCapabilityRead(meResult));
+    userCapabilities = Array.isArray(me?.capabilities) ? me.capabilities : null;
 
     if (registryResult.status === "fulfilled") {
       registry = registryResult.value as UiReadRegistry;
