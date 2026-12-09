@@ -22,6 +22,7 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 | Boundary | Allowed and denied on the server | Repository evidence |
 | --- | --- | --- |
 | Manual review | An authenticated tenant sees its own `manual_review_tasks`. The scope test also checks client, sender and platform fixture rows. Resolving a task requires `manual_review.resolve`. The RPC rejects the tested client and allows the tested operations user. | [Tenant isolation][manual-rls], [scope matrix pgTAP][scope-matrix] and [resolve capability][manual-resolve] |
+| Customer change requests | A signed-in `sender_user` with `customer_shipment_changes.request` can open an amend request and read request status only for shipments of its own sender. Another sender in the same tenant and another tenant get the same not-found answer. Client, tenant and platform callers, and `anon`, are denied. The request is a customer change review case that a tenant operator with `manual_review.resolve` decides; the sender cannot decide it, and submitting never writes the shipment. The sender read omits the recipient's input and review reason on recipient requests. | [Sender change request pgTAP][sender-change-request] |
 | Workflows | Authenticated users see workflow runs for their organization. The RLS test denies the second organization's runs. Separate capability checks cover workflow writes. | [Operational RLS integration][ops-rls] and [capability policies][capabilities] |
 | Webhooks | Authenticated reads of inbox entries and sources follow organization scope. The inbox directory denies `anon` SELECT. Receiver intake authorizes the signed request before processing it. | [Operational RLS integration][ops-rls], [sensitive configuration reads][sensitive-rls], [inbox directory grants][inbox-view] and [receiver entry point][receiver-auth] |
 | Labels | Authenticated row visibility follows the shipment's organization. The bundle test denies unrelated sender data. `authenticated` lacks EXECUTE on the renderer invocation helper and `service_role` has it. The renderer's dedicated role has the tested job operations. | [Operational RLS integration][ops-rls], [sender bundle scope][label-sender] and [renderer role grants][renderer-scope] |
@@ -86,6 +87,7 @@ Candidate and publication screening cover the bytes submitted to those checks. A
 [renderer-scope]: ../../supabase/tests/pgtap/0zz_label_renderer_scope.sql
 [renderer-storage]: ../../tests/unit/edge/label-renderer-storage-scope.test.js
 [scope-matrix]: ../../supabase/tests/pgtap/0zb_rls_access_scope_matrix.sql
+[sender-change-request]: ../../supabase/tests/pgtap/0zz_shipment_change_request_sender_v1.sql
 [sensitive-rls]: ../../tests/integration/rls-sensitive-configs.test.js
 [shipment-acl]: ../../supabase/tests/pgtap/rls_shipments.sql
 [shipment-rls]: ../../tests/integration/rls-policies.test.js
