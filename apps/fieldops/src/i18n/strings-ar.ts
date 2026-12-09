@@ -498,6 +498,22 @@ export const AR_STRINGS: FieldOpsStrings = {
     activeRole: "الدور النشط",
     closeMenu: "إغلاق القائمة",
     lastSync: "آخر مزامنة: {time}",
+    connectionHealthy: "الاتصال سليم",
+    queueUntilOnline: "ستُحفظ الإجراءات في قائمة الانتظار حتى يعود الاتصال",
+    connectionDegraded: "الاتصال ضعيف",
+    retryQueuedZero: "{count} إجراءات بانتظار إعادة المحاولة",
+    retryQueuedOne: "إجراء واحد بانتظار إعادة المحاولة",
+    retryQueuedTwo: "إجراءان بانتظار إعادة المحاولة",
+    retryQueuedFew: "{count} إجراءات بانتظار إعادة المحاولة",
+    retryQueuedMany: "{count} إجراءً بانتظار إعادة المحاولة",
+    retryQueuedOther: "{count} إجراء بانتظار إعادة المحاولة",
+    connectivityReasons: {
+      network_unavailable: "الشبكة غير متاحة",
+      sync_errors: "أخطاء مزامنة حديثة",
+      queue_pressure: "ضغط على قائمة الانتظار",
+      stale_sync: "المزامنة قديمة",
+      missing_sync_baseline: "لا توجد مزامنة سابقة",
+    },
     screenTitles: {
       pod: "إثبات التسليم · {code}",
       loaderScan: "المحمّل · المسح",
@@ -702,6 +718,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     departureConfirmed: "تم تأكيد المغادرة",
     departureUnavailable: "تغيّر حساب أو نطاق طلب المغادرة. أعد فتح المسار قبل تقديم الطلب.",
     title: "المسار",
+    stopEta: "الوصول المتوقع · {duration}",
     subtitle: (stops: number) =>
       selectFieldOpsPluralText("ar", stops, {
         zero: "{n} محطات",
