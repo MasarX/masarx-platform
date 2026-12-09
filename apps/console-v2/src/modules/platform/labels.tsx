@@ -819,7 +819,7 @@ function ReprintComposer({
   onQueued?: (result: { label_job_id?: string | null }, target: ReprintTarget) => void;
 }) {
   const fieldId = useId();
-  const { t, fmtNumber } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
   const reprint = useReprintLabel();
   const reasonOptions = useMemo(() => labelReprintReasonOptions(), []);
   const [reason, setReason] = useState<string>(() => reasonOptions.find((option) => option.isDefault)?.value ?? reasonOptions[0]?.value ?? '');
@@ -845,7 +845,7 @@ function ReprintComposer({
       const firstQueuedJobId = (results[0] as { label_job_id?: string | null } | undefined)?.label_job_id ?? null;
       void firstQueuedJobId;
       pushToast(
-        fill(t(jobIds.length === 1 ? 'platformLabels.reprintComposer.reprintQueuedForOne' : 'platformLabels.reprintComposer.reprintQueuedForOther'), { length: fmtNumber(jobIds.length) }),
+        tCount('platformLabels.reprintComposer.reprintQueuedFor', jobIds.length),
         'good'
       );
       onClose();
@@ -870,7 +870,7 @@ function ReprintComposer({
       {skippedCount > 0 ? (
         <StateView
           kind="empty"
-          title={fill(t(skippedCount === 1 ? 'platformLabels.reprintComposer.printQueueRowSkippedOne' : 'platformLabels.reprintComposer.printQueueRowSkippedOther'), { skippedCount: fmtNumber(skippedCount) })}
+          title={tCount('platformLabels.reprintComposer.printQueueRowSkipped', skippedCount)}
           hint={t('platformLabels.reprintComposer.onlyShipmentLabelsOr')}
         />
       ) : null}
@@ -934,7 +934,7 @@ function LabelDesignDraftsPanel({
   canWrite: boolean;
   onEditDraft: (draft: LabelDesignDraft) => void;
 }) {
-  const { t, locale, fmtDateTime, fmtNumber } = useI18n();
+  const { t, tCount, locale, fmtDateTime, fmtNumber } = useI18n();
   const draftsQuery = useLabelDesignDrafts(scopeType, scopeId);
   const archiveDraft = useArchiveLabelDesignDraft();
   const [archiveError, setArchiveError] = useState<string | null>(null);
@@ -987,7 +987,7 @@ function LabelDesignDraftsPanel({
       <div className="dt-toolbar">
         <span className="eyebrow">{t('platformLabels.labelDesignDraftsPanel.recentDesigns')}</span>
         <span className="dt-tb-spacer" />
-        <span className="dt-tb-count mono">{fill(t(drafts.length === 1 ? 'platformLabels.labelDesignDraftsPanel.draftOne' : 'platformLabels.labelDesignDraftsPanel.draftOther'), { length: fmtNumber(drafts.length) })}</span>
+        <span className="dt-tb-count mono">{tCount('platformLabels.labelDesignDraftsPanel.draftCount', drafts.length)}</span>
       </div>
       {archiveError ? (
         <StateView kind="error" title={t('platformLabels.labelDesignDraftsPanel.draftArchiveFailed')} hint={archiveError} />
@@ -1797,7 +1797,7 @@ export function LabelsModule() {
   const openReprint = (selectedJobs: LabelJob[]) => {
     const { targets, skipped } = resolveLabelReprintTargets(selectedJobs, labels);
     modal.open({
-      title: selectedJobs.length === 1 ? t('platformLabels.labelsModule.reprintLabel') : fill(t('platformLabels.labelsModule.reprintLabels'), { length: fmtNumber(selectedJobs.length) }),
+      title: selectedJobs.length === 1 ? t('platformLabels.labelsModule.reprintLabel') : tCount('platformLabels.labelsModule.reprintLabels', selectedJobs.length),
       body: <ReprintComposer targets={targets} skippedCount={skipped.length} onClose={() => modal.close()} />,
     });
   };
@@ -2056,7 +2056,7 @@ export function LabelsModule() {
           <span className="eyebrow">{t('platformLabels.labelsModule.visualLabelDesigner')}</span>
           <Chip label={activeTenantId ? t('platformLabels.labelsModule.tenantScoped') : t('platformLabels.labelsModule.scopeRequired')} size="xs" kind={activeTenantId ? 'good' : 'warn'} />
           <Chip label={designScopeLabel} size="xs" kind={designScopeReady ? 'good' : 'warn'} />
-          <Chip label={labelTypesQuery.isLoading ? t('platformLabels.labelsModule.loadingLabelTypes') : fill(t('platformLabels.labelsModule.labelTypes'), { length: fmtNumber(labelTypes.length) })} size="xs" />
+          <Chip label={labelTypesQuery.isLoading ? t('platformLabels.labelsModule.loadingLabelTypes') : tCount('platformLabels.labelsModule.labelTypes', labelTypes.length)} size="xs" />
           <span className="dt-tb-spacer" />
           {designerComposer ? (
             <Chip label={t('platformLabels.labelsModule.designerOpen')} size="xs" kind="good" />

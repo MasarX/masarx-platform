@@ -657,10 +657,6 @@ const messages: CatalogShape<typeof English> = {
     notSet: 'غير محدد',
     enabled: 'مفعّل',
     disabled: 'معطّل',
-    itemOne: 'عنصر واحد ({n})',
-    itemOther: '{n} عناصر',
-    settingOne: 'إعداد واحد ({n})',
-    settingOther: '{n} إعدادات',
   },
 };
 

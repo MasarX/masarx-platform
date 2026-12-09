@@ -3,9 +3,6 @@ const messages = {
   marketplace: {
     detail: {
       notProvided: 'Not provided',
-      itemOne: '{n} item',
-      itemOther: '{n} items',
-      details: '{n} details',
     },
     chip: {
       missing: '{category}/{value} (missing)',
@@ -598,8 +595,6 @@ const messages = {
       explicitOnly: 'Explicit only',
     },
     valueBlock: {
-      items: '{label}: {n} items',
-      settings: '{label}: {n} settings',
       enabled: 'Enabled',
       off: 'Off',
       saved: '{n} saved policy settings',

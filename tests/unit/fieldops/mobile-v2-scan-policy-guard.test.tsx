@@ -210,7 +210,7 @@ const copy = [
     scan: { stop: "مسح الطرد", pickup: "مسح باركود الطرد" },
     manual: "إضافة يدويًا",
     pickupNotAllowed: "المسح غير مسموح به لهذا الاستلام.",
-    continueScanning: "متابعة المسح · ٧ متبقٍ",
+    continueScanning: "متابعة المسح · ٧ متبقية",
   },
 ] as const;
 

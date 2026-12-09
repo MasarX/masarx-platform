@@ -13,10 +13,15 @@ import {
   ShipmentCurrentValues,
 } from "./shipment-amend-cancel-form";
 import { Button } from "./button";
-import { createUiTranslator, formatUiList } from "./i18n";
+import { createUiTranslator } from "./i18n";
 import { buildLookupFriendlyLabel } from "./lookup-friendly-label";
 import { formatUiError } from "./utils";
-import { getShipmentModifyAllowedFields } from "./shipment-amend-cancel-policy";
+import {
+  formatShipmentModifyFields,
+  getShipmentModifyAllowedFields,
+  isShipmentOperation,
+  shipmentOperationBlockedMessage,
+} from "./shipment-amend-cancel-policy";
 import { resolveSafeHref } from "./url-guard";
 import { normalizeShipmentAddressCapture, assertShipmentAddressCapture } from "./shipment-address-capture";
 
@@ -148,15 +153,24 @@ function createShipmentAmendCancelClient() {
   return createServerClient({ allowCookieSet: false }).schema("api");
 }
 
+/** The server's amend and cancel options for one shipment. The RPC decides access; an error grants nothing. */
+export function readShipmentAmendCancelOptions(
+  shipmentId: string,
+  client: ReturnType<typeof createShipmentAmendCancelClient> = createShipmentAmendCancelClient(),
+) {
+  return client.rpc("shipment_amend_cancel_options_v1", {
+    p_shipment_id: shipmentId,
+  });
+}
+
 type Translator = ReturnType<typeof createUiTranslator>;
 
-const COMPLETED_OPERATIONS = new Set(["modify", "reschedule", "address", "cancel", "return"]);
 
 function messageForOperation(operation: string, payload: Record<string, unknown> | null, t: Translator) {
   const workflowStatus = stringValue(payload?.workflow_status);
   if (payload?.already_processed === true && workflowStatus === "completed") return t("changeAlreadyProcessed");
   const workflowRunId = stringValue(payload?.workflow_run_id);
-  if (workflowStatus === "completed" && COMPLETED_OPERATIONS.has(operation)) {
+  if (workflowStatus === "completed" && isShipmentOperation(operation)) {
     return t(`operationCompleted.${operation}`);
   }
   if (workflowRunId) {
@@ -196,18 +210,17 @@ export async function ShipmentAmendCancelPage({
     let requestStarted = false;
     try {
       const client = createShipmentAmendCancelClient();
-      const { data: optionsData, error: optionsError } = await client.rpc("shipment_amend_cancel_options_v1", {
-        p_shipment_id: actionShipmentId,
-      });
+      const { data: optionsData, error: optionsError } = await readShipmentAmendCancelOptions(actionShipmentId, client);
       if (optionsError) return { status: "error", message: formatUiError(optionsError, t("policyUnavailable")) };
       const actionOptions = normalizeOptions(recordValue(optionsData));
       const operationState = actionOptions.operations?.[operation as keyof NonNullable<ShipmentAmendCancelOptions["operations"]>];
       if (operationState?.allowed !== true) {
         return {
           status: "error",
-          message: t("blockedDetail", {
-            detail: operationState?.reason ?? t("notReturnedAsAllowed", { operation }),
-          }),
+          message: isShipmentOperation(operation)
+            ? (shipmentOperationBlockedMessage(operation, operationState ?? null, actionOptions, t)
+              ?? t("chooseValidOperation"))
+            : t("chooseValidOperation"),
         };
       }
       const input: Record<string, unknown> = {
@@ -224,7 +237,7 @@ export async function ShipmentAmendCancelPage({
         const allowedFields = getShipmentModifyAllowedFields(actionOptions);
         const forbidden = Object.keys(changes).filter((field) => !allowedFields.has(field));
         if (forbidden.length) {
-          return { status: "error", message: t("modifyFieldsNotAllowed", { fields: formatUiList(forbidden) }) };
+          return { status: "error", message: t("modifyFieldsNotAllowed", { fields: formatShipmentModifyFields(forbidden, t) }) };
         }
         input.changes = changes;
       } else if (operation === "reschedule") {
@@ -334,10 +347,7 @@ export async function ShipmentAmendCancelPage({
     );
   }
 
-  const client = createShipmentAmendCancelClient();
-  const { data, error } = await client.rpc("shipment_amend_cancel_options_v1", {
-    p_shipment_id: shipmentId,
-  });
+  const { data, error } = await readShipmentAmendCancelOptions(shipmentId);
 
   if (error) {
     return (
