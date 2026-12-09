@@ -7,6 +7,7 @@ import type {
   UiShipmentTimelineEvent,
 } from "@masarx/api";
 import { createUiServerClient } from "@masarx/api/server";
+import { readCapabilities, requireCapabilityRead, settleCapabilityRead } from "./capabilities";
 import { getPublicConfig, resolveUiMessages } from "@masarx/config";
 import { Badge } from "./badge";
 import { ContextNotice } from "./context-notice";
@@ -512,7 +513,8 @@ export async function ShipmentResourcePage({
   const ui = createUiServerClient();
   let timelineSelected = false;
   if (operatorHandoffDestination) {
-    const me = await ui.me().catch(() => null);
+    // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+    const me = requireCapabilityRead(await readCapabilities(ui)).me;
     const t = createUiTranslator("ui.tracking.operatorHandoff");
     const unavailable = () => (
       <div data-testid={`${testIdPrefix}-blocked`}>
@@ -558,7 +560,8 @@ export async function ShipmentResourcePage({
     detailOpen && detailId ? ui.getShipmentTimeline(detailId) : Promise.resolve(null),
     detailOpen && detailId ? ui.getShipmentPodAssets(detailId) : Promise.resolve([]),
   ]);
-  const me = meResult.status === "fulfilled" ? meResult.value : null;
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  const { me } = requireCapabilityRead(settleCapabilityRead(meResult));
   const handoffT = createUiTranslator("ui.tracking.operatorHandoff");
   const tSearch = createUiTranslator("ui.shipmentResource.search");
   const t = createUiTranslator("ui.shipmentPresentation");

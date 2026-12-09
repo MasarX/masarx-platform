@@ -30,6 +30,7 @@ import {
   resolveReplayIssueSteps,
   type WorkflowRunStepReplayConfig,
 } from "./workflow-run-replay";
+import { scrollRegionProps } from "./scroll-region";
 
 type WorkflowRunLogsEmptyLabels = {
   title: string;
@@ -270,16 +271,18 @@ function StepSummaryLine({ step, labels }: { step: WorkflowRunLogStep; labels: W
 function StepJsonBlock({
   title,
   value,
+  row,
 }: {
   title: string;
   value: unknown;
+  row: string;
 }) {
   const formatted = React.useMemo(() => formatJsonForUi(value), [value]);
   if (!formatted) return null;
   return (
     <div className="space-y-2">
       <div className="text-xs font-medium text-ui-muted">{title}</div>
-      <pre className="max-h-72 overflow-auto whitespace-pre rounded-xl border border-ui-border bg-ui-paper/60 p-3 font-mono text-xs leading-5 text-ui-ink">
+      <pre {...scrollRegionProps(title, "max-h-72 overflow-auto whitespace-pre rounded-xl border border-ui-border bg-ui-paper/60 p-3 font-mono text-xs leading-5 text-ui-ink", row)}>
         {formatted}
       </pre>
     </div>
@@ -534,6 +537,12 @@ function AdvancedLogView({
                 ? buildReplayPayload(stepReplay.payload, step, stepReplay.workflowRunId)
                 : null;
 
+            // The step's visible heading: its operation label and, when shown, its #sequence badge.
+            const stepRowLabel =
+              typeof step.sequenceOrder === "number"
+                ? `${step.operationLabel} #${step.sequenceOrder}`
+                : step.operationLabel;
+
             return (
               <details
                 key={step.id}
@@ -649,8 +658,8 @@ function AdvancedLogView({
                 ) : null}
 
                 <div className={cn("grid gap-4", step.operationResult && step.metadata ? "lg:grid-cols-2" : "")}>
-                  <StepJsonBlock title={labels.step.resultLabel} value={step.operationResult} />
-                  <StepJsonBlock title={labels.step.metadataLabel} value={step.metadata} />
+                  <StepJsonBlock title={labels.step.resultLabel} value={step.operationResult} row={stepRowLabel} />
+                  <StepJsonBlock title={labels.step.metadataLabel} value={step.metadata} row={stepRowLabel} />
                 </div>
                 {canReplayFromStep && stepReplayPayload && stepReplay ? (
                   <div className="flex flex-wrap items-center justify-end gap-2 border-t border-ui-border pt-3">
