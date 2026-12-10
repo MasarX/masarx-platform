@@ -274,7 +274,7 @@ import {
 } from "./src/mobile-theme";
 import { ThemeProvider, useTheme, type ThemeContextValue } from "./src/mobile-theme-context";
 import { FieldOpsDrawerCloseButton } from "./src/mobile-drawer-close-button";
-import { EN_STRINGS, formatFieldOpsList, formatFieldOpsTemplate, getFieldOpsStrings, selectFieldOpsPluralForm, type FieldOpsStrings } from "./src/i18n";
+import { EN_STRINGS, formatFieldOpsList, formatFieldOpsTemplate, getFieldOpsStrings, resolveFieldOpsActiveRoleLabel, selectFieldOpsPluralForm, type FieldOpsStrings } from "./src/i18n";
 import { formatMobileV2Number, formatMobileV2ParcelCount, isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
 import { mobileActionAccessibility, mobileSyncAccessibility } from "./src/mobile-action-accessibility";
 import { buildSignaturePdf } from "./src/mobile-signature-pdf";
@@ -5369,13 +5369,14 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     enabled: liveSourceSelection.state === "ready" && Boolean(liveRegistryQuery.data) && !liveRegistryQuery.isError,
     staleTime: 15_000,
   });
-  const userRoleLabel = effectiveActiveRole?.label ??
-    resolveMobileRoleLabel(me?.user?.user_type ?? null);
+  const userRoleLabel = effectiveActiveRole
+    ? resolveFieldOpsActiveRoleLabel(effectiveActiveRole, selectedLocaleMode)
+    : resolveMobileRoleLabel(me?.user?.user_type ?? null, selectedLocaleMode);
   const userRoleCode = React.useMemo(() => resolveMobileRoleCode(userRoleLabel), [userRoleLabel]);
-  const shellHeaderLines = resolveMobileShellHeaderLines(publicConfig.appName, me?.user?.user_type ?? null);
+  const shellHeaderLines = resolveMobileShellHeaderLines(publicConfig.appName, me?.user?.user_type ?? null, selectedLocaleMode);
   const shellHeaderTitle = React.useMemo(
-    () => resolveMobileShellHeaderTitle(publicConfig.appName, me?.user?.user_type ?? null),
-    [me?.user?.user_type, publicConfig.appName]
+    () => resolveMobileShellHeaderTitle(publicConfig.appName, me?.user?.user_type ?? null, selectedLocaleMode),
+    [me?.user?.user_type, publicConfig.appName, selectedLocaleMode]
   );
   const headerSafeAreaStyle = React.useMemo(
     () => ({ paddingTop: resolveHeaderTopPadding(safeAreaInsets.top) }),
@@ -5413,12 +5414,12 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       <ScrollView contentContainerStyle={styles.drawerContent}>
         {activeRoleQuery.isError ? (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Work mode</Text>
-            <Text style={styles.navItemBadge}>Unavailable</Text>
+            <Text style={styles.sectionTitle}>{strings.shell.activeRole}</Text>
+            <Text style={styles.navItemBadge}>{strings.shell.unavailable}</Text>
           </View>
         ) : activeRoleSnapshot && activeRoleSnapshot.eligibleRoles.length > 0 ? (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Work mode</Text>
+            <Text style={styles.sectionTitle}>{strings.shell.activeRole}</Text>
             {activeRoleSnapshot.eligibleRoles.map((role) => {
               const selected = effectiveActiveRole?.roleId === role.roleId;
               return (
@@ -5436,8 +5437,8 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                     setActiveRoleMutation.isPending && styles.navItemDisabled,
                   ]}
                 >
-                  <Text style={styles.navItemLabel}>{role.label}</Text>
-                  {selected ? <Text style={styles.navItemBadge}>Selected</Text> : null}
+                  <Text style={styles.navItemLabel}>{resolveFieldOpsActiveRoleLabel(role, selectedLocaleMode)}</Text>
+                  {selected ? <Text style={styles.navItemBadge}>{strings.roleSelectScreen.selected}</Text> : null}
                 </Pressable>
               );
             })}
@@ -5546,7 +5547,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           >
             <Text style={styles.navItemLabel}>{view.label || view.id}</Text>
             {resolvedViewId === view.id ? (
-              <Text style={styles.navItemBadge}>Selected</Text>
+              <Text style={styles.navItemBadge}>{strings.roleSelectScreen.selected}</Text>
             ) : null}
           </Pressable>
         ))}
@@ -6509,7 +6510,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
             <View style={styles.listPane}>
               {liveSourceSelection.state === "ready" ? (
                 <View style={styles.noticeCard}>
-                  <Text style={styles.noticeText}>Live operations · {effectiveActiveRole?.label}</Text>
+                  <Text style={styles.noticeText}>{strings.shell.liveOperations.replace("{role}", () => userRoleLabel)}</Text>
                   {liveRegistryQuery.isError || liveOperationsQuery.isError ? (
                     <Text style={styles.error}>Live sources could not be loaded.</Text>
                   ) : liveOperationsQuery.isLoading || !liveOperationsQuery.data ? (
