@@ -35,7 +35,14 @@ const messages = {
     menu: {
       views: 'Views',
       manage: 'Manage',
-      widgetCount: '{n} widgets',
+      widgetCount: {
+        zero: '{count} widgets',
+        one: '1 widget',
+        two: '2 widgets',
+        few: '{count} widgets',
+        many: '{count} widgets',
+        other: '{count} widgets',
+      },
       reset: 'Reset to defaults',
       resetDone: 'Views reset',
       switchView: 'Switch view…',
