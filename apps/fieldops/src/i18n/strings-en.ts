@@ -1178,6 +1178,7 @@ export const EN_STRINGS = {
     roleNotAssigned: "This role is not assigned to your account",
     roleSwitchFailed: "Role switch failed",
     roleSwitchFailedBody: "Your active role did not change. Try again, or ask your dispatcher if it keeps failing.",
+    roleSwitchDeniedBody: "You can't switch to this role on this device. Ask your dispatcher.",
     capabilities: "Capabilities · {count}",
     support: "Support",
     reportIncident: "Report incident",

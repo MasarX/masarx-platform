@@ -26,11 +26,16 @@ const SWITCH_FAILED_BODY = {
   en: "Your active role did not change. Try again, or ask your dispatcher if it keeps failing.",
   ar: "لم يتغيّر دورك النشط. حاول مرة أخرى، أو تواصل مع مسؤول الإرسال إذا تكرر ذلك.",
 } as const;
+const SWITCH_DENIED_BODY = {
+  en: "You can't switch to this role on this device. Ask your dispatcher.",
+  ar: "لا يمكنك التبديل إلى هذا الدور على هذا الجهاز. تواصل مع مسؤول الإرسال.",
+} as const;
 
 const MESSAGES = [
   ["more.roleNotAssigned", NOT_ASSIGNED.en, NOT_ASSIGNED.ar],
   ["more.roleSwitchFailed", "Role switch failed", "تعذّر تبديل الدور"],
   ["more.roleSwitchFailedBody", SWITCH_FAILED_BODY.en, SWITCH_FAILED_BODY.ar],
+  ["more.roleSwitchDeniedBody", SWITCH_DENIED_BODY.en, SWITCH_DENIED_BODY.ar],
   [
     "shell.liveSources.loadFailed",
     "Live sources could not be loaded.",
@@ -63,13 +68,16 @@ const MESSAGES = [
   ],
 ] as const;
 
-// The two 42501 messages and a non-permission message `ui_set_fieldops_active_role_v1` raises
-// (supabase/migrations/20260913094000_fieldops_active_role_v1.sql).
-const NOT_ELIGIBLE = "ui_set_fieldops_active_role_v1 role is not eligible";
+// The three 42501 messages `ui_set_fieldops_active_role_v1` raises
+// (supabase/migrations/20260913094000_fieldops_active_role_v1.sql). They share SQLSTATE 42501 and carry no hint,
+// detail or other field to tell them apart, so the app shows one body true for all three.
+const TENANT_CONTEXT =
+  "ui_set_fieldops_active_role_v1 requires authenticated tenant context";
 const DEVICE_NOT_OWNED =
   "ui_set_fieldops_active_role_v1 device is not active and owned";
-const UNAUTHENTICATED =
-  "ui_set_fieldops_active_role_v1 requires authenticated user";
+const NOT_ELIGIBLE = "ui_set_fieldops_active_role_v1 role is not eligible";
+// Synthetic: any other database failure.
+const OTHER_FAILURE = "ui_set_fieldops_active_role_v1 failed";
 
 function rpcError(message: string, code: string): Error {
   return Object.assign(new Error(message), { code, details: null, hint: null });
@@ -127,16 +135,21 @@ describe("FieldOps role-switch and live operations messages (#2300)", () => {
     [
       "role not eligible (42501)",
       rpcError(NOT_ELIGIBLE, "42501"),
-      NOT_ASSIGNED,
+      SWITCH_DENIED_BODY,
     ],
     [
       "device not active and owned (42501)",
       rpcError(DEVICE_NOT_OWNED, "42501"),
-      NOT_ASSIGNED,
+      SWITCH_DENIED_BODY,
     ],
     [
-      "unauthenticated (P0001)",
-      rpcError(UNAUTHENTICATED, "P0001"),
+      "missing tenant context (42501)",
+      rpcError(TENANT_CONTEXT, "42501"),
+      SWITCH_DENIED_BODY,
+    ],
+    [
+      "other database error (P0001)",
+      rpcError(OTHER_FAILURE, "P0001"),
       SWITCH_FAILED_BODY,
     ],
     [
@@ -153,9 +166,12 @@ describe("FieldOps role-switch and live operations messages (#2300)", () => {
       expect(en).toBe(expected.en);
       expect(ar).toBe(expected.ar);
       expect(ar).not.toMatch(/[A-Za-z]/);
+      // A 42501 never names a cause the server did not tell the app apart from the others.
+      expect([en, ar]).not.toContain(NOT_ASSIGNED.en);
+      expect([en, ar]).not.toContain(NOT_ASSIGNED.ar);
       for (const body of [en, ar]) {
         expect(body).not.toMatch(
-          /ui_set_fieldops_active_role_v1|eligible|42501|P0001|Network request failed/,
+          /ui_set_fieldops_active_role_v1|eligible|owned|tenant|42501|P0001|Network request failed/,
         );
       }
     },

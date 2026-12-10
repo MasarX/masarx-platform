@@ -608,12 +608,13 @@ export function isMobileV2RpcAccessDenied(error: unknown): boolean {
 }
 
 /**
- * The role-switch failure body in the display language (#2300). A 42501 from `ui_set_fieldops_active_role_v1`
- * means the user does not hold that role on this device; anything else reads a catalog retry line. Never the
- * server text, RPC name or code.
+ * The role-switch failure body in the display language (#2300). `ui_set_fieldops_active_role_v1` raises 42501 for
+ * a missing tenant context, a device that is not active and owned, and a role that is not eligible, with no other
+ * field to tell them apart, so every 42501 reads one body true for all three. Anything else reads a catalog retry
+ * line. Never the server text, RPC name or code.
  */
 export function formatFieldOpsRoleSwitchFailure(error: unknown, strings: Pick<FieldOpsStrings, "more">): string {
-  return isMobileV2RpcAccessDenied(error) ? strings.more.roleNotAssigned : strings.more.roleSwitchFailedBody;
+  return isMobileV2RpcAccessDenied(error) ? strings.more.roleSwitchDeniedBody : strings.more.roleSwitchFailedBody;
 }
 
 async function callRpc<TParams extends Record<string, unknown>>(

@@ -1203,6 +1203,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     roleNotAssigned: "هذا الدور غير مُسند إلى حسابك",
     roleSwitchFailed: "تعذّر تبديل الدور",
     roleSwitchFailedBody: "لم يتغيّر دورك النشط. حاول مرة أخرى، أو تواصل مع مسؤول الإرسال إذا تكرر ذلك.",
+    roleSwitchDeniedBody: "لا يمكنك التبديل إلى هذا الدور على هذا الجهاز. تواصل مع مسؤول الإرسال.",
     capabilities: "الصلاحيات · {count}",
     support: "الدعم",
     reportIncident: "الإبلاغ عن حادثة",
