@@ -31,6 +31,222 @@ const BLOCKED_EN = ' Start is disabled until the file or mapping is fixed.';
 const BLOCKED_AR = ' البدء معطل حتى يُصلح الملف أو التحويل.';
 
 const ROWS: readonly Row[] = [
+  // customers network
+  [
+    'clients.chip.senders',
+    ['1 sender', '2 senders'],
+    ['0 مرسلين', 'مرسل واحد', 'مرسلان', '3 مرسلين', '11 مرسلًا', '100 مرسل'],
+  ],
+  [
+    'clients.chip.recipients',
+    ['1 recipient', '2 recipients'],
+    ['0 مستلمين', 'مستلم واحد', 'مستلمان', '3 مستلمين', '11 مستلمًا', '100 مستلم'],
+  ],
+  [
+    'recipients.chip.shipments',
+    ['1 shipment', '2 shipments'],
+    ['0 شحنات', 'شحنة واحدة', 'شحنتان', '3 شحنات', '11 شحنةً', '100 شحنة'],
+  ],
+  [
+    'branches.card.vehiclesRoutes',
+    ['1 vehicle · {routes}', '2 vehicles · {routes}'],
+    [
+      '0 مركبات · {routes}',
+      'مركبة واحدة · {routes}',
+      'مركبتان · {routes}',
+      '3 مركبات · {routes}',
+      '11 مركبةً · {routes}',
+      '100 مركبة · {routes}',
+    ],
+  ],
+  [
+    'branches.card.routeCount',
+    ['1 route', '2 routes'],
+    ['0 مسارات', 'مسار واحد', 'مساران', '3 مسارات', '11 مسارًا', '100 مسار'],
+  ],
+  [
+    'branches.card.zones',
+    ['1 zone', '2 zones'],
+    ['0 مناطق', 'منطقة واحدة', 'منطقتان', '3 مناطق', '11 منطقةً', '100 منطقة'],
+  ],
+  [
+    'branches.oos.marked',
+    ['Marked 1 branch out-of-service.', 'Marked 2 branches out-of-service.'],
+    [
+      'تم إيقاف 0 فروع عن الخدمة.',
+      'تم إيقاف فرع واحد عن الخدمة.',
+      'تم إيقاف فرعين عن الخدمة.',
+      'تم إيقاف 3 فروع عن الخدمة.',
+      'تم إيقاف 11 فرعًا عن الخدمة.',
+      'تم إيقاف 100 فرع عن الخدمة.',
+    ],
+  ],
+  [
+    'branches.profile.zonesServed',
+    ['1 zone served', '2 zones served'],
+    [
+      '0 مناطق مخدومة',
+      'منطقة واحدة مخدومة',
+      'منطقتان مخدومتان',
+      '3 مناطق مخدومة',
+      '11 منطقةً مخدومةً',
+      '100 منطقة مخدومة',
+    ],
+  ],
+  [
+    'branches.profile.staffOnRoster',
+    ['1 staff member on roster', '2 staff on roster'],
+    [
+      '0 موظفين في القائمة',
+      'موظف واحد في القائمة',
+      'موظفان في القائمة',
+      '3 موظفين في القائمة',
+      '11 موظفًا في القائمة',
+      '100 موظف في القائمة',
+    ],
+  ],
+  [
+    'partners.kpi.ofPartners',
+    ['of 1 partner', 'of 2 partners'],
+    [
+      'من أصل 0 شركاء',
+      'من أصل شريك واحد',
+      'من أصل شريكين',
+      'من أصل 3 شركاء',
+      'من أصل 11 شريكًا',
+      'من أصل 100 شريك',
+    ],
+  ],
+  [
+    'zones.count',
+    ['1 zone', '2 zones'],
+    ['0 مناطق', 'منطقة واحدة', 'منطقتان', '3 مناطق', '11 منطقةً', '100 منطقة'],
+  ],
+  [
+    'zones.bulk.suspending',
+    ['Suspending 1 active zone…', 'Suspending 2 active zones…'],
+    [
+      'جارٍ تعليق 0 مناطق نشطة…',
+      'جارٍ تعليق منطقة نشطة واحدة…',
+      'جارٍ تعليق منطقتين نشطتين…',
+      'جارٍ تعليق 3 مناطق نشطة…',
+      'جارٍ تعليق 11 منطقةً نشطةً…',
+      'جارٍ تعليق 100 منطقة نشطة…',
+    ],
+  ],
+  [
+    'zones.bulk.suspended',
+    ['Suspended 1 zone.', 'Suspended 2 zones.'],
+    [
+      'تم تعليق 0 مناطق.',
+      'تم تعليق منطقة واحدة.',
+      'تم تعليق منطقتين.',
+      'تم تعليق 3 مناطق.',
+      'تم تعليق 11 منطقةً.',
+      'تم تعليق 100 منطقة.',
+    ],
+  ],
+  [
+    'zones.bulk.suspendedAlready',
+    ['Suspended 1 zone ({already} already suspended).', 'Suspended 2 zones ({already} already suspended).'],
+    [
+      'تم تعليق 0 مناطق ({already} معلّقة مسبقًا).',
+      'تم تعليق منطقة واحدة ({already} معلّقة مسبقًا).',
+      'تم تعليق منطقتين ({already} معلّقة مسبقًا).',
+      'تم تعليق 3 مناطق ({already} معلّقة مسبقًا).',
+      'تم تعليق 11 منطقةً ({already} معلّقة مسبقًا).',
+      'تم تعليق 100 منطقة ({already} معلّقة مسبقًا).',
+    ],
+  ],
+  [
+    'zones.bulk.restoring',
+    ['Restoring 1 suspended zone...', 'Restoring 2 suspended zones...'],
+    [
+      'جارٍ استعادة 0 مناطق معلّقة...',
+      'جارٍ استعادة منطقة معلّقة واحدة...',
+      'جارٍ استعادة منطقتين معلّقتين...',
+      'جارٍ استعادة 3 مناطق معلّقة...',
+      'جارٍ استعادة 11 منطقةً معلّقةً...',
+      'جارٍ استعادة 100 منطقة معلّقة...',
+    ],
+  ],
+  [
+    'zones.bulk.restored',
+    ['Restored 1 zone.', 'Restored 2 zones.'],
+    [
+      'تمت استعادة 0 مناطق.',
+      'تمت استعادة منطقة واحدة.',
+      'تمت استعادة منطقتين.',
+      'تمت استعادة 3 مناطق.',
+      'تمت استعادة 11 منطقةً.',
+      'تمت استعادة 100 منطقة.',
+    ],
+  ],
+  [
+    'zones.bulk.restoredAlready',
+    ['Restored 1 zone ({already} already active).', 'Restored 2 zones ({already} already active).'],
+    [
+      'تمت استعادة 0 مناطق ({already} نشطة مسبقًا).',
+      'تمت استعادة منطقة واحدة ({already} نشطة مسبقًا).',
+      'تمت استعادة منطقتين ({already} نشطة مسبقًا).',
+      'تمت استعادة 3 مناطق ({already} نشطة مسبقًا).',
+      'تمت استعادة 11 منطقةً ({already} نشطة مسبقًا).',
+      'تمت استعادة 100 منطقة ({already} نشطة مسبقًا).',
+    ],
+  ],
+  [
+    'zones.side.districtCount',
+    ['1 district', '2 districts'],
+    ['0 أحياء', 'حي واحد', 'حيّان', '3 أحياء', '11 حيًا', '100 حي'],
+  ],
+  [
+    'zones.side.branchCount',
+    ['1 branch serving', '2 branches serving'],
+    [
+      '0 فروع تخدمها',
+      'فرع واحد يخدمها',
+      'فرعان يخدمانها',
+      '3 فروع تخدمها',
+      '11 فرعًا تخدمها',
+      '100 فرع تخدمها',
+    ],
+  ],
+  [
+    'zones.side.pendingCount',
+    ['1 pending override request', '2 pending override requests'],
+    [
+      '0 طلبات تجاوز معلّقة',
+      'طلب تجاوز معلّق واحد',
+      'طلبا تجاوز معلّقان',
+      '3 طلبات تجاوز معلّقة',
+      '11 طلب تجاوز معلّقًا',
+      '100 طلب تجاوز معلّق',
+    ],
+  ],
+  [
+    'zones.drawer.pendingCount',
+    ['1 pending override', '2 pending overrides'],
+    [
+      '0 تجاوزات معلّقة',
+      'تجاوز معلّق واحد',
+      'تجاوزان معلّقان',
+      '3 تجاوزات معلّقة',
+      '11 تجاوزًا معلّقًا',
+      '100 تجاوز معلّق',
+    ],
+  ],
+  [
+    'zones.create.createdToast',
+    ['Created zone "{name}" with 1 district.', 'Created zone "{name}" with 2 districts.'],
+    [
+      'تم إنشاء المنطقة "{name}" مع 0 أحياء.',
+      'تم إنشاء المنطقة "{name}" مع حي واحد.',
+      'تم إنشاء المنطقة "{name}" مع حيّين.',
+      'تم إنشاء المنطقة "{name}" مع 3 أحياء.',
+      'تم إنشاء المنطقة "{name}" مع 11 حيًا.',
+      'تم إنشاء المنطقة "{name}" مع 100 حي.',
+    ],
+  ],
   // dashboard
   [
     'dashboard.menu.widgetCount',
@@ -178,6 +394,55 @@ const ROWS: readonly Row[] = [
       `تم تصدير 3 قيود${LEDGER}`,
       `تم تصدير 11 قيدًا${LEDGER}`,
       `تم تصدير 100 قيد${LEDGER}`,
+    ],
+  ],
+  // fleet
+  [
+    'fleetDrivers.modal.suspend',
+    ['Suspend 1 driver', 'Suspend 2 drivers'],
+    [
+      'إيقاف 0 سائقين',
+      'إيقاف سائق واحد',
+      'إيقاف سائقين',
+      'إيقاف 3 سائقين',
+      'إيقاف 11 سائقًا',
+      'إيقاف 100 سائق',
+    ],
+  ],
+  [
+    'fleetVehicles.oos.titleMany',
+    ['Mark 1 vehicle out-of-service', 'Mark 2 vehicles out-of-service'],
+    [
+      'تعيين 0 مركبات خارج الخدمة',
+      'تعيين مركبة واحدة خارج الخدمة',
+      'تعيين مركبتين خارج الخدمة',
+      'تعيين 3 مركبات خارج الخدمة',
+      'تعيين 11 مركبةً خارج الخدمة',
+      'تعيين 100 مركبة خارج الخدمة',
+    ],
+  ],
+  [
+    'fleetVehicles.payload.moreHidden',
+    ['1 more detail hidden', '2 more details hidden'],
+    [
+      '0 تفاصيل أخرى مخفية',
+      'تفصيل واحد آخر مخفي',
+      'تفصيلان آخران مخفيان',
+      '3 تفاصيل أخرى مخفية',
+      '11 تفصيلًا آخر مخفيًا',
+      '100 تفصيل آخر مخفي',
+    ],
+  ],
+  [
+    'fleetApplications.toast.docsRequested',
+    ['Additional documents requested - {name} - 1 doc', 'Additional documents requested - {name} - 2 docs'],
+    [
+      'طُلبت مستندات إضافية - {name} - 0 مستندات',
+      'طُلبت مستندات إضافية - {name} - مستند واحد',
+      'طُلبت مستندات إضافية - {name} - مستندان',
+      'طُلبت مستندات إضافية - {name} - 3 مستندات',
+      'طُلبت مستندات إضافية - {name} - 11 مستندًا',
+      'طُلبت مستندات إضافية - {name} - 100 مستند',
     ],
   ],
   // marketplace geocoding

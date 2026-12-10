@@ -77,7 +77,7 @@ describe('ZonesModule in Arabic', () => {
     expect(englishT('zones.create.namePlaceholder')).toBe('e.g. Riyadh East');
     expect(englishT('zones.drawer.noDistricts')).toBe('No districts linked. Triage in operations.');
     expect(englishT('zones.status.suspended')).toBe('suspended');
-    expect(fill(englishT('zones.bulk.suspendedAlreadyOther'), { n: 2, already: 1 })).toBe('Suspended 2 zones (1 already suspended).');
+    expect(fill(englishT('zones.bulk.suspendedAlready.other'), { count: 2, already: 1 })).toBe('Suspended 2 zones (1 already suspended).');
     expect(ar.zones.actions.newZone).toBe('منطقة جديدة');
     expect(ar.zones.drawer.tabs.districts).toBe('الأحياء');
   });
