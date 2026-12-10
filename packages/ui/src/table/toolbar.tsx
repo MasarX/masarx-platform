@@ -2,7 +2,6 @@ import { Badge } from "../badge";
 import { Button } from "../button";
 import { focusRingClasses } from "../form-classes";
 import { Input } from "../input";
-import { Select } from "../select";
 import { cn } from "../utils";
 import type { TranslateFn } from "./types";
 import type { ReactNode } from "react";
@@ -12,9 +11,6 @@ type TableToolbarProps = {
   searchTerm: string;
   onSearchChange: (value: string) => void;
   onSearchClear: () => void;
-  searchDebounceMs: number;
-  searchDebounceOptions: number[];
-  onSearchDebounceChange: (value: number) => void;
   clientFilterActive: boolean;
   filteredCount: number;
   totalCount: number;
@@ -35,7 +31,6 @@ type TableToolbarProps = {
   variant?: "standalone" | "embedded";
   testIdPrefix?: string;
   actionSlot?: ReactNode;
-  hideSearchDebounce?: boolean;
 };
 
 export function TableToolbar({
@@ -43,9 +38,6 @@ export function TableToolbar({
   searchTerm,
   onSearchChange,
   onSearchClear,
-  searchDebounceMs,
-  searchDebounceOptions,
-  onSearchDebounceChange,
   clientFilterActive,
   filteredCount,
   totalCount,
@@ -66,18 +58,13 @@ export function TableToolbar({
   variant = "standalone",
   testIdPrefix,
   actionSlot,
-  hideSearchDebounce = false,
 }: TableToolbarProps) {
-  const showDebounceSelect = !hideSearchDebounce && searchDebounceOptions.length > 1;
   const resolvedTestIdPrefix = testIdPrefix?.trim() || "";
   const searchTestId = resolvedTestIdPrefix
     ? `${resolvedTestIdPrefix}-table-search`
     : undefined;
   const searchClearTestId = resolvedTestIdPrefix
     ? `${resolvedTestIdPrefix}-table-search-clear`
-    : undefined;
-  const debounceTestId = resolvedTestIdPrefix
-    ? `${resolvedTestIdPrefix}-table-search-debounce`
     : undefined;
   const pageFirstTestId = resolvedTestIdPrefix
     ? `${resolvedTestIdPrefix}-table-page-first`
@@ -165,27 +152,6 @@ export function TableToolbar({
         ) : null}
         {clientPaginationEnabled && pageSummaryLabel ? (
           <Badge>{pageSummaryLabel}</Badge>
-        ) : null}
-        {showDebounceSelect ? (
-          <label className="flex items-center gap-2 text-xs font-medium text-ui-muted">
-            <span>{t("search.debounceLabel")}</span>
-            <Select
-              value={String(searchDebounceMs)}
-              onChange={(event) =>
-                onSearchDebounceChange(Number(event.target.value))
-              }
-              className="px-2 py-1 text-xs"
-              data-testid={debounceTestId}
-            >
-              {searchDebounceOptions.map((value) => (
-                <option key={value} value={value}>
-                  {value === 0
-                    ? t("search.debounceInstant")
-                    : t("search.debounceOption", { ms: value })}
-                </option>
-              ))}
-            </Select>
-          </label>
         ) : null}
         {clientPaginationEnabled ? (
           <div className="flex flex-wrap items-center gap-2">

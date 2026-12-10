@@ -1571,7 +1571,6 @@ export async function ResourcePage({
                 testIdPrefix={testIdPrefix}
                 appBasePath={appBasePath}
                 toolbarAction={importAction}
-                hideSearchDebounce={appKey === "portal"}
                 serverFetch={{
                   resourceKey,
                   baseHref: safeBaseHref,
