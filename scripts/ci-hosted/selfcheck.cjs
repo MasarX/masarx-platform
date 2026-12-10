@@ -357,7 +357,7 @@ const {
   countHostedJobs, hostedAdmissionPlan, hostedJobLimit, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
 
-const defaultHostedJobLimit = 20;
+const defaultHostedJobLimit = 22;
 const fullSuiteWorkflows = new Set(['./.github/workflows/public-ci.yml', './.github/workflows/nightly.yml']);
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
@@ -384,10 +384,10 @@ for (const event of ['workflow_dispatch', 'schedule']) {
   assert.deepEqual(signing.downstream, ['./.github/workflows/fieldops-android-detox.yml'], event);
 }
 const nightlyDispatch = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'workflow_dispatch', 'nightly.yml');
-assert.equal(nightlyDispatch.planned, 22);
+assert.equal(nightlyDispatch.planned, 24);
 assert.deepEqual(nightlyDispatch.downstream, ['./.github/workflows/dev-deploy-bug.yml']);
 const nightlySchedule = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'schedule', 'nightly.yml');
-assert.equal(nightlySchedule.planned, 23);
+assert.equal(nightlySchedule.planned, 25);
 assert.deepEqual(nightlySchedule.downstream, ['./.github/workflows/dev-deploy-bug.yml', './.github/workflows/nightly-bug.yml']);
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/codeql.yml': 2,
@@ -399,9 +399,9 @@ assert.deepEqual(prAdmission.mergeGroup, {
   buildWorkflow: './.github/workflows/public-ci.yml',
   workflows: {
     './.github/workflows/codeql.yml': 2,
-    './.github/workflows/public-ci.yml': 17,
+    './.github/workflows/public-ci.yml': 19,
   },
-  perBuild: 19,
+  perBuild: 21,
 });
 // PR #2233 records the transition settings for this scenario. Admission reads them from GitHub.
 const maxQueueBuilds = 2;
@@ -430,7 +430,7 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 }
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 7, merge_group: 20, schedule: 20 })) {
+for (const [event, expected] of Object.entries({ pull_request: 7, merge_group: 22, schedule: 22 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
 

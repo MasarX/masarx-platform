@@ -752,8 +752,8 @@ unzip() { printf 'unpacked\n'; }
     const nightly = readWorkflow('nightly.yml');
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
       .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
-    expect(ciCounts).toEqual({ pull_request: 7, merge_group: 20, schedule: 20, workflow_call: 20, workflow_dispatch: 21 });
-    expect(nightlyCounts).toEqual({ schedule: 21, workflow_dispatch: 21 });
+    expect(ciCounts).toEqual({ pull_request: 7, merge_group: 22, schedule: 22, workflow_call: 22, workflow_dispatch: 23 });
+    expect(nightlyCounts).toEqual({ schedule: 23, workflow_dispatch: 23 });
     expect(Math.max(...Object.values(ciCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(hostedJobLimit);
     for (const name of fullJobs.slice(2)) expect(workflow.jobs[name].if).toBe(fullAfterPreflight);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
@@ -1697,7 +1697,7 @@ unzip() { printf 'unpacked\n'; }
     expect(labelIndex).toBeGreaterThan(backendIndex);
     const journey = steps[labelIndex];
     expect(journey.env.SWEEP_CONSOLE_LABEL_PRINT).toBe('1');
-    expect(journey.if).toBe("${{ !cancelled() && steps.backend.outcome == 'success' && steps.shipment_build.outcome == 'success' }}");
+    expect(journey.if).toBe("${{ matrix.shard.name == 'console' && !cancelled() && steps.backend.outcome == 'success' && steps.shipment_build.outcome == 'success' }}");
     const lines = shellLines(journey.run);
     expect(lines.indexOf('node scripts/ci-hosted/console-label-print-fixture.cjs')).toBeGreaterThan(-1);
     expect(lines.indexOf('unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY'))
@@ -1733,9 +1733,9 @@ unzip() { printf 'unpacked\n'; }
       },
       'visual-baselines': { 'Regenerate visual baselines': gate },
       fieldops: {
-        'Run the FieldOps driver journey': gate,
-        'Run the Portal sender journeys': '${{ !cancelled() && steps.backend.outcome == \'success\' && ' + gate + ' }}',
-        'Run Console V2 live-readiness and Label Designer': `\${{ !cancelled() && steps.backend.outcome == 'success' && ${gate} }}`,
+        'Run the FieldOps driver journey': `matrix.shard.name == 'fieldops' && ${gate}`,
+        'Run the Portal sender journeys': `\${{ matrix.shard.name == 'portal' && !cancelled() && steps.backend.outcome == 'success' && ${gate} }}`,
+        'Run Console V2 live-readiness and Label Designer': `\${{ matrix.shard.name == 'console' && !cancelled() && steps.backend.outcome == 'success' && ${gate} }}`,
       },
     };
     expect(Object.entries(jobs).filter(([, job]) => job.steps?.some(step => step.uses === setup))
