@@ -45,8 +45,8 @@ describe("createUiTranslator", () => {
     for (const [key, expected] of [
       ["appShell.layoutFullLabel", "العرض الكامل"],
       ["appShell.layoutContainedLabel", "العرض المحدود"],
-      ["appShell.layoutFullAria", "التبديل إلى العرض الكامل"],
-      ["appShell.layoutContainedAria", "التبديل إلى العرض المحدود"],
+      ["appShell.layoutFullAria", "العرض الكامل، تبديل التخطيط"],
+      ["appShell.layoutContainedAria", "العرض المحدود، تبديل التخطيط"],
       ["contextStrip.signOut", "تسجيل الخروج"],
       ["contextStrip.actions.copy", "نسخ"],
       ["contextStrip.actions.copied", "تم النسخ"],
