@@ -5,10 +5,12 @@ import { Blob as NodeBlob } from "node:buffer";
 import * as ExcelJS from "exceljs";
 import { buildExcelExportBlob, parseTabularFileBuffer } from "../../packages/ui/src/tabular-file";
 
-// ExcelJS 4.4.0's iterator stops at unzipper's early `end` and drops unread ZIP
-// entries. Node's iterator drains them before completing. WorkbookReader is only
-// used in this suite, so keep the adapter here (exceljs/exceljs#3064).
-jest.mock("exceljs/lib/utils/iterate-stream", () => (stream: Readable) => stream[Symbol.asyncIterator]());
+// Node's iterator drains buffered ZIP entries after unzipper's early `end`.
+// ExcelJS stops reading entry XML at the root closing tag, then autodrains the
+// entry. Keep that early return from destroying the entry and aborting the ZIP.
+jest.mock("exceljs/lib/utils/iterate-stream", () => (stream: Readable) =>
+  stream.iterator({ destroyOnReturn: false }),
+);
 
 // Real XLSX writing and reading with synthetic rows guards the ExcelJS transitive
 // tree, including the unzipper override that the streaming reader depends on.
