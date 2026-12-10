@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { expectSignedIn, signInWithPassword } from "./utils/auth";
 import { getConsoleBasePath } from "./utils/base-paths";
+import { CONSOLE_SIGN_IN_REQUIRED, expectConsoleRouteState } from "./utils/console-route-state";
 import { captureViewport, isCaptureEnabled, resolveEvidencePath } from "./utils/evidence";
-import { provisionGeneratedIdentity } from "./utils/generated-identity";
+import { provisionGeneratedIdentity, type GeneratedIdentity } from "./utils/generated-identity";
 import {
   approveResourceImport,
   getOperationReportDetails,
@@ -31,6 +32,33 @@ async function pickComboboxValue(page: import("@playwright/test").Page, testId: 
   await expect(searchbox).toBeHidden({ timeout: 10_000 });
 }
 
+async function openImportLauncher(
+  page: Page,
+  route: string,
+  user: Pick<GeneratedIdentity, "email" | "password" | "scope_type">,
+) {
+  const ready = "console-resource-launcher";
+  const states = {
+    otherStates: /^console-resource-(error|blocked|not-found|import-ready)$/,
+    timeout: 30_000,
+  };
+  const navigation = { waitUntil: "domcontentloaded", timeout: 60_000 } as const;
+  await page.goto(route, navigation);
+  const state = await expectConsoleRouteState(page, route, {
+    ...states, expected: [ready, CONSOLE_SIGN_IN_REQUIRED],
+  });
+  if (state === CONSOLE_SIGN_IN_REQUIRED) {
+    await signInWithPassword(page, user.email, user.password);
+    await expectSignedIn(page, user.email, user.scope_type);
+    await page.goto(route, navigation);
+    await expectConsoleRouteState(page, route, { ...states, expected: ready });
+  }
+  const launcher = page.getByTestId(ready);
+  await expect(launcher).toBeVisible({ timeout: 30_000 });
+  await launcher.click();
+  return launcher;
+}
+
 test.describe("console resource import", () => {
   test("blocks missing required fields before approval and completes a shared-profile import", async ({ page }) => {
     test.setTimeout(120_000); // This case runs two imports and verifies profile reuse.
@@ -40,30 +68,7 @@ test.describe("console resource import", () => {
     const demoClientId = user.clientId;
     const demoSenderId = user.senderId;
 
-    await page.goto(`${consoleBasePath}/resources/recipients`, {
-      waitUntil: "domcontentloaded",
-      timeout: 60_000,
-    });
-
-    const authGate = page.locator('[data-testid="console-auth-required"]');
-    const ready = page.getByTestId("console-resource-launcher");
-    await expect(
-      page.locator(
-        '[data-testid="console-resource-import-ready"], [data-testid="console-auth-required"], [data-testid="console-missing-env"], [data-testid="console-resource-launcher"]',
-      ).first(),
-    ).toBeVisible({ timeout: 30_000 });
-
-    if (await authGate.isVisible().catch(() => false)) {
-      await signInWithPassword(page, user.email, user.password);
-      await expectSignedIn(page, user.email, user.scope_type);
-      await page.goto(`${consoleBasePath}/resources/recipients`, {
-        waitUntil: "domcontentloaded",
-        timeout: 60_000,
-      });
-    }
-
-    await expect(ready).toBeVisible({ timeout: 30_000 });
-    await ready.click();
+    const ready = await openImportLauncher(page, `${consoleBasePath}/resources/recipients`, user);
     await expect(page.getByText("Import source")).toBeVisible({ timeout: 30_000 });
     await expect(page).toHaveURL(new RegExp(`${consoleBasePath}/resources/recipients`));
 
@@ -199,30 +204,7 @@ test.describe("console resource import", () => {
     const demoClientId = user.clientId;
     const demoSenderId = user.senderId;
 
-    await page.goto(`${consoleBasePath}/resources/shipments`, {
-      waitUntil: "domcontentloaded",
-      timeout: 60_000,
-    });
-
-    const authGate = page.locator('[data-testid="console-auth-required"]');
-    const ready = page.getByTestId("console-resource-launcher");
-    await expect(
-      page.locator(
-        '[data-testid="console-resource-import-ready"], [data-testid="console-auth-required"], [data-testid="console-missing-env"], [data-testid="console-resource-launcher"]',
-      ).first(),
-    ).toBeVisible({ timeout: 30_000 });
-
-    if (await authGate.isVisible().catch(() => false)) {
-      await signInWithPassword(page, user.email, user.password);
-      await expectSignedIn(page, user.email, user.scope_type);
-      await page.goto(`${consoleBasePath}/resources/shipments`, {
-        waitUntil: "domcontentloaded",
-        timeout: 60_000,
-      });
-    }
-
-    await expect(ready).toBeVisible({ timeout: 30_000 });
-    await ready.click();
+    await openImportLauncher(page, `${consoleBasePath}/resources/shipments`, user);
     await expect(page.getByText("Import source")).toBeVisible({ timeout: 30_000 });
 
     const unique = `${Date.now()}`.slice(-8);
@@ -270,30 +252,7 @@ test.describe("console resource import", () => {
     const demoClientId = user.clientId;
     const demoSenderId = user.senderId;
 
-    await page.goto(`${consoleBasePath}/resources/shipments`, {
-      waitUntil: "domcontentloaded",
-      timeout: 60_000,
-    });
-
-    const authGate = page.locator('[data-testid="console-auth-required"]');
-    const ready = page.getByTestId("console-resource-launcher");
-    await expect(
-      page.locator(
-        '[data-testid="console-resource-import-ready"], [data-testid="console-auth-required"], [data-testid="console-missing-env"], [data-testid="console-resource-launcher"]',
-      ).first(),
-    ).toBeVisible({ timeout: 30_000 });
-
-    if (await authGate.isVisible().catch(() => false)) {
-      await signInWithPassword(page, user.email, user.password);
-      await expectSignedIn(page, user.email, user.scope_type);
-      await page.goto(`${consoleBasePath}/resources/shipments`, {
-        waitUntil: "domcontentloaded",
-        timeout: 60_000,
-      });
-    }
-
-    await expect(ready).toBeVisible({ timeout: 30_000 });
-    await ready.click();
+    await openImportLauncher(page, `${consoleBasePath}/resources/shipments`, user);
     await expect(page.getByText("Import source")).toBeVisible({ timeout: 30_000 });
 
     const unique = `${Date.now()}`.slice(-8);
@@ -351,30 +310,7 @@ test.describe("console resource import", () => {
     const demoClientId = user.clientId;
     const demoSenderId = user.senderId;
 
-    await page.goto(`${consoleBasePath}/resources/shipments`, {
-      waitUntil: "domcontentloaded",
-      timeout: 60_000,
-    });
-
-    const authGate = page.locator('[data-testid="console-auth-required"]');
-    const ready = page.getByTestId("console-resource-launcher");
-    await expect(
-      page.locator(
-        '[data-testid="console-resource-import-ready"], [data-testid="console-auth-required"], [data-testid="console-missing-env"], [data-testid="console-resource-launcher"]',
-      ).first(),
-    ).toBeVisible({ timeout: 30_000 });
-
-    if (await authGate.isVisible().catch(() => false)) {
-      await signInWithPassword(page, user.email, user.password);
-      await expectSignedIn(page, user.email, user.scope_type);
-      await page.goto(`${consoleBasePath}/resources/shipments`, {
-        waitUntil: "domcontentloaded",
-        timeout: 60_000,
-      });
-    }
-
-    await expect(ready).toBeVisible({ timeout: 30_000 });
-    await ready.click();
+    await openImportLauncher(page, `${consoleBasePath}/resources/shipments`, user);
     await expect(page.getByText("Import source")).toBeVisible({ timeout: 30_000 });
 
     const unique = `${Date.now()}`.slice(-8);
@@ -463,30 +399,7 @@ test.describe("console resource import", () => {
     const demoClientId = user.clientId;
     const demoSenderId = user.senderId;
 
-    await page.goto(`${consoleBasePath}/resources/shipments`, {
-      waitUntil: "domcontentloaded",
-      timeout: 60_000,
-    });
-
-    const authGate = page.locator('[data-testid="console-auth-required"]');
-    const ready = page.getByTestId("console-resource-launcher");
-    await expect(
-      page.locator(
-        '[data-testid="console-resource-import-ready"], [data-testid="console-auth-required"], [data-testid="console-missing-env"], [data-testid="console-resource-launcher"]',
-      ).first(),
-    ).toBeVisible({ timeout: 30_000 });
-
-    if (await authGate.isVisible().catch(() => false)) {
-      await signInWithPassword(page, user.email, user.password);
-      await expectSignedIn(page, user.email, user.scope_type);
-      await page.goto(`${consoleBasePath}/resources/shipments`, {
-        waitUntil: "domcontentloaded",
-        timeout: 60_000,
-      });
-    }
-
-    await expect(ready).toBeVisible({ timeout: 30_000 });
-    await ready.click();
+    await openImportLauncher(page, `${consoleBasePath}/resources/shipments`, user);
     await expect(page.getByText("Import scope")).toBeVisible({ timeout: 30_000 });
 
     await pickComboboxValue(page, "console-resource-scope-tenant", organizationName);
