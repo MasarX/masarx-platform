@@ -812,7 +812,8 @@
         "noRpc": "تنفيذ الإجراء غير مهيأ.",
         "requiresSingle": "حدّد صفًا واحدًا فقط.",
         "minSelection": "حدّد {min, plural, zero {# صفوف} one {صفًا واحدًا} two {صفين} few {# صفوف} many {# صفًا} other {# صف}} على الأقل.",
-        "maxSelection": "حدّد {max, plural, zero {# صفوف} one {صفًا واحدًا} two {صفين} few {# صفوف} many {# صفًا} other {# صف}} أو أقل."
+        "maxSelection": "حدّد {max, plural, zero {# صفوف} one {صفًا واحدًا} two {صفين} few {# صفوف} many {# صفًا} other {# صف}} أو أقل.",
+        "missingPermission": "ليس لديك إذن لهذا الإجراء."
       },
       "confirm": {
         "title": "تأكيد {action}",

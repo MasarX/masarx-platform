@@ -845,7 +845,8 @@
         "noRpc": "Action execution is not configured.",
         "requiresSingle": "Select exactly one row.",
         "minSelection": "Select at least {min, plural, one {# row} other {# rows}}.",
-        "maxSelection": "{max, plural, one {Select at most # row.} other {Select # or fewer rows.}}"
+        "maxSelection": "{max, plural, one {Select at most # row.} other {Select # or fewer rows.}}",
+        "missingPermission": "You do not have permission for this action."
       },
       "confirm": {
         "title": "Confirm {action}",

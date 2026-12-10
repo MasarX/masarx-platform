@@ -47,7 +47,7 @@ import { sanitizeTargetFieldForTestId } from "./resource-import/target-field-tes
 import { buildHref } from "./url";
 import { createUiTranslator, formatUiList, joinUiFields } from "./i18n";
 import { formatCapabilityDenied, formatUiError, UiMessageError } from "./utils";
-import { resolveNavigationDisabledReason } from "./navigation-disabled-reason";
+import { missingCapabilityReason } from "./navigation-disabled-reason";
 import { resolveSafeHref, resolveTrustedExternalDataUrl } from "./url-guard";
 import { useToast } from "./use-toast";
 import { isAccessRefusalUiError } from "./utils";
@@ -2282,7 +2282,7 @@ export function ResourceImportPage({
             {selectedResourceAccess && selectedResourceAccess.enabled && !selectedResourceAccess.allowed ? (
               <div className="rounded-xl border border-[rgb(var(--ui-warning)/0.35)] bg-[rgb(var(--ui-warning)/0.08)] p-3 text-sm text-ui-ink">
                 {tr("source.missingCapability")}{" "}
-                {formatCapabilityDenied(selectedResourceAccess.capability ?? null, resolveNavigationDisabledReason("missing_capability"))}
+                {formatCapabilityDenied(selectedResourceAccess.capability ?? null, missingCapabilityReason())}
               </div>
             ) : null}
 

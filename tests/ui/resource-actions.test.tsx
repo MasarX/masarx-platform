@@ -2957,7 +2957,7 @@ test("bulk actions show disabled reason when permission is missing", () => {
       label: "Request settings change",
       href: "/console/settings/request",
       execution: { type: "navigate" },
-      disabledReason: "Requires settings.request capability.",
+      disabledReason: "You do not have permission for this action. Ask your organization admin for access.",
     },
   ];
 
@@ -2969,9 +2969,9 @@ test("bulk actions show disabled reason when permission is missing", () => {
   expect(button).toBeDisabled();
   expect(button).toHaveAttribute(
     "title",
-    "Requires settings.request capability."
+    "You do not have permission for this action. Ask your organization admin for access."
   );
-  expect(button).toHaveAccessibleDescription("Requires settings.request capability.");
+  expect(button).toHaveAccessibleDescription("You do not have permission for this action. Ask your organization admin for access.");
 });
 
 test("bulk actions enable workflow actions with rpc", () => {

@@ -71,6 +71,7 @@ import {
   isAuthorizationUiError,
   isStatementTimeoutUiError,
 } from "./utils";
+import { missingCapabilityReason } from "./navigation-disabled-reason";
 import {
   extractLookupLabelMaps,
   formatDisplayIdentifierValue,
@@ -1229,7 +1230,7 @@ export async function ResourcePage({
     resource && !importConfigured
       ? t("actions.importDisabled")
       : resource && importCapability && !hasCapability(capabilitySet, importCapability)
-        ? formatCapabilityDenied(importCapability, resolveNavigationDisabledReason("missing_capability"))
+        ? formatCapabilityDenied(importCapability, missingCapabilityReason())
         : null;
   const importReturnHref = buildHref(safeBaseHref, (() => {
     const params = new URLSearchParams();
@@ -1457,7 +1458,7 @@ export async function ResourcePage({
 
   const capabilityDeniedKey = capabilityDenial?.capability ?? null;
   const blockedDetail = capabilityDeniedKey
-    ? formatCapabilityDenied(capabilityDeniedKey, deniedMessage ?? resolveNavigationDisabledReason("missing_capability"))
+    ? formatCapabilityDenied(capabilityDeniedKey, deniedMessage ?? missingCapabilityReason())
     : deniedMessage;
   const blockedDetailNode = buildNoticeDiagnostics({
     rawError: deniedMessage,
