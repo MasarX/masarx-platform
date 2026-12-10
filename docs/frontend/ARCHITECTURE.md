@@ -147,6 +147,10 @@ The decision log, settings resolution log and webhook inbox count visible rows u
 
 The driver directory and profile summary use completed shipments and route assignments for delivery counts. Today starts at UTC midnight, and this week starts at Monday midnight UTC. The weekly on-time ratio uses deliveries with a planned stop end. A delivery metric is unavailable when its source has no visible evidence. Customer rating is unavailable until the executor can read scoped shipment feedback.
 
+## Promised delivery window
+
+The `shipments` read resource returns `promised_window_start_at` and `promised_window_end_at` next to `promised_delivery_date`. Both are read-only timestamps that the promise policy, delivery slots and validated planning metadata set; imports and inline edits cannot set them. Each reader gets them only for shipments it can already read. A shipment without a window returns null bounds, and screens fall back to the promised date.
+
 ## Shared Packages
 
 ### `@masarx/ui`
