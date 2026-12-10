@@ -28,7 +28,7 @@ function withoutComments(sql, regions) {
   let start = 0;
   for (const region of regions) {
     if (!region.type.endsWith('_comment')) continue;
-    result += `${sql.slice(start, region.start)} `;
+    result += sql.slice(start, region.start) + ' '.repeat(region.end - region.start);
     start = region.end;
   }
   return result + sql.slice(start);
@@ -228,9 +228,13 @@ function applyMigration(sql, file, roles, unparsed) {
   if (!isCandidate(sql)) return;
   for (const raw of splitStatements(sql)) {
     if (!isCandidate(raw)) continue;
-    const { regions } = lexSqlForIsolation(raw);
+    const { regions, tokens } = lexSqlForIsolation(raw);
     const statement = withoutComments(raw, regions);
-    const [write, anotherWrite] = statement.matchAll(WRITE);
+    const execute = tokens.find(({ type, value }) => type === 'identifier' && value === 'execute');
+    const literals = regions.filter(({ type }) => type === 'string' || type === 'dollar_body');
+    const [write, anotherWrite] = [...statement.matchAll(WRITE)].filter(({ index }) =>
+      (execute && execute.start < index) || !literals.some(({ start, end }) => start <= index && index < end),
+    );
     if (!write) continue;
     const prefix = statement.slice(0, write.index).trim();
     const body = statement.slice(write.index + write[0].length).trim();
@@ -273,15 +277,15 @@ function readFixture(...migrations) {
 
 describe('user_type lookup write parser (#2294)', () => {
   it.each([
-    `INSERT INTO public.lookup_values (lookup_definition_id, value, label)
+    ['a computed category query', `INSERT INTO public.lookup_values (lookup_definition_id, value, label)
      SELECT id, 'fixture_role', $label$Unparsed; role$label$
-     FROM public.lookup_definitions WHERE category IN ('user_type');`,
-    `INSERT INTO public.lookup_values (lookup_definition_id, value, label)
+     FROM public.lookup_definitions WHERE category IN ('user_type');`],
+    ['a partly readable row list', `INSERT INTO public.lookup_values (lookup_definition_id, value, label)
      VALUES (${fixtureDefinition}, 'fixture_role', 'Fixture Role'),
-            (${fixtureDefinition}, 'second_role', upper('Second Role'));`,
-    `INSERT INTO public.lookup_values (lookup_definition_id, value, label, description)
-     SELECT v_user_type_definition_id, 'fixture_role', 'Fixture Role', NULL WHERE false;`,
-  ])('reports an unreadable insert without applying any of its rows', (sql) => {
+            (${fixtureDefinition}, 'second_role', upper('Second Role'));`],
+    ['a conditional SELECT', `INSERT INTO public.lookup_values (lookup_definition_id, value, label, description)
+     SELECT v_user_type_definition_id, 'fixture_role', 'Fixture Role', NULL WHERE false;`],
+  ])('rejects an insert using %s without applying any rows', (_shape, sql) => {
     const { seeds, unparsed } = readFixture(sql);
     expect(unparsed).toEqual([expect.stringContaining('fixture-1.sql: INSERT')]);
     expect(seeds.size).toBe(0);
@@ -319,12 +323,23 @@ describe('user_type lookup write parser (#2294)', () => {
   });
 
   it.each([
-    ['UPDATE', "UPDATE public.lookup_values SET label = 'Unknown Category'"],
-    ['UPDATE', "UPDATE public.lookup_values SET label = 'Unknown Category' WHERE value = 'fixture_role'"],
-    ['DELETE', 'DELETE FROM public.lookup_values'],
-  ])('reports an unscoped %s that could change the roles', (kind, sql) => {
+    ['an unconditional update', 'UPDATE', "UPDATE public.lookup_values SET label = 'Unknown Category'"],
+    ['an update filtered by role value', 'UPDATE', "UPDATE public.lookup_values SET label = 'Unknown Category' WHERE value = 'fixture_role'"],
+    ['an unconditional delete', 'DELETE', 'DELETE FROM public.lookup_values'],
+  ])('reports %s with no role category filter', (_shape, kind, sql) => {
     const { unparsed } = readFixture(fixtureSeed, `${sql};`);
     expect(unparsed).toEqual([expect.stringContaining(`fixture-2.sql: ${kind}`)]);
+  });
+
+  it('ignores write keywords in a database comment', () => {
+    const { unparsed } = readFixture("COMMENT ON TABLE public.lookup_values IS 'RPCs update lookup_values rows.';");
+    expect(unparsed).toEqual([]);
+  });
+
+  it('reports a role write in dynamic SQL as unparsed', () => {
+    const { seeds, unparsed } = readFixture(`DO $body$ BEGIN EXECUTE $sql$${fixtureSeed}$sql$; END $body$;`);
+    expect(unparsed).toEqual([expect.stringContaining('fixture-1.sql: INSERT')]);
+    expect(seeds.size).toBe(0);
   });
 });
 
