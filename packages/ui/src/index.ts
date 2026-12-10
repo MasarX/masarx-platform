@@ -239,5 +239,6 @@ export type {
 export { labelFromKey } from "./resource-query";
 export { buildHref } from "./url";
 export { resolveSafeHref } from "./url-guard";
+export { resolveAppLandingHref } from "./app-landing";
 export { useOptimisticMutation } from "./optimistic";
 export { cn, formatUiError, isAccessRefusalUiError } from "./utils";
