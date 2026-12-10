@@ -257,11 +257,18 @@ BEGIN
     'warehouse role cannot submit vehicle evidence');
 
   PERFORM pg_temp.act_as(peer_a);
-  RETURN NEXT throws_ok(cash_sql, '22023', NULL, 'legacy cash signer rejects a peer driver’s photo');
+  RETURN NEXT throws_ok(
+    format('SELECT api.sign_fieldops_cash_drop_v1(100, 80, %L, %L, %L)', 'Fixture supervisor', cash_photo, denied_key),
+    '22023', NULL, 'legacy cash signer rejects a peer driver’s photo');
   RETURN NEXT throws_ok(cash_v2_sql, '42501', NULL, 'cash signer rejects a peer driver’s route before replay');
   RETURN NEXT throws_ok(wallet_sql, '42501', NULL, 'wallet writer refuses a peer driver’s receipt');
-  RETURN NEXT throws_ok(doc_sql, '42501', NULL, 'identity writer rejects a peer driver’s evidence');
-  RETURN NEXT throws_ok(vehicle_sql, '42501', NULL, 'vehicle writer rejects a peer driver’s evidence');
+  RETURN NEXT throws_ok(
+    format('SELECT api.submit_fieldops_kyc_doc_v1(%L, %L, %L)', 'idDoc', doc_path, denied_key),
+    '42501', 'submit_fieldops_kyc_doc_v1 evidence unavailable', 'identity writer rejects a peer driver’s evidence');
+  RETURN NEXT throws_ok(
+    format('SELECT api.submit_fieldops_kyc_vehicle_v1(%L, %L, %L, %L, %L, %L)',
+      'FIXTURE-PLATE', 'FIXTURE-VIN', '2026', 'Fixture model', vehicle_path, denied_key),
+    '42501', 'submit_fieldops_kyc_vehicle_v1 evidence unavailable', 'vehicle writer rejects a peer driver’s evidence');
 
   RETURN NEXT throws_ok(
     format('SELECT api.sign_fieldops_cash_drop_v1(100, 80, %L, %L, %L)', 'Fixture supervisor', peer_photo, cash_key),
