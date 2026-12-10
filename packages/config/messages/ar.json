@@ -666,8 +666,8 @@
       "sidebarHint": "يُحمَّل التنقل من سياسة الصلاحيات والسجل.",
       "layoutFullLabel": "العرض الكامل",
       "layoutContainedLabel": "العرض المحدود",
-      "layoutFullAria": "التبديل إلى العرض الكامل",
-      "layoutContainedAria": "التبديل إلى العرض المحدود",
+      "layoutFullAria": "العرض الكامل، تبديل التخطيط",
+      "layoutContainedAria": "العرض المحدود، تبديل التخطيط",
       "pinLabel": "تثبيت",
       "userMenu": {
         "title": "قائمة المستخدم",
