@@ -19,9 +19,8 @@ import {
  *  - No unexpected runtime/console errors fire
  *  - The app shell sidebar renders exactly once when authenticated
  *
- * Dynamic routes with path params (e.g. /resources/:id) are excluded here
- * because they require live data; see console-core-flows and coverage-routes
- * tests for those.
+ * The sweep uses the route discovery fixtures. Signed-in tests cover
+ * route behavior that needs a session or a generated record.
  */
 
 const consoleBasePath = getConsoleBasePath();

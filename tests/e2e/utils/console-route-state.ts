@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 export const CONSOLE_SIGN_IN_REQUIRED = "console-auth-required";
-const ROUTE_ERRORS = /^(route-error-page|app-error-reload|console-(context-unavailable|missing-env))$/;
+const ROUTE_ERRORS = /^(route-error-page|console-(context-unavailable|missing-env))$/;
 
 export async function expectConsoleRouteState(
   page: Page,

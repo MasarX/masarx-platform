@@ -53,6 +53,15 @@ test.each(["route-error-page", "console-context-unavailable", "console-missing-e
   },
 );
 
+test("treats the context gate and its reload control as a single route state", async () => {
+  const page = pageWithMarkers(
+    { id: "console-context-unavailable", visible: true },
+    { id: "app-error-reload", visible: true },
+  );
+  await expect(expectConsoleRouteState(page, route, states))
+    .rejects.toThrow(`Console ${route}: expected ${ready}, reached console-context-unavailable`);
+});
+
 test("returns the sign-in gate for a caller that expects it", async () => {
   const page = pageWithMarkers({ id: CONSOLE_SIGN_IN_REQUIRED, visible: true });
   await expect(expectConsoleRouteState(page, route, {
