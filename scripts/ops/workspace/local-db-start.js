@@ -60,7 +60,7 @@ function waitForPostgres(port, timeoutSeconds = 60) {
   // Always ensure we have a fresh container; let Docker choose an available
   // host port and record it for env sync.
   console.log(`[workspace/local-db-start] Ensuring fresh Postgres container ${containerName}`);
-  run('docker', ['rm', '-f', containerName], { stdio: 'ignore' });
+  run('docker', ['rm', '-f', '-v', containerName], { stdio: 'ignore' });
   run('docker', [
     'run',
     '-d',

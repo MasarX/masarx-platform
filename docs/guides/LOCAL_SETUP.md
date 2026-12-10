@@ -16,6 +16,8 @@ Run the application you are changing from the repository root.
 
 Use separate backend configuration for each isolated checkout. Verify the configured database and API target before seeding data, applying migrations, or running integration tests. The [testing guide](TESTING_GUIDE.md) identifies which suites require a backend.
 
+Run `npm run local:gc` from an isolated checkout to discard its local Supabase stack and Docker volumes. `npm run workspace:reset` performs the same teardown before clearing the workspace's local configuration and temporary files.
+
 The `privileged_session_assurance` feature flag controls whether the Data API requires authenticator verification for privileged sessions. When enabled, sign in to Console V2, Console, or Portal, then use the setup QR code or manual key to add the account to an authenticator app. Enter the six-digit code to finish setup or verify a subsequent sign-in. The Supabase Auth [configuration](../../supabase/config.toml) sets the password minimum for new and changed passwords.
 
 ## Authenticator rollout and rollback

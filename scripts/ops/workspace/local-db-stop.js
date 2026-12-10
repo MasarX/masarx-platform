@@ -19,7 +19,7 @@ function run(cmd, args) {
   if (res.status !== 0) {
     console.warn(`[workspace/local-db-stop] docker stop exited with ${res.status}`);
   }
-  res = run('docker', ['rm', containerName]);
+  res = run('docker', ['rm', '-v', containerName]);
   if (res.status !== 0) {
     console.warn(`[workspace/local-db-stop] docker rm exited with ${res.status}`);
   }

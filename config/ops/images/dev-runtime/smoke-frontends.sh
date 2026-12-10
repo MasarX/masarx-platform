@@ -7,8 +7,8 @@ console_v2_origin=${3:?Console V2 origin is required}
 container=
 directory="$(mktemp -d)"
 cleanup() {
+  if [[ -n "$container" ]]; then docker rm -f -v "$container" >/dev/null; fi
   rm -r "$directory"
-  if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null; fi
 }
 trap cleanup EXIT
 for service in console console-v2 portal landing; do
@@ -42,6 +42,6 @@ for service in console console-v2 portal landing; do
       docker exec "$container" wget -q -O /dev/null "http://127.0.0.1:$port/__masarx_health"
       ;;
   esac
-  docker rm -f "$container" >/dev/null
+  docker rm -f -v "$container" >/dev/null
   container=
 done

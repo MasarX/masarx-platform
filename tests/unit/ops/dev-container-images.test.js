@@ -246,7 +246,8 @@ docker() {
   case "$1" in
     run) printf 'container' ;;
     port) printf '127.0.0.1:8080' ;;
-    exec|rm) ;;
+    exec) ;;
+    rm) printf 'docker %s\n' "$*" >&2 ;;
     *) return 2 ;;
   esac
 }
@@ -268,6 +269,39 @@ source config/ops/images/dev-runtime/smoke-frontends.sh
   });
   expect(result.error).toBeUndefined();
   expect(result.status).toBe(status);
+  const removals = result.stderr.split('\n').filter(line => line.startsWith('docker rm '));
+  expect(removals).toEqual(Array(status === 0 ? 4 : 1).fill('docker rm -f -v container'));
+});
+
+test('migration smoke cleanup removes its anonymous and named volumes when startup fails', () => {
+  const bash = process.platform === 'win32' ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
+  const log = join(directory(), 'docker.log');
+  const result = spawnSync(bash, ['--noprofile', '--norc', '-s', '--', 'migration', commit], {
+    cwd: repo,
+    encoding: 'utf8',
+    timeout: 5000,
+    env: { ...process.env, BASH_ENV: '', SMOKE_DOCKER_LOG: log },
+    input: String.raw`
+docker() {
+  printf '%s\n' "$*" >> "$SMOKE_DOCKER_LOG"
+  case "$1 $2" in
+    'run --rm') printf '2.0.0' ;;
+    'run --detach') return 1 ;;
+  esac
+}
+node() { printf 'synthetic'; }
+openssl() { printf 'synthetic\n'; }
+source config/ops/images/dev-runtime/smoke-migrate.sh
+`,
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(1);
+  const calls = readFileSync(log, 'utf8').trim().split('\n');
+  const network = calls.find(line => line.startsWith('network create --internal '))?.split(' ').at(-1);
+  expect(network).toBeDefined();
+  expect(calls).toContain(`volume create ${network}-bundles`);
+  expect(calls).toContain(`rm -f -v ${network}-edge ${network}-db`);
+  expect(calls).toContain(`volume rm ${network}-bundles`);
 });
 
 test('manifest contains exactly the release identity, seven digest references and independent input seals', async () => {

@@ -12,7 +12,7 @@ db="$network-db"
 edge="$network-edge"
 bundles="$network-bundles"
 cleanup() {
-  docker rm -f "$edge" "$db" >/dev/null 2>&1 || true
+  docker rm -f -v "$edge" "$db" >/dev/null 2>&1 || true
   docker volume rm "$bundles" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
   rm -r "$tmp"
