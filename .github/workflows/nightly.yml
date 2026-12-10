@@ -6,13 +6,13 @@ name: Nightly full suite
   workflow_dispatch:
     inputs:
       expected_sha:
-        description: Bind main promotion or authorize an extended-only run at this branch commit
+        description: Bind promotion to a reviewed main commit (optional)
         type: string
 
 permissions: {}
 
 concurrency:
-  group: ${{ github.ref == 'refs/heads/main' && 'tier3-main' || format('nightly-extended-{0}', github.ref) }}
+  group: tier3-main
   cancel-in-progress: false
 
 env:
@@ -31,7 +31,7 @@ jobs:
     name: Extended local browser and Edge tests
     if: >-
       github.ref == 'refs/heads/main' ||
-      (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') && inputs.expected_sha == github.sha)
+      (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.expected_sha == github.sha)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
