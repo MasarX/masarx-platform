@@ -97,8 +97,8 @@ const cases: Record<string, Expected> = {
     ["0 rows are blocked and will be skipped into the annotated error export.", "1 row is blocked and will be skipped into the annotated error export.", "2 rows are blocked and will be skipped into the annotated error export."],
     ["حُجبت 0 صفوف وستُنقل إلى ملف الأخطاء المشروح.", "حُجب صف واحد وسيُنقل إلى ملف الأخطاء المشروح.", "حُجب صفان وسيُنقلان إلى ملف الأخطاء المشروح.", "حُجبت 3 صفوف وستُنقل إلى ملف الأخطاء المشروح.", "حُجب 11 صفًا وسيُنقل إلى ملف الأخطاء المشروح.", "حُجب 100 صف وسيُنقل إلى ملف الأخطاء المشروح."]],
   "dashboard.commandCenter.summary.registryReadbackIssues": [
-    ["0 registry issues need review.", "1 registry issue needs review.", "2 registry issues need review."],
-    ["0 مشاكل في السجلات تحتاج إلى مراجعة.", "مشكلة واحدة في السجلات تحتاج إلى مراجعة.", "مشكلتان في السجلات تحتاجان إلى مراجعة.", "3 مشاكل في السجلات تحتاج إلى مراجعة.", "11 مشكلة في السجلات تحتاج إلى مراجعة.", "100 مشكلة في السجلات تحتاج إلى مراجعة."]],
+    ["Some data didn't load (0 items). Try again.", "Some data didn't load (1 item). Try again.", "Some data didn't load (2 items). Try again."],
+    ["تعذّر تحميل بعض البيانات (0 عناصر). حاول مرة أخرى.", "تعذّر تحميل بعض البيانات (عنصر واحد). حاول مرة أخرى.", "تعذّر تحميل بعض البيانات (عنصران). حاول مرة أخرى.", "تعذّر تحميل بعض البيانات (3 عناصر). حاول مرة أخرى.", "تعذّر تحميل بعض البيانات (11 عنصرًا). حاول مرة أخرى.", "تعذّر تحميل بعض البيانات (100 عنصر). حاول مرة أخرى."]],
   "labelDesigner.diff.changes": [
     ["0 changes", "1 change", "2 changes"],
     ["0 تغييرات", "تغيير واحد", "تغييران", "3 تغييرات", "11 تغييرًا", "100 تغيير"]],
@@ -206,16 +206,16 @@ const cases: Record<string, Expected> = {
     ["0 منح صلاحيات نشطة.", "1 منح صلاحية نشط.", "2 منحا صلاحيات نشطان.", "3 منح صلاحيات نشطة.", "11 منح صلاحية نشط.", "100 منح صلاحية نشط."],
   ],
   "dashboard.healthChecks.navigation.detail": [
-    ["0 sections in navigation registry.", "1 section in navigation registry.", "2 sections in navigation registry."],
-    ["0 أقسام في سجل التنقل.", "قسم واحد في سجل التنقل.", "قسمان في سجل التنقل.", "3 أقسام في سجل التنقل.", "11 قسمًا في سجل التنقل.", "100 قسم في سجل التنقل."],
+    ["0 sections in navigation.", "1 section in navigation.", "2 sections in navigation."],
+    ["0 أقسام في التنقل.", "قسم واحد في التنقل.", "قسمان في التنقل.", "3 أقسام في التنقل.", "11 قسمًا في التنقل.", "100 قسم في التنقل."],
   ],
   "dashboard.healthChecks.commands.detail": [
     ["0 workflow commands registered.", "1 workflow command registered.", "2 workflow commands registered."],
     ["0 أوامر سير عمل مسجّلة.", "أمر سير عمل مسجّل واحد.", "أمرا سير عمل مسجّلان.", "3 أوامر سير عمل مسجّلة.", "11 أمر سير عمل مسجّل.", "100 أمر سير عمل مسجّل."],
   ],
   "dashboard.healthChecks.resources.detail": [
-    ["0 resources in UI registry.", "1 resource in UI registry.", "2 resources in UI registry."],
-    ["0 موارد في سجل الواجهة.", "مورد واحد في سجل الواجهة.", "موردان في سجل الواجهة.", "3 موارد في سجل الواجهة.", "11 موردًا في سجل الواجهة.", "100 مورد في سجل الواجهة."],
+    ["0 pages available.", "1 page available.", "2 pages available."],
+    ["0 صفحات متاحة.", "صفحة واحدة متاحة.", "صفحتان متاحتان.", "3 صفحات متاحة.", "11 صفحة متاحة.", "100 صفحة متاحة."],
   ],
   "dashboard.commandCenter.summary.metricReadbackPartialDetail": [
     ["Metrics returned for 0/0 visible lanes.", "Metrics returned for 0/1 visible lane.", "Metrics returned for 0/2 visible lanes."],

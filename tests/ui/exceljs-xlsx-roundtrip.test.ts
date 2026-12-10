@@ -1,12 +1,19 @@
 /** @jest-environment node */
 import path from "node:path";
-import { Readable } from "node:stream";
+import { type Duplex, Readable } from "node:stream";
 import { Blob as NodeBlob } from "node:buffer";
 import * as ExcelJS from "exceljs";
 import { buildExcelExportBlob, parseTabularFileBuffer } from "../../packages/ui/src/tabular-file";
 
-// Real ExcelJS (no mocks) with synthetic rows: guards the exceljs transitive tree,
-// including the unzipper override that the streaming reader depends on.
+// Node's iterator drains buffered ZIP entries after unzipper's early `end`.
+// ExcelJS stops reading entry XML at the root closing tag, then autodrains the
+// entry. Keep that early return from destroying the entry and aborting the ZIP.
+jest.mock("exceljs/lib/utils/iterate-stream", () => (stream: Readable) =>
+  stream.iterator({ destroyOnReturn: false }),
+);
+
+// Real XLSX writing and reading with synthetic rows guards the ExcelJS transitive
+// tree, including the unzipper override that the streaming reader depends on.
 // Lives in the UI lane because packages/ui default-imports CommonJS modules (jszip),
 // which needs that lane's esModuleInterop.
 const header = ["Tracking Number", "الحالة", "Pieces"];
@@ -52,13 +59,54 @@ test("written workbook reads back with Workbook.xlsx.load", async () => {
   expect(sheet?.rowCount).toBe(3);
 });
 
-test("written workbook reads back with the unzipper-backed streaming reader", async () => {
+async function readStreamingWorkbook() {
   const reader = new ExcelJS.stream.xlsx.WorkbookReader(Readable.from([Buffer.from(await writeWorkbook())]), {
     sharedStrings: "cache", worksheets: "emit", hyperlinks: "ignore", styles: "ignore",
   });
   const read: unknown[][] = [];
   for await (const worksheet of reader) {
+    expect(worksheet).toMatchObject({ name: "Shipments" });
     for await (const row of worksheet) read.push((row.values as unknown[]).slice(1));
   }
-  expect(read).toEqual([header, ...rows]);
+  return read;
+}
+
+test("written workbook reads back with the unzipper-backed streaming reader", async () => {
+  await expect(readStreamingWorkbook()).resolves.toEqual([header, ...rows]);
+});
+
+test("streaming reader keeps workbook metadata buffered during worksheet deferral", async () => {
+  const unzipper = jest.requireActual<{ Parse: (options: { forceStream: boolean }) => Duplex }>("unzipper");
+  type TempFileCallback = (error: Error | null, path: string, fd: number, cleanup: () => void) => void;
+  const tmp = jest.requireActual<{ file: (callback: TempFileCallback) => void }>("tmp");
+  const parse = unzipper.Parse;
+  const createTempFile = tmp.file;
+
+  let markZipFinished!: () => void;
+  let bufferedEntries = 0;
+  const zipFinished = new Promise<void>((resolve) => { markZipFinished = resolve; });
+  const parserSpy = jest.spyOn(unzipper, "Parse").mockImplementation((options) => {
+    const parser = parse(options);
+    parser.once("finish", () => {
+      bufferedEntries = parser.readableLength;
+      markZipFinished();
+    });
+    return parser;
+  });
+  // ExcelJS writes workbook.xml after the worksheet. Keep ExcelJS paused on the
+  // small worksheet until unzipper has consumed the input and buffered that metadata.
+  const tempFileSpy = jest.spyOn(tmp, "file").mockImplementation((callback) => {
+    createTempFile((...result) => {
+      void zipFinished.then(() => callback(...result));
+    });
+  });
+
+  try {
+    await expect(readStreamingWorkbook()).resolves.toEqual([header, ...rows]);
+    expect(tempFileSpy).toHaveBeenCalledTimes(1);
+    expect(bufferedEntries).toBeGreaterThan(0);
+  } finally {
+    tempFileSpy.mockRestore();
+    parserSpy.mockRestore();
+  }
 });

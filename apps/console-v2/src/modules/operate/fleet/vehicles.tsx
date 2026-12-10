@@ -1206,6 +1206,8 @@ function MarkVehicleOosBody({
 }) {
   const fieldId = useId();
   const t = useT();
+  const tCount = useTCount();
+  const { fmtNumber } = useI18n();
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const trimmedReason = reason.trim();
@@ -1229,7 +1231,7 @@ function MarkVehicleOosBody({
       pushToast(
         vehicles.length === 1
           ? fill(t('fleetVehicles.oos.doneOne'), { plate: vehicles[0]?.plate ?? vehicles[0]?.plate_number ?? '' })
-          : fill(t('fleetVehicles.oos.doneMany'), { ok: okCount, n: vehicles.length }),
+          : fill(tCount('fleetVehicles.oos.doneMany', vehicles.length), { ok: fmtNumber(okCount) }),
         okCount === vehicles.length ? 'good' : 'warn',
       );
       onDone();
