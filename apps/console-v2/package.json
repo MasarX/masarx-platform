@@ -12,6 +12,7 @@
     "preview:e2e": "vite build && npm run preview -- --host 127.0.0.1 --strictPort",
     "typecheck": "tsc -b --noEmit",
     "lint": "eslint src",
+    "lint:component-timeouts": "eslint --config eslint.component-timeouts.config.js src",
     "lint:fix": "eslint src --fix",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,json}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css,json}\"",

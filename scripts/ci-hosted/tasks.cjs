@@ -74,6 +74,7 @@ async function main() {
     for (const name of ['lint:docs:ssot', 'lint:frontend', 'lint:commands', 'lint:structure', 'lint:ingress-worker', 'lint:ci:action-pins']) {
       npmScript(name);
     }
+    if (exists('apps/console-v2/package.json')) npmScript('lint:component-timeouts', 'apps/console-v2');
     if (exists('supabase/migrations')) {
       process.env.MIGRATION_FIXTURE_GUARD_MODE = 'full';
       npmScript('lint:db:fixtures');

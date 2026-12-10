@@ -1826,6 +1826,7 @@ export function RunsModule() {
     scheduleRunNowTimers.current.forEach((timer) => window.clearTimeout(timer));
     scheduleRunNowTimers.current = [];
     [1500, 5000, 15000, 30000, 45000, 60000, 90000].forEach((delayMs) => {
+      // eslint-disable-next-line console-v2/no-untracked-component-timeout -- The unmount cleanup clears every timer in scheduleRunNowTimers.
       const timer = window.setTimeout(() => {
         void refetchScheduleRunNowReadback(workflowRunId);
       }, delayMs);

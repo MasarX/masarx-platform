@@ -294,6 +294,7 @@ export function LedgerModule() {
       if (typeof window.requestAnimationFrame === 'function') {
         window.requestAnimationFrame(revoke);
       } else {
+        // eslint-disable-next-line console-v2/no-untracked-component-timeout -- Revoke the download URL after the click even if the ledger unmounts.
         window.setTimeout(revoke, 0);
       }
     }
