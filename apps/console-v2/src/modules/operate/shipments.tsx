@@ -3864,17 +3864,21 @@ function TimelineTab({ shipmentId }: { shipmentId: string }) {
         const isPending =
           (lookupRow('shipment_timeline_status', row.status ?? '') as { metadata?: { is_pending?: boolean } } | null)
             ?.metadata?.is_pending === true;
-        const fields = asRecord(row.metadata);
-        const dropped = row.event_type === 'fieldops_outbox_discard_accepted'
-          && typeof fields?.action_kind === 'string' && typeof fields.failure_reason === 'string'
-          && typeof fields.device_queued_at === 'string' && typeof fields.server_rejected_at === 'string';
-        const action = dropped ? t('shipments.outboxDiscard.title') : row.action;
-        const detail = dropped ? fill(t('shipments.outboxDiscard.detail'), {
-          action: t(`shipments.outboxDiscard.actions.${fields.action_kind}`),
-          reason: t(`shipments.outboxDiscard.reasons.${fields.failure_reason}`),
-          queued: fmtDateTime(fields.device_queued_at),
-          failed: fmtDateTime(fields.server_rejected_at),
-        }) : row.detail;
+        const { action_kind: actionKind, failure_reason: failureReason, device_queued_at: queuedAt,
+          server_rejected_at: rejectedAt } = asRecord(row.metadata) ?? {};
+        let action = row.action;
+        let detail = row.detail;
+        if (row.event_type === 'fieldops_outbox_discard_accepted'
+          && typeof actionKind === 'string' && typeof failureReason === 'string'
+          && typeof queuedAt === 'string' && typeof rejectedAt === 'string') {
+          action = t('shipments.outboxDiscard.title');
+          detail = fill(t('shipments.outboxDiscard.detail'), {
+            action: t(`shipments.outboxDiscard.actions.${actionKind}`),
+            reason: t(`shipments.outboxDiscard.reasons.${failureReason}`),
+            queued: fmtDateTime(queuedAt),
+            failed: fmtDateTime(rejectedAt),
+          });
+        }
         return (
           <div key={`${row.time}-${i}`} className={`timeline__row ${isPending ? 'is-pending' : ''}`}>
             <span className="timeline__node" />

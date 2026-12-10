@@ -529,7 +529,7 @@ describe("Older shell and V2 shell share the mobile sync policy module (#990)", 
     expect(appSource).toContain('canRunMobileSync(mobileSyncPolicy, "reconnect")');
 
     expect(v2Source).toContain("readMobileSyncPolicy(supabase, policyContext)");
-    expect(v2Source).toContain("useMobileV2OutboxDrainer({ outbox, online: connectivity.online })");
+    expect(v2Source).toContain("useMobileV2OutboxDrainer({ outbox, deviceId, online: connectivity.online })");
     expect(v2Source).toContain('trigger: "manual"');
     expect(v2Source).toContain("readSyncPolicy: rpcCtx.readSyncPolicy");
     expect(v2Source).toContain("result.skippedByPolicy === true");
