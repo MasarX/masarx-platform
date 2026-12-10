@@ -2,7 +2,7 @@
 
 import ast
 from collections import Counter
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import json
 import multiprocessing
 from pathlib import Path
@@ -70,6 +70,34 @@ class AdmissionTest(unittest.TestCase):
         self.assertEqual(self.projected([{**push, "branch": "topic", "running": 1}], 0), 19)
         self.assertEqual(self.projected([{**push, "workflow": "unrelated", "running": 1}], 0), 19)
         self.assertEqual(self.projected([{**push, "repository": "example/other", "running": 1}], 0), 19)
+
+    def test_jobless_main_push_wave_expires_after_inactivity(self):
+        now = datetime(2026, 1, 4, tzinfo=timezone.utc)
+        old = (now - timedelta(days=3)).isoformat()
+        recent = (now - timedelta(seconds=30)).isoformat()
+        run = {
+            "id": 12, "event": "push", "head_branch": "main", "head_sha": PR["sha"],
+            "path": ".github/workflows/main-fast-guard.yml", "created_at": old,
+        }
+        queued_job = {"id": 34, "status": "queued"}
+        for label, created, updated, attempt, jobs, expected in (
+            ("stale without jobs", old, old, 1, [], 18),
+            ("recent without jobs", recent, recent, 1, [], 32),
+            ("recent rerun without jobs", old, recent, 2, [], 32),
+            ("old with a queued job", old, old, 1, [queued_job], 32),
+        ):
+            with self.subTest(case=label), patch.object(gate.time, "time", return_value=now.timestamp()):
+                queued = {**run, "created_at": created, "updated_at": updated, "run_attempt": attempt}
+
+                def get(path, **query):
+                    if path.endswith(f"/runs/{run['id']}/attempts/{attempt}/jobs"):
+                        return {"total_count": len(jobs), "jobs": jobs}
+                    self.assertEqual(path, f"/repos/{REPO}/actions/runs")
+                    listed = [queued] if query["status"] == "queued" else []
+                    return {"total_count": len(listed), "workflow_runs": listed}
+
+                api = Mock(get=get)
+                self.assertEqual(self.projected(gate.active_runs(api, REPO), 0), expected)
 
     def test_at_and_over_cap_with_running_jobs_and_reserve_in_use(self):
         other = {**PR, "workflow": CI, "running": 3}
