@@ -167,6 +167,54 @@ describe.each(['en', 'ar'] as const)('Access role and template names in %s (#229
     expect(evidence).toHaveTextContent(copy.role2.replace('{roleLabel}', label));
   });
 
+  it('names the role, not its key, in the deactivate modal title', async () => {
+    const copy = ACCESS_COPY[locale].platformAccess.accessModule;
+    const label = templateLabel(locale, 'ops_admin');
+    renderAccess(locale);
+    fireEvent.click(await screen.findByTestId('access-tab-roles'));
+    const pane = await screen.findByTestId('access-roles-pane');
+    fireEvent.click((await within(pane).findAllByText(/^ops_admin$/))[0]!);
+    await screen.findByTestId('rbac-role-drawer-body');
+    fireEvent.click((await screen.findAllByRole('button', { name: copy.deactivate }))[0]!);
+    await waitFor(() =>
+      expect(document.body.textContent).toContain(copy.deactivateRole.replace('{value}', label)),
+    );
+    expect(document.body.textContent).not.toContain(copy.deactivateRole.replace('{value}', 'ops_admin'));
+  });
+
+  it('names the template, not its key, on its Apply button, the apply title and the apply evidence', async () => {
+    const copy = ACCESS_COPY[locale].platformAccess.accessModule;
+    const label = templateLabel(locale, 'warehouse_operator');
+    const ds = await import('@/lib/data-source');
+    vi.spyOn(ds, 'provision_rbac_roles_from_templates_v1').mockResolvedValue({
+      ok: true,
+      rbac_role_id: 'rol_test_2298',
+      rbac_roles: [{ template_key: 'warehouse_operator', role_id: 'rol_test_2298', created: true }],
+      organization_id: 'org_rashed',
+      template_keys: ['warehouse_operator'],
+      correlation_id: 'cor_test_2298',
+    } as never);
+    renderAccess(locale);
+    fireEvent.click(await screen.findByTestId('access-tab-templates'));
+    const applyWrap = await screen.findByTestId('rbac-template-apply-warehouse_operator');
+    const applyButton = within(applyWrap).getByRole('button');
+    expect(applyButton).toHaveAccessibleName(copy.apply2.replace('{value}', label));
+    await waitFor(() => expect(applyButton).not.toBeDisabled());
+    fireEvent.click(applyButton);
+
+    await screen.findByTestId('rbac-template-apply-body');
+    expect(document.body.textContent).toContain(copy.applyTemplate.replace('{value}', label));
+    expect(document.body.textContent).not.toContain(
+      copy.applyTemplate.replace('{value}', 'warehouse_operator'),
+    );
+    const confirm = screen.getAllByRole('button', { name: copy.apply });
+    fireEvent.click(confirm[confirm.length - 1]!);
+
+    const evidence = await screen.findByTestId('rbac-template-apply-evidence');
+    expect(evidence).toHaveTextContent(label);
+    expect(evidence).not.toHaveTextContent(/warehouse_operator/);
+  });
+
   it('labels grant options by catalog label or stored name, isolated in Arabic, and keeps the role id as the value', async () => {
     renameFinanceRole();
     renderAccess(locale);
