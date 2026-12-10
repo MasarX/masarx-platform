@@ -64,7 +64,14 @@ const messages: CatalogShape<typeof English> = {
     },
     card: {
       statusMissing: 'إعداد حالة القالب غير مكتمل',
-      runs: '{count} عمليات تشغيل',
+      runs: {
+        zero: '{count} عمليات تشغيل',
+        one: 'عملية تشغيل واحدة',
+        two: 'عمليتا تشغيل',
+        few: '{count} عمليات تشغيل',
+        many: '{count} عملية تشغيل',
+        other: '{count} عملية تشغيل',
+      },
       active: '{count} نشطة',
       last: 'الأخير: {status}',
     },

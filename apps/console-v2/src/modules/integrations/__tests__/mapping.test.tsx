@@ -968,7 +968,7 @@ describe('MappingModule', () => {
       expect(screen.getByText('2/3 rules active')).toBeInTheDocument();
       expect(screen.getByText('Archived intake source')).toBeInTheDocument();
       expect(screen.getByText('Archived')).toBeInTheDocument();
-      expect(screen.getByText('0/1 rules active')).toBeInTheDocument();
+      expect(screen.getByText('0/1 rule active')).toBeInTheDocument();
 
       await user.click(screen.getAllByRole('button', { name: /Open source/i })[0]!);
       await waitFor(() => {
@@ -1764,9 +1764,9 @@ describe('MappingModule', () => {
 
       const confirm = await screen.findByTestId('mapping-disable-impact-confirm');
       expect(confirm).toHaveTextContent('This mapping is used by live intake configuration');
-      expect(confirm).toHaveTextContent('1 sources');
+      expect(confirm).toHaveTextContent(/1 source(?!s)/);
       expect(confirm).toHaveTextContent('2 rules');
-      expect(confirm).toHaveTextContent('1 API routes');
+      expect(confirm).toHaveTextContent(/1 API route(?!s)/);
       expect(confirm).toHaveTextContent('Bound Source Guard');
       expect(upsertSpy).not.toHaveBeenCalled();
 
