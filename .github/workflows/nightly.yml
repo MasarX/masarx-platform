@@ -11,112 +11,48 @@ name: Nightly full suite
 
 permissions: {}
 
-concurrency:
-  group: ${{ github.ref == 'refs/heads/main' && 'tier3-main' || format('tier3-extended-{0}', github.ref) }}
-  cancel-in-progress: false
-
-env:
-  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
-
 jobs:
-  hosted-ci:
-    if: github.ref == 'refs/heads/main'
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: read
-    uses: ./.github/workflows/public-ci.yml
-
-  extended-tests:
-    name: Extended local browser and Edge tests
-    if: >-
-      github.ref == 'refs/heads/main' ||
-      (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.expected_sha == github.sha)
+  classify-ref:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    permissions:
-      contents: read
+    timeout-minutes: 2
+    outputs:
+      mode: ${{ steps.classify.outputs.mode }}
+      group: ${{ steps.classify.outputs.group }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - name: Install the pinned Supabase CLI
-        shell: bash
-        run: |
-          node - <<'NODE'
-          const fs = require('node:fs');
-          const path = require('node:path');
-          const { installHostedCli } = require('./scripts/ci-hosted/backend.cjs');
-          const { run } = require('./scripts/ci-hosted/process.cjs');
-          const bin = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'nightly-cli-'));
-          installHostedCli((cmd, args, env) => run(cmd, args, { env, timeout: 60000 }), process.env, bin, bin)
-            .then(() => fs.appendFileSync(process.env.GITHUB_PATH, `${bin}\n`))
-            .catch(error => { console.error(error.message); process.exitCode = 1; });
-          NODE
-      - name: Run extended tests with disposable fixtures
+      - name: Classify the exact ref and commit
+        id: classify
         shell: bash
         env:
           NIGHTLY_DISPATCH_SHA: ${{ inputs.expected_sha }}
-        run: bash scripts/ci/nightly-full.sh --hosted-extended
-      - name: Upload extended suite diagnostics
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
-        continue-on-error: true
-        with:
-          name: nightly-extended-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ci-reports/nightly-extended/summary.txt
-            ci-reports/nightly-extended/failure-tails.log
-          if-no-files-found: warn
-          retention-days: 3
-          include-hidden-files: false
+        run: |
+          set -euo pipefail
+          # Actions compares strings and concurrency keys without regard to case.
+          shopt -u nocasematch
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            printf '%s\n' 'mode=main' 'group=tier3-main' >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF_TYPE" == branch &&
+                   "$GITHUB_REF" == refs/heads/?* && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ &&
+                   "$NIGHTLY_DISPATCH_SHA" == "$GITHUB_SHA" ]]; then
+            digest=$(printf '%s' "$GITHUB_REF" | sha256sum)
+            printf 'mode=branch\ngroup=tier3-extended-%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
+          else
+            echo 'Extended tests off main require a manual branch dispatch pinned to the branch commit.' >&2
+            exit 1
+          fi
 
-  codeql:
-    if: github.ref == 'refs/heads/main'
+  tier3:
+    needs: classify-ref
+    if: needs.classify-ref.outputs.mode == 'main' || needs.classify-ref.outputs.mode == 'branch'
+    concurrency:
+      group: ${{ needs.classify-ref.outputs.group }}
+      cancel-in-progress: false
     permissions:
-      # The reusable workflow declares this for its standalone cache-maintenance job.
       actions: write
-      contents: read
-      security-events: write
-    uses: ./.github/workflows/codeql.yml
-
-  code-scanning-gate:
-    needs: [hosted-ci, extended-tests, codeql]
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      security-events: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - name: Require no open high or critical alerts on main
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: node scripts/deploy/check-code-scanning-gate.cjs
-
-  promote-dev:
-    needs: [hosted-ci, extended-tests, code-scanning-gate]
-    if: github.ref == 'refs/heads/main'
-    permissions:
-      actions: read
       checks: read
       contents: read
-    uses: ./.github/workflows/deploy.yml
+      pull-requests: read
+      security-events: write
+    uses: ./.github/workflows/nightly-suite.yml
     with:
-      environment: dev
-      mode: deploy
-      expected_sha: ${{ github.sha }}
+      mode: ${{ needs.classify-ref.outputs.mode }}
+      expected_sha: ${{ inputs.expected_sha }}

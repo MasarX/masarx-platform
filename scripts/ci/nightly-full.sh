@@ -7,8 +7,9 @@ hosted=0
 docker_host="unix:///run/user/$(id -u)/docker.sock"
 expected_sha=
 if [[ $# -ne 0 ]]; then
+  shopt -u nocasematch
   if [[ $# -ne 1 || $1 != --hosted-extended || ${GITHUB_ACTIONS:-} != true ||
-        ${RUNNER_ENVIRONMENT:-} != github-hosted || ${GITHUB_REF:-} != refs/heads/* ||
+        ${RUNNER_ENVIRONMENT:-} != github-hosted || ${GITHUB_REF:-} != refs/heads/?* ||
         ! ${GITHUB_SHA:-} =~ ^[0-9a-f]{40}$ ]]; then
     echo 'Extended tests require a commit-bound GitHub-hosted branch run.' >&2
     exit 1

@@ -512,19 +512,25 @@ const branchDispatch = {
   NIGHTLY_DISPATCH_SHA: sha,
 };
 
-test('hosted nightly starts the extended runner on a branch pinned to the checkout', () => {
-  const run = runNightlyShell(':', ':', {
-    hosted: true, hostedEnv: branchDispatch, reportDirectoryExitCode: 19,
-  });
-  expect(run.status).toBe(19);
-  expect(JSON.parse(fs.readFileSync(path.join(root, 'result.json'), 'utf8')).sha).toBe(sha);
-});
+test.each(['refs/heads/diagnostics', 'refs/heads/MAIN', 'refs/heads/Main'])(
+  'hosted nightly starts the extended runner on %s when pinned to the checkout', (ref) => {
+    const run = runNightlyShell(':', ':', {
+      hosted: true, hostedEnv: { ...branchDispatch, GITHUB_REF: ref }, reportDirectoryExitCode: 19,
+    });
+    expect(run.status).toBe(19);
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'result.json'), 'utf8')).sha).toBe(sha);
+  },
+);
 
 test.each([
   ['missing SHA', { NIGHTLY_DISPATCH_SHA: '' }],
   ['mismatched SHA', { NIGHTLY_DISPATCH_SHA: 'b'.repeat(40) }],
+  ['SHA that differs only by case', { NIGHTLY_DISPATCH_SHA: sha.toUpperCase() }],
   ['push event', { GITHUB_EVENT_NAME: 'push' }],
   ['tag ref', { GITHUB_REF: 'refs/tags/diagnostics' }],
+  ['unpinned uppercase main', { GITHUB_REF: 'refs/heads/MAIN', NIGHTLY_DISPATCH_SHA: '' }],
+  ['non-dispatch mixed-case main', { GITHUB_REF: 'refs/heads/Main', GITHUB_EVENT_NAME: 'schedule' }],
+  ['branch prefix that differs only by case', { GITHUB_REF: 'refs/Heads/diagnostics' }],
 ])('hosted nightly refuses a branch diagnostic with %s before fixture setup', (_case, overrides) => {
   const run = runNightlyShell(':', ':', {
     hosted: true, hostedEnv: { ...branchDispatch, ...overrides },
@@ -709,10 +715,12 @@ function runNightlyShell(signal, supabase = 'exit 1', {
   command('supabase', supabase);
   const env = { ...process.env, NIGHTLY_PRIVATE_FIXTURE: 'discarded' };
   if (hosted) Object.assign(env, {
-    GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha,
+    GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
+    GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha,
   }, hostedEnv);
-  const args = hosted ? ' --hosted-extended' : '';
-  return spawnSync(bash, ['-c', 'export PATH="$PWD/bin:$PATH"; bash scripts/ci/nightly-full.sh' + args], {
+  const invocation = hosted ? 'bash -O nocasematch scripts/ci/nightly-full.sh --hosted-extended'
+    : 'bash scripts/ci/nightly-full.sh';
+  return spawnSync(bash, ['-c', 'export PATH="$PWD/bin:$PATH"; ' + invocation], {
     cwd: root, encoding: 'utf8', timeout: 20000, windowsHide: true,
     env,
   });

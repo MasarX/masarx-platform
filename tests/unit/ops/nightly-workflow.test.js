@@ -1,16 +1,120 @@
 const { spawnSync } = require('node:child_process');
-const { readFileSync } = require('node:fs');
+const { createHash } = require('node:crypto');
+const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
 const { resolve } = require('node:path');
 const { parse } = require('yaml');
 
 const root = resolve(__dirname, '../../..');
 const workflow = file => parse(readFileSync(resolve(root, '.github/workflows', file), 'utf8'));
 const nightly = workflow('nightly.yml');
+const suite = workflow('nightly-suite.yml');
 const publicCi = workflow('public-ci.yml');
 const rehearsal = workflow('renderer-upgrade-rehearsal.yml');
 const performance = workflow('load-performance.yml');
 const reporter = workflow('nightly-bug.yml');
 const artifactRetention = require('../../../config/ci/actions-artifact-retention-policy.json');
+
+const sha = 'a'.repeat(40);
+const fullSuite = ['hosted-ci', 'extended-tests', 'codeql', 'code-scanning-gate', 'promote-dev'];
+
+function classifyRef(ref, { event = 'workflow_dispatch', pin = sha, refType = 'branch', head = sha } = {}) {
+  const dir = mkdtempSync(resolve(tmpdir(), 'nightly-ref-'));
+  const file = resolve(dir, 'output');
+  const job = nightly.jobs['classify-ref'];
+  const [step] = job.steps;
+  try {
+    writeFileSync(file, '');
+    const result = spawnSync('bash', ['--noprofile', '--norc', '-O', 'nocasematch', '-c', step.run], {
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH,
+        GITHUB_OUTPUT: file,
+        GITHUB_REF: ref,
+        GITHUB_REF_TYPE: refType,
+        GITHUB_EVENT_NAME: event,
+        GITHUB_SHA: head,
+        NIGHTLY_DISPATCH_SHA: expressionValue(step.env.NIGHTLY_DISPATCH_SHA, { inputs: { expected_sha: pin } }),
+      },
+    });
+    expect(result.error).toBeUndefined();
+    const outputs = Object.fromEntries(readFileSync(file, 'utf8').trim().split('\n')
+      .filter(Boolean).map(line => line.split('=')));
+    const steps = { [step.id]: { outputs } };
+    return {
+      status: result.status,
+      error: result.stderr,
+      outputs: Object.fromEntries(Object.entries(job.outputs)
+        .map(([name, expr]) => [name, expressionValue(expr, { steps })])),
+    };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function expressionValue(expression, context) {
+  const path = expression.replace(/^\$\{\{|\}\}$/g, '').trim();
+  if (!/^[\w.-]+$/.test(path)) throw new Error(`Unsupported Actions context lookup: ${expression}`);
+  return path.split('.').reduce((value, key) => value?.[key], context) ?? '';
+}
+
+function canRun(condition, context) {
+  if (condition === undefined) return true;
+  return condition.split(' || ').some(clause => {
+    const match = /^([\w.-]+) == '([\w-]+)'$/.exec(clause);
+    if (!match) throw new Error(`Unsupported Actions job condition: ${clause}`);
+    return expressionValue(match[1], context).toLowerCase() === match[2].toLowerCase();
+  });
+}
+
+function evaluateNightly(ref, options) {
+  const route = classifyRef(ref, options);
+  const tier3 = nightly.jobs.tier3;
+  const needs = { 'classify-ref': { outputs: route.outputs } };
+  const selected = canRun(tier3.if, { needs });
+  expect(selected).toBe(route.status === 0);
+  if (!selected) {
+    expect(route.status).toBe(1);
+    expect(route.error).toContain('pinned to the branch commit');
+    return { jobs: [] };
+  }
+  const inputs = {
+    mode: expressionValue(tier3.with.mode, { needs }),
+    expected_sha: options?.pin ?? sha,
+  };
+  return {
+    // GitHub also treats concurrency group names as case-insensitive.
+    group: expressionValue(tier3.concurrency.group, { needs }).toLowerCase(),
+    jobs: Object.keys(suite.jobs).filter(id => canRun(suite.jobs[id].if, { inputs })),
+  };
+}
+
+test.each([
+  ['scheduled main', 'refs/heads/main', { event: 'schedule', pin: '' }, fullSuite],
+  ['manual main', 'refs/heads/main', { pin: '' }, fullSuite],
+  ['manual MAIN without a pin', 'refs/heads/MAIN', { pin: '' }, []],
+  ['pinned MAIN', 'refs/heads/MAIN', {}, ['extended-tests']],
+  ['pinned Main', 'refs/heads/Main', {}, ['extended-tests']],
+  ['pinned branch', 'refs/heads/diagnostics', {}, ['extended-tests']],
+  ['branch SHA mismatch', 'refs/heads/diagnostics', { pin: 'b'.repeat(40) }, []],
+  ['branch pin differs only by case', 'refs/heads/diagnostics', { pin: sha.toUpperCase() }, []],
+  ['scheduled case variant', 'refs/heads/Main', { event: 'schedule' }, []],
+  ['pinned tag', 'refs/tags/main', { refType: 'tag' }, []],
+])('routes %s using the executed ref guard and Actions expression semantics', (_label, ref, options, jobs) => {
+  const result = evaluateNightly(ref, options);
+  expect(result.jobs).toEqual(jobs);
+  if (jobs === fullSuite) expect(result.group).toBe('tier3-main');
+  else if (jobs.length) expect(result.group).toBe('tier3-extended-' + createHash('sha256').update(ref).digest('hex'));
+  else expect(result.group).toBeUndefined();
+});
+
+test('separates case-variant branches at the same SHA and serializes the same ref across SHAs', () => {
+  const lower = evaluateNightly('refs/heads/diagnostics').group;
+  const upper = evaluateNightly('refs/heads/Diagnostics').group;
+  expect(lower).not.toBe(upper);
+  const newSha = 'b'.repeat(40);
+  expect(evaluateNightly('refs/heads/diagnostics', { pin: newSha, head: newSha }).group).toBe(lower);
+});
 
 test('runs the complete hosted suite only on main and allows disposable branch diagnostics', () => {
   expect(nightly.on).toEqual({
@@ -20,27 +124,30 @@ test('runs the complete hosted suite only on main and allows disposable branch d
     } } },
   });
   expect(nightly.permissions).toEqual({});
-  expect(nightly.concurrency).toEqual({
-    group: "${{ github.ref == 'refs/heads/main' && 'tier3-main' || format('tier3-extended-{0}', github.ref) }}",
-    'cancel-in-progress': false,
+  expect(nightly.concurrency).toBeUndefined();
+  expect(nightly.jobs['classify-ref'].permissions).toBeUndefined();
+  expect(nightly.jobs.tier3).toMatchObject({
+    needs: 'classify-ref',
+    uses: './.github/workflows/nightly-suite.yml',
+    concurrency: { 'cancel-in-progress': false },
   });
-  for (const job of Object.values(nightly.jobs)) {
-    expect(job.if).toBe(job === nightly.jobs['extended-tests']
-      ? "github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.expected_sha == github.sha)"
-      : "github.ref == 'refs/heads/main'");
+  expect(Object.keys(nightly.jobs)).toEqual(['classify-ref', 'tier3']);
+  expect(Object.keys(suite.on)).toEqual(['workflow_call']);
+  expect(suite.permissions).toEqual({});
+  for (const job of Object.values(suite.jobs)) {
     expect(job.secrets).toBeUndefined();
     expect(job.permissions.contents).toBe('read');
-    if (job !== nightly.jobs.codeql) {
+    if (job !== suite.jobs.codeql) {
       for (const permission of Object.values(job.permissions)) expect(permission).toBe('read');
     }
   }
-  expect(nightly.jobs['hosted-ci'].uses).toBe('./.github/workflows/public-ci.yml');
-  expect(nightly.jobs['hosted-ci'].permissions.actions).toBe('read');
+  expect(suite.jobs['hosted-ci'].uses).toBe('./.github/workflows/public-ci.yml');
+  expect(suite.jobs['hosted-ci'].permissions.actions).toBe('read');
   expect(publicCi.on.workflow_call).toBeNull();
   expect(publicCi.jobs['append-only'].steps.find(step => step.id === 'changes').if)
     .toBe("github.event_name == 'pull_request'");
   expect(publicCi.jobs['signed-in-browser'].uses).toBe('./.github/workflows/signed-in-browser.yml');
-  expect(Object.values(nightly.jobs).map(job => job.uses).filter(Boolean))
+  expect(Object.values(suite.jobs).map(job => job.uses).filter(Boolean))
     .toEqual(['./.github/workflows/public-ci.yml', './.github/workflows/codeql.yml', './.github/workflows/deploy.yml']);
   expect(rehearsal.on.schedule).toEqual([{ cron: '37 0 * * *' }]);
   expect(rehearsal.jobs.rehearsal.if).toBe(
@@ -49,19 +156,19 @@ test('runs the complete hosted suite only on main and allows disposable branch d
   );
   expect(reporter.on.workflow_run.workflows).toEqual([nightly.name, rehearsal.name, performance.name]);
   expect(workflow('renderer-upgrade-rehearsal.yml').on.workflow_call).toBeNull();
-  expect(nightly.jobs['extended-tests'].steps.at(-2)).toMatchObject({
+  expect(suite.jobs['extended-tests'].steps.at(-2)).toMatchObject({
     env: { NIGHTLY_DISPATCH_SHA: '${{ inputs.expected_sha }}' },
     run: 'bash scripts/ci/nightly-full.sh --hosted-extended',
   });
   const mergeGate = publicCi.jobs['ci-gate'];
   expect(mergeGate.name).toBe('ci-gate');
-  for (const job of Object.keys(nightly.jobs)) expect(mergeGate.needs).not.toContain(job);
-  expect(Object.keys(nightly.jobs)).not.toContain('ci-gate');
-  expect(Object.values(nightly.jobs).map(job => job.name)).not.toContain('ci-gate');
+  for (const job of [...Object.keys(nightly.jobs), ...Object.keys(suite.jobs)]) expect(mergeGate.needs).not.toContain(job);
+  expect(Object.keys(suite.jobs)).not.toContain('ci-gate');
+  expect(Object.values(suite.jobs).map(job => job.name)).not.toContain('ci-gate');
 });
 
 test('always uploads only redacted extended suite diagnostics with policy retention', () => {
-  const upload = nightly.jobs['extended-tests'].steps.at(-1);
+  const upload = suite.jobs['extended-tests'].steps.at(-1);
   expect(upload).toMatchObject({
     if: '${{ always() }}',
     uses: expect.stringMatching(/^actions\/upload-artifact@[a-f0-9]{40}$/),
@@ -81,8 +188,8 @@ test('always uploads only redacted extended suite diagnostics with policy retent
 });
 
 test('requires the hosted suite, extended tests and exact-commit CodeQL before DEV promotion', () => {
-  expect(nightly.jobs.codeql.permissions).toEqual({ actions: 'write', contents: 'read', 'security-events': 'write' });
-  const gate = nightly.jobs['code-scanning-gate'];
+  expect(suite.jobs.codeql.permissions).toEqual({ actions: 'write', contents: 'read', 'security-events': 'write' });
+  const gate = suite.jobs['code-scanning-gate'];
   expect(gate.needs).toEqual(['hosted-ci', 'extended-tests', 'codeql']);
   expect(gate.permissions).toEqual({ contents: 'read', 'security-events': 'read' });
   expect(gate.steps[0].with).toEqual({ ref: '${{ github.sha }}', 'persist-credentials': false });
@@ -90,9 +197,8 @@ test('requires the hosted suite, extended tests and exact-commit CodeQL before D
     env: { GH_TOKEN: '${{ github.token }}', EXPECTED_SHA: '${{ inputs.expected_sha }}' },
     run: 'node scripts/deploy/check-code-scanning-gate.cjs',
   });
-  expect(nightly.jobs['promote-dev']).toEqual({
+  expect(suite.jobs['promote-dev']).toMatchObject({
     needs: ['hosted-ci', 'extended-tests', 'code-scanning-gate'],
-    if: "github.ref == 'refs/heads/main'",
     permissions: { actions: 'read', checks: 'read', contents: 'read' },
     uses: './.github/workflows/deploy.yml',
     with: { environment: 'dev', mode: 'deploy', expected_sha: '${{ github.sha }}' },
@@ -226,11 +332,11 @@ test.each([[false, '/issues'], [true, '/issues/90/comments']])('publishes a boun
   expect(result.stdout.includes('labels[]=bug')).toBe(!exists);
 });
 
-test('leaves scheduled promotion-only failures to the DEV reporter', () => {
+test.each(['', 'tier3 / '])('leaves scheduled %spromotion-only failures to the DEV reporter', prefix => {
   const result = reportScheduledFailure('.github/workflows/nightly.yml', { jobs: [
-    { name: 'code-scanning-gate', conclusion: 'success' },
-    { name: 'promote-dev / database', conclusion: 'failure' },
-    { name: 'promote-dev / dev-health', conclusion: 'skipped' },
+    { name: prefix + 'code-scanning-gate', conclusion: 'success' },
+    { name: prefix + 'promote-dev / database', conclusion: 'failure' },
+    { name: prefix + 'promote-dev / dev-health', conclusion: 'skipped' },
   ] }, []);
   expect(result.stderr).toBe('');
   expect(result.status).toBe(0);
