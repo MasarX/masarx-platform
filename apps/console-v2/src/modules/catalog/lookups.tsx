@@ -218,7 +218,7 @@ function defaultLookupValueStatus(): string | undefined {
 }
 
 export function LookupsModule() {
-  const { t, fmtNumber, fmtList } = useI18n();
+  const { t, tCount, fmtList } = useI18n();
   const modal = useModal();
   const canRead = useCapability(CAP.LOOKUPS_READ);
   const createDefMut = useCreateLookupDefinition();
@@ -876,7 +876,7 @@ export function LookupsModule() {
               <>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '0 4px 6px' }}>
                   <h2 style={{ margin: 0, fontSize: 16 }} className="mono">{active.category}</h2>
-                  <Chip label={fill(t('catalogLookups.lookupsModule.valueCount'), { count: fmtNumber(active.values.length) })} kind="neutral" size="xs" />
+                  <Chip label={tCount('catalogLookups.lookupsModule.valueCount', active.values.length)} kind="neutral" size="xs" />
                   {active.owner_role ? (() => {
                     const tone = ownerTone(active.owner_role);
                     return tone == null

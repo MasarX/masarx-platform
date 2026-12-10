@@ -642,7 +642,7 @@ function WarehouseActionReadbackPanel({ readback }: { readback: WarehouseActionR
 
 export function WarehouseModule() {
   const fieldId = useId();
-  const { t } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
   const transferTableColumns = useMemo(() => transferColumns(t), [t]);
   const itemTableColumns = useMemo(() => itemColumns(t), [t]);
   const scanTableColumns = useMemo(() => scanColumns(t), [t]);
@@ -1407,7 +1407,7 @@ export function WarehouseModule() {
       body: (
         <div data-testid="warehouse-bulk-reconcile-modal">
           <div className="state__hint" style={{ margin: '0 0 10px' }}>
-            {fill(t('platformWarehouse.warehouseModule.destinationReconcileWorkflowsWill'), { length: String(rows.length) })}
+            {tCount('platformWarehouse.warehouseModule.destinationReconcileWorkflowsWill', rows.length)}
           </div>
           <div className="dt" style={{ maxHeight: 220, overflow: 'auto' }}>
             <table className="dt__table">
@@ -1474,12 +1474,12 @@ export function WarehouseModule() {
               const okCount = results.length - failures.length;
               if (failures.length > 0) {
                 pushToast(
-                  fill(t('platformWarehouse.warehouseModule.reconciledTransfersFailed'), { okCount: String(okCount), length: String(rows.length), length2: String(failures.length), value: String(errorMessage(failures[0]?.reason, t)) }),
+                  fill(tCount('platformWarehouse.warehouseModule.reconciledTransfersFailed', rows.length), { okCount: fmtNumber(okCount), failed: fmtNumber(failures.length), value: String(errorMessage(failures[0]?.reason, t)) }),
                   okCount > 0 ? 'warn' : 'danger',
                 );
                 return;
               }
-              pushToast(fill(t('platformWarehouse.warehouseModule.transferReconciliationRecordedTransfers'), { okCount: String(okCount) }), 'good');
+              pushToast(tCount('platformWarehouse.warehouseModule.transferReconciliationRecordedTransfers', okCount), 'good');
               modal.close();
             }}
           />
@@ -2054,7 +2054,7 @@ export function WarehouseModule() {
                         {`${entry.from_branch_id ?? '—'} → ${entry.to_branch_id ?? '—'}`}
                       </div>
                       <div className="kanban__card-meta mono">
-                        {fill(t('platformWarehouse.warehouseModule.items'), { received_count: String(entry.received_count), item_count: String(entry.item_count) })}
+                        {fill(tCount('platformWarehouse.warehouseModule.items', entry.item_count), { received_count: fmtNumber(entry.received_count) })}
                       </div>
                       {entry.hold_reason ? (
                         <div className="kanban__card-meta mono" style={{ color: 'var(--warn-ink, var(--ink-2))' }}>

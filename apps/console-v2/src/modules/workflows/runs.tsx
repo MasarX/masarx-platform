@@ -54,7 +54,7 @@ import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import * as api from '@/lib/api';
 import { lookupRow } from '@/lib/api';
 import { workflowRunTraceSearch } from './_runs/trace-search';
-import { fill, useT } from '@/lib/i18n';
+import { fill, useT, useTCount } from '@/lib/i18n';
 
 // Cycle E (Workflows P2 #6) — canonical replay-playback animation budget
 // shape. Resolved through `useResolveSettings('ui_presentation_policy')
@@ -1628,6 +1628,7 @@ function WorkflowScheduleComposer({
 
 export function RunsModule() {
   const t = useWorkflowRunsT();
+  const tCount = useTCount();
   const navigate = useNavigate();
   const go = useConsoleNavigator();
   const drawer = useDrawer();
@@ -2388,7 +2389,7 @@ export function RunsModule() {
         }),
       );
       setInspectionReadback({ inspectedAt, count: rows.length, rows });
-      pushToast(fill(t('runsModule.markedRunsInspected'), { length: String(rows.length) }), 'good');
+      pushToast(tCount('workflowRuns.runsModule.markedRunsInspected', rows.length), 'good');
     } catch (err) {
       setInspectionReadback(null);
       pushToast(t('runsModule.inspectionConfirmationCouldNot'), 'danger');
@@ -2405,7 +2406,7 @@ export function RunsModule() {
       kind: 'primary',
       capability: CAP.WORKFLOWS_WRITE,
       onClick: (rs) => {
-        pushToast(fill(t('runsModule.queuedReplayRuns'), { length: String(rs.length) }), 'info');
+        pushToast(tCount('workflowRuns.runsModule.queuedReplayRuns', rs.length), 'info');
         void Promise.allSettled(
           rs.map((r) =>
             replayRun.mutateAsync({ run_id: r.id, template_id: r.template_id, payload: { replay_of: r.id } }),
@@ -2850,7 +2851,7 @@ export function RunsModule() {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
                 <div>
                   <div style={{ fontSize: '12px', color: 'var(--ink-3)' }}>{t('runsModule.inspectionResult')}</div>
-                  <strong>{fill(inspectionReadback.count === 1 ? t('runsModule.workflowRunInspectedOne') : t('runsModule.workflowRunInspectedOther'), { count: String(inspectionReadback.count) })}</strong>
+                  <strong>{tCount('workflowRuns.runsModule.workflowRunInspected', inspectionReadback.count)}</strong>
                 </div>
                 <Chip label={t('runsModule.confirmedFromSavedData')} kind="good" size="xs" />
               </div>
