@@ -1,10 +1,11 @@
 const { lexSqlForIsolation, splitTopLevelSqlStatements } = require('../../scripts/ci-hosted/sql-lexer.cjs');
 
-/** Return statement text without its terminating semicolon. */
+/** Split migrations and anonymous SQL blocks without splitting quoted values. */
 function splitStatements(sql) {
-  return splitTopLevelSqlStatements(lexSqlForIsolation(sql)).map(({ start, end, terminated }) =>
-    sql.slice(start, terminated ? end - 1 : end),
-  );
+  return splitTopLevelSqlStatements(lexSqlForIsolation(sql)).flatMap(({ tokens, start, end, terminated }) => {
+    const block = tokens[0].value === 'do' && tokens.find((token) => token.type === 'dollar_body');
+    return block ? splitStatements(block.body) : [sql.slice(start, terminated ? end - 1 : end)];
+  });
 }
 
 module.exports = { splitStatements };

@@ -12,6 +12,7 @@ const ARABIC_SCRIPT = /[؀-ۿ]/;
 
 // Only replay writes whose role keys, labels and active state can be read as literals.
 const USER_TYPE = /\buser_type\b|\bv_user_type_\w*/i;
+const LOOKUP_VALUES = /\blookup_values\b/i;
 const TABLE = String.raw`(?:(?:public|"public")\s*\.\s*)?(?:lookup_values|"lookup_values")(?![\w$"])`;
 const WRITE = new RegExp(String.raw`\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:ONLY\s*\(?\s*)?${TABLE}`, 'gi');
 const DEFINITION_QUERY = String.raw`SELECT\s+id\s+FROM\s+(?:public\.)?lookup_definitions\s+WHERE\s+category\s*=\s*'user_type'(?:\s+LIMIT\s+1)?`;
@@ -65,9 +66,8 @@ function insertRows(sql, definition) {
   if (values) return valuesRows(values[1]);
 
   const [select, from, extra] = splitSqlList(sql, 'from');
-  if (!/^SELECT\s/i.test(select) || extra) return [];
+  if (!/^SELECT\s/i.test(select) || !from || extra) return [];
   const projection = splitSqlList(select.replace(/^SELECT\s+/i, ''));
-  if (!from) return [projection];
   if (definition && from.toLowerCase() === definition) {
     return [projection.map((column) => column.toLowerCase() === `${definition}.id` ? "'user_type'" : column)];
   }
@@ -210,15 +210,10 @@ function applyMutation(kind, prefix, body, file, roles) {
 }
 
 function applyMigration(sql, file, roles, unparsed) {
-  if (!USER_TYPE.test(sql) || !/\blookup_values\b/i.test(sql)) return;
+  if (!USER_TYPE.test(sql) || !LOOKUP_VALUES.test(sql)) return;
   for (const raw of splitStatements(sql)) {
-    if (!USER_TYPE.test(raw) || !/\blookup_values\b/i.test(raw)) continue;
-    const { tokens, regions } = lexSqlForIsolation(raw);
-    const block = tokens[0]?.value === 'do' && tokens.find((token) => token.type === 'dollar_body');
-    if (block) {
-      applyMigration(block.body, file, roles, unparsed);
-      continue;
-    }
+    if (!USER_TYPE.test(raw) || !LOOKUP_VALUES.test(raw)) continue;
+    const { regions } = lexSqlForIsolation(raw);
     const statement = withoutComments(raw, regions);
     if (!USER_TYPE.test(statement)) continue;
     const [write, anotherWrite] = statement.matchAll(WRITE);
@@ -269,6 +264,8 @@ describe('user_type lookup write parser (#2294)', () => {
     `INSERT INTO public.lookup_values (lookup_definition_id, value, label)
      VALUES (${fixtureDefinition}, 'fixture_role', 'Fixture Role'),
             (${fixtureDefinition}, 'second_role', upper('Second Role'));`,
+    `INSERT INTO public.lookup_values (lookup_definition_id, value, label, description)
+     SELECT v_user_type_definition_id, 'fixture_role', 'Fixture Role', NULL WHERE false;`,
   ])('reports an unreadable insert without applying any of its rows', (sql) => {
     const { seeds, unparsed } = readFixture(sql);
     expect(unparsed).toEqual([expect.stringContaining('fixture-1.sql: INSERT')]);
