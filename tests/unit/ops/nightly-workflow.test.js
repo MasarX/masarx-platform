@@ -60,11 +60,15 @@ function expressionValue(expression, context) {
 
 function canRun(condition, context) {
   if (condition === undefined) return true;
-  return condition.split(' || ').some(clause => {
-    const match = /^([\w.-]+) == '([\w-]+)'$/.exec(clause);
+  return condition.split(' || ').some(clause => clause.split(' && ').every(comparison => {
+    const match = /^([\w.-]+) == '([^']+)'$/.exec(comparison);
     if (!match) throw new Error(`Unsupported Actions job condition: ${clause}`);
     return expressionValue(match[1], context).toLowerCase() === match[2].toLowerCase();
-  });
+  }));
+}
+
+function suiteJobs(ref, inputs) {
+  return Object.keys(suite.jobs).filter(id => canRun(suite.jobs[id].if, { github: { ref }, inputs }));
 }
 
 function evaluateNightly(ref, options) {
@@ -85,7 +89,7 @@ function evaluateNightly(ref, options) {
   return {
     // GitHub also treats concurrency group names as case-insensitive.
     group: expressionValue(tier3.concurrency.group, { needs }).toLowerCase(),
-    jobs: Object.keys(suite.jobs).filter(id => canRun(suite.jobs[id].if, { inputs })),
+    jobs: suiteJobs(ref, inputs),
   };
 }
 
@@ -106,6 +110,10 @@ test.each([
   if (jobs === fullSuite) expect(result.group).toBe('tier3-main');
   else if (jobs.length) expect(result.group).toBe('tier3-extended-' + createHash('sha256').update(ref).digest('hex'));
   else expect(result.group).toBeUndefined();
+});
+
+test('excludes main-only jobs on a topic ref even if the planner has to allow main mode', () => {
+  expect(suiteJobs('refs/heads/diagnostics', { mode: 'main' })).toEqual(['extended-tests']);
 });
 
 test('separates case-variant branches at the same SHA and serializes the same ref across SHAs', () => {

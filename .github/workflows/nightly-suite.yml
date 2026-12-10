@@ -17,8 +17,9 @@ env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
 
 jobs:
+  # Admission knows the ref before the case-sensitive classifier produces the mode.
   hosted-ci:
-    if: inputs.mode == 'main'
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'main'
     permissions:
       actions: read
       contents: read
@@ -73,7 +74,7 @@ jobs:
           include-hidden-files: false
 
   codeql:
-    if: inputs.mode == 'main'
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'main'
     permissions:
       # The reusable workflow declares this for its standalone cache-maintenance job.
       actions: write
@@ -83,7 +84,7 @@ jobs:
 
   code-scanning-gate:
     needs: [hosted-ci, extended-tests, codeql]
-    if: inputs.mode == 'main'
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -106,7 +107,7 @@ jobs:
 
   promote-dev:
     needs: [hosted-ci, extended-tests, code-scanning-gate]
-    if: inputs.mode == 'main'
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'main'
     permissions:
       actions: read
       checks: read
