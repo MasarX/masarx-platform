@@ -189,6 +189,36 @@ test('nightly failure reasons redact environment secrets before clipping or spli
   }
 });
 
+test('nightly diagnostics keep opted-in browser phases ahead of a long failure list', () => {
+  const file = path.join(daily, 'phases.json');
+  const failed = index => ({ title: `other test ${index}`, tests: [{ status: 'unexpected' }] });
+  fs.writeFileSync(file, JSON.stringify({ suites: [{ file: 'portal.spec.ts', specs: [
+    ...Array.from({ length: 25 }, (_, index) => failed(index)),
+    { title: 'checks the landed route', line: 7, tags: ['nightly-phases'], tests: [{
+      status: 'unexpected', results: [{ status: 'failed', steps: [
+        { title: 'Sign in', duration: 25 },
+        { title: 'Landed resource state', duration: 3, error: { message: 'Portal resource is blocked\nextra details' } },
+      ] }],
+    }] },
+    { title: 'measures a ready route', line: 18, tags: ['nightly-phases'], tests: [{
+      status: 'expected', results: [{ status: 'passed', steps: [{ title: 'Measured navigation', duration: 60 }] }],
+    }] },
+    { title: 'ordinary browser test', tests: [{ status: 'expected', results: [{
+      status: 'passed', steps: [{ title: 'Unselected step', duration: 12 }],
+    }] }] },
+  ] }] }));
+
+  const lines = failureReasons(file);
+  expect(lines.slice(0, 5)).toEqual([
+    'phases portal.spec.ts:7 › checks the landed route (failed)',
+    '  passed Sign in (25 ms)',
+    '  failed Landed resource state (3 ms) — Portal resource is blocked',
+    'phases portal.spec.ts:18 › measures a ready route (passed)',
+    '  passed Measured navigation (60 ms)',
+  ]);
+  expect(lines.join('\n')).not.toContain('Unselected step');
+});
+
 test('nightly inventory rejects a new gate, test command and browser configuration until declared', () => {
   expect(coverageGaps(['RUN_NEW_E2E', 'test:new', 'playwright.new.config.ts'], '', []))
     .toEqual(['RUN_NEW_E2E', 'test:new', 'playwright.new.config.ts']);

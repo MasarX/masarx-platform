@@ -82,6 +82,24 @@ const failedTests = file => readSuiteReport(file).failedTests;
 
 const reasonLimits = { tests: 20, lines: 4, chars: 200, bytes: 4096 };
 
+function browserPhaseLines(suites, clean, file) {
+  const stepLines = steps => (steps || []).flatMap(step => {
+    const status = step.error ? 'failed' : step.duration < 0 ? 'incomplete' : 'passed';
+    const duration = Number.isFinite(step.duration) && step.duration >= 0 ? ` (${step.duration} ms)` : '';
+    const error = step.error?.message && clean(step.error.message).split(/\r?\n/, 1)[0];
+    return [`  ${status} ${step.title}${duration}${error ? ` — ${error}` : ''}`, ...stepLines(step.steps)];
+  });
+  return suites.flatMap(suite => [
+    ...(suite.specs || []).filter(spec => spec.tags?.includes('nightly-phases')).flatMap(spec =>
+      (spec.tests || []).flatMap(test => (test.results || []).map(result => [
+        `phases ${spec.file || suite.file || file}:${spec.line ?? '?'} › ${spec.title} (${result.status})`,
+        ...stepLines(result.steps),
+      ])),
+    ),
+    ...browserPhaseLines(suite.suites || [], clean, suite.file || file),
+  ]);
+}
+
 function reportFailures(report) {
   const firstError = test => (test.results || []).flatMap(result => [result.error, ...(result.errors || [])])
     .find(error => error?.message)?.message;
@@ -101,9 +119,11 @@ function reportFailures(report) {
 // Each failed test's first error lines from its report; the output tail alone ends at the failed-test list.
 function failureReasons(file, secrets) {
   if (!file || !fs.existsSync(file)) return [];
+  let report;
   let failures;
   try {
-    failures = reportFailures(JSON.parse(fs.readFileSync(file, 'utf8')));
+    report = JSON.parse(fs.readFileSync(file, 'utf8'));
+    failures = reportFailures(report);
   } catch {
     return ['report: missing or invalid test report'];
   }
@@ -125,7 +145,17 @@ function failureReasons(file, secrets) {
     if (bytes > reasonLimits.bytes) break;
     kept.push(line);
   }
-  return kept;
+  // Opt-in step summaries have their own cap so a long failure list cannot hide them.
+  const phases = browserPhaseLines(report.suites || [], clean).slice(0, reasonLimits.tests);
+  const phaseLines = phases.flatMap(lines => lines.map(line => clip(clean(line).replace(/[\r\n]+/g, ' '))));
+  let phaseBytes = 0;
+  const keptPhases = [];
+  for (const line of phaseLines) {
+    phaseBytes += Buffer.byteLength(line) + 1;
+    if (phaseBytes > reasonLimits.bytes) break;
+    keptPhases.push(line);
+  }
+  return [...keptPhases, ...kept];
 }
 
 function writeResult(file, { sha, started, finished, code, suites }) {
