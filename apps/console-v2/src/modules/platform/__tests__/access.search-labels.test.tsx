@@ -159,9 +159,13 @@ describe.each(['en', 'ar'] as const)('Access table search on role labels in %s (
     await waitFor(() => expect(keyCells(pane, 'driver')).toEqual([]));
     expect(keyCells(pane, 'warehouse_operator').length).toBeGreaterThan(0);
 
+    // Clear the first search so the stored-name search starts from every row.
+    search(pane, locale, '');
+    await waitFor(() => expect(keyCells(pane, 'driver').length).toBeGreaterThan(0));
+
     search(pane, locale, 'Warehouse Operator');
-    await waitFor(() => expect(keyCells(pane, 'warehouse_operator').length).toBeGreaterThan(0));
-    expect(keyCells(pane, 'driver')).toEqual([]);
+    await waitFor(() => expect(keyCells(pane, 'driver')).toEqual([]));
+    expect(keyCells(pane, 'warehouse_operator').length).toBeGreaterThan(0);
   });
 
   it('sends no label to the server: list reads keep their stored filters', async () => {
