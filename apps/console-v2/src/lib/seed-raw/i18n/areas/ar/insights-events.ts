@@ -51,7 +51,7 @@ const messages: CatalogShape<typeof English> = {
       loadError: 'تعذّر تحميل أحداث الواجهة.',
       loading: 'جارٍ تحميل أحداث الواجهة…',
       actionsCount: {
-        zero: '{count} إجراء',
+        zero: '{count} إجراءات',
         one: 'إجراء واحد',
         two: 'إجراءان',
         few: '{count} إجراءات',
@@ -67,7 +67,7 @@ const messages: CatalogShape<typeof English> = {
         other: '{count} محسوم',
       },
       actionEventsCount: {
-        zero: '{count} حدث إجراء',
+        zero: '{count} أحداث إجراءات',
         one: 'حدث إجراء واحد',
         two: 'حدثا إجراء',
         few: '{count} أحداث إجراءات',
