@@ -21,10 +21,10 @@ import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 // Side-effect import — registers the Geist / Geist Mono web fonts so the
 // gallery renders typography identically to the design SSOT canvas.
 import { ensureMobileV2WebFonts } from "./mobile-v2-web-fonts";
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
+import { FxButton, FxCard, FxChip, FxCol, FxIconButton, FxRow } from "./mobile-v2-primitives";
 import { createFieldOpsStorage } from "./mobile-storage";
 import {
+  MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_RADII,
   MOBILE_V2_SPACING,
@@ -1971,13 +1971,13 @@ function GalleryBody(): React.ReactElement {
                 titleDropdown={entry.titleDropdown}
                 right={
                   entry.rightAction !== undefined ? (
-                    <Pressable
-                      accessibilityRole="button"
+                    <FxIconButton
+                      icon={entry.rightAction.icon}
+                      iconSize={20}
+                      slot={MOBILE_V2_DIMENSIONS.appBarActionSlot}
+                      color={theme.ink}
                       accessibilityLabel={entry.rightAction.label(strings)}
-                      style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
-                    >
-                      <FxIcon name={entry.rightAction.icon} size={20} color={theme.ink} />
-                    </Pressable>
+                    />
                   ) : entry.rightChip !== undefined ? (
                     <FxChip
                       theme={theme}

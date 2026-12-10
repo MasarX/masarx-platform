@@ -6,9 +6,6 @@ const NAMESPACES = ["access", "accessPolicy", "accessPolicyEditor", "accessPolic
 
 // Code tokens that users type, shown as input placeholders; they stay in Latin script.
 const LATIN = new Map([
-  ["accessPolicyEditor.roles.add.keyPlaceholder", "example role key format"],
-  ["accessPolicyEditor.capabilities.add.keyPlaceholder", "example capability key format"],
-  ["accessPolicyEditor.denies.add.capabilityPlaceholder", "example capability key format"],
   ["accessPolicyRequest.scope.typePlaceholder", "scope type values the server accepts"],
 ]);
 
@@ -32,6 +29,9 @@ describe("Arabic catalog for access and access-policy screens", () => {
     ["accessPolicy.denies.title", "قواعد الرفض ({count})"],
     ["accessPolicyEditor.confirm.role.title", "إزالة الدور {label}؟"],
     ["accessPolicyEditor.roles.capabilities.fullAccess", "وصول كامل (*)"],
+    ["accessPolicyEditor.roles.add.keyPlaceholder", "مفتاح الدور"],
+    ["accessPolicyEditor.capabilities.add.keyPlaceholder", "مفتاح الصلاحية"],
+    ["accessPolicyEditor.denies.add.capabilityPlaceholder", "مفتاح الصلاحية"],
     ["accessPolicyEditor.denies.errors.scopeTypeRequired", "نوع النطاق مطلوب عند تحديد معرّف النطاق."],
     ["accessPolicyRequest.summary.roles", "الأدوار: +{added} / -{removed} / ~{updated}"],
     ["accessPolicyRequest.actions.submitting", "جارٍ الإرسال…"],

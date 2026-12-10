@@ -4,7 +4,14 @@ const messages = {
   catalogLookups: {
     lookupsModule: {
       addValueToCategory: 'Add a value to {category}.',
-      valueCount: '{count} values',
+      valueCount: {
+        zero: '{count} values',
+        one: '1 value',
+        two: '2 values',
+        few: '{count} values',
+        many: '{count} values',
+        other: '{count} values',
+      },
       ownerRoleMissing: 'owner_role/{role} (missing)',
       ownerRoleValue: 'owner · {role}',
       approvalPolicyMissing: 'approval_policy/{policy} (missing)',

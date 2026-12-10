@@ -26,7 +26,8 @@ import { useResolveSettings, useResourceList, useProposeSettingsChange } from '@
 import { useDrawer } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { englishT, fill, useT, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useT, useTCount, type Translate } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { CAP } from '@/lib/capabilities';
 import { useLiveConnection } from '@/lib/live-connection';
 import { LiveChip, StaleBanner, StaleLabel } from '@/components/LiveStatus';
@@ -109,11 +110,11 @@ interface Viewport {
   maxLng: number;
 }
 
-function policyDetailRows(value: unknown, t: Translate = englishT): Array<{ key: string; value: string }> {
+function policyDetailRows(value: unknown, t: Translate = englishT, tCount: TranslateCount = englishTCount): Array<{ key: string; value: string }> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
   return Object.entries(value as Record<string, unknown>)
     .slice(0, 8)
-    .map(([key, raw]) => ({ key, value: policyDetailValue(raw, t) }));
+    .map(([key, raw]) => ({ key, value: policyDetailValue(raw, t, tCount) }));
 }
 
 function operatorLabel(value: unknown, fallback: string, t: Translate = englishT): string {
@@ -127,16 +128,12 @@ function operatorLabel(value: unknown, fallback: string, t: Translate = englishT
     .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
-function policyDetailValue(value: unknown, t: Translate = englishT): string {
+function policyDetailValue(value: unknown, t: Translate = englishT, tCount: TranslateCount = englishTCount): string {
   if (value == null || value === '') return t('trackingMap.notSet');
   if (typeof value === 'boolean') return value ? t('trackingMap.enabled') : t('trackingMap.disabled');
   if (typeof value === 'number') return String(value);
   if (typeof value === 'string') return operatorLabel(value, t('trackingMap.notSet'), t);
-  if (Array.isArray(value)) return fill(t(value.length === 1 ? 'trackingMap.itemOne' : 'trackingMap.itemOther'), { n: value.length });
-  if (typeof value === 'object') {
-    const count = Object.keys(value as Record<string, unknown>).length;
-    return fill(t(count === 1 ? 'trackingMap.settingOne' : 'trackingMap.settingOther'), { n: count });
-  }
+  if (typeof value === 'object') return formatPayloadCount(value, tCount);
   return String(value);
 }
 
@@ -217,6 +214,7 @@ export function resolveTrackingGeocodeCoordinates(row: Record<string, unknown>):
 
 export function TrackingMapModule() {
   const t = useT();
+  const tCount = useTCount();
   const drawer = useDrawer();
   const { scope, currentTenantId } = useIdentity();
   const canRead = useCapability(CAP.SHIPMENTS_READ);
@@ -408,7 +406,7 @@ export function TrackingMapModule() {
           <LadderViz resolution={policy} />
           <h4 className="eyebrow" style={{ marginTop: '14px' }}>{t('trackingMap.policy.resolved')}</h4>
           <div className="card" style={{ display: 'grid', gap: 6 }}>
-            {policyDetailRows(policy?.value ?? {}, t).map((row) => (
+            {policyDetailRows(policy?.value ?? {}, t, tCount).map((row) => (
               <div
                 key={row.key}
                 style={{
@@ -700,7 +698,7 @@ export function TrackingMapModule() {
                 fontFamily="Geist Mono"
                 fontSize={11}
               >
-                {fill(t(minCount === 1 ? 'trackingMap.legendOne' : 'trackingMap.legendOther'), { grid: gridPx, n: minCount })}
+                {fill(tCount('trackingMap.legend', minCount), { grid: gridPx })}
               </text>
             ) : null}
           </svg>

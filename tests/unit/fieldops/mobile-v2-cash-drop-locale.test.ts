@@ -80,7 +80,8 @@ test("Arabic cash drop localizes the counted hero and reuses its summary on the 
   expect(screen.getByText("تم حفظ آخر إيداع نقدي")).toBeTruthy();
   expect(screen.getByText("\u2068٨٩ SAR\u2069 · يوجد فرق")).toBeTruthy();
   expect(screen.getByText("المتوقع: \u2068٩٥ SAR\u2069 · الفرق: \u2068\u061c-٦\u2069")).toBeTruthy();
-  expect(screen.getByText("تم حفظ القرار syntheti · الآن")).toBeTruthy();
+  // #2143: the decision id renders in its own monospace run, so match the line's full text.
+  expect(screen.getByText((own, el) => own !== "" && el?.textContent === "تم حفظ القرار syntheti · الآن")).toBeTruthy();
   expect(screen.queryByText(/^(?:Expected |Counted|Latest cash drop saved|Submit drop)/)).toBeNull();
 });
 

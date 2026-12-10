@@ -1,6 +1,6 @@
 import { getPublicConfig } from "@masarx/config";
 import { cn } from "../utils";
-import { formatResourceValue } from "../resource-utils";
+import { formatResourceValue, inferFieldRenderType } from "../resource-utils";
 import { resolveTagColor } from "../tag-colors";
 import { resolveStatusIcon } from "../status-icon";
 import type { ResourceColumn } from "./columns";
@@ -100,7 +100,7 @@ export function CellBooleanDisplay({ value }: { value: boolean }) {
 
 export function resolveRenderType(column: ResourceColumn): string {
   const raw = String(
-    column.renderType ?? column.editType ?? ""
+    column.renderType ?? column.editType ?? inferFieldRenderType(column.key) ?? ""
   ).toLowerCase();
   if (raw.includes("bool")) return "boolean";
   if (raw.includes("select") || raw.includes("enum") || raw.includes("badge")) return "select";

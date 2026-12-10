@@ -9,6 +9,7 @@ import { createUiTranslator } from "../i18n";
 import { formatUiError } from "../utils";
 import workerUrl from "./pdf-worker-url.mjs";
 import type { PdfPreviewProps } from "./pdf-preview";
+import { scrollRegionProps } from "../scroll-region";
 
 // Assign beside Document/Page so module evaluation cannot restore the default worker.
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -156,7 +157,7 @@ function PdfDocumentPreview({
 
       <div
         ref={containerRef}
-        className="overflow-auto rounded-lg border border-ui-border/50 bg-ui-paper/50"
+        {...scrollRegionProps(t("documentLabel"), "overflow-auto rounded-lg border border-ui-border/50 bg-ui-paper/50")}
         style={{ maxHeight: "600px" }}
         data-testid={`${prefix}-viewport`}
       >
