@@ -3187,7 +3187,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       setNavOpen(false);
     },
     onError: (error) => {
-      showMobileNotice("Work mode unavailable", formatUnknownError(error));
+      showMobileNotice(strings.more.roleSwitchFailed, formatUnknownError(error));
     },
   });
 
@@ -6512,31 +6512,35 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                 <View style={styles.noticeCard}>
                   <Text style={styles.noticeText}>{strings.shell.liveOperations.replace("{role}", () => userRoleLabel)}</Text>
                   {liveRegistryQuery.isError || liveOperationsQuery.isError ? (
-                    <Text style={styles.error}>Live sources could not be loaded.</Text>
+                    <Text style={styles.error}>{strings.shell.liveSources.loadFailed}</Text>
                   ) : liveOperationsQuery.isLoading || !liveOperationsQuery.data ? (
-                    <Text style={styles.noticeSubtext}>Loading scoped live sources...</Text>
+                    <Text style={styles.noticeSubtext}>{strings.shell.liveSources.loading}</Text>
                   ) : liveOperationsQuery.data.state === "empty" ? (
-                    <Text style={styles.noticeSubtext}>No visible live records in this scope.</Text>
+                    <Text style={styles.noticeSubtext}>{strings.shell.liveSources.empty}</Text>
                   ) : liveOperationsQuery.data.state === "absent" ? (
-                    <Text style={styles.noticeSubtext}>Live sources are not available for this scope.</Text>
+                    <Text style={styles.noticeSubtext}>{strings.shell.liveSources.absent}</Text>
                   ) : (
                     <View>
-                      <Text style={styles.noticeSubtext}>Work: {liveOperationsQuery.data.work.state} · returned visible items: {liveOperationsQuery.data.work.visibleCount ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Pickup: {liveOperationsQuery.data.pickup.state}</Text>
-                      <Text style={styles.noticeSubtext}>Pickup identity: {liveOperationsQuery.data.pickup.id ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Window: {liveOperationsQuery.data.pickup.windowStartAt ?? "Unavailable"} – {liveOperationsQuery.data.pickup.windowEndAt ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Expected / picked: {liveOperationsQuery.data.pickup.expectedCount ?? "Unavailable"} / {liveOperationsQuery.data.pickup.pickedCount ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Pickup seal: {liveOperationsQuery.data.pickup.seal ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Pickup failures: {liveOperationsQuery.data.pickup.failureCount ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Trip: {liveOperationsQuery.data.trip.id ?? "Unavailable"} · {liveOperationsQuery.data.trip.stage ?? liveOperationsQuery.data.trip.state}</Text>
-                      <Text style={styles.noticeSubtext}>Endpoints: {liveOperationsQuery.data.trip.origin ?? "Unavailable"} → {liveOperationsQuery.data.trip.destination ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Timing / ETA: {liveOperationsQuery.data.trip.plannedStartAt ?? liveOperationsQuery.data.trip.startedAt ?? "Unavailable"} / {liveOperationsQuery.data.trip.eta ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Driver / vehicle: {liveOperationsQuery.data.trip.driverId ?? "Unavailable"} / {liveOperationsQuery.data.trip.vehicleId ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Count / seal: {liveOperationsQuery.data.trip.count ?? "Unavailable"} / {liveOperationsQuery.data.trip.seal ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Manifest / context: {liveOperationsQuery.data.trip.manifest == null ? "Unavailable" : "Available"} / {liveOperationsQuery.data.trip.context == null ? "Unavailable" : "Available"}</Text>
-                      <Text style={styles.noticeSubtext}>Sortation bays / recent / inducted: {liveOperationsQuery.data.sortation.bays ?? "Unavailable"} / {liveOperationsQuery.data.sortation.recent ?? "Unavailable"} / {liveOperationsQuery.data.sortation.inducted ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Throughput / minutes: {liveOperationsQuery.data.sortation.throughput ?? "Unavailable"} / {liveOperationsQuery.data.sortation.minutes ?? "Unavailable"}</Text>
-                      {liveOperationsQuery.data.state === "error" ? <Text style={styles.error}>One or more scoped sources failed.</Text> : null}
+                      {diagnosticsEnabled ? (
+                        <View>
+                          <Text style={styles.noticeSubtext}>Work: {liveOperationsQuery.data.work.state} · returned visible items: {liveOperationsQuery.data.work.visibleCount ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Pickup: {liveOperationsQuery.data.pickup.state}</Text>
+                          <Text style={styles.noticeSubtext}>Pickup identity: {liveOperationsQuery.data.pickup.id ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Window: {liveOperationsQuery.data.pickup.windowStartAt ?? "Unavailable"} – {liveOperationsQuery.data.pickup.windowEndAt ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Expected / picked: {liveOperationsQuery.data.pickup.expectedCount ?? "Unavailable"} / {liveOperationsQuery.data.pickup.pickedCount ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Pickup seal: {liveOperationsQuery.data.pickup.seal ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Pickup failures: {liveOperationsQuery.data.pickup.failureCount ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Trip: {liveOperationsQuery.data.trip.id ?? "Unavailable"} · {liveOperationsQuery.data.trip.stage ?? liveOperationsQuery.data.trip.state}</Text>
+                          <Text style={styles.noticeSubtext}>Endpoints: {liveOperationsQuery.data.trip.origin ?? "Unavailable"} → {liveOperationsQuery.data.trip.destination ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Timing / ETA: {liveOperationsQuery.data.trip.plannedStartAt ?? liveOperationsQuery.data.trip.startedAt ?? "Unavailable"} / {liveOperationsQuery.data.trip.eta ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Driver / vehicle: {liveOperationsQuery.data.trip.driverId ?? "Unavailable"} / {liveOperationsQuery.data.trip.vehicleId ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Count / seal: {liveOperationsQuery.data.trip.count ?? "Unavailable"} / {liveOperationsQuery.data.trip.seal ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Manifest / context: {liveOperationsQuery.data.trip.manifest == null ? "Unavailable" : "Available"} / {liveOperationsQuery.data.trip.context == null ? "Unavailable" : "Available"}</Text>
+                          <Text style={styles.noticeSubtext}>Sortation bays / recent / inducted: {liveOperationsQuery.data.sortation.bays ?? "Unavailable"} / {liveOperationsQuery.data.sortation.recent ?? "Unavailable"} / {liveOperationsQuery.data.sortation.inducted ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Throughput / minutes: {liveOperationsQuery.data.sortation.throughput ?? "Unavailable"} / {liveOperationsQuery.data.sortation.minutes ?? "Unavailable"}</Text>
+                        </View>
+                      ) : null}
+                      {liveOperationsQuery.data.state === "error" ? <Text style={styles.error}>{strings.shell.liveSources.partialFailure}</Text> : null}
                     </View>
                   )}
                 </View>
