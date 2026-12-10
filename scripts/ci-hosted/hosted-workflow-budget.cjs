@@ -1,7 +1,7 @@
 'use strict';
 
 const { execFileSync } = require('node:child_process');
-const hostedJobLimit = 39;
+const hostedJobLimit = 21;
 
 function matrixAxisValues(axis, event) {
   if (typeof axis !== 'string') return axis;

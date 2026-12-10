@@ -357,11 +357,15 @@ const {
   countHostedJobs, hostedAdmissionPlan, hostedJobLimit, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
 
+const defaultHostedJobLimit = 20;
+const fullSuiteWorkflows = new Set(['./.github/workflows/public-ci.yml', './.github/workflows/nightly.yml']);
+
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
   // The Tier 3 suite and subsequent DEV promotion occupy separate runner waves.
+  const limit = fullSuiteWorkflows.has(file) ? hostedJobLimit : defaultHostedJobLimit;
   const count = (file === './.github/workflows/nightly.yml' ? peakHostedJobs : countHostedJobs)(jobs, event, readWorkflow);
-  assert.ok(count <= hostedJobLimit,
-    `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})${file ? ` in ${file}` : ''}`);
+  assert.ok(count <= limit,
+    `${event} can select ${count} hosted CI jobs (limit ${limit})${file ? ` in ${file}` : ''}`);
 }
 
 const hostedWorkflows = loadHostedWorkflows(root);
@@ -399,8 +403,13 @@ assert.deepEqual(prAdmission.mergeGroup, {
   },
   perBuild: 19,
 });
-assert.ok(2 * prAdmission.mergeGroup.perBuild <= hostedJobLimit,
-  'Two concurrent merge-group builds must fit the project runner pool');
+// PR #2233 records the transition settings for this scenario. Admission reads them from GitHub.
+const maxQueueBuilds = 2;
+const transitionJobCap = 62;
+const mainPushWave = Object.values(prAdmission.reserve).reduce((total, jobs) => total + jobs, 0);
+const transitionReserve = maxQueueBuilds * prAdmission.mergeGroup.perBuild + mainPushWave;
+assert.ok(transitionReserve <= transitionJobCap,
+  `Merge-group builds and the main push wave reserve ${transitionReserve} hosted jobs (cap ${transitionJobCap})`);
 
 for (const [file, { on }] of Object.entries(hostedWorkflows)) {
   if (!workflowEvents(on).includes('push')) continue;
@@ -442,18 +451,18 @@ const syntheticReadJobs = (length, extraJobs = {}) => () => ({
     ...extraJobs,
   },
 });
-assert.doesNotThrow(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syntheticReadJobs(hostedJobLimit)));
-assert.throws(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syntheticReadJobs(hostedJobLimit + 1)),
+assert.doesNotThrow(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syntheticReadJobs(defaultHostedJobLimit)));
+assert.throws(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syntheticReadJobs(defaultHostedJobLimit + 1)),
   /pull_request can select \d+ hosted CI jobs \(limit \d+\)/);
 
 const syntheticNightlyJobs = { ...syntheticHostedJobs, extended: {} };
-const readSyntheticNightlyCall = syntheticReadJobs(hostedJobLimit - 1, {
+const readSyntheticNightlyCall = syntheticReadJobs(defaultHostedJobLimit - 1, {
   visual: { if: "github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines" },
 });
 assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'schedule', readSyntheticNightlyCall));
 assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'workflow_dispatch', readSyntheticNightlyCall));
 assert.throws(() => checkHostedJobLimit({ ...syntheticNightlyJobs, rehearsal: {} }, 'schedule', readSyntheticNightlyCall),
-  /schedule can select \d+ hosted CI jobs \(limit \d+\)/);
+  { message: `schedule can select ${defaultHostedJobLimit + 1} hosted CI jobs (limit ${defaultHostedJobLimit})` });
 
 assert.deepEqual(changedPaths(base, (command, args) => {
   assert.equal(command, 'git');
