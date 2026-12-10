@@ -208,7 +208,8 @@ interface RbacAssignmentMutationEvidence {
   action: 'granted' | 'revoked';
   assignmentId: string | null;
   userLabel: string;
-  roleLabel: string;
+  // The role's key and stored name; the panel names it in the active language (#2298).
+  role: RoleNameSource;
   status: 'active' | 'revoked';
   reason?: string | null;
   correlationId?: string | null;
@@ -1215,7 +1216,7 @@ export function AccessModule() {
                       action: 'granted',
                       assignmentId: result.rbac_user_role_assignment_id ?? null,
                       userLabel: selectedUser ? userPickerLabel(selectedUser) : userId,
-                      roleLabel: selectedRole?.key ?? selectedRole?.name ?? roleId,
+                      role: selectedRole ? { key: selectedRole.key, name: selectedRole.name } : { key: roleId },
                       status: 'active',
                       correlationId:
                         typeof result.correlation_id === 'string' ? result.correlation_id : null,
@@ -1236,7 +1237,9 @@ export function AccessModule() {
   const openRevokeAssignment = (assignment: RbacUserRoleAssignmentRow) => {
     let reason = '';
     modal.open({
-      title: fill(t('platformAccess.accessModule.revokeRole'), { value: String(assignment.role_key ?? assignment.role_id) }),
+      title: fill(t('platformAccess.accessModule.revokeRole'), {
+        value: formatRoleName({ key: assignment.role_key, name: assignment.role_name }, locale) || assignment.role_id,
+      }),
       body: (
         <div data-testid="rbac-revoke-modal-body">
           <p
@@ -1287,7 +1290,7 @@ export function AccessModule() {
                       action: 'revoked',
                       assignmentId: result.rbac_user_role_assignment_id ?? assignment.id,
                       userLabel: assignment.user_email ?? assignment.user_full_name ?? assignment.user_id,
-                      roleLabel: assignment.role_key ?? assignment.role_name ?? assignment.role_id,
+                      role: { key: assignment.role_key ?? assignment.role_id, name: assignment.role_name },
                       status: 'revoked',
                       reason: reason.trim() || null,
                       correlationId:
@@ -2174,7 +2177,7 @@ export function AccessModule() {
                   className="mono"
                 />
                 <Chip
-                  label={fillNodes(t('platformAccess.accessModule.role2'), { roleLabel: <bdi>{String(assignmentMutationEvidence.roleLabel)}</bdi> })}
+                  label={fillNodes(t('platformAccess.accessModule.role2'), { roleLabel: <bdi>{roleDisplayName(assignmentMutationEvidence.role, locale)}</bdi> })}
                   kind="neutral"
                   size="xs"
                   className="mono"

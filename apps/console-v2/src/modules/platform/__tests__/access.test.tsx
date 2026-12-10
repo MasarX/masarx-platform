@@ -1110,7 +1110,7 @@ describe('AccessModule', () => {
       expect(evidence).toHaveTextContent(/granted/i);
       expect(evidence).toHaveTextContent(/active/i);
       expect(evidence).toHaveTextContent(/fleet-admin@exampleparcel-ksa\.example/i);
-      expect(evidence).toHaveTextContent(/role ops_admin/i);
+      expect(evidence).toHaveTextContent(/role Ops Admin/);
       expect(evidence).toHaveTextContent(/assignment ura_new/i);
       expect(evidence).toHaveTextContent(/reference recorded/i);
     });
@@ -1223,7 +1223,7 @@ describe('AccessModule', () => {
       expect(evidence).toHaveTextContent(/Assignment confirmed/i);
       expect(evidence).toHaveTextContent(/revoked/i);
       expect(evidence).toHaveTextContent(/rashed@rashed-logistics\.example/i);
-      expect(evidence).toHaveTextContent(/role ops_admin/i);
+      expect(evidence).toHaveTextContent(/role Ops Admin/);
       expect(evidence).toHaveTextContent(/assignment ura_0001/i);
       expect(evidence).toHaveTextContent(/Ops handoff complete/i);
       expect(evidence).toHaveTextContent(/reference recorded/i);

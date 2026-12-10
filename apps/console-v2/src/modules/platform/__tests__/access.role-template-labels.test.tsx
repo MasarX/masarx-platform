@@ -127,7 +127,7 @@ describe.each(['en', 'ar'] as const)('Access role and template names in %s (#229
     if (locale === 'ar') expect(within(pane).queryAllByText('Finance')).toEqual([]);
   });
 
-  it('names the revoked role by its catalog label in the "Role revoked" toast', async () => {
+  it('names the role by its catalog label in the revoke title, the "Role revoked" toast and the evidence panel', async () => {
     const ds = await import('@/lib/data-source');
     const revoke = vi.spyOn(ds, 'rbac_revoke_role_v1').mockResolvedValue({
       ok: true,
@@ -149,6 +149,10 @@ describe.each(['en', 'ar'] as const)('Access role and template names in %s (#229
     const assignees = await screen.findByTestId('rbac-role-drawer-assignees');
     fireEvent.click(within(assignees).getAllByRole('button', { name: revokeLabel })[0]!);
     await screen.findByTestId('rbac-revoke-modal-body');
+    const copy = ACCESS_COPY[locale].platformAccess.accessModule;
+    const label = templateLabel(locale, 'finance');
+    expect(document.body.textContent).toContain(copy.revokeRole.replace('{value}', label));
+    expect(document.body.textContent).not.toContain(copy.revokeRole.replace('{value}', 'finance'));
     const confirm = screen.getAllByRole('button', { name: revokeLabel });
     fireEvent.click(confirm[confirm.length - 1]!);
 
@@ -158,6 +162,9 @@ describe.each(['en', 'ar'] as const)('Access role and template names in %s (#229
     );
     const message = String(toast.mock.calls.find(([, kind]) => kind === 'good')![0]);
     if (locale === 'ar') expect(message).not.toMatch(/Finance/);
+    fireEvent.click(await screen.findByTestId('access-tab-assignments'));
+    const evidence = await screen.findByTestId('rbac-assignment-mutation-evidence');
+    expect(evidence).toHaveTextContent(copy.role2.replace('{roleLabel}', label));
   });
 
   it('labels grant options by catalog label or stored name, isolated in Arabic, and keeps the role id as the value', async () => {
