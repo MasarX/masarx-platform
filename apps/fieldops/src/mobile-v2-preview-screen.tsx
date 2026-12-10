@@ -4464,7 +4464,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       if (nextRole === null || !availableRoles.includes(nextRole)) {
         setToast({
           id: `role-denied-${Date.now()}`,
-          message: "This role is not assigned to your account",
+          message: strings.more.roleNotAssigned,
           kind: "warning",
         });
         return;
@@ -4496,7 +4496,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         onError: (error) => {
           setToast({
             id: `role-error-${Date.now()}`,
-            message: formatMobileV2UserError(error, "Role switch failed"),
+            message: formatMobileV2UserError(error, strings.more.roleSwitchFailed),
             kind: "warning",
           });
         },
@@ -4511,6 +4511,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       props,
       routeRpc,
       setActiveRoleMutation,
+      strings.more,
       tasksRpc,
     ],
   );
