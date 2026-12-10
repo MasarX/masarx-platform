@@ -432,6 +432,14 @@ succeeded job and active shipment label version in PostgreSQL. It retains only
 masked route screenshots and their metadata for desktop and phone in light and
 dark. [Console label print spec](../../tests/e2e/operator-label-print.spec.ts)
 
+The same step runs the Console Shipments one-search check in those four
+projects, left to right and right to left. It seeds generated shipments older
+than every other shipment in the operator's fixture tenant, so they sort past the
+first page in any file order, checks that the list has one
+search field, checks on desktop that the first row starts within 900 px, and
+finds a seeded tracking number through the Shipment search.
+[Console Shipments one-search spec](../../tests/e2e/operator-shipments-one-search.spec.ts)
+
 The Portal shipment detail case uses this backend in the signed-in browser job
 during full CI, including merge groups and pushes to main. A generated sender
 reads the seeded timeline in order and sees a refusal for a shipment belonging
