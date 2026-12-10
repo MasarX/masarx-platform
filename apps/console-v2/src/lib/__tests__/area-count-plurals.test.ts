@@ -266,6 +266,19 @@ const ROWS: readonly Row[] = [
       '100 عملية سير عمل',
     ],
   ],
+  // integrations catalog
+  [
+    'integrationsCatalog.pluginDrawerBody.runtimeBindingSummary',
+    ['{ok}/1 runtime binding', '{ok}/2 runtime bindings'],
+    [
+      '{ok} من أصل 0 روابط وقت تشغيل',
+      '{ok} من أصل ربط وقت تشغيل واحد',
+      '{ok} من أصل ربطي وقت تشغيل',
+      '{ok} من أصل 3 روابط وقت تشغيل',
+      '{ok} من أصل 11 ربط وقت تشغيل',
+      '{ok} من أصل 100 ربط وقت تشغيل',
+    ],
+  ],
   // integrations customer migration
   [
     'integrationsCustomerMigration.customerMigrationModule.rows',
