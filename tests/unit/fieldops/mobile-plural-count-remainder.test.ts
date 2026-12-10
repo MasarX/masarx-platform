@@ -190,7 +190,7 @@ describe("FieldOps fixed-form count messages pick a CLDR category (#1270)", () =
     expect([1, 2].map((count) => offline(count, "en-SA", EN_STRINGS))).toEqual(["1 pending · offline", "2 pending · offline"]);
   });
 
-  test.each(CALLERS)("%s picks the form from its count", (file, call) => {
+  test.each(CALLERS)("%s: %s picks the form from its count", (file, call) => {
     expect(readFileSync(join(APP, file), "utf8")).toContain(call);
   });
 
