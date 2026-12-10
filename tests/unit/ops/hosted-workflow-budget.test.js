@@ -108,14 +108,33 @@ test('propagates an installed Ruby loader failure', () => {
 });
 
 test('nightly admission reserves only the extended job on a pinned topic dispatch', () => {
-  const workflows = loadHostedWorkflows(root);
+  const reserve = loadHostedWorkflows(root);
   const file = 'nightly.yml';
-  const nightly = workflowAt(workflows, `./.github/workflows/${file}`);
-  nightly.jobs['extended-tests'].if = "github.ref == 'refs/heads/main' || "
-    + "(github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.expected_sha == github.sha)";
+  const nightlyPath = `./.github/workflows/${file}`;
+  const reporterPath = './.github/workflows/nightly-reporter.yml';
+  const onMain = "github.ref == 'refs/heads/main'";
+  const broadJob = { strategy: { matrix: { shard: Array.from({ length: 19 }, (_, shard) => shard + 1) } } };
+  const nightly = {
+    name: 'Nightly full suite',
+    on: { workflow_dispatch: { inputs: { expected_sha: { type: 'string' } } } },
+    jobs: {
+      'hosted-ci': { ...broadJob, if: onMain },
+      'extended-tests': {
+        if: `${onMain} || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.expected_sha == github.sha)`,
+      },
+    },
+  };
+  const workflows = {
+    [nightlyPath]: nightly,
+    [reporterPath]: {
+      name: 'Nightly reporter',
+      on: { workflow_run: { workflows: [nightly.name] } },
+      jobs: { report: { if: "github.event.workflow_run.head_branch == 'main'" } },
+    },
+  };
   const sha = 'a'.repeat(40);
   const inputs = { expected_sha: sha };
-  const dispatch = (branch, overrides) => hostedAdmissionPlan(workflows, workflows, 'workflow_dispatch', file, {
+  const dispatch = (branch, overrides) => hostedAdmissionPlan(workflows, reserve, 'workflow_dispatch', file, {
     ref: `refs/heads/${branch}`, sha, inputs, ...overrides,
   });
 
@@ -123,6 +142,23 @@ test('nightly admission reserves only the extended job on a pinned topic dispatc
   expect(dispatch('main').planned).toBe(21);
   expect(dispatch('topic', { inputs: {} }).planned).toBe(1);
   expect(dispatch('topic', { inputs: { expected_sha: 'b'.repeat(40) } }).planned).toBe(0);
+
+  // A classifier can choose the reusable suite's mode at runtime. Direct ref guards still bound its width.
+  const suitePath = './.github/workflows/nightly-suite.yml';
+  nightly.jobs = {
+    'classify-ref': {},
+    tier3: { needs: 'classify-ref', uses: suitePath, with: { mode: '${{ needs.classify-ref.outputs.mode }}' } },
+  };
+  workflows[suitePath] = {
+    name: 'Nightly suite',
+    on: { workflow_call: { inputs: { mode: { type: 'string' } } } },
+    jobs: {
+      'hosted-ci': { ...broadJob, if: `inputs.mode == 'main' && ${onMain}` },
+      'extended-tests': { if: "inputs.mode == 'main' || inputs.mode == 'branch'" },
+    },
+  };
+  expect(dispatch('topic')).toMatchObject({ planned: 1, downstream: [] });
+  expect(dispatch('main').planned).toBe(21);
 });
 
 test('dispatch admission uses the submitted suite and the declared default', () => {
