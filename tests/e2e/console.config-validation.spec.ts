@@ -7,7 +7,7 @@ import {
   fetchWorkflowBindings,
   fetchActiveTemplates,
 } from "./utils/workflow-discovery";
-import { fetchScopeLadder } from "./utils/scope-discovery";
+import { fetchScopeLadder, findNonIncreasingScopeEdges } from "./utils/scope-discovery";
 
 test.describe("configuration validation", () => {
   test("every lookup category has at least 1 active value", async () => {
@@ -83,27 +83,26 @@ test.describe("configuration validation", () => {
     ).toHaveLength(0);
   });
 
-  test("scope ladder has a global entry and ascending ranks", async () => {
-    const ladder = await fetchScopeLadder();
+  test("scope ladder has a global entry, ascending edges, and ordered ties", async () => {
+    const { scopeTypes, edges, resolverScopeTypes } = await fetchScopeLadder();
     expect(
-      ladder.length,
+      scopeTypes.length,
       "Scope ladder must have at least one entry",
     ).toBeGreaterThan(0);
 
-    // Must include a global scope type
-    const globalEntry = ladder.find((l) => l.scopeType === "global");
     expect(
-      globalEntry,
+      scopeTypes,
       "Scope ladder must include a 'global' scope type",
-    ).toBeTruthy();
+    ).toContain("global");
 
-    // Ranks must be strictly ascending
-    for (let i = 1; i < ladder.length; i++) {
-      expect(
-        ladder[i].ladderRank,
-        `Scope ladder rank at index ${i} ("${ladder[i].scopeType}": ${ladder[i].ladderRank}) must be greater than index ${i - 1} ("${ladder[i - 1].scopeType}": ${ladder[i - 1].ladderRank})`,
-      ).toBeGreaterThan(ladder[i - 1].ladderRank);
-    }
+    expect(
+      findNonIncreasingScopeEdges(edges),
+      "Each enabled scope edge must have a ranked parent and a higher-ranked child",
+    ).toEqual([]);
+    expect(
+      scopeTypes,
+      "Scope ladder must follow the resolver's order by rank, then scope type",
+    ).toEqual(resolverScopeTypes);
   });
 
   test("schema registry has active versions", async () => {
