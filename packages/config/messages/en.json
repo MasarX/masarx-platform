@@ -1364,7 +1364,15 @@
       "capabilitiesTitle": "Capabilities",
       "capabilitiesActive": "{count} active",
       "capabilitiesResources": "{count, plural, one {# resource} other {# resources}}",
-      "settingsResolutionLabel": "Settings resolution:",
+      "settingsDefault": "Settings: default",
+      "settingsWorkspace": "Settings: set for your workspace",
+      "details": {
+        "title": "Account and workspace details",
+        "userIdLabel": "user ID",
+        "orgIdLabel": "organization ID",
+        "scopeIdLabel": "scope ID",
+        "settingsIdLabel": "settings ID"
+      },
       "contextHealthTitle": "Context health",
       "health": {
         "ok": "Healthy",
@@ -1409,6 +1417,8 @@
         }
       },
       "commandCenter": {
+        "viewOnly": "Your role can view records here but cannot start actions.",
+        "viewOnlyOpen": "Open {page}",
         "myDay": {
           "title": "My Day",
           "assigned": "{count} assigned to you",
