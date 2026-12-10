@@ -1,9 +1,16 @@
 'use strict';
 const { createConnection } = require('node:net');
+const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { run } = require('./process.cjs');
 
 const managed = 'HOSTED_BROWSER_SERVERS_OWNED';
+const landingBrowserTimeout = 165_000;
+const browserSuites = {
+  'landing-e2e': 'scripts/ci-hosted/playwright.landing.config.cjs',
+  'console-a11y': 'scripts/ci-hosted/playwright.console-a11y.config.cjs',
+  'console-seed': 'scripts/ci-hosted/playwright.console-seed.config.cjs',
+};
 
 function playwrightWebServers(servers) {
   return process.env[managed] === '1' ? undefined : servers;
@@ -67,4 +74,27 @@ async function withBrowserServers(servers, execute) {
   }
 }
 
-module.exports = { playwrightWebServers, withBrowserServers };
+function runBrowserTest(suite, options) {
+  return run(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c', browserSuites[suite]], options);
+}
+
+function runLandingE2e(options) {
+  // Leave time to report a Playwright deadline and stop its process group before Actions cancels the step.
+  return runBrowserTest('landing-e2e', { timeout: landingBrowserTimeout, ...options });
+}
+
+async function main(suite) {
+  if (!Object.hasOwn(browserSuites, suite)) throw new Error('Unknown hosted browser suite');
+  const { webServer } = require(path.resolve(browserSuites[suite]));
+  const startedAt = performance.now();
+  return withBrowserServers(webServer, options => suite === 'landing-e2e'
+    ? runLandingE2e({ ...options, timeout: Math.max(1, landingBrowserTimeout - (performance.now() - startedAt)) })
+    : runBrowserTest(suite, options));
+}
+
+module.exports = { browserSuites, playwrightWebServers, runLandingE2e, withBrowserServers };
+
+if (require.main === module) main(process.argv[2]).catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

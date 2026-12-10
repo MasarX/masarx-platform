@@ -8,7 +8,7 @@ const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { PassThrough } = require('node:stream');
-const { runLandingE2e } = require('../../../scripts/ci-hosted/tasks.cjs');
+const { runLandingE2e } = require('../../../scripts/ci-hosted/browser-servers.cjs');
 
 const cli = require.resolve('@playwright/test/cli');
 const config = require.resolve('../../../scripts/ci-hosted/playwright.landing.config.cjs');
