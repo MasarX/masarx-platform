@@ -31,6 +31,8 @@ type TableToolbarProps = {
   variant?: "standalone" | "embedded";
   testIdPrefix?: string;
   actionSlot?: ReactNode;
+  /** Client filter over the loaded rows; off where the page already has a server-wide search (#2260). */
+  showSearch?: boolean;
 };
 
 export function TableToolbar({
@@ -58,6 +60,7 @@ export function TableToolbar({
   variant = "standalone",
   testIdPrefix,
   actionSlot,
+  showSearch = true,
 }: TableToolbarProps) {
   const resolvedTestIdPrefix = testIdPrefix?.trim() || "";
   const searchTestId = resolvedTestIdPrefix
@@ -88,53 +91,55 @@ export function TableToolbar({
 
   return (
     <div className={containerClass}>
-      <div className="relative min-w-[160px] flex-1">
-        <svg
-          aria-hidden
-          viewBox="0 0 20 20"
-          className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ui-muted"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1.8}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <circle cx="8.5" cy="8.5" r="5" />
-          <path d="M12.5 12.5l3.5 3.5" />
-        </svg>
-        <Input
-          value={searchTerm}
-          onChange={(event) => onSearchChange(event.target.value)}
-          placeholder={t("search.placeholder")}
-          aria-label={t("search.aria")}
-          className="h-8 ps-8 pe-8 text-xs"
-          data-testid={searchTestId}
-        />
-        {searchTerm ? (
-          <button
-            type="button"
-            onClick={onSearchClear}
-            aria-label={t("search.clearAria")}
-            className={cn(
-              "absolute end-1 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-ui-muted transition-colors hover:text-ui-ink",
-              focusRingClasses
-            )}
-            data-testid={searchClearTestId}
+      {showSearch ? (
+        <div className="relative min-w-[160px] flex-1">
+          <svg
+            aria-hidden
+            viewBox="0 0 20 20"
+            className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ui-muted"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.8}
+            strokeLinecap="round"
+            strokeLinejoin="round"
           >
-            <svg
-              aria-hidden
-              viewBox="0 0 12 12"
-              className="h-3 w-3"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              strokeLinecap="round"
+            <circle cx="8.5" cy="8.5" r="5" />
+            <path d="M12.5 12.5l3.5 3.5" />
+          </svg>
+          <Input
+            value={searchTerm}
+            onChange={(event) => onSearchChange(event.target.value)}
+            placeholder={t("search.placeholder")}
+            aria-label={t("search.aria")}
+            className="h-8 ps-8 pe-8 text-xs"
+            data-testid={searchTestId}
+          />
+          {searchTerm ? (
+            <button
+              type="button"
+              onClick={onSearchClear}
+              aria-label={t("search.clearAria")}
+              className={cn(
+                "absolute end-1 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-ui-muted transition-colors hover:text-ui-ink",
+                focusRingClasses
+              )}
+              data-testid={searchClearTestId}
             >
-              <path d="M3 3l6 6M9 3l-6 6" />
-            </svg>
-          </button>
-        ) : null}
-      </div>
+              <svg
+                aria-hidden
+                viewBox="0 0 12 12"
+                className="h-3 w-3"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                strokeLinecap="round"
+              >
+                <path d="M3 3l6 6M9 3l-6 6" />
+              </svg>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-center gap-3">
         {actionSlot ? (
           <div className="flex items-center gap-2">{actionSlot}</div>

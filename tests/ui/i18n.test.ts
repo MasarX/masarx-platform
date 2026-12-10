@@ -190,7 +190,7 @@ describe("createUiTranslator", () => {
     expect(ar("descriptionWithCorrelation")).toContain("مرجع النشاط");
     expect(ar("placeholder")).not.toContain("مرجع النشاط");
     expect(ar("placeholderWithCorrelation")).toContain("مرجع النشاط");
-    expect(ar("submit")).toBe("البحث عن الشحنات");
+    expect(ar("submit")).toBe("ابحث عن الشحنات");
     expect(ar("clear")).toBe("مسح البحث");
   });
   it("keeps shipment and preview presentation keys, placeholders and Arabic names aligned", () => {
