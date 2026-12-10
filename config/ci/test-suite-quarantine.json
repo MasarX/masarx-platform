@@ -7,7 +7,7 @@
     ],
     "owner": "MasarX QA",
     "reason": "The post-DEV report runs the anonymous subset. Full signed-in Console and Portal coverage is tracked in #130.",
-    "expires": "2026-12-11"
+    "expires": "2026-12-17"
   },
   {
     "match": [
@@ -19,7 +19,7 @@
     ],
     "owner": "MasarX QA",
     "reason": "FieldOps browser suites need the app runtime, isolated Supabase and seeded driver accounts (#130).",
-    "expires": "2026-12-11"
+    "expires": "2026-12-17"
   },
   {
     "match": [
