@@ -88,7 +88,7 @@ describe.each(locales)('$name pickup pages', ({ locale, catalog, messages }: Loc
     }
     expect(screen.getAllByText(text(req, 'create.title')).length).toBeGreaterThan(0);
     expect(screen.getByPlaceholderText(text(req, 'fields.trackingNumberPlaceholder'))).toBeInTheDocument();
-    expect(screen.getByText(locale === 'ar' ? 'محمّل من pickup_requests. عدد الصفوف في هذه الصفحة: 0.' : 'Loaded from pickup_requests. 0 rows on this page.')).toBeInTheDocument();
+    expect(screen.getByText(locale === 'ar' ? 'عدد الصفوف في هذه الصفحة: 0.' : '0 rows on this page.')).toBeInTheDocument();
     if (locale === 'ar') expectNoEnglish(view.container);
     view.unmount();
   }));
@@ -132,7 +132,7 @@ describe.each(locales)('$name pickup pages', ({ locale, catalog, messages }: Loc
     for (const path of ['eyebrow', 'title', 'description', 'ledger.title', 'ledger.noTimestamp', 'ledger.organization']) {
       expect(screen.getAllByText(text(fail, path)).length).toBeGreaterThan(0);
     }
-    expect(screen.getByText(locale === 'ar' ? 'محمّل من pickup_failures. صف واحد في هذه الصفحة.' : 'Loaded from pickup_failures. 1 row on this page.')).toBeInTheDocument();
+    expect(screen.getByText(locale === 'ar' ? 'صف واحد في هذه الصفحة.' : '1 row on this page.')).toBeInTheDocument();
     expect(screen.getByText(locale === 'ar' ? 'مهمتا متابعة' : '2 follow-up tasks')).toBeInTheDocument();
     if (locale === 'ar') expectNoEnglish(view.container);
     view.unmount();

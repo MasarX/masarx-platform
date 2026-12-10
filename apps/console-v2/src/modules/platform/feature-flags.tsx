@@ -960,7 +960,7 @@ function BulkToggleConfirm({
   onClose: () => void;
 }) {
   const fieldId = useId();
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const [target, setTarget] = useState<'on' | 'off'>('off');
   // CLAIM-PLATFORM-FF / Phase C6 — canonical bulk-toggle RPC. The B1 RPC
   // accepts an array of flag ids + target enabled state and returns a
@@ -1014,7 +1014,7 @@ function BulkToggleConfirm({
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
         <Button label={t('platformFeatureFlags.bulkToggleConfirm.cancel')} kind="ghost" onClick={onClose} />
         <Button
-          label={fill(t('platformFeatureFlags.bulkToggleConfirm.toggleFlags'), { length: String(flags.length) })}
+          label={tCount('platformFeatureFlags.bulkToggleConfirm.toggleFlags', flags.length)}
           iconName="check"
           kind="primary"
           capability={CAP.FEATURE_FLAGS_WRITE}
@@ -1028,7 +1028,7 @@ function BulkToggleConfirm({
 // ---------- Page module ----------
 
 export function FeatureFlagsModule() {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const canRead = useCapability(CAP.FEATURE_FLAGS_READ);
   // W11-3 — read seam pinned to `feature_flag_summary`, the paired projection
   // view (public.v_feature_flag_summary, supabase/migrations/202604300100).
@@ -1100,7 +1100,7 @@ export function FeatureFlagsModule() {
       return;
     }
     modal.open({
-      title: fill(t(rows.length === 1 ? 'platformFeatureFlags.featureFlagsModule.bulkToggleFlagOne' : 'platformFeatureFlags.featureFlagsModule.bulkToggleFlagOther'), { length: String(rows.length) }),
+      title: tCount('platformFeatureFlags.featureFlagsModule.bulkToggleFlag', rows.length),
       body: <BulkToggleConfirm flags={rows} onClose={() => modal.close()} />,
     });
   };

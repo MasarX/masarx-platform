@@ -117,7 +117,7 @@ describe("OnboardingReadinessPage", () => {
     expect(screen.getByTestId("portal-onboarding-readiness-blocked")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "This surface requires at least one of `settings.read`, `workflow_runs.read`, or `integration_plugins.read`."
+        "You need permission to view settings, workflow runs, or integration plugins to see this page."
       )
     ).toBeInTheDocument();
     expect(onboardingReadiness).not.toHaveBeenCalled();

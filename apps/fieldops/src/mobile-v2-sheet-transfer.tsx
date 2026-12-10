@@ -13,7 +13,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
@@ -95,19 +95,12 @@ function formatTransferParcelsCta(
   displayLocale: string,
   copy: FieldOpsStrings["transferSheet"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.transferParcelsZero
-      : category === "one"
-        ? copy.transferParcelsOne
-        : category === "two"
-          ? copy.transferParcelsTwo
-          : category === "few"
-            ? copy.transferParcelsFew
-            : category === "many"
-              ? copy.transferParcelsMany
-              : copy.transferParcelsOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "transferParcels",
+    displayLocale,
+    count,
+  );
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },

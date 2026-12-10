@@ -79,14 +79,14 @@ const cases: Record<string, Expected> = {
     ["Opened 0 label downloads. 0 failed.", "Opened 1 label download. 1 failed.", "Opened 2 label downloads. 2 failed."],
     ["تم فتح 0 تنزيلات للملصقات. لم يفشل أي ملف.", "تم فتح تنزيل واحد للملصق. تعذر فتح ملف واحد.", "تم فتح تنزيلين للملصقات. تعذر فتح ملفين.", "تم فتح 3 تنزيلات للملصقات. تعذر فتح 3 ملفات.", "تم فتح 11 تنزيلًا للملصقات. تعذر فتح 11 ملفًا.", "تم فتح 100 تنزيل للملصقات. تعذر فتح 100 ملف."]],
   "pickupWaves.ledger.description": [
-    ["Loaded from pickup_waves. 0 rows on this page.", "Loaded from pickup_waves. 1 row on this page.", "Loaded from pickup_waves. 2 rows on this page."],
-    ["محمّل من pickup_waves. عدد الصفوف في هذه الصفحة: 0.", "محمّل من pickup_waves. صف واحد في هذه الصفحة.", "محمّل من pickup_waves. صفان في هذه الصفحة.", "محمّل من pickup_waves. 3 صفوف في هذه الصفحة.", "محمّل من pickup_waves. 11 صفًا في هذه الصفحة.", "محمّل من pickup_waves. 100 صف في هذه الصفحة."]],
+    ["0 rows on this page.", "1 row on this page.", "2 rows on this page."],
+    ["عدد الصفوف في هذه الصفحة: 0.", "صف واحد في هذه الصفحة.", "صفان في هذه الصفحة.", "3 صفوف في هذه الصفحة.", "11 صفًا في هذه الصفحة.", "100 صف في هذه الصفحة."]],
   "pickupRequests.ledger.description": [
-    ["Loaded from pickup_requests. 0 rows on this page.", "Loaded from pickup_requests. 1 row on this page.", "Loaded from pickup_requests. 2 rows on this page."],
-    ["محمّل من pickup_requests. عدد الصفوف في هذه الصفحة: 0.", "محمّل من pickup_requests. صف واحد في هذه الصفحة.", "محمّل من pickup_requests. صفان في هذه الصفحة.", "محمّل من pickup_requests. 3 صفوف في هذه الصفحة.", "محمّل من pickup_requests. 11 صفًا في هذه الصفحة.", "محمّل من pickup_requests. 100 صف في هذه الصفحة."]],
+    ["0 rows on this page.", "1 row on this page.", "2 rows on this page."],
+    ["عدد الصفوف في هذه الصفحة: 0.", "صف واحد في هذه الصفحة.", "صفان في هذه الصفحة.", "3 صفوف في هذه الصفحة.", "11 صفًا في هذه الصفحة.", "100 صف في هذه الصفحة."]],
   "pickupFailures.ledger.description": [
-    ["Loaded from pickup_failures. 0 rows on this page.", "Loaded from pickup_failures. 1 row on this page.", "Loaded from pickup_failures. 2 rows on this page."],
-    ["محمّل من pickup_failures. عدد الصفوف في هذه الصفحة: 0.", "محمّل من pickup_failures. صف واحد في هذه الصفحة.", "محمّل من pickup_failures. صفان في هذه الصفحة.", "محمّل من pickup_failures. 3 صفوف في هذه الصفحة.", "محمّل من pickup_failures. 11 صفًا في هذه الصفحة.", "محمّل من pickup_failures. 100 صف في هذه الصفحة."]],
+    ["0 rows on this page.", "1 row on this page.", "2 rows on this page."],
+    ["عدد الصفوف في هذه الصفحة: 0.", "صف واحد في هذه الصفحة.", "صفان في هذه الصفحة.", "3 صفوف في هذه الصفحة.", "11 صفًا في هذه الصفحة.", "100 صف في هذه الصفحة."]],
   "resourceImport.run.processed": [
     ["Processed 0 of 0 staged rows", "Processed 0 of 1 staged row", "Processed 0 of 2 staged rows"],
     ["عولج 0 من أصل 0 صفوف مجهّزة", "عولج 0 من أصل صف واحد مجهّز", "عولج 0 من أصل صفين مجهّزين", "عولج 0 من أصل 3 صفوف مجهّزة", "عولج 0 من أصل 11 صفًا مجهّزًا", "عولج 0 من أصل 100 صف مجهّز"]],
@@ -97,8 +97,8 @@ const cases: Record<string, Expected> = {
     ["0 rows are blocked and will be skipped into the annotated error export.", "1 row is blocked and will be skipped into the annotated error export.", "2 rows are blocked and will be skipped into the annotated error export."],
     ["حُجبت 0 صفوف وستُنقل إلى ملف الأخطاء المشروح.", "حُجب صف واحد وسيُنقل إلى ملف الأخطاء المشروح.", "حُجب صفان وسيُنقلان إلى ملف الأخطاء المشروح.", "حُجبت 3 صفوف وستُنقل إلى ملف الأخطاء المشروح.", "حُجب 11 صفًا وسيُنقل إلى ملف الأخطاء المشروح.", "حُجب 100 صف وسيُنقل إلى ملف الأخطاء المشروح."]],
   "dashboard.commandCenter.summary.registryReadbackIssues": [
-    ["0 registry issues need review.", "1 registry issue needs review.", "2 registry issues need review."],
-    ["0 مشاكل في السجلات تحتاج إلى مراجعة.", "مشكلة واحدة في السجلات تحتاج إلى مراجعة.", "مشكلتان في السجلات تحتاجان إلى مراجعة.", "3 مشاكل في السجلات تحتاج إلى مراجعة.", "11 مشكلة في السجلات تحتاج إلى مراجعة.", "100 مشكلة في السجلات تحتاج إلى مراجعة."]],
+    ["Some data didn't load (0 items). Try again.", "Some data didn't load (1 item). Try again.", "Some data didn't load (2 items). Try again."],
+    ["تعذّر تحميل بعض البيانات (0 عناصر). حاول مرة أخرى.", "تعذّر تحميل بعض البيانات (عنصر واحد). حاول مرة أخرى.", "تعذّر تحميل بعض البيانات (عنصران). حاول مرة أخرى.", "تعذّر تحميل بعض البيانات (3 عناصر). حاول مرة أخرى.", "تعذّر تحميل بعض البيانات (11 عنصرًا). حاول مرة أخرى.", "تعذّر تحميل بعض البيانات (100 عنصر). حاول مرة أخرى."]],
   "labelDesigner.diff.changes": [
     ["0 changes", "1 change", "2 changes"],
     ["0 تغييرات", "تغيير واحد", "تغييران", "3 تغييرات", "11 تغييرًا", "100 تغيير"]],
@@ -206,16 +206,16 @@ const cases: Record<string, Expected> = {
     ["0 منح صلاحيات نشطة.", "1 منح صلاحية نشط.", "2 منحا صلاحيات نشطان.", "3 منح صلاحيات نشطة.", "11 منح صلاحية نشط.", "100 منح صلاحية نشط."],
   ],
   "dashboard.healthChecks.navigation.detail": [
-    ["0 sections in navigation registry.", "1 section in navigation registry.", "2 sections in navigation registry."],
-    ["0 أقسام في سجل التنقل.", "قسم واحد في سجل التنقل.", "قسمان في سجل التنقل.", "3 أقسام في سجل التنقل.", "11 قسمًا في سجل التنقل.", "100 قسم في سجل التنقل."],
+    ["0 sections in navigation.", "1 section in navigation.", "2 sections in navigation."],
+    ["0 أقسام في التنقل.", "قسم واحد في التنقل.", "قسمان في التنقل.", "3 أقسام في التنقل.", "11 قسمًا في التنقل.", "100 قسم في التنقل."],
   ],
   "dashboard.healthChecks.commands.detail": [
     ["0 workflow commands registered.", "1 workflow command registered.", "2 workflow commands registered."],
     ["0 أوامر سير عمل مسجّلة.", "أمر سير عمل مسجّل واحد.", "أمرا سير عمل مسجّلان.", "3 أوامر سير عمل مسجّلة.", "11 أمر سير عمل مسجّل.", "100 أمر سير عمل مسجّل."],
   ],
   "dashboard.healthChecks.resources.detail": [
-    ["0 resources in UI registry.", "1 resource in UI registry.", "2 resources in UI registry."],
-    ["0 موارد في سجل الواجهة.", "مورد واحد في سجل الواجهة.", "موردان في سجل الواجهة.", "3 موارد في سجل الواجهة.", "11 موردًا في سجل الواجهة.", "100 مورد في سجل الواجهة."],
+    ["0 pages available.", "1 page available.", "2 pages available."],
+    ["0 صفحات متاحة.", "صفحة واحدة متاحة.", "صفحتان متاحتان.", "3 صفحات متاحة.", "11 صفحة متاحة.", "100 صفحة متاحة."],
   ],
   "dashboard.commandCenter.summary.metricReadbackPartialDetail": [
     ["Metrics returned for 0/0 visible lanes.", "Metrics returned for 0/1 visible lane.", "Metrics returned for 0/2 visible lanes."],

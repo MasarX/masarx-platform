@@ -142,7 +142,7 @@ describe("MarketplaceRequestCreatePage private pool", () => {
     fireEvent.submit(form);
 
     expect((await screen.findByTestId(`${prefix}-error`)).textContent)
-      .toBe("Request creation failed before reaching the API.");
+      .toBe("Request creation failed before reaching the server. Check your connection and try again.");
     expect(rpc.mock.calls).toEqual([
       ["marketplace_request_create_v1", { ...draftArgs, p_private_pool: [supplier] }],
     ]);

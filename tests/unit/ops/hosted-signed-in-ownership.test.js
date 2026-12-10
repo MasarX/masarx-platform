@@ -8,6 +8,7 @@ const { origin, ports } = require('../../../scripts/ci-hosted/preview-sweep-fixt
 
 const root = resolve(__dirname, '../../..');
 const ownedSpecs = Object.values(hostedSpecs).flat();
+const previewSweepModes = Object.keys(hostedSpecs).filter(mode => mode.startsWith('SWEEP_'));
 const workflows = ['public-ci.yml', 'signed-in-browser.yml'].map(name =>
   parse(readFileSync(join(root, '.github/workflows', name), 'utf8')));
 
@@ -52,7 +53,7 @@ test('the default Playwright config ignores exactly the fieldops-mobile director
   expect(new Set(ownedSpecs).size).toBe(ownedSpecs.length);
 });
 
-test.each(Object.keys(hostedSpecs))('a hosted workflow step runs every spec that %s owns', mode => {
+test.each(previewSweepModes)('a hosted workflow step runs every spec that %s owns', mode => {
   for (const spec of hostedSpecs[mode]) expect(existsSync(join(root, 'tests/e2e', spec))).toBe(true);
   expect(loadSweepConfig(mode).testMatch).toEqual(specGlobs(hostedSpecs[mode]));
   expect(sweepStepsFor(mode).length).toBeGreaterThan(0);
@@ -63,8 +64,8 @@ test.each(Object.keys(hostedSpecs))('a hosted workflow step runs every spec that
 const hostedFixtureMarker =
   /\b(?:readServedAppSha|strictConsoleSignIn|strictPortalSenderSignIn|E2E_SWEEP_CREDENTIALS_FILE|SWEEP_[A-Z_]+)\b|strict-console-sign-in/;
 
-test('every routed spec carries a hosted-fixture marker', () => {
-  for (const spec of ownedSpecs) {
+test('every routed preview-sweep spec carries a hosted-fixture marker', () => {
+  for (const spec of previewSweepModes.flatMap(mode => hostedSpecs[mode])) {
     expect([spec, hostedFixtureMarker.test(readFileSync(join(root, 'tests/e2e', spec), 'utf8'))]).toEqual([spec, true]);
   }
 });

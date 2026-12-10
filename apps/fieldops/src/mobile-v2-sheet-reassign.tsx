@@ -20,7 +20,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
@@ -90,19 +90,12 @@ function formatCapacityLeft(
   displayLocale: string,
   copy: FieldOpsStrings["reassignSheet"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.capacityZero
-      : category === "one"
-        ? copy.capacityOne
-        : category === "two"
-          ? copy.capacityTwo
-          : category === "few"
-            ? copy.capacityFew
-            : category === "many"
-              ? copy.capacityMany
-              : copy.capacityOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "capacity",
+    displayLocale,
+    count,
+  );
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },

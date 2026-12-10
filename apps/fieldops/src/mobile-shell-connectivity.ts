@@ -1,3 +1,14 @@
+import {
+  formatFieldOpsList,
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveLocaleCode,
+  selectFieldOpsPluralForm,
+  type FieldOpsStrings,
+} from "./i18n";
+import { formatRelativeAge } from "./mobile-outbox-aging";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+
 export type MobileConnectivityStatus = "online" | "degraded" | "offline";
 
 export type MobileConnectivitySnapshot = {
@@ -66,4 +77,45 @@ export function resolveConnectivitySnapshot(input: {
     status: reasons.length > 0 ? "degraded" : "online",
     reasons,
   };
+}
+
+export type MobileConnectivitySummaryInput = {
+  status: MobileConnectivityStatus;
+  reasons: readonly string[];
+  outboxCount: number;
+  lastSyncSuccessAt: string | null;
+  locale: string;
+  timeZone: string | null | undefined;
+  nowMs?: number;
+};
+
+/** The catalog label of a degraded-connection reason; a reason without one is not shown. */
+export function formatConnectivityReason(reason: string, strings: FieldOpsStrings): string | null {
+  const labels: Readonly<Record<string, string>> = strings.shell.connectivityReasons;
+  const key = String(reason || "").trim().toLowerCase();
+  return Object.hasOwn(labels, key) ? labels[key]! : null;
+}
+
+/** The connectivity notice line in the display language, with its counts in the locale's digits. */
+export function formatConnectivitySummary(input: MobileConnectivitySummaryInput): string {
+  const strings = getStrings(resolveLocaleCode(input.locale));
+  const nowMs = input.nowMs ?? Date.now();
+  if (input.status === "online") {
+    const lastSyncMs = input.lastSyncSuccessAt ? Date.parse(input.lastSyncSuccessAt) : Number.NaN;
+    if (!Number.isFinite(lastSyncMs)) return strings.shell.connectionHealthy;
+    const time = formatRelativeAge(nowMs - lastSyncMs, input.locale, input.timeZone, nowMs);
+    return strings.shell.lastSync.replace("{time}", () => time);
+  }
+  if (input.status === "offline") {
+    if (!(input.outboxCount > 0)) return strings.shell.queueUntilOnline;
+    return formatFieldOpsTemplate(
+      selectFieldOpsPluralForm(strings.shell, "retryQueued", input.locale, input.outboxCount),
+      { count: formatMobileV2Number(input.outboxCount, input.locale) },
+      input.locale,
+    );
+  }
+  const labels = input.reasons
+    .map((reason) => formatConnectivityReason(reason, strings))
+    .filter((label): label is string => Boolean(label));
+  return labels.length ? formatFieldOpsList(labels, strings) : strings.shell.connectionDegraded;
 }
