@@ -324,6 +324,42 @@ describe('AppShell navigation permission UX', () => {
     expect(screen.getByText('Dispatch')).toBeInTheDocument();
   });
 
+  it('#2306 clears a pending flyout close timer when the shell unmounts', async () => {
+    const view = renderWithProviders(<AppShell />, {
+      capabilities: ['all'],
+      identity: {
+        capabilities: ['all'],
+        user: {
+          access_scope_type: 'platform',
+          access_scope_id: null,
+          organization_id: 'org_platform',
+        },
+        scope: {
+          global: { id: 'platform', label: 'Platform', rank: 1 },
+        },
+      },
+    });
+    const operateButton = await screen.findByRole('button', { name: 'Operate' });
+    fireEvent.mouseEnter(operateButton);
+    expect(await screen.findByText('Route plans')).toBeInTheDocument();
+
+    vi.useFakeTimers();
+    const setSpy = vi.spyOn(window, 'setTimeout');
+    const clearSpy = vi.spyOn(window, 'clearTimeout');
+    // Leaving the hovered domain starts the debounced flyout close.
+    fireEvent.mouseLeave(operateButton);
+    const closeCall = setSpy.mock.calls.findIndex((call) => typeof call[1] === 'number' && call[1] > 0);
+    expect(closeCall).toBeGreaterThanOrEqual(0);
+    const closeTimer = setSpy.mock.results[closeCall]?.value;
+
+    view.unmount();
+    expect(clearSpy.mock.calls.map((call) => call[0])).toContain(closeTimer);
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('closes a stale collapsed flyout when another in-app control changes route', async () => {
     const user = userEvent.setup();
     const view = renderWithProviders(<AppShell />, {

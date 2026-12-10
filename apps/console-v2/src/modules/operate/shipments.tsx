@@ -39,6 +39,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/Button';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
+import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
 import { Chip } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
@@ -1407,6 +1408,8 @@ export function ShipmentsModule() {
   const canWrite = useCapability(CAP.SHIPMENTS_WRITE);
   const drawer = useDrawer();
   const modal = useModal();
+  // #2306 — timers started from handlers clear when the module unmounts.
+  const scheduleTimeout = useUnmountTimeouts();
 
   const tenantId = scope.tenant?.id ?? currentTenantId() ?? null;
   const urlSource = useUrlSource();
@@ -2164,7 +2167,7 @@ export function ShipmentsModule() {
               ? findVisibleShipmentForFocus(createdShipmentFocus)
               : undefined;
             const drawerTarget = existingTarget ?? createdShipmentReadback ?? undefined;
-            window.setTimeout(() => {
+            scheduleTimeout(() => {
               if (drawerTarget) {
                 openShipmentDrawer(drawerTarget);
                 openedFocusRef.current = `${createdShipmentFocus}:timeline`;

@@ -23,7 +23,7 @@
 //                                  alias: service_offerings.write)
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { renderWithProviders } from '@/test/render';
@@ -31,6 +31,26 @@ import { ServiceOfferingsModule, serviceOfferingDisplay } from '@/modules/catalo
 import * as apiMod from '@/lib/api';
 import { seed } from '@/lib/seed-loader';
 import * as toastStore from '@/components/toastStore';
+import {
+  expectNoTimerAfterUnmount,
+  resetUnmountTimeoutsProbe,
+  unmountOnFirstSchedule,
+} from '@/test/helpers/unmount-timeouts-probe';
+
+// #2306 — the probed hook records each module timer and whether it ran.
+const timeoutProbe = vi.hoisted(() => ({
+  scheduled: [] as number[],
+  fired: [] as number[],
+  onSchedule: undefined as ((ms: number) => void) | undefined,
+}));
+vi.mock('@/hooks/useUnmountTimeouts', async (importOriginal) => {
+  const { probedUnmountTimeoutsModule } = await import('@/test/helpers/unmount-timeouts-probe');
+  return probedUnmountTimeoutsModule(importOriginal, timeoutProbe);
+});
+afterEach(() => {
+  resetUnmountTimeoutsProbe(timeoutProbe);
+  vi.useRealTimers();
+});
 
 beforeEach(() => {
   window.history.pushState(null, '', '/catalog/service-offerings');
@@ -721,6 +741,20 @@ describe('ServiceOfferingsModule · mutation wiring (Phase C3)', () => {
         expect(within(card).queryByText(wasActive ? 'Active' : 'Archived')).not.toBeInTheDocument();
       }
     });
+  });
+
+  it('#2306 clears the bulk banner dismiss timer when the module unmounts', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    isolateBulkSeed(toggleSpy);
+    const view = renderWithProviders(<ServiceOfferingsModule />, {
+      capabilities: ['service_offerings.read', 'service_offerings.write'],
+    });
+    await screen.findByTestId('offerings-grid');
+    unmountOnFirstSchedule(timeoutProbe, view.unmount);
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle availability' }));
+
+    await waitFor(() => expect(timeoutProbe.scheduled).toHaveLength(1));
+    await expectNoTimerAfterUnmount(timeoutProbe);
   });
 
   it('Toggle availability bulk action rejects stale backend readback instead of reporting toggled success', async () => {
