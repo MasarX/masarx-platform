@@ -25,7 +25,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
@@ -105,19 +105,12 @@ function formatCleaningLoggedItems(
   displayLocale: string,
   copy: FieldOpsStrings["cleaningScreen"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, itemCount);
-  const template =
-    category === "zero"
-      ? copy.loggedItemsZero
-      : category === "one"
-        ? copy.loggedItemsOne
-        : category === "two"
-          ? copy.loggedItemsTwo
-          : category === "few"
-            ? copy.loggedItemsFew
-            : category === "many"
-              ? copy.loggedItemsMany
-              : copy.loggedItemsOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "loggedItems",
+    displayLocale,
+    itemCount,
+  );
   return formatFieldOpsTemplate(
     template,
     {

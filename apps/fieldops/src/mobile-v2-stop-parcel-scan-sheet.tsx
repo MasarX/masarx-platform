@@ -5,7 +5,8 @@
 // `status`.
 
 import * as React from "react";
-import { Linking, Pressable, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { Linking, Pressable, Text as NativeText, TextInput, View, useWindowDimensions } from "react-native";
+import { createFieldOpsText, resolveFieldOpsInputStyle } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
 import { StatusText } from "./mobile-status-announcement";
@@ -33,6 +34,8 @@ import {
   MOBILE_V2_TYPE_SIZES,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 // Same window as the older ScanScreen: one label held in view scans once.
 const CAMERA_REPEAT_MS = 1200;
@@ -278,7 +281,7 @@ export function MobileV2StopParcelScanSheet(
               placeholder={strings.scan.barcodePlaceholder}
               placeholderTextColor={theme.muted}
               testID="mobile-v2-stop-scan-scanner-input"
-              style={inputStyle}
+              style={resolveFieldOpsInputStyle(inputStyle, scannerText, strings.scan.barcodePlaceholder)}
             />
           </FxCol>
         ) : mode === "manual_entry" ? (
@@ -298,7 +301,7 @@ export function MobileV2StopParcelScanSheet(
               placeholder={strings.scan.barcodePlaceholder}
               placeholderTextColor={theme.muted}
               testID="mobile-v2-stop-scan-manual-code"
-              style={inputStyle}
+              style={resolveFieldOpsInputStyle(inputStyle, manualCode, strings.scan.barcodePlaceholder)}
             />
             <Text style={{ ...textStyle, color: theme.ink }}>{copy.manualReasonLabel}</Text>
             {props.reasonsState === "loading" ? (

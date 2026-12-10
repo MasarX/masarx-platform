@@ -6,7 +6,8 @@
 // dismissed) and the orchestrator surfaces the OS prompt via onRequest.
 
 import * as React from "react";
-import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import {
   formatFieldOpsTemplate,
@@ -31,6 +32,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export type MobileV2PermissionStatus = "granted" | "denied" | "pending";
 

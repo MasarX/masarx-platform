@@ -469,7 +469,7 @@ describe("route-boundary gates", () => {
   const shipments = { key: "shipments", capability_read: "shipments.read", capability_write: "shipments.write" };
   const gates: Array<[string, () => Promise<unknown>, Reads, (view: View, denial: Denial, element: unknown) => void]> = [
     ["workflow bindings", () => WorkflowBindingsPage({ ...readinessProps, baseHref: "/portal/workflows/bindings", testIdPrefix: "wb" }), {}, (view) => {
-      expect(view.text).toContain("This surface requires the `workflow_runs.read` capability.");
+      expect(view.text).toContain("You need permission to view workflow runs to see this page.");
       expect(view.text).toContain("read missing");
     }],
     ["access policy request action", () => AccessPolicyPage({ appLabel: "Portal", testIdPrefix: "ap", requestHref: "/portal/access-policy/request", requestCapability: "access_policy.request" }), {}, (view) => {
@@ -502,9 +502,9 @@ describe("route-boundary gates", () => {
     ["warehouse transfers", () => WarehouseTransferResourcePage({ appKey: "portal", appBasePath: "/portal", searchParams: {}, testIdPrefix: "wt" }),
       registry({ key: "warehouse_transfers", capability_write: "warehouse_transfers.write" }), (view) => expectNoHeaderAction(view, "wt-create-action")],
     ["warehouse transfer manifest create", () => WarehouseTransferManifestCreatePage({ appBasePath: "/portal", returnTo: "/portal", testIdPrefix: "wtc" }),
-      registry({ key: "warehouse_transfers", capability_write: "warehouse_transfers.write" }), expectFormDenied({ en: "You do not have permission to create warehouse transfers from this surface.", ar: "ليست لديك صلاحية إنشاء عمليات نقل المستودعات من هذه الواجهة." })],
+      registry({ key: "warehouse_transfers", capability_write: "warehouse_transfers.write" }), expectFormDenied({ en: "You do not have permission to create warehouse transfers from this surface.", ar: "ليست لديك صلاحية إنشاء عمليات نقل المستودعات من هذه الواجهة." }, ["wtc-submit"])],
     ["manual shipment create", () => ShipmentManualCreatePage({ appBasePath: "/portal", returnTo: "/portal", testIdPrefix: "smc" }),
-      registry(shipments), expectFormDenied({ en: "You do not have permission to create shipments from this surface.", ar: "ليس لديك صلاحية لإنشاء شحنات من هذا السطح." })],
+      registry(shipments), expectFormDenied({ en: "You do not have permission to create shipments from this surface.", ar: "ليس لديك صلاحية لإنشاء شحنات من هذا السطح." }, ["smc-submit"])],
     ["shipment workspace actions", () => ShipmentResourcePage({ appKey: "console", appBasePath: "/console", searchParams: {}, testIdPrefix: "srp" }),
       registry(shipments), (view) => expectNoHeaderAction(view, "srp-create-action")],
     ["shipment operator handoff", () => ShipmentResourcePage({ appKey: "console", appBasePath: "/console", searchParams: {}, testIdPrefix: "srh", operatorHandoffDestination: true }),

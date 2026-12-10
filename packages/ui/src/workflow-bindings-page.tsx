@@ -12,6 +12,7 @@ import { Section } from "./section";
 import { formatUiError } from "./utils";
 import { hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet } from "./capabilities";
 import { createUiTranslator } from "./i18n";
+import { scrollRegionProps } from "./scroll-region";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
@@ -242,7 +243,7 @@ export async function WorkflowBindingsPage({
             {t("bindings.empty")}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div {...scrollRegionProps(t("bindings.title"), "overflow-x-auto")}>
             <table className="min-w-full text-left text-sm" data-testid={`${testIdPrefix}-bindings-table`}>
               <thead className="text-xs uppercase tracking-wide text-ui-muted">
                 <tr className="border-b border-ui-border/60">

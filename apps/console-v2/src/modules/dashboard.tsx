@@ -29,6 +29,7 @@ import { usePalette } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useIdentity, useCapability } from '@/lib/identity';
 import { englishT, fill, useI18n } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import * as api from '@/lib/api';
 import { CAP, formatCapabilityRequirement, formatCapabilityTitle } from '@/lib/capabilities';
 import { isShipmentRisk } from './operate/shipments';
@@ -154,7 +155,7 @@ function saveActive(id: string): void {
 export function DashboardModule() {
   const { scope } = useIdentity();
   const palette = usePalette();
-  const { t, fmtTime } = useI18n();
+  const { t, tCount, fmtTime } = useI18n();
   const viewLabel = (v: View) => t(`dashboard.views.${v.id}`, v.label ?? v.id);
 
   const [views, setViews] = useState<Record<string, View>>(() => loadViews());
@@ -191,7 +192,7 @@ export function DashboardModule() {
         label: viewLabel(v),
         key: v.id,
         section: t('dashboard.menu.views'),
-        meta: fill(t('dashboard.menu.widgetCount'), { n: v.widgets.length }),
+        meta: tCount('dashboard.menu.widgetCount', v.widgets.length),
         onPick: () => pickView(v.id),
       })),
       {
@@ -717,7 +718,7 @@ function decisionScopeLabel(value: unknown, t: Translate): string {
   return humanizeKey(value);
 }
 
-function settingValueSummary(value: unknown, t: Translate): Array<{ label: string; value: string }> {
+function settingValueSummary(value: unknown, t: Translate, tCount: TranslateCount): Array<{ label: string; value: string }> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return [{ label: t('dashboard.setting.value'), value: value == null ? t('dashboard.setting.notConfigured') : String(value) }];
   }
@@ -727,11 +728,7 @@ function settingValueSummary(value: unknown, t: Translate): Array<{ label: strin
     else if (typeof raw === 'boolean') display = raw ? t('dashboard.setting.enabled') : t('dashboard.setting.disabled');
     else if (typeof raw === 'number') display = String(raw);
     else if (typeof raw === 'string') display = raw.replace(/[_-]+/g, ' ');
-    else if (Array.isArray(raw)) display = fill(t(raw.length === 1 ? 'dashboard.setting.item' : 'dashboard.setting.items'), { n: raw.length });
-    else {
-      const n = Object.keys(raw as Record<string, unknown>).length;
-      display = fill(t(n === 1 ? 'dashboard.setting.setting' : 'dashboard.setting.settings'), { n });
-    }
+    else if (typeof raw === 'object') display = formatPayloadCount(raw, tCount);
     return { label: humanizeKey(key), value: display };
   });
 }
@@ -907,7 +904,7 @@ function ScopeCardWidget({ config }: { config: Record<string, unknown> }) {
   const cat = cfg.category || 'pod.required_evidence';
   const { data, isLoading } = useResolveSettings(cat);
   const { scope } = useIdentity();
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   if (isLoading || !data) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
   // No hardcoded tenant fallback for the ScopePill display id; pull from
   // the active identity scope when the resolver reports a tenant winner.
@@ -929,7 +926,7 @@ function ScopeCardWidget({ config }: { config: Record<string, unknown> }) {
           margin: 0,
         }}
       >
-        {settingValueSummary(data.value, t).map((item) => (
+        {settingValueSummary(data.value, t, tCount).map((item) => (
           <div key={item.label} style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
             <span style={{ color: 'var(--ink-3)' }}>{item.label}</span>
             <span className="mono" style={{ textAlign: 'end' }}>{item.value}</span>

@@ -28,6 +28,8 @@ import { renderWithIntl } from "./test-utils";
 
 const mockedCreateUiServerClient = createUiServerClient as unknown as jest.Mock;
 const mockedCreateUiClient = createUiClient as unknown as jest.Mock;
+// The removed Search debounce control's former EN and AR labels (#2262).
+const removedDebounceLabel = /^(Search debounce|تأخير البحث)$/;
 
 const DEV_SHIPMENTS_RESOURCE = {
   key: "shipments",
@@ -181,9 +183,9 @@ describe.each([
     expect(row1).not.toHaveTextContent(/\bnull\b|\bundefined\b/i);
 
     // Operator-only toolbar controls must never appear.
-    expect(screen.queryByText(messages.ui.resourceTable.search.debounceLabel)).not.toBeInTheDocument();
+    expect(screen.queryByText(removedDebounceLabel)).not.toBeInTheDocument();
     expect(screen.queryByText(messages.ui.resourcePage.actions.manage)).not.toBeInTheDocument();
-    expect(screen.queryByTestId("portal-resource-table-search-debounce")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("portal-resource-table-table-search-debounce")).not.toBeInTheDocument();
     expect(screen.queryByTestId("portal-resource-create-action")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^(Import|استيراد)$/ })).not.toBeInTheDocument();
   });
@@ -507,8 +509,8 @@ describe("Portal shipment detail preservation and whole-class operator control r
     );
 
     expect(screen.getByTestId("portal-resource-ready")).toBeVisible();
-    expect(screen.queryByTestId("portal-resource-table-search-debounce")).not.toBeInTheDocument();
-    expect(screen.queryByText(enMessages.ui.resourceTable.search.debounceLabel)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("portal-resource-table-table-search-debounce")).not.toBeInTheDocument();
+    expect(screen.queryByText(removedDebounceLabel)).not.toBeInTheDocument();
     expect(screen.queryByText(enMessages.ui.resourcePage.actions.manage)).not.toBeInTheDocument();
   });
 });

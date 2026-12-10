@@ -14,7 +14,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { createFieldOpsText, resolveFieldOpsInputStyle } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -273,18 +273,22 @@ export function MobileV2DamageHoldSheet(
                 onChangeText={props.onParcelBarcodeChange ?? (() => {})}
                 placeholder={copy.scanOrType}
                 placeholderTextColor={theme.muted}
-                style={{
-                  flex: 1,
-                  borderColor: theme.border,
-                  borderWidth: 1,
-                  borderRadius: MOBILE_V2_RADII.input,
-                  backgroundColor: theme.surface,
-                  color: theme.ink,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                  fontSize: MOBILE_V2_TYPE_SIZES.body,
-                  paddingHorizontal: MOBILE_V2_SPACING["2xl"],
-                  paddingVertical: MOBILE_V2_SPACING.xl,
-                }}
+                style={resolveFieldOpsInputStyle(
+                  {
+                    flex: 1,
+                    borderColor: theme.border,
+                    borderWidth: 1,
+                    borderRadius: MOBILE_V2_RADII.input,
+                    backgroundColor: theme.surface,
+                    color: theme.ink,
+                    fontFamily: MOBILE_V2_FONT_MONO,
+                    fontSize: MOBILE_V2_TYPE_SIZES.body,
+                    paddingHorizontal: MOBILE_V2_SPACING["2xl"],
+                    paddingVertical: MOBILE_V2_SPACING.xl,
+                  },
+                  props.parcelBarcode ?? "",
+                  copy.scanOrType,
+                )}
               />
               <Pressable
                 onPress={props.onParcelScan ?? (() => {})}

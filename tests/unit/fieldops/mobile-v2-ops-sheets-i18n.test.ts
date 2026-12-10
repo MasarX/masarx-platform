@@ -6,7 +6,7 @@
 // with zero English leakage in Arabic and locale-aware bidi isolation.
 import * as React from "react";
 import { AccessibilityInfo } from "react-native";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 import {
@@ -17,6 +17,7 @@ import {
   isolateFieldOpsValue,
   resolveDirectionForLocale,
   resolveLocaleCode,
+  selectFieldOpsPluralForm,
 } from "../../../apps/fieldops/src/i18n";
 import {
   MOBILE_V2_DEFAULT_DISPLAY_PREFS,
@@ -229,7 +230,11 @@ describe("MobileV2BreakSheet localization (#302, #1530)", () => {
         formatFieldOpsTemplate(copy.startBreakCta, { minutes: expectedMin }, locale),
       );
       expect(texts).toContain(
-        formatFieldOpsTemplate(copy.startBreakA11y, { minutes: expectedMin }, locale),
+        formatFieldOpsTemplate(
+          selectFieldOpsPluralForm(copy, "startBreakA11y", locale, 30),
+          { minutes: expectedMin },
+          locale,
+        ),
       );
       expect(texts).toContain(
         formatFieldOpsTemplate(
@@ -435,7 +440,8 @@ describe("MobileV2TransferSheet localization (#302, #1530)", () => {
         hubs[0]!.etaLabel,
         locale,
       )}`;
-      expect(texts).toContain(expectedMeta);
+      // #2143: the Latin hub code renders in its own monospace run, so match the line's full text.
+      expect(screen.getByText((own, el) => own !== "" && el?.textContent === expectedMeta)).toBeTruthy();
       if (!isArabic) {
         expect(expectedMeta).not.toContain("\u2068");
       }

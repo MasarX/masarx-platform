@@ -11,6 +11,7 @@ import { ContextNotice } from "./context-notice";
 import { PageContainer } from "./page-container";
 import { PageHeader } from "./page-header";
 import { Section } from "./section";
+import { scrollRegionProps } from "./scroll-region";
 import { labelFromKey } from "./resource-query";
 import { formatReferenceValue } from "./resource-utils";
 import { createUiTranslator } from "./i18n";
@@ -225,7 +226,7 @@ export async function AccessPolicyRequestPage({
             testId={`${testIdPrefix}-section-current`}
           >
             <div className="space-y-2">
-              <pre className="max-h-80 overflow-auto rounded-xl border border-ui-border bg-ui-surface/80 p-4 text-xs text-ui-ink">
+              <pre {...scrollRegionProps(t("summary.currentPolicy"), "max-h-80 overflow-auto rounded-xl border border-ui-border bg-ui-surface/80 p-4 text-xs text-ui-ink")}>
                 {policyJson}
               </pre>
             </div>
