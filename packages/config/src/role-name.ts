@@ -50,6 +50,18 @@ export function resolveRoleTemplateLabel(
   return readLabel(readRoleTemplateCatalog(locale), key) ?? seededName;
 }
 
+function storedRoleName(role: RoleNameSource): string {
+  return role.name?.trim() || role.key?.trim() || "";
+}
+
+/**
+ * A role's name without bidi isolation: the seeded template's catalog label, else the stored name (or, without one,
+ * the key). Only for callers that isolate each field themselves, such as `joinFields`, so the name is isolated once.
+ */
+export function roleDisplayName(role: RoleNameSource, locale: string): string {
+  return resolveRoleTemplateLabel(role, locale) ?? storedRoleName(role);
+}
+
 /**
  * A role's name as plain text (an `<option>`, a toast, a title): the seeded template's catalog label, else the stored
  * name (or, without one, the key), in Arabic wrapped in a first-strong isolate (U+2068..U+2069) so a Latin name keeps
@@ -58,7 +70,7 @@ export function resolveRoleTemplateLabel(
 export function formatRoleName(role: RoleNameSource, locale: string): string {
   const label = resolveRoleTemplateLabel(role, locale);
   if (label !== null) return label;
-  const stored = role.name?.trim() || role.key?.trim() || "";
+  const stored = storedRoleName(role);
   return stored && locale.toLowerCase().split("-")[0] === "ar"
     ? `\u2068${stored}\u2069`
     : stored;

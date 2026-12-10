@@ -59,7 +59,7 @@ import { pushToast } from '@/components/toastStore';
 import { CapabilityEvalDrilldown } from '@/components/CapabilityEvalDrilldown';
 import { readAuthorizedConsoleScopeOverride } from '@/lib/scope-url';
 import { fill, fillNodes, useFmtNumber, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
-import { formatRoleName, joinFields, resolveRoleTemplateLabel, type RoleNameSource } from '@masarx/config';
+import { formatRoleName, joinFields, resolveRoleTemplateLabel, roleDisplayName, type RoleNameSource } from '@masarx/config';
 
 interface PolicyCapability {
   key: string;
@@ -101,7 +101,7 @@ function accessScopeReferenceLabel(scopeType: string | null | undefined, scopeId
 function RoleName({ role, locale }: { role: RoleNameSource; locale: string }): ReactNode {
   const label = resolveRoleTemplateLabel(role, locale);
   if (label !== null) return label;
-  const stored = role.name?.trim() || role.key?.trim();
+  const stored = roleDisplayName(role, locale);
   return stored ? <bdi>{stored}</bdi> : '—';
 }
 
@@ -1183,7 +1183,7 @@ export function AccessModule() {
             >
               {grantableRoleOptions.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {joinFields([formatRoleName(r, locale), r.key], ' · ', locale)}
+                  {joinFields([roleDisplayName(r, locale), r.key], ' · ', locale)}
                 </option>
               ))}
             </select>
@@ -1294,7 +1294,9 @@ export function AccessModule() {
                         typeof result.correlation_id === 'string' ? result.correlation_id : null,
                     });
                     pushToast(
-                      fill(t('platformAccess.accessModule.roleRevoked'), { value: String(assignment.role_name ?? assignment.role_key ?? assignment.role_id) }),
+                      fill(t('platformAccess.accessModule.roleRevoked'), {
+                        value: formatRoleName({ key: assignment.role_key, name: assignment.role_name }, locale) || assignment.role_id,
+                      }),
                       'good',
                     );
                     modal.close();
@@ -1398,7 +1400,7 @@ export function AccessModule() {
     const roleTier = summary?.role_tier ?? null;
     const orgLabel = summary?.organization_label ?? null;
     drawer.open({
-      title: joinFields([formatRoleName(role, locale), role.key], ' · ', locale),
+      title: joinFields([roleDisplayName(role, locale), role.key], ' · ', locale),
       size: 'lg',
       body: (
         <div data-testid="rbac-role-drawer-body" style={{ padding: '12px' }}>
@@ -1543,7 +1545,7 @@ export function AccessModule() {
     const permissions = template.permission_values ?? [];
 
     drawer.open({
-      title: joinFields([formatRoleName(template, locale), template.key], ' - ', locale),
+      title: joinFields([roleDisplayName(template, locale), template.key], ' - ', locale),
       size: 'lg',
       body: (
         <div data-testid="rbac-template-drawer-body" style={{ padding: '12px' }}>

@@ -10,7 +10,12 @@ import { renderWithProviders } from '@/test/render';
 import { AccessModule } from '@/modules/platform/access';
 import * as api from '@/lib/api';
 import * as queries from '@/lib/queries';
+import * as toastStore from '@/components/toastStore';
 import type { AccessPolicyResolution } from '@/lib/queries';
+import arAccess from '@/lib/seed-raw/i18n/areas/ar/platform-access';
+import enAccess from '@/lib/seed-raw/i18n/areas/en/platform-access';
+
+const ACCESS_COPY = { en: enAccess, ar: arAccess };
 
 const FSI = '\u2068';
 const PDI = '\u2069';
@@ -122,6 +127,39 @@ describe.each(['en', 'ar'] as const)('Access role and template names in %s (#229
     if (locale === 'ar') expect(within(pane).queryAllByText('Finance')).toEqual([]);
   });
 
+  it('names the revoked role by its catalog label in the "Role revoked" toast', async () => {
+    const ds = await import('@/lib/data-source');
+    const revoke = vi.spyOn(ds, 'rbac_revoke_role_v1').mockResolvedValue({
+      ok: true,
+      rbac_user_role_assignment_id: 'ura_test_2298',
+      correlation_id: 'cor_test_2298',
+    } as never);
+    const toast = vi.spyOn(toastStore, 'pushToast');
+    const revokeLabel = ACCESS_COPY[locale].platformAccess.accessModule.revoke;
+    const { queryClient } = renderAccess(locale);
+    fireEvent.click(await screen.findByTestId('access-tab-roles'));
+    await waitFor(() => {
+      const assignments = queryClient.getQueryData<{ rows?: Array<{ role_key?: string }> }>(
+        queries.qk.completeList('rbac_user_role_assignments', { filter: { organization_id: 'org_rashed' } }),
+      );
+      expect(assignments?.rows?.some((row) => row.role_key === 'finance')).toBe(true);
+    });
+    const pane = await screen.findByTestId('access-roles-pane');
+    fireEvent.click((await within(pane).findAllByText(/^finance$/))[0]!);
+    const assignees = await screen.findByTestId('rbac-role-drawer-assignees');
+    fireEvent.click(within(assignees).getAllByRole('button', { name: revokeLabel })[0]!);
+    await screen.findByTestId('rbac-revoke-modal-body');
+    const confirm = screen.getAllByRole('button', { name: revokeLabel });
+    fireEvent.click(confirm[confirm.length - 1]!);
+
+    await waitFor(() => expect(revoke).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(expect.stringContaining(templateLabel(locale, 'finance')), 'good'),
+    );
+    const message = String(toast.mock.calls.find(([, kind]) => kind === 'good')![0]);
+    if (locale === 'ar') expect(message).not.toMatch(/Finance/);
+  });
+
   it('labels grant options by catalog label or stored name, isolated in Arabic, and keeps the role id as the value', async () => {
     renameFinanceRole();
     renderAccess(locale);
@@ -136,7 +174,7 @@ describe.each(['en', 'ar'] as const)('Access role and template names in %s (#229
     const seededLabel = templateLabel(locale, 'ops_admin');
     if (locale === 'ar') {
       expect(opsAdmin.textContent).toBe(`${FSI}${seededLabel}${PDI} · ${FSI}ops_admin${PDI}`);
-      expect(finance.textContent).toBe(`${FSI}${FSI}${RENAMED_ROLE}${PDI}${PDI} · ${FSI}finance${PDI}`);
+      expect(finance.textContent).toBe(`${FSI}${RENAMED_ROLE}${PDI} · ${FSI}finance${PDI}`);
     } else {
       expect(opsAdmin.textContent).toBe(`${seededLabel} · ops_admin`);
       expect(finance.textContent).toBe(`${RENAMED_ROLE} · finance`);

@@ -5,6 +5,7 @@ import {
   formatRoleName,
   resolveRoleTemplateLabel,
   resolveUiMessages,
+  roleDisplayName,
 } from "@masarx/config";
 
 const FSI = "\u2068";
@@ -87,6 +88,21 @@ describe("role names from the shared role_template catalog (#2298)", () => {
     );
     expect(formatRoleName({ key: "night_lead", name: null }, "ar")).toBe(
       `${FSI}night_lead${PDI}`,
+    );
+  });
+
+  test("roleDisplayName gives the same name with no isolate, for callers that isolate fields once", () => {
+    expect(
+      roleDisplayName({ key: "fleet_manager", name: "Fleet Manager" }, "ar"),
+    ).toBe(catalog("ar").fleet_manager);
+    expect(
+      roleDisplayName({ key: "fleet_manager", name: "Fleet Leads" }, "ar"),
+    ).toBe("Fleet Leads");
+    expect(roleDisplayName({ name: "Night Shift Lead" }, "ar")).toBe(
+      "Night Shift Lead",
+    );
+    expect(roleDisplayName({ key: "night_lead", name: "" }, "ar")).toBe(
+      "night_lead",
     );
   });
 });
