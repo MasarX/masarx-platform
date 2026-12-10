@@ -2,14 +2,13 @@ import { afterEach, beforeEach, expect, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import * as api from '@/lib/api';
 import * as ds from '@/lib/data-source';
-
-export const proofArtifactMocks = vi.hoisted(() => ({
-  register: vi.fn(),
-}));
+import { registerConsoleProofArtifact } from '@/lib/proof-artifacts';
 
 vi.mock('@/lib/proof-artifacts', () => ({
-  registerConsoleProofArtifact: proofArtifactMocks.register,
+  registerConsoleProofArtifact: vi.fn(),
 }));
+
+export const proofArtifactMocks = { register: vi.mocked(registerConsoleProofArtifact) };
 
 function resetDispatchRoute() {
   window.history.pushState(null, '', '/operate/dispatch');

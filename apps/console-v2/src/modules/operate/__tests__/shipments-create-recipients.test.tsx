@@ -429,13 +429,11 @@ describe('ShipmentsModule · Create-shipment composer', () => {
 
   it('allows dry-run preview with a new recipient without creating the recipient separately', async () => {
     const user = userEvent.setup();
-    const recipientCreateSpy = vi
-      .spyOn(apiMod, 'recipient_create_v1')
-      .mockResolvedValue({
-        ok: true,
-        recipient_id: 'rcp_should_not_create',
-        correlation_id: 'corr_preview_inline',
-      });
+    const recipientCreateSpy = vi.spyOn(apiMod, 'recipient_create_v1').mockResolvedValue({
+      ok: true,
+      recipient_id: 'rcp_should_not_create',
+      correlation_id: 'corr_preview_inline',
+    });
     const realList = apiMod.ui_list_resource_complete;
     const listSpy = vi
       .spyOn(apiMod, 'ui_list_resource_complete')
