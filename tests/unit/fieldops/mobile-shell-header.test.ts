@@ -5,16 +5,18 @@ import {
 } from "../../../apps/fieldops/src/mobile-shell-header";
 
 describe("mobile shell header helpers", () => {
+  // #1288: role names come from the shared user_type catalog; a role outside it reads "Team member", never a
+  // title-cased key such as "Warehouse" or "Line Manager".
   test("maps canonical role labels", () => {
-    expect(resolveMobileRoleLabel("driver")).toBe("Driver");
-    expect(resolveMobileRoleLabel("warehouse")).toBe("Warehouse");
-    expect(resolveMobileRoleLabel("cashier")).toBe("Cashier");
-    expect(resolveMobileRoleLabel("ops_admin")).toBe("Ops Admin");
+    expect(resolveMobileRoleLabel("driver", "en")).toBe("Driver");
+    expect(resolveMobileRoleLabel("warehouse", "en")).toBe("Team member");
+    expect(resolveMobileRoleLabel("cashier", "en")).toBe("Team member");
+    expect(resolveMobileRoleLabel("ops_admin", "en")).toBe("Ops Admin");
   });
 
   test("normalizes extended role labels without collapsing them to driver", () => {
-    expect(resolveMobileRoleLabel("account_manager")).toBe("Account Manager");
-    expect(resolveMobileRoleLabel("line_manager")).toBe("Line Manager");
+    expect(resolveMobileRoleLabel("account_manager", "en")).toBe("Account Manager");
+    expect(resolveMobileRoleLabel("line_manager", "en")).toBe("Team member");
   });
 
   test("returns empty string for missing role \u2014 never silently masquerades as 'Driver'", () => {
@@ -23,10 +25,10 @@ describe("mobile shell header helpers", () => {
     // bugs by labeling unknown/empty roles as a specific role. The
     // helper now returns an empty string so the shell layout can react
     // to the unresolved state (e.g., hide the role chip).
-    expect(resolveMobileRoleLabel(null)).toBe("");
-    expect(resolveMobileRoleLabel(undefined)).toBe("");
-    expect(resolveMobileRoleLabel("")).toBe("");
-    expect(resolveMobileRoleLabel("   ")).toBe("");
+    expect(resolveMobileRoleLabel(null, "en")).toBe("");
+    expect(resolveMobileRoleLabel(undefined, "en")).toBe("");
+    expect(resolveMobileRoleLabel("", "en")).toBe("");
+    expect(resolveMobileRoleLabel("   ", "en")).toBe("");
   });
 
   test("resolves compact role code", () => {
@@ -41,10 +43,10 @@ describe("mobile shell header helpers", () => {
   });
 
   test("builds shell title as app + role", () => {
-    expect(resolveMobileShellHeaderTitle("MasarX Field Ops", "driver")).toBe(
+    expect(resolveMobileShellHeaderTitle("MasarX Field Ops", "driver", "en")).toBe(
       "MasarX Field Ops \u00B7 Driver"
     );
-    expect(resolveMobileShellHeaderTitle("Fieldops", "ops_admin")).toBe(
+    expect(resolveMobileShellHeaderTitle("Fieldops", "ops_admin", "en")).toBe(
       "MasarX Field Ops \u00B7 Ops Admin"
     );
   });
@@ -52,10 +54,10 @@ describe("mobile shell header helpers", () => {
   test("shell title omits role separator when role is missing", () => {
     // When the role cannot be resolved, the shell header renders just
     // the app name without a trailing dot-role suffix.
-    expect(resolveMobileShellHeaderTitle("MasarX Field Ops", null)).toBe(
+    expect(resolveMobileShellHeaderTitle("MasarX Field Ops", null, "en")).toBe(
       "MasarX Field Ops"
     );
-    expect(resolveMobileShellHeaderTitle("MasarX Field Ops", "")).toBe(
+    expect(resolveMobileShellHeaderTitle("MasarX Field Ops", "", "en")).toBe(
       "MasarX Field Ops"
     );
   });

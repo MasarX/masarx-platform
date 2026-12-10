@@ -14,15 +14,13 @@ import {
   Text as NativeText,
   View,
   type LayoutChangeEvent,
-  type StyleProp,
-  type ViewStyle,
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
 import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
-import { formatFieldOpsTemplate, getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsTemplate, getStrings, resolveFieldOpsWorkRoleLabel, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -535,7 +533,8 @@ export interface AppDrawerProps {
 export function AppDrawer(props: AppDrawerProps): React.ReactElement | null {
   const ctx = useMobileV2ThemeOrFallback();
   const theme = props.theme ?? ctx.theme;
-  const strings = getStrings(resolveLocaleCode(ctx.locale));
+  const localeCode = resolveLocaleCode(ctx.locale);
+  const strings = getStrings(localeCode);
   const { onClose, onSelectItem, onSelectRole, onSignOut } = props;
   const isWeb = Platform.OS === "web";
   const { panelRef, suppressRestoreFocus, allowRestoreFocus } = useWebModalFocus<React.ComponentRef<typeof View>>({
@@ -621,26 +620,29 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement | null {
                   {strings.shell.activeRole}
                 </Text>
                 <FxRow gap={MOBILE_V2_SPACING.md} wrap>
-                  {props.availableRoles.map((role) => (
-                    <FxChip
-                      key={role}
-                      theme={theme}
-                      tone={role === props.activeRole ? "accent" : "neutral"}
-                      style={{
-                        opacity: 1,
-                      } as StyleProp<ViewStyle>}
-                    >
+                  {props.availableRoles.map((role) => {
+                    // #1288: the chip and its accessible name show the catalog label; switching still sends the key.
+                    const roleLabel = resolveFieldOpsWorkRoleLabel(role, localeCode);
+                    const selected = role === props.activeRole;
+                    // The chip gets the label as text, so an Arabic label keeps its own direction.
+                    return (
                       <Pressable
+                        key={role}
                         onPress={() => {
                           suppressRestoreFocus();
                           onSelectRole(role);
                         }}
+                        accessibilityRole="button"
+                        accessibilityLabel={strings.more.switchRole.replace("{role}", () => roleLabel)}
+                        accessibilityState={{ selected }}
                         hitSlop={4}
                       >
-                        <Text>{role}</Text>
+                        <FxChip theme={theme} tone={selected ? "accent" : "neutral"}>
+                          {roleLabel}
+                        </FxChip>
                       </Pressable>
-                    </FxChip>
-                  ))}
+                    );
+                  })}
                 </FxRow>
               </View>
             ) : null}
