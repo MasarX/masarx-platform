@@ -62,8 +62,8 @@ describe('SupportCasesModule in Arabic', () => {
 
   it.each([
     ['supportCasesModule.totalUnassigned', { total: '9', unassigned: '2' }, '9 total · 2 unassigned'],
-    ['queuePane.caseCountOne', { count: '1' }, '1 case'],
-    ['queuePane.caseCount', { count: '5' }, '5 cases'],
+    ['queuePane.caseCount.one', { count: '1' }, '1 case'],
+    ['queuePane.caseCount.few', { count: '5' }, '5 cases'],
     ['queueRow.unassigned', {}, 'Unassigned'],
     ['supportCasesModule.utcReference', {}, 'UTC reference'],
   ])('fills %s in English and has no English left in Arabic', (key, values, english) => {

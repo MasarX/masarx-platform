@@ -29,6 +29,10 @@ const QUEUE = ' من طابور الطباعة';
 const PREPARED = 'جُهّز ملف الاستيراد - {kind} - ';
 const BLOCKED_EN = ' Start is disabled until the file or mapping is fixed.';
 const BLOCKED_AR = ' البدء معطل حتى يُصلح الملف أو التحويل.';
+const SLA_DUE = ' موعد مستوى الخدمة';
+const MATCHES = 'يطابق {overallPass} من أصل ';
+const INSPECTED = 'وُضعت علامة الفحص على ';
+const REPLAY = 'أُضيفت إعادة التشغيل إلى قائمة الانتظار · ';
 
 const ROWS: readonly Row[] = [
   // customers network
@@ -545,6 +549,12 @@ const ROWS: readonly Row[] = [
     ['1 warning', '2 warnings'],
     ['0 تحذيرات', 'تحذير واحد', 'تحذيران', '3 تحذيرات', '11 تحذيرًا', '100 تحذير'],
   ],
+  // catalog lookups
+  [
+    'catalogLookups.lookupsModule.valueCount',
+    ['1 value', '2 values'],
+    ['0 قيم', 'قيمة واحدة', 'قيمتان', '3 قيم', '11 قيمةً', '100 قيمة'],
+  ],
   // catalog service offerings
   [
     'catalogServiceOfferings.serviceOfferingsModule.valueCountActiveOfferings',
@@ -628,6 +638,187 @@ const ROWS: readonly Row[] = [
       'تمت أرشفة {ok} من أصل 3 عروض (فشل {fail}).',
       'تمت أرشفة {ok} من أصل 11 عرضًا (فشل {fail}).',
       'تمت أرشفة {ok} من أصل 100 عرض (فشل {fail}).',
+    ],
+  ],
+  // support cases
+  [
+    'supportCases.supportCasesModule.assignedLengthSupportCases',
+    ['Assigned 1 support case to {assignee}', 'Assigned 2 support cases to {assignee}'],
+    [
+      'أُسند 0 طلبات دعم إلى {assignee}',
+      'أُسند طلب دعم واحد إلى {assignee}',
+      'أُسند طلبا دعم إلى {assignee}',
+      'أُسند 3 طلبات دعم إلى {assignee}',
+      'أُسند 11 طلب دعم إلى {assignee}',
+      'أُسند 100 طلب دعم إلى {assignee}',
+    ],
+  ],
+  [
+    'supportCases.supportCasesModule.resolvedLengthSupportCases',
+    ['Resolved 1 support case - {statusReason}', 'Resolved 2 support cases - {statusReason}'],
+    [
+      'تم حل 0 طلبات دعم - {statusReason}',
+      'تم حل طلب دعم واحد - {statusReason}',
+      'تم حل طلبي دعم - {statusReason}',
+      'تم حل 3 طلبات دعم - {statusReason}',
+      'تم حل 11 طلب دعم - {statusReason}',
+      'تم حل 100 طلب دعم - {statusReason}',
+    ],
+  ],
+  [
+    'supportCases.supportCasesModule.supportReplySentLength',
+    ['Support reply sent - 1 character', 'Support reply sent - 2 characters'],
+    [
+      'تم إرسال رد الدعم - 0 أحرف',
+      'تم إرسال رد الدعم - حرف واحد',
+      'تم إرسال رد الدعم - حرفان',
+      'تم إرسال رد الدعم - 3 أحرف',
+      'تم إرسال رد الدعم - 11 حرفًا',
+      'تم إرسال رد الدعم - 100 حرف',
+    ],
+  ],
+  [
+    'supportCases.supportCasesModule.breachedcountActiveCasesPast',
+    ['1 active case past the SLA due time', '2 active cases past the SLA due time'],
+    [
+      `0 طلبات نشطة تجاوزت${SLA_DUE}`,
+      `طلب نشط واحد تجاوز${SLA_DUE}`,
+      `طلبان نشطان تجاوزا${SLA_DUE}`,
+      `3 طلبات نشطة تجاوزت${SLA_DUE}`,
+      `11 طلبًا نشطًا تجاوزت${SLA_DUE}`,
+      `100 طلب نشط تجاوزت${SLA_DUE}`,
+    ],
+  ],
+  [
+    'supportCases.queuePane.caseCount',
+    ['1 case', '2 cases'],
+    ['0 طلبات', 'طلب واحد', 'طلبان', '3 طلبات', '11 طلبًا', '100 طلب'],
+  ],
+  [
+    'supportCases.queueRow.messageCountMsg',
+    ['1 msg', '2 msg'],
+    ['0 رسائل', 'رسالة واحدة', 'رسالتان', '3 رسائل', '11 رسالةً', '100 رسالة'],
+  ],
+  // workflow bindings
+  [
+    'workflowBindings.conditionBuilder.recentEventsMatch',
+    ['{overallPass} / 1 recent event matches', '{overallPass} / 2 recent events match'],
+    [
+      `${MATCHES}0 أحداث حديثة`,
+      `${MATCHES}حدث حديث واحد`,
+      `${MATCHES}حدثين حديثين`,
+      `${MATCHES}3 أحداث حديثة`,
+      `${MATCHES}11 حدثًا حديثًا`,
+      `${MATCHES}100 حدث حديث`,
+    ],
+  ],
+  [
+    'workflowBindings.conditionBuilder.blocker',
+    ['1 blocker', '2 blockers'],
+    ['0 عوائق', 'عائق واحد', 'عائقان', '3 عوائق', '11 عائقًا', '100 عائق'],
+  ],
+  [
+    'workflowBindings.conditionBuilder.fixErrors',
+    ['Fix 1 validation error before saving', 'Fix 2 validation errors before saving'],
+    [
+      'أصلح 0 أخطاء تحقق قبل الحفظ',
+      'أصلح خطأ تحقق واحدًا قبل الحفظ',
+      'أصلح خطأي تحقق قبل الحفظ',
+      'أصلح 3 أخطاء تحقق قبل الحفظ',
+      'أصلح 11 خطأ تحقق قبل الحفظ',
+      'أصلح 100 خطأ تحقق قبل الحفظ',
+    ],
+  ],
+  [
+    'workflowBindings.bindingsModule.reassignedBindings',
+    ['Reassigned {ok}/1 binding', 'Reassigned {ok}/2 bindings'],
+    [
+      'أُعيد تعيين {ok} من أصل 0 روابط',
+      'أُعيد تعيين {ok} من أصل رابط واحد',
+      'أُعيد تعيين {ok} من أصل رابطين',
+      'أُعيد تعيين {ok} من أصل 3 روابط',
+      'أُعيد تعيين {ok} من أصل 11 رابطًا',
+      'أُعيد تعيين {ok} من أصل 100 رابط',
+    ],
+  ],
+  [
+    'workflowBindings.bindingsModule.disabledBindings',
+    ['Disabled {ok}/1 binding', 'Disabled {ok}/2 bindings'],
+    [
+      'عُطّل {ok} من أصل 0 روابط',
+      'عُطّل {ok} من أصل رابط واحد',
+      'عُطّل {ok} من أصل رابطين',
+      'عُطّل {ok} من أصل 3 روابط',
+      'عُطّل {ok} من أصل 11 رابطًا',
+      'عُطّل {ok} من أصل 100 رابط',
+    ],
+  ],
+  // workflow review queue
+  [
+    'workflowReviewQueue.reviewQueueModule.snoozedTasksFor',
+    ['Snoozed 1 task for {pickedId}', 'Snoozed 2 tasks for {pickedId}'],
+    [
+      'أُجّلت 0 مهام لمدة {pickedId}',
+      'أُجّلت مهمة واحدة لمدة {pickedId}',
+      'أُجّلت مهمتان لمدة {pickedId}',
+      'أُجّلت 3 مهام لمدة {pickedId}',
+      'أُجّلت 11 مهمةً لمدة {pickedId}',
+      'أُجّلت 100 مهمة لمدة {pickedId}',
+    ],
+  ],
+  [
+    'workflowReviewQueue.reviewQueueModule.taskCount',
+    ['1 task', '2 tasks'],
+    ['0 مهام', 'مهمة واحدة', 'مهمتان', '3 مهام', '11 مهمةً', '100 مهمة'],
+  ],
+  // workflow runs
+  [
+    'workflowRuns.runsModule.markedRunsInspected',
+    ['Marked 1 run inspected', 'Marked 2 runs inspected'],
+    [
+      `${INSPECTED}0 عمليات تشغيل`,
+      `${INSPECTED}عملية تشغيل واحدة`,
+      `${INSPECTED}عمليتي تشغيل`,
+      `${INSPECTED}3 عمليات تشغيل`,
+      `${INSPECTED}11 عملية تشغيل`,
+      `${INSPECTED}100 عملية تشغيل`,
+    ],
+  ],
+  [
+    'workflowRuns.runsModule.queuedReplayRuns',
+    ['Queued replay · 1 run', 'Queued replay · 2 runs'],
+    [
+      `${REPLAY}0 عمليات تشغيل`,
+      `${REPLAY}عملية تشغيل واحدة`,
+      `${REPLAY}عمليتا تشغيل`,
+      `${REPLAY}3 عمليات تشغيل`,
+      `${REPLAY}11 عملية تشغيل`,
+      `${REPLAY}100 عملية تشغيل`,
+    ],
+  ],
+  [
+    'workflowRuns.runsModule.workflowRunInspected',
+    ['1 workflow run inspected', '2 workflow runs inspected'],
+    [
+      'فُحصت 0 عمليات تشغيل لسير العمل',
+      'فُحصت عملية تشغيل واحدة لسير العمل',
+      'فُحصت عمليتا تشغيل لسير العمل',
+      'فُحصت 3 عمليات تشغيل لسير العمل',
+      'فُحصت 11 عملية تشغيل لسير العمل',
+      'فُحصت 100 عملية تشغيل لسير العمل',
+    ],
+  ],
+  // workflow templates
+  [
+    'workflowTemplates.card.runs',
+    ['1 run', '2 runs'],
+    [
+      '0 عمليات تشغيل',
+      'عملية تشغيل واحدة',
+      'عمليتا تشغيل',
+      '3 عمليات تشغيل',
+      '11 عملية تشغيل',
+      '100 عملية تشغيل',
     ],
   ],
 ];
