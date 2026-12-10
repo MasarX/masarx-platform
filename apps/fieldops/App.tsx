@@ -251,7 +251,7 @@ import {
 } from "./src/mobile-shell-connectivity";
 import { MobileV2NativeShell } from "./src/mobile-v2-preview-screen";
 import { MobileWebThemeColorHost } from "./src/mobile-web-theme-color";
-import { normalizeMobileV2Role } from "./src/mobile-v2-rpc-hooks";
+import { formatFieldOpsRoleSwitchFailure, normalizeMobileV2Role } from "./src/mobile-v2-rpc-hooks";
 import {
   type MobileDisplayPolicy,
   type MobileDirectionMode,
@@ -3187,7 +3187,8 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       setNavOpen(false);
     },
     onError: (error) => {
-      showMobileNotice(strings.more.roleSwitchFailed, formatUnknownError(error));
+      logDebugFailure("failed to switch active role", formatUnknownError(error));
+      showMobileNotice(strings.more.roleSwitchFailed, formatFieldOpsRoleSwitchFailure(error, strings));
     },
   });
 
@@ -6521,6 +6522,11 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                     <Text style={styles.noticeSubtext}>{strings.shell.liveSources.absent}</Text>
                   ) : (
                     <View>
+                      {liveOperationsQuery.data.state === "error" ? (
+                        <Text style={styles.error}>{strings.shell.liveSources.partialFailure}</Text>
+                      ) : (
+                        <Text style={styles.noticeSubtext}>{strings.shell.liveSources.ready}</Text>
+                      )}
                       {diagnosticsEnabled ? (
                         <View>
                           <Text style={styles.noticeSubtext}>Work: {liveOperationsQuery.data.work.state} · returned visible items: {liveOperationsQuery.data.work.visibleCount ?? "Unavailable"}</Text>
@@ -6540,7 +6546,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                           <Text style={styles.noticeSubtext}>Throughput / minutes: {liveOperationsQuery.data.sortation.throughput ?? "Unavailable"} / {liveOperationsQuery.data.sortation.minutes ?? "Unavailable"}</Text>
                         </View>
                       ) : null}
-                      {liveOperationsQuery.data.state === "error" ? <Text style={styles.error}>{strings.shell.liveSources.partialFailure}</Text> : null}
                     </View>
                   )}
                 </View>

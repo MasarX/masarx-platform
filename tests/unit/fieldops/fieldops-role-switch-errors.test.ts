@@ -1,10 +1,12 @@
 // #2300: the FieldOps role-switch errors and the live operations status lines read the FieldOps catalog in EN and
-// AR, and the live operations readout lines meant for support show only when diagnostics are on.
+// AR, the role-switch notice never shows server text, and the live operations readout lines meant for support show
+// only when diagnostics are on.
 import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { AR_STRINGS } from "../../../apps/fieldops/src/i18n/strings-ar";
 import { EN_STRINGS } from "../../../apps/fieldops/src/i18n/strings-en";
+import { formatFieldOpsRoleSwitchFailure } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const APP = fs.readFileSync(
@@ -16,13 +18,19 @@ const PREVIEW = fs.readFileSync(
   "utf8",
 );
 
+const NOT_ASSIGNED = {
+  en: "This role is not assigned to your account",
+  ar: "هذا الدور غير مُسند إلى حسابك",
+} as const;
+const SWITCH_FAILED_BODY = {
+  en: "Your active role did not change. Try again, or ask your dispatcher if it keeps failing.",
+  ar: "لم يتغيّر دورك النشط. حاول مرة أخرى، أو تواصل مع مسؤول الإرسال إذا تكرر ذلك.",
+} as const;
+
 const MESSAGES = [
-  [
-    "more.roleNotAssigned",
-    "This role is not assigned to your account",
-    "هذا الدور غير مُسند إلى حسابك",
-  ],
+  ["more.roleNotAssigned", NOT_ASSIGNED.en, NOT_ASSIGNED.ar],
   ["more.roleSwitchFailed", "Role switch failed", "تعذّر تبديل الدور"],
+  ["more.roleSwitchFailedBody", SWITCH_FAILED_BODY.en, SWITCH_FAILED_BODY.ar],
   [
     "shell.liveSources.loadFailed",
     "Live sources could not be loaded.",
@@ -48,7 +56,24 @@ const MESSAGES = [
     "One or more scoped sources failed.",
     "تعذّر تحميل مصدر واحد أو أكثر ضمن هذا النطاق.",
   ],
+  [
+    "shell.liveSources.ready",
+    "Live updates are on.",
+    "التحديثات المباشرة مفعّلة.",
+  ],
 ] as const;
+
+// The two 42501 messages and a non-permission message `ui_set_fieldops_active_role_v1` raises
+// (supabase/migrations/20260913094000_fieldops_active_role_v1.sql).
+const NOT_ELIGIBLE = "ui_set_fieldops_active_role_v1 role is not eligible";
+const DEVICE_NOT_OWNED =
+  "ui_set_fieldops_active_role_v1 device is not active and owned";
+const UNAUTHENTICATED =
+  "ui_set_fieldops_active_role_v1 requires authenticated user";
+
+function rpcError(message: string, code: string): Error {
+  return Object.assign(new Error(message), { code, details: null, hint: null });
+}
 
 function read(strings: unknown, key: string): unknown {
   return key
@@ -71,10 +96,10 @@ describe("FieldOps role-switch and live operations messages (#2300)", () => {
 
   test("App.tsx shows the role-switch notice and live source states only through the catalog", () => {
     expect(APP).not.toMatch(
-      /Work mode unavailable|Live sources could not be loaded|Loading scoped live sources|No visible live records|Live sources are not available|One or more scoped sources failed/,
+      /Work mode unavailable|Live sources could not be loaded|Loading scoped live sources|No visible live records|Live sources are not available|One or more scoped sources failed|Live updates are on/,
     );
     expect(APP).toContain(
-      "showMobileNotice(strings.more.roleSwitchFailed, formatUnknownError(error));",
+      "showMobileNotice(strings.more.roleSwitchFailed, formatFieldOpsRoleSwitchFailure(error, strings));",
     );
     for (const key of [
       "loadFailed",
@@ -82,12 +107,61 @@ describe("FieldOps role-switch and live operations messages (#2300)", () => {
       "empty",
       "absent",
       "partialFailure",
+      "ready",
     ]) {
       expect(APP).toContain(`{strings.shell.liveSources.${key}}`);
     }
   });
 
-  test("the live operations readout shows only when diagnostics are on; the partial failure always shows", () => {
+  test("the role-switch notice body never passes the server error text through", () => {
+    const notices = APP.split("\n").filter((line) =>
+      line.includes("showMobileNotice(strings.more.roleSwitchFailed"),
+    );
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).not.toMatch(
+      /formatUnknownError|readRawErrorText|error\.message/,
+    );
+  });
+
+  test.each([
+    [
+      "role not eligible (42501)",
+      rpcError(NOT_ELIGIBLE, "42501"),
+      NOT_ASSIGNED,
+    ],
+    [
+      "device not active and owned (42501)",
+      rpcError(DEVICE_NOT_OWNED, "42501"),
+      NOT_ASSIGNED,
+    ],
+    [
+      "unauthenticated (P0001)",
+      rpcError(UNAUTHENTICATED, "P0001"),
+      SWITCH_FAILED_BODY,
+    ],
+    [
+      "network failure",
+      new TypeError("Network request failed"),
+      SWITCH_FAILED_BODY,
+    ],
+    ["unknown value", null, SWITCH_FAILED_BODY],
+  ] as const)(
+    "a %s failure reads a catalog body in EN and AR, never the server text",
+    (_name, error, expected) => {
+      const en = formatFieldOpsRoleSwitchFailure(error, EN_STRINGS);
+      const ar = formatFieldOpsRoleSwitchFailure(error, AR_STRINGS);
+      expect(en).toBe(expected.en);
+      expect(ar).toBe(expected.ar);
+      expect(ar).not.toMatch(/[A-Za-z]/);
+      for (const body of [en, ar]) {
+        expect(body).not.toMatch(
+          /ui_set_fieldops_active_role_v1|eligible|42501|P0001|Network request failed/,
+        );
+      }
+    },
+  );
+
+  test("the live operations card always carries one status line; the readout shows only when diagnostics are on", () => {
     const gate = APP.indexOf(
       "{diagnosticsEnabled ? (",
       APP.indexOf("{strings.shell.liveSources.absent}"),
@@ -104,10 +178,19 @@ describe("FieldOps role-switch and live operations messages (#2300)", () => {
       expect(gated).toContain(label);
       expect(APP.split(`>${label}`)).toHaveLength(2);
     }
-    expect(gated).not.toContain("liveSources.partialFailure");
+    // A partial failure replaces the ready summary; both sit above the gate, outside it.
+    const status = APP.slice(
+      APP.indexOf("{strings.shell.liveSources.absent}"),
+      gate,
+    );
+    expect(status).toMatch(
+      /liveOperationsQuery\.data\.state === "error" \? \(\s*<Text style=\{styles\.error\}>\{strings\.shell\.liveSources\.partialFailure\}<\/Text>\s*\) : \(\s*<Text style=\{styles\.noticeSubtext\}>\{strings\.shell\.liveSources\.ready\}<\/Text>\s*\)\}/,
+    );
+    expect(gated).not.toMatch(/liveSources\.(partialFailure|ready)/);
+    expect(APP.split("{strings.shell.liveSources.ready}")).toHaveLength(2);
     expect(
-      APP.indexOf("{strings.shell.liveSources.partialFailure}"),
-    ).toBeGreaterThan(gateEnd);
+      APP.split("{strings.shell.liveSources.partialFailure}"),
+    ).toHaveLength(2);
   });
 
   test("the preview screen's role-switch toasts read the catalog", () => {

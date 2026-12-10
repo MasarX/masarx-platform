@@ -29,6 +29,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseExecutor } from "@masarx/auth/mobile";
 
 import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
+import type { FieldOpsStrings } from "./i18n";
 
 import {
   emitMobileV2TraceEvent,
@@ -604,6 +605,15 @@ export function getMobileV2SupabaseSchemaClient(
 
 export function isMobileV2RpcAccessDenied(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "42501";
+}
+
+/**
+ * The role-switch failure body in the display language (#2300). A 42501 from `ui_set_fieldops_active_role_v1`
+ * means the user does not hold that role on this device; anything else reads a catalog retry line. Never the
+ * server text, RPC name or code.
+ */
+export function formatFieldOpsRoleSwitchFailure(error: unknown, strings: Pick<FieldOpsStrings, "more">): string {
+  return isMobileV2RpcAccessDenied(error) ? strings.more.roleNotAssigned : strings.more.roleSwitchFailedBody;
 }
 
 async function callRpc<TParams extends Record<string, unknown>>(
