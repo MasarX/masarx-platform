@@ -603,8 +603,10 @@ export function getMobileV2SupabaseSchemaClient(
   return schemaClientFactory.call(supabase, schema);
 }
 
+// Reads `code` from any object: supabase-js returns a plain `{ message, code, details, hint }` object when
+// `throwOnError` is off, and `callRpc` rethrows it as an Error carrying the same `code` (#2300).
 export function isMobileV2RpcAccessDenied(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "42501";
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "42501";
 }
 
 /**

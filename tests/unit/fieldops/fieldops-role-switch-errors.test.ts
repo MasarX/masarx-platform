@@ -6,7 +6,10 @@ import * as path from "node:path";
 
 import { AR_STRINGS } from "../../../apps/fieldops/src/i18n/strings-ar";
 import { EN_STRINGS } from "../../../apps/fieldops/src/i18n/strings-en";
-import { formatFieldOpsRoleSwitchFailure } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
+import {
+  formatFieldOpsRoleSwitchFailure,
+  isMobileV2RpcAccessDenied,
+} from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const APP = fs.readFileSync(
@@ -23,11 +26,11 @@ const NOT_ASSIGNED = {
   ar: "هذا الدور غير مُسند إلى حسابك",
 } as const;
 const SWITCH_FAILED_BODY = {
-  en: "Your active role did not change. Try again, or ask your dispatcher if it keeps failing.",
+  en: "Your active role did not change. Try again, or contact your dispatcher if it keeps failing.",
   ar: "لم يتغيّر دورك النشط. حاول مرة أخرى، أو تواصل مع مسؤول الإرسال إذا تكرر ذلك.",
 } as const;
 const SWITCH_DENIED_BODY = {
-  en: "You can't switch to this role on this device. Ask your dispatcher.",
+  en: "You can't switch to this role on this device. Contact your dispatcher.",
   ar: "لا يمكنك التبديل إلى هذا الدور على هذا الجهاز. تواصل مع مسؤول الإرسال.",
 } as const;
 
@@ -79,6 +82,20 @@ const NOT_ELIGIBLE = "ui_set_fieldops_active_role_v1 role is not eligible";
 // Synthetic: any other database failure.
 const OTHER_FAILURE = "ui_set_fieldops_active_role_v1 failed";
 
+// What `client.rpc` returns at @supabase/postgrest-js 2.119.0 without `throwOnError`, the mode App.tsx uses: the
+// parsed PostgREST body, a plain object rather than an Error.
+function postgrestError(message: string, code: string) {
+  return { message, code, details: null, hint: null };
+}
+// What the same call returns when the request never gets a response.
+const TRANSPORT_FAILURE = {
+  message: "FetchError: Network request failed",
+  code: "",
+  details: "",
+  hint: "",
+};
+
+// What `callRpc` in mobile-v2-rpc-hooks.ts throws: an Error carrying the same `code`.
 function rpcError(message: string, code: string): Error {
   return Object.assign(new Error(message), { code, details: null, hint: null });
 }
@@ -131,29 +148,62 @@ describe("FieldOps role-switch and live operations messages (#2300)", () => {
     );
   });
 
+  test("the postgrest fixtures are plain objects, as App.tsx receives them", () => {
+    for (const fixture of [
+      postgrestError(NOT_ELIGIBLE, "42501"),
+      TRANSPORT_FAILURE,
+    ]) {
+      expect(fixture).not.toBeInstanceOf(Error);
+    }
+  });
+
+  test.each([
+    [postgrestError(NOT_ELIGIBLE, "42501"), true],
+    [rpcError(NOT_ELIGIBLE, "42501"), true],
+    [postgrestError(OTHER_FAILURE, "22023"), false],
+    [TRANSPORT_FAILURE, false],
+    ["42501", false],
+    [null, false],
+  ] as const)(
+    "isMobileV2RpcAccessDenied reads the code of %p",
+    (error, expected) => {
+      expect(isMobileV2RpcAccessDenied(error)).toBe(expected);
+    },
+  );
+
   test.each([
     [
-      "role not eligible (42501)",
+      "role not eligible (postgrest 42501)",
+      postgrestError(NOT_ELIGIBLE, "42501"),
+      SWITCH_DENIED_BODY,
+    ],
+    [
+      "device not active and owned (postgrest 42501)",
+      postgrestError(DEVICE_NOT_OWNED, "42501"),
+      SWITCH_DENIED_BODY,
+    ],
+    [
+      "missing tenant context (postgrest 42501)",
+      postgrestError(TENANT_CONTEXT, "42501"),
+      SWITCH_DENIED_BODY,
+    ],
+    [
+      "other database error (postgrest P0001)",
+      postgrestError(OTHER_FAILURE, "P0001"),
+      SWITCH_FAILED_BODY,
+    ],
+    [
+      "network failure (postgrest transport)",
+      TRANSPORT_FAILURE,
+      SWITCH_FAILED_BODY,
+    ],
+    [
+      "role not eligible (Error carrying 42501)",
       rpcError(NOT_ELIGIBLE, "42501"),
       SWITCH_DENIED_BODY,
     ],
     [
-      "device not active and owned (42501)",
-      rpcError(DEVICE_NOT_OWNED, "42501"),
-      SWITCH_DENIED_BODY,
-    ],
-    [
-      "missing tenant context (42501)",
-      rpcError(TENANT_CONTEXT, "42501"),
-      SWITCH_DENIED_BODY,
-    ],
-    [
-      "other database error (P0001)",
-      rpcError(OTHER_FAILURE, "P0001"),
-      SWITCH_FAILED_BODY,
-    ],
-    [
-      "network failure",
+      "network failure (thrown TypeError)",
       new TypeError("Network request failed"),
       SWITCH_FAILED_BODY,
     ],
