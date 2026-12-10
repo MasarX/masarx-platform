@@ -138,13 +138,13 @@ describe("Arabic catalog completeness across shared, console, and portal catalog
       "لم يتم تحديد أي صلاحيات لهذه الجلسة.",
     );
     expect(shared["ui.dashboard.healthChecks.navigation.missing"]).toBe(
-      "لم يُرجع سجل التنقل أي أقسام.",
+      "لم يُرجع التنقل أي أقسام.",
     );
     expect(shared["ui.dashboard.healthChecks.commands.missing"]).toBe(
-      "لم يُرجع سجل الأوامر أي أوامر.",
+      "لم تُرجَع أي أوامر.",
     );
     expect(shared["ui.dashboard.healthChecks.resources.missing"]).toBe(
-      "لم يُرجع سجل قراءة الواجهة أي موارد.",
+      "لم تُرجَع أي صفحات.",
     );
     expect(shared["ui.dashboard.healthChecks.settings.missing"]).toBe(
       "معرّف تحديد الإعدادات مفقود؛ تحقّق من تسلسل الإعدادات.",
