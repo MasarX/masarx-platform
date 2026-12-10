@@ -523,6 +523,34 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
   const [playbackIdx, setPlaybackIdx] = useState<number>(-1);
   const selectedStep = trace[selectedIdx];
 
+  // #2304 — the replay cursor pauses and the cursor release timer belong to
+  // this drawer body. Unmount clears every pending one and settles its pause,
+  // so the replay loop exits instead of updating an unmounted drawer.
+  const replayTimers = useRef(new Map<number, () => void>());
+  const replayUnmounted = useRef(false);
+  useEffect(() => {
+    const timers = replayTimers.current;
+    replayUnmounted.current = false;
+    return () => {
+      replayUnmounted.current = true;
+      timers.forEach((settle, timer) => {
+        window.clearTimeout(timer);
+        settle();
+      });
+      timers.clear();
+    };
+  }, []);
+
+  function waitReplayTimer(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        replayTimers.current.delete(timer);
+        resolve();
+      }, ms);
+      replayTimers.current.set(timer, resolve);
+    });
+  }
+
   // Cycle E (Workflows P2 #6) — strict no-fallback. `totalDuration`
   // sums only canonical durations (`s.duration_ms`); steps with missing
   // durations contribute zero (they render at zero width below). The
@@ -565,7 +593,7 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
           'warn',
         );
       }
-      for (let i = startIdx; i < trace.length; i++) {
+      for (let i = startIdx; i < trace.length && !replayUnmounted.current; i++) {
         setPlaybackIdx(i);
         const stepDur =
           typeof trace[i]?.duration_ms === 'number' && trace[i]!.duration_ms! > 0
@@ -578,19 +606,23 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
             )
           : 0;
         if (pauseMs > 0) {
-          await new Promise((r) => setTimeout(r, pauseMs));
+          await waitReplayTimer(pauseMs);
         }
       }
-      setPlaybackIdx(trace.length);
+      // The backend replay has started either way, so the toast still shows
+      // after the drawer closes; only this drawer's own state stops.
+      if (!replayUnmounted.current) setPlaybackIdx(trace.length);
       pushToast(fill(t('runDrawerBody.replayStarted'), { value: String(workflowRunDisplayId(replay.workflow_run_id)) }), 'good');
-      void stepsQuery.refetch();
+      if (!replayUnmounted.current) void stepsQuery.refetch();
     } catch (err) {
       pushToast(t('runDrawerBody.replayCouldNotBe'), 'danger');
     } finally {
       const releaseMs = replayAnimation?.cursor_release_ms ?? 0;
-      if (releaseMs > 0) {
-        setTimeout(() => setPlaybackIdx(-1), releaseMs);
-      } else {
+      if (!replayUnmounted.current && releaseMs > 0) {
+        void waitReplayTimer(releaseMs).then(() => {
+          if (!replayUnmounted.current) setPlaybackIdx(-1);
+        });
+      } else if (!replayUnmounted.current) {
         setPlaybackIdx(-1);
       }
     }
