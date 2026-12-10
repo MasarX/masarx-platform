@@ -309,7 +309,7 @@ export async function PickupRequestsPage({
           <EmptyState
             variant="card"
             title={t("ledger.emptyTitle")}
-            description={t("ledger.emptyDescription")}
+            description={t(canWrite ? "ledger.emptyDescription" : "ledger.emptyDescriptionReadOnly")}
           />
         ) : (
           <div className="grid gap-4 lg:grid-cols-2">
