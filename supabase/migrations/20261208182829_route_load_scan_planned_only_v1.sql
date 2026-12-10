@@ -1,10 +1,117 @@
 -- Load scans are real loads only while a route is still planned (#2186).
 -- Post-departure corrections use ui_record_route_load_action_v1 (mark_missing or report_discrepancy with a reason).
--- Body: 20261207101502_warehouse_route_load_scan_v1.sql plus a same-key load lock before the dedupe read
--- and the planned-route guard before ops-session resolution.
+-- Single and batch writes use the same authorized scope and lock order.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
+
+-- Resolve the scope without taking row or receipt locks. Batch writes use the same scope
+-- as the writer when collecting their lock keys.
+CREATE FUNCTION public.scan_event_write_scope_v1(p_scan JSONB)
+RETURNS TABLE (
+  org_id UUID,
+  receipt_key TEXT,
+  lock_key BIGINT,
+  scan_type TEXT,
+  route_id UUID,
+  stop_id UUID,
+  branch_id UUID,
+  warehouse_load BOOLEAN
+)
+LANGUAGE plpgsql
+STABLE
+SET search_path TO public, extensions, pg_temp
+AS $scope$
+DECLARE
+  v_home_org UUID := public.current_user_org_id();
+  v_platform BOOLEAN := COALESCE(public.is_platform_user(), FALSE);
+  v_requested_org UUID;
+  v_route RECORD;
+  v_dispatch BOOLEAN;
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'record_scan_event_v1 requires an authenticated user';
+  END IF;
+  IF jsonb_typeof(p_scan) IS DISTINCT FROM 'object' THEN
+    RAISE EXCEPTION 'record_scan_event_v1 expects JSON object input' USING ERRCODE = '23514';
+  END IF;
+
+  BEGIN
+    v_requested_org := NULLIF(btrim(p_scan->>'organization_id'), '')::uuid;
+  EXCEPTION WHEN invalid_text_representation THEN
+    RAISE EXCEPTION 'record_scan_event_v1 invalid organization_id' USING ERRCODE = '22P02';
+  END;
+
+  IF NOT v_platform AND public.current_user_scope_type() IS DISTINCT FROM 'tenant' THEN
+    RAISE EXCEPTION 'record_scan_event_v1 requires tenant scope' USING ERRCODE = '42501';
+  END IF;
+  IF NOT v_platform AND v_requested_org IS NOT NULL AND v_requested_org IS DISTINCT FROM v_home_org THEN
+    RAISE EXCEPTION 'record_scan_event_v1 organization_id is outside caller tenant' USING ERRCODE = '42501';
+  END IF;
+  org_id := CASE WHEN v_platform THEN COALESCE(v_requested_org, v_home_org) ELSE v_home_org END;
+  IF org_id IS NULL THEN
+    RAISE EXCEPTION 'record_scan_event_v1 could not resolve organization_id';
+  END IF;
+  IF v_requested_org IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.organizations o WHERE o.id = org_id) THEN
+    RAISE EXCEPTION 'record_scan_event_v1 organization_id not found' USING ERRCODE = '23503';
+  END IF;
+
+  receipt_key := NULLIF(btrim(p_scan->>'idempotency_key'), '');
+  IF receipt_key IS NULL THEN
+    RAISE EXCEPTION 'record_scan_event_v1 requires idempotency_key' USING ERRCODE = '23514';
+  END IF;
+  scan_type := lower(NULLIF(btrim(p_scan->>'scan_type'), ''));
+  IF scan_type = 'load' THEN
+    BEGIN
+      route_id := NULLIF(p_scan->>'route_run_id', '')::uuid;
+      stop_id := NULLIF(p_scan->>'route_stop_id', '')::uuid;
+      branch_id := NULLIF(p_scan->>'branch_id', '')::uuid;
+    EXCEPTION WHEN invalid_text_representation THEN
+      RAISE EXCEPTION 'Route load scan requires valid route, stop and branch identifiers' USING ERRCODE = '22P02';
+    END;
+  END IF;
+
+  warehouse_load := FALSE;
+  IF scan_type = 'load' AND (route_id IS NOT NULL OR stop_id IS NOT NULL) THEN
+    v_dispatch := v_platform OR COALESCE(public.user_has_resource_capability_v1('routes', 'write', 'tenant', org_id), FALSE);
+    SELECT rr.id, rr.branch_id, rr.driver_user_id INTO v_route
+    FROM public.route_runs rr
+    WHERE rr.organization_id = org_id
+      AND rr.id = CASE WHEN stop_id IS NULL THEN route_id ELSE (
+        SELECT rs.route_run_id
+        FROM public.route_stops rs
+        WHERE rs.id = stop_id AND rs.organization_id = org_id
+          AND (route_id IS NULL OR rs.route_run_id = route_id)
+      ) END;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Route load scan requires an active warehouse assignment' USING ERRCODE = '42501';
+    END IF;
+    IF NOT v_dispatch AND NOT COALESCE(public.route_run_actor_can_read_v1(org_id, v_route.id, v_route.driver_user_id), FALSE) THEN
+      IF stop_id IS NULL OR v_route.branch_id IS NULL
+         OR NOT COALESCE(public.user_has_permission_v1('tasks.complete', org_id), FALSE)
+         OR NOT EXISTS (
+           SELECT 1 FROM public.warehouse_route_manifest_visible_v1(v_route.id, 'route_execution_manifest.load') route
+           WHERE route.branch_id = v_route.branch_id
+         ) THEN
+        RAISE EXCEPTION 'Route load scan requires an active warehouse assignment' USING ERRCODE = '42501';
+      END IF;
+      warehouse_load := TRUE;
+    END IF;
+
+    IF branch_id IS NOT NULL AND v_route.branch_id IS NOT NULL AND branch_id IS DISTINCT FROM v_route.branch_id THEN
+      RAISE EXCEPTION 'record_scan_event_v1: branch_id mismatch vs route_run' USING ERRCODE = '23514';
+    END IF;
+    route_id := v_route.id;
+    IF warehouse_load OR stop_id IS NULL THEN
+      branch_id := COALESCE(v_route.branch_id, branch_id);
+    END IF;
+  END IF;
+  lock_key := pg_catalog.hashtextextended('record_scan_event_v1:' || org_id::text || ':' || receipt_key, 0);
+  RETURN NEXT;
+END;
+$scope$;
+REVOKE ALL ON FUNCTION public.scan_event_write_scope_v1(JSONB) FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.record_scan_event_v1(
   p_scan JSONB
@@ -20,8 +127,6 @@ AS $function$
 DECLARE
   v_user UUID := auth.uid();
   v_in JSONB := COALESCE(p_scan, '{}'::jsonb);
-  v_home_org UUID := public.current_user_org_id();
-  v_requested_org UUID := NULL;
   v_org UUID := NULL;
   v_id UUID := gen_random_uuid();
   v_created BOOLEAN := TRUE;
@@ -40,7 +145,7 @@ DECLARE
   v_transfer_id UUID := NULL;
   v_transfer_code TEXT := NULL;
 
-  v_idempotency TEXT := NULLIF(btrim(COALESCE(v_in->>'idempotency_key', '')), '');
+  v_idempotency TEXT;
   v_meta JSONB := '{}'::jsonb;
   v_store_meta JSONB := '{}'::jsonb;
 
@@ -77,161 +182,79 @@ DECLARE
   v_approval_task RECORD;
   v_decision_id UUID := NULL;
   v_decision_outcome TEXT := 'accepted';
-  v_existing_scan_event_id UUID := NULL;
+  v_scope RECORD;
+  v_existing_scan RECORD;
   v_ops_session_org UUID := NULL;
   v_ops_session_branch_id UUID := NULL;
-  v_load_route_id UUID;
-  v_load_branch_id UUID;
   v_load_box_id UUID;
 BEGIN
-  IF v_user IS NULL THEN
-    RAISE EXCEPTION 'record_scan_event_v1 requires an authenticated user';
-  END IF;
-  IF jsonb_typeof(v_in) <> 'object' THEN
-    RAISE EXCEPTION 'record_scan_event_v1 expects JSON object input' USING ERRCODE = '23514';
-  END IF;
+  SELECT * INTO STRICT v_scope FROM public.scan_event_write_scope_v1(v_in);
+  v_org := v_scope.org_id;
+  v_idempotency := v_scope.receipt_key;
+  v_scan_type := v_scope.scan_type;
 
-  BEGIN
-    v_requested_org := NULLIF(btrim(COALESCE(v_in->>'organization_id', '')), '')::uuid;
-  EXCEPTION
-    WHEN others THEN
-      RAISE EXCEPTION 'record_scan_event_v1 invalid organization_id' USING ERRCODE = '22P02';
-  END;
-
-  v_org := CASE
-    WHEN COALESCE(public.is_platform_user(), FALSE) IS TRUE
-      AND v_requested_org IS NOT NULL
-      THEN v_requested_org
-    ELSE v_home_org
-  END;
-
-  IF v_org IS NULL THEN
-    RAISE EXCEPTION 'record_scan_event_v1 could not resolve organization_id';
-  END IF;
-  IF v_requested_org IS NOT NULL THEN
-    PERFORM 1 FROM public.organizations o WHERE o.id = v_requested_org;
-    IF NOT FOUND THEN
-      RAISE EXCEPTION 'record_scan_event_v1 organization_id not found' USING ERRCODE = '23503';
-    END IF;
-  END IF;
-  IF NOT public.is_platform_user()
-    AND public.current_user_scope_type() IS DISTINCT FROM 'tenant'
-  THEN
-    RAISE EXCEPTION 'record_scan_event_v1 requires tenant scope' USING ERRCODE = '42501';
-  END IF;
-  IF COALESCE(public.is_platform_user(), FALSE) IS DISTINCT FROM TRUE
-    AND v_requested_org IS NOT NULL
-    AND v_requested_org IS DISTINCT FROM v_home_org
-  THEN
-    RAISE EXCEPTION 'record_scan_event_v1 organization_id is outside caller tenant' USING ERRCODE = '42501';
+  IF v_scan_type = 'load' THEN
+    v_run_id := v_scope.route_id;
+    v_stop_id := v_scope.stop_id;
+    v_branch_id := v_scope.branch_id;
+  ELSE
+    BEGIN v_run_id := NULLIF(v_in->>'route_run_id', '')::uuid; EXCEPTION WHEN invalid_text_representation THEN v_run_id := NULL; END;
+    BEGIN v_stop_id := NULLIF(v_in->>'route_stop_id', '')::uuid; EXCEPTION WHEN invalid_text_representation THEN v_stop_id := NULL; END;
+    BEGIN v_branch_id := NULLIF(v_in->>'branch_id', '')::uuid; EXCEPTION WHEN invalid_text_representation THEN v_branch_id := NULL; END;
   END IF;
 
-  IF jsonb_typeof(v_in) <> 'object' THEN
-    RAISE EXCEPTION 'record_scan_event_v1 expects JSON object input' USING ERRCODE = '23514';
-  END IF;
+  BEGIN v_ops_session_id := NULLIF(v_in->>'ops_session_id', '')::uuid; EXCEPTION WHEN invalid_text_representation THEN v_ops_session_id := NULL; END;
 
-  IF v_idempotency IS NULL THEN
-    RAISE EXCEPTION 'record_scan_event_v1 requires idempotency_key' USING ERRCODE = '23514';
-  END IF;
+  -- All scan kinds share the same unique key. Take its lock before any route row
+  -- lock so a pending receipt can commit before a retry checks the route state.
+  PERFORM pg_catalog.pg_advisory_xact_lock(v_scope.lock_key);
+  INSERT INTO public.scan_event_dedupe (organization_id, idempotency_key, scan_event_id, created_at)
+  VALUES (v_org, v_idempotency, v_id, now())
+  ON CONFLICT (organization_id, idempotency_key) DO NOTHING;
 
-  -- A same-key load retry waits here until the first attempt commits or rolls back, so the dedupe
-  -- read below returns the first attempt's receipt instead of the planned-route guard refusing a
-  -- scan that was recorded before departure took the route lock.
-  IF lower(btrim(COALESCE(v_in->>'scan_type', ''))) = 'load' THEN
-    PERFORM pg_advisory_xact_lock(hashtextextended(
-      'record_scan_event_v1:load:' || v_org::text || ':' || v_idempotency, 0
-    ));
-  END IF;
-
-  BEGIN v_stop_id := NULLIF(v_in->>'route_stop_id', '')::uuid; EXCEPTION WHEN others THEN v_stop_id := NULL; END;
-
-  BEGIN v_run_id := NULLIF(v_in->>'route_run_id', '')::uuid; EXCEPTION WHEN others THEN v_run_id := NULL; END;
-
-  -- Dispatch and the assigned driver keep their existing load scan paths.
-  IF lower(btrim(v_in->>'scan_type')) = 'load'
-     AND (v_in->>'route_run_id' IS NOT NULL OR v_in->>'route_stop_id' IS NOT NULL)
-     AND NOT COALESCE(public.is_platform_user(), FALSE)
-     AND NOT public.user_has_resource_capability_v1('routes', 'write', 'tenant', v_org)
-     AND NOT EXISTS (
-       SELECT 1
-       FROM public.route_runs rr
-       WHERE rr.organization_id = v_org
-         AND rr.id = CASE
-           WHEN v_stop_id IS NULL THEN v_run_id
-           ELSE (
-             SELECT rs.route_run_id
-             FROM public.route_stops rs
-             WHERE rs.id = v_stop_id AND rs.organization_id = v_org
-               AND (v_run_id IS NULL OR rs.route_run_id = v_run_id)
-           )
-         END
-         AND public.route_run_actor_can_read_v1(rr.organization_id, rr.id, rr.driver_user_id)
-     ) THEN
-    SELECT rr.id, rr.branch_id INTO v_load_route_id, v_load_branch_id
-    FROM public.route_stops rs
-    JOIN public.route_runs rr ON rr.id = rs.route_run_id AND rr.organization_id = rs.organization_id
-    WHERE rs.id = v_stop_id AND rs.organization_id = v_org
-      AND (NULLIF(v_in->>'route_run_id', '') IS NULL OR rr.id = (v_in->>'route_run_id')::uuid)
-      AND (NULLIF(v_in->>'branch_id', '') IS NULL OR rr.branch_id = (v_in->>'branch_id')::uuid)
-    FOR SHARE OF rr, rs;
-
-    IF v_load_branch_id IS NULL
-       OR NOT public.user_has_permission_v1('tasks.complete', v_org)
-       OR NOT EXISTS (
-         SELECT 1 FROM public.warehouse_route_manifest_visible_v1(v_load_route_id, 'route_execution_manifest.load') route
-         WHERE route.branch_id = v_load_branch_id
-       ) THEN
-      RAISE EXCEPTION 'Route load scan requires an active warehouse assignment' USING ERRCODE = '42501';
-    END IF;
-
-    SELECT box.id INTO v_load_box_id
-    FROM public.route_stops rs
-    JOIN public.shipment_boxes box
-      ON box.shipment_id = rs.shipment_id AND box.client_id = rs.client_id AND box.organization_id = rs.organization_id
-    WHERE rs.id = v_stop_id AND rs.organization_id = v_org
-      AND upper(box.barcode) = upper(btrim(v_in->>'barcode'))
-    FOR SHARE OF box;
-
-    IF v_load_box_id IS NULL THEN
-      RAISE EXCEPTION 'Barcode does not match a parcel at this stop' USING ERRCODE = '23514';
-    END IF;
-    v_in := jsonb_set(v_in, '{branch_id}', to_jsonb(v_load_branch_id));
-  END IF;
-
-  SELECT d.scan_event_id
-    INTO v_existing_scan_event_id
+  IF NOT FOUND THEN
+    SELECT d.scan_event_id INTO STRICT v_id
     FROM public.scan_event_dedupe d
-   WHERE d.organization_id = v_org
-     AND d.idempotency_key = v_idempotency
-   LIMIT 1;
+    WHERE d.organization_id = v_org AND d.idempotency_key = v_idempotency;
 
-  IF v_existing_scan_event_id IS NOT NULL THEN
-    IF v_load_route_id IS NOT NULL AND NOT EXISTS (
-      SELECT 1 FROM public.scan_events se
-      WHERE se.organization_id = v_org AND se.id = v_existing_scan_event_id
-        AND se.actor_user_id = v_user AND se.scan_type = 'load'
-        AND se.route_run_id = v_load_route_id AND se.route_stop_id = v_stop_id AND se.branch_id = v_load_branch_id
-        AND upper(se.barcode) = upper(btrim(v_in->>'barcode'))
-    ) THEN
+    SELECT se.actor_user_id, se.scan_type, se.route_run_id, se.route_stop_id, se.branch_id, se.barcode, se.metadata
+      INTO v_existing_scan
+    FROM public.scan_events se
+    WHERE se.organization_id = v_org AND se.id = v_id;
+
+    IF v_existing_scan.scan_type IS NULL THEN
+      RAISE EXCEPTION 'Scan retry does not match a recorded scan' USING ERRCODE = '42501';
+    END IF;
+    IF (v_scan_type = 'load' OR v_existing_scan.scan_type = 'load')
+       AND (
+         v_scan_type IS DISTINCT FROM 'load' OR v_existing_scan.scan_type IS DISTINCT FROM 'load'
+         OR v_existing_scan.actor_user_id IS DISTINCT FROM v_user
+         OR v_existing_scan.route_run_id IS DISTINCT FROM v_run_id
+         OR v_existing_scan.route_stop_id IS DISTINCT FROM v_stop_id
+         OR v_existing_scan.branch_id IS DISTINCT FROM COALESCE(v_branch_id, (
+           SELECT session.branch_id FROM public.ops_sessions session
+           WHERE session.id = v_ops_session_id AND session.organization_id = v_org
+         ))
+         OR upper(v_existing_scan.barcode) IS DISTINCT FROM upper(btrim(v_in->>'barcode'))
+       ) THEN
       RAISE EXCEPTION 'Route load scan retry does not match the recorded scan' USING ERRCODE = '42501';
     END IF;
-    IF lower(btrim(v_in->>'scan_type')) = 'stop_parcel' AND NOT EXISTS (
-      SELECT 1 FROM public.scan_events se
-      WHERE se.organization_id = v_org AND se.id = v_existing_scan_event_id
-        AND se.actor_user_id = v_user AND se.scan_type = 'stop_parcel'
-        AND se.route_stop_id = v_stop_id
-        AND se.barcode = btrim(v_in->>'barcode')
-        AND se.metadata->'scan_input_mode' IS NOT DISTINCT FROM v_in#>'{metadata,scan_input_mode}'
-        AND se.metadata->'scan_reason_code' IS NOT DISTINCT FROM v_in#>'{metadata,scan_reason_code}'
-        AND se.metadata->'scan_reason_note' IS NOT DISTINCT FROM v_in#>'{metadata,scan_reason_note}'
-    ) THEN
+    IF v_scan_type = 'stop_parcel'
+       AND (
+         v_existing_scan.scan_type IS DISTINCT FROM 'stop_parcel'
+         OR v_existing_scan.actor_user_id IS DISTINCT FROM v_user
+         OR v_existing_scan.route_stop_id IS DISTINCT FROM v_stop_id
+         OR v_existing_scan.barcode IS DISTINCT FROM btrim(v_in->>'barcode')
+         OR v_existing_scan.metadata->'scan_input_mode' IS DISTINCT FROM v_in#>'{metadata,scan_input_mode}'
+         OR v_existing_scan.metadata->'scan_reason_code' IS DISTINCT FROM v_in#>'{metadata,scan_reason_code}'
+         OR v_existing_scan.metadata->'scan_reason_note' IS DISTINCT FROM v_in#>'{metadata,scan_reason_note}'
+       ) THEN
       RAISE EXCEPTION 'Stop parcel scan retry does not match the recorded scan' USING ERRCODE = '42501';
     END IF;
-    RETURN QUERY SELECT v_existing_scan_event_id, FALSE;
+    RETURN QUERY SELECT v_id, FALSE;
     RETURN;
   END IF;
 
-  v_scan_type := lower(NULLIF(btrim(COALESCE(v_in->>'scan_type', '')), ''));
   v_barcode := NULLIF(btrim(COALESCE(v_in->>'barcode', '')), '');
 
   IF v_scan_type IS NULL THEN
@@ -242,8 +265,6 @@ BEGIN
   END IF;
 
   BEGIN v_device_id := NULLIF(v_in->>'device_id', '')::uuid; EXCEPTION WHEN others THEN v_device_id := NULL; END;
-  BEGIN v_ops_session_id := NULLIF(v_in->>'ops_session_id', '')::uuid; EXCEPTION WHEN others THEN v_ops_session_id := NULL; END;
-  BEGIN v_branch_id := NULLIF(v_in->>'branch_id', '')::uuid; EXCEPTION WHEN others THEN v_branch_id := NULL; END;
   BEGIN v_client_id := NULLIF(v_in->>'client_id', '')::uuid; EXCEPTION WHEN others THEN v_client_id := NULL; END;
   BEGIN v_shipment_id := NULLIF(v_in->>'shipment_id', '')::uuid; EXCEPTION WHEN others THEN v_shipment_id := NULL; END;
   BEGIN v_artifact_id := NULLIF(v_in->>'artifact_id', '')::uuid; EXCEPTION WHEN others THEN v_artifact_id := NULL; END;
@@ -284,7 +305,8 @@ BEGIN
       SELECT rs.organization_id, rs.client_id, rs.shipment_id, rs.route_run_id
         INTO v_stop_org, v_stop_client, v_stop_ship, v_stop_run
         FROM public.route_stops rs
-       WHERE rs.id = v_stop_id;
+       WHERE rs.id = v_stop_id
+         AND (v_scan_type <> 'load' OR rs.organization_id = v_org);
 
       IF v_stop_org IS NULL THEN
         RAISE EXCEPTION 'record_scan_event_v1 route_stop_id % not found', v_stop_id USING ERRCODE = '23503';
@@ -313,7 +335,7 @@ BEGIN
     END;
   END IF;
 
-  IF v_stop_id IS NULL AND v_run_id IS NOT NULL THEN
+  IF v_scan_type <> 'load' AND v_stop_id IS NULL AND v_run_id IS NOT NULL THEN
     DECLARE
       v_run_org UUID;
       v_run_branch UUID;
@@ -339,20 +361,33 @@ BEGIN
     END;
   END IF;
 
-  -- Runs after the caller's role and organization checks, so it reveals no other tenant's route state.
-  -- FOR SHARE waits for an in-flight departure and then re-reads the committed status.
+  -- Fresh loads hold the planned state until their event commits. An already
+  -- recorded receipt has returned above even if the route has since departed.
   IF v_scan_type = 'load' AND v_run_id IS NOT NULL THEN
     PERFORM 1
-      FROM public.route_runs rr
-     WHERE rr.id = v_run_id
-       AND rr.organization_id = v_org
-       AND rr.status = 'planned'
-       FOR SHARE OF rr;
+    FROM public.route_runs rr
+    WHERE rr.id = v_run_id AND rr.organization_id = v_org AND rr.status = 'planned'
+    FOR SHARE OF rr;
     IF NOT FOUND THEN
       RAISE EXCEPTION 'route_load_not_planned'
         USING ERRCODE = '23514',
           DETAIL = 'route_load_not_planned',
           HINT = 'Load scans are accepted only while the route is planned. After departure, mark the parcel missing or report a discrepancy with a reason.';
+    END IF;
+
+    IF v_scope.warehouse_load THEN
+      SELECT box.id INTO v_load_box_id
+      FROM public.route_stops rs
+      JOIN public.shipment_boxes box
+        ON box.shipment_id = rs.shipment_id AND box.client_id = rs.client_id AND box.organization_id = rs.organization_id
+      WHERE rs.id = v_stop_id AND rs.organization_id = v_org AND rs.route_run_id = v_run_id
+        AND upper(box.barcode) = upper(v_barcode)
+      FOR SHARE OF rs, box;
+
+      IF v_load_box_id IS NULL THEN
+        RAISE EXCEPTION 'Barcode does not match a parcel at this stop' USING ERRCODE = '23514';
+      END IF;
+      v_in := jsonb_set(v_in, '{branch_id}', to_jsonb(v_branch_id));
     END IF;
   END IF;
 
@@ -699,41 +734,6 @@ BEGIN
     v_decision_outcome := 'correction_approved';
   END IF;
 
-  -- Idempotency short-circuit.
-  INSERT INTO public.scan_event_dedupe (organization_id, idempotency_key, scan_event_id, created_at)
-  VALUES (v_org, v_idempotency, v_id, now())
-  ON CONFLICT (organization_id, idempotency_key) DO NOTHING;
-
-  IF NOT FOUND THEN
-    SELECT d.scan_event_id INTO v_id
-    FROM public.scan_event_dedupe d
-    WHERE d.organization_id = v_org AND d.idempotency_key = v_idempotency
-    LIMIT 1;
-    IF v_load_route_id IS NOT NULL AND NOT EXISTS (
-      SELECT 1 FROM public.scan_events se
-      WHERE se.organization_id = v_org AND se.id = v_id
-        AND se.actor_user_id = v_user AND se.scan_type = 'load'
-        AND se.route_run_id = v_load_route_id AND se.route_stop_id = v_stop_id AND se.branch_id = v_load_branch_id
-        AND upper(se.barcode) = upper(btrim(v_in->>'barcode'))
-    ) THEN
-      RAISE EXCEPTION 'Route load scan retry does not match the recorded scan' USING ERRCODE = '42501';
-    END IF;
-    IF lower(btrim(v_in->>'scan_type')) = 'stop_parcel' AND NOT EXISTS (
-      SELECT 1 FROM public.scan_events se
-      WHERE se.organization_id = v_org AND se.id = v_id
-        AND se.actor_user_id = v_user AND se.scan_type = 'stop_parcel'
-        AND se.route_stop_id = v_stop_id
-        AND se.barcode = btrim(v_in->>'barcode')
-        AND se.metadata->'scan_input_mode' IS NOT DISTINCT FROM v_in#>'{metadata,scan_input_mode}'
-        AND se.metadata->'scan_reason_code' IS NOT DISTINCT FROM v_in#>'{metadata,scan_reason_code}'
-        AND se.metadata->'scan_reason_note' IS NOT DISTINCT FROM v_in#>'{metadata,scan_reason_note}'
-    ) THEN
-      RAISE EXCEPTION 'Stop parcel scan retry does not match the recorded scan' USING ERRCODE = '42501';
-    END IF;
-    RETURN QUERY SELECT v_id, FALSE;
-    RETURN;
-  END IF;
-
   IF v_scan_type IN ('warehouse_checkpoint', 'correction') THEN
     v_decision_id := public.log_decision(
       p_organization_id := v_org,
@@ -802,5 +802,124 @@ END;
 $function$;
 REVOKE ALL ON FUNCTION public.record_scan_event_v1(JSONB) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.record_scan_event_v1(JSONB) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.record_scan_events_batch_v1(
+  p_input JSONB
+)
+RETURNS TABLE (
+  item_index INT,
+  scan_event_id UUID,
+  created BOOLEAN
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO public, extensions, pg_temp
+AS $function$
+DECLARE
+  v_user UUID := auth.uid();
+  v_org UUID := public.current_user_org_id();
+  v_in JSONB := COALESCE(p_input, '{}'::jsonb);
+  v_manifest_barcode TEXT := NULLIF(btrim(COALESCE(v_in->>'bulk_manifest_barcode', v_in->>'manifest_barcode', '')), '');
+  v_scans JSONB := '[]'::jsonb;
+  v_item JSONB;
+  v_idx INT;
+  v_lock_key BIGINT;
+  v_item_input JSONB := '{}'::jsonb;
+  v_item_meta JSONB := '{}'::jsonb;
+  v_result RECORD;
+  v_policy_ctx JSONB := '{}'::jsonb;
+  v_scan_policy RECORD;
+  v_bulk_policy JSONB := '{}'::jsonb;
+  v_max_items INT := NULL;
+BEGIN
+  IF v_user IS NULL THEN
+    RAISE EXCEPTION 'record_scan_events_batch_v1 requires an authenticated user';
+  END IF;
+  IF v_org IS NULL THEN
+    RAISE EXCEPTION 'record_scan_events_batch_v1 could not resolve organization_id';
+  END IF;
+
+  IF jsonb_typeof(v_in) = 'array' THEN
+    v_scans := v_in;
+  ELSIF jsonb_typeof(v_in) = 'object' THEN
+    v_scans := COALESCE(v_in->'scans', '[]'::jsonb);
+  ELSE
+    RAISE EXCEPTION 'record_scan_events_batch_v1 expects JSON object or array input' USING ERRCODE = '23514';
+  END IF;
+
+  IF jsonb_typeof(v_scans) IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'record_scan_events_batch_v1 expects scans array' USING ERRCODE = '23514';
+  END IF;
+
+  v_policy_ctx := jsonb_strip_nulls(jsonb_build_object(
+    'organization_id', v_org,
+    'user_id', v_user,
+    'event_type', 'scan_event'
+  ));
+
+  SELECT * INTO v_scan_policy FROM public.resolve_scan_policy(v_policy_ctx) LIMIT 1;
+  IF FOUND AND v_scan_policy.value IS NOT NULL THEN
+    v_bulk_policy := COALESCE(v_scan_policy.value->'bulk', '{}'::jsonb);
+    IF COALESCE((v_bulk_policy->>'enabled')::boolean, TRUE) IS DISTINCT FROM TRUE THEN
+      RAISE EXCEPTION 'record_scan_events_batch_v1 blocked by scan_policy.bulk.enabled=false' USING ERRCODE = '42501';
+    END IF;
+
+    BEGIN v_max_items := NULLIF(v_bulk_policy->>'max_items', '')::int; EXCEPTION WHEN others THEN v_max_items := NULL; END;
+    IF v_max_items IS NOT NULL AND jsonb_array_length(v_scans) > v_max_items THEN
+      RAISE EXCEPTION 'record_scan_events_batch_v1 exceeds scan_policy.bulk.max_items' USING ERRCODE = '23514';
+    END IF;
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_scans) AS item(value) WHERE jsonb_typeof(item.value) <> 'object') THEN
+    RAISE EXCEPTION 'record_scan_events_batch_v1 expects each scan item to be an object' USING ERRCODE = '23514';
+  END IF;
+
+  -- Authorize every input before taking locks. Sort the actual lock IDs so even
+  -- hash collisions preserve a single order. Process scans in input order for
+  -- checkpoint transitions and to retain the response's item_index contract.
+  FOR v_lock_key IN
+    SELECT DISTINCT scope.lock_key
+    FROM jsonb_array_elements(v_scans) AS item(value)
+    CROSS JOIN LATERAL public.scan_event_write_scope_v1(item.value) scope
+    ORDER BY scope.lock_key
+  LOOP
+    PERFORM pg_catalog.pg_advisory_xact_lock(v_lock_key);
+  END LOOP;
+
+  FOR v_item, v_idx IN
+    SELECT value, ordinality::int
+    FROM jsonb_array_elements(v_scans) WITH ORDINALITY AS item(value, ordinality)
+    ORDER BY ordinality
+  LOOP
+    v_item_meta := COALESCE(v_item->'metadata', '{}'::jsonb);
+    IF jsonb_typeof(v_item_meta) IS DISTINCT FROM 'object' THEN
+      v_item_meta := '{}'::jsonb;
+    END IF;
+    IF v_manifest_barcode IS NOT NULL THEN
+      v_item_meta := public.jsonb_deep_merge(
+        v_item_meta,
+        jsonb_build_object('bulk_manifest_barcode', v_manifest_barcode)
+      );
+    END IF;
+
+    v_item_input := public.jsonb_deep_merge(
+      v_item,
+      jsonb_build_object('metadata', v_item_meta)
+    );
+
+    SELECT * INTO v_result
+    FROM public.record_scan_event_v1(v_item_input)
+    LIMIT 1;
+
+    item_index := v_idx;
+    scan_event_id := v_result.scan_event_id;
+    created := v_result.created;
+    RETURN NEXT;
+  END LOOP;
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.record_scan_events_batch_v1(JSONB) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.record_scan_events_batch_v1(JSONB) TO authenticated, service_role;
 
 COMMIT;

@@ -940,7 +940,10 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
                             try {
                               await onRecordLoadScan(activeStop);
                             } catch (err) {
-                              pushToast(t(routeLoadScanFailureKey(err, 'dispatch.toast.loadScanFailed')), 'danger');
+                              pushToast(
+                                t(routeLoadScanFailureKey(err, 'dispatch.toast.loadScanFailed')),
+                                'danger',
+                              );
                             }
                           }}
                         />

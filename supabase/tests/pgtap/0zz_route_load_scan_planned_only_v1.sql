@@ -2,7 +2,7 @@
 BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(24);
+SELECT plan(50);
 
 CREATE FUNCTION pg_temp.p2186_act(p_user UUID)
 RETURNS VOID LANGUAGE plpgsql AS $act$
@@ -22,9 +22,11 @@ DECLARE
   v_branch UUID := gen_random_uuid(); v_client UUID := gen_random_uuid();
   v_driver UUID := gen_random_uuid(); v_loader UUID := gen_random_uuid(); v_dispatch UUID := gen_random_uuid();
   v_outside_driver UUID := gen_random_uuid(); v_outside_dispatch UUID := gen_random_uuid();
+  v_platform UUID := gen_random_uuid(); v_unassigned UUID := gen_random_uuid();
   v_warehouse_role UUID; v_route UUID; v_shipments UUID[]; v_boxes UUID[]; v_stops UUID[]; v_barcodes TEXT[];
   v_device JSONB := '{}'::jsonb; v_actor RECORD; v_status TEXT; v_scan RECORD; v_loader_scan UUID; v_driver_scan UUID;
-  v_scan_input JSONB; v_result JSONB;
+  v_scan_input JSONB; v_result JSONB; v_receipt JSONB;
+  v_dispatch_scan UUID; v_platform_scan UUID;
 BEGIN
   EXECUTE 'SET LOCAL ROLE postgres';
   PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
@@ -40,9 +42,12 @@ BEGIN
     (v_driver, v_org, 'Driver', 'driver'),
     (v_loader, v_org, 'Warehouse loader', 'account_manager'),
     (v_dispatch, v_org, 'Dispatcher', 'ops_admin'),
+    (v_unassigned, v_org, 'Unassigned account', 'account_manager'),
     (v_outside_driver, v_other_org, 'Outside driver', 'driver'),
     (v_outside_dispatch, v_other_org, 'Outside dispatcher', 'ops_admin')
   ) AS actor(id, org_id, label, user_type);
+  INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
+  VALUES (v_platform, v_other_org, 'p2186-' || v_platform || '@example.com', 'Platform operator', 'super_admin', 'active', 'platform');
 
   INSERT INTO public.shipments (organization_id, client_id, tracking_number, service_type, status)
   SELECT v_org, v_client, 'P2186' || upper(left(v_org::text, 8)) || n, 'delivery', 'pending' FROM generate_series(1, 4) n;
@@ -79,7 +84,7 @@ BEGIN
   FOR v_actor IN
     SELECT actor.user_id, actor.org_id
     FROM (VALUES (v_loader, v_org), (v_driver, v_org), (v_dispatch, v_org),
-                 (v_outside_driver, v_other_org), (v_outside_dispatch, v_other_org)) AS actor(user_id, org_id)
+                 (v_platform, v_org), (v_outside_driver, v_other_org), (v_outside_dispatch, v_other_org)) AS actor(user_id, org_id)
   LOOP
     INSERT INTO public.user_devices (organization_id, user_id, device_platform, device_identifier_sha256)
     VALUES (v_actor.org_id, v_actor.user_id, 'scanner', encode(digest('p2186:' || v_actor.user_id::text, 'sha256'), 'hex'))
@@ -105,26 +110,42 @@ BEGIN
   v_driver_scan := v_scan.scan_event_id;
   RETURN NEXT ok(v_scan.created, 'assigned driver can load a parcel on a planned route');
 
-  -- A concurrent same-key retry needs a second session; this proves the precondition it relies on:
-  -- the first attempt holds its (organization, idempotency key) lock until commit, so the retry waits
-  -- and then reads the committed receipt before it reaches the planned-route guard.
+  -- The key remains locked through the transaction. The multi-session suite
+  -- exercises the waiting retry and verifies the batch order.
   EXECUTE 'SET LOCAL ROLE postgres';
   RETURN NEXT ok(EXISTS (
     SELECT 1
     FROM pg_catalog.pg_locks held
     CROSS JOIN LATERAL (
-      SELECT hashtextextended('record_scan_event_v1:load:' || v_org::text || ':p2186-planned-driver', 0) AS h
+      SELECT hashtextextended('record_scan_event_v1:' || v_org::text || ':p2186-planned-driver', 0) AS h
     ) lock_key
     WHERE held.pid = pg_backend_pid() AND held.locktype = 'advisory'
       AND held.mode = 'ExclusiveLock' AND held.granted AND held.objsubid = 1
       AND held.classid = ((lock_key.h >> 32) & 4294967295)::oid
       AND held.objid = (lock_key.h & 4294967295)::oid
-  ), 'a load scan holds its same-key lock until commit, so a concurrent retry waits for the first receipt');
+  ), 'a load scan holds its same-key lock until commit');
+
   PERFORM pg_temp.p2186_act(v_dispatch);
-  RETURN NEXT ok((SELECT created FROM public.record_scan_event_v1(jsonb_build_object(
+  SELECT * INTO v_scan FROM public.record_scan_event_v1(jsonb_build_object(
     'organization_id', v_org, 'route_run_id', v_route, 'route_stop_id', v_stops[3], 'scan_type', 'load',
-    'barcode', v_barcodes[3], 'device_id', v_device->>v_dispatch::text, 'idempotency_key', 'p2186-planned-dispatch'))),
-    'dispatcher can load a parcel on a planned route');
+    'barcode', v_barcodes[3], 'device_id', v_device->>v_dispatch::text, 'idempotency_key', 'p2186-planned-dispatch'));
+  v_dispatch_scan := v_scan.scan_event_id;
+  RETURN NEXT ok(v_scan.created, 'dispatcher can load a parcel on a planned route');
+  v_scan_input := jsonb_build_object(
+    'organization_id', v_org, 'route_stop_id', v_stops[3], 'scan_type', 'load',
+    'barcode', v_barcodes[3], 'idempotency_key', 'p2186-planned-dispatch');
+  RETURN NEXT is((
+    SELECT array_agg(scan_event_id ORDER BY item_index)
+    FROM api.record_scan_events_batch_v1(jsonb_build_array(v_scan_input, v_scan_input))
+    WHERE NOT created
+  ), ARRAY[v_dispatch_scan, v_dispatch_scan], 'the batch API returns receipt results in input order');
+
+  PERFORM pg_temp.p2186_act(v_platform);
+  SELECT * INTO v_scan FROM public.record_scan_event_v1(jsonb_build_object(
+    'organization_id', v_org, 'route_run_id', v_route, 'route_stop_id', v_stops[3], 'scan_type', 'load',
+    'barcode', v_barcodes[3], 'device_id', v_device->>v_platform::text, 'idempotency_key', 'p2186-planned-platform'));
+  v_platform_scan := v_scan.scan_event_id;
+  RETURN NEXT ok(v_scan.created, 'platform operator can load in the explicitly selected organization');
 
   -- Departure moves the route out of planned.
   EXECUTE 'SET LOCAL ROLE postgres';
@@ -140,6 +161,69 @@ BEGIN
     'organization_id', v_org, 'route_run_id', v_route, 'route_stop_id', v_stops[2], 'scan_type', 'load',
     'barcode', v_barcodes[2], 'device_id', v_device->>v_driver::text, 'idempotency_key', 'p2186-planned-driver'))
     WHERE NOT created), v_driver_scan, 'a driver same-key retry after departure returns the recorded receipt, not a refusal');
+
+  -- All authorized role paths match the actor, kind, route, stop and parcel.
+  FOR v_actor IN
+    SELECT * FROM (VALUES
+      (v_loader, 'loader', 1, v_loader_scan, 'driver', 2),
+      (v_driver, 'driver', 2, v_driver_scan, 'dispatch', 3),
+      (v_dispatch, 'dispatch', 3, v_dispatch_scan, 'platform', 3),
+      (v_platform, 'platform', 3, v_platform_scan, 'loader', 1)
+    ) AS actor(user_id, label, stop_index, receipt_id, other_label, other_stop_index)
+  LOOP
+    PERFORM pg_temp.p2186_act(v_actor.user_id);
+    v_receipt := jsonb_build_object(
+      'organization_id', v_org, 'route_stop_id', v_stops[v_actor.stop_index], 'scan_type', 'load',
+      'barcode', ' ' || lower(v_barcodes[v_actor.stop_index]) || ' ',
+      'idempotency_key', 'p2186-planned-' || v_actor.label);
+    RETURN NEXT is((SELECT scan_event_id FROM public.record_scan_event_v1(v_receipt) WHERE NOT created),
+      v_actor.receipt_id, format('%s can replay an owned receipt using the stop and normalized barcode', v_actor.label));
+
+    v_scan_input := v_receipt || jsonb_build_object('idempotency_key', 'p2186-planned-' || v_actor.other_label,
+      'route_stop_id', v_stops[v_actor.other_stop_index], 'barcode', v_barcodes[v_actor.other_stop_index]);
+    RETURN NEXT throws_ok(format('SELECT * FROM public.record_scan_event_v1(%L::jsonb)', v_scan_input),
+      '42501', 'Route load scan retry does not match the recorded scan', format('%s cannot replay a different actor''s receipt', v_actor.label));
+
+    v_scan_input := v_receipt || jsonb_build_object('route_stop_id', v_stops[4], 'barcode', v_barcodes[4]);
+    RETURN NEXT throws_ok(format('SELECT * FROM public.record_scan_event_v1(%L::jsonb)', v_scan_input),
+      '42501', 'Route load scan retry does not match the recorded scan', format('%s cannot reuse a receipt for another parcel', v_actor.label));
+
+    RETURN NEXT throws_ok(format('SELECT * FROM public.record_scan_event_v1(%L::jsonb)', v_receipt || '{"scan_type":"delivery"}'::jsonb),
+      '42501', 'Route load scan retry does not match the recorded scan', format('%s cannot replay a load receipt as another scan type', v_actor.label));
+  END LOOP;
+
+  PERFORM pg_temp.p2186_act(v_dispatch);
+  v_scan_input := jsonb_build_object('organization_id', v_org, 'scan_type', 'pickup', 'barcode', 'P2186-PICKUP',
+    'device_id', v_device->>v_dispatch::text, 'idempotency_key', 'p2186-nonload');
+  RETURN NEXT ok((SELECT created FROM public.record_scan_event_v1(v_scan_input)), 'dispatcher can still record a non-load scan');
+  RETURN NEXT throws_ok(format('SELECT * FROM public.record_scan_event_v1(%L::jsonb)', jsonb_build_object(
+    'organization_id', v_org, 'route_run_id', v_route, 'scan_type', 'load',
+    'barcode', v_barcodes[3], 'idempotency_key', 'p2186-planned-dispatch')),
+    '42501', 'Route load scan retry does not match the recorded scan', 'a route-only command cannot claim a stop-scoped load receipt');
+  RETURN NEXT throws_ok(format('SELECT * FROM public.record_scan_event_v1(%L::jsonb)', v_scan_input || '{"scan_type":"load"}'::jsonb),
+    '42501', 'Route load scan retry does not match the recorded scan', 'a non-load receipt cannot satisfy a load retry');
+
+  PERFORM pg_temp.p2186_act(v_unassigned);
+  v_scan_input := jsonb_build_object('organization_id', v_org, 'route_stop_id', v_stops[1], 'scan_type', 'load',
+    'barcode', v_barcodes[1], 'idempotency_key', 'p2186-planned-loader');
+  RETURN NEXT throws_ok(format('SELECT * FROM public.record_scan_event_v1(%L::jsonb)', v_scan_input),
+    '42501', 'Route load scan requires an active warehouse assignment', 'an unassigned tenant actor cannot reach the receipt lookup');
+  RETURN NEXT throws_ok(format('SELECT * FROM public.record_scan_events_batch_v1(%L::jsonb)', jsonb_build_array(v_scan_input)),
+    '42501', 'Route load scan requires an active warehouse assignment', 'batch preflight denies the same unassigned actor');
+
+  PERFORM pg_temp.p2186_act(v_outside_dispatch);
+  RETURN NEXT throws_ok(format('SELECT * FROM public.record_scan_event_v1(%L::jsonb)',
+    v_scan_input || jsonb_build_object('organization_id', gen_random_uuid())),
+    '42501', 'record_scan_event_v1 organization_id is outside caller tenant',
+    'a tenant actor receives the same refusal for an unknown external organization');
+
+  EXECUTE 'SET LOCAL ROLE postgres';
+  RETURN NEXT ok(NOT has_function_privilege('anon', 'public.record_scan_event_v1(jsonb)', 'execute')
+    AND NOT has_function_privilege('anon', 'public.record_scan_events_batch_v1(jsonb)', 'execute'),
+    'anonymous callers cannot invoke either writer');
+  RETURN NEXT ok(NOT has_function_privilege('authenticated', to_regprocedure('public.scan_event_write_scope_v1(jsonb)'), 'execute')
+    AND NOT has_function_privilege('service_role', to_regprocedure('public.scan_event_write_scope_v1(jsonb)'), 'execute'),
+    'the scope helper is private to the writers');
 
   FOREACH v_status IN ARRAY ARRAY['in_progress', 'completed', 'canceled'] LOOP
     EXECUTE 'SET LOCAL ROLE postgres';
