@@ -268,8 +268,9 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 - Once a UI change reaches DEV, check it there through the [signed-in DEV sweep](DELIVERY.md#signed-in-dev-sweep) before calling it done. A CI pass with a failing DEV check is a Bug in the test.
 - When a check named in this file has no CI job yet, add the job to the workflow in the PR that relies on it.
 - The [full CI suite](DELIVERY.md#checks) runs Ui Jest shard 2 for the signed-in Next.js Console and Portal specs from `tests/e2e`.
+- Hosted lint checks Console V2 component and hook timers through the app's [timer ESLint config](apps/console-v2/eslint.component-timeouts.config.js).
 - These checks named in this file have no CI job yet:
-  - The application ESLint configs in section 8 (Lint). [#431](https://github.com/MasarX/masarx-platform/issues/431)
+  - The full application ESLint configs in section 8 (Lint). [#431](https://github.com/MasarX/masarx-platform/issues/431)
   - Accessibility of uncovered Next.js Console and Portal screens: rendered contrast, tab order and 24 by 24 pixel targets (`console-a11y` already runs in CI and nightly for covered Console V2 routes, and Landing E2E covers landing and public tracking). [#301](https://github.com/MasarX/masarx-platform/issues/301), [#270](https://github.com/MasarX/masarx-platform/issues/270)
   - Daily signed-in captures, coverage of other screens, and captures against a preview using the synthetic sweep accounts. [#432](https://github.com/MasarX/masarx-platform/issues/432)
   - CI comparison of visual baselines. [#683](https://github.com/MasarX/masarx-platform/issues/683)
