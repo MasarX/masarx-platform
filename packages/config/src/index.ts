@@ -599,6 +599,7 @@ export * from "./messages";
 export * from "./relative-time";
 export { formatList, joinFields, type ListSeparators } from "./list-format";
 export { findCapabilityLabel, formatCapabilityLabel, type CapabilityTranslate } from "./capability-labels";
+export { formatRoleName, resolveRoleTemplateLabel, roleDisplayName, type RoleNameSource } from "./role-name";
 
 export {
   OPEN_MAP_PUBLIC_ASSETS,
