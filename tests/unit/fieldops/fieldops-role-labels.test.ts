@@ -16,6 +16,7 @@ import {
 } from "../../../apps/fieldops/src/i18n";
 import { extractFieldOpsActiveRoleSnapshot } from "../../../apps/fieldops/src/mobile-shell-surface-helpers";
 import {
+  resolveMobileRoleCode,
   resolveMobileRoleLabel,
   resolveMobileShellHeaderLines,
   resolveMobileShellHeaderTitle,
@@ -165,26 +166,49 @@ describe("work role labels (#1288)", () => {
 });
 
 describe("eligible role labels from ui_get_fieldops_active_role_v1 (#1288)", () => {
+  // Seeded work roles carry English rbac_roles.name values; custom roles carry the tenant's own name.
   const snapshot = extractFieldOpsActiveRoleSnapshot({
     selected_role_id: "role-2",
     eligible_roles: [
-      { role_id: "role-1", role_key: "driver", label: "Lead Driver", branch_ids: [] },
-      { role_id: "role-2", role_key: "loader", label: "   ", branch_ids: [] },
-      { role_id: "role-3", role_key: "warehouse_operator", branch_ids: [] },
+      { role_id: "role-1", role_key: "driver", label: "Driver", branch_ids: [] },
+      { role_id: "role-2", role_key: "loader", label: "Loader", branch_ids: [] },
+      { role_id: "role-3", role_key: "supervisor", label: "   ", branch_ids: [] },
+      { role_id: "role-4", role_key: "warehouse_lead", label: " Warehouse Lead ", branch_ids: [] },
+      { role_id: "role-5", role_key: "night_lead", label: "قائد الوردية", branch_ids: [] },
+      { role_id: "role-6", role_key: "warehouse_operator", branch_ids: [] },
     ],
   });
 
   test("a blank or missing server label is kept as null, never replaced by the role key", () => {
-    expect(snapshot.eligibleRoles.map((role) => role.label)).toEqual(["Lead Driver", null, null]);
-    expect(snapshot.selectedRole?.label).toBeNull();
+    expect(snapshot.eligibleRoles.map((role) => role.label)).toEqual([
+      "Driver",
+      "Loader",
+      null,
+      "Warehouse Lead",
+      "قائد الوردية",
+      null,
+    ]);
+    expect(snapshot.selectedRole?.roleKey).toBe("loader");
   });
 
   test.each([
-    ["en", ["Lead Driver", "Loader", FALLBACK.en]],
-    ["ar", ["Lead Driver", "محمّل", FALLBACK.ar]],
-  ] as const)("in %s, a role with no label reads as its work-role label or the fallback", (locale, expected) => {
-    expect(snapshot.eligibleRoles.map((role) => resolveFieldOpsActiveRoleLabel(role, locale))).toEqual(expected);
-    expect(resolveFieldOpsActiveRoleLabel(snapshot.selectedRole!, locale)).toBe(expected[1]);
+    ["en", ["Driver", "Loader", "Supervisor", "Warehouse Lead", "قائد الوردية", FALLBACK.en]],
+    [
+      "ar",
+      ["سائق", "محمّل", "مشرف", "\u2068Warehouse Lead\u2069", "\u2068قائد الوردية\u2069", FALLBACK.ar],
+    ],
+  ] as const)(
+    "in %s, a work role reads in the display language, a custom role shows its own name, and neither reads the fallback",
+    (locale, expected) => {
+      expect(snapshot.eligibleRoles.map((role) => resolveFieldOpsActiveRoleLabel(role, locale))).toEqual(expected);
+      expect(resolveFieldOpsActiveRoleLabel(snapshot.selectedRole!, locale)).toBe(expected[1]);
+    },
+  );
+
+  test("the avatar initial is the role name's first letter, never a bidi isolate", () => {
+    const custom = snapshot.eligibleRoles[3]!;
+    expect(resolveMobileRoleCode(resolveFieldOpsActiveRoleLabel(custom, "ar"))).toBe("W");
+    expect(resolveMobileRoleCode(resolveFieldOpsActiveRoleLabel(snapshot.selectedRole!, "ar"))).toBe("م");
   });
 
   test("App.tsx shows eligible and active roles only through the resolver", () => {

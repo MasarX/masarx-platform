@@ -13,7 +13,8 @@ export function resolveMobileRoleLabel(roleValue: unknown, locale: MobileLocaleM
 
 export function resolveMobileRoleCode(roleLabel: unknown): string {
   if (typeof roleLabel !== "string") return "";
-  const trimmed = roleLabel.trim();
+  // A tenant's role name arrives bidi-isolated in Arabic (#1288); the initial is its first letter, not the isolate.
+  const trimmed = roleLabel.replace(/[\u2066-\u2069]/g, "").trim();
   if (!trimmed) return "";
   return trimmed.charAt(0).toUpperCase();
 }
