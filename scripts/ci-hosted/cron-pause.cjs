@@ -47,10 +47,10 @@ async function readCronLaunch(db) {
   return { setting: boolSetting(row.setting), auto: boolSetting(row.auto) };
 }
 
-async function reload(db, statement) {
-  await db.query(statement);
+async function reloadAndWait(db, expected, wait) {
   const { rows: [row] } = await db.query('SELECT pg_reload_conf() AS reloaded');
   if (row?.reloaded !== true) throw new Error('pg_cron launch control reload refused');
+  await waitForCronLaunch(db, expected, wait);
 }
 
 // The launch pause stops new launches only; wait for jobs that were already running to finish.
@@ -63,16 +63,18 @@ async function waitForCronJobsIdle(db, wait = delay, attempts = JOB_IDLE_ATTEMPT
 }
 
 async function pauseCronLaunches(db, wait = delay) {
-  await reload(db, PAUSE_CRON_LAUNCHES);
-  await waitForCronPause(db, wait);
-  await waitForCronJobsIdle(db, wait);
+  await db.query(PAUSE_CRON_LAUNCHES);
+  await reloadAndWait(db, 'off', wait);
 }
 
 // `prior` is the postgresql.auto.conf entry recorded before the pause: none (null) or an explicit 'on'.
-async function resumeCronLaunches(db, prior, wait = delay) {
+async function resumeCronLaunches(db, prior, currentAuto, wait = delay) {
   if (prior !== null && prior !== 'on') throw new Error('Recorded pg_cron launch control refused');
-  await reload(db, prior === null ? RESET_CRON_LAUNCHES : SET_CRON_LAUNCHES_ON);
-  await waitForCronLaunch(db, 'on', wait);
+  if (currentAuto !== prior) {
+    await db.query(prior === null ? RESET_CRON_LAUNCHES : SET_CRON_LAUNCHES_ON);
+  }
+  // Recovery can arrive after the file was restored but before that setting took effect.
+  await reloadAndWait(db, 'on', wait);
 }
 
 module.exports = {

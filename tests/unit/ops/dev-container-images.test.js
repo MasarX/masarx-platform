@@ -1,5 +1,5 @@
 const { spawnSync } = require('node:child_process');
-const { createHash, createHmac, randomBytes, webcrypto } = require('node:crypto');
+const { createHash, createHmac, randomBytes, randomUUID, webcrypto } = require('node:crypto');
 const { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
@@ -720,40 +720,68 @@ test('migration children report a bounded, redacted output tail on failure', asy
 
 // Models the launch control (effective setting and postgresql.auto.conf entry), the marker table and pg_cron backends.
 const markerSql = image('cron-pause.sql');
+const slotId = randomUUID();
+const identity = { cluster: 'fixture-cluster' };
 function cronDb({ setting = 'on', auto = null, file = auto, table = false, running = [] } = {}) {
   const state = { setting, auto: file, table, marker: null, running: [...running], statements: [], down: false, fail: null,
-    pauses: 0, onDrain: null };
+    guarded: table, locked: false, reloadApplies: true, onDrain: null, onOwnershipRead: null,
+    slot: { slot_id: slotId, system_identifier: identity.cluster }, proofSafe: true };
   const ok = { rows: [] };
-  const own = params => state.marker?.paused_by === params[0] && state.marker?.paused_at === params[1];
-  const db = { state, query: async (sql, params = []) => {
+  let pendingTakeover;
+  const db = { state, operatorPause: () => {
+    const takeOver = () => {
+      state.marker = null;
+      state.auto = state.setting = 'off';
+    };
+    if (state.locked && state.guarded) pendingTakeover = takeOver;
+    else takeOver();
+  }, query: async (sql, params = []) => {
     state.statements.push(sql);
     if (state.down) throw new Error('Connection terminated unexpectedly');
     if (state.fail?.(sql)) throw Object.assign(new Error('could not write postgresql.auto.conf'), { code: '58030' });
     if (sql === "ALTER SYSTEM SET cron.launch_active_jobs = 'off'") { state.auto = 'off'; return ok; }
     if (sql === "ALTER SYSTEM SET cron.launch_active_jobs = 'on'") { state.auto = 'on'; return ok; }
     if (sql === 'ALTER SYSTEM RESET cron.launch_active_jobs') { state.auto = null; return ok; }
-    if (sql.includes('pg_reload_conf')) { state.setting = state.auto ?? 'on'; return { rows: [{ reloaded: true }] }; }
+    if (sql.includes('pg_reload_conf')) {
+      if (state.reloadApplies) state.setting = state.auto ?? 'on';
+      return { rows: [{ reloaded: true }] };
+    }
     if (sql.includes('pg_file_settings')) return { rows: [{ setting: state.setting, context: 'sighup', auto: state.auto }] };
     if (sql.includes('pg_settings')) return { rows: [{ setting: state.setting, context: 'sighup' }] };
     if (sql.includes('pg_stat_activity')) {
       state.onDrain?.();
       return { rows: [{ running: state.running.shift() ?? 0 }] };
     }
+    if (sql === 'SELECT slot_id, system_identifier FROM masarx_dev_slot.identity') return { rows: [state.slot] };
+    if (sql.includes('FROM pg_authid')) return { rows: [{ safe: state.proofSafe }] };
+    if (sql.includes('FROM pg_trigger')) return { rows: [{ ready: state.guarded }] };
     if (sql.includes('to_regclass')) return { rows: [{ exists: state.table }] };
-    if (sql === markerSql) { state.table = true; return ok; }
+    if (sql.includes('pg_advisory_lock(')) { state.locked = true; return ok; }
+    if (sql.includes('pg_advisory_unlock(')) {
+      state.locked = false;
+      pendingTakeover?.();
+      pendingTakeover = undefined;
+      return ok;
+    }
+    if (sql === markerSql) { state.table = state.guarded = true; return ok; }
     if (sql.startsWith('INSERT INTO masarx_dev_slot.cron_pause')) {
       if (!state.table) throw new Error('relation "masarx_dev_slot.cron_pause" does not exist');
       if (state.marker) throw new Error('duplicate key value violates unique constraint');
-      state.marker = { paused_by: params[0], prior_auto_setting: params[1], paused_at: `2026-12-08 12:00:0${++state.pauses}+00` };
-      return { rows: [{ paused_by: state.marker.paused_by, paused_at: state.marker.paused_at }] };
+      const [pause_id, slot_id, paused_by, prior_auto_setting] = params;
+      state.marker = { pause_id, slot_id, paused_by, prior_auto_setting, restoring: false };
+      return ok;
     }
-    if (sql.startsWith('SELECT paused_by, paused_at::text AS paused_at FROM masarx_dev_slot.cron_pause')) {
-      return { rows: state.marker ? [state.marker] : [] };
+    if (sql.startsWith('SELECT pause_id, slot_id, prior_auto_setting, restoring FROM masarx_dev_slot.cron_pause')) {
+      const current = state.marker && (params.length === 0 || state.marker.pause_id === params[0]) ? { ...state.marker } : null;
+      state.onOwnershipRead?.();
+      return { rows: current ? [current] : [] };
     }
-    const scoped = ' FROM masarx_dev_slot.cron_pause WHERE paused_by = $1 AND paused_at = $2::timestamptz';
-    if (sql === 'SELECT prior_auto_setting' + scoped) return { rows: own(params) ? [state.marker] : [] };
-    if (sql === 'DELETE' + scoped) {
-      if (own(params)) state.marker = null;
+    if (sql === 'UPDATE masarx_dev_slot.cron_pause SET restoring = true WHERE pause_id = $1') {
+      if (state.marker?.pause_id === params[0]) state.marker.restoring = true;
+      return ok;
+    }
+    if (sql === 'DELETE FROM masarx_dev_slot.cron_pause WHERE pause_id = $1') {
+      if (state.marker?.pause_id === params[0]) state.marker = null;
       return ok;
     }
     throw new Error('Unexpected SQL: ' + sql);
@@ -763,9 +791,9 @@ function cronDb({ setting = 'on', auto = null, file = auto, table = false, runni
 const alterSystem = db => db.state.statements.filter(sql => sql.startsWith('ALTER SYSTEM'));
 const noWait = async () => {};
 const paused = (db, work) => import('../../../config/ops/images/dev-runtime/migrate.mjs')
-  .then(({ withCronPaused }) => withCronPaused(db, commit, work, noWait, markerSql));
+  .then(({ withCronPaused }) => withCronPaused(db, slotId, commit, work, noWait, markerSql));
 const recover = db => import('../../../config/ops/images/dev-runtime/migrate.mjs')
-  .then(({ recoverCronPause }) => recoverCronPause(db, noWait));
+  .then(({ recoverCronPause }) => recoverCronPause(db, identity, noWait, markerSql));
 const quietly = async check => {
   const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
   try {
@@ -783,7 +811,8 @@ test('migration apply records the cron pause, then restores exactly the prior se
       const insert = db.state.statements.findIndex(sql => sql.startsWith('INSERT INTO masarx_dev_slot.cron_pause'));
       expect(db.state.statements.indexOf(markerSql)).toBeLessThan(insert);
       expect(insert).toBeLessThan(db.state.statements.indexOf("ALTER SYSTEM SET cron.launch_active_jobs = 'off'"));
-      expect(db.state.marker).toEqual({ paused_by: commit, prior_auto_setting: auto, paused_at: expect.any(String) });
+      expect(db.state.marker).toMatchObject({ paused_by: commit, prior_auto_setting: auto, slot_id: slotId,
+        pause_id: expect.any(String), restoring: false });
       expect(db.state.setting).toBe('off');
       expect(db.state.running).toEqual([]);
       return 'applied';
@@ -798,9 +827,10 @@ test('migration apply records the cron pause, then restores exactly the prior se
   expect(error.message).toBe('supabase failed (1)');
   expect(error.cronResumeRefused).toBeUndefined();
   expect(failed.state).toMatchObject({ setting: 'on', auto: null, marker: null });
-  // Every pausing run re-applies the marker DDL, so it must keep an existing table and its rows.
+  // The additive DDL keeps an existing table and its rows during upgrade.
   expect(markerSql).toContain('CREATE TABLE IF NOT EXISTS masarx_dev_slot.cron_pause (');
-  expect(markerSql).not.toMatch(/\b(?:DROP|TRUNCATE|DELETE|UPDATE|GRANT)\b/);
+  expect(markerSql).not.toMatch(/^\s*(?:DROP|TRUNCATE|DELETE|UPDATE|GRANT)\b/m);
+  expect(failed.state.statements).not.toContain(markerSql);
   expect(image('migrate.mjs')).not.toContain('CREATE TABLE');
 });
 
@@ -813,11 +843,11 @@ test('a killed or disconnected migrate leaves a marker that the next run restore
   await applying;
   expect(killed.state).toMatchObject({ setting: 'off', auto: 'off', marker: { paused_by: commit, prior_auto_setting: null } });
   await quietly(async errors => {
-    expect(await recover(killed)).toBe(true);
+    expect(await recover(killed)).toBe(slotId);
     expect(killed.state).toMatchObject({ setting: 'on', auto: null, marker: null });
     expect(errors).toHaveBeenCalledWith('Restored pg_cron launches left paused by an interrupted migrate');
-    expect(await recover(killed)).toBe(false);
-    expect(await recover(cronDb())).toBe(false);
+    expect(await recover(killed)).toBe(slotId);
+    expect(await recover(cronDb())).toBe(slotId);
 
     const lost = cronDb({ auto: 'on' });
     await expect(paused(lost, async () => {
@@ -827,10 +857,10 @@ test('a killed or disconnected migrate leaves a marker that the next run restore
       'pg_cron launches stay paused until the next migrate restores them (resume refused: Connection terminated unexpectedly)' });
     expect(lost.state).toMatchObject({ setting: 'off', marker: { prior_auto_setting: 'on' } });
     lost.state.down = false;
-    expect(await recover(lost)).toBe(true);
+    expect(await recover(lost)).toBe(slotId);
     expect(lost.state).toMatchObject({ setting: 'on', auto: 'on', marker: null });
   });
-  expect(image('migrate.mjs')).toMatch(/requireThat\(locked, [^\n]+\n\s+await recoverCronPause\(db\);\n/);
+  expect(image('migrate.mjs')).toMatch(/requireThat\(locked, [^\n]+\n[^]*const slotId = await recoverCronPause\(db, identity\);/);
 });
 
 test('a cron resume error fails the run loudly and keeps the marker', async () => {
@@ -853,10 +883,57 @@ test('a cron resume error fails the run loudly and keeps the marker', async () =
 
   await expect(recover(db)).rejects.toThrow(
     'pg_cron launches stay paused by an interrupted migrate; restore refused: database SQLSTATE 58030');
-  expect(db.state.marker).toEqual({ paused_by: commit, prior_auto_setting: null, paused_at: expect.any(String) });
+  expect(db.state.marker).toMatchObject({ paused_by: commit, prior_auto_setting: null, restoring: true });
   db.state.fail = null;
-  expect(await quietly(() => recover(db))).toBe(true);
+  expect(await quietly(() => recover(db))).toBe(slotId);
   expect(db.state).toMatchObject({ setting: 'on', auto: null, marker: null });
+});
+
+test('recovery reloads a restored cron setting and keeps the marker until launches are on', async () => {
+  for (const auto of [null, 'on']) {
+    const db = cronDb({ auto });
+    await expect(paused(db, async () => {
+      db.state.reloadApplies = false;
+    })).rejects.toThrow('pg_cron did not acknowledge the launch resume');
+    expect(db.state).toMatchObject({ setting: 'off', auto, marker: { restoring: true } });
+    const writes = alterSystem(db);
+    await expect(recover(db)).rejects.toThrow('pg_cron did not acknowledge the launch resume');
+    expect(db.state).toMatchObject({ setting: 'off', auto, marker: { restoring: true } });
+
+    db.state.reloadApplies = true;
+    await quietly(() => recover(db));
+    expect(db.state).toMatchObject({ setting: 'on', auto, marker: null });
+    expect(alterSystem(db)).toEqual(writes);
+  }
+});
+
+test('recovery refuses before writing on a wrong cluster, wrong slot, or unsafe proof role', async () => {
+  const db = cronDb({ table: true, setting: 'off', auto: 'off' });
+  db.state.marker = { pause_id: randomUUID(), slot_id: slotId, prior_auto_setting: null, restoring: false };
+  const marker = db.state.marker;
+  db.state.slot.system_identifier = 'copied-enrollment';
+  await expect(recover(db)).rejects.toThrow('Enrolled slot identity refused');
+  db.state.slot.system_identifier = identity.cluster;
+  db.state.proofSafe = false;
+  await expect(recover(db)).rejects.toThrow('Proof role has unexpected privileges');
+  db.state.proofSafe = true;
+  db.state.slot.slot_id = randomUUID();
+  await expect(recover(db)).rejects.toThrow('pg_cron pause marker belongs to a different slot');
+  expect(db.state).toMatchObject({ setting: 'off', auto: 'off', marker });
+  expect(db.state.statements).not.toContain(markerSql);
+  expect(db.state.statements).not.toContain('SELECT pg_reload_conf() AS reloaded');
+  expect(alterSystem(db)).toEqual([]);
+});
+
+test('recovery can upgrade an older pause marker after verifying the enrolled slot', async () => {
+  const db = cronDb({ table: true, setting: 'off', auto: null });
+  db.state.guarded = false;
+  db.state.marker = { pause_id: randomUUID(), slot_id: null, prior_auto_setting: null, restoring: false };
+  await quietly(() => recover(db));
+  expect(db.state).toMatchObject({ setting: 'on', auto: null, guarded: true, marker: null });
+  expect(db.state.statements.indexOf(markerSql)).toBeLessThan(
+    db.state.statements.indexOf('SELECT pg_reload_conf() AS reloaded'));
+  expect(alterSystem(db)).toEqual([]);
 });
 
 // #2174 finding 1: the release was applied, then the resume failed; the release must stay recorded.
@@ -866,7 +943,7 @@ test('a resume that fails after a complete apply records the release and leaves 
   db.state.fail = sql => sql === 'ALTER SYSTEM RESET cron.launch_active_jobs';
   const slot = { in_progress: null, current_commit: null, ledger: [] };
   const expected = [{ version: '20261201000000', file: '20261201000000_one.sql', digest: 'sha256:1' }];
-  await expect(applyRelease({ db, commit, plan: 'bootstrap', signal: new AbortController().signal, wait: noWait, markerSql,
+  await expect(applyRelease({ db, slotId, commit, plan: 'bootstrap', signal: new AbortController().signal, wait: noWait, markerSql,
     apply: async () => { slot.in_progress = commit; },
     record: async () => {
       expect(db.state.setting).toBe('off');
@@ -878,7 +955,7 @@ test('a resume that fails after a complete apply records the release and leaves 
 
   // The next run restores launches, then finds a complete, consistent release rather than a partial one.
   db.state.fail = null;
-  expect(await quietly(() => recover(db))).toBe(true);
+  expect(await quietly(() => recover(db))).toBe(slotId);
   expect(db.state).toMatchObject({ setting: 'on', auto: null, marker: null });
   expect(migrationPlan({ expected, ledger: slot.ledger, history: expected.map(row => row.version),
     state: slot, priorRelease: false })).toBe('same');
@@ -929,11 +1006,36 @@ test('an operator pause made during a run survives that run and the next recover
     await killed.query("ALTER SYSTEM SET cron.launch_active_jobs = 'on'");
     const before = alterSystem(killed).length;
     errors.mockClear();
-    expect(await recover(killed)).toBe(true);
+    expect(await recover(killed)).toBe(slotId);
     expect(alterSystem(killed)).toHaveLength(before);
     expect(killed.state.marker).toBeNull();
     expect(errors).not.toHaveBeenCalledWith('Restored pg_cron launches left paused by an interrupted migrate');
   });
+});
+
+test('an operator taking over immediately after the ownership read keeps launches off', async () => {
+  const db = cronDb();
+  let takeoverAttempted = false;
+  await paused(db, async () => {
+    db.state.onOwnershipRead = () => {
+      takeoverAttempted = true;
+      db.operatorPause();
+    };
+  });
+  expect(takeoverAttempted).toBe(true);
+  expect(db.state).toMatchObject({ setting: 'off', auto: 'off', marker: null });
+  expect(markerSql).toContain('BEFORE INSERT OR UPDATE OR DELETE ON masarx_dev_slot.cron_pause');
+  expect(markerSql).toContain('pg_advisory_xact_lock(hashtextextended(TG_TABLE_SCHEMA');
+});
+
+test('a later pause marker for the same release does not give the old runner ownership', async () => {
+  const db = cronDb();
+  const replacement = randomUUID();
+  await quietly(() => paused(db, async () => {
+    db.state.marker.pause_id = replacement;
+  }));
+  expect(db.state).toMatchObject({ setting: 'off', marker: { pause_id: replacement, paused_by: commit } });
+  expect(alterSystem(db)).toEqual(["ALTER SYSTEM SET cron.launch_active_jobs = 'off'"]);
 });
 
 // #2174 finding 3: a SIGTERM during the pause and job drain, before in_progress is written.
@@ -944,7 +1046,7 @@ test('an interrupt before the in-progress marker writes nothing and resumes laun
   db.state.onDrain = () => guard.abort();
   let applied = false;
   let recorded = false;
-  await expect(applyRelease({ db, commit, plan: 'advance', signal: guard.signal, wait: noWait, markerSql,
+  await expect(applyRelease({ db, slotId, commit, plan: 'advance', signal: guard.signal, wait: noWait, markerSql,
     apply: async () => { applied = true; }, record: async () => { recorded = true; } }))
     .rejects.toMatchObject({ name: 'AbortError' });
   expect({ applied, recorded }).toEqual({ applied: false, recorded: false });
@@ -952,13 +1054,13 @@ test('an interrupt before the in-progress marker writes nothing and resumes laun
   expect(image('migrate.mjs')).toMatch(
     /const work = async \(\) => \{\n\s+signal\.throwIfAborted\(\);\n\s+await apply\(\);\n\s+await record\(\);/);
   expect(image('migrate.mjs')).toMatch(/const apply = async \(\) => \{\n(?:\s+\/\/[^\n]*\n)*\s+await db\.query\(`UPDATE \$\{cfg\}\.state SET in_progress/);
-  expect(image('migrate.mjs')).toContain('await applyRelease({ db, commit, plan, signal, apply, record });');
+  expect(image('migrate.mjs')).toContain('await applyRelease({ db, slotId, commit, plan, signal, apply, record });');
 
   // A same-commit run does not pause launches, and still refuses an interrupt before in_progress.
   const same = cronDb();
   const stopped = new AbortController();
   stopped.abort();
-  await expect(applyRelease({ db: same, commit, plan: 'same', signal: stopped.signal, wait: noWait, markerSql,
+  await expect(applyRelease({ db: same, slotId, commit, plan: 'same', signal: stopped.signal, wait: noWait, markerSql,
     apply: async () => { applied = true; }, record: async () => {} })).rejects.toMatchObject({ name: 'AbortError' });
   expect(applied).toBe(false);
   expect(same.state.statements).toEqual([]);
@@ -1047,11 +1149,7 @@ test('the cron pause marker DDL ships in the image and its grant test applies th
   expect(markerSql).toContain('REVOKE ALL ON TABLE masarx_dev_slot.cron_pause FROM PUBLIC, anon, authenticated;');
   const pgtap = readFileSync(join(repo, 'supabase/tests/pgtap/0zz_dev_slot_cron_pause_acl.sql'), 'utf8');
   expect(pgtap).toContain('\\ir ../../../config/ops/images/dev-runtime/cron-pause.sql');
-  // The test opens the schema exactly as enrollment does.
-  for (const line of ['CREATE SCHEMA masarx_dev_slot', 'REVOKE ALL ON SCHEMA masarx_dev_slot FROM PUBLIC;']) {
-    expect(image('enroll.sql')).toContain(line);
-    expect(pgtap).toContain(line);
-  }
+  expect(pgtap).toContain('\\ir ../../../config/ops/images/dev-runtime/enroll.sql');
   expect(image('smoke-migrate.sh')).toContain("has_table_privilege(r, 'masarx_dev_slot.cron_pause'");
 });
 

@@ -1,13 +1,14 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(10);
+SELECT plan(11);
 
--- The DEV slot schema as enroll.sql opens it, then the marker DDL the DEV migrate runner applies on
--- each pausing run (twice, as a second run re-applies it to an existing table).
-CREATE SCHEMA masarx_dev_slot;
-REVOKE ALL ON SCHEMA masarx_dev_slot FROM PUBLIC;
+-- Use the same enrollment and marker DDL as the image. Reapply it with a prior-image insert present.
+\ir ../../../config/ops/images/dev-runtime/enroll.sql
 \ir ../../../config/ops/images/dev-runtime/cron-pause.sql
+INSERT INTO masarx_dev_slot.cron_pause (paused_by, prior_auto_setting) VALUES (repeat('a', 40), NULL);
 \ir ../../../config/ops/images/dev-runtime/cron-pause.sql
+SELECT ok((SELECT pause_id IS NOT NULL AND slot_id IS NULL AND NOT restoring
+  FROM masarx_dev_slot.cron_pause), 'the marker DDL preserves a pause written by the prior image');
 
 SELECT ok(NOT has_schema_privilege('anon', 'masarx_dev_slot', 'USAGE'), 'anon has no USAGE on the DEV slot schema');
 SELECT ok(NOT has_schema_privilege('authenticated', 'masarx_dev_slot', 'USAGE'),
@@ -25,8 +26,6 @@ SELECT is((
   SELECT count(*) FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
   WHERE c.oid = 'masarx_dev_slot.cron_pause'::regclass AND a.grantee <> c.relowner
 ), 0::bigint, 'only the owner holds a privilege on the cron pause marker');
-
-INSERT INTO masarx_dev_slot.cron_pause (paused_by, prior_auto_setting) VALUES (repeat('a', 40), NULL);
 
 SET LOCAL ROLE anon;
 SELECT throws_ok($$ SELECT paused_by FROM masarx_dev_slot.cron_pause $$, '42501', NULL,
