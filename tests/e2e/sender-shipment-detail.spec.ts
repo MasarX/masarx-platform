@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { captureRouteEvidence } from "./utils/evidence";
+import { portalShipmentRoute as route, writePortalDetailFailure } from "./utils/portal-detail-failure";
 import { strictPortalSenderSignIn } from "./utils/strict-console-sign-in";
 
 type ShipmentDetailFixture = {
@@ -18,8 +19,6 @@ type ShipmentDetailFixture = {
     sha256: string;
   };
 };
-
-const route = "/resources/shipments";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 
@@ -116,21 +115,10 @@ test("Portal sender reads the shipment timeline and retrieves proof", async ({ c
     await expect(asset).toHaveCount(0);
     expect(await page.content()).not.toContain(excludedReference);
   } catch (error) {
-    // Only publish fixed categories, HTTP status and DOM observations. Errors can contain signed download URLs.
     const current = new URL(page.url());
-    const sameOrigin = current.origin === target.origin;
-    const path = ["/", "/signin", route].find((known) => sameOrigin && known === current.pathname) ?? "other";
-    const errorMessage = error instanceof Error ? error.message : "";
-    const navigationInterrupted = /net::ERR_ABORTED|interrupted by another navigation/.test(errorMessage);
     const observations = {
-      locale: html.evaluateAll(([root]) => {
-        const lang = root?.getAttribute("lang") ?? null;
-        const dir = root?.getAttribute("dir") ?? null;
-        return {
-          lang: lang === null || lang === "ar" || lang === "en" ? lang : "other",
-          dir: dir === null || dir === "rtl" || dir === "ltr" || dir === "auto" ? dir : "other",
-        };
-      }),
+      lang: html.evaluateAll(([root]) => root?.getAttribute("lang") ?? null),
+      dir: html.evaluateAll(([root]) => root?.getAttribute("dir") ?? null),
       authRequired: page.getByTestId("portal-auth-required").isVisible(),
       loading: page.getByTestId("route-loading-page").isVisible(),
       routeError: page.getByTestId("route-error-page").isVisible(),
@@ -138,17 +126,13 @@ test("Portal sender reads the shipment timeline and retrieves proof", async ({ c
       resourceBlocked: page.getByTestId("portal-resource-blocked").isVisible(),
       resourceError: page.getByTestId("portal-resource-error").isVisible(),
       detailVisible: detail.isVisible(),
-      ownReferenceMatches: ownReference.count().then((count) => Math.min(count, 2)),
+      ownReferenceMatches: ownReference.count(),
     };
     const observed = Object.fromEntries(await Promise.all(Object.entries(observations)
       .map(async ([key, value]) => [key, await value.catch(() => null)])));
-    writeFileSync(info.outputPath("portal-detail-failure.json"), JSON.stringify({
-      checkpoint,
-      navigationStatus,
-      navigationInterrupted,
-      url: { sameOrigin, path, matchesTarget: current.href === target.href },
-      observed,
-    }));
+    writePortalDetailFailure(info.outputPath("portal-detail-failure.json"), {
+      checkpoint, navigationStatus, current, target, error, observed,
+    });
     throw new Error("ROUTE_ASSERTION_FAILED/portal-detail-" + checkpoint);
   }
 });

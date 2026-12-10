@@ -9,6 +9,7 @@ import {
   validateRouteEvidenceOptions,
   waitForDialogClose,
 } from "../../e2e/utils/evidence";
+import { portalShipmentRoute, writePortalDetailFailure } from "../../e2e/utils/portal-detail-failure";
 
 jest.mock("@playwright/test", () => ({ expect: jest.fn(), test: { info: jest.fn() } }));
 jest.mock("fs", () => ({ writeFileSync: jest.fn() }));
@@ -334,4 +335,45 @@ test("drops the runner error and exposes only the fixed failure code", async () 
   };
   await expect(captureRouteEvidence({} as Page, locator as unknown as Locator, dashboard))
     .rejects.toHaveProperty("message", "EVIDENCE_FAILED/CAPTURE_FAILED");
+});
+
+test("writes only the documented fields for a failed Portal shipment detail checkpoint", () => {
+  jest.mocked(writeFileSync).mockClear();
+  const reference = randomUUID();
+  const text = "Synthetic page text";
+  const target = new URL(portalShipmentRoute, "https://portal.example.test");
+  target.searchParams.set("id", reference);
+  const current = new URL("/somewhere-else", target);
+  current.searchParams.set("message", text);
+
+  writePortalDetailFailure("portal-detail-failure.json", {
+    checkpoint: "open",
+    navigationStatus: null,
+    current,
+    target,
+    error: new Error(`page.goto: net::ERR_ABORTED at ${target.href}: ${text}`),
+    observed: {
+      lang: "ar", dir: text, authRequired: false, loading: true, routeError: false,
+      resourceReady: false, resourceBlocked: false, resourceError: false, detailVisible: false,
+      ownReferenceMatches: 5, reference, text,
+    },
+  });
+
+  expect(writeFileSync).toHaveBeenCalledTimes(1);
+  const [[path, record]] = jest.mocked(writeFileSync).mock.calls;
+  expect(path).toBe("portal-detail-failure.json");
+  expect(JSON.parse(String(record))).toStrictEqual({
+    checkpoint: "open",
+    navigationStatus: null,
+    navigationInterrupted: true,
+    url: { sameOrigin: true, path: "other", matchesTarget: false },
+    observed: {
+      lang: "ar", dir: "other", authRequired: false, loading: true, routeError: false,
+      resourceReady: false, resourceBlocked: false, resourceError: false, detailVisible: false,
+      ownReferenceMatches: 2,
+    },
+  });
+  for (const privateValue of [target.href, current.href, reference, text]) {
+    expect(record).not.toContain(privateValue);
+  }
 });
