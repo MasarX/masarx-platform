@@ -13,8 +13,10 @@ const ARABIC_SCRIPT = /[؀-ۿ]/;
 // Only replay writes whose role keys, labels and active state can be read as literals.
 const USER_TYPE = /\buser_type\b|\bv_user_type_\w*/i;
 const LOOKUP_VALUES = /\blookup_values\b/i;
-const TABLE = String.raw`(?:(?:public|"public")\s*\.\s*)?(?:lookup_values|"lookup_values")(?![\w$"])`;
-const WRITE = new RegExp(String.raw`\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:ONLY\s*\(?\s*)?${TABLE}`, 'gi');
+const TARGET = String.raw`\s+(?:ONLY\s*\(?\s*)?(?:(?:public|"public")\s*\.\s*)?(?:lookup_values|"lookup_values")(?![\w$"])`;
+const MUTATION = String.raw`UPDATE|DELETE\s+FROM`;
+const WRITE = new RegExp(String.raw`\b(INSERT\s+INTO|${MUTATION})${TARGET}`, 'gi');
+const MUTATION_WITHOUT_CATEGORY = new RegExp(String.raw`\b(?:${MUTATION})${TARGET}`, 'i');
 const DEFINITION_QUERY = String.raw`SELECT\s+id\s+FROM\s+(?:public\.)?lookup_definitions\s+WHERE\s+category\s*=\s*'user_type'(?:\s+LIMIT\s+1)?`;
 const DEFINITION_ID = new RegExp(String.raw`^(?:v_user_type_\w+|\(\s*${DEFINITION_QUERY}\s*\))$`, 'i');
 const IDENTITY_COLUMNS = ['lookup_definition_id', 'value'];
@@ -209,18 +211,31 @@ function applyMutation(kind, prefix, body, file, roles) {
   return true;
 }
 
+function isCandidate(sql) {
+  return LOOKUP_VALUES.test(sql) && (USER_TYPE.test(sql) || MUTATION_WITHOUT_CATEGORY.test(sql));
+}
+
+function mightChangeUserTypes(kind, body, roles) {
+  if (kind === 'INSERT') return false;
+  if (kind === 'DELETE') return true;
+  const [, where] = splitSqlList(body, 'where');
+  return !where || /^true$/i.test(where) || lexSqlForIsolation(where).tokens.some(
+    ({ type, literal }) => type === 'string' && roles.has(literal),
+  );
+}
+
 function applyMigration(sql, file, roles, unparsed) {
-  if (!USER_TYPE.test(sql) || !LOOKUP_VALUES.test(sql)) return;
+  if (!isCandidate(sql)) return;
   for (const raw of splitStatements(sql)) {
-    if (!USER_TYPE.test(raw) || !LOOKUP_VALUES.test(raw)) continue;
+    if (!isCandidate(raw)) continue;
     const { regions } = lexSqlForIsolation(raw);
     const statement = withoutComments(raw, regions);
-    if (!USER_TYPE.test(statement)) continue;
     const [write, anotherWrite] = statement.matchAll(WRITE);
     if (!write) continue;
     const prefix = statement.slice(0, write.index).trim();
     const body = statement.slice(write.index + write[0].length).trim();
     const kind = write[1].split(/\s+/)[0].toUpperCase();
+    if (!USER_TYPE.test(statement) && !mightChangeUserTypes(kind, body, roles)) continue;
     const parsed = !anotherWrite && (kind === 'INSERT'
       ? readInsert(prefix, body, file, roles)
       : applyMutation(kind, prefix, body, file, roles));
@@ -301,6 +316,15 @@ describe('user_type lookup write parser (#2294)', () => {
     const { seeds, unparsed } = readFixture(fixtureSeed, `DELETE FROM public.lookup_values WHERE ${fixtureRole};`);
     expect(unparsed).toEqual([]);
     expect(seeds.has('fixture_role')).toBe(false);
+  });
+
+  it.each([
+    ['UPDATE', "UPDATE public.lookup_values SET label = 'Unknown Category'"],
+    ['UPDATE', "UPDATE public.lookup_values SET label = 'Unknown Category' WHERE value = 'fixture_role'"],
+    ['DELETE', 'DELETE FROM public.lookup_values'],
+  ])('reports an unscoped %s that could change the roles', (kind, sql) => {
+    const { unparsed } = readFixture(fixtureSeed, `${sql};`);
+    expect(unparsed).toEqual([expect.stringContaining(`fixture-2.sql: ${kind}`)]);
   });
 });
 
