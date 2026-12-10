@@ -275,7 +275,7 @@ test("navigation falls back to registry resources when sections are empty", asyn
     />
   );
 
-  expect(await screen.findByText("Registry resources")).toBeInTheDocument();
+  expect(await screen.findByText("More pages")).toBeInTheDocument();
   const link = screen.getByRole("link", { name: "Shipments" });
   expect(link).toHaveAttribute("href", "/resources/shipments");
 });
@@ -304,7 +304,7 @@ test("navigation fallback strips unsafe base paths for registry resources", asyn
     />
   );
 
-  expect(await screen.findByText("Registry resources")).toBeInTheDocument();
+  expect(await screen.findByText("More pages")).toBeInTheDocument();
   const link = screen.getByRole("link", { name: "Shipments" });
   expect(link).toHaveAttribute("href", "/resources/shipments");
 });

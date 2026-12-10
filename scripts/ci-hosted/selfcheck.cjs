@@ -353,7 +353,7 @@ for (const file of edgeVerifierPaths) {
   assert.deepEqual(select([file], 'merge_group'), select(), file);
 }
 
-const hostedJobLimit = 20;
+const hostedJobLimit = 22;
 
 const {
   countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
@@ -382,10 +382,10 @@ for (const event of ['workflow_dispatch', 'schedule']) {
   assert.deepEqual(signing.downstream, ['./.github/workflows/fieldops-android-detox.yml'], event);
 }
 const nightlyDispatch = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'workflow_dispatch', 'nightly.yml');
-assert.equal(nightlyDispatch.planned, 21);
+assert.equal(nightlyDispatch.planned, 23);
 assert.deepEqual(nightlyDispatch.downstream, ['./.github/workflows/dev-deploy-bug.yml']);
 const nightlySchedule = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'schedule', 'nightly.yml');
-assert.equal(nightlySchedule.planned, 22);
+assert.equal(nightlySchedule.planned, 24);
 assert.deepEqual(nightlySchedule.downstream, ['./.github/workflows/dev-deploy-bug.yml', './.github/workflows/nightly-bug.yml']);
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/codeql.yml': 2,
@@ -397,9 +397,9 @@ assert.deepEqual(prAdmission.mergeGroup, {
   buildWorkflow: './.github/workflows/public-ci.yml',
   workflows: {
     './.github/workflows/codeql.yml': 2,
-    './.github/workflows/public-ci.yml': 16,
+    './.github/workflows/public-ci.yml': 18,
   },
-  perBuild: 18,
+  perBuild: 20,
 });
 
 for (const [file, { on }] of Object.entries(hostedWorkflows)) {
@@ -421,7 +421,7 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 }
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 6, merge_group: 19, schedule: 19 })) {
+for (const [event, expected] of Object.entries({ pull_request: 6, merge_group: 21, schedule: 21 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
 
@@ -447,13 +447,13 @@ assert.throws(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syn
   /pull_request can select \d+ hosted CI jobs \(limit \d+\)/);
 
 const syntheticNightlyJobs = { ...syntheticHostedJobs, extended: {} };
-const readSyntheticNightlyCall = syntheticReadJobs(19, {
+const readSyntheticNightlyCall = syntheticReadJobs(21, {
   visual: { if: "github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines" },
 });
 assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'schedule', readSyntheticNightlyCall));
 assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'workflow_dispatch', readSyntheticNightlyCall));
 assert.throws(() => checkHostedJobLimit({ ...syntheticNightlyJobs, rehearsal: {} }, 'schedule', readSyntheticNightlyCall),
-  /schedule can select 21 hosted CI jobs \(limit 20\)/);
+  /schedule can select 23 hosted CI jobs \(limit 22\)/);
 
 assert.deepEqual(changedPaths(base, (command, args) => {
   assert.equal(command, 'git');
