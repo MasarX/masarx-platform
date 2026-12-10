@@ -174,6 +174,40 @@ test('runs the Portal sender detail in the signed-in journey before disposing of
   expect(steps.indexOf(portal)).toBeLessThan(steps.indexOf(teardown));
 });
 
+test('the signed-in shards together run every suite once, each on its own disposable backend', () => {
+  const { fieldops } = parse(read('.github/workflows/signed-in-browser.yml')).jobs;
+  const { shard: shards } = fieldops.strategy.matrix;
+  expect(fieldops.name).toBe('Signed-in journeys (${{ matrix.shard.name }})');
+  expect(fieldops['timeout-minutes']).toBe('${{ matrix.shard.timeout }}');
+  expect(shards.map(({ name }) => name)).toEqual(['fieldops', 'portal', 'console']);
+  expect(fieldops.strategy['fail-fast']).toBe(false);
+  const shardOf = step => [...String(step.if ?? '').matchAll(/matrix\.shard\.name == '([a-z-]+)'/g)].map(match => match[1]);
+  const shared = fieldops.steps.filter(step => shardOf(step).length === 0);
+  expect(shared.map(step => step.id)).toEqual(expect.arrayContaining(['backend', 'chromium']));
+  expect(shared.some(step => step.run === 'node scripts/ci-hosted/disposable-backend.cjs stop')).toBe(true);
+
+  const suites = fieldops.steps.filter(step => /playwright\/test\/cli\.js test|npm run test:e2e/.test(step.run ?? ''));
+  const byShard = Object.fromEntries(shards.map(({ name }) => [name, []]));
+  for (const step of suites) {
+    expect(shardOf(step)).toHaveLength(1);
+    byShard[shardOf(step)[0]].push(step.id);
+  }
+  expect(byShard).toEqual({
+    fieldops: ['journey'],
+    portal: ['portal-journeys', 'portal-shipment-detail'],
+    console: ['console-label-print', 'shipments', 'tenant_invite', 'console_readiness'],
+  });
+  expect(shardOf(fieldops.steps.find(step => step.name === 'Upload FieldOps driver evidence'))).toEqual(['fieldops']);
+
+  // A suite may depend only on shared steps or steps of its own shard.
+  const byId = Object.fromEntries(fieldops.steps.filter(step => step.id).map(step => [step.id, step]));
+  for (const step of fieldops.steps.filter(candidate => shardOf(candidate).length)) {
+    for (const [, id] of String(step.if).matchAll(/steps\.([a-z_-]+)\.outcome == 'success'/g)) {
+      expect([[], shardOf(step)]).toContainEqual(shardOf(byId[id]));
+    }
+  }
+});
+
 test('the strict verifier does not call the disposable-only spec', () => {
   expect(read('scripts/ops/verify-mobile-fieldops-strict.cjs')).not.toContain('test:e2e:fieldops');
 });
