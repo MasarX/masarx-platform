@@ -1233,9 +1233,12 @@ describe('AccessModule', () => {
       mockResolver(makeResolution());
       renderWithTenantAccess();
       fireEvent.click(await screen.findByTestId('access-tab-templates'));
-      expect(await screen.findByTestId('access-templates-pane')).toBeInTheDocument();
+      const templatesPane = await screen.findByTestId('access-templates-pane');
+      expect(templatesPane).toBeInTheDocument();
       // Canonical seed templates: ops_admin + finance + agreements_admin + ...
-      expect(await screen.findByText(/Warehouse Operator/i)).toBeInTheDocument();
+      // The apply list below the table also names each template, so read the table.
+      const templatesTable = await within(templatesPane).findByRole('table');
+      expect(await within(templatesTable).findByText(/Warehouse Operator/i)).toBeInTheDocument();
     });
 
     it('Template rows open details without triggering the apply mutation modal', async () => {
