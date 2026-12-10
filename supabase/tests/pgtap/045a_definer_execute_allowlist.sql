@@ -138,6 +138,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('api.resolve_delivery_slot_policy_v1(jsonb)', '{authenticated}', 'requires an active authenticated caller and matching tenant context', 'postgres'),
   ('api.resolve_dual_sign_policy()', '{authenticated}', 'resolves a FieldOps policy in the authenticated caller tenant', 'postgres'),
   ('api.resolve_earnings_mirror_policy(jsonb)', '{authenticated}', 'resolves a FieldOps policy in the authenticated caller tenant', 'postgres'),
+  ('api.resolve_fieldops_hold_v1(text,jsonb)', '{authenticated}', 'adds action eligibility from hold.write and caller route or warehouse scope to existing queue rows', 'postgres'),
   ('api.resolve_haptic_event_policy()', '{authenticated}', 'resolves a FieldOps policy in the authenticated caller tenant', 'postgres'),
   ('api.resolve_hijri_calendar_policy()', '{authenticated}', 'resolves a FieldOps policy in the authenticated caller tenant', 'postgres'),
   ('api.resolve_list_filter_policy()', '{authenticated}', 'resolves a FieldOps policy in the authenticated caller tenant', 'postgres'),

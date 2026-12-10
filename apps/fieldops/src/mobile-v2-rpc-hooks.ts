@@ -2769,6 +2769,7 @@ export function parseHoldList(raw: unknown): ReadonlyArray<MobileV2HoldItem> {
         parcel,
         reason,
         note: typeof row.note === "string" ? row.note : "",
+        canDecide: row.can_decide === true,
         atMs: atMs !== null ? atMs : Date.now(),
       }) as MobileV2HoldItem,
     );
