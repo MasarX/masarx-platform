@@ -24,8 +24,10 @@ function normalizeRoleKey(role: unknown): string | null {
 
 function readSharedRoleMessages(locale: MobileLocaleMode) {
   const ui = ownEntry(resolveUiMessages(locale), "ui");
+  const values = ownEntry(ownEntry(ui, "resourceDetail"), "values");
   return {
-    userTypes: ownEntry(ownEntry(ownEntry(ui, "resourceDetail"), "values"), "user_type"),
+    userTypes: ownEntry(values, "user_type"),
+    roleTemplates: ownEntry(values, "role_template"),
     fallback: readText(ownEntry(ownEntry(ui, "signedInRole"), "fallback")) ?? "",
   };
 }
@@ -58,17 +60,20 @@ function readWorkRoleLabel(role: unknown, locale: MobileLocaleMode): string | nu
 
 /**
  * An eligible role from `ui_get_fieldops_active_role_v1`, which returns `role_key` (`rbac_roles.key`) and `label`
- * (`rbac_roles.name`, one English-seeded column) but no work-role field. A known work role key reads as its catalog
- * label in the display language; any other role shows the tenant's own name as stored, isolated for mixed-direction
- * text; a role with neither reads as the translated fallback. Never the role key.
+ * (`rbac_roles.name`, one English-seeded column) but no work-role field. In order: a known work role's catalog label;
+ * a seeded role template's label from the shared catalog `ui.resourceDetail.values.role_template`; the tenant's own
+ * name as stored, isolated for mixed-direction text; else the translated fallback. Never the role key.
  */
 export function resolveFieldOpsActiveRoleLabel(
   role: { readonly roleKey: string; readonly label: string | null },
   locale: MobileLocaleMode,
 ): string {
+  const workRole = readWorkRoleLabel(role.roleKey, locale);
+  if (workRole !== null) return workRole;
+  const shared = readSharedRoleMessages(locale);
+  const key = normalizeRoleKey(role.roleKey);
+  const template = key !== null ? readText(ownEntry(shared.roleTemplates, key)) : null;
+  if (template !== null) return template;
   const serverName = readText(role.label)?.trim() ?? null;
-  return (
-    readWorkRoleLabel(role.roleKey, locale) ??
-    (serverName !== null ? isolateFieldOpsValue(serverName, locale) : readSharedRoleMessages(locale).fallback)
-  );
+  return serverName !== null ? isolateFieldOpsValue(serverName, locale) : shared.fallback;
 }

@@ -175,7 +175,10 @@ describe("eligible role labels from ui_get_fieldops_active_role_v1 (#1288)", () 
       { role_id: "role-3", role_key: "supervisor", label: "   ", branch_ids: [] },
       { role_id: "role-4", role_key: "warehouse_lead", label: " Warehouse Lead ", branch_ids: [] },
       { role_id: "role-5", role_key: "night_lead", label: "قائد الوردية", branch_ids: [] },
-      { role_id: "role-6", role_key: "warehouse_operator", branch_ids: [] },
+      { role_id: "role-6", role_key: "custom_unnamed", branch_ids: [] },
+      { role_id: "role-7", role_key: "ops_admin", label: "Ops Admin", branch_ids: [] },
+      { role_id: "role-8", role_key: "warehouse_operator", label: "Warehouse Operator", branch_ids: [] },
+      { role_id: "role-9", role_key: "agreements_admin", branch_ids: [] },
     ],
   });
 
@@ -187,18 +190,44 @@ describe("eligible role labels from ui_get_fieldops_active_role_v1 (#1288)", () 
       "Warehouse Lead",
       "قائد الوردية",
       null,
+      "Ops Admin",
+      "Warehouse Operator",
+      null,
     ]);
     expect(snapshot.selectedRole?.roleKey).toBe("loader");
   });
 
   test.each([
-    ["en", ["Driver", "Loader", "Supervisor", "Warehouse Lead", "قائد الوردية", FALLBACK.en]],
+    [
+      "en",
+      [
+        "Driver",
+        "Loader",
+        "Supervisor",
+        "Warehouse Lead",
+        "قائد الوردية",
+        FALLBACK.en,
+        "Ops Admin",
+        "Warehouse Operator",
+        "Agreements Admin",
+      ],
+    ],
     [
       "ar",
-      ["سائق", "محمّل", "مشرف", "\u2068Warehouse Lead\u2069", "\u2068قائد الوردية\u2069", FALLBACK.ar],
+      [
+        "سائق",
+        "محمّل",
+        "مشرف",
+        "\u2068Warehouse Lead\u2069",
+        "\u2068قائد الوردية\u2069",
+        FALLBACK.ar,
+        "مسؤول العمليات",
+        "مشغّل المستودع",
+        "مسؤول الاتفاقيات",
+      ],
     ],
   ] as const)(
-    "in %s, a work role reads in the display language, a custom role shows its own name, and neither reads the fallback",
+    "in %s, a work role or seeded template reads in the display language, a custom role shows its own name, and neither reads the fallback",
     (locale, expected) => {
       expect(snapshot.eligibleRoles.map((role) => resolveFieldOpsActiveRoleLabel(role, locale))).toEqual(expected);
       expect(resolveFieldOpsActiveRoleLabel(snapshot.selectedRole!, locale)).toBe(expected[1]);
