@@ -131,18 +131,15 @@ async function main() {
     return run(process.execPath, [require.resolve('@playwright/test/cli'), ...args]);
   }
   if (command === 'visual' || command === 'visual-preflight') {
-    for (const file of [
-      'tests/e2e/console-visual.spec.ts', 'tests/e2e/portal-visual.spec.ts',
-      'tests/e2e/utils/visual.ts', 'tests/ui/visual-snapshot-locale.test.ts',
-      'tests/unit/e2e/visual-navigation-readiness.test.js',
-      'playwright.hosted-visual.config.ts',
-    ]) if (!exists(file)) throw new Error(`Visual prerequisite missing: ${file}`);
+    const workspace = 'apps/console-v2';
+    const config = `${workspace}/playwright.visual.config.ts`;
+    if (!exists(config)) throw new Error(`Visual prerequisite missing: ${config}`);
+    if (!fs.globSync(`${workspace}/tests/visual/**/*.spec.ts`).length) {
+      throw new Error(`No Console V2 visual specs under ${workspace}/tests/visual`);
+    }
     if (command === 'visual-preflight') return;
-    // The dedicated config must own its local servers/fixtures and deny external network.
-    run(process.execPath, [require.resolve('@playwright/test/cli'), 'test',
-      '-c', 'playwright.hosted-visual.config.ts', '--update-snapshots', '--workers=2', '--retries=0',
-      'tests/e2e/console-visual.spec.ts', 'tests/e2e/portal-visual.spec.ts']);
-    const snapshots = fs.globSync('tests/e2e/**/*-snapshots/*.png');
+    npmScript('test:visual:update', workspace);
+    const snapshots = fs.globSync(`${workspace}/tests/visual/**/*-snapshots/*.png`);
     const bytes = snapshots.reduce((sum, file) => sum + fs.statSync(file).size, 0);
     if (!snapshots.length || bytes > 64 * 1024 * 1024) throw new Error('Visual artifact must contain PNG baselines and stay below 64 MiB');
     return;

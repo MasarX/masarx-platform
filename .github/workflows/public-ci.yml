@@ -9,7 +9,7 @@ name: ci
   workflow_dispatch:
     inputs:
       regenerate_visual_baselines:
-        description: Regenerate restored visual specs using the audited local visual config
+        description: Generate Console V2 visual baseline candidates for Design review
         type: boolean
         required: false
         default: false
@@ -1071,9 +1071,13 @@ jobs:
       run_writes: true
 
   visual-baselines:
-    name: Visual baselines (manual, prerequisites required)
+    name: Console V2 visual baselines
     if: github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines
     runs-on: ubuntu-24.04
+    container:
+      # The Playwright image pins Chromium, its rendering libraries and the seed-mode fonts.
+      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:766137e2d9caad4744187e53cdc89320ba6f2eb57cff097374020944b44dd0a9
+      options: --ipc=host
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
@@ -1090,13 +1094,8 @@ jobs:
       - name: Check visual prerequisites before installation
         run: node scripts/ci-hosted/tasks.cjs visual-preflight
       - *install_locked
-      - name: Install lockfile-selected Chromium
-        id: chromium
-        uses: ./.github/actions/ci-chromium
-      - *chromium_install_failure
       - *timing_work
       - name: Regenerate visual baselines
-        if: steps.chromium.outcome == 'success'
         run: node scripts/ci-hosted/tasks.cjs visual
       - *timing_report
       - name: Upload visual-baselines
@@ -1104,8 +1103,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: visual-baselines-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            tests/e2e/**/*-snapshots/*.png
+          path: apps/console-v2/tests/visual/**/*-snapshots/*.png
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false

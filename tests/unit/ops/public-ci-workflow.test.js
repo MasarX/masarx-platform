@@ -1622,7 +1622,7 @@ unzip() { printf 'unpacked\n'; }
     const { jobs } = workflow;
     const portal = jobs['build-portal-landing'];
     const signedIn = readYaml(jobs['signed-in-browser'].uses).jobs.fieldops;
-    for (const job of [jobs.ui, jobs['build-console'], portal, jobs.e2e, jobs['visual-baselines'], signedIn]) {
+    for (const job of [jobs.ui, jobs['build-console'], portal, jobs.e2e, signedIn]) {
       const browser = job.steps.find(step => step.uses === setup);
       expect(browser?.name).toMatch(/^Install (lockfile-selected Chromium|Chromium for signed-in checks)$/);
       expect(browser.with?.warm).toBeUndefined();
@@ -1710,7 +1710,6 @@ unzip() { printf 'unpacked\n'; }
         'Run browser tests: Console V2 seed-mode axe suite': `\${{ !cancelled() && steps.console.outputs.present == 'true' && ${gate} }}`,
         'Run browser tests: Console V2 seed-mode E2E': `\${{ !cancelled() && steps.console.outputs.present == 'true' && ${gate} }}`,
       },
-      'visual-baselines': { 'Regenerate visual baselines': gate },
       fieldops: {
         'Run the FieldOps driver journey': gate,
         'Run the Portal sender journeys': '${{ !cancelled() && steps.backend.outcome == \'success\' && ' + gate + ' }}',
