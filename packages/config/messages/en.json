@@ -1215,6 +1215,32 @@
         "box_status": {
           "scanned": "Scanned",
           "missing": "Missing"
+        },
+        "user_type": {
+          "super_admin": "Super Admin",
+          "ops_admin": "Ops Admin",
+          "account_manager": "Account Manager",
+          "client_admin": "Client Admin",
+          "sender_user": "Sender User",
+          "driver": "Driver",
+          "dispatcher": "Dispatcher",
+          "finance_viewer": "Finance Viewer",
+          "fleet_manager": "Fleet Manager",
+          "billing_viewer": "Billing Viewer",
+          "tenant_integrations_approver": "Tenant Integrations Approver",
+          "fieldops_money_driver": "FieldOps Money Driver"
+        },
+        "role_template": {
+          "ops_admin": "Ops Admin",
+          "finance": "Finance",
+          "agreements_admin": "Agreements Admin",
+          "fleet_manager": "Fleet Manager",
+          "warehouse_operator": "Warehouse Operator",
+          "driver": "Driver",
+          "tenant_integrations_approver": "Tenant Integrations Approver",
+          "fieldops_money_driver": "FieldOps Money Driver",
+          "super_admin": "Super Admin",
+          "supervisor": "Supervisor"
         }
       },
       "media": {
@@ -1303,6 +1329,9 @@
       "readStatusLabel": "Command catalog read registry status",
       "noTargetDescription": "This command is registered but has no {appLabel} request route, so it cannot be opened from this app."
     },
+    "signedInRole": {
+      "fallback": "Team member"
+    },
     "dashboard": {
       "reporting": {
         "title": "Shipment reporting",
@@ -1347,7 +1376,15 @@
       "capabilitiesTitle": "Capabilities",
       "capabilitiesActive": "{count} active",
       "capabilitiesResources": "{count, plural, one {# resource} other {# resources}}",
-      "settingsResolutionLabel": "Settings resolution:",
+      "settingsDefault": "Settings: default",
+      "settingsWorkspace": "Settings: set for your workspace",
+      "details": {
+        "title": "Account and workspace details",
+        "userIdLabel": "user ID",
+        "orgIdLabel": "organization ID",
+        "scopeIdLabel": "scope ID",
+        "settingsIdLabel": "settings ID"
+      },
       "contextHealthTitle": "Context health",
       "health": {
         "ok": "Healthy",
@@ -1392,6 +1429,8 @@
         }
       },
       "commandCenter": {
+        "viewOnly": "Your role can view records here but cannot start actions.",
+        "viewOnlyOpen": "Open {page}",
         "myDay": {
           "title": "My Day",
           "assigned": "{count} assigned to you",
@@ -2771,9 +2810,6 @@
         "placeholder": "Search rows",
         "aria": "Search rows",
         "clearAria": "Clear quick search",
-        "debounceLabel": "Search debounce",
-        "debounceInstant": "Instant",
-        "debounceOption": "{ms} ms",
         "filtered": "Filtered {filtered} of {total}",
         "filteredPage": "(page)",
         "rows": "Rows {count}"
@@ -4861,6 +4897,7 @@
         "description": "{count, plural, one {# row on this page.} other {# rows on this page.}}",
         "emptyTitle": "No pickup waves yet",
         "emptyDescription": "Create the first pickup wave to start sequencing requests into a route run.",
+        "emptyDescriptionReadOnly": "New pickup waves appear here when they are created.",
         "shipmentCount": "{count, plural, one {# shipment} other {# shipments}}",
         "route": "Route",
         "noWindow": "No planned window.",
@@ -4935,6 +4972,7 @@
         "description": "{count, plural, one {# row on this page.} other {# rows on this page.}}",
         "emptyTitle": "No pickup requests yet",
         "emptyDescription": "Create the first pickup request to seed the ledger.",
+        "emptyDescriptionReadOnly": "New pickup requests appear here when they are created.",
         "noOrigin": "No origin address captured.",
         "noWindow": "No requested window.",
         "routeRun": "Route run",

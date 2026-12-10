@@ -3,6 +3,9 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { ErrorState } from "./error-state";
+import { reportClientError, resolveRequestIdFromDigest } from "./reporting";
+
+const reportedErrors = new WeakSet<Error>();
 
 type RouteErrorPageProps = {
   error: Error & { digest?: string };
@@ -15,6 +18,17 @@ type RouteErrorPageProps = {
  */
 export function RouteErrorPage({ error, reset }: RouteErrorPageProps) {
   const router = useRouter();
+
+  React.useEffect(() => {
+    if (reportedErrors.has(error)) return;
+    reportedErrors.add(error);
+    reportClientError(error, {
+      context: "RouteErrorPage",
+      digest: error.digest,
+      requestId: resolveRequestIdFromDigest(error.digest),
+      includeDetails: false,
+    });
+  }, [error]);
 
   const handleRetry = React.useCallback(() => {
     reset();

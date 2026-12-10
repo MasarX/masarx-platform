@@ -39,6 +39,8 @@ import {
 } from './secret-redaction';
 import { fill, useI18n } from '@/lib/i18n';
 
+type I18n = ReturnType<typeof useI18n>;
+
 type LookupOption = ReturnType<typeof api.getLookups>[number];
 
 // W18-4 schema-drift closure (see __audit__/SCHEMA-DRIFT/INTEGRATIONS.md §7):
@@ -511,10 +513,16 @@ function pluginKindLabel(value?: string | null): string {
   return lookupRow('integration_plugin_kind', value)?.label ?? value;
 }
 
-function formatRuntimeBindingSummary(activeCount: number, totalCount: number): string | null {
+function formatRuntimeBindingSummary(
+  activeCount: number,
+  totalCount: number,
+  tCount: I18n['tCount'],
+  fmtNumber: I18n['fmtNumber'],
+): string | null {
   if (totalCount <= 0) return null;
-  const noun = totalCount === 1 ? 'runtime binding' : 'runtime bindings';
-  return `${activeCount}/${totalCount} ${noun}`;
+  return fill(tCount('integrationsCatalog.pluginDrawerBody.runtimeBindingSummary', totalCount), {
+    ok: fmtNumber(activeCount),
+  });
 }
 
 const EMPTY_PLUGIN_BINDING_LABELS = new Set(['-', '\u2014', '\u00e2\u20ac\u201d']);
@@ -526,12 +534,14 @@ function normalizePluginBindingLabel(pluginBinding?: string | null): string | nu
 }
 
 function formatPluginBindingLabel(
-  pluginBinding?: string | null,
-  activeRuntimeBindingCount = 0,
-  runtimeBindingCount = 0,
+  pluginBinding: string | null | undefined,
+  activeRuntimeBindingCount: number,
+  runtimeBindingCount: number,
+  tCount: I18n['tCount'],
+  fmtNumber: I18n['fmtNumber'],
 ): string {
   return normalizePluginBindingLabel(pluginBinding)
-    || formatRuntimeBindingSummary(activeRuntimeBindingCount, runtimeBindingCount)
+    || formatRuntimeBindingSummary(activeRuntimeBindingCount, runtimeBindingCount, tCount, fmtNumber)
     || '-';
 }
 
@@ -880,7 +890,7 @@ function PluginDrawerBody({
   onRunTest,
   onAfterBindingToggle,
 }: PluginDrawerProps) {
-  const { t } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
   const latest = versions[0] ?? null;
   const activeVersion = versions.find((version) => version.id === plugin.active_version_id) ?? null;
   const latestBindings = latest
@@ -895,6 +905,8 @@ function PluginDrawerBody({
     plugin.binding,
     activeRuntimeBindingCount,
     bindings.length,
+    tCount,
+    fmtNumber,
   );
   const activeVersionLabel = activeVersion ? pluginVersionDisplay(activeVersion) : plugin.version || '-';
   const [exportHandoff, setExportHandoff] = useState<PluginExportHandoffReadback | null>(null);
@@ -1143,7 +1155,7 @@ function KvRow({ label, value }: { label: string; value: ReactNode }) {
 }
 
 export function CatalogModule() {
-  const { t } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
   const navigate = useNavigate();
   const consoleNavigate = useConsoleNavigator();
   const drawer = useDrawer();
@@ -1873,6 +1885,8 @@ export function CatalogModule() {
               p.binding,
               activeBindingCount,
               bindingCount,
+              tCount,
+              fmtNumber,
             );
             const isPendingReview = proj?.is_pending_review ?? false;
             return (

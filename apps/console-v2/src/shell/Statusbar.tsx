@@ -216,7 +216,7 @@ export function Statusbar({
   onOpenEvidenceTrail,
 }: StatusbarProps) {
   const router = useRouter();
-  const { t, fmtTime, fmtRelative } = useI18n();
+  const { t, tCount, fmtTime, fmtRelative } = useI18n();
   const { scope } = useIdentity();
   const canReadProviderHealth = useCapability(CAP.INTEGRATIONS_READ);
   const [state, setState] = useState<StatusState>(INITIAL_STATE);
@@ -456,7 +456,7 @@ export function Statusbar({
           onClick={() => navigateTo('/workflows/runs')}
         >
           <span className="status-seg__icon" aria-hidden="true">▷</span>
-          <span className="status-seg__value mono">{fill(t('shell.status.runs'), { n: metrics.activeWorkflowRuns })}</span>
+          <span className="status-seg__value mono">{tCount('shell.status.runs', metrics.activeWorkflowRuns)}</span>
         </button>
 
         <span

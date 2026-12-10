@@ -24,8 +24,14 @@ const messages: CatalogShape<typeof English> = {
     replayLedgerCell: {
       ledgerUpdate: 'تحديث السجل',
       noReplay: 'لا إعادة تشغيل',
-      replayOne: 'إعادة تشغيل واحدة ({replayCount})',
-      replayOther: 'إعادات التشغيل: {replayCount}',
+      replayCount: {
+        zero: '{count} إعادات تشغيل',
+        one: 'إعادة تشغيل واحدة',
+        two: 'إعادتا تشغيل',
+        few: '{count} إعادات تشغيل',
+        many: '{count} إعادة تشغيل',
+        other: '{count} إعادة تشغيل',
+      },
     },
     shipmentReferenceButton: {
       openContext: 'فتح سياق {value}',

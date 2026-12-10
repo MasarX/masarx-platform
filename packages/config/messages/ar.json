@@ -666,8 +666,8 @@
       "sidebarHint": "يُحمَّل التنقل من سياسة الصلاحيات والسجل.",
       "layoutFullLabel": "العرض الكامل",
       "layoutContainedLabel": "العرض المحدود",
-      "layoutFullAria": "التبديل إلى العرض الكامل",
-      "layoutContainedAria": "التبديل إلى العرض المحدود",
+      "layoutFullAria": "العرض الكامل، تبديل التخطيط",
+      "layoutContainedAria": "العرض المحدود، تبديل التخطيط",
       "pinLabel": "تثبيت",
       "userMenu": {
         "title": "قائمة المستخدم",
@@ -1182,6 +1182,32 @@
         "box_status": {
           "scanned": "تم المسح",
           "missing": "مفقود"
+        },
+        "user_type": {
+          "super_admin": "المسؤول العام",
+          "ops_admin": "مسؤول العمليات",
+          "account_manager": "مدير الحساب",
+          "client_admin": "مسؤول العميل",
+          "sender_user": "مستخدم مُرسِل",
+          "driver": "سائق",
+          "dispatcher": "منسق التوزيع",
+          "finance_viewer": "عارض المالية",
+          "fleet_manager": "مدير الأسطول",
+          "billing_viewer": "عارض الفوترة",
+          "tenant_integrations_approver": "معتمد تكاملات المستأجر",
+          "fieldops_money_driver": "سائق التحصيل النقدي"
+        },
+        "role_template": {
+          "ops_admin": "مسؤول العمليات",
+          "finance": "المالية",
+          "agreements_admin": "مسؤول الاتفاقيات",
+          "fleet_manager": "مدير الأسطول",
+          "warehouse_operator": "مشغّل المستودع",
+          "driver": "سائق",
+          "tenant_integrations_approver": "معتمد تكاملات المستأجر",
+          "fieldops_money_driver": "سائق التحصيل النقدي",
+          "super_admin": "المسؤول العام",
+          "supervisor": "مشرف"
         }
       },
       "media": {
@@ -1303,6 +1329,9 @@
       "readStatusLabel": "حالة سجل القراءة لدليل الأوامر",
       "noTargetDescription": "هذا الأمر مسجل ولكن ليس له مسار طلب في {appLabel}، فلا يمكن فتحه من هذا التطبيق."
     },
+    "signedInRole": {
+      "fallback": "عضو الفريق"
+    },
     "dashboard": {
       "reporting": {
         "title": "تقارير الشحنات",
@@ -1347,7 +1376,15 @@
       "capabilitiesTitle": "الصلاحيات",
       "capabilitiesActive": "{count} نشطة",
       "capabilitiesResources": "{count, plural, zero {# موارد} one {مورد واحد} two {موردان} few {# موارد} many {# موردًا} other {# مورد}}",
-      "settingsResolutionLabel": "نتيجة تحديد الإعدادات:",
+      "settingsDefault": "الإعدادات: الافتراضية",
+      "settingsWorkspace": "الإعدادات: مضبوطة لمساحة عملك",
+      "details": {
+        "title": "تفاصيل الحساب ومساحة العمل",
+        "userIdLabel": "معرّف المستخدم",
+        "orgIdLabel": "معرّف المؤسسة",
+        "scopeIdLabel": "معرّف النطاق",
+        "settingsIdLabel": "معرّف الإعدادات"
+      },
       "contextHealthTitle": "سلامة السياق",
       "health": {
         "ok": "سليم",
@@ -1392,6 +1429,8 @@
         }
       },
       "commandCenter": {
+        "viewOnly": "يمكن لدورك عرض السجلات هنا دون بدء إجراءات.",
+        "viewOnlyOpen": "فتح {page}",
         "myDay": {
           "title": "يومي",
           "assigned": "{count} مُسندة إليك",
@@ -2784,9 +2823,6 @@
         "placeholder": "البحث في الصفوف",
         "aria": "البحث في الصفوف",
         "clearAria": "مسح البحث السريع",
-        "debounceLabel": "تأخير البحث",
-        "debounceInstant": "فوري",
-        "debounceOption": "{ms} مللي ثانية",
         "filtered": "تمت تصفية {filtered} من أصل {total}",
         "filteredPage": "(الصفحة)",
         "rows": "الصفوف {count}"
@@ -3045,7 +3081,7 @@
         "identifier": "مرجع الشحنة",
         "placeholder": "رقم التتبع أو مرجع الطلب أو الهاتف أو مرجع الشحنة",
         "placeholderWithCorrelation": "رقم التتبع أو مرجع الطلب أو الهاتف أو مرجع الشحنة أو مرجع النشاط",
-        "submit": "البحث عن الشحنات",
+        "submit": "ابحث عن الشحنات",
         "clear": "مسح البحث",
         "empty": "أدخل معرّفاً قبل البحث عن الشحنات."
       },
@@ -4861,6 +4897,7 @@
         "description": "{count, plural, zero {عدد الصفوف في هذه الصفحة: #.} one {صف واحد في هذه الصفحة.} two {صفان في هذه الصفحة.} few {# صفوف في هذه الصفحة.} many {# صفًا في هذه الصفحة.} other {# صف في هذه الصفحة.}}",
         "emptyTitle": "لا توجد دفعات استلام بعد",
         "emptyDescription": "أنشئ أول دفعة استلام لبدء ترتيب الطلبات في تشغيل مسار.",
+        "emptyDescriptionReadOnly": "ستظهر دفعات الاستلام الجديدة هنا عند إنشائها.",
         "shipmentCount": "{count, plural, zero {لا شحنات} one {شحنة واحدة} two {شحنتان} few {# شحنات} many {# شحنة} other {# شحنة}}",
         "route": "المسار",
         "noWindow": "لا توجد نافذة زمنية مخططة.",
@@ -4935,6 +4972,7 @@
         "description": "{count, plural, zero {عدد الصفوف في هذه الصفحة: #.} one {صف واحد في هذه الصفحة.} two {صفان في هذه الصفحة.} few {# صفوف في هذه الصفحة.} many {# صفًا في هذه الصفحة.} other {# صف في هذه الصفحة.}}",
         "emptyTitle": "لا توجد طلبات استلام بعد",
         "emptyDescription": "أنشئ أول طلب استلام لبدء السجل.",
+        "emptyDescriptionReadOnly": "ستظهر طلبات الاستلام الجديدة هنا عند إنشائها.",
         "noOrigin": "لم يُسجَّل عنوان مصدر.",
         "noWindow": "لا توجد نافذة زمنية مطلوبة.",
         "routeRun": "تشغيل المسار",

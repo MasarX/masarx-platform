@@ -207,7 +207,11 @@ import {
   extractScanContext,
   extractSettlementSnapshot,
   extractTaskCardSnapshot,
+  formatCodAmountLabel,
   formatMoneyLabel,
+  formatOperationalStatusChip,
+  formatRouteStopKind,
+  formatRouteStopNumber,
   formatSettlementAmount,
   formatSettlementLabels,
   formatSettlementState,
@@ -247,7 +251,7 @@ import {
 } from "./src/mobile-shell-connectivity";
 import { MobileV2NativeShell } from "./src/mobile-v2-preview-screen";
 import { MobileWebThemeColorHost } from "./src/mobile-web-theme-color";
-import { normalizeMobileV2Role } from "./src/mobile-v2-rpc-hooks";
+import { formatFieldOpsRoleSwitchFailure, normalizeMobileV2Role } from "./src/mobile-v2-rpc-hooks";
 import {
   type MobileDisplayPolicy,
   type MobileDirectionMode,
@@ -270,8 +274,8 @@ import {
 } from "./src/mobile-theme";
 import { ThemeProvider, useTheme, type ThemeContextValue } from "./src/mobile-theme-context";
 import { FieldOpsDrawerCloseButton } from "./src/mobile-drawer-close-button";
-import { EN_STRINGS, formatFieldOpsList, formatFieldOpsTemplate, getFieldOpsStrings, selectFieldOpsPluralForm, type FieldOpsStrings } from "./src/i18n";
-import { formatMobileV2Number, isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
+import { EN_STRINGS, formatFieldOpsList, formatFieldOpsTemplate, getFieldOpsStrings, resolveFieldOpsActiveRoleLabel, selectFieldOpsPluralForm, type FieldOpsStrings } from "./src/i18n";
+import { formatMobileV2Number, formatMobileV2ParcelCount, isolateFieldOpsValue } from "./src/mobile-v2-ops-helpers";
 import { mobileActionAccessibility, mobileSyncAccessibility } from "./src/mobile-action-accessibility";
 import { buildSignaturePdf } from "./src/mobile-signature-pdf";
 import { resolveComposerEvidence, composerRetryArgs, buildComposerEvidenceMap, normalizeSelfKycFields, validateSelfKycFields } from "./src/mobile-composer-evidence";
@@ -1412,22 +1416,6 @@ function formatOperationalTitle(input: {
 
 function normalizeTaskStateToken(value: unknown) {
   return coerceValueText(value)?.trim().toLowerCase() ?? null;
-}
-
-function formatOperationalStatusChip(status: string | null | undefined, statusReason?: string | null) {
-  const normalizedStatus = normalizeTaskStateToken(status);
-  const normalizedReason = normalizeTaskStateToken(statusReason);
-
-  if (normalizedStatus === "in_progress" && normalizedReason) {
-    return formatKeyLabel(normalizedReason);
-  }
-  if (normalizedStatus) {
-    return formatKeyLabel(normalizedStatus);
-  }
-  if (normalizedReason) {
-    return formatKeyLabel(normalizedReason);
-  }
-  return null;
 }
 
 function isRouteStopExecutionTask(detailValue: unknown) {
@@ -3199,7 +3187,8 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       setNavOpen(false);
     },
     onError: (error) => {
-      showMobileNotice("Work mode unavailable", formatUnknownError(error));
+      logDebugFailure("failed to switch active role", formatUnknownError(error));
+      showMobileNotice(strings.more.roleSwitchFailed, formatFieldOpsRoleSwitchFailure(error, strings));
     },
   });
 
@@ -5291,10 +5280,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     if (!items.length) return false;
     return items.some((entry) => {
       if (isRouteSurface) {
-        return Boolean(extractRouteCardSnapshot(entry).codBadge);
+        return extractRouteCardSnapshot(entry).codAmount != null;
       }
       if (resource === "tasks" && !isRouteSurface && !isSettlementsSurface) {
-        return Boolean(extractTaskCardSnapshot(entry).codBadge);
+        return extractTaskCardSnapshot(entry).codAmount != null;
       }
       return false;
     });
@@ -5381,13 +5370,14 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     enabled: liveSourceSelection.state === "ready" && Boolean(liveRegistryQuery.data) && !liveRegistryQuery.isError,
     staleTime: 15_000,
   });
-  const userRoleLabel = effectiveActiveRole?.label ??
-    resolveMobileRoleLabel(me?.user?.user_type ?? null);
+  const userRoleLabel = effectiveActiveRole
+    ? resolveFieldOpsActiveRoleLabel(effectiveActiveRole, selectedLocaleMode)
+    : resolveMobileRoleLabel(me?.user?.user_type ?? null, selectedLocaleMode);
   const userRoleCode = React.useMemo(() => resolveMobileRoleCode(userRoleLabel), [userRoleLabel]);
-  const shellHeaderLines = resolveMobileShellHeaderLines(publicConfig.appName, me?.user?.user_type ?? null);
+  const shellHeaderLines = resolveMobileShellHeaderLines(publicConfig.appName, me?.user?.user_type ?? null, selectedLocaleMode);
   const shellHeaderTitle = React.useMemo(
-    () => resolveMobileShellHeaderTitle(publicConfig.appName, me?.user?.user_type ?? null),
-    [me?.user?.user_type, publicConfig.appName]
+    () => resolveMobileShellHeaderTitle(publicConfig.appName, me?.user?.user_type ?? null, selectedLocaleMode),
+    [me?.user?.user_type, publicConfig.appName, selectedLocaleMode]
   );
   const headerSafeAreaStyle = React.useMemo(
     () => ({ paddingTop: resolveHeaderTopPadding(safeAreaInsets.top) }),
@@ -5425,12 +5415,12 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       <ScrollView contentContainerStyle={styles.drawerContent}>
         {activeRoleQuery.isError ? (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Work mode</Text>
-            <Text style={styles.navItemBadge}>Unavailable</Text>
+            <Text style={styles.sectionTitle}>{strings.shell.activeRole}</Text>
+            <Text style={styles.navItemBadge}>{strings.shell.unavailable}</Text>
           </View>
         ) : activeRoleSnapshot && activeRoleSnapshot.eligibleRoles.length > 0 ? (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Work mode</Text>
+            <Text style={styles.sectionTitle}>{strings.shell.activeRole}</Text>
             {activeRoleSnapshot.eligibleRoles.map((role) => {
               const selected = effectiveActiveRole?.roleId === role.roleId;
               return (
@@ -5448,8 +5438,8 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                     setActiveRoleMutation.isPending && styles.navItemDisabled,
                   ]}
                 >
-                  <Text style={styles.navItemLabel}>{role.label}</Text>
-                  {selected ? <Text style={styles.navItemBadge}>Selected</Text> : null}
+                  <Text style={styles.navItemLabel}>{resolveFieldOpsActiveRoleLabel(role, selectedLocaleMode)}</Text>
+                  {selected ? <Text style={styles.navItemBadge}>{strings.roleSelectScreen.selected}</Text> : null}
                 </Pressable>
               );
             })}
@@ -5558,7 +5548,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           >
             <Text style={styles.navItemLabel}>{view.label || view.id}</Text>
             {resolvedViewId === view.id ? (
-              <Text style={styles.navItemBadge}>Selected</Text>
+              <Text style={styles.navItemBadge}>{strings.roleSelectScreen.selected}</Text>
             ) : null}
           </Pressable>
         ))}
@@ -6521,33 +6511,41 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
             <View style={styles.listPane}>
               {liveSourceSelection.state === "ready" ? (
                 <View style={styles.noticeCard}>
-                  <Text style={styles.noticeText}>Live operations · {effectiveActiveRole?.label}</Text>
+                  <Text style={styles.noticeText}>{strings.shell.liveOperations.replace("{role}", () => userRoleLabel)}</Text>
                   {liveRegistryQuery.isError || liveOperationsQuery.isError ? (
-                    <Text style={styles.error}>Live sources could not be loaded.</Text>
+                    <Text style={styles.error}>{strings.shell.liveSources.loadFailed}</Text>
                   ) : liveOperationsQuery.isLoading || !liveOperationsQuery.data ? (
-                    <Text style={styles.noticeSubtext}>Loading scoped live sources...</Text>
+                    <Text style={styles.noticeSubtext}>{strings.shell.liveSources.loading}</Text>
                   ) : liveOperationsQuery.data.state === "empty" ? (
-                    <Text style={styles.noticeSubtext}>No visible live records in this scope.</Text>
+                    <Text style={styles.noticeSubtext}>{strings.shell.liveSources.empty}</Text>
                   ) : liveOperationsQuery.data.state === "absent" ? (
-                    <Text style={styles.noticeSubtext}>Live sources are not available for this scope.</Text>
+                    <Text style={styles.noticeSubtext}>{strings.shell.liveSources.absent}</Text>
                   ) : (
                     <View>
-                      <Text style={styles.noticeSubtext}>Work: {liveOperationsQuery.data.work.state} · returned visible items: {liveOperationsQuery.data.work.visibleCount ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Pickup: {liveOperationsQuery.data.pickup.state}</Text>
-                      <Text style={styles.noticeSubtext}>Pickup identity: {liveOperationsQuery.data.pickup.id ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Window: {liveOperationsQuery.data.pickup.windowStartAt ?? "Unavailable"} – {liveOperationsQuery.data.pickup.windowEndAt ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Expected / picked: {liveOperationsQuery.data.pickup.expectedCount ?? "Unavailable"} / {liveOperationsQuery.data.pickup.pickedCount ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Pickup seal: {liveOperationsQuery.data.pickup.seal ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Pickup failures: {liveOperationsQuery.data.pickup.failureCount ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Trip: {liveOperationsQuery.data.trip.id ?? "Unavailable"} · {liveOperationsQuery.data.trip.stage ?? liveOperationsQuery.data.trip.state}</Text>
-                      <Text style={styles.noticeSubtext}>Endpoints: {liveOperationsQuery.data.trip.origin ?? "Unavailable"} → {liveOperationsQuery.data.trip.destination ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Timing / ETA: {liveOperationsQuery.data.trip.plannedStartAt ?? liveOperationsQuery.data.trip.startedAt ?? "Unavailable"} / {liveOperationsQuery.data.trip.eta ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Driver / vehicle: {liveOperationsQuery.data.trip.driverId ?? "Unavailable"} / {liveOperationsQuery.data.trip.vehicleId ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Count / seal: {liveOperationsQuery.data.trip.count ?? "Unavailable"} / {liveOperationsQuery.data.trip.seal ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Manifest / context: {liveOperationsQuery.data.trip.manifest == null ? "Unavailable" : "Available"} / {liveOperationsQuery.data.trip.context == null ? "Unavailable" : "Available"}</Text>
-                      <Text style={styles.noticeSubtext}>Sortation bays / recent / inducted: {liveOperationsQuery.data.sortation.bays ?? "Unavailable"} / {liveOperationsQuery.data.sortation.recent ?? "Unavailable"} / {liveOperationsQuery.data.sortation.inducted ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Throughput / minutes: {liveOperationsQuery.data.sortation.throughput ?? "Unavailable"} / {liveOperationsQuery.data.sortation.minutes ?? "Unavailable"}</Text>
-                      {liveOperationsQuery.data.state === "error" ? <Text style={styles.error}>One or more scoped sources failed.</Text> : null}
+                      {liveOperationsQuery.data.state === "error" ? (
+                        <Text style={styles.error}>{strings.shell.liveSources.partialFailure}</Text>
+                      ) : (
+                        <Text style={styles.noticeSubtext}>{strings.shell.liveSources.ready}</Text>
+                      )}
+                      {diagnosticsEnabled ? (
+                        <View>
+                          <Text style={styles.noticeSubtext}>Work: {liveOperationsQuery.data.work.state} · returned visible items: {liveOperationsQuery.data.work.visibleCount ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Pickup: {liveOperationsQuery.data.pickup.state}</Text>
+                          <Text style={styles.noticeSubtext}>Pickup identity: {liveOperationsQuery.data.pickup.id ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Window: {liveOperationsQuery.data.pickup.windowStartAt ?? "Unavailable"} – {liveOperationsQuery.data.pickup.windowEndAt ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Expected / picked: {liveOperationsQuery.data.pickup.expectedCount ?? "Unavailable"} / {liveOperationsQuery.data.pickup.pickedCount ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Pickup seal: {liveOperationsQuery.data.pickup.seal ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Pickup failures: {liveOperationsQuery.data.pickup.failureCount ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Trip: {liveOperationsQuery.data.trip.id ?? "Unavailable"} · {liveOperationsQuery.data.trip.stage ?? liveOperationsQuery.data.trip.state}</Text>
+                          <Text style={styles.noticeSubtext}>Endpoints: {liveOperationsQuery.data.trip.origin ?? "Unavailable"} → {liveOperationsQuery.data.trip.destination ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Timing / ETA: {liveOperationsQuery.data.trip.plannedStartAt ?? liveOperationsQuery.data.trip.startedAt ?? "Unavailable"} / {liveOperationsQuery.data.trip.eta ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Driver / vehicle: {liveOperationsQuery.data.trip.driverId ?? "Unavailable"} / {liveOperationsQuery.data.trip.vehicleId ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Count / seal: {liveOperationsQuery.data.trip.count ?? "Unavailable"} / {liveOperationsQuery.data.trip.seal ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Manifest / context: {liveOperationsQuery.data.trip.manifest == null ? "Unavailable" : "Available"} / {liveOperationsQuery.data.trip.context == null ? "Unavailable" : "Available"}</Text>
+                          <Text style={styles.noticeSubtext}>Sortation bays / recent / inducted: {liveOperationsQuery.data.sortation.bays ?? "Unavailable"} / {liveOperationsQuery.data.sortation.recent ?? "Unavailable"} / {liveOperationsQuery.data.sortation.inducted ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Throughput / minutes: {liveOperationsQuery.data.sortation.throughput ?? "Unavailable"} / {liveOperationsQuery.data.sortation.minutes ?? "Unavailable"}</Text>
+                        </View>
+                      ) : null}
                     </View>
                   )}
                 </View>
@@ -9572,15 +9570,15 @@ function RouteSurfaceDetailExtensions({
     [strings, interactionLocked, onEnqueueUiEvents, platform, withRouteActionLock]
   );
 
-  const operationalStatus = formatOperationalStatusChip(stop.status, stop.statusReason);
+  const operationalStatus = formatOperationalStatusChip(stop.status, stop.statusReason, locale);
   const statusChips = formatRouteStopDetailChips(
     stop,
-    { status: operationalStatus, kind: stop.kind ? formatKeyLabel(stop.kind) : null },
+    { status: operationalStatus, kind: formatRouteStopKind(stop.kind, locale) },
     locale,
   );
-  const expectedCodLabel = formatMoneyLabel(stop.expectedAmount ?? stop.codAmount, stop.currency);
-  const collectedCodLabel = formatMoneyLabel(stop.collectedAmount, stop.currency);
-  const varianceCodLabel = formatMoneyLabel(stop.varianceAmount, stop.currency);
+  const expectedCodLabel = formatMoneyLabel(stop.expectedAmount ?? stop.codAmount, stop.currency, locale);
+  const collectedCodLabel = formatMoneyLabel(stop.collectedAmount, stop.currency, locale);
+  const varianceCodLabel = formatMoneyLabel(stop.varianceAmount, stop.currency, locale);
   const proofArtifactLabel =
     stop.proofArtifactCount != null
       ? String(stop.proofArtifactCount)
@@ -9891,7 +9889,7 @@ function RouteSurfaceDetailExtensions({
             <Text style={styles.noticeSubtext}>{strings.routeStopDetail.collectionNotRequired}</Text>
           ) : (
             <Text style={styles.noticeSubtext}>
-              {expectedCodLabel ? strings.routeStopDetail.expectedAmount.replace("{amount}", () => String(expectedCodLabel)) : strings.routeStopDetail.collectionDetails}
+              {expectedCodLabel ? formatFieldOpsTemplate(strings.routeStopDetail.expectedAmount, { amount: expectedCodLabel }, locale) : strings.routeStopDetail.collectionDetails}
             </Text>
           )}
           {stop.paymentModeLabel ? (
@@ -9906,12 +9904,12 @@ function RouteSurfaceDetailExtensions({
           ) : null}
           {collectedCodLabel ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              {strings.routeStopDetail.collectedAmount.replace("{amount}", () => String(collectedCodLabel))}
+              {formatFieldOpsTemplate(strings.routeStopDetail.collectedAmount, { amount: collectedCodLabel }, locale)}
             </Text>
           ) : null}
           {varianceCodLabel ? (
             <Text style={[styles.noticeSubtext, { marginTop: 4 }]}>
-              {strings.routeStopDetail.varianceAmount.replace("{amount}", () => String(varianceCodLabel))}
+              {formatFieldOpsTemplate(strings.routeStopDetail.varianceAmount, { amount: varianceCodLabel }, locale)}
             </Text>
           ) : null}
           {stop.discrepancyKind ? (
@@ -10558,8 +10556,9 @@ function ResourceListView({
                 })
                 .map((entry) => {
                   const meta: string[] = [];
-                  if (entry.route.kind) meta.push(entry.route.kind);
-                  if (entry.route.sequence != null) meta.push(`#${entry.route.sequence}`);
+                  const kindLabel = formatRouteStopKind(entry.route.kind, locale);
+                  if (kindLabel) meta.push(kindLabel);
+                  if (entry.route.sequence != null) meta.push(formatRouteStopNumber(entry.route.sequence, locale));
                   if (entry.route.etaMin != null) meta.push(formatRouteStopEta(entry.route.etaMin, locale));
                   return (
                     <Pressable
@@ -10581,17 +10580,21 @@ function ResourceListView({
                         ))}
                         {entry.route.packageCount != null ? (
                           <View style={styles.chip}>
-                            <Text style={styles.chipText}>{entry.route.packageCount} pkg</Text>
+                            <Text style={styles.chipText}>{formatMobileV2ParcelCount(entry.route.packageCount, locale)}</Text>
                           </View>
                         ) : null}
-                        {entry.route.codBadge ? (
+                        {entry.route.codAmount != null ? (
                           <View style={styles.chip}>
-                            <Text style={styles.chipText}>{entry.route.codBadge}</Text>
+                            <Text style={styles.chipText}>
+                              {formatCodAmountLabel(entry.route.codAmount, entry.route.currency, locale)}
+                            </Text>
                           </View>
                         ) : null}
                         {entry.route.status ? (
                           <View style={styles.chip}>
-                            <Text style={styles.chipText}>{entry.route.status}</Text>
+                            <Text style={styles.chipText}>
+                              {formatOperationalStatusChip(entry.route.status, entry.route.statusReason, locale)}
+                            </Text>
                           </View>
                         ) : null}
                       </View>
@@ -10643,12 +10646,14 @@ function ResourceListView({
               ].filter(Boolean) as string[];
               const meta: string[] = [];
               if (route.reference) meta.push(route.reference);
-              if (route.kind) meta.push(route.kind);
-              if (route.sequence != null) meta.push(`#${route.sequence}`);
+              const kindLabel = formatRouteStopKind(route.kind, locale);
+              if (kindLabel) meta.push(kindLabel);
+              if (route.sequence != null) meta.push(formatRouteStopNumber(route.sequence, locale));
               if (route.etaMin != null) meta.push(formatRouteStopEta(route.etaMin, locale));
-              if (route.packageCount != null) meta.push(`${route.packageCount} pkg`);
-              if (route.codBadge) meta.push(route.codBadge);
-              const routeStatusChip = formatOperationalStatusChip(route.status, route.statusReason);
+              if (route.packageCount != null) meta.push(formatMobileV2ParcelCount(route.packageCount, locale));
+              const codLabel = formatCodAmountLabel(route.codAmount, route.currency, locale);
+              if (codLabel) meta.push(codLabel);
+              const routeStatusChip = formatOperationalStatusChip(route.status, route.statusReason, locale);
               if (routeStatusChip) meta.push(routeStatusChip);
 
               return (
@@ -10722,11 +10727,11 @@ function ResourceListView({
               ].filter(Boolean) as string[];
               const chips = [
                 task.reference,
-                formatOperationalStatusChip(task.status, task.statusReason),
+                formatOperationalStatusChip(task.status, task.statusReason, locale),
                 task.priority,
                 task.due,
-                task.packageCount != null ? `${task.packageCount} pkg` : null,
-                task.codBadge,
+                task.packageCount != null ? formatMobileV2ParcelCount(task.packageCount, locale) : null,
+                formatCodAmountLabel(task.codAmount, task.currency, locale),
               ].filter(Boolean) as string[];
 
               return (

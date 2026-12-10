@@ -404,6 +404,7 @@ type DriverKpiThresholds = {
 // ─── Page-level module ────────────────────────────────────────────────────
 export function DriversModule() {
   const t = useT();
+  const tCount = useTCount();
   const { scope, currentTenantId } = useIdentity();
   const canRead = useCapability(CAP.FLEET_READ);
   const canCreateDriver = useCapability(CAP.FLEET_WRITE);
@@ -935,7 +936,7 @@ export function DriversModule() {
 
   function openSuspendModal(rows: DriverProfileRow[]) {
     modal.open({
-      title: fill(rows.length === 1 ? t('fleetDrivers.modal.suspendOne') : t('fleetDrivers.modal.suspendOther'), { n: rows.length }),
+      title: tCount('fleetDrivers.modal.suspend', rows.length),
       body: (
         <BulkSuspendBody
           drivers={rows}
