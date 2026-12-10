@@ -2238,7 +2238,7 @@ test.each([
     await user.click(minimized);
     const expanded = screen.getByTestId("bulk-actions-print-progress");
     expect(expanded).not.toHaveAttribute("aria-busy");
-    if (unverified) expect(expanded).toHaveTextContent("This panel is no longer checking backend completion.");
+    if (unverified) expect(expanded).toHaveTextContent("This panel is no longer checking for completion.");
     await user.click(within(expanded).getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByTestId("bulk-actions-print-progress")).not.toBeInTheDocument();
   } finally {
