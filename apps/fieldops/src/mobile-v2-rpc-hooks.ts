@@ -29,6 +29,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseExecutor } from "@masarx/auth/mobile";
 
 import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
+import type { FieldOpsStrings } from "./i18n";
 
 import {
   emitMobileV2TraceEvent,
@@ -603,8 +604,20 @@ export function getMobileV2SupabaseSchemaClient(
   return schemaClientFactory.call(supabase, schema);
 }
 
+// Reads `code` from any object: supabase-js returns a plain `{ message, code, details, hint }` object when
+// `throwOnError` is off, and `callRpc` rethrows it as an Error carrying the same `code` (#2300).
 export function isMobileV2RpcAccessDenied(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "42501";
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "42501";
+}
+
+/**
+ * The role-switch failure body in the display language (#2300). `ui_set_fieldops_active_role_v1` raises 42501 for
+ * a missing tenant context, a device that is not active and owned, and a role that is not eligible, with no other
+ * field to tell them apart, so every 42501 reads one body true for all three. Anything else reads a catalog retry
+ * line. Never the server text, RPC name or code.
+ */
+export function formatFieldOpsRoleSwitchFailure(error: unknown, strings: Pick<FieldOpsStrings, "more">): string {
+  return isMobileV2RpcAccessDenied(error) ? strings.more.roleSwitchDeniedBody : strings.more.roleSwitchFailedBody;
 }
 
 async function callRpc<TParams extends Record<string, unknown>>(

@@ -566,7 +566,7 @@ import {
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
-import { formatFieldOpsList, getStrings, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsList, formatFieldOpsRoleSwitched, formatFieldOpsTemplate, getStrings, resolveFieldOpsWorkRoleLabel, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 import { mobileV2RouteLoadScanFailureMessage } from "./mobile-route-load-refusal";
 
 export function formatMobileV2VehicleReadbackState(
@@ -1243,9 +1243,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     return strings.header.tasksSub
       .replace("{visible}", () => formatMobileV2Number(tasksViewResult.rows.length, ctx.locale))
       .replace("{total}", () => formatMobileV2Number(all.length, ctx.locale))
-      .replace("{role}", () => strings.header.roles[activeRole])
+      .replace("{role}", () => resolveFieldOpsWorkRoleLabel(activeRole, localeCode))
       .replace("{sort}", () => getMobileV2TaskSortLabel(tasksSortKey, strings).toLowerCase());
-  }, [tasksRpcState, tasksViewResult, activeRole, tasksSortKey, strings, ctx.locale]);
+  }, [tasksRpcState, tasksViewResult, activeRole, localeCode, tasksSortKey, strings, ctx.locale]);
   const [sortationInductedBoost, setSortationInductedBoost] = React.useState<number>(0);
   // Wave number resolved via mobile_sortation_policy in production;
   // exposed here so the subtitle can render "Cross-dock induction · Wave N".
@@ -4465,7 +4465,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       if (nextRole === null || !availableRoles.includes(nextRole)) {
         setToast({
           id: `role-denied-${Date.now()}`,
-          message: "This role is not assigned to your account",
+          message: strings.more.roleNotAssigned,
           kind: "warning",
         });
         return;
@@ -4475,7 +4475,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         props.onActiveRoleChange?.(nextRole);
         setToast({
           id: `role-${Date.now()}`,
-          message: `Switched to ${nextRole}`,
+          message: formatFieldOpsRoleSwitched(nextRole, localeCode),
           kind: "info",
         });
         return;
@@ -4490,14 +4490,14 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           void routeRpc.refetch();
           setToast({
             id: `role-${Date.now()}`,
-            message: `Switched to ${envelope.activeRole}`,
+            message: formatFieldOpsRoleSwitched(envelope.activeRole, localeCode),
             kind: "info",
           });
         },
         onError: (error) => {
           setToast({
             id: `role-error-${Date.now()}`,
-            message: formatMobileV2UserError(error, "Role switch failed"),
+            message: formatMobileV2UserError(error, strings.more.roleSwitchFailed),
             kind: "warning",
           });
         },
@@ -4507,10 +4507,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       activeRoleQuery,
       availableRoles,
       isShowcase,
+      localeCode,
       navigationRpc,
       props,
       routeRpc,
       setActiveRoleMutation,
+      strings.more,
       tasksRpc,
     ],
   );
@@ -4866,7 +4868,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                             ? (supervisorQueueRpc.data === undefined ? "" : [strings.supervisorQueue.pending.replace("{count}", supervisorPendingCount), liveSupervisorQueue.supervisorName]
                                                 .filter((seg) => seg.length > 0)
                                                 .join(" · "))
-                                            : strings.header.defaultSub.replace("{theme}", () => strings.header.themeNames[ctx.themeKey]).replace("{role}", () => strings.header.roles[activeRole])
+                                            : strings.header.defaultSub.replace("{theme}", () => strings.header.themeNames[ctx.themeKey]).replace("{role}", () => resolveFieldOpsWorkRoleLabel(activeRole, localeCode))
         }
         onBack={
           // Demo-parity fix: only true detail / sub-flow screens show
@@ -6691,6 +6693,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               const actionLabel =
                 loaderPolicy.actions.find((candidate) => candidate.key === effectiveAction)?.label ?? effectiveAction;
               const submitRpc = getLoaderActionSubmitRpc(loaderPolicy, effectiveAction);
+              const actionConfirmed = (count: number): string =>
+                formatFieldOpsTemplate(
+                  selectFieldOpsPluralForm(strings.loaderScan, "actionConfirmed", ctx.locale, count),
+                  { action: actionLabel, count: headerNumber(count) },
+                  ctx.locale,
+                );
               emitMobileV2TraceEvent("loader.submit.press", {
                 action: effectiveAction,
                 submitRpc,
@@ -6808,7 +6816,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                     );
                     setToast({
                       id: `route-load-submit-${Date.now()}`,
-                      message: `${actionLabel} confirmed - ${submittedCodes.length} scan${submittedCodes.length === 1 ? "" : "s"}`,
+                      message: actionConfirmed(submittedCodes.length),
                       kind: "success",
                     });
                   } catch (err) {
@@ -6897,7 +6905,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   setLoaderScans([...readback.scans]);
                   setToast({
                     id: `loader-submit-${Date.now()}`,
-                    message: `${actionLabel} confirmed - ${count} scans`,
+                    message: actionConfirmed(count),
                     kind: "success",
                   });
                 })

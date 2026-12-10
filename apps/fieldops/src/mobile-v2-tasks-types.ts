@@ -3,13 +3,13 @@
 // screen consumes these. Pure module so unit tests can cover ordering and
 // grouping without rendering JSX.
 
-import { formatFieldOpsDateTime, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsDateTime, getStrings, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 import {
   MOBILE_V2_DAMAGE_HOLD_DEFAULT_CATEGORIES,
   damageSeverityLabel,
 } from "./mobile-v2-damage-hold-policy";
 import type { MobileV2DamageSeverity } from "./mobile-v2-sheet-damage-hold";
-import { formatMobileV2CurrencyCompact, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
+import { formatMobileV2CurrencyCompact, formatMobileV2Number, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_POD_DEFAULT_POLICY,
   resolveMobileV2PodFailReasonLabel,
@@ -370,7 +370,8 @@ export function deriveMobileV2TaskMetaLabel(task: MobileV2Task, locale = "en"): 
   }
   const boxes = metaNumber(meta, "box_count");
   if (boxes !== null && boxes > 0) {
-    return `${boxes} ${boxes === 1 ? "box" : "boxes"}`;
+    return selectFieldOpsPluralForm(getStrings(resolveLocaleCode(locale)).taskControls, "boxCount", locale, boxes)
+      .replace("{count}", () => formatMobileV2Number(boxes, locale));
   }
   const queued = metaNumber(meta, "queued");
   if (queued !== null && queued > 0) {

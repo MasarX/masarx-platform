@@ -224,7 +224,7 @@ function codEntryLifecycle(status: unknown): CodEntryLifecycleMetadata | null {
 export function CodModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.COD_READ);
-  const { t, fmtCurrency, fmtNumber } = useI18n();
+  const { t, tCount, fmtCurrency, fmtNumber } = useI18n();
   const identity = useIdentity();
   const { scope } = identity;
   const activeTenantId = scope.tenant?.id ?? identity.currentTenantId();
@@ -717,9 +717,9 @@ export function CodModule() {
       return (
         <div>
           <p className="state__hint">
-            {fill(t(eligible.length === 1 ? 'cod.bulkSettlement.introOne' : 'cod.bulkSettlement.introOther'), { n: eligible.length })}
+            {tCount('cod.bulkSettlement.intro', eligible.length)}
             {skipped.length
-              ? ` ${fill(t(skipped.length === 1 ? 'cod.bulkSettlement.skippedOne' : 'cod.bulkSettlement.skippedOther'), { n: skipped.length })}`
+              ? ` ${tCount('cod.bulkSettlement.skippedRows', skipped.length)}`
               : ''}
           </p>
           <div className="card mono" style={{ fontSize: '11px', lineHeight: 1.6, marginTop: 10 }}>
@@ -755,10 +755,7 @@ export function CodModule() {
                 );
                 const succeeded = results.filter(Boolean).length;
                 pushToast(
-                  fill(t(eligible.length === 1 ? 'cod.toast.bulkStartedOne' : 'cod.toast.bulkStartedOther'), {
-                    n: succeeded,
-                    total: eligible.length,
-                  }),
+                  fill(tCount('cod.toast.bulkStarted', eligible.length), { n: fmtNumber(succeeded) }),
                   succeeded === eligible.length ? 'good' : 'warn',
                 );
               }}
@@ -1077,7 +1074,7 @@ export function CodModule() {
       return (
         <div>
           <p className="state__hint">
-            {fill(t('cod.bulkCount.intro'), { n: remittable.length })}
+            {tCount('cod.bulkCount.intro', remittable.length)}
           </p>
           <div
             style={{

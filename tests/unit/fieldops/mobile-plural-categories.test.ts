@@ -142,7 +142,6 @@ const FAMILIES: ReadonlyArray<readonly [keyof FieldOpsStrings, string, readonly 
 const ONE_TWO: ReadonlyArray<readonly [keyof FieldOpsStrings, string, string, string]> = [
   ["lookupScreen", "matches", "نتيجة واحدة", "نتيجتان"],
   ["settlements", "statusBatches", "تشمل آخر حالة دفعة واحدة", "تشمل آخر حالة دفعتين"],
-  ["a11yDiagnostics", "findingCount", "ملاحظة واحدة", "ملاحظتان"],
   ["hubPickupScreen", "heldDaysChip", "محتجز يومًا واحدًا", "محتجز يومين"],
   ["pickupsScreen", "pickupCount", "استلام واحد", "استلامان"],
   ["profileScreen", "streakDays", "سلسلة يوم واحد", "سلسلة يومين"],
@@ -225,14 +224,12 @@ describe("FieldOps count messages use one form per CLDR category (#1270)", () =>
     expect(choiceSites(key)).toEqual({});
   });
 
-  test("only the tracked English count texts and two non-text codes choose between words with a count comparison", () => {
+  test("only the tracked English count text and two non-text codes choose between words with a count comparison", () => {
     const suffix = countChoice(String.raw`(["'\x60])[A-Za-z ]*\1\s*:\s*(["'\x60])[A-Za-z ]*\2`);
     expect(SUFFIX_SAMPLES.map((text) => text.match(suffix)?.length ?? 0)).toEqual(SUFFIX_SAMPLES.map(() => 1));
     expect(choiceSites(suffix)).toEqual({
-      // English-only count text: #852 tracks the loader submit label, #2222 the other two.
+      // English-only count text: #852 tracks the loader submit label.
       "src/mobile-v2-loader-submit-control.ts": 1,
-      "src/mobile-v2-preview-screen.tsx": 1,
-      "src/mobile-v2-tasks-types.ts": 1,
       // Not shown text: the English branch of the plural selector itself returns "one" or "other".
       "src/i18n/plural.ts": 1,
       // Not shown text: a reschedule slot's fit code, "good" or "ok".

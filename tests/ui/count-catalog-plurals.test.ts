@@ -79,14 +79,14 @@ const cases: Record<string, Expected> = {
     ["Opened 0 label downloads. 0 failed.", "Opened 1 label download. 1 failed.", "Opened 2 label downloads. 2 failed."],
     ["تم فتح 0 تنزيلات للملصقات. لم يفشل أي ملف.", "تم فتح تنزيل واحد للملصق. تعذر فتح ملف واحد.", "تم فتح تنزيلين للملصقات. تعذر فتح ملفين.", "تم فتح 3 تنزيلات للملصقات. تعذر فتح 3 ملفات.", "تم فتح 11 تنزيلًا للملصقات. تعذر فتح 11 ملفًا.", "تم فتح 100 تنزيل للملصقات. تعذر فتح 100 ملف."]],
   "pickupWaves.ledger.description": [
-    ["Loaded from pickup_waves. 0 rows on this page.", "Loaded from pickup_waves. 1 row on this page.", "Loaded from pickup_waves. 2 rows on this page."],
-    ["محمّل من pickup_waves. عدد الصفوف في هذه الصفحة: 0.", "محمّل من pickup_waves. صف واحد في هذه الصفحة.", "محمّل من pickup_waves. صفان في هذه الصفحة.", "محمّل من pickup_waves. 3 صفوف في هذه الصفحة.", "محمّل من pickup_waves. 11 صفًا في هذه الصفحة.", "محمّل من pickup_waves. 100 صف في هذه الصفحة."]],
+    ["0 rows on this page.", "1 row on this page.", "2 rows on this page."],
+    ["عدد الصفوف في هذه الصفحة: 0.", "صف واحد في هذه الصفحة.", "صفان في هذه الصفحة.", "3 صفوف في هذه الصفحة.", "11 صفًا في هذه الصفحة.", "100 صف في هذه الصفحة."]],
   "pickupRequests.ledger.description": [
-    ["Loaded from pickup_requests. 0 rows on this page.", "Loaded from pickup_requests. 1 row on this page.", "Loaded from pickup_requests. 2 rows on this page."],
-    ["محمّل من pickup_requests. عدد الصفوف في هذه الصفحة: 0.", "محمّل من pickup_requests. صف واحد في هذه الصفحة.", "محمّل من pickup_requests. صفان في هذه الصفحة.", "محمّل من pickup_requests. 3 صفوف في هذه الصفحة.", "محمّل من pickup_requests. 11 صفًا في هذه الصفحة.", "محمّل من pickup_requests. 100 صف في هذه الصفحة."]],
+    ["0 rows on this page.", "1 row on this page.", "2 rows on this page."],
+    ["عدد الصفوف في هذه الصفحة: 0.", "صف واحد في هذه الصفحة.", "صفان في هذه الصفحة.", "3 صفوف في هذه الصفحة.", "11 صفًا في هذه الصفحة.", "100 صف في هذه الصفحة."]],
   "pickupFailures.ledger.description": [
-    ["Loaded from pickup_failures. 0 rows on this page.", "Loaded from pickup_failures. 1 row on this page.", "Loaded from pickup_failures. 2 rows on this page."],
-    ["محمّل من pickup_failures. عدد الصفوف في هذه الصفحة: 0.", "محمّل من pickup_failures. صف واحد في هذه الصفحة.", "محمّل من pickup_failures. صفان في هذه الصفحة.", "محمّل من pickup_failures. 3 صفوف في هذه الصفحة.", "محمّل من pickup_failures. 11 صفًا في هذه الصفحة.", "محمّل من pickup_failures. 100 صف في هذه الصفحة."]],
+    ["0 rows on this page.", "1 row on this page.", "2 rows on this page."],
+    ["عدد الصفوف في هذه الصفحة: 0.", "صف واحد في هذه الصفحة.", "صفان في هذه الصفحة.", "3 صفوف في هذه الصفحة.", "11 صفًا في هذه الصفحة.", "100 صف في هذه الصفحة."]],
   "resourceImport.run.processed": [
     ["Processed 0 of 0 staged rows", "Processed 0 of 1 staged row", "Processed 0 of 2 staged rows"],
     ["عولج 0 من أصل 0 صفوف مجهّزة", "عولج 0 من أصل صف واحد مجهّز", "عولج 0 من أصل صفين مجهّزين", "عولج 0 من أصل 3 صفوف مجهّزة", "عولج 0 من أصل 11 صفًا مجهّزًا", "عولج 0 من أصل 100 صف مجهّز"]],

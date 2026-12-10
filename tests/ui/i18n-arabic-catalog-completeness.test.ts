@@ -10,29 +10,14 @@ import { messagePlaceholders } from "./icu-message-arguments";
 // Pure placeholder/symbol templates (no Latin letters outside `{token}`) are allowed structurally.
 const SHARED_LATIN_ALLOWED: Record<string, string> = {
   "ui.auth.signIn.emailPlaceholder": "RFC 2606 synthetic email placeholder",
-  "ui.workflowStudio.create.fields.namePlaceholder":
-    "machine workflow slug example",
-  "ui.workflowStudio.overlapExplorer.filters.sourcePlaceholder":
-    "machine field identifier example",
   "ui.workflowStudio.overlapExplorer.filters.eventPlaceholder":
     "machine event field name example",
   "ui.workflowStudio.triggers.workflowRuns.editor.statusesPlaceholder":
     "machine status tokens",
-  "ui.workflowStudio.steps.builder.add.fields.handlerPlaceholder":
-    "machine handler key identifier",
-  "ui.workflowStudio.steps.builder.editor.routing.fields.nextOperationPlaceholder":
-    "machine operation identifier",
   "ui.workflowStudio.steps.builder.editor.routing.fields.nextPriorityPlaceholder":
     "machine priority field identifier",
-  "ui.workflowStudio.steps.builder.editor.routing.fields.nextDelayPlaceholder":
-    "machine delay field identifier",
   "ui.workflowStudio.steps.builder.editor.metadata.modes.json":
     "data format acronym",
-  "ui.accessPolicyEditor.roles.add.keyPlaceholder": "machine role key example",
-  "ui.accessPolicyEditor.capabilities.add.keyPlaceholder":
-    "machine capability key example",
-  "ui.accessPolicyEditor.denies.add.capabilityPlaceholder":
-    "machine capability key example",
   "ui.accessPolicyRequest.scope.typePlaceholder":
     "server scope type enum tokens",
   "ui.labelDesigner.studio.acceptedImages": "image format acronyms",

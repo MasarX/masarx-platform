@@ -6,11 +6,11 @@ export const en = {
     webhookReceiverTimeoutReadback:
       'webhook-receiver edge invocation timed out; using canonical inbox readback',
     workflowStep: 'Step',
-    labelDesignInvalid: 'label_design must be an object',
-    labelTemplatesMissing: 'label_design.templates missing',
+    labelDesignInvalid: 'The label design is not valid.',
+    labelTemplatesMissing: 'The label design has no templates.',
     labelTemplateInvalid: 'template must be an object',
-    labelPageMissing: 'renderer_config.page missing',
-    labelBlocksMissing: 'renderer_config.blocks missing',
+    labelPageMissing: 'A label template has no page settings.',
+    labelBlocksMissing: 'A label template has no blocks.',
     labelDraftNotFound: 'Draft not found',
     labelDraftNotEditable: 'Only draft rows are editable',
     labelDraftNotArchivable: 'Only draft rows can be archived',
@@ -171,6 +171,25 @@ export const en = {
     run: 'Run',
     test: 'Test',
     execute: 'Execute',
+    // How many entries a nested payload value holds (formatPayloadCount); one form per CLDR plural category.
+    payloadCount: {
+      items: {
+        zero: '{count} items',
+        one: '1 item',
+        two: '2 items',
+        few: '{count} items',
+        many: '{count} items',
+        other: '{count} items',
+      },
+      details: {
+        zero: '{count} details',
+        one: '1 detail',
+        two: '2 details',
+        few: '{count} details',
+        many: '{count} details',
+        other: '{count} details',
+      },
+    },
   },
   states: {
     empty: { title: 'Nothing here yet', hint: 'When data lands, you will see it here.' },

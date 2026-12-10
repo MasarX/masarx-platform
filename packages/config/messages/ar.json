@@ -275,7 +275,7 @@
       "summary": {
         "title": "الحالة",
         "description": "تعني الحالة الخضراء أن الإعدادات الافتراضية المطلوبة لهذا النطاق موجودة وسليمة. وتعني بيانات الاعتماد المعلّقة أن الأساس ثُبّت تلقائيًا لكنه لا يزال يحتاج إلى تسليم بيانات اعتماد يديره المشغّل.",
-        "readRequired": "تتطلب هذه الصفحة إحدى الصلاحيات التالية على الأقل: `settings.read` أو `workflow_runs.read` أو `integration_plugins.read`.",
+        "readRequired": "تحتاج إلى صلاحية عرض الإعدادات أو تشغيلات سير العمل أو إضافات التكامل لعرض هذه الصفحة.",
         "noSnapshot": "لا تتوفر لقطة جاهزية لهذا النطاق بعد.",
         "healthy": "جميع إعدادات الإعداد الافتراضية المطلوبة لهذا النطاق جاهزة حاليًا.",
         "notHealthy": "لا يزال لدى النطاق انحراف معيق أو عمل معلّق لدى المشغّل.",
@@ -300,7 +300,7 @@
       "plugins": {
         "title": "الإضافات الأساسية",
         "descriptionClientSafe": "تعرض البوابة ملخص الأساس الآمن للعميل فقط. يبقى جرد الإضافات التفصيلي متاحًا للمشغّلين.",
-        "descriptionFull": "تُثبَّت الإضافات الأساسية تلقائيًا أثناء الإعداد. يجب أن تكون عناصر `auto_activate` فعّالة قبل عمليات اليوم الأول، وتبقى العناصر المعلّقة على بيانات الاعتماد ظاهرة حتى يُكمل المشغّل تسليم بيانات الاعتماد.",
+        "descriptionFull": "تُثبَّت الإضافات الأساسية تلقائيًا أثناء الإعداد. يجب أن تكون الإضافات المضبوطة على التفعيل التلقائي فعّالة قبل عمليات اليوم الأول، وتبقى العناصر المعلّقة على بيانات الاعتماد ظاهرة حتى يُكمل المشغّل تسليم بيانات الاعتماد.",
         "empty": "لا توجد إضافات أساسية مهيأة لهذا النطاق.",
         "clientSafeCounts": "الإضافات السليمة: {healthy}. تسليمات بيانات الاعتماد المعلّقة: {pending}.",
         "columns": {
@@ -544,7 +544,7 @@
         "recommendedAction": "الإجراء الموصى به: {action}",
         "details": "التفاصيل: {details}",
         "contextHints": {
-          "profile": "تأكد من أن للمستخدم المسجّل دخوله صف ملف في public.users ونطاق وصول.",
+          "profile": "تأكد من أن للمستخدم المسجّل دخوله ملف مستخدم ونطاق وصول.",
           "registry": "تأكد من تهيئة إعدادات سجل الواجهة والتنقل وإمكانية قراءتها.",
           "network": "تأكد من ضبط عنوان URL ومفتاح anon الخاصين بـ Supabase لمساحة العمل هذه، ومن إمكانية الوصول إلى المشروع."
         }
@@ -666,8 +666,8 @@
       "sidebarHint": "يُحمَّل التنقل من سياسة الصلاحيات والسجل.",
       "layoutFullLabel": "العرض الكامل",
       "layoutContainedLabel": "العرض المحدود",
-      "layoutFullAria": "التبديل إلى العرض الكامل",
-      "layoutContainedAria": "التبديل إلى العرض المحدود",
+      "layoutFullAria": "العرض الكامل، تبديل التخطيط",
+      "layoutContainedAria": "العرض المحدود، تبديل التخطيط",
       "pinLabel": "تثبيت",
       "userMenu": {
         "title": "قائمة المستخدم",
@@ -1182,6 +1182,32 @@
         "box_status": {
           "scanned": "تم المسح",
           "missing": "مفقود"
+        },
+        "user_type": {
+          "super_admin": "المسؤول العام",
+          "ops_admin": "مسؤول العمليات",
+          "account_manager": "مدير الحساب",
+          "client_admin": "مسؤول العميل",
+          "sender_user": "مستخدم مُرسِل",
+          "driver": "سائق",
+          "dispatcher": "منسق التوزيع",
+          "finance_viewer": "عارض المالية",
+          "fleet_manager": "مدير الأسطول",
+          "billing_viewer": "عارض الفوترة",
+          "tenant_integrations_approver": "معتمد تكاملات المستأجر",
+          "fieldops_money_driver": "سائق التحصيل النقدي"
+        },
+        "role_template": {
+          "ops_admin": "مسؤول العمليات",
+          "finance": "المالية",
+          "agreements_admin": "مسؤول الاتفاقيات",
+          "fleet_manager": "مدير الأسطول",
+          "warehouse_operator": "مشغّل المستودع",
+          "driver": "سائق",
+          "tenant_integrations_approver": "معتمد تكاملات المستأجر",
+          "fieldops_money_driver": "سائق التحصيل النقدي",
+          "super_admin": "المسؤول العام",
+          "supervisor": "مشرف"
         }
       },
       "media": {
@@ -1246,7 +1272,7 @@
     "commandCatalog": {
       "unknown": "غير معروف",
       "title": "أوامر {appLabel}",
-      "description": "دليل أوامر سير العمل المستند إلى سجل ui_command_registry.",
+      "description": "أوامر سير العمل المتاحة في مساحة عملك.",
       "sections": {
         "registryTitle": "سجل الأوامر",
         "registryDescription": "استعرض أوامر سير العمل المتاحة في هذا النطاق وصَفِّها."
@@ -1303,6 +1329,9 @@
       "readStatusLabel": "حالة سجل القراءة لدليل الأوامر",
       "noTargetDescription": "هذا الأمر مسجل ولكن ليس له مسار طلب في {appLabel}، فلا يمكن فتحه من هذا التطبيق."
     },
+    "signedInRole": {
+      "fallback": "عضو الفريق"
+    },
     "dashboard": {
       "reporting": {
         "title": "تقارير الشحنات",
@@ -1347,7 +1376,15 @@
       "capabilitiesTitle": "الصلاحيات",
       "capabilitiesActive": "{count} نشطة",
       "capabilitiesResources": "{count, plural, zero {# موارد} one {مورد واحد} two {موردان} few {# موارد} many {# موردًا} other {# مورد}}",
-      "settingsResolutionLabel": "نتيجة تحديد الإعدادات:",
+      "settingsDefault": "الإعدادات: الافتراضية",
+      "settingsWorkspace": "الإعدادات: مضبوطة لمساحة عملك",
+      "details": {
+        "title": "تفاصيل الحساب ومساحة العمل",
+        "userIdLabel": "معرّف المستخدم",
+        "orgIdLabel": "معرّف المؤسسة",
+        "scopeIdLabel": "معرّف النطاق",
+        "settingsIdLabel": "معرّف الإعدادات"
+      },
       "contextHealthTitle": "سلامة السياق",
       "health": {
         "ok": "سليم",
@@ -1392,6 +1429,8 @@
         }
       },
       "commandCenter": {
+        "viewOnly": "يمكن لدورك عرض السجلات هنا دون بدء إجراءات.",
+        "viewOnlyOpen": "فتح {page}",
         "myDay": {
           "title": "يومي",
           "assigned": "{count} مُسندة إليك",
@@ -1510,7 +1549,7 @@
         "sender": "مرسِل"
       },
       "title": "مساحة عمليات المسارات",
-      "description": "واجهة تشغيل المسارات المبنية على ui_navigation و ui_read_registry.",
+      "description": "عمليات المسارات ضمن نطاقك، مجمّعة في مسارات يمكنك فتحها والعمل عليها.",
       "errors": {
         "loadContext": "تعذر تحميل سياق عمليات المسارات.",
         "loadRegistry": "تعذر تحميل سجل واجهة المستخدم لعمليات المسارات.",
@@ -1550,7 +1589,7 @@
         "recordsUnknown": "المؤشرات غير متاحة",
         "sectionLabel": "القسم: {section}",
         "emptyTitle": "لا توجد مسارات عمليات مهيأة.",
-        "emptyAction": "أضف صفوف ui_navigation المرتبطة بالموارد لهذا النطاق ثم حدّث الصفحة.",
+        "emptyAction": "اطلب من المسؤول إعداد مسارات العمليات لهذا النطاق، ثم حدّث الصفحة.",
         "selectorFallbackTitle": "لم يتم العثور على مسارات موسومة كاستثناءات.",
         "selectorFallbackAction": "يتم عرض كل مسارات العمليات كحل احتياطي لهذا النطاق.",
         "laneCommands": "{count, plural, zero {# أوامر سير عمل} one {أمر سير عمل واحد} two {أمرا سير عمل} few {# أوامر سير عمل} many {# أمر سير عمل} other {# أمر سير عمل}}",
@@ -1736,7 +1775,7 @@
         "recordsUnknown": "المؤشرات غير متاحة",
         "sectionLabel": "القسم: {section}",
         "emptyTitle": "لا توجد مسارات استثناءات مهيأة.",
-        "emptyAction": "أضف صفوف ui_navigation الموجهة للاستثناءات والمرتبطة بالموارد لهذا النطاق ثم حدّث الصفحة.",
+        "emptyAction": "اطلب من المسؤول إعداد مسارات الاستثناءات لهذا النطاق، ثم حدّث الصفحة.",
         "selectorFallbackTitle": "لم يتم العثور على مسارات موسومة كاستثناءات.",
         "selectorFallbackAction": "يتم عرض كل مسارات العمليات كحل احتياطي لهذا النطاق."
       },
@@ -1753,7 +1792,7 @@
     "resource": {},
     "resourcePage": {
       "titleDefault": "المورد",
-      "description": "عرض مورد ديناميكي يعتمد على ui_read_registry.",
+      "description": "تصفّح السجلات في هذه الصفحة وأدِرها.",
       "unavailable": {
         "title": "عرض المورد غير متاح.",
         "action": "حدّث الصفحة أو حاول مرة أخرى لاحقًا."
@@ -1885,8 +1924,8 @@
       "errors": {
         "metricsTitle": "التحليلات غير متاحة.",
         "commandTitle": "سجل الأوامر غير متاح.",
-        "resourceNotRegistered": "المورد \"{resourceKey}\" غير مسجل في ui_read_registry.",
-        "resourceNotRegisteredSuggested": "المورد \"{resourceKey}\" غير مسجل في ui_read_registry. هل تقصد: {suggestions}؟",
+        "resourceNotRegistered": "هذه الصفحة غير مُعدّة لمساحة عملك.",
+        "resourceNotRegisteredSuggested": "هذه الصفحة غير مُعدّة لمساحة عملك. جرّب إحدى الصفحات المقترحة.",
         "suggestedResources": "موارد مقترحة:",
         "openSuggestedResource": "فتح {resourceKey}",
         "loadRegistry": "تعذّر تحميل هذه الصفحة.",
@@ -1948,9 +1987,9 @@
           "description": "ابدأ تشغيلًا بحمولة مخصصة للتحقق والتتبّع.",
           "templateNotActive": "هذا القالب غير نشط. فعّل وضع المعاينة لتشغيل المسودات بأمان.",
           "payloadLabel": "الحمولة (JSON)",
-          "payloadPlaceholder": "مثال: \"shipment_id\": \"...\"",
+          "payloadPlaceholder": "أدخل بيانات الاختبار ككائن JSON",
           "allowInactiveLabel": "تفعيل وضع المعاينة (السماح للقوالب غير النشطة)",
-          "allowInactiveHint": "يتطلب صلاحية workflow_runs.write. تُعلَّم تشغيلات المعاينة بأنها مبادرة من الواجهة.",
+          "allowInactiveHint": "يتطلب صلاحية بدء تشغيلات سير العمل. تُعلَّم تشغيلات المعاينة بأنها بدأت من هذه الشاشة.",
           "cancel": "إلغاء",
           "run": "بدء التشغيل",
           "running": "جاري البدء..."
@@ -1963,7 +2002,7 @@
         "sectionTitle": "مسودة القالب",
         "fields": {
           "name": "الاسم",
-          "namePlaceholder": "example_workflow_v1",
+          "namePlaceholder": "مثال: التوصيل في اليوم نفسه",
           "description": "الوصف (اختياري)",
           "descriptionPlaceholder": "ملخص قصير وملاحظات",
           "clone": "نسخ الخطوات من (اختياري)",
@@ -2003,7 +2042,7 @@
         "filters": {
           "title": "عوامل التصفية",
           "sourceLabel": "تجزئة الخطوات",
-          "sourcePlaceholder": "steps_checksum",
+          "sourcePlaceholder": "الصق المجموع الاختباري للخطوات",
           "eventLabel": "اسم سير العمل",
           "eventPlaceholder": "name",
           "apply": "تطبيق",
@@ -2150,9 +2189,9 @@
           "weekdaysMore": "{list} +{count}",
           "shipmentGuide": {
             "title": "الشحنات المتكررة",
-            "reserveDescription": "يحجز هذا القالب معرف الشحنة ورقم التتبع قبل تشغيل خطوة create_shipment.",
-            "directCreateDescription": "يستدعي هذا القالب خطوة create_shipment مباشرة، لذلك يجب أن يحتوي تصحيح السياق على رقم تتبع.",
-            "scopeHint": "تقوم الجداول ذات النطاق client أو sender بتعبئة سياق المؤسسة ونطاق الشحنة تلقائياً. أما الجداول ذات النطاق tenant فيجب أن تمرر client_id داخل تصحيح السياق.",
+            "reserveDescription": "يحجز هذا القالب معرّف الشحنة ورقم التتبع قبل أن ينشئ الشحنة.",
+            "directCreateDescription": "ينشئ هذا القالب الشحنة مباشرة، لذلك يجب أن يحتوي تصحيح السياق على رقم تتبع.",
+            "scopeHint": "تعبّئ الجداول ذات نطاق العميل أو المرسِل سياق المؤسسة ونطاق الشحنة تلقائيًا. أما الجداول ذات نطاق المستأجر فيجب أن تتضمن معرّف العميل في تصحيح السياق.",
             "exampleLabel": "مثال على تصحيح السياق"
           },
           "intervalHours": "كل {count, plural, zero {# ساعات} one {ساعة} two {ساعتين} few {# ساعات} many {# ساعة} other {# ساعة}} · {timezone}",
@@ -2499,7 +2538,7 @@
               "transition": "شرط الانتقال",
               "transitionPlaceholder": "أدخل شرط الانتقال",
               "handler": "مفتاح المعالج (اختياري)",
-              "handlerPlaceholder": "handler_key",
+              "handlerPlaceholder": "أدخل مفتاح المعالج",
               "enabled": "مفعّل",
               "enabledHint": "الخطوات غير المفعّلة يتم تخطيها.",
               "manual": "تتطلب إجراء يدوي",
@@ -2540,11 +2579,11 @@
                 "condition": "الشرط (JSONLogic)",
                 "conditionPlaceholder": "ألصق قاعدة JSONLogic (اختياري)",
                 "nextOperation": "العملية التالية (اختياري)",
-                "nextOperationPlaceholder": "operation_name",
+                "nextOperationPlaceholder": "أدخل العملية التالية",
                 "nextPriority": "أولوية التالية (اختياري)",
                 "nextPriorityPlaceholder": "priority",
                 "nextDelay": "تأخير التالية (بالثواني)",
-                "nextDelayPlaceholder": "delay_seconds"
+                "nextDelayPlaceholder": "مدة التأخير بالثواني"
               },
               "actions": {
                 "format": "تنسيق JSON",
@@ -2573,7 +2612,7 @@
             },
             "metadata": {
               "title": "بيانات الخطوة",
-              "description": "إعدادات متقدمة يتم التحقق منها عبر schema_registry.",
+              "description": "إعدادات متقدمة يتم التحقق منها وفق مخططها قبل الحفظ.",
               "modeLabel": "الوضع",
               "modes": {
                 "form": "نموذج",
@@ -2784,9 +2823,6 @@
         "placeholder": "البحث في الصفوف",
         "aria": "البحث في الصفوف",
         "clearAria": "مسح البحث السريع",
-        "debounceLabel": "تأخير البحث",
-        "debounceInstant": "فوري",
-        "debounceOption": "{ms} مللي ثانية",
         "filtered": "تمت تصفية {filtered} من أصل {total}",
         "filteredPage": "(الصفحة)",
         "rows": "الصفوف {count}"
@@ -3045,7 +3081,7 @@
         "identifier": "مرجع الشحنة",
         "placeholder": "رقم التتبع أو مرجع الطلب أو الهاتف أو مرجع الشحنة",
         "placeholderWithCorrelation": "رقم التتبع أو مرجع الطلب أو الهاتف أو مرجع الشحنة أو مرجع النشاط",
-        "submit": "البحث عن الشحنات",
+        "submit": "ابحث عن الشحنات",
         "clear": "مسح البحث",
         "empty": "أدخل معرّفاً قبل البحث عن الشحنات."
       },
@@ -3416,7 +3452,7 @@
         "empty": "لا توجد أدوار تطابق عامل التصفية.",
         "add": {
           "title": "إضافة دور",
-          "keyPlaceholder": "role_key",
+          "keyPlaceholder": "مفتاح الدور",
           "keyAria": "مفتاح الدور",
           "labelPlaceholder": "اسم الدور",
           "labelAria": "اسم الدور",
@@ -3448,7 +3484,7 @@
         "title": "دليل الصلاحيات ({count})",
         "subtitle": "أضف مفاتيح الصلاحيات المتاحة للأدوار أو أزلها.",
         "add": {
-          "keyPlaceholder": "capability.key",
+          "keyPlaceholder": "مفتاح الصلاحية",
           "keyAria": "مفتاح الصلاحية",
           "labelPlaceholder": "اسم الصلاحية",
           "labelAria": "اسم الصلاحية",
@@ -3479,7 +3515,7 @@
       "denies": {
         "title": "تجاوزات الرفض ({count})",
         "add": {
-          "capabilityPlaceholder": "capability.key",
+          "capabilityPlaceholder": "مفتاح الصلاحية",
           "capabilityAria": "مفتاح الصلاحية المرفوضة",
           "scopeTypePlaceholder": "نوع النطاق",
           "scopeTypeAria": "نوع نطاق الرفض",
@@ -3813,7 +3849,7 @@
         "description": "تصميم ملصقات ديناميكي مع سير عمل المسودات ومعاينة العرض وتكامل كتالوج الأصول.",
         "deniedTitle": "تصميم ونشر قوالب الملصقات مع معاينة مباشرة وإدارة الأصول.",
         "deniedMessage": "ليس لديك إذن لقراءة تهيئة مصمم الملصقات.",
-        "deniedAction": "اطلب من المسؤول منح صلاحية label_design.read.",
+        "deniedAction": "اطلب من المسؤول صلاحية عرض تصاميم الملصقات.",
         "deniedDetail": "الصفحة متاحة في كل من الكونسول والبوابة، لكن الإجراءات تبقى مقيدة بالصلاحيات.",
         "writeEnabled": "الكتابة مفعّلة",
         "readOnly": "للقراءة فقط",
@@ -3835,7 +3871,7 @@
       },
       "draft": {
         "title": "سير عمل المسودات",
-        "description": "إنشاء وتحرير والتحقق من ونشر مسودات label_design مع كتابات آمنة وفق السياسة.",
+        "description": "أنشئ مسودات تصاميم الملصقات وحرّرها وتحقّق منها وانشرها. يلتزم كل تغيير بسياسة الملصقات.",
         "selectDraft": "اختر مسودة",
         "draftLabel": "المسودة",
         "draftName": "اسم المسودة",
@@ -3909,11 +3945,11 @@
       "effectiveConfig": {
         "title": "التهيئة الفعّالة",
         "description": "قيم النطاق المحلولة المستخدمة في المعاينة/النشر ومعروضة لاستكشاف الأخطاء.",
-        "labelDesign": "تصميم الملصق (label_design)",
-        "printProfile": "ملف الطباعة (label_print_profile)",
-        "renderPolicy": "سياسة التصيير (label_render_policy)",
-        "fieldCatalog": "دليل الحقول (label_field_catalog)",
-        "mediaCatalog": "دليل الوسائط (label_media_catalog)"
+        "labelDesign": "تصميم الملصق",
+        "printProfile": "ملف الطباعة",
+        "renderPolicy": "سياسة التصيير",
+        "fieldCatalog": "دليل الحقول",
+        "mediaCatalog": "دليل الوسائط"
       },
       "canvas": {
         "viewportLabel": "لوحة تصميم الملصق",
@@ -4018,8 +4054,8 @@
         "barcodeDataInvalid": "غير صالح",
         "barcodeDataValid": "صالح",
         "advancedSettings": "متقدم",
-        "valuePathPlaceholder": "مثال: shipment.tracking_number",
-        "assetRefPlaceholder": "مثال: logo_png",
+        "valuePathPlaceholder": "مسار حقل البيانات، مثل رقم التتبع",
+        "assetRefPlaceholder": "اسم الصورة من دليل الوسائط",
         "alignLeft": "يسار",
         "alignCenter": "وسط",
         "alignRight": "يمين",
@@ -4481,11 +4517,14 @@
     },
     "shipmentAmendCancel": {
       "sectionTitle": "تعديل / إلغاء",
-      "sectionDescription": "يتم تطبيق قفل ما قبل الإرسال المؤقت فقط من سياسة عمليات الشحن حتى يتم اعتماد مصدر الحقيقة لتجميد المسار.",
+      "sectionDescription": "تحدّد سياسة تغيير الشحنات التغييرات المسموح بها قبل الإرسال.",
       "tracking": "التتبع",
       "currentStatus": "الحالة الحالية",
       "unknown": "غير معروف",
       "lockSource": "مصدر القفل",
+      "lockSources": {
+        "shipment_operation_policy": "سياسة تغيير الشحنات"
+      },
       "modifyShipment": "تعديل الشحنة",
       "serviceType": "نوع الخدمة",
       "serviceLevel": "مستوى الخدمة",
@@ -4531,12 +4570,11 @@
         "cancel": "الإلغاء",
         "return": "الإرجاع"
       },
-      "blockedNotReturned": "محظور بموجب shipment_operation_policy: لم يُرجع الخادم مدى توفر عملية {operation}.",
-      "blockedCancelWindowHours": "محظور بموجب shipment_operation_policy: الإلغاء متاح فقط خلال أول {hours, plural, zero {# ساعة} one {ساعة واحدة} two {ساعتين} few {# ساعات} many {# ساعة} other {# ساعة}} من الإنشاء.",
-      "blockedCancelWindowExpired": "محظور بموجب shipment_operation_policy: انتهت مهلة الإلغاء.",
-      "blockedStatuses": "محظور بموجب shipment_operation_policy: لا تُتاح عملية {operation} إلا للحالات {statuses}.",
-      "blockedReason": "محظور بموجب shipment_operation_policy: {reason}.",
-      "operationUnavailable": "العملية غير متاحة",
+      "blockedNotReturned": "لا يمكن تنفيذ {operation}: تعذّر التحقق من قواعد تغيير الشحنة. أعد التحميل للمحاولة مرة أخرى.",
+      "blockedCancelWindowHours": "لا يُسمح بالإلغاء إلا خلال أول {hours, plural, zero {# ساعة} one {ساعة واحدة} two {ساعتين} few {# ساعات} many {# ساعة} other {# ساعة}} من إنشاء الشحنة.",
+      "blockedCancelWindowExpired": "انتهت مهلة الإلغاء لهذه الشحنة.",
+      "blockedStatuses": "لا يمكن تنفيذ {operation} إلا للشحنات بهذه الحالات: {statuses}.",
+      "blockedReason": "لا يمكن تنفيذ {operation} لهذه الشحنة حاليًا.",
       "saShortAddressOptional": "العنوان الوطني المختصر (اختياري)",
       "latitudeOptional": "خط العرض (اختياري)",
       "longitudeOptional": "خط الطول (اختياري)",
@@ -4552,10 +4590,8 @@
       "changeSubmitted": "تم إرسال تغيير الشحنة.",
       "chooseValidShipment": "اختر شحنة صالحة.",
       "policyUnavailable": "سياسة عمليات الشحنة غير متاحة.",
-      "blockedDetail": "محظور بموجب shipment_operation_policy: {detail}",
-      "notReturnedAsAllowed": "لم يُرجع الخادم عملية {operation} على أنها مسموح بها.",
       "enterFieldToModify": "أدخل حقلًا واحدًا على الأقل لتعديله.",
-      "modifyFieldsNotAllowed": "محظور بموجب shipment_operation_policy: حقول التعديل غير مسموح بها: {fields}.",
+      "modifyFieldsNotAllowed": "لا يمكن تغيير هذه الحقول لهذه الشحنة: {fields}.",
       "choosePromisedDeliveryDate": "اختر تاريخ التسليم الموعود.",
       "addressRequired": "سطر العنوان 1 والمدينة والدولة مطلوبة.",
       "chooseValidOperation": "اختر عملية شحنة صالحة.",
@@ -4565,14 +4601,14 @@
       "pageTitle": "تعديل / إلغاء الشحنة",
       "pageDescriptionMissingShipment": "اختر شحنة أولًا، ثم نفّذ عملية تعديل أو إلغاء مبدئي موثّقة واحدة عبر محرك سير العمل.",
       "shipmentIdRequired": "معرّف الشحنة مطلوب.",
-      "shipmentIdRequiredAction": "افتح شحنة ومرّر `shipment_id` الخاص بها إلى مساحة العمل هذه.",
+      "shipmentIdRequiredAction": "افتح شحنة من قائمة الشحنات وابدأ التغيير من هناك.",
       "shipmentIdRequiredDetail": "تعمل هذه الصفحة المدعومة بسير العمل على شحنة واحدة فقط في كل مرة.",
       "openShipments": "عرض الشحنات",
       "pageDescriptionLoadError": "عمليات تغيير الشحنات الموثّقة لوحدة التحكم والبوابة.",
       "loadOptionsFailed": "تعذّر تحميل خيارات تعديل/إلغاء الشحنة.",
       "loadOptionsAction": "تحقق من صلاحية الوصول إلى الشحنة وأعد المحاولة.",
       "optionsUnavailable": "خيارات تعديل/إلغاء الشحنة غير متاحة.",
-      "pageDescription": "أرسل تغييرًا موثّقًا واحدًا على الشحنة. يبقى المحرك هو المرجع، ويأتي القفل المؤقت من shipment_operation_policy فقط.",
+      "pageDescription": "أجرِ تغييرًا واحدًا على هذه الشحنة. تحدّد سياسة تغيير الشحنات التغييرات المسموح بها.",
       "executionTitle": "التنفيذ",
       "executionDescription": "يبدأ كل إجراء تشغيلًا فعليًا لسير العمل ويحاول تنفيذًا فوريًا محدودًا للحصول على نتيجة مباشرة."
     },
@@ -4814,7 +4850,7 @@
     "pickupWaves": {
       "eyebrow": "العمليات / الاستلام",
       "title": "دفعات الاستلام",
-      "description": "اجمع طلبات الاستلام في دفعات، ثم أسند الدفعة إلى سائق أو مركبة أو شريك باستخدام إسقاط pickup_waves.",
+      "description": "اجمع طلبات الاستلام في دفعات، ثم أسند كل دفعة إلى سائق أو مركبة أو شريك.",
       "unavailable": {
         "description": "خطّط دفعات الاستلام وأسندها إلى السائقين أو المركبات أو الشركاء.",
         "title": "دفعات الاستلام غير متاحة",
@@ -4858,9 +4894,10 @@
       },
       "ledger": {
         "title": "سجل دفعات الاستلام",
-        "description": "محمّل من pickup_waves. {count, plural, zero {عدد الصفوف في هذه الصفحة: #.} one {صف واحد في هذه الصفحة.} two {صفان في هذه الصفحة.} few {# صفوف في هذه الصفحة.} many {# صفًا في هذه الصفحة.} other {# صف في هذه الصفحة.}}",
+        "description": "{count, plural, zero {عدد الصفوف في هذه الصفحة: #.} one {صف واحد في هذه الصفحة.} two {صفان في هذه الصفحة.} few {# صفوف في هذه الصفحة.} many {# صفًا في هذه الصفحة.} other {# صف في هذه الصفحة.}}",
         "emptyTitle": "لا توجد دفعات استلام بعد",
         "emptyDescription": "أنشئ أول دفعة استلام لبدء ترتيب الطلبات في تشغيل مسار.",
+        "emptyDescriptionReadOnly": "ستظهر دفعات الاستلام الجديدة هنا عند إنشائها.",
         "shipmentCount": "{count, plural, zero {لا شحنات} one {شحنة واحدة} two {شحنتان} few {# شحنات} many {# شحنة} other {# شحنة}}",
         "route": "المسار",
         "noWindow": "لا توجد نافذة زمنية مخططة.",
@@ -4887,7 +4924,7 @@
     "pickupRequests": {
       "eyebrow": "العمليات / الاستلام",
       "title": "طلبات الاستلام",
-      "description": "سجّل طلبات الاستلام، وأبقِ النافذة الزمنية المطلوبة واضحة، واطّلع على سجل الطلبات المباشر من عرض pickup_requests.",
+      "description": "سجّل طلبات الاستلام، وأبقِ النافذة الزمنية المطلوبة واضحة، وتابع قائمة الطلبات المباشرة.",
       "unavailable": {
         "description": "سجّل طلبات استلام الميل الأول وراجع سجل الطلبات المعتمد.",
         "title": "طلبات الاستلام غير متاحة",
@@ -4932,9 +4969,10 @@
       },
       "ledger": {
         "title": "سجل طلبات الاستلام",
-        "description": "محمّل من pickup_requests. {count, plural, zero {عدد الصفوف في هذه الصفحة: #.} one {صف واحد في هذه الصفحة.} two {صفان في هذه الصفحة.} few {# صفوف في هذه الصفحة.} many {# صفًا في هذه الصفحة.} other {# صف في هذه الصفحة.}}",
+        "description": "{count, plural, zero {عدد الصفوف في هذه الصفحة: #.} one {صف واحد في هذه الصفحة.} two {صفان في هذه الصفحة.} few {# صفوف في هذه الصفحة.} many {# صفًا في هذه الصفحة.} other {# صف في هذه الصفحة.}}",
         "emptyTitle": "لا توجد طلبات استلام بعد",
         "emptyDescription": "أنشئ أول طلب استلام لبدء السجل.",
+        "emptyDescriptionReadOnly": "ستظهر طلبات الاستلام الجديدة هنا عند إنشائها.",
         "noOrigin": "لم يُسجَّل عنوان مصدر.",
         "noWindow": "لا توجد نافذة زمنية مطلوبة.",
         "routeRun": "تشغيل المسار",
@@ -4955,9 +4993,9 @@
       },
       "ledger": {
         "title": "سجل إخفاقات الاستلام",
-        "description": "محمّل من pickup_failures. {count, plural, zero {عدد الصفوف في هذه الصفحة: #.} one {صف واحد في هذه الصفحة.} two {صفان في هذه الصفحة.} few {# صفوف في هذه الصفحة.} many {# صفًا في هذه الصفحة.} other {# صف في هذه الصفحة.}}",
+        "description": "{count, plural, zero {عدد الصفوف في هذه الصفحة: #.} one {صف واحد في هذه الصفحة.} two {صفان في هذه الصفحة.} few {# صفوف في هذه الصفحة.} many {# صفًا في هذه الصفحة.} other {# صف في هذه الصفحة.}}",
         "emptyTitle": "لا توجد إخفاقات استلام بعد",
-        "emptyDescription": "ستظهر الإخفاقات هنا عندما يتوقف استلام بالحالة pickup_failed أو تُنشأ مهام متابعة.",
+        "emptyDescription": "ستظهر الإخفاقات هنا عندما يفشل استلام أو تُنشأ مهام متابعة.",
         "followupTasks": "{count, plural, zero {لا توجد مهام متابعة} one {مهمة متابعة واحدة} two {مهمتا متابعة} few {# مهام متابعة} many {# مهمة متابعة} other {# مهمة متابعة}}",
         "noTimestamp": "لا يوجد وقت للإخفاق.",
         "organization": "المؤسسة",
@@ -4969,7 +5007,7 @@
         "title": "إنشاء بيان نقل",
         "description": "أنشئ مسودات بيانات نقل المستودعات عبر عقد بيان النقل المعتمد.",
         "sectionTitle": "تفاصيل البيان",
-        "sectionDescription": "ينشئ البيان صف المسودة في warehouse_transfers وعضويته في warehouse_transfer_items في خطوة واحدة معتمدة."
+        "sectionDescription": "ينشئ البيان مسودة النقل وعناصرها في خطوة واحدة."
       },
       "form": {
         "organization": "المؤسسة",
@@ -5018,7 +5056,7 @@
         "invalidDispatch": "أدخل وقت الإرسال المخطط بتنسيق ISO 8601 للتاريخ والوقت مع Z أو فرق توقيت عن UTC.",
         "invalidReceive": "أدخل وقت الاستلام المخطط بتنسيق ISO 8601 للتاريخ والوقت مع Z أو فرق توقيت عن UTC.",
         "receiveBeforeDispatch": "يجب أن يكون وقت الاستلام المخطط في وقت الإرسال المخطط أو بعده.",
-        "missingTransferId": "اكتمل إنشاء بيان نقل المستودع دون إرجاع transfer_id.",
+        "missingTransferId": "أُرسل بيان النقل، لكن لم يُرجَع معرّف النقل. تحقّق من قائمة عمليات النقل قبل إعادة المحاولة.",
         "createFailed": "فشل إنشاء بيان نقل المستودع."
       },
       "toast": {
@@ -5594,7 +5632,7 @@
       "bindings": {
         "title": "الارتباطات",
         "description": "يمثّل كل صف مرحلة ارتباط واحدة. استخدم نسخ التجاوز لنسخ القالب المحدَّد إلى النطاق الحالي، أو إعادة الضبط للوراثة من النطاق الأعلى مجددًا.",
-        "readRequired": "تتطلب هذه الصفحة الصلاحية `workflow_runs.read`.",
+        "readRequired": "تحتاج إلى صلاحية عرض تشغيلات سير العمل لعرض هذه الصفحة.",
         "empty": "لم تُحدَّد أي ارتباطات سير عمل لهذا النطاق.",
         "columns": {
           "binding": "الارتباط",
