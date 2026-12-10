@@ -25,7 +25,7 @@
     },
     {
       "name": "proof_and_ops_summaries",
-      "pattern": "^(dev-deploy-evidence|stg-deploy-evidence|prod-deploy-evidence|landing-dev-deploy-evidence|landing-stg-deploy-evidence|landing-prod-deploy-evidence|api-ingress-deploy-evidence|mobile-fieldops-evidence|reviewer-gate-admission-summary|nightly-dev-heavy-summary-|ci-slo-report-|control-plane-drift-audit-|control-plane-cost-summary-|ci-control-plane-canary-|security-scan-|stg-ui-verify-logs|verify-core-logs|load-summary)",
+      "pattern": "^(dev-deploy-evidence|stg-deploy-evidence|prod-deploy-evidence|landing-dev-deploy-evidence|landing-stg-deploy-evidence|landing-prod-deploy-evidence|api-ingress-deploy-evidence|mobile-fieldops-evidence|reviewer-gate-admission-summary|nightly-dev-heavy-summary-|ci-slo-report-|control-plane-drift-audit-|control-plane-cost-summary-|ci-control-plane-canary-|security-scan-|stg-ui-verify-logs|verify-core-logs|load-summary|console-route-screenshots-)",
       "max_age_hours": 168
     }
   ]

@@ -21,6 +21,16 @@ const deterministicCss = `
   }
 `;
 
+// The desktop Console scrolls its content inside a fixed-height shell.
+const consoleFullPageStyle = `
+  div:has(> div > main > [data-testid="console-app-shell-content"]),
+  div:has(> main > [data-testid="console-app-shell-content"]),
+  [data-testid="console-app-shell-content"] {
+    height: auto !important;
+    overflow: visible !important;
+  }
+`;
+
 function assertContained(parent: string, candidate: string) {
   const relative = path.relative(parent, candidate);
   if (
@@ -143,12 +153,19 @@ const routeKeys = new Map([
   ["/resources/shipments", "portal-shipments"],
   ["/tracking", "portal-tracking"],
 ]);
+const operatorRouteKeys = new Map([
+  ["/commands/shipments.create", "commands-shipments-create"],
+  ["/operate/shipments", "operate-shipments"],
+  ["/operations/shipment-amend-cancel", "operations-shipment-amend-cancel"],
+  ["/resources/shipments/new", "resources-shipments-new"],
+]);
 
 type RouteEvidenceOptions = {
   role: string;
   route: string;
   ledgerState?: "rows" | "empty";
   servedSha?: string;
+  screenshotName?: string;
 };
 
 type ViewportMeasurement = {
@@ -180,14 +197,25 @@ export function validateRouteEvidenceOptions(options: unknown): RouteEvidenceOpt
   if (typeof options !== "object" || options === null) {
     throw new EvidenceError("BAD_ARGUMENT");
   }
-  const { role, route, ledgerState, servedSha } = options as Partial<Record<keyof RouteEvidenceOptions, unknown>>;
+  const { role, route, ledgerState, servedSha, screenshotName } = options as Partial<Record<keyof RouteEvidenceOptions, unknown>>;
+  const rotation = process.env.SWEEP_CONSOLE_ROTATION === "1";
   const consoleLabelPrint = role === "ops_admin" && route === "/resources/shipments";
-  const routeKey = consoleLabelPrint ? "console-label-print" : typeof route === "string" ? routeKeys.get(route) : undefined;
-  if (typeof role !== "string" || (!consoleLabelPrint && !sweepRoles.has(role)) || !routeKey ||
-      (servedSha !== undefined && (typeof servedSha !== "string" || !buildSha.test(servedSha)))) {
+  const operatorRoute = rotation && role === "ops_admin" && typeof route === "string"
+    ? operatorRouteKeys.get(route) : undefined;
+  const routeKey = consoleLabelPrint ? "console-label-print"
+    : operatorRoute ?? (typeof route === "string" ? routeKeys.get(route) : undefined);
+  if (typeof role !== "string" || (!consoleLabelPrint && !operatorRoute && !sweepRoles.has(role)) || !routeKey ||
+      (servedSha !== undefined && (typeof servedSha !== "string" || !buildSha.test(servedSha))) ||
+      (screenshotName !== undefined && (!rotation || routeKey.startsWith("portal-") ||
+        typeof screenshotName !== "string" || !/^\d+-[a-z0-9-]+-(en|ar)$/.test(screenshotName)))) {
     throw new EvidenceError("BAD_ARGUMENT");
   }
-  const args = { role, route: routeKey, ...(servedSha === undefined ? {} : { servedSha }) };
+  const args = {
+    role,
+    route: routeKey,
+    ...(servedSha === undefined ? {} : { servedSha }),
+    ...(screenshotName === undefined ? {} : { screenshotName }),
+  };
   if (routeKey === "pickup-waves" || routeKey === "pickup-requests" || routeKey === "portal-shipments") {
     if (ledgerState !== "rows" && ledgerState !== "empty") {
       throw new EvidenceError("BAD_ARGUMENT");
@@ -274,7 +302,8 @@ export async function captureRouteEvidence(
   try {
     const args = validateRouteEvidenceOptions(options);
     const info = test.info();
-    const { image, ...entry } = buildRouteEvidenceEntry(args, info.project.name);
+    const { image: defaultImage, ...entry } = buildRouteEvidenceEntry(args, info.project.name);
+    const image = args.screenshotName ? args.screenshotName + ".png" : defaultImage;
     const app = args.route.startsWith("portal-") ? "portal" : "console";
     const box = await assertedLocator.evaluateAll(measureViewport);
     if (!isFullyInView(box)) {
@@ -314,7 +343,7 @@ export async function captureRouteEvidence(
       ? portalTrackingEvidenceMask(page)
       : [page.locator("[data-evidence-mask]")];
     if (app === "portal" && args.ledgerState === "rows") mask.push(assertedLocator);
-    const fullPage = false;
+    const fullPage = args.screenshotName !== undefined;
     for (const target of mask) {
       const fault = await target.evaluateAll(findUncoveredMaskFault, fullPage);
       if (fault) throw new EvidenceError(fault);
@@ -325,9 +354,9 @@ export async function captureRouteEvidence(
       fullPage,
       animations: "disabled",
       mask,
-      style: "nextjs-portal { display: none }",
+      style: "nextjs-portal { display: none }" + (fullPage ? consoleFullPageStyle : ""),
     });
-    await info.attach("route-evidence-image", { path: imagePath, contentType: "image/png" });
+    await info.attach(args.screenshotName ?? "route-evidence-image", { path: imagePath, contentType: "image/png" });
     const recordPath = info.outputPath(image.replace(/\.png$/, ".json"));
     fs.writeFileSync(recordPath, JSON.stringify({
       ...entry,
