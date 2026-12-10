@@ -472,12 +472,13 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
 
       <FxStickyAction
         theme={theme}
-        sub={`${copy.stickySub
-          .replace("{mode}", () => (props.mode === "bulk" ? copy.modeBulkLower : copy.modeSingleLower))
-          .replace("{pending}", () => selectFieldOpsPluralForm(copy, "stickyPending", resolveLocaleCode(props.locale), pendingScanCount)
-            .replace("{count}", () => formatMobileV2Number(pendingScanCount, props.locale)))
-          .replace("{actions}", () => selectFieldOpsPluralForm(copy, "stickyActions", resolveLocaleCode(props.locale), enabledActions.length)
-            .replace("{count}", () => formatMobileV2Number(enabledActions.length, props.locale)))}${
+        sub={`${strings.lookupScreen.metaPair
+          .replace("{primary}", () => (props.mode === "bulk" ? copy.modeBulkLower : copy.modeSingleLower))
+          .replace("{secondary}", () => strings.lookupScreen.metaPair
+            .replace("{primary}", () => selectFieldOpsPluralForm(copy, "stickyPending", resolveLocaleCode(props.locale), pendingScanCount)
+              .replace("{count}", () => formatMobileV2Number(pendingScanCount, props.locale)))
+            .replace("{secondary}", () => selectFieldOpsPluralForm(copy, "stickyActions", resolveLocaleCode(props.locale), enabledActions.length)
+              .replace("{count}", () => formatMobileV2Number(enabledActions.length, props.locale))))}${
           willConfirmBulk ? copy.stickyConfirmAbove.replace("{threshold}", () => formatMobileV2Number(policy.confirmThreshold, props.locale)) : ""
         }${allVisibleScansConfirmed ? copy.stickySaved : ""}`}
       >

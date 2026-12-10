@@ -2055,7 +2055,6 @@ export const AR_STRINGS: FieldOpsStrings = {
     submitScanFew: "إرسال {count} عمليات مسح",
     submitScanMany: "إرسال {count} عملية مسح",
     submitScanOther: "إرسال {count} عملية مسح",
-    stickySub: "{mode} · {pending} · {actions}",
     stickyPendingZero: "{count} معلّقات",
     stickyPendingOne: "معلّقة واحدة",
     stickyPendingTwo: "معلّقتان",

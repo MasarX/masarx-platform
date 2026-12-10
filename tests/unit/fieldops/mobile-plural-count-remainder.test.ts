@@ -164,12 +164,13 @@ describe("FieldOps fixed-form count messages pick a CLDR category (#1270)", () =
     expect(today(AR_STRINGS, "ar", 3, 1)).toBe("3 معلّقات · فاشلة واحدة");
     expect(today(EN_STRINGS, "en", 2, 1)).toBe("2 pending · 1 failed");
 
+    // The loader sticky bar joins its mode and both counts with lookupScreen.metaPair.
     const sticky = (strings: FieldOpsStrings, locale: string, pending: number, actions: number) =>
-      strings.loaderScan.stickySub
-        .replace("{pending}", render(strings, "loaderScan", "stickyPending", locale, pending))
-        .replace("{actions}", render(strings, "loaderScan", "stickyActions", locale, actions));
-    expect(sticky(AR_STRINGS, "ar", 2, 11)).toBe("{mode} · معلّقتان · 11 إجراءً مفعّلًا");
-    expect(sticky(EN_STRINGS, "en", 2, 1)).toBe("{mode} · 2 pending · 1 action enabled");
+      strings.lookupScreen.metaPair
+        .replace("{primary}", render(strings, "loaderScan", "stickyPending", locale, pending))
+        .replace("{secondary}", render(strings, "loaderScan", "stickyActions", locale, actions));
+    expect(sticky(AR_STRINGS, "ar", 2, 11)).toBe("معلّقتان · 11 إجراءً مفعّلًا");
+    expect(sticky(EN_STRINGS, "en", 2, 1)).toBe("2 pending · 1 action enabled");
   });
 
   test("the sync banner names each category with FieldOps digits", () => {

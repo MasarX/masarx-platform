@@ -2030,7 +2030,6 @@ export const EN_STRINGS = {
     submitScanFew: "Submit {count} scans",
     submitScanMany: "Submit {count} scans",
     submitScanOther: "Submit {count} scans",
-    stickySub: "{mode} · {pending} · {actions}",
     stickyPendingZero: "{count} pending",
     stickyPendingOne: "1 pending",
     stickyPendingTwo: "2 pending",
