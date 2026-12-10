@@ -29,7 +29,7 @@ import {
   useUpdateZone,
 } from '@/lib/queries';
 import { pushToast } from '@/components/toastStore';
-import { fill, useT } from '@/lib/i18n';
+import { fill, useT, useTCount } from '@/lib/i18n';
 import { lookupRow } from '@/lib/api';
 import type { ChipKind } from '@/components/Chip';
 import { zoneStatusOf } from './_zone-status';
@@ -331,6 +331,7 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
     fmtNumber(v, { style: 'percent', maximumFractionDigits: digits });
   const canWrite = useCapability(CAP.ZONES_WRITE);
   const t = useT();
+  const tCount = useTCount();
   const { user } = useIdentity();
   const reviewerId = user?.id ?? null;
 
@@ -751,7 +752,7 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
         )}
         {pendingCount > 0 ? (
           <Chip
-            label={fill(t(pendingCount > 1 ? 'zones.drawer.pendingOther' : 'zones.drawer.pendingOne'), { n: pendingCount })}
+            label={tCount('zones.drawer.pendingCount', pendingCount)}
             kind="danger"
             size="xs"
           />

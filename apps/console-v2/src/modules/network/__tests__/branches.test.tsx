@@ -363,7 +363,7 @@ describe('BranchesModule (CLAIM-NETWORK-BRANCHES)', () => {
     }));
     expect(await screen.findByText(/Zones served .* 1/)).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: /Riyadh Central/i })).toBeInTheDocument();
-    await waitFor(() => expect(within(card).getByText(/1 zones/)).toBeInTheDocument());
+    await waitFor(() => expect(within(card).getByText(/1 zone$/)).toBeInTheDocument());
 
     listSpy.mockRestore();
     completeListSpy.mockRestore();
