@@ -62,6 +62,8 @@ test.describe("portal section preferences", () => {
         page, basePath, authTestId: "portal-auth-required", email: secondaryUser.email,
         password: demoContext.password ?? "", scopeType: secondaryUser.scope_type ?? null,
       });
+      // A sender lands on its shipment list (#2264); /overview is the dashboard for every role.
+      await page.goto(basePath + "/overview", { waitUntil: "domcontentloaded", timeout: 20_000 });
       await waitForDashboardHealthReady(page, "portal", secondaryUser.email);
       await assertSingleAppShellSidebar(page, "portal");
       await expect(healthContent).toHaveCount(1);
