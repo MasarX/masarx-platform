@@ -85,9 +85,9 @@ const messages: CatalogShape<typeof English> = {
       scope: 'النطاق · {scope}',
       scopeAll: 'الكل',
       directorySummary: {
-        zero: 'لا تجاوزات ({count}) · {breakdown}',
-        one: 'تجاوز واحد ({count}) · {breakdown}',
-        two: 'تجاوزان ({count}) · {breakdown}',
+        zero: '{count} تجاوزات · {breakdown}',
+        one: 'تجاوز واحد · {breakdown}',
+        two: 'تجاوزان · {breakdown}',
         few: '{count} تجاوزات · {breakdown}',
         many: '{count} تجاوزًا · {breakdown}',
         other: '{count} تجاوز · {breakdown}',
