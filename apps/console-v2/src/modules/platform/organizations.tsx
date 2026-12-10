@@ -932,7 +932,7 @@ interface RejectReasonFormProps {
 }
 
 function RejectReasonForm({ count, pending, onCancel, onSubmit }: RejectReasonFormProps) {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const [reason, setReason] = useState('');
   const trimmed = reason.trim();
   return (
@@ -955,7 +955,7 @@ function RejectReasonForm({ count, pending, onCancel, onSubmit }: RejectReasonFo
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
         <Button label={t('platformOrganizations.rejectReasonForm.cancel')} kind="ghost" onClick={onCancel} disabled={pending} />
         <Button
-          label={count > 1 ? fill(t('platformOrganizations.rejectReasonForm.rejectRequests'), { count: String(count) }) : t('platformOrganizations.rejectReasonForm.rejectRequest')}
+          label={count > 1 ? tCount('platformOrganizations.rejectReasonForm.rejectRequests', count) : t('platformOrganizations.rejectReasonForm.rejectRequest')}
           iconName="close"
           kind="danger"
           capability={CAP.TENANT_SIGNUP_REQUESTS_REVIEW}
@@ -1393,7 +1393,7 @@ function SignupDrawerBody({
 }
 
 export function OrganizationsModule() {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const orgTableColumns = useMemo(() => orgColumns(t), [t]);
   const signupTableColumns = useMemo(() => signupColumns(t), [t]);
   const identity = useIdentity();
@@ -1833,7 +1833,7 @@ export function OrganizationsModule() {
       return;
     }
     modal.open({
-      title: rs.length > 1 ? fill(t('platformOrganizations.organizationsModule.rejectTenantRequests'), { length: String(rs.length) }) : t('platformOrganizations.organizationsModule.rejectTenantRequest'),
+      title: rs.length > 1 ? tCount('platformOrganizations.organizationsModule.rejectTenantRequests', rs.length) : t('platformOrganizations.organizationsModule.rejectTenantRequest'),
       body: (
         <RejectReasonForm
           count={rs.length}

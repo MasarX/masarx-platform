@@ -352,7 +352,7 @@ function replayLedgerTimestamp(row: Partial<WebhookInboxDirectoryRow>): string {
 }
 
 function ReplayLedgerCell({ row }: { row: Partial<WebhookInboxDirectoryRow> }) {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const replayCount = replayLedgerCount(row);
   const ledgerDetails = [row.last_replay_action, row.last_replay_actor, row.last_replay_at]
     .filter(Boolean)
@@ -372,7 +372,7 @@ function ReplayLedgerCell({ row }: { row: Partial<WebhookInboxDirectoryRow> }) {
   }
   return (
     <span style={{ display: 'inline-flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
-      <Chip label={fill(t(replayCount === 1 ? 'integrationsIntake.replayLedgerCell.replayOne' : 'integrationsIntake.replayLedgerCell.replayOther'), { replayCount: String(replayCount) })} kind="info" size="xs" />
+      <Chip label={tCount('integrationsIntake.replayLedgerCell.replayCount', replayCount)} kind="info" size="xs" />
       <span className="mono" style={{ color: 'var(--ink-3)' }}>
         {ledgerDetails}
       </span>

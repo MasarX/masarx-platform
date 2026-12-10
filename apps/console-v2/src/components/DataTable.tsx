@@ -436,7 +436,7 @@ function downloadCsv(filename: string, csv: string): void {
 function exportSelectionCsv<T extends Record<string, unknown>>(
   rows: T[],
   cols: Array<DataTableColumn<T>>,
-  t: (path: string) => string
+  tCount: (path: string, count: number) => string
 ): void {
   if (!rows.length) return;
   const visible = cols.filter((c) => !c.hidden);
@@ -444,7 +444,7 @@ function exportSelectionCsv<T extends Record<string, unknown>>(
   const lines = rows.map((r) => visible.map((c) => csvCell(r[c.key])).join(','));
   const csv = [head, ...lines].join('\n');
   downloadCsv(`selection-${Date.now()}.csv`, csv);
-  pushToast(fill(t('shell.table.exported'), { n: rows.length }), 'good');
+  pushToast(tCount('shell.table.exported', rows.length), 'good');
 }
 
 // ---------- Palette item shape (re-uses canonical Palette type so any
@@ -481,7 +481,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     rowDeepLink,
   } = props;
 
-  const { fmtCurrency, fmtDateTime, fmtNumber, t } = useI18n();
+  const { fmtCurrency, fmtDateTime, fmtNumber, t, tCount } = useI18n();
   // The default view keeps its stored English seed name; show it in the active language.
   const viewName = (id: string, v: { name?: string }) => (id === 'default' ? t('shell.table.defaultView') : v.name || id);
   const { hasCapability } = useIdentity();
@@ -829,7 +829,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         label: t('shell.table.exportSelected'),
         icon: 'download',
         kind: 'ghost',
-        onClick: (rs) => exportSelectionCsv(rs, columns, t),
+        onClick: (rs) => exportSelectionCsv(rs, columns, tCount),
       },
       {
         label: t('shell.table.copyReferences'),
@@ -842,11 +842,11 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
             return;
           }
           navigator.clipboard?.writeText(references.join('\n'));
-          pushToast(fill(t('shell.table.referencesCopied'), { n: references.length }), 'good');
+          pushToast(tCount('shell.table.referencesCopied', references.length), 'good');
         },
       },
     ],
-    [columns, displayReferenceForRow, t]
+    [columns, displayReferenceForRow, t, tCount]
   );
 
   const allBulkActions = useMemo<Array<DataTableBulkAction<T>>>(
@@ -1365,7 +1365,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     );
     const csv = [head, ...lines].join('\n');
     downloadCsv(`${viewKey || 'table'}-${Date.now()}.csv`, csv);
-    pushToast(fill(t('shell.table.exported'), { n: processed.length }), 'good');
+    pushToast(tCount('shell.table.exported', processed.length), 'good');
   }
 
   function saveCurrentToView() {
@@ -1463,7 +1463,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         <div className="dt-tb-spacer" />
         {ibtn(
           'filter',
-          filterCount ? fill(t('shell.table.filters'), { n: filterCount }) : t('shell.table.filter'),
+          filterCount ? tCount('shell.table.filters', filterCount) : t('shell.table.filter'),
           filterCount > 0,
           openFilterMenu,
           filterCount || null

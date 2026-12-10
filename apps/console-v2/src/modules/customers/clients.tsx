@@ -339,12 +339,12 @@ export function ClientsModule() {
           {summary ? (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
               <Chip
-                label={fill(t('clients.chip.senders'), { n: summary.sender_count ?? 0 })}
+                label={tCount('clients.chip.senders', summary.sender_count ?? 0)}
                 kind="neutral"
                 size="xs"
               />
               <Chip
-                label={fill(t('clients.chip.recipients'), { n: summary.recipient_count ?? 0 })}
+                label={tCount('clients.chip.recipients', summary.recipient_count ?? 0)}
                 kind="neutral"
                 size="xs"
               />

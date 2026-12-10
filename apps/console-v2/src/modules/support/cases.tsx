@@ -793,7 +793,7 @@ function queueFilters(t: Translate): ReadonlyArray<{ id: QueueFilter; label: str
 // ─── Module ────────────────────────────────────────────────────────────────
 
 export function SupportCasesModule() {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const { scope, user } = useIdentity();
   const drawer = useDrawer();
   const modal = useModal();
@@ -1365,7 +1365,7 @@ export function SupportCasesModule() {
       {
         onSuccess: () => {
           const assignee = supportUsers.find((u) => u.id === assigneeUserId)?.name ?? t('supportCases.supportCasesModule.selectedOperator');
-          pushToast(fill(t('supportCases.supportCasesModule.assignedLengthSupportCases'), { length: String(selected.length), assignee: String(assignee) }), 'good');
+          pushToast(fill(tCount('supportCases.supportCasesModule.assignedLengthSupportCases', selected.length), { assignee: String(assignee) }), 'good');
         },
         onError: (err: Error) => pushToast(err.message, 'danger'),
       },
@@ -1380,7 +1380,7 @@ export function SupportCasesModule() {
         resolution: statusReason,
       },
       {
-        onSuccess: () => pushToast(fill(t('supportCases.supportCasesModule.resolvedLengthSupportCases'), { length: String(selected.length), statusReason: String(statusReason) }), 'good'),
+        onSuccess: () => pushToast(fill(tCount('supportCases.supportCasesModule.resolvedLengthSupportCases', selected.length), { statusReason: String(statusReason) }), 'good'),
         onError: (err: Error) => pushToast(err.message, 'danger'),
       },
     );
@@ -1409,7 +1409,7 @@ export function SupportCasesModule() {
         correlationId: mutationResponseValue(res, 'correlation_id'),
         settingsResolutionId: mutationResponseValue(res, 'settings_resolution_id'),
       });
-      pushToast(fill(t('supportCases.supportCasesModule.supportReplySentLength'), { length: String(body.length) }), 'good');
+      pushToast(tCount('supportCases.supportCasesModule.supportReplySentLength', body.length), 'good');
     } catch (err) {
       const message = err instanceof Error ? err.message : t('supportCases.supportCasesModule.unableToSendSupport');
       pushToast(message, 'danger');
@@ -1552,7 +1552,7 @@ export function SupportCasesModule() {
       label={fill(t('supportCases.supportCasesModule.slaBreachedBreachedcount'), { breachedCount: String(breachedCount) })}
       kind={breachedCount > 0 ? 'danger' : 'good'}
       size="xs"
-      title={fill(t('supportCases.supportCasesModule.breachedcountActiveCasesPast'), { breachedCount: String(breachedCount) })}
+      title={tCount('supportCases.supportCasesModule.breachedcountActiveCasesPast', breachedCount)}
     />,
   ];
 
@@ -1877,7 +1877,7 @@ function QueuePane({
   users,
   now,
 }: QueuePaneProps) {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   return (
     <aside
       className="card support-queue"
@@ -1905,7 +1905,7 @@ function QueuePane({
           <span className="eyebrow">{t('supportCases.queuePane.queue')}</span>
           <span style={{ flex: 1 }} />
           <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-3)' }}>
-            {fill(t(rows.length === 1 ? 'supportCases.queuePane.caseCountOne' : 'supportCases.queuePane.caseCount'), { count: String(rows.length) })}
+            {tCount('supportCases.queuePane.caseCount', rows.length)}
           </span>
         </div>
         <div
@@ -1970,7 +1970,7 @@ interface QueueRowProps {
 }
 
 function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
-  const { t, fmtRelative } = useI18n();
+  const { t, tCount, fmtRelative } = useI18n();
   // W26 — prefer the canonical projection's assignee_label over re-resolving
   // through the supportUsers seam; fall back to the local seed roster for
   // initials avatar generation when the projection still hasn't loaded.
@@ -2054,7 +2054,7 @@ function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
           {clientDisplay(row, t)}
         </span>
         <span>·</span>
-        <span>{fill(t('supportCases.queueRow.messageCountMsg'), { message_count: String(row.message_count) })}</span>
+        <span>{tCount('supportCases.queueRow.messageCountMsg', row.message_count)}</span>
         <span style={{ flex: 1 }} />
         {assigneeLabel ? (
           <span
