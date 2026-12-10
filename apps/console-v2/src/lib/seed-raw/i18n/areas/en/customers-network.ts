@@ -56,7 +56,14 @@ const messages = {
       reactivated: 'Reactivated {name}',
       suspendTitle: 'Suspend · {name}',
       saved: 'Saved · {field}',
-      shipmentsChip: '{active} active · {total} total shipments',
+      shipmentsChip: {
+        zero: '{active} active · {count} total shipments',
+        one: '{active} active · 1 total shipment',
+        two: '{active} active · 2 total shipments',
+        few: '{active} active · {count} total shipments',
+        many: '{active} active · {count} total shipments',
+        other: '{active} active · {count} total shipments',
+      },
     },
     related: {
       detailsUnavailable: 'Shipment details unavailable',
@@ -294,7 +301,14 @@ const messages = {
       utilizationDelta: 'today vs daily capacity',
     },
     card: {
-      stops: '{used} / {total} stops',
+      stops: {
+        zero: '{used} / {count} stops',
+        one: '{used} / 1 stop',
+        two: '{used} / 2 stops',
+        few: '{used} / {count} stops',
+        many: '{used} / {count} stops',
+        other: '{used} / {count} stops',
+      },
       vehiclesRoutes: {
         zero: '{count} vehicles · {routes}',
         one: '1 vehicle · {routes}',
