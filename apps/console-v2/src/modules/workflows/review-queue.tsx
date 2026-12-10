@@ -668,7 +668,7 @@ interface UserRow {
 }
 
 export function ReviewQueueModule() {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const modal = useModal();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -1760,7 +1760,7 @@ export function ReviewQueueModule() {
                 });
                 setSelected(new Set());
                 modal.close();
-                pushToast(fill(t('workflowReviewQueue.reviewQueueModule.snoozedTasksFor'), { length: String(tasks.length), pickedId: String(pickedId) }), 'good');
+                pushToast(fill(tCount('workflowReviewQueue.reviewQueueModule.snoozedTasksFor', tasks.length), { pickedId: String(pickedId) }), 'good');
               } catch (err) {
                 pushToast(t('workflowReviewQueue.reviewQueueModule.taskSnoozeCouldNot'), 'danger');
               }
@@ -2264,7 +2264,7 @@ export function ReviewQueueModule() {
             <>
               <div className="wf-rq-list__head">
                 <span className="mono">
-                  {fill(filteredTasks.length === 1 ? t('workflowReviewQueue.reviewQueueModule.taskCountOne') : t('workflowReviewQueue.reviewQueueModule.taskCountOther'), { count: String(filteredTasks.length) })}
+                  {tCount('workflowReviewQueue.reviewQueueModule.taskCount', filteredTasks.length)}
                 </span>
                 <div style={{ flex: 1 }} />
                 <select
