@@ -20,7 +20,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
@@ -102,19 +102,12 @@ function formatPickupCount(
   displayLocale: string,
   copy: FieldOpsStrings["pickupsScreen"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.pickupCountZero
-      : category === "one"
-        ? copy.pickupCountOne
-        : category === "two"
-          ? copy.pickupCountTwo
-          : category === "few"
-            ? copy.pickupCountFew
-            : category === "many"
-              ? copy.pickupCountMany
-              : copy.pickupCountOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "pickupCount",
+    displayLocale,
+    count,
+  );
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },

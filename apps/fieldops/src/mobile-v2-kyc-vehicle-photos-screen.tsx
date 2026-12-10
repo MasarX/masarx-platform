@@ -28,7 +28,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
@@ -144,19 +144,12 @@ function formatPhotoCount(
   displayLocale: string,
   copy: FieldOpsStrings["kycVehiclePhotosScreen"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.photoCountZero
-      : category === "one"
-        ? copy.photoCountOne
-        : category === "two"
-          ? copy.photoCountTwo
-          : category === "few"
-            ? copy.photoCountFew
-            : category === "many"
-              ? copy.photoCountMany
-              : copy.photoCountOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "photoCount",
+    displayLocale,
+    count,
+  );
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },
