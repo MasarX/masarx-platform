@@ -11,6 +11,9 @@ name: Nightly full suite
 
 permissions: {}
 
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
 jobs:
   classify-ref:
     runs-on: ubuntu-24.04

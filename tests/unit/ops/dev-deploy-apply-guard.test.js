@@ -34,7 +34,7 @@ test.each([
   ['later failed nested Tier 3 apply', false, true, 'refused', 'previous apply failed at run 43', 'nested'],
   ['pre-cutover Tier 3 run without any deploy job', false, false, 'allow', 'previous apply at run 41 concluded success'],
   ['nested Tier 3 was skipped by ref classification', false, false, 'allow', 'previous apply at run 41 concluded success', 'skipped'],
-])('uses DEV recovery history across the cutover: %s', async (_label, oldFailure, newFailure, result, detail, layout) => {
+])('uses DEV recovery history across the cutover: %s', async (_label, oldFailure, newFailure, result, detail, layout = null) => {
   const decisions = [];
   const completed = { run_attempt: 1, status: 'completed', conclusion: 'failure', updated_at: latest };
   const previous = withCheckSuite({ ...completed, id: 41 });
