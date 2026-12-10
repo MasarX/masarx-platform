@@ -3,6 +3,8 @@ import { isTruthy, loadE2EEnv } from "./tests/e2e/utils/env";
 import { resolveVercelBypassHeaders } from "./tests/e2e/utils/vercel-bypass";
 import { mergeAllowedDevOrigins } from "./apps/shared/next-dev-origins";
 import securityHeaders from "./apps/shared/security-headers.js";
+// The one list of specs that only the hosted signed-in jobs can run.
+const { defaultConfigIgnore } = require("./scripts/ci-hosted/signed-in-journeys.cjs") as { defaultConfigIgnore: string[] };
 
 const { isLoopbackHostname } = securityHeaders;
 
@@ -198,8 +200,9 @@ const localWebServers = shouldStartLocalServers
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  // The signed-in hosted job provisions the exact sender and runs this case in the nightly workflow.
-  testIgnore: [/[\\\/]fieldops-mobile[\\\/]/, "**/portal-tracking-flow.spec.ts"],
+  // Hosted signed-in jobs provision the fixtures for these specs and run them in full CI on
+  // merge_group and the nightly schedule; see scripts/ci-hosted/signed-in-journeys.cjs.
+  testIgnore: [/[\\\/]fieldops-mobile[\\\/]/, ...defaultConfigIgnore],
   forbidOnly: strictE2e,
   timeout: testTimeoutMs,
   expect: {

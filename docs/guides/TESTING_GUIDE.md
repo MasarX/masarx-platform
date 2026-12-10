@@ -371,6 +371,8 @@ The suite uses zero retries and retains traces, screenshots, and video on failur
 - To test a built Next.js app locally, use its `build` and `start` scripts and point Playwright at that server's origin.
 - For a manually started Next.js dev server, add the browser hostname to `NEXT_ALLOWED_DEV_ORIGINS` in the selected environment. Playwright supplies it automatically to the dev servers it starts. [Origin resolution](../../apps/shared/next-dev-origins.js)
 - `E2E_WORKERS` sets the worker count. `E2E_WEB_SERVER_TIMEOUT_MS`, `E2E_TEST_TIMEOUT_MS`, and `E2E_EXPECT_TIMEOUT_MS` configure the startup, test, and assertion timeouts. `E2E_FORCE_CLEAN` replaces existing local app listeners and clears their Next.js caches before startup.
+- The root config leaves out the specs that only a hosted signed-in job can run, because they need its served build SHA and generated credentials. `hostedSpecs` in [signed-in-journeys.cjs](../../scripts/ci-hosted/signed-in-journeys.cjs) lists them by preview-sweep mode, and that hosted job runs them. [Ownership test](../../tests/unit/ops/hosted-signed-in-ownership.test.js)
+- A spec that needs a signed-in user calls `provisionGeneratedIdentity` with a role. It creates one confirmed user with a runtime-generated password in its own organization, client and sender. It writes only to a loopback database and Auth service, with `E2E_ALLOW_MUTATIONS=1` and `SUPABASE_SERVICE_ROLE_KEY` set, as in the nightly extended job. [Generated identity helper](../../tests/e2e/utils/generated-identity.ts)
 
 Use the [E2E utilities](../../tests/e2e/utils/) for sign-in and sessions (`auth.ts`, `session.ts`), test accounts (`demo-accounts.ts`), origins and route prefixes (`base-urls.ts`, `base-paths.ts`), navigation and route coverage (`navigation.ts`, `coverage-routes.ts`), performance assertions (`performance.ts`), and runtime error checks (`error-guards.ts`, `runtime-errors.ts`).
 
@@ -429,6 +431,14 @@ the PDF MIME type, header and job-ID filename, then matches the download to the
 succeeded job and active shipment label version in PostgreSQL. It retains only
 masked route screenshots and their metadata for desktop and phone in light and
 dark. [Console label print spec](../../tests/e2e/operator-label-print.spec.ts)
+
+The same step runs the Console Shipments one-search check in those four
+projects, left to right and right to left. It seeds generated shipments older
+than every other shipment in the operator's fixture tenant, so they sort past the
+first page in any file order, checks that the list has one
+search field, checks on desktop that the first row starts within 900 px, and
+finds a seeded tracking number through the Shipment search.
+[Console Shipments one-search spec](../../tests/e2e/operator-shipments-one-search.spec.ts)
 
 The Portal shipment detail case uses this backend in the signed-in browser job
 during full CI, including merge groups and pushes to main. A generated sender
@@ -501,8 +511,8 @@ starts Console and Portal against the disposable backend. Each case generates a
 tenant operator and shipments. The tests check persisted amendments, soft
 cancellations, the expired cancellation guard and audit attribution. The
 specs run in the [full suite](../../DELIVERY.md#checks) in the same hosted job
-as the FieldOps driver journey. Each job runs ten independent Portal
-cancellation cases with fresh fixtures and zero retries. Failure artifacts
+as the FieldOps driver journey. Each Portal cancellation case runs once with
+fresh fixtures and zero retries. Failure artifacts
 retain the tested commit, screenshots
 and a Playwright action trace with network and credential-bearing fields
 removed for one day.

@@ -60,11 +60,6 @@
           "browser_cases": [
             {
               "project": "console",
-              "file": "tests/e2e/console-signed-in-coverage.spec.ts",
-              "full_title": "finance viewer can open the Console Dashboard"
-            },
-            {
-              "project": "console",
               "file": "tests/e2e/console-ui-stability.spec.ts",
               "full_title": "console UI stability › super admin can open table panels without runtime errors"
             },
@@ -87,21 +82,6 @@
               "project": "portal",
               "file": "tests/e2e/portal-recurring-shipment-template.spec.ts",
               "full_title": "portal recurring shipment template › creates and runs a recurring shipment schedule from the canonical workflow template"
-            },
-            {
-              "project": "portal",
-              "file": "tests/e2e/portal-signed-in-coverage.spec.ts",
-              "full_title": "Portal sender sees the loaded shipment list (rows)"
-            },
-            {
-              "project": "portal",
-              "file": "tests/e2e/portal-signed-in-coverage.spec.ts",
-              "full_title": "Portal sender sees the loaded shipment list (other-rows)"
-            },
-            {
-              "project": "portal",
-              "file": "tests/e2e/portal-signed-in-coverage.spec.ts",
-              "full_title": "Portal sender sees the loaded shipment list (empty)"
             },
             {
               "project": "portal",
@@ -508,7 +488,6 @@
             "tests/e2e/console-portal-studio-test-intake.spec.ts",
             "tests/e2e/console-role-matrix.spec.ts",
             "tests/e2e/console-shipment-pod-visibility.spec.ts",
-            "tests/e2e/console-signed-in-coverage.spec.ts",
             "tests/e2e/console-tracking-map.spec.ts",
             "tests/e2e/console-workflow-studio-capture.spec.ts",
             "tests/e2e/logging-table-events.spec.ts",

@@ -563,7 +563,10 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
       );
       const arJoined = collectVisibleAndAccessibleText().join(" ");
       expect(arJoined).toContain("\u2068HLD-1122\u2069");
-      expect(arJoined).toContain("\u2068DEC-5566\u2069");
+      // #2143: the Latin decision id renders in its own monospace run, so match the decision line's full text.
+      expect(screen.getByText((own, el) => own !== "" && el?.textContent === formatFieldOpsTemplate(
+        AR_STRINGS.holdQueueScreen.decisionRef, { decisionId: "DEC-5566" }, "ar-SA",
+      ))).toBeTruthy();
       expect(arJoined).toContain(isolateFieldOpsValue("DLX-784512", "ar-SA"));
       expect(arJoined).toContain(AR_STRINGS.holdQueueScreen.decisionStatuses.escalated);
 

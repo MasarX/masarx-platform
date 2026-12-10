@@ -241,7 +241,7 @@ export function DisputesModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.DISPUTES_READ);
   const { scope, currentTenantId } = useIdentity();
-  const { t, fmtCurrency, fmtDateTime, fmtRelative } = useI18n();
+  const { t, tCount, fmtCurrency, fmtDateTime, fmtRelative } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
   const navigate = useNavigate();
@@ -566,13 +566,10 @@ export function DisputesModule() {
     const amountOk = !isAmountRequired || parseFloat(draft.amount) > 0;
     const notesOk = !isNotesRequired || draft.notes.trim().length > 0;
     const valid = !!draft.resolution && isDispatchConfigured && amountOk && notesOk;
-    const [summaryBefore, summaryAfter = ''] = t(
-      rs.length === 1 ? 'disputes.resolveForm.summaryOne' : 'disputes.resolveForm.summaryOther',
-    ).split('{n}');
     return (
       <div>
         <p className="state__hint">
-          {summaryBefore}<strong>{rs.length}</strong>{summaryAfter}
+          {tCount('disputes.resolveForm.summary', rs.length)}
         </p>
         {!isDispatchConfigured ? (
           <p className="state__hint" style={{ color: 'var(--danger)', marginTop: '8px' }}>
@@ -655,7 +652,7 @@ export function DisputesModule() {
     modal.open({
       title: rs.length === 1
         ? fill(t('disputes.modal.resolveOne'), { id: rs[0]!.id })
-        : fill(t('disputes.modal.resolveMany'), { n: rs.length }),
+        : tCount('disputes.modal.resolveMany', rs.length),
       body: (
         <ResolveForm
           rs={actionableRows}
@@ -786,7 +783,7 @@ export function DisputesModule() {
     }
     const useBulk = opts?.forceBulk === true || actionableRows.length > 1;
     const title = useBulk
-      ? fill(t(actionableRows.length === 1 ? 'disputes.modal.escalateManyOne' : 'disputes.modal.escalateManyOther'), { n: actionableRows.length })
+      ? tCount('disputes.modal.escalateMany', actionableRows.length)
       : fill(t('disputes.modal.escalateOne'), { id: actionableRows[0]!.id });
     modal.open({
       title,
@@ -796,7 +793,7 @@ export function DisputesModule() {
           label={t('disputes.modal.escalationReason')}
           summary={
             useBulk
-              ? fill(t(actionableRows.length === 1 ? 'disputes.modal.escalatesManyOne' : 'disputes.modal.escalatesManyOther'), { n: actionableRows.length })
+              ? tCount('disputes.modal.escalatesMany', actionableRows.length)
               : fill(t('disputes.modal.escalatesOne'), { id: actionableRows[0]!.id })
           }
           submitLabel={useBulk ? t('disputes.modal.escalateDisputes') : t('disputes.modal.escalateDispute')}

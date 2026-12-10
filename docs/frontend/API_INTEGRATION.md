@@ -163,7 +163,7 @@ Utility in `packages/ui/src/utils.ts` that extracts a user-facing message from v
 
 ### Error Boundary
 
-A class component in `packages/ui/src/error-boundary.tsx` catches render-time exceptions and calls `reportClientError()` to log them.
+The shared `ErrorBoundary` reports render-time exceptions through `reportClientError()`. `RouteErrorPage` reports each error instance once with the boundary context, digest and any request ID extracted from the digest. Route error reports use a generic error name and message. The retry action resets the boundary and refreshes the route.
 
 ### Toast Notifications
 

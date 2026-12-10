@@ -9,7 +9,7 @@
 //   gating on schedule "Run now" action.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { RunsModule } from '@/modules/workflows/runs';
@@ -2086,6 +2086,61 @@ describe('RunsModule (Workflow Run History)', () => {
       await waitFor(() => expect(screen.getByText('Step timeline')).toBeInTheDocument());
       const replay = (await screen.findAllByRole('button', { name: /Replay run/ }))[0]!;
       expect(replay).not.toBeDisabled();
+    });
+  });
+
+  describe('#2304 replay timers', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('clears pending replay timers when the drawer unmounts mid-replay', async () => {
+      // Fake clock that still moves with real time, so waitFor keeps working
+      // while every replay pause and release timer is counted by Vitest.
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const stepsSpy = vi.spyOn(apiMod, 'ui_get_workflow_run_steps_v1').mockResolvedValue({
+        workflow_run_id: 'wfr_3220',
+        total: 2,
+        rows: [
+          { id: 'wfs_replay_timer_1', step_id: 'st_1', step_status: 'completed' as const, duration_ms: 120_000 },
+          { id: 'wfs_replay_timer_2', step_id: 'st_2', step_status: 'completed' as const, duration_ms: 120_000 },
+        ],
+      });
+      const startSpy = vi.spyOn(apiMod, 'start_workflow_run').mockResolvedValue({
+        ok: true,
+        workflow_run_id: 'wfr_3220_replay_timers',
+        workflow_template_id: 'tpl_amend_cancel',
+        workflow_status: 'pending',
+        dry_run: false,
+        idempotency_key: '',
+        correlation_id: '',
+        started_at: new Date().toISOString(),
+        canonical_entrypoint: 'progress_workflow_run',
+      });
+      try {
+        const view = renderWithProviders(<RunsModule />, { capabilities: ['all'] });
+        await waitFor(() => expect(screen.getByText('WFR-3220')).toBeInTheDocument());
+        fireEvent.click(screen.getByText('WFR-3220'));
+        const drawer = await screen.findByRole('dialog');
+        await waitFor(() => expect(drawer.querySelectorAll('[data-replay-phase]')).toHaveLength(2));
+
+        fireEvent.click(within(drawer).getByRole('button', { name: /^Replay run$/ }));
+        // Mid-replay: the cursor sits on the first step behind a 30 s pause.
+        await waitFor(() => expect(drawer.querySelector('[data-replay-phase="cursor"]')).not.toBeNull());
+        expect(startSpy).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+        view.unmount();
+        // Fire whatever is still queued. A replay loop that outlives the
+        // drawer would schedule its next pause or release timer here.
+        await act(async () => {
+          await vi.runOnlyPendingTimersAsync();
+        });
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        stepsSpy.mockRestore();
+        startSpy.mockRestore();
+      }
     });
   });
 });

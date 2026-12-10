@@ -1,7 +1,7 @@
 import dynamic from "next/dynamic";
 import { createServerClient } from "@masarx/auth";
 import { createUiServerClient } from "@masarx/api/server";
-import { LoadingState, hasCapability, resolveCapabilitySet } from "@masarx/ui";
+import { LoadingState, hasCapability, readCapabilities, requireCapabilityRead } from "@masarx/ui";
 import { notFound } from "next/navigation";
 import { withConsoleConfig } from "../../../app-context";
 
@@ -23,10 +23,9 @@ export default withConsoleConfig<PageProps>(async ({ appBasePath }, { searchPara
   } = await auth.auth.getSession();
 
   if (session) {
-    const ui = createUiServerClient();
-    const me = await ui.me().catch(() => null);
-    const capabilities = Array.isArray(me?.capabilities) ? me.capabilities : [];
-    if (!hasCapability(resolveCapabilitySet(capabilities), "integration_plugins.write")) {
+    // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+    const { capabilities } = requireCapabilityRead(await readCapabilities(createUiServerClient()));
+    if (!hasCapability(capabilities, "integration_plugins.write")) {
       notFound();
     }
   }

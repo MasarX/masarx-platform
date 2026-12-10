@@ -1,9 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { AppShell, ErrorState, PageContainer } from "@masarx/ui/client";
+import {
+  AppShell,
+  ErrorState,
+  PageContainer,
+  reportClientError,
+} from "@masarx/ui/client";
 import { getPublicConfig, getUiDefaults } from "@masarx/config";
-import { reportClientError } from "@masarx/ui/client";
+import { resolveRequestIdFromDigest } from "../../packages/ui/src/reporting";
 import { resolveLocaleDir } from "./i18n/direction";
 
 type ErrorPageProps = {
@@ -42,23 +47,12 @@ function resolveAppErrorContext(): AppErrorContext {
   }
 }
 
-function resolveErrorRequestId(error: Error): string | undefined {
-  const digest = (error as Error & { digest?: string }).digest;
-  if (!digest) return undefined;
-  const normalized = String(digest).trim();
-  const requestIdMatch = normalized.match(
-    /\b[0-9a-fA-F-]{8,128}\b/
-  );
-  return requestIdMatch ? requestIdMatch[0] : undefined;
-}
-
 function AppErrorContent({ error, reset }: ErrorPageProps) {
   React.useEffect(() => {
-    const requestId = resolveErrorRequestId(error);
     reportClientError(error, {
       context: "AppErrorPage",
       digest: error.digest,
-      requestId,
+      requestId: resolveRequestIdFromDigest(error.digest),
     });
   }, [error]);
 

@@ -345,9 +345,6 @@ describe("Portal tracking and shared inline Clear/Copy button target sizes (#434
               searchTerm="ZZTEST000000"
               onSearchChange={() => undefined}
               onSearchClear={onSearchClear}
-              searchDebounceMs={200}
-              searchDebounceOptions={[200]}
-              onSearchDebounceChange={() => undefined}
               clientFilterActive={false}
               filteredCount={1}
               totalCount={1}

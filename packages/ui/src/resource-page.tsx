@@ -23,11 +23,13 @@ import {
   type ContextNoticeDiagnosticsEntry,
 } from "./context-notice-diagnostics";
 import { EmptyState } from "./empty-state";
+import { Dropdown, DropdownContent, DropdownGroup, DropdownItem, DropdownLabel, DropdownTrigger } from "./dropdown";
 import { PageHeader } from "./page-header";
 import {
   matchesResourceCategory,
   resolveResourceActionStats,
   resolveResourceCommandCategory,
+  type ResourceActionStats,
 } from "./resource-actions-core";
 import { ResourceFilterChips, type AppliedFilter } from "./resource-filter-chips";
 import { ResourceDetailActions } from "./resource-detail-actions";
@@ -84,7 +86,7 @@ import {
   resolveSafeAppBasePath,
   resolveSafeHref,
 } from "./url-guard";
-import { canCreateResource, hasCapability, resolveCapabilitySet, isResourceReadScopeAllowed } from "./capabilities";
+import { canCreateResource, hasCapability, resolveCapabilitySet, isResourceReadScopeAllowed, settleCapabilityRead } from "./capabilities";
 
 type SortDirection = "asc" | "desc";
 type ResourceViewEntry = UiTableView & {
@@ -96,6 +98,43 @@ type ResourceViewEntry = UiTableView & {
 };
 
 const t = createUiTranslator("ui.resourcePage");
+// The command registry is a settings category, so editing it is a settings change (#2260).
+const MANAGE_COMMANDS_CAPABILITY = "settings.write";
+const actionsMenuT = createUiTranslator("ui.resourceActions");
+
+/** The resource's configured, available and blocked action counts: one source for the summary row and the More actions menu. */
+function ResourceActionCounts({
+  stats,
+  testIdBase,
+}: {
+  stats: ResourceActionStats;
+  testIdBase?: string;
+}) {
+  const testId = (suffix: string) => (testIdBase ? `${testIdBase}-${suffix}` : undefined);
+  const countClassName = "inline-flex items-center rounded-md px-2 py-1 text-ui-ink";
+  if (stats.total === 0) {
+    return (
+      <span className={countClassName} data-testid={testId("empty")}>
+        {t("actions.empty")}
+      </span>
+    );
+  }
+  return (
+    <>
+      <span className={countClassName} data-testid={testId("configured")}>
+        {t("actions.configured", { count: stats.total })}
+      </span>
+      <span className={countClassName} data-testid={testId("available")}>
+        {t("actions.available", { count: stats.allowed })}
+      </span>
+      {stats.blocked > 0 ? (
+        <span className={countClassName} data-testid={testId("blocked")}>
+          {t("actions.blocked", { count: stats.blocked })}
+        </span>
+      ) : null}
+    </>
+  );
+}
 const errorT = createUiTranslator("ui.feedback.error");
 
 type ResourcePageProps = {
@@ -111,6 +150,10 @@ type ResourcePageProps = {
   headerActionsCapability?: string | null;
   visibleColumnKeys?: readonly string[];
   renderDetailFooter?: (context: ResourceDetailContext) => ReactNode;
+  /** Shows the table's client row filter (default true); off where the page has its own server-wide search. */
+  showTableSearch?: boolean;
+  /** Moves the action counts and Manage commands into a header More actions menu for settings managers. */
+  actionsInMenu?: boolean;
 };
 
 const RESERVED_KEYS = new Set([
@@ -329,6 +372,8 @@ export async function ResourcePage({
   headerActionsCapability = null,
   visibleColumnKeys,
   renderDetailFooter,
+  showTableSearch = true,
+  actionsInMenu = false,
 }: ResourcePageProps) {
   const ui = createUiServerClient();
   const uiDefaults = getUiDefaults();
@@ -373,7 +418,6 @@ export async function ResourcePage({
 
   let registry: UiReadRegistry | null = null;
   let me: UiMe | null = null;
-  let meError: unknown | null = null;
   let resource: UiReadResource | undefined;
   let list: UiResourceList | null = null;
   let datasetMetrics: UiResourceMetrics | null = null;
@@ -458,13 +502,16 @@ export async function ResourcePage({
     capabilityDenial = getCapabilityDenial(registryResult.reason);
   }
 
-  if (meResult.status === "fulfilled") {
-    me = meResult.value;
-  } else {
-    meError = meResult.reason;
+  // A failed ui_me read shows the retryable error state; only a loaded read can deny (#2158).
+  const capabilityRead = settleCapabilityRead(meResult);
+  if (capabilityRead.status === "loaded") {
+    me = capabilityRead.me;
+  } else if (!errorMessage) {
+    isTimeoutError = isStatementTimeoutUiError(capabilityRead.error);
+    errorMessage = formatUiError(capabilityRead.error, t("errors.loadCapabilities"));
   }
 
-  if (resource && !isResourceReadScopeAllowed(
+  if (resource && capabilityRead.status === "loaded" && !isResourceReadScopeAllowed(
     resource, me?.access_scope?.scope_type, me?.access_scope?.scope_id,
     me?.org?.id,
   )) {
@@ -472,9 +519,7 @@ export async function ResourcePage({
   }
 
   if (!errorMessage && !deniedMessage && resource) {
-    if (meError) {
-      viewError = formatUiError(meError, t("errors.loadCapabilities"));
-    } else if (me) {
+    if (me) {
       userCapabilities = Array.isArray(me?.capabilities)
         ? me?.capabilities.filter((capability): capability is string => Boolean(capability))
         : [];
@@ -1106,6 +1151,52 @@ export async function ResourcePage({
   const actionsTestIdBase = testIdPrefix
     ? `${testIdPrefix}-actions`
     : undefined;
+  // The counts label the menu's one group, so a screen reader reads them with Manage commands
+  // and arrow keys move only between menu items (#2260).
+  const actionCountsLabelId = `${resourceKey}-action-counts`;
+  const actionsMenu =
+    actionsInMenu && hasCapability(capabilitySet, MANAGE_COMMANDS_CAPABILITY) ? (
+      <Dropdown>
+        <DropdownTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid={actionsTestIdBase ? `${actionsTestIdBase}-menu` : undefined}
+          >
+            {actionsMenuT("actionsMenu")}
+          </Button>
+        </DropdownTrigger>
+        <DropdownContent align="end">
+          <DropdownGroup aria-labelledby={actionCountsLabelId}>
+            <DropdownLabel
+              id={actionCountsLabelId}
+              className="flex flex-col items-start gap-1 normal-case tracking-normal"
+            >
+              <span className="uppercase tracking-wide">{t("actions.label")}</span>
+              <ResourceActionCounts stats={actionStats} testIdBase={actionsTestIdBase} />
+            </DropdownLabel>
+            {commandCatalogHref ? (
+              <DropdownItem asChild>
+                <a
+                  href={commandCatalogHref}
+                  data-testid={actionsTestIdBase ? `${actionsTestIdBase}-manage` : undefined}
+                >
+                  {t("actions.manage")}
+                </a>
+              </DropdownItem>
+            ) : null}
+          </DropdownGroup>
+        </DropdownContent>
+      </Dropdown>
+    ) : null;
+  const pageHeaderActions =
+    actionsMenu && !deniedMessage && !errorMessage ? (
+      <>
+        {effectiveHeaderActions}
+        {actionsMenu}
+      </>
+    ) : effectiveHeaderActions;
   const errorTestId = testIdPrefix
     ? buildTestId(testIdPrefix, "error")
     : undefined;
@@ -1202,6 +1293,7 @@ export async function ResourcePage({
               <ResourceDetail
                 appBasePath={appBasePath}
                 locale={locale}
+                timeZone={resolveUiTimeZone(me)}
                 title={detailTitle}
                 data={detail}
                 emptyMessage={detailError ?? t("detail.notFound")}
@@ -1395,7 +1487,7 @@ export async function ResourcePage({
     <div className="space-y-4">
       <PageHeader
         title={title}
-        actions={effectiveHeaderActions}
+        actions={pageHeaderActions}
       />
       {deniedMessage ? (
         <ContextNotice
@@ -1439,69 +1531,22 @@ export async function ResourcePage({
             >
               {summaryLabel}
             </span>
-            <div className="flex flex-wrap items-center gap-2">
-              {actionStats.total > 0 ? (
-                <>
-                  <div
-                    className="inline-flex items-center gap-2 rounded-md px-2 py-1"
-                    data-testid={
-                      actionsTestIdBase
-                        ? `${actionsTestIdBase}-configured`
-                        : undefined
-                    }
+            {actionsInMenu ? null : (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="ps-2 text-xs font-medium text-ui-muted">
+                  {t("actions.label")}
+                </span>
+                <ResourceActionCounts stats={actionStats} testIdBase={actionsTestIdBase} />
+                {commandCatalogHref ? (
+                  <a
+                    className="text-xs font-medium text-ui-muted underline underline-offset-4 transition hover:text-ui-ink"
+                    href={commandCatalogHref}
                   >
-                    <span className="text-xs font-medium text-ui-muted">
-                      {t("actions.label")}
-                    </span>
-                    <span className="text-ui-ink">
-                      {t("actions.configured", { count: actionStats.total })}
-                    </span>
-                  </div>
-                  <div
-                    className="inline-flex items-center rounded-md px-2 py-1 text-ui-ink"
-                    data-testid={
-                      actionsTestIdBase
-                        ? `${actionsTestIdBase}-available`
-                        : undefined
-                    }
-                  >
-                    {t("actions.available", { count: actionStats.allowed })}
-                  </div>
-                  {actionStats.blocked > 0 ? (
-                    <div
-                      className="inline-flex items-center rounded-md px-2 py-1 text-ui-ink"
-                      data-testid={
-                        actionsTestIdBase
-                          ? `${actionsTestIdBase}-blocked`
-                          : undefined
-                      }
-                    >
-                      {t("actions.blocked", { count: actionStats.blocked })}
-                    </div>
-                  ) : null}
-                </>
-              ) : (
-                <div
-                  className="inline-flex items-center gap-2 rounded-md px-2 py-1"
-                  data-testid={
-                    actionsTestIdBase ? `${actionsTestIdBase}-empty` : undefined
-                  }
-                >
-                  <span className="text-xs font-medium text-ui-muted">
-                    {t("actions.label")}
-                  </span>
-                  <span className="text-ui-ink">{t("actions.empty")}</span>
-                </div>
-              )}
-              {commandCatalogHref ? (
-                <a
-                  className="text-xs font-medium text-ui-muted underline underline-offset-4 transition hover:text-ui-ink"
-                  href={commandCatalogHref}
-                >
-                  {t("actions.manage")}
-                </a>
-              ) : null}
-            </div>
+                    {t("actions.manage")}
+                  </a>
+                ) : null}
+              </div>
+            )}
           </div>
           {metricsError && analyticsEnabled ? (
             <EmptyState
@@ -1570,7 +1615,7 @@ export async function ResourcePage({
                 testIdPrefix={testIdPrefix}
                 appBasePath={appBasePath}
                 toolbarAction={importAction}
-                hideSearchDebounce={appKey === "portal"}
+                showSearch={showTableSearch}
                 serverFetch={{
                   resourceKey,
                   baseHref: safeBaseHref,

@@ -24,7 +24,7 @@ import {
   isolateFieldOpsValue,
   MOBILE_V2_LEGACY_CASH_DROP_CURRENCY,
 } from "./mobile-v2-ops-helpers";
-import { formatFieldOpsSubmittedTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsSubmittedTime, getStrings, resolveDirectionForLocale, resolveLocaleCode, selectFieldOpsPluralForm } from "./i18n";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
@@ -129,7 +129,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
     const count = match !== null
       ? Number(match[1])
       : Math.max(0, summary.total - summary.delivered);
-    const template = count === 1 ? copy.checklistParcelsOne : copy.checklistParcelsOther;
+    const template = selectFieldOpsPluralForm(copy, "checklistParcels", locale, count);
     return template.replace("{count}", () => number(count));
   };
   const formatCashFallbackSubtitle = (rawSub: string): string => {
@@ -170,7 +170,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
     const pendingMatch = /^(\d+)\s+writes?\s+pending$/i.exec(trimmed);
     if (pendingMatch !== null) {
       const count = Number(pendingMatch[1]);
-      const template = count === 1 ? copy.checklistSyncPendingOne : copy.checklistSyncPendingOther;
+      const template = selectFieldOpsPluralForm(copy, "checklistSyncPending", locale, count);
       return template.replace("{count}", () => number(count));
     }
     if (trimmed.length === 0 || /^outbox\s+check$/i.test(trimmed)) {

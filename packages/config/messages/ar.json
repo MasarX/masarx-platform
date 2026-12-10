@@ -159,8 +159,8 @@
       }
     },
     "tabularFile": {
-      "previewColumnCount": "عرض {shown} من أصل {total, plural, zero {# أعمدة} one {# عمود} two {# عمودين} few {# أعمدة} many {# عمودًا} other {# عمود}}",
-      "previewShowFirstColumns": "عرض أول {count, plural, zero {# أعمدة} one {# عمود} two {# عمودين} few {# أعمدة} many {# عمودًا} other {# عمود}}",
+      "previewColumnCount": "عرض {shown} من أصل {total, plural, zero {# أعمدة} one {عمود واحد} two {عمودين} few {# أعمدة} many {# عمودًا} other {# عمود}}",
+      "previewShowFirstColumns": "{count, plural, zero {عرض أول # أعمدة} one {عرض العمود الأول} two {عرض أول عمودين} few {عرض أول # أعمدة} many {عرض أول # عمودًا} other {عرض أول # عمود}}",
       "previewShowAllColumns": "عرض كل الأعمدة",
       "fileSize": "اختر ملفًا لا يزيد حجمه عن 10 ميبيبايت.",
       "rows": "يتجاوز الملف 10,000 صف بيانات. قسّمه إلى ملفات أصغر.",
@@ -257,7 +257,6 @@
         "refresh": "تحديث لقطة الجاهزية هذه"
       },
       "errors": {
-        "loadScope": "تعذّر تحميل النطاق الحالي.",
         "loadReadiness": "تعذّر تحميل جاهزية الإعداد.",
         "noScope": "تعذّر تحديد نطاق للمستخدم الحالي."
       },
@@ -276,7 +275,7 @@
       "summary": {
         "title": "الحالة",
         "description": "تعني الحالة الخضراء أن الإعدادات الافتراضية المطلوبة لهذا النطاق موجودة وسليمة. وتعني بيانات الاعتماد المعلّقة أن الأساس ثُبّت تلقائيًا لكنه لا يزال يحتاج إلى تسليم بيانات اعتماد يديره المشغّل.",
-        "readRequired": "تتطلب هذه الصفحة إحدى الصلاحيات التالية على الأقل: `settings.read` أو `workflow_runs.read` أو `integration_plugins.read`.",
+        "readRequired": "تحتاج إلى صلاحية عرض الإعدادات أو تشغيلات سير العمل أو إضافات التكامل لعرض هذه الصفحة.",
         "noSnapshot": "لا تتوفر لقطة جاهزية لهذا النطاق بعد.",
         "healthy": "جميع إعدادات الإعداد الافتراضية المطلوبة لهذا النطاق جاهزة حاليًا.",
         "notHealthy": "لا يزال لدى النطاق انحراف معيق أو عمل معلّق لدى المشغّل.",
@@ -293,7 +292,7 @@
         "descriptionClientSafe": "تعرض البوابة ملخص جاهزية آمنًا فقط. تبقى النتائج التفصيلية متاحة للمشغّلين.",
         "descriptionFull": "كل نتيجة أدناه دليل مغلق عند الفشل على سبب عدم جاهزية هذا النطاق بالكامل.",
         "empty": "لم تُسجَّل أي نتائج معيقة للنطاق الحالي.",
-        "clientSafeSummary": "{count, plural, zero {# عوائق لجاهزية الإعداد تبقى لهذا النطاق.} one {# عائق لجاهزية الإعداد يبقى لهذا النطاق.} two {# عائقان لجاهزية الإعداد يبقيان لهذا النطاق.} few {# عوائق لجاهزية الإعداد تبقى لهذا النطاق.} many {# عائقًا لجاهزية الإعداد يبقى لهذا النطاق.} other {# عائق لجاهزية الإعداد يبقى لهذا النطاق.}} تواصل مع المشغّل إذا كانت بيانات الاعتماد الأساسية أو إعدادات سير العمل الافتراضية أو متابعة الموافقة لا تزال معلّقة.",
+        "clientSafeSummary": "{count, plural, zero {# عوائق لجاهزية الإعداد تبقى لهذا النطاق.} one {عائق واحد لجاهزية الإعداد يبقى لهذا النطاق.} two {عائقان لجاهزية الإعداد يبقيان لهذا النطاق.} few {# عوائق لجاهزية الإعداد تبقى لهذا النطاق.} many {# عائقًا لجاهزية الإعداد يبقى لهذا النطاق.} other {# عائق لجاهزية الإعداد يبقى لهذا النطاق.}} تواصل مع المشغّل إذا كانت بيانات الاعتماد الأساسية أو إعدادات سير العمل الافتراضية أو متابعة الموافقة لا تزال معلّقة.",
         "fallbackCode": "معيق",
         "fallbackComponent": "الإعداد",
         "fallbackMessage": "أُبلغ عن مشكلة معيقة في جاهزية الإعداد."
@@ -301,7 +300,7 @@
       "plugins": {
         "title": "الإضافات الأساسية",
         "descriptionClientSafe": "تعرض البوابة ملخص الأساس الآمن للعميل فقط. يبقى جرد الإضافات التفصيلي متاحًا للمشغّلين.",
-        "descriptionFull": "تُثبَّت الإضافات الأساسية تلقائيًا أثناء الإعداد. يجب أن تكون عناصر `auto_activate` فعّالة قبل عمليات اليوم الأول، وتبقى العناصر المعلّقة على بيانات الاعتماد ظاهرة حتى يُكمل المشغّل تسليم بيانات الاعتماد.",
+        "descriptionFull": "تُثبَّت الإضافات الأساسية تلقائيًا أثناء الإعداد. يجب أن تكون الإضافات المضبوطة على التفعيل التلقائي فعّالة قبل عمليات اليوم الأول، وتبقى العناصر المعلّقة على بيانات الاعتماد ظاهرة حتى يُكمل المشغّل تسليم بيانات الاعتماد.",
         "empty": "لا توجد إضافات أساسية مهيأة لهذا النطاق.",
         "clientSafeCounts": "الإضافات السليمة: {healthy}. تسليمات بيانات الاعتماد المعلّقة: {pending}.",
         "columns": {
@@ -545,7 +544,7 @@
         "recommendedAction": "الإجراء الموصى به: {action}",
         "details": "التفاصيل: {details}",
         "contextHints": {
-          "profile": "تأكد من أن للمستخدم المسجّل دخوله صف ملف في public.users ونطاق وصول.",
+          "profile": "تأكد من أن للمستخدم المسجّل دخوله ملف مستخدم ونطاق وصول.",
           "registry": "تأكد من تهيئة إعدادات سجل الواجهة والتنقل وإمكانية قراءتها.",
           "network": "تأكد من ضبط عنوان URL ومفتاح anon الخاصين بـ Supabase لمساحة العمل هذه، ومن إمكانية الوصول إلى المشروع."
         }
@@ -563,7 +562,7 @@
       "searchAria": "فتح البحث",
       "searchClearAria": "مسح البحث",
       "searchClearLabel": "مسح",
-      "searchResultsLabel": "{count, plural, zero {# نتائج} one {# نتيجة} two {# نتيجتان} few {# نتائج} many {# نتيجة} other {# نتيجة}}",
+      "searchResultsLabel": "{count, plural, zero {# نتائج} one {نتيجة واحدة} two {نتيجتان} few {# نتائج} many {# نتيجة} other {# نتيجة}}",
       "searchEmptyTitle": "لا توجد نتائج مطابقة",
       "searchEmptyDescription": "جرّب كلمة بحث أخرى أو تحقّق من نطاق وصولك.",
       "favoritesLabel": "المفضلة",
@@ -573,7 +572,6 @@
       "pinAria": "إضافة إلى المفضلة",
       "unpinAria": "إزالة من المفضلة",
       "commandPaletteLabel": "بحث",
-      "commandPaletteAria": "فتح البحث",
       "fallbackResourcesLabel": "الموارد المتاحة",
       "disabled": {
         "noRoute": "هذه الصفحة غير متاحة حاليًا.",
@@ -589,7 +587,7 @@
       "collapseSectionAria": "طي قسم {section}",
       "expandSectionAria": "توسيع قسم {section}",
       "openMobileLabel": "فتح القائمة",
-      "openMobileAria": "فتح قائمة التنقل",
+      "openMobileAria": "فتح القائمة الجانبية للتنقل",
       "closeMobileLabel": "إغلاق",
       "closeMobileAria": "إغلاق قائمة التنقل",
       "mainLabel": "التنقل الرئيسي",
@@ -658,14 +656,18 @@
         "portal-marketplace-settlements": "التسويات"
       }
     },
+    "scrollRegion": {
+      "rowName": "{label}، {row}",
+      "rowPosition": "{position, number} من {total, number}"
+    },
     "appShell": {
       "breadcrumb": "مسار التنقل",
       "skipToContent": "انتقل إلى المحتوى",
       "sidebarHint": "يُحمَّل التنقل من سياسة الصلاحيات والسجل.",
       "layoutFullLabel": "العرض الكامل",
       "layoutContainedLabel": "العرض المحدود",
-      "layoutFullAria": "التبديل إلى العرض الكامل",
-      "layoutContainedAria": "التبديل إلى العرض المحدود",
+      "layoutFullAria": "العرض الكامل، تبديل التخطيط",
+      "layoutContainedAria": "العرض المحدود، تبديل التخطيط",
       "pinLabel": "تثبيت",
       "userMenu": {
         "title": "قائمة المستخدم",
@@ -734,7 +736,7 @@
       "placeholder": "ابدأ بكتابة العنوان...",
       "searching": "جارٍ البحث عن العناوين...",
       "empty": "لم يتم العثور على عناوين",
-      "minChars": "اكتب {min} أحرف على الأقل",
+      "minChars": "اكتب {min, plural, zero {# أحرف} one {حرفًا واحدًا} two {حرفين} few {# أحرف} many {# حرفًا} other {# حرف}} على الأقل",
       "manualEntry": "إدخال يدوي — الإكمال التلقائي للعناوين غير مهيأ"
     },
     "timePicker": {
@@ -810,17 +812,17 @@
         "noRpc": "تنفيذ الإجراء غير مهيأ.",
         "requiresCapability": "يتطلب صلاحية {capability}.",
         "requiresSingle": "حدّد صفًا واحدًا فقط.",
-        "minSelection": "حدّد {min, plural, zero {# صفوف} one {# صف} two {# صفين} few {# صفوف} many {# صفًا} other {# صف}} على الأقل.",
-        "maxSelection": "حدّد {max, plural, zero {# صفوف} one {# صف} two {# صفين} few {# صفوف} many {# صفًا} other {# صف}} أو أقل."
+        "minSelection": "حدّد {min, plural, zero {# صفوف} one {صفًا واحدًا} two {صفين} few {# صفوف} many {# صفًا} other {# صف}} على الأقل.",
+        "maxSelection": "حدّد {max, plural, zero {# صفوف} one {صفًا واحدًا} two {صفين} few {# صفوف} many {# صفًا} other {# صف}} أو أقل."
       },
       "confirm": {
         "title": "تأكيد {action}",
-        "description": "تنفيذ {action} على {count, plural, zero {# سجلات} one {# سجل} two {# سجلين} few {# سجلات} many {# سجلًا} other {# سجل}}.",
+        "description": "تنفيذ {action} على {count, plural, zero {# سجلات} one {سجل واحد} two {سجلين} few {# سجلات} many {# سجلًا} other {# سجل}}.",
         "selectOption": "اختر خيارًا",
         "lookupLoading": "جارٍ تحميل الخيارات..."
       },
       "feedback": {
-        "pending": "جارٍ تنفيذ {action} على {count, plural, zero {# سجلات محددة} one {# سجل محدد} two {# سجلين محددين} few {# سجلات محددة} many {# سجلًا محددًا} other {# سجل محدد}}.",
+        "pending": "جارٍ تنفيذ {action} على {count, plural, zero {# سجلات محددة} one {سجل محدد واحد} two {سجلين محددين} few {# سجلات محددة} many {# سجلًا محددًا} other {# سجل محدد}}.",
         "selectedIds": "السجلات المحددة: {ids}",
         "resultStatus": "حالة النتيجة: {status}",
         "workflowRunId": "تشغيل سير العمل: {id}",
@@ -828,7 +830,7 @@
       },
       "toast": {
         "successTitle": "تم إرسال {action}",
-        "successDescription": "أُضيف إلى قائمة الانتظار لـ {count, plural, zero {# سجلات} one {# سجل} two {# سجلين} few {# سجلات} many {# سجلًا} other {# سجل}}.",
+        "successDescription": "أُضيف إلى قائمة الانتظار {count, plural, zero {لـ # سجلات} one {لسجل واحد} two {لسجلين} few {لـ # سجلات} many {لـ # سجلًا} other {لـ # سجل}}.",
         "printDownloadStartedDescription": "بدأ التنزيل تلقائيًا.",
         "printFallbackTitle": "{action} قيد الانتظار",
         "printFallbackDescription": "لا تزال المخرجات قيد المعالجة. تم فتح مخرجات سير العمل.",
@@ -865,15 +867,15 @@
         "toast": {
           "queuedTitle": "{action}: قيد الانتظار",
           "queuedDescription": "قيد الانتظار {queued}، ومكتمل {success}، ومعالج مسبقا {already} من أصل {total}. لم يتم تأكيد اكتمال التغييرات المنتظرة بعد.",
-          "failureWithQueuedDescription": "تم التحقق من اكتمال {success} وفشل {failure} ومعالجة {already} مسبقا وانتظار {queued} من أصل {total, plural, zero {# سجلات} one {# سجل} two {# سجلين} few {# سجلات} many {# سجلًا} other {# سجل}}.",
-          "successDescription": "تم التحقق من نجاح {success} ومعالجة {already} مسبقا من أصل {total, plural, zero {# سجلات} one {# سجل} two {# سجلين} few {# سجلات} many {# سجلًا} other {# سجل}}.",
-          "failureDescription": "تم التحقق من نجاح {success} وفشل {failure} ومعالجة {already} مسبقا من أصل {total, plural, zero {# سجلات} one {# سجل} two {# سجلين} few {# سجلات} many {# سجلًا} other {# سجل}}."
+          "failureWithQueuedDescription": "تم التحقق من اكتمال {success} وفشل {failure} ومعالجة {already} مسبقا وانتظار {queued} من أصل {total, plural, zero {# سجلات} one {سجل واحد} two {سجلين} few {# سجلات} many {# سجلًا} other {# سجل}}.",
+          "successDescription": "تم التحقق من نجاح {success} ومعالجة {already} مسبقا من أصل {total, plural, zero {# سجلات} one {سجل واحد} two {سجلين} few {# سجلات} many {# سجلًا} other {# سجل}}.",
+          "failureDescription": "تم التحقق من نجاح {success} وفشل {failure} ومعالجة {already} مسبقا من أصل {total, plural, zero {# سجلات} one {سجل واحد} two {سجلين} few {# سجلات} many {# سجلًا} other {# سجل}}."
         }
       },
       "printProgress": {
         "title": "{action} قيد التنفيذ",
         "ariaLabel": "تقدم الطباعة",
-        "selectionTitle": "{count, plural, zero {جارٍ طباعة # ملصقات} one {جارٍ طباعة الملصق} two {جارٍ طباعة # ملصقين} few {جارٍ طباعة # ملصقات} many {جارٍ طباعة # ملصقًا} other {جارٍ طباعة # ملصق}}",
+        "selectionTitle": "{count, plural, zero {جارٍ طباعة # ملصقات} one {جارٍ طباعة الملصق} two {جارٍ طباعة ملصقين} few {جارٍ طباعة # ملصقات} many {جارٍ طباعة # ملصقًا} other {جارٍ طباعة # ملصق}}",
         "dismiss": "إغلاق",
         "openRun": "فتح النشاط",
         "elapsed": "المدة المنقضية: {elapsed} مللي ثانية",
@@ -951,14 +953,14 @@
           "bundling": "نجمع الملفات في تنزيل واحد.",
           "downloading": "يتم فتح الملف الآن.",
           "failed": "يرجى المحاولة مرة أخرى.",
-          "readyProgress": "{ready} من {expected} {expected, plural, zero {ملصقات جاهزة} one {ملصق جاهز} two {ملصقين جاهزين} few {ملصقات جاهزة} many {ملصقًا جاهزًا} other {ملصق جاهز}}.",
+          "readyProgress": "{ready} من {expected, plural, zero {# ملصقات جاهزة} one {ملصق واحد جاهز} two {ملصقين جاهزين} few {# ملصقات جاهزة} many {# ملصقًا جاهزًا} other {# ملصق جاهز}}.",
           "queued": "في قائمة الانتظار بانتظار مخرجات سير العمل.",
           "checking": "جارٍ التحقق من حالة مخرجات سير العمل.",
           "generating": "جارٍ إنشاء الملصقات.",
           "completed": "بدأ التنزيل.",
           "stillWaiting": "لا تزال المعالجة جارية. سنواصل التحقق دون إعادة توجيه.",
-          "pendingCount": "{count, plural, zero {# ملصقات ما زالت بانتظار الإنشاء.} one {# ملصق ما زال بانتظار الإنشاء.} two {# ملصقان ما زالا بانتظار الإنشاء.} few {# ملصقات ما زالت بانتظار الإنشاء.} many {# ملصقًا ما زال بانتظار الإنشاء.} other {# ملصق ما زال بانتظار الإنشاء.}}",
-          "readyCount": "{count, plural, zero {# ملصقات جاهزة للتجميع.} one {# ملصق جاهز للتجميع.} two {# ملصقان جاهزان للتجميع.} few {# ملصقات جاهزة للتجميع.} many {# ملصقًا جاهزًا للتجميع.} other {# ملصق جاهز للتجميع.}}",
+          "pendingCount": "{count, plural, zero {# ملصقات ما زالت بانتظار الإنشاء.} one {ملصق واحد ما زال بانتظار الإنشاء.} two {ملصقان ما زالا بانتظار الإنشاء.} few {# ملصقات ما زالت بانتظار الإنشاء.} many {# ملصقًا ما زال بانتظار الإنشاء.} other {# ملصق ما زال بانتظار الإنشاء.}}",
+          "readyCount": "{count, plural, zero {# ملصقات جاهزة للتجميع.} one {ملصق واحد جاهز للتجميع.} two {ملصقان جاهزان للتجميع.} few {# ملصقات جاهزة للتجميع.} many {# ملصقًا جاهزًا للتجميع.} other {# ملصق جاهز للتجميع.}}",
           "popupBlocked": "منع المتصفح النافذة المنبثقة. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.",
           "downloadFailed": "تعذر تنزيل الملف. يرجى المحاولة مرة أخرى.",
           "terminalFailure": "انتهى سير العمل دون ملف قابل للتنزيل.",
@@ -978,7 +980,7 @@
             "label": "تحديث الحالة",
             "description": "تحديث حالة الشحنات المحددة",
             "confirmTitle": "تأكيد تحديث الحالة",
-            "confirmDescription": "تحديث حالة {count, plural, zero {# شحنات} one {# شحنة} two {# شحنتين} few {# شحنات} many {# شحنة} other {# شحنة}}.",
+            "confirmDescription": "تحديث حالة {count, plural, zero {# شحنات} one {شحنة واحدة} two {شحنتين} few {# شحنات} many {# شحنة} other {# شحنة}}.",
             "inputTitle": "الحالة الجديدة",
             "statusLabel": "الحالة"
           },
@@ -986,7 +988,7 @@
             "label": "تعيين إلى مسار",
             "description": "تعيين الشحنات المحددة إلى مسار",
             "confirmTitle": "تأكيد التعيين إلى المسار",
-            "confirmDescription": "تعيين {count, plural, zero {# شحنات} one {# شحنة} two {# شحنتين} few {# شحنات} many {# شحنة} other {# شحنة}} إلى المسار المحدد.",
+            "confirmDescription": "تعيين {count, plural, zero {# شحنات} one {شحنة واحدة} two {شحنتين} few {# شحنات} many {# شحنة} other {# شحنة}} إلى المسار المحدد.",
             "inputTitle": "المسار",
             "routeLabel": "المسار"
           },
@@ -1003,15 +1005,15 @@
       "ariaLabel": "تنزيل الملصقات المحددة",
       "disabled": {
         "noSelection": "اختر سجلًا واحدًا على الأقل لتنزيل الملصقات.",
-        "tooMany": "اختر ما لا يزيد على {max, plural, zero {# سجلات} one {# سجل} two {# سجلين} few {# سجلات} many {# سجلًا} other {# سجل}} لتنزيل الملصقات."
+        "tooMany": "اختر ما لا يزيد على {max, plural, zero {# سجلات} one {سجل واحد} two {سجلين} few {# سجلات} many {# سجلًا} other {# سجل}} لتنزيل الملصقات."
       },
       "toast": {
         "singleTitle": "تنزيل الملصق",
         "singleDescription": "جارٍ فتح ملف الملصق.",
         "successTitle": "التنزيلات جاهزة",
-        "successDescription": "تم فتح {count} {count, plural, zero {ملفات ملصقات} one {ملف ملصق} two {ملفا ملصقات} few {ملفات ملصقات} many {ملف ملصق} other {ملف ملصق}}.",
+        "successDescription": "تم فتح {count, plural, zero {# ملفات ملصقات} one {ملف ملصق واحد} two {ملفَّي ملصقات} few {# ملفات ملصقات} many {# ملف ملصق} other {# ملف ملصق}}.",
         "partialTitle": "تعذر تنزيل بعض الملصقات",
-        "partialDescription": "تم فتح {count, plural, zero {# ملفات} one {# ملف} two {# ملفان} few {# ملفات} many {# ملفًا} other {# ملف}}. {failed, plural, zero {لم يفشل أي ملف} one {تعذر فتح # ملف} two {تعذر فتح # ملفين} few {تعذر فتح # ملفات} many {تعذر فتح # ملفًا} other {تعذر فتح # ملف}}.",
+        "partialDescription": "تم فتح {count, plural, zero {# ملفات} one {ملف واحد} two {ملفين} few {# ملفات} many {# ملفًا} other {# ملف}}. {failed, plural, zero {لم يفشل أي ملف} one {تعذر فتح ملف واحد} two {تعذر فتح ملفين} few {تعذر فتح # ملفات} many {تعذر فتح # ملفًا} other {تعذر فتح # ملف}}.",
         "errorTitle": "تعذر التنزيل"
       },
       "errors": {
@@ -1021,8 +1023,8 @@
       "status": {
         "pending": "جار تجهيز تنزيل الملصق.",
         "single": "تم فتح تنزيل الملصق.",
-        "success": "تم فتح {count, plural, zero {# تنزيلات للملصقات} one {# تنزيل للملصق} two {# تنزيلان للملصقات} few {# تنزيلات للملصقات} many {# تنزيلًا للملصقات} other {# تنزيل للملصقات}}.",
-        "partial": "تم فتح {count, plural, zero {# تنزيلات للملصقات} one {# تنزيل للملصق} two {# تنزيلان للملصقات} few {# تنزيلات للملصقات} many {# تنزيلًا للملصقات} other {# تنزيل للملصقات}}. {failed, plural, zero {لم يفشل أي ملف} one {تعذر فتح # ملف} two {تعذر فتح # ملفين} few {تعذر فتح # ملفات} many {تعذر فتح # ملفًا} other {تعذر فتح # ملف}}."
+        "success": "تم فتح {count, plural, zero {# تنزيلات للملصقات} one {تنزيل واحد للملصق} two {تنزيلين للملصقات} few {# تنزيلات للملصقات} many {# تنزيلًا للملصقات} other {# تنزيل للملصقات}}.",
+        "partial": "تم فتح {count, plural, zero {# تنزيلات للملصقات} one {تنزيل واحد للملصق} two {تنزيلين للملصقات} few {# تنزيلات للملصقات} many {# تنزيلًا للملصقات} other {# تنزيل للملصقات}}. {failed, plural, zero {لم يفشل أي ملف} one {تعذر فتح ملف واحد} two {تعذر فتح ملفين} few {تعذر فتح # ملفات} many {تعذر فتح # ملفًا} other {تعذر فتح # ملف}}."
       }
     },
     "resourceDetail": {
@@ -1180,6 +1182,32 @@
         "box_status": {
           "scanned": "تم المسح",
           "missing": "مفقود"
+        },
+        "user_type": {
+          "super_admin": "المسؤول العام",
+          "ops_admin": "مسؤول العمليات",
+          "account_manager": "مدير الحساب",
+          "client_admin": "مسؤول العميل",
+          "sender_user": "مستخدم مُرسِل",
+          "driver": "سائق",
+          "dispatcher": "منسق التوزيع",
+          "finance_viewer": "عارض المالية",
+          "fleet_manager": "مدير الأسطول",
+          "billing_viewer": "عارض الفوترة",
+          "tenant_integrations_approver": "معتمد تكاملات المستأجر",
+          "fieldops_money_driver": "سائق التحصيل النقدي"
+        },
+        "role_template": {
+          "ops_admin": "مسؤول العمليات",
+          "finance": "المالية",
+          "agreements_admin": "مسؤول الاتفاقيات",
+          "fleet_manager": "مدير الأسطول",
+          "warehouse_operator": "مشغّل المستودع",
+          "driver": "سائق",
+          "tenant_integrations_approver": "معتمد تكاملات المستأجر",
+          "fieldops_money_driver": "سائق التحصيل النقدي",
+          "super_admin": "المسؤول العام",
+          "supervisor": "مشرف"
         }
       },
       "media": {
@@ -1213,6 +1241,7 @@
       "description": "ابحث في التنقل وأوامر سير العمل.",
       "searchPlaceholder": "ابحث في الصفحات وسير العمل والأوامر والمراجع الخلفية",
       "searchAria": "البحث في لوحة الأوامر",
+      "resultsLabel": "نتائج لوحة الأوامر",
       "shortcutHint": "اختصار: {shortcut}",
       "loading": "جارٍ تحميل سجل الأوامر...",
       "emptyTitle": "لا توجد نتائج",
@@ -1243,7 +1272,7 @@
     "commandCatalog": {
       "unknown": "غير معروف",
       "title": "أوامر {appLabel}",
-      "description": "دليل أوامر سير العمل المستند إلى سجل ui_command_registry.",
+      "description": "أوامر سير العمل المتاحة في مساحة عملك.",
       "sections": {
         "registryTitle": "سجل الأوامر",
         "registryDescription": "استعرض أوامر سير العمل المتاحة في هذا النطاق وصَفِّها."
@@ -1270,7 +1299,7 @@
       },
       "summary": {
         "available": "الأوامر المتاحة: {count}",
-        "filtered": "عرض {count} من أصل {total, plural, zero {# أوامر} one {# أمر} two {# أمرين} few {# أوامر} many {# أمرًا} other {# أمر}}",
+        "filtered": "عرض {count} من أصل {total, plural, zero {# أوامر} one {أمر واحد} two {أمرين} few {# أوامر} many {# أمرًا} other {# أمر}}",
         "filteredEmpty": "لا تطابق أي أوامر المرشحات الحالية.",
         "capabilityBlocked": "تتطلب جميع الأوامر صلاحيات غير متاحة في هذا النطاق.",
         "empty": "لا توجد أوامر مُعدّة لهذا النطاق.",
@@ -1299,6 +1328,9 @@
       "statusLabel": "حالة دليل الأوامر",
       "readStatusLabel": "حالة سجل القراءة لدليل الأوامر",
       "noTargetDescription": "هذا الأمر مسجل ولكن ليس له مسار طلب في {appLabel}، فلا يمكن فتحه من هذا التطبيق."
+    },
+    "signedInRole": {
+      "fallback": "عضو الفريق"
     },
     "dashboard": {
       "reporting": {
@@ -1343,8 +1375,16 @@
       "scopeOrg": "المؤسسة: {org}",
       "capabilitiesTitle": "الصلاحيات",
       "capabilitiesActive": "{count} نشطة",
-      "capabilitiesResources": "{count, plural, zero {# موارد} one {# مورد} two {# موردان} few {# موارد} many {# موردًا} other {# مورد}}",
-      "settingsResolutionLabel": "نتيجة تحديد الإعدادات:",
+      "capabilitiesResources": "{count, plural, zero {# موارد} one {مورد واحد} two {موردان} few {# موارد} many {# موردًا} other {# مورد}}",
+      "settingsDefault": "الإعدادات: الافتراضية",
+      "settingsWorkspace": "الإعدادات: مضبوطة لمساحة عملك",
+      "details": {
+        "title": "تفاصيل الحساب ومساحة العمل",
+        "userIdLabel": "معرّف المستخدم",
+        "orgIdLabel": "معرّف المؤسسة",
+        "scopeIdLabel": "معرّف النطاق",
+        "settingsIdLabel": "معرّف الإعدادات"
+      },
       "contextHealthTitle": "سلامة السياق",
       "health": {
         "ok": "سليم",
@@ -1369,17 +1409,17 @@
         },
         "navigation": {
           "label": "التنقل",
-          "detail": "{count, plural, zero {# أقسام} one {# قسم} two {# قسمان} few {# أقسام} many {# قسمًا} other {# قسم}} في سجل التنقل.",
+          "detail": "{count, plural, zero {# أقسام} one {قسم واحد} two {قسمان} few {# أقسام} many {# قسمًا} other {# قسم}} في سجل التنقل.",
           "missing": "لم يُرجع سجل التنقل أي أقسام."
         },
         "commands": {
           "label": "الأوامر",
-          "detail": "{count} {count, plural, zero {أوامر سير عمل مسجّلة} one {أمر سير عمل مسجّل} two {أمرا سير عمل مسجّلان} few {أوامر سير عمل مسجّلة} many {أمر سير عمل مسجّل} other {أمر سير عمل مسجّل}}.",
+          "detail": "{count, plural, zero {# أوامر سير عمل مسجّلة} one {أمر سير عمل مسجّل واحد} two {أمرا سير عمل مسجّلان} few {# أوامر سير عمل مسجّلة} many {# أمر سير عمل مسجّل} other {# أمر سير عمل مسجّل}}.",
           "missing": "لم يُرجع سجل الأوامر أي أوامر."
         },
         "resources": {
           "label": "الموارد",
-          "detail": "{count, plural, zero {# موارد} one {# مورد} two {# موردان} few {# موارد} many {# موردًا} other {# مورد}} في سجل الواجهة.",
+          "detail": "{count, plural, zero {# موارد} one {مورد واحد} two {موردان} few {# موارد} many {# موردًا} other {# مورد}} في سجل الواجهة.",
           "missing": "لم يُرجع سجل قراءة الواجهة أي موارد."
         },
         "settings": {
@@ -1389,6 +1429,8 @@
         }
       },
       "commandCenter": {
+        "viewOnly": "يمكن لدورك عرض السجلات هنا دون بدء إجراءات.",
+        "viewOnlyOpen": "فتح {page}",
         "myDay": {
           "title": "يومي",
           "assigned": "{count} مُسندة إليك",
@@ -1414,7 +1456,7 @@
           "registryReadbackReady": "جاهز",
           "registryReadbackReview": "مراجعة",
           "registryReadbackDetail": "استجاب سجل الأوامر وسجل القراءة.",
-          "registryReadbackIssues": "{count, plural, zero {# مشاكل في السجلات تحتاج إلى مراجعة.} one {# مشكلة في السجلات تحتاج إلى مراجعة.} two {# مشكلتان في السجلات تحتاجان إلى مراجعة.} few {# مشاكل في السجلات تحتاج إلى مراجعة.} many {# مشكلة في السجلات تحتاج إلى مراجعة.} other {# مشكلة في السجلات تحتاج إلى مراجعة.}}"
+          "registryReadbackIssues": "{count, plural, zero {# مشاكل في السجلات تحتاج إلى مراجعة.} one {مشكلة واحدة في السجلات تحتاج إلى مراجعة.} two {مشكلتان في السجلات تحتاجان إلى مراجعة.} few {# مشاكل في السجلات تحتاج إلى مراجعة.} many {# مشكلة في السجلات تحتاج إلى مراجعة.} other {# مشكلة في السجلات تحتاج إلى مراجعة.}}"
         },
         "degraded": {
           "authority": "تعارضات صلاحيات السجل:",
@@ -1426,7 +1468,7 @@
         },
         "lanes": {
           "empty": "لا توجد مسارات مشغل مرئية لهذا النطاق.",
-          "records": "{count, plural, zero {# سجلات} one {# سجل} two {# سجلان} few {# سجلات} many {# سجلًا} other {# سجل}}",
+          "records": "{count, plural, zero {# سجلات} one {سجل واحد} two {سجلان} few {# سجلات} many {# سجلًا} other {# سجل}}",
           "recordsPending": "عدد السجلات قيد الانتظار",
           "metricUnavailable": "المقياس قيد الانتظار",
           "commands": "{count}/{total, plural, zero {# أوامر} one {# أمر} two {# أمران} few {# أوامر} many {# أمرًا} other {# أمر}}",
@@ -1481,7 +1523,7 @@
       "modulesTitle": "الوحدات",
       "modulesEmpty": "تُحمَّل وحدات التنقل بمجرد تعيين الصلاحيات.",
       "moduleUnavailable": "غير متاح",
-      "moduleRecords": "{count, plural, zero {# سجلات} one {# سجل} two {# سجلان} few {# سجلات} many {# سجلًا} other {# سجل}}",
+      "moduleRecords": "{count, plural, zero {# سجلات} one {سجل واحد} two {سجلان} few {# سجلات} many {# سجلًا} other {# سجل}}",
       "moduleOpen": "فتح الوحدة",
       "metricsTitle": "المؤشرات الرئيسية",
       "metricsSubtitle": "ملخص المؤشرات التشغيلية.",
@@ -1507,7 +1549,7 @@
         "sender": "مرسِل"
       },
       "title": "مساحة عمليات المسارات",
-      "description": "واجهة تشغيل المسارات المبنية على ui_navigation و ui_read_registry.",
+      "description": "عمليات المسارات ضمن نطاقك، مجمّعة في مسارات يمكنك فتحها والعمل عليها.",
       "errors": {
         "loadContext": "تعذر تحميل سياق عمليات المسارات.",
         "loadRegistry": "تعذر تحميل سجل واجهة المستخدم لعمليات المسارات.",
@@ -1528,7 +1570,7 @@
         "lanesValue": "{count} مهيأ",
         "section": "قسم الملاحة",
         "fallbackSection": "كل الأقسام (احتياطي)",
-        "countValue": "{count, plural, zero {# مسارات} one {# مسار} two {# مساران} few {# مسارات} many {# مسارًا} other {# مسار}}",
+        "countValue": "{count, plural, zero {# مسارات} one {مسار واحد} two {مساران} few {# مسارات} many {# مسارًا} other {# مسار}}",
         "timelineLanes": "مسارات الجدول الزمني",
         "mapLanes": "مسارات الخريطة",
         "dispatchLanes": "مسارات التوزيع",
@@ -1543,14 +1585,14 @@
       "lanes": {
         "title": "مسارات العمليات",
         "description": "افتح مسارًا لإدارة التوزيع ومراقبة المسارات وتدفقات التنفيذ.",
-        "records": "{count, plural, zero {# سجلات} one {# سجل} two {# سجلان} few {# سجلات} many {# سجلًا} other {# سجل}}",
+        "records": "{count, plural, zero {# سجلات} one {سجل واحد} two {سجلان} few {# سجلات} many {# سجلًا} other {# سجل}}",
         "recordsUnknown": "المؤشرات غير متاحة",
         "sectionLabel": "القسم: {section}",
         "emptyTitle": "لا توجد مسارات عمليات مهيأة.",
-        "emptyAction": "أضف صفوف ui_navigation المرتبطة بالموارد لهذا النطاق ثم حدّث الصفحة.",
+        "emptyAction": "اطلب من المسؤول إعداد مسارات العمليات لهذا النطاق، ثم حدّث الصفحة.",
         "selectorFallbackTitle": "لم يتم العثور على مسارات موسومة كاستثناءات.",
         "selectorFallbackAction": "يتم عرض كل مسارات العمليات كحل احتياطي لهذا النطاق.",
-        "laneCommands": "{count} {count, plural, zero {أوامر سير عمل} one {أمر سير عمل} two {أمرا سير عمل} few {أوامر سير عمل} many {أمر سير عمل} other {أمر سير عمل}}",
+        "laneCommands": "{count, plural, zero {# أوامر سير عمل} one {أمر سير عمل واحد} two {أمرا سير عمل} few {# أوامر سير عمل} many {# أمر سير عمل} other {# أمر سير عمل}}",
         "openLane": "فتح المسار",
         "openLaneCommands": "فتح سير العمل ({count})"
       },
@@ -1567,7 +1609,7 @@
         "title": "إعدادات مراقبة المسار الجاهزة",
         "description": "افتح مسارات الجدول الزمني والخريطة والتوزيع بسرعة وشغّل مسارات الاسترداد.",
         "emptyTitle": "لا توجد إعدادات مراقبة جاهزة متاحة بعد.",
-        "workflowCoverage": "رُبط {lanes} من أصل {totalLanes, plural, zero {# مسارات} one {# مسار} two {# مسارين} few {# مسارات} many {# مسارًا} other {# مسار}} بأوامر سير العمل ({commands, plural, zero {# أوامر} one {# أمر} two {# أمران} few {# أوامر} many {# أمرًا} other {# أمر}}).",
+        "workflowCoverage": "رُبط {lanes} من أصل {totalLanes, plural, zero {# مسارات} one {مسار واحد} two {مسارين} few {# مسارات} many {# مسارًا} other {# مسار}} بأوامر سير العمل ({commands, plural, zero {# أوامر} one {أمر واحد} two {أمران} few {# أوامر} many {# أمرًا} other {# أمر}}).",
         "commandRegistryWarning": "سجل الأوامر غير متاح لإعدادات مراقبة المسار الجاهزة ({detail}).",
         "timelineLane": "فتح مسار الجدول الزمني",
         "mapLane": "فتح مسار الخريطة",
@@ -1575,7 +1617,7 @@
         "planningLane": "فتح مسار التخطيط",
         "riskLane": "فتح مسار مخاطر التأخير",
         "runDispatchWorkflows": "تشغيل سير عمل التوزيع",
-        "workflowCount": "{count} {count, plural, zero {أوامر سير عمل} one {أمر سير عمل} two {أمرا سير عمل} few {أوامر سير عمل} many {أمر سير عمل} other {أمر سير عمل}}",
+        "workflowCount": "{count, plural, zero {# أوامر سير عمل} one {أمر سير عمل واحد} two {أمرا سير عمل} few {# أوامر سير عمل} many {# أمر سير عمل} other {# أمر سير عمل}}",
         "commandCatalog": "فتح كتالوج الأوامر",
         "commandHint": "شغّل سير عمل مراقبة المسار من الأوامر المسجّلة.",
         "signals": {
@@ -1587,7 +1629,7 @@
         "title": "ضوابط القيود",
         "description": "راجع قيود تخطيط المسارات وأنشئ طلبات الإعدادات أو سير العمل.",
         "emptyTitle": "لا توجد ضوابط قيود متاحة بعد.",
-        "coverage": "{timeWindows, plural, zero {# مسارات بنوافذ زمنية} one {# مسار بنافذة زمنية} two {# مساران بنوافذ زمنية} few {# مسارات بنوافذ زمنية} many {# مسارًا بنافذة زمنية} other {# مسار بنافذة زمنية}} • {capacity, plural, zero {# مسارات بقيود السعة} one {# مسار بقيد السعة} two {# مساران بقيود السعة} few {# مسارات بقيود السعة} many {# مسارًا بقيد السعة} other {# مسار بقيد السعة}} • {skills, plural, zero {# مسارات تراعي المهارات} one {# مسار يراعي المهارات} two {# مساران يراعيان المهارات} few {# مسارات تراعي المهارات} many {# مسارًا يراعي المهارات} other {# مسار يراعي المهارات}} من أصل {totalLanes, plural, zero {# مسارات} one {# مسار} two {# مسارين} few {# مسارات} many {# مسارًا} other {# مسار}}.",
+        "coverage": "{timeWindows, plural, zero {# مسارات بنوافذ زمنية} one {مسار واحد بنافذة زمنية} two {مساران بنوافذ زمنية} few {# مسارات بنوافذ زمنية} many {# مسارًا بنافذة زمنية} other {# مسار بنافذة زمنية}} • {capacity, plural, zero {# مسارات بقيود السعة} one {مسار واحد بقيد السعة} two {مساران بقيود السعة} few {# مسارات بقيود السعة} many {# مسارًا بقيد السعة} other {# مسار بقيد السعة}} • {skills, plural, zero {# مسارات تراعي المهارات} one {مسار واحد يراعي المهارات} two {مساران يراعيان المهارات} few {# مسارات تراعي المهارات} many {# مسارًا يراعي المهارات} other {# مسار يراعي المهارات}} من أصل {totalLanes, plural, zero {# مسارات} one {مسار واحد} two {مسارين} few {# مسارات} many {# مسارًا} other {# مسار}}.",
         "timeWindows": "فتح مسار النوافذ الزمنية",
         "capacity": "فتح مسار السعة",
         "skills": "فتح مسار المهارات",
@@ -1609,7 +1651,7 @@
         "title": "ضوابط إثبات التسليم والعملاء",
         "description": "راجع أدلة إثبات التسليم وتغطية الخدمة الذاتية للعملاء من مسارات السجل.",
         "emptyTitle": "لا توجد مسارات لإثبات التسليم أو ضوابط العملاء متاحة بعد.",
-        "coverage": "{pod, plural, zero {# مسارات لإثبات التسليم} one {# مسار لإثبات التسليم} two {# مساران لإثبات التسليم} few {# مسارات لإثبات التسليم} many {# مسارًا لإثبات التسليم} other {# مسار لإثبات التسليم}} • {customer, plural, zero {# مسارات لإجراءات العملاء} one {# مسار لإجراءات العملاء} two {# مساران لإجراءات العملاء} few {# مسارات لإجراءات العملاء} many {# مسارًا لإجراءات العملاء} other {# مسار لإجراءات العملاء}} من أصل {totalLanes, plural, zero {# مسارات} one {# مسار} two {# مسارين} few {# مسارات} many {# مسارًا} other {# مسار}}.",
+        "coverage": "{pod, plural, zero {# مسارات لإثبات التسليم} one {مسار واحد لإثبات التسليم} two {مساران لإثبات التسليم} few {# مسارات لإثبات التسليم} many {# مسارًا لإثبات التسليم} other {# مسار لإثبات التسليم}} • {customer, plural, zero {# مسارات لإجراءات العملاء} one {مسار واحد لإجراءات العملاء} two {مساران لإجراءات العملاء} few {# مسارات لإجراءات العملاء} many {# مسارًا لإجراءات العملاء} other {# مسار لإجراءات العملاء}} من أصل {totalLanes, plural, zero {# مسارات} one {مسار واحد} two {مسارين} few {# مسارات} many {# مسارًا} other {# مسار}}.",
         "openPodLane": "فتح مسار إثبات التسليم",
         "openCustomerLane": "فتح مسار إجراءات العملاء",
         "runPodWorkflows": "تشغيل سير عمل إثبات التسليم",
@@ -1674,7 +1716,7 @@
         "scope": "النطاق",
         "lanes": "مسارات الاستثناءات",
         "lanesValue": "{count} مهيأ",
-        "countValue": "{count, plural, zero {# مسارات} one {# مسار} two {# مساران} few {# مسارات} many {# مسارًا} other {# مسار}}",
+        "countValue": "{count, plural, zero {# مسارات} one {مسار واحد} two {مساران} few {# مسارات} many {# مسارًا} other {# مسار}}",
         "criticalLanes": "المسارات الحرجة",
         "highLanes": "المسارات عالية الأولوية",
         "slaRiskLanes": "مسارات مخاطر SLA",
@@ -1703,7 +1745,7 @@
           "owned": "مسند",
           "signalNone": "لا يوجد"
         },
-        "workflowCoverage": "رُبط {lanes} من أصل {totalLanes, plural, zero {# مسارات} one {# مسار} two {# مسارين} few {# مسارات} many {# مسارًا} other {# مسار}} بأوامر سير العمل ({commands, plural, zero {# أوامر} one {# أمر} two {# أمران} few {# أوامر} many {# أمرًا} other {# أمر}}).",
+        "workflowCoverage": "رُبط {lanes} من أصل {totalLanes, plural, zero {# مسارات} one {مسار واحد} two {مسارين} few {# مسارات} many {# مسارًا} other {# مسار}} بأوامر سير العمل ({commands, plural, zero {# أوامر} one {أمر واحد} two {أمران} few {# أوامر} many {# أمرًا} other {# أمر}}).",
         "commandRegistryWarning": "سجل الأوامر غير متاح لخيارات الفرز ({detail}).",
         "slaCountdown": "فتح مسار العد التنازلي لـ SLA",
         "unowned": "فتح مسار غير مسند",
@@ -1713,7 +1755,7 @@
         "runManualReview": "تشغيل تدفقات عمل المراجعة اليدوية",
         "runUnowned": "تشغيل تدفقات العمل غير المسندة",
         "runAutomationReady": "تشغيل تدفقات العمل الجاهزة للأتمتة",
-        "workflowCount": "{count} {count, plural, zero {أوامر سير عمل} one {أمر سير عمل} two {أمرا سير عمل} few {أوامر سير عمل} many {أمر سير عمل} other {أمر سير عمل}}",
+        "workflowCount": "{count, plural, zero {# أوامر سير عمل} one {أمر سير عمل واحد} two {أمرا سير عمل} few {# أوامر سير عمل} many {# أمر سير عمل} other {# أمر سير عمل}}",
         "title": "إعدادات الفرز السريع",
         "description": "افتح المسارات الأكثر إلحاحًا بسرعة وشغّل تدفقات فرز الاستثناءات المجمّعة.",
         "emptyTitle": "لا توجد إعدادات فرز متاحة بعد.",
@@ -1724,16 +1766,16 @@
         "commandHint": "شغّل تدفقات الاستثناءات المجمّعة من الأوامر المسجلة."
       },
       "lanes": {
-        "laneCommands": "{count} {count, plural, zero {أوامر سير عمل} one {أمر سير عمل} two {أمرا سير عمل} few {أوامر سير عمل} many {أمر سير عمل} other {أمر سير عمل}}",
+        "laneCommands": "{count, plural, zero {# أوامر سير عمل} one {أمر سير عمل واحد} two {أمرا سير عمل} few {# أوامر سير عمل} many {# أمر سير عمل} other {# أمر سير عمل}}",
         "openLane": "فتح المسار",
         "openLaneCommands": "فتح تدفقات العمل ({count})",
         "title": "مسارات الاستثناءات",
         "description": "افتح مسارًا لفرز حالات الفشل والتنبيهات وتراكمات المراجعة اليدوية.",
-        "records": "{count, plural, zero {# سجلات} one {# سجل} two {# سجلان} few {# سجلات} many {# سجلًا} other {# سجل}}",
+        "records": "{count, plural, zero {# سجلات} one {سجل واحد} two {سجلان} few {# سجلات} many {# سجلًا} other {# سجل}}",
         "recordsUnknown": "المؤشرات غير متاحة",
         "sectionLabel": "القسم: {section}",
         "emptyTitle": "لا توجد مسارات استثناءات مهيأة.",
-        "emptyAction": "أضف صفوف ui_navigation الموجهة للاستثناءات والمرتبطة بالموارد لهذا النطاق ثم حدّث الصفحة.",
+        "emptyAction": "اطلب من المسؤول إعداد مسارات الاستثناءات لهذا النطاق، ثم حدّث الصفحة.",
         "selectorFallbackTitle": "لم يتم العثور على مسارات موسومة كاستثناءات.",
         "selectorFallbackAction": "يتم عرض كل مسارات العمليات كحل احتياطي لهذا النطاق."
       },
@@ -1750,7 +1792,7 @@
     "resource": {},
     "resourcePage": {
       "titleDefault": "المورد",
-      "description": "عرض مورد ديناميكي يعتمد على ui_read_registry.",
+      "description": "تصفّح السجلات في هذه الصفحة وأدِرها.",
       "unavailable": {
         "title": "عرض المورد غير متاح.",
         "action": "حدّث الصفحة أو حاول مرة أخرى لاحقًا."
@@ -1811,7 +1853,7 @@
       },
       "summary": {
         "rangeEstimated": "عرض {start}–{end} من نحو {total}",
-        "rows": "عرض {count, plural, zero {# صفوف} one {# صف} two {# صفين} few {# صفوف} many {# صفًا} other {# صف}}",
+        "rows": "عرض {count, plural, zero {# صفوف} one {صف واحد} two {صفين} few {# صفوف} many {# صفًا} other {# صف}}",
         "range": "عرض {start}–{end} من {total}",
         "zero": "عرض 0 من 0"
       },
@@ -1882,8 +1924,8 @@
       "errors": {
         "metricsTitle": "التحليلات غير متاحة.",
         "commandTitle": "سجل الأوامر غير متاح.",
-        "resourceNotRegistered": "المورد \"{resourceKey}\" غير مسجل في ui_read_registry.",
-        "resourceNotRegisteredSuggested": "المورد \"{resourceKey}\" غير مسجل في ui_read_registry. هل تقصد: {suggestions}؟",
+        "resourceNotRegistered": "هذه الصفحة غير مُعدّة لمساحة عملك.",
+        "resourceNotRegisteredSuggested": "هذه الصفحة غير مُعدّة لمساحة عملك. جرّب إحدى الصفحات المقترحة.",
         "suggestedResources": "موارد مقترحة:",
         "openSuggestedResource": "فتح {resourceKey}",
         "loadRegistry": "تعذّر تحميل هذه الصفحة.",
@@ -1945,9 +1987,9 @@
           "description": "ابدأ تشغيلًا بحمولة مخصصة للتحقق والتتبّع.",
           "templateNotActive": "هذا القالب غير نشط. فعّل وضع المعاينة لتشغيل المسودات بأمان.",
           "payloadLabel": "الحمولة (JSON)",
-          "payloadPlaceholder": "مثال: \"shipment_id\": \"...\"",
+          "payloadPlaceholder": "أدخل بيانات الاختبار ككائن JSON",
           "allowInactiveLabel": "تفعيل وضع المعاينة (السماح للقوالب غير النشطة)",
-          "allowInactiveHint": "يتطلب صلاحية workflow_runs.write. تُعلَّم تشغيلات المعاينة بأنها مبادرة من الواجهة.",
+          "allowInactiveHint": "يتطلب صلاحية بدء تشغيلات سير العمل. تُعلَّم تشغيلات المعاينة بأنها بدأت من هذه الشاشة.",
           "cancel": "إلغاء",
           "run": "بدء التشغيل",
           "running": "جاري البدء..."
@@ -1960,7 +2002,7 @@
         "sectionTitle": "مسودة القالب",
         "fields": {
           "name": "الاسم",
-          "namePlaceholder": "example_workflow_v1",
+          "namePlaceholder": "مثال: التوصيل في اليوم نفسه",
           "description": "الوصف (اختياري)",
           "descriptionPlaceholder": "ملخص قصير وملاحظات",
           "clone": "نسخ الخطوات من (اختياري)",
@@ -2000,7 +2042,7 @@
         "filters": {
           "title": "عوامل التصفية",
           "sourceLabel": "تجزئة الخطوات",
-          "sourcePlaceholder": "steps_checksum",
+          "sourcePlaceholder": "الصق المجموع الاختباري للخطوات",
           "eventLabel": "اسم سير العمل",
           "eventPlaceholder": "name",
           "apply": "تطبيق",
@@ -2010,7 +2052,7 @@
           "title": "التداخلات",
           "empty": "لا توجد تداخلات.",
           "count": "مجموعات التداخل: {count}",
-          "templates": "{count, plural, zero {# مسارات عمل} one {# مسار عمل} two {# مسارا عمل} few {# مسارات عمل} many {# مسار عمل} other {# مسار عمل}}",
+          "templates": "{count, plural, zero {# مسارات عمل} one {مسار عمل واحد} two {مسارا عمل} few {# مسارات عمل} many {# مسار عمل} other {# مسار عمل}}",
           "source": "التجزئة: {value}",
           "openRules": "فتح القوالب",
           "openWorkflow": "فتح سير العمل",
@@ -2147,14 +2189,14 @@
           "weekdaysMore": "{list} +{count}",
           "shipmentGuide": {
             "title": "الشحنات المتكررة",
-            "reserveDescription": "يحجز هذا القالب معرف الشحنة ورقم التتبع قبل تشغيل خطوة create_shipment.",
-            "directCreateDescription": "يستدعي هذا القالب خطوة create_shipment مباشرة، لذلك يجب أن يحتوي تصحيح السياق على رقم تتبع.",
-            "scopeHint": "تقوم الجداول ذات النطاق client أو sender بتعبئة سياق المؤسسة ونطاق الشحنة تلقائياً. أما الجداول ذات النطاق tenant فيجب أن تمرر client_id داخل تصحيح السياق.",
+            "reserveDescription": "يحجز هذا القالب معرّف الشحنة ورقم التتبع قبل أن ينشئ الشحنة.",
+            "directCreateDescription": "ينشئ هذا القالب الشحنة مباشرة، لذلك يجب أن يحتوي تصحيح السياق على رقم تتبع.",
+            "scopeHint": "تعبّئ الجداول ذات نطاق العميل أو المرسِل سياق المؤسسة ونطاق الشحنة تلقائيًا. أما الجداول ذات نطاق المستأجر فيجب أن تتضمن معرّف العميل في تصحيح السياق.",
             "exampleLabel": "مثال على تصحيح السياق"
           },
-          "intervalHours": "كل {count, plural, one {# ساعة} two {# ساعتين} few {# ساعات} many {# ساعة} other {# ساعة}} · {timezone}",
-          "intervalMinutes": "كل {count, plural, one {# دقيقة} two {# دقيقتين} few {# دقائق} many {# دقيقة} other {# دقيقة}} · {timezone}",
-          "intervalSeconds": "كل {count, plural, one {# ثانية} two {# ثانيتين} few {# ثوانٍ} many {# ثانية} other {# ثانية}} · {timezone}",
+          "intervalHours": "كل {count, plural, zero {# ساعات} one {ساعة} two {ساعتين} few {# ساعات} many {# ساعة} other {# ساعة}} · {timezone}",
+          "intervalMinutes": "كل {count, plural, zero {# دقائق} one {دقيقة} two {دقيقتين} few {# دقائق} many {# دقيقة} other {# دقيقة}} · {timezone}",
+          "intervalSeconds": "كل {count, plural, zero {# ثوانٍ} one {ثانية} two {ثانيتين} few {# ثوانٍ} many {# ثانية} other {# ثانية}} · {timezone}",
           "type": {
             "interval": "فاصل زمني",
             "daily": "يومي",
@@ -2237,7 +2279,7 @@
         "title": "تداخلات التعريف",
         "unavailable": "فحص التداخل غير متاح.",
         "empty": "لا توجد قوالب مكررة لتعريف هذا السير.",
-        "badge": "{count, plural, zero {# نسخ مكررة} one {# نسخة مكررة} two {# نسختان مكررتان} few {# نسخ مكررة} many {# نسخة مكررة} other {# نسخة مكررة}}",
+        "badge": "{count, plural, zero {# نسخ مكررة} one {نسخة مكررة واحدة} two {نسختان مكررتان} few {# نسخ مكررة} many {# نسخة مكررة} other {# نسخة مكررة}}",
         "source": "تجزئة الخطوات: {value}",
         "openRules": "فتح القواعد المتطابقة",
         "openWorkflow": "فتح سير عمل",
@@ -2268,7 +2310,7 @@
             "nodes": {
               "insertStep": "إدراج خطوة",
               "trigger": "المحفّز",
-              "triggerCount": "{count, plural, zero {# محفزات} one {# محفز} two {# محفزان} few {# محفزات} many {# محفزًا} other {# محفز}}",
+              "triggerCount": "{count, plural, zero {# محفزات} one {محفز واحد} two {محفزان} few {# محفزات} many {# محفزًا} other {# محفز}}",
               "stepOff": "معطّلة",
               "stepFallback": "خطوة",
               "quickAdd": "إضافة سريعة"
@@ -2496,7 +2538,7 @@
               "transition": "شرط الانتقال",
               "transitionPlaceholder": "أدخل شرط الانتقال",
               "handler": "مفتاح المعالج (اختياري)",
-              "handlerPlaceholder": "handler_key",
+              "handlerPlaceholder": "أدخل مفتاح المعالج",
               "enabled": "مفعّل",
               "enabledHint": "الخطوات غير المفعّلة يتم تخطيها.",
               "manual": "تتطلب إجراء يدوي",
@@ -2537,11 +2579,11 @@
                 "condition": "الشرط (JSONLogic)",
                 "conditionPlaceholder": "ألصق قاعدة JSONLogic (اختياري)",
                 "nextOperation": "العملية التالية (اختياري)",
-                "nextOperationPlaceholder": "operation_name",
+                "nextOperationPlaceholder": "أدخل العملية التالية",
                 "nextPriority": "أولوية التالية (اختياري)",
                 "nextPriorityPlaceholder": "priority",
                 "nextDelay": "تأخير التالية (بالثواني)",
-                "nextDelayPlaceholder": "delay_seconds"
+                "nextDelayPlaceholder": "مدة التأخير بالثواني"
               },
               "actions": {
                 "format": "تنسيق JSON",
@@ -2570,7 +2612,7 @@
             },
             "metadata": {
               "title": "بيانات الخطوة",
-              "description": "إعدادات متقدمة يتم التحقق منها عبر schema_registry.",
+              "description": "إعدادات متقدمة يتم التحقق منها وفق مخططها قبل الحفظ.",
               "modeLabel": "الوضع",
               "modes": {
                 "form": "نموذج",
@@ -2781,9 +2823,6 @@
         "placeholder": "البحث في الصفوف",
         "aria": "البحث في الصفوف",
         "clearAria": "مسح البحث السريع",
-        "debounceLabel": "تأخير البحث",
-        "debounceInstant": "فوري",
-        "debounceOption": "{ms} مللي ثانية",
         "filtered": "تمت تصفية {filtered} من أصل {total}",
         "filteredPage": "(الصفحة)",
         "rows": "الصفوف {count}"
@@ -3007,7 +3046,7 @@
         "valuePlaceholder": "قيمة أو قيم مفصولة بفواصل",
         "valueAutocompleteLoading": "جارٍ التحميل…",
         "valueAutocompleteEmpty": "لا توجد قيم مطابقة",
-        "valueAutocompleteHint": "اكتب {min} أحرف على الأقل للبحث",
+        "valueAutocompleteHint": "اكتب {min, plural, zero {# أحرف} one {حرفًا واحدًا} two {حرفين} few {# أحرف} many {# حرفًا} other {# حرف}} على الأقل للبحث",
         "remove": "إزالة"
       },
       "group": {
@@ -3042,7 +3081,7 @@
         "identifier": "مرجع الشحنة",
         "placeholder": "رقم التتبع أو مرجع الطلب أو الهاتف أو مرجع الشحنة",
         "placeholderWithCorrelation": "رقم التتبع أو مرجع الطلب أو الهاتف أو مرجع الشحنة أو مرجع النشاط",
-        "submit": "البحث عن الشحنات",
+        "submit": "ابحث عن الشحنات",
         "clear": "مسح البحث",
         "empty": "أدخل معرّفاً قبل البحث عن الشحنات."
       },
@@ -3141,7 +3180,7 @@
       "summary": {
         "range": "عرض {start}–{end} من {total}",
         "rangeEstimated": "عرض {start}–{end} من نحو {total}",
-        "count": "{count, plural, zero {# شحنات} one {# شحنة} two {# شحنتان} few {# شحنات} many {# شحنة} other {# شحنة}}"
+        "count": "{count, plural, zero {# شحنات} one {شحنة واحدة} two {شحنتان} few {# شحنات} many {# شحنة} other {# شحنة}}"
       },
       "search": {
         "label": "البحث في الشحنات",
@@ -3257,7 +3296,7 @@
       "pagination": "صفحات التتبع",
       "previous": "السابق",
       "next": "التالي",
-      "pageCount": "{count, plural, zero {# مواقع} one {# موقع} two {# موقعان} few {# مواقع} many {# موقعًا} other {# موقع}} في هذه الصفحة"
+      "pageCount": "{count, plural, zero {# مواقع} one {موقع واحد} two {موقعان} few {# مواقع} many {# موقعًا} other {# موقع}} في هذه الصفحة"
     },
     "shipmentPresentation": {
       "changedBy": "عُدّل بواسطة",
@@ -3413,7 +3452,7 @@
         "empty": "لا توجد أدوار تطابق عامل التصفية.",
         "add": {
           "title": "إضافة دور",
-          "keyPlaceholder": "role_key",
+          "keyPlaceholder": "مفتاح الدور",
           "keyAria": "مفتاح الدور",
           "labelPlaceholder": "اسم الدور",
           "labelAria": "اسم الدور",
@@ -3445,7 +3484,7 @@
         "title": "دليل الصلاحيات ({count})",
         "subtitle": "أضف مفاتيح الصلاحيات المتاحة للأدوار أو أزلها.",
         "add": {
-          "keyPlaceholder": "capability.key",
+          "keyPlaceholder": "مفتاح الصلاحية",
           "keyAria": "مفتاح الصلاحية",
           "labelPlaceholder": "اسم الصلاحية",
           "labelAria": "اسم الصلاحية",
@@ -3476,7 +3515,7 @@
       "denies": {
         "title": "تجاوزات الرفض ({count})",
         "add": {
-          "capabilityPlaceholder": "capability.key",
+          "capabilityPlaceholder": "مفتاح الصلاحية",
           "capabilityAria": "مفتاح الصلاحية المرفوضة",
           "scopeTypePlaceholder": "نوع النطاق",
           "scopeTypeAria": "نوع نطاق الرفض",
@@ -3729,7 +3768,8 @@
         "detailsShow": "عرض التفاصيل",
         "detailsHide": "إخفاء التفاصيل",
         "detailsCopy": "نسخ التفاصيل",
-        "detailsCopied": "تم النسخ"
+        "detailsCopied": "تم النسخ",
+        "detailsRegion": "تفاصيل الخطأ"
       },
       "empty": {
         "title": "لا يوجد شيء هنا بعد.",
@@ -3809,7 +3849,7 @@
         "description": "تصميم ملصقات ديناميكي مع سير عمل المسودات ومعاينة العرض وتكامل كتالوج الأصول.",
         "deniedTitle": "تصميم ونشر قوالب الملصقات مع معاينة مباشرة وإدارة الأصول.",
         "deniedMessage": "ليس لديك إذن لقراءة تهيئة مصمم الملصقات.",
-        "deniedAction": "اطلب من المسؤول منح صلاحية label_design.read.",
+        "deniedAction": "اطلب من المسؤول صلاحية عرض تصاميم الملصقات.",
         "deniedDetail": "الصفحة متاحة في كل من الكونسول والبوابة، لكن الإجراءات تبقى مقيدة بالصلاحيات.",
         "writeEnabled": "الكتابة مفعّلة",
         "readOnly": "للقراءة فقط",
@@ -3831,7 +3871,7 @@
       },
       "draft": {
         "title": "سير عمل المسودات",
-        "description": "إنشاء وتحرير والتحقق من ونشر مسودات label_design مع كتابات آمنة وفق السياسة.",
+        "description": "أنشئ مسودات تصاميم الملصقات وحرّرها وتحقّق منها وانشرها. يلتزم كل تغيير بسياسة الملصقات.",
         "selectDraft": "اختر مسودة",
         "draftLabel": "المسودة",
         "draftName": "اسم المسودة",
@@ -3859,6 +3899,7 @@
       },
       "preview": {
         "title": "المعاينة",
+        "documentLabel": "معاينة PDF",
         "description": "اختر شحنة وحمّل بياناتها النموذجية ثم عاين الملصق.",
         "shipment": "الشحنة",
         "selectShipment": "اختر شحنة",
@@ -3904,13 +3945,17 @@
       "effectiveConfig": {
         "title": "التهيئة الفعّالة",
         "description": "قيم النطاق المحلولة المستخدمة في المعاينة/النشر ومعروضة لاستكشاف الأخطاء.",
-        "labelDesign": "تصميم الملصق (label_design)",
-        "printProfile": "ملف الطباعة (label_print_profile)",
-        "renderPolicy": "سياسة التصيير (label_render_policy)",
-        "fieldCatalog": "دليل الحقول (label_field_catalog)",
-        "mediaCatalog": "دليل الوسائط (label_media_catalog)"
+        "labelDesign": "تصميم الملصق",
+        "printProfile": "ملف الطباعة",
+        "renderPolicy": "سياسة التصيير",
+        "fieldCatalog": "دليل الحقول",
+        "mediaCatalog": "دليل الوسائط"
       },
       "canvas": {
+        "viewportLabel": "لوحة تصميم الملصق",
+        "fieldListLabel": "قائمة الحقول",
+        "assetListLabel": "قائمة الأصول",
+        "layerListLabel": "قائمة الطبقات",
         "hideGrid": "إخفاء الشبكة",
         "showGrid": "إظهار الشبكة",
         "dimensions": "{width}\" × {height}\" بدقة {dpi} DPI",
@@ -3925,7 +3970,7 @@
         "paste": "لصق",
         "duplicate": "تكرار",
         "delete": "حذف",
-        "nBlocksSelected": "{count, plural, zero {# كتل محددة} one {# كتلة محددة} two {# كتلتان محددتان} few {# كتل محددة} many {# كتلة محددة} other {# كتلة محددة}}",
+        "nBlocksSelected": "{count, plural, zero {# كتل محددة} one {كتلة محددة واحدة} two {كتلتان محددتان} few {# كتل محددة} many {# كتلة محددة} other {# كتلة محددة}}",
         "snapToGrid": "مغناطيس",
         "alignLeft": "محاذاة لليسار",
         "alignCenter": "توسيط أفقي",
@@ -4009,8 +4054,8 @@
         "barcodeDataInvalid": "غير صالح",
         "barcodeDataValid": "صالح",
         "advancedSettings": "متقدم",
-        "valuePathPlaceholder": "مثال: shipment.tracking_number",
-        "assetRefPlaceholder": "مثال: logo_png",
+        "valuePathPlaceholder": "مسار حقل البيانات، مثل رقم التتبع",
+        "assetRefPlaceholder": "اسم الصورة من دليل الوسائط",
         "alignLeft": "يسار",
         "alignCenter": "وسط",
         "alignRight": "يمين",
@@ -4026,10 +4071,11 @@
         "noDrafts": "لا توجد مسودات بعد."
       },
       "diff": {
-        "changes": "{count, plural, zero {# تغييرات} one {# تغيير} two {# تغييران} few {# تغييرات} many {# تغييرًا} other {# تغيير}}",
+        "changes": "{count, plural, zero {# تغييرات} one {تغيير واحد} two {تغييران} few {# تغييرات} many {# تغييرًا} other {# تغيير}}",
         "showUnchanged": "إظهار غير المتغير",
         "key": "المفتاح",
-        "noDifferences": "لم يتم العثور على اختلافات."
+        "noDifferences": "لم يتم العثور على اختلافات.",
+        "tableLabel": "الفروقات في المسودة"
       }
     },
     "charts": {
@@ -4471,11 +4517,14 @@
     },
     "shipmentAmendCancel": {
       "sectionTitle": "تعديل / إلغاء",
-      "sectionDescription": "يتم تطبيق قفل ما قبل الإرسال المؤقت فقط من سياسة عمليات الشحن حتى يتم اعتماد مصدر الحقيقة لتجميد المسار.",
+      "sectionDescription": "تحدّد سياسة تغيير الشحنات التغييرات المسموح بها قبل الإرسال.",
       "tracking": "التتبع",
       "currentStatus": "الحالة الحالية",
       "unknown": "غير معروف",
       "lockSource": "مصدر القفل",
+      "lockSources": {
+        "shipment_operation_policy": "سياسة تغيير الشحنات"
+      },
       "modifyShipment": "تعديل الشحنة",
       "serviceType": "نوع الخدمة",
       "serviceLevel": "مستوى الخدمة",
@@ -4521,12 +4570,11 @@
         "cancel": "الإلغاء",
         "return": "الإرجاع"
       },
-      "blockedNotReturned": "محظور بموجب shipment_operation_policy: لم يُرجع الخادم مدى توفر عملية {operation}.",
-      "blockedCancelWindowHours": "محظور بموجب shipment_operation_policy: الإلغاء متاح فقط خلال أول {hours, plural, zero {# ساعة} one {ساعة واحدة} two {ساعتين} few {# ساعات} many {# ساعة} other {# ساعة}} من الإنشاء.",
-      "blockedCancelWindowExpired": "محظور بموجب shipment_operation_policy: انتهت مهلة الإلغاء.",
-      "blockedStatuses": "محظور بموجب shipment_operation_policy: لا تُتاح عملية {operation} إلا للحالات {statuses}.",
-      "blockedReason": "محظور بموجب shipment_operation_policy: {reason}.",
-      "operationUnavailable": "العملية غير متاحة",
+      "blockedNotReturned": "لا يمكن تنفيذ {operation}: تعذّر التحقق من قواعد تغيير الشحنة. أعد التحميل للمحاولة مرة أخرى.",
+      "blockedCancelWindowHours": "لا يُسمح بالإلغاء إلا خلال أول {hours, plural, zero {# ساعة} one {ساعة واحدة} two {ساعتين} few {# ساعات} many {# ساعة} other {# ساعة}} من إنشاء الشحنة.",
+      "blockedCancelWindowExpired": "انتهت مهلة الإلغاء لهذه الشحنة.",
+      "blockedStatuses": "لا يمكن تنفيذ {operation} إلا للشحنات بهذه الحالات: {statuses}.",
+      "blockedReason": "لا يمكن تنفيذ {operation} لهذه الشحنة حاليًا.",
       "saShortAddressOptional": "العنوان الوطني المختصر (اختياري)",
       "latitudeOptional": "خط العرض (اختياري)",
       "longitudeOptional": "خط الطول (اختياري)",
@@ -4542,10 +4590,8 @@
       "changeSubmitted": "تم إرسال تغيير الشحنة.",
       "chooseValidShipment": "اختر شحنة صالحة.",
       "policyUnavailable": "سياسة عمليات الشحنة غير متاحة.",
-      "blockedDetail": "محظور بموجب shipment_operation_policy: {detail}",
-      "notReturnedAsAllowed": "لم يُرجع الخادم عملية {operation} على أنها مسموح بها.",
       "enterFieldToModify": "أدخل حقلًا واحدًا على الأقل لتعديله.",
-      "modifyFieldsNotAllowed": "محظور بموجب shipment_operation_policy: حقول التعديل غير مسموح بها: {fields}.",
+      "modifyFieldsNotAllowed": "لا يمكن تغيير هذه الحقول لهذه الشحنة: {fields}.",
       "choosePromisedDeliveryDate": "اختر تاريخ التسليم الموعود.",
       "addressRequired": "سطر العنوان 1 والمدينة والدولة مطلوبة.",
       "chooseValidOperation": "اختر عملية شحنة صالحة.",
@@ -4555,14 +4601,14 @@
       "pageTitle": "تعديل / إلغاء الشحنة",
       "pageDescriptionMissingShipment": "اختر شحنة أولًا، ثم نفّذ عملية تعديل أو إلغاء مبدئي موثّقة واحدة عبر محرك سير العمل.",
       "shipmentIdRequired": "معرّف الشحنة مطلوب.",
-      "shipmentIdRequiredAction": "افتح شحنة ومرّر `shipment_id` الخاص بها إلى مساحة العمل هذه.",
+      "shipmentIdRequiredAction": "افتح شحنة من قائمة الشحنات وابدأ التغيير من هناك.",
       "shipmentIdRequiredDetail": "تعمل هذه الصفحة المدعومة بسير العمل على شحنة واحدة فقط في كل مرة.",
       "openShipments": "عرض الشحنات",
       "pageDescriptionLoadError": "عمليات تغيير الشحنات الموثّقة لوحدة التحكم والبوابة.",
       "loadOptionsFailed": "تعذّر تحميل خيارات تعديل/إلغاء الشحنة.",
       "loadOptionsAction": "تحقق من صلاحية الوصول إلى الشحنة وأعد المحاولة.",
       "optionsUnavailable": "خيارات تعديل/إلغاء الشحنة غير متاحة.",
-      "pageDescription": "أرسل تغييرًا موثّقًا واحدًا على الشحنة. يبقى المحرك هو المرجع، ويأتي القفل المؤقت من shipment_operation_policy فقط.",
+      "pageDescription": "أجرِ تغييرًا واحدًا على هذه الشحنة. تحدّد سياسة تغيير الشحنات التغييرات المسموح بها.",
       "executionTitle": "التنفيذ",
       "executionDescription": "يبدأ كل إجراء تشغيلًا فعليًا لسير العمل ويحاول تنفيذًا فوريًا محدودًا للحصول على نتيجة مباشرة."
     },
@@ -4716,7 +4762,8 @@
       "urlLabel": "عنوان URL للويبهوك",
       "payloadLabel": "الحمولة (JSON)",
       "send": "إرسال ويبهوك تجريبي",
-      "durationMs": "{ms} مللي ثانية"
+      "durationMs": "{ms} مللي ثانية",
+      "responseBodyLabel": "نص الاستجابة"
     },
     "pickupStatus": {
       "unknown": "غير معروف",
@@ -4748,15 +4795,21 @@
     "onboardingChecklist": {
       "defaultTitle": "البدء",
       "allCompleted": "تم إكمال جميع الخطوات!",
-      "progress": "{completed} من {total, plural, zero {# خطوات مكتملة} one {# خطوة مكتملة} two {# خطوتين مكتملتين} few {# خطوات مكتملة} many {# خطوة مكتملة} other {# خطوة مكتملة}}",
+      "progress": "{completed} من {total, plural, zero {# خطوات مكتملة} one {خطوة واحدة مكتملة} two {خطوتين مكتملتين} few {# خطوات مكتملة} many {# خطوة مكتملة} other {# خطوة مكتملة}}",
       "dismissAriaLabel": "تجاهل قائمة الإعداد"
     },
     "kanbanBoard": {
+      "boardLabel": "أعمدة اللوحة",
       "noItems": "لا توجد عناصر",
       "moveTo": "نقل إلى عمود…",
       "moveCard": "نقل إلى عمود: {card}"
     },
     "pickupOperations": {
+      "regions": {
+        "failureAction": "سجل إجراء الإخفاق",
+        "pickupRequest": "سجل طلب الاستلام",
+        "pickupAssignment": "سجل إسناد الاستلام"
+      },
       "form": {
         "selectBeforeSubmit": "اختر {label} قبل الإرسال.",
         "selectPlaceholder": "اختر {label}",
@@ -4797,7 +4850,7 @@
     "pickupWaves": {
       "eyebrow": "العمليات / الاستلام",
       "title": "دفعات الاستلام",
-      "description": "اجمع طلبات الاستلام في دفعات، ثم أسند الدفعة إلى سائق أو مركبة أو شريك باستخدام إسقاط pickup_waves.",
+      "description": "اجمع طلبات الاستلام في دفعات، ثم أسند كل دفعة إلى سائق أو مركبة أو شريك.",
       "unavailable": {
         "description": "خطّط دفعات الاستلام وأسندها إلى السائقين أو المركبات أو الشركاء.",
         "title": "دفعات الاستلام غير متاحة",
@@ -4841,9 +4894,10 @@
       },
       "ledger": {
         "title": "سجل دفعات الاستلام",
-        "description": "محمّل من pickup_waves. {count, plural, zero {عدد الصفوف في هذه الصفحة: #.} one {# صف في هذه الصفحة.} two {# صفان في هذه الصفحة.} few {# صفوف في هذه الصفحة.} many {# صفًا في هذه الصفحة.} other {# صف في هذه الصفحة.}}",
+        "description": "{count, plural, zero {عدد الصفوف في هذه الصفحة: #.} one {صف واحد في هذه الصفحة.} two {صفان في هذه الصفحة.} few {# صفوف في هذه الصفحة.} many {# صفًا في هذه الصفحة.} other {# صف في هذه الصفحة.}}",
         "emptyTitle": "لا توجد دفعات استلام بعد",
         "emptyDescription": "أنشئ أول دفعة استلام لبدء ترتيب الطلبات في تشغيل مسار.",
+        "emptyDescriptionReadOnly": "ستظهر دفعات الاستلام الجديدة هنا عند إنشائها.",
         "shipmentCount": "{count, plural, zero {لا شحنات} one {شحنة واحدة} two {شحنتان} few {# شحنات} many {# شحنة} other {# شحنة}}",
         "route": "المسار",
         "noWindow": "لا توجد نافذة زمنية مخططة.",
@@ -4870,7 +4924,7 @@
     "pickupRequests": {
       "eyebrow": "العمليات / الاستلام",
       "title": "طلبات الاستلام",
-      "description": "سجّل طلبات الاستلام، وأبقِ النافذة الزمنية المطلوبة واضحة، واطّلع على سجل الطلبات المباشر من عرض pickup_requests.",
+      "description": "سجّل طلبات الاستلام، وأبقِ النافذة الزمنية المطلوبة واضحة، وتابع قائمة الطلبات المباشرة.",
       "unavailable": {
         "description": "سجّل طلبات استلام الميل الأول وراجع سجل الطلبات المعتمد.",
         "title": "طلبات الاستلام غير متاحة",
@@ -4915,9 +4969,10 @@
       },
       "ledger": {
         "title": "سجل طلبات الاستلام",
-        "description": "محمّل من pickup_requests. {count, plural, zero {عدد الصفوف في هذه الصفحة: #.} one {# صف في هذه الصفحة.} two {# صفان في هذه الصفحة.} few {# صفوف في هذه الصفحة.} many {# صفًا في هذه الصفحة.} other {# صف في هذه الصفحة.}}",
+        "description": "{count, plural, zero {عدد الصفوف في هذه الصفحة: #.} one {صف واحد في هذه الصفحة.} two {صفان في هذه الصفحة.} few {# صفوف في هذه الصفحة.} many {# صفًا في هذه الصفحة.} other {# صف في هذه الصفحة.}}",
         "emptyTitle": "لا توجد طلبات استلام بعد",
         "emptyDescription": "أنشئ أول طلب استلام لبدء السجل.",
+        "emptyDescriptionReadOnly": "ستظهر طلبات الاستلام الجديدة هنا عند إنشائها.",
         "noOrigin": "لم يُسجَّل عنوان مصدر.",
         "noWindow": "لا توجد نافذة زمنية مطلوبة.",
         "routeRun": "تشغيل المسار",
@@ -4938,9 +4993,9 @@
       },
       "ledger": {
         "title": "سجل إخفاقات الاستلام",
-        "description": "محمّل من pickup_failures. {count, plural, zero {عدد الصفوف في هذه الصفحة: #.} one {# صف في هذه الصفحة.} two {# صفان في هذه الصفحة.} few {# صفوف في هذه الصفحة.} many {# صفًا في هذه الصفحة.} other {# صف في هذه الصفحة.}}",
+        "description": "{count, plural, zero {عدد الصفوف في هذه الصفحة: #.} one {صف واحد في هذه الصفحة.} two {صفان في هذه الصفحة.} few {# صفوف في هذه الصفحة.} many {# صفًا في هذه الصفحة.} other {# صف في هذه الصفحة.}}",
         "emptyTitle": "لا توجد إخفاقات استلام بعد",
-        "emptyDescription": "ستظهر الإخفاقات هنا عندما يتوقف استلام بالحالة pickup_failed أو تُنشأ مهام متابعة.",
+        "emptyDescription": "ستظهر الإخفاقات هنا عندما يفشل استلام أو تُنشأ مهام متابعة.",
         "followupTasks": "{count, plural, zero {لا توجد مهام متابعة} one {مهمة متابعة واحدة} two {مهمتا متابعة} few {# مهام متابعة} many {# مهمة متابعة} other {# مهمة متابعة}}",
         "noTimestamp": "لا يوجد وقت للإخفاق.",
         "organization": "المؤسسة",
@@ -4952,7 +5007,7 @@
         "title": "إنشاء بيان نقل",
         "description": "أنشئ مسودات بيانات نقل المستودعات عبر عقد بيان النقل المعتمد.",
         "sectionTitle": "تفاصيل البيان",
-        "sectionDescription": "ينشئ البيان صف المسودة في warehouse_transfers وعضويته في warehouse_transfer_items في خطوة واحدة معتمدة."
+        "sectionDescription": "ينشئ البيان مسودة النقل وعناصرها في خطوة واحدة."
       },
       "form": {
         "organization": "المؤسسة",
@@ -5001,7 +5056,7 @@
         "invalidDispatch": "أدخل وقت الإرسال المخطط بتنسيق ISO 8601 للتاريخ والوقت مع Z أو فرق توقيت عن UTC.",
         "invalidReceive": "أدخل وقت الاستلام المخطط بتنسيق ISO 8601 للتاريخ والوقت مع Z أو فرق توقيت عن UTC.",
         "receiveBeforeDispatch": "يجب أن يكون وقت الاستلام المخطط في وقت الإرسال المخطط أو بعده.",
-        "missingTransferId": "اكتمل إنشاء بيان نقل المستودع دون إرجاع transfer_id.",
+        "missingTransferId": "أُرسل بيان النقل، لكن لم يُرجَع معرّف النقل. تحقّق من قائمة عمليات النقل قبل إعادة المحاولة.",
         "createFailed": "فشل إنشاء بيان نقل المستودع."
       },
       "toast": {
@@ -5166,8 +5221,8 @@
         "uploadFile": "رفع ملف",
         "worksheet": "ورقة العمل",
         "noFile": "لم يُحدد ملف",
-        "headerCount": "{count, plural, zero {# عناوين} one {# عنوان} two {# عنوانان} few {# عناوين} many {# عنوانًا} other {# عنوان}}",
-        "rowCount": "{count, plural, zero {# صفوف} one {# صف} two {# صفان} few {# صفوف} many {# صفًا} other {# صف}}",
+        "headerCount": "{count, plural, zero {# عناوين} one {عنوان واحد} two {عنوانان} few {# عناوين} many {# عنوانًا} other {# عنوان}}",
+        "rowCount": "{count, plural, zero {# صفوف} one {صف واحد} two {صفان} few {# صفوف} many {# صفًا} other {# صف}}",
         "requiredColumns": "الأعمدة الهدف الإلزامية",
         "schemaChecksTitle": "تبقى فحوص المخطط تلقائية",
         "schemaChecksDescription": "يظل التشغيل التجريبي يتحقق من الحقول الإلزامية والتنسيق وعوائق الصفوف حتى إن لم يحددها عقد الجدول هنا مسبقًا."
@@ -5223,12 +5278,12 @@
         "title": "ربط المخطط",
         "description": "تظهر الحقول الإلزامية أولًا. يمكن ترك الحقول الاختيارية فارغة، أو تحديد قيمة واحدة لكل الصفوف عندما لا يتضمن الملف ذلك العمود.",
         "mandatoryFields": "الحقول الإلزامية",
-        "requiredRemaining": "{count, plural, zero {# حقول إلزامية لا تزال تحتاج إلى عمود مصدر أو قيمة مشتركة.} one {# حقل إلزامي لا يزال يحتاج إلى عمود مصدر أو قيمة مشتركة.} two {# حقلان إلزاميان لا يزالان يحتاجان إلى عمود مصدر أو قيمة مشتركة.} few {# حقول إلزامية لا تزال تحتاج إلى عمود مصدر أو قيمة مشتركة.} many {# حقلًا إلزاميًا لا يزال يحتاج إلى عمود مصدر أو قيمة مشتركة.} other {# حقل إلزامي لا يزال يحتاج إلى عمود مصدر أو قيمة مشتركة.}}",
+        "requiredRemaining": "{count, plural, zero {# حقول إلزامية لا تزال تحتاج إلى عمود مصدر أو قيمة مشتركة.} one {حقل إلزامي واحد لا يزال يحتاج إلى عمود مصدر أو قيمة مشتركة.} two {حقلان إلزاميان لا يزالان يحتاجان إلى عمود مصدر أو قيمة مشتركة.} few {# حقول إلزامية لا تزال تحتاج إلى عمود مصدر أو قيمة مشتركة.} many {# حقلًا إلزاميًا لا يزال يحتاج إلى عمود مصدر أو قيمة مشتركة.} other {# حقل إلزامي لا يزال يحتاج إلى عمود مصدر أو قيمة مشتركة.}}",
         "requiredCovered": "كل حقول الوجهة الإلزامية مغطاة حاليًا.",
         "optionalEmptyTitle": "حقول اختيارية متروكة فارغة",
         "optionalEmptyDescription": "يمكن أن تبقى الحقول الاختيارية فارغة. اربطها فقط عندما يحتوي الملف على بيانات مفيدة.",
         "oneValueDescription": "استخدم هذا عندما يجب تطبيق قيمة المخطط نفسها على كل صف مستورد.",
-        "runtimeRequired": "وجد التشغيل التجريبي {count, plural, zero {# حقول إلزامية إضافية} one {# حقل إلزامي إضافي} two {# حقلين إلزاميين إضافيين} few {# حقول إلزامية إضافية} many {# حقلًا إلزاميًا إضافيًا} other {# حقل إلزامي إضافي}} في مخطط الوجهة الحالي: {fields}.",
+        "runtimeRequired": "وجد التشغيل التجريبي {count, plural, zero {# حقول إلزامية إضافية} one {حقلًا إلزاميًا إضافيًا واحدًا} two {حقلين إلزاميين إضافيين} few {# حقول إلزامية إضافية} many {# حقلًا إلزاميًا إضافيًا} other {# حقل إلزامي إضافي}} في مخطط الوجهة الحالي: {fields}.",
         "relatedNodesTitle": "العقد المرتبطة",
         "relatedNodesDescription": "أرفق عقدًا فرعية اختيارية عندما يجب أن ينشئ الصف نفسه سجلات مرتبطة أو يطابقها أو يربطها قبل كتابة السجل الأساسي.",
         "chooseRelatedNode": "اختر عقدة مرتبطة",
@@ -5241,8 +5296,8 @@
         "removeNode": "إزالة العقدة",
         "buildingReview": "جارٍ بناء المراجعة...",
         "rebuildReview": "إعادة بناء المراجعة",
-        "requiredAttention": "{count, plural, zero {# حقول إلزامية تحتاج إلى مراجعة} one {# حقل إلزامي يحتاج إلى مراجعة} two {# حقلان إلزاميان يحتاجان إلى مراجعة} few {# حقول إلزامية تحتاج إلى مراجعة} many {# حقلًا إلزاميًا يحتاج إلى مراجعة} other {# حقل إلزامي يحتاج إلى مراجعة}}",
-        "skippedSourceColumns": "{count, plural, zero {# أعمدة مصدر متخطاة حاليًا} one {# عمود مصدر متخطى حاليًا} two {# عمودا مصدر متخطيان حاليًا} few {# أعمدة مصدر متخطاة حاليًا} many {# عمود مصدر متخطى حاليًا} other {# عمود مصدر متخطى حاليًا}}",
+        "requiredAttention": "{count, plural, zero {# حقول إلزامية تحتاج إلى مراجعة} one {حقل إلزامي واحد يحتاج إلى مراجعة} two {حقلان إلزاميان يحتاجان إلى مراجعة} few {# حقول إلزامية تحتاج إلى مراجعة} many {# حقلًا إلزاميًا يحتاج إلى مراجعة} other {# حقل إلزامي يحتاج إلى مراجعة}}",
+        "skippedSourceColumns": "{count, plural, zero {# أعمدة مصدر متخطاة حاليًا} one {عمود مصدر واحد متخطى حاليًا} two {عمودا مصدر متخطيان حاليًا} few {# أعمدة مصدر متخطاة حاليًا} many {# عمود مصدر متخطى حاليًا} other {# عمود مصدر متخطى حاليًا}}",
         "refreshPending": "تحديث المراجعة قيد الانتظار...",
         "unusedSourceColumns": "أعمدة المصدر غير المستخدمة حاليًا"
       },
@@ -5293,10 +5348,10 @@
       "approval": {
         "title": "الموافقة",
         "description": "اكتمل الاكتشاف التلقائي وفحوص التنسيق. لن يكتب الاستيراد أي صفوف حتى توافق عليه.",
-        "blockedRows": "{count, plural, zero {حُجبت # صفوف وستُنقل إلى ملف الأخطاء المشروح.} one {حُجب # صف وسيُنقل إلى ملف الأخطاء المشروح.} two {حُجب # صفان وسيُنقلان إلى ملف الأخطاء المشروح.} few {حُجبت # صفوف وستُنقل إلى ملف الأخطاء المشروح.} many {حُجب # صفًا وسيُنقل إلى ملف الأخطاء المشروح.} other {حُجب # صف وسيُنقل إلى ملف الأخطاء المشروح.}} يمكن استيراد الصفوف الصالحة بعد الموافقة.",
+        "blockedRows": "{count, plural, zero {حُجبت # صفوف وستُنقل إلى ملف الأخطاء المشروح.} one {حُجب صف واحد وسيُنقل إلى ملف الأخطاء المشروح.} two {حُجب صفان وسيُنقلان إلى ملف الأخطاء المشروح.} few {حُجبت # صفوف وستُنقل إلى ملف الأخطاء المشروح.} many {حُجب # صفًا وسيُنقل إلى ملف الأخطاء المشروح.} other {حُجب # صف وسيُنقل إلى ملف الأخطاء المشروح.}} يمكن استيراد الصفوف الصالحة بعد الموافقة.",
         "onlyBlocked": "كل الصفوف المجهزة محجوبة أو متخطاة حاليًا. أصلح الملف أو الربط أولًا ليكون هناك صف صالح واحد على الأقل للاستيراد.",
-        "fixedValues": "{count, plural, zero {# حقول تستخدم قيمة مشتركة واحدة لكل صف} one {# حقل يستخدم قيمة مشتركة واحدة لكل صف} two {# حقلان يستخدمان قيمة مشتركة واحدة لكل صف} few {# حقول تستخدم قيمة مشتركة واحدة لكل صف} many {# حقلًا يستخدم قيمة مشتركة واحدة لكل صف} other {# حقل يستخدم قيمة مشتركة واحدة لكل صف}}. راجع التصحيحات التلقائية أدناه قبل الموافقة.",
-        "optionalEmpty": "{count, plural, zero {# حقول اختيارية متروكة فارغة عمدًا في هذا الاستيراد} one {# حقل اختياري متروك فارغًا عمدًا في هذا الاستيراد} two {# حقلان اختياريان متروكان فارغين عمدًا في هذا الاستيراد} few {# حقول اختيارية متروكة فارغة عمدًا في هذا الاستيراد} many {# حقلًا اختياريًا متروكًا فارغًا عمدًا في هذا الاستيراد} other {# حقل اختياري متروك فارغًا عمدًا في هذا الاستيراد}}.",
+        "fixedValues": "{count, plural, zero {# حقول تستخدم قيمة مشتركة واحدة لكل صف} one {حقل واحد يستخدم قيمة مشتركة واحدة لكل صف} two {حقلان يستخدمان قيمة مشتركة واحدة لكل صف} few {# حقول تستخدم قيمة مشتركة واحدة لكل صف} many {# حقلًا يستخدم قيمة مشتركة واحدة لكل صف} other {# حقل يستخدم قيمة مشتركة واحدة لكل صف}}. راجع التصحيحات التلقائية أدناه قبل الموافقة.",
+        "optionalEmpty": "{count, plural, zero {# حقول اختيارية متروكة فارغة عمدًا في هذا الاستيراد} one {حقل اختياري واحد متروك فارغًا عمدًا في هذا الاستيراد} two {حقلان اختياريان متروكان فارغين عمدًا في هذا الاستيراد} few {# حقول اختيارية متروكة فارغة عمدًا في هذا الاستيراد} many {# حقلًا اختياريًا متروكًا فارغًا عمدًا في هذا الاستيراد} other {# حقل اختياري متروك فارغًا عمدًا في هذا الاستيراد}}.",
         "starting": "جارٍ بدء الاستيراد...",
         "approve": "الموافقة والاستيراد",
         "rerun": "إعادة تشغيل الفحوص"
@@ -5315,9 +5370,9 @@
         "cancelReasonHint": "يُحفظ السبب مع الإلغاء الذي أكده الخادم لأغراض التدقيق.",
         "cancelReason": "سبب الإلغاء: {reason}",
         "canceledAt": "وقت الإلغاء:",
-        "processed": "عولج {processed} من أصل {total, plural, zero {# صفوف مجهّزة} one {# صف مجهّز} two {# صفان مجهّزان} few {# صفوف مجهّزة} many {# صفًا مجهّزًا} other {# صف مجهّز}}",
+        "processed": "عولج {processed} من أصل {total, plural, zero {# صفوف مجهّزة} one {صف واحد مجهّز} two {صفين مجهّزين} few {# صفوف مجهّزة} many {# صفًا مجهّزًا} other {# صف مجهّز}}",
         "waiting": "بانتظار أن تتسلمه العملية الخلفية",
-        "remaining": "{count, plural, zero {# صفوف متبقية} one {# صف متبقٍ} two {# صفان متبقيان} few {# صفوف متبقية} many {# صفًا متبقيًا} other {# صف متبقٍ}}",
+        "remaining": "{count, plural, zero {# صفوف متبقية} one {صف واحد متبقٍ} two {صفان متبقيان} few {# صفوف متبقية} many {# صفًا متبقيًا} other {# صف متبقٍ}}",
         "autoRefreshDone": "اكتمل التحديث التلقائي",
         "counts": {
           "created": "أُنشئ",
@@ -5553,7 +5608,6 @@
     },
     "workflowBindings": {
       "errors": {
-        "loadScope": "تعذّر تحميل النطاق الحالي.",
         "loadBindings": "تعذّر تحميل ارتباطات سير العمل.",
         "loadInventory": "تعذّر تحميل جرد إجراءات الأعمال لسير العمل.",
         "cloneFailed": "تعذّر نسخ تجاوز ارتباط سير العمل.",
@@ -5578,7 +5632,7 @@
       "bindings": {
         "title": "الارتباطات",
         "description": "يمثّل كل صف مرحلة ارتباط واحدة. استخدم نسخ التجاوز لنسخ القالب المحدَّد إلى النطاق الحالي، أو إعادة الضبط للوراثة من النطاق الأعلى مجددًا.",
-        "readRequired": "تتطلب هذه الصفحة الصلاحية `workflow_runs.read`.",
+        "readRequired": "تحتاج إلى صلاحية عرض تشغيلات سير العمل لعرض هذه الصفحة.",
         "empty": "لم تُحدَّد أي ارتباطات سير عمل لهذا النطاق.",
         "columns": {
           "binding": "الارتباط",

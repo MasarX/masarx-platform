@@ -968,7 +968,7 @@ describe('MappingModule', () => {
       expect(screen.getByText('2/3 rules active')).toBeInTheDocument();
       expect(screen.getByText('Archived intake source')).toBeInTheDocument();
       expect(screen.getByText('Archived')).toBeInTheDocument();
-      expect(screen.getByText('0/1 rules active')).toBeInTheDocument();
+      expect(screen.getByText('0/1 rule active')).toBeInTheDocument();
 
       await user.click(screen.getAllByRole('button', { name: /Open source/i })[0]!);
       await waitFor(() => {
@@ -1764,9 +1764,9 @@ describe('MappingModule', () => {
 
       const confirm = await screen.findByTestId('mapping-disable-impact-confirm');
       expect(confirm).toHaveTextContent('This mapping is used by live intake configuration');
-      expect(confirm).toHaveTextContent('1 sources');
+      expect(confirm).toHaveTextContent(/(?<!\d)1 source(?!s)/);
       expect(confirm).toHaveTextContent('2 rules');
-      expect(confirm).toHaveTextContent('1 API routes');
+      expect(confirm).toHaveTextContent(/(?<!\d)1 API route(?!s)/);
       expect(confirm).toHaveTextContent('Bound Source Guard');
       expect(upsertSpy).not.toHaveBeenCalled();
 
@@ -2025,7 +2025,7 @@ describe('MappingModule', () => {
 
       const deleteAction = await screen.findByRole('option', { name: /^Delete mapping/ });
       expect(deleteAction).toHaveClass('is-disabled');
-      expect(deleteAction).toHaveTextContent('Remove 1 sources, 2 rules, and 1 API routes before deleting this mapping.');
+      expect(deleteAction).toHaveTextContent('Remove these dependencies before deleting this mapping: 1 source, 2 rules, 1 API route.');
       await user.click(deleteAction);
       expect(document.querySelector('[data-testid="mapping-delete-confirm"]')).toBeNull();
       expect(deleteSpy).not.toHaveBeenCalled();

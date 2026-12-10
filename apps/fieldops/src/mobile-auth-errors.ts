@@ -1,5 +1,5 @@
 import { redactOutboxErrorText } from "@masarx/mobile-core";
-import { EN_STRINGS, type FieldOpsStrings } from "./i18n";
+import { EN_STRINGS, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 
 // Sample address inside the credentials hint; data, not copy.
 const EXAMPLE_EMAIL = "sipkxyzyxvgvtksowrxwjgpn@example.invalid";
@@ -31,7 +31,9 @@ export function formatAuthErrorMessage(error: unknown, strings: FieldOpsStrings 
   const passwordMinimum = /\bpassword should be at least\b(?: ([0-9]{1,3}) characters\b)?/i.exec(message);
   if (passwordMinimum) {
     const hint = copy.passwordHint;
-    return passwordMinimum[1] ? `${copy.passwordMinimum.replace("{count}", passwordMinimum[1])} ${hint}` : hint;
+    if (!passwordMinimum[1]) return hint;
+    const minimum = selectFieldOpsPluralForm(copy, "passwordMinimum", strings.listFormat.locale, Number(passwordMinimum[1]));
+    return `${minimum.replace("{count}", passwordMinimum[1])} ${hint}`;
   }
 
   if (/400|email|otp|token/i.test(message)) {

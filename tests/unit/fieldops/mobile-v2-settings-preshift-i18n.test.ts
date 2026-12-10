@@ -542,7 +542,7 @@ describe("MobileV2PreShiftGateScreen localization (#302)", () => {
     expect(arJoined).toContain("\u2068every 24h\u2069");
     expect(arJoined).toContain("\u2068passed\u2069");
     expect(arJoined).toContain("\u2068KYC-01\u2069");
-    expect(arJoined).toContain("\u2068١\u2069 خطوة متبقية");
+    expect(arJoined).toContain("خطوة واحدة متبقية");
 
     cleanup();
 

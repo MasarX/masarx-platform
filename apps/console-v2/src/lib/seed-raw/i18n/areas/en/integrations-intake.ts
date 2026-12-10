@@ -22,8 +22,14 @@ const messages = {
     replayLedgerCell: {
       ledgerUpdate: 'Ledger update',
       noReplay: 'No replay',
-      replayOne: '{replayCount} replay',
-      replayOther: '{replayCount} replays',
+      replayCount: {
+        zero: '{count} replays',
+        one: '1 replay',
+        two: '2 replays',
+        few: '{count} replays',
+        many: '{count} replays',
+        other: '{count} replays',
+      },
     },
     shipmentReferenceButton: {
       openContext: 'Open {value} context',

@@ -1,101 +1,79 @@
 import { expect, test } from "@playwright/test";
 
+import { MOBILE_V2_PREVIEW_CONNECTIVITY } from "../../../apps/fieldops/src/mobile-v2-connectivity";
+import { MOBILE_V2_PREVIEW_MORE_OUTBOX } from "../../../apps/fieldops/src/fixtures/mobile-v2-more-fixtures";
 import {
-  DEMO_USERS,
+  STRINGS,
+  TAB_SCREENS,
   expectNoConsoleErrors,
-  signIn,
-  signOut,
+  openShell,
+  tab,
 } from "./helpers/app";
 
-// Outbox flow: list, sync-now, empty state. The outbox surface is the offline-
-// first backbone of FieldOps — any regression here silently breaks queued
-// mutations when connectivity recovers.
+// Outbox flow on the V2 More screen: status, sync now, queued entries. The
+// outbox is the offline-first backbone of FieldOps; a regression here
+// silently breaks queued writes when connectivity recovers.
+
+const more = STRINGS.more;
+const entries = MOBILE_V2_PREVIEW_MORE_OUTBOX;
+
+function outboxStatus(): string {
+  const segments = [
+    ["queued", more.outboxQueued],
+    ["in-flight", more.outboxInFlight],
+    ["failed", more.outboxFailed],
+  ].flatMap(([status, template]) => {
+    const count = entries.filter((entry) => entry.status === status).length;
+    return count > 0 ? [template.replace("{count}", String(count))] : [];
+  });
+  return segments.length > 0 ? segments.join(" · ") : more.outboxClear;
+}
 
 test.describe("FieldOps mobile outbox", () => {
   test.beforeEach(async ({ page }) => {
-    await signOut(page);
-    await signIn(page, DEMO_USERS.driver.email, DEMO_USERS.driver.password);
-    const outboxTab = page.getByTestId("mobile-shell-tab-outbox");
-    // Click once; if the Outbox header doesn't render within 5s (tab click is
-    // occasionally absorbed while the shell wires up), retry once. The
-    // deterministic anchor for the Outbox screen is the "Outbox is empty" OR
-    // "Pending: N" label.
-    const outboxAnchor = page.getByText(/Outbox is empty|Pending:\s*\d+/i).first();
-    await outboxTab.click();
-    const reached = await outboxAnchor
-      .waitFor({ state: "visible", timeout: 5_000 })
-      .then(() => true)
-      .catch(() => false);
-    if (!reached) {
-      await outboxTab.click();
-      await outboxAnchor.waitFor({ state: "visible", timeout: 15_000 });
-    }
-    await expect(
-      page.getByTestId("mobile-shell-ready"),
-      "Shell must stay mounted after switching to the Outbox tab",
-    ).toBeVisible();
+    await openShell(page);
+    await tab(page, "More").click();
+    await expect(TAB_SCREENS.More(page), "More screen should open from its tab").toBeVisible();
   });
 
-  test("outbox tab renders header and action row", async ({ page }) => {
+  test("outbox card renders its sync status, outbox status and sync action", async ({ page }) => {
     const assertNoErrors = expectNoConsoleErrors(page);
-    // Canonical header: the i18n title "Outbox" (matches mobile strings).
-    const title = page.getByText("Outbox").first();
+    const network = MOBILE_V2_PREVIEW_CONNECTIVITY.online ? STRINGS.shell.online : STRINGS.shell.offline;
     await expect(
-      title,
-      "Outbox header should render the Outbox title",
+      page.getByText(more.syncHeading.replace("{status}", network), { exact: true }),
+      "Sync heading should report the connectivity state",
     ).toBeVisible();
-
-    // Sync-now control: RN-web renders Pressable as a plain <div> when the
-    // component doesn't set accessibilityRole, so we target the visible text.
-    const syncLabel = page.getByText(/^(Sync now|Syncing)$/i).first();
     await expect(
-      syncLabel,
-      "Sync-now / Syncing label should be present on the outbox screen",
+      page.getByText(more.outboxHeading.replace("{status}", outboxStatus()), { exact: true }),
+      "Outbox heading should count queued, in-flight and failed writes",
     ).toBeVisible();
-
-    // Clear dead action — always shown (non-diagnostic).
-    const clearDead = page.getByText(/Clear dead/i).first();
     await expect(
-      clearDead,
-      "Clear dead label should be available for non-retriable entries",
+      page.getByRole("button", { name: STRINGS.shell.syncNow, exact: true }),
+      "Sync now should be available on the outbox card",
     ).toBeVisible();
-
     assertNoErrors();
   });
 
-  test("clicking Sync now keeps the outbox stable (no crash)", async ({
-    page,
-  }) => {
-    const syncLabel = page.getByText(/^(Sync now|Syncing)$/i).first();
+  test("tapping Sync now confirms the request and keeps the outbox mounted", async ({ page }) => {
+    await page.getByRole("button", { name: STRINGS.shell.syncNow, exact: true }).click();
     await expect(
-      syncLabel,
-      "Sync-now / Syncing label should be visible before interacting",
+      page.getByText(STRINGS.outbox.manualSyncTriggeredToast, { exact: true }).first(),
+      "Sync now should confirm the manual sync",
     ).toBeVisible();
-    await syncLabel.click({ timeout: 5_000 }).catch(() => undefined);
-    // After a tap the outbox screen must not crash: the shell-ready surface
-    // stays mounted throughout the interaction.
-    await expect(
-      page.getByTestId("mobile-shell-ready"),
-      "Outbox screen should remain mounted after a sync attempt",
-    ).toBeVisible();
+    await expect(TAB_SCREENS.More(page), "More screen should stay mounted after a sync attempt").toBeVisible();
+    await expect(page.getByText(more.outboxHeading.replace("{status}", outboxStatus()), { exact: true })).toBeVisible();
   });
 
-  test("empty / populated outbox renders deterministic content", async ({
-    page,
-  }) => {
-    // Either: list items (one per queued RPC) OR the "All actions synced" /
-    // "Loading outbox..." / the empty i18n string. Any of these is acceptable;
-    // a blank screen is not.
-    const emptyMessage = page.getByText(
-      /All actions synced|Outbox is empty|No queued actions|Loading outbox|Pending:\s*\d+/i,
-    );
-    const listItems = page.locator("[data-testid^='mobile-outbox-'] ");
-    await expect.poll(async () => {
-      const hasEmpty = await emptyMessage.first().isVisible().catch(() => false);
-      const itemCount = await listItems.count();
-      return hasEmpty || itemCount > 0;
-    }, {
-      message: "Outbox must render either an empty-state message or queued-entry cards",
-    }).toBe(true);
+  test("outbox lists each queued write with its state", async ({ page }) => {
+    const inFlight = entries.some((entry) => entry.status === "in-flight");
+    await expect(
+      page.getByText(entries.length === 0 ? more.outboxInSync : inFlight ? more.outboxSyncing : more.outboxWaiting, {
+        exact: true,
+      }),
+      "Outbox card should describe the queue state",
+    ).toBeVisible();
+    for (const entry of entries.slice(0, 3)) {
+      await expect(page.getByText(entry.label, { exact: true }), `Outbox should list ${entry.label}`).toBeVisible();
+    }
   });
 });

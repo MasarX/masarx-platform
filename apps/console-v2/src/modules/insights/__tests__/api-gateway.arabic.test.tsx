@@ -69,7 +69,7 @@ describe('ApiGatewayModule in Arabic', () => {
     ['units.perMinute', { count: '60' }, '60/min'],
     ['units.bytes', { count: '512' }, '512 B'],
     ['apiGatewayModule.liveCallsCount', { count: '7' }, 'Live calls · 7'],
-    ['kpiStrip.errorsCount', { count: '2' }, '2 errors'],
+    ['kpiStrip.errorsCount.other', { count: '2' }, '2 errors'],
     ['kpiStrip.overSloLatencywarnMs', { latencyWarn: '900' }, 'over SLO 900ms'],
     ['latencyTab.gatewayOwnmsPct', { ownMs: '40', pct: '25' }, 'Gateway · 40ms (25%)'],
     ['latencyTab.providerTimeDownstreamPct', { downstream: '120', pct: '75' }, 'Provider time · 120ms (75%)'],

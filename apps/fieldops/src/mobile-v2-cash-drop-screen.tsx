@@ -20,7 +20,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { createFieldOpsText, resolveFieldOpsInputStyle } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
 import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -320,21 +320,25 @@ export function MobileV2CashDropScreen(
                     placeholderTextColor={theme.muted}
                     selectionColor={theme.accent}
                     accessibilityLabel={copy.counted}
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      fontSize: 46,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                      fontFamily: MOBILE_V2_FONT_MONO,
-                      color: theme.onChrome,
-                      letterSpacing: -1.5,
-                      paddingVertical: 0,
-                      paddingHorizontal: 0,
-                      borderBottomWidth: 2,
-                      borderBottomColor: isCountedFocused ? theme.accent : theme.muted,
-                      writingDirection: "ltr",
-                      textAlign: resolveDirectionForLocale(locale) === "rtl" ? "right" : "left",
-                    }}
+                    style={resolveFieldOpsInputStyle(
+                      {
+                        flex: 1,
+                        minWidth: 0,
+                        fontSize: 46,
+                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                        fontFamily: MOBILE_V2_FONT_MONO,
+                        color: theme.onChrome,
+                        letterSpacing: -1.5,
+                        paddingVertical: 0,
+                        paddingHorizontal: 0,
+                        borderBottomWidth: 2,
+                        borderBottomColor: isCountedFocused ? theme.accent : theme.muted,
+                        writingDirection: "ltr",
+                        textAlign: resolveDirectionForLocale(locale) === "rtl" ? "right" : "left",
+                      },
+                      countedDraft,
+                      "—",
+                    )}
                   />
                   <Text
                     style={{

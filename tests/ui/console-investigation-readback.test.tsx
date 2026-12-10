@@ -20,6 +20,8 @@ jest.mock("@masarx/ui", () => ({
   LoadingState: () => null,
   hasCapability: jest.requireActual("../../packages/ui/src/capabilities").hasCapability,
   resolveCapabilitySet: jest.requireActual("../../packages/ui/src/capabilities").resolveCapabilitySet,
+  readCapabilities: jest.requireActual("../../packages/ui/src/capabilities").readCapabilities,
+  requireCapabilityRead: jest.requireActual("../../packages/ui/src/capabilities").requireCapabilityRead,
   ResourcePage: ({ renderDetailFooter }: { renderDetailFooter?: (value: typeof context) => React.ReactNode }) =>
     <div>{renderDetailFooter?.(context)}</div>,
 }));
@@ -65,8 +67,9 @@ test.each([[], ["audit_log.read"], ["settings.read"]])("links only accessible de
   expect(screen.queryByText("Activity: correlation/with space") !== null).toBe(caps.includes("audit_log.read"));
   expect(screen.queryByText("Policy resolution: resolution-1") !== null).toBe(caps.includes("settings.read"));
 });
-test("hides investigation links if current capabilities cannot be loaded", async () => {
-  me.mockRejectedValue(new Error("Permission denied"));
+// #2158: a server refusal hides the links; a failed read rejects (tests/ui/console-capability-load-vs-denial.test.tsx).
+test("hides investigation links if the server refuses the capability read", async () => {
+  me.mockRejectedValue(Object.assign(new Error("permission denied for function ui_me_v1"), { code: "42501" }));
   renderWithIntl(await InvestigationLinks({ detail: context.detail!, appBasePath: "/console" }));
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
 });

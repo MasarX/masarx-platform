@@ -215,7 +215,7 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
     onRecordLoadScan,
   } = props;
 
-  const { dir, t, fmtCurrency, fmtTime, fmtTimeRange } = useI18n();
+  const { dir, t, tCount, fmtCurrency, fmtTime, fmtTimeRange } = useI18n();
   const phoneTabsRef = useRef<HTMLDivElement | null>(null);
   const phoneTabButtonRefs = useRef<Partial<Record<DispatchPhonePane, HTMLButtonElement | null>>>({});
 
@@ -396,7 +396,9 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
         <summary>
           <span>{fill(t('dispatch.phone.kpiSummary'), { n: visibleKpisCount })}</span>
           <span className="dispatch-kpi-disclosure__peek">
-            {fill(t('dispatch.phone.kpiPeek'), { runs: runs.length, stops: stops.length })}
+            {fill(tCount('dispatch.phone.kpiPeek', runs.length), {
+              stops: tCount('dispatch.runs.stopCount', stops.length),
+            })}
           </span>
           <Icon name="chevD" size={15} />
         </summary>
@@ -563,7 +565,7 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
                       <span>
                         <bdi>{vehicleLabel}</bdi>
                       </span>
-                      <span>{fill(t('dispatch.runs.stopCount'), { n: stopCount })}</span>
+                      <span>{tCount('dispatch.runs.stopCount', stopCount)}</span>
                       {r.planned_start_at ? (
                         <span className="mono">
                           {fill(t('dispatch.runs.start'), {
@@ -750,16 +752,7 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
                 kind="empty"
                 hint={
                   activeStopsRestricted
-                    ? fill(
-                        t(
-                          activeRunVisibleStopCount === 1
-                            ? 'dispatch.stops.restrictedOne'
-                            : 'dispatch.stops.restrictedOther',
-                        ),
-                        {
-                          n: activeRunVisibleStopCount,
-                        },
-                      )
+                    ? tCount('dispatch.stops.restricted', activeRunVisibleStopCount)
                     : t('dispatch.map.empty')
                 }
                 action={
@@ -1003,16 +996,7 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
                 }
                 hint={
                   activeStopsRestricted
-                    ? fill(
-                        t(
-                          activeRunVisibleStopCount === 1
-                            ? 'dispatch.stops.restrictedOne'
-                            : 'dispatch.stops.restrictedOther',
-                        ),
-                        {
-                          n: activeRunVisibleStopCount,
-                        },
-                      )
+                    ? tCount('dispatch.stops.restricted', activeRunVisibleStopCount)
                     : t('dispatch.phone.emptyStopHint')
                 }
                 action={
