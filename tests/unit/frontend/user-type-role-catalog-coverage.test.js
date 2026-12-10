@@ -3,34 +3,11 @@
 // without catalog entries fails here, instead of showing English text or the fallback on Arabic screens.
 const fs = require('node:fs');
 const path = require('node:path');
+const { splitStatements } = require('../../utils/migration-sql');
 
 const repoRoot = path.resolve(__dirname, '../../..');
 const migrationsDir = path.join(repoRoot, 'supabase/migrations');
 const ARABIC_SCRIPT = /[؀-ۿ]/;
-
-/** SQL statements split at top-level semicolons; quoted text and line comments never split. */
-function splitStatements(sql) {
-  const statements = [];
-  let start = 0;
-  let i = 0;
-  while (i < sql.length) {
-    if (sql[i] === "'") {
-      i += 1;
-      while (i < sql.length && !(sql[i] === "'" && sql[i + 1] !== "'")) i += sql[i] === "'" ? 2 : 1;
-      i += 1;
-    } else if (sql[i] === '-' && sql[i + 1] === '-') {
-      while (i < sql.length && sql[i] !== '\n') i += 1;
-    } else if (sql[i] === ';') {
-      statements.push(sql.slice(start, i));
-      start = i + 1;
-      i += 1;
-    } else {
-      i += 1;
-    }
-  }
-  statements.push(sql.slice(start));
-  return statements;
-}
 
 // Row shapes the migrations use: a (category, value, label) tuple in a multi-category insert; a (value, label) tuple
 // in a VALUES list; `SELECT def.id, 'value', 'label'`; and `VALUES (v_user_type_definition_id, 'value', 'label'`.
