@@ -22,6 +22,25 @@ import { SEED_MODE_ENABLED } from '../seed-loader';
 import { getSupabaseClient } from '../supabase';
 import { asNonEmptyString } from './shared';
 
+// ----------- Home work counts (#2322) -----------
+// The same read the Console and Portal dashboard uses (packages/ui fetchResourceMetrics), so both homes
+// show the same numbers. Seed mode has no counts; the dashboard then shows its "what you can view" line.
+export async function dashboardWorkCounts(resources: string[]): Promise<Array<{ resource: string; total: number | null }>> {
+  const keys = [...new Set(resources.map((key) => key.trim()).filter(Boolean))];
+  if (keys.length === 0) return [];
+  const live = await liveRpc<{ metrics?: unknown }>('ui_dashboard_metrics_v1', { p_resources: keys });
+  if (!live) return [];
+  const metrics = Array.isArray(live.data?.metrics) ? live.data.metrics : [];
+  return metrics.map((row) => {
+    const metric = objectRecord(row);
+    const total = metric.total;
+    return {
+      resource: String(metric.resource ?? ''),
+      total: typeof total === 'number' && Number.isSafeInteger(total) && total >= 0 ? total : null,
+    };
+  });
+}
+
 // ----------- Dashboard projection (mirrors a planned api.ui_resource_metrics_v1('dashboard_kpis')) -----------
 export async function dashboardKpis(): Promise<
   Array<{ label: string; key: string; value: number | string; delta?: string; tone?: string; spark?: number[] }>

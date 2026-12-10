@@ -19,6 +19,7 @@ import { EmptyState } from "./empty-state";
 import { PageContainer } from "./page-container";
 import { PageHeader } from "./page-header";
 import { ResourcePage } from "./resource-page";
+import { selectRoutesNeedingAction } from "./route-needs-action";
 import { Section } from "./section";
 import { createUiTranslator } from "./i18n";
 import type { NavigationItem, NavigationSection } from "./navigation";
@@ -1056,26 +1057,65 @@ export async function RouteOperationsWorkspacePage({
   const invalidTestId = testIdPrefix ? `${testIdPrefix}-invalid-resource` : undefined;
   const fallbackTestId = testIdPrefix ? `${testIdPrefix}-selector-fallback` : undefined;
   const activeScope = resolveScopeLabel(context.me, t);
+  const routesNeedingAction =
+    resourceSelector === "exceptions" ? [] : selectRoutesNeedingAction(routeResources);
 
   return (
     <div className="space-y-6">
-      <PageContainer className="space-y-6">
+      {/* The ready marker sits on the page, not on the setup tiles, which start collapsed (#2322). */}
+      <PageContainer className="space-y-6" data-testid={readyTestId}>
         <PageHeader
           title={t("title")}
           description={t("description")}
           actions={headerActions}
         />
+        {resourceSelector !== "exceptions" ? (
+          <Section
+            title={t("needsAction.title")}
+            description={t("needsAction.description")}
+            variant="plain"
+            collapsible
+            collapseKey={`operations-${workspacePathSegment}.needs-action`}
+            testId={testIdPrefix ? `${testIdPrefix}-needs-action` : undefined}
+          >
+            {routesNeedingAction.length === 0 ? (
+              <EmptyState variant="inline" title={t("needsAction.emptyTitle")} />
+            ) : (
+              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {routesNeedingAction.map(({ lane, reason }) => (
+                  <a
+                    key={lane.key}
+                    href={lane.href ?? undefined}
+                    className="rounded-lg border border-ui-border/60 bg-ui-surface/70 p-4 text-sm text-ui-ink transition hover:bg-ui-highlight/60"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="font-semibold">{lane.label}</div>
+                      {typeof lane.count === "number" ? (
+                        <Badge tone={reason === "risk" ? "warning" : "neutral"}>
+                          {t("lanes.records", { count: lane.count })}
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <div className="mt-1 text-xs text-ui-muted">
+                      {t(`needsAction.reasons.${reason}`)}
+                    </div>
+                  </a>
+                ))}
+              </div>
+            )}
+          </Section>
+        ) : null}
+        {/* Lane setup tiles describe the workspace, not the work, so they start collapsed (#2322). */}
         <Section
           title={t("summary.title")}
           description={t("summary.description")}
           variant="plain"
           collapsible
-          collapseKey={`operations-${workspacePathSegment}.summary`}
+          defaultOpen={false}
+          collapseKey={`operations-${workspacePathSegment}.setup`}
+          testId={testIdPrefix ? `${testIdPrefix}-setup` : undefined}
         >
-          <div
-            className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
-            data-testid={readyTestId}
-          >
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {activeScope ? (
               <div className="rounded-lg border border-ui-border/60 bg-ui-highlight/40 p-4">
                 <div className="text-xs font-medium text-ui-muted">{t("summary.scope")}</div>

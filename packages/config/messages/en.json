@@ -1431,6 +1431,8 @@
       "commandCenter": {
         "viewOnly": "Your role can view records here but cannot start actions.",
         "viewOnlyOpen": "Open {page}",
+        "noWorkCounts": "There are no counts to show for your role yet.",
+        "workCount": "{count, number}",
         "myDay": {
           "title": "My Day",
           "assigned": "{count} assigned to you",
@@ -1440,21 +1442,12 @@
         "title": "Command center",
         "description": "Today's work: the lanes you can open, their queues and the actions you can take.",
         "summary": {
-          "metricReadback": "Lane counts",
-          "metricReadbackValue": "{ready}/{total}",
-          "metricReadbackDetail": "Counts loaded for every lane you can see.",
           "metricReadbackPartialDetail": "Metrics returned for {ready}/{total} {total, plural, one {visible lane} other {visible lanes}}.",
           "unavailableValue": "Unavailable",
-          "workflowCommands": "Workflow commands",
-          "workflowCommandsDetail": "Actions that start a workflow.",
-          "workflowCommandsUnavailableDetail": "Workflow actions could not be loaded.",
-          "allowedCommands": "Allowed commands",
-          "allowedCommandsValue": "{allowed}/{total}",
-          "allowedCommandsDetail": "{restricted} restricted for this session.",
-          "allowedCommandsUnavailableDetail": "Your permitted actions could not be loaded.",
           "registryReadback": "Data status",
           "registryReadbackReview": "Needs attention",
-          "registryReadbackIssues": "{count, plural, one {Some data didn't load (# item). Try again.} other {Some data didn't load (# items). Try again.}}"
+          "registryReadbackIssues": "{count, plural, one {Some data didn't load (# item). Try again.} other {Some data didn't load (# items). Try again.}}",
+          "setupIssues": "{count, plural, one {Part of this page's setup needs an administrator (# item).} other {Part of this page's setup needs an administrator (# items).}}"
         },
         "degraded": {
           "authority": "Conflicting settings:",
@@ -1560,8 +1553,8 @@
         "openCommandCatalog": "Open command catalog"
       },
       "summary": {
-        "title": "Workspace summary",
-        "description": "Your route lanes, their queues and the actions you can take.",
+        "title": "Workspace setup",
+        "description": "The lists in this workspace and what each one supports.",
         "scope": "Scope",
         "lanes": "Resource lanes",
         "lanesValue": "{count} configured",
@@ -1578,6 +1571,15 @@
         "workflowCommands": "Workflow commands",
         "section": "Navigation section",
         "fallbackSection": "All sections (fallback)"
+      },
+      "needsAction": {
+        "title": "Routes needing action",
+        "description": "Late, exception and unassigned route lists come first. Open one to act on its routes.",
+        "emptyTitle": "No late, exception or unassigned route lists are open to you.",
+        "reasons": {
+          "risk": "Late or exception routes",
+          "assignment": "Routes to assign"
+        }
       },
       "monitor": {
         "title": "Route monitor presets",
@@ -1704,8 +1706,8 @@
         "openCommandCatalog": "Open command catalog"
       },
       "summary": {
-        "title": "Inbox summary",
-        "description": "Exception lanes resolved from workflow-engine navigation rows.",
+        "title": "Workspace setup",
+        "description": "The lists in this inbox and what each one supports.",
         "scope": "Scope",
         "lanes": "Exception lanes",
         "lanesValue": "{count} configured",

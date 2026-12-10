@@ -1,6 +1,7 @@
 // navigation.ts — typed navigation shape for the sidenav, sourced from api.getNavigation().
 // Mirrors the ui_navigation snapshot consumed by the demo's app.js. The runtime payload is
 // untyped JS (seed-raw/navigation.js), so we narrow it here in one place.
+import { normalizeWorkResourceKey, resourceKeyFromNavigationHref } from '@masarx/ui/work-count-tiles';
 import * as api from '@/lib/api';
 import { formatCapabilityRequirement } from '@/lib/capabilities';
 import { englishT, fill, type Translate } from '@/lib/i18n';
@@ -18,6 +19,8 @@ export interface NavItem {
   requiredScopeType?: AccessScopeType | null;
   badge?: string | null;
   badgeKind?: 'warn' | 'danger' | 'info' | null;
+  /** Read resource the page lists: the row's `resource`, else its `/resources/<key>` link (#2322). */
+  resourceKey?: string | null;
 }
 
 export interface NavSection {
@@ -171,6 +174,7 @@ interface RawItem {
   required_scope_type?: unknown;
   badge?: string | null;
   badgeKind?: string | null;
+  resource?: string | null;
 }
 
 interface RawGroup {
@@ -308,6 +312,7 @@ export function loadNavigation(): Navigation {
         requiredScopeType: normalizeRequiredScopeType(it),
         badge: it.badge ?? null,
         badgeKind: normalizeBadgeKind(it.badgeKind),
+        resourceKey: navItemResourceKey(it),
       });
       groups.set(groupId, group);
       seenRoutes.add(pathname);
@@ -335,9 +340,15 @@ export function loadNavigation(): Navigation {
         requiredScopeType: normalizeRequiredScopeType(it),
         badge: it.badge ?? null,
         badgeKind: normalizeBadgeKind(it.badgeKind),
+        resourceKey: navItemResourceKey(it),
       })),
     })),
   };
+}
+
+// The same derivation the Console and Portal dashboard uses (packages/ui/src/dashboard-utils.ts).
+function navItemResourceKey(raw: RawItem): string | null {
+  return normalizeWorkResourceKey(raw.resource) ?? resourceKeyFromNavigationHref(raw.route);
 }
 
 /** True when the given nav route matches the current router path (exact or sub-path). */
