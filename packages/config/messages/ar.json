@@ -810,7 +810,6 @@
         "noSelection": "حدّد صفوفًا لتفعيل هذا الإجراء.",
         "noHref": "تنفيذ الأمر غير مهيأ.",
         "noRpc": "تنفيذ الإجراء غير مهيأ.",
-        "requiresCapability": "يتطلب صلاحية {capability}.",
         "requiresSingle": "حدّد صفًا واحدًا فقط.",
         "minSelection": "حدّد {min, plural, zero {# صفوف} one {صفًا واحدًا} two {صفين} few {# صفوف} many {# صفًا} other {# صف}} على الأقل.",
         "maxSelection": "حدّد {max, plural, zero {# صفوف} one {صفًا واحدًا} two {صفين} few {# صفوف} many {# صفًا} other {# صف}} أو أقل."
@@ -1807,7 +1806,6 @@
         "action": "تجاوز هذا الاستعلام مهلة التنفيذ. ضيّق عوامل التصفية وقلّل الأعمدة ثم أعد المحاولة. إذا استمرت المشكلة، فاطلب من المسؤول ضبط المهلات لهذا النطاق."
       },
       "diagnostics": {
-        "blockedDetailWithCapability": "الصلاحية المطلوبة غير متوفرة: {capability}.",
         "labels": {
           "resource": "المورد",
           "scope": "النطاق",
@@ -1866,7 +1864,6 @@
         "manage": "إدارة الأوامر",
         "import": "استيراد",
         "importDisabled": "الاستيراد غير مُعدّ لهذا الجدول بعد.",
-        "importRequiresCapability": "يتطلب الاستيراد الصلاحية {capability}.",
         "createResource": "إنشاء {resource}"
       },
       "table": {
@@ -1935,9 +1932,6 @@
         "loadResourceList": "تعذر تحميل قائمة الموارد.",
         "loadCommandRegistry": "تعذر تحميل سجل الأوامر.",
         "loadRecord": "تعذر تحميل السجل."
-      },
-      "commands": {
-        "requiresCapability": "يتطلب الصلاحية {capability}."
       },
       "openMode": {
         "title": "فتح",
@@ -2089,7 +2083,7 @@
         "openFullView": "فتح المحفزات",
         "webhooks": {
           "title": "مصادر الويبهوك",
-          "denied": "محفزات الويبهوك غير متاحة. تتطلب صلاحية {capability}."
+          "denied": "محفزات الويبهوك غير متاحة."
         },
         "workflowRuns": {
           "count": "محفزات سير العمل: {count}",
@@ -3402,8 +3396,7 @@
         "description": "ليست لديك صلاحية عرض سياسة الوصول لهذا النطاق."
       },
       "request": {
-        "label": "طلب تغيير",
-        "requiresCapability": "يتطلب صلاحية {capability}."
+        "label": "طلب تغيير"
       },
       "summary": {
         "title": "الملخص",
@@ -5209,7 +5202,7 @@
         "createOnly": "إنشاء فقط",
         "upsert": "إنشاء أو تحديث",
         "importNotEnabled": "هذا الجدول ظاهر في سجل الموارد، لكن الاستيراد غير مفعّل له بعد.",
-        "missingCapability": "الاستيراد مفعّل لهذا الجدول، لكن دورك الحالي يفتقد الصلاحية المطلوبة:",
+        "missingCapability": "الاستيراد مفعّل لهذا الجدول، لكن دورك الحالي لا يسمح بالاستيراد إليه.",
         "scopeTitle": "نطاق الاستيراد",
         "scopeDescription": "اختر سياق المؤسسة أو العميل أو المرسِل مرة واحدة. سيعيد المستورِد استخدام هذا النطاق تلقائيًا في المطابقة والتحقق وقوائم الاختيار المرتبطة والكتابة النهائية.",
         "scopeLockedPlaceholder": "{scope} محدد بنطاق وصولك",

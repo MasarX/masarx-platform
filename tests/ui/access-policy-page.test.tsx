@@ -7,9 +7,6 @@ jest.mock("../../packages/ui/src/i18n", () => ({
   createUiTranslator:
     (_namespace: string) =>
     (key: string, values?: Record<string, unknown>) => {
-      if (key === "request.requiresCapability") {
-        return `Requires ${String(values?.capability ?? "")} capability.`;
-      }
       if (key === "request.label") return "Request change";
       if (key === "title") return `${String(values?.appLabel ?? "")} access policy`;
       if (key === "description") return "Capability rules resolved for the current scope.";
@@ -148,10 +145,8 @@ describe("AccessPolicyPage", () => {
 
     const button = screen.getByRole("button", { name: "Edit roles & capabilities" });
     expect(button).toBeDisabled();
-    expect(button).toHaveAttribute(
-      "title",
-      "Requires access_policy.request capability."
-    );
+    // #2319: the shared notice; access_policy.request has no catalog label, so the key is left out.
+    expect(button).toHaveAttribute("title", "You do not have permission for this action. Ask your organization admin for access.");
   });
 
   it("normalizes capability denied detail for blocked state", async () => {
@@ -169,8 +164,7 @@ describe("AccessPolicyPage", () => {
 
     render(result as React.ReactElement);
 
-    expect(
-      screen.getByText("Requires access_policy.request capability.")
-    ).toBeInTheDocument();
+    expect(screen.getByText("You do not have permission for this action. Ask your organization admin for access.")).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("access_policy.request");
   });
 });

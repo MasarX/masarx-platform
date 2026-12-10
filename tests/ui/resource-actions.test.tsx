@@ -3084,10 +3084,10 @@ test("resolveResourceBulkActions keeps capability-gated actions visible", () => 
   );
 
   expect(updateAction?.disabledReason).toBe(
-    "Requires shipments.write capability."
+    "You do not have the shipment update permission. Ask your organization admin for access."
   );
   expect(downloadAction?.disabledReason).toBe(
-    "Requires labels.download capability."
+    "You do not have the labels download permission. Ask your organization admin for access."
   );
 });
 

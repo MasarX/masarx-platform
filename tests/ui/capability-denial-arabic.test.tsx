@@ -27,8 +27,7 @@ const text = (catalog: unknown, path: string) =>
   path.split(".").reduce<string | Tree | undefined>((node, key) => (node as Tree | undefined)?.[key], catalog as Tree) as
     | string
     | undefined;
-// Written by hand, not read from the catalog or the helper, so the isolation is pinned on its own (QA ruling on #1624).
-const isolated = (key: string) => `\u2066${key}\u2069`;
+// Expected Arabic text is written by hand, not read from the catalog or the helper (QA ruling on #1624).
 const capabilityRefusal = (key: string) => new Error(`Capability denied: ${key}`);
 const consoleMessages = { ...arUiMessages, ...arConsoleMessages } as Record<string, unknown>;
 const portalMessages = { ...arUiMessages, ...arPortalMessages } as Record<string, unknown>;
@@ -94,7 +93,7 @@ test("the shared formatter writes the denial in Arabic without the capability ke
   );
 });
 
-test("access policy page keeps its blocked state in Arabic and isolates the capability", async () => {
+test("access policy page keeps its blocked state in Arabic and leaves the key out (#2319)", async () => {
   const page = loadArabicPages();
   page.mockClient({
     me: jest.fn().mockResolvedValue({ capabilities: [] }),
@@ -106,13 +105,11 @@ test("access policy page keeps its blocked state in Arabic and isolates the capa
   );
   expect(markup).toContain('data-testid="console-access-policy-blocked"');
   expect(markup).not.toContain('data-testid="console-access-policy-error"');
-  expect(markup).toContain(
-    text(arUiMessages, "ui.accessPolicy.request.requiresCapability")?.replace("{capability}", isolated("access_policy.request")),
-  );
-  expect(markup).toContain(isolated("access_policy.request"));
+  expect(markup).toContain("ليس لديك إذن لهذا الإجراء. اطلب الوصول من مسؤول مؤسستك.");
+  expect(markup).not.toContain("access_policy.request");
 });
 
-test("access policy request button explains the missing capability with the key isolated in Arabic", async () => {
+test("access policy request button explains the missing permission in Arabic without the key (#2319)", async () => {
   const page = loadArabicPages();
   page.mockClient({
     me: jest.fn().mockResolvedValue({ capabilities: [] }),
@@ -131,12 +128,11 @@ test("access policy request button explains the missing capability with the key 
     }),
     consoleMessages,
   );
-  expect(markup).toContain(
-    `title="${text(arUiMessages, "ui.accessPolicy.request.requiresCapability")?.replace("{capability}", isolated("access_policy.request"))}"`,
-  );
+  expect(markup).toContain(`title="ليس لديك إذن لهذا الإجراء. اطلب الوصول من مسؤول مؤسستك."`);
+  expect(markup).not.toContain("access_policy.request");
 });
 
-test("resource page keeps its blocked state in Arabic and isolates the capability", async () => {
+test("resource page keeps its blocked state in Arabic and names the permission (#2319)", async () => {
   const page = loadArabicPages();
   page.mockClient({
     readRegistry: jest.fn().mockRejectedValue(capabilityRefusal("shipments.read")),
@@ -155,15 +151,10 @@ test("resource page keeps its blocked state in Arabic and isolates the capabilit
   );
   expect(markup).toContain('data-testid="portal-shipments-blocked"');
   expect(markup).not.toContain('data-testid="portal-shipments-error"');
-  expect(markup).toContain(
-    text(arUiMessages, "ui.resourcePage.diagnostics.blockedDetailWithCapability")?.replace(
-      "{capability}",
-      isolated("shipments.read"),
-    ),
-  );
+  expect(markup).toContain("ليس لديك إذن الوصول إلى الشحنات. اطلب الوصول من مسؤول مؤسستك.");
 });
 
-test("resource page import reason isolates the missing import capability in Arabic", async () => {
+test("resource page import reason leaves the missing import capability key out in Arabic (#2319)", async () => {
   const page = loadArabicPages();
   page.mockClient({
     readRegistry: jest.fn().mockResolvedValue({
@@ -192,9 +183,8 @@ test("resource page import reason isolates the missing import capability in Arab
     consoleMessages,
   );
   expect(markup).toContain('data-testid="orders-ready"');
-  expect(markup).toContain(
-    text(arUiMessages, "ui.resourcePage.actions.importRequiresCapability")?.replace("{capability}", isolated("orders.import")),
-  );
+  expect(markup).toContain("ليس لديك إذن لهذا الإجراء. اطلب الوصول من مسؤول مؤسستك.");
+  expect(markup).not.toContain("orders.import");
 });
 
 test("pickup waves page shows the Arabic denial with the permission named in Arabic (#2319)", async () => {
@@ -210,7 +200,7 @@ test("pickup waves page shows the Arabic denial with the permission named in Ara
   expect(markup).not.toContain("fleet.write");
 });
 
-test("resource action reasons isolate the capability in the caller's locale", () => {
+test("resource action reasons name the permission in the caller's locale (#2319)", () => {
   const translate = (key: string, values?: Record<string, unknown>) => `${key} ${String(values?.capability ?? "")}`;
   const command = {
     key: "tasks.complete_review",
@@ -230,10 +220,10 @@ test("resource action reasons isolate the capability in the caller's locale", ()
     userCapabilities: [],
   };
   expect(resolveResourceBulkActions({ ...input, locale: "ar" })[0].disabledReason).toBe(
-    `disabled.requiresCapability ${isolated("tasks.complete")}`,
+    "ليس لديك إذن إكمال المهام. اطلب الوصول من مسؤول مؤسستك.",
   );
   expect(resolveResourceBulkActions({ ...input, locale: "en" })[0].disabledReason).toBe(
-    "disabled.requiresCapability tasks.complete",
+    "You do not have the task completion permission. Ask your organization admin for access.",
   );
 });
 

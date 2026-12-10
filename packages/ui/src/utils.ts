@@ -102,9 +102,8 @@ export function getCapabilityDenial(error: unknown): { capability: string | null
 
 // The capability-denial notice in the app language. It names the permission by its catalog label and never
 // shows the key (#2319); a capability without a label gets the key-free sentence. The caller's fallback
-// stands without a catalog entry.
-export function formatCapabilityDenied(capability: string | null, fallback: string) {
-  const locale = uiLocale();
+// stands without a catalog entry. Every Next.js notice about a missing capability goes through here.
+export function formatCapabilityDenied(capability: string | null, fallback: string, locale: string = uiLocale()) {
   const label = findCapabilityLabel(capability, locale);
   const template = commonUiCopy(locale, label ? "capabilityDeniedWithLabel" : "capabilityDenied");
   if (template === null) return fallback;
