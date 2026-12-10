@@ -22,7 +22,8 @@
 //   9. Universal default row actions: Open / Open in new tab /
 //      Copy reference / Decision trail.
 //  10. CSV export (visible cols, processed rows).
-//  11. Built-in search across `searchKeys` (or all non-lookup string cols).
+//  11. Built-in search across `searchKeys` (or all non-lookup string cols),
+//      also matching each column's `searchText` (the label it renders).
 //  12. Lookup chips when `col.lookup` is set, tones from data/lookups.
 //
 // Imperative overlays from the demo (`openDrawer`, `openModal`, `openPalette`,
@@ -106,6 +107,11 @@ export interface DataTableColumn<T = Record<string, unknown>> {
   // Optional renderer override per column. The built-in formatters /
   // formatters[col.key] precedence match the demo behavior.
   render?: (raw: unknown, row: T) => ReactNode;
+  // Plain text the column shows in the active language when `render` shows
+  // something other than the raw value (#2315). The search box and the
+  // column's "contains" filter match it as well as the raw value. Sorting,
+  // "eq" filters, saved views and anything sent to the server keep the raw value.
+  searchText?: (row: T) => string;
 }
 
 export interface DataTableAction<T = Record<string, unknown>> {
@@ -678,8 +684,19 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     return id != null ? String(id) : `_idx_${i}`;
   }, []);
 
+  // Only tables with a `searchText` column re-filter when their column
+  // definitions change (a new locale changes the label); others keep the memo.
+  const searchTextColumns = cols0.some((c) => c.searchText) ? latestColumnByKey : null;
+
   const applyFilters = useCallback(
     (input: T[]): T[] => {
+      // Lower-cased substring match on the raw cell, or on the column's shown
+      // label (`searchText`, read from the latest column so it follows the locale).
+      const cellMatches = (row: T, key: string, needle: string): boolean => {
+        if (String((row as Record<string, unknown>)[key] ?? '').toLowerCase().includes(needle)) return true;
+        const shown = searchTextColumns?.get(key)?.searchText?.(row);
+        return Boolean(shown) && String(shown).toLowerCase().includes(needle);
+      };
       let out = input;
       for (const [k, f] of Object.entries(filters)) {
         if (!f || f.value == null || f.value === '') continue;
@@ -692,10 +709,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
             return Array.isArray(v)
               ? (v as unknown[]).includes(cell)
               : String(cell ?? '').includes(String(v));
-          if (f.op === 'contains')
-            return String(cell ?? '')
-              .toLowerCase()
-              .includes(String(v).toLowerCase());
+          if (f.op === 'contains') return cellMatches(r, k, String(v).toLowerCase());
           if (f.op === 'gte') return Number(cell) >= Number(v);
           if (f.op === 'lte') return Number(cell) <= Number(v);
           if (f.op === 'gt') return Number(cell) > Number(v);
@@ -710,17 +724,11 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         const keys =
           searchKeys ||
           columns.filter((c) => !c.lookup).map((c) => c.key);
-        out = out.filter((r) =>
-          keys.some((k) =>
-            String((r as Record<string, unknown>)[k] ?? '')
-              .toLowerCase()
-              .includes(q)
-          )
-        );
+        out = out.filter((r) => keys.some((k) => cellMatches(r, k, q)));
       }
       return out;
     },
-    [filters, searchQuery, searchKeys, columns]
+    [filters, searchQuery, searchKeys, columns, searchTextColumns]
   );
 
   const applySort = useCallback(
