@@ -203,18 +203,30 @@ export function reportUiEvent(event: UiEvent) {
   }
 }
 
+export function resolveRequestIdFromDigest(digest?: string): string | undefined {
+  if (!digest) return undefined;
+  return String(digest).trim().match(/\b[0-9a-fA-F-]{8,128}\b/)?.[0];
+}
+
 /**
  * Report a client error in a safe, structured form.
  */
 export function reportClientError(
   error: Error,
-  options?: { context?: string; digest?: string; requestId?: string }
+  options?: {
+    context?: string;
+    digest?: string;
+    requestId?: string;
+    includeDetails?: boolean;
+  }
 ) {
-  const safeMessage = sanitizeUiError(error.message) ?? "Unexpected error";
+  const includeDetails = options?.includeDetails !== false;
+  const safeMessage =
+    (includeDetails ? sanitizeUiError(error.message) : null) ?? "Unexpected error";
   reportUiEvent({
     type: "ui.error",
     timestamp: new Date().toISOString(),
-    name: error.name,
+    name: includeDetails ? error.name : "Error",
     message: safeMessage,
     context: options?.context,
     digest: options?.digest,
