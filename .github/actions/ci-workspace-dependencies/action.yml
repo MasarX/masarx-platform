@@ -10,6 +10,9 @@ inputs:
   restore-only:
     description: Restore caches and leave installation to the caller
     default: 'false'
+  keys-only:
+    description: Resolve the workspace and download cache keys without restoring them
+    default: 'false'
 outputs:
   workspace-cache-hit:
     description: Whether the exact installed workspace was restored
@@ -17,11 +20,28 @@ outputs:
   npm-cache-hit:
     description: Whether a dependency cache was restored
     value: ${{ (steps.workspace.outputs.cache-hit == 'true' || steps.downloads.outputs.cache-hit == 'true') && 'true' || 'false' }}
+  workspace-cache-key:
+    description: Exact key for the installed workspace
+    value: ${{ steps.keys.outputs.workspace }}
+  npm-cache-key:
+    description: Exact key for the npm download cache
+    value: ${{ steps.keys.outputs.npm }}
 runs:
   using: composite
   steps:
+    - name: Resolve locked dependency cache keys
+      id: keys
+      if: hashFiles('package-lock.json') != ''
+      shell: bash
+      env:
+        WORKSPACE_CACHE_KEY: ci-workspace-dependencies-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', '**/package.json', '**/.npmrc', '.nvmrc', 'scripts/ci-hosted/tasks.cjs', '.github/actions/ci-workspace-dependencies/action.yml') }}
+        # Match setup-node's key so both actions reuse the same npm download cache.
+        NPM_CACHE_KEY: node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('package-lock.json') }}
+      run: |
+        printf 'workspace=%s\nnpm=%s\n' "$WORKSPACE_CACHE_KEY" "$NPM_CACHE_KEY" >> "$GITHUB_OUTPUT"
     - name: Locate workspace dependency directories
       id: paths
+      if: inputs.keys-only != 'true'
       shell: bash
       run: |
         {
@@ -32,17 +52,17 @@ runs:
         } >> "$GITHUB_OUTPUT"
     - name: Restore installed workspace dependencies
       id: workspace
-      if: hashFiles('package-lock.json') != ''
+      if: inputs.keys-only != 'true' && steps.keys.outputs.workspace != ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       env:
         # Bounds the cache download timer, which outlives a refused restore for the 10-minute default (#1672).
         SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
       with:
         path: ${{ steps.paths.outputs.paths }}
-        key: ci-workspace-dependencies-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', '**/package.json', '**/.npmrc', '.nvmrc', 'scripts/ci-hosted/tasks.cjs', '.github/actions/ci-workspace-dependencies/action.yml') }}
+        key: ${{ steps.keys.outputs.workspace }}
     - name: Restore npm download cache
       id: downloads
-      if: steps.workspace.outputs.cache-hit != 'true' && inputs.download-cache-restored != 'true' && hashFiles('package-lock.json') != ''
+      if: inputs.keys-only != 'true' && steps.workspace.outputs.cache-hit != 'true' && inputs.download-cache-restored != 'true' && steps.keys.outputs.npm != ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       env:
         # Bounds the cache download timer, which outlives a refused restore for the 10-minute default (#1672).
@@ -50,9 +70,9 @@ runs:
       with:
         # Match setup-node's path and key so the cache version is identical.
         path: ${{ runner.temp }}/npm-cache
-        key: node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('package-lock.json') }}
+        key: ${{ steps.keys.outputs.npm }}
     - name: Ensure pinned npm and locked dependencies
-      if: inputs.restore-only != 'true'
+      if: inputs.keys-only != 'true' && inputs.restore-only != 'true'
       shell: bash
       env:
         NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
@@ -64,7 +84,7 @@ runs:
           node scripts/ci-hosted/tasks.cjs install
         fi
     - name: Save installed workspace dependencies
-      if: inputs.restore-only != 'true' && inputs.save == 'true' && steps.workspace.outputs.cache-hit != 'true' && steps.workspace.outputs.cache-primary-key != ''
+      if: inputs.keys-only != 'true' && inputs.restore-only != 'true' && inputs.save == 'true' && steps.workspace.outputs.cache-hit != 'true' && steps.workspace.outputs.cache-primary-key != ''
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.paths.outputs.paths }}

@@ -42,8 +42,60 @@ const pruneScript = () => {
 };
 const pruneCap = () => Number(pruneScript().match(/^cap = ([0-9_]+)$/m)[1].replaceAll('_', ''));
 
+const playwrightVersion = require('../../../package-lock.json').packages['node_modules/@playwright/test'].version;
+const checkoutCacheKeys = {
+  CHROMIUM_CACHE_KEY: `playwright-Linux-X64-${playwrightVersion}-chromium`,
+  DENO_CACHE_KEY: 'deno-Linux-X64-' + 'a'.repeat(64),
+  LABEL_RENDERER_CACHE_KEY: 'label-renderer-runtime-v1-linux-amd64-sha256:' + 'a'.repeat(64),
+  NPM_CACHE_KEY: 'node-cache-Linux-x64-npm-' + 'a'.repeat(64),
+  WORKSPACE_CACHE_KEY: 'ci-workspace-dependencies-v1-Linux-X64-' + 'a'.repeat(64),
+  GRADLE_CACHE_KEY: 'fieldops-gradle-v1-Linux-X64-' + 'b'.repeat(64),
+};
+
+test('maintenance gets the exact keys from the same actions that restore them', () => {
+  const steps = maintenance().steps;
+  const prune = steps.find(step => step.id === 'prune');
+  expect(prune.env).toMatchObject({
+    CHROMIUM_CACHE_KEY: '${{ steps.chromium.outputs.cache-key }}',
+    DENO_CACHE_KEY: '${{ steps.deno.outputs.cache-key }}',
+    LABEL_RENDERER_CACHE_KEY: '${{ steps.label-renderer.outputs.cache-key }}',
+    NPM_CACHE_KEY: '${{ steps.workspace.outputs.npm-cache-key }}',
+    WORKSPACE_CACHE_KEY: '${{ steps.workspace.outputs.workspace-cache-key }}',
+    GRADLE_CACHE_KEY: '${{ steps.gradle.outputs.cache-key }}',
+  });
+  for (const [id, action] of Object.entries({
+    chromium: 'ci-chromium',
+    deno: 'pinned-deno',
+    'label-renderer': 'label-renderer-runtime',
+    workspace: 'ci-workspace-dependencies',
+    gradle: 'fieldops-gradle-cache',
+  })) {
+    const step = steps.find(candidate => candidate.id === id);
+    expect(step).toMatchObject({ uses: './.github/actions/' + action, with: { 'keys-only': 'true' } });
+    expect(steps.indexOf(step)).toBeLessThan(steps.indexOf(prune));
+  }
+});
+
+test('the Chromium resolver emits the lockfile key without restoring or installing Chromium', () => {
+  const action = parse(readFileSync(resolve(repoRoot, '.github/actions/ci-chromium/action.yml'), 'utf8'));
+  const [resolveKey, ...browserSteps] = action.runs.steps;
+  expect(action.outputs['cache-key'].value).toBe('${{ steps.playwright.outputs.key }}');
+  expect(browserSteps.every(step => step.if.includes("inputs.keys-only != 'true'"))).toBe(true);
+  const temp = mkdtempSync(join(tmpdir(), 'chromium-key-'));
+  try {
+    const output = join(temp, 'output');
+    execFileSync('bash', ['-e', '-o', 'pipefail', '-c', resolveKey.run], {
+      cwd: repoRoot,
+      env: { ...process.env, KEYS_ONLY: 'true', RUNNER_OS: 'Linux', RUNNER_ARCH: 'X64', GITHUB_OUTPUT: output },
+    });
+    expect(readFileSync(output, 'utf8')).toBe(`key=${checkoutCacheKeys.CHROMIUM_CACHE_KEY}\n`);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 // Runs the prune script against a synthetic cache list with every GitHub call mocked.
-function runPrune({ caches, mainMoved = false }) {
+function runPrune({ caches, mainMoved = false, env = {} }) {
   const harness = `
 import json
 import sys
@@ -65,7 +117,9 @@ with patch('subprocess.check_output', side_effect=read), patch('subprocess.run')
     try:
         exec(sys.argv[1])
     except SystemExit as error:
-        status = error.code
+        status = error.code if isinstance(error.code, int) else 1
+        if isinstance(error.code, str):
+            print(error.code)
 print(json.dumps({'status': status, 'deleted': [int(call.args[0][-1].rsplit('/', 1)[1]) for call in delete.call_args_list]}))
 `;
   const temp = mkdtempSync(join(tmpdir(), 'cache-prune-'));
@@ -75,7 +129,7 @@ print(json.dumps({'status': status, 'deleted': [int(call.args[0][-1].rsplit('/',
     const output = execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-I', '-c', harness, pruneScript()], {
       // The script reads the Detox workflow's SDK pins relative to the checkout.
       cwd: repoRoot,
-      env: { ...process.env, GITHUB_REPOSITORY: 'example/cache-test', GITHUB_OUTPUT: githubOutput },
+      env: { ...process.env, ...checkoutCacheKeys, ...env, GITHUB_REPOSITORY: 'example/cache-test', GITHUB_OUTPUT: githubOutput },
       input: JSON.stringify({ caches, pins: { images: hostedImageCacheInventory(), k6: moduleCacheKey() }, mainMoved }),
       encoding: 'utf8',
     });
@@ -97,8 +151,40 @@ function pinnedSdkKeys() {
 
 const trap = (version, language, shaChar) => `codeql-trap-1-${version}-${language}-${shaChar.repeat(40)}`;
 const superseded = imageCacheKey({ ...database, digest: 'sha256:' + 'b'.repeat(64) });
+
+test.each([
+  ['lockfile Chromium', 'CHROMIUM_CACHE_KEY', 'playwright-Linux-X64-0.0.1-chromium', 'playwright-Linux-X64-0.0.2-chromium'],
+  ['pinned Deno', 'DENO_CACHE_KEY', 'deno-Linux-X64-' + 'b'.repeat(64), 'deno-Linux-X64-' + 'c'.repeat(64)],
+  ['pinned label renderer', 'LABEL_RENDERER_CACHE_KEY',
+    'label-renderer-runtime-v1-linux-amd64-sha256:' + 'b'.repeat(64), 'label-renderer-runtime-v1-linux-amd64-sha256:' + 'c'.repeat(64)],
+  ['locked npm downloads', 'NPM_CACHE_KEY', 'node-cache-Linux-x64-npm-' + 'b'.repeat(64), 'node-cache-Linux-x64-npm-' + 'c'.repeat(64)],
+  ['locked workspace', 'WORKSPACE_CACHE_KEY',
+    'ci-workspace-dependencies-v1-Linux-X64-' + 'b'.repeat(64), 'ci-workspace-dependencies-v1-Linux-X64-' + 'c'.repeat(64)],
+  ['locked Gradle', 'GRADLE_CACHE_KEY', 'fieldops-gradle-v1-Linux-X64-' + 'a'.repeat(64), 'fieldops-gradle-v1-Linux-X64-' + 'c'.repeat(64)],
+])('keeps the %s cache before its first restore after a rollback', (_name, variable, recent, newest) => {
+  const caches = [checkoutCacheKeys[variable], recent, newest]
+    .map((key, index) => ({
+      id: index + 1, key, ref: 'refs/heads/main', size_in_bytes: pruneCap() / 2,
+      created_at: `2026-01-0${index + 1}T00:00:00Z`,
+      last_accessed_at: `2026-02-0${[1, 3, 2][index]}T00:00:00Z`,
+    }));
+
+  expect(runPrune({ caches })).toMatchObject({ status: 0, deleted: [3, 2], githubOutput: '' });
+  expect(runPrune({ caches, mainMoved: true })).toMatchObject({ status: 1, deleted: [], githubOutput: '' });
+});
+
+test('stops before deleting caches when a restore key could not be resolved', () => {
+  const caches = mainCaches({ size: () => pruneCap() });
+  expect(runPrune({ caches, env: { CHROMIUM_CACHE_KEY: '' } })).toEqual({
+    status: 1,
+    deleted: [],
+    log: ['::error::Invalid CHROMIUM_CACHE_KEY; skipping cleanup.'],
+    githubOutput: '',
+  });
+});
+
 // Obsolete caches in least-recently-used order; every other entry in the fixture is live and protected.
-const prunable = [2, 3, 6, 7, 8, 9, 11, 13, 15, 16, 17, 28];
+const prunable = [2, 3, 6, 7, 8, 9, 11, 13, 15, 16, 17, 27, 28];
 
 function mainCaches({ activeCreatedDay = 1, oldCreatedDay = 2, size }) {
   // Access order follows the ID unless a case sets it, so the least recently used entry goes first.
@@ -128,14 +214,15 @@ function mainCaches({ activeCreatedDay = 1, oldCreatedDay = 2, size }) {
     cache(15, `fieldops-sdk-v1-Linux-X64-${'c'.repeat(40)}`, 3),
     cache(16, `k6-go-modules-${'d'.repeat(64)}`, 3),
     cache(17, 'playwright-Linux-X64-1.0.0-chromium', 1),
-    cache(18, 'playwright-Linux-X64-1.0.1-chromium', 2),
+    cache(18, checkoutCacheKeys.CHROMIUM_CACHE_KEY, 2),
     ...pinnedSdkKeys().map((key, index) => cache(19 + index, key, 1)),
     // The current k6 key is live even when it is the least recently used entry.
     cache(25, moduleCacheKey(), 1, 1),
-    // After a rollback, main restores an older Deno key: it is the most recently used, so it stays.
-    cache(26, 'deno-Linux-X64-' + 'a'.repeat(64), 1, 55),
+    // The pinned Deno cache stays across a rollback even after a different pin was used.
+    cache(26, checkoutCacheKeys.DENO_CACHE_KEY, 1),
     cache(27, 'deno-Linux-X64-' + 'b'.repeat(64), 3),
-    cache(28, 'deno-Linux-X64-' + 'c'.repeat(64), 2),
+    cache(28, 'deno-Linux-X64-' + 'c'.repeat(64), 2, 55),
+    cache(29, 'chromium-debs-v1-ubuntu24-fixture-X64-' + 'a'.repeat(64), 1),
   ].map(entry => ({ ...entry, size_in_bytes: size(entry.id) }));
 }
 
@@ -193,6 +280,6 @@ test('cache prune deletes every obsolete cache, keeps live ones and flags the ov
   expect(log.at(-1)).toBe(`::error::Live caches use ${liveTotal} bytes after every obsolete entry was deleted, `
     + `at or above the ${cap}-byte cap. Largest live families: `
     + `fieldops-sdk-v1- ${6 * cap / 8} bytes, hosted-pgtap-image- ${cap / 4 + 1_000_000} bytes, `
-    + `codeql-trap-1-2.27.6-javascript- ${cap / 8} bytes, deno- 2000000 bytes, `
+    + `codeql-trap-1-2.27.6-javascript- ${cap / 8} bytes, chromium-debs-v1- 1000000 bytes, `
     + 'codeql-trap-1-2.27.5-javascript- 1000000 bytes');
 });

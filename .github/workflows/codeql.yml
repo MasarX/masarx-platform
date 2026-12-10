@@ -66,12 +66,43 @@ jobs:
         with:
           ref: refs/heads/main
           persist-credentials: false
+      - name: Resolve the locked npm and workspace keys
+        id: workspace
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          keys-only: 'true'
+      - name: Resolve the locked Chromium key
+        id: chromium
+        uses: ./.github/actions/ci-chromium
+        with:
+          keys-only: 'true'
+      - name: Resolve the pinned Deno key
+        id: deno
+        uses: ./.github/actions/pinned-deno
+        with:
+          keys-only: 'true'
+      - name: Resolve the pinned label renderer key
+        id: label-renderer
+        uses: ./.github/actions/label-renderer-runtime
+        with:
+          keys-only: 'true'
+      - name: Resolve the locked Gradle key
+        id: gradle
+        uses: ./.github/actions/fieldops-gradle-cache
+        with:
+          keys-only: 'true'
       - name: Prune oldest caches
         id: prune
         timeout-minutes: 5
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          CHROMIUM_CACHE_KEY: ${{ steps.chromium.outputs.cache-key }}
+          DENO_CACHE_KEY: ${{ steps.deno.outputs.cache-key }}
+          LABEL_RENDERER_CACHE_KEY: ${{ steps.label-renderer.outputs.cache-key }}
+          NPM_CACHE_KEY: ${{ steps.workspace.outputs.npm-cache-key }}
+          WORKSPACE_CACHE_KEY: ${{ steps.workspace.outputs.workspace-cache-key }}
+          GRADLE_CACHE_KEY: ${{ steps.gradle.outputs.cache-key }}
         run: |
           python3 -I - <<'PY'
           import json
@@ -94,13 +125,26 @@ jobs:
           sdk_prefix = "fieldops-sdk-v1-"
           with open(".github/workflows/fieldops-android-detox.yml", encoding="utf-8") as detox:
               sdk_pins = set(re.findall(r"^  [A-Z_]+_SHA1: ([0-9a-f]{40})$", detox.read(), re.M))
+          if not sdk_pins:
+              raise SystemExit("::error::No Android SDK cache pins found; skipping cleanup.")
+          checkout_keys = {
+              "playwright-": "CHROMIUM_CACHE_KEY",
+              "deno-": "DENO_CACHE_KEY",
+              "label-renderer-runtime-": "LABEL_RENDERER_CACHE_KEY",
+              "node-cache-Linux-x64-npm-": "NPM_CACHE_KEY",
+              "ci-workspace-dependencies-": "WORKSPACE_CACHE_KEY",
+              "fieldops-gradle-v1-": "GRADLE_CACHE_KEY",
+          }
           # A main cache under a pinned prefix is protected only while current main restores its exact key.
-          pinned_prefixes = (pins["images"]["prefix"], sdk_prefix, "k6-go-modules-")
+          pinned_prefixes = (pins["images"]["prefix"], sdk_prefix, "k6-go-modules-", *checkout_keys)
           active_pinned_keys = set(pins["images"]["keys"]) | {pins["k6"]} | {
               f"{sdk_prefix}Linux-X64-{pin}" for pin in sdk_pins
           }
-          # Warmed main families keyed on hashFiles or the runner image, which this job cannot recompute.
-          main_families = ("label-renderer-runtime-", "playwright-", "chromium-debs-v1-", "deno-")
+          for prefix, name in checkout_keys.items():
+              key = os.environ.get(name, "")
+              if not key.startswith(prefix) or key == prefix or key.endswith("-"):
+                  raise SystemExit(f"::error::Invalid {name}; skipping cleanup.")
+              active_pinned_keys.add(key)
 
           def is_main_pinned_cache(cache):
               return cache["ref"] == main and cache["key"].startswith(pinned_prefixes)
@@ -113,10 +157,9 @@ jobs:
                   return key.partition("-npm-")[0] + "-npm-"
               if ref != main or is_main_pinned_cache(cache):
                   return None
-              if key.startswith(("ci-workspace-dependencies-", "fieldops-gradle-v1-")):
-                  return key.rsplit("-", 1)[0] + "-"
-              if key.startswith(main_families):
-                  return next(family for family in main_families if key.startswith(family))
+              # This key depends on the runner image and its APT resolution at install time.
+              if key.startswith("chromium-debs-v1-"):
+                  return "chromium-debs-v1-"
               trap = re.fullmatch(r"(codeql-trap-[0-9]+-[0-9]+\.[0-9]+\.[0-9]+-[a-z0-9-]+-)[0-9a-f]{40}", key)
               return trap.group(1) if trap else None
 

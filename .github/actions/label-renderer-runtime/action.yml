@@ -4,6 +4,13 @@ inputs:
   warm:
     description: Save a missing archive without loading it into Docker
     default: 'false'
+  keys-only:
+    description: Resolve the cache key from the pinned runtime digest
+    default: 'false'
+outputs:
+  cache-key:
+    description: Exact key for the pinned runtime archive
+    value: ${{ steps.runtime.outputs.key }}
 runs:
   using: composite
   steps:
@@ -15,6 +22,7 @@ runs:
         printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
     - name: Restore exact runtime digest
       id: archive
+      if: inputs.keys-only != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       env:
         # Bounds the cache download timer, which outlives a refused restore for the 10-minute default (#1672).
@@ -24,11 +32,11 @@ runs:
         key: ${{ steps.runtime.outputs.key }}
         lookup-only: ${{ inputs.warm }}
     - name: Pull pinned runtime on cache miss
-      if: steps.archive.outputs.cache-hit != 'true'
+      if: inputs.keys-only != 'true' && steps.archive.outputs.cache-hit != 'true'
       shell: bash
       run: node scripts/edge/verify-label-renderer-preview.cjs --cache-fill "$RUNNER_TEMP/label-renderer-runtime"
     - name: Load verified runtime archive
-      if: inputs.warm != 'true'
+      if: inputs.keys-only != 'true' && inputs.warm != 'true'
       shell: bash
       env:
         RUNTIME_CACHE_HIT: ${{ steps.archive.outputs.cache-hit }}
@@ -36,7 +44,7 @@ runs:
         node scripts/edge/verify-label-renderer-preview.cjs --cache-load "$RUNNER_TEMP/label-renderer-runtime"
         printf 'LABEL_RENDERER_EDGE_CACHE hit=%s\n' "${RUNTIME_CACHE_HIT:-false}"
     - name: Save runtime archive
-      if: inputs.warm == 'true' && steps.archive.outputs.cache-hit != 'true'
+      if: inputs.keys-only != 'true' && inputs.warm == 'true' && steps.archive.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/label-renderer-runtime

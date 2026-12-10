@@ -20,6 +20,7 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
   const writerInstall = writer.steps.find(step => step.name === 'Populate the workspace and npm caches');
   const readerInstall = reader.steps.find(step => step.id === 'install');
   const cacheSetup = yaml.parse(read(`${readerInstall.uses}/action.yml`)).runs.steps;
+  const cacheKeys = cacheSetup.find(step => step.id === 'keys');
   const restoreWorkspace = cacheSetup.find(step => step.id === 'workspace');
   const restoreDownloads = cacheSetup.find(step => step.id === 'downloads');
   const saveWorkspace = cacheSetup.find(step => step.uses?.startsWith('actions/cache/save@'));
@@ -82,12 +83,14 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
   expect(writerSetup.with.cache).toBe('npm');
   expect(writerSetup.with['cache-dependency-path']).toBe('package-lock.json');
   expect(writerSetup.env.NPM_CONFIG_CACHE).toBe(restoreDownloads.with.path);
-  expect(restoreDownloads.with.key).toBe("node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('package-lock.json') }}");
+  expect(cacheKeys.env.NPM_CACHE_KEY).toBe("node-cache-${{ runner.os }}-x64-npm-${{ hashFiles('package-lock.json') }}");
+  expect(restoreDownloads.with.key).toBe('${{ steps.keys.outputs.npm }}');
   expect(restoreDownloads.if).toContain("steps.workspace.outputs.cache-hit != 'true'");
   expect(writerInstall.uses).toBe(readerInstall.uses);
   expect(writerInstall.with).toEqual({ save: 'true', 'download-cache-restored': "${{ steps.node.outputs.cache-hit == 'true' }}" });
   expect(restoreWorkspace.uses).toMatch(/^actions\/cache\/restore@[a-f0-9]{40}$/);
-  expect(restoreWorkspace.with.key).toContain("hashFiles('package-lock.json', '**/package.json', '**/.npmrc', '.nvmrc',");
+  expect(cacheKeys.env.WORKSPACE_CACHE_KEY).toContain("hashFiles('package-lock.json', '**/package.json', '**/.npmrc', '.nvmrc',");
+  expect(restoreWorkspace.with.key).toBe('${{ steps.keys.outputs.workspace }}');
   expect(restoreWorkspace.with['restore-keys']).toBeUndefined();
   expect(saveWorkspace.uses).toMatch(/^actions\/cache\/save@[a-f0-9]{40}$/);
   expect(saveWorkspace.with).toEqual({ path: restoreWorkspace.with.path, key: '${{ steps.workspace.outputs.cache-primary-key }}' });
@@ -229,23 +232,25 @@ test('warms one checksummed Gradle dependency cache on main pushes and restores 
 
   const cacheAction = parse(action + '/action.yml');
   const { steps } = cacheAction.runs;
-  const [scope, restore, verify, checksum, save] = steps;
+  const [scope, key, restore, verify, checksum, save] = steps;
   expect(cacheAction.outputs['cache-hit'].value).toBe('${{ steps.verify.outputs.cache-hit }}');
   expect(verify.id).toBe('verify');
   expect(scope.run).toContain('caches/modules-2,wrapper/dists,cache.sha256');
   expect(restore.uses).toBe('actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
   expect(restore.with.path).toBe('${{ steps.scope.outputs.paths }}');
-  expect(restore.with.key).toContain("hashFiles('package-lock.json', '.nvmrc'");
-  expect(restore.with.key).toContain("'scripts/ops/mobile/fieldops-detox-archive.cjs'");
+  expect(restore.with.key).toBe('${{ steps.key.outputs.value }}');
+  expect(cacheAction.outputs['cache-key'].value).toBe(restore.with.key);
+  expect(key.env.GRADLE_CACHE_KEY).toContain("hashFiles('package-lock.json', '.nvmrc'");
+  expect(key.env.GRADLE_CACHE_KEY).toContain("'scripts/ops/mobile/fieldops-detox-archive.cjs'");
   for (const gradleInput of ['**/*.gradle', '**/*.gradle.kts', '**/gradle.properties',
     '**/gradle-wrapper.properties', '**/gradle.lockfile']) {
-    expect(restore.with.key).toContain("'" + gradleInput + "'");
+    expect(key.env.GRADLE_CACHE_KEY).toContain("'" + gradleInput + "'");
   }
   expect(restore.with['restore-keys']).toBeUndefined();
   expect(restore.env.SEGMENT_DOWNLOAD_TIMEOUT_MINS).toBe('1');
   expect(verify.run).toContain('sha256sum --check --strict --quiet cache.sha256');
   expect(checksum.if).toContain(trusted);
-  expect(checksum.if).toBe("inputs.save-key != '' && " + trusted);
+  expect(checksum.if).toBe("inputs.keys-only != 'true' && inputs.save-key != '' && " + trusted);
   expect(save.if).toBe("steps.checksum.outcome == 'success'");
   expect(save.uses).toBe('actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
   expect(save.with).toEqual({ path: restore.with.path, key: '${{ inputs.save-key }}' });

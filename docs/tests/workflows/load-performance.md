@@ -19,7 +19,8 @@ and verifies the linked modules against those pins. Before the build, the
 [k6 Go modules action](../../../.github/actions/k6-go-modules/action.yml)
 restores the Go module cache for those pins. Only the `main`
 [cache warmer](../../../.github/workflows/warm-ci-npm-cache.yml) saves it, and
-it fails if the saved entry does not restore. The restore is checked offline. A
+it checks for the exact cache key and reads back its stored size. The load
+performance job checks its restore offline. A
 restored cache that does not return each pinned module with its reviewed
 checksum counts as one miss: it is removed, and only the build downloads its
 modules ([#2147](https://github.com/MasarX/masarx-platform/issues/2147)).
