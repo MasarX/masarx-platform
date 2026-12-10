@@ -7,7 +7,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(28);
+SELECT plan(29);
 
 CREATE FUNCTION pg_temp.sws_act(p_user uuid)
 RETURNS void LANGUAGE plpgsql AS $act$
@@ -18,6 +18,19 @@ BEGIN
     jsonb_build_object('sub', p_user, 'role', 'authenticated')::text, true);
 END;
 $act$;
+
+CREATE FUNCTION pg_temp.sws_effective_policy(p_org uuid, p_row_copies integer DEFAULT 1)
+RETURNS jsonb LANGUAGE plpgsql AS $policy$
+DECLARE
+  v_policy jsonb;
+BEGIN
+  -- The negative case repeats the resolver row through this same lookup.
+  SELECT resolved.policy INTO STRICT v_policy
+    FROM public.resolve_access_control_policy_v1('tenant', p_org, FALSE) resolved
+    CROSS JOIN generate_series(1, p_row_copies);
+  RETURN v_policy;
+END;
+$policy$;
 
 CREATE FUNCTION pg_temp.test_support_write_scope_by_role_v1()
 RETURNS SETOF text LANGUAGE plpgsql AS $test$
@@ -55,7 +68,9 @@ BEGIN
     (v_other_case, v_org, v_other_client, v_other_sender, 'open', 'medium');
 
   -- Configuration grants support.write to the client and sender users.
-  SELECT policy INTO v_policy FROM public.resolve_access_control_policy_v1('tenant', v_org, FALSE);
+  v_policy := pg_temp.sws_effective_policy(v_org);
+  RETURN NEXT throws_ok(format('SELECT pg_temp.sws_effective_policy(%L, 2)', v_org),
+    'P0003', NULL, 'effective access-control policy lookup rejects duplicate rows');
   SELECT version INTO v_schema FROM public.schema_registry
    WHERE category = 'access_control_policy' AND is_active ORDER BY version DESC LIMIT 1;
   v_policy := jsonb_set(v_policy, '{roles}', COALESCE(v_policy->'roles', '[]'::jsonb) || jsonb_build_array(
