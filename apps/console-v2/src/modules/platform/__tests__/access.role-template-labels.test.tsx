@@ -199,6 +199,7 @@ describe.each(['en', 'ar'] as const)('Access role and template names in %s (#229
     const applyWrap = await screen.findByTestId('rbac-template-apply-warehouse_operator');
     const applyButton = within(applyWrap).getByRole('button');
     expect(applyButton).toHaveAccessibleName(copy.apply2.replace('{value}', label));
+    expect(applyButton.textContent?.trim()).toBe(copy.apply);
     await waitFor(() => expect(applyButton).not.toBeDisabled());
     fireEvent.click(applyButton);
 

@@ -2326,7 +2326,8 @@ export function AccessModule() {
                 {(templatesQuery.data?.rows ?? []).map((tpl) => (
                   <span key={tpl.id} data-testid={`rbac-template-apply-${tpl.key}`}>
                     <Button
-                      label={fill(t('platformAccess.accessModule.apply2'), { value: formatRoleName(tpl, locale) })}
+                      label={t('platformAccess.accessModule.apply')}
+                      ariaLabel={fill(t('platformAccess.accessModule.apply2'), { value: formatRoleName(tpl, locale) })}
                       kind="ghost"
                       size="sm"
                       capability={CAP.ACCESS_POLICY_APPROVE}
