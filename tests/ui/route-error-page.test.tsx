@@ -1,3 +1,4 @@
+import * as React from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
 
 const mockRefresh = jest.fn();
@@ -5,10 +6,16 @@ jest.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: mockRefresh }),
 }));
 
+import * as reporting from "../../packages/ui/src/reporting";
 import { RouteErrorPage } from "../../packages/ui/src/route-error-page";
 
 beforeEach(() => {
   mockRefresh.mockClear();
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  reporting.setUiReporter(null);
 });
 
 test("renders error state with testId", () => {
@@ -42,4 +49,58 @@ test("renders with page variant", () => {
   render(<RouteErrorPage error={error} reset={jest.fn()} />);
   // ErrorState with page variant renders an EmptyState with role=status
   expect(screen.getByRole("status")).toBeInTheDocument();
+});
+
+test("reports each route error instance once and still retries", () => {
+  const reportClientError = jest.spyOn(reporting, "reportClientError");
+  const reporter = jest.fn();
+  reporting.setUiReporter(reporter);
+  const requestId = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
+  const digest = `request:${requestId}`;
+  const error = Object.assign(new Error("Could not load user@example.test"), {
+    digest,
+    name: "user@example.test",
+  });
+  const reset = jest.fn();
+  const page = (currentError: typeof error) => (
+    <React.StrictMode>
+      <RouteErrorPage error={currentError} reset={reset} />
+    </React.StrictMode>
+  );
+  const { rerender, unmount } = render(page(error));
+  const context = "RouteErrorPage";
+
+  expect(reportClientError).toHaveBeenCalledTimes(1);
+  expect(reportClientError).toHaveBeenCalledWith(
+    error,
+    expect.objectContaining({ context, digest, requestId })
+  );
+  expect(reporter).toHaveBeenCalledWith({
+    type: "ui.error",
+    timestamp: expect.any(String),
+    context,
+    digest,
+    requestId,
+    meta: { requestId },
+    name: "Error",
+    message: "Unexpected error",
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  rerender(page(error));
+  expect(reset).toHaveBeenCalledTimes(1);
+  expect(mockRefresh).toHaveBeenCalledTimes(1);
+  expect(reportClientError).toHaveBeenCalledTimes(1);
+
+  const nextError = Object.assign(new Error("Route failed again"), { digest });
+  rerender(page(nextError));
+  expect(reportClientError).toHaveBeenCalledTimes(2);
+  expect(reportClientError).toHaveBeenLastCalledWith(
+    nextError,
+    expect.objectContaining({ context, digest, requestId })
+  );
+
+  unmount();
+  render(page(error));
+  expect(reportClientError).toHaveBeenCalledTimes(2);
 });
