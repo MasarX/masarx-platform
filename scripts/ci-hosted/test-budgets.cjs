@@ -21,10 +21,12 @@ function readEntries(source) {
     const date = Date.parse(expires);
     if (typeof test !== 'string' || test.trim() !== test || !test ||
         !kinds.has(kind) || !Number.isFinite(cap_s) || cap_s <= 0 ||
-        (issue !== null && (!Number.isSafeInteger(issue) || issue < 1)) ||
         typeof expires !== 'string' || !Number.isFinite(date) ||
         new Date(date).toISOString().slice(0, 10) !== expires) {
       throw new Error(`Invalid budget at entry ${index + 1}`);
+    }
+    if (!Number.isSafeInteger(issue) || issue < 1) {
+      throw new Error(`Invalid budget issue at entry ${index + 1} for ${test}. Expected a positive Bug issue number.`);
     }
     const runtimeIdentity = kind === 'pgtap' ? scope === 'file' && pgtapIdentity.test(test)
       : scope === 'case' && caseIdentity.test(test);
