@@ -10,6 +10,9 @@ import * as React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import {
+  AR_STRINGS,
+  EN_STRINGS,
+  formatFieldOpsRoleSwitched,
   resolveFieldOpsActiveRoleLabel,
   resolveFieldOpsUserTypeLabel,
   resolveFieldOpsWorkRoleLabel,
@@ -245,6 +248,47 @@ describe("eligible role labels from ui_get_fieldops_active_role_v1 (#1288)", () 
     expect(app).not.toMatch(/\{role\.label\}|effectiveActiveRole\?\.label/);
     expect(app).toContain("resolveFieldOpsActiveRoleLabel(role, selectedLocaleMode)");
     expect(app).toContain("resolveFieldOpsActiveRoleLabel(effectiveActiveRole, selectedLocaleMode)");
+  });
+});
+
+describe("role switch toast (#1288)", () => {
+  test.each([
+    ["loader", "Switched to Loader", "تم التبديل إلى محمّل"],
+    ["supervisor", "Switched to Supervisor", "تم التبديل إلى مشرف"],
+    ["DRIVER", "Switched to Driver", "تم التبديل إلى سائق"],
+    ["custom_role", `Switched to ${FALLBACK.en}`, `تم التبديل إلى ${FALLBACK.ar}`],
+  ] as const)("names work role %p by its catalog label in EN and AR, never its key", (role, en, ar) => {
+    expect(formatFieldOpsRoleSwitched(role, "en")).toBe(en);
+    expect(formatFieldOpsRoleSwitched(role, "ar")).toBe(ar);
+    expect(formatFieldOpsRoleSwitched(role, "ar")).not.toMatch(/[A-Za-z]/);
+  });
+
+  test("both role-switch toasts in the preview screen use the catalog message", () => {
+    const source = fs.readFileSync(path.join(REPO_ROOT, "apps/fieldops/src/mobile-v2-preview-screen.tsx"), "utf8");
+    expect(source).not.toMatch(/Switched to \$\{/);
+    expect(source).toContain("message: formatFieldOpsRoleSwitched(nextRole, localeCode),");
+    expect(source).toContain("message: formatFieldOpsRoleSwitched(envelope.activeRole, localeCode),");
+  });
+});
+
+describe("Work mode list and live operations notice copy (#1288)", () => {
+  test.each([
+    ["en", EN_STRINGS, "Active Role", "Selected", "Unavailable", "Live operations · Loader"],
+    ["ar", AR_STRINGS, "الدور النشط", "محدد", "غير متاح", "العمليات المباشرة · محمّل"],
+  ] as const)("in %s, the role list frame and the notice read from the FieldOps catalog", (locale, strings, title, selected, unavailable, notice) => {
+    expect(strings.shell.activeRole).toBe(title);
+    expect(strings.roleSelectScreen.selected).toBe(selected);
+    expect(strings.shell.unavailable).toBe(unavailable);
+    const label = resolveFieldOpsActiveRoleLabel({ roleKey: "loader", label: "Loader" }, locale);
+    expect(strings.shell.liveOperations.replace("{role}", () => label)).toBe(notice);
+  });
+
+  test("App.tsx shows the Work mode list and notice through the catalog, not English literals", () => {
+    const app = fs.readFileSync(path.join(REPO_ROOT, "apps/fieldops/App.tsx"), "utf8");
+    expect(app).not.toMatch(/>Work mode<|>Selected<|Live operations ·/);
+    expect(app.match(/<Text style=\{styles\.sectionTitle\}>\{strings\.shell\.activeRole\}<\/Text>/g)).toHaveLength(2);
+    expect(app.match(/\{strings\.roleSelectScreen\.selected\}/g)).toHaveLength(2);
+    expect(app).toContain('{strings.shell.liveOperations.replace("{role}", () => userRoleLabel)}');
   });
 });
 

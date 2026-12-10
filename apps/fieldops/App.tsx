@@ -5414,12 +5414,12 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       <ScrollView contentContainerStyle={styles.drawerContent}>
         {activeRoleQuery.isError ? (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Work mode</Text>
-            <Text style={styles.navItemBadge}>Unavailable</Text>
+            <Text style={styles.sectionTitle}>{strings.shell.activeRole}</Text>
+            <Text style={styles.navItemBadge}>{strings.shell.unavailable}</Text>
           </View>
         ) : activeRoleSnapshot && activeRoleSnapshot.eligibleRoles.length > 0 ? (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Work mode</Text>
+            <Text style={styles.sectionTitle}>{strings.shell.activeRole}</Text>
             {activeRoleSnapshot.eligibleRoles.map((role) => {
               const selected = effectiveActiveRole?.roleId === role.roleId;
               return (
@@ -5438,7 +5438,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   ]}
                 >
                   <Text style={styles.navItemLabel}>{resolveFieldOpsActiveRoleLabel(role, selectedLocaleMode)}</Text>
-                  {selected ? <Text style={styles.navItemBadge}>Selected</Text> : null}
+                  {selected ? <Text style={styles.navItemBadge}>{strings.roleSelectScreen.selected}</Text> : null}
                 </Pressable>
               );
             })}
@@ -5547,7 +5547,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           >
             <Text style={styles.navItemLabel}>{view.label || view.id}</Text>
             {resolvedViewId === view.id ? (
-              <Text style={styles.navItemBadge}>Selected</Text>
+              <Text style={styles.navItemBadge}>{strings.roleSelectScreen.selected}</Text>
             ) : null}
           </Pressable>
         ))}
@@ -6510,7 +6510,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
             <View style={styles.listPane}>
               {liveSourceSelection.state === "ready" ? (
                 <View style={styles.noticeCard}>
-                  <Text style={styles.noticeText}>Live operations · {userRoleLabel}</Text>
+                  <Text style={styles.noticeText}>{strings.shell.liveOperations.replace("{role}", () => userRoleLabel)}</Text>
                   {liveRegistryQuery.isError || liveOperationsQuery.isError ? (
                     <Text style={styles.error}>Live sources could not be loaded.</Text>
                   ) : liveOperationsQuery.isLoading || !liveOperationsQuery.data ? (

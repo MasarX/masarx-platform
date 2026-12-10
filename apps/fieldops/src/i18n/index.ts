@@ -82,7 +82,12 @@ export function formatFieldOpsDateTime(value: string | null | undefined, display
 
 export { EN_STRINGS, AR_STRINGS };
 export { formatFieldOpsTemplate, isolateFieldOpsValue } from "./bidi";
-export { resolveFieldOpsActiveRoleLabel, resolveFieldOpsUserTypeLabel, resolveFieldOpsWorkRoleLabel } from "./role-label";
+export {
+  formatFieldOpsRoleSwitched,
+  resolveFieldOpsActiveRoleLabel,
+  resolveFieldOpsUserTypeLabel,
+  resolveFieldOpsWorkRoleLabel,
+} from "./role-label";
 export type { FieldOpsStrings };
 
 export type FieldOpsTextDirection = {

@@ -566,7 +566,7 @@ import {
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
-import { formatFieldOpsList, formatFieldOpsTemplate, getStrings, resolveFieldOpsWorkRoleLabel, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsList, formatFieldOpsRoleSwitched, formatFieldOpsTemplate, getStrings, resolveFieldOpsWorkRoleLabel, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 
 export function formatMobileV2VehicleReadbackState(
   state: string,
@@ -4474,7 +4474,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         props.onActiveRoleChange?.(nextRole);
         setToast({
           id: `role-${Date.now()}`,
-          message: `Switched to ${nextRole}`,
+          message: formatFieldOpsRoleSwitched(nextRole, localeCode),
           kind: "info",
         });
         return;
@@ -4489,7 +4489,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           void routeRpc.refetch();
           setToast({
             id: `role-${Date.now()}`,
-            message: `Switched to ${envelope.activeRole}`,
+            message: formatFieldOpsRoleSwitched(envelope.activeRole, localeCode),
             kind: "info",
           });
         },
@@ -4506,6 +4506,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       activeRoleQuery,
       availableRoles,
       isShowcase,
+      localeCode,
       navigationRpc,
       props,
       routeRpc,

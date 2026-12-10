@@ -52,6 +52,12 @@ export function resolveFieldOpsWorkRoleLabel(role: unknown, locale: MobileLocale
   return readWorkRoleLabel(role, locale) ?? readSharedRoleMessages(locale).fallback;
 }
 
+/** The role-switch confirmation in the display language, naming the work role by its catalog label, never its key. */
+export function formatFieldOpsRoleSwitched(role: unknown, locale: MobileLocaleMode): string {
+  const strings = locale === "ar" ? AR_STRINGS : EN_STRINGS;
+  return strings.more.switchedRole.replace("{role}", () => resolveFieldOpsWorkRoleLabel(role, locale));
+}
+
 function readWorkRoleLabel(role: unknown, locale: MobileLocaleMode): string | null {
   const key = normalizeRoleKey(role);
   const roles = (locale === "ar" ? AR_STRINGS : EN_STRINGS).header.roles;
