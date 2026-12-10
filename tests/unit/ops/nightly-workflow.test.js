@@ -12,17 +12,23 @@ const performance = workflow('load-performance.yml');
 const reporter = workflow('nightly-bug.yml');
 const artifactRetention = require('../../../config/ci/actions-artifact-retention-policy.json');
 
-test('runs only on schedule or dispatch from main, with the complete hosted suite', () => {
+test('runs the complete hosted suite on main and the pinned extended job on branch dispatch', () => {
   expect(nightly.on).toEqual({
     schedule: [{ cron: '17 */6 * * *' }],
     workflow_dispatch: { inputs: { expected_sha: {
-      description: 'Bind promotion to a reviewed main commit (optional)', type: 'string',
+      description: 'Pin the commit (required for branch verification)', type: 'string',
     } } },
   });
   expect(nightly.permissions).toEqual({});
-  expect(nightly.concurrency).toEqual({ group: 'tier3-main', 'cancel-in-progress': false });
-  for (const job of Object.values(nightly.jobs)) {
-    expect(job.if).toBe("github.ref == 'refs/heads/main'");
+  const onMain = "github.ref == 'refs/heads/main'";
+  expect(nightly.concurrency).toEqual({
+    group: "${{ github.ref == 'refs/heads/main' && 'tier3-main' || format('tier3-extended-{0}', github.ref) }}",
+    'cancel-in-progress': false,
+  });
+  for (const [id, job] of Object.entries(nightly.jobs)) {
+    expect(job.if).toBe(id === 'extended-tests'
+      ? `${onMain} || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.expected_sha == github.sha)`
+      : onMain);
     expect(job.secrets).toBeUndefined();
     expect(job.permissions.contents).toBe('read');
     if (job !== nightly.jobs.codeql) {
@@ -44,7 +50,10 @@ test('runs only on schedule or dispatch from main, with the complete hosted suit
   );
   expect(reporter.on.workflow_run.workflows).toEqual([nightly.name, rehearsal.name, performance.name]);
   expect(workflow('renderer-upgrade-rehearsal.yml').on.workflow_call).toBeNull();
-  expect(nightly.jobs['extended-tests'].steps.at(-2).run).toBe('bash scripts/ci/nightly-full.sh --hosted-extended');
+  expect(nightly.jobs['extended-tests'].steps.at(-2)).toMatchObject({
+    env: { NIGHTLY_DISPATCH_SHA: '${{ inputs.expected_sha }}' },
+    run: 'bash scripts/ci/nightly-full.sh --hosted-extended',
+  });
   const mergeGate = publicCi.jobs['ci-gate'];
   expect(mergeGate.name).toBe('ci-gate');
   for (const job of Object.keys(nightly.jobs)) expect(mergeGate.needs).not.toContain(job);

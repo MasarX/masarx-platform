@@ -51,9 +51,20 @@ function validResult(result) {
 function browserTests(suites) {
   return suites.flatMap(suite => [
     ...(suite.specs || []).flatMap(spec => (spec.tests || []).map(test =>
-      ({ file: spec.file || suite.file, name: spec.title, status: test.status }))),
+      ({ file: spec.file || suite.file, name: spec.title, status: test.status, line: spec.line,
+        project: test.projectName, outcome: test.results?.at(-1)?.status }))),
     ...browserTests(suite.suites || []),
   ]);
+}
+
+function browserCaseOutcomes(file) {
+  const { suites } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const outcomes = new Set(['passed', 'failed', 'timedOut', 'skipped', 'interrupted']);
+  return browserTests(suites || []).flatMap(({ file: spec, line, project, outcome }) => {
+    if (typeof spec !== 'string' || !/^(?:[\w-]+\/)*[\w.-]+\.spec\.ts$/.test(spec) ||
+        !Number.isSafeInteger(line) || line <= 0 || typeof project !== 'string' || !/^[\w-]+$/.test(project)) return [];
+    return [sanitize(`${project} ${spec}:${line} ${outcomes.has(outcome) ? outcome : 'not-run'}`)];
+  });
 }
 
 function readSuiteReport(file, excluded = configuredExclusions()) {
@@ -168,6 +179,8 @@ if (require.main === module) {
     const diagnostic = [`[nightly] ${name} exited with code ${code}`, ...lines].join('\n');
     console.error(diagnostic);
     if (failureLog) fs.appendFileSync(failureLog, diagnostic + '\n');
+  } else if (command === 'browser-cases') {
+    for (const line of browserCaseOutcomes(journal)) console.log(line);
   } else if (command === 'finish') {
     const [sha, started, code] = args;
     const suites = fs.readFileSync(journal, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
@@ -175,7 +188,7 @@ if (require.main === module) {
       ({ name, status: 'out-of-scope', reason, covered_by })));
     writeResult('result.json', { sha, started, code, finished: new Date().toISOString(), suites });
   } else {
-    throw new Error('Expected nightly result record or finish');
+    throw new Error('Unknown nightly result command');
   }
 }
 

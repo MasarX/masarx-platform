@@ -6,7 +6,7 @@ name: Nightly full suite
   workflow_dispatch:
     inputs:
       expected_sha:
-        description: Pin a branch verification commit (required off main)
+        description: Pin the commit (required for branch verification)
         type: string
 
 permissions: {}

@@ -5,9 +5,6 @@ import { provisionGeneratedIdentity } from "./utils/generated-identity";
 import { discoverResourcePath } from "./utils/navigation";
 import { captureRuntimeErrors, expectNoRuntimeErrors } from "./utils/runtime-errors";
 import { gotoEnsuringSignedIn } from "./utils/session";
-import { recordConsoleHydration } from "./utils/console-hydration-probe";
-
-recordConsoleHydration();
 
 test("Console restores access after session cookies are cleared", async ({ page }) => {
   const user = await provisionGeneratedIdentity("ops_admin", { label: "error-recovery-session" });

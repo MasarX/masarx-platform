@@ -172,26 +172,26 @@ const localWebServers = shouldStartLocalServers
       ...(isProjectSelected("console", "a11y", "shared") && isOrdinaryLocalServerOrigin(consoleBase)
         ? [
             {
-              command: nightlyLocal ? "npm --prefix apps/console run dev -- --hostname 127.0.0.1" : shouldForceClean
+              command: nightlyLocal ? "npm run start --workspace @masarx/console -- --hostname 127.0.0.1" : shouldForceClean
                 ? "node scripts/tests/stop-port-listeners.js 3001 && node scripts/tests/clear-next-cache.js apps/console && npm run dev:console:legacy"
                 : "npm run dev:console:legacy",
               url: `${consoleResolved.origin}${consoleResolved.path}`,
               reuseExistingServer: !nightlyLocal && !shouldForceClean,
               timeout: webServerTimeoutMs,
-              env: localWebServerEnv,
+              env: nightlyLocal ? { NEXT_TELEMETRY_DISABLED: "1" } : localWebServerEnv,
             },
           ]
         : []),
       ...(isProjectSelected("portal") && isOrdinaryLocalServerOrigin(portalBase)
         ? [
             {
-              command: nightlyLocal ? "npm --prefix apps/portal run dev -- --hostname 127.0.0.1" : shouldForceClean
+              command: nightlyLocal ? "npm run start --workspace @masarx/portal -- --hostname 127.0.0.1" : shouldForceClean
                 ? "node scripts/tests/stop-port-listeners.js 3002 && node scripts/tests/clear-next-cache.js apps/portal && npm run dev:portal"
                 : "npm run dev:portal",
               url: `${portalResolved.origin}${portalResolved.path}`,
               reuseExistingServer: !nightlyLocal && !shouldForceClean,
               timeout: webServerTimeoutMs,
-              env: localWebServerEnv,
+              env: nightlyLocal ? { NEXT_TELEMETRY_DISABLED: "1" } : localWebServerEnv,
             },
           ]
         : []),

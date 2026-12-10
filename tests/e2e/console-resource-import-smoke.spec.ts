@@ -10,9 +10,6 @@ import {
   uploadCsv,
   waitForOperationReport,
 } from "./utils/resource-import";
-import { recordConsoleHydration } from "./utils/console-hydration-probe";
-
-recordConsoleHydration();
 
 const evidenceGroup = "resource-import";
 
