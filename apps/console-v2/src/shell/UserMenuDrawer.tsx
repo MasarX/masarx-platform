@@ -32,7 +32,9 @@ import { useRouter } from '@tanstack/react-router';
 import { getSupabaseClient } from '@/lib/supabase';
 import { CONSOLE_LOGIN_PATH, signOutConsole } from '@/lib/auth';
 import { pushToast } from '@/components/toastStore';
-import { fill, useT } from '@/lib/i18n';
+import { fill, useI18n } from '@/lib/i18n';
+import { ROLE_LOOKUP_CATEGORY, resolveUiRoleLabel } from '@masarx/ui/role-label';
+import * as api from '@/lib/api';
 
 // Quick-link target spec. Each entry resolves to a route path or to a callback
 // (e.g. open the keyboard-shortcuts modal). We declare them in one place so
@@ -120,7 +122,7 @@ export function UserMenuDrawer({ open, onClose, onOpenShortcuts }: UserMenuDrawe
   const identity = useIdentity();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const t = useT();
+  const { locale, t } = useI18n();
   const { user, scope } = identity;
 
   const tenantLabel = scope?.tenant?.label;
@@ -128,7 +130,7 @@ export function UserMenuDrawer({ open, onClose, onOpenShortcuts }: UserMenuDrawe
   const senderLabel = scope?.sender?.label;
 
   const initials = initialsOf(user?.name ?? '', user?.initials);
-  const role = user?.role ?? 'user';
+  const roleLabel = resolveUiRoleLabel(user?.role, { locale, lookupRows: api.getLookups(ROLE_LOOKUP_CATEGORY) });
   const scopeText = scopeLabel({
     scopeType: identity.currentScopeType(),
     tenantLabel,
@@ -235,7 +237,7 @@ export function UserMenuDrawer({ open, onClose, onOpenShortcuts }: UserMenuDrawe
               data-testid="user-menu-role"
               style={{ fontSize: 12, color: 'var(--ink-2)', marginTop: 4 }}
             >
-              <Chip label={<bdi>{role}</bdi>} kind="info" />
+              <Chip label={roleLabel} kind="info" />
               <span style={{ marginInlineStart: 8 }} data-testid="user-menu-scope">
                 {scopeText}
               </span>
