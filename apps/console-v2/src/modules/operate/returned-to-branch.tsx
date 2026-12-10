@@ -35,7 +35,7 @@ import { CAP } from '@/lib/capabilities';
 import { lookupRow } from '@/lib/api';
 import { useResolveSettings } from '@/lib/queries';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
-import { englishT, fill, useT, type Translate } from '@/lib/i18n';
+import { englishT, fill, useT, useTCount, type Translate } from '@/lib/i18n';
 
 const DAY_MS = 86_400_000;
 
@@ -118,6 +118,7 @@ interface ReturnActionReadback {
 
 export function ReturnedToBranchModule() {
   const t = useT();
+  const tCount = useTCount();
   const { scope } = useIdentity();
   const canRead = useCapability(CAP.SHIPMENTS_READ);
   const { data, isLoading, refetch } = useReturnToBranch();
@@ -370,7 +371,7 @@ export function ReturnedToBranchModule() {
                   payload: reschedulePayload(slotDate, 'returned_to_branch_bulk_reschedule'),
                   dryRun: true,
                 });
-                pushToast(fill(t('returnedToBranch.bulk.previewPassed'), { n: rs.length }), 'info');
+                pushToast(tCount('returnedToBranch.bulk.previewPassed', rs.length), 'info');
               },
             },
             {
@@ -398,7 +399,7 @@ export function ReturnedToBranchModule() {
                   result,
                 );
               }
-              pushToast(fill(t('returnedToBranch.bulk.queued'), { n: rs.length }), 'good');
+              pushToast(tCount('returnedToBranch.bulk.queued', rs.length), 'good');
             },
           },
           ]}
@@ -415,6 +416,7 @@ export function ReturnedToBranchModule() {
 
 function ReturnActionReadbackPanel({ readback }: { readback: ReturnActionReadback }) {
   const t = useT();
+  const tCount = useTCount();
   return (
     <section
       className="panel"
@@ -433,8 +435,8 @@ function ReturnActionReadbackPanel({ readback }: { readback: ReturnActionReadbac
         <Kv
           k={t('returnedToBranch.readback.queueStatus')}
           v={readback.rowPresent
-            ? fill(t('returnedToBranch.readback.queueUpdated'), { n: readback.queueCount, at: readback.rowUpdatedAt })
-            : fill(t('returnedToBranch.readback.queueAwaiting'), { n: readback.queueCount })}
+            ? fill(tCount('returnedToBranch.readback.queueUpdated', readback.queueCount), { at: readback.rowUpdatedAt })
+            : tCount('returnedToBranch.readback.queueAwaiting', readback.queueCount)}
         />
       </div>
     </section>

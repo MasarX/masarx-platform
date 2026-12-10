@@ -240,6 +240,7 @@ function taskActionNextStatus(kind: 'approve' | 'reject'): string {
 
 export function AmendCancelModule() {
   const t = useT();
+  const tCount = useTCount();
   const { scope } = useIdentity();
   const go = useConsoleNavigator();
   const canRead = useCapability(CAP.SHIPMENTS_READ);
@@ -658,7 +659,7 @@ export function AmendCancelModule() {
                   }
                   await Promise.all(args.map((arg) => amend.mutateAsync(arg!)));
                 }
-                pushToast(fill(t('amendCancel.toast.previewed'), { n: rs.length }), 'info');
+                pushToast(tCount('amendCancel.toast.previewed', rs.length), 'info');
               },
             },
             {
@@ -682,7 +683,7 @@ export function AmendCancelModule() {
                   }
                   await Promise.all(args.map((arg) => amend.mutateAsync(arg!)));
                 }
-                pushToast(fill(t('amendCancel.toast.startedRuns'), { n: rs.length }), 'good');
+                pushToast(tCount('amendCancel.toast.startedRuns', rs.length), 'good');
                 await Promise.all(
                   rs.map((r) => transition.mutateAsync({ taskId: r.id, transition: { next_status: taskActionNextStatus('approve') } })),
                 );
