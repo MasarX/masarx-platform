@@ -160,7 +160,7 @@ describe("durable FieldOps web stores", () => {
     expect(app).toContain("? createWebKeyValueStore(webStoreScope)");
     expect(app).toContain(': createSqliteOutboxStore({ databaseName: "fieldops.db", tableName: "outbox" })');
     expect(app).toContain(': createSqliteKeyValueStore({ databaseName: "fieldops.db", tableName: "kv_store" })');
-    expect(app).toContain("await outboxStore.clear();");
+    expect(app).toContain('await outboxStore.clear({ status: ["queued", "failed", "in_flight", "succeeded"] });');
     expect(app).toContain("clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear())");
     expect(app).toContain("outboxInitQuery.isError || cacheInitQuery.isError");
     expect(app).toContain('if (Platform.OS === "web") return "Unavailable in the web app";');
@@ -171,7 +171,9 @@ describe("durable FieldOps web stores", () => {
     expect(app).toContain("await webStoreScope.assertCurrent()");
     expect(app).toContain('Platform.OS === "web" ? auth.revision : null');
     const diagnosticClear = app.slice(app.indexOf("onClearLocal={async () =>"), app.indexOf("onRetryDeviceRegistration="));
-    expect(diagnosticClear.indexOf("await outboxStore.clear()")).toBeLessThan(diagnosticClear.indexOf("client.auth.signOut"));
+    const clear = diagnosticClear.indexOf("clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear())");
+    expect(clear).toBeGreaterThanOrEqual(0);
+    expect(diagnosticClear.indexOf("client.auth.signOut")).toBeGreaterThan(clear);
   });
 
   test("isolates two users and organizations while preserving the prior user's queue", async () => {
