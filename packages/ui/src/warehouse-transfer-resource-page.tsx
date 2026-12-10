@@ -2,7 +2,7 @@ import "server-only";
 
 import { createUiServerClient } from "@masarx/api/server";
 import { Button } from "./button";
-import { hasCapability, resolveCapabilitySet } from "./capabilities";
+import { hasCapability, requireCapabilityRead, resolveCapabilitySet, settleCapabilityRead } from "./capabilities";
 import { createUiTranslator } from "./i18n";
 import { ResourcePage } from "./resource-page";
 import { findRegistryResource } from "./ui-registry-utils";
@@ -22,7 +22,8 @@ export async function WarehouseTransferResourcePage({
 }: WarehouseTransferResourcePageProps) {
   const ui = createUiServerClient();
   const [meResult, registryResult] = await Promise.allSettled([ui.me(), ui.readRegistry()]);
-  const me = meResult.status === "fulfilled" ? meResult.value : null;
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  const { me } = requireCapabilityRead(settleCapabilityRead(meResult));
   const registry = registryResult.status === "fulfilled" ? registryResult.value : null;
   const transfersResource = findRegistryResource(registry, "warehouse_transfers");
   const capabilitySet = resolveCapabilitySet(me?.capabilities ?? []);

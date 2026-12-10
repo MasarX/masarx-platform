@@ -31,10 +31,10 @@ describe('BindingsModule in Arabic', () => {
 
   it('keeps the English copy and reads Arabic from the catalog', () => {
     expect(englishT('workflowBindings.bindingsModule.newBinding')).toBe('New binding');
-    expect(englishT('workflowBindings.conditionBuilder.blockerOther')).toBe('{count} blockers');
+    expect(englishT('workflowBindings.conditionBuilder.blocker.few')).toBe('{count} blockers');
     expect(englishT('workflowBindings.tabs.dispatches.label')).toBe('Dispatches');
     expect(lookup(ar, 'workflowBindings.bindingsModule.newBinding')).toBe('ربط جديد');
-    expect(lookup(ar, 'workflowBindings.conditionBuilder.blockerOther')).toBe('{count} عوائق');
+    expect(lookup(ar, 'workflowBindings.conditionBuilder.blocker.few')).toBe('{count} عوائق');
     expect(lookup(ar, 'workflowBindings.tabs.dispatches.label')).toBe('عمليات الإرسال');
   });
 });

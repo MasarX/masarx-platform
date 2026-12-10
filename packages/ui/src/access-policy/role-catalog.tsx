@@ -9,6 +9,7 @@ import type {
   PolicyCapability,
   PolicyRole,
 } from "./types";
+import { scrollRegionProps } from "../scroll-region";
 
 type RoleCatalogProps = {
   t: AccessPolicyTranslator;
@@ -237,7 +238,7 @@ export function RoleCatalog({
                   placeholder={t("roles.capabilities.searchPlaceholder")}
                   className="w-full"
                 />
-                <div className="max-h-64 space-y-2 overflow-auto rounded-lg border border-ui-border bg-ui-surface/60 p-3">
+                <div {...scrollRegionProps(t("roles.capabilities.title"), "max-h-64 space-y-2 overflow-auto rounded-lg border border-ui-border bg-ui-surface/60 p-3")}>
                   {normalizedCapabilities.length === 0 ? (
                     <div className="text-sm text-ui-muted">
                       {t("roles.capabilities.empty")}

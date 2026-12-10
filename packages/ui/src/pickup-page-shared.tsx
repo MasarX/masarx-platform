@@ -242,15 +242,21 @@ function displayValue(value: unknown): string | null {
   return null;
 }
 
-export function renderFieldPairs(entries: Array<[string, unknown]>) {
+/** A formatted date or time that reads in one piece in RTL (DESIGN.md section 9); the fallback when absent. */
+export function renderDateText(value: string | null, fallback: string | null = null) {
+  return value ? <bdi>{value}</bdi> : fallback;
+}
+
+/** Label and value pairs; a third `true` marks a date or time, shown inside a plain bdi. */
+export function renderFieldPairs(entries: Array<[string, unknown, boolean?]>) {
   const visible = entries
-    .map(([label, value]) => [label, displayValue(value)] as const)
+    .map(([label, value, isDate]) => [label, displayValue(value), isDate === true] as const)
     .filter(([, value]) => Boolean(value));
   if (visible.length === 0) return null;
 
   return (
     <dl className="grid gap-2 text-sm sm:grid-cols-2">
-      {visible.map(([label, value]) => (
+      {visible.map(([label, value, isDate]) => (
         <div
           key={label}
           className="rounded-xl border border-ui-border bg-ui-surface/50 p-3"
@@ -258,7 +264,7 @@ export function renderFieldPairs(entries: Array<[string, unknown]>) {
           <dt className="text-xs uppercase tracking-wide text-ui-muted">
             {label}
           </dt>
-          <dd className="mt-1 text-ui-ink">{value}</dd>
+          <dd className="mt-1 text-ui-ink">{isDate ? renderDateText(value) : value}</dd>
         </div>
       ))}
     </dl>

@@ -66,6 +66,7 @@ import { getLookups } from '@/lib/api';
 import type { ChipKind } from '@/components/Chip';
 import { openShipmentContextDrawer, type Shipment } from '@/modules/operate/shipments';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 
 // ─── Strict canonical lookup resolvers (NO fallback constants) ────────────
 //
@@ -403,16 +404,10 @@ function formatScopeLabel(value: string | null | undefined, t: Translate): strin
   return fill(t('supportCases.formatScopeLabel.scopePolicy'), { scope: humanizeKey(value) });
 }
 
-function formatPayloadValue(key: string, value: unknown, t: Translate): string {
+function formatPayloadValue(key: string, value: unknown, t: Translate, tCount: TranslateCount): string {
   if (value == null || value === '') return t('supportCases.formatPayloadValue.notSet');
   void key;
-  if (Array.isArray(value)) {
-    return fill(t(value.length === 1 ? 'supportCases.formatPayloadValue.oneItem' : 'supportCases.formatPayloadValue.items'), { count: String(value.length) });
-  }
-  if (typeof value === 'object') {
-    const count = Object.keys(value as Record<string, unknown>).length;
-    return fill(t(count === 1 ? 'supportCases.formatPayloadValue.oneDetail' : 'supportCases.formatPayloadValue.details'), { count: String(count) });
-  }
+  if (typeof value === 'object') return formatPayloadCount(value, tCount);
   return String(value);
 }
 
@@ -798,7 +793,7 @@ function queueFilters(t: Translate): ReadonlyArray<{ id: QueueFilter; label: str
 // ─── Module ────────────────────────────────────────────────────────────────
 
 export function SupportCasesModule() {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const { scope, user } = useIdentity();
   const drawer = useDrawer();
   const modal = useModal();
@@ -1370,7 +1365,7 @@ export function SupportCasesModule() {
       {
         onSuccess: () => {
           const assignee = supportUsers.find((u) => u.id === assigneeUserId)?.name ?? t('supportCases.supportCasesModule.selectedOperator');
-          pushToast(fill(t('supportCases.supportCasesModule.assignedLengthSupportCases'), { length: String(selected.length), assignee: String(assignee) }), 'good');
+          pushToast(fill(tCount('supportCases.supportCasesModule.assignedLengthSupportCases', selected.length), { assignee: String(assignee) }), 'good');
         },
         onError: (err: Error) => pushToast(err.message, 'danger'),
       },
@@ -1385,7 +1380,7 @@ export function SupportCasesModule() {
         resolution: statusReason,
       },
       {
-        onSuccess: () => pushToast(fill(t('supportCases.supportCasesModule.resolvedLengthSupportCases'), { length: String(selected.length), statusReason: String(statusReason) }), 'good'),
+        onSuccess: () => pushToast(fill(tCount('supportCases.supportCasesModule.resolvedLengthSupportCases', selected.length), { statusReason: String(statusReason) }), 'good'),
         onError: (err: Error) => pushToast(err.message, 'danger'),
       },
     );
@@ -1414,7 +1409,7 @@ export function SupportCasesModule() {
         correlationId: mutationResponseValue(res, 'correlation_id'),
         settingsResolutionId: mutationResponseValue(res, 'settings_resolution_id'),
       });
-      pushToast(fill(t('supportCases.supportCasesModule.supportReplySentLength'), { length: String(body.length) }), 'good');
+      pushToast(tCount('supportCases.supportCasesModule.supportReplySentLength', body.length), 'good');
     } catch (err) {
       const message = err instanceof Error ? err.message : t('supportCases.supportCasesModule.unableToSendSupport');
       pushToast(message, 'danger');
@@ -1557,7 +1552,7 @@ export function SupportCasesModule() {
       label={fill(t('supportCases.supportCasesModule.slaBreachedBreachedcount'), { breachedCount: String(breachedCount) })}
       kind={breachedCount > 0 ? 'danger' : 'good'}
       size="xs"
-      title={fill(t('supportCases.supportCasesModule.breachedcountActiveCasesPast'), { breachedCount: String(breachedCount) })}
+      title={tCount('supportCases.supportCasesModule.breachedcountActiveCasesPast', breachedCount)}
     />,
   ];
 
@@ -1882,7 +1877,7 @@ function QueuePane({
   users,
   now,
 }: QueuePaneProps) {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   return (
     <aside
       className="card support-queue"
@@ -1910,7 +1905,7 @@ function QueuePane({
           <span className="eyebrow">{t('supportCases.queuePane.queue')}</span>
           <span style={{ flex: 1 }} />
           <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-3)' }}>
-            {fill(t(rows.length === 1 ? 'supportCases.queuePane.caseCountOne' : 'supportCases.queuePane.caseCount'), { count: String(rows.length) })}
+            {tCount('supportCases.queuePane.caseCount', rows.length)}
           </span>
         </div>
         <div
@@ -1975,7 +1970,7 @@ interface QueueRowProps {
 }
 
 function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
-  const { t, fmtRelative } = useI18n();
+  const { t, tCount, fmtRelative } = useI18n();
   // W26 — prefer the canonical projection's assignee_label over re-resolving
   // through the supportUsers seam; fall back to the local seed roster for
   // initials avatar generation when the projection still hasn't loaded.
@@ -2059,7 +2054,7 @@ function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
           {clientDisplay(row, t)}
         </span>
         <span>·</span>
-        <span>{fill(t('supportCases.queueRow.messageCountMsg'), { message_count: String(row.message_count) })}</span>
+        <span>{tCount('supportCases.queueRow.messageCountMsg', row.message_count)}</span>
         <span style={{ flex: 1 }} />
         {assigneeLabel ? (
           <span
@@ -2103,7 +2098,7 @@ function PublicTrackingReviewPanel({
   onReasonChange,
   onReview,
 }: PublicTrackingReviewPanelProps) {
-  const { t, fmtList } = useI18n();
+  const { t, fmtList, tCount } = useI18n();
   const rows: KvRow[] = [
     { key: 'tracking', label: t('supportCases.publicTrackingReviewPanel.tracking'), value: review.trackingNumber, mono: true },
     { key: 'type', label: t('supportCases.publicTrackingReviewPanel.request'), value: review.requestType ? humanizeKey(review.requestType) : null },
@@ -2154,7 +2149,7 @@ function PublicTrackingReviewPanel({
             <div key={row.label}>
               <div className="eyebrow">{row.label}</div>
               <div className="mono" style={{ whiteSpace: 'pre-wrap' }}>
-                {formatPayloadValue(row.label, row.value, t)}
+                {formatPayloadValue(row.label, row.value, t, tCount)}
               </div>
             </div>
           ))}
@@ -2908,7 +2903,7 @@ function DetailDrawerBody({
   events,
   now,
 }: DetailDrawerBodyProps) {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const reviewInfo = publicTrackingReviewInfo(caseRow);
   // W26 — prefer the projection's author_label for the attachment "from"
   // breadcrumb so the drawer renders the canonical user name resolution
@@ -2976,7 +2971,7 @@ function DetailDrawerBody({
                         <div key={key}>
                           <span style={{ color: 'var(--ink-3)' }}>{humanizeKey(key)}: </span>
                           <span>
-                            {formatPayloadValue(key, value, t)}
+                            {formatPayloadValue(key, value, t, tCount)}
                           </span>
                         </div>
                       ))}

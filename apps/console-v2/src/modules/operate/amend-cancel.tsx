@@ -36,7 +36,8 @@ import * as api from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
-import { englishT, fill, useT, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useT, useTCount, type Translate } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 
 interface AmendRequestMetadata {
   requested_op?: 'amend_address' | 'amend_cod' | 'cancel' | 'reschedule' | string;
@@ -171,28 +172,22 @@ function stablePayloadKey(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function summarizeReviewValue(value: unknown, t: Translate = englishT): string {
+function summarizeReviewValue(value: unknown, t: Translate = englishT, tCount: TranslateCount = englishTCount): string {
   if (value == null || value === '') return t('amendCancel.values.notSet');
   if (typeof value === 'boolean') return value ? t('common.yes') : t('common.no');
   if (typeof value === 'number') return String(value);
   if (typeof value === 'string') return value.replace(/[_-]+/g, ' ');
-  if (Array.isArray(value)) {
-    return fill(t(value.length === 1 ? 'amendCancel.values.itemOne' : 'amendCancel.values.itemOther'), { n: value.length });
-  }
-  if (typeof value === 'object') {
-    const count = Object.keys(value as Record<string, unknown>).length;
-    return fill(t(count === 1 ? 'amendCancel.values.detailOne' : 'amendCancel.values.detailOther'), { n: count });
-  }
+  if (typeof value === 'object') return formatPayloadCount(value, tCount);
   return String(value);
 }
 
-function summarizeReviewEntries(value: unknown, t: Translate = englishT): Array<{ key: string; value: string }> {
+function summarizeReviewEntries(value: unknown, t: Translate = englishT, tCount: TranslateCount = englishTCount): Array<{ key: string; value: string }> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
   return Object.entries(value as Record<string, unknown>)
     .slice(0, 8)
     .map(([key, raw]) => ({
       key,
-      value: summarizeReviewValue(raw, t),
+      value: summarizeReviewValue(raw, t, tCount),
     }));
 }
 
@@ -245,6 +240,7 @@ function taskActionNextStatus(kind: 'approve' | 'reject'): string {
 
 export function AmendCancelModule() {
   const t = useT();
+  const tCount = useTCount();
   const { scope } = useIdentity();
   const go = useConsoleNavigator();
   const canRead = useCapability(CAP.SHIPMENTS_READ);
@@ -324,6 +320,7 @@ export function AmendCancelModule() {
   // resolved policy values from the response. No hardcoded values.
   function AmendDrawerBody({ task }: { task: AmendTaskRow }) {
     const t = useT();
+    const tCount = useTCount();
     const op = readRequestedOp(task);
     const requestedBy = readRequestedBy(task);
     const [preview, setPreview] = useState<{
@@ -398,7 +395,7 @@ export function AmendCancelModule() {
           </div>
         ) : preview?.diff != null ? (
           <div className="card" style={{ marginTop: '8px' }}>
-            {summarizeReviewEntries(preview.diff, t).map((entry) => (
+            {summarizeReviewEntries(preview.diff, t, tCount).map((entry) => (
               <Kv key={entry.key} k={<bdi>{entry.key.replace(/[_-]+/g, ' ')}</bdi>} v={<bdi>{entry.value}</bdi>} />
             ))}
           </div>
@@ -662,7 +659,7 @@ export function AmendCancelModule() {
                   }
                   await Promise.all(args.map((arg) => amend.mutateAsync(arg!)));
                 }
-                pushToast(fill(t('amendCancel.toast.previewed'), { n: rs.length }), 'info');
+                pushToast(tCount('amendCancel.toast.previewed', rs.length), 'info');
               },
             },
             {
@@ -686,7 +683,7 @@ export function AmendCancelModule() {
                   }
                   await Promise.all(args.map((arg) => amend.mutateAsync(arg!)));
                 }
-                pushToast(fill(t('amendCancel.toast.startedRuns'), { n: rs.length }), 'good');
+                pushToast(tCount('amendCancel.toast.startedRuns', rs.length), 'good');
                 await Promise.all(
                   rs.map((r) => transition.mutateAsync({ taskId: r.id, transition: { next_status: taskActionNextStatus('approve') } })),
                 );

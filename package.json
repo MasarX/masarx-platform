@@ -238,6 +238,7 @@
     "axios": "1.20.0",
     "exceljs": {
       ".": "$exceljs",
+      "unzipper": "0.12.5",
       "uuid": "11.1.1"
     },
     "fast-uri": "3.1.9",

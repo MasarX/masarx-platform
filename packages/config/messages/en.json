@@ -257,7 +257,6 @@
         "refresh": "Refresh this readiness snapshot"
       },
       "errors": {
-        "loadScope": "Unable to load current scope.",
         "loadReadiness": "Unable to load onboarding readiness.",
         "noScope": "No scope could be resolved for the current user."
       },
@@ -276,7 +275,7 @@
       "summary": {
         "title": "Status",
         "description": "A green status means the required defaults for this scope are present and healthy. Pending credentials means the baseline was installed automatically but still needs an operator-managed credential handoff.",
-        "readRequired": "This surface requires at least one of `settings.read`, `workflow_runs.read`, or `integration_plugins.read`.",
+        "readRequired": "You need permission to view settings, workflow runs, or integration plugins to see this page.",
         "noSnapshot": "No readiness snapshot is available for this scope yet.",
         "healthy": "All required onboarding defaults for this scope are currently ready.",
         "notHealthy": "The scope still has blocking drift or pending operator work.",
@@ -301,7 +300,7 @@
       "plugins": {
         "title": "Plugin baseline",
         "descriptionClientSafe": "Portal shows only the client-safe baseline summary. Detailed plugin inventory remains operator-facing.",
-        "descriptionFull": "Baseline plugins are installed automatically during onboarding. `auto_activate` items must be live before day-1 operations; pending-credential items stay visible until an operator finishes the credential handoff.",
+        "descriptionFull": "Baseline plugins are installed automatically during onboarding. Plugins set to activate automatically must be live before day-1 operations; pending-credential items stay visible until an operator finishes the credential handoff.",
         "empty": "No baseline plugins are configured for this scope.",
         "clientSafeCounts": "Healthy plugins: {healthy}. Pending credential handoffs: {pending}.",
         "columns": {
@@ -545,7 +544,7 @@
         "recommendedAction": "Recommended action: {action}",
         "details": "Details: {details}",
         "contextHints": {
-          "profile": "Ensure the signed-in user has a public.users profile row and an access scope.",
+          "profile": "Ensure the signed-in user has a user profile and an access scope.",
           "registry": "Confirm UI registry/navigation settings are available and readable.",
           "network": "Confirm the Supabase URL/anon key are set for this workspace and the project is reachable."
         }
@@ -585,7 +584,6 @@
       "pinAria": "Pin to favorites",
       "unpinAria": "Remove from favorites",
       "commandPaletteLabel": "Search",
-      "commandPaletteAria": "Open search",
       "fallbackResourcesLabel": "Registry resources",
       "disabled": {
         "noRoute": "This page is currently unavailable.",
@@ -663,6 +661,7 @@
       "description": "Search navigation and workflow commands.",
       "searchPlaceholder": "Search pages, workflows, commands, and backend references",
       "searchAria": "Search command palette",
+      "resultsLabel": "Command palette results",
       "shortcutHint": "Shortcut: {shortcut}",
       "loading": "Loading command registry...",
       "emptyTitle": "No matches",
@@ -690,14 +689,18 @@
       "readLoading": "Loading read registry...",
       "backendReference": "Backend reference: {value}"
     },
+    "scrollRegion": {
+      "rowName": "{label}, {row}",
+      "rowPosition": "{position, number} of {total, number}"
+    },
     "appShell": {
       "breadcrumb": "Breadcrumb",
       "skipToContent": "Skip to content",
       "sidebarHint": "Navigation loads from capability policy and registry.",
       "layoutFullLabel": "Full width",
       "layoutContainedLabel": "Contained width",
-      "layoutFullAria": "Switch to full width",
-      "layoutContainedAria": "Switch to contained width",
+      "layoutFullAria": "Full width, switch layout",
+      "layoutContainedAria": "Contained width, switch layout",
       "pinLabel": "Pin",
       "userMenu": {
         "title": "User menu",
@@ -766,7 +769,7 @@
       "placeholder": "Start typing an address...",
       "searching": "Searching addresses...",
       "empty": "No addresses found",
-      "minChars": "Type at least {min} characters",
+      "minChars": "Type at least {min, plural, one {# character} other {# characters}}",
       "manualEntry": "Manual entry — address autocomplete not configured"
     },
     "timePicker": {
@@ -983,7 +986,7 @@
           "bundling": "Combining files into one download.",
           "downloading": "Your file is opening now.",
           "failed": "Please try again.",
-          "readyProgress": "{ready} of {expected} {expected, plural, one {label is ready} other {labels are ready}}.",
+          "readyProgress": "{ready} of {expected, plural, one {# label is ready} other {# labels are ready}}.",
           "queued": "Queued and waiting for workflow output.",
           "checking": "Checking workflow output status.",
           "generating": "Generating labels.",
@@ -1041,7 +1044,7 @@
         "singleTitle": "Label download",
         "singleDescription": "Opening label file.",
         "successTitle": "Downloads ready",
-        "successDescription": "Opened {count} {count, plural, one {label file} other {label files}}.",
+        "successDescription": "Opened {count, plural, one {# label file} other {# label files}}.",
         "partialTitle": "Some labels failed",
         "partialDescription": "Opened {count, plural, one {# file} other {# files}}. {failed} failed.",
         "errorTitle": "Download failed"
@@ -1212,6 +1215,32 @@
         "box_status": {
           "scanned": "Scanned",
           "missing": "Missing"
+        },
+        "user_type": {
+          "super_admin": "Super Admin",
+          "ops_admin": "Ops Admin",
+          "account_manager": "Account Manager",
+          "client_admin": "Client Admin",
+          "sender_user": "Sender User",
+          "driver": "Driver",
+          "dispatcher": "Dispatcher",
+          "finance_viewer": "Finance Viewer",
+          "fleet_manager": "Fleet Manager",
+          "billing_viewer": "Billing Viewer",
+          "tenant_integrations_approver": "Tenant Integrations Approver",
+          "fieldops_money_driver": "FieldOps Money Driver"
+        },
+        "role_template": {
+          "ops_admin": "Ops Admin",
+          "finance": "Finance",
+          "agreements_admin": "Agreements Admin",
+          "fleet_manager": "Fleet Manager",
+          "warehouse_operator": "Warehouse Operator",
+          "driver": "Driver",
+          "tenant_integrations_approver": "Tenant Integrations Approver",
+          "fieldops_money_driver": "FieldOps Money Driver",
+          "super_admin": "Super Admin",
+          "supervisor": "Supervisor"
         }
       },
       "media": {
@@ -1243,7 +1272,7 @@
     "commandCatalog": {
       "unknown": "unknown",
       "title": "{appLabel} commands",
-      "description": "Workflow command catalog driven by ui_command_registry.",
+      "description": "Workflow commands available in your workspace.",
       "sections": {
         "registryTitle": "Command registry",
         "registryDescription": "Browse and filter workflow commands available in this scope."
@@ -1300,6 +1329,9 @@
       "readStatusLabel": "Command catalog read registry status",
       "noTargetDescription": "This command is registered but has no {appLabel} request route, so it cannot be opened from this app."
     },
+    "signedInRole": {
+      "fallback": "Team member"
+    },
     "dashboard": {
       "reporting": {
         "title": "Shipment reporting",
@@ -1344,7 +1376,15 @@
       "capabilitiesTitle": "Capabilities",
       "capabilitiesActive": "{count} active",
       "capabilitiesResources": "{count, plural, one {# resource} other {# resources}}",
-      "settingsResolutionLabel": "Settings resolution:",
+      "settingsDefault": "Settings: default",
+      "settingsWorkspace": "Settings: set for your workspace",
+      "details": {
+        "title": "Account and workspace details",
+        "userIdLabel": "user ID",
+        "orgIdLabel": "organization ID",
+        "scopeIdLabel": "scope ID",
+        "settingsIdLabel": "settings ID"
+      },
       "contextHealthTitle": "Context health",
       "health": {
         "ok": "Healthy",
@@ -1374,7 +1414,7 @@
         },
         "commands": {
           "label": "Commands",
-          "detail": "{count} {count, plural, one {workflow command} other {workflow commands}} registered.",
+          "detail": "{count, plural, one {# workflow command} other {# workflow commands}} registered.",
           "missing": "Command registry returned no commands."
         },
         "resources": {
@@ -1389,6 +1429,8 @@
         }
       },
       "commandCenter": {
+        "viewOnly": "Your role can view records here but cannot start actions.",
+        "viewOnlyOpen": "Open {page}",
         "myDay": {
           "title": "My Day",
           "assigned": "{count} assigned to you",
@@ -1507,7 +1549,7 @@
         "sender": "Sender"
       },
       "title": "Route operations workspace",
-      "description": "Route-first operations shell driven by ui_navigation and ui_read_registry.",
+      "description": "Route operations for your scope, grouped into lanes you can open and act on.",
       "errors": {
         "loadContext": "Unable to load route operations context.",
         "loadRegistry": "Unable to load UI registry for route operations.",
@@ -1552,7 +1594,7 @@
         "planningLane": "Open planning lane",
         "riskLane": "Open late-risk lane",
         "runDispatchWorkflows": "Run dispatch workflows",
-        "workflowCount": "{count} {count, plural, one {workflow command} other {workflow commands}}",
+        "workflowCount": "{count, plural, one {# workflow command} other {# workflow commands}}",
         "commandCatalog": "Open command catalog",
         "commandHint": "Run route-monitor workflows from registered commands.",
         "signals": {
@@ -1624,11 +1666,11 @@
         "records": "{count, plural, one {# record} other {# records}}",
         "recordsUnknown": "Metrics unavailable",
         "sectionLabel": "Section: {section}",
-        "laneCommands": "{count} {count, plural, one {workflow command} other {workflow commands}}",
+        "laneCommands": "{count, plural, one {# workflow command} other {# workflow commands}}",
         "openLane": "Open lane",
         "openLaneCommands": "Open workflows ({count})",
         "emptyTitle": "No operations lanes configured.",
-        "emptyAction": "Add ui_navigation rows with resource bindings for this scope, then refresh.",
+        "emptyAction": "Ask an administrator to set up operations lanes for this scope, then refresh.",
         "selectorFallbackTitle": "No exception-tagged lanes found.",
         "selectorFallbackAction": "Showing all operations lanes as fallback for this scope."
       },
@@ -1699,7 +1741,7 @@
         "runManualReview": "Run manual-review workflows",
         "runUnowned": "Run unowned workflows",
         "runAutomationReady": "Run automation-ready workflows",
-        "workflowCount": "{count} {count, plural, one {workflow command} other {workflow commands}}",
+        "workflowCount": "{count, plural, one {# workflow command} other {# workflow commands}}",
         "matrix": {
           "columns": {
             "lane": "Lane",
@@ -1729,11 +1771,11 @@
         "records": "{count, plural, one {# record} other {# records}}",
         "recordsUnknown": "Metrics unavailable",
         "sectionLabel": "Section: {section}",
-        "laneCommands": "{count} {count, plural, one {workflow command} other {workflow commands}}",
+        "laneCommands": "{count, plural, one {# workflow command} other {# workflow commands}}",
         "openLane": "Open lane",
         "openLaneCommands": "Open workflows ({count})",
         "emptyTitle": "No exception lanes configured.",
-        "emptyAction": "Add exception-oriented ui_navigation rows with resource bindings for this scope, then refresh.",
+        "emptyAction": "Ask an administrator to set up exception lanes for this scope, then refresh.",
         "selectorFallbackTitle": "No exception-tagged lanes found.",
         "selectorFallbackAction": "Showing all operations lanes as fallback for this scope."
       },
@@ -1750,7 +1792,7 @@
     "resource": {},
     "resourcePage": {
       "titleDefault": "Resource",
-      "description": "Dynamic resource view driven by ui_read_registry.",
+      "description": "Browse and manage the records on this page.",
       "unavailable": {
         "title": "Resource view unavailable.",
         "action": "Refresh the page or try again later."
@@ -1882,8 +1924,8 @@
       "errors": {
         "metricsTitle": "Analytics unavailable.",
         "commandTitle": "Command registry unavailable.",
-        "resourceNotRegistered": "Resource \"{resourceKey}\" is not registered in ui_read_registry.",
-        "resourceNotRegisteredSuggested": "Resource \"{resourceKey}\" is not registered in ui_read_registry. Did you mean: {suggestions}?",
+        "resourceNotRegistered": "This page isn't set up for your workspace.",
+        "resourceNotRegisteredSuggested": "This page isn't set up for your workspace. Try one of the suggested pages.",
         "suggestedResources": "Suggested resources:",
         "openSuggestedResource": "Open {resourceKey}",
         "loadRegistry": "Unable to load this page.",
@@ -1945,9 +1987,9 @@
           "description": "Start a workflow run with a custom payload for validation and review.",
           "templateNotActive": "This template is not active. Enable preview mode to run drafts safely.",
           "payloadLabel": "Payload (JSON)",
-          "payloadPlaceholder": "Example: \"shipment_id\": \"...\"",
+          "payloadPlaceholder": "Enter the test data as a JSON object",
           "allowInactiveLabel": "Enable preview mode (allow non-active templates)",
-          "allowInactiveHint": "Requires workflow_runs.write capability. Preview runs are marked as UI-initiated.",
+          "allowInactiveHint": "Requires permission to start workflow runs. Preview runs are marked as started from this screen.",
           "cancel": "Cancel",
           "run": "Start run",
           "running": "Starting..."
@@ -1959,7 +2001,7 @@
         "sectionTitle": "Template draft",
         "fields": {
           "name": "Name",
-          "namePlaceholder": "example_workflow_v1",
+          "namePlaceholder": "For example, Same-day delivery",
           "description": "Description (optional)",
           "descriptionPlaceholder": "Short purpose and notes",
           "clone": "Clone steps from (optional)",
@@ -2000,7 +2042,7 @@
         "filters": {
           "title": "Filters",
           "sourceLabel": "Steps checksum",
-          "sourcePlaceholder": "steps_checksum",
+          "sourcePlaceholder": "Paste a steps checksum",
           "eventLabel": "Workflow name",
           "eventPlaceholder": "name",
           "apply": "Apply",
@@ -2147,9 +2189,9 @@
           "weekdaysMore": "{list} +{count}",
           "shipmentGuide": {
             "title": "Recurring shipments",
-            "reserveDescription": "This workflow template already reserves a shipment id and tracking number before create_shipment runs.",
-            "directCreateDescription": "This workflow template calls create_shipment directly, so the context patch must include a tracking number.",
-            "scopeHint": "Client- and sender-scoped schedules auto-fill organization and shipment scope context. Tenant-scoped schedules must provide client_id in the context patch.",
+            "reserveDescription": "This workflow template reserves a shipment ID and tracking number before it creates the shipment.",
+            "directCreateDescription": "This workflow template creates the shipment directly, so the context patch must include a tracking number.",
+            "scopeHint": "Client- and sender-scoped schedules fill in organization and shipment scope automatically. Tenant-scoped schedules must include the client ID in the context patch.",
             "exampleLabel": "Context patch example"
           },
           "intervalHours": "Every {count, plural, one {# hour} other {# hours}} · {timezone}",
@@ -2496,7 +2538,7 @@
               "transition": "Transition condition",
               "transitionPlaceholder": "Enter transition condition",
               "handler": "Handler key (optional)",
-              "handlerPlaceholder": "handler_key",
+              "handlerPlaceholder": "Enter a handler key",
               "enabled": "Enabled",
               "enabledHint": "Disabled steps are skipped during runs.",
               "manual": "Manual action required",
@@ -2531,11 +2573,11 @@
                 "condition": "Condition (JSONLogic)",
                 "conditionPlaceholder": "Paste JSONLogic rule (optional)",
                 "nextOperation": "Next operation (optional)",
-                "nextOperationPlaceholder": "operation_name",
+                "nextOperationPlaceholder": "Enter the next operation",
                 "nextPriority": "Next priority (optional)",
                 "nextPriorityPlaceholder": "priority",
                 "nextDelay": "Next delay (seconds)",
-                "nextDelayPlaceholder": "delay_seconds"
+                "nextDelayPlaceholder": "Delay in seconds"
               },
               "hints": {
                 "nextOperationTargets": "Targets step {index}: {label}.",
@@ -2570,7 +2612,7 @@
             },
             "metadata": {
               "title": "Step metadata",
-              "description": "Advanced configuration validated against schema_registry.",
+              "description": "Advanced configuration, checked against its schema before saving.",
               "modeLabel": "Mode",
               "modes": {
                 "form": "Form",
@@ -2768,9 +2810,6 @@
         "placeholder": "Search rows",
         "aria": "Search rows",
         "clearAria": "Clear quick search",
-        "debounceLabel": "Search debounce",
-        "debounceInstant": "Instant",
-        "debounceOption": "{ms} ms",
         "filtered": "Filtered {filtered} of {total}",
         "filteredPage": "(page)",
         "rows": "Rows {count}"
@@ -3222,6 +3261,24 @@
         "lost": "Lost"
       }
     },
+    "shipmentSummary": {
+      "ariaLabel": "Shipment {reference}",
+      "lastUpdate": "Last update",
+      "references": "References",
+      "requestChange": "Request a change",
+      "actions": {
+        "reschedule": "Reschedule",
+        "address": "Update address",
+        "cancel": "Cancel shipment",
+        "return": "Request a return"
+      },
+      "blocked": {
+        "status": "Not available while the shipment is {status}.",
+        "statusNext": "Follow the latest update in View details, or contact support if you still need this change.",
+        "cancelWindow": "The time to cancel this shipment has passed.",
+        "cancelWindowNext": "Contact support if you still need to stop this delivery."
+      }
+    },
     "trackingMap": {
       "title": "Geographic tracking",
       "map": "Geographic map",
@@ -3282,7 +3339,7 @@
       "queryReadback": "Current search: {trackingNumber}.",
       "title": "Tracking",
       "description": "Search shipments by tracking number.",
-      "resultsDescription": "Tracking results filtered by tracking_number.",
+      "resultsDescription": "Tracking results filtered by tracking number.",
       "empty": "Enter a tracking number to load shipment results.",
       "sections": {
         "searchTitle": "Tracking search",
@@ -3395,7 +3452,7 @@
         "empty": "No roles match your filter.",
         "add": {
           "title": "Add role",
-          "keyPlaceholder": "role_key",
+          "keyPlaceholder": "Role key",
           "keyAria": "Role key",
           "labelPlaceholder": "Role label",
           "labelAria": "Role label",
@@ -3427,7 +3484,7 @@
         "title": "Capability catalog ({count})",
         "subtitle": "Add or remove capability keys available to roles.",
         "add": {
-          "keyPlaceholder": "capability.key",
+          "keyPlaceholder": "Capability key",
           "keyAria": "Capability key",
           "labelPlaceholder": "Capability label",
           "labelAria": "Capability label",
@@ -3458,7 +3515,7 @@
       "denies": {
         "title": "Deny overrides ({count})",
         "add": {
-          "capabilityPlaceholder": "capability.key",
+          "capabilityPlaceholder": "Capability key",
           "capabilityAria": "Deny capability key",
           "scopeTypePlaceholder": "scope type",
           "scopeTypeAria": "Deny scope type",
@@ -3711,7 +3768,8 @@
         "detailsShow": "Show details",
         "detailsHide": "Hide details",
         "detailsCopy": "Copy details",
-        "detailsCopied": "Copied"
+        "detailsCopied": "Copied",
+        "detailsRegion": "Error details"
       },
       "empty": {
         "title": "Nothing here yet.",
@@ -3791,7 +3849,7 @@
         "description": "Dynamic, scope-driven label design with draft workflow, preview rendering, and asset catalog integration.",
         "deniedTitle": "Design and publish label templates with live preview and asset management.",
         "deniedMessage": "You do not have permission to read label designer configuration.",
-        "deniedAction": "Ask an admin to grant label_design.read.",
+        "deniedAction": "Ask an administrator for permission to view label designs.",
         "deniedDetail": "The page stays available in both console and portal, but actions remain capability-gated.",
         "writeEnabled": "Write enabled",
         "readOnly": "Read-only",
@@ -3813,7 +3871,7 @@
       },
       "draft": {
         "title": "Draft Workflow",
-        "description": "Create, edit, validate, and publish label_design drafts with policy-safe writes to canonical settings tables.",
+        "description": "Create, edit, validate, and publish label design drafts. Every change follows your label policy.",
         "selectDraft": "Select draft",
         "draftLabel": "Draft",
         "draftName": "Draft name",
@@ -3841,6 +3899,7 @@
       },
       "preview": {
         "title": "Preview",
+        "documentLabel": "PDF preview",
         "description": "Choose a shipment, load its sample data, and preview the label.",
         "shipment": "Shipment",
         "selectShipment": "Select shipment",
@@ -3886,13 +3945,17 @@
       "effectiveConfig": {
         "title": "Effective Config",
         "description": "Resolved scope values used by preview/publish and surfaced for troubleshooting.",
-        "labelDesign": "label_design",
-        "printProfile": "label_print_profile",
-        "renderPolicy": "label_render_policy",
-        "fieldCatalog": "label_field_catalog",
-        "mediaCatalog": "label_media_catalog"
+        "labelDesign": "Label design",
+        "printProfile": "Print profile",
+        "renderPolicy": "Render policy",
+        "fieldCatalog": "Field catalog",
+        "mediaCatalog": "Media catalog"
       },
       "canvas": {
+        "viewportLabel": "Label canvas",
+        "fieldListLabel": "Field list",
+        "assetListLabel": "Asset list",
+        "layerListLabel": "Layer list",
         "hideGrid": "Hide grid",
         "showGrid": "Show grid",
         "dimensions": "{width}\" × {height}\" @ {dpi} DPI",
@@ -3991,8 +4054,8 @@
         "barcodeDataInvalid": "Invalid",
         "barcodeDataValid": "Valid",
         "advancedSettings": "Advanced",
-        "valuePathPlaceholder": "e.g. shipment.tracking_number",
-        "assetRefPlaceholder": "e.g. logo_png",
+        "valuePathPlaceholder": "Data field path, such as the tracking number",
+        "assetRefPlaceholder": "Image name from the media catalog",
         "alignLeft": "Left",
         "alignCenter": "Center",
         "alignRight": "Right",
@@ -4011,7 +4074,8 @@
         "changes": "{count, plural, one {# change} other {# changes}}",
         "showUnchanged": "Show unchanged",
         "key": "Key",
-        "noDifferences": "No differences found."
+        "noDifferences": "No differences found.",
+        "tableLabel": "Draft differences"
       }
     },
     "charts": {
@@ -4453,11 +4517,14 @@
     },
     "shipmentAmendCancel": {
       "sectionTitle": "Amend / cancel",
-      "sectionDescription": "Temporary pre-dispatch lock is enforced only from shipment_operation_policy until route-freeze SSOT lands.",
+      "sectionDescription": "The shipment change policy decides which changes are allowed before dispatch.",
       "tracking": "Tracking",
       "currentStatus": "Current status",
       "unknown": "Unknown",
       "lockSource": "Lock source",
+      "lockSources": {
+        "shipment_operation_policy": "Shipment change policy"
+      },
       "modifyShipment": "Modify shipment",
       "serviceType": "Service type",
       "serviceLevel": "Service level",
@@ -4497,18 +4564,17 @@
       "amendCancelFailedMessage": "Shipment amend/cancel failed.",
       "unsavedWarning": "You have unsaved shipment amendment changes. Are you sure you want to leave?",
       "operationNames": {
-        "modify": "modify",
-        "reschedule": "reschedule",
-        "address": "address",
-        "cancel": "cancel",
-        "return": "return"
+        "modify": "Editing",
+        "reschedule": "Rescheduling",
+        "address": "Address update",
+        "cancel": "Cancellation",
+        "return": "Return"
       },
-      "blockedNotReturned": "Blocked by shipment_operation_policy: {operation} availability was not returned by the backend.",
-      "blockedCancelWindowHours": "Blocked by shipment_operation_policy: cancel is limited to the first {hours} hours after creation.",
-      "blockedCancelWindowExpired": "Blocked by shipment_operation_policy: cancel window expired.",
-      "blockedStatuses": "Blocked by shipment_operation_policy: {operation} is limited to statuses {statuses}.",
-      "blockedReason": "Blocked by shipment_operation_policy: {reason}.",
-      "operationUnavailable": "operation unavailable",
+      "blockedNotReturned": "{operation} isn't available: the shipment change rules couldn't be checked. Reload to try again.",
+      "blockedCancelWindowHours": "Cancellation is only allowed in the first {hours} hours after the shipment is created.",
+      "blockedCancelWindowExpired": "The cancellation window for this shipment has ended.",
+      "blockedStatuses": "{operation} is only allowed for shipments with these statuses: {statuses}.",
+      "blockedReason": "{operation} isn't available for this shipment right now.",
       "saShortAddressOptional": "Saudi short address (optional)",
       "latitudeOptional": "Latitude (optional)",
       "longitudeOptional": "Longitude (optional)",
@@ -4524,10 +4590,8 @@
       "changeSubmitted": "Shipment change submitted.",
       "chooseValidShipment": "Choose a valid shipment.",
       "policyUnavailable": "Shipment operation policy is unavailable.",
-      "blockedDetail": "Blocked by shipment_operation_policy: {detail}",
-      "notReturnedAsAllowed": "{operation} availability was not returned as allowed by the backend.",
       "enterFieldToModify": "Enter at least one field to modify.",
-      "modifyFieldsNotAllowed": "Blocked by shipment_operation_policy: modify fields not allowed: {fields}.",
+      "modifyFieldsNotAllowed": "These fields can't be changed for this shipment: {fields}.",
       "choosePromisedDeliveryDate": "Choose a promised delivery date.",
       "addressRequired": "Address line 1, city, and country are required.",
       "chooseValidOperation": "Choose a valid shipment operation.",
@@ -4537,14 +4601,14 @@
       "pageTitle": "Shipment amend / cancel",
       "pageDescriptionMissingShipment": "Select a shipment first, then run one authenticated amend or soft-cancel operation through the workflow engine.",
       "shipmentIdRequired": "Shipment id is required.",
-      "shipmentIdRequiredAction": "Open a shipment and pass its `shipment_id` to this workspace.",
+      "shipmentIdRequiredAction": "Open a shipment from the shipments list and start the change from there.",
       "shipmentIdRequiredDetail": "This workflow-backed page only runs against a single shipment at a time.",
       "openShipments": "Open shipments",
       "pageDescriptionLoadError": "Authenticated shipment change operations for console and portal.",
       "loadOptionsFailed": "Unable to load shipment amend/cancel options.",
       "loadOptionsAction": "Check shipment access and retry.",
       "optionsUnavailable": "Shipment amend/cancel options are unavailable.",
-      "pageDescription": "Submit one authenticated shipment mutation. The engine stays canonical and the temporary lock comes only from shipment_operation_policy.",
+      "pageDescription": "Make one change to this shipment. The shipment change policy decides which changes are allowed.",
       "executionTitle": "Execution",
       "executionDescription": "Each action starts a real workflow run and attempts a bounded inline kick for immediate feedback."
     },
@@ -4698,7 +4762,8 @@
       "urlLabel": "Webhook URL",
       "payloadLabel": "Payload (JSON)",
       "send": "Send test webhook",
-      "durationMs": "{ms}ms"
+      "durationMs": "{ms}ms",
+      "responseBodyLabel": "Response body"
     },
     "pickupStatus": {
       "unknown": "Unknown",
@@ -4734,11 +4799,17 @@
       "dismissAriaLabel": "Dismiss onboarding checklist"
     },
     "kanbanBoard": {
+      "boardLabel": "Board columns",
       "noItems": "No items",
       "moveTo": "Move to column…",
       "moveCard": "Move to column: {card}"
     },
     "pickupOperations": {
+      "regions": {
+        "failureAction": "Failure action record",
+        "pickupRequest": "Pickup request record",
+        "pickupAssignment": "Pickup assignment record"
+      },
       "form": {
         "selectBeforeSubmit": "Select {label} before submitting.",
         "selectPlaceholder": "Select {label}",
@@ -4779,7 +4850,7 @@
     "pickupWaves": {
       "eyebrow": "Operations / Pickup",
       "title": "Pickup waves",
-      "description": "Group pickup requests into waves, then assign the wave to a driver, vehicle, or partner using the pickup_waves projection.",
+      "description": "Group pickup requests into waves, then assign each wave to a driver, vehicle, or partner.",
       "unavailable": {
         "description": "Plan pickup waves and assign them to drivers, vehicles, or partners.",
         "title": "Pickup waves unavailable",
@@ -4823,9 +4894,10 @@
       },
       "ledger": {
         "title": "Pickup wave ledger",
-        "description": "Loaded from pickup_waves. {count, plural, one {# row on this page.} other {# rows on this page.}}",
+        "description": "{count, plural, one {# row on this page.} other {# rows on this page.}}",
         "emptyTitle": "No pickup waves yet",
         "emptyDescription": "Create the first pickup wave to start sequencing requests into a route run.",
+        "emptyDescriptionReadOnly": "New pickup waves appear here when they are created.",
         "shipmentCount": "{count, plural, one {# shipment} other {# shipments}}",
         "route": "Route",
         "noWindow": "No planned window.",
@@ -4852,7 +4924,7 @@
     "pickupRequests": {
       "eyebrow": "Operations / Pickup",
       "title": "Pickup requests",
-      "description": "Capture pickup requests, keep the requested window explicit, and read the live request ledger from the pickup_requests view.",
+      "description": "Capture pickup requests, keep the requested window clear, and follow the live list of requests.",
       "unavailable": {
         "description": "Capture first-mile pickup requests and review the canonical request ledger.",
         "title": "Pickup requests unavailable",
@@ -4897,9 +4969,10 @@
       },
       "ledger": {
         "title": "Pickup request ledger",
-        "description": "Loaded from pickup_requests. {count, plural, one {# row on this page.} other {# rows on this page.}}",
+        "description": "{count, plural, one {# row on this page.} other {# rows on this page.}}",
         "emptyTitle": "No pickup requests yet",
         "emptyDescription": "Create the first pickup request to seed the ledger.",
+        "emptyDescriptionReadOnly": "New pickup requests appear here when they are created.",
         "noOrigin": "No origin address captured.",
         "noWindow": "No requested window.",
         "routeRun": "Route run",
@@ -4920,9 +4993,9 @@
       },
       "ledger": {
         "title": "Pickup failure ledger",
-        "description": "Loaded from pickup_failures. {count, plural, one {# row on this page.} other {# rows on this page.}}",
+        "description": "{count, plural, one {# row on this page.} other {# rows on this page.}}",
         "emptyTitle": "No pickup failures yet",
-        "emptyDescription": "Failures will appear here once a pickup stops with pickup_failed status or follow-up tasks are generated.",
+        "emptyDescription": "Failures appear here when a pickup fails or follow-up tasks are created.",
         "followupTasks": "{count, plural, one {# follow-up task} other {# follow-up tasks}}",
         "noTimestamp": "No failure timestamp.",
         "organization": "Organization",
@@ -4934,7 +5007,7 @@
         "title": "Create transfer manifest",
         "description": "Create draft warehouse transfer manifests through the canonical transfer-manifest contract.",
         "sectionTitle": "Manifest details",
-        "sectionDescription": "A manifest creates the draft warehouse_transfers row and its warehouse_transfer_items membership in one authoritative step."
+        "sectionDescription": "Creating a manifest saves the draft transfer and its items in one step."
       },
       "form": {
         "organization": "Organization",
@@ -4983,7 +5056,7 @@
         "invalidDispatch": "Enter the planned dispatch time as an ISO 8601 date and time with Z or a UTC offset.",
         "invalidReceive": "Enter the planned receive time as an ISO 8601 date and time with Z or a UTC offset.",
         "receiveBeforeDispatch": "Planned receive time must be at or after planned dispatch time.",
-        "missingTransferId": "Warehouse transfer manifest create completed without returning transfer_id.",
+        "missingTransferId": "The transfer manifest was submitted, but no transfer ID came back. Check the transfers list before trying again.",
         "createFailed": "Warehouse transfer manifest create failed."
       },
       "toast": {
@@ -5535,7 +5608,6 @@
     },
     "workflowBindings": {
       "errors": {
-        "loadScope": "Unable to load current scope.",
         "loadBindings": "Unable to load workflow bindings.",
         "loadInventory": "Unable to load workflow business action inventory.",
         "cloneFailed": "Workflow binding override clone failed.",
@@ -5560,7 +5632,7 @@
       "bindings": {
         "title": "Bindings",
         "description": "Each row is one binding stage. Use clone override to fork the resolved template into the current scope, or reset to inherit from the parent scope again.",
-        "readRequired": "This surface requires the `workflow_runs.read` capability.",
+        "readRequired": "You need permission to view workflow runs to see this page.",
         "empty": "No workflow bindings were resolved for this scope.",
         "columns": {
           "binding": "Binding",

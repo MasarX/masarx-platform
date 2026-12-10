@@ -16,6 +16,7 @@ import {
   resolveDirectionForLocale,
   resolveLocaleCode,
 } from "../i18n";
+import { MIN_TOUCH_TARGET_PX } from "../mobile-a11y-audit";
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
 import { useOptionalMobileV2Theme } from "../mobile-v2-theme-context";
@@ -29,13 +30,6 @@ import type { BottomSheetProps } from "./BottomSheet.types";
 // still lives in `BottomSheet.types.ts` so non-rendering consumers do not
 // pull JSX.
 export type { BottomSheetProps } from "./BottomSheet.types";
-
-/**
- * WCAG 2.5.5 (Target Size, AAA) policy floor in density-independent pixels.
- * Mirrors the constant used by AppButton so the close button on the sheet
- * stays consistent with the rest of the FieldOps tap-target policy.
- */
-const MIN_TOUCH_TARGET = 44 as const;
 
 /**
  * Default max-height fraction of the viewport. The sheet caps at 90 % so
@@ -114,7 +108,7 @@ export function buildBottomSheetStyles(tokens: ThemeTokens) {
       marginBottom: tokens.spacing.md,
       // Reserve a row height equal to the close button so the title baseline
       // lines up with the close glyph centerline regardless of title length.
-      minHeight: MIN_TOUCH_TARGET,
+      minHeight: MIN_TOUCH_TARGET_PX,
     },
     title: {
       flex: 1,
@@ -127,8 +121,8 @@ export function buildBottomSheetStyles(tokens: ThemeTokens) {
       paddingEnd: tokens.spacing.md,
     },
     closeButton: {
-      width: MIN_TOUCH_TARGET,
-      height: MIN_TOUCH_TARGET,
+      width: MIN_TOUCH_TARGET_PX,
+      height: MIN_TOUCH_TARGET_PX,
       alignItems: "center",
       justifyContent: "center",
       borderRadius: tokens.radius.md,

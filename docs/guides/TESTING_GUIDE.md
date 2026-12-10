@@ -371,6 +371,8 @@ The suite uses zero retries and retains traces, screenshots, and video on failur
 - To test a built Next.js app locally, use its `build` and `start` scripts and point Playwright at that server's origin.
 - For a manually started Next.js dev server, add the browser hostname to `NEXT_ALLOWED_DEV_ORIGINS` in the selected environment. Playwright supplies it automatically to the dev servers it starts. [Origin resolution](../../apps/shared/next-dev-origins.js)
 - `E2E_WORKERS` sets the worker count. `E2E_WEB_SERVER_TIMEOUT_MS`, `E2E_TEST_TIMEOUT_MS`, and `E2E_EXPECT_TIMEOUT_MS` configure the startup, test, and assertion timeouts. `E2E_FORCE_CLEAN` replaces existing local app listeners and clears their Next.js caches before startup.
+- The root config leaves out the specs that only a hosted signed-in job can run, because they need its served build SHA and generated credentials. `hostedSpecs` in [signed-in-journeys.cjs](../../scripts/ci-hosted/signed-in-journeys.cjs) lists them by preview-sweep mode, and that hosted job runs them. [Ownership test](../../tests/unit/ops/hosted-signed-in-ownership.test.js)
+- A spec that needs a signed-in user calls `provisionGeneratedIdentity` with a role. It creates one confirmed user with a runtime-generated password in its own organization, client and sender. It writes only to a loopback database and Auth service, with `E2E_ALLOW_MUTATIONS=1` and `SUPABASE_SERVICE_ROLE_KEY` set, as in the nightly extended job. [Generated identity helper](../../tests/e2e/utils/generated-identity.ts)
 
 Use the [E2E utilities](../../tests/e2e/utils/) for sign-in and sessions (`auth.ts`, `session.ts`), test accounts (`demo-accounts.ts`), origins and route prefixes (`base-urls.ts`, `base-paths.ts`), navigation and route coverage (`navigation.ts`, `coverage-routes.ts`), performance assertions (`performance.ts`), and runtime error checks (`error-guards.ts`, `runtime-errors.ts`).
 
@@ -430,8 +432,15 @@ succeeded job and active shipment label version in PostgreSQL. It retains only
 masked route screenshots and their metadata for desktop and phone in light and
 dark. [Console label print spec](../../tests/e2e/operator-label-print.spec.ts)
 
-The Portal shipment detail case uses this backend in the signed-in browser job
-during full CI, including merge groups and pushes to main. A generated sender
+The same step runs the Console Shipments one-search check in those four
+projects, left to right and right to left. It seeds generated shipments older
+than every other shipment in the operator's fixture tenant, so they sort past the
+first page in any file order, checks that the list has one
+search field, checks on desktop that the first row starts within 900 px, and
+finds a seeded tracking number through the Shipment search.
+[Console Shipments one-search spec](../../tests/e2e/operator-shipments-one-search.spec.ts)
+
+The Portal shipment detail case uses this backend during full CI. A generated sender
 reads the seeded timeline in order and sees a refusal for a shipment belonging
 to another sender in the same tenant. The other sender's tracking reference must
 be absent from the page HTML. The case follows the proof link through the Portal
@@ -456,7 +465,7 @@ the recovery template scoped to that callback and starts pinned Mailpit on
 loopback. It verifies mailbox readiness before adding `CI_INVITE_MAILBOX_URL`
 to the disposable connection file.
 
-In full CI, the [signed-in browser job](../../.github/workflows/signed-in-browser.yml)
+In full CI, the [signed-in browser workflow](../../.github/workflows/signed-in-browser.yml)
 uses the existing Console build and Chromium to run `npm run test:e2e:tenant-invite`.
 The dedicated Playwright configuration starts Console at the callback origin
 with the disposable Auth endpoint. The browser tests generate accounts at
@@ -469,7 +478,7 @@ traces are disabled. [Mailpit API](https://mailpit.axllent.org/docs/api-v1/)
 
 After startup, the Android Detox job runs `node scripts/ci-hosted/fieldops-fixture.cjs seed`
 to create a synthetic tenant and drivers A and B with separate assigned stops
-and parcels. The signed-in browser job runs
+and parcels. The FieldOps driver journey runs
 `node scripts/ci-hosted/fieldops-fixture.cjs seed browser` to also create a
 dedicated failed-delivery driver and a rider, each with an in-progress route,
 assigned stop and parcels. The browser seed also provisions a supervisor with
@@ -500,12 +509,11 @@ The [shipment-change journey](../../.github/workflows/signed-in-browser.yml)
 starts Console and Portal against the disposable backend. Each case generates a
 tenant operator and shipments. The tests check persisted amendments, soft
 cancellations, the expired cancellation guard and audit attribution. The
-specs run in the [full suite](../../DELIVERY.md#checks) in the `console` shard
-of the signed-in journeys job. Each run has ten independent Portal
-cancellation cases with fresh fixtures and zero retries. Failure artifacts
-retain the tested commit, screenshots
-and a Playwright action trace with network and credential-bearing fields
-removed for one day.
+specs run in the `console` leg of the [full suite](../../DELIVERY.md#checks).
+Each Portal cancellation case runs once with fresh fixtures and zero retries.
+Failure artifacts retain the tested commit, screenshots and a redacted
+Playwright action trace for one day. The trace omits network and
+credential-bearing fields.
 
 The [FieldOps driver journey](../../.github/workflows/signed-in-browser.yml)
 tests password sign-in, same-tenant assignment isolation, stop read-back
@@ -578,15 +586,14 @@ route stop, the driver-scoped returns list and the linked audit decision after
 reload. It captures the returned list in English and Arabic on desktop and
 phone in light and dark.
 
-The same hosted job runs [Portal sender tracking](../../tests/e2e/portal-tracking-flow.spec.ts)
-against the disposable backend. Sign-in uses generated sender accounts. The
+The `portal` leg runs [Portal sender tracking](../../tests/e2e/portal-tracking-flow.spec.ts)
+against its disposable backend. Sign-in uses generated sender accounts. The
 test searches by reference, checks the returned shipment and status, and
 verifies another sender's reference returns an empty result. The Portal
 journey artifact contains masked screenshots from the Arabic, right-to-left
 run on desktop and phone in light and dark. A failed signed-in case records its
 checkpoint, completed checks and locator observations, with a masked screenshot
-when Chromium can capture it. The nightly workflow runs this case through the
-hosted job, which provisions the exact sender accounts.
+when Chromium can capture it.
 
 The policy cases observe the V2 shell's real RPC requests in the signed-in
 browser contexts of drivers A and B. The fixture seeds tenant rows for map, scan, POD,

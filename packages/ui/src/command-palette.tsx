@@ -21,6 +21,7 @@ import { fuzzyMatch } from "./fuzzy-match";
 import { resolveNavigationDisabledReason } from "./navigation-disabled-reason";
 import { formatShortcutLabel, isEditableTarget, matchesShortcut } from "./keyboard-shortcuts";
 import { focusRingClasses } from "./form-classes";
+import { scrollRegionProps } from "./scroll-region";
 
 type CommandPaletteItem = {
   id: string;
@@ -465,7 +466,7 @@ export function CommandPalette({
             </div>
           ) : null}
         </div>
-        <div className="max-h-[60vh] space-y-4 overflow-y-auto px-5 py-4">
+        <div {...scrollRegionProps(t("resultsLabel"), "max-h-[60vh] space-y-4 overflow-y-auto px-5 py-4")}>
           {isLoading ? (
             <div role="status" aria-live="polite" aria-atomic="true" data-testid={`${testIdPrefix}-command-palette-loading`} className="rounded-lg border border-ui-border bg-ui-surface p-4 text-xs text-ui-muted">
               {t("loading")}

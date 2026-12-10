@@ -65,17 +65,23 @@ test('the signed-in workflow selects both shipment specs and their evidence help
   withHostedPlaywrightConfig(shipment.env, config => {
     expect(config.testDir).toBe('./tests/e2e');
     expect(config.retries).toBe(0);
-    const [console, portal, cancel] = config.projects;
-    expect(config.projects.map(project => project.name)).toEqual(['console', 'portal', 'portal-cancel']);
+    const [console, consoleA11y, portal, cancel] = config.projects;
+    expect(config.projects.map(project => project.name)).toEqual(['console', 'console-signed-in-a11y', 'portal', 'portal-cancel']);
     for (const project of [console, portal]) {
       const file = `${project.name}-shipment-amend-cancel.spec.ts`;
       expect(project.testMatch).toBe(`**/${file}`);
       expect(existsSync(path.join(root, config.testDir, file))).toBe(true);
     }
+    // The legacy Console access pages are scanned signed in against the same built Console.
+    expect(consoleA11y.testMatch).toEqual(['**/console-signed-in-a11y.spec.ts']);
+    expect(consoleA11y.use.baseURL).toBe(console.use.baseURL);
+    expect(existsSync(path.join(root, config.testDir, 'console-signed-in-a11y.spec.ts'))).toBe(true);
     expect(cancel.testMatch).toBe(portal.testMatch);
     expect(portal.grepInvert.test('@portal-cancel')).toBe(true);
     expect(cancel.grep.test('@portal-cancel')).toBe(true);
-    expect(cancel.repeatEach).toBe(10);
+    for (const project of [config, ...config.projects]) {
+      expect(project.repeatEach ?? 1).toBe(1);
+    }
     expect(config.webServer.map(server => server.command)).toContain('node scripts/ci-hosted/deny-egress.cjs');
   });
 });
@@ -171,14 +177,17 @@ test('runs the Portal sender detail in the signed-in journey before disposing of
 test('the signed-in shards together run every suite once, each on its own disposable backend', () => {
   const { fieldops } = parse(read('.github/workflows/signed-in-browser.yml')).jobs;
   const { shard: shards } = fieldops.strategy.matrix;
+  expect(fieldops.name).toBe('Signed-in journeys (${{ matrix.shard.name }})');
+  expect(fieldops['timeout-minutes']).toBe('${{ matrix.shard.timeout }}');
+  expect(shards.map(({ name }) => name)).toEqual(['fieldops', 'portal', 'console']);
   expect(fieldops.strategy['fail-fast']).toBe(false);
-  const shardOf = step => [...String(step.if ?? '').matchAll(/matrix\.shard == '([a-z-]+)'/g)].map(match => match[1]);
+  const shardOf = step => [...String(step.if ?? '').matchAll(/matrix\.shard\.name == '([a-z-]+)'/g)].map(match => match[1]);
   const shared = fieldops.steps.filter(step => shardOf(step).length === 0);
   expect(shared.map(step => step.id)).toEqual(expect.arrayContaining(['backend', 'chromium']));
   expect(shared.some(step => step.run === 'node scripts/ci-hosted/disposable-backend.cjs stop')).toBe(true);
 
   const suites = fieldops.steps.filter(step => /playwright\/test\/cli\.js test|npm run test:e2e/.test(step.run ?? ''));
-  const byShard = Object.fromEntries(shards.map(shard => [shard, []]));
+  const byShard = Object.fromEntries(shards.map(({ name }) => [name, []]));
   for (const step of suites) {
     expect(shardOf(step)).toHaveLength(1);
     byShard[shardOf(step)[0]].push(step.id);
@@ -188,6 +197,7 @@ test('the signed-in shards together run every suite once, each on its own dispos
     portal: ['portal-journeys', 'portal-shipment-detail'],
     console: ['console-label-print', 'shipments', 'tenant_invite', 'console_readiness'],
   });
+  expect(shardOf(fieldops.steps.find(step => step.name === 'Upload FieldOps driver evidence'))).toEqual(['fieldops']);
 
   // A suite may depend only on shared steps or steps of its own shard.
   const byId = Object.fromEntries(fieldops.steps.filter(step => step.id).map(step => [step.id, step]));

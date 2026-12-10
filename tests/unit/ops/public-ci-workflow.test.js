@@ -1676,7 +1676,7 @@ unzip() { printf 'unpacked\n'; }
     expect(labelIndex).toBeGreaterThan(backendIndex);
     const journey = steps[labelIndex];
     expect(journey.env.SWEEP_CONSOLE_LABEL_PRINT).toBe('1');
-    expect(journey.if).toBe("${{ matrix.shard == 'console' && !cancelled() && steps.backend.outcome == 'success' && steps.shipment_build.outcome == 'success' }}");
+    expect(journey.if).toBe("${{ matrix.shard.name == 'console' && !cancelled() && steps.backend.outcome == 'success' && steps.shipment_build.outcome == 'success' }}");
     const lines = shellLines(journey.run);
     expect(lines.indexOf('node scripts/ci-hosted/console-label-print-fixture.cjs')).toBeGreaterThan(-1);
     expect(lines.indexOf('unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY'))
@@ -1712,9 +1712,9 @@ unzip() { printf 'unpacked\n'; }
       },
       'visual-baselines': { 'Regenerate visual baselines': gate },
       fieldops: {
-        'Run the FieldOps driver journey': `matrix.shard == 'fieldops' && ${gate}`,
-        'Run the Portal sender journeys': `\${{ matrix.shard == 'portal' && !cancelled() && steps.backend.outcome == 'success' && ${gate} }}`,
-        'Run Console V2 live-readiness and Label Designer': `\${{ matrix.shard == 'console' && !cancelled() && steps.backend.outcome == 'success' && ${gate} }}`,
+        'Run the FieldOps driver journey': `matrix.shard.name == 'fieldops' && ${gate}`,
+        'Run the Portal sender journeys': `\${{ matrix.shard.name == 'portal' && !cancelled() && steps.backend.outcome == 'success' && ${gate} }}`,
+        'Run Console V2 live-readiness and Label Designer': `\${{ matrix.shard.name == 'console' && !cancelled() && steps.backend.outcome == 'success' && ${gate} }}`,
       },
     };
     expect(Object.entries(jobs).filter(([, job]) => job.steps?.some(step => step.uses === setup))

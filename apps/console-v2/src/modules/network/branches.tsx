@@ -690,7 +690,7 @@ type DrawerTabKey = typeof DRAWER_TABS[number]['key'];
 export function BranchesModule() {
   const { scope, currentTenantId } = useIdentity();
   const go = useConsoleNavigator();
-  const { t, fmtNumber, fmtDateTime } = useI18n();
+  const { t, tCount, fmtNumber, fmtDateTime } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
   const canRead = useCapability(CAP.BRANCHES_READ);
@@ -1593,7 +1593,7 @@ export function BranchesModule() {
           });
           modal.close();
           pushToast(
-            fill(t('branches.oos.marked'), { n: (res as { affected?: number }).affected ?? 1 }),
+            tCount('branches.oos.marked', (res as { affected?: number }).affected ?? 1),
             'warn',
           );
         } catch {
@@ -2067,17 +2067,17 @@ export function BranchesModule() {
           />
           <div style={{ display: 'grid', gap: '4px' }}>
             <Chip
-              label={fill(t('branches.profile.zonesServed'), { n: fmtNumber(linked.length) })}
+              label={tCount('branches.profile.zonesServed', linked.length)}
               kind="info"
               size="xs"
             />
             <Chip
-              label={fill(t('branches.profile.staffOnRoster'), { n: fmtNumber(staff.length) })}
+              label={tCount('branches.profile.staffOnRoster', staff.length)}
               kind="neutral"
               size="xs"
             />
             <Chip
-              label={fill(t('branches.card.vehiclesRoutes'), { vehicles: fmtNumber(summary.active_vehicles ?? 0), routes: fmtNumber(summary.active_routes ?? 0) })}
+              label={fill(tCount('branches.card.vehiclesRoutes', summary.active_vehicles ?? 0), { routes: tCount('branches.card.routeCount', summary.active_routes ?? 0) })}
               kind="neutral"
               size="xs"
               className="mono"
@@ -2767,13 +2767,12 @@ export function BranchesModule() {
                         {fill(t('branches.card.stops'), { used: fmtNumber(usedDay), total: fmtNumber(totalDay) })}
                       </span>
                       <span className="mono" style={{ color: 'var(--ink-3)' }}>
-                        {fill(t('branches.card.vehiclesRoutes'), {
-                          vehicles: fmtNumber(cardSummary.active_vehicles ?? 0),
-                          routes: fmtNumber(cardSummary.active_routes ?? 0),
+                        {fill(tCount('branches.card.vehiclesRoutes', cardSummary.active_vehicles ?? 0), {
+                          routes: tCount('branches.card.routeCount', cardSummary.active_routes ?? 0),
                         })}
                       </span>
                       <span className="mono" style={{ color: 'var(--ink-3)' }}>
-                        {fill(t('branches.card.zones'), { n: fmtNumber(linked.length) })}
+                        {tCount('branches.card.zones', linked.length)}
                       </span>
                     </div>
                   </div>

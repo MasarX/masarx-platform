@@ -39,7 +39,7 @@ npm run verify:app -- --app landing
 
 ### FieldOps
 
-Use the `fieldops` shard of the [signed-in journeys job](../../.github/workflows/signed-in-browser.yml)
+Use the `fieldops` leg of the [signed-in browser workflow](../../.github/workflows/signed-in-browser.yml)
 to start the disposable loopback backend, seed the generated driver accounts and
 export the web app. Run the command below in the journey step after setup.
 The [FieldOps configuration](../../playwright.fieldops.config.ts) serves the

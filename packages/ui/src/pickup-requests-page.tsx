@@ -25,14 +25,16 @@ import {
   loadPickupRequestRows,
   pickupErrorMessage,
   resolvePickupScopeFilters,
+  renderDateText,
   renderFieldPairs,
 } from "./pickup-page-shared";
 import { buildTestId } from "./test-ids";
 import { formatCapabilityDenied, formatUiError } from "./utils";
-import { hasCapability, resolveCapabilitySet } from "./capabilities";
+import { hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet } from "./capabilities";
 import { buildLookupFriendlyLabel, resolveLookupOptionLabel } from "./lookup-friendly-label";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, resolveUiTimeZone } from "./i18n";
 import { pickupErrorText, pickupKindLabel } from "./pickup-text";
+import { scrollRegionProps } from "./scroll-region";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 type PickupRow = Record<string, unknown>;
@@ -63,7 +65,8 @@ export async function PickupRequestsPage({
 }) {
   const t = requestsTranslator();
   const ui = createUiServerClient();
-  const meResult = await ui.me().catch(() => null);
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  const meResult = requireCapabilityRead(await readCapabilities(ui)).me;
   const me = normalizeObject(meResult) as PickupUserContext | null;
   const pickupScopeFilters = resolvePickupScopeFilters(me);
   const requestsResult = await loadPickupRequestRows<PickupRow>({
@@ -306,12 +309,17 @@ export async function PickupRequestsPage({
           <EmptyState
             variant="card"
             title={t("ledger.emptyTitle")}
-            description={t("ledger.emptyDescription")}
+            description={t(canWrite ? "ledger.emptyDescription" : "ledger.emptyDescriptionReadOnly")}
           />
         ) : (
           <div className="grid gap-4 lg:grid-cols-2">
             {requestsResult.rows.map((row) => {
               const shipmentId = stringValue(row.shipment_id) ?? "shipment";
+              const rowLabel =
+                stringValue(row.client_reference_number) ??
+                stringValue(row.carrier_reference_number) ??
+                stringValue(row.tracking_number) ??
+                buildLookupFriendlyLabel(pickupKindLabel("shipment"), shipmentId);
               const pickupRequest = normalizeObject(row.pickup_request);
               const originAddress = normalizeObject(row.origin_address) ?? {
                 line1: row.origin_line1,
@@ -338,21 +346,21 @@ export async function PickupRequestsPage({
                     ) : null}
                   </div>
                   <div data-evidence-mask="record-id" className="mt-3 text-sm font-medium text-ui-ink">
-                    {stringValue(row.client_reference_number) ??
-                      stringValue(row.carrier_reference_number) ??
-                      stringValue(row.tracking_number) ??
-                      buildLookupFriendlyLabel(pickupKindLabel("shipment"), shipmentId)}
+                    {rowLabel}
                   </div>
                   <div data-evidence-mask="record-id" className="mt-2 text-sm text-ui-muted">
                     {formatPickupAddress(originAddress) ?? t("ledger.noOrigin")}
                   </div>
                   <div className="mt-3 text-xs text-ui-muted">
-                    {formatDateTimeRange(
-                      row.requested_window_start_at,
-                      row.requested_window_end_at,
-                      me?.locale,
-                      me?.timezone,
-                    ) ?? t("ledger.noWindow")}
+                    {renderDateText(
+                      formatDateTimeRange(
+                        row.requested_window_start_at,
+                        row.requested_window_end_at,
+                        me?.locale,
+                        resolveUiTimeZone(me),
+                      ),
+                      t("ledger.noWindow"),
+                    )}
                   </div>
                   <div data-evidence-mask="record-id" className="mt-3">
                     {renderFieldPairs([
@@ -361,16 +369,16 @@ export async function PickupRequestsPage({
                       [pickupKindLabel("branch"), stringValue(row.branch_label)],
                       [t("fields.boxCount"), row.box_count],
                       [t("ledger.routeRun"), stringValue(row.route_run_id)],
-                      [t("ledger.plannedDate"), formatDateTime(row.planned_date, me?.locale, me?.timezone)],
+                      [t("ledger.plannedDate"), formatDateTime(row.planned_date, me?.locale, resolveUiTimeZone(me)), true],
                       [pickupKindLabel("driver"), stringValue(row.driver_label) ?? stringValue(row.driver_user_id)],
                       [pickupKindLabel("vehicle"), stringValue(row.vehicle_label) ?? stringValue(row.vehicle_id)],
-                      [t("ledger.failedAt"), formatDateTime(row.failed_at, me?.locale, me?.timezone)],
+                      [t("ledger.failedAt"), formatDateTime(row.failed_at, me?.locale, resolveUiTimeZone(me)), true],
                       [t("ledger.failureReason"), resolveLookupOptionLabel(row.failure_reason, row.failure_reason_label)],
                     ])}
                   </div>
                   {pickupRequest ? (
                     <div data-evidence-mask="record-id" className="mt-3">
-                      <pre className="overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted">
+                      <pre {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.pickupRequest"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted", rowLabel)}>
                         {JSON.stringify(pickupRequest, null, 2)}
                       </pre>
                     </div>

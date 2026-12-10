@@ -27,7 +27,7 @@ flush_step_output() {
 report_step_failure() {
   local failure_log=
   if [[ -n $diagnostics_dir ]]; then failure_log="$diagnostics_dir/failure-tails.log"; fi
-  node scripts/ci/nightly-result.cjs failure-output "$step_output" "$1" "$2" "$failure_log" ||
+  node scripts/ci/nightly-result.cjs failure-output "$step_output" "$1" "$2" "$failure_log" "${3:-}" ||
     printf '[nightly] could not report output for %s\n' "$1" >&2
 } 2>&"$diagnostic_stderr"
 
@@ -86,7 +86,7 @@ run_suite() {
   fi
   record_suite_summary "$status" "$name" "$code"
   if [[ $status != green ]]; then
-    report_step_failure "$name" "$code"
+    report_step_failure "$name" "$code" "$report"
   fi
   flush_step_output
   printf '[nightly] %s %s\n' "$status" "$name" | tee -a nightly.log

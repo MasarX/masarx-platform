@@ -25,7 +25,7 @@ export { ErrorReload } from "./error-reload";
 export { ErrorState } from "./error-state";
 export { LoadingState } from "./loading-state";
 export { Skeleton } from "./skeleton";
-export { hasCapability, resolveCapabilitySet } from "./capabilities";
+export { hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet, settleCapabilityRead } from "./capabilities";
 export { ThemeProvider, useTheme } from "./theme";
 export { ThemeToggle } from "./theme-toggle";
 export { Input } from "./input";
@@ -92,6 +92,7 @@ export {
   Dropdown,
   DropdownTrigger,
   DropdownContent,
+  DropdownGroup,
   DropdownItem,
   DropdownLabel,
   DropdownSeparator,
@@ -192,6 +193,8 @@ export type {
   ShipmentAmendCancelState,
   ShipmentCurrentValues,
 } from "./shipment-amend-cancel-form";
+export { ShipmentSummary } from "./shipment-summary";
+export type { ShipmentSummaryAction, ShipmentSummaryProps } from "./shipment-summary";
 export { TenantSignupRequestsPage } from "./tenant-signup-requests-page";
 export { TenantSignupReviewForm } from "./tenant-signup-review-form";
 export { LabelDesignerPage } from "./label-designer-page";
