@@ -17,9 +17,20 @@ defaults:
 
 jobs:
   fieldops:
-    name: FieldOps driver journey
+    name: Signed-in journeys (${{ matrix.shard.name }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Initial limits use the legacy merge-group step timings in .github/ci-timings.json.
+    timeout-minutes: ${{ matrix.shard.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: fieldops
+            timeout: 14
+          - name: portal
+            timeout: 13
+          - name: console
+            timeout: 15
     env:
       CI_INVITE_CALLBACK_ORIGIN: http://127.0.0.1:3001
     steps:
@@ -49,6 +60,7 @@ jobs:
           echo '::error::Install lockfile-selected Chromium failed (#1404). Browser steps require a successful install.'
           exit 1
       - name: Seed and onboard generated drivers with verified attestation policy
+        if: matrix.shard.name == 'fieldops'
         env:
           FIELDOPS_BROWSER_RECIPIENT_IDENTITY: '1'
         run: |
@@ -57,6 +69,7 @@ jobs:
           node scripts/ci-hosted/fieldops-fixture.cjs attestation off
           node scripts/ci-hosted/fieldops-fixture.cjs onboard
       - name: Export the FieldOps web app
+        if: matrix.shard.name == 'fieldops'
         env:
           EXPO_NO_DOTENV: '1'
           EXPO_NO_TELEMETRY: '1'
@@ -90,7 +103,7 @@ jobs:
           NODE
       - name: Run the FieldOps driver journey
         id: journey
-        if: steps.chromium.outcome == 'success'
+        if: matrix.shard.name == 'fieldops' && steps.chromium.outcome == 'success'
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/signed-in-fieldops-driver-playwright.json
           FIELDOPS_HOSTED_JOURNEY: '1'
@@ -101,7 +114,7 @@ jobs:
       - name: Run the Portal sender journeys
         id: portal-journeys
         timeout-minutes: 4
-        if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
+        if: ${{ matrix.shard.name == 'portal' && !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/signed-in-portal-journeys-playwright.json
           SWEEP_LOCALE: ar
@@ -135,7 +148,7 @@ jobs:
           include-hidden-files: false
       - name: Run the Portal sender shipment detail journey
         id: portal-shipment-detail
-        if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
+        if: ${{ matrix.shard.name == 'portal' && !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/signed-in-portal-shipment-detail-playwright.json
           SWEEP_LOCALE: ar
@@ -165,7 +178,7 @@ jobs:
           include-hidden-files: false
       - name: Build Console and Portal against the disposable backend
         id: shipment_build
-        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.chromium.outcome == 'success' }}
         env:
           NEXT_PUBLIC_AUTH_METHODS: password
           NEXT_PUBLIC_LOCALE: en
@@ -179,7 +192,7 @@ jobs:
           npm run build --workspace @masarx/console --workspace @masarx/portal
       - name: Run the Console operator label print journey
         id: console-label-print
-        if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.shipment_build.outcome == 'success' }}
+        if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.backend.outcome == 'success' && steps.shipment_build.outcome == 'success' }}
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/signed-in-console-label-print-playwright.json
           SWEEP_CONSOLE_LABEL_PRINT: '1'
@@ -211,7 +224,7 @@ jobs:
           include-hidden-files: false
       - name: Exercise shipment changes
         id: shipments
-        if: ${{ !cancelled() && steps.shipment_build.outcome == 'success' }}
+        if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.shipment_build.outcome == 'success' }}
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/signed-in-shipment-changes-playwright.json
           SHIPMENT_HOSTED_JOURNEY: '1'
@@ -231,7 +244,7 @@ jobs:
           node node_modules/@playwright/test/cli.js test -c playwright.fieldops.config.ts --reporter=list,json
       - name: Run the Console tenant invite journeys
         id: tenant_invite
-        if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' && steps.shipment_build.outcome == 'success' }}
+        if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' && steps.shipment_build.outcome == 'success' }}
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/signed-in-tenant-invite-playwright.json
           DEPLOY_ENV: ci
@@ -254,7 +267,7 @@ jobs:
               -e '/^    Error: Tenant invite: [A-Za-z ]+$/p'
       - name: Run Console V2 live-readiness and Label Designer
         id: console_readiness
-        if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
+        if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/signed-in-console-v2-readiness-playwright.json
           E2E_CONSOLE_LIVE: '1'
@@ -296,7 +309,7 @@ jobs:
           retention-days: 3
           include-hidden-files: false
       - name: Upload FieldOps driver evidence
-        if: ${{ !cancelled() && steps.journey.outcome != 'skipped' }}
+        if: ${{ matrix.shard.name == 'fieldops' && !cancelled() && steps.journey.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: fieldops-driver-journey-${{ github.run_id }}-${{ github.run_attempt }}

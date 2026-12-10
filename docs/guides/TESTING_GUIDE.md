@@ -442,8 +442,7 @@ search field, checks on desktop that the first row starts within 900 px, and
 finds a seeded tracking number through the Shipment search.
 [Console Shipments one-search spec](../../tests/e2e/operator-shipments-one-search.spec.ts)
 
-The Portal shipment detail case uses this backend in the signed-in browser job
-during full CI, including merge groups and pushes to main. A generated sender
+The Portal shipment detail case uses this backend during full CI. A generated sender
 reads the seeded timeline in order and sees a refusal for a shipment belonging
 to another sender in the same tenant. The other sender's tracking reference must
 be absent from the page HTML. The case follows the proof link through the Portal
@@ -468,7 +467,7 @@ the recovery template scoped to that callback and starts pinned Mailpit on
 loopback. It verifies mailbox readiness before adding `CI_INVITE_MAILBOX_URL`
 to the disposable connection file.
 
-In full CI, the [signed-in browser job](../../.github/workflows/signed-in-browser.yml)
+In full CI, the [signed-in browser workflow](../../.github/workflows/signed-in-browser.yml)
 uses the existing Console build and Chromium to run `npm run test:e2e:tenant-invite`.
 The dedicated Playwright configuration starts Console at the callback origin
 with the disposable Auth endpoint. The browser tests generate accounts at
@@ -481,7 +480,7 @@ traces are disabled. [Mailpit API](https://mailpit.axllent.org/docs/api-v1/)
 
 After startup, the Android Detox job runs `node scripts/ci-hosted/fieldops-fixture.cjs seed`
 to create a synthetic tenant and drivers A and B with separate assigned stops
-and parcels. The signed-in browser job runs
+and parcels. The FieldOps driver journey runs
 `node scripts/ci-hosted/fieldops-fixture.cjs seed browser` to also create a
 dedicated failed-delivery driver and a rider, each with an in-progress route,
 assigned stop and parcels. The browser seed also provisions a supervisor with
@@ -512,12 +511,11 @@ The [shipment-change journey](../../.github/workflows/signed-in-browser.yml)
 starts Console and Portal against the disposable backend. Each case generates a
 tenant operator and shipments. The tests check persisted amendments, soft
 cancellations, the expired cancellation guard and audit attribution. The
-specs run in the [full suite](../../DELIVERY.md#checks) in the same hosted job
-as the FieldOps driver journey. Each Portal cancellation case runs once with
-fresh fixtures and zero retries. Failure artifacts
-retain the tested commit, screenshots
-and a Playwright action trace with network and credential-bearing fields
-removed for one day.
+specs run in the `console` leg of the [full suite](../../DELIVERY.md#checks).
+Each Portal cancellation case runs once with fresh fixtures and zero retries.
+Failure artifacts retain the tested commit, screenshots and a redacted
+Playwright action trace for one day. The trace omits network and
+credential-bearing fields.
 
 The [FieldOps driver journey](../../.github/workflows/signed-in-browser.yml)
 tests password sign-in, same-tenant assignment isolation, stop read-back
@@ -590,15 +588,14 @@ route stop, the driver-scoped returns list and the linked audit decision after
 reload. It captures the returned list in English and Arabic on desktop and
 phone in light and dark.
 
-The same hosted job runs [Portal sender tracking](../../tests/e2e/portal-tracking-flow.spec.ts)
-against the disposable backend. Sign-in uses generated sender accounts. The
+The `portal` leg runs [Portal sender tracking](../../tests/e2e/portal-tracking-flow.spec.ts)
+against its disposable backend. Sign-in uses generated sender accounts. The
 test searches by reference, checks the returned shipment and status, and
 verifies another sender's reference returns an empty result. The Portal
 journey artifact contains masked screenshots from the Arabic, right-to-left
 run on desktop and phone in light and dark. A failed signed-in case records its
 checkpoint, completed checks and locator observations, with a masked screenshot
-when Chromium can capture it. The nightly workflow runs this case through the
-hosted job, which provisions the exact sender accounts.
+when Chromium can capture it.
 
 The policy cases observe the V2 shell's real RPC requests in the signed-in
 browser contexts of drivers A and B. The fixture seeds tenant rows for map, scan, POD,
