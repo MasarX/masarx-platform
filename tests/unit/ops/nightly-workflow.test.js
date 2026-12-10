@@ -12,17 +12,22 @@ const performance = workflow('load-performance.yml');
 const reporter = workflow('nightly-bug.yml');
 const artifactRetention = require('../../../config/ci/actions-artifact-retention-policy.json');
 
-test('runs only on schedule or dispatch from main, with the complete hosted suite', () => {
+test('runs the complete hosted suite only on main and allows disposable branch diagnostics', () => {
   expect(nightly.on).toEqual({
     schedule: [{ cron: '17 */6 * * *' }],
     workflow_dispatch: { inputs: { expected_sha: {
-      description: 'Bind promotion to a reviewed main commit (optional)', type: 'string',
+      description: 'Commit SHA for branch verification (required off main) or main promotion (optional)', type: 'string',
     } } },
   });
   expect(nightly.permissions).toEqual({});
-  expect(nightly.concurrency).toEqual({ group: 'tier3-main', 'cancel-in-progress': false });
+  expect(nightly.concurrency).toEqual({
+    group: "${{ github.ref == 'refs/heads/main' && 'tier3-main' || format('tier3-extended-{0}', github.ref) }}",
+    'cancel-in-progress': false,
+  });
   for (const job of Object.values(nightly.jobs)) {
-    expect(job.if).toBe("github.ref == 'refs/heads/main'");
+    expect(job.if).toBe(job === nightly.jobs['extended-tests']
+      ? "github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.expected_sha == github.sha)"
+      : "github.ref == 'refs/heads/main'");
     expect(job.secrets).toBeUndefined();
     expect(job.permissions.contents).toBe('read');
     if (job !== nightly.jobs.codeql) {
