@@ -35,7 +35,7 @@ import { getLookups, lookupRow } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
-import { englishT, englishTCount, fill, useFmtList, useT, useTCount, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useFmtList, useFmtNumber, useT, useTCount, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 
 // Phase G1 schema-drift fix: dropped fictional `code` column. Canonical key is
@@ -191,6 +191,7 @@ export function ClientsModule() {
   const { scope, currentTenantId } = useIdentity();
   const t = useT();
   const tCount = useTCount();
+  const fmtNumber = useFmtNumber();
   const fmtList = useFmtList();
   const drawer = useDrawer();
   const modal = useModal();
@@ -349,7 +350,7 @@ export function ClientsModule() {
                 size="xs"
               />
               <Chip
-                label={fill(t('customers.msg.shipmentsChip'), { active: summary.active_shipments ?? 0, total: summary.total_shipments ?? 0 })}
+                label={fill(tCount('customers.msg.shipmentsChip', summary.total_shipments ?? 0), { active: fmtNumber(summary.active_shipments ?? 0) })}
                 kind="info"
                 size="xs"
               />
