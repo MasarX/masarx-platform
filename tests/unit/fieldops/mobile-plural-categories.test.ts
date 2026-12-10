@@ -142,7 +142,6 @@ const FAMILIES: ReadonlyArray<readonly [keyof FieldOpsStrings, string, readonly 
 const ONE_TWO: ReadonlyArray<readonly [keyof FieldOpsStrings, string, string, string]> = [
   ["lookupScreen", "matches", "نتيجة واحدة", "نتيجتان"],
   ["settlements", "statusBatches", "تشمل آخر حالة دفعة واحدة", "تشمل آخر حالة دفعتين"],
-  ["a11yDiagnostics", "findingCount", "ملاحظة واحدة", "ملاحظتان"],
   ["hubPickupScreen", "heldDaysChip", "محتجز يومًا واحدًا", "محتجز يومين"],
   ["pickupsScreen", "pickupCount", "استلام واحد", "استلامان"],
   ["profileScreen", "streakDays", "سلسلة يوم واحد", "سلسلة يومين"],

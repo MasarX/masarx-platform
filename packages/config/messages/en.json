@@ -2800,9 +2800,6 @@
         "placeholder": "Search rows",
         "aria": "Search rows",
         "clearAria": "Clear quick search",
-        "debounceLabel": "Search debounce",
-        "debounceInstant": "Instant",
-        "debounceOption": "{ms} ms",
         "filtered": "Filtered {filtered} of {total}",
         "filteredPage": "(page)",
         "rows": "Rows {count}"
