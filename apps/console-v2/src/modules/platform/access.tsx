@@ -59,6 +59,7 @@ import { pushToast } from '@/components/toastStore';
 import { CapabilityEvalDrilldown } from '@/components/CapabilityEvalDrilldown';
 import { readAuthorizedConsoleScopeOverride } from '@/lib/scope-url';
 import { fill, fillNodes, useFmtNumber, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
+import { formatRoleName, joinFields, resolveRoleTemplateLabel, type RoleNameSource } from '@masarx/config';
 
 interface PolicyCapability {
   key: string;
@@ -93,6 +94,15 @@ function accessScopeLabel(value: string | null | undefined, t: Translate): strin
 function accessScopeReferenceLabel(scopeType: string | null | undefined, scopeId: string | null | undefined, t: Translate): ReactNode {
   if (!scopeId) return t('platformAccess.accessModule.globalDefault');
   return fillNodes(t('platformAccess.accessModule.scopeReference'), { scope: <bdi>{accessScopeLabel(scopeType, t)}</bdi> });
+}
+
+// A role or template name in markup (#2298): a seeded template's catalog label in the active language, else the
+// tenant's stored name in <bdi>. Display only; sorting, filters and mutations keep the stored key, id and name.
+function RoleName({ role, locale }: { role: RoleNameSource; locale: string }): ReactNode {
+  const label = resolveRoleTemplateLabel(role, locale);
+  if (label !== null) return label;
+  const stored = role.name?.trim() || role.key?.trim();
+  return stored ? <bdi>{stored}</bdi> : '—';
 }
 
 function accessQueryErrorHint(error: unknown, fallback: string): string {
@@ -555,6 +565,7 @@ function accessTabs(t: Translate): Array<{ key: AccessTabKey; label: string }> {
 export function AccessModule() {
   const fieldId = useId();
   const t = useT();
+  const { locale } = useI18n();
   const tCount = useTCount();
   const fmtNumber = useFmtNumber();
   const { user, scope, capabilities, hasCapability } = useIdentity();
@@ -1006,7 +1017,7 @@ export function AccessModule() {
     };
     const editing = Boolean(existing);
     modal.open({
-      title: editing ? fill(t('platformAccess.accessModule.editRole'), { value: String(existing!.name || existing!.key) }) : t('platformAccess.accessModule.createAccessRole'),
+      title: editing ? fill(t('platformAccess.accessModule.editRole'), { value: formatRoleName(existing!, locale) }) : t('platformAccess.accessModule.createAccessRole'),
       body: (
         <RbacRoleEditorBody
           existing={existing}
@@ -1057,8 +1068,8 @@ export function AccessModule() {
                   await refetchRbacSurface();
                   pushToast(
                     editing
-                      ? fill(t('platformAccess.accessModule.accessRoleUpdated'), { value: String(name || key) })
-                      : fill(t('platformAccess.accessModule.accessRoleCreated'), { value: String(name || key) }),
+                      ? fill(t('platformAccess.accessModule.accessRoleUpdated'), { value: formatRoleName({ key, name }, locale) })
+                      : fill(t('platformAccess.accessModule.accessRoleCreated'), { value: formatRoleName({ key, name }, locale) }),
                     'good',
                   );
                   modal.close();
@@ -1101,7 +1112,7 @@ export function AccessModule() {
                 {
                   onSuccess: async () => {
                     await refetchRbacSurface();
-                    pushToast(fill(t('platformAccess.accessModule.accessRoleDeactivated'), { value: String(role.name || role.key) }), 'good');
+                    pushToast(fill(t('platformAccess.accessModule.accessRoleDeactivated'), { value: formatRoleName(role, locale) }), 'good');
                     modal.close();
                     drawer.close();
                   },
@@ -1172,7 +1183,7 @@ export function AccessModule() {
             >
               {grantableRoleOptions.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.name} · {r.key}
+                  {joinFields([formatRoleName(r, locale), r.key], ' · ', locale)}
                 </option>
               ))}
             </select>
@@ -1355,7 +1366,7 @@ export function AccessModule() {
                     await refetchRbacSurface();
                     setTemplateApplyEvidence(result as RbacTemplateApplyResult);
                     pushToast(
-                      fill(t('platformAccess.accessModule.accessTemplateApplied'), { value: String(template.name || template.key) }),
+                      fill(t('platformAccess.accessModule.accessTemplateApplied'), { value: formatRoleName(template, locale) }),
                       'good',
                     );
                     modal.close();
@@ -1387,7 +1398,7 @@ export function AccessModule() {
     const roleTier = summary?.role_tier ?? null;
     const orgLabel = summary?.organization_label ?? null;
     drawer.open({
-      title: `${role.name} · ${role.key}`,
+      title: joinFields([formatRoleName(role, locale), role.key], ' · ', locale),
       size: 'lg',
       body: (
         <div data-testid="rbac-role-drawer-body" style={{ padding: '12px' }}>
@@ -1532,7 +1543,7 @@ export function AccessModule() {
     const permissions = template.permission_values ?? [];
 
     drawer.open({
-      title: `${template.name} - ${template.key}`,
+      title: joinFields([formatRoleName(template, locale), template.key], ' - ', locale),
       size: 'lg',
       body: (
         <div data-testid="rbac-template-drawer-body" style={{ padding: '12px' }}>
@@ -1600,7 +1611,13 @@ export function AccessModule() {
 
   const ROLE_COLUMNS: DataTableColumn<RbacRoleRow>[] = [
     { key: 'key', label: t('platformAccess.accessModule.roleSlug'), mono: true, sortable: true, filterable: true },
-    { key: 'name', label: t('platformAccess.accessModule.name'), sortable: true, filterable: true },
+    {
+      key: 'name',
+      label: t('platformAccess.accessModule.name'),
+      sortable: true,
+      filterable: true,
+      render: (_raw, row) => <RoleName role={row} locale={locale} />,
+    },
     { key: 'description', label: t('platformAccess.accessModule.description') },
     { key: 'permission_count', label: t('platformAccess.accessModule.permissions'), align: 'right', sortable: true },
     { key: 'assignment_count', label: t('platformAccess.accessModule.assignees2'), align: 'right', sortable: true },
@@ -1620,7 +1637,12 @@ export function AccessModule() {
     { key: 'user_email', label: t('platformAccess.accessModule.user'), mono: true, sortable: true, filterable: true },
     { key: 'user_full_name', label: t('platformAccess.accessModule.name'), sortable: true, filterable: true },
     { key: 'role_key', label: t('platformAccess.accessModule.role'), mono: true, sortable: true, filterable: true },
-    { key: 'role_name', label: t('platformAccess.accessModule.roleName'), sortable: true },
+    {
+      key: 'role_name',
+      label: t('platformAccess.accessModule.roleName'),
+      sortable: true,
+      render: (_raw, row) => <RoleName role={{ key: row.role_key, name: row.role_name }} locale={locale} />,
+    },
     { key: 'assigned_at', label: t('platformAccess.accessModule.assigned'), format: 'datetime', sortable: true },
     {
       key: 'revoked_at',
@@ -1639,7 +1661,13 @@ export function AccessModule() {
 
   const TEMPLATE_COLUMNS: DataTableColumn<RbacRoleTemplateRow>[] = [
     { key: 'key', label: t('platformAccess.accessModule.templateKey'), mono: true, sortable: true, filterable: true },
-    { key: 'name', label: t('platformAccess.accessModule.name'), sortable: true, filterable: true },
+    {
+      key: 'name',
+      label: t('platformAccess.accessModule.name'),
+      sortable: true,
+      filterable: true,
+      render: (_raw, row) => <RoleName role={row} locale={locale} />,
+    },
     { key: 'description', label: t('platformAccess.accessModule.description') },
     { key: 'permission_count', label: t('platformAccess.accessModule.permissions'), align: 'right', sortable: true },
     {
