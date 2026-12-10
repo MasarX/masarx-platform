@@ -8,6 +8,7 @@ const { cli, issueForDay, publish, safeLabel, screenIssue } = require('../../../
 const { configuredExclusions, failedTests, failureReasons, readSuiteReport, validResult, writeResult } = require('../../../scripts/ci/nightly-result.cjs');
 const { checkInventory, coverageGaps } = require('../../../scripts/ci/nightly-coverage.cjs');
 const { assertPublishedPorts, assertFreshMain, stackEnvironment } = require('../../../scripts/ci/nightly-local.cjs');
+const NightlyBrowserReporter = require('../../../scripts/ci/nightly-browser-reporter.cjs');
 
 const day = '2026-01-01';
 const started = day + 'T00:30:00.000Z';
@@ -186,6 +187,60 @@ test('nightly failure reasons redact environment secrets before clipping or spli
       if (saved[index] === undefined) delete process.env[name];
       else process.env[name] = saved[index];
     });
+  }
+});
+
+test('names every browser outcome with structured failure phases and only safe accessibility evidence', () => {
+  const file = path.join(root, 'outcomes.jsonl');
+  const reporter = new NightlyBrowserReporter();
+  reporter.file = file;
+  reporter.suite = 'Browser';
+  const location = { file: path.resolve(__dirname, '../../e2e/a11y.spec.ts'), line: 78, column: 5 };
+  const email = ['fixture', 'example.invalid'].join('@');
+  const url = new URL('/route?opaque=private-fixture-id', 'https://example.invalid');
+  const error = { stack: `Error: private page content\n    at case (${location.file}:83:9)` };
+  const attachment = (name, data) => ({ name, contentType: 'application/json', body: Buffer.from(JSON.stringify(data)) });
+  const spec = (title, outcome = 'unexpected') => ({
+    location, expectedStatus: 'passed', outcome: () => outcome, parent: { project: () => ({ name: 'chromium' }) },
+    titlePath: () => ['', 'chromium', 'a11y.spec.ts', title],
+  });
+  const tests = Array.from({ length: 25 }, (_, index) => spec(`baseline ${index} for ${email} at ${url}`));
+  const unstarted = spec('test left unstarted', 'skipped');
+  const passing = spec('passing test', 'expected');
+  reporter.onBegin({}, { allTests: () => [...tests, unstarted, passing] });
+  for (const [index, testCase] of tests.entries()) {
+    const title = index === 0 ? 'Accessibility readiness' : 'Axe assertion';
+    const step = { category: 'test.step', title, error, location, steps: [] };
+    reporter.onTestEnd(testCase, {
+      status: 'failed', error, steps: [step], attachments: [
+        attachment('accessibility-state', ['console-auth-required', url.href, email]),
+        ...(index === 0 ? [] : [attachment('axe-violations', []), attachment('axe-violations', [
+          { id: 'color-contrast', impact: 'serious', nodeCount: 2, nodes: [{ html: 'private page content' }] },
+          { id: url.href, impact: 'minor', nodeCount: 4 },
+        ])]),
+        attachment('trace', { url: url.href }),
+      ],
+    });
+  }
+  reporter.onTestEnd(passing, { status: 'passed', steps: [], attachments: [] });
+  reporter.onError({ message: url.href });
+  reporter.onEnd();
+
+  const contents = fs.readFileSync(file, 'utf8');
+  const rows = contents.trim().split('\n').map(line => JSON.parse(line));
+  expect(rows).toHaveLength(28);
+  expect(rows[0]).toMatchObject({
+    spec: 'tests/e2e/a11y.spec.ts', test: 'baseline 0 for [REDACTED_EMAIL] at [REDACTED_URL]',
+    project: 'chromium', phase: 'readiness', status: 'failed', pageStates: ['console-auth-required'],
+    location: { file: 'tests/e2e/a11y.spec.ts', line: 83, column: 9 },
+  });
+  expect(rows[0]).not.toHaveProperty('axeViolations');
+  expect(rows[24]).toMatchObject({ phase: 'axe-assertion', axeViolations: [{ id: 'color-contrast', impact: 'serious', nodeCount: 2 }] });
+  expect(rows[25]).toMatchObject({ test: 'passing test', status: 'passed', phase: null });
+  expect(rows[26]).toMatchObject({ test: null, status: 'error', phase: 'runner' });
+  expect(rows[27]).toMatchObject({ test: 'test left unstarted', status: 'not-run', phase: null });
+  for (const privateValue of [root, email, url.hostname, 'private-fixture-id', 'private page content']) {
+    expect(contents).not.toContain(privateValue);
   }
 });
 
@@ -426,6 +481,15 @@ test('hosted nightly runs both property files with the recorded seed and extende
   expect(secondIssue?.signature).toBe(firstIssue?.signature);
 });
 
+test('hosted nightly rejects a branch dispatch pinned to a different commit before starting suites', () => {
+  const run = runNightlyShell(':', ':', { hosted: true, hostedEnv: {
+    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/ci/nightly', EXPECTED_SHA: 'b'.repeat(40),
+  } });
+  expect(run.status).toBe(1);
+  expect(run.stderr).toContain('Extended tests off main require an exact-SHA branch dispatch.');
+  expect(fs.existsSync(path.join(root, 'result.json'))).toBe(false);
+});
+
 test('nightly stack applies the registered public Edge function settings once', () => {
   const repo = path.resolve(__dirname, '../../..');
   const { integrationFunctionConfig } = require('../../../scripts/ci-hosted/integration.cjs');
@@ -454,7 +518,9 @@ test('hosted nightly installs WebKit before PWA, reuses FieldOps export, and ski
     'esac',
     'if [[ -n "$PLAYWRIGHT_JSON_OUTPUT_NAME" ]]; then echo \'{"suites":[]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"; fi',
   ].join('\n');
-  const run = runNightlyShell(':', ':', { hosted: true, npmFixture });
+  const run = runNightlyShell(':', ':', { hosted: true, npmFixture, hostedEnv: {
+    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/ci/nightly', EXPECTED_SHA: sha,
+  } });
   expect(run.status).toBe(0);
   const { devices } = require('@playwright/test');
   expect(fs.readFileSync(path.join(root, 'fieldops-export-used'), 'utf8').trim()).toMatch(/\/fieldops-web$/);
@@ -464,7 +530,7 @@ test('hosted nightly installs WebKit before PWA, reuses FieldOps export, and ski
   expect(fs.readFileSync(path.join(root, 'console-manifest-used'), 'utf8')).toBe('readiness fixture\n');
   expect(run.stdout).toContain('[nightly] skip Console V2 visual (no visual spec files under apps/console-v2/tests/visual; #683)\n');
   const artifact = path.join(root, 'ci-reports', 'nightly-extended');
-  expect(fs.readdirSync(artifact)).toEqual(['summary.txt']);
+  expect(fs.readdirSync(artifact).sort()).toEqual(['outcomes.jsonl', 'summary.txt']);
   const summary = fs.readFileSync(path.join(artifact, 'summary.txt'), 'utf8');
   expect(summary).toContain('green FieldOps E2E (exit code 0)\n');
   expect(summary).toContain('green FieldOps PWA (exit code 0)\n');
@@ -506,7 +572,7 @@ test('hosted nightly records an unexpected setup exit in the result and summary'
   expect(summary).toContain('error Nightly setup (exit code 19)\n');
 });
 
-test('hosted nightly reports bounded, redacted output for every failed extended suite', () => {
+test('hosted nightly logs bounded failure output and keeps the artifact structured', () => {
   const bearer = Buffer.from('synthetic nightly fixture').toString('base64');
   const fixtureValue = ['disposable', 'suite', 'value'].join('-');
   const jwt = ['{"alg":"HS256"}', '{"sub":"synthetic"}', 'synthetic signature']
@@ -549,10 +615,10 @@ test('hosted nightly reports bounded, redacted output for every failed extended 
   expect(run.error).toBeUndefined();
   expect(run.status).toBe(1);
   const artifact = path.join(root, 'ci-reports', 'nightly-extended');
-  expect(fs.readdirSync(artifact).sort()).toEqual(['failure-tails.log', 'summary.txt']);
+  expect(fs.readdirSync(artifact).sort()).toEqual(['outcomes.jsonl', 'summary.txt']);
   const summary = fs.readFileSync(path.join(artifact, 'summary.txt'), 'utf8');
-  const failureTails = fs.readFileSync(path.join(artifact, 'failure-tails.log'), 'utf8');
-  expect(failureTails).toBe(run.stderr);
+  const inventory = fs.readFileSync(path.join(artifact, 'outcomes.jsonl'), 'utf8');
+  const outcomes = inventory.trim().split('\n').map(line => JSON.parse(line));
   for (const [name, status, code] of [
     ['Edge smoke', 'red', 17],
     ['Console Portal shared and accessibility E2E', 'error', 0],
@@ -565,6 +631,8 @@ test('hosted nightly reports bounded, redacted output for every failed extended 
     expect(run.stdout).toContain(`[nightly] ${status} ${name}\n`);
     expect(summary).toContain(`${status} ${name} (exit code ${code})\n`);
     expect(run.stderr).toContain(`[nightly] ${name} exited with code ${code}\n| `);
+    expect(outcomes).toContainEqual({ suite: name, spec: null, test: null,
+      phase: status === 'error' ? 'runner' : 'suite', status, exitCode: code });
   }
   const edgeTail = run.stderr.split('[nightly] Edge smoke exited with code 17\n')[1].split('\n[nightly]')[0];
   expect(edgeTail.split('\n').length).toBeLessThanOrEqual(12);
@@ -577,14 +645,14 @@ test('hosted nightly reports bounded, redacted output for every failed extended 
   expect(edgeTail).toContain('| received [REDACTED_TOKEN]');
   expect(edgeTail).toContain('| request [REDACTED_CONNECTION]');
   for (const secret of [bearer, fixtureValue, jwt, token, connection.username, connection.password]) {
-    expect(run.stdout + failureTails + summary).not.toContain(secret);
+    expect(run.stdout + run.stderr + inventory + summary).not.toContain(secret);
   }
   expect(run.stderr).not.toContain('earliest-edge-output');
   expect(run.stderr).not.toContain('earliest-visual-output');
   expect(run.stderr).toContain('| ' + 'é'.repeat(2047) + '!\n');
   expect(run.stdout).toContain('[nightly] green Calendar properties');
   expect(run.stdout + run.stderr).not.toMatch(/passing-calendar-(?:stdout|stderr)/);
-  expect(run.stdout + failureTails + summary).not.toMatch(/passing-calendar-(?:stdout|stderr)/);
+  expect(inventory + summary).not.toMatch(/passing-calendar-(?:stdout|stderr)|browser fixture output|edge fixture failed/);
   const localLog = fs.readFileSync(path.join(root, 'nightly.log'), 'utf8');
   expect(localLog).toContain('earliest-edge-output');
   expect(localLog).toContain('passing-calendar-stdout\npassing-calendar-stderr');
@@ -605,6 +673,7 @@ test('nightly reports fresh-checkout failure without publishing credentials or s
 
 function runNightlyShell(signal, supabase = 'exit 1', {
   hosted = false, npmFixture = ':', fixtureValue = '', preflightFixture = ':', reportDirectoryExitCode = 0, visualFiles = [],
+  hostedEnv = {},
 } = {}) {
   const bash = process.platform === 'win32'
     ? path.resolve(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0],
@@ -680,7 +749,8 @@ function runNightlyShell(signal, supabase = 'exit 1', {
   command('setsid', 'exit 0');
   command('supabase', supabase);
   const env = { ...process.env, NIGHTLY_PRIVATE_FIXTURE: 'discarded' };
-  if (hosted) Object.assign(env, { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha });
+  if (hosted) Object.assign(env, { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
+    GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha, ...hostedEnv });
   const args = hosted ? ' --hosted-extended' : '';
   return spawnSync(bash, ['-c', 'export PATH="$PWD/bin:$PATH"; bash scripts/ci/nightly-full.sh' + args], {
     cwd: root, encoding: 'utf8', timeout: 20000, windowsHide: true,

@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { outputTail, sanitize } = require('../ci-hosted/diagnostics.cjs');
+const { outputTail, redactAddresses, sanitize } = require('../ci-hosted/diagnostics.cjs');
 
 const statuses = ['green', 'red', 'error'];
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -139,6 +139,19 @@ function writeResult(file, { sha, started, finished, code, suites }) {
   return result;
 }
 
+function outcomeLabel(label) {
+  // Titles are test declarations, which sometimes interpolate a fixture identity.
+  return sanitize(redactAddresses(label))
+    .replace(/(?:[a-z][\w+.-]*:)?\/\/[^\s<>"']+|\?[^\s<>"'=]+=\S+/gi, '[REDACTED_URL]')
+    .replace(/(?<!\w)\+?\d(?:[ .()-]*\d){6,}(?!\w)/g, '[REDACTED_NUMBER]')
+    .replace(/[\p{C}\r\n]+/gu, ' ')
+    .trim();
+}
+
+function appendOutcome(file, row) {
+  fs.appendFileSync(file, JSON.stringify(row) + '\n', { mode: 0o600 });
+}
+
 if (require.main === module) {
   const [command, journal, ...args] = process.argv.slice(2);
   if (command === 'record') {
@@ -159,15 +172,18 @@ if (require.main === module) {
     fs.appendFileSync(journal, JSON.stringify({ name, status, failed_tests, skipped }) + '\n');
     console.log(status);
   } else if (command === 'failure-output') {
-    const [name, code, failureLog, report] = args;
+    const [name, code, report] = args;
     const output = fs.readFileSync(journal, 'utf8').replace(/\r\n?/g, '\n');
     const tail = outputTail(output, undefined, 12, 4096).trimEnd().replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
     const reasons = failureReasons(report).map(line => line.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ''));
     // Prefix every line so child output cannot issue runner commands.
     const lines = [...(tail ? tail.split('\n') : []), ...reasons].map(line => '| ' + line.replaceAll('##[', '# #['));
-    const diagnostic = [`[nightly] ${name} exited with code ${code}`, ...lines].join('\n');
-    console.error(diagnostic);
-    if (failureLog) fs.appendFileSync(failureLog, diagnostic + '\n');
+    console.error([`[nightly] ${name} exited with code ${code}`, ...lines].join('\n'));
+  } else if (command === 'suite-outcome') {
+    const [status, exitCode, phase] = args;
+    appendOutcome(process.env.NIGHTLY_OUTCOMES_FILE, {
+      suite: journal, spec: null, test: null, phase, status, exitCode: Number(exitCode),
+    });
   } else if (command === 'finish') {
     const [sha, started, code] = args;
     const suites = fs.readFileSync(journal, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
@@ -175,8 +191,9 @@ if (require.main === module) {
       ({ name, status: 'out-of-scope', reason, covered_by })));
     writeResult('result.json', { sha, started, code, finished: new Date().toISOString(), suites });
   } else {
-    throw new Error('Expected nightly result record or finish');
+    throw new Error('Expected nightly result record, failure-output, suite-outcome or finish');
   }
 }
 
-module.exports = { configuredExclusions, failedTests, failureReasons, isDay, readSuiteReport, validResult, writeResult };
+module.exports = { appendOutcome, configuredExclusions, failedTests, failureReasons, isDay, outcomeLabel, readSuiteReport,
+  validResult, writeResult };
