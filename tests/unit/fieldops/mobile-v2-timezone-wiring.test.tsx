@@ -36,6 +36,21 @@ const navigationItems = [
   ["supervisor-today", "Approvals", "tasks.read"],
 ] as const;
 
+const taskRows = [
+  {
+    task_id: "stop:test-stop",
+    title: "Sample stop",
+    route: "/mobile/stop/test-stop",
+    urgency: "now",
+    eta_iso: "2026-05-17T21:15:00Z",
+    meta: {
+      route_run_id: "test-route",
+      sequence_order: 1,
+      route_stop_status: "pending",
+    },
+  },
+];
+
 const rpcData: Record<string, unknown> = {
   ui_navigation_v1: {
     sections: [{
@@ -46,14 +61,8 @@ const rpcData: Record<string, unknown> = {
       })),
     }],
   },
-  resolve_fieldops_tasks_v1: [{
-    task_id: "stop:test-stop",
-    title: "Sample stop",
-    route: "/mobile/stop/test-stop",
-    urgency: "now",
-    eta_iso: "2026-05-17T21:15:00Z",
-    meta: { route_run_id: "test-route", sequence_order: 1, route_stop_status: "pending" },
-  }],
+  resolve_fieldops_tasks_v1: taskRows,
+  resolve_fieldops_tasks_v2: taskRows,
   resolve_fieldops_cash_drop_v1: {
     expected_sar: 15,
     safe_location: "Sample cash desk",

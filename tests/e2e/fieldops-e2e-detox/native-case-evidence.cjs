@@ -6,6 +6,7 @@ const { fixtureDirectory } = require('../../../scripts/ci-hosted/fieldops-fixtur
 
 const observedRpcs = new Set([
   'ui_context_v1', 'resolve_mobile_shell_policy', 'ui_navigation_v1', 'resolve_fieldops_tasks_v1',
+  'resolve_fieldops_tasks_v2',
   'resolve_fieldops_stop_detail_v1', 'ui_route_run_execution_manifest_v1',
   'register_user_device_v1', 'open_ops_session_v1', 'record_location_ping_v1', 'record_scan_event_v1',
 ]);

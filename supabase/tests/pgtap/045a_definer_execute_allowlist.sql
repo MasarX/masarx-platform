@@ -757,6 +757,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.resolve_fieldops_stop_detail_v1(uuid,text,jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_fieldops_supervisor_queue_v1(text,jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_fieldops_tasks_v1(text,jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.resolve_fieldops_tasks_v2(text,jsonb)', '{authenticated}', 'enriches authorized v1 task rows for the assigned driver or rider', 'postgres'),
   ('public.resolve_fieldops_trips_v1(text,jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_fieldops_wallet_v1(text,jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_integration_plugin_egress_policy_for_job_v1(uuid)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
