@@ -40,6 +40,17 @@ const SLA_DUE = ' موعد مستوى الخدمة';
 const MATCHES = 'يطابق {overallPass} من أصل ';
 const INSPECTED = 'وُضعت علامة الفحص على ';
 const REPLAY = 'أُضيفت إعادة التشغيل إلى قائمة الانتظار · ';
+const GRANTED = 'مُنحت {grantedCount} من أصل ';
+const RESOLVER = ' · تعتمد على الحسم';
+const SUSPENDED = 'تم إيقاف {succeeded} من أصل ';
+const REACTIVATED = 'تمت إعادة تفعيل {succeeded} من أصل ';
+const NOT_SUSPENDED = 'لم يُعلَّق {failed} من أصل ';
+const NOT_REACTIVATED = 'لم يُعَد تفعيل {failed} من أصل ';
+const RECONCILE_EN = ' will run from canonical transfer counts.';
+const RECONCILE_AR = ' للمطابقة في الوجهة اعتمادًا على أعداد التحويل المعتمدة.';
+const RECONCILED = 'تمت مطابقة {okCount} من أصل ';
+const RECONCILED_TAIL = ' - فشل {failed} - {value}';
+const RECORDED = 'تم تسجيل مطابقة التحويل - ';
 
 const ROWS: readonly Row[] = [
   // customers network
@@ -977,6 +988,94 @@ const ROWS: readonly Row[] = [
     ['(1 step)', '(2 steps)'],
     ['(0 خطوات)', '(خطوة واحدة)', '(خطوتان)', '(3 خطوات)', '(11 خطوةً)', '(100 خطوة)'],
   ],
+  // platform access
+  [
+    'platformAccess.accessModule.permissions2',
+    ['1 permission', '2 permissions'],
+    ['0 أذونات', 'إذن واحد', 'إذنان', '3 أذونات', '11 إذنًا', '100 إذن'],
+  ],
+  [
+    'platformAccess.accessModule.assignees',
+    ['1 assignee', '2 assignees'],
+    ['0 معيَّنين', 'معيَّن واحد', 'معيَّنان', '3 معيَّنين', '11 معيَّنًا', '100 معيَّن'],
+  ],
+  [
+    'platformAccess.accessModule.permissions3',
+    ['1 permission', '2 permissions'],
+    ['0 أذونات', 'إذن واحد', 'إذنان', '3 أذونات', '11 إذنًا', '100 إذن'],
+  ],
+  [
+    'platformAccess.accessModule.capabilitiesGranted',
+    ['{grantedCount}/1 capability granted', '{grantedCount}/2 capabilities granted'],
+    [
+      `${GRANTED}0 صلاحيات`,
+      `${GRANTED}صلاحية واحدة`,
+      `${GRANTED}صلاحيتين`,
+      `${GRANTED}3 صلاحيات`,
+      `${GRANTED}11 صلاحيةً`,
+      `${GRANTED}100 صلاحية`,
+    ],
+  ],
+  [
+    'platformAccess.accessModule.roleCount',
+    ['1 role', '2 roles'],
+    ['0 أدوار', 'دور واحد', 'دوران', '3 أدوار', '11 دورًا', '100 دور'],
+  ],
+  // platform alerts
+  [
+    'platformAlerts.conditionEditor.recentTriggersMatch',
+    ['{overallPass} / 1 recent trigger matches', '{overallPass} / 2 recent triggers match'],
+    [
+      `${MATCHES}0 مشغّلات حديثة`,
+      `${MATCHES}مشغّل حديث واحد`,
+      `${MATCHES}مشغّلين حديثين`,
+      `${MATCHES}3 مشغّلات حديثة`,
+      `${MATCHES}11 مشغّلًا حديثًا`,
+      `${MATCHES}100 مشغّل حديث`,
+    ],
+  ],
+  [
+    'platformAlerts.conditionEditor.fixValidationError',
+    ['Fix 1 validation error before saving', 'Fix 2 validation errors before saving'],
+    [
+      'أصلح 0 أخطاء تحقق قبل الحفظ',
+      'أصلح خطأ تحقق واحدًا قبل الحفظ',
+      'أصلح خطأي تحقق قبل الحفظ',
+      'أصلح 3 أخطاء تحقق قبل الحفظ',
+      'أصلح 11 خطأ تحقق قبل الحفظ',
+      'أصلح 100 خطأ تحقق قبل الحفظ',
+    ],
+  ],
+  [
+    'platformAlerts.conditionEditor.blocker',
+    ['1 blocker', '2 blockers'],
+    ['0 عوائق', 'عائق واحد', 'عائقان', '3 عوائق', '11 عائقًا', '100 عائق'],
+  ],
+  // platform feature flags
+  [
+    'platformFeatureFlags.bulkToggleConfirm.toggleFlags',
+    ['Toggle 1 flag', 'Toggle 2 flags'],
+    [
+      'تبديل 0 مفاتيح',
+      'تبديل مفتاح واحد',
+      'تبديل مفتاحين',
+      'تبديل 3 مفاتيح',
+      'تبديل 11 مفتاحًا',
+      'تبديل 100 مفتاح',
+    ],
+  ],
+  [
+    'platformFeatureFlags.featureFlagsModule.bulkToggleFlag',
+    ['Bulk toggle 1 flag', 'Bulk toggle 2 flags'],
+    [
+      'تبديل جماعي لـ 0 مفاتيح',
+      'تبديل جماعي لمفتاح واحد',
+      'تبديل جماعي لمفتاحين',
+      'تبديل جماعي لـ 3 مفاتيح',
+      'تبديل جماعي لـ 11 مفتاحًا',
+      'تبديل جماعي لـ 100 مفتاح',
+    ],
+  ],
   // platform labels
   [
     'platformLabels.reprintComposer.reprintQueuedFor',
@@ -1082,6 +1181,148 @@ const ROWS: readonly Row[] = [
     'platformImports.importSubmitPanel.warningCount',
     ['1 warning', '2 warnings'],
     ['0 تحذيرات', 'تحذير واحد', 'تحذيران', '3 تحذيرات', '11 تحذيرًا', '100 تحذير'],
+  ],
+  // platform mobile policy
+  [
+    'platformMobilePolicy.mobilePolicyModule.canonicalCategoriesResolverDriven',
+    ['1 canonical category · resolver-driven', '2 canonical categories · resolver-driven'],
+    [
+      `0 فئات معتمدة${RESOLVER}`,
+      `فئة معتمدة واحدة${RESOLVER}`,
+      `فئتان معتمدتان${RESOLVER}`,
+      `3 فئات معتمدة${RESOLVER}`,
+      `11 فئةً معتمدةً${RESOLVER}`,
+      `100 فئة معتمدة${RESOLVER}`,
+    ],
+  ],
+  // platform organizations
+  [
+    'platformOrganizations.rejectReasonForm.rejectRequests',
+    ['Reject 1 request', 'Reject 2 requests'],
+    ['رفض 0 طلبات', 'رفض طلب واحد', 'رفض طلبين', 'رفض 3 طلبات', 'رفض 11 طلبًا', 'رفض 100 طلب'],
+  ],
+  [
+    'platformOrganizations.organizationsModule.rejectTenantRequests',
+    ['Reject 1 tenant request', 'Reject 2 tenant requests'],
+    [
+      'رفض 0 طلبات مستأجرين',
+      'رفض طلب مستأجر واحد',
+      'رفض طلبي مستأجرين',
+      'رفض 3 طلبات مستأجرين',
+      'رفض 11 طلب مستأجر',
+      'رفض 100 طلب مستأجر',
+    ],
+  ],
+  // platform users
+  [
+    'platformUsers.profileTab.activeRole',
+    ['1 active role', '2 active roles'],
+    ['0 أدوار نشطة', 'دور نشط واحد', 'دوران نشطان', '3 أدوار نشطة', '11 دورًا نشطًا', '100 دور نشط'],
+  ],
+  [
+    'platformUsers.capabilitiesTab.permissions',
+    ['1 permission', '2 permissions'],
+    ['0 أذونات', 'إذن واحد', 'إذنان', '3 أذونات', '11 إذنًا', '100 إذن'],
+  ],
+  [
+    'platformUsers.usersModule.usersSuspendedCount',
+    ['{succeeded}/1 user suspended', '{succeeded}/2 users suspended'],
+    [
+      `${SUSPENDED}0 مستخدمين`,
+      `${SUSPENDED}مستخدم واحد`,
+      `${SUSPENDED}مستخدمَين`,
+      `${SUSPENDED}3 مستخدمين`,
+      `${SUSPENDED}11 مستخدمًا`,
+      `${SUSPENDED}100 مستخدم`,
+    ],
+  ],
+  [
+    'platformUsers.usersModule.usersReactivatedCount',
+    ['{succeeded}/1 user reactivated', '{succeeded}/2 users reactivated'],
+    [
+      `${REACTIVATED}0 مستخدمين`,
+      `${REACTIVATED}مستخدم واحد`,
+      `${REACTIVATED}مستخدمَين`,
+      `${REACTIVATED}3 مستخدمين`,
+      `${REACTIVATED}11 مستخدمًا`,
+      `${REACTIVATED}100 مستخدم`,
+    ],
+  ],
+  [
+    'platformUsers.usersModule.userSWereNot',
+    ['{failed}/1 user was not suspended', '{failed}/2 users were not suspended'],
+    [
+      `${NOT_SUSPENDED}0 مستخدمين`,
+      `${NOT_SUSPENDED}مستخدم واحد`,
+      `${NOT_SUSPENDED}مستخدمَين`,
+      `${NOT_SUSPENDED}3 مستخدمين`,
+      `${NOT_SUSPENDED}11 مستخدمًا`,
+      `${NOT_SUSPENDED}100 مستخدم`,
+    ],
+  ],
+  [
+    'platformUsers.usersModule.userSWereNot2',
+    ['{failed}/1 user was not reactivated', '{failed}/2 users were not reactivated'],
+    [
+      `${NOT_REACTIVATED}0 مستخدمين`,
+      `${NOT_REACTIVATED}مستخدم واحد`,
+      `${NOT_REACTIVATED}مستخدمَين`,
+      `${NOT_REACTIVATED}3 مستخدمين`,
+      `${NOT_REACTIVATED}11 مستخدمًا`,
+      `${NOT_REACTIVATED}100 مستخدم`,
+    ],
+  ],
+  // platform warehouse
+  [
+    'platformWarehouse.warehouseModule.destinationReconcileWorkflowsWill',
+    [`1 destination reconcile workflow${RECONCILE_EN}`, `2 destination reconcile workflows${RECONCILE_EN}`],
+    [
+      `ستُشغَّل 0 عمليات سير عمل${RECONCILE_AR}`,
+      `ستُشغَّل عملية سير عمل واحدة${RECONCILE_AR}`,
+      `ستُشغَّل عمليتا سير عمل${RECONCILE_AR}`,
+      `ستُشغَّل 3 عمليات سير عمل${RECONCILE_AR}`,
+      `ستُشغَّل 11 عملية سير عمل${RECONCILE_AR}`,
+      `ستُشغَّل 100 عملية سير عمل${RECONCILE_AR}`,
+    ],
+  ],
+  [
+    'platformWarehouse.warehouseModule.reconciledTransfersFailed',
+    [
+      'Reconciled {okCount}/1 transfer - {failed} failed - {value}',
+      'Reconciled {okCount}/2 transfers - {failed} failed - {value}',
+    ],
+    [
+      `${RECONCILED}0 تحويلات${RECONCILED_TAIL}`,
+      `${RECONCILED}تحويل واحد${RECONCILED_TAIL}`,
+      `${RECONCILED}تحويلين${RECONCILED_TAIL}`,
+      `${RECONCILED}3 تحويلات${RECONCILED_TAIL}`,
+      `${RECONCILED}11 تحويلًا${RECONCILED_TAIL}`,
+      `${RECONCILED}100 تحويل${RECONCILED_TAIL}`,
+    ],
+  ],
+  [
+    'platformWarehouse.warehouseModule.transferReconciliationRecordedTransfers',
+    ['Transfer reconciliation recorded - 1 transfer', 'Transfer reconciliation recorded - 2 transfers'],
+    [
+      `${RECORDED}0 تحويلات`,
+      `${RECORDED}تحويل واحد`,
+      `${RECORDED}تحويلان`,
+      `${RECORDED}3 تحويلات`,
+      `${RECORDED}11 تحويلًا`,
+      `${RECORDED}100 تحويل`,
+    ],
+  ],
+  [
+    'platformWarehouse.warehouseModule.items',
+    ['{received_count}/1 item', '{received_count}/2 items'],
+    [
+      '{received_count} من أصل 0 عناصر',
+      '{received_count} من أصل عنصر واحد',
+      '{received_count} من أصل عنصرين',
+      '{received_count} من أصل 3 عناصر',
+      '{received_count} من أصل 11 عنصرًا',
+      '{received_count} من أصل 100 عنصر',
+    ],
   ],
   // catalog lookups
   [

@@ -127,7 +127,8 @@ at multiple levels:
 | Per-view `search_debounce_ms` | overrides env var |
 | Allowed presets | 0, 150, 300, 600, 1000 ms |
 
-Users can change the debounce per saved table view through the toolbar.
+The toolbar shows no debounce control; search always uses the resolved
+configured delay.
 
 ## Images
 

@@ -1764,9 +1764,9 @@ describe('MappingModule', () => {
 
       const confirm = await screen.findByTestId('mapping-disable-impact-confirm');
       expect(confirm).toHaveTextContent('This mapping is used by live intake configuration');
-      expect(confirm).toHaveTextContent(/1 source(?!s)/);
+      expect(confirm).toHaveTextContent(/(?<!\d)1 source(?!s)/);
       expect(confirm).toHaveTextContent('2 rules');
-      expect(confirm).toHaveTextContent(/1 API route(?!s)/);
+      expect(confirm).toHaveTextContent(/(?<!\d)1 API route(?!s)/);
       expect(confirm).toHaveTextContent('Bound Source Guard');
       expect(upsertSpy).not.toHaveBeenCalled();
 

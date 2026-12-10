@@ -138,7 +138,6 @@ type ResourceTableProps = {
   clientPagination?: ClientPaginationConfig | null;
   onCreateRow?: () => void;
   toolbarAction?: React.ReactNode;
-  hideSearchDebounce?: boolean;
   /**
    * When provided, called instead of router.replace() for server-mode table
    * interactions (sort, filter, page size, pagination mode). This allows the
@@ -178,7 +177,6 @@ export function ResourceTable({
   clientPagination,
   onCreateRow,
   toolbarAction,
-  hideSearchDebounce = false,
   onServerNavigate,
   timeZone,
 }: ResourceTableProps) {
@@ -505,13 +503,7 @@ export function ResourceTable({
     clientPagination?.searchDebounceMs,
     searchDebounceOptions,
   ]);
-  const [searchDebounceMs, setSearchDebounceMs] = React.useState(
-    () => defaultSearchDebounceMs
-  );
-
-  React.useEffect(() => {
-    setSearchDebounceMs(defaultSearchDebounceMs);
-  }, [defaultSearchDebounceMs]);
+  const searchDebounceMs = defaultSearchDebounceMs;
   const activeFilterCount = React.useMemo(
     () => resolveActiveFilterCount(viewState?.activeFilters ?? null),
     [viewState?.activeFilters]
@@ -966,7 +958,6 @@ export function ResourceTable({
     );
     setConditionalFormatting(activeView?.conditional_formatting ?? null);
     resetRowState();
-    setSearchDebounceMs(defaultSearchDebounceMs);
     resetPagination();
     if (typeof showAnalytics === "boolean") {
       setAnalyticsEnabled(showAnalytics);
@@ -1027,12 +1018,6 @@ export function ResourceTable({
     },
     [updateSortState]
   );
-
-  const handleSearchDebounceChange = (value: number) => {
-    if (!Number.isFinite(value) || value < 0) return;
-    if (!searchDebounceOptions.includes(value)) return;
-    setSearchDebounceMs(value);
-  };
 
   const columnCount = activeColumns.length + (selectionEnabled ? 1 : 0) + (showRowNumbers ? 1 : 0);
   const safeColumnCount = Math.max(columnCount, 1);
@@ -1610,9 +1595,6 @@ export function ResourceTable({
             searchTerm={searchTerm}
             onSearchChange={setSearchTerm}
             onSearchClear={clearSearch}
-            searchDebounceMs={searchDebounceMs}
-            searchDebounceOptions={searchDebounceOptions}
-            onSearchDebounceChange={handleSearchDebounceChange}
             clientFilterActive={clientFilterActive}
             filteredCount={filteredCount}
             totalCount={totalCount}
@@ -1633,7 +1615,6 @@ export function ResourceTable({
             variant="embedded"
             testIdPrefix={tableTestIdPrefix}
             actionSlot={toolbarAction}
-            hideSearchDebounce={hideSearchDebounce}
           />
         }
       />
