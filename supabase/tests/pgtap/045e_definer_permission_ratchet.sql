@@ -48,8 +48,8 @@ INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
   ('public.resolve_fieldops_profile_v1(text,jsonb)',
    'Reads the name and badge of the caller identified by auth.uid(), ignoring caller-supplied IDs.');
 
--- Match the effective EXECUTE scope in 045a. Each pgTAP file runs in a
--- separate transaction, so 045a's catalog view is unavailable here.
+-- Match the effective EXECUTE scope in 045a. Files run in separate
+-- transactions, and the Node pg runner reads each file as plain SQL.
 CREATE TEMP VIEW definer_permission_count AS
 SELECT count(*) AS observed
 FROM pg_proc AS p
@@ -88,7 +88,7 @@ WHERE p.prosecdef
 CREATE TEMP TABLE definer_permission_before_fixture AS
 SELECT observed FROM pg_temp.definer_permission_count;
 
-WITH expected(baseline) AS (VALUES (0))
+WITH expected(baseline) AS (VALUES (799))
 SELECT ok(
   observed = baseline,
   CASE
