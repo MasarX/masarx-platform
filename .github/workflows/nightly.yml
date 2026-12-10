@@ -60,6 +60,8 @@ jobs:
           NODE
       - name: Run extended tests with disposable fixtures
         shell: bash
+        env:
+          NIGHTLY_DISPATCH_SHA: ${{ inputs.expected_sha }}
         run: bash scripts/ci/nightly-full.sh --hosted-extended
       - name: Upload extended suite diagnostics
         if: ${{ always() }}
