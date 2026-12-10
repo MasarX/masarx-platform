@@ -212,7 +212,7 @@
       "status": "Collection outcome",
       "unknown": "Unavailable",
       "empty": "No COD rows match these filters.",
-      "unavailable": "COD reconciliation is unavailable. Access, registry configuration or the read request could not be verified.",
+      "unavailable": "COD reconciliation is unavailable. Your access or this page's setup could not be confirmed. Try again.",
       "states": {
         "unknown": "Collection unknown — no payment snapshot",
         "invalid": "Invalid snapshot or unsupported amount precision",
@@ -442,7 +442,7 @@
       "logoHelp": "PNG, JPEG or WebP, at most 5 MiB and 4096 × 4096 pixels. The existing logo remains until a replacement is saved.",
       "save": "Save profile",
       "saving": "Saving…",
-      "saved": "Saved and confirmed by backend readback.",
+      "saved": "Saved and confirmed.",
       "loading": "Loading organization profile…",
       "loadFailed": "Could not load this profile with your current permissions. Reload to try again.",
       "saveFailed": "Could not confirm the update. Reload before trying again.",
@@ -539,20 +539,20 @@
         "contextUnavailableTitle": "UI context unavailable.",
         "contextUnavailableDiagnosis": "UI context could not be loaded.",
         "authRequiredAction": "Sign in to continue or request access from your organization admin.",
-        "contextUnavailableAction": "Confirm the UI read RPCs and RLS policies are provisioned.",
+        "contextUnavailableAction": "Try again. If this keeps happening, ask your administrator to check your access.",
         "diagnosis": "Diagnosis: {diagnosis}",
         "recommendedAction": "Recommended action: {action}",
         "details": "Details: {details}",
         "contextHints": {
           "profile": "Ensure the signed-in user has a user profile and an access scope.",
-          "registry": "Confirm UI registry/navigation settings are available and readable.",
+          "registry": "Your pages and navigation could not be loaded. Try again, or ask your administrator to check your access.",
           "network": "Confirm the Supabase URL/anon key are set for this workspace and the project is reachable."
         }
       }
     },
     "navigation": {
       "pendingLabel": "Navigation pending",
-      "pendingDescription": "Navigation updates once your access scope and UI registry resolve.",
+      "pendingDescription": "Navigation updates once your access is confirmed.",
       "nextStepsTitle": "Next steps",
       "nextStepsRefresh": "Refresh after signing in.",
       "nextStepsAccess": "Confirm your account has access to this app.",
@@ -584,7 +584,7 @@
       "pinAria": "Pin to favorites",
       "unpinAria": "Remove from favorites",
       "commandPaletteLabel": "Search",
-      "fallbackResourcesLabel": "Registry resources",
+      "fallbackResourcesLabel": "More pages",
       "disabled": {
         "noRoute": "This page is currently unavailable.",
         "missingCapability": "You do not have access to this page.",
@@ -659,11 +659,11 @@
     "commandPalette": {
       "title": "Command palette",
       "description": "Search navigation and workflow commands.",
-      "searchPlaceholder": "Search pages, workflows, commands, and backend references",
+      "searchPlaceholder": "Search pages, workflows, commands, and technical references",
       "searchAria": "Search command palette",
       "resultsLabel": "Command palette results",
       "shortcutHint": "Shortcut: {shortcut}",
-      "loading": "Loading command registry...",
+      "loading": "Loading commands...",
       "emptyTitle": "No matches",
       "emptyDescription": "Try a different keyword or refine your access scope.",
       "sections": {
@@ -681,13 +681,13 @@
         "missingCapability": "Missing required capability.",
         "needsSelection": "Requires a selection context.",
         "noTarget": "No route target available.",
-        "readUnavailable": "Read registry unavailable.",
+        "readUnavailable": "Page list unavailable.",
         "readRequired": "Read permission required.",
-        "commandUnavailable": "Command registry unavailable."
+        "commandUnavailable": "Command list unavailable."
       },
-      "registryUnavailable": "Command registry unavailable",
-      "readLoading": "Loading read registry...",
-      "backendReference": "Backend reference: {value}"
+      "registryUnavailable": "Commands unavailable",
+      "readLoading": "Loading pages...",
+      "backendReference": "Technical reference: {value}"
     },
     "scrollRegion": {
       "rowName": "{label}, {row}",
@@ -696,7 +696,7 @@
     "appShell": {
       "breadcrumb": "Breadcrumb",
       "skipToContent": "Skip to content",
-      "sidebarHint": "Navigation loads from capability policy and registry.",
+      "sidebarHint": "Navigation shows the pages your role can open.",
       "layoutFullLabel": "Full width",
       "layoutContainedLabel": "Contained width",
       "layoutFullAria": "Full width, switch layout",
@@ -1002,8 +1002,8 @@
           "jobCompletionPending": "Your file is opening now. Label job completion is still syncing.",
           "artifactPersistencePending": "Your file is opening now. Artifact persistence is still syncing."
         },
-        "readbackUnverified": "Download opened; backend completion unverified",
-        "readbackStopped": "Last readback: {detail} This panel is no longer checking backend completion. Open workflow outputs for current status."
+        "readbackUnverified": "Download opened; completion not confirmed yet",
+        "readbackStopped": "Last check: {detail} This panel is no longer checking for completion. Open workflow outputs for current status."
       },
       "clone": "Clone",
       "bulkAction": {
@@ -1273,7 +1273,7 @@
       "title": "{appLabel} commands",
       "description": "Workflow commands available in your workspace.",
       "sections": {
-        "registryTitle": "Command registry",
+        "registryTitle": "Commands",
         "registryDescription": "Browse and filter workflow commands available in this scope."
       },
       "filters": {
@@ -1292,9 +1292,9 @@
       },
       "errors": {
         "load": "Unable to load command catalog.",
-        "unavailable": "Command catalog unavailable. Sign in or confirm registry access.",
-        "registryUnavailable": "Command registry readback is unavailable.",
-        "readRegistry": "Read registry readback is unavailable."
+        "unavailable": "Command catalog unavailable. Sign in again or ask your administrator to check your access.",
+        "registryUnavailable": "Commands could not be loaded.",
+        "readRegistry": "Pages could not be loaded."
       },
       "summary": {
         "available": "Commands available: {count}",
@@ -1303,13 +1303,13 @@
         "capabilityBlocked": "All commands require capabilities that are not available in this scope.",
         "empty": "No commands configured for this scope.",
         "blocked": "No commands are runnable in {appLabel} for the current filters. Route-target blocked: {route}; command permission blocked: {command}; read permission blocked: {read}.",
-        "readUnavailable": "No commands can be confirmed runnable in {appLabel} because read registry readback is unavailable. Route-target blocked: {route}; command permission blocked: {command}; readback blocked: {read}."
+        "readUnavailable": "No commands can be confirmed runnable in {appLabel} because the page list could not be loaded. Route-target blocked: {route}; command permission blocked: {command}; page unavailable: {read}."
       },
       "status": {
         "allowed": "Allowed",
         "missingCapability": "Missing capability",
         "noCapability": "No capability set",
-        "readUnavailable": "Read registry unavailable",
+        "readUnavailable": "Page list unavailable",
         "readRequired": "Read permission required",
         "noTarget": "No route target"
       },
@@ -1321,11 +1321,11 @@
         "route": "Route",
         "workflow": "Workflow",
         "schema": "Schema",
-        "backendReference": "Backend reference",
+        "backendReference": "Technical reference",
         "bindingStage": "Binding stage"
       },
       "statusLabel": "Command catalog status",
-      "readStatusLabel": "Command catalog read registry status",
+      "readStatusLabel": "Command catalog page list status",
       "noTargetDescription": "This command is registered but has no {appLabel} request route, so it cannot be opened from this app."
     },
     "signedInRole": {
@@ -1358,8 +1358,8 @@
       "scopeLabel": "{scopeType}: {scopeLabel}",
       "errors": {
         "loadContext": "Unable to load dashboard context.",
-        "loadCommands": "Unable to load dashboard command registry.",
-        "loadRegistry": "Unable to load dashboard read registry."
+        "loadCommands": "Unable to load dashboard actions.",
+        "loadRegistry": "Unable to load dashboard pages."
       },
       "title": "{appLabel} overview",
       "subtitle": "Overview of your operations and workspace activity.",
@@ -1367,7 +1367,7 @@
         "overviewTitle": "Identity overview"
       },
       "unavailableTitle": "Dashboard unavailable.",
-      "unavailableAction": "Confirm UI context RPCs and RLS policies are provisioned.",
+      "unavailableAction": "Try again. If this keeps happening, ask your administrator to check your access.",
       "identityTitle": "Identity",
       "identityRole": "Role: {role}",
       "scopeTitle": "Scope",
@@ -1408,18 +1408,18 @@
         },
         "navigation": {
           "label": "Navigation",
-          "detail": "{count, plural, one {# section} other {# sections}} in navigation registry.",
-          "missing": "Navigation registry returned no sections."
+          "detail": "{count, plural, one {# section} other {# sections}} in navigation.",
+          "missing": "Navigation returned no sections."
         },
         "commands": {
           "label": "Commands",
           "detail": "{count, plural, one {# workflow command} other {# workflow commands}} registered.",
-          "missing": "Command registry returned no commands."
+          "missing": "No commands were returned."
         },
         "resources": {
           "label": "Resources",
-          "detail": "{count, plural, one {# resource} other {# resources}} in UI registry.",
-          "missing": "UI read registry returned no resources."
+          "detail": "{count, plural, one {# page} other {# pages}} available.",
+          "missing": "No pages were returned."
         },
         "settings": {
           "label": "Settings resolution",
@@ -1437,32 +1437,30 @@
           "description": "Assigned task queue filtered to the current operator."
         },
         "title": "Command center",
-        "description": "Operator lanes, queue counts, command coverage, and registry readback from UI rows.",
+        "description": "Today's work: the lanes you can open, their queues and the actions you can take.",
         "summary": {
-          "metricReadback": "Metric readback",
+          "metricReadback": "Lane counts",
           "metricReadbackValue": "{ready}/{total}",
-          "metricReadbackDetail": "Dashboard metrics returned for visible lanes.",
+          "metricReadbackDetail": "Counts loaded for every lane you can see.",
           "metricReadbackPartialDetail": "Metrics returned for {ready}/{total} {total, plural, one {visible lane} other {visible lanes}}.",
           "unavailableValue": "Unavailable",
           "workflowCommands": "Workflow commands",
-          "workflowCommandsDetail": "Registry commands backed by workflow execution.",
-          "workflowCommandsUnavailableDetail": "Command registry did not return workflow coverage.",
+          "workflowCommandsDetail": "Actions that start a workflow.",
+          "workflowCommandsUnavailableDetail": "Workflow actions could not be loaded.",
           "allowedCommands": "Allowed commands",
           "allowedCommandsValue": "{allowed}/{total}",
           "allowedCommandsDetail": "{restricted} restricted for this session.",
-          "allowedCommandsUnavailableDetail": "Command registry did not return permission coverage.",
-          "registryReadback": "Registry readback",
-          "registryReadbackReady": "Ready",
-          "registryReadbackReview": "Review",
-          "registryReadbackDetail": "Command and read registries responded.",
-          "registryReadbackIssues": "{count, plural, one {# registry issue needs review.} other {# registry issues need review.}}"
+          "allowedCommandsUnavailableDetail": "Your permitted actions could not be loaded.",
+          "registryReadback": "Data status",
+          "registryReadbackReview": "Needs attention",
+          "registryReadbackIssues": "{count, plural, one {Some data didn't load (# item). Try again.} other {Some data didn't load (# items). Try again.}}"
         },
         "degraded": {
-          "authority": "Registry authority conflicts:",
-          "authorityDetail": "Conflicting registry definitions excluded: {count}.",
-          "commands": "Command registry:",
-          "resources": "Read registry:",
-          "metrics": "Metric readback:",
+          "authority": "Conflicting settings:",
+          "authorityDetail": "Conflicting definitions left out: {count}.",
+          "commands": "Actions:",
+          "resources": "Pages:",
+          "metrics": "Lane counts:",
           "metricsDetail": "{ready}/{total} {total, plural, one {visible lane} other {visible lanes}} returned metrics."
         },
         "lanes": {
@@ -1476,7 +1474,6 @@
           "openCommands": "Open commands",
           "permissionRequired": "Read permission required."
         },
-        "records": "registry readback",
         "status": {
           "ready": "Ready",
           "restricted": "Restricted",
@@ -1504,11 +1501,11 @@
         },
         "printLabels": {
           "title": "Print-label command",
-          "description": "Command-registry entry for shipment label printing."
+          "description": "Shortcut to print shipment labels."
         },
         "shipments": {
           "title": "Shipment follow-up",
-          "description": "Open shipment records for label, status, and task readback."
+          "description": "Open shipment records to check labels, status, and tasks."
         }
       },
       "quickActionsTitle": "Quick actions",
@@ -1551,19 +1548,19 @@
       "description": "Route operations for your scope, grouped into lanes you can open and act on.",
       "errors": {
         "loadContext": "Unable to load route operations context.",
-        "loadRegistry": "Unable to load UI registry for route operations.",
-        "loadCommands": "Unable to load workflow command registry for route operations."
+        "loadRegistry": "Unable to load pages for route operations.",
+        "loadCommands": "Unable to load workflow actions for route operations."
       },
       "unavailable": {
         "title": "Route operations unavailable.",
-        "action": "Confirm UI context RPCs, navigation rows, and RLS policies are provisioned for this scope."
+        "action": "Try again. If this keeps happening, ask your administrator to check your access to this area."
       },
       "actions": {
         "openCommandCatalog": "Open command catalog"
       },
       "summary": {
         "title": "Workspace summary",
-        "description": "Route operations context resolved from navigation and registry rows.",
+        "description": "Your route lanes, their queues and the actions you can take.",
         "scope": "Scope",
         "lanes": "Resource lanes",
         "lanesValue": "{count} configured",
@@ -1586,7 +1583,7 @@
         "description": "Open timeline/map/dispatch lanes quickly and launch recovery workflows.",
         "emptyTitle": "No monitor presets available yet.",
         "workflowCoverage": "{lanes}/{totalLanes, plural, one {# lane} other {# lanes}} mapped to workflow commands ({commands, plural, one {# command} other {# commands}}).",
-        "commandRegistryWarning": "Command registry unavailable for route monitor presets ({detail}).",
+        "commandRegistryWarning": "Route monitor presets are unavailable because actions could not be loaded ({detail}).",
         "timelineLane": "Open timeline lane",
         "mapLane": "Open map lane",
         "dispatchLane": "Open dispatch lane",
@@ -1625,7 +1622,7 @@
       },
       "experience": {
         "title": "PoD and customer controls",
-        "description": "Review proof-of-delivery evidence and customer self-service coverage from registry lanes.",
+        "description": "Review proof-of-delivery evidence and customer self-service coverage across your lanes.",
         "emptyTitle": "No PoD or customer-control lanes available yet.",
         "coverage": "{pod, plural, one {# PoD lane} other {# PoD lanes}} • {customer, plural, one {# customer-action lane} other {# customer-action lanes}} across {totalLanes, plural, one {# lane} other {# lanes}}.",
         "openPodLane": "Open PoD lane",
@@ -1692,15 +1689,15 @@
         "sender": "Sender"
       },
       "title": "Exception inbox",
-      "description": "Workflow exception inbox built from navigation + registry rows.",
+      "description": "Workflow exceptions that need attention, grouped by lane.",
       "errors": {
         "loadContext": "Unable to load exception inbox context.",
-        "loadRegistry": "Unable to load UI registry for exception inbox.",
-        "loadCommands": "Unable to load workflow command registry for exception inbox."
+        "loadRegistry": "Unable to load pages for the exception inbox.",
+        "loadCommands": "Unable to load workflow actions for the exception inbox."
       },
       "unavailable": {
         "title": "Exception inbox unavailable.",
-        "action": "Confirm UI context RPCs, navigation rows, and RLS policies are provisioned for this scope."
+        "action": "Try again. If this keeps happening, ask your administrator to check your access to this area."
       },
       "actions": {
         "openCommandCatalog": "Open command catalog"
@@ -1728,7 +1725,7 @@
         "description": "Open the most urgent lanes quickly and run batch triage workflows.",
         "emptyTitle": "No triage presets available yet.",
         "workflowCoverage": "{lanes}/{totalLanes, plural, one {# lane} other {# lanes}} mapped to workflow commands ({commands, plural, one {# command} other {# commands}}).",
-        "commandRegistryWarning": "Command registry unavailable for triage presets ({detail}).",
+        "commandRegistryWarning": "Triage presets are unavailable because actions could not be loaded ({detail}).",
         "highestRisk": "Open highest-risk lane",
         "slaRisk": "Open SLA-risk lane",
         "slaCountdown": "Open SLA countdown lane",
@@ -1920,7 +1917,7 @@
       },
       "errors": {
         "metricsTitle": "Analytics unavailable.",
-        "commandTitle": "Command registry unavailable.",
+        "commandTitle": "Actions unavailable.",
         "resourceNotRegistered": "This page isn't set up for your workspace.",
         "resourceNotRegisteredSuggested": "This page isn't set up for your workspace. Try one of the suggested pages.",
         "suggestedResources": "Suggested resources:",
@@ -1930,7 +1927,7 @@
         "loadViews": "Unable to load saved views.",
         "loadMetrics": "Unable to load dataset metrics.",
         "loadResourceList": "Unable to load resource list.",
-        "loadCommandRegistry": "Unable to load command registry.",
+        "loadCommandRegistry": "Unable to load actions.",
         "loadRecord": "Unable to load record."
       },
       "openMode": {
@@ -3100,7 +3097,7 @@
         "scan": "Scan",
         "shipment_create": "Shipment Create",
         "shipment_created": "Shipment created",
-        "api_gateway_materialized": "API gateway materialized",
+        "api_gateway_materialized": "Created from provider connection",
         "comms_sms": "SMS",
         "comms_whatsapp": "WhatsApp",
         "comms_email": "Email",
@@ -3692,7 +3689,7 @@
         "submitFailed": "Unable to submit settings request.",
         "settingsRequestRpcUnavailable": "Settings request service is syncing. Retry in a few seconds.",
         "unavailableTitle": "Settings requests are unavailable.",
-        "unavailableAction": "Confirm settings registry access, then refresh or sign in again.",
+        "unavailableAction": "Confirm you have access to settings, then refresh or sign in again.",
         "scopeNotAllowed": "Selected scope is not available for this settings category."
       }
     },
@@ -4145,7 +4142,7 @@
     "marketplace": {
       "requestCreate": {
         "title": "Marketplace request",
-        "description": "Create demand through the request-kind registry and schema-driven payloads.",
+        "description": "Create a request by choosing its type and filling in its details.",
         "sectionTitle": "Create request",
         "sectionDescription": "Fields, labels, and payload shape come from marketplace request-kind rows.",
         "errors": {
@@ -4154,7 +4151,7 @@
           "payloadNotObject": "Payload must be a JSON object.",
           "poolNotCanonical": "Private pool selection must come from the canonical lookup.",
           "poolInvalid": "Private pool selection is invalid.",
-          "unreachable": "Request creation failed before reaching the API.",
+          "unreachable": "Request creation failed before reaching the server. Check your connection and try again.",
           "failed": "Request creation failed."
         },
         "success": {
@@ -4262,9 +4259,9 @@
           "configUnavailable": "Supabase runtime configuration is unavailable.",
           "urlMissing": "Supabase runtime URL is missing.",
           "sessionRequired": "Authenticated reviewer session is required.",
-          "unreachable": "Review request failed before reaching the API.",
+          "unreachable": "Review request failed before reaching the server. Check your connection and try again.",
           "failedStatus": "Review request failed with status {status}.",
-          "documentsNotConfirmed": "The API did not confirm a pending additional-document review. Reload the request before retrying."
+          "documentsNotConfirmed": "The server did not confirm a pending additional-document review. Reload the request before retrying."
         },
         "success": {
           "approved": "Marketplace participant approved.",
@@ -5201,7 +5198,7 @@
         "writeMode": "Write mode",
         "createOnly": "Create only",
         "upsert": "Upsert",
-        "importNotEnabled": "This table is visible in the resource registry, but import is not enabled for it yet.",
+        "importNotEnabled": "This table is available here, but import is not enabled for it yet.",
         "missingCapability": "Import is enabled for this table, but your current role cannot import into it.",
         "scopeTitle": "Import scope",
         "scopeDescription": "Choose the tenant, client, or sender context once. The importer will reuse that scope automatically for matching, validation, related pickers, and the final write.",
@@ -5403,8 +5400,8 @@
           "curl": "cURL",
           "openapi": "OpenAPI"
         },
-        "registryErrorTitle": "Mapping studio registry",
-        "registryErrorFallback": "Unable to load UI registry.",
+        "registryErrorTitle": "Mapping studio unavailable",
+        "registryErrorFallback": "Unable to load this page.",
         "spreadsheetParseFailed": "Spreadsheet parse failed",
         "spreadsheetParseFallback": "Unable to read the uploaded file.",
         "sourceParseFailed": "Source parse failed",
@@ -5438,7 +5435,7 @@
         "requestConfig": "Request config JSON",
         "working": "Working…",
         "parse": "Parse / infer",
-        "loadingRegistry": "Loading registry…",
+        "loadingRegistry": "Loading…",
         "targetSchemaWorkflow": "Target schema and workflow",
         "targetSchema": "Target schema JSON",
         "bindingMode": "Workflow binding mode",
@@ -5569,7 +5566,7 @@
         "failedReads": "Failed reads: {reads}.",
         "reads": {
           "profile": "profile",
-          "registry": "registry",
+          "registry": "page setup",
           "serviceLevels": "service levels",
           "serviceOfferings": "service offerings",
           "branches": "branches",

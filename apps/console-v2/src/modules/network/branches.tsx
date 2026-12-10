@@ -2764,7 +2764,7 @@ export function BranchesModule() {
                       }}
                     >
                       <span className="mono">
-                        {fill(t('branches.card.stops'), { used: fmtNumber(usedDay), total: fmtNumber(totalDay) })}
+                        {fill(tCount('branches.card.stops', totalDay), { used: fmtNumber(usedDay) })}
                       </span>
                       <span className="mono" style={{ color: 'var(--ink-3)' }}>
                         {fill(tCount('branches.card.vehiclesRoutes', cardSummary.active_vehicles ?? 0), {
