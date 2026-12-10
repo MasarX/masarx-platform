@@ -8,7 +8,7 @@
 // VIN >= 8, istimara not pending).
 
 import * as React from "react";
-import { redactDisplayErrorText } from "./mobile-display-error";
+import { readRpcErrorFields, redactDisplayErrorText } from "./mobile-display-error";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -169,7 +169,7 @@ export function MobileV2KycVehicleScreen(
       setCameraOpen(false);
     } catch (error) {
       setCameraError(redactDisplayErrorText(
-        error instanceof Error ? error.message : undefined,
+        readRpcErrorFields(error).message,
         copy.cameraCaptureFailedError,
       ));
     }

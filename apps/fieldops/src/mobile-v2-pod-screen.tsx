@@ -14,7 +14,7 @@
 
 import * as React from "react";
 import { StatusText } from "./mobile-status-announcement";
-import { redactDisplayErrorText } from "./mobile-display-error";
+import { readRpcErrorFields, redactDisplayErrorText } from "./mobile-display-error";
 import {
   ActivityIndicator,
   LayoutChangeEvent,
@@ -384,7 +384,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
       return artifact;
     } catch (error) {
       const message = redactDisplayErrorText(
-        error instanceof Error ? error.message : undefined,
+        readRpcErrorFields(error).message,
         strings.pod.registerFailed,
       );
       setCaptureError(message);
@@ -446,7 +446,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
       setCameraCapture(null);
     } catch (error) {
       setCaptureError(redactDisplayErrorText(
-        error instanceof Error ? error.message : undefined,
+        readRpcErrorFields(error).message,
         strings.pod.captureFailed,
       ));
     }

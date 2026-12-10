@@ -28,6 +28,7 @@ import {
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseExecutor } from "@masarx/auth/mobile";
 
+import { readRpcErrorFields } from "./mobile-display-error";
 import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
 import type { FieldOpsStrings } from "./i18n";
 
@@ -603,10 +604,8 @@ export function getMobileV2SupabaseSchemaClient(
   return schemaClientFactory.call(supabase, schema);
 }
 
-// Reads `code` from any object: supabase-js returns a plain `{ message, code, details, hint }` object when
-// `throwOnError` is off, and `callRpc` rethrows it as an Error carrying the same `code` (#2300).
 export function isMobileV2RpcAccessDenied(error: unknown): boolean {
-  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "42501";
+  return readRpcErrorFields(error).code === "42501";
 }
 
 /**
@@ -650,10 +649,8 @@ async function callRpc<TParams extends Record<string, unknown>>(
   try {
     params = await withMobileV2Attestation(input, input.name, input.params);
   } catch (attestError) {
-    const code = (attestError as { code?: unknown } | null)?.code;
-    const message =
-      (attestError as { message?: unknown } | null)?.message;
-    const text = typeof message === "string" && message !== "" ? message : "unknown";
+    const { code, message } = readRpcErrorFields(attestError);
+    const text = message || "unknown";
     emitMobileV2TraceEvent("rpc.error", {
       rpc: input.name,
       correlationId: trace.correlationId,
@@ -707,14 +704,12 @@ async function callRpc<TParams extends Record<string, unknown>>(
  */
 export function isMissingRpcError(error: unknown): boolean {
   if (!error) return false;
-  const message =
-    error instanceof Error
-      ? error.message
-      : typeof error === "string"
-        ? error
-        : "";
+  const { code, message: objectMessage } = readRpcErrorFields(error);
+  const message = typeof error === "string" ? error : objectMessage ?? "";
   const lc = message.toLowerCase();
   return (
+    code === "PGRST202" ||
+    code === "42883" ||
     lc.includes("pgrst202") ||
     lc.includes("42883") ||
     lc.includes("could not find the function") ||
@@ -733,11 +728,10 @@ export function isMissingRpcError(error: unknown): boolean {
  * rejections — that will recur on every replay and must surface to
  * the user instead of being silently queued.
  *
- * The classifier is heuristic by necessity: Supabase wraps Postgres
- * errors as Error instances with the SQLSTATE embedded in the message
- * (e.g. "...failed — 42501: row level security..."), and network
- * failures appear as generic `TypeError: Network request failed` or
- * `AbortError`. We err on the side of "retryable" for ambiguous cases
+ * The classifier uses structured codes and HTTP statuses when present.
+ * Transport failures can also carry only a message, such as
+ * `TypeError: Network request failed` or `AbortError`. We err on the
+ * side of "retryable" for ambiguous cases
  * because the cost of an extra outbox replay is small (idempotency
  * keys dedupe at the DB), while the cost of dropping a driver's work
  * on a transient hiccup is high.
@@ -746,12 +740,8 @@ const DETERMINISTIC_SQLSTATE = /\b(42\d{3}|22(?:\d{3}|P\d{2})|23\d{3}|28\d{3}|P0
 
 export function isRetryableRpcError(error: unknown): boolean {
   if (!error) return false;
-  const message =
-    error instanceof Error
-      ? error.message
-      : typeof error === "string"
-        ? error
-        : "";
+  const { code, message: objectMessage } = readRpcErrorFields(error);
+  const message = typeof error === "string" ? error : objectMessage ?? "";
   const lc = message.toLowerCase();
   // Network / transport faults — retry.
   if (
@@ -805,8 +795,7 @@ export function isRetryableRpcError(error: unknown): boolean {
   // deterministic, so match `22(\d{3}|P\d{2})`, not just `22\d{3}`.
   // #984: the server message rarely carries the SQLSTATE, so a refusal
   // such as 23514 is also read from the error's `code` (set by callRpc).
-  const code = (error as { readonly code?: unknown }).code;
-  if (DETERMINISTIC_SQLSTATE.test(message) || (typeof code === "string" && DETERMINISTIC_SQLSTATE.test(code))) {
+  if (DETERMINISTIC_SQLSTATE.test(message) || DETERMINISTIC_SQLSTATE.test(code ?? "")) {
     return false;
   }
   // Bare HTTP 5xx — treat as retryable; HTTP 4xx — do not retry.
@@ -969,7 +958,7 @@ export async function drainMobileV2Outbox(params: {
     } catch (error) {
       emitMobileV2TraceEvent("rpc.outbox.drain.policy_error", {
         trigger,
-        message: error instanceof Error ? error.message : String(error),
+        message: readRpcErrorFields(error).message ?? String(error),
       });
       throw error;
     }
@@ -1018,7 +1007,7 @@ export async function drainMobileV2Outbox(params: {
     return result;
   } catch (error) {
     emitMobileV2TraceEvent("rpc.outbox.drain.error", {
-      message: error instanceof Error ? error.message : String(error),
+      message: readRpcErrorFields(error).message ?? String(error),
     });
     throw error;
   }
