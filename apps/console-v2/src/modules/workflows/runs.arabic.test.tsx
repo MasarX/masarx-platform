@@ -33,7 +33,7 @@ describe('RunsModule in Arabic', () => {
   it('keeps the English copy and reads Arabic from the catalog', () => {
     expect(englishT('workflowRuns.tabs.triggers.label')).toBe('Triggers');
     expect(englishT('workflowRuns.runsModule.runHistoryStepTimeline')).toBe('Run history · step timeline');
-    expect(englishT('workflowRuns.runsModule.workflowRunInspectedOther')).toBe('{count} workflow runs inspected');
+    expect(englishT('workflowRuns.runsModule.workflowRunInspected.other')).toBe('{count} workflow runs inspected');
     expect(lookup(ar, 'workflowRuns.tabs.triggers.label')).toBe('المشغّلات');
     expect(lookup(ar, 'workflowRuns.runsModule.runHistoryStepTimeline')).toBe('سجل التشغيل · المخطط الزمني للخطوات');
   });
