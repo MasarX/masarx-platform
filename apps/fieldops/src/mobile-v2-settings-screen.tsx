@@ -228,7 +228,7 @@ export function MobileV2SettingsScreen(
   const writingDirection = resolveDirectionForLocale(locale);
   const notificationsRatio = `${formatMobileV2Number(notifications.onCount, displayLocale)}/${formatMobileV2Number(notifications.totalCount, displayLocale)}`;
   const notificationsSub = formatFieldOpsTemplate(
-    copy.notificationsSub,
+    selectFieldOpsPluralForm(copy, "notificationsSub", displayLocale, notifications.totalCount),
     { ratio: notificationsRatio },
     displayLocale,
   );

@@ -249,7 +249,7 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
         <FxCol gap={MOBILE_V2_SPACING.lg}>
           <FxSectionHead
             theme={theme}
-            label={copy.actionsHeading
+            label={selectFieldOpsPluralForm(copy, "actionsHeading", resolveLocaleCode(props.locale), policy.actions.length)
               .replace("{enabled}", () => formatMobileV2Number(enabledActions.length, props.locale))
               .replace("{total}", () => formatMobileV2Number(policy.actions.length, props.locale))}
           />
@@ -474,8 +474,10 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
         theme={theme}
         sub={`${copy.stickySub
           .replace("{mode}", () => (props.mode === "bulk" ? copy.modeBulkLower : copy.modeSingleLower))
-          .replace("{pending}", () => formatMobileV2Number(pendingScanCount, props.locale))
-          .replace("{actions}", () => formatMobileV2Number(enabledActions.length, props.locale))}${
+          .replace("{pending}", () => selectFieldOpsPluralForm(copy, "stickyPending", resolveLocaleCode(props.locale), pendingScanCount)
+            .replace("{count}", () => formatMobileV2Number(pendingScanCount, props.locale)))
+          .replace("{actions}", () => selectFieldOpsPluralForm(copy, "stickyActions", resolveLocaleCode(props.locale), enabledActions.length)
+            .replace("{count}", () => formatMobileV2Number(enabledActions.length, props.locale)))}${
           willConfirmBulk ? copy.stickyConfirmAbove.replace("{threshold}", () => formatMobileV2Number(policy.confirmThreshold, props.locale)) : ""
         }${allVisibleScansConfirmed ? copy.stickySaved : ""}`}
       >

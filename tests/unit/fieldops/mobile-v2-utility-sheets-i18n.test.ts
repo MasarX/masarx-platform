@@ -213,7 +213,7 @@ describe("MobileV2TaskFiltersSheet localization (#302, #1530)", () => {
       const values = collectVisibleAndAccessibleText();
       expect(values).toContain(copy.defaultTitle);
       expect(values).toContain(
-        formatFieldOpsTemplate(copy.activeSubtitle, { count: expectedCount }, locale),
+        formatFieldOpsTemplate(copy.activeSubtitleFew, { count: expectedCount }, locale),
       );
       expect(values).toContain(copy.clearAllA11y);
       expect(values).toContain(copy.clearCta);

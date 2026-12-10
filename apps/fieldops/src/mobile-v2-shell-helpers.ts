@@ -6,7 +6,7 @@
 // matches the source's resolution rules (lead icon, drawer trigger, sync
 // banner, tab budget, etc.) so the port reproduces shell behaviour exactly.
 
-import { EN_STRINGS, type FieldOpsStrings } from "./i18n";
+import { EN_STRINGS, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import {
   filterMobileV2Navigation,
@@ -74,7 +74,7 @@ export function resolveSyncBannerState(
       visible: true,
       kind: "offline",
       count,
-      label: strings.pendingOffline.replace("{count}", shown),
+      label: selectFieldOpsPluralForm(strings, "pendingOffline", locale ?? "en", count).replace("{count}", shown),
     };
   }
   // Online, queue exists, not actively syncing — show warning so the user
@@ -83,7 +83,7 @@ export function resolveSyncBannerState(
     visible: true,
     kind: "offline",
     count,
-    label: strings.pendingSync.replace("{count}", shown),
+    label: selectFieldOpsPluralForm(strings, "pendingSync", locale ?? "en", count).replace("{count}", shown),
   };
 }
 

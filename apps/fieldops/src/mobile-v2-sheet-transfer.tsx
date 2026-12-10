@@ -252,7 +252,7 @@ export function MobileV2TransferSheet(
               }}
             >
               {formatFieldOpsTemplate(
-                copy.parcelsSelectedHeading,
+                selectFieldOpsPluralForm(copy, "parcelsSelectedHeading", displayLocale, props.parcels.length),
                 { progress: parcelsProgress },
                 displayLocale,
               )}

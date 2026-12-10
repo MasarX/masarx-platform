@@ -17,6 +17,7 @@ import {
   resolveDirectionForLocale,
   resolveFieldOpsWorkRoleLabel,
   resolveLocaleCode,
+  selectFieldOpsPluralForm,
 } from "./i18n";
 import { formatRelativeAge } from "./mobile-outbox-aging";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
@@ -143,7 +144,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
   const outboxSegments = [
     queuedCount > 0 ? formatFieldOpsTemplate(t.outboxQueued, { count: formatMobileV2Number(queuedCount, props.locale) }, props.locale) : null,
     inFlightCount > 0 ? formatFieldOpsTemplate(t.outboxInFlight, { count: formatMobileV2Number(inFlightCount, props.locale) }, props.locale) : null,
-    failedCount > 0 ? formatFieldOpsTemplate(t.outboxFailed, { count: formatMobileV2Number(failedCount, props.locale) }, props.locale) : null,
+    failedCount > 0 ? formatFieldOpsTemplate(selectFieldOpsPluralForm(t, "outboxFailed", displayLocale, failedCount), { count: formatMobileV2Number(failedCount, props.locale) }, props.locale) : null,
   ].filter((segment): segment is string => segment !== null);
   const outboxLabel = props.deviceStateUnknownLabel
     ?? (outboxSegments.length > 0 ? outboxSegments.join(" · ") : t.outboxClear);
