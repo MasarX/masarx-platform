@@ -1376,7 +1376,15 @@
       "capabilitiesTitle": "الصلاحيات",
       "capabilitiesActive": "{count} نشطة",
       "capabilitiesResources": "{count, plural, zero {# موارد} one {مورد واحد} two {موردان} few {# موارد} many {# موردًا} other {# مورد}}",
-      "settingsResolutionLabel": "نتيجة تحديد الإعدادات:",
+      "settingsDefault": "الإعدادات: الافتراضية",
+      "settingsWorkspace": "الإعدادات: مضبوطة لمساحة عملك",
+      "details": {
+        "title": "تفاصيل الحساب ومساحة العمل",
+        "userIdLabel": "معرّف المستخدم",
+        "orgIdLabel": "معرّف المؤسسة",
+        "scopeIdLabel": "معرّف النطاق",
+        "settingsIdLabel": "معرّف الإعدادات"
+      },
       "contextHealthTitle": "سلامة السياق",
       "health": {
         "ok": "سليم",
@@ -1421,6 +1429,8 @@
         }
       },
       "commandCenter": {
+        "viewOnly": "يمكن لدورك عرض السجلات هنا دون بدء إجراءات.",
+        "viewOnlyOpen": "فتح {page}",
         "myDay": {
           "title": "يومي",
           "assigned": "{count} مُسندة إليك",

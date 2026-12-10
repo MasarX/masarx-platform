@@ -689,7 +689,7 @@ function _legacyBuildResponseEnvelope(
 // ---------- module ----------
 
 export function WebhookTesterModule() {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const identity = useIdentity();
   const canReadWebhooks = useCapability(CAP.WEBHOOKS_READ);
   const canReadPluginDiagnostics = useCapability(CAP.INTEGRATION_PLUGINS_READ);
@@ -1894,7 +1894,7 @@ export function WebhookTesterModule() {
                 <span style={{ color: 'var(--ink-3)' }}>{t('integrationsWebhookTester.webhookTesterModule.lastRun')} </span>
                 <span style={{ fontWeight: 600 }}>{fill(t('integrationsWebhookTester.webhookTesterModule.ms'), { lastDuration: String(lastDuration) })}</span>
                 <span style={{ color: 'var(--ink-3)', marginLeft: '6px' }}>
-                  {fill(t(trace.length === 1 ? 'integrationsWebhookTester.webhookTesterModule.stepOne' : 'integrationsWebhookTester.webhookTesterModule.stepOther'), { length: String(trace.length) })}
+                  {tCount('integrationsWebhookTester.webhookTesterModule.stepCount', trace.length)}
                 </span>
               </div>
             </div>

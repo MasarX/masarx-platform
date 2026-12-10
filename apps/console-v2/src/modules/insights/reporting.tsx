@@ -278,7 +278,7 @@ export function ReportingModule(): ReactElement {
   const freshnessTitle = fill(t('insightsReporting.pills.freshnessTitle'), {
     fresh: fmtNumber(directoryStats.fresh),
     withRollup: fmtNumber(directoryStats.withRollup),
-    active: fmtNumber(directoryStats.active),
+    active: tCount('insightsReporting.pills.activeDefinitionCount', directoryStats.active),
   });
 
   if (!canRead) {
