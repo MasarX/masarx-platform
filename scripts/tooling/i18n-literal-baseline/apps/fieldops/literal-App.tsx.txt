@@ -1,1 +1,1 @@
-apps/fieldops/App.tsx 293
+apps/fieldops/App.tsx 288

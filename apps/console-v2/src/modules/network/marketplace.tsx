@@ -3380,7 +3380,7 @@ export function MarketplaceModule() {
               delta={
                 avgReputation == null
                   ? t('marketplace.kpi.noSnapshots')
-                  : fill(t('marketplace.kpi.acrossParticipants'), { n: fmtNumber(reputationByParticipant.size) })
+                  : tCount('marketplace.kpi.acrossParticipants', reputationByParticipant.size)
               }
               tone={
                 avgReputation == null

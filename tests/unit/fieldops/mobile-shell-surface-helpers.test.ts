@@ -1513,9 +1513,9 @@ describe("fieldops live projections", () => {
     expect(app).not.toContain('pickup_waves_list_v1');
     expect(app).toContain('p_shipment_ids: null');
     expect(app).toContain('uiClient.listResource(query.resource, query.filters, 50, 0, null)');
-    expect(app).toContain('No visible live records in this scope.');
-    expect(app).toContain('Live sources are not available for this scope.');
-    expect(app).toContain('One or more scoped sources failed.');
+    expect(app).toContain('{strings.shell.liveSources.empty}');
+    expect(app).toContain('{strings.shell.liveSources.absent}');
+    expect(app).toContain('{strings.shell.liveSources.partialFailure}');
     expect(app).toContain('stableStringify(me?.access_scope ?? null)');
     expect(app).toContain('Array.isArray(data) && data.length < 50');
     expect(app).toContain('Boolean(liveRegistryQuery.data)');
