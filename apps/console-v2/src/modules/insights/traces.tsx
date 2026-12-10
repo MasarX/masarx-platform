@@ -33,6 +33,8 @@ import { useTrace } from '@/lib/queries';
 import { useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
+
+type TCount = ReturnType<typeof useI18n>['tCount'];
 import { useDrawer } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { lookupRow } from '@/lib/api';
@@ -160,7 +162,7 @@ function ObservabilityRow({ row, totalMs, fmtNumber, onSelect }: ObservabilityRo
   );
 }
 
-function eventDrawerBody(row: TimelineRow, t: Translate): ReactNode {
+function eventDrawerBody(row: TimelineRow, t: Translate, tCount: TCount): ReactNode {
   const meta = row.ev.metadata ?? {};
   const metaKeys = Object.keys(meta);
   return (
@@ -178,7 +180,7 @@ function eventDrawerBody(row: TimelineRow, t: Translate): ReactNode {
         <>
           <h4 className="eyebrow" style={{ marginTop: '12px' }}>{t('insightsTraces.eventDrawerBody.additionalDetails')}</h4>
           <p className="state__hint">
-            {fill(t(metaKeys.length === 1 ? 'insightsTraces.eventDrawerBody.additionalDetailsCountOne' : 'insightsTraces.eventDrawerBody.additionalDetailsCount'), { count: String(metaKeys.length) })}
+            {tCount('insightsTraces.eventDrawerBody.additionalDetailsCount', metaKeys.length)}
           </p>
         </>
       )}
@@ -264,7 +266,7 @@ function WorkflowRunCard({ wr }: { wr: UiTraceWorkflowRun }) {
 export function TracesModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.OBSERVABILITY_READ);
-  const { t, fmtNumber } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
   const drawer = useDrawer();
   const search = useInsightsSearch();
   const updateSearch = useUpdateSearch();
@@ -331,10 +333,10 @@ export function TracesModule() {
       drawer.open({
         title: fill(t('insightsTraces.tracesModule.eventEventType'), { event_type: String(row.ev.event_type) }),
         size: 'md',
-        body: eventDrawerBody(row, t),
+        body: eventDrawerBody(row, t, tCount),
       });
     },
-    [drawer, activeId, t],
+    [drawer, activeId, t, tCount],
   );
 
   const headerPills = useMemo<ReactNode[]>(() => {
@@ -362,10 +364,9 @@ export function TracesModule() {
       list.push(
         <Chip
           key="evcount"
-          label={fill(t('insightsTraces.tracesModule.eventCounts'), {
-            events: String(observabilityEvents.length),
-            domain: String(domainEvents.length),
-            workflows: String(workflowRuns.length),
+          label={fill(tCount('insightsTraces.tracesModule.eventCounts', observabilityEvents.length), {
+            domain: tCount('insightsTraces.tracesModule.domainEventCount', domainEvents.length),
+            workflows: tCount('insightsTraces.tracesModule.workflowCount', workflowRuns.length),
           })}
           kind="neutral"
           size="xs"
@@ -374,7 +375,7 @@ export function TracesModule() {
       );
     }
     return list;
-  }, [totalMs, fmtNumber, observabilityEvents.length, domainEvents.length, workflowRuns.length, t]);
+  }, [totalMs, fmtNumber, observabilityEvents.length, domainEvents.length, workflowRuns.length, t, tCount]);
 
   const noResults =
     observabilityEvents.length === 0 &&

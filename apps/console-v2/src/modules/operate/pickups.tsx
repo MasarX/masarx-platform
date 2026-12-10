@@ -52,7 +52,7 @@ import * as api from '@/lib/api';
 import { lookupRow } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { localDateTimeInputToUtc, toDateTimeInputValue } from '@/lib/date-input';
-import { englishT, fill, useT, type Translate } from '@/lib/i18n';
+import { englishT, fill, useT, useTCount, type Translate } from '@/lib/i18n';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
 
@@ -650,6 +650,7 @@ function RequestsTab({
   requestReadback: PickupRequestReadback | null;
 }) {
   const t = useT();
+  const tCount = useTCount();
   const go = useConsoleNavigator();
   const [waveReadback, setWaveReadback] = useState<PickupWaveReadback | null>(null);
   const columns: Array<DataTableColumn<PickupRequestRow>> = useMemo(
@@ -681,7 +682,7 @@ function RequestsTab({
       (w) => lookupRow('pickup_wave_status', w.status)?.metadata?.is_assignable === true,
     );
     modal.open({
-      title: fill(t('pickups.requests.addToWaveTitle'), { n: rs.length }),
+      title: tCount('pickups.requests.addToWaveTitle', rs.length),
       body: (
         <AddToWaveBody
           requests={rs}
@@ -795,7 +796,7 @@ function RequestsTab({
                 shipment_ids: rs.map((r) => r.shipment_id),
               });
               await recordWaveReadback(res, rs.length, 'request_bulk_create_wave');
-              pushToast(fill(t('pickups.toast.waveCreatedCount'), { n: rs.length }), 'good');
+              pushToast(tCount('pickups.toast.waveCreatedCount', rs.length), 'good');
             } catch (err) {
               pushPickupWaveFailure(err, t);
             }
@@ -829,6 +830,7 @@ function AddToWaveBody({
   // dropped; we now use `route_run_id` as the radio value SSOT and format
   // the visible label via `waveDisplayLabel(w)`.
   const t = useT();
+  const tCount = useTCount();
   const [pickedWave, setPickedWave] = useState<string>(assignableWaves[0]?.route_run_id ?? '__new__');
   const shipmentIds = requests.map((r) => r.shipment_id);
 
@@ -848,7 +850,7 @@ function AddToWaveBody({
             style={{ marginInlineEnd: '8px' }}
           />
           <strong>{t('pickups.addToWave.createNew')}</strong>
-          <span className="mono" style={{ marginInlineStart: '8px', color: 'var(--ink-3)' }}>{fill(t('pickups.addToWave.requestCount'), { n: shipmentIds.length })}</span>
+          <span className="mono" style={{ marginInlineStart: '8px', color: 'var(--ink-3)' }}>{tCount('pickups.addToWave.requestCount', shipmentIds.length)}</span>
         </label>
         {assignableWaves.map((w) => {
           const value = w.route_run_id ?? w.id;
@@ -865,7 +867,7 @@ function AddToWaveBody({
               />
               <strong>{label}</strong>
               <bdi style={{ marginInlineStart: '8px' }}>{waveBranchLabel(w, undefined, t)}</bdi>
-              <span className="mono" style={{ marginInlineStart: '8px', color: 'var(--ink-3)' }}>{fill(t('pickups.addToWave.waveCounts'), { req: w.pickup_stop_count, pkgs: w.total_box_count })}</span>
+              <span className="mono" style={{ marginInlineStart: '8px', color: 'var(--ink-3)' }}>{fill(tCount('pickups.addToWave.waveCounts', w.pickup_stop_count), { packages: tCount('pickups.addToWave.packageCount', w.total_box_count) })}</span>
             </label>
           );
         })}
@@ -892,7 +894,7 @@ function AddToWaveBody({
             try {
               const res = await createPickupWaveStrict(payload);
               pushToast(
-                fill(t(res.created === false ? 'pickups.toast.waveReusedCount' : 'pickups.toast.waveCreatedCount'), { n: shipmentIds.length }),
+                tCount(res.created === false ? 'pickups.toast.waveReusedCount' : 'pickups.toast.waveCreatedCount', shipmentIds.length),
                 'good',
               );
               await onDone({
@@ -1089,6 +1091,7 @@ function WavesTab({
   drawer: ReturnType<typeof useDrawer>;
 }) {
   const t = useT();
+  const tCount = useTCount();
   const driversQuery = useCompleteResourceList<DriverRow>('drivers');
   const drivers = (driversQuery.data?.rows ?? []) as DriverRow[];
   const branchesQuery = useCompleteResourceList<BranchLookupRow>('branches');
@@ -1188,7 +1191,7 @@ function WavesTab({
         await onChanged();
         setAssignmentReadback({
           title: t('pickups.waves.assignmentStatus'),
-          waveId: fill(t('pickups.waves.count'), { n: okCount }),
+          waveId: tCount('pickups.waves.count', okCount),
           waveCount: okCount,
           driverLabel: driverLabelById.get(driverId) ?? driverId,
           rpc: 'assign_pickup_wave_v1',
@@ -1279,7 +1282,7 @@ function WavesTab({
             // W17-3: derive display label from canonical route_run_id.
             ? fill(t('pickups.waves.assignTitle'), { wave: waveDisplayLabel(assignTarget.wave, t) })
             : assignTarget?.kind === 'bulk'
-              ? fill(t('pickups.waves.assignTitleBulk'), { n: assignTarget.waves.length })
+              ? tCount('pickups.waves.assignTitleBulk', assignTarget.waves.length)
               : t('pickups.waves.assignDriver')
         }
         source={{
@@ -1318,6 +1321,7 @@ function FailuresTab({
   onOpenShipment: (shipmentId: string) => void;
 }) {
   const t = useT();
+  const tCount = useTCount();
   const [retryReadback, setRetryReadback] = useState<PickupRetryReadback | null>(null);
   const columns: Array<DataTableColumn<PickupFailureRow>> = useMemo(
     () => [
@@ -1409,7 +1413,7 @@ function FailuresTab({
                 shipment_ids: rs.map((r) => r.shipment_id),
               });
               await recordRetryReadback(res, rs.length, 'failure_bulk_retry');
-              pushToast(fill(t('pickups.toast.retryQueued'), { n: rs.length }), 'good');
+              pushToast(tCount('pickups.toast.retryQueued', rs.length), 'good');
             } catch (err) {
               pushPickupWaveFailure(err, t);
             }

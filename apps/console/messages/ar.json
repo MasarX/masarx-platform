@@ -259,11 +259,6 @@
         "title": "إعداد تكاملات Webhook",
         "description": "ربط الأنظمة الخارجية عبر Webhook.",
         "action": "عرض Webhooks"
-      },
-      "exploreCommands": {
-        "title": "استكشاف كتالوج الأوامر",
-        "description": "اكتشف العمليات وسير العمل المتاحة.",
-        "action": "تصفح الأوامر"
       }
     }
   }

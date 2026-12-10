@@ -148,7 +148,7 @@ function statusTone(status: string) {
 }
 
 export function CustomerMigrationModule() {
-  const { t, fmtList } = useI18n();
+  const { t, tCount, fmtList } = useI18n();
   const canReadPlugin = useCapability(CAP.INTEGRATION_PLUGINS_READ);
   const canWritePlugin = useCapability(CAP.INTEGRATION_PLUGINS_WRITE);
   const canTestPlugin = useCapability(CAP.INTEGRATION_PLUGINS_TEST);
@@ -484,7 +484,7 @@ export function CustomerMigrationModule() {
             <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.idempotency'), { value: String(result?.idempotency_reused ? t('integrationsCustomerMigration.customerMigrationModule.existingImportJobReused') : result ? t('integrationsCustomerMigration.customerMigrationModule.newImportJob') : t('integrationsCustomerMigration.customerMigrationModule.notChecked')) })}</p>
             <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.pluginVersion'), { value: String(result?.plugin_version_id ?? t('integrationsCustomerMigration.customerMigrationModule.noRunYet')) })}</p>
             <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.pluginBinding'), { value: String(result?.plugin_binding_id ?? t('integrationsCustomerMigration.customerMigrationModule.noRunYet')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.jobReadback'), { value: String(importJob ? fill(t('integrationsCustomerMigration.customerMigrationModule.rows'), { status: String(importJob.status), value: String(importJob.row_count ?? 0) }) : t('integrationsCustomerMigration.customerMigrationModule.noRunYet')) })}</p>
+            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.jobReadback'), { value: String(importJob ? fill(tCount('integrationsCustomerMigration.customerMigrationModule.rows', importJob.row_count ?? 0), { status: String(importJob.status) }) : t('integrationsCustomerMigration.customerMigrationModule.noRunYet')) })}</p>
             <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.workflow'), { value: String(result?.workflow_run_id ?? t('integrationsCustomerMigration.customerMigrationModule.noRunYet')) })}</p>
             <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.decision2'), { value: String(result?.decision_log_id ?? t('integrationsCustomerMigration.customerMigrationModule.noRunYet')) })}</p>
             <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.events'), { value: String(result?.domain_event_ids?.length ?? 0) })}</p>

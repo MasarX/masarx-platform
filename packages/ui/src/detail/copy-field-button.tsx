@@ -3,7 +3,7 @@
 import * as React from "react";
 import { copyTextToClipboard } from "../clipboard";
 import { focusRingClasses } from "../form-classes";
-import { useToast } from "../use-toast";
+import { useOptionalToast } from "../use-toast";
 import { createUiTranslator } from "../i18n";
 import { cn } from "../utils";
 
@@ -11,20 +11,22 @@ type CopyFieldButtonProps = {
   value: string;
   label?: string;
   className?: string;
+  /** The page's locale; without it the configured UI locale names the button. */
+  locale?: string;
 };
 
 /**
  * Small copy button that appears on hover inside a detail field row.
  */
-export function CopyFieldButton({ value, label, className }: CopyFieldButtonProps) {
-  const { toast } = useToast();
-  const t = createUiTranslator("ui.copyField");
+export function CopyFieldButton({ value, label, className, locale }: CopyFieldButtonProps) {
+  const toast = useOptionalToast()?.toast;
+  const t = createUiTranslator("ui.copyField", { locale });
 
   const handleCopy = React.useCallback(
     async (event: React.MouseEvent) => {
       event.stopPropagation();
       const success = await copyTextToClipboard(value);
-      toast({
+      toast?.({
         title: success ? t("copied") : t("copyFailed"),
         description: success && label ? t("copiedDescription", { label }) : undefined,
         tone: success ? "success" : "error",

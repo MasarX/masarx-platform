@@ -55,7 +55,7 @@ import { useDrawer, useModal, type OpenDrawerOptions } from '@/hooks/useOverlay'
 import { pushToast } from '@/components/toastStore';
 import { useIdentity, useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
-import { useI18n, useFmtList, useT, fill, englishT, resolveIntlLocale, type Translate } from '@/lib/i18n';
+import { useI18n, useFmtList, useT, useTCount, fill, englishT, resolveIntlLocale, type Translate } from '@/lib/i18n';
 import { agingBucket, formatDueDays } from './_matcher';
 import { SeamLine } from './_shared';
 import { getLookups } from '@/lib/api';
@@ -491,7 +491,7 @@ export function BillingModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.BILLING_READ);
   const { scope, currentTenantId } = useIdentity();
-  const { t, locale, fmtCurrency, fmtDateTime } = useI18n();
+  const { t, tCount, locale, fmtCurrency, fmtDateTime } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
   const [openInvoiceId, setOpenInvoiceId] = useState<string | null>(null);
@@ -1573,7 +1573,7 @@ export function BillingModule() {
                   {
                     onSuccess: (res) => {
                       pushToast(
-                        fill(t('billing.toast.bulkSent'), { n: res.succeeded_count }) + (res.failed_count ? fill(t('billing.toast.bulkFailed'), { n: res.failed_count }) : ''),
+                        tCount('billing.toast.bulkSent', res.succeeded_count) + (res.failed_count ? fill(t('billing.toast.bulkFailed'), { n: res.failed_count }) : ''),
                         res.failed_count ? 'warn' : 'good',
                       );
                     },
@@ -1755,6 +1755,7 @@ function LinesTab({
   currency: string;
 }) {
   const t = useT();
+  const tCount = useTCount();
   const fmtList = useFmtList();
   const columns: Array<DataTableColumn<BillingInvoiceLineRow>> = useMemo(
     () => [
@@ -1799,13 +1800,13 @@ function LinesTab({
               title={fmtList(ids)}
               style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}
             >
-              {fill(ids.length === 1 ? t('billing.lines.eventOne') : t('billing.lines.eventOther'), { n: ids.length })}
+              {tCount('billing.lines.eventCount', ids.length)}
             </span>
           );
         },
       },
     ],
-    [fmtCurrency, currency, t, fmtList],
+    [fmtCurrency, currency, t, tCount, fmtList],
   );
 
   if (lines.length === 0) {

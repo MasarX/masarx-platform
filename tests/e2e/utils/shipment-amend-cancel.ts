@@ -38,7 +38,7 @@ async function provisionShipments(pool: Pool, supabaseUrl: string) {
         statement_timestamp() - make_interval(hours => $6::int))`,
     [allowed, blocked, organizationId, clientId, sender, policy.window_hours + 1],
   );
-  return { allowed, blocked, email, password, userId };
+  return { allowed, blocked, email, password, userId, windowHours: policy.window_hours };
 }
 
 export async function exerciseShipmentChange(page: Page, testInfo: TestInfo, surface: Surface, operation: Operation) {
@@ -49,7 +49,7 @@ export async function exerciseShipmentChange(page: Page, testInfo: TestInfo, sur
   // The helper owns the mutation, database and Auth loopback guards.
   const { pool, supabaseUrl } = openGeneratedFixtureDatabase("shipment-amend-cancel");
   try {
-    const { allowed, blocked, email, password, userId } = await provisionShipments(pool, supabaseUrl);
+    const { allowed, blocked, email, password, userId, windowHours } = await provisionShipments(pool, supabaseUrl);
     await seedBrowserAuthSession({ page, surfaceOrigin: appOrigin, email, password, label: surface });
 
     const basePath = surface === "portal" ? getPortalBasePath() : getConsoleBasePath();
@@ -58,7 +58,9 @@ export async function exerciseShipmentChange(page: Page, testInfo: TestInfo, sur
     if (operation === "cancel") {
       await page.goto(`${route}?shipment_id=${blocked}`);
       const blockedForm = page.getByTestId(`${prefix}-cancel-form`);
-      await expect(blockedForm, "Expired cancellation shows the policy window").toContainText(/cancel is limited to the first \d+ hours/i);
+      await expect(blockedForm, "Expired cancellation shows the policy window").toContainText(
+        `Cancellation is only allowed in the first ${windowHours} hours after the shipment is created.`,
+      );
       await expect(blockedForm.getByTestId(`${prefix}-cancel-submit`), "Expired cancellation is disabled").toBeDisabled();
     }
 

@@ -18,7 +18,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { reportUncataloguedLabel } from "./mobile-debug";
@@ -116,19 +116,12 @@ function formatParcelsLeft(
   displayLocale: string,
   copy: FieldOpsStrings["loaderToday"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.parcelsLeftZero
-      : category === "one"
-        ? copy.parcelsLeftOne
-        : category === "two"
-          ? copy.parcelsLeftTwo
-          : category === "few"
-            ? copy.parcelsLeftFew
-            : category === "many"
-              ? copy.parcelsLeftMany
-              : copy.parcelsLeftOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "parcelsLeft",
+    displayLocale,
+    count,
+  );
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },
@@ -141,19 +134,12 @@ function formatDriversWaiting(
   displayLocale: string,
   copy: FieldOpsStrings["loaderToday"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.driversWaitingZero
-      : category === "one"
-        ? copy.driversWaitingOne
-        : category === "two"
-          ? copy.driversWaitingTwo
-          : category === "few"
-            ? copy.driversWaitingFew
-            : category === "many"
-              ? copy.driversWaitingMany
-              : copy.driversWaitingOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "driversWaiting",
+    displayLocale,
+    count,
+  );
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },
@@ -195,19 +181,12 @@ function formatLiveRoutes(
   displayLocale: string,
   copy: FieldOpsStrings["loaderToday"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.liveRoutesZero
-      : category === "one"
-        ? copy.liveRoutesOne
-        : category === "two"
-          ? copy.liveRoutesTwo
-          : category === "few"
-            ? copy.liveRoutesFew
-            : category === "many"
-              ? copy.liveRoutesMany
-              : copy.liveRoutesOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "liveRoutes",
+    displayLocale,
+    count,
+  );
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },

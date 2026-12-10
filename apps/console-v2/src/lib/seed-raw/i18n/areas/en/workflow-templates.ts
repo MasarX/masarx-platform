@@ -61,7 +61,14 @@ const messages = {
     },
     card: {
       statusMissing: 'Template status setup missing',
-      runs: '{count} runs',
+      runs: {
+        zero: '{count} runs',
+        one: '1 run',
+        two: '2 runs',
+        few: '{count} runs',
+        many: '{count} runs',
+        other: '{count} runs',
+      },
       active: '{count} active',
       last: 'Last: {status}',
     },

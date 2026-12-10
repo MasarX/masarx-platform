@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import {
   readNavigationStateSnapshots,
   waitForCollapsedSectionPersisted,
+  waitForExpandedSectionPersisted,
 } from "../../e2e/utils/navigation-state";
 
 const email = "primary@example.test";
@@ -84,4 +85,68 @@ test("snapshot reads preserve all app users and malformed stored values", async 
     { key: storageKey, value: { collapsedSections: [collapseKey] } },
     { key: otherKey, value: "invalid-json" },
   ]);
+});
+
+// #2264: a section that starts collapsed stores the user's opening under expandedSections.
+const detailsKey = "dashboard.details";
+
+// Polls the in-page check once, as Playwright would before its timeout, and rejects when it never passes.
+function pollOnce(waitForFunction: jest.Mock) {
+  waitForFunction.mockImplementation(async (fn: { toString(): string }, arg: unknown) => {
+    if (!evaluate(fn, arg)) throw new Error("page.waitForFunction: Timeout 10000ms exceeded.");
+  });
+}
+
+test("expanded persistence resolves once the expected user's own key stores the opening", async () => {
+  const { page, waitForFunction } = createPage();
+  pollOnce(waitForFunction);
+  const expanded = JSON.stringify({ expandedSections: [detailsKey] });
+  stored["masarx:navigation:v2:console:other-user"] = expanded;
+  stored[`masarx:navigation:v2:portal:${userId}`] = expanded;
+  stored[storageKey] = expanded;
+
+  await waitForExpandedSectionPersisted({ page, appKey: "console", email, collapseKey: detailsKey });
+
+  const [check, arg, options] = waitForFunction.mock.calls[0] as unknown as [
+    (arg: { storageKey: string; collapseKey: string }) => boolean,
+    { storageKey: string; collapseKey: string },
+    { timeout: number },
+  ];
+  expect(arg).toEqual({ storageKey, collapseKey: detailsKey });
+  expect(options).toEqual({ timeout: 10_000 });
+  expect(evaluate(check, arg)).toBe(true);
+  delete stored[storageKey];
+  expect(evaluate(check, arg)).toBe(false);
+  stored[storageKey] = "invalid-json";
+  expect(evaluate(check, arg)).toBe(false);
+  stored[storageKey] = JSON.stringify({ expandedSections: detailsKey });
+  expect(evaluate(check, arg)).toBe(false);
+});
+
+test.each([
+  ["no stored state", undefined],
+  ["no expandedSections", JSON.stringify({ collapsedSections: [] })],
+  ["the key missing from expandedSections", JSON.stringify({ expandedSections: ["dashboard.other"] })],
+  ["the key only under collapsedSections", JSON.stringify({ collapsedSections: [detailsKey], expandedSections: [] })],
+])("expanded persistence times out with %s", async (_case, value) => {
+  const { page, waitForFunction } = createPage();
+  pollOnce(waitForFunction);
+  if (value !== undefined) stored[storageKey] = value;
+
+  await expect(waitForExpandedSectionPersisted({
+    page, appKey: "console", email, collapseKey: detailsKey,
+  })).rejects.toThrow("Timeout 10000ms exceeded.");
+  expect(waitForFunction).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  { id: "other-user", email: "other@example.test" },
+  { email },
+])("expanded persistence rejects an absent expected user ID before polling (%p)", async (user) => {
+  const { page, waitForFunction } = createPage(user);
+  stored[storageKey] = JSON.stringify({ expandedSections: [detailsKey] });
+  await expect(waitForExpandedSectionPersisted({
+    page, appKey: "console", email, collapseKey: detailsKey,
+  })).rejects.toThrow("Expected authenticated navigation preference user is missing.");
+  expect(waitForFunction).not.toHaveBeenCalled();
 });
