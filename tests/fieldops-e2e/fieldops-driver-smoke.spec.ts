@@ -697,7 +697,9 @@ test.describe('warehouse loader', () => {
       await submitFixturePassword(page, loader);
       const openMore = (name: string) => page.getByRole('tab', { name, exact: true }).click();
       await openMore('More');
-      const chooseRole = (role: string) => page.getByRole('button', { name: `Switch to ${role}`, exact: true });
+      const chooseRole = (role: keyof typeof EN_STRINGS.header.roles) => page.getByRole('button', {
+        name: EN_STRINGS.more.switchRole.replace('{role}', EN_STRINGS.header.roles[role]), exact: true,
+      });
       await expect(chooseRole('loader')).toBeVisible();
       await expect(chooseRole('driver')).toHaveCount(0);
       await expect(chooseRole('rider')).toHaveCount(0);
@@ -1779,7 +1781,9 @@ test.describe('rider delivery proof', () => {
       await page.goto('/');
       await submitFixturePassword(page, rider);
       await page.getByRole('tab', { name: 'More', exact: true }).click();
-      const choose = (role: string) => page.getByRole('button', { name: `Switch to ${role}`, exact: true });
+      const choose = (role: keyof typeof EN_STRINGS.header.roles) => page.getByRole('button', {
+        name: EN_STRINGS.more.switchRole.replace('{role}', EN_STRINGS.header.roles[role]), exact: true,
+      });
       await expect(choose('rider')).toBeVisible();
       await expect(choose('loader')).toHaveCount(0);
       await expect(choose('supervisor')).toHaveCount(0);
