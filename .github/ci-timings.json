@@ -632,6 +632,40 @@
       "p95_job": 144222440513
     }
   },
+  "signed_in_browser": {
+    "measured_at": "2026-12-10",
+    "workflow": ".github/workflows/signed-in-browser.yml",
+    "runs": 2,
+    "first_run": 48496631432,
+    "last_run": 48497479850,
+    "source": "https://github.com/MasarX/masarx-platform/issues/2226#issuecomment-7579531909",
+    "basis": "Initial limits projected from first-attempt serial merge-group jobs. For each leg, add the job start through Chromium install, the elapsed time of that leg's former steps, and the largest observed tail from the end of the last suite through job completion. Use the larger projection for each leg, add 25%, and round up to whole minutes. The timed-out Console workload is a lower bound. Resample the matrix legs after they run in hosted CI under #1044.",
+    "jobs": {
+      "fieldops": {
+        "status": "projected",
+        "samples": [
+          {
+            "run": 48496631432,
+            "job": 148980541682,
+            "reported_runtime_seconds": 971,
+            "conclusion": "success",
+            "setup_seconds": 307,
+            "teardown_and_post_seconds": 18,
+            "leg_workload_seconds": { "fieldops": 216, "portal": 177, "console": 256 }
+          },
+          {
+            "run": 48497479850,
+            "job": 148983348600,
+            "reported_runtime_seconds": 1202,
+            "conclusion": "cancelled",
+            "setup_seconds": 321,
+            "teardown_and_post_seconds": 16,
+            "leg_workload_seconds": { "fieldops": 294, "portal": 247, "console": 340 }
+          }
+        ]
+      }
+    }
+  },
   "nightly": {
     "workflow": ".github/workflows/nightly.yml",
     "jobs": {
