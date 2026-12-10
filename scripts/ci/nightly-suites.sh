@@ -278,6 +278,7 @@ if run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
   if [[ $stack_ready -eq 1 ]]; then
     run_browser 'Console Portal shared and accessibility E2E' console-portal env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
       E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated npm run test:e2e -- || :
+    awk '/^\[console-hydration\] [a-z.-]+\.spec\.ts:[0-9]+ [][a-zA-Z0-9 /_.:%()-]+$/ && length <= 240 && ++lines <= 110' nightly.log
     run_browser 'FieldOps mobile web E2E' fieldops-mobile env RUN_FIELDOPS_E2E=1 npm run test:e2e:fieldops-mobile -- || :
     if run_suite 'Build local FieldOps web export' error '' npm exec --offline --workspace @masarx/fieldops -- \
       expo export --platform web --output-dir "$stack/fieldops-web"; then
