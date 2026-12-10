@@ -1682,7 +1682,7 @@ function ProvenanceDrawerBody({
   onOpenShipment: (shipmentId: string) => void;
   onOpenMapping: (mappingConfigId: string, inboxId?: string | null) => void;
 }) {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   // Strict canonical-tone resolution (no inline ternaries). Falls back to
   // 'neutral' when the value is absent OR the canonical row is missing
   // (the rendered chip surfaces the gap as `<category>/<value> (missing)`).
@@ -1816,7 +1816,7 @@ function ProvenanceDrawerBody({
           ) : null}
           {(row as Partial<WebhookInboxDirectoryRow>).mapping_rules_count != null ? (
             <span className="mono" style={{ color: 'var(--ink-3)' }}>
-              {fill(t('integrationsIntake.provenanceDrawerBody.rules'), { mapping_rules_count: String((row as Partial<WebhookInboxDirectoryRow>).mapping_rules_count) })}
+              {tCount('integrationsIntake.provenanceDrawerBody.rules', Number((row as Partial<WebhookInboxDirectoryRow>).mapping_rules_count))}
             </span>
           ) : null}
           {mappingConfigId ? (
