@@ -62,7 +62,7 @@ test("a terminal rejection in a completed sync batch leaves the original for a t
 test("the V2 production drainer prepares the original proof before tracking the rejection", async () => {
   const store = createMemoryOutboxStore([{ ...proof, status: "queued" }]);
   const rpc = jest.fn(async () => ({
-    data: { state: "rejected", error: { code: "42501" } },
+    data: { state: "rejected", error: { code: "command_rejected", message: "Command rejected after a policy timeout." } },
     error: null,
   }));
   const supabase = { schema: () => ({ rpc }) } as unknown as SupabaseClient;

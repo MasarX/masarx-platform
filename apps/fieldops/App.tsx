@@ -71,7 +71,7 @@ import { createMobileUiClient, normalizeNavigation } from "@masarx/api/mobile";
 import { createMobileClient, createSupabaseExecutor } from "@masarx/auth/mobile";
 import { createFieldOpsLocationExecutor, verifyRouteLocationContext, type RouteLocationContext } from "./src/mobile-location-context";
 import { createRouteDepartureExecutor, enqueueRouteDeparture, routeDepartureQueueId, routeDepartureRequestState, ROUTE_DEPARTURE_RPC } from "./src/mobile-route-departure";
-import { clearDeadOutboxEntries, createFieldOpsOutboxEntryExecutor } from "./src/mobile-outbox-dead-clear";
+import { clearDeadOutboxEntries, createFieldOpsOutboxEntryExecutor, FieldOpsOutboxRejection } from "./src/mobile-outbox-dead-clear";
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 import {
   createCacheKey,
@@ -1939,8 +1939,8 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         return executor(rpc, args, transport);
       }, cacheStore, () => resolveVerifiedCompletionScope(client), {
         executeEntry: executeOutboxEntry,
-        shouldRetry: (error) =>
-          isRetriableNetworkError(error) || isRetriableSupabaseError(error),
+        shouldRetry: (error) => !(error instanceof FieldOpsOutboxRejection)
+          && (isRetriableNetworkError(error) || isRetriableSupabaseError(error)),
         onSucceeded: async (entry, result) => {
           if (entry.rpc === ROUTE_DEPARTURE_RPC) {
             queryClient.invalidateQueries({ queryKey: ["route", "execution-manifest"] });

@@ -6,6 +6,15 @@ export const EXECUTE_FIELDOPS_OUTBOX_RPC = "execute_fieldops_outbox_entry_v1";
 export const DEAD_OUTBOX_RECORD_RPC = "record_fieldops_dead_outbox_entry_v1";
 type FieldOpsOutboxAttempt = Pick<OutboxEntry, "id" | "rpc" | "transport" | "args" | "created_at">;
 
+export class FieldOpsOutboxRejection extends Error {
+  readonly code: unknown;
+
+  constructor(code: unknown, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function objectOf(value: unknown) {
@@ -61,9 +70,8 @@ export function createFieldOpsOutboxEntryExecutor(
       if (result.state === "untracked") return send(entry.rpc, args, "rpc");
       if (result.state === "rejected") {
         const error = objectOf(result.error);
-        throw Object.assign(new Error(typeof error.message === "string" ? error.message : "Field action rejected."), {
-          code: error.code,
-        });
+        throw new FieldOpsOutboxRejection(error.code,
+          typeof error.message === "string" ? error.message : "Field action rejected.");
       }
       throw new Error("FieldOps outbox attempt could not be verified.");
     };

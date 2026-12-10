@@ -28,7 +28,7 @@ import {
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseExecutor } from "@masarx/auth/mobile";
 import type { RpcExecutor } from "@masarx/mobile-core";
-import { createFieldOpsOutboxEntryExecutor, isReportableOutboxEntry } from "./mobile-outbox-dead-clear";
+import { createFieldOpsOutboxEntryExecutor, FieldOpsOutboxRejection, isReportableOutboxEntry } from "./mobile-outbox-dead-clear";
 
 import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
 import type { FieldOpsStrings } from "./i18n";
@@ -1018,7 +1018,7 @@ export async function drainMobileV2Outbox(params: {
       {
         limit: effectiveLimit,
         force: force === true,
-        shouldRetry: isRetryableRpcError,
+        shouldRetry: (error) => !(error instanceof FieldOpsOutboxRejection) && isRetryableRpcError(error),
         ...(trackEntry ? { executeEntry } : {}),
         ...(onSucceeded !== undefined ? { onSucceeded } : {}),
         ...(policyOptions !== undefined
