@@ -598,6 +598,7 @@ export function getPublicConfigFromEnv(env: PublicEnvInput): PublicConfig {
 export * from "./messages";
 export * from "./relative-time";
 export { formatList, joinFields, type ListSeparators } from "./list-format";
+export { formatRoleName, resolveRoleTemplateLabel, roleDisplayName, type RoleNameSource } from "./role-name";
 
 export {
   OPEN_MAP_PUBLIC_ASSETS,

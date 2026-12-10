@@ -6,6 +6,7 @@ import { guardHydratedTriggerChild, useHydrated } from "./hooks/use-hydrated";
 import { cn } from "./utils";
 
 export const Dropdown = DropdownMenu.Root;
+export const DropdownGroup = DropdownMenu.Group;
 
 export const DropdownTrigger = React.forwardRef<
   HTMLButtonElement,

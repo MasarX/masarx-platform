@@ -36,7 +36,14 @@ const messages: CatalogShape<typeof English> = {
     menu: {
       views: 'طرق العرض',
       manage: 'إدارة',
-      widgetCount: '{n} عناصر',
+      widgetCount: {
+        zero: '{count} عناصر',
+        one: 'عنصر واحد',
+        two: 'عنصران',
+        few: '{count} عناصر',
+        many: '{count} عنصرًا',
+        other: '{count} عنصر',
+      },
       reset: 'استعادة الإعدادات الافتراضية',
       resetDone: 'أُعيد ضبط طرق العرض',
       switchView: 'تبديل العرض…',

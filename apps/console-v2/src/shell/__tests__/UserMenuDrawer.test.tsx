@@ -140,7 +140,8 @@ describe('shell/UserMenuDrawer — profile summary', () => {
     );
     // Role chip lives inside the role wrapper; scope text is its sibling.
     const roleWrapper = screen.getByTestId('user-menu-role');
-    expect(roleWrapper).toHaveTextContent('super_admin');
+    expect(roleWrapper).toHaveTextContent('Super Admin');
+    expect(roleWrapper).not.toHaveTextContent('super_admin');
     expect(screen.getByTestId('user-menu-scope')).toHaveTextContent(/Platform/);
   });
 

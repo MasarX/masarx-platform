@@ -51,11 +51,11 @@ describe('TracesModule in Arabic', () => {
     ['observabilityRow.durationMs', { ms: '12' }, '12ms'],
     ['observabilityRow.eventEventTypeDurms', { event_type: 'shipment.created', durMs: '12' }, 'Event shipment.created, 12 ms'],
     ['eventDrawerBody.durationMs', { ms: '12' }, '12ms'],
-    ['eventDrawerBody.additionalDetailsCountOne', { count: '1' }, '1 additional detail recorded for support review.'],
-    ['eventDrawerBody.additionalDetailsCount', { count: '3' }, '3 additional details recorded for support review.'],
+    ['eventDrawerBody.additionalDetailsCount.one', { count: '1' }, '1 additional detail recorded for support review.'],
+    ['eventDrawerBody.additionalDetailsCount.other', { count: '3' }, '3 additional details recorded for support review.'],
     ['tracesModule.totalMs', { ms: '1,250' }, 'total · 1,250ms'],
     ['tracesModule.totalValueMs', { value: '1,250' }, ' · total 1,250ms'],
-    ['tracesModule.eventCounts', { events: '4', domain: '2', workflows: '1' }, '4 events · 2 domain · 1 workflows'],
+    ['tracesModule.eventCounts.other', { count: '4', domain: '2 domain events', workflows: '1 workflow' }, '4 events · 2 domain events · 1 workflow'],
   ])('fills %s in English and has no English left in Arabic', (key, values, english) => {
     expect(fill(englishT(`insightsTraces.${key}`), values)).toBe(english);
     expect(untranslatedIn(fill(String(lookup(ar.insightsTraces, key)), values), Object.values(values))).toEqual([]);

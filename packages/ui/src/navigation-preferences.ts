@@ -10,6 +10,8 @@ type NavigationState = {
   recents: string[];
   sidebarCollapsed: boolean;
   collapsedSections: string[];
+  /** Sections that start collapsed (Section `defaultOpen={false}`) and the user opened. */
+  expandedSections: string[];
   layoutMode: LayoutMode;
 };
 
@@ -31,6 +33,7 @@ type NavigationStateValue = NavigationState & {
   setSidebarCollapsed: (value: boolean) => void;
   toggleSidebarCollapsed: () => void;
   setCollapsedSections: (sectionIds: string[]) => void;
+  setExpandedSections: (sectionIds: string[]) => void;
   toggleSectionCollapsed: (sectionId: string) => void;
   setLayoutMode: (mode: LayoutMode) => void;
   toggleLayoutMode: () => void;
@@ -47,6 +50,7 @@ const EMPTY_STATE: NavigationState = {
   recents: [],
   sidebarCollapsed: false,
   collapsedSections: [],
+  expandedSections: [],
   layoutMode: "full",
 };
 
@@ -109,6 +113,9 @@ function areNavigationStatesEqual(left: NavigationState, right: NavigationState)
   if (!areStringArraysEqual(left.collapsedSections, right.collapsedSections)) {
     return false;
   }
+  if (!areStringArraysEqual(left.expandedSections, right.expandedSections)) {
+    return false;
+  }
   return true;
 }
 
@@ -126,6 +133,7 @@ function createDefaultState({
     recents: [],
     sidebarCollapsed: defaultSidebarCollapsed,
     collapsedSections: normalizeIds(defaultCollapsedSections),
+    expandedSections: [],
     layoutMode: normalizeLayoutMode(
       defaultLayoutMode,
       "full",
@@ -160,6 +168,7 @@ function normalizeState(
     ),
     collapsedSections:
       hasCollapsedSections ? collapsedSections : defaults.collapsedSections,
+    expandedSections: normalizeIds(value.expandedSections),
     layoutMode,
   };
 }
@@ -360,6 +369,16 @@ function useNavigationStateInternal({
     [updateState]
   );
 
+  const setExpandedSections = React.useCallback(
+    (sectionIds: string[]) => {
+      updateState((current) => ({
+        ...current,
+        expandedSections: normalizeIds(sectionIds),
+      }));
+    },
+    [updateState]
+  );
+
   const toggleSectionCollapsed = React.useCallback(
     (sectionId: string) => {
       if (!sectionId) return;
@@ -417,6 +436,7 @@ function useNavigationStateInternal({
     setSidebarCollapsed,
     toggleSidebarCollapsed,
     setCollapsedSections,
+    setExpandedSections,
     toggleSectionCollapsed,
     setLayoutMode,
     toggleLayoutMode,

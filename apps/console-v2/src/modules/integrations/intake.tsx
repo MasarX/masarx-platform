@@ -352,7 +352,7 @@ function replayLedgerTimestamp(row: Partial<WebhookInboxDirectoryRow>): string {
 }
 
 function ReplayLedgerCell({ row }: { row: Partial<WebhookInboxDirectoryRow> }) {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const replayCount = replayLedgerCount(row);
   const ledgerDetails = [row.last_replay_action, row.last_replay_actor, row.last_replay_at]
     .filter(Boolean)
@@ -372,7 +372,7 @@ function ReplayLedgerCell({ row }: { row: Partial<WebhookInboxDirectoryRow> }) {
   }
   return (
     <span style={{ display: 'inline-flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
-      <Chip label={fill(t(replayCount === 1 ? 'integrationsIntake.replayLedgerCell.replayOne' : 'integrationsIntake.replayLedgerCell.replayOther'), { replayCount: String(replayCount) })} kind="info" size="xs" />
+      <Chip label={tCount('integrationsIntake.replayLedgerCell.replayCount', replayCount)} kind="info" size="xs" />
       <span className="mono" style={{ color: 'var(--ink-3)' }}>
         {ledgerDetails}
       </span>
@@ -1682,7 +1682,7 @@ function ProvenanceDrawerBody({
   onOpenShipment: (shipmentId: string) => void;
   onOpenMapping: (mappingConfigId: string, inboxId?: string | null) => void;
 }) {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   // Strict canonical-tone resolution (no inline ternaries). Falls back to
   // 'neutral' when the value is absent OR the canonical row is missing
   // (the rendered chip surfaces the gap as `<category>/<value> (missing)`).
@@ -1816,7 +1816,7 @@ function ProvenanceDrawerBody({
           ) : null}
           {(row as Partial<WebhookInboxDirectoryRow>).mapping_rules_count != null ? (
             <span className="mono" style={{ color: 'var(--ink-3)' }}>
-              {fill(t('integrationsIntake.provenanceDrawerBody.rules'), { mapping_rules_count: String((row as Partial<WebhookInboxDirectoryRow>).mapping_rules_count) })}
+              {tCount('integrationsIntake.provenanceDrawerBody.rules', Number((row as Partial<WebhookInboxDirectoryRow>).mapping_rules_count))}
             </span>
           ) : null}
           {mappingConfigId ? (
