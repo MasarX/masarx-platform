@@ -27,6 +27,7 @@ const mockedCreateUiClient = createUiClient as unknown as jest.Mock;
 
 // The removed toolbar control's former EN and AR labels (#2262).
 const removedDebounceLabel = /^(Search debounce|تأخير البحث)$/;
+const toolbarTestIdPrefix = "console-resource-table-table";
 
 function createConsoleClientMock() {
   return {
@@ -99,9 +100,11 @@ describe.each([
     );
 
     expect(screen.getByTestId("console-resource-ready")).toBeVisible();
-    expect(screen.getByTestId("console-resource-table-search")).toBeVisible();
+    // ResourceTable passes `<prefix>-table` to the toolbar, which appends
+    // `-table-search`; the visible search box proves the id prefix is right.
+    expect(screen.getByTestId(`${toolbarTestIdPrefix}-search`)).toBeVisible();
     expect(
-      screen.queryByTestId("console-resource-table-search-debounce"),
+      screen.queryByTestId(`${toolbarTestIdPrefix}-search-debounce`),
     ).not.toBeInTheDocument();
     expect(screen.queryByText(removedDebounceLabel)).not.toBeInTheDocument();
   });
