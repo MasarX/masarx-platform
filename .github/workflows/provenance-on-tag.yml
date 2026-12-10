@@ -1,0 +1,14 @@
+name: Provenance on tag
+
+'on':
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  retired:
+    if: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: 'true'

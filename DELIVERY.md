@@ -300,6 +300,7 @@ Use the synthetic tenant's read-only `dispatcher` account for Console `/operatio
 - Release tags (`vX.Y.Z` and `vX.Y.Z-rc.N`) are annotated and are created with the owner's login, the organization admin that `release-tags-create` allows, as the engineering standard permits for tag creation. The App never creates release tags.
 - Before creating a tag, fetch `origin/main` and set `RELEASE_SHA` to the full target commit SHA. Run `git rev-list --first-parent origin/main | grep -Fx "$RELEASE_SHA"` and check for both `.github/workflows/release-on-tag.yml` and `.github/workflows/verify-release-tag.yml` in the target commit with `git cat-file -e "$RELEASE_SHA:<path>"`. Stop if any command fails. Verify against GitHub that the commit is in the first-parent history of `main` and that the [shared CI evidence check](scripts/deploy/require-ci-gate.sh) accepts that exact SHA. After creating the tag, read back the tag ref, the annotated tag object's name and the commit the tag object points to.
 - The `v0.1.0` tag predates the shared verifier and stays as published. [#526](https://github.com/MasarX/masarx-platform/issues/526) tracks the historical-ref rehearsal and tag hold.
+- The [inert provenance workflow stub](.github/workflows/provenance-on-tag.yml) restores the original path so Delivery can disable the superseded workflow by ID. Remove the stub once no tag-reachable history contains the original workflow.
 
 ### Landing archive retention and rollback
 
