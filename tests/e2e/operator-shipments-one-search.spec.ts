@@ -29,46 +29,43 @@ const SEEDED_ROWS = 60;
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 
-function lowShipmentId(group: string) {
-  // The list sorts by id, descending, by default; ids under every random v4 id sort last.
-  return `00000000-${group}-4000-8000-${randomBytes(6).toString("hex")}`;
-}
-
 function syntheticTracking() {
   return "OSR-" + randomBytes(6).toString("hex").toUpperCase();
 }
 
 // Copies the fixture shipment's client, sender, recipient and address into generated rows.
+// The list sorts by created_at, newest first, with no tie-break. Every seeded row is older than
+// every other shipment in the tenant, one second apart, and the target is the oldest, so it sits
+// on the last page in any file order and the label print journey's shipment stays first.
 async function seedShipments(db: Pool, fixture: Fixture) {
   const { withFixtureAdminContext } =
     await import("../integration/helpers/tenant-utils.js");
-  const target = { id: lowShipmentId("0000"), tracking: syntheticTracking() };
-  const ids = [target.id];
-  const trackings = [target.tracking];
-  for (let index = 1; index < SEEDED_ROWS; index += 1) {
-    ids.push(lowShipmentId("0001"));
-    trackings.push(syntheticTracking());
-  }
+  const trackings = Array.from({ length: SEEDED_ROWS }, syntheticTracking);
+  const target = trackings[SEEDED_ROWS - 1];
   const inserted = await withFixtureAdminContext(
     db,
     async (client: PoolClient) => {
       const { rowCount } = await client.query(
         `INSERT INTO public.shipments
-         (id, organization_id, client_id, sender_id, recipient_id, origin_address_id, destination_address_id,
-          service_type, service_level, tracking_number, status, box_count)
-       SELECT seed.id, template.organization_id, template.client_id, template.sender_id, template.recipient_id,
+         (organization_id, client_id, sender_id, recipient_id, origin_address_id, destination_address_id,
+          service_type, service_level, tracking_number, status, box_count, created_at)
+       SELECT template.organization_id, template.client_id, template.sender_id, template.recipient_id,
               template.origin_address_id, template.destination_address_id, 'delivery', 'standard',
-              seed.tracking, 'pending', 1
-       FROM unnest($3::uuid[], $4::text[]) AS seed(id, tracking)
+              seed.tracking, 'pending', 1,
+              oldest.created_at - make_interval(secs => seed.position)
+       FROM unnest($3::text[]) WITH ORDINALITY AS seed(tracking, position)
        CROSS JOIN public.shipments AS template
+       CROSS JOIN (
+         SELECT min(created_at) AS created_at FROM public.shipments WHERE organization_id = $2
+       ) AS oldest
        WHERE template.id = $1 AND template.organization_id = $2`,
-        [fixture.shipmentId, fixture.organizationId, ids, trackings],
+        [fixture.shipmentId, fixture.organizationId, trackings],
       );
       return rowCount;
     },
   );
   expect(inserted).toBe(SEEDED_ROWS);
-  return target.tracking;
+  return target;
 }
 
 async function setDir(page: Page, dir: string) {
@@ -138,7 +135,9 @@ test("Console Shipments keeps one search field and finds a shipment beyond the f
       }
       await setDir(page, "ltr");
 
+      // Page 1 is loaded and does not hold the target, so only the server-wide search can find it.
       checkpoint = "precondition";
+      await expect(rows.first()).toBeVisible();
       await expect(table.getByText(tracking, { exact: true })).toHaveCount(0);
 
       checkpoint = "search";

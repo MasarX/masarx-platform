@@ -92,6 +92,7 @@ export {
   Dropdown,
   DropdownTrigger,
   DropdownContent,
+  DropdownGroup,
   DropdownItem,
   DropdownLabel,
   DropdownSeparator,

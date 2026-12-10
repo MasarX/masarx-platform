@@ -2,9 +2,11 @@ jest.mock("@masarx/api/server", () => ({
   createUiServerClient: jest.fn(),
 }));
 
-jest.mock("@masarx/api", () => ({
-  ...jest.requireActual("@masarx/api"),
-  createUiClient: jest.fn(),
+// ResourcePage is an async server component that React Testing Library cannot render inside
+// ShipmentResourcePage, so this file records the props the Shipments page hands it (#2260).
+// tests/ui/resource-page-actions-menu.test.tsx renders the real ResourcePage with those props.
+jest.mock("../../packages/ui/src/resource-page", () => ({
+  ResourcePage: jest.fn(() => <div data-testid="resource-page" />),
 }));
 
 jest.mock("next/navigation", () => ({
@@ -15,65 +17,24 @@ jest.mock("next/navigation", () => ({
 }));
 
 import { screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { createUiClient } from "@masarx/api";
 import { createUiServerClient } from "@masarx/api/server";
+import { ResourcePage } from "../../packages/ui/src/resource-page";
 import { ShipmentResourcePage } from "../../packages/ui/src/shipment-resource-page";
 import arMessages from "../../packages/config/messages/ar.json";
 import enMessages from "../../packages/config/messages/en.json";
 import { renderWithIntl } from "./test-utils";
 
 const mockedCreateUiServerClient = createUiServerClient as unknown as jest.Mock;
-const mockedCreateUiClient = createUiClient as unknown as jest.Mock;
-
-// The table toolbar's client row filter, in EN and AR (#2260).
-const rowFilterLabel = new RegExp(
-  `^(${enMessages.ui.resourceTable.search.aria}|${arMessages.ui.resourceTable.search.aria})$`,
-);
+const mockedResourcePage = ResourcePage as unknown as jest.Mock;
 const prefix = "console-resource";
 
-function createConsoleClientMock(capabilities: string[]) {
+function createUiClientMock() {
   return {
-    readRegistry: jest.fn().mockResolvedValue({
-      resources: [
-        {
-          key: "shipments",
-          label: "Shipments",
-          relation: "public.shipments",
-          id_column: "id",
-          capability_read: "shipments.read",
-          columns: [{ key: "reference", label: "Reference" }],
-        },
-      ],
-    }),
     me: jest.fn().mockResolvedValue({
       org: { id: "org-1" },
-      access_scope: { scope_type: "tenant", scope_id: "tenant-1" },
-      capabilities,
+      capabilities: ["shipments.read"],
     }),
-    settingsPreview: jest.fn().mockResolvedValue({ value: {} }),
-    filterOperators: jest.fn().mockResolvedValue({ operators: [] }),
-    tableViews: jest.fn().mockResolvedValue({ views: {} }),
-    // One configured shipments command the viewer cannot run.
-    commandRegistry: jest.fn().mockResolvedValue({
-      commands: [
-        {
-          key: "shipments.cancel",
-          label: "Cancel shipments",
-          capability: "shipments.write",
-          schema_category: "resource:shipments",
-          execution: {
-            type: "rpc",
-            rpc: "ui_execute_shipment_batch_operation_v1",
-          },
-        },
-      ],
-    }),
-    listResource: jest.fn().mockResolvedValue({
-      items: [{ id: "shp-1", reference: "MX-1001" }],
-      total: 1,
-      offset: 0,
-    }),
+    readRegistry: jest.fn().mockResolvedValue({ resources: [] }),
   };
 }
 
@@ -81,7 +42,8 @@ let previousLocale: string | undefined;
 
 beforeEach(() => {
   previousLocale = process.env.NEXT_PUBLIC_LOCALE;
-  jest.resetAllMocks();
+  // Clear calls only: the ResourcePage stand-in keeps its implementation.
+  jest.clearAllMocks();
 });
 
 afterEach(() => {
@@ -92,12 +54,11 @@ afterEach(() => {
 describe.each([
   ["en", enMessages],
   ["ar", arMessages],
-] as const)("Console Shipments list (%s)", (locale, messages) => {
-  async function renderShipments(capabilities: string[]) {
+] as const)("Shipments list search fields (%s)", (locale, messages) => {
+  it("keeps one search field on the Console list: the Shipment search", async () => {
     process.env.NEXT_PUBLIC_LOCALE = locale;
-    const ui = createConsoleClientMock(capabilities);
-    mockedCreateUiServerClient.mockReturnValue(ui);
-    mockedCreateUiClient.mockReturnValue(ui);
+    mockedCreateUiServerClient.mockReturnValue(createUiClientMock());
+
     renderWithIntl(
       await ShipmentResourcePage({
         appKey: "console",
@@ -107,66 +68,44 @@ describe.each([
       }),
       { locale, messages },
     );
-    expect(screen.getByTestId(`${prefix}-ready`)).toBeVisible();
-  }
-
-  it("has one search field: the server-wide Shipment search", async () => {
-    await renderShipments(["shipments.read"]);
 
     const searchCard = screen.getByTestId(`${prefix}-shipment-search`);
+    expect(
+      within(searchCard).getByText(messages.ui.shipmentResource.search.title),
+    ).toBeInTheDocument();
     const searchFields = screen.getAllByRole("searchbox");
     expect(searchFields).toHaveLength(1);
     expect(searchCard).toContainElement(searchFields[0]);
-    expect(
-      screen.queryByTestId(`${prefix}-table-table-search`),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("textbox", { name: rowFilterLabel }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("hides action counts and Manage commands without settings.write", async () => {
-    await renderShipments(["shipments.read"]);
-
-    expect(
-      screen.queryByTestId(`${prefix}-actions-menu`),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId(`${prefix}-actions-configured`),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(messages.ui.resourcePage.actions.manage),
-    ).not.toBeInTheDocument();
-  });
-
-  it("shows action counts and Manage commands in More actions with settings.write", async () => {
-    await renderShipments(["shipments.read", "settings.write"]);
-
-    // Nothing sits between the list summary and the table until the menu opens.
-    expect(
-      screen.queryByTestId(`${prefix}-actions-configured`),
-    ).not.toBeInTheDocument();
-    const trigger = screen.getByTestId(`${prefix}-actions-menu`);
-    expect(trigger).toHaveTextContent(messages.ui.resourceActions.actionsMenu);
-
-    await userEvent.setup().click(trigger);
-
-    const menu = await screen.findByRole("menu");
-    expect(
-      within(menu).getByText(messages.ui.resourcePage.actions.label),
-    ).toBeInTheDocument();
-    expect(
-      within(menu).getByTestId(`${prefix}-actions-configured`),
-    ).toBeInTheDocument();
-    expect(
-      within(menu).getByTestId(`${prefix}-actions-blocked`),
-    ).toBeInTheDocument();
-    const manage = within(menu).getByRole("menuitem", {
-      name: messages.ui.resourcePage.actions.manage,
+    // The list below it drops its row filter and moves its action counts into More actions.
+    expect(mockedResourcePage).toHaveBeenCalledTimes(1);
+    expect(mockedResourcePage.mock.calls[0][0]).toMatchObject({
+      resourceKey: "shipments",
+      showTableSearch: false,
+      actionsInMenu: true,
     });
-    expect(manage).toHaveAttribute(
-      "href",
-      expect.stringMatching(/^\/console\/commands/),
+  });
+
+  it("leaves Portal tracking's list as it was, where the page has no search card", async () => {
+    process.env.NEXT_PUBLIC_LOCALE = locale;
+    mockedCreateUiServerClient.mockReturnValue(createUiClientMock());
+
+    renderWithIntl(
+      await ShipmentResourcePage({
+        appKey: "portal",
+        appBasePath: "/portal",
+        searchParams: {},
+        testIdPrefix: "tracking-results",
+        hideSearchCard: true,
+      }),
+      { locale, messages },
     );
+
+    expect(screen.queryAllByRole("searchbox")).toHaveLength(0);
+    expect(mockedResourcePage).toHaveBeenCalledTimes(1);
+    expect(mockedResourcePage.mock.calls[0][0]).toMatchObject({
+      resourceKey: "shipments",
+      showTableSearch: true,
+      actionsInMenu: false,
+    });
   });
 });
