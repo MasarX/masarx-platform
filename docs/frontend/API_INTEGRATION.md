@@ -36,6 +36,15 @@ await ui.createWorkflowTemplate({ name, steps });
 await ui.rpc("ui_delete_resource_v1", { p_resource: "tasks", p_id: id });
 ```
 
+## COD reconciliation count
+
+Call `api.ui_cod_to_reconcile_count_v1()` with the signed-in session. It returns
+an exact integer count of visible COD entries with collected cash or a shortfall.
+The count and the list both apply the `cod_entries` registry's `cod.read`
+capability, caller scope and row-level policies. Open the corresponding list with
+`p_resource: "cod_entries"` and `p_filters: { "needs_reconciliation": true }`
+through `api.ui_list_resource_v1`.
+
 ## Console V2 settings
 
 Console V2 reads effective settings through `api.resolve_console_settings_v1`.
