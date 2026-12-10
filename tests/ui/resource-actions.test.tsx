@@ -2216,7 +2216,7 @@ test.each([
     const widget = screen.getByTestId("bulk-actions-print-progress");
     expect(widget).not.toHaveAttribute("aria-busy");
     expect(within(widget).getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
-    if (unverified) expect(widget).toHaveTextContent("Download opened; backend completion unverified");
+    if (unverified) expect(widget).toHaveTextContent("Download opened; completion not confirmed yet");
     if (unverified) {
       expect(widget.querySelector(".animate-spin, .animate-pulse")).toBeNull();
       expect(widget).not.toHaveTextContent("100%");
@@ -2232,7 +2232,7 @@ test.each([
     await act(async () => { jest.advanceTimersByTime(4000); });
     const minimized = screen.getByTestId("bulk-actions-print-progress-minimized");
     expect(minimized).toHaveTextContent(unverified
-      ? "Download opened; backend completion unverified" : "Download started");
+      ? "Download opened; completion not confirmed yet" : "Download started");
     expect(getWorkflowRunOutputStatusMock).toHaveBeenCalledTimes(observedCalls);
     if (unverified) expect(minimized.querySelector(".animate-spin, .animate-pulse")).toBeNull();
     await user.click(minimized);
