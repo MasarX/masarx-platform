@@ -698,7 +698,7 @@ export function TrackingMapModule() {
                 fontFamily="Geist Mono"
                 fontSize={11}
               >
-                {fill(t(minCount === 1 ? 'trackingMap.legendOne' : 'trackingMap.legendOther'), { grid: gridPx, n: minCount })}
+                {fill(tCount('trackingMap.legend', minCount), { grid: gridPx })}
               </text>
             ) : null}
           </svg>

@@ -479,10 +479,10 @@ describe('UsersModule', () => {
     await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
     await waitFor(() => {
       const messages = toastStore.getToasts().map((toast) => toast.message).join('\n');
-      expect(messages).toMatch(/1\/2 user\(s\) suspended/i);
-      expect(messages).toMatch(/1\/2 user\(s\) were not suspended/i);
+      expect(messages).toMatch(/1\/2 users suspended/i);
+      expect(messages).toMatch(/1\/2 users were not suspended/i);
       expect(messages).toMatch(/Suspend failed/i);
-      expect(messages).not.toMatch(/^2 user\(s\) suspended$/im);
+      expect(messages).not.toMatch(/^2 users suspended$/im);
     });
   });
 
@@ -511,10 +511,10 @@ describe('UsersModule', () => {
     await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
     await waitFor(() => {
       const messages = toastStore.getToasts().map((toast) => toast.message).join('\n');
-      expect(messages).toMatch(/1\/2 user\(s\) reactivated/i);
-      expect(messages).toMatch(/1\/2 user\(s\) were not reactivated/i);
+      expect(messages).toMatch(/1\/2 users reactivated/i);
+      expect(messages).toMatch(/1\/2 users were not reactivated/i);
       expect(messages).toMatch(/Reactivate failed/i);
-      expect(messages).not.toMatch(/^2 user\(s\) reactivated$/im);
+      expect(messages).not.toMatch(/^2 users reactivated$/im);
     });
   });
 
