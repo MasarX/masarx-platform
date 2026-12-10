@@ -46,7 +46,7 @@ test('runs only on schedule or dispatch from main, with the complete hosted suit
   expect(workflow('renderer-upgrade-rehearsal.yml').on.workflow_call).toBeNull();
   expect(nightly.jobs['extended-tests'].steps.at(-2).run).toBe('bash scripts/ci/nightly-full.sh --hosted-extended');
   const mergeGate = publicCi.jobs['ci-gate'];
-  expect(mergeGate.name).toBe('ci-gate');
+  expect(mergeGate.name).toMatch(/\|\| 'ci-gate' \}\}$/);
   for (const job of Object.keys(nightly.jobs)) expect(mergeGate.needs).not.toContain(job);
   expect(Object.keys(nightly.jobs)).not.toContain('ci-gate');
   expect(Object.values(nightly.jobs).map(job => job.name)).not.toContain('ci-gate');

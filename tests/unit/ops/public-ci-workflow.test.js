@@ -469,12 +469,39 @@ const fullEvent = "${{ github.event_name != 'pull_request' }}";
 const migrationPreflight = 'merge-group-migrations';
 const mergeGroupEvent = "${{ github.event_name == 'merge_group' }}";
 const preflightPassed = "(github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success')";
-const fullAfterPreflight = `\${{ github.event_name != 'pull_request' && !cancelled() && ${preflightPassed} }}`;
-const coldBuildEvent = `\${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && !cancelled() && ${preflightPassed} }}`;
-const replayEvent = "${{ github.event_name == 'workflow_dispatch' && inputs.reuse_database_replay }}";
+const fullDispatch = "inputs.suites != 'pgtap'";
+const fullAfterPreflight = `\${{ github.event_name != 'pull_request' && ${fullDispatch} && !cancelled() && ${preflightPassed} }}`;
+const coldBuildEvent = `\${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && ${fullDispatch} && !cancelled() && ${preflightPassed} }}`;
+const replayEvent = "${{ github.event_name == 'workflow_dispatch' && (inputs.suites == 'pgtap' || inputs.reuse_database_replay) }}";
 const shardEvent = `\${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' && ${preflightPassed} }}`;
 const databaseCheckoutCondition = `\${{ always() && env.DATABASE_REQUESTED == 'true' && ${preflightPassed} }}`;
+const visualDispatch = `github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && ${fullDispatch}`;
 const fullOnlyConditions = [fullEvent, fullAfterPreflight, coldBuildEvent, replayEvent, shardEvent, mergeGroupEvent];
+
+function evaluateJobExpression(expression, context) {
+  return runInNewContext(expression.replace(/^\$\{\{|\}\}$/g, '').replace(/needs\.([\w-]+)/g, "needs['$1']"),
+    context, { timeout: 1000 });
+}
+
+function successfulJobGraph(event, inputs = {}, draft = false) {
+  const needs = {};
+  const context = {
+    github: { event_name: event, event: { pull_request: { draft } } },
+    inputs, needs, always: () => true, cancelled: () => false,
+  };
+  function result(id) {
+    if (needs[id]) return needs[id];
+    const job = workflow.jobs[id];
+    [].concat(job.needs ?? []).forEach(result);
+    needs[id] = {
+      result: evaluateJobExpression(job.if, context) ? 'success' : 'skipped',
+      outputs: { pr_base: 'test-base', ui: 'true' },
+    };
+    return needs[id];
+  }
+  const jobs = Object.keys(workflow.jobs).filter(id => result(id).result === 'success');
+  return { jobs, gateName: evaluateJobExpression(workflow.jobs['ci-gate'].name, context) };
+}
 
 describe('public CI workflow contract', () => {
   test('validates pull requests and merge groups with read-only permissions', () => {
@@ -742,18 +769,61 @@ unzip() { printf 'unpacked\n'; }
 
   test('keeps only the PR graph light and runs the full graph on branch dispatch', () => {
     const readCalledWorkflow = name => readWorkflow(path.basename(name));
-    const ciCounts = Object.fromEntries(['pull_request', 'merge_group', 'schedule', 'workflow_call', 'workflow_dispatch']
+    const ciCounts = Object.fromEntries(['pull_request', 'merge_group', 'schedule', 'workflow_call']
       .map(event => [event, countHostedJobs(workflow.jobs, event, readCalledWorkflow)]));
     const nightly = readWorkflow('nightly.yml');
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
       .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
-    expect(ciCounts).toEqual({ pull_request: 6, merge_group: 19, schedule: 19, workflow_call: 19, workflow_dispatch: 20 });
+    expect(ciCounts).toEqual({ pull_request: 6, merge_group: 19, schedule: 19, workflow_call: 19 });
     expect(nightlyCounts).toEqual({ schedule: 20, workflow_dispatch: 20 });
     expect(Math.max(...Object.values(ciCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(20);
     for (const name of fullJobs.slice(2)) expect(workflow.jobs[name].if).toBe(fullAfterPreflight);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
     expect(workflow.jobs.ui.steps.find(step => step.id === 'chromium').if)
       .toBe("${{ !cancelled() && matrix.shard == 2 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+  });
+
+  test('selects only database replay, pgTAP and the diagnostic gate on a pgTAP dispatch', () => {
+    expect(workflow.on.workflow_dispatch.inputs.suites).toMatchObject({
+      type: 'choice', options: ['all', 'pgtap'], default: 'all',
+    });
+    expect(workflow.on.workflow_call?.inputs?.suites).toBeUndefined();
+    const full = ['database-build', 'database-pgtap', 'append-only', 'unit', 'ui', 'build-console',
+      'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox', 'ci-gate'];
+    const diagnostic = ['database-replay-build', 'database-pgtap', 'ci-gate'];
+    const branchDispatch = 'workflow_dispatch';
+    const cases = [
+      [branchDispatch, {}, full, 'ci-gate'],
+      [branchDispatch, { suites: 'all' }, full, 'ci-gate'],
+      [branchDispatch, { suites: 'all', reuse_database_replay: true, regenerate_visual_baselines: true },
+        [...full.slice(1, -1), 'database-replay-build', 'visual-baselines', 'ci-gate'], 'ci-gate'],
+      [branchDispatch, { suites: 'pgtap' }, diagnostic, 'pgTAP dispatch gate'],
+      [branchDispatch, { suites: 'pgtap', regenerate_visual_baselines: true }, diagnostic, 'pgTAP dispatch gate'],
+      ['pull_request', {}, ['append-only', 'unit', 'ui', 'ci-gate'], 'ci-gate'],
+      ['merge_group', {}, [migrationPreflight, ...full], 'ci-gate'],
+      ['push', {}, full, 'ci-gate'],
+      ['schedule', {}, full, 'ci-gate'],
+    ];
+    for (const [event, inputs, expected, expectedGate] of cases) {
+      const { jobs, gateName } = successfulJobGraph(event, inputs);
+      expect({ event, inputs, jobs: jobs.sort(), gateName })
+        .toEqual({ event, inputs, jobs: [...expected].sort(), gateName: expectedGate });
+    }
+    expect(successfulJobGraph('pull_request', {}, true)).toEqual({ jobs: ['ci-gate'], gateName: 'ci-gate' });
+    for (const [inputs, count] of [
+      [{ suites: 'all', regenerate_visual_baselines: true }, 20],
+      [{ suites: 'all', regenerate_visual_baselines: true, reuse_database_replay: true }, 20],
+      [{ suites: 'pgtap' }, 8],
+    ]) {
+      const { jobs } = successfulJobGraph(branchDispatch, inputs);
+      const selected = Object.fromEntries(jobs.map(id => [id, { ...workflow.jobs[id], if: undefined }]));
+      expect(countHostedJobs(selected, branchDispatch, name => readWorkflow(path.basename(name)))).toBe(count);
+    }
+    for (const job of Object.values(workflow.jobs)) {
+      for (const step of job.steps ?? []) {
+        expect(step.run ?? '').not.toMatch(/\$\{\{[^}]*\binputs(?:\.suites\b|\[['"]suites['"]\])/);
+      }
+    }
   });
 
   test('requires the migration preflight before the merge-group suite', () => {
@@ -772,8 +842,7 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs['ci-gate'].steps[0].env.MERGE_GROUP_REQUESTED).toBe(mergeGroupEvent);
 
     function selected(job, event, preflightResult, { draft = false, replay = false, replayResult = 'skipped' } = {}) {
-      const expression = job.if.slice(3, -2).replace(/needs\.([\w-]+)/g, "needs['$1']");
-      return runInNewContext(expression, {
+      return evaluateJobExpression(job.if, {
         github: { event_name: event, event: { pull_request: { draft } } },
         inputs: { reuse_database_replay: replay },
         needs: {
@@ -781,7 +850,7 @@ unzip() { printf 'unpacked\n'; }
           'database-replay-build': { result: replayResult },
         },
         cancelled: () => false,
-      }, { timeout: 1000 });
+      });
     }
 
     for (const name of [...fullJobs, 'append-only']) {
@@ -871,7 +940,7 @@ unzip() { printf 'unpacked\n'; }
       expect(workflow.jobs[id].needs).toBe('append-only');
       expect(workflow.jobs[id].if).toContain("needs.append-only.result != 'skipped'");
     }
-    expect(workflow.jobs['visual-baselines'].if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines");
+    expect(workflow.jobs['visual-baselines'].if).toBe(visualDispatch);
     expect(workflow.jobs['ci-gate'].steps.find(step => step.id === 'verdict-base').if).toBe(
       "${{ !cancelled() && env.DRAFT_REQUEST != 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}",
     );
@@ -1610,7 +1679,7 @@ unzip() { printf 'unpacked\n'; }
       expect(install.with?.save).toBeUndefined();
     }
     const visual = jobs['visual-baselines'];
-    expect(visual.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines");
+    expect(visual.if).toBe(visualDispatch);
     expect(visual.steps.findIndex(step => step.run === 'node scripts/ci-hosted/tasks.cjs visual-preflight'))
       .toBeLessThan(visual.steps.findIndex(step => step.id === 'install'));
   });
@@ -1851,7 +1920,7 @@ unzip() { printf 'unpacked\n'; }
 
   test('requires every producer and rejects unexpected skips', () => {
     const result = workflow.jobs['ci-gate'];
-    expect(result.name).toBe('ci-gate');
+    expect(successfulJobGraph('pull_request').gateName).toBe('ci-gate');
     expect(result.if).toBe('always()');
     expect([...result.needs].sort()).toEqual(Object.keys(workflow.jobs).filter(name => name !== 'ci-gate').sort());
     const command = result.steps[0].run;
@@ -1885,12 +1954,18 @@ unzip() { printf 'unpacked\n'; }
   test('enforces the exact producer results required for draft, ready and full runs', () => {
     const gate = workflow.jobs['ci-gate'];
     const producers = Object.fromEntries(gate.needs.map(name => [name, { result: 'success' }]));
-    function check({ draft = false, full = false, replay = false, mergeGroup = false, overrides = {}, missing }, expected) {
+    function check({ draft = false, full = false, replay = false, mergeGroup = false, pgtapOnly = false,
+      databasePresent = true, overrides = {}, missing }, expected) {
       const inactiveBuild = replay ? 'database-build' : 'database-replay-build';
       const needs = { ...producers, 'visual-baselines': { result: 'skipped' }, [inactiveBuild]: { result: 'skipped' } };
       if (!mergeGroup) needs[migrationPreflight] = { result: 'skipped' };
       if (!full) for (const name of fullJobs) needs[name] = { result: 'skipped' };
       if (draft) for (const name of gate.needs) needs[name] = { result: 'skipped' };
+      if (pgtapOnly) {
+        for (const name of gate.needs) {
+          if (!['database-replay-build', 'database-pgtap'].includes(name)) needs[name] = { result: 'skipped' };
+        }
+      }
       Object.assign(needs, overrides);
       if (missing) delete needs[missing];
       const result = spawnSync('bash', ['-c', gate.steps[0].run], {
@@ -1900,7 +1975,9 @@ unzip() { printf 'unpacked\n'; }
           NEEDS_JSON: JSON.stringify(needs),
           DRAFT_REQUEST: String(draft),
           DATABASE_REQUESTED: String(full),
+          DATABASE_PRESENT: String(databasePresent),
           DATABASE_REPLAY_REQUESTED: String(replay),
+          PGTAP_ONLY: String(pgtapOnly),
           MERGE_GROUP_REQUESTED: String(mergeGroup),
           AFFECTED_REQUESTED: String(!full),
           VISUAL_REQUESTED: 'false',
@@ -1940,6 +2017,12 @@ unzip() { printf 'unpacked\n'; }
     check({ full: true, replay: true, overrides: { 'database-build': { result: 'success' } } }, 1);
     check({ full: true, replay: true, overrides: { 'database-replay-build': { result: 'skipped' } } }, 1);
     check({ full: true, replay: true, overrides: { 'database-pgtap': { result: 'skipped' } } }, 1);
+    const pgtapProof = { full: true, replay: true, pgtapOnly: true };
+    check(pgtapProof, 0);
+    check({ ...pgtapProof, databasePresent: false }, 1);
+    check({ ...pgtapProof, overrides: { 'database-replay-build': { result: 'failure' } } }, 1);
+    check({ ...pgtapProof, overrides: { 'database-pgtap': { result: 'skipped' } } }, 1);
+    check({ ...pgtapProof, overrides: { unit: { result: 'success' } } }, 1);
 
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-selector-'));
     const changed = 'tests/unit/affected.test.js';
