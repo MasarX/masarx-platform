@@ -711,9 +711,15 @@ export function MappingModule() {
 
   function deleteImpactReason(row: MappingConfig): string | undefined {
     const impact = disableImpactFor(row);
-    if (!impact.readbackReady) return 'Usage confirmation is required before this mapping can be removed.';
+    if (!impact.readbackReady) return t('integrationsMapping.mappingModule.deleteNeedsUsageConfirmation');
     if (!impact.impacted) return undefined;
-    return `Remove ${impact.sourceCount} sources, ${impact.ruleUsageCount} rules, and ${impact.apiRouteCount} API routes before deleting this mapping.`;
+    return fill(t('integrationsMapping.mappingModule.deleteBlockedByDependencies'), {
+      dependencies: fmtList([
+        tCount('integrationsMapping.mappingModule.sourceCount', impact.sourceCount),
+        tCount('integrationsMapping.mappingModule.ruleCount', impact.ruleUsageCount),
+        tCount('integrationsMapping.mappingModule.apiRouteCount', impact.apiRouteCount),
+      ]),
+    });
   }
 
   async function disableMappingWithBackendReadback(row: MappingConfig): Promise<void> {

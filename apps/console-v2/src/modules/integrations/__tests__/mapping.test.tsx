@@ -2025,7 +2025,7 @@ describe('MappingModule', () => {
 
       const deleteAction = await screen.findByRole('option', { name: /^Delete mapping/ });
       expect(deleteAction).toHaveClass('is-disabled');
-      expect(deleteAction).toHaveTextContent('Remove 1 sources, 2 rules, and 1 API routes before deleting this mapping.');
+      expect(deleteAction).toHaveTextContent('Remove these dependencies before deleting this mapping: 1 source, 2 rules, 1 API route.');
       await user.click(deleteAction);
       expect(document.querySelector('[data-testid="mapping-delete-confirm"]')).toBeNull();
       expect(deleteSpy).not.toHaveBeenCalled();
