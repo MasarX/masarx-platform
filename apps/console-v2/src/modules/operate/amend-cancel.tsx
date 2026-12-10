@@ -240,6 +240,7 @@ function taskActionNextStatus(kind: 'approve' | 'reject'): string {
 
 export function AmendCancelModule() {
   const t = useT();
+  const tCount = useTCount();
   const { scope } = useIdentity();
   const go = useConsoleNavigator();
   const canRead = useCapability(CAP.SHIPMENTS_READ);
@@ -407,7 +408,6 @@ export function AmendCancelModule() {
 
   function AmendDrawerFooter({ task }: { task: AmendTaskRow }) {
     const t = useT();
-    const tCount = useTCount();
     const op = readRequestedOp(task);
     const mutationArgs = buildAmendMutationArgs(task);
     // W54-C — actions disabled when canonical requested_op is missing.
