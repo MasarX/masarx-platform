@@ -1,5 +1,6 @@
 'use strict';
 
+const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const { appendOutcome, outcomeLabel } = require('./nightly-result.cjs');
 
@@ -11,11 +12,15 @@ const a11yPhases = new Map([
   ['Axe scan', 'axe-scan'],
   ['Axe assertion', 'axe-assertion'],
 ]);
+let sourceFiles;
 
 function sourceFile(filename) {
   if (!filename || !path.isAbsolute(filename)) return null;
   const file = path.relative(checkout, filename).split(path.sep).join('/');
-  return /^(?!\.\.\/)(?!.*(?:^|\/)node_modules\/)[\w./-]+\.[cm]?[jt]sx?$/.test(file) ? file : null;
+  // Stack traces can include message text that resembles a source frame.
+  sourceFiles ??= new Set(execFileSync('git', ['ls-files', '-z', '--', '*.ts', '*.tsx', '*.js', '*.jsx',
+    '*.cjs', '*.mjs', '*.cts', '*.mts'], { cwd: checkout, encoding: 'utf8' }).split('\0'));
+  return file && sourceFiles.has(file) ? file : null;
 }
 
 function sourceLocation(location) {

@@ -198,7 +198,8 @@ test('names every browser outcome with structured failure phases and only safe a
   const location = { file: path.resolve(__dirname, '../../e2e/a11y.spec.ts'), line: 78, column: 5 };
   const email = ['fixture', 'example.invalid'].join('@');
   const url = new URL('/route?opaque=private-fixture-id', 'https://example.invalid');
-  const error = { stack: `Error: private page content\n    at case (${location.file}:83:9)` };
+  const fakeFrame = path.join(path.dirname(location.file), 'private-fixture-id.ts');
+  const error = { stack: `Error: private page content\n    at fake (${fakeFrame}:12:9)\n    at case (${location.file}:83:9)` };
   const attachment = (name, data) => ({ name, contentType: 'application/json', body: Buffer.from(JSON.stringify(data)) });
   const spec = (title, outcome = 'unexpected') => ({
     location, expectedStatus: 'passed', outcome: () => outcome, parent: { project: () => ({ name: 'chromium' }) },
