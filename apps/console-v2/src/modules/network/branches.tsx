@@ -34,6 +34,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
+import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
 import { Chip } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
 import { KPICard } from '@/components/KPICard';
@@ -693,6 +694,8 @@ export function BranchesModule() {
   const { t, tCount, fmtNumber, fmtDateTime } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
+  // #2306 — timers started from handlers clear when the module unmounts.
+  const scheduleTimeout = useUnmountTimeouts();
   const canRead = useCapability(CAP.BRANCHES_READ);
   const canWrite = useCapability(CAP.BRANCHES_WRITE);
   const canReadUsers = useCapability(CAP.USERS_READ);
@@ -2396,7 +2399,7 @@ export function BranchesModule() {
                   }}
                   onClick={() => {
                     drawer.close();
-                    setTimeout(() => {
+                    scheduleTimeout(() => {
                       go(`/network/zones?focus=${encodeURIComponent(
                         l.zone_id,
                       )}`);

@@ -20,6 +20,26 @@ import { renderWithProviders } from '@/test/render';
 import { DisputesModule } from '../disputes';
 import * as api from '@/lib/api';
 import { getLookups } from '@/lib/data-source';
+import {
+  expectNoTimerAfterUnmount,
+  resetUnmountTimeoutsProbe,
+  unmountOnFirstSchedule,
+} from '@/test/helpers/unmount-timeouts-probe';
+
+// #2306 — the probed hook records each module timer and whether it ran.
+const timeoutProbe = vi.hoisted(() => ({
+  scheduled: [] as number[],
+  fired: [] as number[],
+  onSchedule: undefined as ((ms: number) => void) | undefined,
+}));
+vi.mock('@/hooks/useUnmountTimeouts', async (importOriginal) => {
+  const { probedUnmountTimeoutsModule } = await import('@/test/helpers/unmount-timeouts-probe');
+  return probedUnmountTimeoutsModule(importOriginal, timeoutProbe);
+});
+afterEach(() => {
+  resetUnmountTimeoutsProbe(timeoutProbe);
+  vi.useRealTimers();
+});
 
 const routerMocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -674,6 +694,32 @@ describe('DisputesModule (CLAIM-FINANCE-WIRING — Phase B5/C4)', () => {
     const refreshedDrawer = screen.getByRole('dialog', { name: /Dispute.*dsp_880/i });
     expect(refreshedDrawer).toHaveTextContent('Resolution');
     expect(refreshedDrawer).toHaveTextContent('Backend terminal readback');
+  });
+
+  it('#2306 clears the backend reconcile timers when the module unmounts', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(api, 'dispute_reject_v1').mockResolvedValue({
+      ok: true,
+      dispute_id: 'dsp_880',
+      correlation_id: 'cor_reconcile_timer',
+      settings_resolution_id: 'srlv_reconcile_timer',
+      status: 'rejected',
+    } as Awaited<ReturnType<typeof api.dispute_reject_v1>>);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = renderDisputes();
+    await waitFor(() => {
+      expect(screen.getAllByRole('row').length).toBeGreaterThan(1);
+    });
+    await user.click(within(screen.getAllByRole('row')[1]!).getAllByRole('cell')[1]!);
+    await user.click(await screen.findByRole('button', { name: 'Reject' }));
+    await user.type(screen.getByLabelText('Rejection reason'), 'Unmount during reconcile');
+    unmountOnFirstSchedule(timeoutProbe, view.unmount);
+    await user.click(screen.getByRole('button', { name: 'Reject dispute' }));
+
+    // All four reconcile reads were requested. The first one unmounted the
+    // module and was cleared; the three after unmount started no timer.
+    expect(timeoutProbe.scheduled).toEqual([750, 2000, 5000, 8000]);
+    await expectNoTimerAfterUnmount(timeoutProbe);
   });
 
   it('Drawer Reject without reason does NOT fire RPC', async () => {

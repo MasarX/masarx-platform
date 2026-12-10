@@ -30,6 +30,7 @@ import { useIdentity, useCapability } from '@/lib/identity';
 import { fill, useI18n, useT } from '@/lib/i18n';
 import { useDrawer } from '@/hooks/useOverlay';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
+import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
 import { pushToast } from '@/components/toastStore';
 // W54-E closure: typed accessor for `zone_performance_metrics` (mirrors
 // W34c `resolve_driver_hours_of_service_v1` pattern). Routes through the
@@ -700,6 +701,8 @@ export function ZonesModule() {
   // ────── Selection (keeps map polygon + side list row in sync) ──────
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [bulkPending, setBulkPending] = useState<string | null>(null);
+  // #2306 — the bulk notice dismiss and drawer re-open timers clear on unmount.
+  const scheduleTimeout = useUnmountTimeouts();
   const openedFocusRef = useRef<string | null>(null);
 
   // ────── New-zone modal (lazy-loaded) ──────
@@ -734,7 +737,7 @@ export function ZonesModule() {
       // Strict no-fallback: when policy value is missing, the notice
       // stays visible until the next bulk action (operator-visible gap).
       if (typeof toastAutoHideMs === 'number') {
-        setTimeout(() => setBulkPending(null), toastAutoHideMs);
+        scheduleTimeout(() => setBulkPending(null), toastAutoHideMs);
       }
       return;
     }
@@ -773,7 +776,7 @@ export function ZonesModule() {
     if (targets.length === 0) {
       setBulkPending(t('zones.bulk.noSuspended'));
       if (typeof toastAutoHideMs === 'number') {
-        setTimeout(() => setBulkPending(null), toastAutoHideMs);
+        scheduleTimeout(() => setBulkPending(null), toastAutoHideMs);
       }
       return;
     }
@@ -832,7 +835,7 @@ export function ZonesModule() {
               {...(tenantId ? { tenantId } : {})}
               onTimelineMutate={() => {
                 // Re-open with a fresh body to pick up the in-place mutation.
-                setTimeout(() => openZone(zoneId), 0);
+                scheduleTimeout(() => openZone(zoneId), 0);
               }}
               fmtNumber={fmtNumber}
               fmtDateTime={fmtDateTime}
@@ -852,6 +855,7 @@ export function ZonesModule() {
       districtIndex,
       tenantId,
       openDrawer,
+      scheduleTimeout,
       t,
       fmtNumber,
       fmtDateTime,

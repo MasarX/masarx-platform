@@ -15,6 +15,26 @@ import * as apiMod from '@/lib/api';
 import { ZonesModule } from '../zones';
 import { zoneCountsAsActive, zoneCountsAsSuspended, zoneStatusOf } from '../_zone-status';
 import { zoneDistrictCityLabel, zoneDistrictDisplayName } from '../zones-create-modal';
+import {
+  expectNoTimerAfterUnmount,
+  resetUnmountTimeoutsProbe,
+  unmountOnFirstSchedule,
+} from '@/test/helpers/unmount-timeouts-probe';
+
+// #2306 — the probed hook records each module timer and whether it ran.
+const timeoutProbe = vi.hoisted(() => ({
+  scheduled: [] as number[],
+  fired: [] as number[],
+  onSchedule: undefined as ((ms: number) => void) | undefined,
+}));
+vi.mock('@/hooks/useUnmountTimeouts', async (importOriginal) => {
+  const { probedUnmountTimeoutsModule } = await import('@/test/helpers/unmount-timeouts-probe');
+  return probedUnmountTimeoutsModule(importOriginal, timeoutProbe);
+});
+afterEach(() => {
+  resetUnmountTimeoutsProbe(timeoutProbe);
+  vi.useRealTimers();
+});
 
 describe('ZonesModule (CLAIM-NETWORK-ZONES)', () => {
   afterEach(() => {
@@ -511,5 +531,83 @@ describe('ZonesModule (CLAIM-NETWORK-ZONES)', () => {
 
     expect(await screen.findByText('Shipments today')).toBeInTheDocument();
     expect(await screen.findByText('184')).toBeInTheDocument();
+  });
+
+  describe('#2306 module timers clear on unmount', () => {
+    it.each(['Suspend zone', 'Restore zone'])(
+      'clears the "%s" notice dismiss timer when the module unmounts',
+      async (action) => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        const realList = apiMod.ui_list_resource_v1;
+        // No zones, so both bulk actions show their nothing-to-do notice and
+        // start its dismiss timer.
+        vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) =>
+          resource === 'zones'
+            ? { rows: [], total: 0, page: 0, page_size: opts?.page_size ?? 100 }
+            : realList(resource, opts),
+        );
+        const view = renderWithProviders(<ZonesModule />, {
+          capabilities: ['zones.read', 'zones.write'],
+        });
+        unmountOnFirstSchedule(timeoutProbe, view.unmount);
+        const button = await screen.findByRole('button', { name: action });
+        // The dismiss timer starts once ux_safety_policy has loaded, so click
+        // until it does; the probe unmounts the module as the timer starts.
+        await waitFor(() => {
+          if (timeoutProbe.scheduled.length === 0) fireEvent.click(button);
+          expect(timeoutProbe.scheduled).toHaveLength(1);
+        });
+        await expectNoTimerAfterUnmount(timeoutProbe);
+      },
+    );
+
+    it('clears the create-zone close-after-success timer when the modal unmounts', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      // No zone id back, so the modal shows its notice and schedules its close.
+      vi.spyOn(apiMod, 'zone_create_v1').mockResolvedValue({
+        ok: true,
+        zone_id: '',
+        initial_district_count: 0,
+        correlation_id: 'corr_zone_close_timer',
+      });
+      const view = renderWithProviders(<ZonesModule />, {
+        capabilities: ['zones.read', 'zones.write'],
+      });
+      await waitFor(() =>
+        expect(screen.getByTestId('zones-side-list')).toBeInTheDocument(),
+      );
+      await user.click(screen.getByRole('button', { name: 'New zone' }));
+      await user.type(await screen.findByPlaceholderText('e.g. Riyadh East'), 'Close Timer Zone');
+      unmountOnFirstSchedule(timeoutProbe, view.unmount);
+      await user.click(await screen.findByRole('button', { name: 'Submit' }));
+
+      await waitFor(() => expect(timeoutProbe.scheduled).toHaveLength(1));
+      await expectNoTimerAfterUnmount(timeoutProbe);
+    });
+
+    it('clears the drawer re-open timer after a district change when the module unmounts', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      vi.spyOn(apiMod, 'zone_district_add_v1').mockResolvedValue({
+        ok: true,
+        zone_district_id: 'zone_district_reopen_timer',
+        correlation_id: 'corr_zone_district_reopen_timer',
+        already_processed: false,
+      });
+      const view = renderWithProviders(<ZonesModule />, {
+        capabilities: ['zones.read', 'zones.write'],
+      });
+      await waitFor(() =>
+        expect(screen.getByTestId('zones-side-list')).toBeInTheDocument(),
+      );
+      await user.click(within(screen.getByTestId('zones-side-list')).getByLabelText(/Riyadh North/));
+      await user.click(await screen.findByRole('tab', { name: /Districts/i }));
+      unmountOnFirstSchedule(timeoutProbe, view.unmount);
+      await user.click(await screen.findByRole('button', { name: /Add district/i }));
+
+      await waitFor(() => expect(timeoutProbe.scheduled).toEqual([0]));
+      await expectNoTimerAfterUnmount(timeoutProbe);
+    });
   });
 });

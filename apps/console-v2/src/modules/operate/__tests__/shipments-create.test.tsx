@@ -20,6 +20,26 @@ import { renderWithProviders } from '@/test/render';
 import { ShipmentsModule } from '@/modules/operate/shipments';
 import * as apiMod from '@/lib/api';
 import { clearToasts, getToasts } from '@/components/toastStore';
+import {
+  expectNoTimerAfterUnmount,
+  resetUnmountTimeoutsProbe,
+  unmountOnFirstSchedule,
+} from '@/test/helpers/unmount-timeouts-probe';
+
+// #2306 — the probed hook records each module timer and whether it ran.
+const timeoutProbe = vi.hoisted(() => ({
+  scheduled: [] as number[],
+  fired: [] as number[],
+  onSchedule: undefined as ((ms: number) => void) | undefined,
+}));
+vi.mock('@/hooks/useUnmountTimeouts', async (importOriginal) => {
+  const { probedUnmountTimeoutsModule } = await import('@/test/helpers/unmount-timeouts-probe');
+  return probedUnmountTimeoutsModule(importOriginal, timeoutProbe);
+});
+afterEach(() => {
+  resetUnmountTimeoutsProbe(timeoutProbe);
+  vi.useRealTimers();
+});
 
 describe('ShipmentsModule · Create-shipment composer', () => {
   // Cast to a loose unknown so the spy's mock.calls type widens — the narrow
@@ -700,6 +720,42 @@ describe('ShipmentsModule · Create-shipment composer', () => {
       expect(window.location.pathname).toBe('/operate/shipments');
       expect(window.location.search).toBe('?focus=shp_test');
     });
+    } finally {
+      readbackSpy.mockRestore();
+      listSpy.mockRestore();
+    }
+  });
+
+  it('#2306 clears the post-create drawer and focus timer when the module unmounts', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const listSpy = mockMinimalShipmentCreateCatalogs();
+    const readbackSpy = mockCreatedShipmentReadback();
+    try {
+      const view = renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
+      await user.click(await screen.findByRole('button', { name: /Create shipment/ }));
+      await waitFor(() => {
+        expect(document.querySelector('.modal')).not.toBeNull();
+      });
+      await screen.findByRole('button', { name: /^Create$/ });
+      const modal = document.querySelector('.modal') as HTMLElement;
+      await user.type(within(modal).getByPlaceholderText('e.g. EXAMPLEMARKET-99281'), 'EXAMPLEMARKET-TEST-001');
+      fireEvent.input(within(modal).getByLabelText('Promised date'), {
+        target: { value: '2026-05-12' },
+      });
+      await fillRequiredDestinationAddress(user, modal, {
+        sa_short_code: 'rnqa7082',
+        latitude: '24.7136',
+        longitude: '46.6753',
+      });
+      unmountOnFirstSchedule(timeoutProbe, view.unmount);
+      await user.click(within(modal).getByRole('button', { name: /^Create$/ }));
+
+      await waitFor(() => expect(timeoutProbe.scheduled).toEqual([0]));
+      expect(createSpy).toHaveBeenCalledTimes(1);
+      await expectNoTimerAfterUnmount(timeoutProbe);
+      // The drawer open and focus navigation never ran after unmount.
+      expect(window.location.search).toBe('');
     } finally {
       readbackSpy.mockRestore();
       listSpy.mockRestore();

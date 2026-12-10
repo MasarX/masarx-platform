@@ -29,6 +29,7 @@ import {
   useAcknowledgeDispute,
 } from '@/lib/queries';
 import { useDrawer, useModal, type OpenDrawerOptions } from '@/hooks/useOverlay';
+import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { pushToast } from '@/components/toastStore';
@@ -245,6 +246,8 @@ export function DisputesModule() {
   const drawer = useDrawer();
   const modal = useModal();
   const navigate = useNavigate();
+  // #2306 — timers started from handlers clear when the module unmounts.
+  const scheduleTimeout = useUnmountTimeouts();
   const [openDisputeId, setOpenDisputeId] = useState<string | null>(null);
   const [disputeReadbacks, setDisputeReadbacks] = useState<Record<string, DisputeRow>>({});
   const [directoryReadbacks, setDirectoryReadbacks] = useState<Record<string, DisputeDirectoryRow>>({});
@@ -444,7 +447,7 @@ export function DisputesModule() {
 
   function scheduleDisputeBackendReconciliation(disputeId: string) {
     [750, 2000, 5000, 8000].forEach((delay) => {
-      window.setTimeout(() => {
+      scheduleTimeout(() => {
         void reconcileDisputeFromBackend(disputeId).catch(() => undefined);
       }, delay);
     });
