@@ -5370,12 +5370,12 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     staleTime: 15_000,
   });
   const userRoleLabel = effectiveActiveRole?.label ??
-    resolveMobileRoleLabel(me?.user?.user_type ?? null);
+    resolveMobileRoleLabel(me?.user?.user_type ?? null, selectedLocaleMode);
   const userRoleCode = React.useMemo(() => resolveMobileRoleCode(userRoleLabel), [userRoleLabel]);
-  const shellHeaderLines = resolveMobileShellHeaderLines(publicConfig.appName, me?.user?.user_type ?? null);
+  const shellHeaderLines = resolveMobileShellHeaderLines(publicConfig.appName, me?.user?.user_type ?? null, selectedLocaleMode);
   const shellHeaderTitle = React.useMemo(
-    () => resolveMobileShellHeaderTitle(publicConfig.appName, me?.user?.user_type ?? null),
-    [me?.user?.user_type, publicConfig.appName]
+    () => resolveMobileShellHeaderTitle(publicConfig.appName, me?.user?.user_type ?? null, selectedLocaleMode),
+    [me?.user?.user_type, publicConfig.appName, selectedLocaleMode]
   );
   const headerSafeAreaStyle = React.useMemo(
     () => ({ paddingTop: resolveHeaderTopPadding(safeAreaInsets.top) }),

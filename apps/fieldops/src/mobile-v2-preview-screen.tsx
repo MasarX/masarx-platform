@@ -566,7 +566,7 @@ import {
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
-import { formatFieldOpsList, formatFieldOpsTemplate, getStrings, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsList, formatFieldOpsTemplate, getStrings, resolveFieldOpsWorkRoleLabel, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 
 export function formatMobileV2VehicleReadbackState(
   state: string,
@@ -1242,9 +1242,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     return strings.header.tasksSub
       .replace("{visible}", () => formatMobileV2Number(tasksViewResult.rows.length, ctx.locale))
       .replace("{total}", () => formatMobileV2Number(all.length, ctx.locale))
-      .replace("{role}", () => strings.header.roles[activeRole])
+      .replace("{role}", () => resolveFieldOpsWorkRoleLabel(activeRole, localeCode))
       .replace("{sort}", () => getMobileV2TaskSortLabel(tasksSortKey, strings).toLowerCase());
-  }, [tasksRpcState, tasksViewResult, activeRole, tasksSortKey, strings, ctx.locale]);
+  }, [tasksRpcState, tasksViewResult, activeRole, localeCode, tasksSortKey, strings, ctx.locale]);
   const [sortationInductedBoost, setSortationInductedBoost] = React.useState<number>(0);
   // Wave number resolved via mobile_sortation_policy in production;
   // exposed here so the subtitle can render "Cross-dock induction · Wave N".
@@ -4865,7 +4865,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                             ? (supervisorQueueRpc.data === undefined ? "" : [strings.supervisorQueue.pending.replace("{count}", supervisorPendingCount), liveSupervisorQueue.supervisorName]
                                                 .filter((seg) => seg.length > 0)
                                                 .join(" · "))
-                                            : strings.header.defaultSub.replace("{theme}", () => strings.header.themeNames[ctx.themeKey]).replace("{role}", () => strings.header.roles[activeRole])
+                                            : strings.header.defaultSub.replace("{theme}", () => strings.header.themeNames[ctx.themeKey]).replace("{role}", () => resolveFieldOpsWorkRoleLabel(activeRole, localeCode))
         }
         onBack={
           // Demo-parity fix: only true detail / sub-flow screens show

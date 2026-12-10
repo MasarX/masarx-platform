@@ -2,13 +2,13 @@
 // #1760: the FieldOps More screen renders the active-role subtitle, role pills,
 // and role-switch accessibility labels from strings.header.roles in the active
 // language while still passing the canonical role key back to onSelectRole.
+// #1288: the shared resolveFieldOpsWorkRoleLabel names them; an unlisted role reads as the translated fallback.
 import * as React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-import { AR_STRINGS, EN_STRINGS } from "../../../apps/fieldops/src/i18n";
+import { resolveFieldOpsWorkRoleLabel } from "../../../apps/fieldops/src/i18n";
 import {
   MobileV2MoreScreen,
-  resolveMobileV2RoleLabel,
   type MobileV2MoreScreenProps,
 } from "../../../apps/fieldops/src/mobile-v2-more-screen";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
@@ -74,7 +74,7 @@ function collectVisibleTextAndAriaLabels(): string[] {
 
 afterEach(cleanup);
 
-describe("resolveMobileV2RoleLabel (#1760)", () => {
+describe("resolveFieldOpsWorkRoleLabel (#1760, #1288)", () => {
   test.each([
     ["driver", "driver", "سائق"],
     ["loader", "loader", "محمّل"],
@@ -82,15 +82,15 @@ describe("resolveMobileV2RoleLabel (#1760)", () => {
     ["supervisor", "supervisor", "مشرف"],
     ["LOADER", "loader", "محمّل"],
   ] as const)("maps canonical role %s to catalog labels in EN and AR", (role, expectedEn, expectedAr) => {
-    expect(resolveMobileV2RoleLabel(role, EN_STRINGS)).toBe(expectedEn);
-    expect(resolveMobileV2RoleLabel(role, AR_STRINGS)).toBe(expectedAr);
+    expect(resolveFieldOpsWorkRoleLabel(role, "en")).toBe(expectedEn);
+    expect(resolveFieldOpsWorkRoleLabel(role, "ar")).toBe(expectedAr);
   });
 
-  test("falls back safely for unknown, already-localized, or prototype keys", () => {
-    expect(resolveMobileV2RoleLabel("custom_role", AR_STRINGS)).toBe("custom_role");
-    expect(resolveMobileV2RoleLabel("سائق", AR_STRINGS)).toBe("سائق");
-    expect(resolveMobileV2RoleLabel("toString", EN_STRINGS)).toBe("toString");
-    expect(resolveMobileV2RoleLabel("constructor", AR_STRINGS)).toBe("constructor");
+  test("falls back to the translated fallback for unknown, already-localized, or prototype keys", () => {
+    expect(resolveFieldOpsWorkRoleLabel("custom_role", "ar")).toBe("عضو الفريق");
+    expect(resolveFieldOpsWorkRoleLabel("سائق", "ar")).toBe("عضو الفريق");
+    expect(resolveFieldOpsWorkRoleLabel("toString", "en")).toBe("Team member");
+    expect(resolveFieldOpsWorkRoleLabel("constructor", "ar")).toBe("عضو الفريق");
   });
 });
 
