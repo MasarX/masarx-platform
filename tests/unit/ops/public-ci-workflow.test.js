@@ -2422,8 +2422,8 @@ unzip() { printf 'unpacked\n'; }
 
   test('uploads screened Landing and Console V2 Playwright output only after a suite fails', () => {
     const { steps, 'timeout-minutes': timeout } = workflow.jobs.e2e;
-    const landing = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs landing-e2e');
-    const consoleSeed = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs console-seed');
+    const landing = steps.find(step => step.run === 'exec node scripts/ci-hosted/tasks.cjs landing-e2e');
+    const consoleSeed = steps.find(step => step.run === 'exec node scripts/ci-hosted/tasks.cjs console-seed');
     const screen = steps.find(step => step.name === 'Screen Playwright failure output');
     const upload = steps.find(step => step.name === 'Upload Playwright failure output');
     // Same limit the completion-delay test derives from .github/ci-timings.json (#1305, #1483).

@@ -31,21 +31,24 @@ function lines(consume) {
 }
 
 function run(command, args, { env = process.env, timeout = 600000, quiet = false, printQuietFailure = true, logFile, logPrefix = '', includeStderr = false,
-  onLine = () => false, idleMs = 0, idleMessage = () => 'No progress before deadline', subscribeProgress } = {}) {
+  onLine = () => false, idleMs = 0, idleMessage = () => 'No progress before deadline', subscribeProgress, cwd, signal } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+    signal?.throwIfAborted();
+    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     const secrets = environmentSecrets(env);
     let stdout = ''; let stderr = ''; let combined = ''; let stopped; let idle; let killTimer;
-    const stop = reason => {
+    const stop = (reason, firstSignal = 'SIGTERM') => {
       if (stopped) return;
       stopped = reason;
       clearTimeout(idle);
       const kill = signal => {
         try { if (process.platform === 'win32') child.kill(signal); else process.kill(-child.pid, signal); } catch {}
       };
-      kill('SIGTERM');
+      kill(firstSignal);
       killTimer = setTimeout(() => kill('SIGKILL'), TERMINATE_GRACE_MS);
     };
+    const abort = () => stop(signal.reason.message, 'SIGINT');
+    signal?.addEventListener('abort', abort, { once: true });
     const touch = () => {
       if (!idleMs || stopped) return;
       clearTimeout(idle);
@@ -69,12 +72,13 @@ function run(command, args, { env = process.env, timeout = 600000, quiet = false
     const unsubscribe = idleMs ? subscribeProgress?.(touch) : undefined;
     let launchError;
     child.on('error', error => { launchError = error; });
-    child.on('close', (status, signal) => {
+    child.on('close', (status, exitSignal) => {
+      signal?.removeEventListener('abort', abort);
       unsubscribe?.(); out.end(); err.end();
       clearTimeout(timer); clearTimeout(idle); clearTimeout(killTimer);
       if (status !== 0 || launchError || stopped) {
         const error = new Error(sanitize(stopped || launchError?.message || `${path.basename(command)} ${args[0]} failed (exit ${status})`, secrets));
-        error.failure = { ...failureDetails({ status, signal, error: launchError, stdout, stderr }, secrets),
+        error.failure = { ...failureDetails({ status, signal: exitSignal, error: launchError, stdout, stderr }, secrets),
           timeout: Boolean(stopped), output: sanitize(`${stdout}\n${stderr}`, secrets) };
         // Quiet machine-readable output is still available, redacted and complete, on failure.
         if (quiet && printQuietFailure) console.error(error.failure.output);

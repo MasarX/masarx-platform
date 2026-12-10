@@ -200,7 +200,7 @@ function ciCoverage(files, quarantine) {
   addFiles(covered, playwrightFiles('scripts/ci-hosted/preview-sweep.config.cjs', { ...sweepEnv, ...journeyStep.env }));
 
   for (const [suite, config] of Object.entries(browserSuites)) {
-    const browser = step('e2e', 'node scripts/ci-hosted/tasks.cjs ' + suite);
+    const browser = step('e2e', 'exec node scripts/ci-hosted/tasks.cjs ' + suite);
     addFiles(covered, playwrightFiles(config, { ...process.env, ...browser.env }));
     covered.add(config);
   }

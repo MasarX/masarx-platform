@@ -308,15 +308,18 @@
       "max_minutes": 6.9,
       "runtime_p95_seconds": 398,
       "source": "https://github.com/MasarX/masarx-platform/issues/1305",
-      "basis": "First attempts from the latest 100 Public CI merge-group runs after the Console V2 conformance spec landed (#1292). Include 61 green runs with all three browser suites successful and three confirmed axe step timeouts. Exclude superseded cancellations. Use nearest-rank p95 of job and step completion minus start, with timings from the timed-out runs recorded as lower bounds. Job runtime ends at the last completed non-skipped step.",
+      "basis": "First attempts from the latest 100 Public CI merge-group runs after the Console V2 conformance spec landed (#1292). Include 61 green runs with all three browser suites successful and three confirmed axe step timeouts. Exclude superseded cancellations. Use nearest-rank p95 of job completion minus start. Job runtime ends at the last completed non-skipped step.",
       "steps": {
         "console_a11y": {
-          "p95_seconds": 179,
-          "max_seconds": 183,
+          "runs": 22,
+          "first_merge_group_run": 48442465325,
+          "last_merge_group_run": 48496631432,
+          "main_nightly_runs": [48131663431, 48292012012, 48462137100],
+          "basis": "First attempts of 19 completed merge-group runs from the incident through the morning sample on December 10 and three nightly runs on main. Logs confirm 100 axe cases in each run. Use nearest-rank p95 of Actions step completion minus start. The timed-out observation records elapsed time through cancellation. The slowest completed suite took 247 seconds (run 48486397676).",
+          "p95_seconds": 247,
+          "max_seconds": 253,
           "cancelled_at_limit": [
-            { "run": 47649151858, "job": 146081062192, "elapsed_seconds": 182 },
-            { "run": 47659378705, "job": 146113217374, "elapsed_seconds": 182 },
-            { "run": 47709552344, "job": 146271875309, "elapsed_seconds": 183 }
+            { "run": 48442465325, "job": 148797573353, "elapsed_seconds": 253 }
           ]
         }
       }
