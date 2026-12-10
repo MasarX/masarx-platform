@@ -77,7 +77,7 @@ test("command catalog stays navigable when command registry readback is degraded
   expect(screen.queryByText("registry offline", { exact: false })).not.toBeInTheDocument();
   expect(screen.getByLabelText("Search commands")).toBeInTheDocument();
   expect(
-    screen.getByText("Command registry readback is unavailable.")
+    screen.getByText("Commands could not be loaded.")
   ).toBeInTheDocument();
   expect(
     screen.queryByText("No commands configured for this scope.")
@@ -343,17 +343,17 @@ test("command catalog allowed filter reports unavailable read registry readback"
   renderWithIntl(element as React.ReactElement);
 
   const status = screen.getByRole("status", {
-    name: "Command catalog read registry status"
+    name: "Command catalog page list status"
   });
   expect(status).toHaveAttribute(
     "data-testid",
     "console-commands-read-registry-degraded"
   );
-  expect(status.textContent).toBe("Read registry readback is unavailable.");
+  expect(status.textContent).toBe("Pages could not be loaded.");
   expect(status).not.toHaveTextContent("read registry offline");
   expect(
     screen.getByText(
-      "No commands can be confirmed runnable in Console because read registry readback is unavailable. Route-target blocked: 0; command permission blocked: 0; readback blocked: 1."
+      "No commands can be confirmed runnable in Console because the page list could not be loaded. Route-target blocked: 0; command permission blocked: 0; page unavailable: 1."
     )
   ).toBeInTheDocument();
   expect(
@@ -399,7 +399,7 @@ test("command catalog labels command rows when read registry readback is unavail
   renderWithIntl(element as React.ReactElement);
 
   expect(screen.getByText("Resort shipment")).toBeInTheDocument();
-  expect(screen.getByText("Read registry unavailable")).toBeInTheDocument();
+  expect(screen.getByText("Page list unavailable")).toBeInTheDocument();
   expect(screen.queryByText("Read permission required")).not.toBeInTheDocument();
   expect(
     screen.queryByRole("link", { name: "Open request" })
@@ -457,7 +457,7 @@ test("command catalog labels commands without an app route target", async () => 
 
   expect(screen.getByText("Print labels")).toBeInTheDocument();
   expect(screen.getByText("No route target")).toBeInTheDocument();
-  expect(screen.getByText("Backend reference")).toBeInTheDocument();
+  expect(screen.getByText("Technical reference")).toBeInTheDocument();
   expect(
     screen.getByText(
       "workflow:labels_print_workflow_v2 | binding:shipment_label_workflow/print | rpc:ui_execute_command_v1"
