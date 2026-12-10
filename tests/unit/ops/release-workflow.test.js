@@ -40,6 +40,7 @@ describe('release workflow contract', () => {
       name: 'Provenance on tag',
       on: { workflow_dispatch: null },
       permissions: {},
+      env: { NPM_CONFIG_IGNORE_SCRIPTS: 'true' },
       jobs: {
         retired: {
           if: false,

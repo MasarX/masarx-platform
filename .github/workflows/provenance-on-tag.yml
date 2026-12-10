@@ -5,6 +5,9 @@ name: Provenance on tag
 
 permissions: {}
 
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
 jobs:
   retired:
     if: false
