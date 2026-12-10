@@ -34,7 +34,7 @@ test('runs the deploy edge commands after locked dependencies are ready in CI li
   const check = steps.find(step => step.name === 'Check deploy edge preparation');
   const prepare = deploy.jobs.database.steps.find(step => step.name === 'Prepare edge packages and pinned CLI');
   expect(install.uses).toBe('./.github/actions/ci-workspace-dependencies');
-  expect(detect.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
+  expect(detect.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (env.FULL_LINT == 'true' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
   expect(detect.run).toContain('.github/actions/pinned-deno');
   expect(deno.if).toBe("${{ !cancelled() && steps.install.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}");
   expect(deno.uses).toBe('./.github/actions/pinned-deno');

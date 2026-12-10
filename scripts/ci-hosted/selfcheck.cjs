@@ -382,11 +382,10 @@ for (const event of ['workflow_dispatch', 'schedule']) {
   assert.deepEqual(signing.downstream, ['./.github/workflows/fieldops-android-detox.yml'], event);
 }
 const nightlyDispatch = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'workflow_dispatch', 'nightly.yml');
-assert.equal(nightlyDispatch.planned, 21);
-assert.deepEqual(nightlyDispatch.downstream, ['./.github/workflows/dev-deploy-bug.yml']);
-const nightlySchedule = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'schedule', 'nightly.yml');
-assert.equal(nightlySchedule.planned, 22);
-assert.deepEqual(nightlySchedule.downstream, ['./.github/workflows/dev-deploy-bug.yml', './.github/workflows/nightly-bug.yml']);
+assert.equal(nightlyDispatch.planned, 22);
+assert.deepEqual(nightlyDispatch.downstream, ['./.github/workflows/dev-deploy-bug.yml', './.github/workflows/nightly-bug.yml']);
+const nightlySchedule = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'schedule', 'nightly-schedule.yml');
+assert.equal(nightlySchedule.planned, 1);
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/codeql.yml': 2,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
