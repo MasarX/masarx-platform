@@ -465,14 +465,14 @@ const fullJobs = [
   'database-build', 'database-pgtap', 'build-console', 'build-portal-landing', 'e2e',
   'signed-in-browser', 'fieldops-android-detox',
 ];
-const fullEvent = "${{ github.event_name != 'pull_request' }}";
+const fullEvent = "${{ github.event_name != 'pull_request' && !inputs.regenerate_visual_baselines }}";
 const migrationPreflight = 'merge-group-migrations';
 const mergeGroupEvent = "${{ github.event_name == 'merge_group' }}";
 const preflightPassed = "(github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success')";
-const fullAfterPreflight = `\${{ github.event_name != 'pull_request' && !cancelled() && ${preflightPassed} }}`;
-const coldBuildEvent = `\${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && !cancelled() && ${preflightPassed} }}`;
-const replayEvent = "${{ github.event_name == 'workflow_dispatch' && inputs.reuse_database_replay }}";
-const shardEvent = `\${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' && ${preflightPassed} }}`;
+const fullAfterPreflight = `\${{ github.event_name != 'pull_request' && !inputs.regenerate_visual_baselines && !cancelled() && ${preflightPassed} }}`;
+const coldBuildEvent = `\${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && !inputs.regenerate_visual_baselines && !cancelled() && ${preflightPassed} }}`;
+const replayEvent = "${{ github.event_name == 'workflow_dispatch' && inputs.reuse_database_replay && !inputs.regenerate_visual_baselines }}";
+const shardEvent = `\${{ github.event_name != 'pull_request' && !inputs.regenerate_visual_baselines && !cancelled() && needs.database-replay-build.result != 'failure' && ${preflightPassed} }}`;
 const databaseCheckoutCondition = `\${{ always() && env.DATABASE_REQUESTED == 'true' && ${preflightPassed} }}`;
 const fullOnlyConditions = [fullEvent, fullAfterPreflight, coldBuildEvent, replayEvent, shardEvent, mergeGroupEvent];
 
@@ -747,7 +747,7 @@ unzip() { printf 'unpacked\n'; }
     const nightly = readWorkflow('nightly.yml');
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
       .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
-    expect(ciCounts).toEqual({ pull_request: 6, merge_group: 19, schedule: 19, workflow_call: 19, workflow_dispatch: 20 });
+    expect(ciCounts).toEqual({ pull_request: 6, merge_group: 19, schedule: 19, workflow_call: 19, workflow_dispatch: 19 });
     expect(nightlyCounts).toEqual({ schedule: 20, workflow_dispatch: 20 });
     expect(Math.max(...Object.values(ciCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(20);
     for (const name of fullJobs.slice(2)) expect(workflow.jobs[name].if).toBe(fullAfterPreflight);
@@ -771,11 +771,11 @@ unzip() { printf 'unpacked\n'; }
     expect(guard.run).toContain('node scripts/ci-hosted/base-guard.cjs migrations.cjs "$base"');
     expect(jobs['ci-gate'].steps[0].env.MERGE_GROUP_REQUESTED).toBe(mergeGroupEvent);
 
-    function selected(job, event, preflightResult, { draft = false, replay = false, replayResult = 'skipped' } = {}) {
+    function selected(job, event, preflightResult, { draft = false, replay = false, regen = false, replayResult = 'skipped' } = {}) {
       const expression = job.if.slice(3, -2).replace(/needs\.([\w-]+)/g, "needs['$1']");
       return runInNewContext(expression, {
         github: { event_name: event, event: { pull_request: { draft } } },
-        inputs: { reuse_database_replay: replay },
+        inputs: { reuse_database_replay: replay, regenerate_visual_baselines: regen },
         needs: {
           [migrationPreflight]: { result: preflightResult },
           'database-replay-build': { result: replayResult },
@@ -794,10 +794,12 @@ unzip() { printf 'unpacked\n'; }
       for (const event of ['push', 'schedule', 'workflow_dispatch']) {
         expect(selected(job, event, 'skipped')).toBe(true);
       }
+      expect(selected(job, 'workflow_dispatch', 'skipped', { regen: true })).toBe(false);
       expect(selected(job, 'pull_request', 'skipped')).toBe(name === 'append-only');
       expect(selected(job, 'pull_request', 'skipped', { draft: true })).toBe(false);
     }
     expect(selected(jobs['database-build'], 'workflow_dispatch', 'skipped', { replay: true })).toBe(false);
+    expect(selected(jobs['database-replay-build'], 'workflow_dispatch', 'skipped', { replay: true, regen: true })).toBe(false);
     expect(selected(jobs['database-pgtap'], 'workflow_dispatch', 'skipped', { replayResult: 'failure' })).toBe(false);
   });
 
@@ -1622,7 +1624,7 @@ unzip() { printf 'unpacked\n'; }
     const { jobs } = workflow;
     const portal = jobs['build-portal-landing'];
     const signedIn = readYaml(jobs['signed-in-browser'].uses).jobs.fieldops;
-    for (const job of [jobs.ui, jobs['build-console'], portal, jobs.e2e, jobs['visual-baselines'], signedIn]) {
+    for (const job of [jobs.ui, jobs['build-console'], portal, jobs.e2e, signedIn]) {
       const browser = job.steps.find(step => step.uses === setup);
       expect(browser?.name).toMatch(/^Install (lockfile-selected Chromium|Chromium for signed-in checks)$/);
       expect(browser.with?.warm).toBeUndefined();
@@ -1710,7 +1712,6 @@ unzip() { printf 'unpacked\n'; }
         'Run browser tests: Console V2 seed-mode axe suite': `\${{ !cancelled() && steps.console.outputs.present == 'true' && ${gate} }}`,
         'Run browser tests: Console V2 seed-mode E2E': `\${{ !cancelled() && steps.console.outputs.present == 'true' && ${gate} }}`,
       },
-      'visual-baselines': { 'Regenerate visual baselines': gate },
       fieldops: {
         'Run the FieldOps driver journey': gate,
         'Run the Portal sender journeys': '${{ !cancelled() && steps.backend.outcome == \'success\' && ' + gate + ' }}',
@@ -1857,7 +1858,7 @@ unzip() { printf 'unpacked\n'; }
     const command = result.steps[0].run;
     expect(command).toContain('good = set(needs) == expected');
     expect(command).toContain("allowed = {'success'}");
-    expect(command).toContain("if name == 'visual-baselines' and os.environ['VISUAL_REQUESTED'] != 'true':");
+    expect(command).toContain("if name == 'visual-baselines' and not visual_only:");
     expect(command).toContain("'ui': ('ui', 'typecheck')");
     expect(result.steps[0].env.AFFECTED_REQUESTED).toBe("${{ github.event_name == 'pull_request' }}");
     expect(command).toContain("gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}");
@@ -1885,12 +1886,13 @@ unzip() { printf 'unpacked\n'; }
   test('enforces the exact producer results required for draft, ready and full runs', () => {
     const gate = workflow.jobs['ci-gate'];
     const producers = Object.fromEntries(gate.needs.map(name => [name, { result: 'success' }]));
-    function check({ draft = false, full = false, replay = false, mergeGroup = false, overrides = {}, missing }, expected) {
+    function check({ draft = false, full = false, replay = false, mergeGroup = false, regen = false, overrides = {}, missing }, expected) {
       const inactiveBuild = replay ? 'database-build' : 'database-replay-build';
       const needs = { ...producers, 'visual-baselines': { result: 'skipped' }, [inactiveBuild]: { result: 'skipped' } };
       if (!mergeGroup) needs[migrationPreflight] = { result: 'skipped' };
       if (!full) for (const name of fullJobs) needs[name] = { result: 'skipped' };
       if (draft) for (const name of gate.needs) needs[name] = { result: 'skipped' };
+      if (regen) for (const name of gate.needs) needs[name] = { result: name === 'visual-baselines' ? 'success' : 'skipped' };
       Object.assign(needs, overrides);
       if (missing) delete needs[missing];
       const result = spawnSync('bash', ['-c', gate.steps[0].run], {
@@ -1902,8 +1904,8 @@ unzip() { printf 'unpacked\n'; }
           DATABASE_REQUESTED: String(full),
           DATABASE_REPLAY_REQUESTED: String(replay),
           MERGE_GROUP_REQUESTED: String(mergeGroup),
-          AFFECTED_REQUESTED: String(!full),
-          VISUAL_REQUESTED: 'false',
+          AFFECTED_REQUESTED: String(!full && !regen),
+          VISUAL_REQUESTED: String(regen),
           GITHUB_STEP_SUMMARY: '',
         },
       });
@@ -1912,6 +1914,10 @@ unzip() { printf 'unpacked\n'; }
     }
     check({ draft: true }, 0);
     check({ draft: true, overrides: { unit: { result: 'success' } } }, 1);
+    check({ regen: true }, 0);
+    check({ regen: true, overrides: { 'visual-baselines': { result: 'skipped' } } }, 1);
+    check({ regen: true, overrides: { 'visual-baselines': { result: 'failure' } } }, 1);
+    check({ regen: true, overrides: { unit: { result: 'success' } } }, 1);
     check({}, 0);
     check({ overrides: { 'database-build': { result: 'success' } } }, 1);
     check({ overrides: { unit: { result: 'skipped' } } }, 1);

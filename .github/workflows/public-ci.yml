@@ -9,7 +9,7 @@ name: ci
   workflow_dispatch:
     inputs:
       regenerate_visual_baselines:
-        description: Regenerate restored visual specs using the audited local visual config
+        description: Generate Console V2 visual baseline candidates for Design review
         type: boolean
         required: false
         default: false
@@ -38,7 +38,7 @@ defaults:
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
   CI: 'true'
-  DATABASE_REPLAY_REQUESTED: &replay_requested ${{ github.event_name == 'workflow_dispatch' && inputs.reuse_database_replay }}
+  DATABASE_REPLAY_REQUESTED: &replay_requested ${{ github.event_name == 'workflow_dispatch' && inputs.reuse_database_replay && !inputs.regenerate_visual_baselines }}
   ENV_FILE: /dev/null
   ENV_FILE_APPEND: '0'
   ENV_FILE_OVERRIDE: '0'
@@ -93,9 +93,9 @@ jobs:
   database-build:
     name: From-zero database build
     needs: merge-group-migrations
-    if: ${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') }}
+    if: ${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && !inputs.regenerate_visual_baselines && !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') }}
     env:
-      LOAD_PERFORMANCE_REQUESTED: &full_ci ${{ github.event_name != 'pull_request' }}
+      LOAD_PERFORMANCE_REQUESTED: &full_ci ${{ github.event_name != 'pull_request' && !inputs.regenerate_visual_baselines }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -209,7 +209,7 @@ jobs:
   database-pgtap:
     name: Database pgTAP (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [database-replay-build, merge-group-migrations]
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') }}
+    if: ${{ github.event_name != 'pull_request' && !inputs.regenerate_visual_baselines && !cancelled() && needs.database-replay-build.result != 'failure' && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -305,7 +305,7 @@ jobs:
   append-only:
     name: Append-only migrations
     needs: merge-group-migrations
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ !cancelled() && !inputs.regenerate_visual_baselines && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     outputs:
       pr_base: ${{ steps.pr-base.outputs.base }}
       pr_pin_attempt: ${{ steps.pr-base.outputs.attempt }}
@@ -851,7 +851,7 @@ jobs:
   build-console:
     name: Build (console)
     needs: merge-group-migrations
-    if: &full_ci_after_migration_preflight ${{ github.event_name != 'pull_request' && !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') }}
+    if: &full_ci_after_migration_preflight ${{ github.event_name != 'pull_request' && !inputs.regenerate_visual_baselines && !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 11
     steps:
@@ -1071,9 +1071,13 @@ jobs:
       run_writes: true
 
   visual-baselines:
-    name: Visual baselines (manual, prerequisites required)
+    name: Console V2 visual baselines
     if: github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines
     runs-on: ubuntu-24.04
+    container:
+      # The Playwright image pins Chromium, its rendering libraries and the seed-mode fonts.
+      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:766137e2d9caad4744187e53cdc89320ba6f2eb57cff097374020944b44dd0a9
+      options: --ipc=host
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
@@ -1090,13 +1094,8 @@ jobs:
       - name: Check visual prerequisites before installation
         run: node scripts/ci-hosted/tasks.cjs visual-preflight
       - *install_locked
-      - name: Install lockfile-selected Chromium
-        id: chromium
-        uses: ./.github/actions/ci-chromium
-      - *chromium_install_failure
       - *timing_work
       - name: Regenerate visual baselines
-        if: steps.chromium.outcome == 'success'
         run: node scripts/ci-hosted/tasks.cjs visual
       - *timing_report
       - name: Upload visual-baselines
@@ -1104,8 +1103,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: visual-baselines-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            tests/e2e/**/*-snapshots/*.png
+          path: apps/console-v2/tests/visual/**/*-snapshots/*.png
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
@@ -1141,6 +1139,7 @@ jobs:
                        'e2e', 'signed-in-browser', 'fieldops-android-detox'}
           expected = full_jobs | {'merge-group-migrations', 'append-only', 'unit', 'ui', 'visual-baselines'}
           draft = os.environ['DRAFT_REQUEST'] == 'true'
+          visual_only = os.environ['VISUAL_REQUESTED'] == 'true'
           inactive_build = ('database-build' if os.environ['DATABASE_REPLAY_REQUESTED'] == 'true'
                             else 'database-replay-build')
           if draft:
@@ -1154,13 +1153,13 @@ jobs:
           for name in sorted(expected):
               result = needs.get(name, {}).get('result', 'missing')
               allowed = {'success'}
-              if draft or (name in full_jobs and os.environ['DATABASE_REQUESTED'] != 'true'):
+              if draft or (visual_only and name != 'visual-baselines') or (name in full_jobs and os.environ['DATABASE_REQUESTED'] != 'true'):
                   allowed = {'skipped'}
               elif name == 'merge-group-migrations' and os.environ['MERGE_GROUP_REQUESTED'] != 'true':
                   allowed = {'skipped'}
               elif name == inactive_build:
                   allowed = {'skipped'}
-              elif name == 'visual-baselines' and os.environ['VISUAL_REQUESTED'] != 'true':
+              elif name == 'visual-baselines' and not visual_only:
                   allowed = {'skipped'}
               elif (os.environ['AFFECTED_REQUESTED'] == 'true' and name in affected_jobs
                       and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):

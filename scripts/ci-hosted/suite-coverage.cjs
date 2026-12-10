@@ -189,6 +189,9 @@ function ciCoverage(files, quarantine) {
   covered.add(workspace + '/vitest.config.ts');
   addScripts(workspace + '/package.json', ['test', 'test:watch', 'test:coverage']);
 
+  step('visual-baselines', 'node scripts/ci-hosted/tasks.cjs visual');
+  addFiles(covered, playwrightFiles(workspace + '/playwright.visual.config.ts', process.env));
+
   step('ui', 'SWEEP_LOCALE="$locale" node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |');
   // The locales share a file inventory, so list once using the merge-group context.
   const sweepEnv = {
