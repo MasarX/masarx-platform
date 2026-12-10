@@ -2,29 +2,32 @@
 BEGIN;
 SET LOCAL lock_timeout = '30s';
 
--- Driver onboarding and the money-driver wallet already expose these actions.
--- Materialize the same permissions for the writer checks and future provisioning.
-WITH template_grants AS (
-  SELECT t.id, p.id AS permission_id
-  FROM (VALUES
-    ('driver', 'kyc.write'),
-    ('fieldops_money_driver', 'finance.withdrawal.request')
-  ) AS mapping(role_key, permission_key)
-  JOIN public.rbac_role_templates t ON t.key = mapping.role_key
-  JOIN public.lookup_definitions d ON d.category = 'rbac_permission'
-  JOIN public.lookup_values p ON p.lookup_definition_id = d.id AND p.value = mapping.permission_key
-), added AS (
-  INSERT INTO public.rbac_role_template_permissions (role_template_id, permission_id)
-  SELECT id, permission_id FROM template_grants
-  ON CONFLICT (role_template_id, permission_id) DO NOTHING
+-- All cash photo references use the same registration and Storage ownership checks.
+CREATE FUNCTION public.fieldops_owned_cash_drop_photo_v1(
+  p_organization_id UUID,
+  p_actor_user_id UUID,
+  p_photo_id UUID
 )
-INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id, metadata)
-SELECT r.organization_id, r.id, g.permission_id,
-       jsonb_build_object('source', 'migration:fieldops_money_kyc_access_v1', 'template_key', t.key)
-FROM template_grants g
-JOIN public.rbac_role_templates t ON t.id = g.id
-JOIN public.rbac_roles r ON r.key = t.key
-ON CONFLICT ON CONSTRAINT rbac_role_permissions_unique DO NOTHING;
+RETURNS TABLE (id UUID, storage_key TEXT, route_run_id TEXT)
+LANGUAGE sql
+STABLE
+SET search_path TO public, pg_temp
+AS $$
+  SELECT a.id, a.storage_key, a.metadata->>'route_run_id'
+  FROM public.artifacts a
+  JOIN storage.objects o ON o.bucket_id = a.storage_bucket AND o.name = a.storage_key
+  WHERE a.id = p_photo_id
+    AND a.organization_id = p_organization_id
+    AND a.created_by_user_id = p_actor_user_id
+    AND o.owner = p_actor_user_id
+    AND a.storage_bucket = 'fieldops-evidence'
+    AND a.storage_key LIKE (p_organization_id::text || '/cash-drop/%')
+    AND a.source_system = 'fieldops_mobile_v2'
+    AND a.metadata->>'artifact_kind' = 'cash_drop_envelope';
+$$;
+
+REVOKE ALL ON FUNCTION public.fieldops_owned_cash_drop_photo_v1(UUID, UUID, UUID)
+  FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.sign_fieldops_cash_drop_v1(
   p_expected_sar INT,
@@ -55,7 +58,7 @@ BEGIN
   IF v_org IS NULL THEN
     RAISE EXCEPTION 'sign_fieldops_cash_drop_v1 requires organization context' USING ERRCODE = '42501';
   END IF;
-  IF NOT COALESCE(public.user_has_permission_v1('cash_drop.write', v_org), FALSE) THEN
+  IF NOT public.user_has_capability_v1('cash_drop.write') THEN
     RAISE EXCEPTION 'sign_fieldops_cash_drop_v1 requires cash_drop.write permission' USING ERRCODE = '42501';
   END IF;
   IF p_idempotency_key IS NULL THEN
@@ -69,30 +72,6 @@ BEGIN
   END IF;
 
   v_variance := p_actual_sar - p_expected_sar;
-  IF v_variance <> 0 THEN
-    IF v_supervisor IS NULL OR p_photo_id IS NULL THEN
-      RAISE EXCEPTION 'sign_fieldops_cash_drop_v1: variance % requires supervisor_name + photo_id', v_variance USING ERRCODE = '22023';
-    END IF;
-
-    SELECT a.storage_key
-      INTO v_photo_storage_key
-      FROM public.artifacts a
-      JOIN storage.objects o ON o.bucket_id = a.storage_bucket AND o.name = a.storage_key
-     WHERE a.id = p_photo_id
-       AND o.owner = v_user_id
-       AND a.organization_id = v_org
-       AND a.created_by_user_id = v_user_id
-       AND a.storage_bucket = 'fieldops-evidence'
-       AND a.storage_key LIKE (v_org::text || '/cash-drop/%')
-       AND COALESCE(a.source_system, '') = 'fieldops_mobile_v2'
-       AND COALESCE(a.metadata->>'artifact_kind', '') = 'cash_drop_envelope'
-     LIMIT 1;
-
-    IF v_photo_storage_key IS NULL THEN
-      RAISE EXCEPTION 'sign_fieldops_cash_drop_v1: variance % requires current-tenant registered cash-drop photo artifact', v_variance USING ERRCODE = '22023';
-    END IF;
-  END IF;
-
   PERFORM pg_advisory_xact_lock(hashtextextended(
     v_org::text || ':fieldops_cash_drop:' || p_idempotency_key::text, 0
   ));
@@ -120,6 +99,21 @@ BEGIN
       'state', 'replayed',
       'variance_sar', v_variance
     );
+  END IF;
+
+  IF v_variance <> 0 AND (v_supervisor IS NULL OR p_photo_id IS NULL) THEN
+    RAISE EXCEPTION 'sign_fieldops_cash_drop_v1: variance % requires supervisor_name + photo_id', v_variance
+      USING ERRCODE = '22023';
+  END IF;
+
+  IF p_photo_id IS NOT NULL THEN
+    SELECT photo.storage_key INTO v_photo_storage_key
+    FROM public.fieldops_owned_cash_drop_photo_v1(v_org, v_user_id, p_photo_id) photo;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'sign_fieldops_cash_drop_v1 requires current-tenant registered cash-drop photo artifact'
+        USING ERRCODE = '22023';
+    END IF;
   END IF;
 
   v_decision_id := public.log_decision(
@@ -154,7 +148,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.sign_fieldops_cash_drop_v1(INT, INT, TEXT, UUID, UUID) IS
-  'Mobile V2 COD cash-drop sign write. Requires cash_drop.write and caller-owned variance evidence. Retries match the original actor and amounts.';
+  'Mobile V2 COD cash-drop sign write. Requires cash_drop.write and caller-owned attached evidence. Retries match the original actor and amounts.';
 
 REVOKE ALL ON FUNCTION public.sign_fieldops_cash_drop_v1(INT, INT, TEXT, UUID, UUID) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.sign_fieldops_cash_drop_v1(INT, INT, TEXT, UUID, UUID) TO authenticated, service_role;
@@ -192,7 +186,7 @@ BEGIN
   IF v_org IS NULL THEN
     RAISE EXCEPTION 'sign_fieldops_cash_drop_v2 requires organization context' USING ERRCODE = '42501';
   END IF;
-  IF NOT COALESCE(public.user_has_permission_v1('cash_drop.write', v_org), FALSE) THEN
+  IF NOT public.user_has_capability_v1('cash_drop.write') THEN
     RAISE EXCEPTION 'sign_fieldops_cash_drop_v2 requires cash_drop.write permission' USING ERRCODE = '42501';
   END IF;
   IF p_idempotency_key IS NULL OR p_expected_amount IS NULL OR p_actual_amount IS NULL
@@ -215,8 +209,10 @@ BEGIN
     FROM public.decision_log dl
     WHERE dl.organization_id = v_org AND dl.id = v_decision_id;
 
-    IF v_existing_inputs->>'actor_user_id' IS DISTINCT FROM v_user_id::text
-       OR v_existing_inputs->>'currency' IS DISTINCT FROM v_currency
+    IF v_existing_inputs->>'actor_user_id' IS DISTINCT FROM v_user_id::text THEN
+      RAISE EXCEPTION 'cash_drop_receipt_unavailable' USING ERRCODE = '42501';
+    END IF;
+    IF v_existing_inputs->>'currency' IS DISTINCT FROM v_currency
        OR v_existing_inputs->>'route_run_id' IS DISTINCT FROM p_route_run_id::text
        OR v_existing_inputs->>'expected_sar' IS DISTINCT FROM p_expected_amount::text
        OR v_existing_inputs->>'actual_sar' IS DISTINCT FROM p_actual_amount::text
@@ -266,26 +262,18 @@ BEGIN
     RAISE EXCEPTION 'cash_drop_currency_mismatch' USING ERRCODE = '22023';
   END IF;
 
-  IF v_variance <> 0 THEN
-    IF v_supervisor IS NULL OR p_photo_id IS NULL THEN
-      RAISE EXCEPTION 'sign_fieldops_cash_drop_v2: variance % requires supervisor_name + photo_id', v_variance
-        USING ERRCODE = '22023';
-    END IF;
+  IF v_variance <> 0 AND (v_supervisor IS NULL OR p_photo_id IS NULL) THEN
+    RAISE EXCEPTION 'sign_fieldops_cash_drop_v2: variance % requires supervisor_name + photo_id', v_variance
+      USING ERRCODE = '22023';
+  END IF;
 
-    SELECT a.storage_key INTO v_photo_storage_key
-    FROM public.artifacts a
-    JOIN storage.objects o ON o.bucket_id = a.storage_bucket AND o.name = a.storage_key
-    WHERE a.id = p_photo_id
-      AND o.owner = v_user_id
-      AND a.organization_id = v_org
-      AND a.created_by_user_id = v_user_id
-      AND a.storage_bucket = 'fieldops-evidence'
-      AND a.storage_key LIKE (v_org::text || '/cash-drop/%')
-      AND a.source_system = 'fieldops_mobile_v2'
-      AND a.metadata->>'artifact_kind' = 'cash_drop_envelope';
+  IF p_photo_id IS NOT NULL THEN
+    SELECT photo.storage_key INTO v_photo_storage_key
+    FROM public.fieldops_owned_cash_drop_photo_v1(v_org, v_user_id, p_photo_id) photo
+    WHERE photo.route_run_id IS NOT DISTINCT FROM p_route_run_id::text;
 
-    IF v_photo_storage_key IS NULL THEN
-      RAISE EXCEPTION 'sign_fieldops_cash_drop_v2: variance % requires current-tenant registered cash-drop photo artifact', v_variance
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'sign_fieldops_cash_drop_v2 requires current-tenant registered cash-drop photo artifact for this route'
         USING ERRCODE = '22023';
     END IF;
   END IF;
@@ -340,6 +328,7 @@ AS $$
 DECLARE
   v_user_id UUID := auth.uid();
   v_org UUID;
+  v_withdrawal_access JSONB;
   v_existing UUID;
   v_existing_inputs JSONB;
   v_existing_request_id UUID;
@@ -355,7 +344,11 @@ BEGIN
   IF v_org IS NULL THEN
     RAISE EXCEPTION 'request_fieldops_wallet_withdraw_v1 requires organization context' USING ERRCODE = '42501';
   END IF;
-  IF NOT COALESCE(public.user_has_permission_v1('finance.withdrawal.request', v_org), FALSE) THEN
+  -- Existing FieldOps clients offer withdrawal from the wallet.read surface.
+  v_withdrawal_access := public.user_capability_eval_v1('finance.withdrawal.request');
+  IF NOT COALESCE((v_withdrawal_access->>'allowed')::BOOLEAN, FALSE)
+     AND (v_withdrawal_access->>'reason' IS NOT DISTINCT FROM 'explicit_deny'
+          OR NOT public.user_has_capability_v1('wallet.read')) THEN
     RAISE EXCEPTION 'request_fieldops_wallet_withdraw_v1 requires finance.withdrawal.request permission' USING ERRCODE = '42501';
   END IF;
   IF p_idempotency_key IS NULL THEN
@@ -460,7 +453,7 @@ BEGIN
   IF v_org IS NULL THEN
     RAISE EXCEPTION 'submit_fieldops_kyc_doc_v1 requires organization context' USING ERRCODE = '42501';
   END IF;
-  IF NOT COALESCE(public.user_has_permission_v1('kyc.write', v_org), FALSE) THEN
+  IF NOT public.user_has_capability_v1('kyc.write') THEN
     RAISE EXCEPTION 'submit_fieldops_kyc_doc_v1 requires kyc.write permission' USING ERRCODE = '42501';
   END IF;
   IF p_idempotency_key IS NULL THEN
@@ -472,20 +465,6 @@ BEGIN
   IF v_path IS NULL THEN
     RAISE EXCEPTION 'submit_fieldops_kyc_doc_v1 requires storage_path' USING ERRCODE = '22023';
   END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM public.artifacts a
-    WHERE a.organization_id = v_org
-      AND a.created_by_user_id = v_user_id
-      AND a.storage_bucket = 'fieldops-evidence'
-      AND a.storage_key = v_path
-      AND a.source_system = 'fieldops_mobile_v2'
-      AND a.metadata->>'artifact_kind' = 'identity'
-      AND a.metadata->>'doc_key' = v_key
-  ) THEN
-    RAISE EXCEPTION 'submit_fieldops_kyc_doc_v1 evidence unavailable' USING ERRCODE = '42501';
-  END IF;
-  PERFORM public.assert_self_kyc_object_v1('fieldops-evidence', v_path);
 
   PERFORM pg_advisory_xact_lock(hashtextextended(
     v_org::text || ':fieldops_kyc_doc:' || p_idempotency_key::text, 0
@@ -511,6 +490,20 @@ BEGIN
       'doc_key', v_key
     );
   END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.artifacts a
+    WHERE a.organization_id = v_org
+      AND a.created_by_user_id = v_user_id
+      AND a.storage_bucket = 'fieldops-evidence'
+      AND a.storage_key = v_path
+      AND a.source_system = 'fieldops_mobile_v2'
+      AND a.metadata->>'artifact_kind' = 'identity'
+      AND a.metadata->>'doc_key' = v_key
+  ) THEN
+    RAISE EXCEPTION 'submit_fieldops_kyc_doc_v1 evidence unavailable' USING ERRCODE = '42501';
+  END IF;
+  PERFORM public.assert_self_kyc_object_v1('fieldops-evidence', v_path);
 
   v_decision_id := public.log_decision(
     p_organization_id     := v_org,
@@ -586,7 +579,7 @@ BEGIN
   IF v_org IS NULL THEN
     RAISE EXCEPTION 'submit_fieldops_kyc_vehicle_v1 requires organization context' USING ERRCODE = '42501';
   END IF;
-  IF NOT COALESCE(public.user_has_permission_v1('kyc.write', v_org), FALSE) THEN
+  IF NOT public.user_has_capability_v1('kyc.write') THEN
     RAISE EXCEPTION 'submit_fieldops_kyc_vehicle_v1 requires kyc.write permission' USING ERRCODE = '42501';
   END IF;
   IF p_idempotency_key IS NULL THEN
@@ -607,20 +600,6 @@ BEGIN
   IF v_path IS NULL THEN
     RAISE EXCEPTION 'submit_fieldops_kyc_vehicle_v1 requires istimara_path' USING ERRCODE = '22023';
   END IF;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM public.artifacts a
-    WHERE a.organization_id = v_org
-      AND a.created_by_user_id = v_user_id
-      AND a.storage_bucket = 'fieldops-evidence'
-      AND a.storage_key = v_path
-      AND a.source_system = 'fieldops_mobile_v2'
-      AND a.metadata->>'artifact_kind' = 'identity'
-      AND a.metadata->>'document_type' = 'istimara'
-  ) THEN
-    RAISE EXCEPTION 'submit_fieldops_kyc_vehicle_v1 evidence unavailable' USING ERRCODE = '42501';
-  END IF;
-  PERFORM public.assert_self_kyc_object_v1('fieldops-evidence', v_path);
 
   PERFORM pg_advisory_xact_lock(hashtextextended(
     v_org::text || ':fieldops_kyc_vehicle:' || p_idempotency_key::text, 0
@@ -649,6 +628,20 @@ BEGIN
       'plate', v_plate
     );
   END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.artifacts a
+    WHERE a.organization_id = v_org
+      AND a.created_by_user_id = v_user_id
+      AND a.storage_bucket = 'fieldops-evidence'
+      AND a.storage_key = v_path
+      AND a.source_system = 'fieldops_mobile_v2'
+      AND a.metadata->>'artifact_kind' = 'identity'
+      AND a.metadata->>'document_type' = 'istimara'
+  ) THEN
+    RAISE EXCEPTION 'submit_fieldops_kyc_vehicle_v1 evidence unavailable' USING ERRCODE = '42501';
+  END IF;
+  PERFORM public.assert_self_kyc_object_v1('fieldops-evidence', v_path);
 
   v_decision_id := public.log_decision(
     p_organization_id     := v_org,
@@ -695,6 +688,205 @@ COMMENT ON FUNCTION public.submit_fieldops_kyc_vehicle_v1(TEXT, TEXT, TEXT, TEXT
 
 REVOKE ALL ON FUNCTION public.submit_fieldops_kyc_vehicle_v1(TEXT, TEXT, TEXT, TEXT, TEXT, UUID) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.submit_fieldops_kyc_vehicle_v1(TEXT, TEXT, TEXT, TEXT, TEXT, UUID) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.resolve_fieldops_cash_drop_v1(
+  p_active_role TEXT DEFAULT 'driver',
+  p_context JSONB DEFAULT '{}'::jsonb
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path TO public, extensions, pg_temp
+AS $$
+DECLARE
+  v_user_id UUID := auth.uid();
+  v_org UUID;
+  v_policy JSONB;
+  v_safe TEXT;
+  v_latest_drop JSONB := NULL;
+  v_expected_sar INT := 0;
+  v_requested_route_run_id UUID;
+  v_route_run_id UUID;
+  v_route_cash_totals JSONB := '[]'::jsonb;
+  v_has_unrecorded BOOLEAN;
+  v_route_expected NUMERIC := 0;
+  v_route_currency_count BIGINT := 0;
+  v_expected_currency TEXT;
+  v_tz TEXT := 'Asia/Riyadh';
+  v_loc JSONB;
+BEGIN
+  IF v_user_id IS NULL THEN
+    RAISE EXCEPTION 'resolve_fieldops_cash_drop_v1 requires authenticated user'
+      USING ERRCODE = '42501';
+  END IF;
+
+  v_org := public.current_user_org_id();
+  IF v_org IS NULL THEN
+    RETURN jsonb_build_object(
+      'expected_sar', 0,
+      'expected_currency', NULL,
+      'route_cash_totals', v_route_cash_totals,
+      'safe_location', '-',
+      'latest_drop', NULL
+    );
+  END IF;
+
+  BEGIN
+    SELECT policy.value INTO v_policy
+    FROM public.resolve_settings_row_from_policy_context_v1(
+      'mobile_cash_policy',
+      jsonb_build_object('organization_id', v_org)
+    ) AS policy;
+  EXCEPTION WHEN OTHERS THEN
+    v_policy := '{}'::jsonb;
+  END;
+
+  v_safe := COALESCE(v_policy->>'safe_location', 'Hub safe');
+
+  IF COALESCE(v_policy->>'default_expected_sar', '') ~ '^[0-9]+$' THEN
+    v_expected_sar := (v_policy->>'default_expected_sar')::int;
+  END IF;
+
+  BEGIN
+    SELECT public.resolve_settings('localization_policy', 'tenant', v_org)
+      INTO v_loc;
+    IF v_loc IS NULL THEN
+      SELECT public.resolve_settings('localization_policy', 'global', NULL)
+        INTO v_loc;
+    END IF;
+    IF v_loc IS NOT NULL AND v_loc ? 'timezone' THEN
+      v_tz := COALESCE(NULLIF(v_loc->>'timezone', ''), v_tz);
+    END IF;
+  EXCEPTION WHEN OTHERS THEN
+    NULL;
+  END;
+
+  BEGIN
+    v_requested_route_run_id := NULLIF(p_context->>'route_run_id', '')::uuid;
+  EXCEPTION WHEN invalid_text_representation THEN
+    v_requested_route_run_id := NULL;
+  END;
+
+  IF v_requested_route_run_id IS NOT NULL THEN
+    SELECT rr.id
+      INTO v_route_run_id
+      FROM public.route_runs rr
+     WHERE rr.id = v_requested_route_run_id
+       AND rr.organization_id = v_org
+       AND rr.driver_user_id = v_user_id
+     LIMIT 1;
+  END IF;
+
+  IF v_route_run_id IS NULL THEN
+    SELECT rr.id
+      INTO v_route_run_id
+      FROM public.route_runs rr
+     WHERE rr.organization_id = v_org
+       AND rr.driver_user_id = v_user_id
+       AND (
+         rr.status IN ('in_progress', 'completed', 'planned', 'active')
+         OR rr.planned_date = (now() AT TIME ZONE v_tz)::date
+         OR rr.created_at::date = (now() AT TIME ZONE v_tz)::date
+       )
+     ORDER BY
+       CASE rr.status
+         WHEN 'in_progress' THEN 0
+         WHEN 'active' THEN 1
+         WHEN 'planned' THEN 2
+         WHEN 'completed' THEN 3
+         ELSE 4
+       END,
+       rr.updated_at DESC,
+       rr.created_at DESC
+     LIMIT 1;
+  END IF;
+
+  IF v_route_run_id IS NOT NULL THEN
+    SELECT CASE WHEN count(*) = 1 THEN min(collected_amount) END,
+           CASE WHEN count(*) = 1 THEN min(currency) END,
+           count(*),
+           COALESCE(jsonb_agg(to_jsonb(totals) ORDER BY currency)
+             FILTER (WHERE collected_amount IS NOT NULL), '[]'::jsonb),
+           bool_or(currency IS NULL)
+      INTO v_route_expected, v_expected_currency, v_route_currency_count,
+           v_route_cash_totals, v_has_unrecorded
+    FROM public.fieldops_cash_drop_route_totals_v1(v_org, v_route_run_id) AS totals;
+
+    IF v_has_unrecorded THEN
+      v_expected_sar := 0;
+    ELSIF v_route_expected > 0 THEN
+      v_expected_sar := round(v_route_expected)::int;
+    END IF;
+  END IF;
+
+  -- With no route currencies, use the same configured currency as the signer.
+  IF v_route_currency_count = 0 THEN
+    SELECT upper(btrim(policy.value->>'iso_code')) INTO v_expected_currency
+    FROM public.resolve_settings_row_from_policy_context_v1(
+      'tenant_currency', jsonb_build_object('organization_id', v_org)
+    ) AS policy;
+  END IF;
+
+  SELECT jsonb_build_object(
+           'decision_log_id', dl.id,
+           'state', dl.decision_outcome,
+           'currency', COALESCE(dl.decision_inputs->>'currency', 'SAR'),
+           'expected_sar', CASE
+             WHEN COALESCE(dl.decision_inputs->>'expected_sar', '') ~ '^-?[0-9]+(\.[0-9]+)?$'
+               THEN round((dl.decision_inputs->>'expected_sar')::numeric)::int
+             ELSE 0
+           END,
+           'actual_sar', CASE
+             WHEN COALESCE(dl.decision_inputs->>'actual_sar', '') ~ '^-?[0-9]+(\.[0-9]+)?$'
+               THEN round((dl.decision_inputs->>'actual_sar')::numeric)::int
+             ELSE 0
+           END,
+           'variance_sar', CASE
+             WHEN COALESCE(dl.decision_inputs->>'variance_sar', '') ~ '^-?[0-9]+(\.[0-9]+)?$'
+               THEN round((dl.decision_inputs->>'variance_sar')::numeric)::int
+             ELSE 0
+           END,
+           'supervisor_name', NULLIF(dl.decision_inputs->>'supervisor_name', ''),
+           'photo_id', photo.id,
+           'photo_artifact_registered', photo.id IS NOT NULL,
+           'photo_storage_key', photo.storage_key,
+           'submitted_at', dl.timestamp
+         )
+    INTO v_latest_drop
+    FROM public.decision_log dl
+    LEFT JOIN LATERAL public.fieldops_owned_cash_drop_photo_v1(
+      v_org,
+      v_user_id,
+      CASE
+        WHEN COALESCE(dl.decision_inputs->>'photo_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          THEN (dl.decision_inputs->>'photo_id')::uuid
+      END
+    ) photo
+      -- Older owned photos can omit route metadata. A recorded route must match
+      -- the routed receipt, while the original signer has no route parameter.
+      ON photo.route_run_id IS NULL
+      OR dl.decision_inputs->>'currency' IS NULL
+      OR photo.route_run_id = dl.decision_inputs->>'route_run_id'
+   WHERE dl.organization_id = v_org
+     AND dl.decision_category = 'fieldops_cash_drop'
+     AND dl.performed_by_system = 'fieldops_mobile_v2'
+     AND dl.decision_inputs->>'actor_user_id' = v_user_id::text
+   ORDER BY dl.timestamp DESC, dl.id DESC
+   LIMIT 1;
+
+  RETURN jsonb_build_object(
+    'expected_sar', v_expected_sar,
+    'expected_currency', CASE WHEN v_expected_currency ~ '^[A-Z]{3}$' THEN v_expected_currency END,
+    'route_cash_totals', v_route_cash_totals,
+    'safe_location', v_safe,
+    'latest_drop', v_latest_drop
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.resolve_fieldops_cash_drop_v1(TEXT, JSONB) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.resolve_fieldops_cash_drop_v1(TEXT, JSONB) TO authenticated, service_role;
 
 -- Keep the verifier behind the authenticated sign-in wrapper.
 REVOKE ALL ON FUNCTION public.verify_fieldops_otp_v1(TEXT, TEXT) FROM PUBLIC, anon, authenticated;

@@ -161,18 +161,12 @@ SELECT public.bootstrap_tenant_onboarding_v1(
 )
 FROM pgtap_mobile_onboarding_ctx;
 
-INSERT INTO public.users (id, organization_id, email, full_name, status)
-SELECT driver_id, org_id, 'pgt-mobile-onboard-' || substr(driver_id::text, 1, 8) || '@e.test', 'Onboarding Driver', 'active'
+INSERT INTO public.users (id, organization_id, email, full_name, user_type, status)
+SELECT driver_id, org_id, 'pgt-mobile-onboard-' || substr(driver_id::text, 1, 8) || '@e.test', 'Onboarding Driver', 'driver', 'active'
 FROM pgtap_mobile_onboarding_ctx
 UNION ALL
-SELECT other_driver_id, org_id, 'pgt-mobile-onboard-' || substr(other_driver_id::text, 1, 8) || '@e.test', 'Other Driver', 'active'
+SELECT other_driver_id, org_id, 'pgt-mobile-onboard-' || substr(other_driver_id::text, 1, 8) || '@e.test', 'Other Driver', 'driver', 'active'
 FROM pgtap_mobile_onboarding_ctx
-ON CONFLICT DO NOTHING;
-
-INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
-SELECT org_id, driver_id, role_id
-FROM pgtap_mobile_onboarding_ctx
-CROSS JOIN LATERAL public.provision_rbac_roles_from_templates_v1(org_id, ARRAY['driver'], NULL)
 ON CONFLICT DO NOTHING;
 
 INSERT INTO public.artifacts

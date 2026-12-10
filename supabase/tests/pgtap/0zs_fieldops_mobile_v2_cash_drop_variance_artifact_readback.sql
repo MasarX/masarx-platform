@@ -83,11 +83,6 @@ BEGIN
     'pgtap:fieldops-cash-variance-fixture-bootstrap'
   );
 
-  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
-  SELECT v_org, v_driver, role_id
-  FROM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['fieldops_money_driver'], NULL)
-  ON CONFLICT DO NOTHING;
-
   v_storage_key := v_org::text || '/cash-drop/envelope-' || v_artifact::text || '.jpg';
 
   INSERT INTO storage.objects (bucket_id, name, owner)
@@ -148,7 +143,7 @@ BEGIN
       v_idem_unregistered
     ),
     '22023',
-    'sign_fieldops_cash_drop_v1: variance -20 requires current-tenant registered cash-drop photo artifact',
+    'sign_fieldops_cash_drop_v1 requires current-tenant registered cash-drop photo artifact',
     'cash-drop variance rejects unregistered photo artifact'
   );
 
@@ -160,7 +155,7 @@ BEGIN
       v_idem_foreign
     ),
     '22023',
-    'sign_fieldops_cash_drop_v1: variance -20 requires current-tenant registered cash-drop photo artifact',
+    'sign_fieldops_cash_drop_v1 requires current-tenant registered cash-drop photo artifact',
     'cash-drop variance rejects cross-tenant photo artifact'
   );
 
@@ -172,7 +167,7 @@ BEGIN
       v_idem_wrong_bucket
     ),
     '22023',
-    'sign_fieldops_cash_drop_v1: variance -20 requires current-tenant registered cash-drop photo artifact',
+    'sign_fieldops_cash_drop_v1 requires current-tenant registered cash-drop photo artifact',
     'cash-drop variance rejects non-envelope storage bucket'
   );
 

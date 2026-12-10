@@ -224,7 +224,7 @@ BEGIN
     '42501'
   );
   RETURN NEXT throws_ok(
-    'SELECT public.submit_fieldops_kyc_vehicle_v1(''ABC-123'', ''VIN0000001'', ''2022'', ''Toyota Hiace'', 'v_org || '/kyc/istimara.jpg'', gen_random_uuid())',
+    'SELECT public.submit_fieldops_kyc_vehicle_v1(''ABC-123'', ''VIN0000001'', ''2022'', ''Toyota Hiace'', ''kyc/istimara.jpg'', gen_random_uuid())',
     '42501'
   );
   RETURN NEXT throws_ok(
@@ -326,17 +326,11 @@ BEGIN
          (v_org_b, 'pgTAP fow-2 B', 'pgt-fow2-' || substr(v_org_b::text, 1, 8))
   ON CONFLICT DO NOTHING;
 
-  INSERT INTO public.users (id, organization_id, email, full_name, status)
+  INSERT INTO public.users (id, organization_id, email, full_name, user_type, status)
   VALUES
-    (v_driver,       v_org,   'pgt-fow2-' || substr(v_driver::text, 1, 8) || '@e.test', 'Driver A', 'active'),
-    (v_other_driver, v_org,   'pgt-fow2-' || substr(v_other_driver::text, 1, 8) || '@e.test', 'Driver A2', 'active')
+    (v_driver,       v_org,   'pgt-fow2-' || substr(v_driver::text, 1, 8) || '@e.test', 'Driver A', 'driver', 'active'),
+    (v_other_driver, v_org,   'pgt-fow2-' || substr(v_other_driver::text, 1, 8) || '@e.test', 'Driver A2', 'driver', 'active')
   ON CONFLICT DO NOTHING;
-
-  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
-  SELECT v_org, v_driver, role_id
-  FROM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver'], NULL)
-  ON CONFLICT DO NOTHING;
-
 
   INSERT INTO public.artifacts
     (organization_id, storage_bucket, storage_key, created_by_user_id, source_system, metadata)

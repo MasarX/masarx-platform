@@ -131,10 +131,10 @@ BEGIN
   -- caller-context-keyed RPCs would fail at the org-context guard instead of
   -- writing an org-scoped decision_log row.
   BEGIN
-    INSERT INTO public.users (id, organization_id, email, full_name, status)
+    INSERT INTO public.users (id, organization_id, email, full_name, user_type, status)
     VALUES
-      (v_user_a, v_org_a, 'pgt-xorg-w-' || substr(v_user_a::text, 1, 8) || '@e.test', 'Driver A', 'active'),
-      (v_user_b, v_org_b, 'pgt-xorg-w-' || substr(v_user_b::text, 1, 8) || '@e.test', 'Driver B', 'active')
+      (v_user_a, v_org_a, 'pgt-xorg-w-' || substr(v_user_a::text, 1, 8) || '@e.test', 'Driver A', 'driver', 'active'),
+      (v_user_b, v_org_b, 'pgt-xorg-w-' || substr(v_user_b::text, 1, 8) || '@e.test', 'Driver B', 'fieldops_money_driver', 'active')
     ON CONFLICT (id) DO NOTHING;
   EXCEPTION WHEN undefined_table OR undefined_column THEN
     v_skip_reason := 'public.users absent — skipping';
@@ -158,11 +158,6 @@ BEGIN
   END;
 
   -- Org-A owns a route_run that user-B will try to advance.
-
-  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
-  SELECT v_org_b, v_user_b, role_id
-  FROM public.provision_rbac_roles_from_templates_v1(v_org_b, ARRAY['fieldops_money_driver'], NULL)
-  ON CONFLICT DO NOTHING;
 
   PERFORM public.record_finance_event_v1(jsonb_build_object(
     'organization_id', v_org_b, 'event_type', 'payout', 'direction', 'in',

@@ -462,10 +462,6 @@ BEGIN
 
   PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver'], v_driver);
 
-  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
-  SELECT v_org, v_driver, role_id
-  FROM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['fieldops_money_driver'], NULL)
-  ON CONFLICT DO NOTHING;
   INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id, metadata)
   SELECT v_org, v_driver, r.id, v_driver, jsonb_build_object('source', 'fieldops_mobile_v2_pgtap')
     FROM public.rbac_roles r

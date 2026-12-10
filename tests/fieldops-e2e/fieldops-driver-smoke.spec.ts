@@ -2364,7 +2364,7 @@ test.describe('Arabic COD closeout', () => {
         const db = disposableDatabase();
         await db.connect();
         try {
-          const { original, policy, temporary, actionId, cashRoleAssignment } = await withFixtureAdminContext(db, async (fixtureDb: Client) => {
+          const { original, policy, temporary, actionId } = await withFixtureAdminContext(db, async (fixtureDb: Client) => {
             const { rows: [original] } = await fixtureDb.query(
               `SELECT s.cod_amount, s.cod_currency, rs.metadata, u.user_type
                  FROM public.route_stops rs
@@ -2393,13 +2393,6 @@ test.describe('Arabic COD closeout', () => {
             // Use the existing money-driver navigation policy and a generated, delivered COD stop.
             await fixtureDb.query("UPDATE public.users SET user_type = 'fieldops_money_driver' WHERE organization_id = $1 AND id = $2",
               [organizationId, id]);
-            const { rows: [cashRole] } = await fixtureDb.query<{ id: string }>(
-              `INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
-               SELECT $1, $2, role_id FROM public.provision_rbac_roles_from_templates_v1(
-                 $1, ARRAY['fieldops_money_driver'], NULL
-               ) ON CONFLICT DO NOTHING RETURNING id`,
-              [organizationId, id],
-            );
             await fixtureDb.query('UPDATE public.shipments SET cod_amount = $3, cod_currency = $4 WHERE organization_id = $1 AND id = $2',
               [organizationId, shipmentId, amount, currency]);
             await fixtureDb.query(
@@ -2418,7 +2411,7 @@ test.describe('Arabic COD closeout', () => {
                 delivery_completion: { payment_collection: { collected_amount: amount, currency } },
               }],
             );
-            return { original, policy, temporary, actionId: action.id, cashRoleAssignment: cashRole?.id };
+            return { original, policy, temporary, actionId: action.id };
           });
 
           try {
@@ -2583,10 +2576,6 @@ test.describe('Arabic COD closeout', () => {
                 [organizationId, routeStopId, routeRunId, original.metadata]);
               await fixtureDb.query('UPDATE public.users SET user_type = $3 WHERE organization_id = $1 AND id = $2',
                 [organizationId, id, original.user_type]);
-              if (cashRoleAssignment !== undefined) {
-                await fixtureDb.query('DELETE FROM public.rbac_user_role_assignments WHERE organization_id = $1 AND id = $2',
-                  [organizationId, cashRoleAssignment]);
-              }
               if (policy.scope_type === 'tenant') {
                 await fixtureDb.query(policyWrite,
                   [organizationId, policy.cached_value, policy.schema_version, 'Restore generated tenant cash policy']);

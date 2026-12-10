@@ -82,12 +82,6 @@ BEGIN
   VALUES (v_sender, v_client, 'Fixture sender', 'Fixture sender', TRUE, 'active');
   PERFORM public.bootstrap_tenant_onboarding_v1(v_org, 'pgtap:cash-drop-currency');
 
-  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
-  SELECT v_org, driver, role_id
-  FROM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['fieldops_money_driver'], NULL)
-  CROSS JOIN unnest(ARRAY[v_driver, v_legacy_driver]) drivers(driver)
-  ON CONFLICT DO NOTHING;
-
   INSERT INTO storage.objects (bucket_id, name, owner)
   VALUES ('fieldops-evidence', v_org || '/cash-drop/' || v_artifact || '.jpg', v_driver);
   PERFORM public.upsert_settings_value_v1(
@@ -97,7 +91,7 @@ BEGIN
     id, organization_id, storage_bucket, storage_key, mime_type, size_bytes, created_by_user_id, source_system, metadata
   ) VALUES (
     v_artifact, v_org, 'fieldops-evidence', v_org::text || '/cash-drop/' || v_artifact::text || '.jpg',
-    'image/jpeg', 128, v_driver, 'fieldops_mobile_v2', '{"artifact_kind":"cash_drop_envelope"}'::jsonb
+    'image/jpeg', 128, v_driver, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'cash_drop_envelope', 'route_run_id', v_route)
   );
 
   INSERT INTO public.branches (id, organization_id, name, code, branch_type, timezone, is_active)
