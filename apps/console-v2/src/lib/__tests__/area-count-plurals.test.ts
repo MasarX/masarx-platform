@@ -740,12 +740,12 @@ const ROWS: readonly Row[] = [
     'platformWarehouse.warehouseModule.destinationReconcileWorkflowsWill',
     [`1 destination reconcile workflow${RECONCILE_EN}`, `2 destination reconcile workflows${RECONCILE_EN}`],
     [
-      `سيُشغَّل 0 مسارات عمل${RECONCILE_AR}`,
-      `سيُشغَّل مسار عمل واحد${RECONCILE_AR}`,
-      `سيُشغَّل مسارا عمل${RECONCILE_AR}`,
-      `سيُشغَّل 3 مسارات عمل${RECONCILE_AR}`,
-      `سيُشغَّل 11 مسار عمل${RECONCILE_AR}`,
-      `سيُشغَّل 100 مسار عمل${RECONCILE_AR}`,
+      `ستُشغَّل 0 عمليات سير عمل${RECONCILE_AR}`,
+      `ستُشغَّل عملية سير عمل واحدة${RECONCILE_AR}`,
+      `ستُشغَّل عمليتا سير عمل${RECONCILE_AR}`,
+      `ستُشغَّل 3 عمليات سير عمل${RECONCILE_AR}`,
+      `ستُشغَّل 11 عملية سير عمل${RECONCILE_AR}`,
+      `ستُشغَّل 100 عملية سير عمل${RECONCILE_AR}`,
     ],
   ],
   [
