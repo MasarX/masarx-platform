@@ -10,9 +10,11 @@ import * as React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import {
+  resolveFieldOpsActiveRoleLabel,
   resolveFieldOpsUserTypeLabel,
   resolveFieldOpsWorkRoleLabel,
 } from "../../../apps/fieldops/src/i18n";
+import { extractFieldOpsActiveRoleSnapshot } from "../../../apps/fieldops/src/mobile-shell-surface-helpers";
 import {
   resolveMobileRoleLabel,
   resolveMobileShellHeaderLines,
@@ -143,11 +145,11 @@ describe("shell header role (#1288)", () => {
 
 describe("work role labels (#1288)", () => {
   test.each([
-    ["driver", "driver", "سائق"],
-    ["loader", "loader", "محمّل"],
-    ["rider", "rider", "مندوب دراجة"],
-    ["supervisor", "supervisor", "مشرف"],
-    ["LOADER", "loader", "محمّل"],
+    ["driver", "Driver", "سائق"],
+    ["loader", "Loader", "محمّل"],
+    ["rider", "Rider", "مندوب دراجة"],
+    ["supervisor", "Supervisor", "مشرف"],
+    ["LOADER", "Loader", "محمّل"],
   ] as const)("names work role %p from the FieldOps catalog in EN and AR", (role, en, ar) => {
     expect(resolveFieldOpsWorkRoleLabel(role, "en")).toBe(en);
     expect(resolveFieldOpsWorkRoleLabel(role, "ar")).toBe(ar);
@@ -160,6 +162,37 @@ describe("work role labels (#1288)", () => {
       expect(resolveFieldOpsWorkRoleLabel(role, "ar")).toBe(FALLBACK.ar);
     },
   );
+});
+
+describe("eligible role labels from ui_get_fieldops_active_role_v1 (#1288)", () => {
+  const snapshot = extractFieldOpsActiveRoleSnapshot({
+    selected_role_id: "role-2",
+    eligible_roles: [
+      { role_id: "role-1", role_key: "driver", label: "Lead Driver", branch_ids: [] },
+      { role_id: "role-2", role_key: "loader", label: "   ", branch_ids: [] },
+      { role_id: "role-3", role_key: "warehouse_operator", branch_ids: [] },
+    ],
+  });
+
+  test("a blank or missing server label is kept as null, never replaced by the role key", () => {
+    expect(snapshot.eligibleRoles.map((role) => role.label)).toEqual(["Lead Driver", null, null]);
+    expect(snapshot.selectedRole?.label).toBeNull();
+  });
+
+  test.each([
+    ["en", ["Lead Driver", "Loader", FALLBACK.en]],
+    ["ar", ["Lead Driver", "محمّل", FALLBACK.ar]],
+  ] as const)("in %s, a role with no label reads as its work-role label or the fallback", (locale, expected) => {
+    expect(snapshot.eligibleRoles.map((role) => resolveFieldOpsActiveRoleLabel(role, locale))).toEqual(expected);
+    expect(resolveFieldOpsActiveRoleLabel(snapshot.selectedRole!, locale)).toBe(expected[1]);
+  });
+
+  test("App.tsx shows eligible and active roles only through the resolver", () => {
+    const app = fs.readFileSync(path.join(REPO_ROOT, "apps/fieldops/App.tsx"), "utf8");
+    expect(app).not.toMatch(/\{role\.label\}|effectiveActiveRole\?\.label/);
+    expect(app).toContain("resolveFieldOpsActiveRoleLabel(role, selectedLocaleMode)");
+    expect(app).toContain("resolveFieldOpsActiveRoleLabel(effectiveActiveRole, selectedLocaleMode)");
+  });
 });
 
 function buildMoreProps(overrides: Partial<MobileV2MoreScreenProps>): MobileV2MoreScreenProps {
@@ -185,7 +218,7 @@ function buildMoreProps(overrides: Partial<MobileV2MoreScreenProps>): MobileV2Mo
 describe("More role chips (#1288)", () => {
   test.each([
     ["ar-SA", "التبديل إلى", "محمّل", "سائق", FALLBACK.ar],
-    ["en-SA", "Switch to", "loader", "driver", FALLBACK.en],
+    ["en-SA", "Switch to", "Loader", "Driver", FALLBACK.en],
   ] as const)("in %s, chips and accessible names use catalog labels and switch by key", (locale, verb, loader, driver, fallback) => {
     const onSelectRole = jest.fn();
     render(React.createElement(MobileV2MoreScreen, buildMoreProps({ locale, onSelectRole })));
@@ -236,7 +269,7 @@ function renderDrawer(locale: MobileV2LocaleCode, onSelectRole: (role: string) =
 describe("navigation drawer role chips (#1288)", () => {
   test.each([
     ["ar-SA", "التبديل إلى", "محمّل", "سائق", FALLBACK.ar],
-    ["en-SA", "Switch to", "loader", "driver", FALLBACK.en],
+    ["en-SA", "Switch to", "Loader", "Driver", FALLBACK.en],
   ] as const)("in %s, chips and accessible names use catalog labels and switch by key", (locale, verb, loader, driver, fallback) => {
     const onSelectRole = jest.fn();
     renderDrawer(locale, onSelectRole);

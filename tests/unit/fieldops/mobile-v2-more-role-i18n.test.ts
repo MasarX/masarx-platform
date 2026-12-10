@@ -76,11 +76,11 @@ afterEach(cleanup);
 
 describe("resolveFieldOpsWorkRoleLabel (#1760, #1288)", () => {
   test.each([
-    ["driver", "driver", "سائق"],
-    ["loader", "loader", "محمّل"],
-    ["rider", "rider", "مندوب دراجة"],
-    ["supervisor", "supervisor", "مشرف"],
-    ["LOADER", "loader", "محمّل"],
+    ["driver", "Driver", "سائق"],
+    ["loader", "Loader", "محمّل"],
+    ["rider", "Rider", "مندوب دراجة"],
+    ["supervisor", "Supervisor", "مشرف"],
+    ["LOADER", "Loader", "محمّل"],
   ] as const)("maps canonical role %s to catalog labels in EN and AR", (role, expectedEn, expectedAr) => {
     expect(resolveFieldOpsWorkRoleLabel(role, "en")).toBe(expectedEn);
     expect(resolveFieldOpsWorkRoleLabel(role, "ar")).toBe(expectedAr);
@@ -138,13 +138,13 @@ describe("MobileV2MoreScreen role localization (#1760)", () => {
         ),
       );
 
-      expect(screen.getByText("TEST-042 · loader")).toBeTruthy();
+      expect(screen.getByText("TEST-042 · Loader")).toBeTruthy();
       expect(screen.queryByText(/\u2068|\u2069/)).toBeNull();
 
-      const loaderButton = screen.getByRole("button", { name: "Switch to loader" });
-      const supervisorButton = screen.getByRole("button", { name: "Switch to supervisor" });
-      expect(loaderButton.textContent).toBe("loader");
-      expect(supervisorButton.textContent).toBe("supervisor");
+      const loaderButton = screen.getByRole("button", { name: "Switch to Loader" });
+      const supervisorButton = screen.getByRole("button", { name: "Switch to Supervisor" });
+      expect(loaderButton.textContent).toBe("Loader");
+      expect(supervisorButton.textContent).toBe("Supervisor");
 
       fireEvent.click(supervisorButton);
       expect(onSelectRole).toHaveBeenCalledWith("supervisor");

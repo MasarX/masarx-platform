@@ -50,3 +50,14 @@ export function resolveFieldOpsWorkRoleLabel(role: unknown, locale: MobileLocale
   const roles = (locale === "ar" ? AR_STRINGS : EN_STRINGS).header.roles;
   return (key !== null ? readText(ownEntry(roles, key)) : null) ?? readSharedRoleMessages(locale).fallback;
 }
+
+/**
+ * An eligible role from `ui_get_fieldops_active_role_v1`: the server's label (`rbac_roles.name`), else the work role's
+ * catalog label, else the translated fallback; never the role key.
+ */
+export function resolveFieldOpsActiveRoleLabel(
+  role: { readonly roleKey: string; readonly label: string | null },
+  locale: MobileLocaleMode,
+): string {
+  return readText(role.label) ?? resolveFieldOpsWorkRoleLabel(role.roleKey, locale);
+}

@@ -218,7 +218,8 @@ export type ScanContextSnapshot = {
 export type FieldOpsActiveRoleOption = {
   roleId: string;
   roleKey: string;
-  label: string;
+  /** The server's `rbac_roles.name`; null when it is blank. Show it through `resolveFieldOpsActiveRoleLabel`. */
+  label: string | null;
   branchIds: string[];
 };
 
@@ -310,7 +311,7 @@ export function extractFieldOpsActiveRoleSnapshot(
     return [{
       roleId,
       roleKey,
-      label: toText(role.label) ?? roleKey,
+      label: toText(role.label),
       branchIds,
     }];
   });

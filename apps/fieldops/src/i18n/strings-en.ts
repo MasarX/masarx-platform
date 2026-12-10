@@ -591,7 +591,7 @@ export const EN_STRINGS = {
     bike: "Bike",
     defaultSub: "{theme} · {role}",
     themeNames: { light: "Field Light", dark: "Field Dark", hivis: "Field Hi-Vis" },
-    roles: { driver: "driver", loader: "loader", rider: "rider", supervisor: "supervisor" },
+    roles: { driver: "Driver", loader: "Loader", rider: "Rider", supervisor: "Supervisor" },
     batchesZero: "{count} batches",
     batchesOne: "1 batch",
     batchesTwo: "2 batches",

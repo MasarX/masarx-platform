@@ -589,7 +589,7 @@ test.describe('warehouse parcel load confirmation', () => {
       await page.getByRole('tab', { name: 'More', exact: true }).click();
       const [selected] = await Promise.all([
         page.waitForResponse(rpc('auth_set_active_role_v1')),
-        page.getByRole('button', { name: 'Switch to loader', exact: true }).click(),
+        page.getByRole('button', { name: EN_STRINGS.more.switchRole.replace('{role}', EN_STRINGS.header.roles.loader), exact: true }).click(),
       ]);
       expect(selected.ok()).toBe(true);
       expect(await selected.json()).toMatchObject({ active_role: 'loader', organization_id: organizationId });
@@ -871,7 +871,7 @@ test.describe('supervisor approvals', () => {
     await phase(info, 'supervisor-decisions', async () => {
       await more.click();
       const chooseSupervisor = page.getByRole('button', {
-        name: EN_STRINGS.more.switchRole.replace('{role}', 'supervisor'), exact: true,
+        name: EN_STRINGS.more.switchRole.replace('{role}', EN_STRINGS.header.roles.supervisor), exact: true,
       });
       const [selected, tasks] = await Promise.all([
         page.waitForResponse(rpc('auth_set_active_role_v1')),
@@ -1654,12 +1654,12 @@ test.describe('rider pickup', () => {
         .toBeEnabled();
       await expect(page.getByText(EN_STRINGS.more.driverShift, { exact: true }), 'More shows the shift summary').toBeVisible();
       await expect(page.getByTestId('mobile-v2-end-driver-shift'), 'More offers ending the shift').toBeVisible();
-      await expect(page.getByRole('button', { name: 'Switch to supervisor', exact: true })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: EN_STRINGS.more.switchRole.replace('{role}', EN_STRINGS.header.roles.supervisor), exact: true })).toHaveCount(0);
       const riderRead = (response: Response) => rpc('resolve_fieldops_pickups_v1')(response)
         && response.request().postDataJSON().p_active_role === 'rider';
       const [selected, initial] = await Promise.all([
         page.waitForResponse(rpc('auth_set_active_role_v1')), page.waitForResponse(riderRead),
-        page.getByRole('button', { name: 'Switch to rider', exact: true }).click(),
+        page.getByRole('button', { name: EN_STRINGS.more.switchRole.replace('{role}', EN_STRINGS.header.roles.rider), exact: true }).click(),
       ]);
       expect(selected.ok(), 'rider role selection succeeded').toBe(true);
       expect(await selected.json()).toMatchObject({ active_role: 'rider', organization_id: organizationId });
