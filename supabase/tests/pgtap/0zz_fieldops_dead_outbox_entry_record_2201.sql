@@ -1,15 +1,22 @@
--- #2201: a cleared dead FieldOps outbox entry is recorded once, only for the caller's own
--- assigned work, and shows for its tenant operator but not for another tenant.
+-- A real policy refusal is required before accepting a device discard request.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL TIME ZONE 'UTC';
 
-SELECT plan(31);
+CREATE FUNCTION pg_temp.set_outbox_actor(p_actor UUID, p_session UUID)
+RETURNS VOID LANGUAGE plpgsql AS $fixture$
+BEGIN
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+  PERFORM set_config('request.jwt.claim.sub', p_actor::TEXT, true);
+  PERFORM set_config('request.jwt.claims',
+    jsonb_build_object('sub', p_actor, 'role', 'authenticated', 'session_id', p_session)::TEXT, true);
+END;
+$fixture$;
+
+SELECT plan(38);
 
 CREATE FUNCTION pg_temp.test_fieldops_dead_outbox_entry_record()
-RETURNS SETOF TEXT
-LANGUAGE plpgsql
-AS $test$
+RETURNS SETOF TEXT LANGUAGE plpgsql AS $test$
 DECLARE
   v_org UUID := gen_random_uuid();
   v_other_org UUID := gen_random_uuid();
@@ -31,13 +38,26 @@ DECLARE
   v_policy JSONB;
   v_policy_schema INT;
   v_tenant UUID;
-  v_entry JSONB;
+  v_driver_role UUID;
+  v_foreign_role UUID;
+  v_device UUID := gen_random_uuid();
+  v_other_device UUID := gen_random_uuid();
+  v_wrong_role_device UUID := gen_random_uuid();
+  v_unassigned_device UUID := gen_random_uuid();
+  v_foreign_device UUID := gen_random_uuid();
+  v_session UUID := gen_random_uuid();
+  v_entry TEXT := gen_random_uuid()::TEXT;
+  v_run_entry TEXT := gen_random_uuid()::TEXT;
+  v_task_entry TEXT := gen_random_uuid()::TEXT;
+  v_proof JSONB;
+  v_report JSONB;
   v_first JSONB;
-  v_replay JSONB;
-  v_result JSONB;
+  v_before TIMESTAMPTZ;
   v_timeline JSONB;
-  v_record JSONB;
+  v_row JSONB;
   v_call TEXT := 'SELECT api.record_fieldops_dead_outbox_entry_v1(%L::jsonb)';
+  v_dispatch TEXT := 'SELECT api.execute_fieldops_outbox_entry_v1(%L::uuid, %L, %L::timestamptz, %L, %L::jsonb)';
+  v_queued_at TIMESTAMPTZ := statement_timestamp() - INTERVAL '5 minutes';
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
   SELECT id, 'Dead outbox fixture', 'pgt-dead-outbox-' || id FROM unnest(ARRAY[v_org, v_other_org]) AS o(id);
@@ -79,143 +99,155 @@ BEGIN
   VALUES (gen_random_uuid(), v_org, 'route_stop_execute', 'Route Stop Execute', 50, 'default', TRUE, '{}'::jsonb)
   ON CONFLICT (organization_id, key) DO UPDATE SET name = EXCLUDED.name
   RETURNING id INTO v_task_type;
-  INSERT INTO public.tasks (id, organization_id, task_type_id, resource_type, resource_id, status, priority)
-  VALUES (v_task, v_org, v_task_type, 'route_stop', v_stop, 'open', 50);
+  INSERT INTO public.tasks (id, organization_id, task_type_id, resource_type, resource_id, status, priority, assigned_to)
+  VALUES (v_task, v_org, v_task_type, 'route_stop', v_stop, 'open', 50, v_same_tenant_driver);
 
-  v_entry := jsonb_build_object('entry_id', 'scan-' || v_stop, 'kind', 'record_scan_event_v1',
-    'failure_reason', 'permission', 'queued_at', '2026-12-08T09:00:00Z', 'failed_at', '2026-12-08T09:05:00Z',
-    'shipment_id', v_shipment, 'route_stop_id', v_stop);
+  INSERT INTO public.rbac_roles (organization_id, key, name)
+  VALUES (v_org, 'driver', 'Driver')
+  ON CONFLICT (organization_id, key) DO UPDATE SET is_active = TRUE RETURNING id INTO v_driver_role;
+  INSERT INTO public.rbac_roles (organization_id, key, name)
+  VALUES (v_other_org, 'driver', 'Driver')
+  ON CONFLICT (organization_id, key) DO UPDATE SET is_active = TRUE RETURNING id INTO v_foreign_role;
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  VALUES (v_org, v_driver, v_driver_role), (v_org, v_same_tenant_driver, v_driver_role),
+         (v_other_org, v_foreign_driver, v_foreign_role) ON CONFLICT DO NOTHING;
+  INSERT INTO public.user_devices (id, organization_id, user_id, device_platform, device_identifier_sha256)
+  SELECT id, org, actor, 'web', encode(digest(id::TEXT, 'sha256'), 'hex')
+  FROM (VALUES (v_device, v_org, v_driver), (v_other_device, v_org, v_driver),
+    (v_wrong_role_device, v_org, v_operator), (v_unassigned_device, v_org, v_same_tenant_driver),
+    (v_foreign_device, v_other_org, v_foreign_driver)) AS fixture(id, org, actor);
+  v_proof := jsonb_build_object('p_stop_id', v_stop, 'p_outcome', 'invalid_fixture_outcome',
+    'p_idempotency_key', gen_random_uuid(), 'p_evidence', jsonb_build_object('note', 'Synthetic proof note'));
+  v_report := jsonb_build_object('entry_id', v_entry, 'device_id', v_device);
 
   RETURN NEXT ok(has_function_privilege('authenticated', 'api.record_fieldops_dead_outbox_entry_v1(jsonb)', 'EXECUTE')
     AND has_function_privilege('authenticated', 'public.record_fieldops_dead_outbox_entry_v1(jsonb)', 'EXECUTE'),
-    'authenticated can call the record contract');
+    'authenticated can call the report contract');
   RETURN NEXT ok(NOT has_function_privilege('anon', 'api.record_fieldops_dead_outbox_entry_v1(jsonb)', 'EXECUTE')
     AND NOT has_function_privilege('anon', 'public.record_fieldops_dead_outbox_entry_v1(jsonb)', 'EXECUTE')
     AND NOT has_function_privilege('service_role', 'api.record_fieldops_dead_outbox_entry_v1(jsonb)', 'EXECUTE')
     AND NOT has_function_privilege('service_role', 'public.record_fieldops_dead_outbox_entry_v1(jsonb)', 'EXECUTE'),
-    'anon and service_role lack EXECUTE on both functions');
-  RETURN NEXT is((SELECT prosecdef FROM pg_proc WHERE oid = 'public.record_fieldops_dead_outbox_entry_v1(jsonb)'::regprocedure)
+    'anon and service_role lack EXECUTE on both report entry points');
+  RETURN NEXT ok(has_function_privilege('authenticated',
+    'api.execute_fieldops_outbox_entry_v1(uuid,text,timestamptz,text,jsonb)', 'EXECUTE')
+    AND NOT has_function_privilege('anon', 'api.execute_fieldops_outbox_entry_v1(uuid,text,timestamptz,text,jsonb)', 'EXECUTE')
+    AND NOT has_function_privilege('service_role', 'api.execute_fieldops_outbox_entry_v1(uuid,text,timestamptz,text,jsonb)', 'EXECUTE'),
+    'only authenticated can dispatch an outbox attempt');
+  RETURN NEXT ok((SELECT prosecdef FROM pg_proc WHERE oid = 'public.record_fieldops_dead_outbox_entry_v1(jsonb)'::regprocedure)
     AND NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'api.record_fieldops_dead_outbox_entry_v1(jsonb)'::regprocedure),
-    TRUE, 'the public function is SECURITY DEFINER and the api wrapper is SECURITY INVOKER');
+    'the public report function is a definer and the api wrapper is an invoker');
+  RETURN NEXT ok(NOT has_table_privilege('authenticated', 'public.fieldops_outbox_rejections', 'SELECT, INSERT, UPDATE, DELETE')
+    AND NOT has_table_privilege('service_role', 'public.fieldops_outbox_rejections', 'SELECT, INSERT, UPDATE, DELETE')
+    AND (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.fieldops_outbox_rejections'::regclass),
+    'direct reads and writes are closed and RLS is enabled');
 
   EXECUTE 'SET LOCAL ROLE anon';
-  RETURN NEXT throws_ok(format(v_call, v_entry), '42501', NULL, 'anon cannot record');
-
-  -- Driver, own assigned work.
+  RETURN NEXT throws_ok(format(v_call, v_report), '42501', NULL, 'anon cannot report a discard');
   EXECUTE 'RESET ROLE';
-  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
-  PERFORM set_config('request.jwt.claim.sub', v_driver::text, true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_driver, 'role', 'authenticated')::text, true);
+  PERFORM pg_temp.set_outbox_actor(v_driver, v_session);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  v_first := api.record_fieldops_dead_outbox_entry_v1(v_entry);
-  RETURN NEXT is(v_first->>'recorded', 'true', 'the assigned driver records a cleared entry');
-  RETURN NEXT is(v_first->>'resource_type' || ':' || (v_first->>'resource_id'), 'shipment:' || v_shipment,
-    'the record is attached to the shipment of the assigned stop');
-  v_replay := api.record_fieldops_dead_outbox_entry_v1(v_entry);
-  RETURN NEXT is(v_replay->>'recorded', 'false', 'a second call for the same entry records nothing');
-  RETURN NEXT is(v_replay->>'decision_log_id', v_first->>'decision_log_id', 'a replay returns the first record');
-  v_result := api.record_fieldops_dead_outbox_entry_v1(v_entry || jsonb_build_object('failed_at', '2026-12-08T10:00:00Z'));
-  RETURN NEXT is(v_result->>'decision_log_id', v_first->>'decision_log_id', 'the entry id alone keys the record');
 
-  v_result := api.record_fieldops_dead_outbox_entry_v1(jsonb_build_object('entry_id', 'task-' || v_task,
-    'kind', 'ui_execute_command_v1', 'action_key', 'tasks.complete', 'failure_reason', 'network',
-    'queued_at', '2026-12-08T09:00:00Z', 'failed_at', '2026-12-08T09:05:00Z', 'task_id', v_task));
-  RETURN NEXT is(v_result->>'resource_id', v_shipment::text, 'a task reference resolves to its stop shipment');
-  v_result := api.record_fieldops_dead_outbox_entry_v1(jsonb_build_object('entry_id', 'departure-' || v_run,
-    'kind', 'ui_confirm_route_run_departure_v1', 'failure_reason', 'conflict',
-    'queued_at', '2026-12-08T09:00:00Z', 'failed_at', '2026-12-08T09:05:00Z', 'route_run_id', v_run));
-  RETURN NEXT is(v_result->>'resource_type' || ':' || (v_result->>'resource_id'), 'route_run:' || v_run,
-    'a route-only entry is recorded against the assigned run');
+  RETURN NEXT throws_ok(format(v_call, v_report), '42501', NULL, 'cannot invent a dead entry');
+  RETURN NEXT throws_ok(format(v_call, v_report || jsonb_build_object('action_kind', 'forged')),
+    '22023', NULL, 'report rejects additional action or payload fields');
+  RETURN NEXT throws_ok(format(v_dispatch, v_device, v_entry, 'infinity', 'submit_fieldops_proof_v1', v_proof),
+    '22023', NULL, 'rejects an infinite device queue time');
+  RETURN NEXT throws_ok(format(v_dispatch, v_device, v_entry, statement_timestamp() + INTERVAL '1 day',
+    'submit_fieldops_proof_v1', v_proof), '22023', NULL, 'rejects queue time later than the server attempt');
+  RETURN NEXT is(api.execute_fieldops_outbox_entry_v1(v_device, v_task_entry, v_queued_at, 'ui_execute_command_v1',
+    jsonb_build_object('p_action_key', 'tasks.complete', 'p_resource_key', 'tasks',
+      'p_selection_id', v_task, 'p_selection_ids', jsonb_build_array(v_task), 'p_selection_count', 1))->>'state',
+    'untracked', 'route assignment alone cannot track a task explicitly assigned to someone else');
+  RETURN NEXT is(api.execute_fieldops_outbox_entry_v1(v_device, v_task_entry, v_queued_at, 'submit_fieldops_proof_v1',
+    v_proof || jsonb_build_object('p_stop_id', v_other_stop))->>'state', 'untracked', 'another driver stop cannot create a rejection');
 
-  RETURN NEXT throws_ok(format(v_call, v_entry || jsonb_build_object('entry_id', 'mix', 'shipment_id', v_other_shipment)),
-    '42501', NULL, 'a shipment that does not match the assigned stop is denied');
-  RETURN NEXT throws_ok(format(v_call, (v_entry - 'route_stop_id') || jsonb_build_object('entry_id', 'other',
-    'shipment_id', v_other_shipment)), '42501', NULL, 'another driver''s shipment is denied');
-  RETURN NEXT throws_ok(format(v_call, v_entry - 'shipment_id' - 'route_stop_id' || jsonb_build_object('entry_id', 'none')),
-    '42501', NULL, 'an entry without a work reference is denied');
-  RETURN NEXT throws_ok(format(v_call, v_entry || jsonb_build_object('entry_id', 'extra', 'barcode', 'PGT-1')),
-    '22023', NULL, 'payload keys other than references and codes are rejected');
-  RETURN NEXT throws_ok(format(v_call, v_entry || jsonb_build_object('entry_id', 'reason', 'failure_reason', 'free text')),
-    '22023', NULL, 'a failure reason outside the lookup is rejected');
-  RETURN NEXT throws_ok(format(v_call, v_entry || jsonb_build_object('entry_id', 'self',
-    'kind', 'record_fieldops_dead_outbox_entry_v1')), '22023', NULL, 'a record of a record is rejected');
+  RETURN NEXT is(api.execute_fieldops_outbox_entry_v1(v_device, v_entry, v_queued_at, 'submit_fieldops_proof_v1',
+    v_proof)->>'state', 'rejected', 'canonical proof refusal creates the server rejection using p_stop_id');
+  RETURN NEXT is(api.execute_fieldops_outbox_entry_v1(v_device, v_run_entry, v_queued_at, 'ui_record_route_load_action_v1',
+    jsonb_build_object('p_input', jsonb_build_object('route_run_id', v_run, 'actor_user_id', v_driver,
+      'organization_id', v_org, 'idempotency_key', v_run_entry, 'action', 'invalid_fixture_action')))->>'state',
+    'rejected', 'a canonical run-only refusal is captured');
+  RETURN NEXT throws_ok(format(v_call, v_report || jsonb_build_object('device_id', v_other_device)),
+    '42501', NULL, 'another registered device of the same account cannot claim the report');
+  PERFORM pg_temp.set_outbox_actor(v_driver, gen_random_uuid());
+  RETURN NEXT throws_ok(format(v_call, v_report), '42501', NULL, 'a different session cannot claim the original rejection');
+  PERFORM pg_temp.set_outbox_actor(v_driver, v_session);
+  v_first := api.record_fieldops_dead_outbox_entry_v1(v_report);
+  RETURN NEXT is(v_first->>'status', 'accepted', 'original device and session can report after a confirmed rejection');
+  RETURN NEXT is(api.record_fieldops_dead_outbox_entry_v1(v_report)->>'report_id', v_first->>'report_id',
+    'an immediate report replay returns the same receipt');
+  RETURN NEXT is(api.record_fieldops_dead_outbox_entry_v1(
+    jsonb_build_object('entry_id', v_run_entry, 'device_id', v_device))->>'status', 'accepted',
+    'the run-only rejection can be reported');
 
-  -- Driver, same tenant but not assigned; driver of another tenant.
   EXECUTE 'RESET ROLE';
-  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
-  PERFORM set_config('request.jwt.claim.sub', v_same_tenant_driver::text, true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_same_tenant_driver, 'role', 'authenticated')::text, true);
+  SELECT discard_accepted_at INTO v_before FROM public.fieldops_outbox_rejections WHERE id = (v_first->>'report_id')::UUID;
+  UPDATE public.route_stops SET shipment_id = v_other_shipment WHERE id = v_stop;
   EXECUTE 'SET LOCAL ROLE authenticated';
-  RETURN NEXT throws_ok(format(v_call, v_entry), '42501', NULL, 'an unassigned driver in the same tenant is denied');
-  RETURN NEXT throws_ok(format(v_call, jsonb_build_object('entry_id', 't', 'kind', 'ui_execute_command_v1',
-    'failure_reason', 'network', 'queued_at', '2026-12-08T09:00:00Z', 'failed_at', '2026-12-08T09:05:00Z',
-    'task_id', v_task)), '42501', NULL, 'an unassigned driver cannot record through the assigned task');
+  RETURN NEXT is(api.record_fieldops_dead_outbox_entry_v1(v_report)->>'report_id', v_first->>'report_id',
+    'attachment changes cannot create a second record or redirect the first');
   EXECUTE 'RESET ROLE';
-  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
-  PERFORM set_config('request.jwt.claim.sub', v_foreign_driver::text, true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_foreign_driver, 'role', 'authenticated')::text, true);
+  UPDATE public.route_stops SET shipment_id = v_shipment WHERE id = v_stop;
+  UPDATE public.route_runs SET driver_user_id = v_same_tenant_driver WHERE id = v_run;
   EXECUTE 'SET LOCAL ROLE authenticated';
-  RETURN NEXT throws_ok(format(v_call, v_entry), '42501', NULL, 'a driver from another tenant is denied');
-  RETURN NEXT throws_ok(format(v_call, (v_entry - 'shipment_id' - 'route_stop_id') || jsonb_build_object('route_run_id', v_run)),
-    '42501', NULL, 'a driver from another tenant cannot record against this tenant run');
+  RETURN NEXT is(api.record_fieldops_dead_outbox_entry_v1(v_report)->>'report_id', v_first->>'report_id',
+    'reassignment after rejection does not erase the original authorization');
 
-  -- Operator of the same tenant sees the record on the shipment timeline (existing read contract).
+  PERFORM pg_temp.set_outbox_actor(v_operator, v_session);
+  RETURN NEXT throws_ok(format(v_call, v_report || jsonb_build_object('device_id', v_wrong_role_device)),
+    '42501', NULL, 'an operator cannot use an owned device to report driver work');
+  PERFORM pg_temp.set_outbox_actor(v_same_tenant_driver, v_session);
+  RETURN NEXT throws_ok(format(v_call, v_report || jsonb_build_object('device_id', v_unassigned_device)),
+    '42501', NULL, 'a different same-tenant driver cannot claim the original driver receipt');
+  PERFORM pg_temp.set_outbox_actor(v_foreign_driver, v_session);
+  RETURN NEXT throws_ok(format(v_call, v_report || jsonb_build_object('device_id', v_foreign_device)),
+    '42501', NULL, 'a cross-tenant driver cannot claim the rejection');
+  RETURN NEXT is(api.execute_fieldops_outbox_entry_v1(v_foreign_device, v_entry, v_queued_at, 'submit_fieldops_proof_v1',
+    v_proof)->>'state', 'untracked', 'cross-tenant work cannot create a tracked rejection');
+
+  PERFORM pg_temp.set_outbox_actor(v_operator, v_session);
+  v_timeline := api.ui_get_shipment_timeline_v1(v_shipment)->'timeline_events';
+  SELECT event INTO v_row FROM jsonb_array_elements(v_timeline) event
+  WHERE event->>'event_id' = v_first->>'report_id';
+  RETURN NEXT is(v_row->>'event_type', 'fieldops_outbox_discard_accepted', 'authorized operator sees the discard request');
+  RETURN NEXT is(v_row #>> '{metadata,action_kind}', 'delivery_proof', 'timeline exposes the canonical dropped action kind');
+  RETURN NEXT is((v_row #>> '{metadata,device_queued_at}')::TIMESTAMPTZ, v_queued_at, 'timeline exposes the claimed queue time');
+  RETURN NEXT ok((v_row #>> '{metadata,server_rejected_at}')::TIMESTAMPTZ BETWEEN statement_timestamp() AND v_before,
+    'timeline exposes the server failure time between dispatch and discard');
+  RETURN NEXT ok(v_row #>> '{metadata,failure_reason}' IN ('permission', 'rejected'),
+    'timeline exposes a bounded reason code');
+  RETURN NEXT is((SELECT count(*) FROM jsonb_array_elements(v_timeline) event
+    WHERE event #>> '{metadata,action_kind}' = 'route_load'), 1::BIGINT,
+    'operator shipment timeline shows one run-only discard from the associated route');
+  RETURN NEXT ok(v_row::TEXT NOT LIKE '%Synthetic proof note%' AND v_row::TEXT NOT LIKE '%' || v_driver::TEXT || '%',
+    'timeline projection contains neither the proof nor the driver identity');
+
+  PERFORM pg_temp.set_outbox_actor(v_foreign_operator, v_session);
+  RETURN NEXT throws_ok(format('SELECT api.ui_get_shipment_timeline_v1(%L::uuid)', v_shipment),
+    'P0001', NULL, 'a foreign operator cannot read the shipment timeline');
   EXECUTE 'RESET ROLE';
-  PERFORM set_config('request.jwt.claim.sub', v_operator::text, true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_operator, 'role', 'authenticated')::text, true);
+  RETURN NEXT is((SELECT count(*) FROM public.fieldops_outbox_rejections WHERE organization_id = v_other_org),
+    0::BIGINT, 'no cross-tenant writes persisted');
+  RETURN NEXT ok(EXISTS (SELECT 1 FROM public.fieldops_outbox_rejections
+    WHERE id = (v_first->>'report_id')::UUID AND discard_accepted_at = v_before
+      AND expires_at - failed_at = INTERVAL '30 days' AND shipment_id = v_shipment),
+    'the original attachment, acceptance timestamp and retention deadline remain stable');
+
+  UPDATE public.fieldops_outbox_rejections SET expires_at = statement_timestamp()
+  WHERE id = (v_first->>'report_id')::UUID;
+  PERFORM pg_temp.set_outbox_actor(v_driver, v_session);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  v_timeline := api.ui_get_shipment_timeline_v1(v_shipment);
-  RETURN NEXT is((SELECT count(*)::INT FROM jsonb_array_elements(COALESCE(v_timeline->'timeline_events', '[]'::jsonb)) e(value)
-    WHERE e.value->>'event_source' = 'decision_log' AND e.value->>'event_type' = 'fieldops_outbox_dead_cleared'), 2,
-    'the tenant operator sees one timeline event per cleared entry on the shipment');
-  RETURN NEXT ok(EXISTS (
-    SELECT 1 FROM jsonb_array_elements(COALESCE(v_timeline->'timeline_events', '[]'::jsonb)) e(value)
-    WHERE e.value->>'event_source' = 'decision_log' AND e.value->>'event_id' = v_first->>'decision_log_id'
-      AND e.value->>'summary' = 'permission'
-  ), 'the cleared entry shows on its operator''s shipment timeline with its failure reason');
-
-  -- Operator of another tenant cannot see it.
+  RETURN NEXT throws_ok(format(v_call, v_report), '42501', NULL, 'expired rejection cannot be reported or replayed');
+  PERFORM pg_temp.set_outbox_actor(v_operator, v_session);
+  RETURN NEXT ok(NOT EXISTS (SELECT 1 FROM jsonb_array_elements(api.ui_get_shipment_timeline_v1(v_shipment)->'timeline_events') event
+    WHERE event->>'event_id' = v_first->>'report_id'), 'the timeline hides expired rows before physical purge');
   EXECUTE 'RESET ROLE';
-  PERFORM set_config('request.jwt.claim.sub', v_foreign_operator::text, true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_foreign_operator, 'role', 'authenticated')::text, true);
-  EXECUTE 'SET LOCAL ROLE authenticated';
-  RETURN NEXT throws_like(format('SELECT api.ui_get_shipment_timeline_v1(%L::uuid)', v_shipment),
-    '%not found or inaccessible%', 'an operator of another tenant cannot open the shipment timeline');
-  RETURN NEXT throws_ok('SELECT count(*) FROM public.decision_log', '42501', NULL,
-    'an operator of another tenant has no direct read of the decision log');
-
-  -- Stored content, read as the table owner.
-  EXECUTE 'RESET ROLE';
-  SELECT to_jsonb(dl) INTO v_record FROM public.decision_log dl
-  WHERE dl.id = (v_first->>'decision_log_id')::UUID;
-  RETURN NEXT is(v_record->>'organization_id', v_org::text, 'the record belongs to the driver''s tenant');
-  RETURN NEXT is(v_record->'decision_inputs' - 'actor_user_id', jsonb_build_object('kind', 'record_scan_event_v1',
-    'failure_reason', 'permission', 'queued_at', '2026-12-08T09:00:00+00:00', 'failed_at', '2026-12-08T09:05:00+00:00',
-    'shipment_id', v_shipment, 'route_stop_id', v_stop, 'route_run_id', v_run),
-    'the record holds kind, reason, times and references only');
-  RETURN NEXT is(v_record#>>'{decision_inputs,actor_user_id}', v_driver::text, 'the record names the recording driver');
-
-  -- The driver who recorded it cannot record into, or read from, another tenant.
-  EXECUTE 'RESET ROLE';
-  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
-  PERFORM set_config('request.jwt.claim.sub', v_driver::text, true);
-  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_driver, 'role', 'authenticated')::text, true);
-  EXECUTE 'SET LOCAL ROLE authenticated';
-  RETURN NEXT throws_ok(format(v_call, (v_entry - 'shipment_id' - 'route_stop_id')
-    || jsonb_build_object('entry_id', 'foreign-run', 'route_run_id', v_foreign_run)),
-    '42501', NULL, 'the driver cannot record against another tenant run');
-
-  EXECUTE 'RESET ROLE';
-  RETURN NEXT is((SELECT count(*)::INT FROM public.decision_log dl
-    WHERE dl.organization_id = v_org AND dl.decision_category = 'fieldops_outbox_dead_cleared'), 3,
-    'exactly three records exist after the replays and denials');
-  RETURN NEXT is((SELECT count(*)::INT FROM public.decision_log dl
-    WHERE dl.organization_id = v_other_org AND dl.decision_category = 'fieldops_outbox_dead_cleared'), 0,
-    'no record was written for the other tenant');
+  EXECUTE (SELECT command FROM cron.job WHERE jobname = 'fieldops_outbox_rejections_purge_hourly');
+  RETURN NEXT is((SELECT count(*) FROM public.fieldops_outbox_rejections WHERE organization_id = v_org),
+    1::BIGINT, 'the scheduled command deletes the expired row and preserves the fresh rejection');
 END;
 $test$;
 
 SELECT * FROM pg_temp.test_fieldops_dead_outbox_entry_record();
-
 SELECT * FROM finish();
 ROLLBACK;

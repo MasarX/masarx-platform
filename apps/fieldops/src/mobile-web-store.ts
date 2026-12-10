@@ -74,7 +74,7 @@ export function createWebOutboxStore(scope: WebStoreScope | null): OutboxStore {
     claimPending: (params) => run(true, (store) => store.claimPending!(params)),
     countPending: () => run(false, (store) => store.countPending()),
     update: (id, patch) => run(true, (store) => store.update(id, patch)),
-    remove: (id) => run(true, (store) => store.remove(id)),
+    remove: (id, expected) => run(true, (store) => store.remove(id, expected)),
     clear: (params) => run(true, (store) => store.clear(params)),
     recoverStaleInFlight: (params) => run(true, (store) => store.recoverStaleInFlight!(params)),
   };

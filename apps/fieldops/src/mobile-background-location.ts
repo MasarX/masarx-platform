@@ -8,6 +8,7 @@ import { createMobileClient, createSupabaseExecutor } from "@masarx/auth/mobile"
 import { createOutbox, createOutboxId } from "@masarx/mobile-core";
 import { createSqliteOutboxStore, createSqliteKeyValueStore } from "@masarx/mobile-core/sqlite";
 import { syncCompletionOutbox, resolveVerifiedCompletionScope } from "./mobile-completion-readback-storage";
+import { createFieldOpsOutboxEntryExecutor } from "./mobile-outbox-dead-clear";
 import { createRouteDepartureExecutor } from "./mobile-route-departure";
 
 import { addMobileNetworkFailureBreadcrumb } from "./mobile-crash-reporting";
@@ -227,6 +228,7 @@ async function syncOutboxInBackground() {
     if (pending <= 0) return;
 
     await syncCompletionOutbox(backgroundOutbox, deps.executor, backgroundReadbackStore, () => resolveVerifiedCompletionScope(deps.client), {
+      executeEntry: createFieldOpsOutboxEntryExecutor(deps.client, async () => (await readBackgroundState()).deviceId),
       limit: Math.min(BACKGROUND_SYNC_LIMIT, pending),
       shouldRetry: (error) => isRetriableNetworkError(error) || isRetriableSupabaseError(error),
     });

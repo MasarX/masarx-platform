@@ -910,6 +910,12 @@ export const AR_STRINGS: FieldOpsStrings = {
     },
     pending: (n: number) => `قيد الانتظار: ${n}`,
     clearDead: "مسح الإدخالات غير القابلة لإعادة المحاولة",
+    clearDeadConfirm: "يجب أن يقبل الخادم بلاغًا قبل إزالة الإجراء من هذا الجهاز.",
+    clearDeadCancel: "إلغاء",
+    clearDeadFailed: "تعذّر مسح بعض الإدخالات",
+    clearQueued: "مسح الإجراءات المنتظرة",
+    clearQueuedConfirm: "يزيل هذا الإجراءات المنتظرة من هذا الجهاز. استخدمه عند تلقي تعليمات بذلك.",
+    clearDeadRetained: "ما زالت الإدخالات غير المؤكدة على هذا الجهاز. أعد الاتصال وحاول مجددًا. إذا استمرت المشكلة، تواصل مع فريق التوزيع.",
     clear_dead: "مسح المعلّقة",
   },
   settlements: {

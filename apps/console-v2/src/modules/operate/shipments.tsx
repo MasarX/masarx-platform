@@ -3846,6 +3846,7 @@ export function ShipmentContextPanel({
 }
 
 function TimelineTab({ shipmentId }: { shipmentId: string }) {
+  const { t, fmtDateTime } = useI18n();
   const { data, isLoading, error } = useShipmentTimeline(shipmentId);
   if (isLoading) return <StateView kind="loading" />;
   if (error) return <StateView kind="error" hint={(error as Error).message} />;
@@ -3863,6 +3864,17 @@ function TimelineTab({ shipmentId }: { shipmentId: string }) {
         const isPending =
           (lookupRow('shipment_timeline_status', row.status ?? '') as { metadata?: { is_pending?: boolean } } | null)
             ?.metadata?.is_pending === true;
+        const fields = asRecord(row.metadata);
+        const dropped = row.event_type === 'fieldops_outbox_discard_accepted'
+          && typeof fields?.action_kind === 'string' && typeof fields.failure_reason === 'string'
+          && typeof fields.device_queued_at === 'string' && typeof fields.server_rejected_at === 'string';
+        const action = dropped ? t('shipments.outboxDiscard.title') : row.action;
+        const detail = dropped ? fill(t('shipments.outboxDiscard.detail'), {
+          action: t(`shipments.outboxDiscard.actions.${fields.action_kind}`),
+          reason: t(`shipments.outboxDiscard.reasons.${fields.failure_reason}`),
+          queued: fmtDateTime(fields.device_queued_at),
+          failed: fmtDateTime(fields.server_rejected_at),
+        }) : row.detail;
         return (
           <div key={`${row.time}-${i}`} className={`timeline__row ${isPending ? 'is-pending' : ''}`}>
             <span className="timeline__node" />
@@ -3870,8 +3882,8 @@ function TimelineTab({ shipmentId }: { shipmentId: string }) {
               {row.time.split('T')[1]?.slice(0, 5) || row.time}
             </span>
             <div className="timeline__body">
-              <div className="timeline__action">{row.action}</div>
-              <div className="timeline__detail">{row.detail}</div>
+              <div className="timeline__action">{action}</div>
+              <div className="timeline__detail">{detail}</div>
             </div>
           </div>
         );

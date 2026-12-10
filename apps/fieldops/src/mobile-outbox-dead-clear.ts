@@ -1,98 +1,113 @@
-import { classifyOutboxErrorText, MAX_OUTBOX_QUERY_LIMIT, type OutboxEntry, type OutboxStore } from "@masarx/mobile-core";
+import type { createMobileClient } from "@masarx/auth/mobile";
+import { MAX_OUTBOX_QUERY_LIMIT, type OutboxEntry, type OutboxStore, type RpcExecutor } from "@masarx/mobile-core";
+import { createRouteDepartureExecutor, ROUTE_DEPARTURE_RPC } from "./mobile-route-departure";
 
-/** Server contract that records a cleared dead entry for the tenant's operators (#2201). */
+export const EXECUTE_FIELDOPS_OUTBOX_RPC = "execute_fieldops_outbox_entry_v1";
 export const DEAD_OUTBOX_RECORD_RPC = "record_fieldops_dead_outbox_entry_v1";
-const RECORD_ID_PREFIX = "fieldops:dead-outbox-record:v1:";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const KIND = /^[a-z][a-z0-9_-]{0,99}$/;
-const ACTION_KEY = /^[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63}){0,3}$/;
-const REFERENCES = ["shipment_id", "route_stop_id", "route_run_id", "task_id"] as const;
-type Reference = (typeof REFERENCES)[number];
-const SELECTION_REFERENCES: Record<string, Reference> = {
-  shipments: "shipment_id", route_stops: "route_stop_id", route_runs: "route_run_id", tasks: "task_id",
-};
+type FieldOpsOutboxAttempt = Pick<OutboxEntry, "id" | "rpc" | "transport" | "args" | "created_at">;
 
-function uuidOf(value: unknown) {
-  return typeof value === "string" && UUID.test(value) ? value.toLowerCase() : undefined;
-}
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function objectOf(value: unknown) {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-/** Work references in an entry's arguments, at most one object level deep. No other argument value is read. */
-export function deadOutboxEntryReferences(args: Record<string, unknown>) {
-  const refs: Partial<Record<Reference, string>> = {};
-  const read = (source: Record<string, unknown>) => {
-    for (const key of REFERENCES) refs[key] ??= uuidOf(source[key]) ?? uuidOf(source[`p_${key}`]);
-  };
-  read(args);
-  const selected = typeof args.p_resource_key === "string" ? SELECTION_REFERENCES[args.p_resource_key] : undefined;
-  if (selected) refs[selected] ??= uuidOf(args.p_selection_id);
-  for (const value of Object.values(args)) {
-    const nested = objectOf(value);
-    if (nested) read(nested);
+function hasUuid(value: unknown) {
+  return typeof value === "string" && UUID.test(value);
+}
+
+export function isReportableOutboxEntry(entry: FieldOpsOutboxAttempt) {
+  if (entry.transport === "edge") return false;
+  const args = entry.args;
+  switch (entry.rpc) {
+    case "submit_fieldops_proof_v1":
+      return hasUuid(args.p_stop_id);
+    case "record_scan_event_v1": {
+      const scan = objectOf(args.p_scan);
+      return [scan.route_stop_id, scan.shipment_id, scan.route_run_id].some(hasUuid);
+    }
+    case ROUTE_DEPARTURE_RPC:
+    case "ui_record_route_load_action_v1":
+      return hasUuid(objectOf(args.p_input).route_run_id);
+    case "ui_execute_command_v1":
+    case "ui_report_route_stop_incident_v1":
+      return args.p_resource_key === "tasks" && hasUuid(args.p_selection_id)
+        && ["tasks.complete", "tasks.exception", "tasks.report_incident"].some(action => action === args.p_action_key);
+    default:
+      return false;
   }
-  return Object.fromEntries(Object.entries(refs).filter(([, id]) => id)) as Partial<Record<Reference, string>>;
 }
 
-/** Record arguments for a dead entry, or null when it names no assigned work or is itself a record. */
-export function deadOutboxRecordArgs(entry: OutboxEntry) {
-  if (entry.rpc === DEAD_OUTBOX_RECORD_RPC || !KIND.test(entry.rpc)) return null;
-  const args = objectOf(entry.args) ?? {};
-  const refs = deadOutboxEntryReferences(args);
-  if (!Object.keys(refs).length) return null;
-  const actionKey = typeof args.p_action_key === "string" && ACTION_KEY.test(args.p_action_key)
-    ? args.p_action_key : undefined;
-  return {
-    p_entry: {
-      entry_id: entry.id,
-      kind: entry.rpc,
-      ...(actionKey ? { action_key: actionKey } : {}),
-      failure_reason: classifyOutboxErrorText(entry.last_error ?? "") ?? "unknown",
-      queued_at: entry.created_at,
-      failed_at: entry.updated_at,
-      ...refs,
-    },
+/** Reuse the original executor for ordinary traffic and the same bound session for a route departure. */
+export function createFieldOpsOutboxEntryExecutor(
+  client: ReturnType<typeof createMobileClient>,
+  readDevice: () => Promise<string | null>,
+) {
+  return async (entry: FieldOpsOutboxAttempt, execute: RpcExecutor) => {
+    const original = () => execute(entry.rpc, entry.args, entry.transport ?? "rpc");
+    if (!isReportableOutboxEntry(entry)) return original();
+    const deviceId = await readDevice();
+    if (!deviceId) return original();
+
+    const attempt = async (send: RpcExecutor, args: Record<string, unknown>) => {
+      const result = objectOf(await send(EXECUTE_FIELDOPS_OUTBOX_RPC, {
+        p_device_id: deviceId,
+        p_entry_id: entry.id,
+        p_queued_at: entry.created_at,
+        p_rpc: entry.rpc,
+        p_args: args,
+      }, "rpc"));
+      if (result.state === "accepted") return result.result;
+      if (result.state === "untracked") return send(entry.rpc, args, "rpc");
+      if (result.state === "rejected") {
+        const error = objectOf(result.error);
+        throw Object.assign(new Error(typeof error.message === "string" ? error.message : "Field action rejected."), {
+          code: error.code,
+        });
+      }
+      throw new Error("FieldOps outbox attempt could not be verified.");
+    };
+
+    if (entry.rpc === ROUTE_DEPARTURE_RPC) {
+      return createRouteDepartureExecutor(client, execute, attempt)(entry.rpc, entry.args, "rpc");
+    }
+    return attempt(execute, entry.args);
   };
 }
 
-export function deadOutboxRecordId(entryId: string) {
-  return RECORD_ID_PREFIX + entryId;
-}
-
-/**
- * The one dead-entry clear path for V1 and V2. Each cleared entry that names assigned work is first
- * queued as a record, then `send` tries to deliver it. The local delete runs after the record is
- * stored on the device, whether or not the send succeeded; an unsent record goes out on a later sync.
- */
+/** Only an accepted, entry-specific server receipt authorizes local removal. */
 export async function clearDeadOutboxEntries(
-  store: Pick<OutboxStore, "list" | "enqueue" | "remove">,
-  send: () => Promise<unknown>,
+  store: Pick<OutboxStore, "list" | "remove">,
+  deviceId: string | null,
+  execute: RpcExecutor,
 ) {
   let cleared = 0;
-  let recorded = 0;
+  let retained = 0;
+  let before: OutboxEntry | undefined;
   for (;;) {
-    const dead = await store.list({ status: ["dead"], limit: MAX_OUTBOX_QUERY_LIMIT });
-    if (!dead.length) break;
-    let queued = 0;
+    const dead = await store.list({ status: ["dead"], limit: MAX_OUTBOX_QUERY_LIMIT, before });
     for (const entry of dead) {
-      const args = deadOutboxRecordArgs(entry);
-      if (!args) continue;
-      await store.enqueue({ id: deadOutboxRecordId(entry.id), rpc: DEAD_OUTBOX_RECORD_RPC, transport: "rpc", args });
-      queued += 1;
-    }
-    if (queued) {
-      try {
-        await send();
-      } catch {
-        // Offline or rejected: the queued record stays in the outbox for the next sync.
+      if (!deviceId || !isReportableOutboxEntry(entry)) {
+        retained += 1;
+        continue;
       }
+      let report;
+      try {
+        report = objectOf(await execute(DEAD_OUTBOX_RECORD_RPC, {
+          p_entry: { entry_id: entry.id, device_id: deviceId },
+        }, "rpc"));
+      } catch {
+        retained += 1;
+        continue;
+      }
+      if (report.status !== "accepted" || !hasUuid(report.report_id)) {
+        retained += 1;
+        continue;
+      }
+      await store.remove(entry.id, entry);
+      cleared += 1;
     }
-    for (const entry of dead) await store.remove(entry.id);
-    cleared += dead.length;
-    recorded += queued;
-    if (dead.length < MAX_OUTBOX_QUERY_LIMIT) break;
+    if (dead.length < MAX_OUTBOX_QUERY_LIMIT) return { cleared, retained };
+    before = dead[dead.length - 1];
   }
-  return { cleared, recorded };
 }

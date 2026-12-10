@@ -1,108 +1,126 @@
 import { randomUUID } from "node:crypto";
-import { createOutbox, type OutboxEntry } from "@masarx/mobile-core";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createOutbox, MAX_OUTBOX_QUERY_LIMIT, type OutboxEntry, type RpcExecutor } from "@masarx/mobile-core";
+import { drainMobileV2Outbox } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import { createMemoryOutboxStore } from "../../../apps/fieldops/src/mobile-memory-store";
 import {
-  clearDeadOutboxEntries, deadOutboxRecordArgs, deadOutboxRecordId, DEAD_OUTBOX_RECORD_RPC,
+  clearDeadOutboxEntries, createFieldOpsOutboxEntryExecutor, DEAD_OUTBOX_RECORD_RPC,
+  EXECUTE_FIELDOPS_OUTBOX_RPC, isReportableOutboxEntry,
 } from "../../../apps/fieldops/src/mobile-outbox-dead-clear";
 
-// Synthetic ids, generated per run.
-const [shipment, stop, run, task] = Array.from({ length: 4 }, () => randomUUID());
+const [device, stop, run, task, reportId] = Array.from({ length: 5 }, () => randomUUID());
 const queuedAt = "2026-12-08T09:00:00.000Z";
 const failedAt = "2026-12-08T09:05:00.000Z";
+const accepted = { status: "accepted", report_id: reportId };
 
-function entry(id: string, rpc: string, args: Record<string, unknown>, patch: Partial<OutboxEntry> = {}): OutboxEntry {
-  return { id, rpc, transport: "rpc", args, status: "dead", created_at: queuedAt, updated_at: failedAt,
-    attempt_count: 3, next_attempt_at: null, last_error: "[REDACTED: message withheld] (permission)", ...patch };
+function entry(id: string, rpc: string, args: Record<string, unknown>, status: OutboxEntry["status"] = "dead"): OutboxEntry {
+  return { id, rpc, transport: "rpc", args, status, created_at: queuedAt, updated_at: failedAt,
+    attempt_count: 1, next_attempt_at: null, last_error: "Field action rejected." };
 }
 
+const proof = entry("proof-1", "submit_fieldops_proof_v1", {
+  p_stop_id: stop, p_idempotency_key: randomUUID(), p_outcome: "failed", p_evidence: { note: "Synthetic proof note" },
+});
 const scan = entry("scan-1", "record_scan_event_v1", {
-  p_scan: { idempotency_key: "scan-1", barcode: "PGT-BARCODE", shipment_id: shipment, route_stop_id: stop,
-    route_run_id: run, metadata: { recipient_note: "synthetic private note" } },
+  p_scan: { route_stop_id: stop, device_id: device, barcode: "SYNTHETIC-BOX" },
 });
-const completion = entry("task-1", "ui_execute_command_v1", {
+const taskCommand = entry("task-1", "ui_execute_command_v1", {
   p_action_key: "tasks.complete", p_resource_key: "tasks", p_selection_id: task, p_selection_ids: [task],
-  p_params: { payload: { signature_name: "Synthetic Recipient" } },
-}, { last_error: "Network request failed" });
-const telemetry = entry("boot-1", "ui_log_events_v1", { p_events: [{ event_type: "mobile_boot" }], p_app: "mobile" });
-const queued = entry("queued-1", "record_scan_event_v1", { p_scan: { shipment_id: shipment } }, { status: "queued" });
+});
+const departure = entry("run-1", "ui_confirm_route_run_departure_v1", { p_input: { route_run_id: run } });
+const telemetry = entry("boot-1", "ui_log_events_v1", { p_events: [{ event_type: "mobile_boot" }] });
 
-test("record arguments carry only kind, codes, times and work references", () => {
-  expect(deadOutboxRecordArgs(scan)).toEqual({ p_entry: {
-    entry_id: "scan-1", kind: "record_scan_event_v1", failure_reason: "permission",
-    queued_at: queuedAt, failed_at: failedAt, shipment_id: shipment, route_stop_id: stop, route_run_id: run,
-  } });
-  expect(deadOutboxRecordArgs(completion)).toEqual({ p_entry: {
-    entry_id: "task-1", kind: "ui_execute_command_v1", action_key: "tasks.complete", failure_reason: "network",
-    queued_at: queuedAt, failed_at: failedAt, task_id: task,
-  } });
-  expect(deadOutboxRecordArgs({ ...scan, last_error: "Validation failed" })?.p_entry.failure_reason).toBe("unknown");
-  const serialized = JSON.stringify([deadOutboxRecordArgs(scan), deadOutboxRecordArgs(completion)]);
-  for (const value of ["PGT-BARCODE", "synthetic private note", "Synthetic Recipient", "idempotency_key"])
-    expect(serialized).not.toContain(value);
+test("recognizes queued proof p_stop_id and the existing task, scan and run shapes", () => {
+  expect([proof, scan, taskCommand, departure].every(isReportableOutboxEntry)).toBe(true);
+  expect(isReportableOutboxEntry({ ...proof, args: { p_stop_id: "invalid" } })).toBe(false);
+  expect(isReportableOutboxEntry(telemetry)).toBe(false);
 });
 
-test("entries without assigned work and dead records are cleared without a new record", () => {
-  expect(deadOutboxRecordArgs(telemetry)).toBeNull();
-  expect(deadOutboxRecordArgs(entry("r", DEAD_OUTBOX_RECORD_RPC, { p_entry: { shipment_id: shipment } }))).toBeNull();
-  expect(deadOutboxRecordArgs(entry("bad", "Not An RPC", { shipment_id: shipment }))).toBeNull();
+test("a terminal rejection in a completed sync batch leaves the original for a targeted clear", async () => {
+  const store = createMemoryOutboxStore([{ ...proof, status: "queued" }]);
+  const execute = jest.fn<ReturnType<RpcExecutor>, Parameters<RpcExecutor>>()
+    .mockResolvedValueOnce({ state: "rejected", error: { code: "42501" } })
+    .mockResolvedValueOnce({ status: "rejected" })
+    .mockResolvedValueOnce(accepted);
+  const executeEntry = createFieldOpsOutboxEntryExecutor({} as never, async () => device);
+  await expect(createOutbox(store).sync(execute, { executeEntry, shouldRetry: () => false }))
+    .resolves.toMatchObject({ attempted: 1, dead: 1, succeededIds: [] });
+  expect(execute).toHaveBeenCalledWith(EXECUTE_FIELDOPS_OUTBOX_RPC, {
+    p_device_id: device, p_entry_id: proof.id, p_queued_at: queuedAt, p_rpc: proof.rpc, p_args: proof.args,
+  }, "rpc");
+
+  await store.enqueue({ id: scan.id, rpc: scan.rpc, args: scan.args });
+  await expect(clearDeadOutboxEntries(store, device, execute)).resolves.toEqual({ cleared: 0, retained: 1 });
+  expect(await store.get(proof.id)).toMatchObject({ status: "dead" });
+  await expect(clearDeadOutboxEntries(store, device, execute)).resolves.toEqual({ cleared: 1, retained: 0 });
+  expect(execute.mock.calls.slice(1)).toEqual(Array.from({ length: 2 }, () => [
+    DEAD_OUTBOX_RECORD_RPC, { p_entry: { entry_id: proof.id, device_id: device } }, "rpc",
+  ]));
+  expect(store.snapshot().map(item => [item.id, item.status])).toEqual([[scan.id, "queued"]]);
 });
 
-test("records are queued and sent before the local delete", async () => {
-  const store = createMemoryOutboxStore([scan, completion, telemetry, queued]);
-  let atSend: string[] = [];
-  const send = jest.fn(async () => { atSend = store.snapshot().map(item => item.id); });
+test("the V2 production drainer prepares the original proof before tracking the rejection", async () => {
+  const store = createMemoryOutboxStore([{ ...proof, status: "queued" }]);
+  const rpc = jest.fn(async () => ({
+    data: { state: "rejected", error: { code: "42501" } },
+    error: null,
+  }));
+  const supabase = { schema: () => ({ rpc }) } as unknown as SupabaseClient;
+  const attestRpc = jest.fn(async (_name: string, args: Record<string, unknown>) => args);
 
-  await expect(clearDeadOutboxEntries(store, send)).resolves.toEqual({ cleared: 3, recorded: 2 });
-
-  expect(send).toHaveBeenCalledTimes(1);
-  expect(atSend).toEqual(expect.arrayContaining(["scan-1", "task-1", "boot-1",
-    deadOutboxRecordId("scan-1"), deadOutboxRecordId("task-1")]));
-  const left = store.snapshot();
-  expect(left.filter(item => item.status === "dead")).toEqual([]);
-  expect(left.map(item => item.id).sort()).toEqual(
-    [deadOutboxRecordId("scan-1"), deadOutboxRecordId("task-1"), "queued-1"].sort());
-  expect(left.find(item => item.id === deadOutboxRecordId("scan-1"))).toMatchObject({
-    rpc: DEAD_OUTBOX_RECORD_RPC, transport: "rpc", status: "queued", args: deadOutboxRecordArgs(scan),
+  const result = await drainMobileV2Outbox({ outbox: createOutbox(store), supabase, deviceId: device, attestRpc });
+  expect(result).toMatchObject({ attempted: 1, dead: 1, succeeded: 0 });
+  expect(attestRpc).toHaveBeenCalledWith(proof.rpc, proof.args);
+  expect(rpc).toHaveBeenCalledWith(EXECUTE_FIELDOPS_OUTBOX_RPC, {
+    p_device_id: device, p_entry_id: proof.id, p_queued_at: queuedAt, p_rpc: proof.rpc, p_args: proof.args,
   });
+  expect(await store.get(proof.id)).toMatchObject({ status: "dead" });
 });
 
-test("an offline send still clears locally and the record goes out on the next sync", async () => {
-  const store = createMemoryOutboxStore([scan, telemetry]);
-  const send = jest.fn().mockRejectedValue(new TypeError("Network request failed"));
+test("offline and server-rejected reports retain their original rows alongside entries with no reference", async () => {
+  const store = createMemoryOutboxStore([proof, scan, telemetry]);
+  const execute = jest.fn(async () => { throw new TypeError("Failed to fetch RPC."); });
+  await expect(clearDeadOutboxEntries(store, null, execute)).resolves.toEqual({ cleared: 0, retained: 3 });
+  expect(execute).not.toHaveBeenCalled();
+  await expect(clearDeadOutboxEntries(store, device, execute)).resolves.toEqual({ cleared: 0, retained: 3 });
+  expect(execute).toHaveBeenCalledTimes(2);
+  expect(store.snapshot()).toHaveLength(3);
+});
 
-  await expect(clearDeadOutboxEntries(store, send)).resolves.toEqual({ cleared: 2, recorded: 1 });
-  expect(store.snapshot().map(item => [item.id, item.status])).toEqual([[deadOutboxRecordId("scan-1"), "queued"]]);
+test("only a receipt with an accepted state and a report id removes the corresponding row", async () => {
+  const store = createMemoryOutboxStore([scan, proof, telemetry, entry("audit", DEAD_OUTBOX_RECORD_RPC, {})]);
+  const execute: RpcExecutor = async (_rpc, args) =>
+    JSON.stringify(args).includes(proof.id) ? { status: "accepted" } : accepted;
+  await expect(clearDeadOutboxEntries(store, device, execute)).resolves.toEqual({ cleared: 1, retained: 3 });
+  expect(store.snapshot().map(item => item.id)).toEqual([proof.id, telemetry.id, "audit"]);
+});
 
-  const executor = jest.fn(async () => ({ recorded: true }));
-  const result = await createOutbox(store).sync(executor);
-  expect(result).toMatchObject({ attempted: 1, succeeded: 1 });
-  expect(executor).toHaveBeenCalledWith(DEAD_OUTBOX_RECORD_RPC, deadOutboxRecordArgs(scan), "rpc");
+test("a local deletion failure retains the entry for replay of the same report", async () => {
+  const store = createMemoryOutboxStore([proof]);
+  const remove = jest.fn().mockRejectedValueOnce(new Error("disk unavailable")).mockImplementation(store.remove);
+  const execute = jest.fn(async () => accepted);
+  await expect(clearDeadOutboxEntries({ ...store, remove }, device, execute)).rejects.toThrow("disk unavailable");
+  expect(store.snapshot()).toEqual([proof]);
+  await expect(clearDeadOutboxEntries({ ...store, remove }, device, execute)).resolves.toEqual({ cleared: 1, retained: 0 });
+  expect(execute.mock.calls[0]).toEqual(execute.mock.calls[1]);
   expect(store.snapshot()).toEqual([]);
 });
 
-test("clearing again reuses the queued record for the same entry id", async () => {
-  const store = createMemoryOutboxStore([scan]);
-  const send = jest.fn().mockRejectedValue(new Error("offline"));
-  await clearDeadOutboxEntries(store, send);
-  await store.enqueue({ id: "scan-1", rpc: scan.rpc, args: scan.args });
-  await store.update("scan-1", { status: "dead", last_error: scan.last_error });
-  await clearDeadOutboxEntries(store, send);
-  expect(store.snapshot().map(item => item.id)).toEqual([deadOutboxRecordId("scan-1")]);
+test("retained rows do not prevent clearing reportable entries on later pages", async () => {
+  const noReferences = Array.from({ length: MAX_OUTBOX_QUERY_LIMIT }, (_, index) => ({ ...telemetry, id: `telemetry-${index}` }));
+  const store = createMemoryOutboxStore([...noReferences, { ...proof, created_at: "2026-12-07T09:00:00.000Z" }]);
+  await expect(clearDeadOutboxEntries(store, device, jest.fn(async () => accepted)))
+    .resolves.toEqual({ cleared: 1, retained: MAX_OUTBOX_QUERY_LIMIT });
+  expect(store.snapshot().map(item => item.id)).not.toContain(proof.id);
 });
 
-test("nothing is deleted when the record cannot be stored on the device", async () => {
-  const store = createMemoryOutboxStore([scan]);
-  const failing = { ...store, enqueue: jest.fn().mockRejectedValue(new Error("disk full")) };
-  const send = jest.fn();
-  await expect(clearDeadOutboxEntries(failing, send)).rejects.toThrow("disk full");
-  expect(send).not.toHaveBeenCalled();
-  expect(store.snapshot().map(item => [item.id, item.status])).toEqual([["scan-1", "dead"]]);
-});
-
-test("no send is attempted when no cleared entry needs a record", async () => {
-  const store = createMemoryOutboxStore([telemetry]);
-  const send = jest.fn();
-  await expect(clearDeadOutboxEntries(store, send)).resolves.toEqual({ cleared: 1, recorded: 0 });
-  expect(send).not.toHaveBeenCalled();
-  expect(store.snapshot()).toEqual([]);
+test("an accepted discard cannot delete a newer local row with the same key", async () => {
+  const store = createMemoryOutboxStore([proof]);
+  const execute = jest.fn(async () => {
+    await store.remove(proof.id);
+    await store.enqueue({ id: proof.id, rpc: proof.rpc, args: proof.args });
+    return accepted;
+  });
+  await clearDeadOutboxEntries(store, device, execute);
+  expect(await store.get(proof.id)).toMatchObject({ status: "queued" });
 });

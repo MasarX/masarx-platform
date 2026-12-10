@@ -652,7 +652,9 @@ For supervisor approvals, use a synthetic tenant account with the active supervi
 
 ##### Cleared dead outbox entries
 
-Use a synthetic driver with an assigned route and a stop action that the server rejects, so that the action shows as dead in the outbox. Clear dead entries while offline and check that they leave the device while one queued record per cleared entry stays in the outbox. Go online and sync. As a synthetic operator of the same tenant with shipment and audit log read access, open the shipment timeline and confirm one dropped-action event per cleared entry with its failure reason. Confirm that an operator of another tenant cannot open that shipment. The [pgTAP role matrix](../../supabase/tests/pgtap/0zz_fieldops_dead_outbox_entry_record_2201.sql) covers the server contract and the [unit test](../../tests/unit/fieldops/mobile-outbox-dead-clear.test.ts) covers the client clear path.
+Use a synthetic driver with an assigned route and a registered device. Trigger a server refusal for a stop action and find the dead entry in the outbox. Try **Clear dead** offline and confirm that the entry stays visible. Reconnect under the same session and clear again. Confirm that the accepted entry disappears, a dead entry without a server rejection stays visible, and unrelated queued actions are untouched.
+
+As a same-tenant operator with shipment and audit log read access, open the shipment timeline. Confirm one discard request with the action, reason, device queue time and server rejection time. Repeat in Arabic. For a rejected departure or other run-only action, use a shipment on that run. Check that an operator from another tenant cannot open the timeline. [pgTAP role matrix](../../supabase/tests/pgtap/0zz_fieldops_dead_outbox_entry_record_2201.sql) · [Outbox unit tests](../../tests/unit/fieldops/mobile-outbox-dead-clear.test.ts)
 
 #### Writing new tests
 
