@@ -302,11 +302,11 @@ def commit(ref):
     ).strip()
 
 
-def read_plan(source, reserve_source, event, workflow):
-    command = ["node", str(PLANNER), source, reserve_source, event]
-    if workflow:
-        command.append(workflow)
-    result = subprocess.run(command, check=True, capture_output=True, timeout=20)
+def read_plan(source, reserve_source, event, workflow, operation):
+    command = ["node", str(PLANNER), source, reserve_source, event, workflow or "", "--context"]
+    # The planner reads inputs from stdin. Reservations retain only the resulting width.
+    result = subprocess.run(command, input=json.dumps(operation), text=True,
+                            check=True, capture_output=True, timeout=20)
     return json.loads(result.stdout)
 
 
@@ -317,10 +317,34 @@ def hook_requests(repository, updates):
             continue
         if remote_ref.startswith("refs/tags/"):
             sha = commit(local_sha)
-            yield sha, {"repository": repository, "event": "push", "sha": sha}
+            yield sha, {"repository": repository, "event": "push", "sha": sha, "ref": remote_ref}
         if remote_ref.startswith("refs/heads/") and remote_sha.strip("0"):
             branch = remote_ref.removeprefix("refs/heads/")
             yield local_sha, {"repository": repository, "event": "pull_request", "branch": branch, "sha": local_sha}
+
+
+def planner_context(args, target):
+    context = {"defaultBranch": args.default_branch}
+    if target["event"] in ("push", "workflow_dispatch"):
+        ref = target.get("ref") or args.ref
+        if not ref and not args.run_id and target.get("branch"):
+            ref = f"refs/heads/{target['branch']}"
+        if ref:
+            context["ref"] = ref
+        sha = target.get("sha") or (args.source_sha if target["event"] == "workflow_dispatch" else None)
+        if sha:
+            context["sha"] = sha
+    if target["event"] == "workflow_dispatch":
+        context["inputs"] = dict(args.input)
+        context["useInputDefaults"] = not args.run_id
+    return context
+
+
+def dispatch_input(value):
+    name, separator, content = value.partition("=")
+    if not separator or not re.fullmatch(r"[A-Za-z_][\w-]*", name, re.ASCII):
+        raise argparse.ArgumentTypeError("expected a dispatch input in NAME=VALUE form")
+    return name, content
 
 
 def admit(args):
@@ -353,8 +377,9 @@ def admit(args):
 
     requests = []
     for source, target in targets:
-        plan = read_plan(source, args.reserve_sha, target["event"], args.workflow)
-        requests.append({**target, "planned": plan["planned"], "downstream": plan["downstream"]})
+        plan = read_plan(source, args.reserve_sha, target["event"], args.workflow, planner_context(args, target))
+        request = {key: value for key, value in target.items() if key != "ref"}
+        requests.append({**request, "planned": plan["planned"], "downstream": plan["downstream"]})
     if requests:
         wait_for_capacity(directory, requests, plan, repositories, cap_repository, args.default_branch)
 
@@ -367,8 +392,11 @@ def main():
     parser.add_argument("--source-sha", help="commit that defines the target workflow")
     parser.add_argument("--event", help="GitHub workflow event, including the original event for reruns")
     parser.add_argument("--branch", help="expected head branch")
+    parser.add_argument("--ref", help="fully qualified branch or tag ref for a push or dispatch")
     parser.add_argument("--head-sha", help="expected head commit when known")
     parser.add_argument("--workflow", help="one workflow filename for dispatch or rerun")
+    parser.add_argument("--input", type=dispatch_input, action="append", default=[],
+                        help="workflow_dispatch input as NAME=VALUE (repeatable)")
     parser.add_argument("--run-id", type=int, help="rerun target")
     parser.add_argument("--after-attempt", type=int, help="rerun target's existing attempt")
     parser.add_argument("--hook", action="store_true", help="read git pre-push ref updates from stdin")
@@ -377,6 +405,10 @@ def main():
     # Child commands are invoked by the configured App reader with an installation token.
     if not args.repository or not args.reserve_sha:
         parser.error("--repository and --reserve-sha are required")
+    if args.ref and not re.fullmatch(r"refs/(heads|tags)/.+", args.ref):
+        parser.error("--ref must be under refs/heads/ or refs/tags/")
+    if args.input and args.event != "workflow_dispatch":
+        parser.error("--input applies only to workflow_dispatch")
     try:
         admit(args)
     except (KeyError, OSError, ValueError, ReadUnavailable, subprocess.SubprocessError):

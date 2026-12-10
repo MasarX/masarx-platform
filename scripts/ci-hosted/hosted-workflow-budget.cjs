@@ -1,6 +1,7 @@
 'use strict';
 
 const { execFileSync } = require('node:child_process');
+const { readFileSync } = require('node:fs');
 
 function matrixAxisValues(axis, event) {
   if (typeof axis !== 'string') return axis;
@@ -20,41 +21,210 @@ function matrixAxisWidth(matrix, id, event) {
   return axes.reduce((product, values) => product * values.length, 1);
 }
 
-const conditionText = condition => String(condition ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
-const conjunctionTail = String.raw`(?: && (?:[^|()]|\([^()]*\))+)?$`;
-const leadingEvent = new RegExp(String.raw`^github\.event_name (==|!=) '([a-z_]+)'` + conjunctionTail);
-const leadingBooleanInput = new RegExp(String.raw`^github\.event_name [!=]= '[a-z_]+' && (!?)inputs\.([a-z_]+)` + conjunctionTail);
-const booleanInput = condition => leadingBooleanInput.exec(conditionText(condition));
+function conditionText(condition) {
+  const text = String(condition ?? '').trim();
+  return text.startsWith('${{') && text.endsWith('}}') ? text.slice(3, -2).trim() : text;
+}
 
-function maxDispatchCases(jobs, event, callInputs, measure) {
+const unknown = Symbol('unknown workflow value');
+const precedence = new Map([['||', 1], ['&&', 2], ['==', 3], ['!=', 3]]);
+const inputName = node => node?.reference?.match(/^inputs\.([\w-]+)$/)?.[1];
+
+function parseCondition(condition) {
+  const source = conditionText(condition);
+  const token = /\s*('(?:[^']|'')*'|[a-z_][\w-]*(?:\.[a-z_][\w-]*)*|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|==|!=|&&|\|\||[!(),])/iy;
+  let next = token.exec(source)?.[1];
+  const toggles = new Set();
+
+  function take() {
+    if (!next) throw new SyntaxError('Expected a workflow expression token');
+    const value = next;
+    next = token.lastIndex === source.length ? undefined : token.exec(source)?.[1];
+    if (!next && token.lastIndex !== source.length) throw new SyntaxError('Unsupported workflow expression token');
+    return value;
+  }
+
+  function expect(value) {
+    if (take() !== value) throw new SyntaxError('Unexpected workflow expression token');
+  }
+
+  function atom() {
+    const value = take();
+    if (value === '!') {
+      const operand = atom();
+      const name = inputName(operand);
+      if (name) toggles.add(name);
+      return { operator: '!', operand };
+    }
+    if (value === '(') {
+      const group = expression();
+      expect(')');
+      return group;
+    }
+    if (value.startsWith("'")) return { value: value.slice(1, -1).replace(/''/g, "'") };
+    if (/^-?\d/.test(value)) return { value: Number.isFinite(Number(value)) ? Number(value) : unknown };
+    if (!/^[a-z_]/i.test(value)) throw new SyntaxError('Expected a workflow expression operand');
+    const name = value.toLowerCase();
+    if (name === 'true' || name === 'false') return { value: name === 'true' };
+    if (next !== '(') return { reference: name };
+    take();
+    const args = [];
+    if (next !== ')') {
+      args.push(expression());
+      while (next === ',') {
+        take();
+        args.push(expression());
+      }
+    }
+    expect(')');
+    return { function: name, args };
+  }
+
+  function expression(minimum = 1) {
+    let left = atom();
+    while ((precedence.get(next) ?? 0) >= minimum) {
+      const operator = take();
+      left = { operator, left, right: expression(precedence.get(operator) + 1) };
+    }
+    return left;
+  }
+
+  try {
+    const node = expression();
+    if (!next) return { node, toggles };
+  } catch (error) {
+    if (!(error instanceof SyntaxError || error instanceof RangeError)) throw error;
+  }
+  return {};
+}
+
+function expressionValue(node, context) {
+  if (Object.hasOwn(node, 'value')) return node.value;
+  if (node.function === 'fromjson' && node.args.length === 1) {
+    const argument = expressionValue(node.args[0], context);
+    if (typeof argument === 'string') {
+      try {
+        const values = JSON.parse(argument);
+        if (Array.isArray(values) && values.every(value => typeof value === 'string')) return values;
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+      }
+    }
+  }
+  const name = inputName(node);
+  if (name) {
+    if (Object.hasOwn(context.inputs ?? {}, name)) return context.inputs[name];
+    const absent = context.callInputs
+      ? !Object.hasOwn(context.callInputs, name)
+      : context.event !== 'workflow_dispatch';
+    return absent ? '' : unknown;
+  }
+  return Object.hasOwn(context.github, node.reference) ? context.github[node.reference] : unknown;
+}
+
+function conditionResult(node, context, toggles = {}) {
+  if (!node) return unknown;
+  const matches = operand => conditionResult(operand, context, toggles);
+  if (node.operator === '&&' || node.operator === '||') {
+    const decisive = node.operator === '||';
+    const left = matches(node.left);
+    if (left === decisive) return decisive;
+    const right = matches(node.right);
+    if (right === decisive) return decisive;
+    return left === unknown || right === unknown ? unknown : !decisive;
+  }
+  if (node.operator === '!') {
+    const operand = matches(node.operand);
+    return operand === unknown ? unknown : !operand;
+  }
+  if (node.operator === '==' || node.operator === '!=') {
+    const left = expressionValue(node.left, context);
+    const right = expressionValue(node.right, context);
+    // Leave mixed-type coercions and comparisons of computed values at full width.
+    if (left === unknown || typeof left !== typeof right || typeof left === 'object') return unknown;
+    if (typeof left === 'string' && left !== right && /[^\x00-\x7f]/.test(left + right)) return unknown;
+    const equal = typeof left === 'string' ? left.toLowerCase() === right.toLowerCase() : left === right;
+    return node.operator === '==' ? equal : !equal;
+  }
+  if (node.function === 'contains' && node.args.length === 2) {
+    const [values, item] = node.args.map(argument => expressionValue(argument, context));
+    if (Array.isArray(values) && typeof item === 'string') {
+      return values.some(value => value.toLowerCase() === item.toLowerCase());
+    }
+  }
+  const value = expressionValue(node, context);
+  if (Array.isArray(value)) return unknown;
+  const name = inputName(node);
+  return value === unknown
+    ? (name && Object.hasOwn(toggles, name) ? toggles[name] : unknown)
+    : Boolean(value);
+}
+
+function maxDispatchCases(conditions, { event, callInputs, inputs }, measure) {
   if (event !== 'workflow_dispatch' || callInputs) return measure({});
   // Positive-only guards can all run together. A negative guard needs both possible values counted.
-  const toggles = new Set(Object.values(jobs).map(job => booleanInput(job.if)).filter(guard => guard?.[1])
-    .map(guard => guard[2]));
+  const toggles = [...new Set(Object.values(conditions).flatMap(condition => [...(condition.toggles ?? [])]))]
+    .filter(name => !Object.hasOwn(inputs ?? {}, name));
+  // Bound enumeration. With no assumed values the budget can only increase.
+  if (toggles.length > 8) return measure({});
   let cases = [{}];
-  for (const name of toggles) cases = cases.flatMap(inputs => [
-    { ...inputs, [name]: false }, { ...inputs, [name]: true },
-  ]);
+  for (const name of toggles) {
+    cases = cases.flatMap(values => [
+      { ...values, [name]: false }, { ...values, [name]: true },
+    ]);
+  }
   return Math.max(...cases.map(measure));
 }
 
-function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs) {
+function jobContext(event, { ref, sha, inputs, upstream } = {}) {
+  const github = { 'github.event_name': event };
+  if (ref) {
+    github['github.ref'] = ref;
+    github['github.ref_type'] = ref.startsWith('refs/tags/') ? 'tag' : 'branch';
+  }
+  if (sha) github['github.sha'] = sha;
+  if (upstream) {
+    github['github.event.workflow_run.event'] = upstream.event;
+    if (upstream.branch) github['github.event.workflow_run.head_branch'] = upstream.branch;
+  }
+  return { event, inputs, github };
+}
+
+function dispatchValues(definitions, operation) {
+  if (!operation) return undefined;
+  const submitted = Object.fromEntries(
+    Object.entries(operation.inputs ?? {}).map(([name, value]) => [name.toLowerCase(), value]),
+  );
+  const values = Object.create(null);
+  for (const [name, definition] of Object.entries(definitions ?? {})) {
+    const key = name.toLowerCase();
+    if (!Object.hasOwn(submitted, key)) {
+      if (operation.useInputDefaults !== false && Object.hasOwn(definition, 'default')) {
+        values[key] = definition.default;
+      }
+      continue;
+    }
+    const value = submitted[key];
+    if (definition.type === 'boolean') {
+      if (value === 'true' || value === 'false') values[key] = value === 'true';
+    } else if (definition.type === 'number') {
+      if (value.trim() && Number.isFinite(Number(value))) values[key] = Number(value);
+    } else {
+      values[key] = value;
+    }
+  }
+  return values;
+}
+
+function jobConditions(jobs) {
+  return Object.fromEntries(Object.entries(jobs).map(([id, job]) => [id, parseCondition(job.if)]));
+}
+
+function jobWeights(jobs, conditions, context, readWorkflow, count, toggles) {
+  const { event } = context;
   const weights = {};
   for (const [id, job] of Object.entries(jobs)) {
-    const condition = conditionText(job.if);
-    // Count branch-dependent jobs conservatively. Only a top-level event guard can exclude a job.
-    const eventGuard = leadingEvent.exec(condition);
-    if (eventGuard && (eventGuard[1] === '==' ? eventGuard[2] !== event : eventGuard[2] === event)) continue;
-    const guard = booleanInput(condition);
-    if (guard) {
-      const [, negated, name] = guard;
-      const absent = callInputs ? !Object.hasOwn(callInputs, name) : event !== 'workflow_dispatch';
-      const value = absent ? false : dispatchInputs[name];
-      if (value === Boolean(negated)) continue;
-    }
-    // A reusable call inherits the event but can only read its declared inputs.
-    const inputGuard = /^github\.event_name == '[a-z_]+' && inputs\.([a-z_]+)(?: == '[a-z_-]+')?$/.exec(condition);
-    if (inputGuard && callInputs && !Object.hasOwn(callInputs, inputGuard[1])) continue;
+    if (conditionResult(conditions[id].node, context, toggles) === false) continue;
 
     const matrix = job.strategy?.matrix;
     // Exclusions can only lower the width. Inclusions can add jobs beyond the static axes.
@@ -67,20 +237,24 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs
       throw new Error(`Cannot count hosted CI jobs for ${id}: expected a local reusable workflow`);
     }
     const called = job.uses ? readWorkflow(job.uses) : null;
+    // Reusable workflows inherit the GitHub context and have their own input scope.
     weights[id] = legs * (called
-      ? count(called.jobs, event, readWorkflow, called.on.workflow_call?.inputs ?? {})
+      ? count(called.jobs, readWorkflow, {
+        ...context, inputs: undefined, callInputs: called.on.workflow_call?.inputs ?? {},
+      })
       : 1);
   }
   return weights;
 }
 
-function countHostedJobs(jobs, event, readWorkflow, callInputs = null) {
-  return maxDispatchCases(jobs, event, callInputs, inputs => Object.values(
-    jobWeights(jobs, event, readWorkflow, countHostedJobs, callInputs, inputs),
+function totalWidth(jobs, readWorkflow, context) {
+  const conditions = jobConditions(jobs);
+  return maxDispatchCases(conditions, context, toggles => Object.values(
+    jobWeights(jobs, conditions, context, readWorkflow, totalWidth, toggles),
   ).reduce((total, weight) => total + weight, 0));
 }
 
-function peakHostedJobs(jobs, event, readWorkflow, callInputs = null, excluded = []) {
+function peakWidth(jobs, readWorkflow, context, excluded = []) {
   const ancestors = new Map();
   function dependsOn(id) {
     if (!ancestors.has(id)) {
@@ -98,10 +272,19 @@ function peakHostedJobs(jobs, event, readWorkflow, callInputs = null, excluded =
     return Math.max(peak(rest, weights), weights[first] + peak(independent, weights));
   }
 
-  return maxDispatchCases(jobs, event, callInputs, inputs => {
-    const weights = jobWeights(jobs, event, readWorkflow, peakHostedJobs, callInputs, inputs);
+  const conditions = jobConditions(jobs);
+  return maxDispatchCases(conditions, context, toggles => {
+    const weights = jobWeights(jobs, conditions, context, readWorkflow, peakWidth, toggles);
     return peak(Object.keys(weights).filter(id => !excluded.includes(id)), weights);
   });
+}
+
+function countHostedJobs(jobs, event, readWorkflow, callInputs = null) {
+  return totalWidth(jobs, readWorkflow, { ...jobContext(event), callInputs });
+}
+
+function peakHostedJobs(jobs, event, readWorkflow, callInputs = null, excluded = []) {
+  return peakWidth(jobs, readWorkflow, { ...jobContext(event), callInputs }, excluded);
 }
 
 function loadWithPython(options) {
@@ -213,15 +396,8 @@ function matchesAdmissionEvent(workflow, event) {
   return event !== 'merge_group' || !types || types.includes('checks_requested');
 }
 
-function workflowRunFollows(workflow, sourceNames, event) {
-  return workflow.on.workflow_run?.workflows?.some(name => sourceNames.has(name))
-    && Object.values(workflow.jobs).some(job => {
-      const condition = conditionText(job.if);
-      const single = /^github\.event\.workflow_run\.event == '([a-z_]+)' &&/.exec(condition);
-      if (single) return single[1] === event;
-      const list = /^contains\(fromJSON\('([^']+)'\), github\.event\.workflow_run\.event\) &&/.exec(condition);
-      return !list || JSON.parse(list[1]).includes(event);
-    });
+function workflowRunFollows(workflow, sourceNames) {
+  return workflow.on.workflow_run?.workflows?.some(name => sourceNames.has(name));
 }
 
 const workflowPath = name => `./.github/workflows/${name}.yml`;
@@ -235,24 +411,30 @@ const mainPushWorkflows = {
 const deployFailureWorkflow = workflowPath('dev-deploy-bug');
 const devImagePublisher = workflowPath('dev-container-images');
 
-function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
-  function width(source, path, sourceEvent, excluded) {
-    return peakHostedJobs(workflowAt(source, path).jobs, sourceEvent,
-      called => workflowAt(source, called), null, excluded);
+function hostedAdmissionPlan(workflows, reserveWorkflows, event, file, operation) {
+  const defaultBranch = operation?.defaultBranch ?? 'main';
+  const defaultRef = `refs/heads/${defaultBranch}`;
+
+  function width(source, path, sourceEvent, target, excluded) {
+    return peakWidth(workflowAt(source, path).jobs, called => workflowAt(source, called),
+      jobContext(sourceEvent, target), excluded);
   }
 
   const reserve = Object.fromEntries(Object.entries(mainPushWorkflows)
     .filter(([path]) => matchesAdmissionEvent(workflowAt(reserveWorkflows, path), 'push'))
-    .map(([path, excluded]) => [path, width(reserveWorkflows, path, 'push', excluded)]));
+    .map(([path, excluded]) => [path, width(reserveWorkflows, path, 'push', { ref: defaultRef }, excluded)]));
   // PR admission can read a main revision that predates the publisher.
   if (Object.hasOwn(reserveWorkflows, devImagePublisher)) {
-    reserve[devImagePublisher] = width(reserveWorkflows, devImagePublisher, 'push');
+    reserve[devImagePublisher] = width(reserveWorkflows, devImagePublisher, 'push', { ref: defaultRef });
   }
   const legacyDeploy = workflowPath('deploy');
   if (Object.hasOwn(reserve, legacyDeploy)
       && workflowRunFollows(workflowAt(reserveWorkflows, deployFailureWorkflow),
-        new Set([workflowAt(reserveWorkflows, legacyDeploy).name]), 'push')) {
-    reserve[deployFailureWorkflow] = width(reserveWorkflows, deployFailureWorkflow, 'workflow_run');
+        new Set([workflowAt(reserveWorkflows, legacyDeploy).name]))) {
+    const failureWidth = width(reserveWorkflows, deployFailureWorkflow, 'workflow_run', {
+      ref: defaultRef, upstream: { event: 'push', branch: defaultBranch },
+    });
+    if (failureWidth) reserve[deployFailureWorkflow] = failureWidth;
   }
   const mergeGroupWorkflows = Object.fromEntries(Object.entries(reserveWorkflows)
     .filter(([, workflow]) => matchesAdmissionEvent(workflow, 'merge_group'))
@@ -272,17 +454,26 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
     .filter(([, workflow]) => matchesAdmissionEvent(workflow, event));
   if (!selected.length) throw new Error('No workflow matches the requested event');
 
+  const target = operation ?? {};
+  const branch = target.ref?.startsWith('refs/heads/') ? target.ref.slice('refs/heads/'.length) : undefined;
   const downstreamNames = new Set(selected.map(([, workflow]) => workflow.name));
   const downstream = Object.entries(workflows)
-    .filter(([, workflow]) => workflowRunFollows(workflow, downstreamNames, event));
-  const planned = selected.reduce((total, [path]) => total + width(workflows, path, event), 0)
-    + downstream.reduce((total, [path]) => total + width(workflows, path, 'workflow_run'), 0);
+    .filter(([, workflow]) => workflowRunFollows(workflow, downstreamNames))
+    .map(([path]) => [path, width(workflows, path, 'workflow_run', {
+      upstream: { event, branch },
+    })])
+    .filter(([, jobs]) => jobs > 0);
+  const planned = selected.reduce((total, [path, workflow]) => {
+    const inputs = event === 'workflow_dispatch' ? dispatchValues(workflow.on.workflow_dispatch?.inputs, operation) : undefined;
+    return total + width(workflows, path, event, { ...target, inputs });
+  }, 0)
+    + downstream.reduce((total, [, jobs]) => total + jobs, 0);
   return { planned, reserve, mergeGroup, downstream: downstream.map(([path]) => path) };
 }
 
 if (require.main === module) {
   const args = process.argv.slice(2);
-  const [sha, reserveSha, event, file] = args;
+  const [sha, reserveSha, event, file, contextFlag] = args;
   if (args.length && (![sha, reserveSha].every(value => /^[a-f0-9]{40}$/.test(value ?? '')) ||
       !event || (file && !/^[\w.-]+\.ya?ml$/.test(file)))) {
     throw new Error('Expected candidate SHA, default-branch SHA, event and optional workflow filename');
@@ -291,7 +482,8 @@ if (require.main === module) {
   const reserveRoot = process.env.HOSTED_RUNNER_RESERVE_SOURCE_DIR || process.cwd();
   const reserve = !sha || (sha === reserveSha && reserveRoot === process.cwd())
     ? workflows : loadHostedWorkflows(reserveRoot, reserveSha);
-  console.log(JSON.stringify(hostedAdmissionPlan(workflows, reserve, event ?? 'pull_request', file)));
+  const operation = contextFlag === '--context' ? JSON.parse(readFileSync(0, 'utf8')) : undefined;
+  console.log(JSON.stringify(hostedAdmissionPlan(workflows, reserve, event ?? 'pull_request', file, operation)));
 }
 
 module.exports = {

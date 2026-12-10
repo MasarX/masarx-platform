@@ -8,6 +8,7 @@ import multiprocessing
 from pathlib import Path
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -45,6 +46,20 @@ class AdmissionTest(unittest.TestCase):
     def projected(self, runs, planned, outstanding=0, builds=1):
         snapshot = {"merge_builds": builds, "runs": runs}
         return gate.projected_load(snapshot, RESERVE, MERGE_GROUP, REPO, "main", outstanding, planned)
+
+    def test_dispatch_launch_passes_ref_and_submitted_inputs_to_the_planner(self):
+        target = {**PR, "event": "workflow_dispatch"}
+        args = SimpleNamespace(default_branch="main", ref=None, run_id=None, source_sha=PR["sha"],
+                               input=[gate.dispatch_input("suites=pgtap"), gate.dispatch_input("label=a=b")])
+        operation = gate.planner_context(args, target)
+        with patch.object(gate.subprocess, "run", return_value=SimpleNamespace(stdout='{"planned": 3}')) as run:
+            self.assertEqual(gate.read_plan(PR["sha"], PR["sha"], target["event"], "public-ci.yml", operation),
+                             {"planned": 3})
+        self.assertEqual(run.call_args.args[0][-2:], ["public-ci.yml", "--context"])
+        self.assertEqual(json.loads(run.call_args.kwargs["input"]), {
+            "defaultBranch": "main", "ref": "refs/heads/topic", "sha": PR["sha"],
+            "inputs": {"suites": "pgtap", "label": "a=b"}, "useInputDefaults": True,
+        })
 
     def test_light_pull_request_fits_idle_pool(self):
         for builds in (1, 2):

@@ -107,6 +107,65 @@ test('propagates an installed Ruby loader failure', () => {
   expect(execFileSync).toHaveBeenCalledTimes(1);
 });
 
+test('nightly admission reserves only the extended job on a pinned topic dispatch', () => {
+  const workflows = loadHostedWorkflows(root);
+  const file = 'nightly.yml';
+  const nightly = workflowAt(workflows, `./.github/workflows/${file}`);
+  nightly.jobs['extended-tests'].if = "github.ref == 'refs/heads/main' || "
+    + "(github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.expected_sha == github.sha)";
+  const sha = 'a'.repeat(40);
+  const inputs = { expected_sha: sha };
+  const dispatch = (branch, overrides) => hostedAdmissionPlan(workflows, workflows, 'workflow_dispatch', file, {
+    ref: `refs/heads/${branch}`, sha, inputs, ...overrides,
+  });
+
+  expect(dispatch('topic')).toMatchObject({ planned: 1, downstream: [] });
+  expect(dispatch('main').planned).toBe(21);
+  expect(dispatch('topic', { inputs: {} }).planned).toBe(1);
+  expect(dispatch('topic', { inputs: { expected_sha: 'b'.repeat(40) } }).planned).toBe(0);
+});
+
+test('dispatch admission uses the submitted suite and the declared default', () => {
+  const reserve = loadHostedWorkflows(root);
+  const file = 'synthetic.yml';
+  const workflows = {
+    [`./.github/workflows/${file}`]: {
+      name: 'Synthetic suite',
+      on: { workflow_dispatch: { inputs: { suites: { type: 'choice', default: 'all' } } } },
+      jobs: {
+        migrations: {},
+        database: { needs: 'migrations', strategy: { matrix: { shard: [1, 2, 3] } } },
+        unit: { needs: 'migrations', if: "inputs.suites != 'pgtap'" },
+        browser: { needs: 'migrations', if: "inputs.suites == 'all'" },
+      },
+    },
+  };
+  const planned = options => hostedAdmissionPlan(workflows, reserve, 'workflow_dispatch', file, options).planned;
+  expect(planned({ inputs: { suites: 'pgtap' } })).toBe(3);
+  expect(planned({})).toBe(5);
+  expect(planned({ useInputDefaults: false })).toBe(5);
+});
+
+test('admission keeps the full matrix when it cannot determine the condition', () => {
+  const reserve = loadHostedWorkflows(root);
+  const file = 'synthetic.yml';
+  const workflows = {
+    [`./.github/workflows/${file}`]: {
+      name: 'Unknown condition',
+      on: 'workflow_dispatch',
+      jobs: {
+        fan: {
+          if: "${{ github.ref == 'refs/heads/main' || startsWith(vars.targets, github.ref) }}",
+          strategy: { matrix: { shard: [1, 2, 3] } },
+        },
+        unsupported: { if: "github.ref == 'refs/heads/main' && vars.targets[0] == 'topic'" },
+      },
+    },
+  };
+  const plan = hostedAdmissionPlan(workflows, reserve, 'workflow_dispatch', file, { ref: 'refs/heads/topic' });
+  expect(plan.planned).toBe(4);
+});
+
 testWithRuby('matches Ruby workflow definitions, peak widths and admission plans from disk and Git', () => {
   const sha = git(root, 'rev-parse', 'HEAD');
   const rubySources = [loadHostedWorkflows(root), loadHostedWorkflows(root, sha)];
