@@ -30,7 +30,7 @@ describe('MappingModule in Arabic', () => {
 
   it('keeps the English copy and reads Arabic from the catalog', () => {
     expect(englishT('integrationsMapping.mappingModule.newMapping')).toBe('New mapping');
-    expect(englishT('integrationsMapping.mappingModule.skippedLiveUsedMappingOne')).toBe('Skipped {length} live-used mapping; review each impact before disabling.');
+    expect(englishT('integrationsMapping.mappingModule.skippedLiveUsedMapping.one')).toBe('Skipped 1 live-used mapping; review each impact before disabling.');
     expect(lookup(ar, 'integrationsMapping.mappingModule.newMapping')).toBe('تحويل جديد');
   });
 });

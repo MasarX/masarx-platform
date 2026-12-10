@@ -66,8 +66,15 @@ const messages: CatalogShape<typeof English> = {
       groupSourceTitle: 'مدعومة بالإسقاط المعتمد لتعريفات وملخصات المؤشرات اليومية',
       freshness: 'محدّث {fresh}/{total}',
       freshnessWithStale: 'محدّث {fresh}/{total} · {stale}',
-      freshnessTitle:
-        'دليل ملخصات المؤشرات: {fresh} محدّثة (أقل من 24 ساعة)، {withRollup} بملخصات، {active} تعريفات نشطة',
+      freshnessTitle: 'دليل ملخصات المؤشرات: {fresh} محدّثة (أقل من 24 ساعة)، {withRollup} بملخصات، {active}',
+      activeDefinitionCount: {
+        zero: '{count} تعريفات نشطة',
+        one: 'تعريف نشط واحد',
+        two: 'تعريفان نشطان',
+        few: '{count} تعريفات نشطة',
+        many: '{count} تعريفًا نشطًا',
+        other: '{count} تعريف نشط',
+      },
       staleCount: {
         zero: 'لا توجد مؤشرات قديمة',
         one: 'مؤشر قديم واحد',
