@@ -1323,6 +1323,7 @@ jobs:
             .github/actions/ci-timing
             config/ci/pgtap-accepted-failures.json
             config/ci/hosted-integration-exceptions.json
+            config/ci/test-runner-timeouts.json
             supabase/tests/pgtap
             tests/integration
           sparse-checkout-cone-mode: false
