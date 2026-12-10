@@ -2400,7 +2400,7 @@ export function useFieldopsSortationRpc(
 ): UseQueryResult<MobileV2SortationEnvelope, Error> {
   const ctx = useMobileV2Rpc();
   return useQuery<MobileV2SortationEnvelope, Error>({
-    queryKey: ["mobile-v2", "sortation"],
+    queryKey: ["mobile-v2", "sortation", ctx.activeRole],
     ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) =>
       mapFieldopsSortationEnvelope(await callRpc({
         supabase,
@@ -2442,7 +2442,7 @@ export function useFieldopsLookupRpc(
 ): UseQueryResult<MobileV2LookupEnvelope, Error> {
   const ctx = useMobileV2Rpc();
   return useQuery<MobileV2LookupEnvelope, Error>({
-    queryKey: ["mobile-v2", "lookup", options.query],
+    queryKey: ["mobile-v2", "lookup", ctx.activeRole, options.query],
     ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) =>
       mapFieldopsLookupEnvelope(await callRpc({
         supabase,
