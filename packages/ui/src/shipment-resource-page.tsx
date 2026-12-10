@@ -647,6 +647,10 @@ export async function ShipmentResourcePage({
         testIdPrefix={testIdPrefix}
         headerActions={headerActions}
         visibleColumnKeys={visibleColumnKeys}
+        // With the Shipment search card above, the list keeps one search field and a
+        // header More actions menu so the first row stays above the fold (#2260).
+        showTableSearch={hideSearchCard}
+        actionsInMenu={!hideSearchCard}
         renderDetailFooter={({ detail, detailError }) => {
           if (!detail || detailError || !detailId || !detailOpen) return null;
           const handoffHref = appKey === "portal" && me?.user?.id && detail.id === detailId && operatorHandoff

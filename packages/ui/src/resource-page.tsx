@@ -23,6 +23,7 @@ import {
   type ContextNoticeDiagnosticsEntry,
 } from "./context-notice-diagnostics";
 import { EmptyState } from "./empty-state";
+import { Dropdown, DropdownContent, DropdownItem, DropdownLabel, DropdownSeparator, DropdownTrigger } from "./dropdown";
 import { PageHeader } from "./page-header";
 import {
   matchesResourceCategory,
@@ -96,6 +97,8 @@ type ResourceViewEntry = UiTableView & {
 };
 
 const t = createUiTranslator("ui.resourcePage");
+// The command registry is a settings category, so editing it is a settings change (#2260).
+const MANAGE_COMMANDS_CAPABILITY = "settings.write";
 const errorT = createUiTranslator("ui.feedback.error");
 
 type ResourcePageProps = {
@@ -111,6 +114,10 @@ type ResourcePageProps = {
   headerActionsCapability?: string | null;
   visibleColumnKeys?: readonly string[];
   renderDetailFooter?: (context: ResourceDetailContext) => ReactNode;
+  /** Shows the table's client row filter (default true); off where the page has its own server-wide search. */
+  showTableSearch?: boolean;
+  /** Moves the action counts and Manage commands into a header More actions menu for settings managers. */
+  actionsInMenu?: boolean;
 };
 
 const RESERVED_KEYS = new Set([
@@ -329,6 +336,8 @@ export async function ResourcePage({
   headerActionsCapability = null,
   visibleColumnKeys,
   renderDetailFooter,
+  showTableSearch = true,
+  actionsInMenu = false,
 }: ResourcePageProps) {
   const ui = createUiServerClient();
   const uiDefaults = getUiDefaults();
@@ -1106,6 +1115,79 @@ export async function ResourcePage({
   const actionsTestIdBase = testIdPrefix
     ? `${testIdPrefix}-actions`
     : undefined;
+  // Read at render time so the menu follows the request's locale.
+  const tActions = createUiTranslator("ui.resourcePage.actions");
+  const tMenu = createUiTranslator("ui.resourceActions");
+  const actionCounts = actionStats.total > 0 ? (
+    <>
+      <span
+        className="text-ui-ink"
+        data-testid={actionsTestIdBase ? `${actionsTestIdBase}-configured` : undefined}
+      >
+        {tActions("configured", { count: actionStats.total })}
+      </span>
+      <span
+        className="text-ui-ink"
+        data-testid={actionsTestIdBase ? `${actionsTestIdBase}-available` : undefined}
+      >
+        {tActions("available", { count: actionStats.allowed })}
+      </span>
+      {actionStats.blocked > 0 ? (
+        <span
+          className="text-ui-ink"
+          data-testid={actionsTestIdBase ? `${actionsTestIdBase}-blocked` : undefined}
+        >
+          {tActions("blocked", { count: actionStats.blocked })}
+        </span>
+      ) : null}
+    </>
+  ) : (
+    <span
+      className="text-ui-ink"
+      data-testid={actionsTestIdBase ? `${actionsTestIdBase}-empty` : undefined}
+    >
+      {tActions("empty")}
+    </span>
+  );
+  const actionsMenu =
+    actionsInMenu && hasCapability(capabilitySet, MANAGE_COMMANDS_CAPABILITY) ? (
+      <Dropdown>
+        <DropdownTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid={actionsTestIdBase ? `${actionsTestIdBase}-menu` : undefined}
+          >
+            {tMenu("actionsMenu")}
+          </Button>
+        </DropdownTrigger>
+        <DropdownContent align="end">
+          <DropdownLabel>{tActions("label")}</DropdownLabel>
+          <div className="flex flex-col gap-1 px-3 py-1 text-xs">{actionCounts}</div>
+          {commandCatalogHref ? (
+            <>
+              <DropdownSeparator />
+              <DropdownItem asChild>
+                <a
+                  href={commandCatalogHref}
+                  data-testid={actionsTestIdBase ? `${actionsTestIdBase}-manage` : undefined}
+                >
+                  {tActions("manage")}
+                </a>
+              </DropdownItem>
+            </>
+          ) : null}
+        </DropdownContent>
+      </Dropdown>
+    ) : null;
+  const pageHeaderActions =
+    actionsMenu && !deniedMessage && !errorMessage ? (
+      <>
+        {effectiveHeaderActions}
+        {actionsMenu}
+      </>
+    ) : effectiveHeaderActions;
   const errorTestId = testIdPrefix
     ? buildTestId(testIdPrefix, "error")
     : undefined;
@@ -1396,7 +1478,7 @@ export async function ResourcePage({
     <div className="space-y-4">
       <PageHeader
         title={title}
-        actions={effectiveHeaderActions}
+        actions={pageHeaderActions}
       />
       {deniedMessage ? (
         <ContextNotice
@@ -1440,69 +1522,71 @@ export async function ResourcePage({
             >
               {summaryLabel}
             </span>
-            <div className="flex flex-wrap items-center gap-2">
-              {actionStats.total > 0 ? (
-                <>
+            {actionsInMenu ? null : (
+              <div className="flex flex-wrap items-center gap-2">
+                {actionStats.total > 0 ? (
+                  <>
+                    <div
+                      className="inline-flex items-center gap-2 rounded-md px-2 py-1"
+                      data-testid={
+                        actionsTestIdBase
+                          ? `${actionsTestIdBase}-configured`
+                          : undefined
+                      }
+                    >
+                      <span className="text-xs font-medium text-ui-muted">
+                        {t("actions.label")}
+                      </span>
+                      <span className="text-ui-ink">
+                        {t("actions.configured", { count: actionStats.total })}
+                      </span>
+                    </div>
+                    <div
+                      className="inline-flex items-center rounded-md px-2 py-1 text-ui-ink"
+                      data-testid={
+                        actionsTestIdBase
+                          ? `${actionsTestIdBase}-available`
+                          : undefined
+                      }
+                    >
+                      {t("actions.available", { count: actionStats.allowed })}
+                    </div>
+                    {actionStats.blocked > 0 ? (
+                      <div
+                        className="inline-flex items-center rounded-md px-2 py-1 text-ui-ink"
+                        data-testid={
+                          actionsTestIdBase
+                            ? `${actionsTestIdBase}-blocked`
+                            : undefined
+                        }
+                      >
+                        {t("actions.blocked", { count: actionStats.blocked })}
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
                   <div
                     className="inline-flex items-center gap-2 rounded-md px-2 py-1"
                     data-testid={
-                      actionsTestIdBase
-                        ? `${actionsTestIdBase}-configured`
-                        : undefined
+                      actionsTestIdBase ? `${actionsTestIdBase}-empty` : undefined
                     }
                   >
                     <span className="text-xs font-medium text-ui-muted">
                       {t("actions.label")}
                     </span>
-                    <span className="text-ui-ink">
-                      {t("actions.configured", { count: actionStats.total })}
-                    </span>
+                    <span className="text-ui-ink">{t("actions.empty")}</span>
                   </div>
-                  <div
-                    className="inline-flex items-center rounded-md px-2 py-1 text-ui-ink"
-                    data-testid={
-                      actionsTestIdBase
-                        ? `${actionsTestIdBase}-available`
-                        : undefined
-                    }
+                )}
+                {commandCatalogHref ? (
+                  <a
+                    className="text-xs font-medium text-ui-muted underline underline-offset-4 transition hover:text-ui-ink"
+                    href={commandCatalogHref}
                   >
-                    {t("actions.available", { count: actionStats.allowed })}
-                  </div>
-                  {actionStats.blocked > 0 ? (
-                    <div
-                      className="inline-flex items-center rounded-md px-2 py-1 text-ui-ink"
-                      data-testid={
-                        actionsTestIdBase
-                          ? `${actionsTestIdBase}-blocked`
-                          : undefined
-                      }
-                    >
-                      {t("actions.blocked", { count: actionStats.blocked })}
-                    </div>
-                  ) : null}
-                </>
-              ) : (
-                <div
-                  className="inline-flex items-center gap-2 rounded-md px-2 py-1"
-                  data-testid={
-                    actionsTestIdBase ? `${actionsTestIdBase}-empty` : undefined
-                  }
-                >
-                  <span className="text-xs font-medium text-ui-muted">
-                    {t("actions.label")}
-                  </span>
-                  <span className="text-ui-ink">{t("actions.empty")}</span>
-                </div>
-              )}
-              {commandCatalogHref ? (
-                <a
-                  className="text-xs font-medium text-ui-muted underline underline-offset-4 transition hover:text-ui-ink"
-                  href={commandCatalogHref}
-                >
-                  {t("actions.manage")}
-                </a>
-              ) : null}
-            </div>
+                    {t("actions.manage")}
+                  </a>
+                ) : null}
+              </div>
+            )}
           </div>
           {metricsError && analyticsEnabled ? (
             <EmptyState
@@ -1571,6 +1655,7 @@ export async function ResourcePage({
                 testIdPrefix={testIdPrefix}
                 appBasePath={appBasePath}
                 toolbarAction={importAction}
+                showSearch={showTableSearch}
                 serverFetch={{
                   resourceKey,
                   baseHref: safeBaseHref,

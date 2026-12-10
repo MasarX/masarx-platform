@@ -138,6 +138,8 @@ type ResourceTableProps = {
   clientPagination?: ClientPaginationConfig | null;
   onCreateRow?: () => void;
   toolbarAction?: React.ReactNode;
+  /** Shows the toolbar's client row filter (default true). */
+  showSearch?: boolean;
   /**
    * When provided, called instead of router.replace() for server-mode table
    * interactions (sort, filter, page size, pagination mode). This allows the
@@ -177,6 +179,7 @@ export function ResourceTable({
   clientPagination,
   onCreateRow,
   toolbarAction,
+  showSearch = true,
   onServerNavigate,
   timeZone,
 }: ResourceTableProps) {
@@ -1615,6 +1618,7 @@ export function ResourceTable({
             variant="embedded"
             testIdPrefix={tableTestIdPrefix}
             actionSlot={toolbarAction}
+            showSearch={showSearch}
           />
         }
       />
