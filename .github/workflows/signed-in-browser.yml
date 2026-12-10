@@ -303,7 +303,7 @@ jobs:
         if: ${{ !cancelled() && steps.browser_timings.outputs.present == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
-          name: signed-in-browser-timings-${{ github.run_id }}-${{ github.run_attempt }}
+          name: signed-in-browser-timings-${{ matrix.shard.name }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/signed-in-browser-timings/*.json
           if-no-files-found: error
           retention-days: 3

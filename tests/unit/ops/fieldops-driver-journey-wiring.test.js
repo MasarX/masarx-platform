@@ -133,6 +133,7 @@ test('signed-in browser timing evidence projects all raw reports before upload',
   const timingStep = steps.find(step => step.id === 'browser_timings');
   expect(timingStep.run).toContain('scripts/ci/nightly-result.cjs browser-timings');
   const upload = steps.find(step => step.with?.name?.startsWith('signed-in-browser-timings-'));
+  expect(upload.with.name).toContain('${{ matrix.shard.name }}');
   expect(upload.with.path).toBe('${{ runner.temp }}/signed-in-browser-timings/*.json');
 });
 
