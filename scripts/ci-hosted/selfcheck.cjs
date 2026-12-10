@@ -24,6 +24,7 @@ const { generate } = require('./generate-migration-exceptions.cjs');
 const { rewrite, policyDecision } = require('./docker-images.cjs');
 const { sanitize, outputTail, failureDetails, environmentSecrets } = require('./diagnostics.cjs');
 const { gradleFailureTail } = require('../../tests/e2e/fieldops-e2e-detox/gradle-failure.cjs');
+const { redacted: fieldopsRedacted } = require('../../tests/e2e/fieldops-e2e-detox/hosted-evidence.cjs');
 const { detect } = require('./tasks.cjs');
 assert.equal(
   installCommandPatternSource,
@@ -57,6 +58,129 @@ assert.equal(sanitize(jsonDiagnostic), jsonDiagnostic);
 assert.equal(jsonDiagnostic.endsWith('})'), true);
 const cookieDiagnostic = sanitize('Cookie: sid=synthetic-cookie; session=synthetic-session');
 assert.equal(cookieDiagnostic.includes('synthetic-cookie') || cookieDiagnostic.includes('synthetic-session'), false);
+// Email forms (#2215): an underscore in the local part, a percent-encoded @ and internationalized or punycode domains
+// are redacted whole.
+const mailbox = ['synthetic', 'driver'].join('.');
+for (const email of [`synthetic_driver@example.invalid`, `${mailbox}%40example.invalid`, `${mailbox}%40example.invalid`.toUpperCase(), `${mailbox}@bücher.example`,
+  `${mailbox}@пример.испытание`, `${mailbox}@example.xn--80akhbyknj4f`, `${mailbox}@xn--bcher-kva.example`]) {
+  assert.equal(sanitize(`GET /functions/v1/synthetic?email=${email}&page=2 for ${email}.`, []),
+    'GET /functions/v1/synthetic?email=[REDACTED_EMAIL]&page=2 for [REDACTED_EMAIL].', email);
+}
+// FieldOps hosted evidence (#2209) relies on the shared email redaction and leaves no address behind.
+const fieldopsEvidence = fieldopsRedacted(`Sign-in failed for ${mailbox}@example.invalid (Synthetic Driver A)`);
+assert.equal(fieldopsEvidence, 'Sign-in failed for [REDACTED_EMAIL] ([REDACTED_NAME])');
+assert.equal(fieldopsEvidence.includes('@'), false);
+const emailDomain = ['example', 'invalid'].join('.');
+const emailCases = [
+  ['leading punctuation', `+${mailbox}@${emailDomain}`],
+  ['encoded punctuation mailbox', `+%40${emailDomain}`],
+  ['Unicode digit', `${mailbox}@${emailDomain}٢`],
+  ['Unicode letter and digit', `${mailbox}@${emailDomain}é2`],
+  ['long Unicode label', `${mailbox}@${emailDomain}${'é'.repeat(64)}`],
+  ['contextual character', `${mailbox}@${['l·l', 'invalid'].join('.')}`],
+  ...['\u3002', '\uff0e', '\uff61'].map(dot => ['IDNA separator', `${mailbox}@${['bücher', 'invalid'].join(dot)}`]),
+];
+for (const [kind, email] of emailCases) {
+  assert.equal(sanitize(`Contact ${email}.`, []), 'Contact [REDACTED_EMAIL].', kind);
+}
+const fieldopsEmailCases = [
+  ['punctuation mailbox', `+@${emailDomain}`],
+  ['many short labels', `${mailbox}@${'a.'.repeat(9)}invalid`],
+  ['long mailbox', `${'m'.repeat(65)}@${emailDomain}`],
+  ['long domain label', `${mailbox}@${'m'.repeat(64)}.invalid`],
+  ['long top-level label', `${mailbox}@invalid.${'m'.repeat(64)}`],
+  ['underscore boundary', `${mailbox}@${emailDomain}`, '_event'],
+];
+for (const [kind, email, suffix = ''] of fieldopsEmailCases) {
+  assert.equal(fieldopsRedacted(`Contact ${email}${suffix}`), `Contact [REDACTED_EMAIL]${suffix}`, kind);
+}
+
+const evidenceScript = require.resolve('../../tests/e2e/fieldops-e2e-detox/hosted-evidence.cjs');
+const evidenceRoot = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'hosted-evidence-selfcheck-'));
+try {
+  const raw = path.join(evidenceRoot, 'raw');
+  fs.mkdirSync(path.join(raw, 'artifacts'), { recursive: true });
+  fs.writeFileSync(path.join(raw, 'detox.log'), 'Synthetic smoke output');
+  fs.writeFileSync(path.join(raw, 'artifacts', 'testDone.png'), 'Synthetic smoke artifact');
+  fs.writeFileSync(path.join(raw, 'case-1.xml'), '<hierarchy/>');
+  fs.writeFileSync(path.join(raw, 'results.json'), JSON.stringify({ testResults: [{
+    assertionResults: [{ fullName: 'Synthetic smoke case', status: 'failed' }],
+  }] }));
+  const preload = path.join(evidenceRoot, 'mock-dependencies.cjs');
+  fs.writeFileSync(preload, `
+    const Module = require('node:module');
+    const load = Module._load;
+    Module._load = function (name, ...args) {
+      if (name === process.env.MISSING_DEPENDENCY) {
+        console.error('Missing synthetic dependency');
+        throw Object.assign(new Error('Missing synthetic dependency'), { code: 'MODULE_NOT_FOUND' });
+      }
+      if (['sharp', '@xmldom/xmldom'].includes(name)) return {};
+      return load.call(this, name, ...args);
+    };
+  `);
+  for (const [index, dependency] of ['sharp', '@xmldom/xmldom'].entries()) {
+    const destination = path.join(evidenceRoot, `publication-${index}`);
+    const run = require('node:child_process').spawnSync(process.execPath, [
+      '--require', preload, evidenceScript, 'smoke', raw, destination, '1',
+    ], { encoding: 'utf8', env: { MISSING_DEPENDENCY: dependency } });
+    assert.equal(run.status, 1, dependency);
+    assert.match(run.stderr, /Missing synthetic dependency\s+Detox evidence preparation failed\./);
+    assert.equal(fs.existsSync(destination), false, dependency);
+  }
+} finally {
+  fs.rmSync(evidenceRoot, { recursive: true, force: true });
+}
+
+// Linear time (#2214): an 80k-character worst case for a rule costs about 10x its 8k line when the rule is linear and
+// about 100x when it rescans the line from every start. The bound is 30x over the best of three runs, so a loaded
+// runner cannot fail a linear rule. The secret at the end of each line must still be redacted.
+const tail = ['synthetic', 'tail', 'value'].join('-');
+const sqlCases = [
+  ['dollar-quoted text', `set_config('application_name', $text$crypt('${tail}')$text$, false)`],
+  ['double-quoted identifier', `set_config("crypt('${tail}')", 'setting', false)`],
+  ['nested calls in quoted text', `set_config('application_name', set_config('application_name', $text$crypt('${tail}')$text$, false), false)`],
+  ['truncated quoted statement', `set_config('application_name', 'text with crypt('${tail}'`],
+  ['third setting argument', `set_config('application_name', 'setting', crypt('${tail}'))`],
+  ['overlapping tag delimiters', `crypt($tag$tag$${tail}$tag$)`],
+  ['repeated tag delimiters', `crypt($tag$${tail}$tag$, $TAG$${tail}$tag$)`],
+];
+for (const [kind, sql] of sqlCases) {
+  const safe = sanitize(sql, []);
+  assert.ok(safe.includes('[REDACTED]'), kind);
+  assert.equal(safe.includes(tail), false, kind);
+}
+const fill = (unit, length) => unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
+const tags = (prefix, length) => Array.from({ length: Math.ceil(length / 6) }, (_, index) => `${prefix}$t${index.toString(36)}$ `)
+  .join('').slice(0, length);
+const longLines = [
+  ['credential name', length => `${fill('a.', length)} token=${tail}`],
+  ['credential names', length => `${fill('key.', length)} token=${tail}`],
+  ['URL userinfo', length => `http://${fill(':a', length)} https://user:${tail}@example.invalid/`],
+  ['JWT', length => `${fill('eyJ-', length)} ${jwt}`, jwt],
+  ['query parameter', length => `${fill('?a', length)} https://example.invalid/?signature=${tail}`],
+  ['opaque value', length => `${fill('a-', length)} ${sensitive[2]}`, sensitive[2]],
+  ['role statements', length => `${fill('CREATE ROLE a ', length)}\nCREATE ROLE b PASSWORD '${tail}';`],
+  ['role option quotes', length => `CREATE ROLE a ${fill("'", length)}\nALTER ROLE b PASSWORD '${tail}';`],
+  ['role password tags', length => `CREATE ROLE a ${tags('PASSWORD ', length)}\nALTER ROLE b PASSWORD '${tail}';`],
+  ['nested calls', length => `SELECT ${fill('crypt(', length)}\nSELECT crypt('${tail}');`],
+  ['nested settings', length => `SELECT ${fill('set_config(', length)}\nSELECT set_config('request.jwt.claims', '${tail}', true);`],
+  ['call dollar tags', length => `SELECT crypt(${tags('', length)}\nSELECT crypt('${tail}');`],
+  ['repeated dollar tags', length => `SELECT crypt(${fill('$tag$value$tag$, ', length)} '${tail}');`],
+  ['mailbox and domain runs', length => `a@${fill('a.1', length)} ${fill('a%40', length)} token=${tail}`],
+];
+const fastest = line => Math.min(...[0, 1, 2].map(() => {
+  const started = process.hrtime.bigint();
+  sanitize(line, []);
+  return Number(process.hrtime.bigint() - started) / 1e6;
+}));
+for (const [rule, line, secret = tail] of longLines) {
+  const long = line(80000);
+  assert.equal(sanitize(long, []).includes(secret), false, rule);
+  const short = fastest(line(8000));
+  const elapsed = fastest(long);
+  assert.ok(elapsed < 30 * Math.max(short, 3), `${rule}: ${elapsed.toFixed(1)} ms at 80k characters, ${short.toFixed(1)} ms at 8k`);
+}
 
 assert.equal(outputTail('safe\n'.repeat(200)).split('\n').length <= 80, true);
 assert.equal(outputTail('x'.repeat(20000)).length, 16384);

@@ -1,35 +1,182 @@
 'use strict';
 const { constants: { signals } } = require('node:os');
 const credentialName = /(?:key|token|password|passwd|secret|credential|authorization|cookie|session(?:_?id)?|sid|jwt|(?:db|database)_?url|connection_?string|dsn)/i;
-const sqlLiteral = String.raw`(?:\bE'(?:\\[\s\S]|''|[^'\\])*'|'(?:''|[^'])*'|(?<tag>\$(?:[a-z_]\w*)?\$)[\s\S]*?\k<tag>)`;
-const rolePassword = new RegExp(String.raw`(\b(?:CREATE|ALTER)\s+(?:ROLE|USER)\s+(?:"(?:[^"]|"")*"|[\w$]+)\s+(?:[^;'\r\n]|'(?:''|[^'])*')*?\bPASSWORD\s+)${sqlLiteral}`, 'gi');
+// Each rule below runs in linear time on any input: a long log line must never stall the failure capture.
 const bindParameters = /(\bDETAIL:[ \t]+parameters:[ \t]*)(?=\$\d+[ \t]*=)(?:[^'\r\n]|'(?:''|[^'])*')+/gi;
+// Limit the start to one per mailbox run and allow IDNA separators and contextual characters.
+const domainCharacter = String.raw`\p{L}\p{M}\p{N}\u00b7\u0375\u05f3\u05f4\u200c\u200d\u30fb-`;
+const domainDot = String.raw`.\u3002\uff0e\uff61`;
+const emailAddress = new RegExp(
+  String.raw`(?<![\w.%+-])[\w.%+-]+(?:@|%40)[${domainDot}${domainCharacter}]+[${domainDot}][\p{L}\p{M}]{2}[${domainCharacter}]*`,
+  'gu',
+);
+const sqlCall = String.raw`\b(?:vault\s*\.\s*(?:create_secret|update_secret)|crypt|pgp_sym_encrypt|(set_config))\s*\(`;
 
-function redactSqlArguments(text) {
-  const calls = /\b(?:vault\s*\.\s*(?:create_secret|update_secret)|crypt|pgp_sym_encrypt|(set_config))\s*\(/gi;
-  const tokens = new RegExp(String.raw`(${sqlLiteral})|"(?:[^"]|"")*"|\r?\n(?=\S)|[(),;]`, 'gi');
-  let clean = '';
-  let cursor = 0;
-  for (let call; (call = calls.exec(text));) {
-    const argsStart = calls.lastIndex;
-    tokens.lastIndex = argsStart;
-    let depth = 0;
-    let argument = 0;
-    let sensitiveSetting = false;
-    for (let token; (token = tokens.exec(text));) {
-      const value = token[0];
-      if (value === '(') depth++;
-      if (value === ')' && depth-- === 0) break;
-      if (value === ';' || value.endsWith('\n')) break;
-      if (call[1] && value === ',' && depth === 0 && ++argument === 2) break;
-      if (!token[1]) continue;
-      if (call[1] && argument === 0) sensitiveSetting ||= /claims|jwt|token|secret|password/i.test(value);
-      else if (!call[1] || sensitiveSetting) {
-        clean += text.slice(cursor, token.index) + "'[REDACTED]'";
-        cursor = tokens.lastIndex;
+// Exclusive ends of SQL literals and quoted names at every possible start. A zero means no match.
+// Reading backwards lets each quote reuse the end after a doubled quote or escape. A dollar tag uses
+// the closest matching tag, or the one after it when the two would share a delimiter character.
+function sqlLiteralEnds(text) {
+  const ends = new Int32Array(text.length);
+  const tag = /\$(?:[a-z_]\w*)?\$/iy;
+  const nextTags = new Map();
+  let single = -1;
+  let double = -1;
+  let escapedNext = 0;
+  let escapedAfterNext = 0;
+  for (let at = text.length - 1; at >= 0; at--) {
+    const char = text[at];
+    let escapedEnd = escapedNext;
+    if (char === "'") {
+      ends[at] = (text[single + 1] === "'" && ends[single + 1]) || single + 1;
+      single = at;
+      if (/[Ee]/.test(text[at - 1] || '') && !/\w/.test(text[at - 2] || '')) ends[at - 1] = escapedNext;
+      escapedEnd = (text[at + 1] === "'" && escapedAfterNext) || at + 1;
+    } else if (char === '"') {
+      ends[at] = (text[double + 1] === '"' && ends[double + 1]) || double + 1;
+      double = at;
+    } else if (char === '\\') {
+      escapedEnd = escapedAfterNext;
+    } else if (char === '$') {
+      tag.lastIndex = at;
+      const delimiter = tag.exec(text)?.[0].toLowerCase();
+      if (delimiter) {
+        const [next = -1, afterNext = -1] = nextTags.get(delimiter) || [];
+        const close = next >= at + delimiter.length ? next : afterNext;
+        if (close >= 0) ends[at] = close + delimiter.length;
+        nextTags.set(delimiter, [at, next]);
       }
     }
-    if (cursor > argsStart && tokens.lastIndex) calls.lastIndex = tokens.lastIndex;
+    escapedAfterNext = escapedNext;
+    escapedNext = escapedEnd;
+  }
+  return ends;
+}
+
+// CREATE/ALTER ROLE ... PASSWORD <literal>. Cache the next eligible value from each offset so even
+// overlapping statement candidates reuse the same scan of the options.
+function redactRolePasswords(text) {
+  const roles = /\b(?:CREATE|ALTER)\s+(?:ROLE|USER)\s+/gi;
+  let role = roles.exec(text);
+  if (!role) return text;
+  const ends = sqlLiteralEnds(text);
+  const password = /\bPASSWORD\s+/iy;
+  const name = /[\w$]+/y;
+  const whitespace = /\s+/y;
+  const optionsByNameEnd = new Map();
+  const values = new Int32Array(text.length + 1);
+  let quote = text.length;
+  for (let at = text.length - 1; at >= 0; at--) {
+    const char = text[at];
+    if (char === "'") {
+      values[at] = values[quote + 1] || 0;
+      quote = at;
+    } else if (char !== ';' && char !== '\r' && char !== '\n') {
+      values[at] = values[at + 1];
+      if (char === 'P' || char === 'p') {
+        password.lastIndex = at;
+        if (password.test(text) && text[password.lastIndex] !== '"' && ends[password.lastIndex]) {
+          values[at] = password.lastIndex;
+        }
+      }
+    }
+  }
+
+  let clean = '';
+  let cursor = 0;
+  for (; role; role = roles.exec(text)) {
+    const start = roles.lastIndex;
+    name.lastIndex = start;
+    const end = text[start] === '"' ? ends[start] : (name.test(text) ? name.lastIndex : 0);
+    if (!end) continue;
+    let options = optionsByNameEnd.get(end);
+    if (options === undefined) {
+      whitespace.lastIndex = end;
+      options = whitespace.test(text) ? whitespace.lastIndex : 0;
+      optionsByNameEnd.set(end, options);
+    }
+    const value = values[options];
+    if (!value) continue;
+    clean += text.slice(cursor, value) + "'[REDACTED]'";
+    cursor = ends[value];
+    roles.lastIndex = cursor;
+  }
+  return clean + text.slice(cursor);
+}
+
+// Cache the bounds of every argument and parenthesized group. A literal is one token from the
+// enclosing call's point of view. A separate search can still find a call starting inside that token.
+function sqlArgumentBounds(text, ends) {
+  const groups = new Int32Array(text.length + 1);
+  const args = new Int32Array(text.length + 1);
+  const settings = new Int32Array(text.length + 1);
+  const settingName = /claims|jwt|token|secret|password/iy;
+  groups[text.length] = args[text.length] = settings[text.length] = text.length;
+  let keyword = text.length;
+  for (let at = text.length - 1; at >= 0; at--) {
+    const char = text[at];
+    const afterToken = ends[at] || at + 1;
+    settingName.lastIndex = at;
+    if (settingName.test(text)) keyword = at;
+    settings[at] = ends[at] && char !== '"' && keyword < afterToken ? at : settings[afterToken];
+    if (char === ')' || char === ';' || (char === '\n' && /\S/.test(text[at + 1] || ''))) {
+      groups[at] = args[at] = at;
+    } else if (char === '(') {
+      const close = groups[afterToken];
+      const afterGroup = text[close] === ')' ? close + 1 : close;
+      groups[at] = groups[afterGroup];
+      args[at] = args[afterGroup];
+    } else {
+      groups[at] = groups[afterToken];
+      args[at] = char === ',' ? at : args[afterToken];
+    }
+  }
+  return { groups, args, settings };
+}
+
+function redactSqlArguments(text) {
+  const calls = new RegExp(sqlCall, 'gi');
+  let call = calls.exec(text);
+  if (!call) return text;
+  const ends = sqlLiteralEnds(text);
+  const { groups, args, settings } = sqlArgumentBounds(text, ends);
+  const activeUntil = new Int32Array(text.length + 1);
+  for (; call; call = calls.exec(text)) {
+    const start = calls.lastIndex;
+    if (call[1]) {
+      const nameEnd = args[start];
+      if (text[nameEnd] === ',' && settings[start] < nameEnd) {
+        const value = nameEnd + 1;
+        activeUntil[value] = Math.max(activeUntil[value], args[value]);
+      }
+    } else {
+      activeUntil[start] = Math.max(activeUntil[start], groups[start]);
+    }
+  }
+
+  // Each call follows the same token boundaries once it reaches a shared offset. Merge those scans
+  // at that offset and write the union of their redaction ranges, including overlapping literals.
+  let clean = '';
+  let cursor = 0;
+  let redactionStart = -1;
+  let redactionEnd = -1;
+  for (let at = 0; at < text.length; at++) {
+    const stop = activeUntil[at];
+    if (at >= stop) continue;
+    const afterToken = ends[at] || at + 1;
+    activeUntil[afterToken] = Math.max(activeUntil[afterToken], stop);
+    if (!ends[at] || text[at] === '"') continue;
+    if (at >= redactionEnd) {
+      if (redactionStart >= 0) {
+        clean += text.slice(cursor, redactionStart) + "'[REDACTED]'";
+        cursor = redactionEnd;
+      }
+      redactionStart = at;
+    }
+    redactionEnd = Math.max(redactionEnd, afterToken);
+  }
+  if (redactionStart >= 0) {
+    clean += text.slice(cursor, redactionStart) + "'[REDACTED]'";
+    cursor = redactionEnd;
   }
   return clean + text.slice(cursor);
 }
@@ -39,20 +186,22 @@ function environmentSecrets(env = process.env) {
 }
 function sanitize(value, secrets = environmentSecrets()) {
   let text = String(value ?? '').replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
-  text = redactSqlArguments(text.replace(rolePassword, "$1'[REDACTED]'").replace(bindParameters, '$1[REDACTED]'));
+  text = redactSqlArguments(redactRolePasswords(text).replace(bindParameters, '$1[REDACTED]'));
   for (const secret of [...secrets].filter(Boolean).sort((a, b) => b.length - a.length)) text = text.split(secret).join('[REDACTED]');
+  // A JWT, credential name or opaque value could start at many places inside one run of name characters. Each rule
+  // starts only at the run's first place (a lookbehind), finds its start with a lookahead that cannot backtrack and
+  // keeps the skipped prefix in `$1`.
   return text
     .replace(/\b(?:postgres(?:ql)?|mysql|redis(?:s)?|mongodb(?:\+srv)?):\/\/[^\s<>"'`]+/gi, '[REDACTED_CONNECTION]')
-    .replace(/\bhttps?:\/\/[^\s/@]+:[^\s/@]+@[^\s<>"'`]+/gi, '[REDACTED_CONNECTION]')
+    .replace(/\bhttps?:\/\/[^\s/@][^\s/@:]*:[^\s/@]+@[^\s<>"'`]+/gi, '[REDACTED_CONNECTION]')
     .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9_+/=.-]+/gi, '[REDACTED_AUTH]')
-    .replace(/\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[REDACTED_JWT]')
+    .replace(/(?<![\w-])(?=([\w-]*?)\beyJ)\1eyJ[\w-]*\.[\w-]+\.[\w-]+/g, '$1[REDACTED_JWT]')
     .replace(/\b(?:sb_(?:secret|publishable)_|gh[pousr]_|github_pat_|sk[-_](?:live_|test_|proj-)?)[A-Za-z0-9_-]+/g, '[REDACTED_TOKEN]')
-    .replace(/\b([A-Za-z0-9_.-]*(?:key|token|password|passwd|secret|credential|authorization|cookie|session(?:_?id)?|sid|jwt|(?:db|database)_?url|connection_?string|dsn)[A-Za-z0-9_.-]*["']?\s*(?:=>|[:=|│])\s*)(?:\[REDACTED(?:_[A-Z]+)?\]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;|│\[\]{}()]+)/gi, '$1[REDACTED]')
-    .replace(/([?&](?:[^=\s&]*(?:key|token|password|secret|credential|signature|sig))=)[^\s&#"']+/gi, '$1[REDACTED]')
-    // Email addresses are personal data. Bounded parts keep long unbroken log text linear.
-    .replace(/\b[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,63}\b/g, '[REDACTED_EMAIL]')
+    .replace(/(?<![\w.-])(?=[\w.-]*?(?:key|token|password|passwd|secret|credential|authorization|cookie|session(?:_?id)?|sid|jwt|(?:db|database)_?url|connection_?string|dsn))([\w.-]+["']?\s*(?:=>|[:=|│])\s*)(?:\[REDACTED(?:_[A-Z]+)?\]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;|│\[\]{}()]+)/gi, '$1[REDACTED]')
+    .replace(/([?&](?:[^=\s&?]*(?:key|token|password|secret|credential|signature|sig))=)[^\s&#"']+/gi, '$1[REDACTED]')
+    .replace(emailAddress, '[REDACTED_EMAIL]')
     .replace(/\b[a-f0-9]{32,}\b/gi, '[REDACTED_OPAQUE]')
-    .replace(/\b(?=[A-Za-z0-9_+/=-]*[A-Z])(?=[A-Za-z0-9_+/=-]*[a-z])(?=[A-Za-z0-9_+/=-]*[0-9])[A-Za-z0-9_+/=-]{32,}/g, '[REDACTED_OPAQUE]');
+    .replace(/(?<![\w+/=-])(?=([+/=-]*))\1(?=[\w+/=-]*[A-Z])(?=[\w+/=-]*[a-z])(?=[\w+/=-]*[0-9])[\w+/=-]{32,}/g, '$1[REDACTED_OPAQUE]');
 }
 function outputTail(value, secrets, lines = 80, bytes = 16384) {
   const tail = Buffer.from(sanitize(value, secrets).split(/\r?\n/).slice(-lines).join('\n'));
