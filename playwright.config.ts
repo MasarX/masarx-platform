@@ -17,9 +17,11 @@ const requireBaseUrls =
 const shouldForceClean = /^(1|true|yes)$/i.test(
   String(process.env.E2E_FORCE_CLEAN ?? "").trim()
 );
+const nightlyLocal = process.env.NIGHTLY_LOCAL_E2E === "1";
 const localWorkersRaw = Number.parseInt(process.env.E2E_WORKERS ?? "", 10);
+const defaultWorkers = isCi || nightlyLocal ? 1 : 4;
 const localWorkers =
-  Number.isFinite(localWorkersRaw) && localWorkersRaw > 0 ? localWorkersRaw : isCi ? 1 : 4;
+  Number.isFinite(localWorkersRaw) && localWorkersRaw > 0 ? localWorkersRaw : defaultWorkers;
 const webServerTimeoutRaw = Number.parseInt(
   process.env.E2E_WEB_SERVER_TIMEOUT_MS ?? "",
   10
@@ -157,7 +159,6 @@ if (requireBaseUrls && selectedLocalSurfaces.length > 0) {
 }
 const shouldStartLocalServers =
   !requireBaseUrls;
-const nightlyLocal = process.env.NIGHTLY_LOCAL_E2E === "1";
 const localAllowedDevOrigins = mergeAllowedDevOrigins(
   process.env.NEXT_ALLOWED_DEV_ORIGINS,
   [consoleBase, portalBase],

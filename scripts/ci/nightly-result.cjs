@@ -63,7 +63,8 @@ function browserCaseOutcomes(file) {
   return browserTests(suites || []).flatMap(({ file: spec, line, project, outcome }) => {
     if (typeof spec !== 'string' || !/^(?:[\w-]+\/)*[\w.-]+\.spec\.ts$/.test(spec) ||
         !Number.isSafeInteger(line) || line <= 0 || typeof project !== 'string' || !/^[\w-]+$/.test(project)) return [];
-    return [sanitize(`${project} ${spec}:${line} ${outcomes.has(outcome) ? outcome : 'not-run'}`)];
+    const location = sanitize(`${project} ${spec}`);
+    return [`${location}:${line} ${outcomes.has(outcome) ? outcome : 'not-run'}`];
   });
 }
 
