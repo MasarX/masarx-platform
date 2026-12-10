@@ -57,6 +57,12 @@ const messages: CatalogShape<typeof English> = {
       size: 'الحجم: {size}',
       sizeSection: 'الحجم',
     },
+    // Home work counts (#2322), worded like the Console and Portal home.
+    work: {
+      title: 'عملك',
+      noCounts: 'لا توجد أعداد لعرضها لدورك بعد.',
+      open: 'فتح {page}',
+    },
     toolbar: {
       openPalette: 'فتح لوحة الأوامر · ⌘K',
       switchView: 'تبديل العرض',

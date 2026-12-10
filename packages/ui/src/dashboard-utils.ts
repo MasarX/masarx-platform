@@ -7,6 +7,10 @@ import {
   type UiReadResource,
 } from "@masarx/api";
 import type { NavigationItem, NavigationSection } from "./navigation";
+import {
+  normalizeWorkResourceKey,
+  resourceKeyFromNavigationHref,
+} from "./work-count-tiles";
 
 export type DashboardItem = {
   id: string;
@@ -69,12 +73,7 @@ export type DashboardSectionSelectionOptions = {
   maxItemsPerSection?: number;
 };
 
-const RESOURCE_PATH = /\/resources\/([^/?#]+)/i;
-
-function normalizeResourceKey(resourceKey?: string | null) {
-  const normalized = typeof resourceKey === "string" ? resourceKey.trim().toLowerCase() : "";
-  return normalized || null;
-}
+const normalizeResourceKey = normalizeWorkResourceKey;
 
 function normalizeCapability(capability?: string | null) {
   const normalized = typeof capability === "string" ? capability.trim() : "";
@@ -294,9 +293,7 @@ export function collectDashboardCommandAuthorityConflicts(
 }
 
 export function extractResourceKeyFromHref(href?: string | null) {
-  if (!href) return null;
-  const match = href.match(RESOURCE_PATH);
-  return match ? normalizeResourceKey(match[1]) : null;
+  return resourceKeyFromNavigationHref(href);
 }
 
 export function buildDashboardSections(

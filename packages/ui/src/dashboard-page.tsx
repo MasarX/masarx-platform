@@ -47,6 +47,7 @@ import {
   resolveDeliveryRateTone,
 } from "./dashboard-metrics-builder";
 import { DashboardMetricsPanel } from "./dashboard-metrics-panel";
+import { selectWorkCountTiles } from "./work-count-tiles";
 import { ROLE_LOOKUP_CATEGORY, resolveUiRoleLabel } from "./role-label";
 import { formatUiError, cn } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
@@ -144,6 +145,8 @@ const formatCount = (value: number | null | undefined) => {
 };
 
 const DASHBOARD_APP_ROOTS = ["/console", "/portal"];
+// Command-center issues an administrator fixes in the page setup; the others are failed loads.
+const SETUP_ISSUE_KEYS = new Set(["authority", "metrics"]);
 
 function hasUnsafeDashboardPathSegment(pathValue: string) {
   if (/[\u0000-\u001f\u007f]/.test(pathValue)) return true;
@@ -577,6 +580,33 @@ export async function DashboardPage({
   ].filter((issue): issue is { key: string; label: string; detail: string } =>
     Boolean(issue),
   );
+  // A failed load can succeed on retry; conflicting definitions and missing lane counts are page setup
+  // that only an administrator can fix, so the status says so without retry advice.
+  const setupIssueCount = commandCenterIssues.filter((issue) =>
+    SETUP_ISSUE_KEYS.has(issue.key),
+  ).length;
+  const loadIssueCount = commandCenterIssues.length - setupIssueCount;
+  // The summary tiles are the role's work counts: its readable lanes in navigation order, each opening its
+  // list, with the counts ui_dashboard_metrics_v1 returned (#2322). Console V2 picks its tiles the same way.
+  const workTiles = selectWorkCountTiles(
+    commandCenterLanes.map((lane) => ({
+      key: lane.resourceKey,
+      label: lane.resourceLabel,
+      href:
+        lane.readAllowed && !lane.disabledReason
+          ? resolveDashboardNavigationHref(appBasePath, lane.href)
+          : null,
+      count: lane.metricTotal,
+      detail:
+        typeof lane.assignedMetricTotal === "number"
+          ? t("commandCenter.myDay.assigned", {
+              count: t("commandCenter.workCount", {
+                count: lane.assignedMetricTotal,
+              }),
+            })
+          : null,
+    })),
+  );
   // The details section names the account; its ids stay off screen and are offered only through copy actions.
   const copyIds = {
     user: stringValue(me.user?.id),
@@ -585,14 +615,15 @@ export async function DashboardPage({
     settings: stringValue(me.settings_resolution_id),
   };
   const orgName = stringValue(me.org?.name);
-  // With no action the role may start, the command center says what the role can view, from the same
-  // capability-filtered pages the modules list shows.
+  // With no action the role may start, or no count to show, the command center says what the role can
+  // view, from the same capability-filtered pages the modules list shows.
   const hasAllowedAction =
     actions.some((action) => action.allowed) ||
     commandCenterLanes.some(
       (lane) => lane.readAllowed && lane.allowedCommandCount > 0,
     );
-  const firstViewablePage = hasAllowedAction
+  const showViewLine = !hasAllowedAction || workTiles.length === 0;
+  const firstViewablePage = !showViewLine
     ? null
     : (dashboardSections
         .flatMap((section) => section.items)
@@ -625,12 +656,14 @@ export async function DashboardPage({
         collapsible
         collapseKey="dashboard.command-center"
       >
-        {hasAllowedAction ? null : (
+        {showViewLine ? (
           <p
             className="mb-4 text-sm text-ui-ink"
             data-testid={`${testIdPrefix}-view-only`}
           >
-            {t("commandCenter.viewOnly")}
+            {hasAllowedAction
+              ? t("commandCenter.noWorkCounts")
+              : t("commandCenter.viewOnly")}
             {firstViewablePage?.href ? (
               <>
                 {" "}
@@ -645,92 +678,57 @@ export async function DashboardPage({
               </>
             ) : null}
           </p>
-        )}
+        ) : null}
         <div
           className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
           data-testid={`${testIdPrefix}-command-center`}
         >
-          <div className="rounded-lg border border-ui-border/60 bg-ui-highlight/40 p-4">
-            <div className="text-xs font-medium text-ui-muted">
-              {t("commandCenter.summary.metricReadback")}
-            </div>
-            <div className="mt-2 text-lg font-semibold text-ui-ink">
-              {t("commandCenter.summary.metricReadbackValue", {
-                ready: String(commandCenterSummary.metricReadyCount),
-                total: String(commandCenterSummary.metricLaneCount),
-              })}
-            </div>
-            <div className="mt-1 text-xs text-ui-muted">
-              {missingMetricCount > 0
-                ? t("commandCenter.summary.metricReadbackPartialDetail", {
-                    ready: String(commandCenterSummary.metricReadyCount),
-                    total: String(commandCenterSummary.metricLaneCount),
-                  })
-                : t("commandCenter.summary.metricReadbackDetail")}
-            </div>
-          </div>
-          <div className="rounded-lg border border-ui-border/60 bg-ui-surface p-4">
-            <div className="text-xs font-medium text-ui-muted">
-              {t("commandCenter.summary.workflowCommands")}
-            </div>
-            <div className="mt-2 text-lg font-semibold text-ui-ink">
-              {commandRegistryError
-                ? t("commandCenter.summary.unavailableValue")
-                : (formatCount(commandCenterSummary.workflowCommandCount) ??
-                  "0")}
-            </div>
-            <div className="mt-1 text-xs text-ui-muted">
-              {commandRegistryError
-                ? t("commandCenter.summary.workflowCommandsUnavailableDetail")
-                : t("commandCenter.summary.workflowCommandsDetail")}
-            </div>
-          </div>
-          <div className="rounded-lg border border-ui-border/60 bg-ui-surface p-4">
-            <div className="text-xs font-medium text-ui-muted">
-              {t("commandCenter.summary.allowedCommands")}
-            </div>
-            <div className="mt-2 text-lg font-semibold text-ui-ink">
-              {commandRegistryError
-                ? t("commandCenter.summary.unavailableValue")
-                : t("commandCenter.summary.allowedCommandsValue", {
-                    allowed: String(commandCenterSummary.allowedCommandCount),
-                    total: String(commandCenterSummary.commandCount),
+          {workTiles.map((tile) => (
+            <a
+              key={tile.key}
+              href={tile.href}
+              className={`rounded-lg border border-ui-border/60 bg-ui-surface p-4 transition hover:bg-ui-highlight/60 ${focusRingClasses}`}
+              data-testid={`${testIdPrefix}-work-count`}
+            >
+              <div className="text-xs font-medium text-ui-muted">
+                {tile.label}
+              </div>
+              <div className="mt-2 text-lg font-semibold text-ui-ink">
+                {t("commandCenter.workCount", { count: tile.count })}
+              </div>
+              {tile.detail ? (
+                <div className="mt-1 text-xs text-ui-muted">{tile.detail}</div>
+              ) : null}
+            </a>
+          ))}
+          {/* Data status appears only when something needs attention (#2318). */}
+          {commandCenterIssues.length > 0 ? (
+            <div
+              className="rounded-lg border border-ui-border/60 bg-[rgb(var(--ui-warning)/0.10)] p-4"
+              data-testid={`${testIdPrefix}-command-center-status`}
+            >
+              <div className="text-xs font-medium text-ui-muted">
+                {t("commandCenter.summary.registryReadback")}
+              </div>
+              <div className="mt-2 text-lg font-semibold text-ui-ink">
+                {t("commandCenter.summary.registryReadbackReview")}
+              </div>
+              {loadIssueCount > 0 ? (
+                <div className="mt-1 text-xs text-ui-muted">
+                  {t("commandCenter.summary.registryReadbackIssues", {
+                    count: loadIssueCount,
                   })}
-            </div>
-            <div className="mt-1 text-xs text-ui-muted">
-              {commandRegistryError
-                ? t("commandCenter.summary.allowedCommandsUnavailableDetail")
-                : t("commandCenter.summary.allowedCommandsDetail", {
-                    restricted: String(
-                      commandCenterSummary.restrictedCommandCount,
-                    ),
+                </div>
+              ) : null}
+              {setupIssueCount > 0 ? (
+                <div className="mt-1 text-xs text-ui-muted">
+                  {t("commandCenter.summary.setupIssues", {
+                    count: setupIssueCount,
                   })}
+                </div>
+              ) : null}
             </div>
-          </div>
-          <div
-            className={cn(
-              "rounded-lg border border-ui-border/60 p-4",
-              commandCenterIssues.length > 0
-                ? "bg-[rgb(var(--ui-warning)/0.10)]"
-                : "bg-[rgb(var(--ui-success)/0.10)]",
-            )}
-          >
-            <div className="text-xs font-medium text-ui-muted">
-              {t("commandCenter.summary.registryReadback")}
-            </div>
-            <div className="mt-2 text-lg font-semibold text-ui-ink">
-              {commandCenterIssues.length > 0
-                ? t("commandCenter.summary.registryReadbackReview")
-                : t("commandCenter.summary.registryReadbackReady")}
-            </div>
-            <div className="mt-1 text-xs text-ui-muted">
-              {commandCenterIssues.length > 0
-                ? t("commandCenter.summary.registryReadbackIssues", {
-                    count: commandCenterIssues.length,
-                  })
-                : t("commandCenter.summary.registryReadbackDetail")}
-            </div>
-          </div>
+          ) : null}
         </div>
         {commandCenterIssues.length > 0 ? (
           <div

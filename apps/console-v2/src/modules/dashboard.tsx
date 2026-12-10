@@ -7,7 +7,7 @@
 // Widget kinds (parity with demo): kpi_strip · queue · activity_feed ·
 // status_grid · counter_board · scope_card · commands · planning_os.
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Icon } from '@/components/Icon';
@@ -16,8 +16,11 @@ import { PageHeader } from '@/components/PageHeader';
 import { KPICard } from '@/components/KPICard';
 import { DataTable } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
+import { normalizeWorkResourceKey, selectWorkCountTiles } from '@masarx/ui/work-count-tiles';
+import { canAccessNavItem, loadNavigation } from '@/shell/navigation';
 import {
   useDashboardKpis,
+  useDashboardWorkCounts,
   useTasks,
   useResourceList,
   useDecisionLog,
@@ -323,6 +326,8 @@ export function DashboardModule() {
         ]}
       />
 
+      <WorkCountsStrip />
+
       {/* Toolbar */}
       <div className="dash-toolbar">
         <div className="dash-toolbar__group">
@@ -420,6 +425,77 @@ export function DashboardModule() {
 
       {palette.node}
     </div>
+  );
+}
+
+// ---------- Home work counts (#2322) ----------
+
+// The first screen leads with the role's work: up to four of its readable lists, in navigation order, with
+// the counts `ui_dashboard_metrics_v1` returns. The Console and Portal home pick their tiles with the same
+// helper and read, so both show the same numbers. With no count, one line links the first page the role
+// can open.
+export function WorkCountsStrip() {
+  const { t, fmtNumber } = useI18n();
+  const go = useConsoleNavigator();
+  const identity = useIdentity();
+  const pages = useMemo(
+    () =>
+      loadNavigation()
+        .groups.flatMap((group) => group.items)
+        .filter((item) => canAccessNavItem(item, identity)),
+    [identity],
+  );
+  const resources = useMemo(
+    () => [...new Set(pages.flatMap((page) => (page.resourceKey ? [page.resourceKey] : [])))].slice(0, 32),
+    [pages],
+  );
+  const { data, isLoading } = useDashboardWorkCounts(resources);
+  if (resources.length > 0 && isLoading) return null;
+  const totals = new Map((data ?? []).map((metric) => [normalizeWorkResourceKey(metric.resource), metric.total]));
+  const tiles = selectWorkCountTiles(
+    pages.map((page) => ({
+      key: page.resourceKey ?? '',
+      label: page.label,
+      href: page.routePath,
+      count: page.resourceKey ? totals.get(page.resourceKey) : null,
+    })),
+  );
+  const open = (event: MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (event.button !== 0 || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
+    event.preventDefault();
+    go(href);
+  };
+  if (tiles.length === 0) {
+    const first = pages.find((page) => page.routePath && page.routePath !== '/');
+    return (
+      <p className="state__hint" data-testid="dashboard-work-view-only" style={{ padding: '0 0 12px' }}>
+        {t('dashboard.work.noCounts')}
+        {first ? (
+          <>
+            {' '}
+            <a href={first.routePath} onClick={(event) => open(event, first.routePath)}>
+              {fill(t('dashboard.work.open'), { page: first.label })}
+            </a>
+          </>
+        ) : null}
+      </p>
+    );
+  }
+  return (
+    <section aria-label={t('dashboard.work.title')} className="counter-board" data-testid="dashboard-work-counts">
+      {tiles.map((tile) => (
+        <a
+          key={tile.key}
+          href={tile.href}
+          className="counter"
+          style={{ color: 'inherit', textDecoration: 'none' }}
+          onClick={(event) => open(event, tile.href)}
+        >
+          <div className="counter__value">{fmtNumber(tile.count)}</div>
+          <div className="counter__label">{tile.label}</div>
+        </a>
+      ))}
+    </section>
   );
 }
 
