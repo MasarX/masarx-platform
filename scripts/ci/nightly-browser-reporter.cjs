@@ -12,12 +12,25 @@ const a11yPhases = new Map([
   ['Axe assertion', 'axe-assertion'],
 ]);
 
+function sourceFile(filename) {
+  if (!filename || !path.isAbsolute(filename)) return null;
+  const file = path.relative(checkout, filename).split(path.sep).join('/');
+  return /^(?!\.\.\/)(?!.*(?:^|\/)node_modules\/)[\w./-]+\.[cm]?[jt]sx?$/.test(file) ? file : null;
+}
+
 function sourceLocation(location) {
-  if (!location?.file || !path.isAbsolute(location.file) || !Number.isSafeInteger(location.line) || location.line < 1) return null;
-  const file = path.relative(checkout, location.file).split(path.sep).join('/');
-  if (!/^(?!\.\.\/)(?!.*(?:^|\/)node_modules\/)[\w./-]+\.[cm]?[jt]sx?$/.test(file)) return null;
+  const file = sourceFile(location?.file);
+  if (!file || !Number.isSafeInteger(location.line) || location.line < 1) return null;
   const column = Number.isSafeInteger(location.column) && location.column > 0 ? location.column : null;
   return { file, line: location.line, column };
+}
+
+function specFile(test) {
+  // Helpers can declare tests for multiple specs. Playwright's file suite owns the spec path.
+  for (let suite = test.parent; suite; suite = suite.parent) {
+    if (suite.type === 'file') return sourceFile(suite.location?.file);
+  }
+  return sourceFile(test.location?.file);
 }
 
 function errorLocation(error) {
@@ -107,14 +120,13 @@ module.exports = class NightlyBrowserReporter {
   }
 
   record(test, result) {
-    const source = sourceLocation(test.location);
     const status = result?.status ?? (test.expectedStatus === 'skipped' ? 'skipped' : 'not-run');
     const outcome = test.outcome();
     const step = (result?.error && failedStep(result.steps, result.error))
       || (['timedOut', 'interrupted'].includes(status) && activeStep(result.steps));
     const failed = !['passed', 'skipped', 'not-run'].includes(status) || outcome === 'unexpected';
     appendOutcome(this.file, {
-      suite: this.suite, spec: source?.file ?? null, line: source?.line ?? null,
+      suite: this.suite, spec: specFile(test), declaration: sourceLocation(test.location),
       test: outcomeLabel(test.titlePath().slice(3).join(' › ')),
       project: outcomeLabel(test.parent.project()?.name),
       phase: failed ? failurePhase(step) : null,

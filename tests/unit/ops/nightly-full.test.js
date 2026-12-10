@@ -207,6 +207,9 @@ test('names every browser outcome with structured failure phases and only safe a
   const tests = Array.from({ length: 25 }, (_, index) => spec(`baseline ${index} for ${email} at ${url}`));
   const unstarted = spec('test left unstarted', 'skipped');
   const passing = spec('passing test', 'expected');
+  passing.parent.type = 'file';
+  passing.parent.location = { file: path.resolve(__dirname, '../../e2e/portal.performance-page-load.spec.ts'), line: 0 };
+  passing.location = { file: path.resolve(__dirname, '../../e2e/utils/page-load-performance.ts'), line: 87, column: 7 };
   reporter.onBegin({}, { allTests: () => [...tests, unstarted, passing] });
   for (const [index, testCase] of tests.entries()) {
     const title = index === 0 ? 'Accessibility readiness' : 'Axe assertion';
@@ -236,7 +239,11 @@ test('names every browser outcome with structured failure phases and only safe a
   });
   expect(rows[0]).not.toHaveProperty('axeViolations');
   expect(rows[24]).toMatchObject({ phase: 'axe-assertion', axeViolations: [{ id: 'color-contrast', impact: 'serious', nodeCount: 2 }] });
-  expect(rows[25]).toMatchObject({ test: 'passing test', status: 'passed', phase: null });
+  expect(rows[25]).toMatchObject({
+    spec: 'tests/e2e/portal.performance-page-load.spec.ts',
+    declaration: { file: 'tests/e2e/utils/page-load-performance.ts', line: 87, column: 7 },
+    test: 'passing test', status: 'passed', phase: null,
+  });
   expect(rows[26]).toMatchObject({ test: null, status: 'error', phase: 'runner' });
   expect(rows[27]).toMatchObject({ test: 'test left unstarted', status: 'not-run', phase: null });
   for (const privateValue of [root, email, url.hostname, 'private-fixture-id', 'private page content']) {
