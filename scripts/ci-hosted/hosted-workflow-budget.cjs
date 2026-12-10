@@ -160,23 +160,42 @@ function conditionResult(node, context, toggles = {}) {
     : Boolean(value);
 }
 
-function maxDispatchCases(conditions, { event, callInputs, inputs }, measure) {
-  if (event !== 'workflow_dispatch' || callInputs) return measure({});
-  // Positive-only guards can all run together. A negative guard needs both possible values counted.
-  const toggles = [...new Set(Object.values(conditions).flatMap(condition => [...(condition.toggles ?? [])]))]
-    .filter(name => !Object.hasOwn(inputs ?? {}, name));
-  // Bound enumeration. With no assumed values the budget can only increase.
-  if (toggles.length > 8) return measure({});
-  let cases = [{}];
-  for (const name of toggles) {
-    cases = cases.flatMap(values => [
-      { ...values, [name]: false }, { ...values, [name]: true },
-    ]);
+function maxDispatchCases(conditions, context, measure) {
+  const { event, callInputs, inputs, dispatchDefinitions } = context;
+  if (event !== 'workflow_dispatch' || callInputs) return measure(context, {});
+
+  const domains = new Map();
+  for (const [name, definition] of Object.entries(dispatchDefinitions ?? {})) {
+    const key = name.toLowerCase();
+    const options = definition?.options;
+    if (Object.hasOwn(inputs ?? {}, key) || definition?.type !== 'choice' ||
+        !Array.isArray(options) || !options.length || !options.every(value => typeof value === 'string')) continue;
+    const values = new Set(options);
+    if (typeof definition.default === 'string') values.add(definition.default);
+    else if (!definition.required) values.add('');
+    domains.set(key, [...values]);
   }
-  return Math.max(...cases.map(measure));
+
+  // Positive-only guards can all run together. A negative guard needs both possible values counted.
+  const toggles = new Set(Object.values(conditions).flatMap(condition => [...(condition.toggles ?? [])]));
+  for (const name of toggles) {
+    if (!domains.has(name) && !Object.hasOwn(inputs ?? {}, name)) domains.set(name, [false, true]);
+  }
+
+  let cases = [{}];
+  for (const [name, values] of domains) {
+    // Bound enumeration. With no assumed values the budget can only increase.
+    if (cases.length * values.length > 256) return measure(context, {});
+    cases = cases.flatMap(previous => values.map(value => ({ ...previous, [name]: value })));
+  }
+  return Math.max(...cases.map(values => {
+    // Choice values can be compared as strings. Boolean guesses affect only truthiness.
+    const choices = Object.fromEntries(Object.entries(values).filter(([, value]) => typeof value === 'string'));
+    return measure({ ...context, inputs: { ...inputs, ...choices } }, values);
+  }));
 }
 
-function jobContext(event, { ref, sha, inputs, upstream } = {}) {
+function jobContext(event, { ref, sha, inputs, upstream, dispatchDefinitions } = {}) {
   const github = { 'github.event_name': event };
   if (ref) {
     github['github.ref'] = ref;
@@ -187,7 +206,7 @@ function jobContext(event, { ref, sha, inputs, upstream } = {}) {
     github['github.event.workflow_run.event'] = upstream.event;
     if (upstream.branch) github['github.event.workflow_run.head_branch'] = upstream.branch;
   }
-  return { event, inputs, github };
+  return { event, inputs, github, dispatchDefinitions };
 }
 
 function dispatchValues(definitions, operation) {
@@ -249,8 +268,8 @@ function jobWeights(jobs, conditions, context, readWorkflow, count, toggles) {
 
 function totalWidth(jobs, readWorkflow, context) {
   const conditions = jobConditions(jobs);
-  return maxDispatchCases(conditions, context, toggles => Object.values(
-    jobWeights(jobs, conditions, context, readWorkflow, totalWidth, toggles),
+  return maxDispatchCases(conditions, context, (dispatch, toggles) => Object.values(
+    jobWeights(jobs, conditions, dispatch, readWorkflow, totalWidth, toggles),
   ).reduce((total, weight) => total + weight, 0));
 }
 
@@ -273,18 +292,18 @@ function peakWidth(jobs, readWorkflow, context, excluded = []) {
   }
 
   const conditions = jobConditions(jobs);
-  return maxDispatchCases(conditions, context, toggles => {
-    const weights = jobWeights(jobs, conditions, context, readWorkflow, peakWidth, toggles);
+  return maxDispatchCases(conditions, context, (dispatch, toggles) => {
+    const weights = jobWeights(jobs, conditions, dispatch, readWorkflow, peakWidth, toggles);
     return peak(Object.keys(weights).filter(id => !excluded.includes(id)), weights);
   });
 }
 
-function countHostedJobs(jobs, event, readWorkflow, callInputs = null) {
-  return totalWidth(jobs, readWorkflow, { ...jobContext(event), callInputs });
+function countHostedJobs(jobs, event, readWorkflow, { callInputs = null, dispatchDefinitions } = {}) {
+  return totalWidth(jobs, readWorkflow, { ...jobContext(event, { dispatchDefinitions }), callInputs });
 }
 
-function peakHostedJobs(jobs, event, readWorkflow, callInputs = null, excluded = []) {
-  return peakWidth(jobs, readWorkflow, { ...jobContext(event), callInputs }, excluded);
+function peakHostedJobs(jobs, event, readWorkflow, { callInputs = null, dispatchDefinitions, excluded = [] } = {}) {
+  return peakWidth(jobs, readWorkflow, { ...jobContext(event, { dispatchDefinitions }), callInputs }, excluded);
 }
 
 function loadWithPython(options) {
@@ -416,8 +435,10 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file, operation
   const defaultRef = `refs/heads/${defaultBranch}`;
 
   function width(source, path, sourceEvent, target, excluded) {
-    return peakWidth(workflowAt(source, path).jobs, called => workflowAt(source, called),
-      jobContext(sourceEvent, target), excluded);
+    const workflow = workflowAt(source, path);
+    const dispatchDefinitions = workflow.on.workflow_dispatch?.inputs;
+    return peakWidth(workflow.jobs, called => workflowAt(source, called),
+      jobContext(sourceEvent, { ...target, dispatchDefinitions }), excluded);
   }
 
   const reserve = Object.fromEntries(Object.entries(mainPushWorkflows)

@@ -359,9 +359,10 @@ const {
   countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
 
-function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
+function checkHostedJobLimit(jobs, event, readWorkflow, file = '', dispatchDefinitions) {
   // The Tier 3 suite and subsequent DEV promotion occupy separate runner waves.
-  const count = (file === './.github/workflows/nightly.yml' ? peakHostedJobs : countHostedJobs)(jobs, event, readWorkflow);
+  const measure = file === './.github/workflows/nightly.yml' ? peakHostedJobs : countHostedJobs;
+  const count = measure(jobs, event, readWorkflow, { dispatchDefinitions });
   assert.ok(count <= hostedJobLimit,
     `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})${file ? ` in ${file}` : ''}`);
 }
@@ -370,7 +371,9 @@ const hostedWorkflows = loadHostedWorkflows(root);
 const readHostedWorkflow = file => workflowAt(hostedWorkflows, file);
 for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
   for (const event of workflowEvents(on)) {
-    if (event !== 'workflow_call') checkHostedJobLimit(jobs, event, readHostedWorkflow, file);
+    if (event !== 'workflow_call') {
+      checkHostedJobLimit(jobs, event, readHostedWorkflow, file, on.workflow_dispatch?.inputs);
+    }
   }
 }
 

@@ -10,7 +10,7 @@ jest.mock('node:child_process', () => {
 const { execFileSync, spawnSync } = require('node:child_process');
 const { execFileSync: run } = jest.requireActual('node:child_process');
 const {
-  hostedAdmissionPlan, loadHostedWorkflows, peakHostedJobs, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, peakHostedJobs, workflowAt, workflowEvents,
 } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 
 const root = path.resolve(__dirname, '../../..');
@@ -180,6 +180,30 @@ test('dispatch admission uses the submitted suite and the declared default', () 
   expect(planned({ inputs: { suites: 'pgtap' } })).toBe(3);
   expect(planned({})).toBe(5);
   expect(planned({ useInputDefaults: false })).toBe(5);
+});
+
+test('budgets the largest dispatch choice case without counting both database builds', () => {
+  const dispatchDefinitions = {
+    suites: { type: 'choice', options: ['all', 'pgtap'], default: 'all' },
+    report: { type: 'choice', options: ['summary', 'full'], default: 'summary' },
+  };
+  const jobs = {
+    gate: {},
+    database: {
+      if: "github.event_name == 'workflow_dispatch' && !inputs.replay && inputs.suites != 'pgtap'",
+      strategy: { matrix: { shard: [1, 2] } },
+    },
+    replay: {
+      if: "github.event_name == 'workflow_dispatch' && (inputs.suites == 'pgtap' || inputs.replay)",
+      strategy: { matrix: { shard: [1, 2, 3] } },
+    },
+    report: {
+      if: "inputs.suites == 'pgtap' && inputs.report == 'full'",
+      strategy: { matrix: { shard: [1, 2] } },
+    },
+  };
+  expect(countHostedJobs(jobs, 'workflow_dispatch', undefined, { dispatchDefinitions })).toBe(6);
+  expect(peakHostedJobs(jobs, 'workflow_dispatch', undefined, { dispatchDefinitions })).toBe(6);
 });
 
 test('admission keeps the full matrix when it cannot determine the condition', () => {
