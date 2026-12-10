@@ -869,6 +869,11 @@ const ROWS: readonly Row[] = [
     ['0 مسارات API', 'مسار API واحد', 'مسارا API', '3 مسارات API', '11 مسار API', '100 مسار API'],
   ],
   [
+    'integrationsMapping.mappingModule.sourceCount',
+    ['1 source', '2 sources'],
+    ['0 مصادر', 'مصدر واحد', 'مصدران', '3 مصادر', '11 مصدرًا', '100 مصدر'],
+  ],
+  [
     'integrationsMapping.mappingModule.fieldRules',
     ['1 field rule{value2}', '2 field rules{value2}'],
     [
