@@ -135,6 +135,47 @@ test('uploads masked Portal evidence and the checkpoint trace after a browser fa
   ]);
 });
 
+test('uploads only named Portal shipment detail files and tracks every checkpoint', async () => {
+  const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
+  const { steps } = workflow.jobs.fieldops;
+  const run = steps.find((step) => step.id === 'portal-shipment-detail');
+  const filtered = run.run.match(/ROUTE_ASSERTION_FAILED\\\/portal-detail-\(([a-z|-]+)\)\)\$/)[1].split('|');
+  const spec = read('tests/e2e/sender-shipment-detail.spec.ts');
+  const named = [...spec.matchAll(/(?:await check\()"([a-z-]+)"/g)].map((match) => match[1]);
+  expect(named).toEqual([
+    'open', 'url', 'locale', 'detail-record', 'timeline', 'evidence',
+    'proof-link', 'proof-signing', 'proof-bytes', 'sibling-refused',
+  ]);
+  expect(filtered).toEqual(named);
+  const { runPortalShipmentDetailCheckpoint } = require('../../e2e/utils/portal-shipment-detail.ts');
+  const progress = { checkpoint: 'open', completed: [] };
+  for (const label of named.slice(0, -1)) {
+    await runPortalShipmentDetailCheckpoint(progress, label, () => Promise.resolve());
+  }
+  const last = named.at(-1);
+  const failure = new Error('Fixture assertion failed');
+  await expect(runPortalShipmentDetailCheckpoint(progress, last, async () => {
+    throw failure;
+  })).rejects.toBe(failure);
+  expect(progress).toEqual({ checkpoint: last, completed: named.slice(0, -1) });
+  await runPortalShipmentDetailCheckpoint(progress, last, async () => {});
+  expect(progress).toEqual({ checkpoint: last, completed: named });
+  const upload = steps.find((step) => step.name === 'Upload Portal shipment detail evidence');
+  expect(upload.if).toBe(
+    "${{ !cancelled() && (steps.portal-shipment-detail.outcome == 'success' || steps.portal-shipment-detail.outcome == 'failure') }}",
+  );
+  expect(upload.with['if-no-files-found']).toBe("${{ steps.portal-shipment-detail.outcome == 'success' && 'error' || 'warn' }}");
+  const { projects } = require('../../../scripts/ci-hosted/signed-in-journeys.cjs');
+  const files = ['portal-detail-failure.png', 'portal-detail-failure.json'];
+  for (const { name } of projects) {
+    const base = 'sender_user-portal-shipments-' + name;
+    files.push(base + '.png', base + '.json', base + '-not-in-view.json');
+  }
+  expect(upload.with.path.trim().split('\n').sort()).toEqual(
+    files.map(file => '${{ runner.temp }}/portal-shipment-detail-results/*/' + file).sort(),
+  );
+});
+
 test('the signed-in workflow selects Console V2 live readiness and uploads its results', () => {
   const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
   const { steps } = workflow.jobs.fieldops;
@@ -172,6 +213,40 @@ test('runs the Portal sender detail in the signed-in journey before disposing of
   const teardown = steps.find(step => step.run === 'node scripts/ci-hosted/disposable-backend.cjs stop');
   expect(teardown).toBeDefined();
   expect(steps.indexOf(portal)).toBeLessThan(steps.indexOf(teardown));
+});
+
+test('the signed-in shards together run every suite once, each on its own disposable backend', () => {
+  const { fieldops } = parse(read('.github/workflows/signed-in-browser.yml')).jobs;
+  const { shard: shards } = fieldops.strategy.matrix;
+  expect(fieldops.name).toBe('Signed-in journeys (${{ matrix.shard.name }})');
+  expect(fieldops['timeout-minutes']).toBe('${{ matrix.shard.timeout }}');
+  expect(shards.map(({ name }) => name)).toEqual(['fieldops', 'portal', 'console']);
+  expect(fieldops.strategy['fail-fast']).toBe(false);
+  const shardOf = step => [...String(step.if ?? '').matchAll(/matrix\.shard\.name == '([a-z-]+)'/g)].map(match => match[1]);
+  const shared = fieldops.steps.filter(step => shardOf(step).length === 0);
+  expect(shared.map(step => step.id)).toEqual(expect.arrayContaining(['backend', 'chromium']));
+  expect(shared.some(step => step.run === 'node scripts/ci-hosted/disposable-backend.cjs stop')).toBe(true);
+
+  const suites = fieldops.steps.filter(step => /playwright\/test\/cli\.js test|npm run test:e2e/.test(step.run ?? ''));
+  const byShard = Object.fromEntries(shards.map(({ name }) => [name, []]));
+  for (const step of suites) {
+    expect(shardOf(step)).toHaveLength(1);
+    byShard[shardOf(step)[0]].push(step.id);
+  }
+  expect(byShard).toEqual({
+    fieldops: ['journey'],
+    portal: ['portal-journeys', 'portal-shipment-detail'],
+    console: ['console-label-print', 'shipments', 'tenant_invite', 'console_readiness'],
+  });
+  expect(shardOf(fieldops.steps.find(step => step.name === 'Upload FieldOps driver evidence'))).toEqual(['fieldops']);
+
+  // A suite may depend only on shared steps or steps of its own shard.
+  const byId = Object.fromEntries(fieldops.steps.filter(step => step.id).map(step => [step.id, step]));
+  for (const step of fieldops.steps.filter(candidate => shardOf(candidate).length)) {
+    for (const [, id] of String(step.if).matchAll(/steps\.([a-z_-]+)\.outcome == 'success'/g)) {
+      expect([[], shardOf(step)]).toContainEqual(shardOf(byId[id]));
+    }
+  }
 });
 
 test('the strict verifier does not call the disposable-only spec', () => {
