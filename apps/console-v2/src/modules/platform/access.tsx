@@ -58,7 +58,7 @@ import {
 import { pushToast } from '@/components/toastStore';
 import { CapabilityEvalDrilldown } from '@/components/CapabilityEvalDrilldown';
 import { readAuthorizedConsoleScopeOverride } from '@/lib/scope-url';
-import { fill, fillNodes, useI18n, useT, type Translate } from '@/lib/i18n';
+import { fill, fillNodes, useFmtNumber, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 
 interface PolicyCapability {
   key: string;
@@ -555,6 +555,8 @@ function accessTabs(t: Translate): Array<{ key: AccessTabKey; label: string }> {
 export function AccessModule() {
   const fieldId = useId();
   const t = useT();
+  const tCount = useTCount();
+  const fmtNumber = useFmtNumber();
   const { user, scope, capabilities, hasCapability } = useIdentity();
   const myCaps = useMemo(() => new Set(capabilities), [capabilities]);
   const modal = useModal();
@@ -987,7 +989,7 @@ export function AccessModule() {
         : t('platformAccess.accessModule.policyEnforced');
   const roleCountPillLabel = rolesQuery.error
     ? t('platformAccess.accessModule.rolesUnavailable')
-    : fill(t('platformAccess.accessModule.roleCount'), { count: rolesQuery.data?.rows?.length ?? 0 });
+    : tCount('platformAccess.accessModule.roleCount', rolesQuery.data?.rows?.length ?? 0);
 
   const scopePath = access.data?.scope_path ?? [];
   const winningScopeType = access.data?.scope_type ?? 'global';
@@ -1392,13 +1394,13 @@ export function AccessModule() {
           <div style={{ display: 'flex', gap: '6px', marginBottom: '12px', flexWrap: 'wrap' }}>
             <Chip label={role.is_active ? t('platformAccess.accessModule.active') : t('platformAccess.accessModule.inactive')} kind={role.is_active ? 'good' : 'warn'} size="xs" />
             <Chip
-              label={fill(t('platformAccess.accessModule.permissions2'), { permCount: String(permCount) })}
+              label={tCount('platformAccess.accessModule.permissions2', permCount)}
               kind="info"
               size="xs"
               data-testid="rbac-role-drawer-permission-count"
             />
             <Chip
-              label={fill(t('platformAccess.accessModule.assignees'), { assignmentCount: String(assignmentCount) })}
+              label={tCount('platformAccess.accessModule.assignees', assignmentCount)}
               kind="info"
               size="xs"
               data-testid="rbac-role-drawer-assignment-count"
@@ -1541,7 +1543,7 @@ export function AccessModule() {
               size="xs"
             />
             <Chip
-              label={fill(t('platformAccess.accessModule.permissions3'), { value: String(template.permission_count ?? permissions.length) })}
+              label={tCount('platformAccess.accessModule.permissions3', template.permission_count ?? permissions.length)}
               kind="info"
               size="xs"
             />
@@ -1698,7 +1700,7 @@ export function AccessModule() {
         titlePlain={t('platformAccess.accessModule.titlePlain')}
         pills={[
           tenantId ? <ScopePill scopeType="tenant" scopeId={tenantId} /> : null,
-          <span key="cap" className="chip chip--xs mono">{fill(t('platformAccess.accessModule.capabilitiesGranted'), { grantedCount: String(grantedCount), totalCount: String(totalCount) })}</span>,
+          <span key="cap" className="chip chip--xs mono">{fill(tCount('platformAccess.accessModule.capabilitiesGranted', totalCount), { grantedCount: fmtNumber(grantedCount) })}</span>,
           <span key="rbac" className="chip chip--xs mono">{roleCountPillLabel}</span>,
           <span key="policy" className="chip chip--xs mono">{policyPillLabel}</span>,
         ].filter(Boolean) as ReactNode[]}

@@ -1196,6 +1196,18 @@
           "billing_viewer": "عارض الفوترة",
           "tenant_integrations_approver": "معتمد تكاملات المستأجر",
           "fieldops_money_driver": "سائق التحصيل النقدي"
+        },
+        "role_template": {
+          "ops_admin": "مسؤول العمليات",
+          "finance": "المالية",
+          "agreements_admin": "مسؤول الاتفاقيات",
+          "fleet_manager": "مدير الأسطول",
+          "warehouse_operator": "مشغّل المستودع",
+          "driver": "سائق",
+          "tenant_integrations_approver": "معتمد تكاملات المستأجر",
+          "fieldops_money_driver": "سائق التحصيل النقدي",
+          "super_admin": "المسؤول العام",
+          "supervisor": "مشرف"
         }
       },
       "media": {
@@ -2801,9 +2813,6 @@
         "placeholder": "البحث في الصفوف",
         "aria": "البحث في الصفوف",
         "clearAria": "مسح البحث السريع",
-        "debounceLabel": "تأخير البحث",
-        "debounceInstant": "فوري",
-        "debounceOption": "{ms} مللي ثانية",
         "filtered": "تمت تصفية {filtered} من أصل {total}",
         "filteredPage": "(الصفحة)",
         "rows": "الصفوف {count}"

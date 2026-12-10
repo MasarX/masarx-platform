@@ -1229,6 +1229,18 @@
           "billing_viewer": "Billing Viewer",
           "tenant_integrations_approver": "Tenant Integrations Approver",
           "fieldops_money_driver": "FieldOps Money Driver"
+        },
+        "role_template": {
+          "ops_admin": "Ops Admin",
+          "finance": "Finance",
+          "agreements_admin": "Agreements Admin",
+          "fleet_manager": "Fleet Manager",
+          "warehouse_operator": "Warehouse Operator",
+          "driver": "Driver",
+          "tenant_integrations_approver": "Tenant Integrations Approver",
+          "fieldops_money_driver": "FieldOps Money Driver",
+          "super_admin": "Super Admin",
+          "supervisor": "Supervisor"
         }
       },
       "media": {
@@ -2788,9 +2800,6 @@
         "placeholder": "Search rows",
         "aria": "Search rows",
         "clearAria": "Clear quick search",
-        "debounceLabel": "Search debounce",
-        "debounceInstant": "Instant",
-        "debounceOption": "{ms} ms",
         "filtered": "Filtered {filtered} of {total}",
         "filteredPage": "(page)",
         "rows": "Rows {count}"
