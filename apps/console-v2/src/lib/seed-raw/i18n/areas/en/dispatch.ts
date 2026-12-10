@@ -185,6 +185,7 @@ const messages = {
       scannerUnavailable: 'Scanner context is not available for this match',
       scannerNotActionable: 'Scanner match is not actionable from this dispatch context',
       loadScanFailed: 'Load scan could not be recorded. Try again.',
+      loadScanRouteNotPlanned: 'Load scan refused: this route is no longer planned. Record a missing parcel or a discrepancy with a reason instead.',
       unexpectedFailed: 'Unexpected scan could not be recorded. Try again.',
       dropProof: 'Drop an image or PDF proof file',
       closeoutSaving: 'Stop closeout is already saving',

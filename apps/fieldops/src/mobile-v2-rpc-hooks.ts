@@ -348,6 +348,7 @@ import {
 import type { MobileV2TodaySummary } from "./mobile-v2-today-screen";
 import { totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
 import { readMobileV2PolicyContextId } from "./mobile-v2-pod-artifacts";
+import { storableRouteLoadRefusal } from "./mobile-route-load-refusal";
 
 // ---------------------------------------------------------------------------
 // Shared types
@@ -995,7 +996,12 @@ export async function drainMobileV2Outbox(params: {
     const result = await outbox.sync(
       async (rpc, args, transport = "rpc") => {
         if (transport === "rpc") {
-          return await callRpc({ supabase, schema: "api", name: rpc, params: args, attestRpc });
+          try {
+            return await callRpc({ supabase, schema: "api", name: rpc, params: args, attestRpc });
+          } catch (error) {
+            // Keep the writer's refusal code readable in the stored outbox error (#2186).
+            throw storableRouteLoadRefusal(error);
+          }
         }
         return await executeTransport(rpc, args, transport);
       },

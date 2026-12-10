@@ -9468,6 +9468,9 @@ function RouteSurfaceDetailExtensions({
   );
   const { routeDepartureConfirmedAt } = routeManifestSnapshot(routeExecutionManifest);
   const routeManifest = React.useMemo(() => asRecord(routeExecutionManifest), [routeExecutionManifest]);
+  // record_scan_event_v1 accepts load scans only while the route is planned (#2186).
+  const routeLoadScanClosed = Boolean(routeDepartureConfirmedAt)
+    || (typeof routeManifest.route_run_status === "string" && routeManifest.route_run_status !== "planned");
   const parcelManifest = React.useMemo(() => parseRouteLoadManifest(routeManifest.load_manifest), [routeManifest]);
   const [routeLoadNote, setRouteLoadNote] = React.useState("");
   const [routeLoadSubmitting, setRouteLoadSubmitting] = React.useState(false);
@@ -9740,14 +9743,17 @@ function RouteSurfaceDetailExtensions({
             </View>
           </View>
           <RouteManifestReadback manifest={routeExecutionManifest} strings={strings} />
+          {routeLoadScanClosed ? (
+            <Text style={[styles.noticeSubtext, { marginTop: 8 }]}>{routeLoadStrings.scanClosed}</Text>
+          ) : null}
           <View style={[styles.screenActionsRow, { marginTop: 10 }]}>
             <Pressable
               onPress={onOpenRouteScan}
-              {...mobileActionAccessibility(interactionLocked ? strings.scan.drivingLocked : strings.actionAccessibility.busy, interactionLocked || isExecutingRouteAction, isExecutingRouteAction)}
-              disabled={interactionLocked || isExecutingRouteAction}
+              {...mobileActionAccessibility(interactionLocked ? strings.scan.drivingLocked : routeLoadScanClosed ? routeLoadStrings.scanClosed : strings.actionAccessibility.busy, interactionLocked || isExecutingRouteAction || routeLoadScanClosed, isExecutingRouteAction)}
+              disabled={interactionLocked || isExecutingRouteAction || routeLoadScanClosed}
               style={({ pressed }) => [
                 styles.actionButton,
-                (interactionLocked || isExecutingRouteAction) && styles.syncButtonDisabled,
+                (interactionLocked || isExecutingRouteAction || routeLoadScanClosed) && styles.syncButtonDisabled,
                 pressed && styles.navItemPressed,
               ]}
             >
@@ -9859,9 +9865,10 @@ function RouteSurfaceDetailExtensions({
                   />
                   <View style={[styles.screenActionsRow, { marginTop: 10 }]}>
                     <Pressable accessibilityRole="button" onPress={onOpenRouteScan}
-                      disabled={interactionLocked || routeLoadSubmitting}
+                      accessibilityHint={routeLoadScanClosed ? routeLoadStrings.scanClosed : undefined}
+                      disabled={interactionLocked || routeLoadSubmitting || routeLoadScanClosed}
                       style={({ pressed }) => [styles.actionButton, { minHeight: 48 },
-                        (interactionLocked || routeLoadSubmitting) && styles.syncButtonDisabled, pressed && styles.navItemPressed]}>
+                        (interactionLocked || routeLoadSubmitting || routeLoadScanClosed) && styles.syncButtonDisabled, pressed && styles.navItemPressed]}>
                       <Text style={styles.actionButtonText}>{routeLoadStrings.scan}</Text>
                     </Pressable>
                     <Pressable accessibilityRole="button" onPress={() => void submitRouteLoadAction({ action: "report_discrepancy" })}

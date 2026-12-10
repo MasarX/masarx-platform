@@ -187,6 +187,7 @@ const messages: CatalogShape<typeof English> = {
       scannerUnavailable: 'سياق الماسح غير متاح لهذه المطابقة',
       scannerNotActionable: 'لا يمكن تنفيذ إجراء على مطابقة الماسح من سياق الإرسال هذا',
       loadScanFailed: 'تعذّر تسجيل مسح التحميل. حاول مرة أخرى.',
+      loadScanRouteNotPlanned: 'رُفض مسح التحميل: لم يعد هذا المسار في حالة التخطيط. سجّل طرداً مفقوداً أو اختلافاً مع ذكر السبب بدلاً من ذلك.',
       unexpectedFailed: 'تعذّر تسجيل المسح غير المتوقع. حاول مرة أخرى.',
       dropProof: 'أفلت ملف إثبات بصيغة صورة أو PDF',
       closeoutSaving: 'جارٍ حفظ إغلاق المحطة بالفعل',

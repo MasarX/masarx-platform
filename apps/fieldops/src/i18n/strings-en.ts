@@ -87,6 +87,7 @@ export const EN_STRINGS = {
     queued: "Request queued. Only server readback confirms the change; check the sync queue for pending or rejected requests.",
     queueFailed: "Request could not be queued or synced. Check connection and the sync queue before trying again.",
     lastDiscrepancy: "Last server-recorded discrepancy",
+    scanClosed: "Load scans close when the route leaves planned. Mark a parcel missing or report a discrepancy with a reason instead.",
   },
   customerSigning: {
     sectionTitle: "Contactless customer signing",
@@ -369,6 +370,8 @@ export const EN_STRINGS = {
     unavailableDetail: "Keep this command queued until the backend recovers. Cached route/task data may be stale.",
     dead: "Needs review",
     deadDetail: "This command cannot retry on mobile. Clear only after backend readback confirms its state.",
+    routeLoadClosed: "Load scan refused",
+    routeLoadClosedDetail: "The route had already left planned, so this load scan was not recorded. Mark the parcel missing or report a discrepancy with a reason.",
     recovered: "Recovered interrupted sync",
     recoveredDetail: "Recovered after interrupted sync; retry will run on the next eligible sync. Backend readback is still pending.",
     retry: "Retry scheduled",
