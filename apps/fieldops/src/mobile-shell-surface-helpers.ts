@@ -18,14 +18,78 @@ type JsonRecord = Record<string, unknown>;
 // A stop record without a currency reads in this one.
 const DEFAULT_MONEY_CURRENCY = "SAR";
 
-export function formatMoneyLabel(amount: number | null, currency: string | null | undefined) {
+/**
+ * The one money label of a route stop or task ("SAR 12.50", "‏١٢٫٥٠ SAR"): the currency's ISO code
+ * and its own minor units, with the display locale's digits (bare `ar` gives Arabic-Indic, #1761).
+ * Pass the raw display locale. Null without a finite amount.
+ */
+export function formatMoneyLabel(
+  amount: number | null,
+  currency: string | null | undefined,
+  locale: string,
+): string | null {
   if (amount == null || !Number.isFinite(amount)) return null;
-  const code = currency ?? DEFAULT_MONEY_CURRENCY;
-  const decimals = /^[a-z]{3}$/i.test(code) && typeof Intl !== "undefined" && typeof Intl.NumberFormat === "function"
-    ? new Intl.NumberFormat("en", { style: "currency", currency: code }).resolvedOptions().maximumFractionDigits ?? 2
-    : 2;
-  const scale = 10 ** decimals;
-  return `${code} ${Math.round(amount * scale) / scale}`;
+  return formatMobileV2CurrencyCompact(amount, currency ?? DEFAULT_MONEY_CURRENCY, {
+    currencyDisplay: "intl-code",
+    grouped: false,
+    locale,
+  });
+}
+
+/** A COD amount with the catalog's COD wording ("SAR 12.50 COD"); null without a finite amount. */
+export function formatCodAmountLabel(
+  amount: number | null,
+  currency: string | null | undefined,
+  locale: string,
+): string | null {
+  const money = formatMoneyLabel(amount, currency, locale);
+  if (money == null) return null;
+  const strings = getFieldOpsStrings(resolveLocaleCode(locale));
+  return formatFieldOpsTemplate(strings.taskControls.codAmount, { amount: money }, locale);
+}
+
+function normalizeStopCode(value: string | null | undefined): string | null {
+  const code = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return code || null;
+}
+
+function catalogCodeLabel(labels: Readonly<Record<string, string>>, code: string | null): string | null {
+  return code != null && Object.hasOwn(labels, code) ? labels[code]! : null;
+}
+
+/**
+ * The status chip of a route stop or task card in the display language. An in-progress stop
+ * shows its reason when the catalog has one. A code the catalog lacks reads as the generic
+ * status label, never the raw server code. Null when there is neither a status nor a reason.
+ */
+export function formatOperationalStatusChip(
+  status: string | null | undefined,
+  statusReason: string | null | undefined,
+  locale: string,
+): string | null {
+  const statusCode = normalizeStopCode(status);
+  const reasonCode = normalizeStopCode(statusReason);
+  if (statusCode == null && reasonCode == null) return null;
+  const strings = getFieldOpsStrings(resolveLocaleCode(locale));
+  const label = (code: string | null) =>
+    catalogCodeLabel(strings.route.stopStatuses, code) ?? catalogCodeLabel(strings.stop.closeoutReasons, code);
+  const reasonLabel = label(reasonCode);
+  if (statusCode === "in_progress" && reasonLabel) return reasonLabel;
+  return label(statusCode) ?? reasonLabel ?? strings.route.stopStatusOther;
+}
+
+/** A route stop kind in the display language; a kind the catalog lacks reads as the generic stop label. */
+export function formatRouteStopKind(kind: string | null | undefined, locale: string): string | null {
+  const code = normalizeStopCode(kind);
+  if (code == null) return null;
+  const strings = getFieldOpsStrings(resolveLocaleCode(locale));
+  return catalogCodeLabel(strings.route.stopKinds, code) ?? strings.route.stopKindOther;
+}
+
+/** A route stop's number ("Stop 3", "المحطة ٣") with the display locale's digits. */
+export function formatRouteStopNumber(sequence: number, locale: string): string {
+  const strings = getFieldOpsStrings(resolveLocaleCode(locale));
+  return formatFieldOpsTemplate(strings.stop.stopSeq, { seq: formatMobileV2Number(sequence, locale) }, locale);
 }
 
 export type SurfaceCoordinates = {
@@ -65,7 +129,9 @@ export type RouteCardSnapshot = {
   status: string | null;
   statusReason: string | null;
   packageCount: number | null;
-  codBadge: string | null;
+  /** The COD amount to collect; format it with `formatCodAmountLabel` in the display locale. */
+  codAmount: number | null;
+  currency: string | null;
 };
 
 export type TaskCardSnapshot = {
@@ -78,7 +144,9 @@ export type TaskCardSnapshot = {
   priority: string | null;
   due: string | null;
   packageCount: number | null;
-  codBadge: string | null;
+  /** The COD amount to collect; format it with `formatCodAmountLabel` in the display locale. */
+  codAmount: number | null;
+  currency: string | null;
 };
 
 export type OperationalStopSnapshot = {
@@ -150,7 +218,8 @@ export type ScanContextSnapshot = {
 export type FieldOpsActiveRoleOption = {
   roleId: string;
   roleKey: string;
-  label: string;
+  /** The server's `rbac_roles.name`; null when blank. Show the role only through `resolveFieldOpsActiveRoleLabel`. */
+  label: string | null;
   branchIds: string[];
 };
 
@@ -242,7 +311,7 @@ export function extractFieldOpsActiveRoleSnapshot(
     return [{
       roleId,
       roleKey,
-      label: toText(role.label) ?? roleKey,
+      label: toText(role.label),
       branchIds,
     }];
   });
@@ -1072,7 +1141,7 @@ export function extractScanContext(
 
 export function extractRouteCardSnapshot(detailValue: unknown): RouteCardSnapshot {
   const stop = extractOperationalStopSnapshot(detailValue);
-  const codLabel = formatMoneyLabel(stop.codAmount, stop.currency);
+  const codAmount = stop.codAmount != null && Number.isFinite(stop.codAmount) ? stop.codAmount : null;
 
   return {
     title: stop.title,
@@ -1085,13 +1154,14 @@ export function extractRouteCardSnapshot(detailValue: unknown): RouteCardSnapsho
     status: stop.status,
     statusReason: stop.statusReason,
     packageCount: stop.packageCount,
-    codBadge: codLabel != null ? `${codLabel} COD` : null,
+    codAmount,
+    currency: stop.currency,
   };
 }
 
 export function extractTaskCardSnapshot(detailValue: unknown): TaskCardSnapshot {
   const stop = extractOperationalStopSnapshot(detailValue);
-  const codLabel = formatMoneyLabel(stop.codAmount, stop.currency);
+  const codAmount = stop.codAmount != null && Number.isFinite(stop.codAmount) ? stop.codAmount : null;
 
   return {
     title: stop.title,
@@ -1103,7 +1173,8 @@ export function extractTaskCardSnapshot(detailValue: unknown): TaskCardSnapshot 
     priority: stop.priority,
     due: stop.due,
     packageCount: stop.packageCount,
-    codBadge: codLabel != null ? `${codLabel} COD` : null,
+    codAmount,
+    currency: stop.currency,
   };
 }
 
@@ -1132,30 +1203,13 @@ export function formatRouteStopDetailChips(
   labels: { readonly status: string | null; readonly kind: string | null },
   locale: string,
 ): string[] {
-  const strings = getFieldOpsStrings(resolveLocaleCode(locale));
-  const cod =
-    stop.codAmount != null && Number.isFinite(stop.codAmount)
-      ? formatFieldOpsTemplate(
-          strings.taskControls.codAmount,
-          {
-            amount: formatMobileV2CurrencyCompact(stop.codAmount, stop.currency ?? DEFAULT_MONEY_CURRENCY, {
-              currencyDisplay: "intl-code",
-              grouped: false,
-              locale,
-            }),
-          },
-          locale,
-        )
-      : null;
   return [
     labels.status,
-    stop.sequence != null
-      ? formatFieldOpsTemplate(strings.stop.stopSeq, { seq: formatMobileV2Number(stop.sequence, locale) }, locale)
-      : null,
+    stop.sequence != null ? formatRouteStopNumber(stop.sequence, locale) : null,
     labels.kind,
     stop.etaMin != null ? formatRouteStopEta(stop.etaMin, locale) : null,
     stop.packageCount != null ? formatMobileV2ParcelCount(stop.packageCount, locale) : null,
-    cod,
+    formatCodAmountLabel(stop.codAmount, stop.currency, locale),
   ].filter((chip): chip is string => Boolean(chip));
 }
 

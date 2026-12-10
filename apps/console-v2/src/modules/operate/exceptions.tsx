@@ -44,7 +44,7 @@ import { CAP } from '@/lib/capabilities';
 import { lookupRow } from '@/lib/api';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
-import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useI18n, useT, type Translate } from '@/lib/i18n';
+import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 
 // Wave 6 schema-drift remediation (OPERATIONS Section 4):
 // FE TaskRow annotated against canonical `public.tasks` (registry projection
@@ -244,6 +244,7 @@ function RecommendedChip({ task }: { task: TaskRow }) {
 export function ExceptionsModule() {
   const fieldId = useId();
   const t = useT();
+  const tCount = useTCount();
   const { fmtDateTime, fmtTime } = useI18n();
   const { scope } = useIdentity();
   const canRead = useCapability(CAP.SHIPMENTS_READ);
@@ -703,7 +704,7 @@ export function ExceptionsModule() {
         .filter((r): r is TaskRow => Boolean(r));
       try {
         await Promise.all(okRows.map((r) => applyExceptionResolutionWithReadback(r, resolution)));
-        pushToast(fill(t('exceptions.toast.bulkApplied'), { n: okRows.length }), 'good');
+        pushToast(tCount('exceptions.toast.bulkApplied', okRows.length), 'good');
         modal.close();
       } catch (err) {
         notifyExceptionResolutionError(err);
@@ -871,7 +872,7 @@ export function ExceptionsModule() {
                 await Promise.all(
                   rs.map((r) => transition.mutateAsync({ taskId: r.id, transition: { next_status: nextStatus } })),
                 );
-                pushToast(fill(t('exceptions.toast.escalatedMany'), { n: rs.length }), 'warn');
+                pushToast(tCount('exceptions.toast.escalatedMany', rs.length), 'warn');
               },
             },
           ]}
@@ -965,6 +966,7 @@ export function ExceptionsModule() {
 
 function ExceptionResolutionReadbackPanel({ readback }: { readback: ExceptionResolutionReadback }) {
   const t = useT();
+  const tCount = useTCount();
   return (
     <section
       className="panel"
@@ -987,8 +989,8 @@ function ExceptionResolutionReadbackPanel({ readback }: { readback: ExceptionRes
           k={t('exceptions.kv.queueStatus')}
           v={
             readback.rowVisible
-              ? fill(t('exceptions.readback.queueUpdated'), { n: readback.queueCount, status: readback.rowStatus })
-              : fill(t('exceptions.readback.queueAwaiting'), { n: readback.queueCount })
+              ? fill(tCount('exceptions.readback.queueUpdated', readback.queueCount), { status: readback.rowStatus })
+              : tCount('exceptions.readback.queueAwaiting', readback.queueCount)
           }
         />
       </div>

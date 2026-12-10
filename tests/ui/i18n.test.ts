@@ -45,8 +45,8 @@ describe("createUiTranslator", () => {
     for (const [key, expected] of [
       ["appShell.layoutFullLabel", "العرض الكامل"],
       ["appShell.layoutContainedLabel", "العرض المحدود"],
-      ["appShell.layoutFullAria", "التبديل إلى العرض الكامل"],
-      ["appShell.layoutContainedAria", "التبديل إلى العرض المحدود"],
+      ["appShell.layoutFullAria", "العرض الكامل، تبديل التخطيط"],
+      ["appShell.layoutContainedAria", "العرض المحدود، تبديل التخطيط"],
       ["contextStrip.signOut", "تسجيل الخروج"],
       ["contextStrip.actions.copy", "نسخ"],
       ["contextStrip.actions.copied", "تم النسخ"],
@@ -190,7 +190,7 @@ describe("createUiTranslator", () => {
     expect(ar("descriptionWithCorrelation")).toContain("مرجع النشاط");
     expect(ar("placeholder")).not.toContain("مرجع النشاط");
     expect(ar("placeholderWithCorrelation")).toContain("مرجع النشاط");
-    expect(ar("submit")).toBe("البحث عن الشحنات");
+    expect(ar("submit")).toBe("ابحث عن الشحنات");
     expect(ar("clear")).toBe("مسح البحث");
   });
   it("keeps shipment and preview presentation keys, placeholders and Arabic names aligned", () => {

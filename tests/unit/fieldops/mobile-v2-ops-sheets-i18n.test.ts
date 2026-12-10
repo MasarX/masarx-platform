@@ -17,6 +17,7 @@ import {
   isolateFieldOpsValue,
   resolveDirectionForLocale,
   resolveLocaleCode,
+  selectFieldOpsPluralForm,
 } from "../../../apps/fieldops/src/i18n";
 import {
   MOBILE_V2_DEFAULT_DISPLAY_PREFS,
@@ -229,7 +230,11 @@ describe("MobileV2BreakSheet localization (#302, #1530)", () => {
         formatFieldOpsTemplate(copy.startBreakCta, { minutes: expectedMin }, locale),
       );
       expect(texts).toContain(
-        formatFieldOpsTemplate(copy.startBreakA11y, { minutes: expectedMin }, locale),
+        formatFieldOpsTemplate(
+          selectFieldOpsPluralForm(copy, "startBreakA11y", locale, 30),
+          { minutes: expectedMin },
+          locale,
+        ),
       );
       expect(texts).toContain(
         formatFieldOpsTemplate(
