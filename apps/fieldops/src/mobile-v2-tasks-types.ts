@@ -8,6 +8,7 @@ import {
 } from "./mobile-v2-damage-hold-policy";
 import type { MobileV2DamageSeverity } from "./mobile-v2-sheet-damage-hold";
 import { formatMobileV2CurrencyCompact, formatMobileV2Number, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
+import { formatRouteStopKind, formatRouteStopNumber } from "./mobile-shell-surface-helpers";
 import {
   MOBILE_V2_POD_DEFAULT_POLICY,
   resolveMobileV2PodFailReasonLabel,
@@ -385,6 +386,51 @@ export function deriveMobileV2TaskMetaLabel(task: MobileV2Task, locale = "en"): 
     return `${queued} queued`;
   }
   return null;
+}
+
+/** The text a Tasks row or Board card shows: a human title, the code once and the second line. */
+export interface MobileV2TaskRowText {
+  readonly title: string;
+  /** The tracking code, or null when there is none or the title already shows it. */
+  readonly code: string | null;
+  /** The stop number, then the read's `sub`; null when both are empty or `sub` repeats the title. */
+  readonly sub: string | null;
+}
+
+// Meta keys of the task list read that hold the task's own references.
+const TASK_REFERENCE_META_KEYS = [
+  "display_reference",
+  "tracking_number",
+  "client_reference_number",
+  "parcel_barcode",
+] as const;
+
+function sameText(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/**
+ * Row text for a task (#2321). The driver list read titles each stop with its shipment
+ * reference, which the row also shows as the tracking code, so the title is: the customer
+ * name, else the read's title when it is not one of the task's references, else the stop's
+ * area, else the task kind from the catalog. The code shows only when it differs from the title.
+ */
+export function deriveMobileV2TaskRowText(task: MobileV2Task, locale = "en"): MobileV2TaskRowText {
+  const references = [task.code, ...TASK_REFERENCE_META_KEYS.map((key) => metaString(task.meta, key))]
+    .filter((value): value is string => value !== null);
+  const readTitle = references.some((reference) => sameText(reference, task.title)) ? null : task.title;
+  const title =
+    metaString(task.meta, "customer_name") ??
+    readTitle ??
+    task.area ??
+    formatRouteStopKind(task.type, locale) ??
+    task.title;
+  const code = task.code !== null && !sameText(task.code, title) ? task.code : null;
+  const sequence = metaNumber(task.meta, "sequence_order");
+  const stopNumber = sequence !== null && sequence > 0 ? formatRouteStopNumber(Math.round(sequence), locale) : null;
+  const readSub = task.sub !== null && !sameText(task.sub, title) ? task.sub : null;
+  const sub = [stopNumber, readSub].filter((part): part is string => part !== null).join(" · ");
+  return { title, code, sub: sub === "" ? null : sub };
 }
 
 // ---------------------------------------------------------------------------
