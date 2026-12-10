@@ -103,8 +103,10 @@ describe.each(locales)('$name pickup pages', ({ locale, catalog, messages }: Loc
     expect(screen.getByText(text(req, 'blocked.title'))).toBeInTheDocument();
     // ContextNotice wraps the action in its own "next step" sentence.
     expect(view.container.textContent).toContain(text(req, 'blocked.action'));
-    expect(screen.getByText(text(catalog.ui.common, 'capabilityDeniedWithKey').replace('{capability}', locale === 'ar' ? '\u2066shipments.write\u2069' : 'shipments.write'))).toBeInTheDocument();
-    if (locale === 'ar') expect(view.container.textContent).toContain('\u2066shipments.write\u2069');
+    // #2319: the permission is named by its label, written by hand here; the key never shows.
+    const label = locale === 'ar' ? 'تحديث الشحنات' : 'shipment update';
+    expect(screen.getByText(text(catalog.ui.common, 'capabilityDeniedWithLabel').replace('{permission}', label))).toBeInTheDocument();
+    expect(view.container.textContent).not.toContain('shipments.write');
     for (const path of ['ledger.noOrigin', 'ledger.noWindow', 'fields.boxCount', 'ledger.routeRun', 'ledger.failedAt', 'ledger.failureReason']) {
       expect(screen.getByText(text(req, path))).toBeInTheDocument();
     }

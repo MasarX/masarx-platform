@@ -19,6 +19,7 @@ import { formatUiError } from "../../packages/ui/src/utils";
 import { resolveResourceBulkActions } from "../../packages/ui/src/resource-actions-core";
 
 // #1624: in Arabic every capability-denial notice is Arabic copy with the Latin capability key in direction isolates.
+// #2319: the shared denial notice (formatCapabilityDenied) names the permission instead and shows no key.
 // Each assertion uses only APIs that exist on main, where the formatter returned the English prefix and no key was isolated.
 
 type Tree = { [key: string]: string | Tree };
@@ -84,11 +85,13 @@ function loadArabicPages() {
   return { ...modules, mockClient, renderMarkup };
 }
 
-test("the shared formatter writes the denial in Arabic with the capability isolated", () => {
+test("the shared formatter writes the denial in Arabic without the capability key (#2319)", () => {
   expect(formatUiError(capabilityRefusal("settings.request.write"), "حاول مرة أخرى.")).toBe(
-    `الصلاحية مرفوضة: ${isolated("settings.request.write")}`,
+    "ليس لديك إذن لهذا الإجراء. اطلب الوصول من مسؤول مؤسستك.",
   );
-  expect(formatUiError({ code: "P0001", message: "Capability denied" }, "حاول مرة أخرى.")).toBe("الصلاحية مرفوضة");
+  expect(formatUiError({ code: "P0001", message: "Capability denied" }, "حاول مرة أخرى.")).toBe(
+    "ليس لديك إذن لهذا الإجراء. اطلب الوصول من مسؤول مؤسستك.",
+  );
 });
 
 test("access policy page keeps its blocked state in Arabic and isolates the capability", async () => {
@@ -194,7 +197,7 @@ test("resource page import reason isolates the missing import capability in Arab
   );
 });
 
-test("pickup waves page shows the Arabic denial with the capability isolated", async () => {
+test("pickup waves page shows the Arabic denial with the permission named in Arabic (#2319)", async () => {
   const page = loadArabicPages();
   page.mockClient({ me: jest.fn().mockResolvedValue({ org: { id: "tenant" }, capabilities: [] }) });
   (page.shared.loadPickupWaveRows as jest.Mock).mockResolvedValue({ rows: [], error: null });
@@ -203,7 +206,8 @@ test("pickup waves page shows the Arabic denial with the capability isolated", a
     consoleMessages,
   );
   expect(markup).toContain('data-testid="pickup-blocked"');
-  expect(markup).toContain(`الصلاحية مرفوضة: ${isolated("fleet.write")}`);
+  expect(markup).toContain("ليس لديك إذن تحديث الأسطول. اطلب الوصول من مسؤول مؤسستك.");
+  expect(markup).not.toContain("fleet.write");
 });
 
 test("resource action reasons isolate the capability in the caller's locale", () => {
@@ -237,7 +241,8 @@ test.each([
   ["en", enUiMessages],
   ["ar", arUiMessages],
 ] as const)("the %s catalog keeps one source for the denial notice", (_locale, catalog) => {
-  expect(text(catalog, "ui.common.capabilityDeniedWithKey")).toContain("{capability}");
+  expect(text(catalog, "ui.common.capabilityDeniedWithLabel")).toContain("{permission}");
+  expect(text(catalog, "ui.common.capabilityDeniedWithKey")).toBeUndefined();
   expect(text(catalog, "ui.pickupRequests.blocked.capabilityDenied")).toBeUndefined();
   expect(text(catalog, "ui.pickupWaves.blocked.capabilityDenied")).toBeUndefined();
 });

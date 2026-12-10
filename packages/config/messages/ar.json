@@ -454,8 +454,8 @@
     },
     "common": {
       "errorReference": "المرجع: {id}",
-      "capabilityDenied": "الصلاحية مرفوضة",
-      "capabilityDeniedWithKey": "الصلاحية مرفوضة: {capability}",
+      "capabilityDenied": "ليس لديك إذن لهذا الإجراء. اطلب الوصول من مسؤول مؤسستك.",
+      "capabilityDeniedWithLabel": "ليس لديك إذن {permission}. اطلب الوصول من مسؤول مؤسستك.",
       "workflowFirst": "قائم على سير العمل",
       "remove": "إزالة",
       "invalidJson": "أدخل JSON صالحًا في هذا الحقل، ثم أرسل مرة أخرى.",

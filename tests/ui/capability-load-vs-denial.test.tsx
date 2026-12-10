@@ -459,9 +459,9 @@ describe("route-boundary gates", () => {
     expect(view.props.find((props) => "headerActions" in props)?.headerActions).toBeNull();
     expect(view.testIds).not.toContain(testId);
   };
-  const expectPickupBlocked = (prefix: string, capability: string) => (view: View, denial: Denial) => {
+  const expectPickupBlocked = (prefix: string, permission: string) => (view: View, denial: Denial) => {
     const detail = String(view.props.find((props) => props.testId === `${prefix}-blocked`)?.detail);
-    if (denial === "loaded") expect(detail).toBe(`Capability denied: ${capability}`);
+    if (denial === "loaded") expect(detail).toBe(`You do not have the ${permission} permission. Ask your organization admin for access.`);
     else expect(detail).toBe("Your session could not be loaded.");
     expect(view.props.some((props) => props.testIdPrefix === `${prefix}-create`)).toBe(false);
   };
@@ -488,12 +488,12 @@ describe("route-boundary gates", () => {
     ["settings request", () => SettingsRequestPage({ appLabel: "Portal", testIdPrefix: "sr", searchParams: {}, requestHref: "/portal/settings/request" }), {
       listResource: async () => ({ items: [{ category: "branding", request_capability: "settings.request", allowed_scopes: ["tenant"] }], total: 1 }),
     }, (view) => {
-      expect(view.props.find((props) => props.testId === "sr-blocked-notice")?.detail).toBe("Capability denied: settings.request");
+      expect(view.props.find((props) => props.testId === "sr-blocked-notice")?.detail).toBe("You do not have permission for this action. Ask your organization admin for access.");
       expect(view.testIds).toContain("sr-blocked");
       expect(view.testIds).not.toContain("sr-ready");
     }],
-    ["pickup requests", () => PickupRequestsPage({ appKey: "portal", appBasePath: "/portal", searchParams: {}, testIdPrefix: "pr" }), {}, expectPickupBlocked("pr", "shipments.write")],
-    ["pickup waves", () => PickupWavesPage({ appKey: "portal", appBasePath: "/portal", searchParams: {}, testIdPrefix: "pw" }), {}, expectPickupBlocked("pw", "fleet.write")],
+    ["pickup requests", () => PickupRequestsPage({ appKey: "portal", appBasePath: "/portal", searchParams: {}, testIdPrefix: "pr" }), {}, expectPickupBlocked("pr", "shipment update")],
+    ["pickup waves", () => PickupWavesPage({ appKey: "portal", appBasePath: "/portal", searchParams: {}, testIdPrefix: "pw" }), {}, expectPickupBlocked("pw", "fleet update")],
     // A read-only ledger with no client-side denial: rows come only from the server-scoped read, and no action renders.
     ["pickup failures", () => PickupFailuresPage({ appBasePath: "/portal", searchParams: {}, testIdPrefix: "pf" }), {}, (view) => {
       expect(view.testIds).toContain("pf-ready");

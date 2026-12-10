@@ -454,8 +454,8 @@
     },
     "common": {
       "errorReference": "Reference: {id}",
-      "capabilityDenied": "Capability denied",
-      "capabilityDeniedWithKey": "Capability denied: {capability}",
+      "capabilityDenied": "You do not have permission for this action. Ask your organization admin for access.",
+      "capabilityDeniedWithLabel": "You do not have the {permission} permission. Ask your organization admin for access.",
       "workflowFirst": "Workflow-first",
       "remove": "Remove",
       "invalidJson": "Enter valid JSON in this field, then submit again.",

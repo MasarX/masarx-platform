@@ -2516,7 +2516,7 @@ test("print bulk actions surface SQL authorization failures without retrying", a
 
   await waitFor(() => {
     expect(
-      screen.getByText("Capability denied: workflow_runs.read")
+      screen.getByText("You do not have permission for this action. Ask your organization admin for access.")
     ).toBeInTheDocument();
   });
   expect(progressWorkflowRunUntilWaitMock).toHaveBeenCalledTimes(1);
