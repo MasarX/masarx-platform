@@ -16,7 +16,6 @@ const container = `masarx_db_${workspace}`;
 
 beforeEach(() => {
   jest.replaceProperty(process, 'env', {
-    ...process.env,
     WORKSPACE_NAME: workspace,
     WORKSPACE_BACKEND_ALLOCATION_RECEIPT: 'synthetic-allocation.json',
     SUPABASE_PROJECT_ID: resolveWorkspaceProjectId('wk-sibling'),
