@@ -1,9 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { getConsoleBasePath } from "./utils/base-paths";
-import {
-  buildCoverageRoutes,
-  buildPageStateSelector,
-} from "./utils/coverage-routes";
+import { CONSOLE_SIGN_IN_REQUIRED, expectConsoleRouteState } from "./utils/console-route-state";
+import { buildCoverageRoutes } from "./utils/coverage-routes";
 import { assertNoAppErrorReload } from "./utils/error-guards";
 import {
   assertSingleAppShellSidebar,
@@ -16,14 +14,13 @@ import {
  * Console Smoke Test -- All Routes (Dynamic Discovery)
  *
  * Discovers every Console route via `buildCoverageRoutes("console")` and asserts:
- *  - A page-state marker becomes visible (ready | error | auth-required)
+ *  - Each protected route shows exactly one sign-in gate when visited without a session
  *  - No app-error-reload boundary is rendered
  *  - No unexpected runtime/console errors fire
  *  - The app shell sidebar renders exactly once when authenticated
  *
- * Dynamic routes with path params (e.g. /resources/:id) are excluded here
- * because they require live data; see console-core-flows and coverage-routes
- * tests for those.
+ * The sweep uses the route discovery fixtures. Signed-in tests cover
+ * route behavior that needs a session or a generated record.
  */
 
 const consoleBasePath = getConsoleBasePath();
@@ -72,11 +69,11 @@ test.describe("console smoke -- all routes", () => {
           timeout: 60_000,
         });
 
-        // Wait for any page-state marker to become visible
-        const stateLocator = page
-          .locator(buildPageStateSelector("console"))
-          .first();
-        await expect(stateLocator).toBeVisible({ timeout: 30_000 });
+        await expectConsoleRouteState(page, fullPath, {
+          expected: CONSOLE_SIGN_IN_REQUIRED,
+          otherStates: /^console-.*-(ready|error|blocked|not-found)$/,
+          timeout: 30_000,
+        });
 
         // No error boundary
         await assertNoAppErrorReload(page);
