@@ -28,6 +28,23 @@ The import prepare helper `public.tabular_import_prepare_base_v1(jsonb)`
 retains `service_role` EXECUTE. Authenticated imports reach it through the
 SECURITY DEFINER prepare wrapper, which applies the import permission checks.
 
+## Permission-check ratchet
+
+`045e_definer_permission_ratchet.sql` checks every `public` or `api`
+SECURITY DEFINER function that `authenticated` can execute. A body counts as
+permission-checked when it calls one of the helpers listed in the test:
+`assert_capability_v1`, `user_has_permission_v1`, `user_has_capability_v1`,
+`user_has_resource_capability_v1` or `organization_profile_assert_writer_v1`.
+See the [test header](045e_definer_permission_ratchet.sql) for source matching
+limits. The check reports aggregate counts only.
+
+Add a reviewed no-check row only for a function that is safe without a
+permission helper, using its exact schema-qualified `regprocedure` signature
+and a one-line reason that shows why it is restricted to caller-owned or
+otherwise non-sensitive data. Changes to the no-check list require critical
+review. A fix PR lowers the ratchet baseline by the number of functions it
+fixes in that PR.
+
 ## Limits
 
 - Approval is keyed by signature. `CREATE OR REPLACE` keeps the approval even

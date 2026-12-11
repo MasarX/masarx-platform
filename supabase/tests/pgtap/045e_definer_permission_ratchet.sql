@@ -1,0 +1,147 @@
+BEGIN;
+SET LOCAL search_path TO pg_catalog, public, extensions, pgtap, pg_temp;
+
+-- This source check recognizes direct calls in prosrc. It skips line
+-- comments, non-nested block comments and single-quoted strings, including E
+-- strings. It does not parse dollar-quoted strings, nested comments or parsed
+-- SQL bodies. It cannot verify call resolution, control flow or scope arguments.
+
+SELECT plan(3);
+
+CREATE TEMP TABLE definer_permission_helpers (
+  helper_name text PRIMARY KEY,
+  reason text NOT NULL CHECK (btrim(reason) <> '')
+);
+
+INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
+  ('assert_capability_v1',
+   'Evaluates the caller capability and raises on denial (202604161915_onboarding_readiness_plugin_baseline_v1.sql:602).'),
+  ('user_has_permission_v1',
+   'Checks the caller''s permission through effective RBAC assignments (202601300030_rbac_foundation_v1.sql:305).'),
+  ('user_has_capability_v1',
+   'Evaluates the caller capability and scope against policy (202601022113_access_control_policy_core.sql:686).'),
+  ('user_has_resource_capability_v1',
+   'Evaluates the caller capability mapped to a resource and action (202601022113_access_control_policy_core.sql:745).'),
+  ('organization_profile_assert_writer_v1',
+   'Requires organization write permission and scope (20261020130001_organization_profile_branding_v1.sql:15).');
+
+CREATE TEMP TABLE definer_permission_no_check (
+  signature regprocedure PRIMARY KEY,
+  reason text NOT NULL CHECK (btrim(reason) <> '')
+);
+
+INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
+  ('public.current_user_org_id()',
+   'Reads only the organization of the caller identified by authenticated claims.'),
+  ('public.current_user_scope_type()',
+   'Reads the scope type from the active caller''s own user row.'),
+  ('public.current_user_scope_id()',
+   'Reads the scope or organization ID from the active caller''s own user row.'),
+  ('public.current_user_role_key()',
+   'Reads the role key from the caller''s own user row.'),
+  ('public.current_user_client_id()',
+   'Looks up only the client ID bound to the caller''s own client or sender scope.'),
+  ('public.current_user_sender_id()',
+   'Reads the caller''s own scope ID only if the caller has sender scope.'),
+  ('public.auth_get_active_role_v1()',
+   'Reads active and assigned roles keyed by the caller''s own user ID.'),
+  ('public.resolve_fieldops_profile_v1(text,jsonb)',
+   'Reads the name and badge of the caller identified by auth.uid(), ignoring caller-supplied IDs.');
+
+-- Match the effective EXECUTE scope in 045a. Files run in separate
+-- transactions, and the Node pg runner reads each file as plain SQL.
+CREATE TEMP VIEW definer_permission_count AS
+SELECT count(*) AS observed
+FROM pg_proc AS p
+JOIN pg_namespace AS n ON n.oid = p.pronamespace
+WHERE p.prosecdef
+  AND p.prokind <> 'p'
+  AND n.nspname IN ('public', 'api')
+  AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
+  AND NOT EXISTS (
+    SELECT 1 FROM pg_depend AS d
+    WHERE d.objid = p.oid
+      AND d.classid = 'pg_proc'::regclass
+      AND d.refclassid = 'pg_extension'::regclass
+      AND d.deptype = 'e'
+  )
+  -- Issue #617 tracks retirement of this exact OTP verifier overload.
+  AND p.oid IS DISTINCT FROM to_regprocedure('public.verify_fieldops_otp_v1(text,text)')::oid
+  AND NOT EXISTS (
+    SELECT 1 FROM pg_temp.definer_permission_no_check AS reviewed
+    WHERE reviewed.signature::oid = p.oid
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM regexp_matches(
+      -- Mask trivia in one pass so comment markers inside strings stay inside them.
+      regexp_replace(p.prosrc,
+        $skip$("(?:""|[^"])*")|--[^\r\n]*|/\*(?:[^*]|\*+[^*/])*\*+/|[eE]'(?:\\.|''|[^'\\])*'|'(?:''|[^'])*'$skip$,
+        $replacement$\1 $replacement$, 'g'),
+      $call$(?<![[:alnum:]_$".])((?:(?:"(?:""|[^"])+"|[[:alpha:]_][[:alnum:]_$]*)[[:space:]]*\.[[:space:]]*)*(?:"(?:""|[^"])+"|[[:alpha:]_][[:alnum:]_$]*))[[:space:]]*\($call$,
+      'g'
+    ) AS call(parts)
+    JOIN pg_temp.definer_permission_helpers AS helper
+      ON parse_ident(call.parts[1]) IN (ARRAY[helper.helper_name], ARRAY['public', helper.helper_name])
+  );
+
+CREATE TEMP TABLE definer_permission_before_fixture AS
+SELECT observed FROM pg_temp.definer_permission_count;
+
+WITH expected(baseline) AS (VALUES (799))
+SELECT ok(
+  observed = baseline,
+  CASE
+    WHEN observed > baseline THEN format(
+      'authenticated SECURITY DEFINER functions without a permission check: %s, baseline %s',
+      observed, baseline
+    )
+    WHEN observed < baseline THEN format('lower the baseline to %s', observed)
+    ELSE format('authenticated SECURITY DEFINER permission-check count matches baseline %s', baseline)
+  END
+)
+FROM pg_temp.definer_permission_before_fixture CROSS JOIN expected;
+
+CREATE FUNCTION public.definer_permission_ratchet_fixture_v1()
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO pg_catalog, public, pg_temp
+AS $fixture$
+BEGIN
+  -- public.assert_capability_v1('system.write');
+  /* PERFORM public.assert_capability_v1('system.write'); */
+  PERFORM 'public.assert_capability_v1(''system.write'')';
+  RETURN 1;
+END;
+$fixture$;
+
+REVOKE EXECUTE ON FUNCTION public.definer_permission_ratchet_fixture_v1() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.definer_permission_ratchet_fixture_v1() TO authenticated;
+
+SELECT is(
+  (SELECT observed FROM pg_temp.definer_permission_count),
+  (SELECT observed + 1 FROM pg_temp.definer_permission_before_fixture),
+  'A definer with helper names only in comments and strings increases the count by one'
+);
+
+CREATE OR REPLACE FUNCTION public.definer_permission_ratchet_fixture_v1()
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO pg_catalog, public, pg_temp
+AS $fixture$
+BEGIN
+  PERFORM "public"."assert_capability_v1"('system.write');
+  RETURN 1;
+END;
+$fixture$;
+
+SELECT is(
+  (SELECT observed FROM pg_temp.definer_permission_count),
+  (SELECT observed FROM pg_temp.definer_permission_before_fixture),
+  'Adding a permission helper to the fixture removes it from the detector count'
+);
+
+SELECT * FROM finish();
+ROLLBACK;
