@@ -1,7 +1,7 @@
 BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(65);
+SELECT plan(74);
 
 CREATE FUNCTION pg_temp.act_as(p_user UUID)
 RETURNS VOID LANGUAGE plpgsql AS $$
@@ -21,6 +21,7 @@ DECLARE
   peer_a UUID := gen_random_uuid();
   driver_b UUID := gen_random_uuid();
   money_a UUID := gen_random_uuid();
+  wallet_reader_a UUID := gen_random_uuid();
   ops_a UUID := gen_random_uuid();
   loader_a UUID := gen_random_uuid();
   branch_a UUID := gen_random_uuid();
@@ -45,6 +46,9 @@ DECLARE
   old_cash_key UUID := gen_random_uuid();
   wrong_kind_cash_key UUID := gen_random_uuid();
   money_wallet_key UUID := gen_random_uuid();
+  reader_wallet_funding_key UUID := gen_random_uuid();
+  money_doc_key UUID := gen_random_uuid();
+  money_vehicle_key UUID := gen_random_uuid();
   old_doc_id UUID := gen_random_uuid();
   old_vehicle_id UUID := gen_random_uuid();
   old_doc_receipt UUID;
@@ -54,6 +58,7 @@ DECLARE
   readback JSONB;
   policy JSONB;
   policy_scoped RECORD;
+  money_evidence RECORD;
   routine REGPROCEDURE;
   denied_key UUID := gen_random_uuid();
   photo_path TEXT := org_a || '/cash-drop/' || cash_photo || '.jpg';
@@ -62,6 +67,8 @@ DECLARE
   old_photo_path TEXT := org_a || '/cash-drop/' || old_photo || '.jpg';
   old_doc_path TEXT := org_a || '/kyc/expired-id.jpg';
   old_vehicle_path TEXT := org_a || '/kyc/expired-istimara.jpg';
+  money_doc_path TEXT := org_a || '/kyc/' || money_doc_key || '.jpg';
+  money_vehicle_path TEXT := org_a || '/kyc/' || money_vehicle_key || '.jpg';
   ops_doc_path TEXT := org_a || '/kyc/admin-id.jpg';
   ops_vehicle_path TEXT := org_a || '/kyc/admin-istimara.jpg';
   peer_doc_path TEXT := org_a || '/kyc/peer-' || doc_key || '.jpg';
@@ -85,7 +92,7 @@ BEGIN
   FROM (VALUES
     (driver_a, org_a, 'driver'), (peer_a, org_a, 'driver'), (driver_b, org_b, 'driver'),
     (money_a, org_a, 'fieldops_money_driver'), (ops_a, org_a, 'ops_admin'),
-    (loader_a, org_a, 'driver')
+    (loader_a, org_a, 'driver'), (wallet_reader_a, org_a, 'driver')
   ) actor(id, org, user_type);
 
   -- Custom policy assignments may combine capabilities independently of RBAC.
@@ -93,7 +100,8 @@ BEGIN
     SELECT org_a AS org, jsonb_build_object(
       driver_a::text, '["driver", "fieldops_money_driver"]'::jsonb,
       peer_a::text, '["driver", "fieldops_money_driver"]'::jsonb,
-      loader_a::text, '[]'::jsonb
+      loader_a::text, '[]'::jsonb,
+      wallet_reader_a::text, '["wallet_reader"]'::jsonb
     ) AS assignments
     UNION ALL
     SELECT org_b, jsonb_build_object(driver_b::text, '["driver", "fieldops_money_driver"]'::jsonb)
@@ -102,14 +110,20 @@ BEGIN
     FROM public.resolve_access_control_policy_v1('tenant', policy_scoped.org) resolved;
     policy := policy || jsonb_build_object('assignments',
       COALESCE(policy->'assignments', '{}'::jsonb) || jsonb_build_object('user_id', policy_scoped.assignments));
+    IF policy_scoped.org = org_a THEN
+      policy := jsonb_set(policy, '{roles}', (policy->'roles') || jsonb_build_array(jsonb_build_object(
+        'key', 'wallet_reader', 'capability_keys', jsonb_build_array('wallet.read')
+      )));
+    END IF;
     PERFORM public.upsert_settings_value_v1(
       'access_control_policy', 'tenant', policy_scoped.org, policy, 1, 'FieldOps policy fixture'
     );
   END LOOP;
 
   INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
-  SELECT org_a, loader_a, role_id
-  FROM public.provision_rbac_roles_from_templates_v1(org_a, ARRAY['warehouse_operator'], NULL)
+  SELECT org_a, actor.id, granted.role_id
+  FROM (VALUES (loader_a, 'warehouse_operator'), (money_a, 'fieldops_money_driver')) actor(id, role_key)
+  CROSS JOIN LATERAL public.provision_rbac_roles_from_templates_v1(org_a, ARRAY[actor.role_key], NULL) granted
   ON CONFLICT DO NOTHING;
 
   INSERT INTO public.branches (id, organization_id, code, name, timezone)
@@ -151,6 +165,10 @@ BEGIN
   INSERT INTO storage.objects (bucket_id, name, owner)
   SELECT 'fieldops-evidence', path, object_owner FROM evidence;
 
+  INSERT INTO storage.objects (bucket_id, name, owner) VALUES
+    ('fieldops-evidence', money_doc_path, money_a),
+    ('fieldops-evidence', money_vehicle_path, money_a);
+
   PERFORM public.record_finance_event_v1(jsonb_build_object(
     'organization_id', org_a, 'event_type', 'payout', 'direction', 'in',
     'amount', 100, 'currency', 'SAR', 'account_type', 'driver', 'account_id', driver_a,
@@ -160,6 +178,12 @@ BEGIN
     'organization_id', org_a, 'event_type', 'payout', 'direction', 'in',
     'amount', 100, 'currency', 'SAR', 'account_type', 'driver', 'account_id', money_a,
     'subject_type', 'driver_shift', 'subject_id', money_route, 'idempotency_key', money_wallet_key::text
+  ));
+
+  PERFORM public.record_finance_event_v1(jsonb_build_object(
+    'organization_id', org_a, 'event_type', 'payout', 'direction', 'in',
+    'amount', 100, 'currency', 'SAR', 'account_type', 'driver', 'account_id', wallet_reader_a,
+    'subject_type', 'driver_shift', 'subject_id', money_route, 'idempotency_key', reader_wallet_funding_key::text
   ));
 
   -- Existing receipts have the original inputs even if photo route metadata
@@ -318,8 +342,42 @@ BEGIN
     'historical receipt remains readable with its photo fields hidden when Storage ownership no longer matches');
   RETURN NEXT is(api.sign_fieldops_cash_drop_v1(20, 20, NULL, NULL, gen_random_uuid())->>'state',
     'balanced', 'user-type money driver can still use the prior release cash RPC');
+  RETURN NEXT ok(public.user_has_capability_v1('finance.withdrawal.request'),
+    'the default money-driver role explicitly grants withdrawal requests');
   RETURN NEXT is(api.request_fieldops_wallet_withdraw_v1(25, money_wallet_key)->>'state',
-    'requested', 'user-type money driver can still request withdrawal with wallet access');
+    'user-type money driver can still request withdrawal');
+
+  RETURN NEXT ok(public.user_has_capability_v1('kyc.write'),
+    'the default money-driver role explicitly grants self KYC');
+  FOR money_evidence IN
+    SELECT * FROM (VALUES
+      (money_doc_path, '{"artifact_kind":"identity","doc_key":"idDoc"}'::jsonb, 'document'),
+      (money_vehicle_path, '{"artifact_kind":"identity","document_type":"istimara"}'::jsonb, 'vehicle')
+    ) AS evidence(path, metadata, kind)
+  LOOP
+    RETURN NEXT ok(
+      (SELECT artifact_id IS NOT NULL FROM api.register_mobile_artifact_v1(jsonb_build_object(
+        'organization_id', org_a, 'storage_bucket', 'fieldops-evidence', 'storage_key', money_evidence.path,
+        'mime_type', 'image/jpeg', 'size_bytes', 128, 'source_system', 'fieldops_mobile_v2',
+        'metadata', money_evidence.metadata
+      ))),
+      format('prior client can register the money driver’s %s evidence', money_evidence.kind));
+  END LOOP;
+  RETURN NEXT lives_ok(
+    format('SELECT api.submit_fieldops_kyc_doc_v1(%L, %L, %L)', 'idDoc', money_doc_path, money_doc_key),
+    'prior client can submit the money driver’s required document');
+  RETURN NEXT lives_ok(
+    format('SELECT api.submit_fieldops_kyc_vehicle_v1(%L, %L, %L, %L, %L, %L)',
+      'MONEY-PLATE', 'MONEY-FIXTURE-VIN', '2026', 'Fixture model', money_vehicle_path, money_vehicle_key),
+    'prior client can submit the money driver’s vehicle registration');
+
+  PERFORM pg_temp.act_as(wallet_reader_a);
+  RETURN NEXT ok(public.user_has_capability_v1('wallet.read')
+    AND NOT public.user_has_capability_v1('finance.withdrawal.request'),
+    'the custom wallet reader has only the read capability');
+  RETURN NEXT throws_ok(format('SELECT api.request_fieldops_wallet_withdraw_v1(25, %L)', denied_key),
+    '42501', 'request_fieldops_wallet_withdraw_v1 requires finance.withdrawal.request permission',
+    'a funded wallet with read access alone cannot request a withdrawal');
 
   PERFORM pg_temp.act_as(ops_a);
   readback := api.resolve_fieldops_cash_drop_v1('driver', '{}'::jsonb)->'latest_drop';
@@ -346,14 +404,19 @@ BEGIN
   SELECT resolved.policy INTO STRICT policy
   FROM public.resolve_access_control_policy_v1('tenant', org_a) resolved;
   PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', org_a,
-    policy || jsonb_build_object('denies', jsonb_build_array(jsonb_build_object(
-      'capability_key', 'finance.withdrawal.request', 'scope_type', 'tenant', 'scope_id', org_a
-    ))), 1, 'FieldOps explicit denial fixture');
+    policy || jsonb_build_object('denies', jsonb_build_array(
+      jsonb_build_object('capability_key', 'finance.withdrawal.request', 'scope_type', 'tenant', 'scope_id', org_a),
+      jsonb_build_object('capability_key', 'kyc.write', 'scope_type', 'tenant', 'scope_id', org_a)
+    )), 1, 'FieldOps explicit denial fixture');
   SET LOCAL ROLE authenticated;
   PERFORM pg_temp.act_as(money_a);
   RETURN NEXT throws_ok(format('SELECT api.request_fieldops_wallet_withdraw_v1(25, %L)', denied_key),
     '42501', 'request_fieldops_wallet_withdraw_v1 requires finance.withdrawal.request permission',
-    'explicit withdrawal denial wins over the existing wallet action');
+    'explicit withdrawal denial wins over the default money-driver grant');
+  RETURN NEXT throws_ok(
+    format('SELECT api.submit_fieldops_kyc_doc_v1(%L, %L, %L)', 'idDoc', money_doc_path, denied_key),
+    '42501', 'submit_fieldops_kyc_doc_v1 requires kyc.write permission',
+    'explicit KYC denial wins over the default money-driver grant');
 
   SET LOCAL ROLE anon;
   PERFORM set_config('request.jwt.claim.sub', '', true);
@@ -393,7 +456,7 @@ BEGIN
     (SELECT count(*) FROM public.decision_log WHERE organization_id IN (org_a, org_b)
       AND performed_by_system = 'fieldops_mobile_v2'
       AND decision_category IN ('fieldops_cash_drop', 'fieldops_wallet_withdraw', 'fieldops_kyc_doc', 'fieldops_kyc_vehicle')),
-    15::BIGINT, 'receipt retries and denials add no decisions');
+    17::BIGINT, 'receipt retries and denials add no decisions');
   RETURN NEXT is(
     (SELECT count(*) FROM public.decision_log
       WHERE organization_id = org_a AND decision_inputs->>'actor_user_id' = driver_a::text
@@ -406,13 +469,15 @@ BEGIN
         AND correlation_id IN (balanced_photo_key, routed_balanced_photo_key)),
     2::BIGINT, 'balanced drops persist the verified photo in the caller’s scope');
   RETURN NEXT ok(
-    (SELECT count(*) = 3 AND bool_and(
+    (SELECT count(*) = 4 AND bool_and(
        (user_id = driver_a AND storage_path = doc_path)
-       OR (user_id = ops_a AND storage_path IN (old_doc_path, ops_doc_path)))
+       OR (user_id = ops_a AND storage_path IN (old_doc_path, ops_doc_path))
+       OR (user_id = money_a AND storage_path = money_doc_path))
      FROM public.fieldops_v2_kyc_docs WHERE organization_id IN (org_a, org_b))
-    AND (SELECT count(*) = 3 AND bool_and(
+    AND (SELECT count(*) = 4 AND bool_and(
           (user_id = driver_a AND istimara_storage_path = vehicle_path)
-          OR (user_id = ops_a AND istimara_storage_path IN (old_vehicle_path, ops_vehicle_path)))
+          OR (user_id = ops_a AND istimara_storage_path IN (old_vehicle_path, ops_vehicle_path))
+          OR (user_id = money_a AND istimara_storage_path = money_vehicle_path))
          FROM public.fieldops_v2_vehicles WHERE organization_id IN (org_a, org_b)),
     'only accepted self submissions persist document and vehicle rows');
 END;

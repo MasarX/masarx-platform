@@ -2,6 +2,44 @@
 BEGIN;
 SET LOCAL lock_timeout = '30s';
 
+-- Existing money-driver workflows include withdrawals and required onboarding.
+-- Carry the grants into active copies of that role while leaving policy denials intact.
+DO $money_driver_policy$
+DECLARE
+  v_policy RECORD;
+BEGIN
+  FOR v_policy IN
+    SELECT s.scope_type, s.scope_id, sv.schema_version, jsonb_set(sv.value, '{roles}', revised.roles) AS value
+    FROM public.settings s
+    JOIN public.settings_versions sv ON sv.id = s.settings_version_id AND sv.scope_hash = s.scope_hash
+    CROSS JOIN LATERAL (
+      SELECT jsonb_agg(
+        CASE WHEN role @> '{"key":"fieldops_money_driver","capability_keys":["tasks.complete","wallet.read","cash_drop.write"]}'::jsonb
+          THEN jsonb_set(role, '{capability_keys}', (role->'capability_keys') || to_jsonb(ARRAY(
+            SELECT capability
+            FROM unnest(ARRAY['finance.withdrawal.request', 'kyc.write']) AS grants(capability)
+            WHERE NOT (role->'capability_keys' ? capability)
+          )))
+          ELSE role
+        END ORDER BY position
+      ) AS roles
+      FROM jsonb_array_elements(sv.value->'roles') WITH ORDINALITY AS items(role, position)
+    ) revised
+    WHERE s.category = 'access_control_policy'
+      AND sv.approved_at IS NOT NULL
+      AND sv.effective_until IS NULL
+      AND revised.roles IS NOT NULL
+      AND revised.roles IS DISTINCT FROM (sv.value->'roles')
+  LOOP
+    PERFORM public.upsert_settings_value_v1(
+      'access_control_policy', v_policy.scope_type, v_policy.scope_id, v_policy.value,
+      'migration:20261210143114_fieldops_money_kyc_access_v1.sql', v_policy.schema_version,
+      'Grant money drivers withdrawal requests and self KYC'
+    );
+  END LOOP;
+END;
+$money_driver_policy$;
+
 -- All cash photo references use the same registration and Storage ownership checks.
 CREATE FUNCTION public.fieldops_owned_cash_drop_photo_v1(
   p_organization_id UUID,
@@ -328,7 +366,6 @@ AS $$
 DECLARE
   v_user_id UUID := auth.uid();
   v_org UUID;
-  v_withdrawal_access JSONB;
   v_existing UUID;
   v_existing_inputs JSONB;
   v_existing_request_id UUID;
@@ -344,11 +381,7 @@ BEGIN
   IF v_org IS NULL THEN
     RAISE EXCEPTION 'request_fieldops_wallet_withdraw_v1 requires organization context' USING ERRCODE = '42501';
   END IF;
-  -- Existing FieldOps clients offer withdrawal from the wallet.read surface.
-  v_withdrawal_access := public.user_capability_eval_v1('finance.withdrawal.request');
-  IF NOT COALESCE((v_withdrawal_access->>'allowed')::BOOLEAN, FALSE)
-     AND (v_withdrawal_access->>'reason' IS NOT DISTINCT FROM 'explicit_deny'
-          OR NOT public.user_has_capability_v1('wallet.read')) THEN
+  IF NOT public.user_has_capability_v1('finance.withdrawal.request') THEN
     RAISE EXCEPTION 'request_fieldops_wallet_withdraw_v1 requires finance.withdrawal.request permission' USING ERRCODE = '42501';
   END IF;
   IF p_idempotency_key IS NULL THEN
