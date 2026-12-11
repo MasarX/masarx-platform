@@ -436,9 +436,18 @@ test('nightly stack applies the registered public Edge function settings once', 
   expect(configured.sort()).toEqual(expected.sort());
 });
 
-test('hosted nightly installs WebKit before PWA, reuses FieldOps export, and skips empty visual suite', () => {
+test('hosted nightly builds the Next apps before browser tests and preserves the other browser lanes', () => {
   const npmFixture = [
+    'if [[ "$*" == "run build --workspace @masarx/console --workspace @masarx/portal" ]]; then',
+    '  [[ "$SUPABASE_URL" == http://127.0.0.1:54321 && "$NEXT_TELEMETRY_DISABLED" == 1 ]] || exit 20',
+    '  touch next-build-ready',
+    'fi',
     'case "${PLAYWRIGHT_JSON_OUTPUT_NAME##*/}" in',
+    '  console-portal.json)',
+    '    [[ -f next-build-ready && "$NIGHTLY_LOCAL_E2E" == 1 && -z "${CI+x}" ]] || exit 21',
+    '    echo \'{"suites":[{"specs":[{"file":"console-session.spec.ts","line":12,"tests":[' +
+      '{"projectName":"console","status":"expected","results":[{"status":"passed"}]}]}]}]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"',
+    '    exit 0 ;;',
     '  fieldops.json)',
     '    [[ -d "$FIELDOPS_WEB_EXPORT_DIR" && -z "${FIELDOPS_PWA_SMOKE:-}" ]] || exit 16',
     '    printf "%s\\n" "$FIELDOPS_WEB_EXPORT_DIR" > fieldops-export-used ;;',
@@ -466,12 +475,30 @@ test('hosted nightly installs WebKit before PWA, reuses FieldOps export, and ski
   const artifact = path.join(root, 'ci-reports', 'nightly-extended');
   expect(fs.readdirSync(artifact)).toEqual(['summary.txt']);
   const summary = fs.readFileSync(path.join(artifact, 'summary.txt'), 'utf8');
+  expect(summary).toContain('green Build Console and Portal against disposable Supabase (exit code 0)\n');
+  expect(summary).toContain('console console-session.spec.ts:12 passed\n');
   expect(summary).toContain('green FieldOps E2E (exit code 0)\n');
   expect(summary).toContain('green FieldOps PWA (exit code 0)\n');
   expect(summary).toContain('skip Console V2 visual (exit code 0)\n');
   const result = JSON.parse(fs.readFileSync(path.join(root, 'result.json'), 'utf8'));
   expect(validResult(result)).toBe(true);
   expect(result.status).toBe('green');
+});
+
+test.each([
+  ['schedule', sha, false],
+  ['workflow_dispatch', 'b'.repeat(40), false],
+  ['workflow_dispatch', sha, true],
+])('hosted extended branch run pins the dispatch commit (%s, %s)', (event, pin, accepted) => {
+  const run = runNightlyShell(':', ':', { hosted: true, hostedEnv: {
+    GITHUB_REF: 'refs/heads/topic', GITHUB_EVENT_NAME: event, NIGHTLY_DISPATCH_SHA: pin,
+  } });
+  expect(run.stdout.includes('[nightly] green Pinned Node version')).toBe(accepted);
+  if (!accepted) {
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('Extended tests off main require a manual dispatch pinned to the branch commit.');
+    expect(fs.existsSync(path.join(root, 'result.json'))).toBe(false);
+  }
 });
 
 test('hosted nightly skips non-spec visual directory contents and runs fail-closed once a visual spec exists', () => {
@@ -604,7 +631,8 @@ test('nightly reports fresh-checkout failure without publishing credentials or s
 });
 
 function runNightlyShell(signal, supabase = 'exit 1', {
-  hosted = false, npmFixture = ':', fixtureValue = '', preflightFixture = ':', reportDirectoryExitCode = 0, visualFiles = [],
+  hosted = false, hostedEnv = {}, npmFixture = ':', fixtureValue = '', preflightFixture = ':',
+  reportDirectoryExitCode = 0, visualFiles = [],
 } = {}) {
   const bash = process.platform === 'win32'
     ? path.resolve(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0],
@@ -680,7 +708,9 @@ function runNightlyShell(signal, supabase = 'exit 1', {
   command('setsid', 'exit 0');
   command('supabase', supabase);
   const env = { ...process.env, NIGHTLY_PRIVATE_FIXTURE: 'discarded' };
-  if (hosted) Object.assign(env, { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha });
+  if (hosted) Object.assign(env, {
+    GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha, ...hostedEnv,
+  });
   const args = hosted ? ' --hosted-extended' : '';
   return spawnSync(bash, ['-c', 'export PATH="$PWD/bin:$PATH"; bash scripts/ci/nightly-full.sh' + args], {
     cwd: root, encoding: 'utf8', timeout: 20000, windowsHide: true,

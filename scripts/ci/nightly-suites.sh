@@ -276,8 +276,16 @@ if run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
   # nightly-covers: test:a11y test:visual apps/console-v2/playwright.a11y.config.ts apps/console-v2/playwright.visual.config.ts
   # nightly-covers: test:e2e:landing playwright.landing.config.ts scripts/ci-hosted/playwright.landing.config.cjs
   if [[ $stack_ready -eq 1 ]]; then
-    run_browser 'Console Portal shared and accessibility E2E' console-portal env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
-      E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated npm run test:e2e -- || :
+    # Give the whole browser suite the completed Next build used by the hosted shipment journeys.
+    if run_suite 'Build Console and Portal against disposable Supabase' error '' env NEXT_TELEMETRY_DISABLED=1 \
+      npm run build --workspace @masarx/console --workspace @masarx/portal; then
+      run_browser 'Console Portal shared and accessibility E2E' console-portal env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
+        E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated npm run test:e2e -- || :
+      if [[ -n $diagnostics_dir && -s ci-reports/console-portal.json ]] &&
+         ! node scripts/ci/nightly-result.cjs browser-cases ci-reports/console-portal.json >> "$diagnostics_dir/summary.txt" 2>/dev/null; then
+        echo '[nightly] could not record Console and Portal browser case outcomes' >&2
+      fi
+    fi
     run_browser 'FieldOps mobile web E2E' fieldops-mobile env RUN_FIELDOPS_E2E=1 npm run test:e2e:fieldops-mobile -- || :
     if run_suite 'Build local FieldOps web export' error '' npm exec --offline --workspace @masarx/fieldops -- \
       expo export --platform web --output-dir "$stack/fieldops-web"; then
