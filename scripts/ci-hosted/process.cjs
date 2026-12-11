@@ -1,9 +1,39 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
+const { promisify } = require('node:util');
 const { sanitize, environmentSecrets, failureDetails } = require('./diagnostics.cjs');
 const TERMINATE_GRACE_MS = 5000;
+const GROUP_EXIT_GRACE_MS = 1500;
+const execFileAsync = promisify(execFile);
+
+function signalGroup(pid, signal) {
+  try { return process.kill(-pid, signal); }
+  catch (error) { if (error.code !== 'ESRCH') throw error; return false; }
+}
+
+async function groupIsRunning(pid) {
+  if (!signalGroup(pid, 0)) return false;
+  // A detached child starts a session. Zombies can linger after exit, but hold no resources.
+  const { stdout } = await execFileAsync('/usr/bin/ps', ['-s', String(pid), '-o', 'pgid=,stat='], { timeout: 500 })
+    .catch(error => {
+      if (error.code === 1 && !error.stdout && !error.stderr) return { stdout: '' };
+      throw error;
+    });
+  return stdout.trim().split('\n').some(line => {
+    const [group, state] = line.trim().split(/\s+/);
+    return Number(group) === pid && !/^[XZ]/.test(state);
+  });
+}
+
+async function waitForGroupExit(pid, deadline) {
+  while (await groupIsRunning(pid)) {
+    if (performance.now() >= deadline) throw new Error(`Process group ${pid} remained active after SIGKILL`);
+    await delay(50);
+  }
+}
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function retry(label, action, wait = sleep, { attempts = 3, retryable = () => true, quiet = false } = {}) {
@@ -31,21 +61,29 @@ function lines(consume) {
 }
 
 function run(command, args, { env = process.env, timeout = 600000, quiet = false, printQuietFailure = true, logFile, logPrefix = '', includeStderr = false,
-  onLine = () => false, idleMs = 0, idleMessage = () => 'No progress before deadline', subscribeProgress, cwd, signal } = {}) {
+  onLine = () => false, idleMs = 0, idleMessage = () => 'No progress before deadline', subscribeProgress, cwd, signal,
+  verifyGroupExit = false } = {}) {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
-    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+    if (verifyGroupExit && process.platform !== 'linux') throw new Error('Process group verification requires Linux');
+    const child = spawn(command, args, { cwd, env, shell: false, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     const secrets = environmentSecrets(env);
-    let stdout = ''; let stderr = ''; let combined = ''; let stopped; let idle; let killTimer;
+    let stdout = ''; let stderr = ''; let combined = ''; let stopped; let idle; let killTimer; let groupDeadline; let killError;
+    const stopGroup = firstSignal => {
+      if (!child.pid || killTimer) return;
+      const kill = signal => {
+        try { if (process.platform === 'win32') child.kill(signal); else signalGroup(child.pid, signal); }
+        catch (error) { killError ??= error; }
+      };
+      groupDeadline = performance.now() + TERMINATE_GRACE_MS + GROUP_EXIT_GRACE_MS;
+      kill(firstSignal);
+      killTimer = setTimeout(() => kill('SIGKILL'), TERMINATE_GRACE_MS);
+    };
     const stop = (reason, firstSignal = 'SIGTERM') => {
       if (stopped) return;
       stopped = reason;
       clearTimeout(idle);
-      const kill = signal => {
-        try { if (process.platform === 'win32') child.kill(signal); else process.kill(-child.pid, signal); } catch {}
-      };
-      kill(firstSignal);
-      killTimer = setTimeout(() => kill('SIGKILL'), TERMINATE_GRACE_MS);
+      stopGroup(firstSignal);
     };
     const abort = () => stop(signal.reason.message, 'SIGINT');
     signal?.addEventListener('abort', abort, { once: true });
@@ -72,10 +110,28 @@ function run(command, args, { env = process.env, timeout = 600000, quiet = false
     const unsubscribe = idleMs ? subscribeProgress?.(touch) : undefined;
     let launchError;
     child.on('error', error => { launchError = error; });
-    child.on('close', (status, exitSignal) => {
+    child.on('close', async (status, exitSignal) => {
       signal?.removeEventListener('abort', abort);
       unsubscribe?.(); out.end(); err.end();
-      clearTimeout(timer); clearTimeout(idle); clearTimeout(killTimer);
+      clearTimeout(timer); clearTimeout(idle);
+      try {
+        if (verifyGroupExit && child.pid) {
+          // `close` covers the child and its pipes. A descendant can close the pipes and keep running.
+          if (!killTimer && await groupIsRunning(child.pid)) stopGroup('SIGTERM');
+          if (killTimer) await waitForGroupExit(child.pid, groupDeadline);
+          if (killError) throw killError;
+        }
+      } catch (error) {
+        // A failed inspection must not cancel the force-stop while a descendant could still be running.
+        try { signalGroup(child.pid, 'SIGKILL'); }
+        catch (killFailure) { error = new AggregateError([error, killFailure], `${error.message}; ${killFailure.message}`); }
+        const failure = new Error(`Could not stop ${path.basename(command)} process group: ${error.message}`, { cause: error });
+        failure.code = 'PROCESS_GROUP_CLEANUP';
+        reject(failure);
+        return;
+      } finally {
+        clearTimeout(killTimer);
+      }
       if (status !== 0 || launchError || stopped) {
         const error = new Error(sanitize(stopped || launchError?.message || `${path.basename(command)} ${args[0]} failed (exit ${status})`, secrets));
         error.failure = { ...failureDetails({ status, signal: exitSignal, error: launchError, stdout, stderr }, secrets),

@@ -5,6 +5,7 @@ const { once } = require('node:events');
 const { createServer } = require('node:net');
 
 const owner = require.resolve('../../../scripts/ci-hosted/browser-servers.cjs');
+const processRunner = require.resolve('../../../scripts/ci-hosted/process.cjs');
 const host = '127.0.0.1';
 
 async function bind(port) {
@@ -16,33 +17,47 @@ async function bind(port) {
 const close = server => new Promise((resolve, reject) =>
   server.close(error => error ? reject(error) : resolve()));
 
-test.each(['SIGINT', 'SIGTERM', 'failure'])('releases the server port on %s before the next step', async outcome => {
+test.each([
+  ['SIGINT', false],
+  ['SIGTERM', false],
+  ['failure', false],
+  ['SIGINT', true],
+])('releases the server port on %s before the next step (stubborn descendant: %s)', async (outcome, stubborn) => {
   const lease = await bind(0);
   const { port } = lease.address();
   await close(lease);
 
   const application = `
     const http = require('node:http');
+    if (${stubborn}) {
+      process.on('SIGINT', () => {});
+      process.on('SIGTERM', () => {});
+    }
     http.createServer((_req, res) => res.end(String(process.pid))).listen(${port}, '${host}');
   `;
+  const launcher = stubborn ? `
+    const { spawn } = require('node:child_process');
+    spawn(process.execPath, ['-e', ${JSON.stringify(application)}], { stdio: 'ignore' });
+  ` : application;
   const step = `
     const { once } = require('node:events');
     const { withBrowserServers } = require(${JSON.stringify(owner)});
+    const { run } = require(${JSON.stringify(processRunner)});
     withBrowserServers([{
       url: 'http://${host}:${port}/healthz',
-      command: 'node -e "$BROWSER_SERVER_FIXTURE" & wait',
-      env: { BROWSER_SERVER_FIXTURE: process.argv[1] },
       timeout: 8000,
     }], async ({ signal }) => {
       process.send('suite started');
       await once(process, 'message', { signal });
       throw new Error('Synthetic browser failure');
-    }).catch(error => {
+    }, (_server, signal) => run(process.execPath, ['-e', process.argv[1]], {
+      signal, verifyGroupExit: true,
+    })).catch(error => {
       console.error(error.message);
       process.exitCode = 1;
     }).finally(() => process.disconnect());
   `;
-  const child = spawn('bash', ['-c', 'exec node -e "$1" "$2"', 'step', step, application], {
+  const child = spawn(process.execPath, ['-e', step, launcher], {
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   });
   const exited = once(child, 'close', { signal: AbortSignal.timeout(15_000) });
@@ -76,3 +91,18 @@ test.each(['SIGINT', 'SIGTERM', 'failure'])('releases the server port on %s befo
     }
   }
 }, 20_000);
+
+test('refuses an unregistered server command before starting the suite', async () => {
+  const { withBrowserServers } = require(owner);
+  const lease = await bind(0);
+  const { port } = lease.address();
+  await close(lease);
+  const execute = jest.fn();
+  await expect(withBrowserServers([{
+    command: 'node --version',
+    cwd: process.cwd(),
+    url: `http://${host}:${port}/healthz`,
+    timeout: 8000,
+  }], execute)).rejects.toThrow('Unknown hosted browser server command');
+  expect(execute).not.toHaveBeenCalled();
+});

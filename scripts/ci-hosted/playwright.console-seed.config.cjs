@@ -2,7 +2,7 @@
 const path = require('node:path');
 const { defineConfig } = require('@playwright/test');
 const hosted = require('./playwright.console-hosted.cjs');
-const { playwrightWebServers } = require('./browser-servers.cjs');
+const { playwrightWebServers, serverCommands } = require('./browser-servers.cjs');
 const root = path.resolve(__dirname, '../..');
 
 module.exports = defineConfig({
@@ -14,7 +14,7 @@ module.exports = defineConfig({
   workers: 1,
   webServer: playwrightWebServers([
     hosted.webServer[0],
-    { ...hosted.webServer[1], command: 'npm run preview:e2e' },
+    { ...hosted.webServer[1], command: serverCommands.consolePreview },
   ]),
   reporter: [['list']],
   outputDir: path.join(root, 'test-results/console-seed'),

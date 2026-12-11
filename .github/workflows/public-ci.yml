@@ -1011,7 +1011,7 @@ jobs:
           fi
       # Runs after a landing failure too, so one run reports both suites.
       - name: 'Run browser tests: Console V2 seed-mode axe suite'
-        # Current 100-test suite: p95 247 s plus 25%, rounded up. See ci-timings.json and #2299.
+        # Apply the 25% margin to the larger of the p95 and the timeout's elapsed floor in ci-timings.json (#2299).
         timeout-minutes: 6
         id: console_a11y
         if: ${{ !cancelled() && steps.console.outputs.present == 'true' && steps.chromium.outcome == 'success' }}

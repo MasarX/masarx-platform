@@ -1836,12 +1836,31 @@ unzip() { printf 'unpacked\n'; }
     expect(measuredSteps.length).toBeGreaterThan(0);
     for (const name of measuredSteps) {
       const step = job.steps.find(candidate => candidate.name === name);
-      const stepP95 = Math.max(step_p95_seconds[name], sample.steps?.[step.id]?.p95_seconds ?? 0);
-      const stepLimit = Math.ceil(stepP95 * 1.25 / 60);
+      const stepSample = sample.steps?.[step.id];
+      const stepBudgetSeconds = Math.max(step_p95_seconds[name], stepSample?.p95_seconds ?? 0,
+        ...(stepSample?.cancelled_at_limit ?? []).map(run => run.elapsed_seconds));
+      const stepLimit = Math.ceil(stepBudgetSeconds * 1.25 / 60);
       expect(step['timeout-minutes']).toBe(jobId === 'unit' && name === 'Run subject'
         ? mergeGroupLimit(singleShard.step_p95_seconds[name], stepLimit)
         : stepLimit);
     }
+  });
+
+  test('reconstructs the axe timing percentiles from completed and timed-out first attempts', () => {
+    const { jobs } = require('../../../.github/ci-timings.json');
+    const { sample, runs, p95_seconds: p95, max_completed_seconds: maxCompleted, cancelled_at_limit: cancellations } =
+      jobs.e2e.steps.console_a11y;
+    expect(sample.merge_group.length).toBeGreaterThan(0);
+    expect(sample.main_nightly.length).toBeGreaterThan(0);
+    expect(cancellations.length).toBeGreaterThan(0);
+    const completed = [...sample.merge_group, ...sample.main_nightly];
+    const observations = [...completed, ...cancellations];
+    expect(observations).toHaveLength(runs);
+    expect(new Set(observations.map(row => row.run)).size).toBe(runs);
+    expect(new Set(observations.map(row => row.job)).size).toBe(runs);
+    const elapsed = observations.map(row => row.elapsed_seconds).sort((a, b) => a - b);
+    expect(p95).toBe(elapsed[Math.ceil(runs * 0.95) - 1]);
+    expect(maxCompleted).toBe(Math.max(...completed.map(row => row.elapsed_seconds)));
   });
 
   test('sets the Lint step limit on Unit Jest shard 1 from the measured Lint step', () => {
