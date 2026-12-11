@@ -27,10 +27,13 @@ import { renderWithIntl } from "./test-utils";
 
 const catalogs = { en: enMessages, ar: arMessages } as const;
 type Locale = keyof typeof catalogs;
-// Written by hand, not read from the helper, so the isolation is pinned on its own (QA ruling on #1624).
-const shownKey = (locale: Locale, key: string) => (locale === "ar" ? `\u2066${key}\u2069` : key);
-const denialNotice = (locale: Locale, key: string) =>
-  catalogs[locale].ui.common.capabilityDeniedWithKey.replace("{capability}", shownKey(locale, key));
+// #2319: the notice names the permission by its catalog label, or leaves it out; the key never shows.
+// Labels are written by hand, not read from the helper, so each is pinned on its own.
+const settingsReadLabel = { en: "settings access", ar: "الوصول إلى الإعدادات" } as const;
+const denialNotice = (locale: Locale, label?: string) =>
+  label
+    ? catalogs[locale].ui.common.capabilityDeniedWithLabel.replace("{permission}", label)
+    : catalogs[locale].ui.common.capabilityDenied;
 const capabilityRefusal = (key: string) => new Error(`Capability denied: ${key}`);
 const mockClient = (client: Record<string, unknown>) =>
   (createUiServerClient as unknown as jest.Mock).mockReturnValue(client);
@@ -56,7 +59,8 @@ describe.each(["en", "ar"] as const)("capability denial on the request pages in 
       accessPolicy: jest.fn().mockRejectedValue(capabilityRefusal("access_policy.request")),
     });
     render(await AccessPolicyRequestPage({ appLabel: "Console", testIdPrefix: "apr" }));
-    expect(screen.getByTestId("apr-blocked").textContent).toContain(denialNotice(locale, "access_policy.request"));
+    expect(screen.getByTestId("apr-blocked").textContent).toContain(denialNotice(locale));
+    expect(screen.getByTestId("apr-blocked").textContent).not.toContain("access_policy.request");
     expect(screen.queryByTestId("apr-error")).toBeNull();
     expect(screen.queryByTestId("apr-ready")).toBeNull();
     expect(screen.queryByTestId("request-form")).toBeNull();
@@ -70,7 +74,8 @@ describe.each(["en", "ar"] as const)("capability denial on the request pages in 
     });
     render(await SettingsRequestPage({ appLabel: "Portal", testIdPrefix: "srp", searchParams: {}, requestHref: "/portal/settings/request" }));
     expect(screen.getByTestId("srp-blocked")).toBeInTheDocument();
-    expect(screen.getByTestId("srp-blocked-notice").textContent).toContain(denialNotice(locale, "settings.request.write"));
+    expect(screen.getByTestId("srp-blocked-notice").textContent).toContain(denialNotice(locale));
+    expect(screen.getByTestId("srp-blocked-notice").textContent).not.toContain("settings.request.write");
     expect(screen.queryByTestId("srp-error-notice")).toBeNull();
     expect(screen.queryByTestId("request-form")).toBeNull();
   });
@@ -92,19 +97,21 @@ describe.each(["en", "ar"] as const)("capability denial on the request pages in 
     );
     expect(settingsPreview).toHaveBeenCalled();
     expect(screen.getByTestId("srp-blocked")).toBeInTheDocument();
-    expect(screen.getByTestId("srp-blocked-notice").textContent).toContain(denialNotice(locale, "settings.read"));
+    expect(screen.getByTestId("srp-blocked-notice").textContent).toContain(denialNotice(locale, settingsReadLabel[locale]));
+    expect(screen.getByTestId("srp-blocked-notice").textContent).not.toContain("settings.read");
     expect(screen.queryByTestId("srp-error-notice")).toBeNull();
     expect(screen.queryByTestId("request-form")).toBeNull();
   });
 
-  test("settings request page isolates the missing category capability", async () => {
+  test("settings request page leaves the missing category capability key out", async () => {
     mockClient({
       me: jest.fn().mockResolvedValue({ capabilities: [] }),
       listResource: jest.fn().mockResolvedValue({ items: [category], total: 1 }),
       settingsPreview: jest.fn(),
     });
     render(await SettingsRequestPage({ appLabel: "Portal", testIdPrefix: "srp", searchParams: {}, requestHref: "/portal/settings/request" }));
-    expect(screen.getByTestId("srp-blocked-notice").textContent).toContain(denialNotice(locale, "settings.request.write"));
+    expect(screen.getByTestId("srp-blocked-notice").textContent).toContain(denialNotice(locale));
+    expect(screen.getByTestId("srp-blocked-notice").textContent).not.toContain("settings.request.write");
     expect(screen.queryByTestId("request-form")).toBeNull();
   });
 });

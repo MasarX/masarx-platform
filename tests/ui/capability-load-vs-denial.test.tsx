@@ -459,9 +459,9 @@ describe("route-boundary gates", () => {
     expect(view.props.find((props) => "headerActions" in props)?.headerActions).toBeNull();
     expect(view.testIds).not.toContain(testId);
   };
-  const expectPickupBlocked = (prefix: string, capability: string) => (view: View, denial: Denial) => {
+  const expectPickupBlocked = (prefix: string, permission: string) => (view: View, denial: Denial) => {
     const detail = String(view.props.find((props) => props.testId === `${prefix}-blocked`)?.detail);
-    if (denial === "loaded") expect(detail).toBe(`Capability denied: ${capability}`);
+    if (denial === "loaded") expect(detail).toBe(`You do not have the ${permission} permission. Ask your organization admin for access.`);
     else expect(detail).toBe("Your session could not be loaded.");
     expect(view.props.some((props) => props.testIdPrefix === `${prefix}-create`)).toBe(false);
   };
@@ -474,7 +474,7 @@ describe("route-boundary gates", () => {
     }],
     ["access policy request action", () => AccessPolicyPage({ appLabel: "Portal", testIdPrefix: "ap", requestHref: "/portal/access-policy/request", requestCapability: "access_policy.request" }), {}, (view) => {
       expect(view.props.find((props) => props["data-testid"] === "ap-request")).toEqual(
-        expect.objectContaining({ disabled: true, title: "Requires access_policy.request capability." }));
+        expect.objectContaining({ disabled: true, title: "You do not have permission for this action. Ask your organization admin for access." }));
       expect(view.props.some((props) => props.href === "/portal/access-policy/request")).toBe(false);
     }],
     // A loaded read is denied by the server policy read; a refusal never makes that read.
@@ -488,12 +488,12 @@ describe("route-boundary gates", () => {
     ["settings request", () => SettingsRequestPage({ appLabel: "Portal", testIdPrefix: "sr", searchParams: {}, requestHref: "/portal/settings/request" }), {
       listResource: async () => ({ items: [{ category: "branding", request_capability: "settings.request", allowed_scopes: ["tenant"] }], total: 1 }),
     }, (view) => {
-      expect(view.props.find((props) => props.testId === "sr-blocked-notice")?.detail).toBe("Capability denied: settings.request");
+      expect(view.props.find((props) => props.testId === "sr-blocked-notice")?.detail).toBe("You do not have permission for this action. Ask your organization admin for access.");
       expect(view.testIds).toContain("sr-blocked");
       expect(view.testIds).not.toContain("sr-ready");
     }],
-    ["pickup requests", () => PickupRequestsPage({ appKey: "portal", appBasePath: "/portal", searchParams: {}, testIdPrefix: "pr" }), {}, expectPickupBlocked("pr", "shipments.write")],
-    ["pickup waves", () => PickupWavesPage({ appKey: "portal", appBasePath: "/portal", searchParams: {}, testIdPrefix: "pw" }), {}, expectPickupBlocked("pw", "fleet.write")],
+    ["pickup requests", () => PickupRequestsPage({ appKey: "portal", appBasePath: "/portal", searchParams: {}, testIdPrefix: "pr" }), {}, expectPickupBlocked("pr", "shipment update")],
+    ["pickup waves", () => PickupWavesPage({ appKey: "portal", appBasePath: "/portal", searchParams: {}, testIdPrefix: "pw" }), {}, expectPickupBlocked("pw", "fleet update")],
     // A read-only ledger with no client-side denial: rows come only from the server-scoped read, and no action renders.
     ["pickup failures", () => PickupFailuresPage({ appBasePath: "/portal", searchParams: {}, testIdPrefix: "pf" }), {}, (view) => {
       expect(view.testIds).toContain("pf-ready");
@@ -516,7 +516,7 @@ describe("route-boundary gates", () => {
       registry({ key: "workflow_templates", capability_write: "workflow_templates.write" }), expectFormDenied({ en: "You do not have permission to create workflows in this scope.", ar: "ليس لديك صلاحية لإنشاء سير عمل في هذا النطاق." }, ["wtpl-name", "wtpl-clone", "wtpl-submit"])],
     ["workflow template studio", () => WorkflowTemplateStudioPage({ templateId: "template-1", appBasePath: "/portal", testIdPrefix: "wts" }), {}, (view) => {
       expect(view.props.some((props) => props.webhookTriggersDeniedReason === "webhooks.read") ||
-        view.text.includes("Webhook triggers unavailable. Requires webhooks.read capability.")).toBe(true);
+        view.text.includes("Webhook triggers unavailable. You do not have the webhooks read permission. Ask your organization admin for access.")).toBe(true);
     }],
   ];
 

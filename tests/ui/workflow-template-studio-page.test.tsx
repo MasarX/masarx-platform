@@ -481,7 +481,7 @@ describe("WorkflowTemplateStudioPage", () => {
     expect(screen.getByText("Schedules: 1")).toBeInTheDocument();
     expect(screen.getByText("Recurring shipments")).toBeInTheDocument();
     expect(
-      screen.getByText("Webhook triggers unavailable. Requires webhooks.read capability.")
+      screen.getByText("Webhook triggers unavailable. You do not have the webhooks read permission. Ask your organization admin for access.")
     ).toBeInTheDocument();
   });
 });

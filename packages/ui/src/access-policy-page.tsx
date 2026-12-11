@@ -11,7 +11,8 @@ import { createUiTranslator } from "./i18n";
 import { buildTestId } from "./test-ids";
 import { labelFromKey } from "./resource-query";
 import { formatReferenceValue } from "./resource-utils";
-import { formatUiError, getCapabilityDenial, isolateForLocale } from "./utils";
+import { formatCapabilityDenied, formatUiError, getCapabilityDenial } from "./utils";
+import { resolveNavigationDisabledReason } from "./navigation-disabled-reason";
 import { hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet } from "./capabilities";
 
 type AccessPolicyPageProps = {
@@ -108,9 +109,7 @@ export async function AccessPolicyPage({
         type="button"
         variant="ghost"
         disabled
-        title={t("request.requiresCapability", {
-          capability: isolateForLocale(requestCapabilityKey),
-        })}
+        title={formatCapabilityDenied(requestCapabilityKey, resolveNavigationDisabledReason("missing_capability"))}
         data-testid={requestTestId}
       >
         {effectiveRequestLabel}
@@ -124,9 +123,8 @@ export async function AccessPolicyPage({
   }
 
   if (errorMessage && capabilityDenial) {
-    deniedMessage = capabilityDenial.capability
-      ? t("request.requiresCapability", { capability: isolateForLocale(capabilityDenial.capability) })
-      : errorMessage;
+    // formatUiError already wrote the denial through formatCapabilityDenied (#2319).
+    deniedMessage = errorMessage;
     errorMessage = null;
   }
 

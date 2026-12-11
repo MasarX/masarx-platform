@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { getPublicConfig, resolveUiMessages } from "@masarx/config";
+import { findCapabilityLabel, getPublicConfig, resolveUiMessages } from "@masarx/config";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -100,12 +100,14 @@ export function getCapabilityDenial(error: unknown): { capability: string | null
   return { capability: extractCapabilityDeniedKey(message) };
 }
 
-// The capability-denial notice in the app language; the caller's fallback stands without a catalog entry.
-export function formatCapabilityDenied(capability: string | null, fallback: string) {
-  const locale = uiLocale();
-  const template = commonUiCopy(locale, capability ? "capabilityDeniedWithKey" : "capabilityDenied");
+// The capability-denial notice in the app language. It names the permission by its catalog label and never
+// shows the key (#2319); a capability without a label gets the key-free sentence. The caller's fallback
+// stands without a catalog entry. Every Next.js notice about a missing capability goes through here.
+export function formatCapabilityDenied(capability: string | null, fallback: string, locale: string = uiLocale()) {
+  const label = findCapabilityLabel(capability, locale);
+  const template = commonUiCopy(locale, label ? "capabilityDeniedWithLabel" : "capabilityDenied");
   if (template === null) return fallback;
-  return capability ? template.replace("{capability}", isolateForLocale(capability, locale)) : template;
+  return label ? template.replace("{permission}", label) : template;
 }
 
 // Visible error text is the caller's translated fallback plus an opaque reference ID; backend text never passes through (#723).

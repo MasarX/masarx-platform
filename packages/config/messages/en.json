@@ -454,8 +454,8 @@
     },
     "common": {
       "errorReference": "Reference: {id}",
-      "capabilityDenied": "Capability denied",
-      "capabilityDeniedWithKey": "Capability denied: {capability}",
+      "capabilityDenied": "You do not have permission for this action. Ask your organization admin for access.",
+      "capabilityDeniedWithLabel": "You do not have the {permission} permission. Ask your organization admin for access.",
       "workflowFirst": "Workflow-first",
       "remove": "Remove",
       "invalidJson": "Enter valid JSON in this field, then submit again.",
@@ -843,7 +843,6 @@
         "noSelection": "Select rows to enable this action.",
         "noHref": "Command execution is not configured.",
         "noRpc": "Action execution is not configured.",
-        "requiresCapability": "Requires {capability} capability.",
         "requiresSingle": "Select exactly one row.",
         "minSelection": "Select at least {min, plural, one {# row} other {# rows}}.",
         "maxSelection": "{max, plural, one {Select at most # row.} other {Select # or fewer rows.}}"
@@ -1808,7 +1807,6 @@
         "action": "Request access from your organization admin, then refresh."
       },
       "diagnostics": {
-        "blockedDetailWithCapability": "Missing required capability: {capability}.",
         "labels": {
           "resource": "Resource",
           "scope": "Scope",
@@ -1863,7 +1861,6 @@
         "manage": "Manage commands",
         "import": "Import",
         "importDisabled": "Import is not configured for this table yet.",
-        "importRequiresCapability": "Import requires the {capability} capability.",
         "createResource": "Create {resource}"
       },
       "table": {
@@ -1932,9 +1929,6 @@
         "loadResourceList": "Unable to load resource list.",
         "loadCommandRegistry": "Unable to load actions.",
         "loadRecord": "Unable to load record."
-      },
-      "commands": {
-        "requiresCapability": "Requires {capability} capability."
       },
       "openMode": {
         "title": "Open",
@@ -2086,7 +2080,7 @@
         "openFullView": "Open triggers",
         "webhooks": {
           "title": "Webhook sources",
-          "denied": "Webhook triggers unavailable. Requires {capability} capability."
+          "denied": "Webhook triggers unavailable."
         },
         "workflowRuns": {
           "count": "Workflow triggers: {count}",
@@ -3399,8 +3393,7 @@
         "description": "You do not have permission to view the access policy for this scope."
       },
       "request": {
-        "label": "Request change",
-        "requiresCapability": "Requires {capability} capability."
+        "label": "Request change"
       },
       "summary": {
         "title": "Summary",
@@ -5206,7 +5199,7 @@
         "createOnly": "Create only",
         "upsert": "Upsert",
         "importNotEnabled": "This table is available here, but import is not enabled for it yet.",
-        "missingCapability": "Import is enabled for this table, but your current role is missing the required capability:",
+        "missingCapability": "Import is enabled for this table, but your current role cannot import into it.",
         "scopeTitle": "Import scope",
         "scopeDescription": "Choose the tenant, client, or sender context once. The importer will reuse that scope automatically for matching, validation, related pickers, and the final write.",
         "scopeLockedPlaceholder": "{scope} is fixed by your access scope",

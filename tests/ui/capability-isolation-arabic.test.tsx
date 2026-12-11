@@ -26,19 +26,15 @@ import { WorkflowTemplateStepsBuilder } from "../../packages/ui/src/workflow-tem
 import { WorkflowTemplateStudioPage } from "../../packages/ui/src/workflow-template-studio-page";
 import { renderWithIntl } from "./test-utils";
 
-// #1624: every catalog string that inserts {capability} isolates the Latin key in Arabic.
-// On main these insertions passed the bare key, so each expected string below is absent there.
+// #1624: every catalog string that inserted {capability} isolated the Latin key in Arabic.
+// #2319: those notices now go through the shared formatter, which names the permission and shows no key.
 
-// Written by hand, not read from the helper, so the isolation is pinned on its own (QA ruling on #1624).
-const isolated = (key: string) => `\u2066${key}\u2069`;
+// Expected Arabic text is written by hand, not read from the catalog or the helper (QA ruling on #1624).
 const messages = { ...arUiMessages, ...arConsoleMessages } as Record<string, unknown>;
 const renderArabic = (node: unknown) => renderWithIntl(node as React.ReactElement, { locale: "ar", messages });
 const mockServerClient = (client: Record<string, unknown>) =>
   (createUiServerClient as unknown as jest.Mock).mockReturnValue(client);
-const webhooksDenied = arUiMessages.ui.workflowStudio.triggers.webhooks.denied.replace(
-  "{capability}",
-  isolated("webhooks.read"),
-);
+const webhooksDenied = `${arUiMessages.ui.workflowStudio.triggers.webhooks.denied} ليس لديك إذن قراءة خطافات الويب. اطلب الوصول من مسؤول مؤسستك.`;
 
 const previousLocale = process.env.NEXT_PUBLIC_LOCALE;
 beforeEach(() => {
@@ -51,7 +47,7 @@ afterEach(() => {
   else process.env.NEXT_PUBLIC_LOCALE = previousLocale;
 });
 
-test("resource download and clone reasons isolate the capability in Arabic", () => {
+test("resource download and clone reasons name the permission in Arabic (#2319)", () => {
   const t = (key: string, values?: Record<string, unknown>) => `${key} ${String(values?.capability ?? "")}`;
   const actions = resolveResourceBulkActions({
     t,
@@ -69,14 +65,14 @@ test("resource download and clone reasons isolate the capability in Arabic", () 
     locale: "ar",
   });
   expect(actions.find((action) => action.key === "tasks.download.labels")?.disabledReason).toBe(
-    `disabled.requiresCapability ${isolated("tasks.download")}`,
+    "ليس لديك إذن لهذا الإجراء. اطلب الوصول من مسؤول مؤسستك.",
   );
   expect(actions.find((action) => action.key === "tasks.clone")?.disabledReason).toBe(
-    `disabled.requiresCapability ${isolated("tasks.write")}`,
+    "ليس لديك إذن تحديث المهام. اطلب الوصول من مسؤول مؤسستك.",
   );
 });
 
-test("steps builder triggers drawer isolates the denied webhook capability in Arabic", async () => {
+test("steps builder triggers drawer names the denied webhook permission in Arabic (#2319)", async () => {
   renderArabic(
     <WorkflowTemplateStepsBuilder
       workflowTemplateId="template-1"
@@ -96,7 +92,7 @@ test("steps builder triggers drawer isolates the denied webhook capability in Ar
   expect(within(drawer).getByText(webhooksDenied)).toBeInTheDocument();
 });
 
-test("studio triggers tab isolates the denied webhook capability in Arabic", async () => {
+test("studio triggers tab names the denied webhook permission in Arabic (#2319)", async () => {
   window.location.hash = "#workflow-triggers";
   mockServerClient({
     readRegistry: jest.fn().mockResolvedValue({ resources: [] }),

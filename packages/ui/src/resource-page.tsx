@@ -65,9 +65,9 @@ import { createUiTranslator, formatUiList, resolveRowDisplayText, resolveUiTimeZ
 import { buildTestId } from "./test-ids";
 import {
   cn,
+  formatCapabilityDenied,
   formatUiError,
   getCapabilityDenial,
-  isolateForLocale,
   isAuthorizationUiError,
   isStatementTimeoutUiError,
 } from "./utils";
@@ -1229,7 +1229,7 @@ export async function ResourcePage({
     resource && !importConfigured
       ? t("actions.importDisabled")
       : resource && importCapability && !hasCapability(capabilitySet, importCapability)
-        ? t("actions.importRequiresCapability", { capability: isolateForLocale(importCapability) })
+        ? formatCapabilityDenied(importCapability, resolveNavigationDisabledReason("missing_capability"))
         : null;
   const importReturnHref = buildHref(safeBaseHref, (() => {
     const params = new URLSearchParams();
@@ -1457,9 +1457,7 @@ export async function ResourcePage({
 
   const capabilityDeniedKey = capabilityDenial?.capability ?? null;
   const blockedDetail = capabilityDeniedKey
-    ? t("diagnostics.blockedDetailWithCapability", {
-        capability: isolateForLocale(capabilityDeniedKey),
-      })
+    ? formatCapabilityDenied(capabilityDeniedKey, deniedMessage ?? resolveNavigationDisabledReason("missing_capability"))
     : deniedMessage;
   const blockedDetailNode = buildNoticeDiagnostics({
     rawError: deniedMessage,
