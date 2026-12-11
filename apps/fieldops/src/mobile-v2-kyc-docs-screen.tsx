@@ -9,7 +9,7 @@
 // the source DocCard primitive.
 
 import * as React from "react";
-import { redactDisplayErrorText } from "./mobile-display-error";
+import { readRpcErrorFields, redactDisplayErrorText } from "./mobile-display-error";
 import {
   ActivityIndicator,
   ScrollView,
@@ -305,7 +305,7 @@ export function MobileV2KycDocsScreen(
       setCameraDocKey(null);
     } catch (error) {
       setCameraError(redactDisplayErrorText(
-        error instanceof Error ? error.message : undefined,
+        readRpcErrorFields(error).message,
         copy.cameraCaptureFailedError,
       ));
     }

@@ -8,7 +8,7 @@
 // callback; submit is gated until all 4 are present.
 
 import * as React from "react";
-import { redactDisplayErrorText } from "./mobile-display-error";
+import { readRpcErrorFields, redactDisplayErrorText } from "./mobile-display-error";
 import {
   ActivityIndicator,
   Pressable,
@@ -251,7 +251,7 @@ export function MobileV2KycVehiclePhotosScreen(
       setCameraAngle(null);
     } catch (error) {
       setCameraError(redactDisplayErrorText(
-        error instanceof Error ? error.message : undefined,
+        readRpcErrorFields(error).message,
         copy.cameraCaptureFailedError,
       ));
     }

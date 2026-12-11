@@ -138,7 +138,12 @@ import {
   resolvePreferredAuthMethod,
 } from "./src/mobile-auth-methods";
 import { formatAuthErrorMessage } from "./src/mobile-auth-errors";
-import { formatUnknownError, readRawErrorText, redactDisplayErrorText } from "./src/mobile-display-error";
+import {
+  formatUnknownError,
+  readRawErrorText,
+  readRpcErrorFields,
+  redactDisplayErrorText,
+} from "./src/mobile-display-error";
 import {
   installGlobalCrashHandler,
   installUnhandledRejectionHandler,
@@ -7414,7 +7419,7 @@ function ScanScreen({
         });
       } catch (error) {
         const message = redactDisplayErrorText(
-          error instanceof Error && error.message ? error.message : undefined,
+          readRpcErrorFields(error).message || undefined,
           "Attestation failed. Retry while online.",
         );
         Alert.alert("Attestation required", message);
@@ -8072,7 +8077,7 @@ function LocationScreen({
         });
       } catch (error) {
         const message = redactDisplayErrorText(
-          error instanceof Error && error.message ? error.message : undefined,
+          readRpcErrorFields(error).message || undefined,
           "Attestation failed. Retry while online.",
         );
         Alert.alert("Attestation required", message);
@@ -8395,7 +8400,7 @@ function WalletCard({
         if (current()) setFeedback(strings.summaryWarning);
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "";
+      const { message = "" } = readRpcErrorFields(error);
       if (current()) setFeedback(message === "wallet-invalid-currency" ? strings.invalidCurrency :
         message === "wallet-invalid-amount" ? strings.invalidAmount :
         ["Completion evidence session changed.", "driver_wallet_scope_changed"].includes(message)

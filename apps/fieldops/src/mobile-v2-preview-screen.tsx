@@ -14,7 +14,11 @@
 
 import * as React from "react";
 import { decodeBase64ToArrayBuffer } from "./mobile-base64";
-import { redactDisplayErrorText } from "./mobile-display-error";
+import {
+  formatMobileV2UserError,
+  readRpcErrorFields,
+  redactDisplayErrorText,
+} from "./mobile-display-error";
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
@@ -719,24 +723,6 @@ function resolveMobileV2ArtifactId(raw: unknown): string | null {
   return rows
     .map((row) => (row !== null && typeof row === "object" ? (row as Record<string, unknown>).artifact_id : null))
     .find((value): value is string => typeof value === "string" && value.trim() !== "") ?? null;
-}
-
-function formatMobileV2UserError(error: unknown, fallback: string): string {
-  const raw = error instanceof Error ? error.message : "";
-  const lower = raw.toLowerCase();
-  if (
-    raw.trim().length === 0 ||
-    lower.includes("backend") ||
-    lower.includes("rpc") ||
-    lower.includes("readback") ||
-    lower.includes("executor") ||
-    lower.includes("debug") ||
-    lower.includes("trace") ||
-    lower.includes("diagnostic")
-  ) {
-    return fallback;
-  }
-  return redactDisplayErrorText(raw, fallback);
 }
 
 function buildMobileV2CodLedgerStops(
@@ -2017,7 +2003,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       } catch (err) {
         setToast({
           id: `trip-stage-err-${Date.now()}`,
-          message: redactDisplayErrorText(err instanceof Error ? err.message : undefined, "Trip stage advancement failed"),
+          message: redactDisplayErrorText(readRpcErrorFields(err).message, "Trip stage advancement failed"),
           kind: "danger",
         });
       } finally {
@@ -2095,7 +2081,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           } catch (err) {
             setToast({
               id: `route-departure-err-${Date.now()}`,
-              message: redactDisplayErrorText(err instanceof Error ? err.message : undefined, "Departure blocked"),
+              message: redactDisplayErrorText(readRpcErrorFields(err).message, "Departure blocked"),
               kind: "danger",
             });
           } finally {
@@ -2349,7 +2335,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         } catch (err) {
           setToast({
             id: `pickup-closeout-err-${Date.now()}`,
-            message: redactDisplayErrorText(err instanceof Error ? err.message : undefined, "Pickup closeout failed"),
+            message: redactDisplayErrorText(readRpcErrorFields(err).message, "Pickup closeout failed"),
             kind: "danger",
           });
         } finally {
@@ -5880,7 +5866,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                       setToast({
                         id: `rto-readback-err-${Date.now()}`,
                         message: redactDisplayErrorText(
-                          err instanceof Error ? err.message : undefined,
+                          readRpcErrorFields(err).message,
                           "Return saved, but confirmation failed",
                         ),
                         kind: "danger",
@@ -6821,7 +6807,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   } catch (err) {
                     setToast({
                       id: `route-load-err-${Date.now()}`,
-                      message: redactDisplayErrorText(err instanceof Error ? err.message : undefined, "Route load scan failed"),
+                      message: redactDisplayErrorText(readRpcErrorFields(err).message, "Route load scan failed"),
                       kind: "danger",
                     });
                   } finally {
@@ -6911,7 +6897,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 .catch((err: unknown) => {
                   setToast({
                     id: `loader-err-${Date.now()}`,
-                    message: redactDisplayErrorText(err instanceof Error ? err.message : undefined, "Loader submit failed"),
+                    message: redactDisplayErrorText(readRpcErrorFields(err).message, "Loader submit failed"),
                     kind: "danger",
                   });
                 });
@@ -7737,7 +7723,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               setIncidentStopId(null);
             } catch (err) {
               const message = redactDisplayErrorText(
-                err instanceof Error ? err.message : undefined,
+                readRpcErrorFields(err).message,
                 strings.incident.submitFailed,
               );
               setIncidentVerifiedReadback(null);

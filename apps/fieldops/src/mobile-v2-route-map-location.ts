@@ -1,5 +1,5 @@
 import { EN_STRINGS, formatFieldOpsTemplate, type FieldOpsStrings } from "./i18n";
-import { redactDisplayErrorText } from "./mobile-display-error";
+import { readRpcErrorFields, redactDisplayErrorText } from "./mobile-display-error";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { normalizePushToken } from "./mobile-push-policy";
 import type {
@@ -125,8 +125,9 @@ export function formatMobileV2RouteMapLocationError(
       ? formatMobileV2SaveLocationMessage(kind, strings)
       : strings.routeMap.unableToSaveLocation;
   }
+  const { message } = readRpcErrorFields(error);
   return redactDisplayErrorText(
-    error instanceof Error && error.message.trim() !== "" ? error.message : undefined,
+    message?.trim() ? message : undefined,
     strings.routeMap.unableToSaveLocation,
   );
 }
