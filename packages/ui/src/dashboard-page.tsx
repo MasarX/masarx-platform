@@ -707,30 +707,25 @@ export async function DashboardPage({
                   })}
             </div>
           </div>
-          <div
-            className={cn(
-              "rounded-lg border border-ui-border/60 p-4",
-              commandCenterIssues.length > 0
-                ? "bg-[rgb(var(--ui-warning)/0.10)]"
-                : "bg-[rgb(var(--ui-success)/0.10)]",
-            )}
-          >
-            <div className="text-xs font-medium text-ui-muted">
-              {t("commandCenter.summary.registryReadback")}
+          {/* Data status appears only when something needs attention (#2318). */}
+          {commandCenterIssues.length > 0 ? (
+            <div
+              className="rounded-lg border border-ui-border/60 bg-[rgb(var(--ui-warning)/0.10)] p-4"
+              data-testid={`${testIdPrefix}-command-center-status`}
+            >
+              <div className="text-xs font-medium text-ui-muted">
+                {t("commandCenter.summary.registryReadback")}
+              </div>
+              <div className="mt-2 text-lg font-semibold text-ui-ink">
+                {t("commandCenter.summary.registryReadbackReview")}
+              </div>
+              <div className="mt-1 text-xs text-ui-muted">
+                {t("commandCenter.summary.registryReadbackIssues", {
+                  count: commandCenterIssues.length,
+                })}
+              </div>
             </div>
-            <div className="mt-2 text-lg font-semibold text-ui-ink">
-              {commandCenterIssues.length > 0
-                ? t("commandCenter.summary.registryReadbackReview")
-                : t("commandCenter.summary.registryReadbackReady")}
-            </div>
-            <div className="mt-1 text-xs text-ui-muted">
-              {commandCenterIssues.length > 0
-                ? t("commandCenter.summary.registryReadbackIssues", {
-                    count: commandCenterIssues.length,
-                  })
-                : t("commandCenter.summary.registryReadbackDetail")}
-            </div>
-          </div>
+          ) : null}
         </div>
         {commandCenterIssues.length > 0 ? (
           <div
