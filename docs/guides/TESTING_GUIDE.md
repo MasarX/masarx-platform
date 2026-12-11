@@ -382,6 +382,8 @@ Tag identity and record fields with `data-evidence-mask`. The helper requires `c
 
 When the asserted element fails the in-view check, the `console-journeys` artifact contains a `*-not-in-view.json` record with the route case, variant, viewport dimensions, element bounds and intersection ratio.
 
+The hosted Portal shipment-detail journey records the failed checkpoint, completed checkpoints, and fixed diagnostic categories in its failure JSON. It saves a failure screenshot only while the expected Portal document is open and the mask checks pass. [Shipment-detail spec](../../tests/e2e/sender-shipment-detail.spec.ts)
+
 For the protected DEV journeys, pass the verified Console and Portal build SHAs as `E2E_CONSOLE_SERVED_SHA` and `E2E_PORTAL_SERVED_SHA`. The route records keep `servedSha` and `checkoutSha` as separate fields. The pull-request preview fixture runs from the checked-out source and supplies no deployed SHA. [Protected journey binding](https://github.com/MasarX/masarx-platform/issues/1183#issuecomment-7284078239)
 
 Supply the Portal case inputs through the existing `E2E_SWEEP_CREDENTIALS_FILE`. The `sender_user` and `sender_user_other` accounts each need a different `scopeId` and one visible shipment with its `shipment.tracking_number`. The `sender_user_empty` account needs its own scope with an empty list. Each populated case confirms its own reference and checks the other reference is absent. The journey uses accounts and shipments seeded before it starts.
