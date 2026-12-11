@@ -4,7 +4,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(13);
+SELECT plan(15);
 
 SELECT ok(
   to_regclass('public.scope_type_registry') IS NOT NULL,
@@ -71,6 +71,32 @@ SELECT ok(
       AND child_table = 'providers'::regclass
   ),
   'edge resource -> tenant'
+);
+
+SELECT ok(
+  EXISTS (
+    SELECT 1
+    FROM public.scope_ladder_edges source_edge
+    JOIN public.scope_ladder_edges resource_edge USING (parent_scope_type)
+    JOIN public.scope_type_registry source_scope ON source_scope.scope_type = source_edge.child_scope_type
+    JOIN public.scope_type_registry resource_scope ON resource_scope.scope_type = resource_edge.child_scope_type
+    WHERE source_edge.child_scope_type = 'source'
+      AND resource_edge.child_scope_type = 'resource'
+      AND source_edge.is_enabled
+      AND resource_edge.is_enabled
+      AND source_scope.is_enabled
+      AND resource_scope.is_enabled
+      AND source_scope.ladder_rank = resource_scope.ladder_rank
+  ),
+  'active source and resource siblings share a rank'
+);
+
+SELECT is(
+  (SELECT array_agg(scope_type ORDER BY ordinal)
+   FROM jsonb_array_elements_text(public.default_allowed_scopes_v1()) WITH ORDINALITY AS scopes(scope_type, ordinal)
+   WHERE scope_type IN ('resource', 'source')),
+  ARRAY['resource', 'source'],
+  'the resolver orders equal ranks by scope type'
 );
 
 CREATE FUNCTION pg_temp.run_checks()
