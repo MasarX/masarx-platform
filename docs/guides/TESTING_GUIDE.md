@@ -195,6 +195,8 @@ shards upload their reports. `ci-gate` lists the results in its job summary and
 fails if the build or shard reports do not prove complete pgTAP and integration
 coverage.
 
+For an exact-commit database proof, manually dispatch [ci](../../.github/workflows/public-ci.yml) on the branch with `suites=pgtap` to run the from-zero replay and all six shards under the `pgTAP dispatch gate` check.
+
 The from-zero build runs the [rollback SQL suite](../../supabase/rollback/tests)
 on disposable copies taken immediately after the corresponding forward
 migrations. The build checks the inverse with pgTAP and verifies each expected
