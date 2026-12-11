@@ -61,6 +61,56 @@ class AdmissionTest(unittest.TestCase):
             "inputs": {"suites": "pgtap", "label": "a=b"}, "useInputDefaults": True,
         })
 
+    def test_dispatch_ref_move_during_capacity_wait_refuses_the_launch(self):
+        sha = PR["sha"]
+        moved = "b" * 40
+        default_sha = "c" * 40
+        cap_repository = "example/cap"
+        reserve_sha = "d" * 40
+        args = SimpleNamespace(repository=REPO, reserve_sha=reserve_sha, default_branch="main",
+                               target_default_sha=default_sha, target_default_branch="trunk",
+                               hook=False, source_sha=sha, event="workflow_dispatch", branch=PR["branch"],
+                               ref=None, head_sha=sha, run_id=None, after_attempt=None, workflow="ci.yml",
+                               input=[("expected_sha", moved)])
+        plan = {"planned": 1, "reserve": {}, "mergeGroup": MERGE_GROUP, "downstream": []}
+        for changed in ("source", "defaultSha", None):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as directory:
+                refs = {"source": sha, "defaultBranch": "trunk", "defaultSha": default_sha}
+
+                def refresh(*_):
+                    if changed:
+                        refs[changed] = moved
+                    return {"cap": 55, "merge_builds": 1, "runs": []}
+
+                with patch.dict(gate.os.environ, {
+                    "HOSTED_RUNNER_CAP_REPOSITORY": cap_repository,
+                    "HOSTED_RUNNER_REPOSITORIES": json.dumps([REPO, cap_repository]),
+                    "HOSTED_RUNNER_CACHE_DIR": directory,
+                }), patch.object(gate, "read_plan", return_value=plan) as budget, \
+                        patch.object(gate, "refresh_snapshot", side_effect=refresh), \
+                        patch.object(gate, "read_with_app", return_value=refs) as read_refs, \
+                        patch.object(gate.time, "time", return_value=100):
+                    if changed:
+                        with self.assertRaisesRegex(gate.ReadUnavailable, "dispatch ref or target default branch moved"):
+                            gate.admit(args)
+                    else:
+                        gate.admit(args)
+                    state = json.loads((Path(directory) / "admission.json").read_text())
+                    self.assertEqual(len(state["reservations"]), 0 if changed else 1)
+                    self.assertEqual(state["waiters"], {})
+                self.assertEqual(budget.call_args.args[:2], (sha, reserve_sha))
+                self.assertEqual(budget.call_args.args[-1]["targetDefaultSha"], default_sha)
+                self.assertEqual(read_refs.call_args.args[-2:], (REPO, "refs/heads/topic"))
+
+    def test_listener_on_default_branch_keeps_the_reservation_without_using_its_width(self):
+        request = {**PR, "event": "workflow_dispatch", "planned": 7, "admitted": 10, "ignored": [],
+                   "downstream": [DEPLOY_FAILURE]}
+        listener = {**PR, "event": "workflow_run", "workflow": DEPLOY_FAILURE,
+                    "branch": "main", "sha": "b" * 40, "id": 7, "attempt": 1, "created": 195, "running": 6}
+        outstanding, retained = gate.reservation_load([request], [listener], now=200, snapshot_at=199)
+        self.assertEqual(outstanding, 7)
+        self.assertEqual(retained, [{**request, "last_visible": 199}])
+
     def test_light_pull_request_fits_idle_pool(self):
         for builds in (1, 2):
             with self.subTest(builds=builds):

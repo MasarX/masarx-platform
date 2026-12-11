@@ -124,11 +124,11 @@ test('nightly admission reserves only the extended job on a pinned topic dispatc
       },
     },
   };
-  const workflows = {
-    [nightlyPath]: nightly,
+  const workflows = { [nightlyPath]: nightly };
+  const defaults = {
     [reporterPath]: {
       name: 'Nightly reporter',
-      on: { workflow_run: { workflows: [nightly.name] } },
+      on: { workflow_run: { workflows: [nightly.name], types: ['completed'] } },
       jobs: { report: { if: "github.event.workflow_run.head_branch == 'main'" } },
     },
   };
@@ -136,7 +136,7 @@ test('nightly admission reserves only the extended job on a pinned topic dispatc
   const inputs = { expected_sha: sha };
   const dispatch = (branch, overrides) => hostedAdmissionPlan(workflows, reserve, 'workflow_dispatch', file, {
     ref: `refs/heads/${branch}`, sha, inputs, ...overrides,
-  });
+  }, defaults);
 
   expect(dispatch('topic')).toMatchObject({ planned: 1, downstream: [] });
   expect(dispatch('main').planned).toBe(21);
@@ -224,6 +224,47 @@ test('admission keeps the full matrix when it cannot determine the condition', (
   };
   const plan = hostedAdmissionPlan(workflows, reserve, 'workflow_dispatch', file, { ref: 'refs/heads/topic' });
   expect(plan.planned).toBe(4);
+});
+
+test('uses the target default snapshot for listeners, their local calls and chained events', () => {
+  const reserve = loadHostedWorkflows(root);
+  const entry = './.github/workflows/dispatch.yml';
+  const listener = './.github/workflows/listener.yml';
+  const callee = './.github/workflows/suite.yml';
+  const next = './.github/workflows/next.yml';
+  const topic = {
+    [entry]: { name: 'Dispatch', on: 'workflow_dispatch', jobs: { start: {} } },
+    [callee]: { on: { workflow_call: null }, jobs: { one: {} } },
+  };
+  const defaults = {
+    [listener]: {
+      name: 'Listener',
+      on: { workflow_run: { workflows: ['Dispatch'], types: ['completed'] } },
+      jobs: { call: { uses: callee, strategy: { matrix: { shard: [1, 2] } } } },
+    },
+    [callee]: { on: { workflow_call: null }, jobs: { one: {}, two: {}, three: {} } },
+  };
+  const plan = () => hostedAdmissionPlan(topic, reserve, 'workflow_dispatch', 'dispatch.yml', {
+    ref: 'refs/heads/topic',
+  }, defaults);
+  expect(plan()).toMatchObject({ planned: 7, downstream: [listener] });
+
+  defaults[listener].on.workflow_run.types.push('in_progress');
+  defaults[next] = {
+    on: { workflow_run: { workflows: ['Listener'] } },
+    jobs: { finish: { if: "github.event.workflow_run.event == 'workflow_run'" } },
+  };
+  expect(plan()).toMatchObject({ planned: 19, downstream: [listener, next] });
+});
+
+test('counts a prototype-named job in the total and in a dependency-aware peak', () => {
+  const jobs = {
+    wide: { strategy: { matrix: { shard: [1, 2] } } },
+    ['__proto__']: { strategy: { matrix: { shard: [1, 2, 3] } } },
+    after: { needs: '__proto__' },
+  };
+  expect(countHostedJobs(jobs, 'push')).toBe(6);
+  expect(peakHostedJobs(jobs, 'push')).toBe(5);
 });
 
 testWithRuby('matches Ruby workflow definitions, peak widths and admission plans from disk and Git', () => {

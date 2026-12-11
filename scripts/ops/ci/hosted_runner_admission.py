@@ -30,6 +30,7 @@ ACTIONS_READER = "HOSTED_RUNNER_ACTIONS_READ_COMMAND"
 VARIABLE_READER = "HOSTED_RUNNER_VARIABLE_READ_COMMAND"
 CAP_VARIABLE = "HOSTED_RUNNER_JOB_CAP"
 PLANNER = Path(__file__).resolve().parents[2] / "ci-hosted" / "hosted-workflow-budget.cjs"
+COMMIT_SHA = re.compile(r"[a-f0-9]{40}", re.ASCII)
 
 
 def cap_value(value):
@@ -116,15 +117,19 @@ def current_snapshot(state, now, refresh, save):
 def same_target(entry, run):
     if entry["repository"] != run["repository"]:
         return False
+    if downstream_run(entry, run):
+        return True
     if any(entry.get(field) is not None and entry[field] != run[field] for field in ("branch", "sha")):
         return False
-    if run["event"] == "workflow_run" and run["workflow"] in entry.get("downstream", []):
-        return True
     if entry["event"] != run["event"] or (entry.get("workflow") and entry["workflow"] != run["workflow"]):
         return False
     if entry.get("id") is not None:
         return run["id"] == entry["id"] and run["attempt"] > entry["after_attempt"]
     return True
+
+
+def downstream_run(entry, run):
+    return run["event"] == "workflow_run" and run["workflow"] in entry.get("downstream", [])
 
 
 def reservation_load(reservations, runs, now, snapshot_at=None):
@@ -140,8 +145,11 @@ def reservation_load(reservations, runs, now, snapshot_at=None):
         deadline = max(entry["admitted"] + LAUNCH_SECONDS, entry.get("last_visible", 0) + CACHE_SECONDS)
         if not visible and now >= deadline:
             continue
-        claimed.update(run_key(run) for run in visible)
-        outstanding += max(0, entry["planned"] - sum(run["running"] for run in visible))
+        # Matching listener paths retain the reservation. The run list has no parent identity
+        # to prove that a listener belongs to this launch and can use its reserved capacity.
+        direct = [run for run in visible if not downstream_run(entry, run)]
+        claimed.update(run_key(run) for run in direct)
+        outstanding += max(0, entry["planned"] - sum(run["running"] for run in direct))
         retained.append(entry)
     return outstanding, retained
 
@@ -237,7 +245,7 @@ def load_state(path, binding):
     return {"binding": binding, "waiters": {}, "reservations": []}
 
 
-def wait_for_capacity(directory, requests, plan, repositories, cap_repository, default_branch):
+def wait_for_capacity(directory, requests, plan, repositories, cap_repository, default_branch, validate=None):
     ticket = uuid.uuid4().hex
     binding = {"repositories": repositories, "cap_repository": cap_repository, "branch": default_branch}
     state_path = directory / "admission.json"
@@ -276,6 +284,16 @@ def wait_for_capacity(directory, requests, plan, repositories, cap_repository, d
                     snapshot, plan["reserve"], plan["mergeGroup"], cap_repository, default_branch, outstanding, planned,
                 )
                 if position == 1 and projected <= snapshot["cap"]:
+                    if validate:
+                        try:
+                            validate()
+                        except ReadUnavailable:
+                            del waiters[ticket]
+                            save_state(state_path, state)
+                            raise
+                        now = time.time()
+                        if not 0 <= now - state["attempted_at"] < CACHE_SECONDS:
+                            continue
                     for request in requests:
                         state["reservations"].append({
                             **request, "admitted": now,
@@ -347,6 +365,27 @@ def dispatch_input(value):
     return name, content
 
 
+def dispatch_refs(repository, ref):
+    return read_with_app(VARIABLE_READER, repository, __file__, "read-dispatch-refs", repository, ref,
+                         timeout=CACHE_SECONDS)
+
+
+def verify_dispatch_refs(repository, ref, source, default_branch, default_sha):
+    refs = dispatch_refs(repository, ref)
+    if refs != {"source": source, "defaultBranch": default_branch, "defaultSha": default_sha}:
+        raise ReadUnavailable("The dispatch ref or target default branch moved. Resolve both again before dispatch.")
+
+
+def verify_dispatch_rerun(target, source, default_branch, default_sha):
+    repository = target["repository"]
+    run = read_with_app(ACTIONS_READER, repository, __file__, "read-rerun", repository, str(target["id"]),
+                        timeout=CACHE_SECONDS)
+    if run != {"source": source, "event": target["event"],
+               "workflow": target["workflow"], "attempt": target["after_attempt"]}:
+        raise ReadUnavailable("The original dispatch run does not match the requested rerun.")
+    verify_dispatch_refs(repository, f"refs/heads/{default_branch}", default_sha, default_branch, default_sha)
+
+
 def admit(args):
     cap_repository = repository_name(os.environ["HOSTED_RUNNER_CAP_REPOSITORY"])
     configured = json.loads(os.environ["HOSTED_RUNNER_REPOSITORIES"])
@@ -360,10 +399,15 @@ def admit(args):
     if not directory.is_absolute():
         raise ValueError("HOSTED_RUNNER_CACHE_DIR must be absolute")
 
+    default_source = args.target_default_sha or (args.reserve_sha if repository == cap_repository else None)
+    if not default_source or not COMMIT_SHA.fullmatch(default_source):
+        raise ValueError("admission needs the target repository's default-branch SHA")
+    target_default_branch = args.target_default_branch or args.default_branch
+    validate = None
     if args.hook:
         targets = list(hook_requests(repository, sys.stdin))
     else:
-        if not args.source_sha or not args.event or not (args.branch or args.head_sha or args.run_id):
+        if not args.source_sha or not args.event or not (args.branch or args.ref or args.head_sha or args.run_id):
             raise ValueError("admission needs source SHA, event and a head or run identity")
         if args.run_id and (not args.after_attempt or not args.workflow):
             raise ValueError("reruns need the current attempt and workflow")
@@ -377,18 +421,41 @@ def admit(args):
 
     requests = []
     for source, target in targets:
-        plan = read_plan(source, args.reserve_sha, target["event"], args.workflow, planner_context(args, target))
+        operation = planner_context(args, target)
+        operation.update(targetDefaultSha=default_source, targetDefaultBranch=target_default_branch)
+        if target["event"] == "workflow_dispatch" and args.run_id:
+            # The run pins its commit, but Actions does not expose its original input payload here.
+            operation = {"defaultBranch": args.default_branch, "targetDefaultSha": default_source,
+                         "targetDefaultBranch": target_default_branch, "useInputDefaults": False}
+            target["sha"] = source
+
+            def validate():
+                verify_dispatch_rerun(target, source, target_default_branch, default_source)
+        elif target["event"] == "workflow_dispatch":
+            ref = operation.get("ref")
+            if not ref or operation.get("sha") != source:
+                raise ValueError("dispatch needs a branch or tag and its source commit")
+            if args.branch and ref != f"refs/heads/{args.branch}":
+                raise ValueError("--branch and --ref must identify the same dispatch ref")
+            target["sha"] = source
+
+            def validate():
+                verify_dispatch_refs(repository, ref, source, target_default_branch, default_source)
+
+        plan = read_plan(source, args.reserve_sha, target["event"], args.workflow, operation)
         request = {key: value for key, value in target.items() if key != "ref"}
         requests.append({**request, "planned": plan["planned"], "downstream": plan["downstream"]})
     if requests:
-        wait_for_capacity(directory, requests, plan, repositories, cap_repository, args.default_branch)
+        wait_for_capacity(directory, requests, plan, repositories, cap_repository, args.default_branch, validate)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", type=repository_name)
     parser.add_argument("--reserve-sha", help="commit that defines the automatic workflow reserve")
-    parser.add_argument("--default-branch", default="main")
+    parser.add_argument("--default-branch", default="main", help="default branch of the cap repository")
+    parser.add_argument("--target-default-sha", help="target repository's default-branch commit")
+    parser.add_argument("--target-default-branch", help="target repository's default branch when different")
     parser.add_argument("--source-sha", help="commit that defines the target workflow")
     parser.add_argument("--event", help="GitHub workflow event, including the original event for reruns")
     parser.add_argument("--branch", help="expected head branch")
@@ -409,12 +476,29 @@ def main():
         parser.error("--ref must be under refs/heads/ or refs/tags/")
     if args.input and args.event != "workflow_dispatch":
         parser.error("--input applies only to workflow_dispatch")
+    if args.input and args.run_id:
+        parser.error("dispatch reruns reuse the original inputs")
     try:
         admit(args)
-    except (KeyError, OSError, ValueError, ReadUnavailable, subprocess.SubprocessError):
+    except ReadUnavailable as error:
+        print(error, file=sys.stderr)
+        return 1
+    except (KeyError, OSError, ValueError, subprocess.SubprocessError):
         print("Hosted-runner admission configuration or workflow plan is unavailable", file=sys.stderr)
         return 1
     return 0
+
+
+def ref_commit(api, repo, ref):
+    data = api.get(f"{repo}/git/ref/{quote(ref.removeprefix('refs/'), safe='/')}")
+    if data["ref"] != ref:
+        raise ReadUnavailable("GitHub returned a different ref")
+    obj = data["object"]
+    while obj["type"] == "tag":
+        obj = api.get(f"{repo}/git/tags/{quote(obj['sha'], safe='')}")["object"]
+    if obj["type"] != "commit" or not COMMIT_SHA.fullmatch(obj["sha"]):
+        raise ReadUnavailable("ref does not resolve to a commit")
+    return obj["sha"]
 
 
 def app_read(argv):
@@ -422,7 +506,18 @@ def app_read(argv):
     try:
         repository = repository_name(repository)
         api = ActionsAPI()
-        if operation == "read-controls":
+        if operation == "read-rerun":
+            run = api.get(f"/repos/{repository}/actions/runs/{int(args[0])}")
+            result = {"source": run["head_sha"], "event": run["event"], "attempt": run["run_attempt"],
+                      "workflow": "./" + run["path"].split("@", 1)[0].removeprefix("./")}
+        elif operation == "read-dispatch-refs":
+            repo = f"/repos/{repository}"
+            default_branch = api.get(repo)["default_branch"]
+            default_ref = f"refs/heads/{default_branch}"
+            default_sha = ref_commit(api, repo, default_ref)
+            source = default_sha if args[0] == default_ref else ref_commit(api, repo, args[0])
+            result = {"source": source, "defaultBranch": default_branch, "defaultSha": default_sha}
+        elif operation == "read-controls":
             branch = quote(args[0], safe="")
             rules = api.get(f"/repos/{repository}/rules/branches/{branch}")
             queues = [rule for rule in rules if rule["type"] == "merge_queue"]
@@ -440,6 +535,6 @@ def app_read(argv):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["read-actions"] or sys.argv[1:2] == ["read-controls"]:
+    if len(sys.argv) > 1 and sys.argv[1] in ("read-actions", "read-controls", "read-dispatch-refs", "read-rerun"):
         sys.exit(app_read(sys.argv[1:]))
     sys.exit(main())

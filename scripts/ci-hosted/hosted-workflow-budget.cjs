@@ -252,7 +252,7 @@ function jobConditions(jobs) {
 
 function jobWeights(jobs, conditions, context, readWorkflow, count, toggles) {
   const { event } = context;
-  const weights = {};
+  const weights = new Map();
   for (const [id, job] of Object.entries(jobs)) {
     if (conditionResult(conditions[id].node, context, toggles) === false) continue;
 
@@ -268,20 +268,24 @@ function jobWeights(jobs, conditions, context, readWorkflow, count, toggles) {
     }
     const called = job.uses ? readWorkflow(job.uses) : null;
     // Reusable workflows inherit the GitHub context and have their own input scope.
-    weights[id] = legs * (called
+    weights.set(id, legs * (called
       ? count(called.jobs, readWorkflow, {
         ...context, inputs: undefined, callInputs: called.on.workflow_call?.inputs ?? {},
       })
-      : 1);
+      : 1));
   }
   return weights;
 }
 
 function totalWidth(jobs, readWorkflow, context) {
   const conditions = jobConditions(jobs);
-  return maxDispatchCases(conditions, context, (dispatch, toggles) => Object.values(
-    jobWeights(jobs, conditions, dispatch, readWorkflow, totalWidth, toggles),
-  ).reduce((total, weight) => total + weight, 0));
+  return maxDispatchCases(conditions, context, (dispatch, toggles) => {
+    let total = 0;
+    for (const weight of jobWeights(jobs, conditions, dispatch, readWorkflow, totalWidth, toggles).values()) {
+      total += weight;
+    }
+    return total;
+  });
 }
 
 function peakWidth(jobs, readWorkflow, context, excluded = []) {
@@ -299,13 +303,13 @@ function peakWidth(jobs, readWorkflow, context, excluded = []) {
     if (!ids.length) return 0;
     const [first, ...rest] = ids;
     const independent = rest.filter(id => !dependsOn(id).has(first) && !dependsOn(first).has(id));
-    return Math.max(peak(rest, weights), weights[first] + peak(independent, weights));
+    return Math.max(peak(rest, weights), weights.get(first) + peak(independent, weights));
   }
 
   const conditions = jobConditions(jobs);
   return maxDispatchCases(conditions, context, (dispatch, toggles) => {
     const weights = jobWeights(jobs, conditions, dispatch, readWorkflow, peakWidth, toggles);
-    return peak(Object.keys(weights).filter(id => !excluded.includes(id)), weights);
+    return peak([...weights.keys()].filter(id => !excluded.includes(id)), weights);
   });
 }
 
@@ -426,8 +430,31 @@ function matchesAdmissionEvent(workflow, event) {
   return event !== 'merge_group' || !types || types.includes('checks_requested');
 }
 
-function workflowRunFollows(workflow, sourceNames) {
-  return workflow.on.workflow_run?.workflows?.some(name => sourceNames.has(name));
+function workflowRunBudget(defaultWorkflows, sources, event, branch, defaultRef, width) {
+  const counts = new Map();
+  const listeners = Object.entries(defaultWorkflows).filter(([, workflow]) => workflow.on.workflow_run);
+  let parents = sources.map(([file, workflow]) => [workflow.name ?? file.slice(2), 1]);
+  // GitHub can start up to three successive workflow_run listeners after an initial workflow.
+  for (let depth = 0; depth < 3 && parents.length; depth++) {
+    const next = [];
+    for (const [path, workflow] of listeners) {
+      const trigger = workflow.on.workflow_run;
+      const matching = parents.reduce((sum, [name, count]) =>
+        sum + (trigger.workflows?.includes(name) ? count : 0), 0);
+      if (!matching) continue;
+      const activities = trigger.types ?? ['requested', 'in_progress', 'completed'];
+      const launches = matching * new Set(activities).size;
+      const jobs = width(defaultWorkflows, path, 'workflow_run', {
+        ref: defaultRef,
+        upstream: depth === 0 ? { event, branch } : { event: 'workflow_run' },
+      });
+      if (jobs) counts.set(path, (counts.get(path) ?? 0) + launches * jobs);
+      // A run may emit events even if all of its jobs are skipped.
+      next.push([workflow.name ?? path.slice(2), launches]);
+    }
+    parents = next;
+  }
+  return counts;
 }
 
 const workflowPath = name => `./.github/workflows/${name}.yml`;
@@ -438,12 +465,13 @@ const mainPushWorkflows = {
   [workflowPath('warm-ci-npm-cache')]: [],
   [workflowPath('main-fast-guard')]: [],
 };
-const deployFailureWorkflow = workflowPath('dev-deploy-bug');
 const devImagePublisher = workflowPath('dev-container-images');
 
-function hostedAdmissionPlan(workflows, reserveWorkflows, event, file, operation) {
+function hostedAdmissionPlan(workflows, reserveWorkflows, event, file, operation,
+  defaultWorkflows = reserveWorkflows) {
   const defaultBranch = operation?.defaultBranch ?? 'main';
   const defaultRef = `refs/heads/${defaultBranch}`;
+  const targetDefaultRef = `refs/heads/${operation?.targetDefaultBranch ?? defaultBranch}`;
 
   function width(source, path, sourceEvent, target, excluded) {
     const workflow = workflowAt(source, path);
@@ -459,14 +487,10 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file, operation
   if (Object.hasOwn(reserveWorkflows, devImagePublisher)) {
     reserve[devImagePublisher] = width(reserveWorkflows, devImagePublisher, 'push', { ref: defaultRef });
   }
-  const legacyDeploy = workflowPath('deploy');
-  if (Object.hasOwn(reserve, legacyDeploy)
-      && workflowRunFollows(workflowAt(reserveWorkflows, deployFailureWorkflow),
-        new Set([workflowAt(reserveWorkflows, legacyDeploy).name]))) {
-    const failureWidth = width(reserveWorkflows, deployFailureWorkflow, 'workflow_run', {
-      ref: defaultRef, upstream: { event: 'push', branch: defaultBranch },
-    });
-    if (failureWidth) reserve[deployFailureWorkflow] = failureWidth;
+  const pushSources = Object.keys(reserve).map(path => [path, workflowAt(reserveWorkflows, path)]);
+  const pushListeners = workflowRunBudget(reserveWorkflows, pushSources, 'push', defaultBranch, defaultRef, width);
+  for (const [path, jobs] of pushListeners) {
+    reserve[path] = (reserve[path] ?? 0) + jobs;
   }
   const mergeGroupWorkflows = Object.fromEntries(Object.entries(reserveWorkflows)
     .filter(([, workflow]) => matchesAdmissionEvent(workflow, 'merge_group'))
@@ -488,19 +512,13 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file, operation
 
   const target = operation ?? {};
   const branch = target.ref?.startsWith('refs/heads/') ? target.ref.slice('refs/heads/'.length) : undefined;
-  const downstreamNames = new Set(selected.map(([, workflow]) => workflow.name));
-  const downstream = Object.entries(workflows)
-    .filter(([, workflow]) => workflowRunFollows(workflow, downstreamNames))
-    .map(([path]) => [path, width(workflows, path, 'workflow_run', {
-      upstream: { event, branch },
-    })])
-    .filter(([, jobs]) => jobs > 0);
+  const downstream = workflowRunBudget(defaultWorkflows, selected, event, branch, targetDefaultRef, width);
   const planned = selected.reduce((total, [path, workflow]) => {
     const inputs = event === 'workflow_dispatch' ? dispatchValues(workflow.on.workflow_dispatch?.inputs, operation) : undefined;
     return total + width(workflows, path, event, { ...target, inputs });
   }, 0)
-    + downstream.reduce((total, [, jobs]) => total + jobs, 0);
-  return { planned, reserve, mergeGroup, downstream: downstream.map(([path]) => path) };
+    + [...downstream.values()].reduce((total, jobs) => total + jobs, 0);
+  return { planned, reserve, mergeGroup, downstream: [...downstream.keys()] };
 }
 
 if (require.main === module) {
@@ -515,7 +533,13 @@ if (require.main === module) {
   const reserve = !sha || (sha === reserveSha && reserveRoot === process.cwd())
     ? workflows : loadHostedWorkflows(reserveRoot, reserveSha);
   const operation = contextFlag === '--context' ? JSON.parse(readFileSync(0, 'utf8')) : undefined;
-  console.log(JSON.stringify(hostedAdmissionPlan(workflows, reserve, event ?? 'pull_request', file, operation)));
+  const defaultSha = operation?.targetDefaultSha;
+  if (defaultSha && !/^[a-f0-9]{40}$/.test(defaultSha)) throw new Error('Expected target default-branch SHA');
+  let defaults = reserve;
+  if (defaultSha && (defaultSha !== reserveSha || reserveRoot !== process.cwd())) {
+    defaults = defaultSha === sha ? workflows : loadHostedWorkflows(process.cwd(), defaultSha);
+  }
+  console.log(JSON.stringify(hostedAdmissionPlan(workflows, reserve, event ?? 'pull_request', file, operation, defaults)));
 }
 
 module.exports = {
