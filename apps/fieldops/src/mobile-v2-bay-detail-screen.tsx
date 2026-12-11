@@ -18,7 +18,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
@@ -74,19 +74,12 @@ function formatSlotsRemaining(
   displayLocale: string,
   copy: FieldOpsStrings["bayDetailScreen"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.slotsRemainingZero
-      : category === "one"
-        ? copy.slotsRemainingOne
-        : category === "two"
-          ? copy.slotsRemainingTwo
-          : category === "few"
-            ? copy.slotsRemainingFew
-            : category === "many"
-              ? copy.slotsRemainingMany
-              : copy.slotsRemainingOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "slotsRemaining",
+    displayLocale,
+    count,
+  );
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },

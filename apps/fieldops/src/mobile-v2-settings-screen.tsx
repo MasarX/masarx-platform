@@ -22,7 +22,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { FxCol, FxLtrText, FxSectionHead } from "./mobile-v2-primitives";
@@ -98,19 +98,12 @@ function formatBreakDurationSub(
   displayLocale: string,
   copy: FieldOpsStrings["settingsScreen"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, minutes);
-  const template =
-    category === "zero"
-      ? copy.takeBreakSubZero
-      : category === "one"
-        ? copy.takeBreakSubOne
-        : category === "two"
-          ? copy.takeBreakSubTwo
-          : category === "few"
-            ? copy.takeBreakSubFew
-            : category === "many"
-              ? copy.takeBreakSubMany
-              : copy.takeBreakSubOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "takeBreakSub",
+    displayLocale,
+    minutes,
+  );
   return formatFieldOpsTemplate(
     template,
     { minutes: formatMobileV2Number(minutes, displayLocale) },

@@ -1575,7 +1575,7 @@ describe('ReviewQueueModule', () => {
         expect(within(readback).getByText(/Status confirmed snoozed/i)).toBeInTheDocument();
         expect(within(readback).getByText(new RegExp(`Wake time confirmed ${backendSnoozeUntil.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))).toBeInTheDocument();
         expect(screen.queryByText('1 selected')).toBeNull();
-        expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Snoozed 1 tasks/i), 'good');
+        expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Snoozed 1 task\b/i), 'good');
       } finally {
         tasksSpy.mockRestore();
         toast.mockRestore();

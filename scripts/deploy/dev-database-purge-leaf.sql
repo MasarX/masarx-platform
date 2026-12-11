@@ -1,22 +1,10 @@
 \set scratch_now 0
 \set durable_now 0
--- Both full copies must fit their locked plan before even creating the empty scratch index.
-SELECT (:scratch_done + :leaf_limit <= :copy_limit AND :durable_done + :leaf_limit <= :copy_limit)
-  AND EXISTS (
-    SELECT 1 FROM pg_partition_tree('public.audit_table_changes'::regclass) t
-    JOIN pg_class c ON c.oid = t.relid JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE t.relid = :leaf_oid::regclass AND t.isleaf AND c.relkind = 'r' AND n.nspname = 'public'
-      AND NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = c.oid AND NOT g.tgisinternal)
-  ) AS leaf_eligible
-\gset
-\if :leaf_eligible
-\else
-\echo '{"section":"stop","reason":"rewrite-leaf-ineligible"}'
-ROLLBACK;
-DO $$ BEGIN RAISE EXCEPTION 'DEV purge refused'; END $$;
-\endif
-
--- Build the scratch index on an empty table. The bulk select and bounded restores need no sort.
+-- The scratch relation and its unique index contain no persistent WAL. Reserve catalog
+-- WAL for creation and removal and the complete locked survivor footprint before copying.
+\set wal_next :leaf_overhead
+\set scratch_next :leaf_limit
+\set durable_next :leaf_limit
 \ir dev-database-purge-guard.sql
 CREATE TEMP TABLE dev_purge_survivors (
   row_no bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -50,11 +38,14 @@ SELECT pg_total_relation_size(:leaf_oid::regclass) AS durable_now
 \gset
 
 SELECT format(E'\\set first_row %s\n\\i scripts/deploy/dev-database-purge-restore.sql', first_row)
-FROM generate_series(1, :leaf_kept, :batch_rows) first_row
+FROM generate_series(1, :leaf_kept, :leaf_batch_rows) first_row
 ORDER BY first_row
 \g :batch_script
 \i :batch_script
 
+\set wal_next :leaf_overhead
+\set scratch_next :scratch_now
+\set durable_next :durable_now
 \ir dev-database-purge-guard.sql
 DROP TABLE pg_temp.dev_purge_survivors;
 -- Dropped storage can stay allocated until commit, so keep it charged to this transaction.

@@ -25,7 +25,7 @@ export { ErrorReload } from "./error-reload";
 export { ErrorState } from "./error-state";
 export { LoadingState } from "./loading-state";
 export { Skeleton } from "./skeleton";
-export { hasCapability, resolveCapabilitySet } from "./capabilities";
+export { hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet, settleCapabilityRead } from "./capabilities";
 export { ThemeProvider, useTheme } from "./theme";
 export { ThemeToggle } from "./theme-toggle";
 export { Input } from "./input";
@@ -92,6 +92,7 @@ export {
   Dropdown,
   DropdownTrigger,
   DropdownContent,
+  DropdownGroup,
   DropdownItem,
   DropdownLabel,
   DropdownSeparator,

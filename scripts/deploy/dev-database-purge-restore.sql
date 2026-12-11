@@ -1,10 +1,15 @@
 -- Bound the next insert before heap, TOAST or index writes. The ledger partition's existing
 -- indexes are filled with each bounded insert, and WAL is checked again before the next phase.
-SELECT count(*) = least(:batch_rows, :leaf_kept - :first_row + 1)
-  AND coalesce(sum(octet_length(audit_row::text)), 0) <= :batch_payload_limit
-  AND :durable_now + 2 * coalesce(sum(octet_length(audit_row::text)), 0) + :row_overhead * count(*) <= :leaf_limit AS batch_valid
-FROM pg_temp.dev_purge_survivors
-WHERE row_no >= :first_row AND row_no < :first_row + :batch_rows
+WITH batch AS (
+  SELECT count(*) AS rows, coalesce(sum(greatest(pg_column_size(audit_row), octet_length(audit_row::text))), 0)::bigint AS payload
+  FROM pg_temp.dev_purge_survivors
+  WHERE row_no >= :first_row AND row_no < :first_row + :leaf_batch_rows
+)
+SELECT rows = least(:leaf_batch_rows, :leaf_kept - :first_row + 1)
+  AND payload <= :batch_payload_limit AS batch_valid,
+  :durable_now + 2 * payload + :row_overhead * rows AS durable_next,
+  4 * payload + rows * :wal_row_overhead AS wal_next
+FROM batch
 \gset
 \if :batch_valid
 \else
@@ -13,13 +18,22 @@ ROLLBACK;
 DO $$ BEGIN RAISE EXCEPTION 'DEV purge refused'; END $$;
 \endif
 
+SELECT :durable_next <= :leaf_limit AS batch_fits
+\gset
+\if :batch_fits
+\else
+\echo '{"section":"stop","reason":"rewrite-batch-count-or-size"}'
+ROLLBACK;
+DO $$ BEGIN RAISE EXCEPTION 'DEV purge refused'; END $$;
+\endif
+\set scratch_next :scratch_now
 \ir dev-database-purge-guard.sql
 SELECT format('WITH restored AS (
   INSERT INTO %s (%s) SELECT (audit_row).* FROM pg_temp.dev_purge_survivors
   WHERE row_no >= %s AND row_no < %s RETURNING 1
 ) SELECT count(*) = %s AS restored FROM restored',
-  :leaf_oid::regclass, :'audit_columns', :first_row, :first_row + :batch_rows,
-  least(:batch_rows, :leaf_kept - :first_row + 1)) AS restore_sql
+  :leaf_oid::regclass, :'audit_columns', :first_row, :first_row + :leaf_batch_rows,
+  least(:leaf_batch_rows, :leaf_kept - :first_row + 1)) AS restore_sql
 \gset
 :restore_sql
 \gset

@@ -2,13 +2,14 @@
 // DEV database size check and purge helper for .github/workflows/dev-database-size.yml (#1534).
 // Usage:
 //   config <path>              print one configured number or string, for example purge.rewriteBatchRows
-//   disk <metrics-file>        print the disk JSON line from the provider's Prometheus metrics (or unreadable)
+//   disk <metrics-file> [purge] print the disk JSON line from the provider's Prometheus metrics (or unreadable)
 //   reserve <preview-json>     print the disk and WAL budgets for the survivor rewrite
 //   headroom <disk-json> <reserve-bytes>
 //                              print free bytes below the read-only mark; exit 0 when at least the reserve, 3 when
 //                              lower and 2 when the disk figure is unreadable
 //   report <jsonl-file>        summarize the size report; exit 1 at or above a fail ratio
 //   purge <jsonl-file>         summarize the purge output
+//   receipt <jsonl-file>       summarize a recovered purge receipt
 // The quota, disk thresholds and purge limits live only in config/dev/database-size.json.
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
@@ -58,21 +59,31 @@ function parseLines(text) {
 }
 
 // Reads node_filesystem_{size,avail}_bytes for the database service from the provider's metrics endpoint output.
-function diskFromMetrics(text, config) {
-  const values = {};
+function diskFromMetrics(text, config, purge = false) {
+  const series = new Map();
   for (const line of text.split('\n')) {
     const match = /^node_filesystem_(size|avail)_bytes\{([^}]*)\}\s+(\S+)/.exec(line);
     if (!match) continue;
     const labels = Object.fromEntries([...match[2].matchAll(/(\w+)="([^"]*)"/g)].map(([, key, value]) => [key, value]));
-    if (labels.service_type !== undefined && labels.service_type !== 'db') continue;
+    const { mountpoint, service_type: service } = labels;
+    if ((service !== undefined && service !== 'db') || !config.disk.mountpoints.includes(mountpoint)) continue;
+    const key = JSON.stringify(Object.entries(labels).sort());
+    if (!series.has(key)) series.set(key, { mountpoint });
+    const sample = series.get(key);
+    const metric = match[1];
     const bytes = Number(match[3]);
-    if (!Number.isFinite(bytes) || bytes < 0) continue;
-    (values[labels.mountpoint] ??= {})[match[1]] = Math.round(bytes);
+    sample[metric] = Object.hasOwn(sample, metric) || !isBytes(bytes) ? null : bytes;
   }
-  const mountpoint = config.disk.mountpoints.find(point => values[point]?.size > 0 && values[point].avail !== undefined);
-  if (!mountpoint) return { section: 'disk', unreadable: true };
-  const { size, avail } = values[mountpoint];
-  return { section: 'disk', mountpoint, size_bytes: size, avail_bytes: Math.min(avail, size) };
+  // The first configured mount is the database volume. Only the report may fall back.
+  const mounts = purge ? config.disk.mountpoints.slice(0, 1) : config.disk.mountpoints;
+  for (const mountpoint of mounts) {
+    const samples = [...series.values()].filter(sample => sample.mountpoint === mountpoint);
+    const [sample] = samples;
+    if (samples.length === 1 && positive(sample.size) && isBytes(sample.avail) && sample.avail <= sample.size) {
+      return { section: 'disk', mountpoint, size_bytes: sample.size, avail_bytes: sample.avail };
+    }
+  }
+  return { section: 'disk', unreadable: true };
 }
 
 // Existing WAL is already counted in disk usage. Reserve the temporary survivor copy, the new
@@ -81,7 +92,7 @@ function diskFromMetrics(text, config) {
 function rewriteReserve(preview, config) {
   if (!isBytes(preview?.copy_bytes) || !isBytes(preview.wal_bytes) || !isBytes(preview.wal_insert_bytes)
     || !positive(preview.wal_segment_bytes)) throw new Error('missing rewrite size or WAL readings');
-  // One leaf's overhead allows for small changes between preview and the locked plan.
+  // Keep a leaf allowance for catalog, index and receipt allocation.
   const copyLimit = preview.copy_bytes + config.purge.copyLeafOverheadBytes;
   const walLimit = 2 * copyLimit + 2 * preview.wal_segment_bytes;
   const reserveBytes = 2 * copyLimit + walLimit + config.purge.spillBytes + config.purge.reserveBytes;
@@ -172,10 +183,22 @@ function summarizeReport(lines, config) {
   return { level, text: out.join('\n') };
 }
 
+function summarizeReceipt({ run_id, deleted, leaves, oldest, newest, cutoff }) {
+  const datePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?\+00:00$/;
+  if (![run_id, deleted, leaves].every(positive) || ![oldest, newest, cutoff].every(value =>
+    typeof value === 'string' && datePattern.test(value) && Number.isFinite(Date.parse(value)))
+    || Date.parse(oldest) > Date.parse(newest) || Date.parse(newest) > Date.parse(cutoff)) {
+    throw new Error('invalid rewrite receipt');
+  }
+  return `rewritten_leaves=${leaves} deleted=${deleted} oldest=${oldest} newest=${newest} cutoff=${cutoff} run_id=${run_id}`;
+}
+
 function summarizePurge(lines) {
   const stops = lines.filter(line => line.section === 'stop');
   const stopMessage = stop => `stopped: ${stop.reason}${stop.free_bytes === undefined ? '' : ` free_bytes=${stop.free_bytes}`}`
-    + (stop.reserve_bytes === undefined ? '' : ` reserve_bytes=${stop.reserve_bytes} wal_used_bytes=${stop.wal_used_bytes}`);
+    + (stop.reserve_bytes === undefined ? '' : ` reserve_bytes=${stop.reserve_bytes} wal_used_bytes=${stop.wal_used_bytes}`)
+    + (stop.next_wal_bytes === undefined ? '' : ` next_wal_bytes=${stop.next_wal_bytes}`)
+    + (stop.run_id === undefined ? '' : ` run_id=${stop.run_id}`);
   if (stops.length && !lines.some(line => line.section === 'preview')) {
     return { stopped: true, text: stops.map(stopMessage).join('\n') };
   }
@@ -186,17 +209,23 @@ function summarizePurge(lines) {
   }
   const rewrites = lines.filter(line => line.section === 'rewrite');
   if (rewrites.length > 1 || (rewrites.length && !apply)
-    || !rewrites.every(row => isBytes(row.deleted) && isBytes(row.leaves))) throw new Error('invalid rewrite counts');
+    || !rewrites.every(row => row.deleted === preview.matched && row.leaves === preview.leaves &&
+      row.oldest === preview.oldest && row.newest === preview.newest && Date.parse(row.cutoff) === preview.cutoff_epoch * 1000)) {
+    throw new Error('invalid rewrite counts or range');
+  }
+  if (!isBytes(preview.cutoff_epoch) || !/^[a-f0-9]{64}$/.test(preview.plan_id)) throw new Error('invalid preview plan');
+  if (apply && preview.matched > 0 && !rewrites.length && !stops.length) throw new Error('missing rewrite receipt');
   const checks = lines.filter(line => line.section === 'headroom');
   const out = [
     `DEV_DATABASE_PURGE apply=${apply} read_only_mode=${preview.read_only_default} database_bytes=${preview.database_bytes}`,
     `matched=${preview.matched} leaves=${preview.leaves} removed_fixture_tenants=${preview.removed_fixture_tenants} copy_bytes=${preview.copy_bytes} wal_bytes=${preview.wal_bytes}`,
+    `preview_token=${preview.cutoff_epoch}.${preview.plan_id} oldest=${preview.oldest ?? 'none'} newest=${preview.newest ?? 'none'}`,
   ];
   for (const check of checks) {
     out.push(check.unreadable ? `headroom unreadable reserve_bytes=${check.reserve_bytes}`
       : `headroom free_bytes=${check.free_bytes} reserve_bytes=${check.reserve_bytes} ok=${check.ok}`);
   }
-  for (const row of rewrites) out.push(`rewritten_leaves=${row.leaves} deleted=${row.deleted}`);
+  for (const row of rewrites) out.push(summarizeReceipt(row));
   for (const stop of stops) out.push(stopMessage(stop));
   return { stopped: stops.length > 0, text: out.join('\n') };
 }
@@ -210,7 +239,7 @@ function main(argv) {
     return 0;
   }
   if (command === 'disk') {
-    write(JSON.stringify(diskFromMetrics(readFileSync(args[0], 'utf8'), config)));
+    write(JSON.stringify(diskFromMetrics(readFileSync(args[0], 'utf8'), config, args[1] === 'purge')));
     return 0;
   }
   if (command === 'reserve') {
@@ -226,6 +255,10 @@ function main(argv) {
     return result.unreadable ? 2 : result.ok ? 0 : 3;
   }
   const lines = parseLines(readFileSync(args[0], 'utf8'));
+  if (command === 'receipt') {
+    write(summarizeReceipt(one(lines, 'rewrite')));
+    return 0;
+  }
   if (command === 'purge') {
     const { stopped, text } = summarizePurge(lines);
     write(text);

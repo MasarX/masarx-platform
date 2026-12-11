@@ -3,6 +3,7 @@
 # after its DEV target, ref, environment-marker and input checks.
 # Environment: MODE (size-report or purge), FULL_REPORT, APPLY (true or false), SUPABASE_PROJECT_REF,
 # SUPABASE_ACCESS_TOKEN, PGPASSWORD, GITHUB_STEP_SUMMARY and RUNNER_TEMP.
+# Apply also needs PREVIEW_TOKEN and GITHUB_RUN_ID.
 # Limits and thresholds come from config/dev/database-size.json. Output is counts and sizes only.
 set -euo pipefail
 
@@ -18,7 +19,7 @@ disk() {
         "https://$SUPABASE_PROJECT_REF.supabase.co/customer/v1/privileged/metrics" > "$metrics" 2>/dev/null ||
       : > "$metrics"
   fi
-  node "$helper" disk "$metrics"
+  node "$helper" disk "$metrics" "$MODE"
 }
 
 # psql calls this read-only entry point from inside the guarded transaction. It reuses the
@@ -38,6 +39,11 @@ stop() {
 conf() { node "$helper" config "$1"; }
 emit() { printf '%s\n' "$1" >> "$out"; }
 field() { jq -er "$1" <<< "$2"; }
+
+if [[ "$APPLY" == true ]]; then
+  [[ "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]{0,17}$ && "${PREVIEW_TOKEN:-}" =~ ^[0-9]{1,12}\.[a-f0-9]{64}$ ]] ||
+    stop purge-run-or-preview-token
+fi
 
 management() {
   printf 'Authorization: Bearer %s\n' "$SUPABASE_ACCESS_TOKEN" |
@@ -88,6 +94,20 @@ if [[ "$MODE" == size-report ]]; then
   exit
 fi
 
+read_receipt() {
+  sql "$(conf report.statementSeconds)" -v "run_id=$GITHUB_RUN_ID" -f scripts/deploy/dev-database-purge-receipt.sql
+}
+if [[ "$APPLY" == true ]]; then
+  receipt="$(read_receipt)" || stop purge-receipt-query
+  if [[ -n "$receipt" ]]; then
+    emit "$receipt"
+    node "$helper" receipt "$out" | tee -a "$GITHUB_STEP_SUMMARY"
+    : > "$out"
+    report false
+    exit
+  fi
+fi
+
 # Before the read-only plan, leave room for its bounded executor spill.
 emit "{\"section\":\"purge\",\"apply\":$APPLY}"
 spill_bytes="$(conf purge.spillBytes)"
@@ -101,7 +121,11 @@ fi
 plan_args=(-v "row_overhead=$(conf purge.copyRowOverheadBytes)" -v "leaf_overhead=$(conf purge.copyLeafOverheadBytes)"
   -v "scope_rows=$(conf purge.scopeRows)" -v "max_leaves=$(conf purge.maxLeaves)"
   -v "work_mem=$(conf purge.workMemKiB)kB" -v "maintenance_work_mem=$(conf purge.maintenanceWorkMemKiB)kB"
-  -v "spill_limit=$((spill_bytes / 1024))kB")
+  -v "spill_limit=$((spill_bytes / 1024))kB" -v "batch_rows=$(conf purge.rewriteBatchRows)"
+  -v "batch_payload_limit=$(conf purge.rewriteBatchPayloadBytes)")
+if [[ "$APPLY" == true ]]; then
+  plan_args+=(-v "cutoff=${PREVIEW_TOKEN%%.*}")
+fi
 purge_sql=scripts/deploy/dev-database-purge-preview.sql
 if ! preview="$(sql "$(conf purge.previewStatementSeconds)" -v apply=false "${plan_args[@]}" -f "$purge_sql")"; then
   [[ -z "$preview" ]] || emit "$preview"
@@ -118,7 +142,9 @@ status=0
 headroom="$(node "$helper" headroom "$disk_line" "$reserve")" || status=$?
 emit "$headroom"
 
-if ((status != 0)); then
+if [[ "$APPLY" == true && "$PREVIEW_TOKEN" != "$(field .cutoff_epoch "$preview").$(field .plan_id "$preview")" ]]; then
+  emit '{"section":"stop","reason":"rewrite-plan-changed"}'
+elif ((status != 0)); then
   free="$(jq -r '.free_bytes // empty' <<< "$headroom")"
   emit "{\"section\":\"stop\",\"reason\":\"low-disk-headroom\"${free:+,\"free_bytes\":$free}}"
 elif [[ "$APPLY" == true && "$(field .matched "$preview")" != 0 ]]; then
@@ -127,14 +153,20 @@ elif [[ "$APPLY" == true && "$(field .matched "$preview")" != 0 ]]; then
   trap 'rm -f -- "$leaf_script" "$batch_script"' EXIT
   export DEV_PURGE_METRICS_AUTH
   if ! result="$(sql "$(conf purge.rewriteStatementSeconds)" -v apply=true "${plan_args[@]}" \
-      -v "cutoff=$(field .cutoff_epoch "$preview")" -v "copy_limit=$(field .copy_limit "$budgets")" \
+      -v "expected_plan=$(field .plan_id "$preview")" -v "run_id=$GITHUB_RUN_ID" \
+      -v "copy_limit=$(field .copy_limit "$budgets")" \
       -v "wal_bytes=$(field .wal_bytes "$preview")" -v "wal_insert_bytes=$(field .wal_insert_bytes "$preview")" \
-      -v "wal_limit=$(field .wal_limit "$budgets")" -v "batch_rows=$(conf purge.rewriteBatchRows)" \
-      -v "batch_payload_limit=$(conf purge.rewriteBatchPayloadBytes)" -v "spill_bytes=$spill_bytes" \
+      -v "wal_limit=$(field .wal_limit "$budgets")" -v "spill_bytes=$spill_bytes" \
       -v "cushion_bytes=$cushion_bytes" -v "leaf_script=$leaf_script" -v "batch_script=$batch_script" -f "$purge_sql")"; then
     [[ -n "$result" ]] || result='{"section":"stop","reason":"rewrite-failed"}'
   fi
-  emit "$result"
+  if receipt="$(read_receipt)" && [[ -n "$receipt" ]]; then
+    emit "$receipt"
+  elif [[ -n "$result" ]]; then
+    emit "$result"
+  else
+    emit "{\"section\":\"stop\",\"reason\":\"rewrite-receipt-unconfirmed\",\"run_id\":$GITHUB_RUN_ID}"
+  fi
 fi
 
 status=0

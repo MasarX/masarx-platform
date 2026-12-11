@@ -10,6 +10,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
+  selectFieldOpsPluralForm,
 } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import {
@@ -63,7 +64,7 @@ export function MobileV2StopIncidentHistorySection(
   const copy = strings.incident;
   const showHead = props.showSectionHead !== false;
 
-  const countLabel = copy.stopHistoryCount.replace(
+  const countLabel = selectFieldOpsPluralForm(copy, "stopHistoryCount", locale, history.items.length).replace(
     "{count}",
     () => formatMobileV2Number(history.items.length, displayLocale),
   );

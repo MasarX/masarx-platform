@@ -20,6 +20,10 @@ name: DEV database size
         description: Purge only. Leave false for a dry run that previews counts and rolls back.
         type: boolean
         default: false
+      preview_token:
+        description: Plan token printed by the purge dry run. Required to apply.
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -53,6 +57,7 @@ jobs:
           # The daily check reads only sizes; a dispatched report adds the per-day growth and audit writer scans.
           FULL_REPORT: ${{ github.event_name == 'workflow_dispatch' }}
           APPLY: ${{ github.event_name == 'workflow_dispatch' && inputs.apply || false }}
+          PREVIEW_TOKEN: ${{ inputs.preview_token }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}

@@ -109,6 +109,12 @@ test('the disk figure comes from the database filesystem in the provider metrics
   expect(size.diskFromMetrics(metrics.split('\n').slice(0, 3).join('\n'), config)).toEqual(
     { section: 'disk', mountpoint: '/', size_bytes: 8e9, avail_bytes: 4e9 });
   expect(size.diskFromMetrics('', config)).toEqual({ section: 'disk', unreadable: true });
+  const incomplete = metrics.replace(/^node_filesystem_avail_bytes.*device_2.*\n/m, '');
+  expect(size.diskFromMetrics(incomplete, config).mountpoint).toBe('/');
+  expect(size.diskFromMetrics(incomplete, config, true)).toEqual({ section: 'disk', unreadable: true });
+  const differentDevice = metrics.replace('avail_bytes{service_type="db",device="device_2"',
+    'avail_bytes{service_type="db",device="device_3"');
+  expect(size.diskFromMetrics(differentDevice, config, true)).toEqual({ section: 'disk', unreadable: true });
 });
 
 test('headroom is the free space below the read-only mark and must cover the reserve', () => {
@@ -148,9 +154,11 @@ test('the psql disk probe samples filesystem metrics again and fails closed on m
   try {
     writeFileSync(path.join(temp, 'curl'), '#!/bin/sh\ncat >/dev/null\ncat "$RUNNER_TEMP/filesystem"\n', { mode: 0o700 });
     const snapshot = available => {
-      const metrics = available == null ? '' : [
+      const metrics = [
+        'node_filesystem_size_bytes{service_type="db",mountpoint="/"} 8000000000',
+        'node_filesystem_avail_bytes{service_type="db",mountpoint="/"} 4000000000',
         'node_filesystem_size_bytes{service_type="db",mountpoint="/data"} 2000000000',
-        `node_filesystem_avail_bytes{service_type="db",mountpoint="/data"} ${available}`,
+        ...(available == null ? [] : [`node_filesystem_avail_bytes{service_type="db",mountpoint="/data"} ${available}`]),
       ].join('\n');
       writeFileSync(path.join(temp, 'filesystem'), metrics);
       const result = spawnSync('bash', ['scripts/deploy/dev-database-size.sh', 'disk-headroom'], {
@@ -174,17 +182,26 @@ test('the psql disk probe samples filesystem metrics again and fails closed on m
 });
 
 test('the purge summary rejects writes in a dry run and reports a refused rewrite', () => {
+  const oldest = '2026-01-01T00:00:00+00:00';
+  const newest = '2026-01-02T00:00:00+00:00';
+  const cutoff = '2026-01-03T00:00:00+00:00';
+  const plan_id = 'a'.repeat(64);
   const lines = (apply, extra = []) => [
     { section: 'purge', apply },
     { section: 'preview', read_only_default: false, matched: 9, leaves: 1, removed_fixture_tenants: 3,
-      copy_bytes: 1e7, database_bytes: 9e8, wal_bytes: 134_217_728 },
+      copy_bytes: 1e7, database_bytes: 9e8, wal_bytes: 134_217_728, oldest, newest, plan_id,
+      cutoff_epoch: Date.parse(cutoff) / 1000 },
     { section: 'headroom', free_bytes: 5e8, reserve_bytes: 3e8, ok: true },
     ...extra,
   ];
-  const rewrite = { section: 'rewrite', deleted: 9, leaves: 1 };
+  const rewrite = { section: 'rewrite', deleted: 9, leaves: 1, run_id: 1, oldest, newest, cutoff };
   expect(() => size.summarizePurge(lines(false, [rewrite]))).toThrow('invalid rewrite counts');
   expect(size.summarizePurge(lines(false))).toMatchObject({ stopped: false });
-  expect(size.summarizePurge(lines(true, [rewrite])).text).toContain('rewritten_leaves=1 deleted=9');
+  expect(size.summarizePurge(lines(true, [rewrite])).text)
+    .toContain(`rewritten_leaves=1 deleted=9 oldest=${oldest} newest=${newest} cutoff=${cutoff} run_id=1`);
+  expect(size.summarizePurge(lines(false)).text).toContain(`preview_token=${Date.parse(cutoff) / 1000}.${plan_id}`);
+  expect(() => size.summarizePurge(lines(true))).toThrow('missing rewrite receipt');
+  expect(() => size.summarizePurge(lines(true, [{ ...rewrite, deleted: 8 }]))).toThrow('invalid rewrite counts');
   const stopped = size.summarizePurge(lines(true, [{ section: 'stop', reason: 'low-disk-headroom', free_bytes: 1 }]));
   expect(stopped.stopped).toBe(true);
   expect(stopped.text).toContain('stopped: low-disk-headroom free_bytes=1');
@@ -208,7 +225,7 @@ test('the purge scope is keyed by the fixture markers and leaves live tenants al
     .map(match => match[1]);
   expect(markers).toEqual([`${devLabelFixture.prefix}|${devConsoleFixture.prefix}`]);
   expect(sql).toContain('NOT EXISTS (SELECT 1 FROM public.organizations AS o WHERE o.id = f.id)');
-  expect(sql.match(/LIMIT :scope_rows \+ 1/g)).toHaveLength(4);
+  expect(sql.match(/LIMIT :scope_rows \+ 1/g)).toHaveLength(5);
   expect(sql).toContain('AS scope_complete');
   expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE|TRUNCATE|DROP|ALTER|CREATE|VACUUM)\b/i);
 });
@@ -252,9 +269,11 @@ test('every rewrite phase reads fresh disk and WAL before it can allocate or dro
   expect(guard).toContain('pg_ls_waldir()');
   expect(guard).toContain('pg_current_wal_insert_lsn()');
   expect(guard).toContain(":'disk_free'::bigint >= reserve_bytes");
-  expect(guard).toContain('wal_used < :wal_limit');
+  expect(guard.indexOf('pg_ls_waldir()')).toBeLessThan(guard.indexOf('disk-headroom'));
+  expect(guard.indexOf('disk-headroom')).toBeLessThan(guard.indexOf('pg_current_wal_insert_lsn()'));
+  expect(guard).toContain('wal_used + next_wal <= :wal_limit');
   expect(guard).toContain('2 * :copy_limit - :scratch_done - :scratch_now - :durable_done - :durable_now');
-  expect(guard).toContain(':wal_limit - greatest(0, wal.files) + :spill_bytes + :cushion_bytes');
+  expect(guard).toContain(':wal_limit - greatest(0, :wal_files) + :spill_bytes + :cushion_bytes');
   expect(guard).toContain('ROLLBACK;');
   const leaf = statements('scripts/deploy/dev-database-purge-leaf.sql');
   const restore = statements('scripts/deploy/dev-database-purge-restore.sql');
@@ -274,19 +293,25 @@ test('every rewrite phase reads fresh disk and WAL before it can allocate or dro
   expect(leaf).toContain('GENERATED ALWAYS AS IDENTITY PRIMARY KEY');
   expect(leaf).toContain('WHERE (%s) IS NOT TRUE');
   expect(leaf).toContain('CONTINUE IDENTITY RESTRICT');
-  expect(leaf).toContain(':scratch_done + :leaf_limit <= :copy_limit');
-  expect(leaf).toContain(':durable_done + :leaf_limit <= :copy_limit');
-  expect(restore).toContain(':durable_now + 2 * coalesce(sum(octet_length(audit_row::text)), 0)');
+  expect(leaf).toContain(String.raw`\set scratch_next :leaf_limit`);
+  expect(leaf).toContain(String.raw`\set durable_next :leaf_limit`);
+  expect(guard).toContain(':scratch_done + :scratch_next <= :copy_limit');
+  expect(guard).toContain(':durable_done + :durable_next <= :copy_limit');
+  expect(restore).toContain(':durable_now + 2 * payload + :row_overhead * rows');
+  expect(restore).toContain(':durable_next <= :leaf_limit');
   expect(restore.indexOf('AS batch_valid')).toBeLessThan(restore.indexOf('INSERT INTO'));
-  expect(rewrite).toContain('JOIN pg_publication_tables');
-  expect(leaf).toContain('t.relid = :leaf_oid::regclass AND t.isleaf');
+  const plan = statements('scripts/deploy/dev-database-purge-preview.sql');
+  expect(plan).toContain('JOIN pg_publication_tables');
+  expect(plan).toContain('t.relid = x.oid::regclass AND t.isleaf');
+  expect(plan.indexOf('AS leaf_eligible')).toBeLessThan(plan.indexOf(String.raw`\ir dev-database-purge-rewrite.sql`));
+  precedes(rewrite, 'INSERT INTO archive.dev_fixture_purge_receipts');
 });
 
 test('the driver samples WAL and disk before applying and passes those budgets into the rewrite', () => {
   const script = read('scripts/deploy/dev-database-size.sh');
   const plan = script.indexOf('-v apply=false');
   const disk = script.indexOf('disk_line="$(disk)"');
-  const guard = script.indexOf('if ((status != 0)); then');
+  const guard = script.indexOf('elif ((status != 0)); then');
   const apply = script.indexOf('-v apply=true');
   expect(plan).toBeGreaterThan(0);
   expect(disk).toBeGreaterThan(plan);
@@ -310,6 +335,7 @@ test('the workflow only targets DEV from main and defaults to read-only', () => 
   expect(inputs.target.options).toEqual(['dev']);
   expect(inputs.mode.default).toBe('size-report');
   expect(inputs.apply.default).toBe(false);
+  expect(inputs.preview_token.type).toBe('string');
   expect(workflow.permissions).toEqual({ contents: 'read' });
   const job = workflow.jobs.size;
   expect(job.if).toBe("github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.target == 'dev')");

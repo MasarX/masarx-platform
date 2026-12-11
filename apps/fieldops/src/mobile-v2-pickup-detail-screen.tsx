@@ -21,7 +21,7 @@ import {
   getMobileV2PickupFailureReasonLabel,
 } from "./mobile-v2-pickup-policy";
 import type { MobileV2Pickup } from "./mobile-v2-pickups-screen";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { getStrings, resolveLocaleCode, selectFieldOpsPluralForm } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { StatusText } from "./mobile-status-announcement";
 import { MobileV2ScanPolicyFeedback, type MobileV2ScanPolicyNotice } from "./mobile-v2-scan-policy-feedback";
@@ -178,8 +178,8 @@ export function MobileV2PickupDetailScreen(
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                {(remaining === 1 ? strings.pickupDetail.parcelsRemainingOne : strings.pickupDetail.parcelsRemainingOther).replace(
-                  "{n}",
+                {selectFieldOpsPluralForm(strings.loaderToday, "parcelsLeft", resolveLocaleCode(props.locale), remaining).replace(
+                  "{count}",
                   () => formatMobileV2Number(remaining, props.locale),
                 )}
               </Text>
@@ -492,7 +492,7 @@ export function MobileV2PickupDetailScreen(
               onPress={props.onScanParcel}
               disabled={props.onScanParcel === undefined}
             >
-              {strings.pickupDetail.continueScanning.replace("{n}", () => formatMobileV2Number(remaining, props.locale))}
+              {selectFieldOpsPluralForm(strings.pickupDetail, "continueScanning", resolveLocaleCode(props.locale), remaining).replace("{n}", () => formatMobileV2Number(remaining, props.locale))}
             </FxButton>
           ) : null}
 

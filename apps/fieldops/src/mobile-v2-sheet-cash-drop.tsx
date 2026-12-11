@@ -8,7 +8,7 @@
 
 import * as React from "react";
 import { Text as NativeText, TextInput, type StyleProp, type ViewStyle } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { createFieldOpsText, resolveFieldOpsInputStyle } from "./mobile-v2-text";
 
 import {
   formatFieldOpsTemplate,
@@ -179,18 +179,22 @@ export function MobileV2CashDropSheet(
               placeholder={copy.cashierIdPlaceholder}
               placeholderTextColor={theme.muted}
               accessibilityLabel={copy.cashierIdA11y}
-              style={{
-                paddingVertical: 10,
-                paddingHorizontal: 12,
-                fontSize: 13,
-                fontFamily: MOBILE_V2_FONT_MONO,
-                backgroundColor: theme.surface,
-                borderColor: theme.border,
-                borderWidth: 1,
-                borderRadius: 10,
-                color: theme.ink,
-                writingDirection,
-              }}
+              style={resolveFieldOpsInputStyle(
+                {
+                  paddingVertical: 10,
+                  paddingHorizontal: 12,
+                  fontSize: 13,
+                  fontFamily: MOBILE_V2_FONT_MONO,
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                  borderWidth: 1,
+                  borderRadius: 10,
+                  color: theme.ink,
+                  writingDirection,
+                },
+                props.cashierId,
+                copy.cashierIdPlaceholder,
+              )}
             />
           </FxField>
         ) : null}

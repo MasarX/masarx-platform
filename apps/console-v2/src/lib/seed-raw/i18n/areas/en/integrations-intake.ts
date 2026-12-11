@@ -22,8 +22,14 @@ const messages = {
     replayLedgerCell: {
       ledgerUpdate: 'Ledger update',
       noReplay: 'No replay',
-      replayOne: '{replayCount} replay',
-      replayOther: '{replayCount} replays',
+      replayCount: {
+        zero: '{count} replays',
+        one: '1 replay',
+        two: '2 replays',
+        few: '{count} replays',
+        many: '{count} replays',
+        other: '{count} replays',
+      },
     },
     shipmentReferenceButton: {
       openContext: 'Open {value} context',
@@ -177,7 +183,14 @@ const messages = {
       replayHistory: 'Replay history',
       mapping: 'Mapping',
       target: 'target {mapping_target}',
-      rules: '{mapping_rules_count} rules',
+      rules: {
+        zero: '{count} rules',
+        one: '1 rule',
+        two: '2 rules',
+        few: '{count} rules',
+        many: '{count} rules',
+        other: '{count} rules',
+      },
       openMapping: 'Open mapping',
       workflowRun: 'Workflow run',
       shipment: 'Shipment',

@@ -8,7 +8,7 @@ import { Pressable, ScrollView, Text as NativeText, View, type StyleProp, type V
 import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle } from "react-native-svg";
 
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { getStrings, resolveLocaleCode, selectFieldOpsPluralForm } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2Number, formatMobileV2UnrecordedCod, type MobileV2CodTotal } from "./mobile-v2-ops-helpers";
@@ -282,7 +282,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
             <FxIcon name="alert" size={18} color={theme.warning} />
             <FxCol gap={2} style={{ flex: 1 }}>
               <Text style={{ fontSize: 13, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, color: theme.warning, fontFamily: MOBILE_V2_FONT_SANS }}>
-                {(props.slaRisk === 1 ? t.slaRiskOne : t.slaRiskOther).replace("{count}", formatMobileV2Number(props.slaRisk, props.locale))}
+                {selectFieldOpsPluralForm(t, "slaRisk", resolveLocaleCode(props.locale), props.slaRisk).replace("{count}", formatMobileV2Number(props.slaRisk, props.locale))}
               </Text>
               <Text style={{ fontSize: 11.5, color: theme.warning, opacity: 0.85, fontFamily: MOBILE_V2_FONT_SANS }}>
                 {t.resequenceHint}

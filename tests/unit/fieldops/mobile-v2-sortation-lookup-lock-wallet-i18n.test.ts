@@ -387,8 +387,8 @@ describe("MobileV2LookupScreen localization (#302)", () => {
 
   test.each([
     ["en-SA", EN_STRINGS.lookupScreen, "ltr", false, false, "2 matches"],
-    ["ar-SA", AR_STRINGS.lookupScreen, "rtl", true, false, "نتيجتان (\u2068٢\u2069)"],
-    ["ar-AE", AR_STRINGS.lookupScreen, "rtl", true, true, "نتيجتان (\u20682\u2069)"],
+    ["ar-SA", AR_STRINGS.lookupScreen, "rtl", true, false, "نتيجتان"],
+    ["ar-AE", AR_STRINGS.lookupScreen, "rtl", true, true, "نتيجتان"],
   ] as const)(
     "renders search matches, dual/plural count, kind chips, and direction in %s",
     (locale, copy, dir, assertNoLatin, assertLatinDigits, expectedMatchHeading) => {
