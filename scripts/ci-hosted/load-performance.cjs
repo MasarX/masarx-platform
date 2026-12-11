@@ -4,6 +4,7 @@ const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { run } = require('./process.cjs');
 const { sanitize } = require('./diagnostics.cjs');
 const { fixtureHost } = require('../../tests/fixtures/builders/hosts.js');
@@ -18,23 +19,46 @@ const moduleCachePaths = env => [
   path.join(goPackages(env), 'mod', 'cache', 'download'), path.join(goPackages(env), 'sumdb'),
 ];
 const spec = row => row.module + '@' + row.version;
-// Offline Go reads only the restored module cache. The reviewed h1 checksums in the toolchain pins are the trust
-// anchor there, so the proxy and checksum database stay off and a missing module fails instead of downloading.
-function goEnvironment(env, { offline = false } = {}) {
-  return { PATH: env.PATH, HOME: env.HOME, GOPATH: path.join(env.HOME, 'go'), GOTOOLCHAIN: 'local', GOWORK: 'off',
-    GOPROXY: offline ? 'off' : toolchain.goProxy, GOSUMDB: offline ? 'off' : toolchain.checksumDatabase,
-    CGO_ENABLED: '0' };
+function goEnvironment(env, { offline = false, verificationCache } = {}) {
+  const goEnv = { PATH: env.PATH, HOME: env.HOME, GOPATH: path.join(env.HOME, 'go'), GOENV: 'off',
+    GOTOOLCHAIN: 'local', GOWORK: 'off', CGO_ENABLED: '0',
+    GOPROXY: offline ? 'off' : toolchain.goProxy,
+    GOSUMDB: offline ? 'off' : toolchain.checksumDatabase };
+  if (verificationCache) {
+    goEnv.GOMODCACHE = verificationCache;
+    goEnv.GOFLAGS = '-modcacherw';
+    goEnv.GOPROXY = pathToFileURL(moduleCachePaths(env)[0]).href;
+    goEnv.GOSUMDB = 'off';
+  }
+  return goEnv;
 }
 function goRunner(env, options) {
   const goEnv = goEnvironment(env, options);
   return (args, timeout) => run('go', args, { env: goEnv, timeout, quiet: true, printQuietFailure: false });
 }
 
-async function checkPinnedModules(go, timeout = 60_000) {
+async function checkPinnedModules(go, { timeout = 60_000, verifyGoMod = false } = {}) {
   for (const row of [toolchain.builder, ...toolchain.modules]) {
     const source = JSON.parse(await go(['mod', 'download', '-json', spec(row)], timeout));
     assert(source.Path === row.module && source.Version === row.version && source.Sum === row.checksum,
       'Release checksum mismatch for ' + spec(row));
+    if (verifyGoMod) {
+      // The Go proxy serves go.mod separately. Bind those bytes to the contents of the verified archive.
+      const manifest = fs.readFileSync(path.join(source.Dir, 'go.mod'));
+      assert(manifest.equals(fs.readFileSync(source.GoMod)), 'Release go.mod mismatch for ' + spec(row));
+    }
+  }
+}
+
+async function verifyPinnedArchives(env, goFor = goRunner) {
+  const verificationCache = fs.mkdtempSync(path.join(os.tmpdir(), 'k6-verify-'));
+  try {
+    // Treat cached files as a file proxy. Go reads ZIP bytes into an empty cache and computes its module
+    // content hash, without reusing the original cache's recorded checksum.
+    const go = goFor(env, { offline: true, verificationCache });
+    await checkPinnedModules(go, { timeout: 10_000, verifyGoMod: true });
+  } finally {
+    fs.rmSync(verificationCache, { recursive: true, force: true });
   }
 }
 
@@ -58,17 +82,16 @@ async function verifyModuleCache(env, { goFor = goRunner, build = buildK6, log =
     return 'warmed';
   }
   if (!hit) return 'miss';
-  const go = goFor(env, { offline: true });
   try {
     // An incomplete or altered restore fails here without a network call, so the build's own download stays the
     // single online fallback and a slow proxy is never tried twice (#2147).
-    await checkPinnedModules(go, 10_000);
+    await verifyPinnedArchives(env, goFor);
     return 'verified';
   } catch (error) {
     log('::warning::Treating the restored k6 Go module cache as a miss; the build downloads its modules once. ' +
       sanitize(error.message).split('\n')[0]);
     // The module cache is read-only on disk, so let Go remove it.
-    await go(['clean', '-modcache'], 60_000);
+    await goFor(env, { offline: true })(['clean', '-modcache'], 60_000);
     fs.rmSync(path.join(goPackages(env), 'sumdb'), { recursive: true, force: true });
     return 'rejected';
   }
@@ -77,6 +100,7 @@ async function verifyModuleCache(env, { goFor = goRunner, build = buildK6, log =
 async function buildK6(directory, env = process.env) {
   const go = goRunner(env);
   await checkPinnedModules(go);
+  await verifyPinnedArchives(env);
   const { builder, modules } = toolchain;
   const binary = path.join(directory, 'k6');
   const [k6, ...extensions] = modules;

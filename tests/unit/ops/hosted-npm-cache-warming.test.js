@@ -2,6 +2,7 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const yaml = require('yaml');
 const { install } = require('../../../scripts/ci-hosted/tasks.cjs');
 
@@ -397,12 +398,14 @@ test('keys the k6 module cache on the reviewed pins and verifies a restore offli
       + path.join(home, 'go/pkg/mod/cache/download') + '\n' + path.join(home, 'go/pkg/sumdb') + '\nK6_GO_PATHS\n');
 
     const rows = [toolchain.builder, ...toolchain.modules];
-    // A restored cache that lacks a module makes offline Go fail for it, as GOPROXY=off does.
+    const manifest = path.join(home, 'go.mod');
+    fs.writeFileSync(manifest, 'module example.test/fixture\n');
+    // A restored cache that lacks a module makes the file proxy fail without a network fallback.
     const download = ({ sum, missing } = {}) => jest.fn(async args => {
       if (args[0] !== 'mod') return '';
       const row = rows.find(candidate => args[3] === candidate.module + '@' + candidate.version);
-      if (row === missing) throw new Error(`go: ${args[3]}: module lookup disabled by GOPROXY=off`);
-      return JSON.stringify({ Path: row.module, Version: row.version, Sum: sum ?? row.checksum });
+      if (row === missing) throw new Error(`go: ${args[3]}: missing from the file proxy`);
+      return JSON.stringify({ Path: row.module, Version: row.version, Sum: sum ?? row.checksum, GoMod: manifest, Dir: home });
     });
     const runner = go => jest.fn(() => go);
     const env = hit => ({ HOME: home, PATH: process.env.PATH, VERIFIED_CACHE_HIT: hit, VERIFIED_CACHE_WARM: 'false' });
@@ -411,7 +414,14 @@ test('keys the k6 module cache on the reviewed pins and verifies a restore offli
     expect(await verifyModuleCache(env(''), { goFor: runner(download()), build, log })).toBe('miss');
     const hit = runner(download());
     expect(await verifyModuleCache(env('true'), { goFor: hit, build, log })).toBe('verified');
-    expect(hit).toHaveBeenCalledWith(expect.anything(), { offline: true });
+    expect(hit).toHaveBeenCalledWith(expect.anything(), { offline: true, verificationCache: expect.any(String) });
+    const options = hit.mock.calls[0][1];
+    expect(goEnvironment(env('true'), options)).toMatchObject({
+      GOPROXY: pathToFileURL(path.join(home, 'go/pkg/mod/cache/download')).href,
+      GOSUMDB: 'off',
+      GOMODCACHE: options.verificationCache,
+    });
+    expect(fs.existsSync(options.verificationCache)).toBe(false);
     expect(hit.mock.results[0].value.mock.calls.map(([args, timeout]) => [args[3], timeout]))
       .toEqual(rows.map(row => [row.module + '@' + row.version, 10_000]));
     expect(await verifyModuleCache({ ...env('true'), VERIFIED_CACHE_WARM: 'true' }, { goFor: runner(download()), build, log }))
@@ -436,5 +446,65 @@ test('keys the k6 module cache on the reviewed pins and verifies a restore offli
     expect(build).not.toHaveBeenCalled();
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ['matching archive', 'verified'],
+  ['changed archive contents', 'rejected'],
+  ['changed standalone go.mod', 'rejected'],
+])('uses native Go to check the pinned contents of a restored %s', async (fixture, expected) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'k6-integrity-'));
+  const module = 'example.test/fixture';
+  const version = 'v1.0.0';
+  const spec = module + '@' + version;
+  const goMod = `module ${module}\n\ngo 1.21\n`;
+  const proxy = path.join(home, 'proxy');
+  const source = path.join(proxy, module, '@v', version);
+  const env = { HOME: home, PATH: process.env.PATH, VERIFIED_CACHE_HIT: 'true' };
+  const goEnv = { HOME: home, PATH: env.PATH, GOPATH: path.join(home, 'go'),
+    GOENV: 'off', GOSUMDB: 'off', GOTOOLCHAIN: 'local', GOFLAGS: '-modcacherw',
+    GOPROXY: pathToFileURL(proxy).href, GOWORK: 'off' };
+  const go = args => execFileSync('go', args, { cwd: home, env: goEnv, encoding: 'utf8' });
+  const writeArchive = (file, content) => {
+    execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-I', '-c', `
+import sys
+from zipfile import ZipFile
+
+filename, module_version, manifest, content = sys.argv[1:]
+with ZipFile(filename, 'w') as archive:
+    archive.writestr(module_version + '/go.mod', manifest)
+    archive.writestr(module_version + '/README.md', content)
+`, file, spec, goMod, content]);
+  };
+  const config = '../../../config/ci/load-performance.json';
+  try {
+    fs.mkdirSync(path.dirname(source), { recursive: true });
+    fs.writeFileSync(source + '.mod', goMod);
+    fs.writeFileSync(source + '.info', JSON.stringify({ Version: version, Time: '2025-01-01T00:00:00Z' }));
+    writeArchive(source + '.zip', 'Reviewed fixture contents.\n');
+    const downloaded = JSON.parse(go(['mod', 'download', '-json', spec]));
+    // The workflow saves archives and metadata. It never saves the extracted module tree.
+    fs.rmSync(downloaded.Dir, { recursive: true, force: true });
+    if (fixture === 'changed archive contents') writeArchive(downloaded.Zip, 'Different fixture contents.\n');
+    if (fixture === 'changed standalone go.mod') fs.appendFileSync(downloaded.GoMod, '\n// Different fixture metadata.\n');
+
+    let verifyModuleCache;
+    jest.isolateModules(() => {
+      jest.doMock(config, () => {
+        const actual = jest.requireActual(config);
+        return { ...actual, toolchain: { ...actual.toolchain,
+          builder: { module, version, checksum: downloaded.Sum }, modules: [] } };
+      });
+      ({ verifyModuleCache } = require('../../../scripts/ci-hosted/load-performance.cjs'));
+    });
+    const log = jest.fn();
+    expect(await verifyModuleCache(env, { log })).toBe(expected);
+    expect(fs.existsSync(downloaded.Zip)).toBe(expected === 'verified');
+    if (expected === 'rejected') expect(log).toHaveBeenCalledTimes(1);
+    else expect(log).not.toHaveBeenCalled();
+  } finally {
+    jest.dontMock(config);
+    try { go(['clean', '-modcache']); } finally { fs.rmSync(home, { recursive: true, force: true }); }
   }
 });
