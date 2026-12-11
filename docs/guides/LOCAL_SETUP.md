@@ -18,6 +18,8 @@ Use separate backend configuration for each isolated checkout. Verify the config
 
 Run `npm run local:gc` from an isolated checkout to discard its local Supabase stack and Docker volumes. `npm run workspace:reset` performs the same teardown before clearing the workspace's local configuration and temporary files.
 
+The standalone local database scripts use a container name and ownership label derived from the worktree. They preserve legacy containers whose names contain only the workspace name because those names can be shared by several worktrees.
+
 The `privileged_session_assurance` feature flag controls whether the Data API requires authenticator verification for privileged sessions. When enabled, sign in to Console V2, Console, or Portal, then use the setup QR code or manual key to add the account to an authenticator app. Enter the six-digit code to finish setup or verify a subsequent sign-in. The Supabase Auth [configuration](../../supabase/config.toml) sets the password minimum for new and changed passwords.
 
 ## Authenticator rollout and rollback

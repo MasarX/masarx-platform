@@ -6,9 +6,17 @@ sha=${2:?source SHA is required}
 console_v2_origin=${3:?Console V2 origin is required}
 container=
 directory="$(mktemp -d)"
+remove_container() {
+  local id="$container"
+  container=
+  docker rm -f -v "$id" >/dev/null
+}
 cleanup() {
-  if [[ -n "$container" ]]; then docker rm -f -v "$container" >/dev/null; fi
-  rm -r "$directory"
+  local status=$? container_status= directory_status=0
+  if [[ -n "$container" ]]; then remove_container || container_status=$?; fi
+  rm -r -- "$directory" || directory_status=$?
+  if (( status != 0 )); then exit "$status"; fi
+  exit "${container_status:-$directory_status}"
 }
 trap cleanup EXIT
 for service in console console-v2 portal landing; do
@@ -17,7 +25,9 @@ for service in console console-v2 portal landing; do
     portal) port=3002 ;;
     *) port=8080 ;;
   esac
-  container="$(docker run --detach --publish "127.0.0.1::$port" "$prefix-$service:$sha")"
+  created_container="$(docker create --publish "127.0.0.1::$port" "$prefix-$service:$sha")"
+  container="$created_container"
+  docker start "$container" >/dev/null
   url="http://$(docker port "$container" "$port/tcp")"
   status="$(curl -fsS --retry 10 --retry-all-errors --retry-max-time 45 --max-time 10 \
     -D "$directory/headers" -o "$directory/health.json" -w '%{http_code}' "$url/__masarx_health")"
@@ -42,6 +52,5 @@ for service in console console-v2 portal landing; do
       docker exec "$container" wget -q -O /dev/null "http://127.0.0.1:$port/__masarx_health"
       ;;
   esac
-  docker rm -f -v "$container" >/dev/null
-  container=
+  remove_container
 done
