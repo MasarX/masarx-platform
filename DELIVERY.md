@@ -121,6 +121,8 @@ Read Build concurrency from the applied merge-queue ruleset in the same reposito
 
 The planner uses Ruby when available. On hosts without Ruby, install PyYAML in the Python 3 interpreter's system or virtual environment. The planner looks for `python3`, then for `python` on Windows if `python3` is missing. From the repository root, run `node scripts/ci-hosted/hosted-workflow-budget.cjs` to inspect the pull request plan for the working tree. Admission continues to pass full commit SHAs so it reads workflows from Git archives. [PyYAML documentation](https://pyyaml.org/wiki/PyYAMLDocumentation)
 
+To check whether a ready PR fits alongside the maximum queue reserve and main push wave, read the current controls through the App using the admission script's `read-controls OWNER/REPO DEFAULT_BRANCH` command. Pass its JSON file to [the self-check](scripts/ci-hosted/selfcheck.cjs) via `HOSTED_RUNNER_TRANSITION_CONTROLS`. A lower cap can hold the ready run until scheduled work clears. The CI self-check exercises both sides of the boundary with synthetic caps.
+
 After critical review, Delivery sets the variable and queue limit, then wires both entry points to the same copy of the reviewed script and shared cache.
 
 - Set `core.hooksPath` in the shared clone to the managed hooks directory. Have its `pre-push` hook keep any existing checks and call the admission script with `--repository OWNER/REPO --reserve-sha DEFAULT_SHA --hook`, with Git's ref-update lines on standard input. Resolve `DEFAULT_SHA` from the current protected default branch. The hook gates existing branch updates and tag pushes. First pushes of new topic branches are followed by gated PR creation. Use one ref per agent push to keep the reservation within the operation budget.

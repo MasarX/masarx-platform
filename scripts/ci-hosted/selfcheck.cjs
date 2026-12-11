@@ -403,13 +403,35 @@ assert.deepEqual(prAdmission.mergeGroup, {
   },
   perBuild: 21,
 });
-// PR #2233 records the transition settings for this scenario. Admission reads them from GitHub.
-const maxQueueBuilds = 2;
-const transitionJobCap = 62;
 const mainPushWave = Object.values(prAdmission.reserve).reduce((total, jobs) => total + jobs, 0);
-const transitionReserve = maxQueueBuilds * prAdmission.mergeGroup.perBuild + mainPushWave;
-assert.ok(transitionReserve <= transitionJobCap,
-  `Merge-group builds and the main push wave reserve ${transitionReserve} hosted jobs (cap ${transitionJobCap})`);
+function checkTransitionJobLimit(builds, cap) {
+  const automaticReserve = builds * prAdmission.mergeGroup.perBuild + mainPushWave;
+  const projected = automaticReserve + prAdmission.planned;
+  assert.ok(projected <= cap,
+    `Ready PR and automatic work need ${projected} hosted jobs (${automaticReserve} reserved, ${prAdmission.planned} ready, cap ${cap})`);
+}
+
+// Use synthetic caps here. Live admission may intentionally wait for an automatic wave to finish.
+for (const builds of [1, 2]) {
+  const queueJobs = Object.values(prAdmission.mergeGroup.workflows).reduce((total, jobs) => total + jobs, 0);
+  const automaticReserve = builds * queueJobs + mainPushWave;
+  const minimumCap = automaticReserve + prAdmission.planned;
+  assert.doesNotThrow(() => checkTransitionJobLimit(builds, minimumCap));
+  for (const cap of [minimumCap - 1, automaticReserve]) {
+    assert.throws(() => checkTransitionJobLimit(builds, cap), {
+      message: `Ready PR and automatic work need ${minimumCap} hosted jobs (${automaticReserve} reserved, ${prAdmission.planned} ready, cap ${cap})`,
+    });
+  }
+}
+
+const controlsPath = process.env.HOSTED_RUNNER_TRANSITION_CONTROLS;
+if (controlsPath) {
+  const { cap, merge_builds: builds } = JSON.parse(fs.readFileSync(controlsPath, 'utf8'));
+  assert.ok(typeof cap === 'string' && /^[0-9]+$/.test(cap) && Number.isSafeInteger(Number(cap)) && Number(cap) > 0,
+    'Hosted runner job cap must be a positive decimal integer');
+  assert.ok(Number.isSafeInteger(builds) && builds > 0, 'Merge-queue Build concurrency must be a positive integer');
+  checkTransitionJobLimit(builds, Number(cap));
+}
 
 for (const [file, { on }] of Object.entries(hostedWorkflows)) {
   if (!workflowEvents(on).includes('push')) continue;
