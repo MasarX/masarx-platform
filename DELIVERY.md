@@ -123,7 +123,7 @@ The planner uses Ruby when available. On hosts without Ruby, install PyYAML in t
 
 For each operation, the planner uses the known GitHub ref, ref type, event, SHA and dispatch inputs to evaluate job conditions. It reserves the full matrix width for any job whose condition could still be true. For a new dispatch, omitted inputs use the defaults declared by that workflow. For a rerun, pass the original ref and input values when known.
 
-When the budget checks a dispatch with unknown choice inputs, it counts each combination of declared options separately and takes the largest job count. It keeps the conservative width when the combinations exceed the planner's enumeration limit.
+When the budget checks a dispatch with unknown choice inputs, it counts each combination of declared options separately and takes the largest job count.
 
 After critical review, Delivery sets the variable and queue limit, then wires both entry points to the same copy of the reviewed script and shared cache.
 

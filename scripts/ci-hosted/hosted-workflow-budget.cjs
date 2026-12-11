@@ -164,7 +164,7 @@ function maxDispatchCases(conditions, context, measure) {
   const { event, callInputs, inputs, dispatchDefinitions } = context;
   if (event !== 'workflow_dispatch' || callInputs) return measure(context, {});
 
-  const domains = new Map();
+  const choices = new Map();
   for (const [name, definition] of Object.entries(dispatchDefinitions ?? {})) {
     const key = name.toLowerCase();
     const options = definition?.options;
@@ -173,26 +173,37 @@ function maxDispatchCases(conditions, context, measure) {
     const values = new Set(options);
     if (typeof definition.default === 'string') values.add(definition.default);
     else if (!definition.required) values.add('');
-    domains.set(key, [...values]);
+    choices.set(key, [...values]);
   }
 
   // Positive-only guards can all run together. A negative guard needs both possible values counted.
-  const toggles = new Set(Object.values(conditions).flatMap(condition => [...(condition.toggles ?? [])]));
-  for (const name of toggles) {
-    if (!domains.has(name) && !Object.hasOwn(inputs ?? {}, name)) domains.set(name, [false, true]);
+  const toggles = new Set(Object.values(conditions).flatMap(condition => [...(condition.toggles ?? [])])
+    .filter(name => !choices.has(name) && !Object.hasOwn(inputs ?? {}, name)));
+  let toggleCases = [{}];
+  // Beyond this bound, leaving the boolean inputs unknown gives a conservative count.
+  if (toggles.size <= 8) {
+    for (const name of toggles) {
+      toggleCases = toggleCases.flatMap(values => [
+        { ...values, [name]: false }, { ...values, [name]: true },
+      ]);
+    }
   }
 
-  let cases = [{}];
-  for (const [name, values] of domains) {
-    // Bound enumeration. With no assumed values the budget can only increase.
-    if (cases.length * values.length > 256) return measure(context, {});
-    cases = cases.flatMap(previous => values.map(value => ({ ...previous, [name]: value })));
+  // Evaluate the choice product lazily so only one combination is in use at a time.
+  const domains = [...choices];
+  function worstCase(index, selected) {
+    if (index === domains.length) {
+      const dispatch = { ...context, inputs: selected };
+      return Math.max(...toggleCases.map(values => measure(dispatch, values)));
+    }
+    const [name, values] = domains[index];
+    let worst = 0;
+    for (const value of values) {
+      worst = Math.max(worst, worstCase(index + 1, { ...selected, [name]: value }));
+    }
+    return worst;
   }
-  return Math.max(...cases.map(values => {
-    // Choice values can be compared as strings. Boolean guesses affect only truthiness.
-    const choices = Object.fromEntries(Object.entries(values).filter(([, value]) => typeof value === 'string'));
-    return measure({ ...context, inputs: { ...inputs, ...choices } }, values);
-  }));
+  return worstCase(0, inputs);
 }
 
 function jobContext(event, { ref, sha, inputs, upstream, dispatchDefinitions } = {}) {
