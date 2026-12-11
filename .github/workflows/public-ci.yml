@@ -393,6 +393,11 @@ jobs:
           node scripts/ci-hosted/pr-metadata-check.cjs --self-check
           node scripts/ci-hosted/context-budget-check.cjs --self-check
           node scripts/ci-hosted/review-verdict.cjs --self-check
+      - name: Check test budgets
+        timeout-minutes: 1
+        run: |
+          node --test scripts/ci-hosted/test-budgets.test.cjs
+          node scripts/ci-hosted/test-budgets.cjs
       - name: Check deploy branch references
         timeout-minutes: 1
         run: node scripts/ci-hosted/deploy-branch-refs.cjs
