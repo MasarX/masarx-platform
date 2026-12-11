@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { loadDemoContext } from "./utils/demo-accounts";
+import { expectNoAxeViolations } from "./utils/axe-evidence";
 import { expectSignedIn, signInWithPassword } from "./utils/auth";
 import { getConsoleBaseUrl, getPortalBaseUrl } from "./utils/base-urls";
 import { isStrictE2EEnv } from "./utils/env";
@@ -57,11 +58,6 @@ function enforceDemoContext(scopeLabel: string, users: Array<{ email: string }>)
   }
 }
 
-async function runA11y(page: import("@playwright/test").Page) {
-  const results = await new AxeBuilder({ page }).analyze();
-  expect(results.violations).toEqual([]);
-}
-
 async function openPanelA11y(params: {
   page: import("@playwright/test").Page;
   testIdPrefix: string;
@@ -80,7 +76,7 @@ async function openPanelA11y(params: {
     );
     if ((await panel.count()) > 0) {
       await expect(panel).toBeVisible();
-      await runA11y(page);
+      await expectNoAxeViolations(new AxeBuilder({ page }));
     }
     await control.first().click();
     return true;
@@ -191,7 +187,7 @@ for (const config of appConfigs) {
           `[data-testid="${config.resourceTestIdPrefix}-detail"]`
         )
       ).toBeVisible();
-      await runA11y(page);
+      await expectNoAxeViolations(new AxeBuilder({ page }));
     });
   });
 }

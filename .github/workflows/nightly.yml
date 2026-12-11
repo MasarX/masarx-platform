@@ -29,7 +29,9 @@ jobs:
 
   extended-tests:
     name: Extended local browser and Edge tests
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' ||
+      (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.expected_sha == github.sha)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -58,6 +60,8 @@ jobs:
           NODE
       - name: Run extended tests with disposable fixtures
         shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: bash scripts/ci/nightly-full.sh --hosted-extended
       - name: Upload extended suite diagnostics
         if: ${{ always() }}
@@ -67,7 +71,7 @@ jobs:
           name: nightly-extended-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ci-reports/nightly-extended/summary.txt
-            ci-reports/nightly-extended/failure-tails.log
+            ci-reports/nightly-extended/outcomes.jsonl
           if-no-files-found: warn
           retention-days: 3
           include-hidden-files: false

@@ -8,9 +8,15 @@ docker_host="unix:///run/user/$(id -u)/docker.sock"
 expected_sha=
 if [[ $# -ne 0 ]]; then
   if [[ $# -ne 1 || $1 != --hosted-extended || ${GITHUB_ACTIONS:-} != true ||
-        ${RUNNER_ENVIRONMENT:-} != github-hosted || ${GITHUB_REF:-} != refs/heads/main ||
+        ${RUNNER_ENVIRONMENT:-} != github-hosted ||
         ! ${GITHUB_SHA:-} =~ ^[0-9a-f]{40}$ ]]; then
-    echo 'Extended tests require a commit-bound GitHub-hosted main run.' >&2
+    echo 'Extended tests require a commit-bound GitHub-hosted run.' >&2
+    exit 1
+  fi
+  if [[ ${GITHUB_REF:-} != refs/heads/main ]] &&
+     [[ ${GITHUB_EVENT_NAME:-} != workflow_dispatch || ${GITHUB_REF:-} != refs/heads/* ||
+        ${EXPECTED_SHA:-} != "$GITHUB_SHA" ]]; then
+    echo 'Extended tests off main require an exact-SHA branch dispatch.' >&2
     exit 1
   fi
   hosted=1
