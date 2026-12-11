@@ -199,6 +199,19 @@ export async function fetchActiveTemplates(): Promise<WorkflowTemplate[]> {
   }
 }
 
+export function findBindingsMissingActiveTemplates(
+  bindings: readonly WorkflowBinding[],
+  activeTemplates: readonly Pick<WorkflowTemplate, "name">[],
+): WorkflowBinding[] {
+  const activeNames = new Set(activeTemplates.map((template) => template.name));
+  return bindings.filter(
+    (binding) =>
+      binding.enabled &&
+      binding.templateName &&
+      !activeNames.has(binding.templateName),
+  );
+}
+
 /**
  * Fetch steps for a specific workflow template. Cached per template id.
  */
