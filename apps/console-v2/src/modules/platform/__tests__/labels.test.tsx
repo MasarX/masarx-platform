@@ -124,12 +124,13 @@ describe('LabelsModule', () => {
     expect(liveJobCell).toBeInTheDocument();
     const liveJobRow = liveJobCell.closest('tr');
     expect(liveJobRow).toBeTruthy();
+    const pollAdvanceMs = 2_000;
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(2_000);
+      await vi.advanceTimersByTimeAsync(pollAdvanceMs);
     });
     await waitFor(() => {
       expect(within(liveJobRow as HTMLElement).getByText('Completed')).toBeInTheDocument();
-    }, { timeout: 3500 });
+    }, { timeout: 3_500 - pollAdvanceMs });
     expect(labelJobReads).toBeGreaterThan(1);
   });
 

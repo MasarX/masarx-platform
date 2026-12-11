@@ -1148,8 +1148,9 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
       expect(within(drawer).getByText('Latest job: Pending')).toBeTruthy();
 
       jobCompleted = true;
+      const pollAdvanceMs = 4_000;
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(4_000);
+        await vi.advanceTimersByTimeAsync(pollAdvanceMs);
       });
 
       await waitFor(() => {
@@ -1158,7 +1159,7 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
         expect(within(drawer).getByText('Label status refreshed')).toBeTruthy();
         expect(within(drawer).getAllByText('3').length).toBeGreaterThan(0);
         expect(within(drawer).getByText('Superseded')).toBeTruthy();
-      }, { timeout: 7000 });
+      }, { timeout: 7_000 - pollAdvanceMs });
     } finally {
       vi.useRealTimers();
       LIST_SPY.mockImplementation(REAL_LIST);

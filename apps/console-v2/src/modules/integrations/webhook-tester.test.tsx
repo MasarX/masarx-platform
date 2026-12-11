@@ -27,6 +27,9 @@ import {
   buildResponseEnvelope,
 } from './_webhook-tester/envelopes';
 
+const RECEIVER_READBACK_TEST_ADVANCE_MS = 2_000;
+const RECEIVER_READBACK_TEST_WINDOW_MS = 4_500;
+
 describe('webhook-tester · derivation helpers', () => {
   it('resolves sample payloads from lookup metadata without hardcoded row ids', () => {
     expect(
@@ -1104,11 +1107,11 @@ describe('webhook-tester · UI surface (market parity)', () => {
       expect(screen.getByRole('button', { name: /Open shipment drawer/i })).toBeDisabled();
 
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(2_000);
+        await vi.advanceTimersByTimeAsync(RECEIVER_READBACK_TEST_ADVANCE_MS);
       });
       await waitFor(() => {
         expect(screen.getByText('TRK-REFRESH-READY')).toBeInTheDocument();
-      }, { timeout: 4500 });
+      }, { timeout: RECEIVER_READBACK_TEST_WINDOW_MS - RECEIVER_READBACK_TEST_ADVANCE_MS });
       expect(screen.getByText(/Succeeded/)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Open shipment drawer/i })).toBeEnabled();
     } finally {
@@ -1198,7 +1201,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
 
       expect(await screen.findByText('TRK-NO-SHIPMENT-PENDING (pending shipment confirmation)')).toBeInTheDocument();
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(2_000);
+        await vi.advanceTimersByTimeAsync(RECEIVER_READBACK_TEST_ADVANCE_MS);
       });
       await waitFor(() => {
         const evidence = screen.getByLabelText('Receiver request evidence');
@@ -1207,7 +1210,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
           within(evidence).getByText('Terminal shipment intake completed without shipment confirmation'),
         ).toBeInTheDocument();
         expect(within(evidence).getByText('not created - failed')).toBeInTheDocument();
-      }, { timeout: 4500 });
+      }, { timeout: RECEIVER_READBACK_TEST_WINDOW_MS - RECEIVER_READBACK_TEST_ADVANCE_MS });
       expect(screen.getByRole('button', { name: /Open shipment drawer/i })).toBeDisabled();
       expect(screen.queryByText('TRK-NO-SHIPMENT-PLANNED')).not.toBeInTheDocument();
     } finally {
@@ -1416,7 +1419,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
       expect(screen.getByRole('button', { name: /Open shipment drawer/i })).toBeDisabled();
 
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(2_000);
+        await vi.advanceTimersByTimeAsync(RECEIVER_READBACK_TEST_ADVANCE_MS);
       });
       await waitFor(() => {
         const evidence = screen.getByLabelText('Receiver request evidence');
@@ -1427,7 +1430,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         expect(evidence).not.toHaveTextContent('mapping-failure-bearer');
         expect(evidence).not.toHaveTextContent('mapping-failure-api-key');
         expect(within(evidence).getByText('not created - failed')).toBeInTheDocument();
-      }, { timeout: 4500 });
+      }, { timeout: RECEIVER_READBACK_TEST_WINDOW_MS - RECEIVER_READBACK_TEST_ADVANCE_MS });
       expect(screen.getByRole('button', { name: /Open receiver inbox event/i })).toBeEnabled();
       expect(screen.getByRole('button', { name: /Open shipment drawer/i })).toBeDisabled();
     } finally {
