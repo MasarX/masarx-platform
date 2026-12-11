@@ -166,6 +166,21 @@ const localWebServerEnv = {
   ...process.env,
   NEXT_ALLOWED_DEV_ORIGINS: localAllowedDevOrigins,
 };
+const portalTimingModule = "./tests/e2e/utils/portal-performance-rpc-timing.cjs";
+const { portalRpcTimingFile } = require(portalTimingModule) as {
+  portalRpcTimingFile: () => string | undefined;
+};
+const portalTimingOutput = portalRpcTimingFile();
+const portalWebServerEnv = portalTimingOutput
+  ? {
+      ...localWebServerEnv,
+      E2E_PORTAL_RPC_TIMING_FILE: portalTimingOutput,
+      NODE_OPTIONS: [
+        process.env.NODE_OPTIONS,
+        `--require ${JSON.stringify(require.resolve(portalTimingModule))}`,
+      ].filter(Boolean).join(" "),
+    }
+  : localWebServerEnv;
 
 const localWebServers = shouldStartLocalServers
   ? [
@@ -191,7 +206,7 @@ const localWebServers = shouldStartLocalServers
               url: `${portalResolved.origin}${portalResolved.path}`,
               reuseExistingServer: !nightlyLocal && !shouldForceClean,
               timeout: webServerTimeoutMs,
-              env: localWebServerEnv,
+              env: portalWebServerEnv,
             },
           ]
         : []),
