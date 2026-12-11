@@ -450,6 +450,20 @@ const messages: CatalogShape<typeof English> = {
       savedKey: 'تم الحفظ · {key}',
       shipmentSummaryCouldNotBe: 'تعذر تحديث ملخص الشحنة. حاول مرة أخرى.',
     },
+    outboxDiscard: {
+      title: 'تم قبول طلب استبعاد إجراء ميداني',
+      detail: '{action} · {reason}. أُضيف إلى قائمة الجهاز في {queued}. رفضه الخادم في {failed}.',
+      actions: {
+        delivery_proof: 'إثبات التسليم',
+        parcel_scan: 'مسح الطرد',
+        route_departure: 'مغادرة المسار',
+        route_load: 'تحميل المسار',
+        stop_incident: 'حادث المحطة',
+        task_completion: 'إكمال المهمة',
+        task_exception: 'استثناء المهمة',
+      },
+      reasons: { permission: 'تعذّر الإذن', conflict: 'تعارض', rejected: 'رفض الخادم الإجراء' },
+    },
     boxes: {
       weightKg: 'الوزن (كغ)',
       fragile: 'قابل للكسر',

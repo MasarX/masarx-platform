@@ -54,7 +54,7 @@ The DEV FieldOps web entry is `/fieldops/` on the configured Console V2 DEV orig
 
 The [signed-in DEV qualification and legacy retirement follow-up](https://github.com/MasarX/masarx-platform/issues/1781) tracks the isolated synthetic tenant, two generated drivers, verified teardown and the signed-in deploy readout. Keep the legacy route until the signed-in journey passes on the new DEV host.
 
-Manual checks for live route ETAs, COD closeout and currency, end-of-route cash and supervisor approvals are in the [FieldOps manual checks](TESTING_GUIDE.md#fieldops-manual-checks).
+Manual checks for live route ETAs, COD closeout and currency, end-of-route cash, supervisor approvals and cleared dead outbox entries are in the [FieldOps manual checks](TESTING_GUIDE.md#fieldops-manual-checks).
 
 ## Core journeys
 
@@ -72,7 +72,7 @@ The [sweep roles](../../config/dev/sweep-roles.json) define the finance viewer, 
 | Landing · shipment recipient | Request branch pickup from a verified tracking session in English and Arabic. [Tracking delivery options](../../tests/landing-e2e/landing-tracking-delivery-options.spec.ts) |
 | FieldOps · driver | Sign in, see only the assigned stop, verify policy resolution, and scan a parcel with persistence after reload. [Driver journey](../../tests/fieldops-e2e/fieldops-driver-smoke.spec.ts) |
 | FieldOps · driver and warehouse roles | Exercise pre-shift and warehouse screens with gallery fixtures using the default FieldOps configuration. [Onboarding and role flows](../../tests/fieldops-e2e/mobile-v2-driver-onboarding-chain.spec.ts) |
-| FieldOps · driver and supervisor | Manual: live route ETAs, COD closeout and currency, end-of-route cash and supervisor approvals in English and Arabic. [FieldOps manual checks](TESTING_GUIDE.md#fieldops-manual-checks) |
+| FieldOps · driver and supervisor | Manual: live route ETAs, COD closeout and currency, end-of-route cash and supervisor approvals in English and Arabic, and cleared dead outbox entries. [FieldOps manual checks](TESTING_GUIDE.md#fieldops-manual-checks) |
 
 Console and Portal manual shipment creation still have `test.skip` stubs pending a provisioning adapter. [Console #693](https://github.com/MasarX/masarx-platform/issues/693) · [Portal #699](https://github.com/MasarX/masarx-platform/issues/699)
 

@@ -75,6 +75,8 @@ export function routeDepartureRequestState(entry: OutboxEntry | null | undefined
 }
 export function createRouteDepartureExecutor(
   client: ReturnType<typeof createMobileClient>, execute: RpcExecutor,
+  executeBound: (executor: RpcExecutor, args: Record<string, unknown>) => Promise<unknown> =
+    (executor, args) => executor(ROUTE_DEPARTURE_RPC, args, "rpc"),
 ): RpcExecutor {
   return async (rpc, args, transport = "rpc") => {
     if (rpc !== ROUTE_DEPARTURE_RPC) return execute(rpc, args, transport);
@@ -101,6 +103,6 @@ export function createRouteDepartureExecutor(
     if (current.error) throw current.error;
     if (current.data.session?.user.id !== context.actor || current.data.session.access_token !== token)
       throw new Error("Departure session changed before dispatch.");
-    return bound()(rpc, { p_input: input }, "rpc");
+    return executeBound(bound(), { p_input: input });
   };
 }

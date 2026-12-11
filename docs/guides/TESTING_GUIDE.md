@@ -649,6 +649,12 @@ For end-of-route cash, sign a cash drop for a synthetic single-currency route an
 
 For supervisor approvals, use a synthetic tenant account with the active supervisor role, route read access and the tenant permission `fieldops_approvals.decide`. Confirm that a supervisor with route read access alone can read Approvals and has no decision controls. On a pending route change or incident, request clarification with a reason, reload and check that the item remains open with **Clarification requested**. Request clarification a second time and reload to verify the item is still open and both requests were recorded. When the answer arrives, use **Record received answer** and reload to check **Clarification received**. Approve one clarified item and reject another, checking after reload that each has left Approvals and any associated route review task has cleared. Check the labels and feedback in English and Arabic. Verify each receipt against its audit row for the reason or answer, authenticated recorder and server timestamp. Hosted coverage is tracked in [#1704](https://github.com/MasarX/masarx-platform/issues/1704).
 
+##### Cleared dead outbox entries
+
+Use a synthetic driver with an assigned route and a registered device. Trigger a server refusal for a stop action and find the dead entry in the outbox. Try **Clear dead** offline and confirm that the entry stays visible. Reconnect under the same session and clear again. Confirm that the accepted entry disappears, a dead entry without a server rejection stays visible, and unrelated queued actions are untouched.
+
+As a same-tenant operator with shipment and audit log read access, open the shipment timeline. Confirm one discard request with the action, reason, device queue time and server rejection time. Repeat in Arabic. For a rejected departure or other run-only action, use a shipment on that run. Check that an operator from another tenant cannot open the timeline. [pgTAP role matrix](../../supabase/tests/pgtap/0zz_fieldops_dead_outbox_entry_record_2201.sql) · [Outbox unit tests](../../tests/unit/fieldops/mobile-outbox-dead-clear.test.ts)
+
 #### Writing new tests
 
 - Put focused unit tests in `tests/unit/<area>/` with a `.test.js`, `.test.ts`, or `.test.tsx` suffix.

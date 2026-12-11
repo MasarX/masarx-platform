@@ -885,6 +885,12 @@ export const EN_STRINGS = {
     },
     pending: (n: number) => `Pending: ${n}`,
     clearDead: "Clear dead",
+    clearDeadConfirm: "The server must accept a report before the action is removed from this device.",
+    clearDeadCancel: "Cancel",
+    clearDeadFailed: "Some entries could not be cleared",
+    clearQueued: "Clear queued actions",
+    clearQueuedConfirm: "This removes queued actions from this device. Use only if instructed.",
+    clearDeadRetained: "Unconfirmed entries are still on this device. Reconnect and try again. Contact dispatch if they remain.",
     clear_dead: "Clear dead",
   },
   settlements: {

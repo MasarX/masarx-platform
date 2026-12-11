@@ -1,6 +1,6 @@
 import { defaultDatabaseDirectory, openDatabaseAsync, type SQLiteBindValue } from "expo-sqlite";
 
-import type { OutboxEnqueueInput, OutboxEntry, OutboxEntryStatus, OutboxStore } from "./outbox";
+import type { OutboxEnqueueInput, OutboxEntry, OutboxEntryStatus, OutboxEntryVersion, OutboxListOptions, OutboxStore } from "./outbox";
 import { normalizeOutboxDisplay, createOutboxId, createOutboxNow, normalizeOutboxLimit, normalizeOutboxDuration, DEFAULT_OUTBOX_STALE_IN_FLIGHT_MS } from "./outbox";
 import type { KeyValueStore } from "./kv";
 
@@ -190,22 +190,26 @@ export function createSqliteOutboxStore(params: {
     return row ? parseRow(row) : null;
   }
 
-  async function list(params: { status?: OutboxEntryStatus[]; limit?: number } = {}) {
+  async function list(params: OutboxListOptions = {}) {
     const db = await getDb();
     const limit = normalizeOutboxLimit(params.limit, 200);
     const statuses = Array.isArray(params.status) ? params.status.filter(Boolean) : [];
     const values: SQLiteBindValue[] = [];
-    let where = "";
-
+    const conditions: string[] = [];
     if (statuses.length) {
-      where = `WHERE status IN (${statuses.map(() => "?").join(",")})`;
+      conditions.push(`status IN (${statuses.map(() => "?").join(",")})`);
       values.push(...statuses);
     }
+    if (params.before) {
+      conditions.push("(created_at, id) < (?, ?)");
+      values.push(params.before.created_at, params.before.id);
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
 
     const rows = await db.getAllAsync<SqliteRow>(
       `SELECT * FROM ${tableName}
        ${where}
-       ORDER BY created_at DESC
+       ORDER BY created_at DESC, id DESC
        LIMIT ?`,
       ...values,
       limit
@@ -338,8 +342,15 @@ export function createSqliteOutboxStore(params: {
     );
   }
 
-  async function remove(id: string) {
+  async function remove(id: string, expected?: OutboxEntryVersion) {
     const db = await getDb();
+    if (expected) {
+      await db.runAsync(
+        `DELETE FROM ${tableName} WHERE id = ? AND status = ? AND created_at = ? AND updated_at = ?`,
+        id, expected.status, expected.created_at, expected.updated_at,
+      );
+      return;
+    }
     await db.runAsync(`DELETE FROM ${tableName} WHERE id = ?`, id);
   }
 

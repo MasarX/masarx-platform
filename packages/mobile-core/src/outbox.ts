@@ -51,19 +51,24 @@ export type RpcExecutor = (
   transport?: "rpc" | "edge"
 ) => Promise<unknown>;
 
+export type OutboxListOptions = {
+  status?: OutboxEntryStatus[];
+  limit?: number;
+  before?: Pick<OutboxEntry, "created_at" | "id">;
+};
+
+export type OutboxEntryVersion = Pick<OutboxEntry, "status" | "created_at" | "updated_at">;
+
 export type OutboxStore = {
   init: () => Promise<void>;
   enqueue: (input: OutboxEnqueueInput) => Promise<OutboxEntry>;
   get: (id: string) => Promise<OutboxEntry | null>;
-  list: (params?: {
-    status?: OutboxEntryStatus[];
-    limit?: number;
-  }) => Promise<OutboxEntry[]>;
+  list: (params?: OutboxListOptions) => Promise<OutboxEntry[]>;
   listPending: (params?: { limit?: number; force?: boolean }) => Promise<OutboxEntry[]>;
   claimPending?: (params: { limit?: number; force?: boolean }) => Promise<OutboxEntry[]>;
   countPending: () => Promise<number>;
   update: (id: string, patch: Partial<OutboxEntry>) => Promise<void>;
-  remove: (id: string) => Promise<void>;
+  remove: (id: string, expected?: OutboxEntryVersion) => Promise<void>;
   clear: (params?: { status?: OutboxEntryStatus[] }) => Promise<number>;
   recoverStaleInFlight?: (params: { olderThanMs: number }) => Promise<number>;
 };
@@ -711,6 +716,7 @@ export type OutboxSyncOptions = {
   backoff?: { base: number; max: number };
   staleInFlightMs?: number;
   maxAttempts?: number;
+  executeEntry?: (entry: OutboxEntry, executor: RpcExecutor) => Promise<unknown>;
   // Observation is downstream of accepted execution; its failure must not replay a mutation.
   onSucceeded?: (entry: OutboxEntry, result: unknown) => Promise<void>;
 };
@@ -779,7 +785,9 @@ export function createOutbox(store: OutboxStore) {
         if (entry.transport !== undefined && entry.transport !== "rpc" && entry.transport !== "edge") {
           throw new Error("Unsupported outbox transport.");
         }
-        const executionResult = await executor(entry.rpc, entry.args, entry.transport ?? "rpc");
+        const executionResult = options.executeEntry
+          ? await options.executeEntry(entry, executor)
+          : await executor(entry.rpc, entry.args, entry.transport ?? "rpc");
         await store.remove(entry.id);
         result.succeeded += 1;
         result.succeededIds.push(entry.id);
@@ -827,7 +835,7 @@ export function createOutbox(store: OutboxStore) {
     // More screen's outbox panel) can render recent queued / failed
     // entries from the canonical outbox store rather than fabricating
     // them. Thin pass-throughs to the underlying store.
-    list: (params?: { status?: OutboxEntryStatus[]; limit?: number }) =>
+    list: (params?: OutboxListOptions) =>
       store.list(params),
     listPending: (params?: { limit?: number; force?: boolean }) => store.listPending(params),
   };

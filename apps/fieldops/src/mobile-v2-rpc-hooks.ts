@@ -27,6 +27,8 @@ import {
 } from "@tanstack/react-query";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseExecutor } from "@masarx/auth/mobile";
+import type { RpcExecutor } from "@masarx/mobile-core";
+import { createFieldOpsOutboxEntryExecutor, FieldOpsOutboxRejection, isReportableOutboxEntry } from "./mobile-outbox-dead-clear";
 
 import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
 import type { FieldOpsStrings } from "./i18n";
@@ -914,6 +916,7 @@ export interface MobileV2OutboxDrainBundle extends MobileV2OutboxHandle {
       limit?: number;
       force?: boolean;
       shouldRetry?: (error: unknown) => boolean;
+      executeEntry?: (entry: MobileV2OutboxEntryView, executor: RpcExecutor) => Promise<unknown>;
       onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void>;
       backoff?: { base: number; max: number };
       maxAttempts?: number;
@@ -943,6 +946,7 @@ export interface MobileV2OutboxDrainResult {
 export async function drainMobileV2Outbox(params: {
   readonly supabase: MobileV2SupabaseClient | null;
   readonly outbox: MobileV2OutboxDrainBundle;
+  readonly deviceId?: string | null;
   readonly limit?: number;
   readonly force?: boolean;
   /** Re-attests each replayed write: challenges are single-use and short-lived, so queued args never carry one. */
@@ -986,6 +990,18 @@ export async function drainMobileV2Outbox(params: {
     resolvedPolicy !== undefined ? resolveMobileSyncOutboxOptions(resolvedPolicy) : undefined;
   const effectiveLimit = limit ?? policyOptions?.limit ?? 25;
   const executeTransport = createSupabaseExecutor(supabase);
+  const deviceId = params.deviceId;
+  const trackEntry = deviceId ? createFieldOpsOutboxEntryExecutor(supabase, async () => deviceId) : null;
+  const executeEntry = async (entry: MobileV2OutboxEntryView, execute: RpcExecutor) => {
+    const attempt = { ...entry, args: entry.args ?? {} };
+    if (!trackEntry || !isReportableOutboxEntry(attempt)) {
+      return execute(attempt.rpc, attempt.args, attempt.transport);
+    }
+    // Attestation is issued for the canonical operation before the tracking wrapper dispatches it.
+    const args = await withMobileV2Attestation({ attestRpc }, attempt.rpc, attempt.args);
+    return trackEntry({ ...attempt, args }, (rpc, params) =>
+      callRpc({ supabase, schema: "api", name: rpc, params }));
+  };
   emitMobileV2TraceEvent("rpc.outbox.drain.start", {
     limit: limit ?? policyOptions?.limit ?? null,
     force: force === true,
@@ -1002,7 +1018,8 @@ export async function drainMobileV2Outbox(params: {
       {
         limit: effectiveLimit,
         force: force === true,
-        shouldRetry: isRetryableRpcError,
+        shouldRetry: (error) => !(error instanceof FieldOpsOutboxRejection) && isRetryableRpcError(error),
+        ...(trackEntry ? { executeEntry } : {}),
         ...(onSucceeded !== undefined ? { onSucceeded } : {}),
         ...(policyOptions !== undefined
           ? { backoff: policyOptions.backoff, maxAttempts: policyOptions.maxAttempts }
@@ -1045,6 +1062,7 @@ export async function refreshMobileV2QueriesAfterOutboxDrain(params: {
  */
 export function useMobileV2OutboxDrainer(params: {
   readonly outbox?: MobileV2OutboxDrainBundle;
+  readonly deviceId?: string | null;
   readonly tickMs?: number;
   readonly onSucceeded?: (entry: MobileV2OutboxEntryView, result: unknown) => Promise<void>;
   /** Live device online state (e.g. from expo-network); false->true triggers a reconnect drain. */
@@ -1054,7 +1072,7 @@ export function useMobileV2OutboxDrainer(params: {
 }): void {
   const ctx = useMobileV2Rpc();
   const queryClient = useQueryClient();
-  const outbox = params.outbox;
+  const { outbox, deviceId } = params;
   const effectiveOnSucceeded = params.onSucceeded ?? ctx.onOutboxEntrySucceeded;
   const onSucceededRef = React.useRef(effectiveOnSucceeded);
   onSucceededRef.current = effectiveOnSucceeded;
@@ -1079,6 +1097,7 @@ export function useMobileV2OutboxDrainer(params: {
         const result = await drainMobileV2Outbox({
           supabase: ctx.supabase,
           outbox,
+          deviceId,
           attestRpc: ctx.attestRpc,
           onSucceeded: onSucceededRef.current,
           trigger,
@@ -1124,7 +1143,7 @@ export function useMobileV2OutboxDrainer(params: {
       clearInterval(interval);
       eventTarget?.removeEventListener?.("online", onlineHandler);
     };
-  }, [outbox, ctx.supabase, ctx.attestRpc, readSyncPolicy, queryClient, tickMs]);
+  }, [outbox, deviceId, ctx.supabase, ctx.attestRpc, readSyncPolicy, queryClient, tickMs]);
 
   const prevOnlineRef = React.useRef<boolean | undefined>(params.online);
   React.useEffect(() => {

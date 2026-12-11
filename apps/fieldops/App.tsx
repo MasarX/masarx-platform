@@ -71,6 +71,7 @@ import { createMobileUiClient, normalizeNavigation } from "@masarx/api/mobile";
 import { createMobileClient, createSupabaseExecutor } from "@masarx/auth/mobile";
 import { createFieldOpsLocationExecutor, verifyRouteLocationContext, type RouteLocationContext } from "./src/mobile-location-context";
 import { createRouteDepartureExecutor, enqueueRouteDeparture, routeDepartureQueueId, routeDepartureRequestState, ROUTE_DEPARTURE_RPC } from "./src/mobile-route-departure";
+import { clearDeadOutboxEntries, createFieldOpsOutboxEntryExecutor, FieldOpsOutboxRejection } from "./src/mobile-outbox-dead-clear";
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 import {
   createCacheKey,
@@ -1923,6 +1924,11 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
   const [lastSyncSuccessAt, setLastSyncSuccessAt] = React.useState<string | null>(null);
   const [syncErrorCount, setSyncErrorCount] = React.useState(0);
 
+  const executeOutboxEntry = React.useMemo(
+    () => createFieldOpsOutboxEntryExecutor(client, () => getStoredDeviceId(storage)),
+    [client, storage],
+  );
+
   const syncMutation = useMutation({
     mutationFn: () =>
       syncCompletionOutbox(outbox, async (rpc, args, transport) => {
@@ -1932,8 +1938,9 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         }
         return executor(rpc, args, transport);
       }, cacheStore, () => resolveVerifiedCompletionScope(client), {
-        shouldRetry: (error) =>
-          isRetriableNetworkError(error) || isRetriableSupabaseError(error),
+        executeEntry: executeOutboxEntry,
+        shouldRetry: (error) => !(error instanceof FieldOpsOutboxRejection)
+          && (isRetriableNetworkError(error) || isRetriableSupabaseError(error)),
         onSucceeded: async (entry, result) => {
           if (entry.rpc === ROUTE_DEPARTURE_RPC) {
             queryClient.invalidateQueries({ queryKey: ["route", "execution-manifest"] });
@@ -6695,6 +6702,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               syncing={syncMutation.isPending}
               diagnosticsEnabled={diagnosticsEnabled}
               onSync={() => syncMutation.mutate()}
+              onClearDead={() => clearDeadOutboxEntries(outboxStore, effectiveOnline ? deviceId : null, executor)}
             />
           ) : activeScreen === "scan" ? (
             <ScanScreen
@@ -6999,6 +7007,7 @@ function OutboxScreen({
   syncing,
   diagnosticsEnabled,
   onSync,
+  onClearDead,
 }: {
   strings: FieldOpsStrings;
   locale: MobileLocaleMode;
@@ -7008,6 +7017,7 @@ function OutboxScreen({
   syncing: boolean;
   diagnosticsEnabled: boolean;
   onSync: () => void;
+  onClearDead: () => Promise<{ retained: number }>;
 }) {
   const styles = useFieldOpsStyles();
   const queryClient = useQueryClient();
@@ -7030,52 +7040,51 @@ function OutboxScreen({
       try {
         await action();
       } catch {
-        Alert.alert("Clear failed", "Unable to clear outbox entries.");
+        Alert.alert(strings.outbox.clearDeadFailed, strings.outbox.clearDeadRetained);
       } finally {
+        queryClient.invalidateQueries({ queryKey: ["outbox", "entries"] });
+        queryClient.invalidateQueries({ queryKey: ["outbox", "count"] });
         clearOutboxRef.current = false;
         setIsClearingOutbox(false);
       }
     },
-    []
+    [queryClient, strings.outbox]
   );
 
   const clearDead = React.useCallback(() => {
-    Alert.alert("Clear dead entries?", "This removes non-retriable entries from this device.", [
-      { text: "Cancel", style: "cancel" },
+    Alert.alert(strings.outbox.clearDead, strings.outbox.clearDeadConfirm, [
+      { text: strings.outbox.clearDeadCancel, style: "cancel" },
       {
-        text: "Clear",
+        text: strings.outbox.clearDead,
         style: "destructive",
         onPress: () => {
           void withOutboxClearLock(async () => {
-            await outboxStore.clear({ status: ["dead"] });
-            queryClient.invalidateQueries({ queryKey: ["outbox", "entries"] });
-            queryClient.invalidateQueries({ queryKey: ["outbox", "count"] });
+            const { retained } = await onClearDead();
+            if (retained) Alert.alert(strings.outbox.clearDeadFailed, strings.outbox.clearDeadRetained);
           });
         },
       },
     ]);
-  }, [outboxStore, queryClient, withOutboxClearLock]);
+  }, [onClearDead, strings.outbox, withOutboxClearLock]);
 
-  const clearAll = React.useCallback(() => {
+  const clearQueued = React.useCallback(() => {
     Alert.alert(
-      "Clear outbox?",
-      "This removes queued actions from this device. Use only if instructed.",
+      strings.outbox.clearQueued,
+      strings.outbox.clearQueuedConfirm,
       [
-        { text: "Cancel", style: "cancel" },
+        { text: strings.outbox.clearDeadCancel, style: "cancel" },
         {
-          text: "Clear",
+          text: strings.outbox.clearQueued,
           style: "destructive",
           onPress: () => {
             void withOutboxClearLock(async () => {
-              await outboxStore.clear();
-              queryClient.invalidateQueries({ queryKey: ["outbox", "entries"] });
-              queryClient.invalidateQueries({ queryKey: ["outbox", "count"] });
+              await outboxStore.clear({ status: ["queued", "failed", "in_flight", "succeeded"] });
             });
           },
         },
       ]
     );
-  }, [outboxStore, queryClient, withOutboxClearLock]);
+  }, [outboxStore, strings.outbox, withOutboxClearLock]);
 
   return (
     <View style={styles.screen}>
@@ -7117,7 +7126,7 @@ function OutboxScreen({
         />
         {diagnosticsEnabled ? (
           <Pressable
-            onPress={clearAll}
+            onPress={clearQueued}
             {...mobileActionAccessibility(strings.actionAccessibility.busy, syncing || isClearingOutbox, syncing || isClearingOutbox)}
             disabled={syncing || isClearingOutbox}
             style={({ pressed }) => [
@@ -7126,7 +7135,7 @@ function OutboxScreen({
               pressed && styles.navItemPressed,
             ]}
           >
-            <Text style={styles.secondaryButtonText}>Clear all</Text>
+            <Text style={styles.secondaryButtonText}>{strings.outbox.clearQueued}</Text>
           </Pressable>
         ) : null}
       </View>
