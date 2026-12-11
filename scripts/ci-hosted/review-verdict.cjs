@@ -9,7 +9,7 @@ const verdictSources = new Map([['comments', collectCommentVerdicts]]);
 const sha = /^[a-f0-9]{40}$/;
 const numericId = value => Number.isSafeInteger(value) && value > 0;
 const filePath = value => typeof value === 'string' && value.split('/').every(
-  part => part && part !== '.' && part !== '..' && !part.includes('\0'),
+  part => part && part !== '.' && part !== '..' && !/[\0\r\n]/.test(part),
 );
 
 function readPolicy({ paths, packageScriptFiles, testRules, verdictAccountIds, verdictSource }) {
@@ -96,6 +96,7 @@ function gitObjects(root) {
   const git = (args, encoding, input) => gitAt(root, args, encoding, input);
   const entry = (commit, filename) => git(['--literal-pathspecs', 'ls-tree', '-z', commit, '--', filename]);
   const fetch = (...commits) => git(['fetch', '--no-tags', '--depth=1', 'origin', ...new Set(commits)]);
+  const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   return {
     absent: (commit, filename) => entry(commit, filename).length === 0,
     checkout: () => git(['rev-parse', 'HEAD'], 'utf8').trim(),
@@ -115,11 +116,18 @@ function gitObjects(root) {
       for (const [id, filename] of blobs) {
         const end = output.indexOf(10, offset);
         const header = /^([a-f0-9]{40}) blob (\d+)$/.exec(output.subarray(offset, end).toString('utf8'));
-        if (!header || header[1] !== id) throw new Error('Unexpected Git object read');
-        const size = Number(header[2]);
-        found.set(filename, output.subarray(end + 1, end + 1 + size).toString('utf8'));
-        offset = end + 2 + size;
+        const tail = end + 1 + Number(header?.[2]);
+        if (end < 0 || header?.[1] !== id || output[tail] !== 10) {
+          throw new Error('Incomplete Git blob for ' + filename);
+        }
+        try {
+          found.set(filename, utf8.decode(output.subarray(end + 1, tail)));
+        } catch {
+          throw new Error('Invalid UTF-8 in Git blob for ' + filename);
+        }
+        offset = tail + 1;
       }
+      if (offset !== output.length) throw new Error('Unexpected trailing data from Git blob read');
       return found;
     },
     files: () => git(['ls-tree', '-r', '-z', '--format=%(objectmode)%x09%(path)', 'HEAD'], 'utf8').split('\0')
@@ -134,7 +142,7 @@ function gitObjects(root) {
       if (parents.length !== 2 || parents[0] !== 'parent ' + base || parents[1] !== 'parent ' + head) {
         throw new Error('Verdict merge parents do not match the pinned target and PR head');
       }
-      return treeInventory(args => git(args, 'utf8'), base, merge);
+      return treeInventory(args => utf8.decode(git(args)), base, merge);
     },
     same(left, right, filename) {
       const reviewed = entry(left, filename);
@@ -171,12 +179,14 @@ function isTestPath(policy, filename) {
 
 // Test-runner configuration (testIgnore, testPathIgnorePatterns) lives in script and JSON files.
 const scriptFile = /\.(?:[cm]?[jt]sx?|json)$/;
-const jsCase = /(?<![\w$.])(?:test|it)\s*\(/g;
+const sqlFile = /\.sql$/i;
+const jsCase = /(?<![\w$.])(?:test|it)(?:\s*\.\s*(?:concurrent|each))*\s*\(/g;
 const jsTitle = /(?<![\w$.])(?:test|it)\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/g;
-const jsSkip = /\.(?:skip|only|fixme)\b|(?<![\w$.])x(?:it|test|describe)\s*\(/g;
-const sqlPlan = /(?<![\w.])plan\s*\(\s*(\d+)\s*\)/gi;
-const sqlSkip = /(?<![\w.])skip\s*\(/gi;
-const sqlAssertion = new RegExp('(?<![\\w.])(?:' + [
+const jsSkip = /(?<![\w$.])(?:test|it|describe)(?:\s*\.\s*concurrent)?\s*\.\s*(?:skip|only|fixme|todo)\b|(?<![\w$.])x(?:it|test|describe)\s*\(/g;
+const jsAssertion = /(?<![\w$.])(?:expect(?:\s*\.\s*(?:soft|poll))?|assert(?:\s*\.\s*\w+)*)\s*\(/g;
+const sqlPlan = /\bplan\s*\(\s*(\d+)\s*\)/gi;
+const sqlSkip = /\bskip\s*\(/gi;
+const sqlAssertion = new RegExp('\\b(?:' + [
   'ok', 'is', 'isnt', 'matches', 'imatches', 'doesnt_match', 'doesnt_imatch', 'alike', 'ialike', 'unalike',
   'unialike', 'cmp_ok', 'pass', 'fail', 'isa_ok', 'throws_ok', 'throws_like', 'throws_ilike', 'throws_matching',
   'throws_imatching', 'lives_ok', 'performs_ok', 'performs_within', 'results_eq', 'results_ne', 'set_eq', 'set_ne',
@@ -190,87 +200,100 @@ const sqlAssertion = new RegExp('(?<![\\w.])(?:' + [
 const ignoreKey = /(?<![\w$])["']?(?:testIgnore|testPathIgnorePatterns)["']?\s*[:=]\s*/g;
 const ignoreToken = /\s+|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|[[\]{}(),]|[^\s'"`[\]{}(),]+/y;
 
-function stripComments(text, sql) {
+function sourceForCounts(text, sql) {
   let code = '';
+  let unquoted = '';
   for (let i = 0; i < text.length;) {
     const pair = text.slice(i, i + 2);
     if (text[i] === "'" || text[i] === '"' || (!sql && text[i] === '`')) {
       let end = i + 1;
       while (end < text.length && text[end] !== text[i]) end += !sql && text[end] === '\\' ? 2 : 1;
       code += text.slice(i, end + 1);
+      unquoted += ' ';
       i = end + 1;
     } else if (pair === (sql ? '--' : '//')) {
       while (i < text.length && text[i] !== '\n') i++;
     } else if (pair === '/*') {
       const end = text.indexOf('*/', i + 2);
       i = end < 0 ? text.length : end + 2;
+      code += ' ';
+      unquoted += ' ';
     } else {
-      code += text[i++];
+      code += text[i];
+      unquoted += text[i++];
     }
   }
-  return code;
+  return { code, unquoted };
 }
 
-// Count the elements of each testIgnore or testPathIgnorePatterns array. Any other value counts once.
+// Compare ignore entries individually so replacing a narrow rule with a broader one still needs review.
 function ignoreEntries(code) {
-  let total = 0;
+  const entries = [];
   for (const match of code.matchAll(ignoreKey)) {
     ignoreToken.lastIndex = match.index + match[0].length;
     let depth = 0;
-    let filled = false;
+    let entry = [];
+    const add = () => {
+      if (entry.length) entries.push(entry.join(''));
+      entry = [];
+    };
     for (let token; (token = ignoreToken.exec(code));) {
       const [text] = token;
       if (/^\s/.test(text)) continue;
       if (!depth && text !== '[') {
-        total++;
+        entries.push(text);
         break;
       }
       if ('[{('.includes(text)) {
-        if (depth++) filled = true;
+        if (depth++) entry.push(text);
       } else if (')}]'.includes(text)) {
         if (!--depth) {
-          total += filled ? 1 : 0;
+          add();
           break;
         }
+        entry.push(text);
       } else if (text === ',' && depth === 1) {
-        total += filled ? 1 : 0;
-        filled = false;
+        add();
       } else {
-        filled = true;
+        entry.push(text);
       }
     }
   }
-  return total;
+  return entries;
 }
 
 function measure(filename, text, test) {
-  const counts = { cases: 0, plan: 0, assertions: 0, skips: 0, ignores: 0, titles: [] };
-  if (typeof text !== 'string' || text.includes('\0')) return counts;
-  const sql = /\.sql$/i.test(filename);
-  const code = sql || scriptFile.test(filename) ? stripComments(text, sql) : text;
-  const count = pattern => (code.match(pattern) || []).length;
+  const counts = { cases: 0, plan: 0, assertions: 0, pgAssertions: 0, skips: 0, ignores: [], titles: [] };
+  if (text === undefined) return counts;
+  const sql = sqlFile.test(filename);
+  const { code, unquoted } = sourceForCounts(text, sql);
+  const count = pattern => (unquoted.match(pattern) || []).length;
   if (!sql) counts.ignores = ignoreEntries(code);
   if (!test) return counts;
   if (sql) {
-    for (const [, planned] of code.matchAll(sqlPlan)) counts.plan += Number(planned);
-    counts.assertions = count(sqlAssertion);
+    for (const [, planned] of unquoted.matchAll(sqlPlan)) counts.plan += Number(planned);
+    counts.pgAssertions = count(sqlAssertion);
     counts.skips = count(sqlSkip);
   } else {
     counts.cases = count(jsCase);
     counts.titles = [...code.matchAll(jsTitle)].map(([, , title]) => title);
+    counts.assertions = count(jsAssertion);
     counts.skips = count(jsSkip);
   }
   return counts;
 }
 
-const lowered = [['cases', 'test cases'], ['plan', 'pgTAP plan'], ['assertions', 'pgTAP assertions']];
-const raised = [['skips', 'skip or focus markers'], ['ignores', 'test ignore entries']];
+const lowered = [['cases', 'test cases'], ['assertions', 'test assertions'], ['plan', 'pgTAP plan'],
+  ['pgAssertions', 'pgTAP assertions']];
 
 function weakenings(before, after) {
-  return [
-    ...lowered.filter(([key]) => after[key] < before[key]),
-    ...raised.filter(([key]) => after[key] > before[key]),
-  ].map(([key, label]) => label + ' ' + before[key] + ' -> ' + after[key]);
+  const changes = lowered.filter(([key]) => after[key] < before[key])
+    .map(([key, label]) => label + ' ' + before[key] + ' -> ' + after[key]);
+  if (after.skips > before.skips) changes.push('skip or focus markers ' + before.skips + ' -> ' + after.skips);
+  if (!keepsEntries(after.ignores, before.ignores)) {
+    changes.push('test ignore entries ' + before.ignores.length + ' -> ' + after.ignores.length);
+  }
+  return changes;
 }
 
 function describeCounts(counts) {
@@ -278,7 +301,7 @@ function describeCounts(counts) {
   return parts.length ? ' (' + parts.join(', ') + ')' : '';
 }
 
-function keepsTitles(before, after) {
+function keepsEntries(before, after) {
   const remaining = [...after];
   return before.every(title => {
     const index = remaining.indexOf(title);
@@ -291,7 +314,7 @@ function contentPaths(file, policy) {
   const previous = file.status === 'renamed' ? file.previous_filename : file.filename;
   if ([previous, file.filename].some(name => policy.guardLists.includes(name)) ||
     (matchesCriticalPath(policy, previous) && matchesCriticalPath(policy, file.filename))) return {};
-  const readable = name => isTestPath(policy, name) || scriptFile.test(name);
+  const readable = name => scriptFile.test(name) || (sqlFile.test(name) && isTestPath(policy, name));
   return {
     before: !['added', 'copied'].includes(file.status) && readable(previous) ? previous : undefined,
     after: file.status !== 'removed' && readable(file.filename) ? file.filename : undefined,
@@ -320,15 +343,14 @@ function testFindings(files, policy, before, after) {
       continue;
     }
     const weakened = weakenings(old, now);
-    if (status === 'renamed' && (wasTest || isTest)) {
+    if (status === 'renamed' && wasTest) {
       // A pure move keeps every case, title and marker at a path the test rules still cover.
-      if (wasTest && isTest && paths.before && paths.after && !weakened.length && keepsTitles(old.titles, now.titles)) {
+      if (isTest && !weakened.length && keepsEntries(old.titles, now.titles)) {
         continue;
       }
-      const kind = !isTest ? 'renamed away from test paths' : !wasTest ? 'renamed into test paths' :
-        'moved test file without all its cases';
+      const kind = !isTest ? 'renamed away from test paths' : 'moved test file without all its cases';
       findings.push({ files: names, detail: label + kind + describeCounts(old) +
-        (wasTest && isTest && weakened.length ? ', ' + weakened.join(', ') : '') });
+        (isTest && weakened.length ? ', ' + weakened.join(', ') : '') });
       continue;
     }
     if (weakened.length) findings.push({ files: names, detail: label + weakened.join(', ') });
@@ -364,11 +386,13 @@ function reviewedSha(verdicts) {
   return newest.sha;
 }
 
+const inventoryStatuses = new Set(['added', 'removed', 'modified', 'renamed', 'copied', 'changed', 'unchanged']);
+
 function inventoryChanges(files, policy) {
   const filenames = new Set();
   const reads = { before: new Set(), after: new Set() };
   for (const file of files) {
-    if (!filePath(file?.filename) || typeof file.status !== 'string' ||
+    if (!filePath(file?.filename) || !inventoryStatuses.has(file.status) ||
       (file.status === 'renamed' && !filePath(file.previous_filename))) {
       throw new Error('Invalid PR file inventory');
     }
@@ -383,7 +407,17 @@ function inventoryChanges(files, policy) {
 }
 
 function classifyChanges(inventory, policy, objects, beforeCommit, afterCommit) {
-  const read = (commit, names) => names.size ? objects.contents(commit, [...names]) : new Map();
+  const read = (commit, names) => {
+    if (!names.size) return new Map();
+    const contents = objects.contents(commit, [...names]);
+    for (const name of names) {
+      const text = contents.get(name);
+      if (typeof text !== 'string' || text.includes('\0')) {
+        throw new Error('Cannot read text for review verdict: ' + name);
+      }
+    }
+    return contents;
+  };
   const findings = testFindings(inventory.files, policy, read(beforeCommit, inventory.reads.before),
     read(afterCommit, inventory.reads.after));
   const flagged = new Set(findings.flatMap(finding => finding.files));
@@ -517,8 +551,11 @@ function treeInventory(git, base, head) {
   for (let i = 0; i < fields.length;) {
     const status = fields[i++];
     const filename = fields[i++];
-    if (/^R[0-9]{1,3}$/.test(status)) {
-      files.push({ filename: fields[i++], previous_filename: filename, status: 'renamed' });
+    if (!filePath(filename)) throw new Error('Incomplete tree diff');
+    if (/^R(?:[0-9]{1,2}|100)$/.test(status)) {
+      const renamed = fields[i++];
+      if (!filePath(renamed)) throw new Error('Incomplete rename in tree diff');
+      files.push({ filename: renamed, previous_filename: filename, status: 'renamed' });
     } else {
       assert.ok(Object.hasOwn(statuses, status), 'Unexpected Git diff status: ' + status);
       files.push({ filename, status: statuses[status] });
@@ -605,6 +642,9 @@ async function checkVerdicts(temp) {
   const guardEdited = buildCase('guard-edited', () => stage(guardFile, '[{"file":"tests/cases.test.js"}]\n'), base);
   assert.ok(renamed.files.some(file => file.status === 'renamed' && file.previous_filename === renameFile),
     'Git fixture must report a rename out of the critical paths');
+  assert.throws(() => treeInventory(() => 'M\0tests/cases.test.js', base, old), /Incomplete tree diff/);
+  assert.throws(() => treeInventory(() => 'R100\0tests/cases.test.js\0', base, old), /Incomplete rename/);
+  assert.throws(() => treeInventory(() => 'U\0tests/cases.test.js\0', base, old), /Unexpected Git diff status/);
   assert.ok(!unchanged.files.some(file => file.filename === scopeFile) &&
     scopeChanged.files.some(file => file.filename === scopeFile), 'Git fixture must expand the reviewed scope');
   assert.equal(git(['rev-parse', old + ':' + criticalFile]), git(['rev-parse', modeChanged.head + ':' + criticalFile]),
@@ -701,7 +741,7 @@ async function checkVerdicts(temp) {
   assert.deepEqual(unchangedRoutes, [], 'Only a deleted critical file reads the review merge base');
   await assert.rejects(check({ candidate: testRemoved }), /Missing review verdict/);
   await assert.rejects(check({ candidate: testRenamed }), /Missing review verdict/);
-  await assert.rejects(check({ candidate: testRenamedIn }), /Missing review verdict/);
+  assert.equal(await check({ candidate: testRenamedIn }), 'No critical files changed');
   await assert.rejects(check({ candidate: testRenamed, comments: [comment('VERDICT: GO ' + testRemoved.head)] }), /stale/);
   assert.match(await check({ candidate: testEdited }), /No critical/);
   await assert.rejects(check({ candidate: mockRemoved }), /Missing review verdict/);
