@@ -1,25 +1,11 @@
-/** SQL statements split at top-level semicolons; quoted text and line comments never split. */
+const { lexSqlForIsolation, splitTopLevelSqlStatements } = require('../../scripts/ci-hosted/sql-lexer.cjs');
+
+/** Split migrations and anonymous SQL blocks without splitting quoted values. */
 function splitStatements(sql) {
-  const statements = [];
-  let start = 0;
-  let i = 0;
-  while (i < sql.length) {
-    if (sql[i] === "'") {
-      i += 1;
-      while (i < sql.length && !(sql[i] === "'" && sql[i + 1] !== "'")) i += sql[i] === "'" ? 2 : 1;
-      i += 1;
-    } else if (sql[i] === '-' && sql[i + 1] === '-') {
-      while (i < sql.length && sql[i] !== '\n') i += 1;
-    } else if (sql[i] === ';') {
-      statements.push(sql.slice(start, i));
-      start = i + 1;
-      i += 1;
-    } else {
-      i += 1;
-    }
-  }
-  statements.push(sql.slice(start));
-  return statements;
+  return splitTopLevelSqlStatements(lexSqlForIsolation(sql)).flatMap(({ tokens, start, end, terminated }) => {
+    const block = tokens[0].value === 'do' && tokens.find((token) => token.type === 'dollar_body');
+    return block ? splitStatements(block.body) : [sql.slice(start, terminated ? end - 1 : end)];
+  });
 }
 
 module.exports = { splitStatements };
