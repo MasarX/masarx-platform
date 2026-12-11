@@ -52,7 +52,7 @@ function harness() {
     actionButton: actionButton as unknown as Locator,
     bulkActionsTestIdPrefix: "print",
     expectedSelectionCount: 2,
-    expectedTitles: ["Printing 2 labels", "جارٍ طباعة 2 ملصقين"],
+    expectedTitles: ["Printing 2 labels", "جارٍ طباعة ملصقين"],
     contextLabel: "synthetic shipments",
   });
   return { rpc, confirm, actionButton, confirmButton, context, page, run };

@@ -252,7 +252,8 @@ describe("#2063: Cash Drop & COD Ledger Arabic expected-amount pill bidi order",
       ),
     );
 
-    const arNode = screen.getByText(arPill);
+    // #2143: the Latin currency code of this monospace chip renders in its own run, so match the chip text in full.
+    const arNode = screen.getByText((own, el) => own !== "" && el?.textContent === arPill);
     expect(arNode.getAttribute("dir")).toBe("rtl");
     expect(arNode.textContent).toBe("المبلغ المتوقع: \u2068١٬٢٤٠ SAR\u2069");
     expect(arNode.textContent).not.toContain(U_FDFC);

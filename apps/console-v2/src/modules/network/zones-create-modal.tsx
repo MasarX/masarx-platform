@@ -14,7 +14,7 @@ import { useCreateZone, useResolveSettings } from '@/lib/queries';
 import { CAP } from '@/lib/capabilities';
 import { getLookups } from '@/lib/api';
 import { pushToast } from '@/components/toastStore';
-import { fill, useT } from '@/lib/i18n';
+import { fill, useT, useTCount } from '@/lib/i18n';
 
 // Phase G1 (Wave 6) — schema-drift alignment per
 // `__audit__/SCHEMA-DRIFT/NETWORK.md` §11. Canonical
@@ -99,6 +99,7 @@ export function ZonesCreateModal({
   branchChoices = [],
 }: ZonesCreateModalProps) {
   const t = useT();
+  const tCount = useTCount();
   const colorTokens = getLookups('zone_color_token') ?? [];
   const [name, setName] = useState('');
   const [color, setColor] = useState<string>(colorTokens[0]?.value ?? '');
@@ -145,7 +146,7 @@ export function ZonesCreateModal({
       })
       .then(async (res) => {
         const zoneId = (res as { zone_id?: string }).zone_id ?? '';
-        pushToast(fill(t('zones.create.createdToast'), { name: trimmed, n: districts.size }), 'good');
+        pushToast(fill(tCount('zones.create.createdToast', districts.size), { name: trimmed }), 'good');
         if (zoneId && onCreated) {
           await onCreated(zoneId, branchId ? { branchId } : undefined);
           return;

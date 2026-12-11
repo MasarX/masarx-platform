@@ -70,10 +70,12 @@ export function buildMobileV2RouteLoadScanMutationInput(input: {
   const barcode = asNonEmptyText(input.barcode);
   if (!isUuid(routeRunId) || barcode === null) return null;
 
+  // The server matches parcel barcodes case-insensitively; match the same way.
+  const barcodeKey = barcode.toUpperCase();
   const task = input.tasks.find((candidate) => {
     const candidateRouteRunId = asNonEmptyText(candidate.meta.route_run_id);
     if (candidateRouteRunId !== routeRunId) return false;
-    return taskBarcode(candidate) === barcode;
+    return taskBarcode(candidate)?.toUpperCase() === barcodeKey;
   });
   if (task === undefined) return null;
 
@@ -111,6 +113,37 @@ export function buildMobileV2RouteLoadScanMutationInput(input: {
       },
     },
   };
+}
+
+export type MobileV2RouteLoadScanPlan =
+  | { readonly kind: "ready"; readonly inputs: ReadonlyArray<RecordFieldopsRouteLoadScanInput> }
+  | { readonly kind: "missing_route_context" };
+
+/**
+ * Plans the Load action: one load scan per pending barcode, each backed by a
+ * task of the selected route (for the loader, the parcel task whose code is
+ * that parcel barcode). Any barcode without one blocks the whole submit.
+ */
+export function planMobileV2RouteLoadScans(input: {
+  readonly tasks: ReadonlyArray<MobileV2Task>;
+  readonly routeRunId: string | null | undefined;
+  readonly barcodes: ReadonlyArray<string>;
+  readonly deviceId: string | null | undefined;
+  readonly activeOpsSessionId: string | null | undefined;
+}): MobileV2RouteLoadScanPlan {
+  const inputs: RecordFieldopsRouteLoadScanInput[] = [];
+  for (const barcode of input.barcodes) {
+    const scan = buildMobileV2RouteLoadScanMutationInput({
+      tasks: input.tasks,
+      routeRunId: input.routeRunId,
+      barcode,
+      deviceId: input.deviceId,
+      activeOpsSessionId: input.activeOpsSessionId,
+    });
+    if (scan === null) return { kind: "missing_route_context" };
+    inputs.push(scan);
+  }
+  return { kind: "ready", inputs };
 }
 
 export function mobileV2RouteHasReadyScanOutReadback(

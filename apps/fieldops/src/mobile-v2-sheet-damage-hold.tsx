@@ -14,11 +14,12 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { createFieldOpsText, resolveFieldOpsInputStyle } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
 import {
@@ -272,25 +273,30 @@ export function MobileV2DamageHoldSheet(
                 onChangeText={props.onParcelBarcodeChange ?? (() => {})}
                 placeholder={copy.scanOrType}
                 placeholderTextColor={theme.muted}
-                style={{
-                  flex: 1,
-                  borderColor: theme.border,
-                  borderWidth: 1,
-                  borderRadius: MOBILE_V2_RADII.input,
-                  backgroundColor: theme.surface,
-                  color: theme.ink,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                  fontSize: MOBILE_V2_TYPE_SIZES.body,
-                  paddingHorizontal: MOBILE_V2_SPACING["2xl"],
-                  paddingVertical: MOBILE_V2_SPACING.xl,
-                }}
+                style={resolveFieldOpsInputStyle(
+                  {
+                    flex: 1,
+                    borderColor: theme.border,
+                    borderWidth: 1,
+                    borderRadius: MOBILE_V2_RADII.input,
+                    backgroundColor: theme.surface,
+                    color: theme.ink,
+                    fontFamily: MOBILE_V2_FONT_MONO,
+                    fontSize: MOBILE_V2_TYPE_SIZES.body,
+                    paddingHorizontal: MOBILE_V2_SPACING["2xl"],
+                    paddingVertical: MOBILE_V2_SPACING.xl,
+                  },
+                  props.parcelBarcode ?? "",
+                  copy.scanOrType,
+                )}
               />
               <Pressable
                 onPress={props.onParcelScan ?? (() => {})}
                 accessibilityRole="button"
                 accessibilityLabel={copy.scanParcelBarcode}
                 style={{
-                  width: 44,
+                  width: MIN_TOUCH_TARGET_PX,
+                  minHeight: MIN_TOUCH_TARGET_PX,
                   alignItems: "center",
                   justifyContent: "center",
                   borderColor: theme.border,

@@ -5,6 +5,7 @@ import { Button } from "./button";
 import { copyTextToClipboard } from "./clipboard";
 import { EmptyState } from "./empty-state";
 import { createUiTranslator } from "./i18n";
+import { scrollRegionProps } from "./scroll-region";
 import { cn, formatUiError } from "./utils";
 
 type ErrorStateVariant = "page" | "inline" | "card";
@@ -105,7 +106,7 @@ export function ErrorState({
           </div>
           {detailsOpen ? (
             <pre
-              className="max-h-64 overflow-auto rounded-md border border-ui-border bg-ui-surface p-3 text-xs text-ui-ink"
+              {...scrollRegionProps(t("detailsRegion"), "max-h-64 overflow-auto rounded-md border border-ui-border bg-ui-surface p-3 text-xs text-ui-ink")}
               data-testid={testId ? `${testId}-details-body` : undefined}
             >
               {detail}

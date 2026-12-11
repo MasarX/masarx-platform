@@ -274,14 +274,16 @@ describe("ShipmentAmendCancelPage", () => {
   });
 
   it.each([
-    ["stale field permission", [], { allowed: true }],
-    ["missing field policy", undefined, { allowed: true }],
-    ["null field policy", null, { allowed: true }],
-    ["malformed field policy", "service_type", { allowed: true }],
-    ["untrimmed field permission", [" service_type "], { allowed: true }],
-    ["missing operation", ["service_type"], undefined],
-    ["blocked operation", ["service_type"], { allowed: false, reason: "shipment_status_not_allowed" }],
-  ] as Array<[string, unknown, unknown]>)("rejects %s before mutation despite rendered permission", async (_name, fields, operationState) => {
+    ["stale field permission", [], { allowed: true }, "These fields can't be changed for this shipment: Service type."],
+    ["missing field policy", undefined, { allowed: true }, "These fields can't be changed for this shipment: Service type."],
+    ["null field policy", null, { allowed: true }, "These fields can't be changed for this shipment: Service type."],
+    ["malformed field policy", "service_type", { allowed: true }, "These fields can't be changed for this shipment: Service type."],
+    ["untrimmed field permission", [" service_type "], { allowed: true }, "These fields can't be changed for this shipment: Service type."],
+    ["missing operation", ["service_type"], undefined,
+      "Editing isn't available: the shipment change rules couldn't be checked. Reload to try again."],
+    ["blocked operation", ["service_type"], { allowed: false, reason: "shipment_status_not_allowed" },
+      "Editing is only allowed for shipments with these statuses: No statuses configured."],
+  ] as Array<[string, unknown, unknown, string]>)("rejects %s before mutation despite rendered permission", async (_name, fields, operationState, message) => {
     let actionRead = false;
     const rpcMock = jest.fn(async (name: string) => ({
       data: name === "shipment_amend_cancel_options_v1"
@@ -303,7 +305,7 @@ describe("ShipmentAmendCancelPage", () => {
     data.set("service_type", "delivery");
     const result = await form?.props.action({ status: "idle" }, data);
     expect(result.status).toBe("error");
-    expect(result.message).toContain("shipment_operation_policy");
+    expect(result.message).toBe(message);
     expect(result.locked).not.toBe(true);
     expect(rpcMock).toHaveBeenLastCalledWith("shipment_amend_cancel_options_v1", {
       p_shipment_id: "22222222-2222-4222-8222-222222222222",

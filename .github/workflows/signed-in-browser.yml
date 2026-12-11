@@ -17,9 +17,20 @@ defaults:
 
 jobs:
   fieldops:
-    name: FieldOps driver journey
+    name: Signed-in journeys (${{ matrix.shard.name }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Initial limits use the legacy merge-group step timings in .github/ci-timings.json.
+    timeout-minutes: ${{ matrix.shard.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: fieldops
+            timeout: 14
+          - name: portal
+            timeout: 13
+          - name: console
+            timeout: 15
     env:
       CI_INVITE_CALLBACK_ORIGIN: http://127.0.0.1:3001
     steps:
@@ -49,6 +60,7 @@ jobs:
           echo '::error::Install lockfile-selected Chromium failed (#1404). Browser steps require a successful install.'
           exit 1
       - name: Seed and onboard generated drivers with verified attestation policy
+        if: matrix.shard.name == 'fieldops'
         env:
           FIELDOPS_BROWSER_RECIPIENT_IDENTITY: '1'
         run: |
@@ -57,6 +69,7 @@ jobs:
           node scripts/ci-hosted/fieldops-fixture.cjs attestation off
           node scripts/ci-hosted/fieldops-fixture.cjs onboard
       - name: Export the FieldOps web app
+        if: matrix.shard.name == 'fieldops'
         env:
           EXPO_NO_DOTENV: '1'
           EXPO_NO_TELEMETRY: '1'
@@ -90,7 +103,7 @@ jobs:
           NODE
       - name: Run the FieldOps driver journey
         id: journey
-        if: steps.chromium.outcome == 'success'
+        if: matrix.shard.name == 'fieldops' && steps.chromium.outcome == 'success'
         env:
           FIELDOPS_HOSTED_JOURNEY: '1'
           FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -100,7 +113,7 @@ jobs:
       - name: Run the Portal sender journeys
         id: portal-journeys
         timeout-minutes: 4
-        if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
+        if: ${{ matrix.shard.name == 'portal' && !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
         env:
           SWEEP_LOCALE: ar
           SWEEP_PORTAL_JOURNEYS: '1'
@@ -133,7 +146,7 @@ jobs:
           include-hidden-files: false
       - name: Run the Portal sender shipment detail journey
         id: portal-shipment-detail
-        if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
+        if: ${{ matrix.shard.name == 'portal' && !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
         env:
           SWEEP_LOCALE: ar
           SWEEP_PORTAL_DETAIL: '1'
@@ -148,21 +161,33 @@ jobs:
             sed -u -nE \
               -e '/^Running [0-9]+ tests? using [0-9]+ worker/p' \
               -e '/^  [0-9]+ (passed|failed)( \([0-9.ms]+\))?$/p' \
-              -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/portal-detail-[a-z-]+)$/p'
+              -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/portal-detail-(open|url|locale|detail-record|timeline|evidence|proof-link|proof-signing|proof-bytes|sibling-refused))$/p'
       - name: Upload Portal shipment detail evidence
-        if: ${{ !cancelled() && steps.portal-shipment-detail.outcome == 'success' }}
+        if: ${{ !cancelled() && (steps.portal-shipment-detail.outcome == 'success' || steps.portal-shipment-detail.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: portal-shipment-detail-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/portal-shipment-detail-results/*/*.png
-            ${{ runner.temp }}/portal-shipment-detail-results/*/*.json
-          if-no-files-found: error
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-light.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-dark.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-light.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-dark.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/portal-detail-failure.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-light.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-dark.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-light.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-dark.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-light-not-in-view.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-dark-not-in-view.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-light-not-in-view.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-dark-not-in-view.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/portal-detail-failure.json
+          if-no-files-found: ${{ steps.portal-shipment-detail.outcome == 'success' && 'error' || 'warn' }}
           retention-days: 1
           include-hidden-files: false
       - name: Build Console and Portal against the disposable backend
         id: shipment_build
-        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.chromium.outcome == 'success' }}
         env:
           NEXT_PUBLIC_AUTH_METHODS: password
           NEXT_PUBLIC_LOCALE: en
@@ -176,7 +201,7 @@ jobs:
           npm run build --workspace @masarx/console --workspace @masarx/portal
       - name: Run the Console operator label print journey
         id: console-label-print
-        if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.shipment_build.outcome == 'success' }}
+        if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.backend.outcome == 'success' && steps.shipment_build.outcome == 'success' }}
         env:
           SWEEP_CONSOLE_LABEL_PRINT: '1'
           SWEEP_LOCALE: en
@@ -193,7 +218,7 @@ jobs:
             sed -u -nE \
               -e '/^Running [0-9]+ tests? using [0-9]+ worker/p' \
               -e '/^  [0-9]+ (passed|failed)( \([0-9.ms]+\))?$/p' \
-              -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/console-label-print-[a-z]+)$/p'
+              -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/console-(label-print|shipments)-[a-z]+)$/p'
       - name: Upload Console label print evidence
         if: ${{ !cancelled() && steps.console-label-print.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
@@ -207,7 +232,7 @@ jobs:
           include-hidden-files: false
       - name: Exercise shipment changes
         id: shipments
-        if: ${{ !cancelled() && steps.shipment_build.outcome == 'success' }}
+        if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.shipment_build.outcome == 'success' }}
         env:
           SHIPMENT_HOSTED_JOURNEY: '1'
           E2E_ALLOW_MUTATIONS: '1'
@@ -226,7 +251,7 @@ jobs:
           node node_modules/@playwright/test/cli.js test -c playwright.fieldops.config.ts
       - name: Run the Console tenant invite journeys
         id: tenant_invite
-        if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' && steps.shipment_build.outcome == 'success' }}
+        if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' && steps.shipment_build.outcome == 'success' }}
         env:
           DEPLOY_ENV: ci
           E2E_SUPABASE_SIGNIN_ATTEMPTS: '1'
@@ -248,7 +273,7 @@ jobs:
               -e '/^    Error: Tenant invite: [A-Za-z ]+$/p'
       - name: Run Console V2 live-readiness and Label Designer
         id: console_readiness
-        if: ${{ !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
+        if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
         env:
           E2E_CONSOLE_LIVE: '1'
           VITE_USE_SEED: 'false'
@@ -266,7 +291,7 @@ jobs:
         if: ${{ always() && steps.backend.outcome != 'skipped' }}
         run: node scripts/ci-hosted/disposable-backend.cjs stop
       - name: Upload FieldOps driver evidence
-        if: ${{ !cancelled() && steps.journey.outcome != 'skipped' }}
+        if: ${{ matrix.shard.name == 'fieldops' && !cancelled() && steps.journey.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: fieldops-driver-journey-${{ github.run_id }}-${{ github.run_attempt }}

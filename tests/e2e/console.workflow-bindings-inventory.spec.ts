@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { createE2EDatabasePool } from "./utils/db";
-import { loadDemoContext } from "./utils/demo-accounts";
+import { provisionGeneratedIdentity } from "./utils/generated-identity";
 import { getConsoleBasePath } from "./utils/base-paths";
 import { ensureSignedIn } from "./utils/session";
 import { fetchWorkflowBindings } from "./utils/workflow-discovery";
@@ -18,19 +18,7 @@ import { assertNoAppErrorReload } from "./utils/error-guards";
  * surfaces every binding. Zero hardcoded values -- all data is dynamic.
  */
 
-const demoContext = loadDemoContext();
 const consoleBasePath = getConsoleBasePath();
-
-function pickTenantUser() {
-  return (
-    demoContext.users.find((u) => u.scope_type === "tenant") ??
-    demoContext.users.find((u) =>
-      ["platform", "super_admin"].includes(u.user_type ?? ""),
-    ) ??
-    demoContext.users[0] ??
-    null
-  );
-}
 
 async function fetchWorkflowBindingInventoryRows() {
   const { pool } = await createE2EDatabasePool("workflow-bindings-inventory");
@@ -58,21 +46,13 @@ test.describe("workflow bindings inventory", () => {
   }) => {
     test.slow();
 
-    if (!demoContext.available) {
-      throw new Error(
-        demoContext.reason ?? "Demo accounts missing for strict E2E.",
-      );
-    }
-
-    const user = pickTenantUser();
-    if (!user?.email || !demoContext.password) {
-      throw new Error("No usable demo user for workflow bindings test.");
-    }
+    // Bindings come from the global registry, so a new tenant operator sees all of them.
+    const user = await provisionGeneratedIdentity("ops_admin", { label: "workflow-bindings-inventory" });
 
     // --- Discovery: fetch bindings from DB ---
     const dbBindings = await fetchWorkflowBindings({
       email: user.email,
-      password: demoContext.password,
+      password: user.password,
     });
     const inventoryRows = await fetchWorkflowBindingInventoryRows();
 
@@ -86,8 +66,8 @@ test.describe("workflow bindings inventory", () => {
         basePath: consoleBasePath,
         authTestId: "console-auth-required",
         email: user.email,
-        password: demoContext.password,
-        scopeType: user.scope_type ?? null,
+        password: user.password,
+        scopeType: user.scope_type,
       });
 
       // --- Navigate to bindings workspace ---

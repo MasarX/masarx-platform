@@ -402,7 +402,7 @@ function ProfileTab({
   user: UserRow;
   directory?: UserDirectoryRow;
 }) {
-  const { t, fmtList } = useI18n();
+  const { t, tCount, fmtList } = useI18n();
   const rows: KvRow[] = [
     { key: 'id', label: t('platformUsers.profileTab.userId'), value: user.id, mono: true, editable: false },
     { key: 'email', label: t('platformUsers.profileTab.email'), value: user.email, mono: true, editable: false },
@@ -476,7 +476,7 @@ function ProfileTab({
         >
           <span>{t('platformUsers.profileTab.directoryProfile')}</span> ·{' '}
           <span data-testid="users-drawer-active-role-count">
-            {fill(t(activeRoleCount === 1 ? 'platformUsers.profileTab.activeRoleOne' : 'platformUsers.profileTab.activeRoleOther'), { activeRoleCount: String(activeRoleCount) })}
+            {tCount('platformUsers.profileTab.activeRole', activeRoleCount)}
           </span>
           {activeRoleKeys.length > 0 ? (
             <span style={{ marginLeft: 6 }}>
@@ -811,7 +811,7 @@ function CapabilitiesTab({
   user: UserRow;
   activeRoleKeys: string[];
 }) {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const canReadAccessPolicy = useCapability(CAP.ACCESS_POLICY_READ);
   // Resolve the access policy at the user's effective scope so the capability
   // catalog matches what the backend actually evaluates against. Mirrors the
@@ -880,7 +880,7 @@ function CapabilitiesTab({
           />
         </div>
         <span className="dt-tb-spacer" />
-        <span className="dt-tb-count mono">{fill(t('platformUsers.capabilitiesTab.permissions'), { length: String(filtered.length) })}</span>
+        <span className="dt-tb-count mono">{tCount('platformUsers.capabilitiesTab.permissions', filtered.length)}</span>
       </div>
       {access.isLoading ? (
         <StateView kind="loading" />
@@ -1530,7 +1530,7 @@ function UsersDrawerBody({
 
 // ─── Top-level module ───────────────────────────────────────────────────
 export function UsersModule() {
-  const { t } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
   const columns = useMemo(() => userColumns(t), [t]);
   const identity = useIdentity();
   const { scope } = identity;
@@ -1944,8 +1944,8 @@ export function UsersModule() {
           }
         });
         const succeeded = results.length - failed.length;
-        if (succeeded > 0) pushToast(fill(t('platformUsers.usersModule.usersSuspendedCount'), { succeeded, total: rows.length }), 'warn');
-        if (failed.length > 0) pushToast(fill(t('platformUsers.usersModule.userSWereNot'), { length: String(failed.length), length2: String(rows.length) }), 'danger');
+        if (succeeded > 0) pushToast(fill(tCount('platformUsers.usersModule.usersSuspendedCount', rows.length), { succeeded: fmtNumber(succeeded) }), 'warn');
+        if (failed.length > 0) pushToast(fill(tCount('platformUsers.usersModule.userSWereNot', rows.length), { failed: fmtNumber(failed.length) }), 'danger');
       },
     );
   };
@@ -1966,8 +1966,8 @@ export function UsersModule() {
           }
         });
         const succeeded = results.length - failed.length;
-        if (succeeded > 0) pushToast(fill(t('platformUsers.usersModule.usersReactivatedCount'), { succeeded, total: rows.length }), 'good');
-        if (failed.length > 0) pushToast(fill(t('platformUsers.usersModule.userSWereNot2'), { length: String(failed.length), length2: String(rows.length) }), 'danger');
+        if (succeeded > 0) pushToast(fill(tCount('platformUsers.usersModule.usersReactivatedCount', rows.length), { succeeded: fmtNumber(succeeded) }), 'good');
+        if (failed.length > 0) pushToast(fill(tCount('platformUsers.usersModule.userSWereNot2', rows.length), { failed: fmtNumber(failed.length) }), 'danger');
       },
     );
   };

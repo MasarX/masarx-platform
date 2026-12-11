@@ -77,9 +77,9 @@ describe('TemplatesModule in Arabic', () => {
     expect(lookup(ar, 'workflowTemplates.palette.workflowCode')).toBe('سير العمل');
     expect(englishT('workflowTemplates.topbar.title')).toBe('Template Studio');
     expect(englishT('workflowTemplates.inputs.exprPlaceholder')).toBe('Drop variable here or type {{ expression }}');
-    expect(englishT('workflowTemplates.card.runs')).toBe('{count} runs');
+    expect(englishT('workflowTemplates.card.runs.few')).toBe('{count} runs');
     expect(lookup(ar, 'workflowTemplates.topbar.title')).toBe('استوديو القوالب');
     expect(lookup(ar, 'workflowTemplates.inputs.exprPlaceholder')).toBe('أسقط متغيرًا هنا أو اكتب {{ expression }}');
-    expect(lookup(ar, 'workflowTemplates.card.runs')).toBe('{count} عمليات تشغيل');
+    expect(lookup(ar, 'workflowTemplates.card.runs.few')).toBe('{count} عمليات تشغيل');
   });
 });

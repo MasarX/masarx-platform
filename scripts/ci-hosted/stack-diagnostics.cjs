@@ -4,7 +4,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const { run } = require('./process.cjs');
-const { sanitize, environmentSecrets, outputTail } = require('./diagnostics.cjs');
+const { sanitize, environmentSecrets, outputTail, redactAddresses: redactIpAddresses } = require('./diagnostics.cjs');
 
 const imagePrefix = image => String(image || '').replace(/(sha256:[a-f0-9]{12})[a-f0-9]+/g, '$1');
 const belongsToStack = (row, project) => String(row.Names || '').split(',').some(name => name.endsWith(`_${project}`))
@@ -139,13 +139,11 @@ async function captureIntegrationEdge({ project, env, since, stopEvents, execute
     ...history, edgeLogs, gatewayLogs };
 }
 
-// Docker logs may name peers and routes. Keep paths, status and timing; drop addresses and host names.
-const redactAddresses = text => text
+// Docker logs may name peers and routes. Keep paths, status and timing; drop URL authorities, host/server/client
+// field values and IP addresses. `sanitize` has already removed secrets and emails. Other bare host names stay.
+const redactAddresses = text => redactIpAddresses(text
   .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#"'<>]+/gi, '$1[REDACTED_HOST]')
-  .replace(/\b((?:host|server|client)\s*[:=]\s*"?)[^\s",]+/gi, '$1[REDACTED_HOST]')
-  .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[REDACTED_IP]')
-  .replace(/(?<![\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?)(?![\w:])/gi,
-    '[REDACTED_IP]');
+  .replace(/\b((?:host|server|client)\s*[:=]\s*"?)[^\s",]+/gi, '$1[REDACTED_HOST]'));
 // Function routes with Kong's tagged status and timing row, and Edge request dispatch and worker lifecycle.
 const functionRequestLines = {
   edge: /serving the request with|\bworker\b|\bboot|\bretir|terminat|shutdown|early drop|wall ?clock|cpu ?time|resource limit/i,

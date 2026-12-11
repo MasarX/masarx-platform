@@ -52,7 +52,8 @@ export type A11yCheckInput = {
   };
 };
 
-const MIN_TOUCH_TARGET_PX = 44;
+/** FieldOps tap-target floor (CSS px / dp); FxIconButton sizes icon-only controls from it. */
+export const MIN_TOUCH_TARGET_PX = 44;
 const WCAG_AA_NORMAL = 4.5;
 const WCAG_AA_LARGE = 3;
 const LARGE_TEXT_MIN_PT = 18;

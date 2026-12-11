@@ -10,7 +10,7 @@
 
 import { createOutboxId, type KeyValueStore, type OutboxEntry } from "@masarx/mobile-core";
 
-import { EN_STRINGS, type FieldOpsStrings } from "./i18n";
+import { EN_STRINGS, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 import { decodeBase64ToArrayBuffer } from "./mobile-base64";
 import {
   boundedCompletionRead,
@@ -789,8 +789,8 @@ export function formatMobileV2StopIncidentEvidenceCount(
   strings: FieldOpsStrings,
 ): string {
   const formatted = formatMobileV2Number(count, locale);
-  const template =
-    count === 1 ? strings.incident.evidenceCountOne : strings.incident.evidenceCountOther;
+  // The forms follow the catalog's language, which the caller chose with `strings`.
+  const template = selectFieldOpsPluralForm(strings.incident, "evidenceCount", strings.listFormat.locale, count);
   return template.replace("{count}", () => formatted);
 }
 
