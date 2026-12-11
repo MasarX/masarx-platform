@@ -28,6 +28,7 @@ describeIfDb("workflow schedule triggers: recurring shipment create", () => {
   let senderId = null;
   let recurringTemplateId = null;
   let senderUserId = null;
+  let scheduleDueAt = null;
 
   beforeAll(async () => {
     organizationId = randomUUID();
@@ -116,6 +117,12 @@ describeIfDb("workflow schedule triggers: recurring shipment create", () => {
       approvedAt: new Date().toISOString(),
     });
     insertedSettings.push({ scopeType: "client", scopeId: clientId, versionId });
+
+    // Keep committed fixtures beyond the live cron clock for the duration of the suite.
+    const { rows: [clock] } = await pool.query(
+      `SELECT date_trunc('minute', now()) + interval '24 hours' AS due_at`
+    );
+    scheduleDueAt = clock.due_at;
   });
 
   afterAll(async () => {
@@ -189,7 +196,7 @@ describeIfDb("workflow schedule triggers: recurring shipment create", () => {
   }
 
   let cadenceContentionProven = false;
-  async function runWorkerOnce({ forceWorkerName = null, isolatedTriggerId = null } = {}) {
+  async function runWorkerOnce(triggerId, checkMinuteBoundary) {
     const isolatedPool = { connect: async () => {
       const client = await pool.connect();
       return {
@@ -197,6 +204,22 @@ describeIfDb("workflow schedule triggers: recurring shipment create", () => {
         removeListener: client.removeListener.bind(client),
         release: client.release.bind(client),
         query: async (command) => {
+          if (command.text === "SELECT public.run_workflow_schedule_triggers_worker() AS payload") {
+            if (checkMinuteBoundary) {
+              // Exercise consecutive instants on either side of the minute in the same guarded transaction.
+              await client.query("SAVEPOINT before_schedule_minute");
+              await client.query("SELECT set_config('platform.now_override', $1, true)", [
+                new Date(scheduleDueAt.getTime() - 1).toISOString(),
+              ]);
+              const { rows } = await client.query(command);
+              await client.query("ROLLBACK TO SAVEPOINT before_schedule_minute");
+              await client.query("RELEASE SAVEPOINT before_schedule_minute");
+              expect(rows[0]?.payload).toMatchObject({ status: "completed", items_processed: 0 });
+            }
+            await client.query("SELECT set_config('platform.now_override', $1, true)", [
+              scheduleDueAt.toISOString(),
+            ]);
+          }
           const result = await client.query(command);
           if (!cadenceContentionProven && command.text ===
             'SELECT worker_name FROM public.cron_config WHERE worker_name = $1 FOR UPDATE NOWAIT') {
@@ -220,20 +243,17 @@ describeIfDb("workflow schedule triggers: recurring shipment create", () => {
       };
     } };
     return runIsolatedScheduleWorker(isolatedPool, {
-      triggerId: isolatedTriggerId,
-      forceWorkerName,
+      triggerId,
+      forceWorkerName: WORKER_NAME,
     });
   }
 
-  async function runWorkerUntilTriggerProcessed(triggerId, maxAttempts = 24, options = {}) {
-    const forceWorkerName = options.forceWorkerName ?? null;
+  async function runWorkerUntilTriggerProcessed(triggerId, { checkMinuteBoundary = false } = {}) {
+    const maxAttempts = 24;
     let latestRow = null;
 
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-      const workerPayload = await runWorkerOnce({
-        forceWorkerName,
-        isolatedTriggerId: triggerId,
-      });
+      const workerPayload = await runWorkerOnce(triggerId, checkMinuteBoundary);
 
       if (workerPayload.status === "throttled") {
         // eslint-disable-next-line no-restricted-syntax -- Back off within the bounded workflow progress check.
@@ -272,7 +292,6 @@ describeIfDb("workflow schedule triggers: recurring shipment create", () => {
   }
 
   test("schedule worker starts recurring shipment create and materializes a shipment", async () => {
-    const dueAt = new Date(Date.now() - 60_000).toISOString();
     const { rows: triggerRows } = await pool.query(
       `INSERT INTO workflow_schedule_triggers (
          organization_id,
@@ -297,7 +316,7 @@ describeIfDb("workflow schedule triggers: recurring shipment create", () => {
          'Recurring shipment integration'
        )
        RETURNING id`,
-      [organizationId, clientId, recurringTemplateId, dueAt]
+      [organizationId, clientId, recurringTemplateId, scheduleDueAt]
     );
     const triggerId = triggerRows[0].id;
     createdScheduleTriggers.push(triggerId);
@@ -321,9 +340,10 @@ describeIfDb("workflow schedule triggers: recurring shipment create", () => {
       [sentinelId]
     );
     expect(sentinelBefore).toHaveLength(1);
+    expect(new Date(sentinelBefore[0].row.next_run_at)).toEqual(scheduleDueAt);
 
-    const scheduleRow = await runWorkerUntilTriggerProcessed(triggerId, 24, {
-      forceWorkerName: WORKER_NAME,
+    const scheduleRow = await runWorkerUntilTriggerProcessed(triggerId, {
+      checkMinuteBoundary: true,
     });
     const lastRunId = scheduleRow.last_run_id;
     expect(cadenceContentionProven).toBe(true);
@@ -377,7 +397,6 @@ describeIfDb("workflow schedule triggers: recurring shipment create", () => {
   });
 
   test("retries reuse the same workflow run for the same schedule due slot", async () => {
-    const dueAt = new Date(Date.now() - 120_000).toISOString();
     const { rows: triggerRows } = await pool.query(
       `INSERT INTO workflow_schedule_triggers (
          organization_id,
@@ -402,14 +421,12 @@ describeIfDb("workflow schedule triggers: recurring shipment create", () => {
          'Recurring shipment retry suppression'
        )
        RETURNING id`,
-      [organizationId, clientId, recurringTemplateId, dueAt]
+      [organizationId, clientId, recurringTemplateId, scheduleDueAt]
     );
     const triggerId = triggerRows[0].id;
     createdScheduleTriggers.push(triggerId);
 
-    const firstScheduleRow = await runWorkerUntilTriggerProcessed(triggerId, 24, {
-      forceWorkerName: WORKER_NAME,
-    });
+    const firstScheduleRow = await runWorkerUntilTriggerProcessed(triggerId);
     const firstRunId = firstScheduleRow.last_run_id;
     workflowRunIds.push(firstRunId);
 
@@ -422,12 +439,10 @@ describeIfDb("workflow schedule triggers: recurring shipment create", () => {
               last_error_at = NULL,
               updated_at = now()
         WHERE id = $1::uuid`,
-      [triggerId, dueAt]
+      [triggerId, scheduleDueAt]
     );
 
-    const secondScheduleRow = await runWorkerUntilTriggerProcessed(triggerId, 24, {
-      forceWorkerName: WORKER_NAME,
-    });
+    const secondScheduleRow = await runWorkerUntilTriggerProcessed(triggerId);
     expect(secondScheduleRow.last_run_id).toBe(firstRunId);
 
     const { rows: runRows } = await pool.query(
@@ -470,11 +485,11 @@ describeIfDb("workflow schedule triggers: recurring shipment create", () => {
          jsonb_build_object('type', 'interval', 'interval_seconds', 3600, 'timezone', 'UTC'),
          '{}'::jsonb,
          TRUE,
-         public.workflow_now(),
+         $4::timestamptz,
          'Recurring shipment unauthorized'
        )
        RETURNING id`,
-      [organizationId, clientId, recurringTemplateId]
+      [organizationId, clientId, recurringTemplateId, scheduleDueAt]
     );
     const triggerId = triggerRows[0].id;
     createdScheduleTriggers.push(triggerId);
