@@ -1213,18 +1213,24 @@ export function resolveFieldopsInductionBay(
 }
 
 // ---------------------------------------------------------------------------
-// Tasks — resolve_fieldops_tasks_v1
+// Tasks — resolve_fieldops_tasks_v2
 // ---------------------------------------------------------------------------
+
+const TASKS_RPC = "resolve_fieldops_tasks_v2";
 
 /**
  * #600: an empty task list is an honest empty day. A non-array, or rows
  * that are all invalid, is a malformed payload, so Tasks, Route and Today
  * show the error state instead of an empty route.
  */
-export function readFieldopsTaskList(raw: unknown): ReadonlyArray<MobileV2Task> {
-  if (!Array.isArray(raw)) throw mobileV2MalformedPayload("resolve_fieldops_tasks_v1");
+export function readFieldopsTaskList(
+  raw: unknown,
+  rpcName = "resolve_fieldops_tasks_v1",
+): ReadonlyArray<MobileV2Task> {
+  if (!Array.isArray(raw)) throw mobileV2MalformedPayload(rpcName);
   const tasks = parseMobileV2TaskList(raw);
-  if (raw.length > 0 && tasks.length === 0) throw mobileV2MalformedPayload("resolve_fieldops_tasks_v1");
+  if (raw.length > 0 && tasks.length === 0)
+    throw mobileV2MalformedPayload(rpcName);
   return tasks;
 }
 
@@ -1250,7 +1256,7 @@ export function useFieldopsTasksRpc(
     ...fieldopsSurfaceQuery(ctx.supabase, fallback, async (supabase) => {
       const raw = await callRpc({
         supabase,
-        name: "resolve_fieldops_tasks_v1",
+        name: TASKS_RPC,
         params: {
           p_active_role: ctx.activeRole,
           p_context: ctx.policyContext ?? {},
@@ -1261,7 +1267,7 @@ export function useFieldopsTasksRpc(
       // NEVER substituted here, so the Tasks screen renders its real
       // "All clear" empty state instead of fabricated jobs. (Genuine RPC
       // errors still throw → react-query isError surfaces the retry card.)
-      return readFieldopsTaskList(raw);
+      return readFieldopsTaskList(raw, TASKS_RPC);
     }),
     ...options.query,
   });

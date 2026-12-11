@@ -995,11 +995,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const [pickupsQuery, setPickupsQuery] = React.useState("");
   const [pickupsTab, setPickupsTab] = React.useState<MobileV2PickupsTab>("pending");
   const [activePickupId, setActivePickupId] = React.useState<string | null>(null);
-  // Live RPC binding: useFieldopsTasksRpc reads from
-  // resolve_fieldops_tasks_v1 via supabase-js when connected, otherwise
-  // returns the fallback (SAMPLE_TASKS below) so the preview always
-  // renders. In production with a real supabase client this fetches
-  // live driver tasks scoped to the auth.uid().
+  // The live Tasks read uses the signed-in role and assignment. The fallback
+  // is for preview sessions without a connected client.
   const tasksRpc = useFieldopsTasksRpc({
     fallback: SAMPLE_TASKS,
     query: { staleTime: MOBILE_V2_TAB_FLOW_REFETCH_STALE_MS },

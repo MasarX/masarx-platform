@@ -66,13 +66,14 @@ const cashDropReadRpc = 'resolve_fieldops_cash_drop_v1';
 const cashDropWriteRpc = 'sign_fieldops_cash_drop_v2';
 const reconciliationReadRpc = 'resolve_fieldops_eor_v1';
 const reconciliationWriteRpc = 'submit_fieldops_eod_recon_v2';
+const tasksReadRpc = 'resolve_fieldops_tasks_v2';
 const codReconciliationCase = 'cod-reconciliation';
 const proofMethods: readonly string[] = [...proofEvidenceMethods, 'otp'];
 const proofCases = ['proof-denied', 'proof-identity-denied', 'proof-persist'] as const;
 const verifiedRecipientOtp = { entered: true, verified: true, code_length: 4 };
 
 const observedRpcs = new Set([
-  'ui_navigation_v1', 'resolve_fieldops_tasks_v1', 'ui_route_run_execution_manifest_v1',
+  'ui_navigation_v1', 'resolve_fieldops_tasks_v1', tasksReadRpc, 'ui_route_run_execution_manifest_v1',
   'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1', 'register_user_device_v1', 'open_ops_session_v1',
   'resolve_fieldops_returns_v1', returnReceivedRpc, syncPolicyRpc, uiEventLogRpc,
   'register_mobile_artifact_v1', proofRpc, incidentSubmitRpc, incidentReadbackRpc,
@@ -207,7 +208,7 @@ async function signIn(page: Page, baseURL: string, driver: Driver, label: Driver
   const endpoints = new Map([
     ['/auth/v1/token', 'auth'], ['/rest/v1/rpc/ui_context_v1', 'context'],
     ['/rest/v1/rpc/resolve_mobile_shell_policy', 'shellPolicy'],
-    ['/rest/v1/rpc/ui_navigation_v1', 'navigation'], ['/rest/v1/rpc/resolve_fieldops_tasks_v1', 'tasks'],
+    ['/rest/v1/rpc/ui_navigation_v1', 'navigation'], [`/rest/v1/rpc/${tasksReadRpc}`, 'tasks'],
   ]);
   const statuses: Record<string, number | string> = {};
   page.on('response', response => {
@@ -249,7 +250,7 @@ async function signIn(page: Page, baseURL: string, driver: Driver, label: Driver
 
 async function readTasks(page: Page): Promise<DriverTask[]> {
   const [response] = await Promise.all([
-    page.waitForResponse(rpc('resolve_fieldops_tasks_v1')),
+    page.waitForResponse(rpc(tasksReadRpc)),
     page.goto('/').then(async () => expect(tasksTab(page)).toBeVisible()),
   ]);
   expect(response.ok(), 'authenticated tasks read succeeded').toBe(true);
@@ -800,7 +801,7 @@ test.describe('supervisor approvals', () => {
     const supervisorRead = (name: string) => (response: Response) => rpc(name)(response)
       && response.request().postDataJSON()?.p_active_role === 'supervisor';
     const queueRead = supervisorRead(supervisorQueueRpc);
-    const tasksRead = supervisorRead('resolve_fieldops_tasks_v1');
+    const tasksRead = supervisorRead(tasksReadRpc);
     const roleRead = rpc('auth_get_active_role_v1');
 
     async function assertReads(queue: Response, tasks: Response, state: 'pending' | 'clarify' | 'approve') {
@@ -1789,7 +1790,7 @@ test.describe('rider delivery proof', () => {
       await expect(choose('supervisor')).toHaveCount(0);
       const [selected, routeTasks] = await Promise.all([
         page.waitForResponse(rpc('auth_set_active_role_v1')),
-        page.waitForResponse(response => rpc('resolve_fieldops_tasks_v1')(response)
+        page.waitForResponse(response => rpc(tasksReadRpc)(response)
           && response.request().postDataJSON().p_active_role === 'rider'),
         choose('rider').click(),
       ]);
@@ -2426,7 +2427,7 @@ test.describe('Arabic COD closeout', () => {
               }
             }, { keys: MOBILE_V2_KV_KEYS, displayLocale: locale });
             const [tasks, initialCash] = await Promise.all([
-              page.waitForResponse(rpc('resolve_fieldops_tasks_v1')), page.waitForResponse(cashRead), page.goto('/'),
+              page.waitForResponse(rpc(tasksReadRpc)), page.waitForResponse(cashRead), page.goto('/'),
             ]);
             expect(tasks.status()).toBe(200);
             expect(await tasks.json()).toContainEqual(expect.objectContaining({

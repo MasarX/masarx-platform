@@ -1,7 +1,5 @@
-// Mobile V2 Tasks — typed envelope mirroring the public.resolve_fieldops_tasks_v1
-// RETURNS TABLE shape. Pure types + filters / sorters / groupers; the React
-// screen consumes these. Pure module so unit tests can cover ordering and
-// grouping without rendering JSX.
+// Mobile V2 Tasks — typed envelope shared by the task list and route reads.
+// Filters, sorting and grouping can be tested without rendering JSX.
 
 import { formatFieldOpsDateTime, getStrings, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 import {
@@ -130,6 +128,10 @@ export interface MobileV2StopCloseout {
 
 type MobileV2TaskMeta = Readonly<Record<string, unknown>> & {
   readonly closeout?: MobileV2StopCloseout;
+  readonly window_end_at?: string;
+  readonly district?: string;
+  readonly street?: string;
+  readonly customer_name?: string;
 };
 
 export interface MobileV2Task {
@@ -222,11 +224,16 @@ function asMeta(value: unknown): MobileV2TaskMeta {
     return Object.freeze({});
   }
   const { closeout: rawCloseout, ...meta } = value as Record<string, unknown>;
+  for (const key of ["window_end_at", "district", "street", "customer_name"]) {
+    const text = asString(meta[key]);
+    if (text === null) delete meta[key];
+    else meta[key] = text;
+  }
   const closeout = parseMobileV2StopCloseout(rawCloseout);
   return Object.freeze(closeout === undefined ? meta : { ...meta, closeout });
 }
 
-/** Parse one row of the resolve_fieldops_tasks_v1 RETURNS TABLE shape, defensively. */
+/** Parse one task row, including optional v2 stop metadata. */
 export function parseMobileV2Task(value: unknown): MobileV2Task | null {
   if (value === null || typeof value !== "object") return null;
   const r = value as Record<string, unknown>;
