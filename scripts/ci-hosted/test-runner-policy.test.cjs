@@ -1969,3 +1969,49 @@ test('same-file createRequire resolves relative hooks without treating ordinary 
   const legitimate = 'tests/unit/e2e/prebuilt-apps-config.test.js';
   assert.doesNotThrow(() => verifyModuleChange({}, { [legitimate]: readFileSync(legitimate, 'utf8') }));
 });
+
+test('named require declarations preserve Jest deadlines without obscuring proven aliases', () => {
+  const manifest = 'packages/probe/package.json', hook = 'packages/probe/hook.cjs';
+  const ordinary = 'exports.prepare=(fn,ms)=>fn();';
+  const actual = 'exports.prepare=require("@jest/globals").beforeAll;';
+  const revised = {
+    [manifest]: '{"name":"@probe/load","exports":{"import":"./plain.mjs","require":"./hook.cjs"}}',
+  };
+  for (const [root, cap] of [['tests/unit/', 10000], ['tests/integration/', 60000]]) {
+    const base = {
+      'package.json': '{"workspaces":["packages/*"]}',
+      [root + 'esm/package.json']: '{"type":"module"}',
+      ...revised,
+      [hook]: actual,
+      'packages/probe/ordinary.cjs': ordinary,
+      'packages/probe/plain.mjs': 'export function prepare(fn,ms){fn()}',
+    };
+    const priorManifest = { [manifest]: '{"name":"@probe/load","exports":"./ordinary.cjs"}' };
+    const create = kind => 'import {createRequire} from "node:module";' + kind + ' require=createRequire(import.meta.url);';
+    for (const [path, prefix, suffix] of [
+      ['esm/load.test.js', create('let'), ''],
+      ['esm/load.test.js', create('var'), ''],
+      ['load.test.js', '(function(require){', '})(require);'],
+      ['load.test.ts', 'declare const require:any;', ''],
+      ['load.test.ts', 'declare var require:any;', ''],
+      ['load.test.ts', 'declare function require(id:string):any;', ''],
+    ]) {
+      const source = ms => ({ [root + path]: prefix + 'const {prepare}=require("@probe/load");prepare(()=>{},' + ms + ');' + suffix });
+      const edit = { [hook]: actual };
+      assert.doesNotThrow(() => verifyModuleChange(base, source(cap)));
+      assert.doesNotThrow(() => verifyModuleChange({ ...base, ...source(cap), [hook]: ordinary }, edit));
+      assert.doesNotThrow(() => verifyModuleChange({ ...base, ...source(cap), ...priorManifest }, revised));
+      for (const ms of [cap + 1, 'unknown']) {
+        assert.throws(() => verifyModuleChange(base, source(ms)), /timeout/);
+        assert.throws(() => verifyModuleChange({ ...base, ...source(ms), [hook]: ordinary }, edit), /timeout/);
+        assert.throws(() => verifyModuleChange({ ...base, ...source(ms), ...priorManifest }, revised), /timeout/);
+      }
+    }
+    const source = { [root + 'load.test.js']:
+      'const require=()=>({prepare(fn){fn()}});const {prepare}=require("@probe/load");prepare(()=>{},' + (cap + 1) + ');' };
+    assert.doesNotThrow(() => verifyModuleChange(base, source));
+    assert.doesNotThrow(() => verifyModuleChange(base, {
+      [root + 'esm/load.test.js']: 'import {prepare} from "@probe/load";prepare(()=>{},' + (cap + 1) + ');',
+    }));
+  }
+});

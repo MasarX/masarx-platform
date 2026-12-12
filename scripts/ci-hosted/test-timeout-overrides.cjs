@@ -500,7 +500,10 @@ function bindings(file, source) {
   function loadMode(call) {
     if (call.expression.kind === ts.SyntaxKind.ImportKeyword) return 'dynamic';
     const callee = resolve(call.expression);
-    if (ambient(callee, 'require')) return 'require';
+    // Retain coverage for named CommonJS loaders, including parameters,
+    // erased TS declarations and mutable bindings. Resolved const aliases
+    // still need to name require or be a proven same-file createRequire.
+    if (ts.isIdentifier(callee) && callee.text === 'require') return 'require';
     if (!ts.isCallExpression(callee) || callee.arguments.length !== 1) return;
     const base = resolve(callee.arguments[0]);
     const ownUrl = ts.isPropertyAccessExpression(base) && base.name.text === 'url' &&
