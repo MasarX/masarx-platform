@@ -12,19 +12,47 @@ const tracked = git(['ls-files', '-z']).split('\0').filter(Boolean);
 const browserConfigs = tracked.filter(file => /\.config\.[cm]?[jt]s$/.test(file))
   .map(file => ({ file, source: readFileSync(file, 'utf8') }))
   .filter(({ source, file }) => /(?:^|\/)playwright[.]/.test(file) || /['"]@playwright\/test['"]/.test(source));
-const settings = (source, name) => Array.from(
-  source.matchAll(new RegExp(`(?:\\b${name}|['"]${name}['"])\\s*:\\s*([^,}\\r\\n]+)`, 'g')),
-  match => match[1].trim(),
-);
 
 // Inspect the exported runner options, not unrelated literals in the same file.
 // Follow local factories, conditional configs and generated project arrays without
 // executing application code or reading environment-specific settings.
-function verifyConfig(file, source, vitest = false, inherited = false) {
-  const { parsed, fail, resolve, declaration, bound } = analysis(file, source);
+function verifyConfig(file, source, vitest = false, inherited = false, jestKey) {
+  const { parsed, fail, resolve, declaration, bound, policyKey } = analysis(file, source);
+  // Each reference to a reachable option object, factory or project list must
+  // be part of the inspected export. This also catches indirect mutator calls.
+  const protectedBindings = new Set();
+  const reads = new Set();
+  function allowRead(id, def) {
+    reads.add(id);
+    protectedBindings.add(def);
+  }
+  function checkReferences(node) {
+    if (ts.isIdentifier(node) && !reads.has(node)) {
+      const def = declaration(node);
+      if (protectedBindings.has(def) && def.name !== node) {
+        const parent = node.parent;
+        const member = ts.isPropertyAccessExpression(parent) && parent.expression === node && parent.name.text;
+        // Only unrelated nested settings are read outside the export. The
+        // generated journeys also project project names for the report.
+        const map = member === 'map' && ts.isCallExpression(parent.parent) && parent.parent;
+        const fn = map && map.arguments[0];
+        const names = fn && ts.isArrowFunction(fn) && fn.parameters.length === 1 &&
+          ts.isPropertyAccessExpression(fn.body) && fn.body.name.text === 'name' &&
+          ts.isIdentifier(fn.body.expression) && declaration(fn.body.expression) === fn.parameters[0];
+        if (!names && !['webServer', 'moduleNameMapper', 'transform', 'use'].includes(member)) {
+          fail(node, 'runner options escape the verified export');
+        }
+      }
+    }
+    ts.forEachChild(node, checkReferences);
+  }
   const roots = [];
   function scan(node) {
     if (ts.isExportAssignment(node)) roots.push(node.expression);
+    if (ts.isIdentifier(node) && node.text === 'module' && ts.isExpressionNode(node) &&
+        !(ts.isPropertyAccessExpression(node.parent) && node.parent.getText() === 'module.exports' &&
+          ts.isBinaryExpression(node.parent.parent) && node.parent.parent.left === node.parent &&
+          node.parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)) fail(node, 'runner config export escaped');
     if (ts.isComputedPropertyName(node)) fail(node, 'computed property in runner config');
     if (ts.isBinaryExpression(node) && ts.isAssignmentOperator(node.operatorToken.kind)) {
       const target = node.left;
@@ -64,7 +92,7 @@ function verifyConfig(file, source, vitest = false, inherited = false) {
 
   function inspect(input, mode, depth = 0) {
     if (depth > 24) fail(input, 'recursive runner options');
-    const node = resolve(input);
+    const node = resolve(input, 0, allowRead);
     const next = (value, child = mode) => inspect(value, child, depth + 1);
     if (ts.isConditionalExpression(node)) {
       next(node.whenTrue);
@@ -75,11 +103,22 @@ function verifyConfig(file, source, vitest = false, inherited = false) {
       next(node.right);
       return;
     }
+    if (mode === 'spread' && jestKey && ts.isIdentifier(node)) {
+      const def = declaration(node);
+      if (def && ts.isBindingElement(def) && def.name.text === 'JEST_SCRIPT_WORKERS' && !def.propertyName &&
+          def.parent.parent.initializer?.arguments?.[0]?.text === './jest.shared' &&
+          def.parent.parent.initializer.expression.getText() === 'require' && file.startsWith('config/tooling/')) {
+        allowRead(node, def);
+        const shared = 'config/tooling/jest.shared.js';
+        return verifyConfig(shared, readFileSync(shared, 'utf8'), false, true, jestKey);
+      }
+    }
     if (mode === 'project' && ts.isIdentifier(node)) {
       const def = declaration(node);
       if (def && ts.isBindingElement(def) && (def.propertyName || def.name).text === 'projects' &&
           def.parent.parent.initializer?.getText() === "require('./signed-in-journeys.cjs')" &&
           file.startsWith('scripts/ci-hosted/') && !inherited) {
+        allowRead(node, def);
         const shared = 'scripts/ci-hosted/signed-in-journeys.cjs';
         return verifyConfig(shared, readFileSync(shared, 'utf8'), false, true);
       }
@@ -90,12 +129,34 @@ function verifyConfig(file, source, vitest = false, inherited = false) {
     }
     if (ts.isCallExpression(node)) {
       const callee = node.expression;
-      if (callee.getText() === 'defineConfig' && node.arguments.length === 1) return next(node.arguments[0]);
+      if (callee.getText() === 'defineConfig' && node.arguments.length === 1 && !jestKey) {
+        const def = declaration(callee);
+        const module = vitest ? 'vitest/config' : '@playwright/test';
+        if (def && !((ts.isImportSpecifier(def) && !def.propertyName && def.parent.parent.parent.moduleSpecifier.text === module) ||
+            (ts.isBindingElement(def) && !def.propertyName && def.parent.parent.initializer?.arguments?.[0]?.text === module &&
+             def.parent.parent.initializer.expression.getText() === 'require'))) fail(callee, 'unproven runner factory');
+        if (def) allowRead(callee, def);
+        return next(node.arguments[0]);
+      }
+      if (jestKey && mode === 'spread' && file === 'config/tooling/jest.config.ui.fieldops.js' &&
+          callee.getText() === 'require' && node.arguments[0]?.text === './jest.config.ui.js') {
+        const base = 'config/tooling/jest.config.ui.js';
+        verifyJestPolicy(base, readFileSync(base, 'utf8'), jestKey);
+        return new Set(['testTimeout']);
+      }
       if (mode === 'project' && ts.isPropertyAccessExpression(callee) && ['map', 'flatMap'].includes(callee.name.text)) {
+        const input = resolve(callee.expression);
+        if (!ts.isArrayLiteralExpression(input) && !(ts.isCallExpression(input) &&
+            input.expression.getText() === 'Object.entries' && !declaration(input.expression.expression))) {
+          fail(input, 'unproven runner project generator');
+        }
         return returns(node.arguments[0], value => next(value));
       }
       const fn = ts.isIdentifier(callee) && declaration(callee);
-      if (fn && ts.isFunctionDeclaration(fn)) return returns(fn, value => next(value));
+      if (fn && ts.isFunctionDeclaration(fn)) {
+        allowRead(callee, fn);
+        return returns(fn, value => next(value));
+      }
       // The hosted base contains shared use and webServer settings. Inspect its
       // exports as well so a new inherited timeout cannot escape this check.
       if (mode === 'spread' && callee.getText() === 'require' &&
@@ -107,10 +168,22 @@ function verifyConfig(file, source, vitest = false, inherited = false) {
     if (mode === 'spread' && ts.isIdentifier(node)) {
       const def = declaration(node);
       if (def && ts.isImportClause(def) && def.parent.moduleSpecifier.text === './playwright.config' &&
-          file === 'playwright.dev-report.config.ts') return; // separately verified root config
+          file === 'playwright.dev-report.config.ts') {
+        allowRead(node, def);
+        return; // separately verified root config
+      }
     }
     if (mode === 'spread' && file === 'playwright.dev-report.config.ts' &&
-        ts.isCallExpression(node) && node.expression.getText() === 'base.projects?.find') return;
+        ts.isCallExpression(node) && node.expression.getText() === 'base.projects?.find' &&
+        node.arguments[0]?.getText() === 'project => project.name === name') {
+      const base = node.expression.expression.expression;
+      const def = declaration(base);
+      if (!def || !ts.isImportClause(def) || def.parent.moduleSpecifier.text !== './playwright.config') {
+        fail(base, 'unproven runner project source');
+      }
+      allowRead(base, def);
+      return;
+    }
     if (!ts.isObjectLiteralExpression(node)) fail(node, 'unproven runner options');
     const keys = new Set();
     for (const prop of node.properties) {
@@ -118,6 +191,7 @@ function verifyConfig(file, source, vitest = false, inherited = false) {
         if (vitest) fail(prop, 'use explicit Vitest options');
         const inheritedKeys = next(prop.expression, 'spread');
         if (inheritedKeys?.has('retries')) keys.add('retries');
+        if (jestKey && inheritedKeys?.has('testTimeout')) keys.add('testTimeout');
         continue;
       }
       const name = prop.name.text;
@@ -125,9 +199,13 @@ function verifyConfig(file, source, vitest = false, inherited = false) {
       keys.add(name);
       const value = ts.isPropertyAssignment(prop) ? prop.initializer : prop.name;
       checkAttempt(name, value, fail);
+      if (jestKey && name === 'JEST_SCRIPT_WORKERS') next(value, 'spread');
+      if (jestKey && name === 'testTimeout' && (mode !== 'root' || policyKey(value) !== jestKey)) {
+        fail(value, 'Jest timeout must use the shared runner limit');
+      }
       if (vitest && name === 'test') next(value, 'vitest');
       if (name === 'projects') {
-        if (vitest) fail(prop, 'unverified Vitest projects');
+        if (vitest || jestKey) fail(prop, 'unverified runner projects');
         next(value, 'project');
       }
       if (vitest && ['testTimeout', 'hookTimeout'].includes(name)) {
@@ -135,17 +213,23 @@ function verifyConfig(file, source, vitest = false, inherited = false) {
           fail(value, 'Vitest timeout must use the shared component limit');
         }
       }
-      if (!vitest && name === 'timeout') {
+      if (!vitest && !jestKey && name === 'timeout') {
         const ms = bound(value);
         if (!(ms > 0 && ms <= timeouts.browserMs)) fail(value, 'unproven or over-cap browser timeout');
       }
     }
     if (mode === 'vitest' && (!keys.has('retry') || !keys.has('testTimeout'))) fail(node, 'missing Vitest runner options');
     if (mode === 'root' && vitest && !keys.has('test')) fail(node, 'missing Vitest test options');
-    if (mode === 'root' && !vitest && !keys.has('retries')) fail(node, 'missing explicit runner retries');
+    if (mode === 'root' && jestKey && !keys.has('testTimeout')) fail(node, 'missing Jest timeout');
+    if (mode === 'root' && !vitest && !jestKey && !keys.has('retries')) fail(node, 'missing explicit runner retries');
     return keys;
   }
   inspect(roots[0], inherited ? 'spread' : 'root');
+  checkReferences(parsed);
+}
+
+function verifyJestPolicy(file, source, key) {
+  verifyConfig(file, source, false, false, key);
 }
 
 function verifyVitestPolicy(file, source) {
@@ -177,19 +261,22 @@ function verifyTimeoutOverrides(file, source, previousSource) {
 }
 
 test('Jest and Vitest use the v5 runner timeouts', () => {
-  assert.deepEqual(timeouts, { unitMs: 10_000, componentMs: 15_000, integrationMs: 60_000, browserMs: 120_000 });
+  assert.deepEqual({ ...timeouts }, { unitMs: 10_000, componentMs: 15_000, integrationMs: 60_000, browserMs: 120_000 });
   for (const [config, key] of [
     ['jest.config.unit.js', 'unitMs'],
     ['jest.config.ui.js', 'componentMs'],
+    ['jest.config.ui.fieldops.js', 'componentMs'],
     ['jest.config.js', 'integrationMs'],
   ]) {
     const source = readFileSync(`config/tooling/${config}`, 'utf8');
-    assert.deepEqual(settings(source, 'testTimeout'), [`testTimeouts.${key}`]);
+    verifyJestPolicy(`config/tooling/${config}`, source, key);
   }
   const bootstrap = readFileSync('config/tooling/jest.bootstrap.js', 'utf8');
   assert.doesNotMatch(bootstrap, /jest\s*\.\s*(?:setTimeout|retryTimes)\s*\(/);
   const vitest = readFileSync('apps/console-v2/vitest.config.ts', 'utf8');
   verifyVitestPolicy('apps/console-v2/vitest.config.ts', vitest);
+  const detox = 'tests/e2e/fieldops-e2e-detox/jest.detox.config.js';
+  verifyJestPolicy(detox, readFileSync(detox, 'utf8'), 'browserMs');
   assert.equal(require('../../tests/e2e/fieldops-e2e-detox/jest.detox.config.js').testTimeout, timeouts.browserMs);
 });
 
@@ -328,4 +415,119 @@ test('overrides stay with the same suite, title and occurrence', () => {
     'test.describe("A", () => test.describe.configure({timeout:150000}));'));
   assert.throws(() => verifyTimeoutOverrides('tests/e2e/x.spec.ts',
     'test("B", () => test.setTimeout(150000));', 'test("A", () => test.setTimeout(150000));'));
+});
+
+test('runner references retain their contract across aliases, conditions and declaration order', () => {
+  const check = source => verifyTimeoutOverrides('apps/console-v2/src/x.test.ts', source, '');
+  const browser = source => verifyTimeoutOverrides('tests/e2e/x.spec.ts', source, '');
+  const alias = 'const run = flag ? it : it.skip; const invoke = run; ';
+  assert.doesNotThrow(() => check(alias + 'invoke("x", {retry:0,timeout:15000}, () => {});'));
+  for (const source of [
+    alias + 'invoke("x", {retry:1,repeats:2}, () => {});',
+    alias + 'invoke("x", () => {}, 20000);',
+    'let run; run=it; run("x", {retry:1}, () => {});',
+    'let run; run=require("vitest").it; run("x", {repeats:2}, () => {});',
+    'let run; run=test.extend({}); run("x", {repeats:2}, () => {});',
+    'const run=flag ? it.each([1]) : it.each([2]); run("x", {retry:1}, () => {});',
+    'let run=it; run("x", () => {}, 20000);',
+    'const run = flag ? it : other; run("x", {retry:1}, () => {});',
+    'const box = {run: it}; box.run("x", {retry:1}, () => {});',
+    'const run=it.bind(null); run("x", {retry:1}, () => {});',
+    'const run=it; wrap(run)("x", {retry:1}, () => {});',
+    'const run=it; run.call(null, "x", {retry:1}, () => {});',
+    'const a0=it;' + Array.from({length:20}, (_, i) => `const a${i + 1}=a${i};`).join('') +
+      'a20("x", {retry:1}, () => {});',
+    'const run=it; const opts={retry:1}; function body() {} run("x",opts,body);',
+  ]) assert.throws(() => check(source), undefined, source);
+  assert.doesNotThrow(() => browser('function body({},ctx){ctx.setTimeout(120000)} test("ok",body);'));
+  for (const source of [
+    'let configure; configure=test.describe.configure; configure({retries:1, timeout:150000});',
+    'const body=async ({},ctx)=>ctx["set"+"Timeout"](200000); test("x",body);',
+    'test("x",body); function body({},ctx){const ref=ctx; ref[key](200000)}',
+    'function body({},ctx){ctx[key](200000)} const callback=body; test("x",callback);',
+    'let body=async ({},ctx)=>ctx[key](200000); test("x",body);',
+    'test("x",async ({},{["set"+"Timeout"]:set})=>set(200000));',
+    'test("x",async ({},ctx)=>ctx.setTimeout.bind(ctx)(200000));',
+    'const configure=flag ? test.describe.configure : other; configure({retries:1});',
+  ]) assert.throws(() => browser(source), undefined, source);
+});
+
+test('exported config, factories and shared bounds cannot be patched indirectly', () => {
+  const vitest = body => verifyVitestPolicy('apps/console-v2/vitest.config.ts',
+    "import testTimeouts from '../../config/ci/test-runner-timeouts.json'; " + body);
+  const options = 'const opt={retry:0,testTimeout:testTimeouts.componentMs}; ';
+  const config = 'export default {test:opt};';
+  assert.doesNotThrow(() => vitest(options + 'const alias=opt; export default {test:alias};'));
+  for (const patch of [
+    'const patch=Object.assign; patch(opt,{retry:2});', 'mutate(opt);',
+    'const alias=opt; const change=Reflect.set; change(alias,"retry",2);',
+    'const box={opt}; mutate(box);', 'const patch=Object.assign; patch(testTimeouts,{componentMs:200000});',
+    'const t=testTimeouts; t.componentMs=200000;',
+  ]) assert.throws(() => vitest(options + patch + config), undefined, patch);
+  const browser = source => verifyConfig('example.config.ts', source);
+  assert.doesNotThrow(() => browser('function make(){return {retries:0}} export default make();'));
+  for (const source of [
+    'const p={retries:0}; const merge=Object.assign; merge(p,{repeatEach:2}); export default {retries:0,projects:[p]};',
+    'function make(){return {retries:0}} make=()=>({retries:1}); export default make();',
+    'const p=[{retries:0}]; const alias=p; mutate(alias); export default {retries:0,projects:p};',
+    'const items={map:()=>[{retries:2}]}; export default {retries:0,projects:items.map(()=>({retries:0}))};',
+    'const defineConfig=x=>({...x,retries:2}); export default defineConfig({retries:0});',
+    'module.exports={retries:0}; const c=module.exports; mutate(c);',
+  ]) assert.throws(() => browser(source), undefined, source);
+  const check = patch => verifyTimeoutOverrides('tests/e2e/x.spec.ts',
+    'import testTimeouts from "../../config/ci/test-runner-timeouts.json"; ' + patch +
+    'test.setTimeout(testTimeouts.browserMs);', '');
+  assert.doesNotThrow(() => check(''));
+  for (const patch of ['testTimeouts.browserMs=200000;', 'const a=testTimeouts; mutate(a);',
+    'const box={testTimeouts}; mutate(box);', 'delete (testTimeouts.browserMs);',
+    'const merge=Object.assign; merge(testTimeouts,{browserMs:200000});',
+    'require("../../config/ci/test-runner-timeouts.json").browserMs=200000;']) assert.throws(() => check(patch));
+  const jestConfig = extra => verifyJestPolicy('config/tooling/jest.config.js',
+    'const testTimeouts=require("../ci/test-runner-timeouts.json"); module.exports={testTimeout:testTimeouts.integrationMs,' +
+    extra + '};', 'integrationMs');
+  assert.doesNotThrow(() => jestConfig(''));
+  for (const extra of ['["test"+"Timeout"]:180000', 'testTimeout:180000', '...overrides',
+    'get testTimeout(){return 180000}', 'projects:[{testTimeout:180000}]']) assert.throws(() => jestConfig(extra));
+});
+
+test('named callback deadlines belong to each registration and parameter table', () => {
+  const check = (now, old) => verifyTimeoutOverrides('tests/e2e/x.spec.ts', now, old);
+  const body = 'const body=async ({},ctx)=>ctx.setTimeout(200000); ';
+  const a = 'test("A",body);';
+  const b = 'test("A",async()=>{});';
+  assert.doesNotThrow(() => check(body + a, body + a));
+  assert.doesNotThrow(() => check(body.replace('200000', '180000') + a, body + a));
+  assert.throws(() => check(body + 'test("B",body);', body + a));
+  assert.throws(() => check(body + a + a, body + a));
+  assert.throws(() => check(body + a + 'test("B",({},ctx)=>body({},ctx));', body + a));
+  assert.throws(() => check(body + b + a, body + a + b));
+  assert.throws(() => check(body + 'test.describe("B",()=>{' + a + '});', body + 'test.describe("A",()=>{' + a + '});'));
+  const later = 'function run({},ctx){ctx.setTimeout(200000)}';
+  assert.throws(() => check('test("B",run);' + later, 'test("A",run);' + later));
+  const component = (now, old) => verifyTimeoutOverrides('apps/console-v2/src/x.test.ts', now, old);
+  const dynamic = 'let title="A"; it(title,()=>{},20000);';
+  assert.doesNotThrow(() => component(dynamic, dynamic));
+  assert.throws(() => component(dynamic.replace('"A"', '"B"'), dynamic));
+  const rows = 'it.each([1])("case %i",()=>{},20000);';
+  assert.doesNotThrow(() => component(rows, rows));
+  assert.doesNotThrow(() => component(rows.replace('20000', '18000'), rows));
+  for (const replacement of ['[2]', '[1,2]', '[1,1]']) assert.throws(() => component(rows.replace('[1]', replacement), rows));
+  const loop = 'for (const row of [1]) {it("same",()=>{},20000);}';
+  assert.throws(() => component(loop.replace('[1]', '[1,2]'), loop));
+  const table = 'const data=[1]; const run=it.each(data); run("case %i",()=>{},20000);';
+  assert.throws(() => component(table.replace('[1]', '[2]'), table));
+  assert.throws(() => component(table.replace('const run', 'data.push(2); const run'), table));
+});
+
+test('Detox uses positional Jest signatures and the browser ceiling', () => {
+  const check = source => verifyTimeoutOverrides('tests/e2e/fieldops-e2e-detox/fixture.e2e.js', source, '');
+  assert.doesNotThrow(() => check('const run=flag ? test : test.skip; run("ok",async()=>{},120000);'));
+  assert.throws(() => check('const run=flag ? it : it.skip; run("x",async()=>{},120001);'), /browser timeout/);
+  for (const name of ['it', 'test', 'beforeAll', 'beforeEach', 'afterEach', 'afterAll']) {
+    const args = ['it', 'test'].includes(name) ? '"case", ' : '';
+    const call = ms => 'const run=' + name + '; run(' + args + 'async()=>{},' + ms + ');';
+    assert.throws(() => check(call(180000)), /browser timeout/);
+    assert.doesNotThrow(() => check(call(120000)));
+    assert.doesNotThrow(() => check(call(10000)));
+  }
 });

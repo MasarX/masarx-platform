@@ -3,9 +3,11 @@
 const ts = require('typescript');
 const { posix: paths } = require('node:path');
 const caps = require('../../config/ci/test-runner-timeouts.json');
+const detox = file => file.startsWith('tests/e2e/fieldops-e2e-detox/');
 
 function testKind(file, source) {
   if (!/\.(?:test|spec|e2e)\.[cm]?[jt]sx?$/.test(file)) return null;
+  if (detox(file)) return 'browser';
   if (file.startsWith('tests/integration/')) return 'integration';
   if (/^tests\/(?:unit|quality)\//.test(file)) return 'unit';
   if (/^(?:tests\/ui|apps\/console-v2\/(?:src|scripts))\//.test(file) ||
@@ -32,16 +34,71 @@ function analysis(file, source) {
       ? checker.getShorthandAssignmentValueSymbol(id.parent) : checker.getSymbolAtLocation(id);
     return symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
   }
-  function resolve(node, depth = 0) {
+  function resolve(node, depth = 0, onReference) {
     if (!node || depth > 16) return node;
     node = ts.skipOuterExpressions(node);
     if (ts.isIdentifier(node)) {
       const def = declaration(node);
       if (def && ts.isVariableDeclaration(def) && (def.parent.flags & ts.NodeFlags.Const) && def.initializer) {
-        return resolve(def.initializer, depth + 1);
+        onReference?.(node, def);
+        return resolve(def.initializer, depth + 1, onReference);
       }
     }
     return node;
+  }
+  function policyPath(node) {
+    return node && ts.isStringLiteral(node) &&
+      paths.join(paths.dirname(file), node.text) === 'config/ci/test-runner-timeouts.json';
+  }
+  // Only scalar reads from the imported object are safe. Even a const alias
+  // could be passed to an arbitrary mutator or written through another require.
+  const policies = new Set();
+  const scalars = new Map();
+  function policyBindings(node) {
+    if (ts.isImportDeclaration(node) && policyPath(node.moduleSpecifier)) {
+      if (!node.importClause?.name || node.importClause.namedBindings) fail(node, 'use a default timeout policy import');
+      policies.add(node.importClause);
+    }
+    if (ts.isCallExpression(node) && policyPath(node.arguments[0])) {
+      let value = node;
+      while (ts.isOuterExpression(value.parent)) value = value.parent;
+      const def = value.parent;
+      if (node.expression.getText() !== 'require' || declaration(node.expression) ||
+          !ts.isVariableDeclaration(def) || !(def.parent.flags & ts.NodeFlags.Const)) {
+        fail(node, 'use an immutable timeout policy binding');
+      }
+      if (ts.isIdentifier(def.name)) policies.add(def);
+      else if (ts.isObjectBindingPattern(def.name)) {
+        for (const binding of def.name.elements) {
+          if (binding.dotDotDotToken || binding.initializer || !ts.isIdentifier(binding.name) ||
+              (binding.propertyName && !ts.isIdentifier(binding.propertyName))) fail(binding, 'unproven timeout binding');
+          scalars.set(binding, (binding.propertyName || binding.name).text);
+        }
+      } else fail(def, 'unproven timeout binding');
+    }
+    ts.forEachChild(node, policyBindings);
+  }
+  function checkPolicyUse(node) {
+    if (ts.isIdentifier(node) && policies.has(declaration(node)) && declaration(node).name !== node) {
+      const read = node.parent;
+      if (ts.isSpreadAssignment(read)) return;
+      let target = read;
+      while (ts.isOuterExpression(target.parent)) target = target.parent;
+      if (!ts.isPropertyAccessExpression(read) || read.expression !== node ||
+          !Object.hasOwn(caps, read.name.text) || ts.isAssignmentTarget(read) ||
+          ts.isDeleteExpression(target.parent)) fail(node, 'timeout policy must be read-only');
+    }
+    ts.forEachChild(node, checkPolicyUse);
+  }
+  if (source.includes('test-runner-timeouts')) {
+    policyBindings(parsed);
+    if (policies.size) checkPolicyUse(parsed);
+  }
+  function policyKey(value) {
+    const node = resolve(value);
+    if (ts.isIdentifier(node)) return scalars.get(declaration(node));
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) &&
+        policies.has(declaration(node.expression))) return node.name.text;
   }
   // Infinity represents a proven positive value without a known ceiling. It
   // becomes safe only inside a clamp with a finite, positive upper bound.
@@ -63,16 +120,8 @@ function analysis(file, source) {
       const a = next(node.whenTrue), b = next(node.whenFalse);
       return a > 0 && b > 0 ? Math.max(a, b) : NaN;
     }
-    if (ts.isPropertyAccessExpression(node) && node.expression.getText() === 'testTimeouts') {
-      const def = declaration(node.expression);
-      const module = def && ts.isImportClause(def) ? def.parent.moduleSpecifier : undefined;
-      const loader = resolve(node.expression);
-      const modulePath = module || (ts.isCallExpression(loader) && loader.expression.getText() === 'require' && loader.arguments[0]);
-      if (modulePath && ts.isStringLiteral(modulePath) &&
-          paths.join(paths.dirname(file), modulePath.text) === 'config/ci/test-runner-timeouts.json') {
-        return caps[node.name.text];
-      }
-    }
+    const key = policyKey(node);
+    if (key) return caps[key];
     if (ts.isBinaryExpression(node)) {
       if (node.operatorToken.kind === ts.SyntaxKind.BarBarToken && node.left.getText() === 'testInfo.timeout' &&
           next(node.right) > 0) return Infinity;
@@ -106,7 +155,7 @@ function analysis(file, source) {
     }
     return NaN;
   }
-  return { parsed, fail, declaration, resolve, bound };
+  return { parsed, fail, declaration, resolve, bound, policyKey };
 }
 
 const attempts = new Map([['retry', 0], ['retries', 0], ['repeats', 0], ['repeatEach', 1]]);
@@ -120,15 +169,28 @@ function inventory(file, source, identify = row => row) {
   const kind = testKind(file, source);
   if (!kind) return [];
   const { parsed, fail, declaration, resolve, bound } = analysis(file, source);
+  const playwright = kind === 'browser' && !detox(file);
   const capMs = caps[`${kind}Ms`];
   const entries = [];
   const occurrences = new Map();
   const scopes = [];
   const info = new Set();
+  const callbacks = new Set();
+  const active = new Set();
+  const callbackReads = new Set();
+  const withOverrides = new Set();
+  let dynamicScope = 0;
+  const modifiers = new Set(['each', 'for', 'skipIf', 'runIf']);
   const runners = new Set(['test', 'it', 'describe', 'suite', 'beforeAll', 'beforeEach', 'afterEach', 'afterAll', 'jest', 'vi', 'testInfo']);
 
+  function factoryResult(fn) {
+    if (fn && ts.isFunctionDeclaration(fn) && fn.body?.statements.length === 1 &&
+        ts.isReturnStatement(fn.body.statements[0])) return fn.body.statements[0].expression;
+  }
+
   function runner(node, depth = 0) {
-    if (!node || depth > 12) return [];
+    if (!node) return [];
+    if (depth > 64) fail(node, 'unresolved runner alias chain');
     const next = expr => runner(expr, depth + 1);
     node = ts.skipOuterExpressions(node);
     if (ts.isIdentifier(node)) {
@@ -140,22 +202,34 @@ function inventory(file, source, identify = row => row) {
       }
       if (def && ts.isNamespaceImport(def) && /^(vitest|@playwright\/test|@jest\/globals)$/.test(def.parent.parent.moduleSpecifier.text)) return ['module'];
       if (def && ts.isBindingElement(def)) {
-        if (def.propertyName && ts.isComputedPropertyName(def.propertyName) && next(def.parent.parent.initializer).length) {
+        if (def.propertyName && ts.isComputedPropertyName(def.propertyName) &&
+            (info.has(def.parent.parent) || next(def.parent.parent.initializer).length)) {
           fail(def, 'computed runner binding');
         }
         const key = (def.propertyName || def.name).text;
-        if (kind === 'browser' && key === 'setTimeout') return ['testInfo', key];
+        if (playwright && key === 'setTimeout') return ['testInfo', key];
         const base = next(def.parent.parent.initializer);
         if (base.length && base[0] !== 'module') return [...base, key];
-        if (runners.has(key)) return [key];
+        if (runners.has(key) && (base[0] === 'module' || def.parent.parent.initializer?.expression?.getText() === 'require')) return [key];
       }
-      if (runners.has(node.text)) return [node.text];
-      if (def && ts.isVariableDeclaration(def) && def.initializer) return next(def.initializer);
+      if (def && ts.isVariableDeclaration(def)) return next(def.initializer);
+      if (!def && runners.has(node.text)) return [node.text];
+    }
+    if (ts.isConditionalExpression(node)) {
+      const canonical = value => next(value).filter(part => !['skip', 'only'].includes(part));
+      const a = canonical(node.whenTrue), b = canonical(node.whenFalse);
+      if (a.join('.') !== b.join('.')) fail(node, 'ambiguous conditional runner');
+      return a;
     }
     if (ts.isTaggedTemplateExpression(node)) return next(node.tag);
     if (ts.isCallExpression(node)) {
       if (node.expression.getText() === 'require' && /^(vitest|@playwright\/test|@jest\/globals)$/.test(node.arguments[0]?.text)) return ['module'];
+      if (ts.isIdentifier(node.expression)) {
+        const result = factoryResult(declaration(node.expression));
+        if (result && ts.isConditionalExpression(result)) return next(result);
+      }
       const base = next(node.expression);
+      if (base.at(-1) === 'info') return ['testInfo'];
       if (['jest', 'vi'].includes(base[0]) && !['mock', 'unmock'].includes(base.at(-1))) return [];
       // Calling extend creates another test entry point.
       return base.at(-1) === 'extend' ? base.slice(0, -1) : base;
@@ -166,14 +240,114 @@ function inventory(file, source, identify = row => row) {
       if (!base.length) {
         // Named callbacks may be declared before registration or passed through
         // another helper, so their TestInfo parameter can have any name.
-        if (kind === 'browser' && key.text === 'setTimeout' &&
+        if (playwright && key.text === 'setTimeout' &&
             !['window', 'globalThis', 'global'].includes(node.expression.getText())) return ['testInfo', key.text];
         return [];
       }
       if (ts.isElementAccessExpression(node) && !ts.isStringLiteralLike(key)) fail(node, 'computed runner method');
+      if (['bind', 'apply', 'call'].includes(key.text)) fail(node, 'indirect runner invocation');
+      if (base[0] === 'testInfo' && key.text !== 'setTimeout') return [];
       return base[0] === 'module' ? [key.text] : [...base, key.text];
     }
     return [];
+  }
+
+  function callback(arg) {
+    const value = resolve(arg);
+    if (!value) return;
+    if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return value;
+    if (ts.isIdentifier(value)) {
+      const def = declaration(value);
+      if (def && ts.isFunctionDeclaration(def)) return def;
+    }
+  }
+
+  function registration(node, path) {
+    const member = path.at(-1);
+    return runners.has(path[0]) && !['jest', 'vi', 'testInfo'].includes(path[0]) &&
+      !['extend', 'use', 'info', 'step', 'onTestFinished', 'onTestFailed', 'configure', 'setConfig',
+        'scoped', 'setTimeout', 'slow', 'retryTimes'].includes(member) &&
+      !(modifiers.has(member) && !producedRunner(resolve(node.expression)));
+  }
+
+  function producedRunner(node) {
+    if (ts.isConditionalExpression(node)) return producedRunner(node.whenTrue) && producedRunner(node.whenFalse);
+    return ts.isCallExpression(node) || ts.isTaggedTemplateExpression(node);
+  }
+
+  // Index callback arguments before visiting any bodies. Named declarations
+  // can precede or follow their registrations and can be registered repeatedly.
+  function index(node) {
+    if (ts.isCallExpression(node)) {
+      const path = runner(node.expression);
+      if (!registration(node, path)) return ts.forEachChild(node, index);
+      if (playwright && ['test', 'describe', 'only', 'parallel', 'serial', 'beforeAll', 'beforeEach', 'afterAll', 'afterEach']
+        .includes(path.at(-1)) && !callback(node.arguments.at(-1))) fail(node, 'unproven runner callback');
+      for (const arg of node.arguments) {
+        const fn = callback(arg);
+        if (!fn) continue;
+        callbacks.add(fn);
+        callbackReads.add(ts.skipOuterExpressions(arg));
+        if (playwright && fn.parameters[1]) info.add(fn.parameters[1]);
+      }
+    }
+    ts.forEachChild(node, index);
+  }
+
+  // A runner can be invoked, qualified or given another immutable name.
+  // Reject other uses at the reference itself, even when a later call has
+  // no statically identifiable callee (assignment, object storage, wrapper).
+  function checkReference(node) {
+    if (ts.isIdentifier(node)) {
+      if (!(ts.isExpressionNode(node) || ts.isShorthandPropertyAssignment(node.parent)) ||
+          ts.isQualifiedName(node.parent) || ts.isTypeQueryNode(node.parent) ||
+          (ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) return;
+      if (ts.isAssignmentTarget(node) && callbacks.has(declaration(node))) fail(node, 'mutable runner callback');
+    } else if (ts.isCallExpression(node)) {
+      const callee = runner(node.expression);
+      if (callee.length && callee.at(-1) !== 'extend' && callee.at(-1) !== 'info' &&
+          !(modifiers.has(callee.at(-1)) && !registration(node, callee))) return;
+    } else return;
+    const path = runner(node);
+    if (!runners.has(path[0]) && path[0] !== 'module') return;
+    let value = node;
+    for (;;) {
+      const parent = value.parent;
+      if (ts.isOuterExpression(parent) || (ts.isConditionalExpression(parent) && parent.condition !== value)) {
+        value = parent;
+      } else if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === value) {
+        const parts = runner(parent);
+        if (!parts.length || (parts.at(-1) === 'info' && !playwright)) return;
+        if (['jest', 'vi', 'testInfo'].includes(parts[0]) &&
+            !['setTimeout', 'retryTimes', 'setConfig', 'scoped'].includes(parts.at(-1))) return;
+        value = parent;
+      } else break;
+    }
+    const parent = value.parent;
+    if ((ts.isCallExpression(parent) && parent.expression === value) ||
+        (ts.isTaggedTemplateExpression(parent) && parent.tag === value)) return;
+    if (ts.isVariableDeclaration(parent) && parent.initializer === value && (parent.parent.flags & ts.NodeFlags.Const)) {
+      runner(value);
+      return;
+    }
+    if (ts.isReturnStatement(parent) && ts.isConditionalExpression(value) &&
+        factoryResult(parent.parent.parent) === value && runner(value).length) return;
+    if (path[0] === 'testInfo' && value === node && ts.isCallExpression(parent)) return;
+    fail(node, `runner reference ${node.text} requires a direct call or immutable alias`);
+  }
+
+  function identity(node, path, hook) {
+    const title = hook ? undefined : resolve(node.arguments[0]);
+    if (!hook && (!title || !ts.isStringLiteralLike(title))) return;
+    if (!path.some(part => modifiers.has(part))) return [path, title?.text];
+    // Preserve the ordered rows including duplicates. Referenced tables may
+    // be mutable, so only inline literal data has a stable local identity.
+    const factory = resolve(node.expression);
+    if (ts.isCallExpression(factory) && factory.arguments.length === 1) {
+      const table = factory.arguments[0];
+      if (ts.isArrayLiteralExpression(table) && table.elements.every(item =>
+        ts.isNumericLiteral(item) || ts.isStringLiteralLike(item))) return [path, title?.text, table.getText()];
+    }
   }
 
   function occurrence(key) {
@@ -186,6 +360,7 @@ function inventory(file, source, identify = row => row) {
     const position = occurrence(label);
     const ms = bound(deadline);
     if (Number.isFinite(ms) && ms > 0 && ms <= capMs) return;
+    for (const fn of active) withOverrides.add(fn);
     const line = parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1;
     entries.push(identify({
       test: `${file}:${line} :: ${label}`,
@@ -194,7 +369,7 @@ function inventory(file, source, identify = row => row) {
         ? { configured_s: ms / 1000 }
         : { expression: deadline?.getText(parsed).replace(/\s+/g, ' ') || label }),
       cap_s: capMs / 1000,
-    }, JSON.stringify([scopes, position])));
+    }, JSON.stringify([scopes, position, dynamicScope ? source : null])));
   }
 
   function options(node, arg, label) {
@@ -214,11 +389,14 @@ function inventory(file, source, identify = row => row) {
   }
 
   function visit(node) {
-    if (ts.isFunctionDeclaration(node) || (ts.isVariableDeclaration(node) && node.initializer &&
-        ts.isFunctionLike(node.initializer))) {
-      scopes.push(occurrence(['function', node.name?.getText()]));
+    if (callbacks.has(node)) return;
+    checkReference(node);
+    // Registration counts inside arbitrary helpers or loops can depend on
+    // distant inputs. Fail closed on edits to files with such exceptions.
+    if (ts.isFunctionLike(node) || ts.isIterationStatement(node, false)) {
+      dynamicScope++;
       ts.forEachChild(node, visit);
-      scopes.pop();
+      dynamicScope--;
       return;
     }
     if (!ts.isCallExpression(node)) return ts.forEachChild(node, visit);
@@ -233,40 +411,54 @@ function inventory(file, source, identify = row => row) {
     else if (member === 'slow') record(node, null, 'test.slow() triples the active test timeout');
     else if (['configure', 'setConfig', 'scoped'].includes(member) && args.length) {
       options(node, args[0], label + ' timeout');
-    } else if (!['jest', 'vi', 'testInfo'].includes(root) &&
-        !['extend', 'use', 'info', 'step', 'onTestFinished', 'onTestFailed'].includes(member) &&
-        !(ts.isPropertyAccessExpression(node.expression) && ['each', 'for', 'skipIf', 'runIf'].includes(member))) {
+    } else if (registration(node, path)) {
       const hook = /^(before|after)(Each|All)$/.test(member);
-      const title = hook ? '' : resolve(args[0])?.getText(parsed);
-      scopes.push(occurrence([path, title]));
+      const id = identity(node, path, hook);
+      if (!id) dynamicScope++;
+      scopes.push(occurrence(id));
       const start = hook ? 0 : 1;
-      if (kind === 'browser') {
-        if (!hook && args.length === 3 && ['test', 'describe', 'only'].includes(member)) {
-          options(node, args[1], label + ' timeout');
-        }
-        for (const arg of args) {
-          const fn = resolve(arg);
-          if (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) {
-            if (fn.parameters[1]) info.add(fn.parameters[1]);
-          }
-        }
+      if (playwright) {
+        if (!hook && args.length === 3) options(node, args[1], label + ' timeout');
       } else {
         for (const arg of args.slice(start)) {
+          if (callback(arg)) continue;
           const value = resolve(arg);
-          if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) continue;
           if (ts.isObjectLiteralExpression(value) || (!hook && arg === args[start] && args.length === 3 &&
-              ts.isFunctionLike(resolve(args[start + 1])))) {
+              callback(args[start + 1]))) {
             options(node, arg, root + ' timeout');
           } else if (arg !== args[start]) record(node, arg, root + ' timeout');
         }
       }
+      for (const arg of args) {
+        const fn = callback(arg);
+        if (!fn) continue;
+        if (active.has(fn)) fail(node, 'recursive runner callback');
+        active.add(fn);
+        ts.forEachChild(fn, visit);
+        active.delete(fn);
+      }
       ts.forEachChild(node, visit);
       scopes.pop();
+      if (!id) dynamicScope--;
       return;
     }
     ts.forEachChild(node, visit);
   }
+  // An extra use of a named body outside registration (for example inside
+  // another callback) could run its deadline again without adding a row.
+  function checkCallbackUse(node) {
+    if (ts.isIdentifier(node) && (ts.isExpressionNode(node) || ts.isShorthandPropertyAssignment(node.parent)) &&
+        !callbackReads.has(node) && withOverrides.has(callback(node))) {
+      const parent = node.parent;
+      if (!ts.isVariableDeclaration(parent) || parent.initializer !== node || !(parent.parent.flags & ts.NodeFlags.Const)) {
+        fail(node, 'register timeout callbacks directly');
+      }
+    }
+    ts.forEachChild(node, checkCallbackUse);
+  }
+  index(parsed);
   visit(parsed);
+  if (withOverrides.size) checkCallbackUse(parsed);
   return entries;
 }
 
