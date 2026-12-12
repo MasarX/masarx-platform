@@ -315,6 +315,19 @@
     "apps/fieldops/package.json",
     "apps/portal/package.json"
   ],
+  "testRules": {
+    "testPaths": [
+      "(?:^|/)(?:test|tests|__tests__|fixtures|__fixtures__|__mocks__|__snapshots__)/",
+      "\\.(?:test|spec)\\.[^/.]+$",
+      "\\.snap$"
+    ],
+    "guardLists": [
+      "config/ci/hosted-integration-exceptions.json",
+      "config/ci/pgtap-accepted-failures.json",
+      "config/ci/test-suite-quarantine.json",
+      "config/ci/ui-flake-quarantine.json"
+    ]
+  },
   "verdictAccountIds": [
     357558349
   ],
