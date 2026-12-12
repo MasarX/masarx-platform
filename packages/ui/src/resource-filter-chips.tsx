@@ -4,11 +4,11 @@ import { Button } from "./button";
 import {
   flattenSearchParams,
   formatFilterOp,
-  labelFromKey,
   resolveFilterKeys,
   type SearchParams,
 } from "./resource-query";
-import { createUiTranslator, resolveRowDisplayText } from "./i18n";
+import { createUiTranslator } from "./i18n";
+import { resolveFieldLabel } from "./table/columns";
 import { buildHref } from "./url";
 
 const t = createUiTranslator("ui.resourceFilter");
@@ -51,8 +51,7 @@ function buildFilterHref(
 }
 
 function resolveFilterLabel(filter: UiReadFilter | null | undefined, key: string, locale?: string) {
-  const english = filter?.label?.trim() || labelFromKey(filter?.key ?? key);
-  return resolveRowDisplayText(english, filter?.label_ar, locale);
+  return resolveFieldLabel(filter ?? undefined, filter?.key ?? key, locale);
 }
 
 function resolveFilterOp(definition: UiReadFilter | null | undefined, op?: string | null) {

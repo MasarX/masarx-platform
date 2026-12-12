@@ -368,13 +368,13 @@ test("command palette reports read registry failure and disables resource comman
     "console-command-palette-read-registry-error"
   );
   expect(status).toHaveAttribute("aria-live", "polite");
-  expect(status).toHaveTextContent("Read registry unavailable");
-  expect(status.textContent?.trim()).toBe("Read registry unavailable.");
+  expect(status).toHaveTextContent("Page list unavailable");
+  expect(status.textContent?.trim()).toBe("Page list unavailable.");
   expect(status).not.toHaveTextContent("offline");
 
   const item = await screen.findByRole("button", { name: /Create shipment/ });
   expect(item).toBeDisabled();
-  expect(item).toHaveTextContent("Read registry unavailable.");
+  expect(item).toHaveTextContent("Page list unavailable.");
 });
 
 test("command palette reports registry readback failure without hiding navigation", async () => {
@@ -400,8 +400,8 @@ test("command palette reports registry readback failure without hiding navigatio
     "console-command-palette-registry-error"
   );
   expect(status).toHaveAttribute("aria-live", "polite");
-  expect(status).toHaveTextContent("Command registry unavailable");
-  expect(status.textContent?.trim()).toBe("Command registry unavailable");
+  expect(status).toHaveTextContent("Commands unavailable");
+  expect(status.textContent?.trim()).toBe("Commands unavailable");
   expect(status).not.toHaveTextContent("offline");
   expect(screen.getByRole("button", { name: /Shipments/ })).toBeInTheDocument();
   expect(screen.queryByText("No matches")).not.toBeInTheDocument();
@@ -506,13 +506,13 @@ test("command palette searches and announces command backend references", async 
   const input = await screen.findByLabelText("Search command palette");
   expect(input).toHaveAttribute(
     "placeholder",
-    "Search pages, workflows, commands, and backend references"
+    "Search pages, workflows, commands, and technical references"
   );
   await user.type(input, "ui_execute_shipment_resort_v1");
 
   const item = await screen.findByRole("button", { name: /Resort shipment/ });
   expect(item).toHaveTextContent(
-    "Backend reference: workflow:shipment_resort_workflow_v2 | binding:shipment_resort_binding/resort | rpc:ui_execute_shipment_resort_v1"
+    "Technical reference: workflow:shipment_resort_workflow_v2 | binding:shipment_resort_binding/resort | rpc:ui_execute_shipment_resort_v1"
   );
 
   const readback = await screen.findByTestId(
@@ -520,7 +520,7 @@ test("command palette searches and announces command backend references", async 
   );
   expect(readback).toHaveTextContent("Resort shipment");
   expect(readback).toHaveTextContent(
-    "Backend reference: workflow:shipment_resort_workflow_v2 | binding:shipment_resort_binding/resort | rpc:ui_execute_shipment_resort_v1"
+    "Technical reference: workflow:shipment_resort_workflow_v2 | binding:shipment_resort_binding/resort | rpc:ui_execute_shipment_resort_v1"
   );
 });
 
@@ -547,7 +547,7 @@ test("command palette announces registry readback loading state", async () => {
     "console-command-palette-loading"
   );
   expect(status).toHaveAttribute("aria-live", "polite");
-  expect(status).toHaveTextContent("Loading command registry...");
+  expect(status).toHaveTextContent("Loading commands...");
 });
 
 test("command palette closes on escape", async () => {

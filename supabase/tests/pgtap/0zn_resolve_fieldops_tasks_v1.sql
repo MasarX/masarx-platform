@@ -6,7 +6,8 @@
 --   (c) the api.resolve_fieldops_tasks_v1 wrapper with security invoker
 --   (d) functional behaviour:
 --       - driver sees their own assigned route_stops
---       - loader sees pickup/load/transfer stops org-wide
+--       - a loader with no warehouse membership gets no route tasks
+--         (warehouse-scoped loader tasks: 0zz_loader_parcel_load_tasks_v1)
 --       - supervisor sees route_runs awaiting review
 --       - unknown role returns empty
 --       - rejects unauthenticated callers
@@ -417,12 +418,13 @@ BEGIN
     'driver pickup task metadata includes shipment client reference'
   );
 
-  -- (d4) Loader sees the org-wide pickup stop
+  -- (d4) A loader with no warehouse membership gets no task for the planned
+  -- pickup route: loader tasks are scoped to the caller's warehouses (#2161).
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_loader_id)::text, TRUE);
   SELECT COUNT(*) INTO v_loader_count
     FROM public.resolve_fieldops_tasks_v1('loader', '{}'::jsonb) t
-   WHERE t.task_id = 'stop:' || v_pickup_stop_id::text;
-  RETURN NEXT ok(v_loader_count = 1, 'loader sees pickup stop');
+   WHERE t.meta->>'route_run_id' = v_pickup_run_id::text;
+  RETURN NEXT ok(v_loader_count = 0, 'loader without a warehouse membership gets no organisation-wide pickup task');
 
   -- (d5) Supervisor sees pending_review run
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_supervisor_id)::text, TRUE);

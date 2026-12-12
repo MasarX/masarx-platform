@@ -15,8 +15,8 @@ import {
   getStrings,
   isolateFieldOpsValue,
   resolveDirectionForLocale,
+  resolveFieldOpsWorkRoleLabel,
   resolveLocaleCode,
-  type FieldOpsStrings,
 } from "./i18n";
 import { formatRelativeAge } from "./mobile-outbox-aging";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
@@ -117,15 +117,6 @@ export function resolveMobileV2DrawerIdentity(
   return { name: state.kind === "loading" ? state.label : state.message };
 }
 
-/** Resolve a canonical FieldOps role key to its active-catalog display label, falling back safely to the raw value. */
-export function resolveMobileV2RoleLabel(role: string, strings: FieldOpsStrings): string {
-  const key = role.trim().toLowerCase();
-  if (Object.hasOwn(strings.header.roles, key)) {
-    return strings.header.roles[key as keyof FieldOpsStrings["header"]["roles"]];
-  }
-  return role;
-}
-
 const SECTION_HEAD_STYLE = {
   fontSize: 10,
   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -141,7 +132,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
   const displayLocale = props.locale ?? locale;
   const strings = getStrings(locale);
   const t = strings.more;
-  const activeRoleLabel = resolveMobileV2RoleLabel(props.activeRole, strings);
+  const activeRoleLabel = resolveFieldOpsWorkRoleLabel(props.activeRole, locale);
   const readinessText = (status: string, errorCode?: MobileV2SessionMessageCode | null): string => {
     const shown = errorCode != null ? getMobileV2SessionMessage(t, errorCode) : status;
     return t.readiness.replace("{status}", () => shown);
@@ -599,7 +590,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
               <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
                 {props.availableRoles.map((r) => {
                   const on = props.activeRole === r;
-                  const roleLabel = resolveMobileV2RoleLabel(r, strings);
+                  const roleLabel = resolveFieldOpsWorkRoleLabel(r, locale);
                   return (
                     <Pressable
                       key={r}

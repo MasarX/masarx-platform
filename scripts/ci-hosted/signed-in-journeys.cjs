@@ -14,6 +14,15 @@ const caseIds = new Map([
   ])],
 ]);
 const specs = [...caseIds.keys()];
+// Specs that run only with a hosted signed-in fixture, keyed by the mode that runs them.
+// playwright.config.ts excludes each one from the default run.
+const hostedSpecs = {
+  SWEEP_CONSOLE_JOURNEYS: specs,
+  SWEEP_PORTAL_JOURNEYS: ['portal-tracking-flow.spec.ts'],
+  SHIPMENT_HOSTED_JOURNEY: ['console-signed-in-a11y.spec.ts'],
+};
+const specGlobs = names => names.map(spec => '**/' + spec);
+const defaultConfigIgnore = specGlobs(Object.values(hostedSpecs).flat());
 const viewports = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } };
 const projects = Object.entries(viewports).flatMap(([size, viewport]) =>
   ['light', 'dark'].map(colorScheme => ({
@@ -76,4 +85,4 @@ function describeCase({ spec, title, variant, outcome, error }) {
   };
 }
 
-module.exports = { specs, projects, testMatch: specs.map(spec => '**/' + spec), describeCase };
+module.exports = { specs, projects, testMatch: specGlobs(specs), hostedSpecs, specGlobs, defaultConfigIgnore, describeCase };

@@ -14,20 +14,20 @@ import {
   Text as NativeText,
   View,
   type LayoutChangeEvent,
-  type StyleProp,
-  type ViewStyle,
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
+import { formatFieldOpsTemplate, getStrings, resolveFieldOpsWorkRoleLabel, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
   FxButton,
   FxChip,
+  FxIconButton,
   FxRow,
 } from "./mobile-v2-primitives";
 import {
@@ -153,6 +153,8 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
   const subFg = accent ? theme.onChrome : theme.muted;
   const bg = accent ? theme.chrome : theme.surface;
   const borderColor = accent ? theme.chrome : theme.border;
+  // design _kit.jsx FxAppBar uses gap:10 between lead/title/right.
+  const columnGap = MOBILE_V2_SPACING.xl;
 
   return (
     <View
@@ -166,29 +168,32 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
         borderBottomColor: borderColor,
         flexDirection: "row",
         alignItems: "center",
-        // design _kit.jsx FxAppBar uses gap:10 between lead/title/right.
-        columnGap: MOBILE_V2_SPACING.xl,
+        columnGap,
       }}
       accessibilityRole="header"
     >
+      {/* #2177: each lead control is a 44x44 box in the 22px glyph slot. It
+          grows into the start padding and at most the column gap, so the
+          title keeps its place and is never overlapped; the bar row grows
+          to the box height with the title centred. */}
       {lead === "arrow-left" ? (
-        <Pressable
-          onPress={props.onBack}
-          accessibilityRole="button"
+        <FxIconButton
+          icon="arrow-left"
+          iconSize={22}
+          endRoom={columnGap}
+          color={fg}
           accessibilityLabel={shellStrings.back}
-          hitSlop={8}
-        >
-          <FxIcon name="arrow-left" size={22} color={fg} />
-        </Pressable>
+          onPress={props.onBack}
+        />
       ) : lead === "menu" ? (
-        <Pressable
-          onPress={props.onMenu}
-          accessibilityRole="button"
+        <FxIconButton
+          icon="menu"
+          iconSize={22}
+          endRoom={columnGap}
+          color={fg}
           accessibilityLabel={shellStrings.openMenu}
-          hitSlop={8}
-        >
-          <FxIcon name="menu" size={22} color={fg} />
-        </Pressable>
+          onPress={props.onMenu}
+        />
       ) : null}
 
       {props.titleIcon !== undefined ? (
@@ -247,35 +252,52 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
               ) : null}
             </View>
           );
+          const subLine = props.sub !== undefined ? (
+            <Text
+              style={{
+                color: subFg,
+                fontFamily: MOBILE_V2_FONT_SANS,
+                fontSize: MOBILE_V2_TYPE_SIZES.appBarSubtitle,
+                // design _kit.jsx FxAppBar sub sets no fontWeight (→ 400).
+                fontWeight: MOBILE_V2_TYPE_WEIGHTS.regular,
+                marginTop: 2,
+              }}
+              numberOfLines={1}
+            >
+              {props.sub}
+            </Text>
+          ) : null;
+          // #2177: the Saved Views button covers the title and subtitle and is
+          // at least MIN_TOUCH_TARGET_PX square, with no hitSlop, so its box
+          // stays inside the bar and clear of the lead control. Its name starts
+          // with the visible title, then the subtitle, so screen readers still
+          // announce both (Design ruling, 8 Dec).
+          const viewName =
+            props.sub !== undefined && props.sub !== ""
+              ? formatFieldOpsTemplate(shellStrings.changeViewWithSub, { title: props.title, sub: props.sub }, ctx.locale)
+              : formatFieldOpsTemplate(shellStrings.changeView, { title: props.title }, ctx.locale);
           return props.onTitlePress !== undefined ? (
             <Pressable
               onPress={props.onTitlePress}
               accessibilityRole="button"
-              accessibilityLabel={shellStrings.changeView.replace("{title}", () => props.title)}
-              hitSlop={6}
-              style={{ alignSelf: "flex-start" }}
+              accessibilityLabel={viewName}
+              style={{
+                alignSelf: "flex-start",
+                minWidth: MIN_TOUCH_TARGET_PX,
+                minHeight: MIN_TOUCH_TARGET_PX,
+                justifyContent: "center",
+              }}
             >
               {titleRow}
+              {subLine}
             </Pressable>
           ) : (
-            titleRow
+            <>
+              {titleRow}
+              {subLine}
+            </>
           );
         })()}
-        {props.sub !== undefined ? (
-          <Text
-            style={{
-              color: subFg,
-              fontFamily: MOBILE_V2_FONT_SANS,
-              fontSize: MOBILE_V2_TYPE_SIZES.appBarSubtitle,
-              // design _kit.jsx FxAppBar sub sets no fontWeight (→ 400).
-              fontWeight: MOBILE_V2_TYPE_WEIGHTS.regular,
-              marginTop: 2,
-            }}
-            numberOfLines={1}
-          >
-            {props.sub}
-          </Text>
-        ) : null}
       </View>
 
       {props.right !== undefined ? <View>{props.right}</View> : null}
@@ -511,7 +533,8 @@ export interface AppDrawerProps {
 export function AppDrawer(props: AppDrawerProps): React.ReactElement | null {
   const ctx = useMobileV2ThemeOrFallback();
   const theme = props.theme ?? ctx.theme;
-  const strings = getStrings(resolveLocaleCode(ctx.locale));
+  const localeCode = resolveLocaleCode(ctx.locale);
+  const strings = getStrings(localeCode);
   const { onClose, onSelectItem, onSelectRole, onSignOut } = props;
   const isWeb = Platform.OS === "web";
   const { panelRef, suppressRestoreFocus, allowRestoreFocus } = useWebModalFocus<React.ComponentRef<typeof View>>({
@@ -597,26 +620,29 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement | null {
                   {strings.shell.activeRole}
                 </Text>
                 <FxRow gap={MOBILE_V2_SPACING.md} wrap>
-                  {props.availableRoles.map((role) => (
-                    <FxChip
-                      key={role}
-                      theme={theme}
-                      tone={role === props.activeRole ? "accent" : "neutral"}
-                      style={{
-                        opacity: 1,
-                      } as StyleProp<ViewStyle>}
-                    >
+                  {props.availableRoles.map((role) => {
+                    // #1288: the chip and its accessible name show the catalog label; switching still sends the key.
+                    const roleLabel = resolveFieldOpsWorkRoleLabel(role, localeCode);
+                    const selected = role === props.activeRole;
+                    // The chip gets the label as text, so an Arabic label keeps its own direction.
+                    return (
                       <Pressable
+                        key={role}
                         onPress={() => {
                           suppressRestoreFocus();
                           onSelectRole(role);
                         }}
+                        accessibilityRole="button"
+                        accessibilityLabel={strings.more.switchRole.replace("{role}", () => roleLabel)}
+                        accessibilityState={{ selected }}
                         hitSlop={4}
                       >
-                        <Text>{role}</Text>
+                        <FxChip theme={theme} tone={selected ? "accent" : "neutral"}>
+                          {roleLabel}
+                        </FxChip>
                       </Pressable>
-                    </FxChip>
-                  ))}
+                    );
+                  })}
                 </FxRow>
               </View>
             ) : null}

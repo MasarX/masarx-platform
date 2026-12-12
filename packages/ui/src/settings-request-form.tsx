@@ -8,6 +8,7 @@ import { Input } from "./input";
 import { Select } from "./select";
 import { Textarea } from "./textarea";
 import { useUnsavedChangesGuard } from "./use-unsaved-changes";
+import { scrollRegionProps } from "./scroll-region";
 
 export type SettingsRequestState = {
   status: "idle" | "error" | "success";
@@ -268,7 +269,7 @@ export function SettingsRequestForm({
           ) : isLabelProvider && providerConfigured !== null ? (
             <p>{t(providerConfigured ? "provider.configured" : "provider.unconfigured")}</p>
           ) : previewReady ? (
-            <pre className="max-h-80 overflow-auto rounded-xl border border-ui-border bg-ui-surface/80 p-4 text-xs text-ui-ink">
+            <pre {...scrollRegionProps(t("preview.currentTitle"), "max-h-80 overflow-auto rounded-xl border border-ui-border bg-ui-surface/80 p-4 text-xs text-ui-ink")}>
               {defaultSettingsJson}
             </pre>
           ) : (

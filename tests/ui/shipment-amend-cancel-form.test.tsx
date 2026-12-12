@@ -85,7 +85,7 @@ describe("ShipmentAmendCancelForm", () => {
 
     expect(
       screen.getByText(
-        "Blocked by shipment_operation_policy: cancel is limited to the first 24 hours after creation.",
+        "Cancellation is only allowed in the first 24 hours after the shipment is created.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByTestId("shipment-amend-cancel-cancel-submit")).toBeDisabled();
@@ -119,7 +119,7 @@ describe("ShipmentAmendCancelForm", () => {
 
     expect(
       screen.getByText(
-        "Blocked by shipment_operation_policy: reschedule is limited to statuses pending, created.",
+        "Rescheduling is only allowed for shipments with these statuses: Pending, Created.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByTestId("shipment-amend-cancel-reschedule-submit")).toBeDisabled();
@@ -268,7 +268,8 @@ describe("ShipmentAmendCancelForm", () => {
       currentValues={{}} testIdPrefix="policy" />);
     expect(screen.getByTestId("policy-modify-service-type")).toBeDisabled();
     expect(screen.getByTestId("policy-modify-submit")).toBeDisabled();
-    expect(screen.getByText(/address availability was not returned by the backend/)).toBeInTheDocument();
+    expect(screen.getByText("Address update isn't available: the shipment change rules couldn't be checked. Reload to try again."))
+      .toBeInTheDocument();
     expect(screen.getByTestId("policy-address-submit")).toBeDisabled();
   });
 

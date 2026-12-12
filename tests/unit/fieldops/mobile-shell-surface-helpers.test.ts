@@ -16,6 +16,7 @@ import {
   extractScanContext,
   extractSettlementSnapshot,
   extractTaskCardSnapshot,
+  formatCodAmountLabel,
   formatMoneyLabel,
 } from "../../../apps/fieldops/src/mobile-shell-surface-helpers";
 
@@ -151,16 +152,20 @@ describe("mobile shell surface helpers", () => {
     }
   });
 
+  // The card keeps the COD amount and currency; the list formats them in the display locale.
+  const codBadge = (card: { codAmount: number | null; currency: string | null }) =>
+    formatCodAmountLabel(card.codAmount, card.currency, "en");
+
   test("selected route payment shape keeps its decimal COD", () => {
-    expect(extractRouteCardSnapshot({ route_stop: { payment: {
+    expect(codBadge(extractRouteCardSnapshot({ route_stop: { payment: {
       expected_amount: "175.5", currency: "SAR",
-    } } }).codBadge).toBe("SAR 175.5 COD");
+    } } }))).toBe("SAR\u00a0175.50 COD");
   });
 
   test("selected task metadata payment shape keeps its decimal COD", () => {
-    expect(extractTaskCardSnapshot({ metadata: { payment: {
+    expect(codBadge(extractTaskCardSnapshot({ metadata: { payment: {
       amount_due: 99.75, currency_code: "SAR",
-    } } }).codBadge).toBe("SAR 99.75 COD");
+    } } }))).toBe("SAR\u00a099.75 COD");
   });
 
   describe.each([
@@ -168,17 +173,17 @@ describe("mobile shell surface helpers", () => {
     ["task", extractTaskCardSnapshot],
   ] as const)("%s card COD money", (_kind, extractCard) => {
     test.each([175.5, "175.5", 99.75, "99.75"])("preserves decimal amount %p", (amount) => {
-      expect(extractCard({ cod_amount: amount, currency: "SAR" }).codBadge)
-        .toBe("SAR " + Number(amount) + " COD");
+      expect(codBadge(extractCard({ cod_amount: amount, currency: "SAR" })))
+        .toBe("SAR\u00a0" + Number(amount).toFixed(2) + " COD");
     });
 
     test.each([
-      [0, "SAR", "SAR 0 COD"],
-      ["0", "SAR", "SAR 0 COD"],
-      [100, "USD", "USD 100 COD"],
-      ["100", "USD", "USD 100 COD"],
-      [12.5, null, "SAR 12.5 COD"],
-      [12.5, undefined, "SAR 12.5 COD"],
+      [0, "SAR", "SAR\u00a00.00 COD"],
+      ["0", "SAR", "SAR\u00a00.00 COD"],
+      [100, "USD", "USD\u00a0100.00 COD"],
+      ["100", "USD", "USD\u00a0100.00 COD"],
+      [12.5, null, "SAR\u00a012.50 COD"],
+      [12.5, undefined, "SAR\u00a012.50 COD"],
       [null, "SAR", null],
       [undefined, "SAR", null],
       [Number.NaN, "SAR", null],
@@ -186,7 +191,7 @@ describe("mobile shell surface helpers", () => {
       [Number.NEGATIVE_INFINITY, "SAR", null],
       ["Infinity", "SAR", null],
     ])("retains amount/currency boundary %#", (amount, currency, expected) => {
-      expect(extractCard({ cod_amount: amount, currency }).codBadge).toBe(expected);
+      expect(codBadge(extractCard({ cod_amount: amount, currency }))).toBe(expected);
     });
 
     test.each([175.5, "99.75", 0])("canonical payment beats legacy COD: %s", (amount) => {
@@ -194,23 +199,23 @@ describe("mobile shell surface helpers", () => {
         metadata: { route_stop: { delivery_completion: { payment_collection: {
           expected_amount: amount, currency: "SAR",
         } } } } };
-      expect(extractCard(detail).codBadge).toBe("SAR " + Number(amount) + " COD");
+      expect(codBadge(extractCard(detail))).toBe("SAR\u00a0" + Number(amount).toFixed(2) + " COD");
       expect(extractOperationalStopSnapshot(detail).codAmount).toBe(Number(amount));
     });
   });
 
   test.each([
-    [175.5, "SAR", "SAR 175.5"],
-    [99.75, "SAR", "SAR 99.75"],
-    [1.234, "USD", "USD 1.23"],
-    [0, null, "SAR 0"],
-    [12, undefined, "SAR 12"],
+    [175.5, "SAR", "SAR\u00a0175.50"],
+    [99.75, "SAR", "SAR\u00a099.75"],
+    [1.234, "USD", "USD\u00a01.23"],
+    [0, null, "SAR\u00a00.00"],
+    [12, undefined, "SAR\u00a012.00"],
     [null, "SAR", null],
     [Number.NaN, "SAR", null],
     [Number.POSITIVE_INFINITY, "SAR", null],
     [Number.NEGATIVE_INFINITY, "SAR", null],
   ])("shared formatter preserves existing detail money behavior %#", (amount, currency, expected) => {
-    expect(formatMoneyLabel(amount as number | null, currency as string | null | undefined)).toBe(expected);
+    expect(formatMoneyLabel(amount as number | null, currency as string | null | undefined, "en")).toBe(expected);
   });
 
   test("App consumes the shared formatter without a local duplicate", () => {
@@ -220,9 +225,9 @@ describe("mobile shell surface helpers", () => {
     const sharedImport = app.match(/import \{([^}]+)\} from "\.\/src\/mobile-shell-surface-helpers";/)?.[1];
     expect(sharedImport).toMatch(/\bformatMoneyLabel\b/);
     expect(app).not.toMatch(/function formatMoneyLabel\(/);
-    expect(app).toContain("formatMoneyLabel(stop.expectedAmount ?? stop.codAmount, stop.currency)");
-    expect(app).toContain("formatMoneyLabel(stop.collectedAmount, stop.currency)");
-    expect(app).toContain("formatMoneyLabel(stop.varianceAmount, stop.currency)");
+    expect(app).toContain("formatMoneyLabel(stop.expectedAmount ?? stop.codAmount, stop.currency, locale)");
+    expect(app).toContain("formatMoneyLabel(stop.collectedAmount, stop.currency, locale)");
+    expect(app).toContain("formatMoneyLabel(stop.varianceAmount, stop.currency, locale)");
   });
 
   test("extractCoordinates parses nested location shapes", () => {
@@ -965,7 +970,8 @@ describe("mobile shell surface helpers", () => {
       status: "open",
       statusReason: null,
       packageCount: null,
-      codBadge: null,
+      codAmount: null,
+      currency: null,
     });
   });
 
@@ -996,7 +1002,8 @@ describe("mobile shell surface helpers", () => {
       status: "in_progress",
       statusReason: "en_route",
       packageCount: null,
-      codBadge: null,
+      codAmount: null,
+      currency: null,
     });
   });
 
@@ -1093,7 +1100,8 @@ describe("mobile shell surface helpers", () => {
       priority: "P80",
       due: "Due 55m",
       packageCount: null,
-      codBadge: null,
+      codAmount: null,
+      currency: null,
     });
   });
 
@@ -1505,9 +1513,9 @@ describe("fieldops live projections", () => {
     expect(app).not.toContain('pickup_waves_list_v1');
     expect(app).toContain('p_shipment_ids: null');
     expect(app).toContain('uiClient.listResource(query.resource, query.filters, 50, 0, null)');
-    expect(app).toContain('No visible live records in this scope.');
-    expect(app).toContain('Live sources are not available for this scope.');
-    expect(app).toContain('One or more scoped sources failed.');
+    expect(app).toContain('{strings.shell.liveSources.empty}');
+    expect(app).toContain('{strings.shell.liveSources.absent}');
+    expect(app).toContain('{strings.shell.liveSources.partialFailure}');
     expect(app).toContain('stableStringify(me?.access_scope ?? null)');
     expect(app).toContain('Array.isArray(data) && data.length < 50');
     expect(app).toContain('Boolean(liveRegistryQuery.data)');

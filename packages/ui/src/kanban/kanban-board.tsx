@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Badge } from "../badge";
 import { createUiTranslator } from "../i18n";
+import { scrollRegionProps } from "../scroll-region";
 import { Select } from "../select";
 import { cn } from "../utils";
 
@@ -61,8 +62,11 @@ export function KanbanBoard({
     setDragOverColumn(null);
   };
 
+  // A card is a button, so a board with cards is reached through them; only a board with no card takes focus itself.
+  const hasCards = columns.some((column) => column.cards.length > 0);
+
   return (
-    <div className={cn("flex gap-4 overflow-x-auto pb-4", className)}>
+    <div {...scrollRegionProps(t("boardLabel"), cn("flex gap-4 overflow-x-auto pb-4", className))} tabIndex={hasCards ? undefined : 0}>
       {columns.map((column) => (
         <div key={column.id} className={cn("flex w-72 shrink-0 flex-col rounded-lg border border-ui-border/40 bg-ui-surface/50", dragOverColumn === column.id && "ring-2 ring-ui-accent/30")} onDragOver={(e) => handleDragOver(e, column.id)} onDragLeave={() => setDragOverColumn(null)} onDrop={(e) => handleDrop(e, column.id)}>
           <div className="flex items-center gap-2 border-b border-ui-border/30 px-3 py-2.5">

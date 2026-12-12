@@ -147,6 +147,7 @@ export function WarehouseTransferManifestCreateForm({
   const [plannedDispatch, setPlannedDispatch] = React.useState({ value: "", raw: false });
   const [plannedReceive, setPlannedReceive] = React.useState({ value: "", raw: false });
   const baseId = React.useId();
+  const permissionsId = `${baseId}-permissions`;
   const [shipmentIdsText, setShipmentIdsText] = React.useState("");
   const [error, setError] = React.useState<ManifestError | null>(null);
   const [pending, setPending] = React.useState(false);
@@ -227,15 +228,12 @@ export function WarehouseTransferManifestCreateForm({
       return;
     }
     if (!fromBranchId.trim() || !toBranchId.trim()) {
-      // Point at the first missing branch: the lookup when it is usable, otherwise the raw ID field.
-      const field = !fromBranchId.trim()
-        ? lookupEnabled ? "fromBranch" : "rawFromBranch"
-        : lookupEnabled ? "toBranch" : "rawToBranch";
-      setError({ message: t("errors.branchesRequired"), field });
+      // Submit runs only with write and an organization, so the branch lookups are usable here.
+      setError({ message: t("errors.branchesRequired"), field: !fromBranchId.trim() ? "fromBranch" : "toBranch" });
       return;
     }
     if (shipmentIds.length < 1) {
-      setError({ message: t("errors.shipmentsRequired"), field: lookupEnabled ? "shipments" : "rawShipments" });
+      setError({ message: t("errors.shipmentsRequired"), field: "shipments" });
       return;
     }
     if (!canCreate) {
@@ -328,7 +326,6 @@ export function WarehouseTransferManifestCreateForm({
     canResolvePermissions,
     delay,
     fromBranchId,
-    lookupEnabled,
     normalizedReturnTo,
     organizationId,
     pending,
@@ -368,6 +365,7 @@ export function WarehouseTransferManifestCreateForm({
 
       {!canCreate ? (
         <div
+          id={permissionsId}
           className="rounded-2xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted"
           data-testid={`${resolvedTestIdPrefix}-permissions`}
         >
@@ -539,7 +537,8 @@ export function WarehouseTransferManifestCreateForm({
         <Button
           type="button"
           onClick={() => void handleSubmit()}
-          disabled={pending || !organizationId?.trim()}
+          disabled={pending || !canCreate || !organizationId?.trim()}
+          aria-describedby={canCreate ? undefined : permissionsId}
           data-testid={`${resolvedTestIdPrefix}-submit`}
         >
           {pending ? t("form.creating") : t("form.submit")}

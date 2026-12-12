@@ -24,7 +24,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -116,19 +116,12 @@ function formatCadenceSummary(
   displayLocale: string,
   copy: FieldOpsStrings["preShiftGateScreen"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, cadence.photoCadenceDays);
-  const template =
-    category === "zero"
-      ? copy.cadenceSummaryZero
-      : category === "one"
-        ? copy.cadenceSummaryOne
-        : category === "two"
-          ? copy.cadenceSummaryTwo
-          : category === "few"
-            ? copy.cadenceSummaryFew
-            : category === "many"
-              ? copy.cadenceSummaryMany
-              : copy.cadenceSummaryOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "cadenceSummary",
+    displayLocale,
+    cadence.photoCadenceDays,
+  );
   return formatFieldOpsTemplate(
     template,
     {
@@ -144,19 +137,12 @@ function formatRemainingSteps(
   displayLocale: string,
   copy: FieldOpsStrings["preShiftGateScreen"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.remainingStepsZero
-      : category === "one"
-        ? copy.remainingStepsOne
-        : category === "two"
-          ? copy.remainingStepsTwo
-          : category === "few"
-            ? copy.remainingStepsFew
-            : category === "many"
-              ? copy.remainingStepsMany
-              : copy.remainingStepsOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "remainingSteps",
+    displayLocale,
+    count,
+  );
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },

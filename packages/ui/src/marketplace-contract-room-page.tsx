@@ -12,6 +12,7 @@ import { MarketplaceActionForm, MarketplaceActionFormState } from "./marketplace
 import { normalizeArray, normalizeObject, stringValue } from "./marketplace-page-utils";
 import { formatReferenceValue } from "./resource-utils";
 import { formatUiError } from "./utils";
+import { scrollRegionProps, scrollRowPosition } from "./scroll-region";
 
 type MarketplaceContractRoomPageProps = {
   appBasePath: string;
@@ -23,9 +24,9 @@ type MarketplaceContractRoomPageProps = {
 const NAMESPACE = "ui.marketplace.contractRoom";
 const DISPUTE_CATEGORIES = ["general", "proof", "capacity", "pricing"] as const;
 
-function renderJson(value: unknown) {
+function renderJson(value: unknown, label: string, row?: string) {
   return (
-    <pre className="overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/60 p-3 text-xs text-ui-muted">
+    <pre {...scrollRegionProps(label, "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/60 p-3 text-xs text-ui-muted", row)}>
       {JSON.stringify(value ?? {}, null, 2)}
     </pre>
   );
@@ -169,9 +170,9 @@ export async function MarketplaceContractRoomPage({
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           <div className="space-y-3">
             <div className="text-sm text-ui-muted">{stringValue(award?.award_reason) ?? tMarketplace("providerWorkboard.awards.noReason")}</div>
-            {renderJson(offer?.pricing)}
+            {renderJson(offer?.pricing, tMarketplace("requestWorkspace.counter.pricingLabel"))}
           </div>
-          <div className="space-y-3">{renderJson(contract.terms)}</div>
+          <div className="space-y-3">{renderJson(contract.terms, tMarketplace("requestWorkspace.counter.termsLabel"))}</div>
         </div>
       </Section>
 
@@ -180,7 +181,7 @@ export async function MarketplaceContractRoomPage({
           <div className="text-sm text-ui-muted">{t("workPackages.empty")}</div>
         ) : (
           <div className="grid gap-4">
-            {workPackages.map((workPackage) => {
+            {workPackages.map((workPackage, index) => {
               const workPackageId = stringValue(workPackage.id) ?? "";
               return (
                 <div key={workPackageId} className="grid gap-4 rounded-2xl border border-ui-border bg-ui-surface/60 p-4 lg:grid-cols-[1fr,0.8fr,0.8fr]">
@@ -189,7 +190,7 @@ export async function MarketplaceContractRoomPage({
                       <Badge>{resolveLookupOptionLabel(workPackage.status, workPackage.status_label) || t("workPackages.statusFallback")}</Badge>
                       {stringValue(workPackage.materializer_key) ? <Badge>{resolveLookupOptionLabel(workPackage.materializer_key, workPackage.materializer_label)}</Badge> : null}
                     </div>
-                    {renderJson(workPackage.summary)}
+                    {renderJson(workPackage.summary, tMarketplace("requestWorkspace.workPackages.label"), scrollRowPosition(index + 1, workPackages.length))}
                   </div>
                   <MarketplaceActionForm
                     action={finalizeSettlement}
@@ -281,9 +282,9 @@ export async function MarketplaceContractRoomPage({
             {financeEvents.length === 0 ? (
               <div className="text-sm text-ui-muted">{t("ledger.noFinanceEvents")}</div>
             ) : (
-              financeEvents.map((event) => (
+              financeEvents.map((event, index) => (
                 <div key={stringValue(event.id) ?? "finance"} className="rounded-2xl border border-ui-border bg-ui-surface/60 p-4">
-                  {renderJson(event)}
+                  {renderJson(event, t("ledger.financeEvents"), scrollRowPosition(index + 1, financeEvents.length))}
                 </div>
               ))
             )}

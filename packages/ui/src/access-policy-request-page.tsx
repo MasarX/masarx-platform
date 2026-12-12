@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createUiServerClient } from "@masarx/api/server";
+import { readCapabilities, requireCapabilityRead } from "./capabilities";
 import { normalizeUiScope, UiAccessPolicy, UiMe } from "@masarx/api";
 import {
   AccessPolicyRequestForm,
@@ -10,11 +11,12 @@ import { ContextNotice } from "./context-notice";
 import { PageContainer } from "./page-container";
 import { PageHeader } from "./page-header";
 import { Section } from "./section";
+import { scrollRegionProps } from "./scroll-region";
 import { labelFromKey } from "./resource-query";
 import { formatReferenceValue } from "./resource-utils";
 import { createUiTranslator } from "./i18n";
 import { buildTestId } from "./test-ids";
-import { formatUiError, getCapabilityDenial } from "./utils";
+import { formatCapabilityDenied, formatUiError, getCapabilityDenial } from "./utils";
 
 type AccessPolicyRequestPageProps = {
   appLabel: string;
@@ -52,25 +54,26 @@ export async function AccessPolicyRequestPage({
   let deniedMessage: string | null = null;
   let capabilityDenied = false;
 
-  try {
-    me = await ui.me();
-  } catch (_error) {
-    me = null;
-  }
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  // A refused read (no identity) is a denial: never render an unlocked scope choice (#2158).
+  me = requireCapabilityRead(await readCapabilities(ui)).me;
+  if (!me) deniedMessage = formatCapabilityDenied(null, t("blocked.title"));
 
   const normalizedScope = normalizeUiScope({
     scopeType: me?.access_scope?.scope_type ?? null,
     scopeId: me?.access_scope?.scope_id ?? null,
   });
 
-  try {
-    policyResult = await ui.accessPolicy(
-      normalizedScope.scopeType,
-      normalizedScope.scopeId
-    );
-  } catch (error) {
-    errorMessage = formatUiError(error, t("errors.loadPolicy"));
-    capabilityDenied = getCapabilityDenial(error) !== null;
+  if (!deniedMessage) {
+    try {
+      policyResult = await ui.accessPolicy(
+        normalizedScope.scopeType,
+        normalizedScope.scopeId
+      );
+    } catch (error) {
+      errorMessage = formatUiError(error, t("errors.loadPolicy"));
+      capabilityDenied = getCapabilityDenial(error) !== null;
+    }
   }
 
   const lockScope = Boolean(normalizedScope.scopeType && normalizedScope.scopeType !== "global");
@@ -87,7 +90,7 @@ export async function AccessPolicyRequestPage({
       .filter(Boolean).join(": ")
     : null;
   const policyJson = policyResult?.policy ? formatJson(policyResult.policy) : "";
-  if (!errorMessage && !policyJson) {
+  if (!deniedMessage && !errorMessage && !policyJson) {
     errorMessage = t("errors.missingPolicy");
   }
 
@@ -223,7 +226,7 @@ export async function AccessPolicyRequestPage({
             testId={`${testIdPrefix}-section-current`}
           >
             <div className="space-y-2">
-              <pre className="max-h-80 overflow-auto rounded-xl border border-ui-border bg-ui-surface/80 p-4 text-xs text-ui-ink">
+              <pre {...scrollRegionProps(t("summary.currentPolicy"), "max-h-80 overflow-auto rounded-xl border border-ui-border bg-ui-surface/80 p-4 text-xs text-ui-ink")}>
                 {policyJson}
               </pre>
             </div>
