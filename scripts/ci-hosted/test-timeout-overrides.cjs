@@ -37,6 +37,12 @@ function testKind(file, source, deps) {
 // which limits apply and which callers depend on a changed runner export.
 function dependencies(file, source) {
   const modules = new Set(), setups = new Set(), patterns = new Set();
+  const moduleLoads = new Map();
+  function addModule(name, mode) {
+    modules.add(name);
+    if (!moduleLoads.has(name)) moduleLoads.set(name, new Set());
+    moduleLoads.get(name).add(mode);
+  }
   const globals = new Set(['jest', 'test', 'it', 'describe', 'beforeEach', 'beforeAll', 'afterEach', 'afterAll']);
   const aliases = [];
   let jestGlobals = false;
@@ -87,13 +93,13 @@ function dependencies(file, source) {
       const names = clause?.namedBindings || clause;
       if (node.isTypeOnly || clause?.isTypeOnly || (!clause?.name && names?.elements?.length &&
           names.elements.every(item => item.isTypeOnly))) return;
-      if (node.moduleSpecifier) modules.add(node.moduleSpecifier.text);
+      if (node.moduleSpecifier) addModule(node.moduleSpecifier.text, 'static');
     } else if (ts.isImportEqualsDeclaration(node) && !node.isTypeOnly && ts.isExternalModuleReference(node.moduleReference)) {
-      modules.add(node.moduleReference.expression.text);
+      addModule(node.moduleReference.expression.text, 'require');
     } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
         (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) {
       const name = moduleName(node.arguments[0]);
-      if (name) modules.add(name);
+      if (name) addModule(name, node.expression.kind === ts.SyntaxKind.ImportKeyword ? 'dynamic' : 'require');
     } else if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
         ['setupFiles', 'setupFilesAfterEnv', 'globalSetup', 'globalTeardown'].includes(node.name.text)) {
       collectPaths(node.initializer || node.name, setups);
@@ -117,7 +123,7 @@ function dependencies(file, source) {
     ts.forEachChild(node, collect);
   }
   collect(parsed);
-  return { modules, setups, patterns, aliases, exportsGlobal: hasExports && jestGlobals, jestGlobals: jestGlobals || modules.has('@jest/globals') };
+  return { modules, moduleLoads, setups, patterns, aliases, exportsGlobal: hasExports && jestGlobals, jestGlobals: jestGlobals || modules.has('@jest/globals') };
 }
 
 function runtimeKind(file, source, { modules } = dependencies(file, source)) {
@@ -127,12 +133,25 @@ function runtimeKind(file, source, { modules } = dependencies(file, source)) {
 }
 
 const workspaceManifest = file => paths.basename(file) === 'package.json';
+class UnprovenWorkspaceExport extends Error {}
 
 function workspaceResolver(files, read) {
-  const manifests = new Map();
+  const manifests = new Map(), declarations = new Map(), tracked = new Set(files);
   function manifest(file) {
-    const source = read(file);
-    return source ? JSON.parse(source) : {};
+    if (!declarations.has(file)) {
+      const source = tracked.has(file) && read(file);
+      declarations.set(file, source ? JSON.parse(source) : {});
+    }
+    return declarations.get(file);
+  }
+  function staticMode(file) {
+    if (file.endsWith('.mjs')) return 'import';
+    if (!file.endsWith('.js')) return 'require';
+    for (let directory = paths.dirname(file); ; directory = paths.dirname(directory)) {
+      const packageFile = paths.join(directory, 'package.json');
+      if (tracked.has(packageFile) && read(packageFile)) return manifest(packageFile).type === 'module' ? 'import' : 'require';
+      if (directory === '.') return 'require';
+    }
   }
   const { workspaces = [] } = manifest('package.json');
   for (const file of files) {
@@ -145,7 +164,7 @@ function workspaceResolver(files, read) {
       manifests.set(name, { directory, exports, main });
     }
   }
-  return (specifier, project) => {
+  return (file, specifier, project, loads) => {
     const parts = specifier.split('/');
     const name = parts.splice(0, specifier.startsWith('@') ? 2 : 1).join('/');
     const pkg = manifests.get(name);
@@ -155,20 +174,17 @@ function workspaceResolver(files, read) {
     const key = subpath ? './' + subpath : '.';
     const exports = pkg.exports;
     const refuse = reason => {
-      throw new Error(`Unproven workspace export ${specifier} in ${pkg.directory}/package.json (${project}): ${reason}`);
+      throw new UnprovenWorkspaceExport(`Unproven workspace export ${specifier} in ${pkg.directory}/package.json (${project}): ${reason}`);
     };
-    // Both Jest TS projects emit CommonJS. The environments add distinct conditions.
-    const conditions = new Set(['default', 'require', ...(project === 'jest-ui' ? ['browser'] : ['node', 'node-addons'])]);
-    function select(entry) {
+    function select(entry, conditions) {
       if (typeof entry === 'string' || entry === null) return entry;
       if (Array.isArray(entry)) refuse('export fallback arrays are unsupported');
       if (entry && typeof entry === 'object') {
         for (const [condition, target] of Object.entries(entry)) {
           if (condition.startsWith('.') || /^\d+$/.test(condition)) refuse('invalid export condition');
-          // JSON key order decides precedence, including default before require.
-          if (!conditions.has(condition)) continue;
-          const value = select(target);
-          if (value !== undefined) return value;
+          // resolve.exports stops at the first matching condition, even if
+          // the nested map cannot resolve a target.
+          if (conditions.has(condition)) return select(target, conditions);
         }
         return;
       }
@@ -176,41 +192,70 @@ function workspaceResolver(files, read) {
     }
     const keys = exports && typeof exports === 'object' ? Object.keys(exports) : [];
     const subpaths = !Array.isArray(exports) && keys.some(pattern => pattern.startsWith('.'));
-    let entry, wildcard, matched;
+    let selected, wildcard;
     if (!subpaths) {
-      if (!subpath) {
-        matched = true;
-        entry = select(exports);
+      if (subpath) {
+        if (loads?.size) refuse('subpath is not exported');
+        return;
       }
+      selected = exports;
     } else {
       if (keys.some(pattern => pattern !== '.' && !pattern.startsWith('./'))) refuse('mixed export conditions and subpaths');
-      if (Object.hasOwn(exports, key)) {
-        matched = true;
-        entry = select(exports[key]);
-      } else {
-        const patterns = keys.filter(pattern => pattern.split('*').length === 2)
-          .sort((a, b) => b.indexOf('*') - a.indexOf('*') || b.length - a.length);
-        for (const pattern of patterns) {
-          const [prefix, suffix] = pattern.split('*');
-          if (!key.startsWith(prefix) || !key.endsWith(suffix) || key.length <= prefix.length + suffix.length) continue;
-          matched = true;
-          wildcard = key.slice(prefix.length, key.length - suffix.length);
-          entry = select(exports[pattern]);
-          break;
+      if (Object.hasOwn(exports, key)) selected = exports[key];
+      else {
+        let longest = 0;
+        for (const pattern of keys) {
+          if (pattern.length < longest) continue;
+          let match;
+          if (pattern.endsWith('/') && key.startsWith(pattern)) match = key.slice(pattern.length);
+          else if (pattern.includes('*')) {
+            if (!/^\.\/[a-zA-Z0-9_./@-]*\*[a-zA-Z0-9_./@-]*$/.test(pattern)) refuse('unsupported export pattern');
+            // Version 2.0.3 treats dots as regex wildcards and equal-length
+            // matches in declaration order, with the last match winning.
+            const [prefix, suffix] = pattern.split('*');
+            match = new RegExp('^' + prefix + '(.*)' + suffix + '$').exec(key)?.[1];
+          }
+          if (!match) continue;
+          longest = pattern.length;
+          wildcard = match;
+          selected = exports[pattern];
         }
       }
     }
-    if (!matched) return;
-    if (entry === undefined) refuse('no matching Jest CommonJS condition');
-    if (entry === null) refuse('the selected export is blocked');
-    if (wildcard !== undefined) entry = entry.replaceAll('*', () => wildcard);
-    if (!entry.startsWith('./') || entry.split('/').slice(1).some(part =>
-      ['.', '..', 'node_modules'].includes(part) || /[%\\]/.test(part))) refuse('expected a local workspace export path');
-    return paths.join(pkg.directory, entry);
+    if (selected === undefined) {
+      if (loads?.size) refuse('subpath is not exported');
+      return;
+    }
+    const modes = new Set();
+    for (const load of loads || ['static']) {
+      if (load === 'static') modes.add(staticMode(file));
+      else if (load === 'require') modes.add('require');
+      else {
+        modes.add('import');
+        // ts-jest may lower import() to require in a CommonJS transform.
+        if (/\.[cm]?tsx?$/.test(file)) modes.add('require');
+      }
+    }
+    const targets = new Set();
+    for (const mode of modes) {
+      const conditions = new Set(['default', mode, ...(project === 'jest-ui' ? ['browser'] : ['node', 'node-addons'])]);
+      let entry = select(selected, conditions);
+      if (entry === undefined) refuse(`no matching Jest ${mode} condition`);
+      if (entry === null) refuse('the selected export is blocked');
+      if (wildcard !== undefined) {
+        if (entry.includes('*')) entry = entry.replaceAll('*', wildcard);
+        else if (entry.endsWith('/')) entry += wildcard;
+      }
+      if (!entry.startsWith('./') || entry.split('/').slice(1).some(part =>
+        ['.', '..', 'node_modules'].includes(part) || /[%\\]/.test(part))) refuse('expected a local workspace export path');
+      targets.add(paths.join(pkg.directory, entry));
+    }
+    if (targets.size > 1) refuse('import and require select different targets in this file');
+    return targets.values().next().value;
   };
 }
 
-function runnerGraph(files, read, reuse, changed) {
+function runnerGraph(files, read, reuse, changed, strictWorkspace = true) {
   const workspaceTarget = workspaceResolver(files, read);
   const inputs = new Map(), consumers = new Map(), owners = new Map();
   const exports = new Map(), runnerSources = new Set(), browserSources = new Set();
@@ -245,7 +290,13 @@ function runnerGraph(files, read, reuse, changed) {
         if (path) break;
       }
     } else if (['unit', 'jest-ui', 'integration'].includes(project)) {
-      path = workspaceTarget(specifier, project);
+      try {
+        path = workspaceTarget(file, specifier, project, inputs.get(file)?.moduleLoads.get(specifier));
+      } catch (error) {
+        if (strictWorkspace || !(error instanceof UnprovenWorkspaceExport)) throw error;
+        // An unresolved baseline edge cannot grandfather a new registration.
+        return;
+      }
     }
     if (!path) return;
     if (inputs.has(path)) return path;
@@ -831,7 +882,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
       if (!fn) {
         if (factory?.startsWith('fixture')) {
           const value = primitive(node) ? 'scalar' : exportedFixtureData(node);
-          if (value) return ['fixtureData', value];
+          if (value) return ['fixtureData', value, file];
         }
         return runner(node);
       }
@@ -1493,7 +1544,22 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     }
     ts.forEachChild(node, checkCallbackUse);
   }
-  if (exportName) return exportedBinding();
+  if (exportName) {
+    const result = exportedBinding();
+    if (result[0] === 'fixtureData' && result[1] === 'array' && result[2] !== file) {
+      // A mutable array may cross a static forwarding module. Executable
+      // statements can turn it into a callback tuple before registration.
+      const alias = expression => ts.isIdentifier(expression) ||
+        (ts.isPropertyAccessExpression(expression) && ts.isIdentifier(expression.expression));
+      const forwards = parsed.statements.every(stmt =>
+        (ts.isImportDeclaration(stmt) && !!stmt.importClause) || ts.isExportDeclaration(stmt) ||
+        (ts.isExportAssignment(stmt) && alias(stmt.expression)) ||
+        (ts.isVariableStatement(stmt) && !!(stmt.declarationList.flags & ts.NodeFlags.Const) &&
+          stmt.declarationList.declarations.every(def => ts.isIdentifier(def.name) && def.initializer && alias(def.initializer))));
+      if (!forwards) fail(parsed, 'mutable fixture array passes through an executable re-export');
+    }
+    return result;
+  }
   index(parsed);
   visit(parsed);
   if (withOverrides.size) checkCallbackUse(parsed);
