@@ -1,0 +1,119 @@
+name: Nightly suite jobs
+
+'on':
+  workflow_call:
+    inputs:
+      mode:
+        description: The mode selected by the case-sensitive nightly ref guard
+        type: string
+        required: true
+      expected_sha:
+        description: Commit SHA for branch verification or main promotion
+        type: string
+
+permissions: {}
+
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
+jobs:
+  # Admission knows the ref before the case-sensitive classifier produces the mode.
+  hosted-ci:
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'main'
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/public-ci.yml
+
+  extended-tests:
+    name: Extended local browser and Edge tests
+    if: inputs.mode == 'main' || inputs.mode == 'branch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install the pinned Supabase CLI
+        shell: bash
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const { installHostedCli } = require('./scripts/ci-hosted/backend.cjs');
+          const { run } = require('./scripts/ci-hosted/process.cjs');
+          const bin = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'nightly-cli-'));
+          installHostedCli((cmd, args, env) => run(cmd, args, { env, timeout: 60000 }), process.env, bin, bin)
+            .then(() => fs.appendFileSync(process.env.GITHUB_PATH, `${bin}\n`))
+            .catch(error => { console.error(error.message); process.exitCode = 1; });
+          NODE
+      - name: Run extended tests with disposable fixtures
+        shell: bash
+        env:
+          NIGHTLY_DISPATCH_SHA: ${{ inputs.expected_sha }}
+        run: bash scripts/ci/nightly-full.sh --hosted-extended
+      - name: Upload extended suite diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        continue-on-error: true
+        with:
+          name: nightly-extended-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ci-reports/nightly-extended/summary.txt
+            ci-reports/nightly-extended/failure-tails.log
+          if-no-files-found: warn
+          retention-days: 3
+          include-hidden-files: false
+
+  codeql:
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'main'
+    permissions:
+      # The reusable workflow declares this for its standalone cache-maintenance job.
+      actions: write
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
+
+  code-scanning-gate:
+    needs: [hosted-ci, extended-tests, codeql]
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      security-events: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Require no open high or critical alerts on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: node scripts/deploy/check-code-scanning-gate.cjs
+
+  promote-dev:
+    needs: [hosted-ci, extended-tests, code-scanning-gate]
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'main'
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: dev
+      mode: deploy
+      expected_sha: ${{ github.sha }}
