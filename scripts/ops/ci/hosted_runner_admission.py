@@ -17,7 +17,8 @@ import uuid
 from urllib.parse import quote
 
 from hosted_runner_api import (
-    ActionsAPI, FILTERED_RUN_LIMIT, ReadUnavailable, read_with_app, repository_name, rows, run_with_app,
+    ActionsAPI, FILTERED_RUN_LIMIT, GITHUB_HOST, ReadUnavailable, app_command, read_with_app,
+    repository_name, rows, run_with_app,
 )
 
 
@@ -122,9 +123,7 @@ def same_target(entry, run):
         return True
     if entry.get("unverified"):
         # The POST may have resolved a different ref or returned no receipt at all.
-        if entry.get("id"):
-            return entry["id"] == run["id"]
-        return run["event"] == entry["event"] and run["workflow"] == entry["workflow"]
+        return run["event"] == entry["event"]
     if any(entry.get(field) is not None and entry[field] != run[field] for field in ("branch", "sha")):
         return False
     if entry["event"] != run["event"] or (entry.get("workflow") and entry["workflow"] != run["workflow"]):
@@ -397,6 +396,29 @@ def dispatch_refs(repository, ref):
                          timeout=CACHE_SECONDS)
 
 
+def dispatch_command(repository):
+    # Use the same installed helper as the trusted reader, with a single write scope.
+    reader = app_command(VARIABLE_READER, repository)
+    writer = app_command(DISPATCH_COMMAND, repository)
+    owner, repo = repository.split("/")
+    if (len(reader) != 7 or reader[:2] != [sys.executable, "-I"]
+            or not Path(reader[2]).is_absolute() or not Path(reader[2]).is_file()
+            or reader[3:] != ["--org", owner, "--repo", repo]
+            or writer != [*reader, "--permissions", "actions=write"]):
+        raise ReadUnavailable("Expected the repository App helper with only Actions write access.")
+    return writer
+
+
+def require_dispatch_protection(repository, ref, default_branch):
+    # GitHub resolves the launch ref at submission and the default branch at each
+    # listener event. A successful point-in-time SHA read cannot protect either window.
+    default_ref = f"refs/heads/{default_branch}"
+    protected = read_with_app(VARIABLE_READER, repository, __file__, "read-dispatch-protection",
+                              repository, ref, default_ref, timeout=CACHE_SECONDS)
+    if protected is not True:
+        raise ReadUnavailable("Dispatch and listener refs must be protected against updates and deletion.")
+
+
 def verify_dispatch_refs(repository, ref, source, default_branch, default_sha):
     refs = dispatch_refs(repository, ref)
     if refs != {"source": source, "defaultBranch": default_branch, "defaultSha": default_sha}:
@@ -407,19 +429,20 @@ def verify_dispatch_run(target, attempt, default_branch, default_sha, ref=None):
     repository = target["repository"]
     run = read_with_app(ACTIONS_READER, repository, __file__, "read-dispatch-run", repository, str(target["id"]),
                         timeout=CACHE_SECONDS)
-    expected = {"source": target["sha"], "event": target["event"], "workflow": target["workflow"],
-                "attempt": attempt}
-    if ref:
-        expected["branch"] = ref.split("/", 2)[2]
-    if not isinstance(run, dict) or any(run.get(key) != value for key, value in expected.items()):
+    expected = {"id": target["id"], "repository": repository, "source": target["sha"],
+                "event": target["event"], "workflow": target["workflow"], "attempt": attempt}
+    if ref or target.get("branch"):
+        expected["branch"] = ref.split("/", 2)[2] if ref else target["branch"]
+    if (not isinstance(run, dict) or type(run.get("id")) is not int or type(run.get("attempt")) is not int
+            or any(run.get(key) != value for key, value in expected.items())):
         raise ReadUnavailable("The dispatch run does not match the planned workflow revision.")
     verify_dispatch_refs(repository, f"refs/heads/{default_branch}", default_sha, default_branch, default_sha)
 
 
-def launch_dispatch(entry, workflow, ref, inputs, default_branch, default_sha):
+def launch_dispatch(entry, workflow, ref, inputs, default_branch, default_sha, command):
     repository = entry["repository"]
     result = run_with_app(
-        DISPATCH_COMMAND, repository, "gh", "api", "--method", "POST",
+        command, "gh", "api", "--hostname", GITHUB_HOST, "--method", "POST",
         f"repos/{repository}/actions/workflows/{quote(workflow, safe='')}/dispatches",
         "-H", "X-GitHub-Api-Version: 2026-03-10", "--input", "-",
         payload=json.dumps({"ref": ref, "inputs": inputs}).encode(), timeout=CACHE_SECONDS,
@@ -427,8 +450,11 @@ def launch_dispatch(entry, workflow, ref, inputs, default_branch, default_sha):
     run_id = result.get("workflow_run_id") if isinstance(result, dict) else None
     if type(run_id) is not int or run_id <= 0:
         raise ReadUnavailable("Dispatch did not return a run ID.")
+    entry["receipt"] = run_id
+    if run_key({"repository": repository, "id": run_id, "attempt": 1}) in entry["ignored"]:
+        raise ReadUnavailable("Dispatch returned a run that was already active.")
+    verify_dispatch_run({**entry, "id": run_id}, 1, default_branch, default_sha, ref)
     entry.update(id=run_id, after_attempt=0)
-    verify_dispatch_run(entry, 1, default_branch, default_sha, ref)
 
 
 def admit(args):
@@ -476,6 +502,7 @@ def admit(args):
             target["sha"] = source
 
             def validate():
+                require_dispatch_protection(repository, f"refs/heads/{target_default_branch}", target_default_branch)
                 verify_dispatch_run(target, target["after_attempt"], target_default_branch, default_source)
         elif target["event"] == "workflow_dispatch":
             if not args.dispatch:
@@ -486,12 +513,15 @@ def admit(args):
             if args.branch and ref != f"refs/heads/{args.branch}":
                 raise ValueError("--branch and --ref must identify the same dispatch ref")
             target["sha"] = source
+            command = dispatch_command(repository)
 
             def validate():
+                require_dispatch_protection(repository, ref, target_default_branch)
                 verify_dispatch_refs(repository, ref, source, target_default_branch, default_source)
 
             def launch(entry):
-                launch_dispatch(entry, args.workflow, ref, operation["inputs"], target_default_branch, default_source)
+                launch_dispatch(entry, args.workflow, ref, operation["inputs"], target_default_branch,
+                                default_source, command)
 
         plan = read_plan(source, args.reserve_sha, target["event"], args.workflow, operation)
         request = {key: value for key, value in target.items() if key != "ref"}
@@ -555,14 +585,56 @@ def ref_commit(api, repo, ref):
     return obj["sha"]
 
 
+def protected_dispatch_refs(api, repository, ref, default_ref):
+    """Require active repository rules without any bypass for both workflow snapshots."""
+    path = f"/repos/{repository}/rulesets"
+    pending = {ref, default_ref}
+    for summary in api.get(path, includes_parents="false", per_page=100):
+        if summary["enforcement"] != "active" or summary["target"] not in ("branch", "tag"):
+            continue
+        ruleset = api.get(f"{path}/{int(summary['id'])}")
+        if (ruleset["id"] != summary["id"] or ruleset["enforcement"] != "active"
+                or ruleset["source_type"] != "Repository" or ruleset["source"].lower() != repository
+                or ruleset.get("bypass_actors") != []):
+            continue
+        rules = {rule["type"]: rule for rule in ruleset["rules"]}
+        if not {"update", "deletion"}.issubset(rules):
+            continue
+        if rules["update"].get("parameters", {}).get("update_allows_fetch_and_merge", False) is not False:
+            continue
+        conditions = ruleset["conditions"]
+        if set(conditions) != {"ref_name"} or conditions["ref_name"]["exclude"] != []:
+            continue
+        patterns = conditions["ref_name"]["include"]
+        if not isinstance(patterns, list):
+            continue
+        for name in pending.copy():
+            target = "tag" if name.startswith("refs/tags/") else "branch"
+            if ruleset["target"] != target:
+                continue
+            # Accept literal refs, GitHub's two selectors and a single trailing wildcard
+            # within a path component. Unsupported patterns cannot prove coverage.
+            if (name in patterns or "~ALL" in patterns or (name == default_ref and "~DEFAULT_BRANCH" in patterns)
+                    or any(re.fullmatch(r"refs/(?:heads|tags)/[\w./-]*\*", pattern)
+                           and name.startswith(pattern[:-1]) and "/" not in name[len(pattern) - 1:]
+                           for pattern in patterns)):
+                pending.remove(name)
+        if not pending:
+            return True
+    return False
+
+
 def app_read(argv):
     operation, repository, *args = argv
     try:
         repository = repository_name(repository)
         api = ActionsAPI()
-        if operation == "read-dispatch-run":
+        if operation == "read-dispatch-protection":
+            result = protected_dispatch_refs(api, repository, *args)
+        elif operation == "read-dispatch-run":
             run = api.get(f"/repos/{repository}/actions/runs/{int(args[0])}")
-            result = {"source": run["head_sha"], "branch": run["head_branch"],
+            result = {"id": run["id"], "repository": repository_name(run["repository"]["full_name"]),
+                      "source": run["head_sha"], "branch": run["head_branch"],
                       "event": run["event"], "attempt": run["run_attempt"],
                       "workflow": "./" + run["path"].split("@", 1)[0].removeprefix("./")}
         elif operation == "read-dispatch-refs":
@@ -590,6 +662,8 @@ def app_read(argv):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] in ("read-actions", "read-controls", "read-dispatch-refs", "read-dispatch-run"):
+    if len(sys.argv) > 1 and sys.argv[1] in (
+        "read-actions", "read-controls", "read-dispatch-refs", "read-dispatch-run", "read-dispatch-protection",
+    ):
         sys.exit(app_read(sys.argv[1:]))
     sys.exit(main())
