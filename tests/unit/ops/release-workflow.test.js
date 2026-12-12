@@ -33,6 +33,25 @@ function jq(args, input) {
 }
 
 describe('release workflow contract', () => {
+  test('keeps the retired provenance workflow inert', () => {
+    const stubPath = path.resolve(__dirname, '../../../.github/workflows/provenance-on-tag.yml');
+    const stub = yaml.parse(fs.readFileSync(stubPath, 'utf8'));
+    expect(stub).toStrictEqual({
+      name: 'Provenance on tag',
+      on: { workflow_dispatch: null },
+      permissions: {},
+      env: { NPM_CONFIG_IGNORE_SCRIPTS: 'true' },
+      jobs: {
+        retired: {
+          if: false,
+          'runs-on': 'ubuntu-24.04',
+          'timeout-minutes': 1,
+          steps: [{ run: 'true' }],
+        },
+      },
+    });
+  });
+
   test('runs only on version tag pushes', () => {
     expect(workflow.on).toEqual({ push: { tags: ['v*', '!v*-rc.*'] } });
     expect(workflow.on.workflow_dispatch).toBeUndefined();

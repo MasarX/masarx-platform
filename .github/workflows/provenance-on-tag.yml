@@ -1,0 +1,17 @@
+name: Provenance on tag
+
+'on':
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
+jobs:
+  retired:
+    if: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: 'true'
