@@ -1142,7 +1142,6 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.vehicle_maintenance_windows_enforce_org_match_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.vehicles_enforce_org_match_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.verify_driver_document_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
-  ('public.verify_fieldops_otp_v1(text,text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.void_billing_invoice_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.warehouse_locations_enforce_org_match_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.warehouse_transfer_execute_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),

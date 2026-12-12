@@ -422,7 +422,7 @@ BEGIN
 
   INSERT INTO public.users (id, organization_id, email, full_name, user_type, status)
   VALUES
-    (v_driver, v_org, 'pgt-mobile-v2-eor-' || substr(v_driver::text, 1, 8) || '@example.test', 'Mobile V2 Driver', 'driver', 'active'),
+    (v_driver, v_org, 'pgt-mobile-v2-eor-' || substr(v_driver::text, 1, 8) || '@example.test', 'Mobile V2 Driver', 'fieldops_money_driver', 'active'),
     (v_other_driver, v_org, 'pgt-mobile-v2-eor-' || substr(v_other_driver::text, 1, 8) || '@example.test', 'Other Driver', 'driver', 'active');
 
   INSERT INTO public.clients (id, organization_id, name, slug)

@@ -326,11 +326,27 @@ BEGIN
          (v_org_b, 'pgTAP fow-2 B', 'pgt-fow2-' || substr(v_org_b::text, 1, 8))
   ON CONFLICT DO NOTHING;
 
-  INSERT INTO public.users (id, organization_id, email, full_name, status)
+  INSERT INTO public.users (id, organization_id, email, full_name, user_type, status)
   VALUES
-    (v_driver,       v_org,   'pgt-fow2-' || substr(v_driver::text, 1, 8) || '@e.test', 'Driver A', 'active'),
-    (v_other_driver, v_org,   'pgt-fow2-' || substr(v_other_driver::text, 1, 8) || '@e.test', 'Driver A2', 'active')
+    (v_driver,       v_org,   'pgt-fow2-' || substr(v_driver::text, 1, 8) || '@e.test', 'Driver A', 'driver', 'active'),
+    (v_other_driver, v_org,   'pgt-fow2-' || substr(v_other_driver::text, 1, 8) || '@e.test', 'Driver A2', 'driver', 'active')
   ON CONFLICT DO NOTHING;
+
+  INSERT INTO public.artifacts
+    (organization_id, storage_bucket, storage_key, created_by_user_id, source_system, metadata)
+  SELECT v_org, 'fieldops-evidence', v_org || '/kyc/' || filename, v_driver,
+    'fieldops_mobile_v2', metadata
+  FROM (VALUES
+    ('id-front.jpg', '{"artifact_kind":"identity","doc_key":"idDoc"}'::jsonb),
+    ('license-front.jpg', '{"artifact_kind":"identity","doc_key":"licenseDoc"}'::jsonb),
+    ('istimara.jpg', '{"artifact_kind":"identity","document_type":"istimara"}'::jsonb)
+  ) evidence(filename, metadata);
+
+  INSERT INTO storage.objects (bucket_id, name, owner)
+  SELECT storage_bucket, storage_key, created_by_user_id
+  FROM public.artifacts
+  WHERE organization_id = v_org AND created_by_user_id = v_driver
+    AND metadata->>'artifact_kind' = 'identity';
 
   INSERT INTO public.clients (id, organization_id, name, slug)
   VALUES
@@ -721,13 +737,13 @@ BEGIN
   ----------------------------------------------------------------------------
   -- 3) submit_fieldops_kyc_doc_v1
   ----------------------------------------------------------------------------
-  v_resp := public.submit_fieldops_kyc_doc_v1('idDoc', 'kyc/id-front.jpg', v_k_kyc_doc);
+  v_resp := public.submit_fieldops_kyc_doc_v1('idDoc', v_org || '/kyc/id-front.jpg', v_k_kyc_doc);
   RETURN NEXT ok(
     (v_resp->>'state') = 'uploaded' AND (v_resp ? 'doc_id') AND (v_resp->>'ok')::boolean,
     'submit_fieldops_kyc_doc_v1: happy path returns state=uploaded'
   );
 
-  v_resp2 := public.submit_fieldops_kyc_doc_v1('idDoc', 'kyc/id-front.jpg', v_k_kyc_doc);
+  v_resp2 := public.submit_fieldops_kyc_doc_v1('idDoc', v_org || '/kyc/id-front.jpg', v_k_kyc_doc);
   RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'submit_fieldops_kyc_doc_v1: idempotent replay returns same decision_log_id'
@@ -742,7 +758,7 @@ BEGIN
     'submit_fieldops_kyc_doc_v1: decision_log row written'
   );
 
-  PERFORM public.submit_fieldops_kyc_doc_v1('licenseDoc', 'kyc/license-front.jpg', v_k_kyc_license);
+  PERFORM public.submit_fieldops_kyc_doc_v1('licenseDoc', v_org || '/kyc/license-front.jpg', v_k_kyc_license);
 
   RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_kyc_doc_v1(%L, %L, %L::uuid)',
@@ -755,13 +771,13 @@ BEGIN
   ----------------------------------------------------------------------------
   -- 4) submit_fieldops_kyc_vehicle_v1
   ----------------------------------------------------------------------------
-  v_resp := public.submit_fieldops_kyc_vehicle_v1('ABC-123', 'VIN00000001', '2022', 'Toyota Hiace', 'kyc/istimara.jpg', v_k_kyc_veh);
+  v_resp := public.submit_fieldops_kyc_vehicle_v1('ABC-123', 'VIN00000001', '2022', 'Toyota Hiace', v_org || '/kyc/istimara.jpg', v_k_kyc_veh);
   RETURN NEXT ok(
     (v_resp->>'state') = 'submitted' AND (v_resp ? 'vehicle_id') AND (v_resp->>'ok')::boolean,
     'submit_fieldops_kyc_vehicle_v1: happy path returns state=submitted'
   );
 
-  v_resp2 := public.submit_fieldops_kyc_vehicle_v1('ABC-123', 'VIN00000001', '2022', 'Toyota Hiace', 'kyc/istimara.jpg', v_k_kyc_veh);
+  v_resp2 := public.submit_fieldops_kyc_vehicle_v1('ABC-123', 'VIN00000001', '2022', 'Toyota Hiace', v_org || '/kyc/istimara.jpg', v_k_kyc_veh);
   RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'submit_fieldops_kyc_vehicle_v1: idempotent replay returns same decision_log_id'
@@ -779,7 +795,7 @@ BEGIN
   -- Invalid: VIN too short
   RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_kyc_vehicle_v1(%L, %L, %L, %L, %L, %L::uuid)',
-           'ABC-123', 'SHORT', '2022', 'Toyota Hiace', 'kyc/istimara.jpg', v_k_kyc_veh_bad),
+           'ABC-123', 'SHORT', '2022', 'Toyota Hiace', v_org || '/kyc/istimara.jpg', v_k_kyc_veh_bad),
     '22023',
     NULL,
     'submit_fieldops_kyc_vehicle_v1: VIN < 8 chars raises 22023'
