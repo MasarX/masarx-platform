@@ -19,6 +19,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
+  selectFieldOpsPluralForm,
 } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
@@ -230,13 +231,13 @@ export function MobileV2ReceiveSheet(
         {/* Reconciliation chip row — missing / surplus / verified. */}
         <FxRow gap={MOBILE_V2_SPACING.md} wrap>
           <FxChip theme={theme} dense tone="warning">
-            {formatFieldOpsTemplate(copy.missingChip, { count: missingLabel }, displayLocale)}
+            {formatFieldOpsTemplate(selectFieldOpsPluralForm(copy, "missingChip", displayLocale, props.missingCount), { count: missingLabel }, displayLocale)}
           </FxChip>
           <FxChip theme={theme} dense tone="info">
-            {formatFieldOpsTemplate(copy.surplusChip, { count: surplusLabel }, displayLocale)}
+            {formatFieldOpsTemplate(selectFieldOpsPluralForm(copy, "surplusChip", displayLocale, props.surplusCount), { count: surplusLabel }, displayLocale)}
           </FxChip>
           <FxChip theme={theme} dense tone="success">
-            {formatFieldOpsTemplate(copy.verifiedChip, { count: verifiedLabel }, displayLocale)}
+            {formatFieldOpsTemplate(selectFieldOpsPluralForm(copy, "verifiedChip", displayLocale, props.verifiedCount), { count: verifiedLabel }, displayLocale)}
           </FxChip>
         </FxRow>
       </FxCol>

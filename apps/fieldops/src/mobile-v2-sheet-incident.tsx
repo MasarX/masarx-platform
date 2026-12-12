@@ -36,6 +36,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import {
@@ -559,7 +560,7 @@ export function MobileV2IncidentSheet(
                       writingDirection: direction,
                     }}
                   >
-                    {copy.evidenceAttachedCount
+                    {selectFieldOpsPluralForm(copy, "evidenceAttachedCount", displayLocale, maxEvidenceItems)
                       .replace("{count}", () => formatMobileV2Number(evidenceArtifacts.length, displayLocale))
                       .replace("{max}", () => formatMobileV2Number(maxEvidenceItems, displayLocale))}
                   </Text>

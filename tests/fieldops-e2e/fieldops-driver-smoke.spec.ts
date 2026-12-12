@@ -2115,7 +2115,7 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
   const assertOutbox = async (pending: boolean) => {
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
     await expect(page.getByText(copy.title, { exact: true })).toBeVisible();
-    const count = pending ? header.outboxActive.replace('{count}', '١') : header.outboxQueued.replace('{count}', '٠');
+    const count = pending ? 'نشطة واحدة' : header.outboxQueued.replace('{count}', '٠');
     await expect(page.getByText(header.outboxSub.replace('{outbox}', count)
       .replace('{network}', header.online), { exact: true })).toBeVisible();
     await expect(page.getByLabel(copy.connectivityStatusA11y.replace('{status}', copy.connectivity.online), {

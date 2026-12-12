@@ -21,7 +21,7 @@ function outboxStatus(): string {
   const segments = [
     ["queued", more.outboxQueued],
     ["in-flight", more.outboxInFlight],
-    ["failed", more.outboxFailed],
+    ["failed", more.outboxFailedOther],
   ].flatMap(([status, template]) => {
     const count = entries.filter((entry) => entry.status === status).length;
     return count > 0 ? [template.replace("{count}", String(count))] : [];

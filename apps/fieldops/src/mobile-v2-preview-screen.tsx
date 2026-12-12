@@ -4766,7 +4766,14 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   .filter((seg) => seg.length > 0)
                   .join(" · "))
               : activeTabId === "mobile-pickups"
-            ? (pickupsRpc.data === undefined ? "" : strings.header.pickupsSub.replace("{pending}", () => headerNumber(livePickups.filter((p) => p.status === "pending").length)).replace("{picked}", () => headerNumber(livePickups.reduce((n, p) => n + p.picked, 0))).replace("{expected}", () => headerNumber(livePickups.reduce((n, p) => n + p.expectedQty, 0))))
+            ? (pickupsRpc.data === undefined ? "" : (() => {
+                // In a done/total ratio the noun agrees with the total (#1270).
+                const expected = livePickups.reduce((n, p) => n + p.expectedQty, 0);
+                return selectFieldOpsPluralForm(strings.header, "pickupsSub", ctx.locale, expected)
+                  .replace("{pending}", () => headerNumber(livePickups.filter((p) => p.status === "pending").length))
+                  .replace("{picked}", () => headerNumber(livePickups.reduce((n, p) => n + p.picked, 0)))
+                  .replace("{expected}", () => headerNumber(expected));
+              })())
             : activeTabId === "mobile-pickup-detail"
               ? (() => {
                   const p = livePickups.find((x) => x.id === activePickupId);
@@ -4775,7 +4782,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               : activeTabId === "mobile-wallet"
                 ? strings.header.walletSub
                 : activeTabId === "mobile-returns"
-                  ? (returnsRpc.data === undefined ? "" : strings.header.returnsSub.replace("{failed}", () => headerNumber(liveReturns.failed.length)).replace("{returned}", () => headerNumber(liveReturns.returned.length)))
+                  ? (returnsRpc.data === undefined ? "" : strings.header.returnsSub
+                      .replace("{failed}", () => selectFieldOpsPluralForm(strings.header, "returnsFailed", ctx.locale, liveReturns.failed.length).replace("{count}", () => headerNumber(liveReturns.failed.length)))
+                      .replace("{returned}", () => selectFieldOpsPluralForm(strings.header, "returnsReturned", ctx.locale, liveReturns.returned.length).replace("{count}", () => headerNumber(liveReturns.returned.length))))
                   : activeTabId === "mobile-hub-pickup"
                     ? (() => {
                         if (hubPickupRpc.data === undefined) return "";
@@ -4831,7 +4840,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                             ? `${latestVehicleReadback.plate} - ${formatMobileV2VehicleReadbackState(latestVehicleReadback.state, strings)}`
                                             : headerStep(2, strings.header.kycVehicleStep)
                                           : activeTabId === "mobile-kyc-vehicle-photos"
-                                            ? headerStep(3, strings.header.vehiclePhotosStep
+                                            ? headerStep(3, selectFieldOpsPluralForm(strings.header, "vehiclePhotosStep", ctx.locale, liveVehicleAngles.length)
                                                 .replace("{captured}", () => headerNumber(liveCapturedVehicleAngleIds.length))
                                                 .replace("{total}", () => headerNumber(liveVehicleAngles.length)))
                                   : activeTabId === "mobile-trips"
@@ -4841,7 +4850,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                         ? strings.liveReads.deviceStateUnknown
                                         : strings.header.outboxSub
                                             .replace("{outbox}", () => outboxEntries.length > 0
-                                              ? strings.header.outboxActive.replace("{count}", () => headerNumber(outboxEntries.length))
+                                              ? selectFieldOpsPluralForm(strings.header, "outboxActive", ctx.locale, outboxEntries.length).replace("{count}", () => headerNumber(outboxEntries.length))
                                               : strings.header.outboxQueued.replace("{count}", () => headerNumber(queueCount)))
                                             .replace("{network}", () => (online ? strings.header.online : strings.header.offline))
                                       : activeTabId === "mobile-more"

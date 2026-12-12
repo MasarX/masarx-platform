@@ -381,7 +381,7 @@ describe("MobileV2TransferSheet localization (#302, #1530)", () => {
       expect(texts).toContain(copy.confirmTransferA11y);
       expect(texts).toContain(expectedCta);
       expect(texts).toContain(
-        formatFieldOpsTemplate(copy.parcelsSelectedHeading, { progress: expectedProgress }, locale),
+        formatFieldOpsTemplate(copy.parcelsSelectedHeadingFew, { progress: expectedProgress }, locale),
       );
 
       if (assertNoLatin) {
@@ -754,13 +754,13 @@ describe("MobileV2ReceiveSheet localization (#302, #1530)", () => {
       expect(texts).toContain(copy.scannedLabel);
       expect(texts).toContain(copy.scanNextParcelCta);
       expect(texts).toContain(
-        formatFieldOpsTemplate(copy.missingChip, { count: expectedMissing }, locale),
+        formatFieldOpsTemplate(copy.missingChipFew, { count: expectedMissing }, locale),
       );
       expect(texts).toContain(
-        formatFieldOpsTemplate(copy.surplusChip, { count: expectedSurplus }, locale),
+        formatFieldOpsTemplate(copy.surplusChipTwo, { count: expectedSurplus }, locale),
       );
       expect(texts).toContain(
-        formatFieldOpsTemplate(copy.verifiedChip, { count: expectedVerified }, locale),
+        formatFieldOpsTemplate(copy.verifiedChipMany, { count: expectedVerified }, locale),
       );
 
       const fractionEl = Array.from(view.container.querySelectorAll<HTMLElement>('[dir="ltr"]')).find(

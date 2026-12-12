@@ -17,6 +17,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
+  selectFieldOpsPluralForm,
 } from "./i18n";
 import { FxButton, FxChip, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
@@ -102,7 +103,7 @@ export function MobileV2TaskFiltersSheet(
       onClose={props.onClose}
       title={props.title ?? copy.defaultTitle}
       subtitle={formatFieldOpsTemplate(
-        copy.activeSubtitle,
+        selectFieldOpsPluralForm(copy, "activeSubtitle", displayLocale, props.activeCount),
         { count: activeCountLabel },
         displayLocale,
       )}

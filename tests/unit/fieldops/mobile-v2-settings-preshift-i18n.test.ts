@@ -150,7 +150,7 @@ describe("MobileV2SettingsScreen localization (#302)", () => {
       expect(joined).toContain(copy.notificationsA11y);
       expect(joined).toContain(expectedRatio);
       expect(joined).toContain(
-        formatFieldOpsTemplate(copy.notificationsSub, { ratio: expectedRatio }, locale),
+        formatFieldOpsTemplate(copy.notificationsSubFew, { ratio: expectedRatio }, locale),
       );
       expect(joined).toContain(copy.sectionShift);
       expect(joined).toContain(copy.takeBreakLabel);

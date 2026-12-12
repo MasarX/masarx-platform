@@ -62,7 +62,7 @@ describe.each([
   ["en-SA", EN_STRINGS.shell, "2"],
   ["ar-SA", AR_STRINGS.shell, "٢"],
 ] as const)("the FieldOps V2 sync banner (%s)", (locale, strings, count) => {
-  const offline = strings.pendingOffline.replace("{count}", count);
+  const offline = strings.pendingOfflineTwo.replace("{count}", count);
   const syncing = strings.syncingCount.replace("{count}", count);
 
   test("is a button with a polite live region that keeps its action", () => {
