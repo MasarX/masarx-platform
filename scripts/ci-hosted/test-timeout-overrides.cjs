@@ -11,12 +11,14 @@ const playwrightModules = new Set(['@playwright/test', 'playwright/test']);
 const vitestModules = new Set(['vitest', '@vitest/runner']);
 const sourceFile = file => /\.[cm]?[jt]sx?$/.test(file) && !/\.d\.[cm]?ts$/.test(file);
 
+const vitestConfig = 'apps/console-v2/vitest.config.ts';
+const appRoot = paths.dirname(vitestConfig);
 const setupKinds = new Map([
   ['config/tooling/jest.config.unit.js', 'unit'],
   ['config/tooling/jest.config.ui.js', 'component'],
   ['config/tooling/jest.config.ui.fieldops.js', 'component'],
   ['config/tooling/jest.config.js', 'integration'],
-  ['apps/console-v2/vitest.config.ts', 'component'],
+  [vitestConfig, 'component'],
 ]);
 
 function testKind(file, source, deps) {
@@ -35,9 +37,12 @@ function testKind(file, source, deps) {
 function dependencies(file, source) {
   const modules = new Set(), setups = new Set(), patterns = new Set();
   const globals = new Set(['jest', 'test', 'it', 'describe', 'beforeEach', 'beforeAll', 'afterEach', 'afterAll']);
+  const aliases = [];
   let jestGlobals = false;
   const { parsed, moduleName, resolve, declaration } = bindings(file, source);
-  const needsOwner = !testKind(file, '', { modules });
+  const hasExports = parsed.statements.some(stmt => ts.isExportDeclaration(stmt) || ts.isExportAssignment(stmt) ||
+    stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword));
+  const needsOwner = hasExports || !testKind(file, '', { modules });
   function collectPaths(input, paths, depth = 0) {
     if (depth > 16) return;
     const node = resolve(input);
@@ -53,6 +58,26 @@ function dependencies(file, source) {
     } else {
       const name = moduleName(node);
       if (name) paths.add(name);
+    }
+  }
+  // Read the configured Vite string and anchored package aliases. Treat
+  // regex literals as data, never execute project code or a supplied regex.
+  function collectAliases(list) {
+    if (!ts.isArrayLiteralExpression(list)) return;
+    for (const entry of list.elements) {
+      if (!ts.isObjectLiteralExpression(entry)) continue;
+      const field = key => entry.properties.find(prop => prop.name?.text === key)?.initializer;
+      const match = field('find'), replacement = field('replacement');
+      if (!match || !replacement || !ts.isCallExpression(replacement) ||
+          replacement.expression.getText() !== 'path.resolve' || replacement.arguments[0]?.getText() !== 'appRoot') continue;
+      const dest = moduleName(replacement.arguments[1]);
+      if (!dest) continue;
+      if (ts.isStringLiteralLike(match)) aliases.push({ prefix: match.text, dest, type: 'prefix' });
+      else if (ts.isRegularExpressionLiteral(match)) {
+        const raw = match.text.replaceAll('\\/', '/');
+        const parts = /^\/\^([@\w./-]+?)(\/\(\.\+\))?\$\/$/.exec(raw);
+        if (parts) aliases.push({ prefix: parts[1], dest, type: parts[2] ? 'subpath' : 'exact' });
+      }
     }
   }
   function collect(node) {
@@ -73,6 +98,16 @@ function dependencies(file, source) {
       collectPaths(node.initializer || node.name, setups);
     } else if (ts.isPropertyAssignment(node) && node.name.text === 'testMatch' && setupKinds.has(file)) {
       collectPaths(node.initializer, patterns);
+    } else if (file === vitestConfig && ts.isPropertyAssignment(node) && node.name.text === 'alias') {
+      collectAliases(resolve(node.initializer));
+    } else if (needsOwner && !jestGlobals && ts.isVariableDeclaration(node) && node.initializer &&
+        ts.isObjectBindingPattern(node.name) && node.name.elements.some(item => globals.has((item.propertyName || item.name).text)) &&
+        ['globalThis', 'global', 'window', 'self'].includes(resolve(node.initializer).getText())) {
+      jestGlobals = true;
+    } else if (needsOwner && !jestGlobals && (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+        globals.has(node.name?.text || moduleName(node.argumentExpression)) &&
+        ['globalThis', 'global', 'window', 'self'].includes(resolve(node.expression).getText())) {
+      jestGlobals = true;
     } else if (needsOwner && !jestGlobals && ts.isIdentifier(node) && globals.has(node.text) &&
         ts.isExpressionNode(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) &&
         !declaration(node)) {
@@ -81,7 +116,7 @@ function dependencies(file, source) {
     ts.forEachChild(node, collect);
   }
   collect(parsed);
-  return { modules, setups, patterns, jestGlobals: jestGlobals || modules.has('@jest/globals') };
+  return { modules, setups, patterns, aliases, exportsGlobal: hasExports && jestGlobals, jestGlobals: jestGlobals || modules.has('@jest/globals') };
 }
 
 function runtimeKind(file, source, { modules } = dependencies(file, source)) {
@@ -92,7 +127,7 @@ function runtimeKind(file, source, { modules } = dependencies(file, source)) {
 
 function runnerGraph(files, read, reuse, changed) {
   const inputs = new Map(), consumers = new Map(), owners = new Map();
-  const exports = new Map(), browserSources = new Set();
+  const exports = new Map(), runnerSources = new Set(), browserSources = new Set();
   const roots = [];
   for (const file of files) {
     if (!sourceFile(file)) continue;
@@ -107,9 +142,21 @@ function runnerGraph(files, read, reuse, changed) {
   }
 
   function target(file, specifier) {
-    if (!specifier || (!specifier.startsWith('.') && !specifier.startsWith('<rootDir>/'))) return;
-    const path = specifier.startsWith('<rootDir>/') ? paths.normalize(specifier.slice(10))
-      : paths.join(paths.dirname(file), specifier);
+    if (!specifier) return;
+    let path;
+    if (specifier.startsWith('<rootDir>/')) path = paths.normalize(specifier.slice(10));
+    else if (specifier.startsWith('.')) path = paths.join(paths.dirname(file), specifier);
+    else if (file.startsWith(appRoot + '/')) {
+      for (const { prefix, type, dest } of inputs.get(vitestConfig)?.aliases || []) {
+        if (specifier === prefix && type !== 'subpath') path = paths.join(appRoot, dest);
+        else if (specifier.startsWith(prefix + '/') && type !== 'exact') {
+          const tail = specifier.slice(prefix.length + 1);
+          path = paths.join(appRoot, type === 'prefix' ? paths.join(dest, tail) : dest.replace('$1', () => tail));
+        }
+        if (path) break;
+      }
+    }
+    if (!path) return;
     if (inputs.has(path)) return path;
     const stem = path.replace(/\.[cm]?jsx?$/, '');
     for (const ext of ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts']) {
@@ -125,17 +172,19 @@ function runnerGraph(files, read, reuse, changed) {
         if (paths.matchesGlob(candidate, pattern)) roots.push([candidate, setupKinds.get(file)]);
       }
     }
+    if (inputs.get(file).exportsGlobal) runnerSources.add(file);
     const imports = new Set();
     dependenciesByFile.set(file, imports);
     for (const name of modules) {
       if (playwrightModules.has(name)) browserSources.add(file);
+      if (vitestModules.has(name) || name === '@jest/globals') runnerSources.add(file);
       const dependency = target(file, name);
       if (!dependency) continue;
       imports.add(dependency);
       if (!consumers.has(dependency)) consumers.set(dependency, new Set());
       consumers.get(dependency).add(file);
     }
-    if (kind && /\.(?:test|spec|e2e|capture)\./.test(file)) roots.push([file, kind]);
+    if (kind && /\.(?:test|spec|e2e|capture)\./.test(file)) roots.push([file, detox(file) ? 'detox' : kind]);
     if (setups.size) {
       const setupKind = setupKinds.get(file) || kind;
       for (const name of setups) {
@@ -150,7 +199,7 @@ function runnerGraph(files, read, reuse, changed) {
     for (const file of affected) for (const parent of consumers.get(file) || []) affected.add(parent);
     return affected;
   }
-  const browserImports = callers(browserSources);
+  const runnerImports = callers(runnerSources), browserImports = callers(browserSources);
   for (const [file, kind] of roots) {
     if (!owners.has(file)) owners.set(file, new Set());
     const kinds = owners.get(file);
@@ -161,24 +210,30 @@ function runnerGraph(files, read, reuse, changed) {
   function kinds(file) {
     if (owners.has(file)) return owners.get(file);
     const input = inputs.get(file);
-    if (input?.kind) return new Set([input.kind]);
+    if (input?.kind) return new Set([detox(file) ? 'detox' : input.kind]);
     // An isolated Jest registration with no consumer cannot establish a
     // looser project limit. Its settings must be safe in every Jest project.
     return new Set(input?.jestGlobals ? setupKinds.values() : []);
   }
-  function fixture(file, name) {
+  // Bindings are specific to a revision and runner. A suite callback also
+  // needs its defining lexical scope, even if it has no framework imports.
+  function local(file, name, factory, browser) {
     const path = target(file, name);
-    if (browserImports.has(path)) return path;
+    if (factory || runnerImports.has(path) || (browser && browserImports.has(path))) return path;
   }
-  function exported(file, name) {
-    const id = file + '#' + name;
+  function exported(file, name, context, factory) {
+    const id = JSON.stringify([file, name, context, factory]);
     if (!exports.has(id)) {
-      exports.set(id, []); // A re-export cycle cannot prove a binding by itself.
-      exports.set(id, inventory(file, read(file), undefined, read, 'browser', graph, name));
+      exports.set(id, []); // Re-export cycles alone cannot prove a binding.
+      exports.set(id, inventory(file, read(file), undefined, read, context, graph, name, factory));
     }
     return exports.get(id);
   }
-  const graph = { inputs, owners, kinds, callers, fixture, exported };
+  function redirected(file, prior) {
+    if (!prior || !inputs.has(file)) return false;
+    return [...inputs.get(file).modules].some(name => target(file, name) !== prior.target(file, name));
+  }
+  const graph = { inputs, owners, kinds, callers, local, exported, target, redirected };
   return graph;
 }
 
@@ -374,15 +429,16 @@ function readerPath(file, from) {
 }
 
 function inventory(file, source, identify = row => row, read = path => readFileSync(path, 'utf8'),
-    kind = testKind(file, source), graph, exportName) {
+    runnerKind = testKind(file, source), graph, exportName, factory) {
+  const kind = runnerKind === 'detox' ? 'browser' : runnerKind;
   if (!kind) return [];
   const context = analysis(file, source);
   const { parsed, fail, declaration, resolve, bound, moduleName } = context;
-  const playwright = kind === 'browser' && !detox(file);
+  const playwright = runnerKind === 'browser' && (!detox(file) || graph?.owners.get(file)?.has('browser'));
   // A mixed helper can contain both Jest hooks and Playwright registrations.
   // Only defer an explicit Playwright binding when its browser pass is certain.
   const owners = graph?.owners.get(file);
-  const otherBrowserPass = !playwright && !detox(file) && owners?.has('browser');
+  const otherBrowserPass = !playwright && owners?.has('browser');
   const otherTestPass = playwright && owners?.has('browser') && owners.size > 1;
   const capMs = caps[`${kind}Ms`];
   const entries = [];
@@ -447,23 +503,23 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     fail(key, 'computed runner method');
   }
 
+  let resolvingFactory = factory;
   function namespace(name) {
     if (runnerModules.has(name)) return ['module', name];
-    const path = name && (playwright || otherBrowserPass) && graph?.fixture(file, name);
+    const path = name && graph?.local(file, name, resolvingFactory, playwright || otherBrowserPass);
     if (path) return ['localModule', path];
   }
   function imported(name, key) {
     if (otherBrowserPass && playwrightModules.has(name)) return [];
     if (otherTestPass && (name === '@jest/globals' || vitestModules.has(name))) return [];
-    const path = name && (playwright || otherBrowserPass) && graph?.fixture(file, name);
-    if (path && otherBrowserPass) return [];
-    if (path) return graph.exported(path, key);
+    const path = name && graph?.local(file, name, resolvingFactory, playwright || otherBrowserPass);
+    if (path) return graph.exported(path, key, runnerKind, resolvingFactory);
     if (playwrightModules.has(name) && key === 'default') return ['test'];
     if (name === '@vitest/runner' && key === 'getCurrentTest') return ['currentTask'];
     return runners.has(key) ? [key] : [];
   }
   function member(base, key) {
-    if (base[0] === 'localModule') return otherBrowserPass ? [] : graph.exported(base[1], key);
+    if (base[0] === 'localModule') return graph.exported(base[1], key, runnerKind, resolvingFactory);
     if (base[0] === 'module') {
       if (otherBrowserPass && playwrightModules.has(base[1])) return [];
       if (playwrightModules.has(base[1]) && ['extend', 'describe', 'beforeEach', 'afterEach', 'beforeAll', 'afterAll',
@@ -472,6 +528,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     }
     if (base[0] === 'namespace' && playwright && key === 'default') return ['test'];
     if (base[0] === 'global' || base[0] === 'namespace') {
+      if (base[0] === 'global' && otherTestPass && (hooks.has(key) || ['it', 'test'].includes(key))) return [];
       return globals.has(key) ? base : imported(undefined, key);
     }
     if (base[0] === 'testTask') return key === 'context' ? ['testContext'] : [];
@@ -525,6 +582,9 @@ function inventory(file, source, identify = row => row, read = path => readFileS
           chain.unshift(owner);
           owner = owner.parent.parent;
         }
+        if (resolvingFactory && ts.isVariableDeclaration(owner) && !(owner.parent.flags & ts.NodeFlags.Const)) {
+          fail(node, 'mutable suite factory');
+        }
         let base = info.has(owner) ? ['testInfo'] : contexts.has(owner) ? ['testContext'] :
           localTests.has(owner) ? ['test'] : next(owner.initializer);
         for (const binding of chain) {
@@ -537,9 +597,12 @@ function inventory(file, source, identify = row => row, read = path => readFileS
         }
         return base;
       }
-      if (def && ts.isVariableDeclaration(def)) return next(def.initializer);
+      if (def && ts.isVariableDeclaration(def)) {
+        if (resolvingFactory && !(def.parent.flags & ts.NodeFlags.Const)) fail(node, 'mutable suite factory');
+        return next(def.initializer);
+      }
       // Playwright exposes its hooks on test, never as bare globals.
-      if (!def && otherTestPass && (hooks.has(node.text) || node.text === 'it')) return [];
+      if (!def && otherTestPass && (hooks.has(node.text) || ['it', 'test'].includes(node.text))) return [];
       if (!def && runners.has(node.text)) return [node.text];
       if (!def && globals.has(node.text)) return ['global'];
     }
@@ -562,6 +625,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
         // unresolved namespace without treating every app export as a test.
         if (name === undefined) return ['namespace'];
       }
+      if (resolvingFactory) fail(node, 'unproven suite factory result');
       if (ts.isIdentifier(node.expression)) {
         const result = factoryResult(declaration(node.expression));
         if (result && ts.isConditionalExpression(result)) return next(result);
@@ -610,29 +674,84 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     return [];
   }
 
-  // Resolve a requested fixture export with the same binding rules used
-  // for calls. Follow barrel exports without executing any module.
-  if (exportName) {
-    for (const stmt of parsed.statements) {
-      if (ts.isVariableStatement(stmt) && stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
-        const def = stmt.declarationList.declarations.find(item => item.name.text === exportName);
-        if (def) return runner(def.initializer);
+  // Permit a single static CommonJS forwarding assignment. Additional
+  // statements, computed writes or arbitrary right-hand sides are escapes.
+  function forwardingAssignment() {
+    const statements = parsed.statements.filter(stmt => !ts.isExpressionStatement(stmt) || stmt.expression.text !== 'use strict');
+    const stmt = statements[0];
+    if (statements.length !== 1 || !ts.isExpressionStatement(stmt) || !ts.isBinaryExpression(stmt.expression)) return;
+    const { left, right, operatorToken } = stmt.expression;
+    if (operatorToken.kind !== ts.SyntaxKind.EqualsToken || !ts.isPropertyAccessExpression(left)) return;
+    const full = left.getText() === 'module.exports';
+    if (!full && !['exports', 'module.exports'].includes(left.expression.getText())) return;
+    const call = ts.isPropertyAccessExpression(right) ? right.expression : right;
+    if (!ts.isCallExpression(call) || call.expression.getText() !== 'require' || declaration(call.expression) ||
+        !namespace(moduleName(call.arguments[0]))) return;
+    return { right, key: full ? undefined : left.name.text };
+  }
+  const forward = graph && forwardingAssignment();
+
+  function exportedBinding() {
+    function binding(node) {
+      const fn = factory && (ts.isFunctionDeclaration(node) ? node : callback(node));
+      if (!fn) return runner(node);
+      // The suite's local test function exists only at the registration.
+      // Check the body in its own module with that binding in scope.
+      resolvingFactory = undefined;
+      function checkWrite(value) {
+        if (ts.isIdentifier(value) && ts.isAssignmentTarget(value) && declaration(value) === fn) {
+          fail(value, 'mutable suite factory');
+        }
+        ts.forEachChild(value, checkWrite);
       }
-      if (ts.isExportAssignment(stmt) && exportName === 'default') return runner(stmt.expression);
+      if (ts.isFunctionDeclaration(fn)) checkWrite(parsed);
+      if (factory === 'suite' && fn.parameters[0]) localTests.add(fn.parameters[0]);
+      index(fn);
+      visitCallback(fn, fn);
+      if (entries.length) fail(fn, 'imported suite exceeds the component timeout');
+      return ['suiteFactory'];
+    }
+    function pattern(name) {
+      if (ts.isIdentifier(name)) return name.text === exportName ? name : undefined;
+      for (const item of name.elements) {
+        if (!ts.isBindingElement(item)) continue;
+        const id = pattern(item.name);
+        if (id) return id;
+      }
+    }
+    if (exportName === 'module.exports') return forward && !forward.key ? runner(forward.right) : [];
+    if (forward) {
+      if (forward.key) return forward.key === exportName ? binding(forward.right) : [];
+      return member(runner(forward.right), exportName);
+    }
+    const stars = [];
+    for (const stmt of parsed.statements) {
+      if (stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
+        if (ts.isFunctionDeclaration(stmt) && (stmt.modifiers.some(m => m.kind === ts.SyntaxKind.DefaultKeyword)
+          ? exportName === 'default' : stmt.name?.text === exportName)) return factory ? binding(stmt) : [];
+        if (ts.isVariableStatement(stmt)) {
+          for (const def of stmt.declarationList.declarations) {
+            const id = pattern(def.name);
+            if (id) return binding(id);
+          }
+        }
+      }
+      if (ts.isExportAssignment(stmt) && exportName === 'default') return binding(stmt.expression);
       if (!ts.isExportDeclaration(stmt) || stmt.isTypeOnly) continue;
       const from = stmt.moduleSpecifier?.text;
       if (from && stmt.exportClause && ts.isNamespaceExport(stmt.exportClause) && stmt.exportClause.name.text === exportName) {
         return namespace(from) || [];
       }
-      if (!stmt.exportClause && from && exportName !== 'default') {
-        const path = imported(from, exportName);
-        if (path.length) return path;
-      }
+      if (!stmt.exportClause && from && exportName !== 'default') stars.push(from);
       const item = stmt.exportClause?.elements?.find(e => !e.isTypeOnly && e.name.text === exportName);
       if (item) {
         const key = item.propertyName || item.name;
-        return from ? imported(from, key.text) : runner(key);
+        return from ? imported(from, key.text) : binding(key);
       }
+    }
+    for (const from of stars) {
+      const path = imported(from, exportName);
+      if (path.length) return path;
     }
     return [];
   }
@@ -640,6 +759,10 @@ function inventory(file, source, identify = row => row, read = path => readFileS
   // The CommonJS export is both the namespace and the callable test.
   function callPath(node) {
     const path = runner(node.expression);
+    if (path[0] === 'localModule') {
+      const target = graph.exported(path[1], 'module.exports', runnerKind);
+      if (target.length) return target;
+    }
     if (path[0] === 'module' && playwrightModules.has(path[1])) return otherBrowserPass ? [] : ['test'];
     return path;
   }
@@ -739,6 +862,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
 
   // Index callback arguments before visiting any bodies. Named declarations
   // can precede or follow their registrations and can be registered repeatedly.
+  const importedCallbacks = new Set();
   function index(node) {
     if (ts.isCallExpression(node)) {
       const path = callPath(node);
@@ -746,6 +870,15 @@ function inventory(file, source, identify = row => row, read = path => readFileS
       if (!registration(node, path)) return ts.forEachChild(node, index);
       if (playwright && ['test', 'describe', 'only', 'parallel', 'serial', 'beforeAll', 'beforeEach', 'afterAll', 'afterEach']
         .includes(path.at(-1)) && !callback(node.arguments.at(-1))) fail(node, 'unproven runner callback');
+      if (kind === 'component' && (path.includes('suite') || path.includes('describe')) &&
+          node.arguments.length > 1 && !node.arguments.some(callback)) {
+        const arg = node.arguments.at(-1);
+        resolvingFactory = path.includes('each') || path.includes('for') ? 'row' : 'suite';
+        const binding = runner(arg);
+        resolvingFactory = undefined;
+        if (binding[0] !== 'suiteFactory') fail(arg, 'unproven suite factory');
+        importedCallbacks.add(arg);
+      }
       for (const arg of node.arguments) {
         const fn = callback(arg);
         if (!fn) continue;
@@ -879,6 +1012,9 @@ function inventory(file, source, identify = row => row, read = path => readFileS
       } else break;
     }
     const parent = value.parent;
+    // Loading a module for side effects does not export its namespace.
+    if (path[0] === 'localModule' && ts.isExpressionStatement(parent) && ts.isCallExpression(node) && value === node) return;
+    if (forward && value === forward.right) return;
     if (ts.isTypeOfExpression(parent)) return;
     if (playwright && ts.isExportAssignment(parent) && path[0] === 'test') return;
     if (['testTask', 'testContext'].includes(path[0]) &&
@@ -1017,9 +1153,9 @@ function inventory(file, source, identify = row => row, read = path => readFileS
         }
       } else {
         for (const arg of args.slice(1)) {
-          if (callback(arg)) continue;
+          if (callback(arg) || importedCallbacks.has(arg)) continue;
           const value = resolve(arg);
-          if (ts.isObjectLiteralExpression(value) || (arg === args[1] && args.length === 3 && callback(args[2]))) {
+          if (ts.isObjectLiteralExpression(value) || (arg === args[1] && args.length === 3 && (callback(args[2]) || importedCallbacks.has(args[2])))) {
             options(node, arg, root + ' timeout');
           } else if (arg !== args[1]) record(node, arg, root + ' timeout');
         }
@@ -1044,6 +1180,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     }
     ts.forEachChild(node, checkCallbackUse);
   }
+  if (exportName) return exportedBinding();
   index(parsed);
   visit(parsed);
   if (withOverrides.size) checkCallbackUse(parsed);
