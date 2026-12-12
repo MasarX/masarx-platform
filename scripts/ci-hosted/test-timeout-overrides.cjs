@@ -460,17 +460,13 @@ function bindings(file, source) {
     }
   }
   const nodeModule = name => name === 'node:module' || name === 'module';
-  const ambient = (node, name) => ts.isIdentifier(node) && node.text === name && !declaration(node);
   const namedRequire = node => ts.isIdentifier(node) && node.text === 'require';
-  function builtinRequire(node) {
-    if (!namedRequire(node)) return false;
+  function commonJSBinding(node, name) {
+    if (!ts.isIdentifier(node) || node.text !== name) return false;
     const def = declaration(node);
-    if (!def) return true;
-    // Declare-only bindings disappear before Jest supplies CommonJS require.
-    // A runtime parameter or shim does not prove a built-in module binding.
-    const stmt = ts.isVariableDeclaration(def) ? def.parent.parent : def;
-    return (ts.isVariableStatement(stmt) || ts.isFunctionDeclaration(stmt)) &&
-      stmt.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.DeclareKeyword);
+    // TypeScript erases both direct declarations and members of declare global.
+    return !def || ((ts.isVariableDeclaration(def) || ts.isFunctionDeclaration(def)) &&
+      !!(def.flags & ts.NodeFlags.Ambient));
   }
   function moduleNamespace(input, depth = 0) {
     if (depth > 16) return false;
@@ -478,7 +474,7 @@ function bindings(file, source) {
     if (!node) return false;
     if (ts.isAwaitExpression(node)) return moduleNamespace(node.expression, depth + 1);
     if (ts.isCallExpression(node)) {
-      return (node.expression.kind === ts.SyntaxKind.ImportKeyword || builtinRequire(resolve(node.expression))) &&
+      return (node.expression.kind === ts.SyntaxKind.ImportKeyword || commonJSBinding(resolve(node.expression), 'require')) &&
         nodeModule(moduleName(node.arguments[0]));
     }
     if (!ts.isIdentifier(node)) return false;
@@ -520,7 +516,7 @@ function bindings(file, source) {
     const ownUrl = ts.isPropertyAccessExpression(base) && base.name.text === 'url' &&
       ts.isMetaProperty(base.expression) && base.expression.keywordToken === ts.SyntaxKind.ImportKeyword;
     // These anchors resolve from the current file, just like ordinary require.
-    if ((ownUrl || ambient(base, '__filename')) && createsRequire(resolve(callee.expression))) return 'require';
+    if ((ownUrl || commonJSBinding(base, '__filename')) && createsRequire(resolve(callee.expression))) return 'require';
   }
   return { parsed, fail, declaration, resolve, moduleName, loadMode };
 }

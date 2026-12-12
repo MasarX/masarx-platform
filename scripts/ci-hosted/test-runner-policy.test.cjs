@@ -2036,6 +2036,9 @@ test('erased require declarations still prove a same-file createRequire loader',
       [file]: preamble + 'const {prepare}=load("@probe/load");prepare(()=>{},' + ms + ');',
     });
     for (const declaration of ['', 'declare const require:any;', 'declare var require:any;',
+      'export {};declare global { var require:NodeRequire }',
+      'declare const __filename:string;',
+      'export {};declare global { var require:NodeRequire; var __filename:string }',
       'declare function require(id:string):any;', 'declare const require:NodeRequire;']) {
       const caller = ms => source(ms, declaration + prefix);
       assert.doesNotThrow(() => verifyModuleChange(base, caller(cap)));
@@ -2054,6 +2057,9 @@ test('erased require declarations still prove a same-file createRequire loader',
       'function require(){return {createRequire:()=>()=>({prepare(fn){fn()}})}}',
     ]) {
       assert.doesNotThrow(() => verifyModuleChange(base, source(cap + 1, shadow + prefix)));
+      // A block keeps these shims local inside Jest's CommonJS wrapper.
+      const block = '{' + source(cap + 1, shadow + prefix)[file] + '}';
+      assert.doesNotThrow(() => verifyModuleChange(base, { [file]: block }));
     }
   }
 });
