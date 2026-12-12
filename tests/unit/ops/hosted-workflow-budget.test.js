@@ -257,6 +257,40 @@ test('uses the target default snapshot for listeners, their local calls and chai
   expect(plan()).toMatchObject({ planned: 19, downstream: [listener, next] });
 });
 
+test('retains a matrix guarded by a mixed-case input in a nested reusable workflow', () => {
+  const reserve = loadHostedWorkflows(root);
+  const entry = './.github/workflows/entry.yml';
+  const nested = './.github/workflows/nested.yml';
+  const suite = './.github/workflows/suite.yml';
+  const workflows = {
+    [entry]: { on: 'workflow_dispatch', jobs: { base: {}, call: { uses: nested } } },
+    [nested]: {
+      on: { workflow_call: null },
+      jobs: { call: { uses: suite, with: { Mode: 'full' } } },
+    },
+    [suite]: {
+      on: { workflow_call: { inputs: { Mode: { type: 'string', required: true } } } },
+      jobs: { fan: { if: "inputs.Mode == 'full'", strategy: { matrix: { shard: [1, 2, 3] } } } },
+    },
+  };
+  const read = file => workflowAt(workflows, file);
+  expect(countHostedJobs(workflows[entry].jobs, 'workflow_dispatch', read)).toBe(4);
+  expect(peakHostedJobs(workflows[entry].jobs, 'workflow_dispatch', read)).toBe(4);
+  expect(hostedAdmissionPlan(workflows, reserve, 'workflow_dispatch', 'entry.yml', {}).planned).toBe(4);
+});
+
+test('rejects malformed job collections and entries on load and in reusable workflows', () => {
+  const call = { invoke: { uses: './.github/workflows/called.yml' } };
+  for (const jobs of [[], {}, 'invalid', null, { bad: null }, { bad: [] }, { bad: 'text' }, { bad: 1 }]) {
+    const called = { on: 'workflow_call', jobs };
+    execFileSync.mockReturnValueOnce(JSON.stringify({ './.github/workflows/called.yml': called }));
+    expect(() => loadHostedWorkflows(root)).toThrow(/jobs mapping|job entry/);
+    expect(() => countHostedJobs(jobs, 'push')).toThrow(/jobs mapping|job entry/);
+    expect(() => peakHostedJobs(call, 'push', () => called)).toThrow(/jobs mapping|job entry/);
+  }
+  expect(peakHostedJobs({ skipped: { if: false } }, 'push')).toBe(0);
+});
+
 test('counts a prototype-named job in the total and in a dependency-aware peak', () => {
   const jobs = {
     wide: { strategy: { matrix: { shard: [1, 2] } } },

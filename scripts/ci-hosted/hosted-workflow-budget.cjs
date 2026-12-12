@@ -115,7 +115,7 @@ function expressionValue(node, context) {
   if (name) {
     if (Object.hasOwn(context.inputs ?? {}, name)) return context.inputs[name];
     const absent = context.callInputs
-      ? !Object.hasOwn(context.callInputs, name)
+      ? !Object.keys(context.callInputs).some(key => key.toLowerCase() === name)
       : context.event !== 'workflow_dispatch';
     return absent ? '' : unknown;
   }
@@ -246,7 +246,20 @@ function dispatchValues(definitions, operation) {
   return values;
 }
 
+function validateJobs(jobs, file) {
+  const mapping = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (!mapping(jobs) || !Object.keys(jobs).length) {
+    throw new Error(`Expected a nonempty jobs mapping in ${file ?? 'workflow'}`);
+  }
+  for (const [id, job] of Object.entries(jobs)) {
+    if (!/^[a-z_][\w-]*$/i.test(id) || !mapping(job) || (file && !Object.keys(job).length)) {
+      throw new Error(`Invalid job entry in ${file ?? 'workflow'}`);
+    }
+  }
+}
+
 function jobConditions(jobs) {
+  validateJobs(jobs);
   return Object.fromEntries(Object.entries(jobs).map(([id, job]) => [id, parseCondition(job.if)]));
 }
 
@@ -411,6 +424,7 @@ function loadHostedWorkflows(root, sha) {
   }
   const workflows = JSON.parse(output);
   if (!Object.keys(workflows).length) throw new Error('No workflow definitions found');
+  for (const [file, workflow] of Object.entries(workflows)) validateJobs(workflow.jobs, file);
   return workflows;
 }
 

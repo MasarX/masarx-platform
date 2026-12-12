@@ -1,4 +1,4 @@
-"""Read-only GitHub REST collection through a configured App-token command."""
+"""GitHub REST collection and configured App command execution."""
 
 from http.client import HTTPException, HTTPSConnection
 import json
@@ -79,7 +79,7 @@ def rows(api, path, key, first=None, **query):
     return results
 
 
-def read_with_app(setting, repository, script, *args, timeout=None):
+def run_with_app(setting, repository, *args, timeout=None, payload=None):
     owner, repo = repository.split("/")
     try:
         prefix = json.loads(os.environ[setting])
@@ -93,9 +93,13 @@ def read_with_app(setting, repository, script, *args, timeout=None):
            if name.upper() not in {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GH_DEBUG"}}
     try:
         result = subprocess.run(
-            [*command, sys.executable, "-B", "-E", "-s", str(Path(script).resolve()), *args],
-            env=env, capture_output=True, check=True, timeout=timeout,
+            [*command, *args], input=payload, env=env, capture_output=True, check=True, timeout=timeout,
         )
         return json.loads(result.stdout)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        raise ReadUnavailable(f"App read failed through {setting}") from error
+        raise ReadUnavailable(f"App command failed through {setting}") from error
+
+
+def read_with_app(setting, repository, script, *args, timeout=None):
+    return run_with_app(setting, repository, sys.executable, "-B", "-E", "-s", str(Path(script).resolve()),
+                        *args, timeout=timeout)
