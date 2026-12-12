@@ -27,20 +27,21 @@ if ! suites="$("${gh_cli[@]}" api --paginate --slurp \
    ! checks="$("${gh_cli[@]}" api --paginate --slurp \
   "repos/$repo/commits/$sha/check-runs?check_name=ci-gate&filter=all&per_page=100")" ||
    ! tier3_checks="$("${gh_cli[@]}" api --paginate --slurp \
-  "repos/$repo/commits/$sha/check-runs?check_name=code-scanning-gate&filter=all&per_page=100")"; then
+  "repos/$repo/commits/$sha/check-runs?filter=all&per_page=100")"; then
   printf '%s\n' 'Could not read CI check evidence for the release commit.' >&2
   exit 1
 fi
 
 if ! jq -se --arg sha "$sha" --argjson suites "$suites" --argjson tier3_suites "$tier3_suites" '
-  def evidence($name; $suites):
+  def evidence($names; $suites):
     .[].check_runs[]
-    | select(.name == $name and .head_sha == $sha and .app.slug == "github-actions")
+    | select((.name as $name | $names | index($name)) != null
+      and .head_sha == $sha and .app.slug == "github-actions")
     | select(.check_suite.id as $suite | $suites | index($suite));
   def latest_passed: max_by(.id) | .status == "completed" and .conclusion == "success";
   # Nightly check suites belong to the caller. Its scanning gate also requires the reusable CI and extended jobs.
-  [ .[1] | evidence("code-scanning-gate"; $tier3_suites) ] as $tier3
-  | ([ .[0] | evidence("ci-gate"; $suites) ] + $tier3 | latest_passed)
+  [ .[1] | evidence(["code-scanning-gate", "tier3 / code-scanning-gate"]; $tier3_suites) ] as $tier3
+  | ([ .[0] | evidence(["ci-gate"]; $suites) ] + $tier3 | latest_passed)
     and ($tier3 | length == 0 or latest_passed)
 ' <<< "$checks"$'\n'"$tier3_checks" > /dev/null; then
   printf '%s\n' 'Release requires a successful ci-gate or code-scanning-gate from the latest qualifying check on the exact SHA, and a successful latest Tier 3 scanning gate when present.' >&2
