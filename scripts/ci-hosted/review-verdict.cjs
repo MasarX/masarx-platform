@@ -182,7 +182,7 @@ const scriptFile = /\.(?:[cm]?[jt]sx?|json)$/;
 const sqlFile = /\.sql$/i;
 const jsCase = /(?<![\w$.])(?:test|it)(?:\s*\.\s*(?:concurrent|each))*\s*\(/g;
 const jsTitle = /(?<![\w$.])(?:test|it)\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/g;
-const jsSkip = /(?<![\w$.])(?:test|it|describe)(?:\s*\.\s*concurrent)?\s*\.\s*(?:skip|only|fixme|todo)\b|(?<![\w$.])x(?:it|test|describe)\s*\(/g;
+const jsSkip = /(?<![\w$.])(?:test|it|describe)(?:\s*\.\s*(?:concurrent|describe|parallel|serial))*\s*\.\s*(skip|only|fixme|todo)\b|(?<![\w$.])(x(?:it|test|describe))\s*\(/g;
 const jsAssertion = /(?<![\w$.])(?:expect(?:\s*\.\s*(?:soft|poll))?|assert(?:\s*\.\s*\w+)*)\s*\(/g;
 const sqlPlan = /\bplan\s*\(\s*(\d+)\s*\)/gi;
 const sqlSkip = /\bskip\s*\(/gi;
@@ -263,7 +263,7 @@ function ignoreEntries(code) {
 }
 
 function measure(filename, text, test) {
-  const counts = { cases: 0, plan: 0, assertions: 0, pgAssertions: 0, skips: 0, ignores: [], titles: [] };
+  const counts = { cases: 0, plan: 0, assertions: 0, pgAssertions: 0, skips: [], ignores: [], titles: [] };
   if (text === undefined) return counts;
   const sql = sqlFile.test(filename);
   const { code, unquoted } = sourceForCounts(text, sql);
@@ -273,12 +273,12 @@ function measure(filename, text, test) {
   if (sql) {
     for (const [, planned] of unquoted.matchAll(sqlPlan)) counts.plan += Number(planned);
     counts.pgAssertions = count(sqlAssertion);
-    counts.skips = count(sqlSkip);
+    counts.skips = [...unquoted.matchAll(sqlSkip)].map(() => 'skip');
   } else {
     counts.cases = count(jsCase);
     counts.titles = [...code.matchAll(jsTitle)].map(([, , title]) => title);
     counts.assertions = count(jsAssertion);
-    counts.skips = count(jsSkip);
+    counts.skips = [...unquoted.matchAll(jsSkip)].map(([, modifier, alias]) => modifier ?? alias);
   }
   return counts;
 }
@@ -289,7 +289,9 @@ const lowered = [['cases', 'test cases'], ['assertions', 'test assertions'], ['p
 function weakenings(before, after) {
   const changes = lowered.filter(([key]) => after[key] < before[key])
     .map(([key, label]) => label + ' ' + before[key] + ' -> ' + after[key]);
-  if (after.skips > before.skips) changes.push('skip or focus markers ' + before.skips + ' -> ' + after.skips);
+  if (!keepsEntries(after.skips, before.skips)) {
+    changes.push('skip or focus markers ' + before.skips.length + ' -> ' + after.skips.length);
+  }
   if (!keepsEntries(after.ignores, before.ignores)) {
     changes.push('test ignore entries ' + before.ignores.length + ' -> ' + after.ignores.length);
   }

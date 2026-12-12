@@ -182,10 +182,19 @@ test.each([
   ['xit', "xit('two', () => {});\n"],
   ['xdescribe', "xdescribe('group', () => {});\n"],
   ['a describe .skip', "describe.skip('group', () => {});\n"],
+  ['a Playwright serial group .skip', "test.describe.serial.skip('group', () => {});\n"],
 ])('adding %s needs a review verdict', async (_, marker) => {
   const files = [{ filename: spec, status: 'modified' }];
   await expect(verdictFor(files, { before: { [spec]: cases('one') }, after: { [spec]: cases('one') + marker } }))
     .rejects.toThrow(spec + ': skip or focus markers 0 -> 1');
+});
+
+test('adding focus when removing a skip still needs a verdict', async () => {
+  const files = [{ filename: spec, status: 'modified' }];
+  await expect(verdictFor(files, {
+    before: { [spec]: "test.skip('one', () => {});\n" },
+    after: { [spec]: "test.only('one', () => {});\n" },
+  })).rejects.toThrow(spec + ': skip or focus markers 1 -> 1');
 });
 
 test.each(policy.guardLists)('changing the test guard or quarantine list %s needs a review verdict', async filename => {
