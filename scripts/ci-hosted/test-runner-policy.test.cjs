@@ -7,7 +7,7 @@ const { posix: paths } = require('node:path');
 const ts = require('typescript');
 const { git, targetBase } = require('./target-policy.cjs');
 const {
-  inventory, analysis, checkAttempt, bootstrap: bootstrapPath, readerPath, testKind, runtimeKind, sourceFile,
+  inventory, runnerGraph, analysis, checkAttempt, bootstrap: bootstrapPath, readerPath, testKind, runtimeKind, sourceFile,
 } = require('./test-timeout-overrides.cjs');
 const timeouts = require('../../config/ci/test-runner-timeouts.json');
 
@@ -43,7 +43,12 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
 
   function readsTimeout(value) {
     const read = value.parent;
-    if (!jestKey || read.expression !== value || ts.isAssignmentTarget(read) || ts.isDeleteExpression(read.parent)) return false;
+    if (!jestKey) return false;
+    if (ts.isVariableDeclaration(read) && read.initializer === value && ts.isObjectBindingPattern(read.name)) {
+      return read.name.elements.every(item => !item.dotDotDotToken && !item.initializer && ts.isIdentifier(item.name) &&
+        (item.propertyName || item.name).text === 'testTimeout');
+    }
+    if (read.expression !== value || ts.isAssignmentTarget(read) || ts.isDeleteExpression(read.parent)) return false;
     return (ts.isPropertyAccessExpression(read) && read.name.text === 'testTimeout') ||
       (ts.isElementAccessExpression(read) && moduleName(read.argumentExpression) === 'testTimeout');
   }
@@ -350,12 +355,12 @@ function targetSource(file, base) {
     ? git(['show', `${base}:${file}`]) : '';
 }
 
-function verifyTimeoutOverrides(file, source, previousSource, previousReader, read) {
+function verifyTimeoutOverrides(file, source, previousSource, previousReader, read, kind, current, prior) {
   const identify = (row, scope) => ({ ...row, scope });
   // Scope includes the suite, case title and occurrence among siblings of
   // the same name. Consume each prior occurrence once, independent of lines.
-  const before = inventory(file, previousSource, identify, previousReader);
-  for (const row of inventory(file, source, identify, read)) {
+  const before = inventory(file, previousSource, identify, previousReader, kind, prior);
+  for (const row of inventory(file, source, identify, read, kind, current)) {
     const index = before.findIndex(old => old.kind === row.kind && old.scope === row.scope && (row.configured_s
       ? old.configured_s >= row.configured_s
       : old.expression === row.expression && source === previousSource));
@@ -399,16 +404,31 @@ function importsReader(file, source, changed) {
 }
 
 function verifyChanges(files, changed, read, previous) {
-  const readers = [...changed].some(file => /^(tests|apps)\/.*\.ts$/.test(file));
-  for (const file of files) {
-    if (!sourceFile(file) || (!changed.has(file) && !readers)) continue;
-    const source = read(file);
-    if (changed.has(file)) {
-      // Bootstrap overrides are forbidden outright, even if the target had one.
-      if (file === bootstrapPath) inventory(file, source);
-      else if (testKind(file, source)) verifyTimeoutOverrides(file, source, previous(file), previous, read);
-    } else if (readers && importsReader(file, source, changed) && testKind(file, source) === 'browser') {
-      inventory(file, source, undefined, read);
+  if (![...changed].some(sourceFile)) return;
+  const listed = new Set(files);
+  const current = runnerGraph(listed, read);
+  const originals = new Map();
+  function before(file) {
+    if (!changed.has(file)) return read(file);
+    if (!originals.has(file)) originals.set(file, previous(file));
+    return originals.get(file);
+  }
+  const prior = runnerGraph(new Set([...listed, ...changed]), before, current, changed);
+  // A helper may gain a stricter consumer without changing a single byte.
+  // Conversely, changing a fixture export can turn an ordinary method call
+  // in an unchanged consumer into a registration.
+  const affected = current.callers(changed);
+  for (const file of prior.callers(changed)) affected.add(file);
+  for (const file of current.inputs.keys()) {
+    if (file === bootstrapPath) {
+      if (changed.has(file)) inventory(file, read(file));
+      continue;
+    }
+    for (const kind of current.kinds(file)) {
+      const added = current.owners.get(file)?.has(kind) && !prior.owners.get(file)?.has(kind);
+      if (!added && !affected.has(file)) continue;
+      const original = !added && prior.kinds(file).has(kind) ? before(file) : '';
+      verifyTimeoutOverrides(file, read(file), original, before, read, kind, current, prior);
     }
   }
 }
@@ -1051,4 +1071,201 @@ test('shared harnesses can select Jest suites and snapshot data without exposing
   for (const names of ['["test"]', '["jest"]', '[unknown]', '["window"];keys.push("it")']) {
     assert.throws(() => snapshot(names));
   }
+});
+
+function verifyModuleChange(before, changed) {
+  const after = { ...before, ...changed };
+  verifyChanges(Object.keys(after), new Set(Object.keys(changed)), file => after[file], file => before[file] || '');
+}
+
+test('runtime consumers propagate every runner cap through shared utilities and setup files', () => {
+  const helper = 'tests/utils/shared.js';
+  const barrel = 'tests/utils/index.ts';
+  const unit = 'tests/unit/x.test.js';
+  const integration = 'tests/integration/x.test.js';
+  const ui = 'tests/ui/x.test.ts';
+  const browser = 'tests/e2e/x.spec.ts';
+  const imports = 'require("../utils");';
+  const common = { [helper]: '', [barrel]: 'export * from "./shared.js";' };
+  for (const [caller, cap] of [[unit, 10000], [ui, 15000], [integration, 60000]]) {
+    const before = { ...common, [caller]: imports };
+    const hook = ms => 'const {beforeEach:prepare}=require("@jest/globals"); prepare(()=>{},' + ms + ');';
+    assert.doesNotThrow(() => verifyModuleChange(before, { [helper]: hook(cap) }));
+    for (const value of [cap + 1, 'unknown', 0]) {
+      assert.throws(() => verifyModuleChange(before, { [helper]: hook(value) }), /timeout/);
+      assert.throws(() => verifyModuleChange({ ...common, [helper]: hook(value) }, { [caller]: imports }), /timeout/);
+    }
+    assert.throws(() => verifyModuleChange(before, { [helper]: 'jest.retryTimes(1);' }));
+  }
+  const before = { ...common, [browser]: 'import "../utils";', [integration]: imports, [ui]: imports };
+  const deadline = ms => 'if(typeof jest!=="undefined")jest.setTimeout(' + ms + ');';
+  assert.doesNotThrow(() => verifyModuleChange(before, { [helper]: deadline(15000) }));
+  assert.throws(() => verifyModuleChange(before, { [helper]: deadline(15001) }), /component timeout/);
+  const limited = { ...before, [helper]: deadline(15000) };
+  assert.throws(() => verifyModuleChange(limited, { [unit]: imports }), /unit timeout/);
+  assert.doesNotThrow(() => verifyModuleChange(limited, { [unit]: 'import type {X} from "../utils";' }));
+  assert.throws(() => verifyModuleChange(limited, { [unit]: 'await import("../utils");' }));
+  for (const [config, key, cap] of [['config/tooling/jest.config.unit.js', 'setupFilesAfterEnv', 10000],
+    ['config/tooling/jest.config.ui.js', 'setupFiles', 15000], ['config/tooling/jest.config.js', 'globalSetup', 60000]]) {
+    const setup = 'module.exports={' + key + ':["<rootDir>/tests/utils/index.ts"]};';
+    const before = { ...common, [config]: setup };
+    assert.doesNotThrow(() => verifyModuleChange(before, { [helper]: deadline(cap) }));
+    assert.throws(() => verifyModuleChange(before, { [helper]: deadline(cap + 1) }), /timeout/);
+    assert.throws(() => verifyModuleChange({ ...common, [helper]: deadline(cap + 1) }, { [config]: setup }), /timeout/);
+  }
+});
+
+test('Vitest suite factories receive a test function, while each and for callbacks receive rows', () => {
+  const check = source => verifyTimeoutOverrides('apps/console-v2/src/example.test.ts', source, '');
+  for (const suite of ['describe', 'suite', 'describe.only', 'describe.skip', 'test.describe', 'test.suite']) {
+    const make = body => suite + '("group",local=>{const run=local;' + body + '});';
+    assert.doesNotThrow(() => check(make('run("x",{timeout:15000,retry:0,repeats:0},()=>{});')));
+    for (const field of ['timeout:15001', 'timeout:limit', 'retry:1', 'repeats:1']) {
+      assert.throws(() => check(make('run("x",{' + field + '},()=>{});')), undefined, suite);
+    }
+    assert.throws(() => check(make('run("x",ctx=>ctx.task.context["onTestFailed"](()=>{},15001));')));
+  }
+  const named = 'function group(local){local("case",ctx=>{const key="onTestFailed";ctx[key](()=>{},15001)})}';
+  assert.throws(() => check(named + 'describe("group",group);'), /component timeout/);
+  assert.throws(() => check('describe("group",test=>test("x",{retry:1},()=>{}));'));
+  for (const method of ['each', 'for']) {
+    const data = 'describe.' + method + '([1])("group",row=>{consume(row);it("x",()=>{},15000)});';
+    assert.doesNotThrow(() => check(data));
+    assert.throws(() => check(data.replace('15000', '15001')));
+  }
+});
+
+test('fixture exports keep runner identity through named, namespace and transitive imports', () => {
+  const fixture = 'tests/e2e/fixtures.ts', barrel = 'tests/e2e/reexport.ts', spec = 'tests/e2e/x.spec.ts';
+  const definition = 'import {test as base} from "@playwright/test";export const custom=base.extend({x:1});';
+  const reexport = 'export {custom as local} from "./fixtures";';
+  const before = { [fixture]: definition, [barrel]: reexport };
+  for (const load of [
+    'import {custom as run} from "./fixtures";',
+    'import * as mod from "./fixtures"; const run=mod.custom;',
+    'import {local as run} from "./reexport";',
+    'import * as mod from "./reexport"; const {local:run}=mod;',
+    'const {custom:run}=await import("./fixtures.js");',
+    'const run=require("./reexport").local;',
+  ]) {
+    const check = body => verifyModuleChange(before, { [spec]: load + body });
+    assert.doesNotThrow(() => check('run.describe.configure({timeout:120000,retries:0});run("x",async({},ctx)=>ctx.setTimeout(120000));'));
+    for (const option of ['timeout:120001', 'timeout:limit', 'retries:1', 'repeatEach:2']) {
+      assert.throws(() => check('run.describe.configure({' + option + '});'), undefined, load);
+    }
+    assert.throws(() => check('run("x",async({},ctx)=>ctx.slow());'), /browser timeout/);
+  }
+  const caller = 'import {local as run} from "./reexport";run.describe.configure({timeout:120001});';
+  const ordinary = 'export const custom={describe:{configure(options){return options}}};';
+  assert.doesNotThrow(() => verifyModuleChange({ ...before, [fixture]: ordinary }, { [spec]: caller }));
+  assert.throws(() => verifyModuleChange({ ...before, [fixture]: ordinary, [spec]: caller }, { [fixture]: definition }), /browser timeout/);
+  const alt = 'import {test as base} from "@playwright/test";const api=base.extend({});export {api as custom};';
+  assert.throws(() => verifyModuleChange({}, { ...before, [fixture]: alt, [spec]: caller }), /browser timeout/);
+});
+
+test('the Vitest current test accessor returns the same task and completion hooks', () => {
+  const check = source => verifyTimeoutOverrides('apps/console-v2/src/demo.test.ts', source, '');
+  for (const load of ['import {getCurrentTest as current} from "@vitest/runner";',
+    'import * as runner from "@vitest/runner"; const current=runner.getCurrentTest;',
+    'const {getCurrentTest:current}=await import("@vitest/runner");']) {
+    for (const name of ['onTestFailed', 'onTestFinished']) {
+      const call = ms => load + 'it("case",()=>{const key="' + name + '";const task=current();if(task) task.context[key](()=>{},' + ms + ')});';
+      assert.doesNotThrow(() => check(call(15000)));
+      for (const n of [15001, 'unknown', 0]) assert.throws(() => check(call(n)), /component timeout/);
+      assert.throws(() => check(load + 'it("x",()=>current()?.context[unknown](()=>{},90000));'));
+    }
+  }
+  assert.doesNotThrow(() => check('const getCurrentTest=()=>({context:{log(){}}});getCurrentTest().context["log"]();'));
+});
+
+test('typeof and scalar destructuring are reads, while object escapes and writes remain forbidden', () => {
+  const unit = source => verifyTimeoutOverrides('tests/unit/a.test.js', source, '');
+  assert.doesNotThrow(() => unit('if(typeof jest!=="undefined")jest.setTimeout(10000);'));
+  assert.throws(() => unit('if(typeof jest!=="undefined")jest.setTimeout(10001);'), /unit timeout/);
+  assert.throws(() => unit('if(typeof jest!=="undefined")jest.retryTimes(1);'));
+  const file = 'config/tooling/jest.config.ui.fieldops.js';
+  const config = readFileSync(file, 'utf8');
+  const check = patch => verifyJestPolicy(file, 'const second=require("./jest.config.ui");' + patch + config, 'componentMs');
+  for (const read of ['const {testTimeout}=second;', 'const {testTimeout:limit}=second;',
+    'const {testTimeout:limit}=require("./jest.config.ui.js");']) assert.doesNotThrow(() => check(read));
+  for (const patch of ['const {testTimeout,...rest}=second;', 'const {testTimeout}=second;mutate(second);',
+    'const {testTimeout}=second;second.testTimeout=200000;']) assert.throws(() => check(patch));
+});
+
+test('shared Jest utilities apply the actual transitive unit ceiling as well as integration', () => {
+  const helper = 'tests/utils/policies.js';
+  const middle = 'tests/integration/helpers/geocodingWebhookIntake.js';
+  const unit = 'tests/unit/integration/geocoding-webhook-intake-helper.test.js';
+  const integration = 'tests/integration/ack/ack-mapping.test.js';
+  const snapshot = files => Object.fromEntries(files.map(file => [file, readFileSync(file, 'utf8')]));
+  const before = snapshot([helper, middle, integration]);
+  const patch = ms => before[helper] + '\nif(typeof jest!=="undefined") jest.setTimeout(' + ms + ');';
+  assert.doesNotThrow(() => verifyModuleChange(before, { [helper]: patch(60000) }));
+  assert.throws(() => verifyModuleChange(before, { [helper]: patch(60001) }), /integration timeout/);
+  const shared = { ...before, ...snapshot([unit]) };
+  for (const ms of [10001, 60000]) {
+    assert.throws(() => verifyModuleChange(shared, { [helper]: patch(ms) }), /unit timeout/);
+    assert.throws(() => verifyModuleChange({ ...before, [helper]: patch(ms) }, snapshot([unit])), /unit timeout/);
+  }
+  assert.doesNotThrow(() => verifyModuleChange(shared, { [helper]: patch(10000) }));
+  const mixed = 'tests/landing-e2e/conformance-report.ts';
+  const consumers = snapshot([mixed, 'tests/unit/landing-conformance-report.test.ts',
+    'tests/ui/conformance-wcag22.test.tsx', 'tests/landing-e2e/landing-conformance-wcag22.spec.ts']);
+  const check = ms => verifyModuleChange(consumers, { [mixed]: consumers[mixed] + '\nif(typeof jest!=="undefined")jest.setTimeout(' + ms + ');' });
+  assert.doesNotThrow(() => check(10000));
+  assert.throws(() => check(10001), /unit timeout/);
+  assert.throws(() => check(15001), /timeout/);
+});
+
+test('test contexts follow setup, re-exports and all applicable projects without treating timers as runners', () => {
+  const util = 'tests/shared/register.ts';
+  const file = 'tests/custom/sample.test.ts';
+  const project = 'module.exports={testMatch:["**/tests/custom/**/*.test.ts"]};';
+  const before = {
+    'config/tooling/jest.config.ui.js': project,
+    [file]: 'import "../shared/register";',
+    [util]: 'beforeAll(()=>{},15000);',
+  };
+  assert.doesNotThrow(() => verifyModuleChange(before, { [util]: before[util] }));
+  assert.throws(() => verifyModuleChange(before, { 'config/tooling/jest.config.unit.js': project }), /unit timeout/);
+  const setup = 'export default {test:{setupFiles:["./shared/setup.ts"]}};';
+  const app = { 'apps/console-v2/vitest.config.ts': setup, 'apps/console-v2/shared/setup.ts': 'import "../../../tests/shared/register";' };
+  assert.throws(() => verifyModuleChange(app, { [util]: 'aroundEach(async go=>go(),15001);' }), /component timeout/);
+  const browser = { 'tests/e2e/x.spec.ts': 'import "../shared/register";' };
+  const timer = 'const {setTimeout:delay}=require("node:timers/promises");delay(value);';
+  assert.doesNotThrow(() => verifyModuleChange(browser, { [util]: timer }));
+  assert.throws(() => verifyModuleChange(browser, { [util]: timer + 'test.setTimeout(120001);' }));
+  assert.throws(() => verifyModuleChange({}, { [util]: 'const {beforeAll:prepare}=require("@jest/globals");prepare(()=>{},runtime);' }));
+});
+
+test('a mixed module uses each runner signature and limit for its own registrations', () => {
+  const helper = 'tests/utils/mixed.ts';
+  const owners = { 'tests/unit/x.test.ts': 'import "../utils/mixed";', 'tests/e2e/x.spec.ts': 'import "../utils/mixed";' };
+  const check = source => verifyModuleChange(owners, { [helper]: source });
+  const browser = 'import {test as base} from "@playwright/test";base.describe.configure({timeout:120000});';
+  for (const jest of [
+    'if(typeof jest!=="undefined")beforeAll(()=>{},10000);',
+    'if(typeof jest!=="undefined")it("x",()=>{},10000);',
+    'const {beforeEach:prepare}=require("@jest/globals");prepare(()=>{},10000);',
+  ]) {
+    assert.doesNotThrow(() => check(browser + jest));
+    for (const value of ['10001', 'limit']) assert.throws(() => check(browser + jest.replace('10000', value)), /unit timeout/);
+    for (const value of ['120001', 'limit']) assert.throws(() => check(browser.replace('120000', value) + jest), /browser timeout/);
+  }
+});
+
+test('fixture namespaces keep their defining path through nested barrels and cannot escape through assignment', () => {
+  const before = {
+    'tests/e2e/lib/fixtures.ts': 'import {test as base} from "@playwright/test";export const custom=base.extend({x:1});',
+    'tests/e2e/lib/index.ts': 'export * as fixtures from "./fixtures";',
+  };
+  const check = code => verifyModuleChange(before, { 'tests/e2e/x.spec.ts': code });
+  for (const prefix of ['import {fixtures} from "./lib";const run=fixtures.custom;',
+    'import * as root from "./lib";const run=root.fixtures.custom;']) {
+    assert.doesNotThrow(() => check(prefix + 'run.describe.configure({timeout:120000});'));
+    assert.throws(() => check(prefix + 'run.describe.configure({timeout:120001});'), /browser timeout/);
+    assert.throws(() => check(prefix + 'run("x",async({},ctx)=>ctx.slow());'), /browser timeout/);
+  }
+  assert.throws(() => check('import * as m from "./lib/fixtures";let alias;alias=m;alias.custom.describe.configure({timeout:120001});'),
+    /immutable alias/);
 });
