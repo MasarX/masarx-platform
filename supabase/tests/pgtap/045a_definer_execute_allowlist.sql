@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO pg_catalog, public, extensions, pgtap, pg_temp;
 
-SELECT plan(6);
+SELECT plan(9);
 
 CREATE TEMP TABLE definer_execute_allowlist (
   signature text PRIMARY KEY,
@@ -1288,6 +1288,40 @@ SELECT is_empty(
   $$SELECT * FROM pg_temp.definer_execute_stale
     WHERE signature = 'public.definer_execute_guard_fixture_v1()'$$,
   'Planted positive has no stale role after removing anon from the list'
+);
+
+-- The new function receives this grant from its creator's default ACL. Only
+-- authenticated inherits the fixture role, and it cannot SET ROLE to it.
+SELECT 'pgtap_045a_' || replace(gen_random_uuid()::text, '-', '') AS fixture_executor \gset
+CREATE ROLE :"fixture_executor" NOLOGIN;
+GRANT :"fixture_executor" TO authenticated WITH INHERIT TRUE, SET FALSE;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO :"fixture_executor";
+
+CREATE FUNCTION public.definer_execute_inherited_fixture_v1()
+RETURNS integer LANGUAGE sql SECURITY DEFINER
+SET search_path TO pg_catalog, pg_temp
+AS 'SELECT 1';
+
+REVOKE EXECUTE ON FUNCTION public.definer_execute_inherited_fixture_v1() FROM PUBLIC, anon, authenticated;
+
+SELECT results_eq(
+  $$SELECT signature COLLATE "default", role_name
+    FROM pg_temp.definer_execute_unlisted
+    WHERE signature = 'public.definer_execute_inherited_fixture_v1()'$$,
+  $$VALUES ('public.definer_execute_inherited_fixture_v1()', 'authenticated')$$,
+  'Detects an unlisted EXECUTE grant inherited from a new function default ACL through role membership'
+);
+
+SET LOCAL ROLE authenticated;
+SELECT is(public.definer_execute_inherited_fixture_v1(), 1, 'Authenticated can call through inherited EXECUTE');
+RESET ROLE;
+
+REVOKE EXECUTE ON FUNCTION public.definer_execute_inherited_fixture_v1() FROM :"fixture_executor";
+
+SELECT is_empty(
+  $$SELECT * FROM pg_temp.definer_execute_unlisted
+    WHERE signature = 'public.definer_execute_inherited_fixture_v1()'$$,
+  'Accepts the new function after exact-signature revocation from the inherited role'
 );
 
 SELECT finish();
