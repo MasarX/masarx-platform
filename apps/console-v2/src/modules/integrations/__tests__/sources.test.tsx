@@ -18,7 +18,7 @@
 //   4. Rotate token action fires `ui_rotate_webhook_source_token_v1({source_id})`.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { SourcesModule } from '@/modules/integrations/sources';
@@ -457,8 +457,8 @@ describe('SourcesModule', () => {
 
     renderWithProviders(<SourcesModule />, { capabilities: ['all'] });
     await user.click(await screen.findByRole('button', { name: /New intake source/ }));
-    await user.type(screen.getByLabelText(/Intake source display name/i), 'Disabled source from form');
-    await user.type(screen.getByLabelText(/Intake source reference/i), 'disabled-source-from-form');
+    fireEvent.change(screen.getByLabelText(/Intake source display name/i), { target: { value: 'Disabled source from form' } });
+    fireEvent.change(screen.getByLabelText(/Intake source reference/i), { target: { value: 'disabled-source-from-form' } });
     await user.click(screen.getByRole('radio', { name: 'Disabled' }));
     await user.click(screen.getByRole('button', { name: /^Create$/i }));
 
@@ -512,8 +512,8 @@ describe('SourcesModule', () => {
     try {
       renderWithProviders(<SourcesModule />, { capabilities: ['all'] });
       await user.click(await screen.findByRole('button', { name: /New intake source/ }));
-      await user.type(screen.getByLabelText(/Intake source display name/i), 'Numeric source');
-      await user.type(screen.getByLabelText(/Intake source reference/i), '1000');
+      fireEvent.change(screen.getByLabelText(/Intake source display name/i), { target: { value: 'Numeric source' } });
+      fireEvent.change(screen.getByLabelText(/Intake source reference/i), { target: { value: '1000' } });
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /^Create$/i })).toBeEnabled();
       });
@@ -586,8 +586,8 @@ describe('SourcesModule', () => {
       await waitFor(() => {
         expect(screen.getByRole('spinbutton')).toHaveValue(1234);
       });
-      await user.type(screen.getByLabelText(/Intake source display name/i), 'First tenant API');
-      await user.type(screen.getByLabelText(/Intake source reference/i), 'first-tenant-api');
+      fireEvent.change(screen.getByLabelText(/Intake source display name/i), { target: { value: 'First tenant API' } });
+      fireEvent.change(screen.getByLabelText(/Intake source reference/i), { target: { value: 'first-tenant-api' } });
       await user.click(screen.getByRole('button', { name: /^Create$/i }));
 
       await waitFor(() => {
@@ -631,8 +631,8 @@ describe('SourcesModule', () => {
     });
 
     await user.click(await screen.findByRole('button', { name: /New intake source/ }));
-    await user.type(screen.getByLabelText(/Intake source display name/i), 'Signed receiver source');
-    await user.type(screen.getByLabelText(/Intake source reference/i), 'signed-receiver-source');
+    fireEvent.change(screen.getByLabelText(/Intake source display name/i), { target: { value: 'Signed receiver source' } });
+    fireEvent.change(screen.getByLabelText(/Intake source reference/i), { target: { value: 'signed-receiver-source' } });
     await user.selectOptions(screen.getByLabelText(/Intake source HMAC validation/i), 'hmac');
     await user.selectOptions(screen.getByLabelText(/Intake source HMAC credential/i), 'pac_hmac_ksa');
     await user.type(screen.getByLabelText(/Intake source HMAC signature header/i), 'x-msx-signature');
@@ -864,8 +864,8 @@ describe('SourcesModule', () => {
       });
 
       await user.click(await screen.findByRole('button', { name: /New intake source/ }));
-      await user.type(screen.getByLabelText(/Intake source display name/i), 'Unbound shipment source');
-      await user.type(screen.getByLabelText(/Intake source reference/i), 'unbound-shipment-source');
+      fireEvent.change(screen.getByLabelText(/Intake source display name/i), { target: { value: 'Unbound shipment source' } });
+      fireEvent.change(screen.getByLabelText(/Intake source reference/i), { target: { value: 'unbound-shipment-source' } });
       await user.click(screen.getByRole('button', { name: /^Create$/i }));
 
       expect(
@@ -1440,8 +1440,8 @@ describe('SourcesModule', () => {
 
     renderWithProviders(<SourcesModule />, { capabilities: ['all'] });
     await user.click(await screen.findByRole('button', { name: /New intake source/ }));
-    await user.type(screen.getByLabelText(/Intake source display name/i), 'First tenant API');
-    await user.type(screen.getByLabelText(/Intake source reference/i), 'first-tenant-api');
+    fireEvent.change(screen.getByLabelText(/Intake source display name/i), { target: { value: 'First tenant API' } });
+    fireEvent.change(screen.getByLabelText(/Intake source reference/i), { target: { value: 'first-tenant-api' } });
     await user.click(screen.getByRole('button', { name: /^Create$/i }));
 
     await waitFor(() => {
@@ -1504,8 +1504,8 @@ describe('SourcesModule', () => {
 
     renderWithProviders(<SourcesModule />, { capabilities: ['all'] });
     await user.click(await screen.findByRole('button', { name: /New intake source/ }));
-    await user.type(screen.getByLabelText(/Intake source display name/i), 'Created handoff source');
-    await user.type(screen.getByLabelText(/Intake source reference/i), 'created-handoff-source');
+    fireEvent.change(screen.getByLabelText(/Intake source display name/i), { target: { value: 'Created handoff source' } });
+    fireEvent.change(screen.getByLabelText(/Intake source reference/i), { target: { value: 'created-handoff-source' } });
     await waitFor(() => {
       expect(screen.getByLabelText(/Intake source mapping profile/i)).toHaveValue('mc_exampleparcel_ksa');
       expect(screen.getByLabelText(/Intake source shipment sender/i)).toHaveTextContent('Exampleparcel Riyadh sender');
@@ -1576,8 +1576,8 @@ describe('SourcesModule', () => {
 
     renderWithProviders(<SourcesModule />, { capabilities: ['all'] });
     await user.click(await screen.findByRole('button', { name: /New intake source/ }));
-    await user.type(screen.getByLabelText(/Intake source display name/i), 'Created done source');
-    await user.type(screen.getByLabelText(/Intake source reference/i), 'created-done-source');
+    fireEvent.change(screen.getByLabelText(/Intake source display name/i), { target: { value: 'Created done source' } });
+    fireEvent.change(screen.getByLabelText(/Intake source reference/i), { target: { value: 'created-done-source' } });
     await user.selectOptions(screen.getByLabelText(/Intake source shipment sender/i), 'snd_exampleparcel_ksa');
     await user.click(screen.getByRole('button', { name: /^Create$/i }));
 
@@ -1651,8 +1651,8 @@ describe('SourcesModule', () => {
 
     renderWithProviders(<SourcesModule />, { capabilities: ['all'] });
     await user.click(await screen.findByRole('button', { name: /New intake source/ }));
-    await user.type(screen.getByLabelText(/Intake source display name/i), 'Signed readback source');
-    await user.type(screen.getByLabelText(/Intake source reference/i), 'signed-readback-source');
+    fireEvent.change(screen.getByLabelText(/Intake source display name/i), { target: { value: 'Signed readback source' } });
+    fireEvent.change(screen.getByLabelText(/Intake source reference/i), { target: { value: 'signed-readback-source' } });
     await user.selectOptions(screen.getByLabelText(/Intake source shipment sender/i), 'snd_exampleparcel_ksa');
     await user.selectOptions(screen.getByLabelText(/Intake source HMAC validation/i), 'hmac');
     await user.selectOptions(screen.getByLabelText(/Intake source HMAC credential/i), 'pac_hmac_ksa');
@@ -1761,8 +1761,8 @@ describe('SourcesModule', () => {
 
     renderWithProviders(<SourcesModule />, { capabilities: ['all'] });
     await user.click(await screen.findByRole('button', { name: /New intake source/ }));
-    await user.type(screen.getByLabelText(/Intake source display name/i), 'Missing readback source');
-    await user.type(screen.getByLabelText(/Intake source reference/i), 'missing-readback-source');
+    fireEvent.change(screen.getByLabelText(/Intake source display name/i), { target: { value: 'Missing readback source' } });
+    fireEvent.change(screen.getByLabelText(/Intake source reference/i), { target: { value: 'missing-readback-source' } });
     await user.click(screen.getByRole('button', { name: /^Create$/i }));
 
     expect(

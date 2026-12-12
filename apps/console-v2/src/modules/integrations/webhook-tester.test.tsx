@@ -8,7 +8,7 @@
 //     Replay button, Force-status select).
 
 import { describe, it, expect, vi } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import {
@@ -26,6 +26,9 @@ import {
   buildRequestEnvelope,
   buildResponseEnvelope,
 } from './_webhook-tester/envelopes';
+
+const RECEIVER_READBACK_TEST_ADVANCE_MS = 2_000;
+const RECEIVER_READBACK_TEST_WINDOW_MS = 4_500;
 
 describe('webhook-tester · derivation helpers', () => {
   it('resolves sample payloads from lookup metadata without hardcoded row ids', () => {
@@ -576,7 +579,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
       await user.click(sendButton);
       expect(receiverSpy).not.toHaveBeenCalled();
 
-      await user.type(screen.getByLabelText(/Source token/i), 'src_ready_token');
+      fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_ready_token' } });
       expect(sendButton).toBeEnabled();
     } finally {
       receiverSpy.mockRestore();
@@ -676,7 +679,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
       expect(screen.getByText(/Sends this test data through the webhook receiver/i)).toBeInTheDocument();
 
       await user.clear(screen.getByLabelText(/Source token/i));
-      await user.type(screen.getByLabelText(/Source token/i), 'seed-diagnostic-token');
+      fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'seed-diagnostic-token' } });
       await user.click(screen.getByRole('button', { name: /Send receiver request/i }));
 
       expect(await screen.findByText('Check only')).toBeInTheDocument();
@@ -744,7 +747,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
       });
 
       await user.clear(screen.getByLabelText(/Source token/i));
-      await user.type(screen.getByLabelText(/Source token/i), 'retired-source-token');
+      fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'retired-source-token' } });
       await user.click(screen.getByRole('button', { name: /Send receiver request/i }));
 
       expect(await screen.findAllByText(/Auth rejected/i)).not.toHaveLength(0);
@@ -800,9 +803,9 @@ describe('webhook-tester · UI surface (market parity)', () => {
       });
 
       await user.clear(screen.getByLabelText(/Source token/i));
-      await user.type(screen.getByLabelText(/Source token/i), 'src_test_token_001');
+      fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_001' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
-      await user.type(screen.getByLabelText(/Idempotency key/i), '10000000-0000-4000-8000-000000000002');
+      fireEvent.change(screen.getByLabelText(/Idempotency key/i), { target: { value: '10000000-0000-4000-8000-000000000002' } });
       await user.type(screen.getByLabelText(/HMAC signature/i), 'sha256=testsig');
 
       await user.click(screen.getByRole('button', { name: /Send receiver request/i }));
@@ -883,9 +886,9 @@ describe('webhook-tester · UI surface (market parity)', () => {
       });
 
       await user.clear(screen.getByLabelText(/Source token/i));
-      await user.type(screen.getByLabelText(/Source token/i), 'src_test_token_stale_guard');
+      fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_stale_guard' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
-      await user.type(screen.getByLabelText(/Idempotency key/i), '10000000-0000-4000-8000-000000000003');
+      fireEvent.change(screen.getByLabelText(/Idempotency key/i), { target: { value: '10000000-0000-4000-8000-000000000003' } });
       await user.click(screen.getByRole('button', { name: /Send receiver request/i }));
 
       expect(await screen.findByLabelText('Receiver request evidence')).toBeInTheDocument();
@@ -949,9 +952,9 @@ describe('webhook-tester · UI surface (market parity)', () => {
       });
 
       await user.clear(screen.getByLabelText(/Source token/i));
-      await user.type(screen.getByLabelText(/Source token/i), 'src_test_token_pending');
+      fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_pending' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
-      await user.type(screen.getByLabelText(/Idempotency key/i), '10000000-0000-4000-8000-000000000004');
+      fireEvent.change(screen.getByLabelText(/Idempotency key/i), { target: { value: '10000000-0000-4000-8000-000000000004' } });
       await user.click(screen.getByRole('button', { name: /Send receiver request/i }));
 
       expect(await screen.findByLabelText('Receiver request evidence')).toBeInTheDocument();
@@ -1008,9 +1011,9 @@ describe('webhook-tester · UI surface (market parity)', () => {
       });
 
       await user.clear(screen.getByLabelText(/Source token/i));
-      await user.type(screen.getByLabelText(/Source token/i), 'src_test_token_nonterminal');
+      fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_nonterminal' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
-      await user.type(screen.getByLabelText(/Idempotency key/i), '10000000-0000-4000-8000-000000000005');
+      fireEvent.change(screen.getByLabelText(/Idempotency key/i), { target: { value: '10000000-0000-4000-8000-000000000005' } });
       await user.click(screen.getByRole('button', { name: /Send receiver request/i }));
 
       expect(await screen.findByLabelText('Receiver request evidence')).toBeInTheDocument();
@@ -1085,6 +1088,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         return realList(resource, opts);
       },
     );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup();
     try {
       window.history.replaceState({}, '', '/integrations/webhook-tester');
@@ -1094,20 +1098,24 @@ describe('webhook-tester · UI surface (market parity)', () => {
       });
 
       await user.clear(screen.getByLabelText(/Source token/i));
-      await user.type(screen.getByLabelText(/Source token/i), 'src_test_token_refresh');
+      fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_refresh' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
-      await user.type(screen.getByLabelText(/Idempotency key/i), '10000000-0000-4000-8000-000000000006');
+      fireEvent.change(screen.getByLabelText(/Idempotency key/i), { target: { value: '10000000-0000-4000-8000-000000000006' } });
       await user.click(screen.getByRole('button', { name: /Send receiver request/i }));
 
       expect(await screen.findByText('TRK-REFRESH-PENDING (pending shipment confirmation)')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Open shipment drawer/i })).toBeDisabled();
 
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RECEIVER_READBACK_TEST_ADVANCE_MS);
+      });
       await waitFor(() => {
         expect(screen.getByText('TRK-REFRESH-READY')).toBeInTheDocument();
-      }, { timeout: 4500 });
+      }, { timeout: RECEIVER_READBACK_TEST_WINDOW_MS - RECEIVER_READBACK_TEST_ADVANCE_MS });
       expect(screen.getByText(/Succeeded/)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Open shipment drawer/i })).toBeEnabled();
     } finally {
+      vi.useRealTimers();
       listSpy.mockRestore();
       receiverSpy.mockRestore();
       backendSpy.mockRestore();
@@ -1176,6 +1184,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         return realList(resource, opts);
       },
     );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup();
     try {
       window.history.replaceState({}, '', '/integrations/webhook-tester');
@@ -1185,12 +1194,15 @@ describe('webhook-tester · UI surface (market parity)', () => {
       });
 
       await user.clear(screen.getByLabelText(/Source token/i));
-      await user.type(screen.getByLabelText(/Source token/i), 'src_test_token_no_shipment');
+      fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_no_shipment' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
-      await user.type(screen.getByLabelText(/Idempotency key/i), '10000000-0000-4000-8000-000000000007');
+      fireEvent.change(screen.getByLabelText(/Idempotency key/i), { target: { value: '10000000-0000-4000-8000-000000000007' } });
       await user.click(screen.getByRole('button', { name: /Send receiver request/i }));
 
       expect(await screen.findByText('TRK-NO-SHIPMENT-PENDING (pending shipment confirmation)')).toBeInTheDocument();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RECEIVER_READBACK_TEST_ADVANCE_MS);
+      });
       await waitFor(() => {
         const evidence = screen.getByLabelText('Receiver request evidence');
         expect(within(evidence).getByText('Failed Missing Shipment Readback')).toBeInTheDocument();
@@ -1198,10 +1210,11 @@ describe('webhook-tester · UI surface (market parity)', () => {
           within(evidence).getByText('Terminal shipment intake completed without shipment confirmation'),
         ).toBeInTheDocument();
         expect(within(evidence).getByText('not created - failed')).toBeInTheDocument();
-      }, { timeout: 4500 });
+      }, { timeout: RECEIVER_READBACK_TEST_WINDOW_MS - RECEIVER_READBACK_TEST_ADVANCE_MS });
       expect(screen.getByRole('button', { name: /Open shipment drawer/i })).toBeDisabled();
       expect(screen.queryByText('TRK-NO-SHIPMENT-PLANNED')).not.toBeInTheDocument();
     } finally {
+      vi.useRealTimers();
       listSpy.mockRestore();
       receiverSpy.mockRestore();
       backendSpy.mockRestore();
@@ -1226,9 +1239,9 @@ describe('webhook-tester · UI surface (market parity)', () => {
       });
 
       await user.clear(screen.getByLabelText(/Source token/i));
-      await user.type(screen.getByLabelText(/Source token/i), 'wrong-token');
+      fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'wrong-token' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
-      await user.type(screen.getByLabelText(/Idempotency key/i), '10000000-0000-4000-8000-000000000008');
+      fireEvent.change(screen.getByLabelText(/Idempotency key/i), { target: { value: '10000000-0000-4000-8000-000000000008' } });
       await user.click(screen.getByRole('button', { name: /Send receiver request/i }));
 
       expect(await screen.findByLabelText('Receiver request failure')).toBeInTheDocument();
@@ -1295,9 +1308,9 @@ describe('webhook-tester · UI surface (market parity)', () => {
       });
 
       await user.clear(screen.getByLabelText(/Source token/i));
-      await user.type(screen.getByLabelText(/Source token/i), 'src_test_token_hmac_failed');
+      fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_hmac_failed' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
-      await user.type(screen.getByLabelText(/Idempotency key/i), '10000000-0000-4000-8000-000000000009');
+      fireEvent.change(screen.getByLabelText(/Idempotency key/i), { target: { value: '10000000-0000-4000-8000-000000000009' } });
       await user.type(screen.getByLabelText(/HMAC signature/i), 'not-a-valid-signature');
       await user.click(screen.getByRole('button', { name: /Send receiver request/i }));
 
@@ -1386,6 +1399,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         return realList(resource, opts);
       },
     );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup();
     try {
       window.history.replaceState({}, '', '/integrations/webhook-tester');
@@ -1395,15 +1409,18 @@ describe('webhook-tester · UI surface (market parity)', () => {
       });
 
       await user.clear(screen.getByLabelText(/Source token/i));
-      await user.type(screen.getByLabelText(/Source token/i), 'src_test_token_mapping_failed');
+      fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_mapping_failed' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
-      await user.type(screen.getByLabelText(/Idempotency key/i), '10000000-0000-4000-8000-000000000010');
+      fireEvent.change(screen.getByLabelText(/Idempotency key/i), { target: { value: '10000000-0000-4000-8000-000000000010' } });
       await user.click(screen.getByRole('button', { name: /Send receiver request/i }));
 
       expect(await screen.findByText('TRK-MAPFAIL-PENDING (pending shipment confirmation)')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Open receiver inbox event/i })).toBeEnabled();
       expect(screen.getByRole('button', { name: /Open shipment drawer/i })).toBeDisabled();
 
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RECEIVER_READBACK_TEST_ADVANCE_MS);
+      });
       await waitFor(() => {
         const evidence = screen.getByLabelText('Receiver request evidence');
         expect(within(evidence).getByText('Failed')).toBeInTheDocument();
@@ -1413,10 +1430,11 @@ describe('webhook-tester · UI surface (market parity)', () => {
         expect(evidence).not.toHaveTextContent('mapping-failure-bearer');
         expect(evidence).not.toHaveTextContent('mapping-failure-api-key');
         expect(within(evidence).getByText('not created - failed')).toBeInTheDocument();
-      }, { timeout: 4500 });
+      }, { timeout: RECEIVER_READBACK_TEST_WINDOW_MS - RECEIVER_READBACK_TEST_ADVANCE_MS });
       expect(screen.getByRole('button', { name: /Open receiver inbox event/i })).toBeEnabled();
       expect(screen.getByRole('button', { name: /Open shipment drawer/i })).toBeDisabled();
     } finally {
+      vi.useRealTimers();
       listSpy.mockRestore();
       receiverSpy.mockRestore();
       backendSpy.mockRestore();
@@ -1465,9 +1483,9 @@ describe('webhook-tester · UI surface (market parity)', () => {
       });
 
       await user.clear(screen.getByLabelText(/Source token/i));
-      await user.type(screen.getByLabelText(/Source token/i), 'src_test_token_failed_payload');
+      fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_failed_payload' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
-      await user.type(screen.getByLabelText(/Idempotency key/i), '10000000-0000-4000-8000-000000000011');
+      fireEvent.change(screen.getByLabelText(/Idempotency key/i), { target: { value: '10000000-0000-4000-8000-000000000011' } });
       await user.click(screen.getByRole('button', { name: /Send receiver request/i }));
 
       const evidence = await screen.findByLabelText('Receiver request evidence');
