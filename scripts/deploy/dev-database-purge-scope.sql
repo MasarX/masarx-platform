@@ -75,11 +75,18 @@ WITH required_edges(child, link, parent) AS (
   UNION ALL SELECT scope_id FROM public.settings_versions
   UNION ALL SELECT settings_scope_id FROM public.settings_cache
   UNION ALL SELECT scope_id FROM public.api_route_packs
-), scoped_tables AS MATERIALIZED (
-  SELECT c.relname::text FROM pg_class AS c JOIN pg_namespace AS n ON n.oid = c.relnamespace
-  WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
-    AND (c.relname LIKE 'settings%' OR c.relname = 'api_route_packs')
+), scope_relations AS MATERIALIZED (
+  -- Capture names the physical partition. Require a complete pair even if both
+  -- fields were redacted. Only the original settings list grants eligibility.
+  SELECT c.relname::text, category.is_settings
+  FROM pg_class c
+  CROSS JOIN LATERAL (SELECT c.relname LIKE 'settings%' OR c.relname = 'api_route_packs' AS is_settings) category
+  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+    AND (category.is_settings OR (SELECT count(*) FROM pg_attribute col WHERE col.attrelid = c.oid
+      AND NOT col.attisdropped AND col.attname IN ('organization_id', 'scope_type', 'scope_id')) = 3)
   LIMIT :scope_rows + 1
+), scoped_tables AS MATERIALIZED (
+  SELECT relname FROM scope_relations WHERE is_settings
 ), owners AS MATERIALIZED (
   -- Index the bounded candidates once. The settings ledger can be much larger and
   -- the planner deliberately disables joins that could spill its payloads.
@@ -124,7 +131,7 @@ SELECT (SELECT count(*) FROM fixture_events) <= :scope_rows
   AND (SELECT count(*) FROM tenant_children) <= :scope_rows
   AND (SELECT count(*) FROM fixture_senders) <= :scope_rows
   AND (SELECT count(*) FROM identity_history) <= :scope_rows
-  AND (SELECT count(*) FROM scoped_tables) <= :scope_rows
+  AND (SELECT count(*) FROM scope_relations) <= :scope_rows
   AND (SELECT count(*) FROM young_scopes) <= :scope_rows AS scope_complete,
   NOT EXISTS (SELECT 1 FROM fixture_events WHERE id IS NULL OR id = :'unowned'::uuid)
   AND NOT EXISTS (SELECT 1 FROM tenant_children WHERE id IS NULL OR id::uuid = :'unowned'::uuid)
@@ -188,6 +195,27 @@ SELECT (SELECT count(*) FROM fixture_events) <= :scope_rows
             OR (linked ->> 'org') IS DISTINCT FROM (owner ->> 'org')
             OR (kind = 'senders' AND image ->> 'client_id' <> linked ->> 'parent'))
       )
+  )
+  -- Tenant rows may also name a typed owner. Validate every image at every age,
+  -- including history of renamed or retired tables, without granting settings eligibility.
+  AND NOT EXISTS (
+    SELECT 1 FROM public.audit_table_changes a
+    CROSS JOIN LATERAL (VALUES (a.row_old), (a.row_new)) AS images(image)
+    CROSS JOIN owners CROSS JOIN scope_types
+    CROSS JOIN LATERAL (SELECT by_id -> (image ->> 'scope_id') AS linked) AS target
+    WHERE a.schema_name = 'public' AND a.organization_id IN (SELECT id FROM removed_orgs)
+      AND a.table_name NOT IN (SELECT relname FROM scoped_tables) AND image IS NOT NULL
+      AND (a.table_name IN (SELECT relname FROM scope_relations WHERE NOT is_settings)
+        OR a.row_old ?| ARRAY['scope_type', 'scope_id'] OR a.row_new ?| ARRAY['scope_type', 'scope_id'])
+      AND ((image ->> 'organization_id') IS DISTINCT FROM a.organization_id::text
+        OR (linked ->> 'org') IS DISTINCT FROM a.organization_id::text
+        OR (by_type ->> (image ->> 'scope_type')) IS DISTINCT FROM (linked ->> 'kind')
+        OR (a.row_old IS NOT NULL AND a.row_new IS NOT NULL AND
+          ROW(a.row_old ->> 'scope_type', a.row_old ->> 'scope_id')
+          IS DISTINCT FROM ROW(a.row_new ->> 'scope_type', a.row_new ->> 'scope_id'))
+        OR (linked ->> 'kind' = 'clients' AND image ->> 'client_id' <> image ->> 'scope_id')
+        OR (linked ->> 'kind' = 'senders' AND (image ->> 'sender_id' <> image ->> 'scope_id'
+          OR image ->> 'client_id' <> linked ->> 'parent')))
   )
   -- Check both images of settings, including the owner on the ledger itself. A scope
   -- identifier alone cannot distinguish clients from other registered entity types.

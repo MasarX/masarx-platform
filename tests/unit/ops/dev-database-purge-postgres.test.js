@@ -639,7 +639,145 @@ function providerHistory(root) {
   });
 }
 
+function typedTenantHistory(root) {
+  const failures = [];
+  rehearse(root, stack => {
+    const { query } = stack;
+    setupCapture(stack, root);
+    const ddl = (file, start, end) => {
+      const sql = readFileSync(path.join(repo, 'supabase/migrations', file), 'utf8');
+      return sql.slice(sql.indexOf(start), sql.indexOf(end));
+    };
+    query(`
+      CREATE TABLE public.users (id uuid PRIMARY KEY);
+      CREATE TABLE public.workflow_templates (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+      CREATE TABLE public.workflow_runs (id uuid PRIMARY KEY);
+      INSERT INTO workflow_templates DEFAULT VALUES;
+      ${ddl('202512301520_label_designer_drafts_and_publish.sql',
+        'CREATE TABLE IF NOT EXISTS public.label_design_drafts (', 'ALTER TABLE public.label_design_drafts_p0')}
+      ${ddl('202601212101_workflow_schedule_triggers.sql',
+        'CREATE TABLE IF NOT EXISTS public.workflow_schedule_triggers (', 'CREATE INDEX IF NOT EXISTS idx_workflow_schedule')}
+      ${['providers', 'label_design_drafts', 'workflow_schedule_triggers'].map(table =>
+        `CREATE TRIGGER capture BEFORE INSERT OR UPDATE OR DELETE ON public.${table}
+          FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();`).join('\n')}
+    `);
+    const ledger = 'SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM audit_table_changes a';
+    const snapshot = () => JSON.parse(query(ledger));
+    const seed = (conflict = false) => {
+      query(`
+        TRUNCATE audit_table_changes, organizations, clients, senders, webhook_sources, providers,
+          label_design_drafts, workflow_schedule_triggers, archive.dev_fixture_purge_receipts;
+        INSERT INTO organizations SELECT live, 'active', 'active' FROM generated;
+        INSERT INTO clients SELECT customer, live FROM generated;
+        INSERT INTO senders SELECT active_sender, customer FROM generated;
+        INSERT INTO organizations SELECT org, 'dev-label-probe-' || org, 'dev-label-probe-' || org FROM fixture;
+        INSERT INTO clients SELECT client, org FROM fixture;
+        INSERT INTO senders SELECT sender, client FROM fixture CROSS JOIN generated;
+        INSERT INTO webhook_sources SELECT source, org, sender FROM fixture CROSS JOIN generated;
+        INSERT INTO providers (organization_id, name, provider_type) SELECT org, 'generated', 'test' FROM fixture;
+        INSERT INTO label_design_drafts (organization_id, scope_type, scope_id, label_type, draft_value)
+        SELECT org, kind, target, 'generated', '{}' FROM fixture CROSS JOIN generated CROSS JOIN LATERAL
+          (VALUES ('tenant', ${conflict ? 'live' : 'org'}), ('client', ${conflict ? 'customer' : 'client'}),
+            ('sender', ${conflict ? 'active_sender' : 'sender'})) links(kind, target);
+        ${conflict ? '' : `
+          UPDATE label_design_drafts SET draft_name = 'edited';
+          INSERT INTO workflow_schedule_triggers (organization_id, scope_type, scope_id, workflow_template_id, next_run_at)
+          SELECT org, 'sender', sender, id, now() FROM fixture CROSS JOIN generated CROSS JOIN workflow_templates;
+          INSERT INTO label_design_drafts (organization_id, scope_type, scope_id, label_type, draft_value)
+          SELECT live, 'sender', active_sender, 'active', '{}' FROM generated;
+        `}
+        DELETE FROM webhook_sources;
+        DELETE FROM providers;
+        DELETE FROM senders WHERE id = (SELECT sender FROM generated);
+        DELETE FROM clients WHERE id = (SELECT client FROM fixture);
+        DELETE FROM organizations WHERE id = (SELECT org FROM fixture);
+        UPDATE audit_table_changes SET created_at = to_timestamp(${cutoff} - 100);
+      `);
+      const rows = snapshot();
+      assert.equal(rows.length, conflict ? 19 : 25);
+      assert.equal(rows.filter(row => row.table_name === 'label_design_drafts_p0').length, conflict ? 6 : 10);
+      return rows;
+    };
+    const refuse = (label, epoch, before, expected) => {
+      const dry = plan(stack, false, { cutoff: epoch });
+      const proposed = dry.lines.find(row => row.section === 'preview');
+      const write = apply(stack, expected || proposed || { cutoff_epoch: epoch });
+      const [after, receipt, active] = query(`${ledger};
+        SELECT count(*) FROM archive.dev_fixture_purge_receipts;
+        SELECT count(*) FROM senders s JOIN clients c ON c.id = s.client_id
+        JOIN organizations o ON o.id = c.organization_id JOIN generated g ON g.live = o.id
+        WHERE s.id = g.active_sender AND c.id = g.customer`).split('\n');
+      assert.equal(active, '1');
+      const remaining = JSON.parse(after);
+      if (![dry, write].every(r => r.status !== 0 && r.lines.some(l => l.reason === 'fixture-ownership-ambiguous'))
+          || receipt !== '0' || JSON.stringify(remaining) !== JSON.stringify(before)) {
+        const lost = before.filter(row => row.table_name === 'label_design_drafts_p0' && !remaining.some(a => a.id === row.id));
+        failures.push(`${label} at ${epoch}: matched ${proposed?.matched}, apply ${write.status}, ` +
+          `ledger ${before.length} to ${remaining.length}, lost drafts ${lost.length}, receipts ${receipt}`);
+      }
+    };
+    for (const epoch of [cutoff, cutoff + 20]) {
+      refuse('conflicting tenant, client and sender', epoch, seed(true));
+      const original = seed();
+      query('DROP TABLE IF EXISTS saved_events; CREATE TABLE saved_events AS TABLE audit_table_changes');
+      const active = JSON.parse(query('SELECT json_build_array(live, customer, active_sender) FROM generated'));
+      const survivors = original.filter(row => active.includes(row.row_new?.id) || row.row_new?.label_type === 'active');
+      assert.equal(survivors.length, 4);
+      const changes = [];
+      for (const [kind, target] of [['tenant', 'live'], ['client', 'customer'], ['sender', 'active_sender']]) {
+        for (const image of ['row_old', 'row_new']) {
+          changes.push([`${kind} ${image}`, `UPDATE audit_table_changes SET ${image} =
+            ${image} || jsonb_build_object('scope_id', ${target}) FROM generated
+            WHERE table_name = 'label_design_drafts_p0' AND op = 'UPDATE' AND ${image} ->> 'scope_type' = '${kind}'`]);
+        }
+      }
+      const draft = "WHERE table_name = 'label_design_drafts_p0' AND op = 'DELETE' AND row_old ->> 'scope_type' = 'client'";
+      changes.push(
+        ['unknown identifier', `UPDATE audit_table_changes SET row_old = row_old ||
+          jsonb_build_object('scope_id', gen_random_uuid()) ${draft}`],
+        ['unknown type', `UPDATE audit_table_changes SET row_old = row_old || '{"scope_type":"unknown"}' ${draft}`],
+        ['wrong type', `UPDATE audit_table_changes SET row_old = row_old || '{"scope_type":"sender"}' ${draft}`],
+        ['missing identifier', `UPDATE audit_table_changes SET row_old = row_old - 'scope_id' ${draft}`],
+        ['missing type', `UPDATE audit_table_changes SET row_old = row_old - 'scope_type' ${draft}`],
+        ['redacted pair', `UPDATE audit_table_changes SET row_old = row_old - 'scope_type' - 'scope_id' ${draft}`],
+        ['historical table', `UPDATE audit_table_changes SET table_name = 'retired_bindings',
+          row_old = row_old || jsonb_build_object('scope_id', customer) FROM generated ${draft}`],
+        ['changed scope', `UPDATE audit_table_changes SET row_new = row_new ||
+          jsonb_build_object('scope_id', sender, 'scope_type', 'sender') FROM generated
+          WHERE table_name = 'label_design_drafts_p0' AND op = 'UPDATE' AND row_old ->> 'scope_type' = 'client'`],
+        ['transferred client', `UPDATE audit_table_changes SET row_new = row_new ||
+          jsonb_build_object('organization_id', live) FROM generated CROSS JOIN fixture
+          WHERE table_name = 'clients' AND organization_id = org`],
+        ['young nonpartitioned conflict', `UPDATE audit_table_changes SET row_new = row_new ||
+          jsonb_build_object('scope_id', active_sender), created_at = to_timestamp(${epoch} + 1)
+          FROM generated WHERE table_name = 'workflow_schedule_triggers' AND op = 'INSERT'`],
+      );
+      for (const [label, change] of changes) {
+        const expected = preview(stack, { cutoff: epoch });
+        assert.equal(expected.matched, 21);
+        const changed = JSON.parse(query(`${change}; ${ledger}`));
+        assert.notDeepEqual(changed, original);
+        refuse(label, epoch, changed, expected);
+        query(`TRUNCATE audit_table_changes, archive.dev_fixture_purge_receipts;
+          INSERT INTO audit_table_changes TABLE saved_events`);
+      }
+      const expected = preview(stack, { cutoff: epoch });
+      assert.equal(expected.matched, 21);
+      const result = apply(stack, expected);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(snapshot(), survivors);
+      assert.equal(query(`SELECT count(*), min(deleted_rows), min(leaves), min(run_id),
+        bool_and(oldest = to_timestamp(${cutoff} - 100) AND newest = oldest AND cutoff = to_timestamp(${epoch}))
+        FROM archive.dev_fixture_purge_receipts`), '1|21|1|1|t');
+    }
+  });
+  if (failures.length) throw new Error(failures.join('\n'));
+}
+
 if (typeof test === 'function') {
+  test('typed tenant history requires matching owners in both images before and under lock', () => {
+    typedTenantHistory(repo);
+  }, 90_000);
   test('overlapping usage and cleanup retain provider evidence until the next cutoff', () => {
     providerHistory(repo);
   }, 90_000);
@@ -650,6 +788,7 @@ if (typeof test === 'function') {
     executeCases(repo);
   }, 90_000);
 } else {
+  typedTenantHistory(path.resolve(process.argv[2] || repo));
   providerHistory(path.resolve(process.argv[2] || repo));
   capturedOwnershipCases(path.resolve(process.argv[2] || repo));
   executeCases(path.resolve(process.argv[2] || repo));
