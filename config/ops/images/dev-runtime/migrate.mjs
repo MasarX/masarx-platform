@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
+import { createHash, createHmac, pbkdf2Sync, randomBytes, randomUUID } from 'node:crypto';
 import {
   cpSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync,
 } from 'node:fs';
@@ -209,57 +209,101 @@ function errorReason(error) {
 // A pause this runner made is recorded before ALTER SYSTEM and cleared only after a verified resume,
 // so a killed run, a lost connection or a failed resume leaves a marker that the next run restores.
 const cronMarker = `${cfg}.cron_pause`;
+const cronMarkerSql = () => readFileSync('cron-pause.sql', 'utf8');
+const ownMarker = `${cronMarker} WHERE pause_id = $1`;
 
 async function cronMarkerExists(db) {
   const { exists } = await getOne(db, `SELECT to_regclass('${cronMarker}') IS NOT NULL AS exists`);
   return exists;
 }
 
-async function resumeRecordedCron(db, prior, wait) {
-  await cron.resumeCronLaunches(db, prior, wait);
-  await db.query(`DELETE FROM ${cronMarker}`);
+async function withCronPauseLock(db, action) {
+  await db.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [cronMarker]);
+  try {
+    return await action();
+  } finally {
+    await db.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [cronMarker]);
+  }
 }
 
-export async function recoverCronPause(db, wait) {
-  if (!await cronMarkerExists(db)) return false;
-  const { rows: [marker] } = await db.query(`SELECT prior_auto_setting FROM ${cronMarker}`);
-  if (!marker) return false;
+// The statement trigger serializes marker writes with the ownership check and ALTER SYSTEM.
+async function restoreCronMarker(db, marker, wait) {
+  const current = await cron.readCronLaunch(db);
+  const { pause_id: pauseId, prior_auto_setting: prior, restoring } = marker;
+  // Older runners could restore the file without recording that they had started.
+  const own = current.auto === 'off' || ((restoring || marker.slot_id === null) && current.auto === prior);
+  if (own) {
+    // Persist intent before the nontransactional file write. Its result can survive a failed reload.
+    if (!restoring) await db.query(`UPDATE ${cronMarker} SET restoring = true WHERE pause_id = $1`, [pauseId]);
+    await cron.resumeCronLaunches(db, prior, current.auto, wait);
+  } else {
+    console.error('pg_cron launch control changed after the migrate pause; leaving it as found');
+  }
+  await db.query(`DELETE FROM ${ownMarker}`, [pauseId]);
+  return own ? 'restored' : 'changed';
+}
+
+async function resumeRecordedCron(db, pauseId, wait) {
+  await withCronPauseLock(db, async () => {
+    const { rows: [marker] } = await db.query(
+      `SELECT pause_id, slot_id, prior_auto_setting, restoring FROM ${ownMarker}`, [pauseId]);
+    if (marker) await restoreCronMarker(db, marker, wait);
+    else console.error('The pg_cron pause marker was removed during migrate; leaving launches as found');
+  });
+}
+
+export async function recoverCronPause(db, identity, wait, markerSql = cronMarkerSql()) {
+  const slot = await getOne(db, `SELECT slot_id, system_identifier FROM ${cfg}.identity`);
+  requireThat(UUID.test(slot.slot_id) && slot.system_identifier === identity.cluster, 'Enrolled slot identity refused');
+  await verifyProof(db);
+  if (!await cronMarkerExists(db)) return slot.slot_id;
+
+  let outcome;
   try {
-    await resumeRecordedCron(db, marker.prior_auto_setting, wait);
+    outcome = await withCronPauseLock(db, async () => {
+      const { ready } = await getOne(db, `SELECT EXISTS (
+        SELECT FROM pg_trigger WHERE tgrelid = '${cronMarker}'::regclass AND tgname = 'lock_cron_pause_marker'
+      ) AS ready`);
+      if (!ready) await db.query(markerSql);
+      const { rows: [marker] } = await db.query(
+        `SELECT pause_id, slot_id, prior_auto_setting, restoring FROM ${cronMarker}`);
+      if (!marker) return;
+      requireThat(marker.slot_id === null || marker.slot_id === slot.slot_id,
+        'pg_cron pause marker belongs to a different slot');
+      return restoreCronMarker(db, marker, wait);
+    });
   } catch (error) {
     throw new Error(`pg_cron launches stay paused by an interrupted migrate; restore refused: ${errorReason(error)}`);
   }
-  console.error('Restored pg_cron launches left paused by an interrupted migrate');
-  return true;
+  if (outcome === 'restored') console.error('Restored pg_cron launches left paused by an interrupted migrate');
+  return slot.slot_id;
 }
 
 // Scheduled jobs created by earlier migrations must not launch beside later migration DDL.
 // A pause set outside this runner (for example by an operator) is left exactly as found.
-export async function withCronPaused(db, commit, apply, wait) {
-  const prior = await cron.readCronLaunch(db);
-  if (prior.setting === 'off') {
-    console.error('pg_cron launches were already paused outside migrate; leaving them as found');
-    await cron.waitForCronJobsIdle(db, wait);
-    return apply();
-  }
-  requireThat(prior.setting === 'on' && (prior.auto === null || prior.auto === 'on'),
-    'pg_cron launch control has an unapplied or unsupported setting; reload or reset it before migrating');
-  if (!await cronMarkerExists(db)) {
-    await db.query(`CREATE TABLE ${cronMarker} (
-      singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-      paused_by text NOT NULL CHECK (paused_by ~ '^[0-9a-f]{40}$'),
-      prior_auto_setting text CHECK (prior_auto_setting = 'on'),
-      paused_at timestamptz NOT NULL DEFAULT now()
-    )`);
-  }
-  await db.query(`INSERT INTO ${cronMarker} (paused_by, prior_auto_setting) VALUES ($1, $2)`, [commit, prior.auto]);
+export async function withCronPaused(db, slotId, commit, work, wait, markerSql = cronMarkerSql()) {
+  let pauseId;
   let result;
   try {
-    await cron.pauseCronLaunches(db, wait);
-    result = await apply();
+    await withCronPauseLock(db, async () => {
+      const prior = await cron.readCronLaunch(db);
+      if (prior.setting === 'off') {
+        console.error('pg_cron launches were already paused outside migrate; leaving them as found');
+        return;
+      }
+      requireThat(prior.setting === 'on' && (prior.auto === null || prior.auto === 'on'),
+        'pg_cron launch control has an unapplied or unsupported setting; reload or reset it before migrating');
+      if (!await cronMarkerExists(db)) await db.query(markerSql);
+      pauseId = randomUUID();
+      await db.query(`INSERT INTO ${cronMarker} (pause_id, slot_id, paused_by, prior_auto_setting)
+        VALUES ($1, $2, $3, $4)`, [pauseId, slotId, commit, prior.auto]);
+      await cron.pauseCronLaunches(db, wait);
+    });
+    await cron.waitForCronJobsIdle(db, wait);
+    result = await work();
   } catch (error) {
     try {
-      await resumeRecordedCron(db, prior.auto, wait);
+      if (pauseId) await resumeRecordedCron(db, pauseId, wait);
     } catch (resumeError) {
       // Kept beside the apply error, so neither the SQLSTATE nor the child output tail is lost.
       error.cronResumeRefused = `pg_cron launches stay paused until the next migrate restores them (resume refused: ${errorReason(resumeError)})`;
@@ -267,11 +311,24 @@ export async function withCronPaused(db, commit, apply, wait) {
     throw error;
   }
   try {
-    await resumeRecordedCron(db, prior.auto, wait);
+    if (pauseId) await resumeRecordedCron(db, pauseId, wait);
   } catch (error) {
-    throw new Error(`Migrations applied, but pg_cron launches stay paused until the next migrate restores them: ${errorReason(error)}`);
+    throw new Error(`DEV release recorded, but pg_cron launches stay paused until the next migrate restores them: ${errorReason(error)}`);
   }
   return result;
+}
+
+// The release is recorded (ledger, release row, in_progress cleared) before launches resume, so a
+// resume that fails after a complete apply is its own failure, restored by the next run, and never
+// strands the release behind in_progress. An interrupt during the pause and job drain writes nothing.
+export async function applyRelease({ db, slotId, commit, plan, signal, apply, record, wait, markerSql }) {
+  const work = async () => {
+    signal.throwIfAborted();
+    await apply();
+    await record();
+  };
+  if (plan === 'same') return work();
+  return withCronPaused(db, slotId, commit, work, wait, markerSql);
 }
 
 async function verifyExecutorReceipt(password, signal) {
@@ -407,15 +464,11 @@ async function provisionBuckets(db, policy) {
   }
 }
 
-async function migrate(db, identity, options, env, signal) {
+async function migrate(db, slotId, options, env, signal) {
   const commit = env.MASARX_RELEASE_SHA;
   const edge = env.EDGE_FUNCTIONS_SHA256;
   requireThat(COMMIT.test(commit ?? ''), 'Release SHA refused');
   verifyBundle(bundleSource, commit, edge);
-  const slot = await getOne(db, `SELECT slot_id, system_identifier FROM ${cfg}.identity`);
-  requireThat(UUID.test(slot.slot_id) && slot.system_identifier === identity.cluster, 'Enrolled slot identity refused');
-  await verifyProof(db);
-
   const state = await getOne(db, `SELECT current_commit, in_progress FROM ${cfg}.state`);
   const { rows: ledger } = await db.query(`SELECT version, file, digest FROM ${cfg}.migration_ledger ORDER BY ordinal`);
   const expected = inventory(migrationDir);
@@ -462,28 +515,28 @@ async function migrate(db, identity, options, env, signal) {
       env: { PATH: process.env.PATH, HOME: '/tmp', PGPASSWORD: options.password, SUPABASE_TELEMETRY_DISABLED: 'true' },
     }, signal);
   };
-  if (plan === 'same') await apply();
-  else await withCronPaused(db, commit, apply);
-
-  const applied = await history(db);
-  requireThat(applied.length === expected.length && applied.every((version, i) => version === expected[i].version),
-    'Post-apply migration order or completeness refused');
-  await transaction(db, async () => {
-    await provisionBuckets(db, policy);
-    if (plan === 'bootstrap') await db.query(readFileSync('proof.sql', 'utf8'));
-    if (expected.length > ledger.length) {
-      await db.query(`INSERT INTO ${cfg}.migration_ledger (ordinal, version, file, digest)
-        SELECT ordinal, data->>'version', data->>'file', data->>'digest'
-        FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS rows(data, ordinal)
-        WHERE ordinal > $2`, [JSON.stringify(expected), ledger.length]);
-    }
-    await db.query(`INSERT INTO ${cfg}.releases (commit_sha, migration_count, inventory) VALUES ($1, $2, $3)
-      ON CONFLICT (commit_sha) DO NOTHING`, [commit, expected.length, seal(expected)]);
-    const receipt = await getOne(db, `SELECT migration_count, inventory FROM ${cfg}.releases WHERE commit_sha = $1`, [commit]);
-    requireThat(receipt.migration_count === expected.length && receipt.inventory === seal(expected), 'Release history refused');
-    installBundle(edgeRoot, bundleSource, commit, edge);
-    await db.query(`UPDATE ${cfg}.state SET current_commit = $1, in_progress = NULL`, [commit]);
-  });
+  const record = async () => {
+    const applied = await history(db);
+    requireThat(applied.length === expected.length && applied.every((version, i) => version === expected[i].version),
+      'Post-apply migration order or completeness refused');
+    await transaction(db, async () => {
+      await provisionBuckets(db, policy);
+      if (plan === 'bootstrap') await db.query(readFileSync('proof.sql', 'utf8'));
+      if (expected.length > ledger.length) {
+        await db.query(`INSERT INTO ${cfg}.migration_ledger (ordinal, version, file, digest)
+          SELECT ordinal, data->>'version', data->>'file', data->>'digest'
+          FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS rows(data, ordinal)
+          WHERE ordinal > $2`, [JSON.stringify(expected), ledger.length]);
+      }
+      await db.query(`INSERT INTO ${cfg}.releases (commit_sha, migration_count, inventory) VALUES ($1, $2, $3)
+        ON CONFLICT (commit_sha) DO NOTHING`, [commit, expected.length, seal(expected)]);
+      const receipt = await getOne(db, `SELECT migration_count, inventory FROM ${cfg}.releases WHERE commit_sha = $1`, [commit]);
+      requireThat(receipt.migration_count === expected.length && receipt.inventory === seal(expected), 'Release history refused');
+      installBundle(edgeRoot, bundleSource, commit, edge);
+      await db.query(`UPDATE ${cfg}.state SET current_commit = $1, in_progress = NULL`, [commit]);
+    });
+  };
+  await applyRelease({ db, slotId, commit, plan, signal, apply, record });
 }
 
 export async function main(args, env) {
@@ -501,9 +554,11 @@ export async function main(args, env) {
     await verifyUpstream(db);
     const { locked } = await getOne(db, 'SELECT pg_try_advisory_lock($1) AS locked', [LOCK]);
     requireThat(locked, 'Another migration owns the database lock');
-    await recoverCronPause(db);
     if (args[0] === 'enroll') await enroll(db, identity, env);
-    else await migrate(db, identity, options, env, guard.signal);
+    else {
+      const slotId = await recoverCronPause(db, identity);
+      await migrate(db, slotId, options, env, guard.signal);
+    }
     guard.signal.throwIfAborted();
     console.log(args[0] === 'enroll' ? 'Synthetic slot enrolled' : 'DEV release verified');
   } finally {

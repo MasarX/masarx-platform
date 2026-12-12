@@ -41,7 +41,7 @@ COPY --from=realtime /app/lib/realtime-2.129.3/priv/repo/tenant_db_dump_17.sql .
 COPY supabase/config.toml ./supabase/config.toml
 COPY supabase/templates/ ./supabase/templates/
 COPY supabase/migrations/ ./supabase/migrations/
-COPY config/ops/images/dev-runtime/enroll.sql config/ops/images/dev-runtime/proof.sql ./
+COPY config/ops/images/dev-runtime/enroll.sql config/ops/images/dev-runtime/proof.sql config/ops/images/dev-runtime/cron-pause.sql ./
 COPY scripts/deploy/dev-executor-plan-diagnostic.sql ./dev-executor-plan-diagnostic.sql
 COPY --chmod=0555 config/ops/images/dev-runtime/masarx-migrate /usr/local/bin/masarx-migrate
 RUN mkdir -p /app/edge-releases && psql --version | grep -q ' 17\.'
