@@ -1145,12 +1145,17 @@ test('hosted CI settings waits use the one shared poll', async () => {
 // #2174 finding 5: the marker DDL ships in the image, and the pgTAP grant test applies the same file.
 test('the cron pause marker DDL ships in the image and its grant test applies the same file', () => {
   expect(image('migrate.Dockerfile')).toMatch(/^COPY [^\n]*config\/ops\/images\/dev-runtime\/cron-pause\.sql \.\/$/m);
-  expect(image('migrate.mjs')).toContain("readFileSync('cron-pause.sql', 'utf8')");
+  const migrate = image('migrate.mjs');
+  expect(migrate).toContain("readFileSync('cron-pause.sql', 'utf8')");
   expect(markerSql).toContain('REVOKE ALL ON TABLE masarx_dev_slot.cron_pause FROM PUBLIC, anon, authenticated;');
   const pgtap = readFileSync(join(repo, 'supabase/tests/pgtap/0zz_dev_slot_cron_pause_acl.sql'), 'utf8');
   expect(pgtap).toContain('\\ir ../../../config/ops/images/dev-runtime/cron-pause.sql');
-  expect(pgtap).toContain('\\ir ../../../config/ops/images/dev-runtime/enroll.sql');
-  expect(image('smoke-migrate.sh')).toContain("has_table_privilege(r, 'masarx_dev_slot.cron_pause'");
+
+  const smoke = image('smoke-migrate.sh');
+  expect(migrate).toContain("readFileSync('enroll.sql', 'utf8')");
+  expect(smoke).toContain('/usr/local/bin/masarx-migrate enroll');
+  expect(smoke).toContain("has_schema_privilege(r, 'masarx_dev_slot', 'USAGE')");
+  expect(smoke).toContain("has_table_privilege(r, 'masarx_dev_slot.cron_pause'");
 });
 
 test('child output tails drop network addresses', () => {
