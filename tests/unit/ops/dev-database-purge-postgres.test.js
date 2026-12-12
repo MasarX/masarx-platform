@@ -78,7 +78,7 @@ CREATE ROLE service_role;
 CREATE SCHEMA archive;
 CREATE TABLE public.organizations (id uuid PRIMARY KEY);
 CREATE TABLE public.clients (id uuid PRIMARY KEY, organization_id uuid);
-CREATE TABLE public.webhook_sources (id uuid PRIMARY KEY, organization_id uuid);
+CREATE TABLE public.webhook_sources (id uuid PRIMARY KEY, organization_id uuid, sender_id uuid);
 CREATE TABLE public.senders (id uuid PRIMARY KEY, client_id uuid);
 CREATE TABLE public.settings (id uuid PRIMARY KEY, scope_id uuid);
 CREATE TABLE public.settings_versions (id uuid PRIMARY KEY, scope_id uuid);
@@ -88,6 +88,19 @@ CREATE TABLE public.scope_type_registry (scope_type text PRIMARY KEY, entity_tab
 INSERT INTO public.scope_type_registry VALUES
   ('client', 'public.clients', 'id', true), ('tenant', 'public.organizations', 'id', true),
   ('sender', 'public.senders', 'id', true), ('source', 'public.webhook_sources', 'id', true);
+CREATE TABLE public.feature_flags (id uuid PRIMARY KEY, scope_type text, scope_id uuid);
+CREATE TABLE public.providers (id uuid PRIMARY KEY, organization_id uuid);
+INSERT INTO public.scope_type_registry VALUES ('resource', 'public.providers', 'id', true);
+CREATE TABLE public.scope_type_aliases (alias text PRIMARY KEY, scope_type text);
+INSERT INTO public.scope_type_aliases VALUES ('organization', 'tenant');
+CREATE TABLE public.scope_ladder_edges (child_scope_type text, parent_scope_type text,
+  child_table regclass, child_id_column text, child_parent_column text, is_enabled boolean);
+INSERT INTO public.scope_ladder_edges VALUES
+  ('sender', 'client', 'senders', 'id', 'client_id', true),
+  ('client', 'tenant', 'clients', 'id', 'organization_id', true),
+  ('source', 'sender', 'webhook_sources', 'id', 'sender_id', true),
+  ('source', 'tenant', 'webhook_sources', 'id', 'organization_id', true),
+  ('resource', 'tenant', 'providers', 'id', 'organization_id', true);
 CREATE TABLE public.purge_wal_noise (payload text);
 CREATE TABLE public.audit_table_changes (
   id uuid DEFAULT gen_random_uuid(), organization_id uuid NOT NULL, schema_name text NOT NULL,
@@ -108,7 +121,7 @@ SELECT org, 'public', 'organizations', jsonb_build_object('id', org,
 FROM fixture UNION ALL
 SELECT org, 'public', 'clients', jsonb_build_object('id', client, 'organization_id', org), to_timestamp(${cutoff} - 20)
 FROM fixture UNION ALL
-SELECT org, 'public', 'shipments', jsonb_build_object('item', 1), to_timestamp(${cutoff} - 10)
+SELECT org, 'public', 'shipments', jsonb_build_object('item', 1, 'organization_id', org), to_timestamp(${cutoff} - 10)
 FROM fixture UNION ALL
 SELECT '00000000-0000-0000-0000-000000000000'::uuid, 'public', 'settings', jsonb_build_object('scope_type', 'client', 'scope_id', client), to_timestamp(${cutoff} + 10)
 FROM fixture
@@ -386,10 +399,170 @@ function executeCases(root) {
   if (failures.length) throw new AggregateError(failures, failures.map(err => `${err.message}: ${err.cause.message}`).join('\n'));
 }
 
+// Use the real ledger trigger so an absent organization is captured as the unowned UUID.
+function capturedOwnershipCases(root) {
+  const failures = [];
+  rehearse(root, stack => {
+    const { query } = stack;
+    setup(stack, root);
+    const migration = name => readFileSync(path.join(repo, 'supabase/migrations', name), 'utf8');
+    const correlation = migration('202512011211_audit_table_changes.sql');
+    const capture = migration('202512291030_audit_redaction_rules.sql');
+    query(`
+      ALTER TABLE public.audit_table_changes ADD COLUMN op text, ADD COLUMN pk jsonb,
+        ADD COLUMN changed_by text, ADD COLUMN correlation_id uuid, ADD COLUMN request_context jsonb;
+      CREATE TABLE public.audit_redaction_rules (
+        table_schema text, table_name text, mode text, columns text[], redaction_token text);
+      ${correlation.slice(correlation.indexOf('CREATE OR REPLACE FUNCTION public.current_correlation_id()'),
+        correlation.indexOf('COMMENT ON FUNCTION public.current_correlation_id()'))}
+      ${capture.slice(capture.indexOf('CREATE OR REPLACE FUNCTION public.audit_redact_row('), capture.lastIndexOf('COMMIT;'))}
+      ALTER TABLE public.organizations ADD COLUMN name text, ADD COLUMN slug text;
+      ALTER TABLE public.clients ADD FOREIGN KEY (organization_id) REFERENCES public.organizations;
+      ALTER TABLE public.senders ADD FOREIGN KEY (client_id) REFERENCES public.clients;
+      ALTER TABLE public.webhook_sources ADD FOREIGN KEY (organization_id) REFERENCES public.organizations,
+        ADD FOREIGN KEY (sender_id) REFERENCES public.senders;
+      ALTER TABLE public.settings ADD COLUMN scope_type text;
+      CREATE TABLE generated (live uuid DEFAULT gen_random_uuid(), customer uuid DEFAULT gen_random_uuid(),
+        active_sender uuid DEFAULT gen_random_uuid(), sender uuid DEFAULT gen_random_uuid(),
+        source uuid DEFAULT gen_random_uuid(), nil uuid DEFAULT '00000000-0000-0000-0000-000000000000');
+      INSERT INTO generated DEFAULT VALUES;
+      ${['organizations', 'clients', 'senders', 'webhook_sources', 'settings', 'feature_flags'].map(table =>
+        `CREATE TRIGGER capture BEFORE INSERT OR UPDATE OR DELETE ON public.${table}
+          FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();`).join('\n')}
+    `);
+    const ledger = 'SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM public.audit_table_changes a';
+    const seed = mode => {
+      const nil = mode === 'sentinel';
+      const sender = mode === 'unbound' ? 'NULL::uuid' : 'sender';
+      const generated = query(`
+        TRUNCATE public.audit_table_changes, public.organizations, public.clients, public.senders,
+          public.webhook_sources, public.settings, public.feature_flags, archive.dev_fixture_purge_receipts;
+        UPDATE scope_ladder_edges SET is_enabled = true WHERE NOT is_enabled;
+        INSERT INTO public.organizations SELECT live, 'active', 'active' FROM generated;
+        INSERT INTO public.clients SELECT customer, live FROM generated;
+        INSERT INTO public.organizations SELECT ${nil ? 'nil' : 'org'}, 'dev-label-probe-' || org,
+          'dev-label-probe-' || org FROM fixture CROSS JOIN generated;
+        ${nil ? `
+          INSERT INTO public.feature_flags SELECT gen_random_uuid(), 'client', customer FROM generated;
+          DELETE FROM public.organizations WHERE id = (SELECT nil FROM generated);
+        ` : `
+          INSERT INTO public.senders SELECT active_sender, customer FROM generated;
+          INSERT INTO public.clients SELECT client, org FROM fixture;
+          INSERT INTO public.senders SELECT sender, client FROM fixture CROSS JOIN generated;
+          INSERT INTO public.webhook_sources SELECT source, org, ${sender} FROM fixture CROSS JOIN generated;
+          UPDATE public.webhook_sources SET sender_id = (SELECT ${mode === 'conflict' ? 'active_sender' : sender} FROM generated);
+          INSERT INTO public.settings SELECT gen_random_uuid(), source, 'source' FROM generated;
+          DELETE FROM public.settings;
+          DELETE FROM public.webhook_sources;
+          DELETE FROM public.senders WHERE id = (SELECT sender FROM generated);
+          DELETE FROM public.clients WHERE id = (SELECT client FROM fixture);
+          DELETE FROM public.organizations WHERE id = (SELECT org FROM fixture);
+        `}
+        UPDATE public.audit_table_changes SET created_at = to_timestamp(${cutoff} - 3600);
+        SELECT count(*) FROM public.audit_table_changes;`);
+      assert.equal(Number(generated), nil ? 5 : 14);
+    };
+    const refuse = (label, epoch, change) => {
+      const expected = change && preview(stack, { cutoff: epoch });
+      const before = query(`${change || ''}; ${ledger}`);
+      const dry = plan(stack, false, { cutoff: epoch });
+      const proposed = dry.lines.find(row => row.section === 'preview');
+      const write = apply(stack, expected || proposed || { cutoff_epoch: epoch });
+      const [after, receipts] = query(`${ledger}; SELECT count(*) FROM archive.dev_fixture_purge_receipts`).split('\n');
+      if (dry.status === 0 || write.status === 0 || before !== after || receipts !== '0' ||
+        ![dry, write].every(result => result.lines.some(line => line.reason === 'fixture-ownership-ambiguous'))) {
+        failures.push(`${label} at ${epoch}: matched ${proposed?.matched}, apply ${write.status}, ` +
+          `ledger ${JSON.parse(before).length} to ${JSON.parse(after).length}, receipts ${receipts}`);
+      }
+    };
+    const afterPreview = [
+      ['sentinel tenant', `
+        INSERT INTO organizations SELECT nil, 'dev-label-probe-' || source, 'dev-label-probe-' || source FROM generated;
+        DELETE FROM organizations WHERE id = (SELECT nil FROM generated)`],
+      ['sentinel client', `
+        UPDATE audit_table_changes SET row_new = row_new || jsonb_build_object('id', nil)
+        FROM generated WHERE table_name = 'clients' AND op = 'INSERT' AND organization_id <> live`],
+      ['sentinel sender', `
+        UPDATE audit_table_changes SET row_old = row_old || jsonb_build_object('id', nil)
+        FROM generated WHERE table_name = 'senders' AND op = 'DELETE'`],
+      ['sentinel source', `
+        UPDATE audit_table_changes SET row_new = row_new || jsonb_build_object('id', nil)
+        FROM generated WHERE table_name = 'webhook_sources' AND op = 'INSERT'`],
+      ['old source image has a live sender', `
+        UPDATE audit_table_changes SET row_old = row_old || jsonb_build_object('sender_id', active_sender)
+        FROM generated WHERE table_name = 'webhook_sources' AND op = 'UPDATE'`],
+      ['new source image has an unknown sender', `
+        UPDATE audit_table_changes SET row_new = row_new || jsonb_build_object('sender_id', gen_random_uuid())
+        WHERE table_name = 'webhook_sources' AND op = 'UPDATE'`],
+      ['source lost its binding', `
+        UPDATE audit_table_changes SET row_old = row_old || '{"sender_id":null}'::jsonb
+        WHERE table_name = 'webhook_sources' AND op = 'DELETE'`],
+      ['source binding was redacted', `
+        UPDATE audit_table_changes SET row_new = row_new - 'sender_id'
+        WHERE table_name = 'webhook_sources' AND op = 'INSERT'`],
+      ['source changed to a different fixture sender', `
+        INSERT INTO audit_table_changes (organization_id, schema_name, table_name, row_new, created_at)
+        SELECT nil, 'public', 'senders', jsonb_build_object('id', gen_random_uuid(), 'client_id', client),
+          to_timestamp(${cutoff} - 1) FROM generated CROSS JOIN fixture;
+        UPDATE audit_table_changes SET row_new = row_new || jsonb_build_object('sender_id',
+          (SELECT row_new ->> 'id' FROM audit_table_changes WHERE table_name = 'senders' AND op IS NULL))
+        WHERE table_name = 'webhook_sources' AND op = 'UPDATE'`],
+      ['active source references a removed sender', `
+        INSERT INTO webhook_sources SELECT gen_random_uuid(), live, active_sender FROM generated;
+        UPDATE audit_table_changes SET row_new = row_new || jsonb_build_object('sender_id', sender)
+        FROM generated WHERE table_name = 'webhook_sources' AND organization_id = live`],
+      ['active setting references the removed source',
+        "INSERT INTO settings SELECT gen_random_uuid(), source, 'source' FROM generated"],
+      ['source setting also names a live sender', `
+        UPDATE audit_table_changes SET row_old = row_old || jsonb_build_object('sender_id', active_sender)
+        FROM generated WHERE table_name = 'settings' AND op = 'DELETE'`],
+      ['current feature flag still references the source',
+        "INSERT INTO feature_flags SELECT gen_random_uuid(), 'source', source FROM generated"],
+      ['source belongs to a different current organization',
+        'INSERT INTO webhook_sources SELECT source, live, active_sender FROM generated'],
+      ['registry no longer resolves source senders',
+        "UPDATE scope_ladder_edges SET is_enabled = false WHERE child_parent_column = 'sender_id'"],
+    ];
+    for (const epoch of [cutoff, cutoff + 20]) {
+      for (const [label, change] of afterPreview) {
+        seed('bound');
+        refuse(label, epoch, change);
+      }
+      for (const mode of ['sentinel', 'conflict']) {
+        seed(mode);
+        refuse(mode, epoch);
+        const active = mode === 'sentinel'
+          ? 'SELECT count(*) FROM feature_flags f JOIN clients c ON c.id = f.scope_id JOIN organizations o ON o.id = c.organization_id'
+          : 'SELECT count(*) FROM senders s JOIN clients c ON c.id = s.client_id JOIN organizations o ON o.id = c.organization_id';
+        assert.equal(query(active), '1');
+      }
+      for (const mode of ['bound', 'unbound']) {
+        seed(mode);
+        query(`INSERT INTO public.feature_flags SELECT gen_random_uuid(), 'client', customer FROM generated;
+          UPDATE public.audit_table_changes SET created_at = to_timestamp(${cutoff} - 3600) WHERE table_name = 'feature_flags'`);
+        const activeIds = JSON.parse(query('SELECT json_build_array(live, customer, active_sender, id) FROM generated CROSS JOIN feature_flags'));
+        const live = JSON.parse(query(ledger)).filter(row => activeIds.includes(row.row_new?.id));
+        const expected = preview(stack, { cutoff: epoch });
+        assert.equal(expected.matched, 11);
+        const result = apply(stack, expected);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(live.length, 4);
+        assert.deepEqual(JSON.parse(query(ledger)), live);
+        assert.equal(query('SELECT deleted_rows FROM archive.dev_fixture_purge_receipts'), '11');
+      }
+    }
+    if (failures.length) throw new Error(failures.join('\n'));
+  });
+}
+
 if (typeof test === 'function') {
+  test('captured unowned events and webhook sender chains survive ambiguous purges', () => {
+    capturedOwnershipCases(repo);
+  }, 90_000);
   test('the DEV purge rehearses previews, rollback, fixture evidence and receipts on isolated PostgreSQL', () => {
     executeCases(repo);
   }, 90_000);
 } else {
+  capturedOwnershipCases(path.resolve(process.argv[2] || repo));
   executeCases(path.resolve(process.argv[2] || repo));
 }

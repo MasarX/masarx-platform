@@ -437,3 +437,63 @@ test('the workflow only targets DEV from main and defaults to read-only', () => 
   expect(run.trim().split('\n').at(-1).trim()).toBe('exec bash scripts/deploy/dev-database-size.sh');
   expect(run.indexOf('stop not-dev')).toBeLessThan(run.indexOf('exec bash'));
 });
+
+test('the complete database SQL inventory permits only the checked leaf truncate and scratch cleanup', () => {
+  const scripts = new Map(readdirSync(path.join(root, 'scripts/deploy'))
+    .filter(name => /^dev-database-.*\.sql$/.test(name))
+    .map(name => [name, read(`scripts/deploy/${name}`)]));
+  scripts.set('dev-database-size.sh', read('scripts/deploy/dev-database-size.sh'));
+  const includes = [...scripts.values()].flatMap(source =>
+    [...source.matchAll(/\\(?:i|ir|include|include_relative)\s+([^\s']+)/g)].map(match => match[1]));
+  expect(includes.sort()).toEqual([
+    ...Array(7).fill('dev-database-purge-guard.sql'),
+    'dev-database-purge-scope.sql', 'dev-database-purge-rewrite.sql',
+    'scripts/deploy/dev-database-purge-leaf.sql', 'scripts/deploy/dev-database-purge-restore.sql',
+    ':leaf_script', ':batch_script',
+  ].sort());
+  const leaf = 'dev-database-purge-leaf.sql';
+  const rewrite = 'dev-database-purge-rewrite.sql';
+  const truncate = "SELECT format('TRUNCATE TABLE ONLY %s CONTINUE IDENTITY RESTRICT', :leaf_oid::regclass)";
+  const guard = String.raw`\ir dev-database-purge-guard.sql`;
+  const guarded = [guard, truncate, String.raw`\gexec`].join('\n');
+  const targets = files => {
+    const commands = [];
+    for (const [name, source] of files) {
+      const sql = source.replace(/^\s*--[^\n]*/gm, '')
+        .replace("has_table_privilege(c.oid, 'TRUNCATE')", '');
+      for (const match of sql.matchAll(/\b(?:TRUNCATE|DELETE|DROP|ALTER|VACUUM|MERGE|UPDATE|REINDEX|CLUSTER)\b/gi)) {
+        const from = sql.lastIndexOf('\n', match.index) + 1;
+        const to = sql.indexOf('\n', match.index);
+        commands.push([name, sql.slice(from, to < 0 ? undefined : to).trim()]);
+      }
+    }
+    return commands;
+  };
+  const allowed = [
+    [leaf, ') ON COMMIT DROP;'],
+    [leaf, truncate],
+    [leaf, 'DROP TABLE pg_temp.dev_purge_survivors;'],
+  ];
+  expect(targets(scripts)).toEqual(allowed);
+  expect(scripts.get(leaf)).toContain(guarded);
+  const checked = scripts.get('dev-database-purge-preview.sql');
+  expect(checked).toContain('LOCK TABLE public.providers, public.feature_flags, public.scope_ladder_edges, public.scope_type_aliases IN SHARE MODE;');
+  expect(checked).toContain("FROM jsonb_to_recordset(:'rewrites'::jsonb) AS x(oid oid)");
+  expect(checked).toMatch(/FROM pg_partition_tree\('public\.audit_table_changes'::regclass\) t\s+WHERE t\.relid = x\.oid::regclass AND t\.isleaf/);
+  expect(scripts.get(rewrite)).toContain(String.raw`\\set leaf_oid %s\n\\set leaf_kept`);
+  expect(scripts.get(rewrite)).toContain("oid, kept, bytes, batch_rows, wal_row_overhead)\nFROM jsonb_to_recordset(:'rewrites'::jsonb)");
+  expect([...scripts.values()].join('\n').match(/\bset\s+leaf_oid\b/gi)).toEqual(['set leaf_oid']);
+  for (const [name, sql] of scripts) {
+    const extra = new Map(scripts).set(name, `${sql}\nTRUNCATE TABLE ONLY public.synthetic_other CONTINUE IDENTITY RESTRICT;`);
+    expect(targets(extra)).not.toEqual(allowed);
+  }
+  for (const altered of [
+    truncate.replace(':leaf_oid::regclass', "'public.synthetic_other'::regclass"),
+    truncate.replace('ONLY %s', 'ONLY public.synthetic_other'),
+    truncate.replace('ONLY %s', 'ONLY %s, public.synthetic_other'),
+    truncate.replace('RESTRICT', 'CASCADE'),
+  ]) {
+    const changed = new Map(scripts).set(leaf, scripts.get(leaf).replace(truncate, altered));
+    expect(targets(changed)).not.toEqual(allowed);
+  }
+});
