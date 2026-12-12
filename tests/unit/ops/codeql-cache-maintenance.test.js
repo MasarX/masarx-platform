@@ -95,7 +95,7 @@ test('the Chromium resolver emits the lockfile key without restoring or installi
 });
 
 // Runs the prune script against a synthetic cache list with every GitHub call mocked.
-function runPrune({ caches, mainMoved = false, env = {} }) {
+function runPrune({ caches, mainMoved = false, env = {}, script = pruneScript() }) {
   const harness = `
 import json
 import sys
@@ -120,13 +120,13 @@ with patch('subprocess.check_output', side_effect=read), patch('subprocess.run')
         status = error.code if isinstance(error.code, int) else 1
         if isinstance(error.code, str):
             print(error.code)
-print(json.dumps({'status': status, 'deleted': [int(call.args[0][-1].rsplit('/', 1)[1]) for call in delete.call_args_list]}))
+print(json.dumps({'status': status, 'paths': [call.args[0][-1] for call in delete.call_args_list]}))
 `;
   const temp = mkdtempSync(join(tmpdir(), 'cache-prune-'));
   try {
     const githubOutput = join(temp, 'github-output');
     writeFileSync(githubOutput, '');
-    const output = execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-I', '-c', harness, pruneScript()], {
+    const output = execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-I', '-c', harness, script], {
       // The script reads the Detox workflow's SDK pins relative to the checkout.
       cwd: repoRoot,
       env: { ...process.env, ...checkoutCacheKeys, ...env, GITHUB_REPOSITORY: 'example/cache-test', GITHUB_OUTPUT: githubOutput },
@@ -134,7 +134,15 @@ print(json.dumps({'status': status, 'deleted': [int(call.args[0][-1].rsplit('/',
       encoding: 'utf8',
     });
     const lines = output.trim().split('\n');
-    return { ...JSON.parse(lines.at(-1)), log: lines.slice(0, -1), githubOutput: readFileSync(githubOutput, 'utf8') };
+    const { status, paths } = JSON.parse(lines.at(-1));
+    const deleted = paths.map(path => {
+      const id = Number(path.split('/').at(-1));
+      if (!Number.isSafeInteger(id) || path !== `repos/example/cache-test/actions/caches/${id}`) {
+        throw new Error(`Unexpected cache deletion path: ${path}`);
+      }
+      return id;
+    });
+    return { status, deleted, log: lines.slice(0, -1), githubOutput: readFileSync(githubOutput, 'utf8') };
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
@@ -225,6 +233,15 @@ function mainCaches({ activeCreatedDay = 1, oldCreatedDay = 2, size }) {
     cache(29, 'chromium-debs-v1-ubuntu24-fixture-X64-' + 'a'.repeat(64), 1),
   ].map(entry => ({ ...entry, size_in_bytes: size(entry.id) }));
 }
+
+test.each([
+  'repos/example/other/actions/caches',
+  'repos/example/cache-test/actions/caches/wrong-route',
+])('rejects a cache deletion through %s even when the ID matches', route => {
+  const caches = mainCaches({ size: () => pruneCap() });
+  const script = pruneScript().replace('{endpoint}/{cache_id}', `${route}/{cache_id}`);
+  expect(() => runPrune({ caches, script })).toThrow(`Unexpected cache deletion path: ${route}/2`);
+});
 
 test('the prune fixture uses the live pins on main', () => {
   const inventory = hostedImageCacheInventory();
