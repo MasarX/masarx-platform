@@ -417,8 +417,11 @@ function verifyChanges(files, changed, read, previous) {
   // A helper may gain a stricter consumer without changing a single byte.
   // Conversely, changing a fixture export can turn an ordinary method call
   // in an unchanged consumer into a registration.
+  // A new importer can also make an otherwise private fixture array mutable.
   const edited = new Set(changed);
-  for (const file of current.inputs.keys()) if (current.redirected(file, prior)) edited.add(file);
+  for (const file of current.inputs.keys()) {
+    if (current.redirected(file, prior) || current.changedImporters(file, prior)) edited.add(file);
+  }
   const affected = current.callers(edited);
   for (const file of prior.callers(edited)) affected.add(file);
   for (const file of current.inputs.keys()) {
@@ -1656,4 +1659,150 @@ test('Vitest accepts void options with an imported suite or test handler at its 
       }
     }
   }
+});
+
+test('Jest selects ordered workspace export conditions at the root and on subpaths', () => {
+  const manifest = 'packages/probe/package.json';
+  const root = '{"workspaces":["packages/*"]}';
+  const before = 'export function prepare(fn, ms){fn()}';
+  const hook = 'export {beforeAll as prepare} from "@jest/globals";';
+  const active = 'packages/probe/src/runner.js', inactive = 'packages/probe/src/plain.js';
+  const projects = [['tests/unit/condition.test.js', 10000, 'node'], ['tests/ui/condition.test.ts', 15000, 'browser']];
+  for (const [file, cap, condition] of projects) {
+    const selected = { types: './src/plain.js', import: './src/plain.js', [condition]: { require: './src/runner.js' }, default: './src/plain.js' };
+    for (const [name, exports] of [
+      ['@probe/fixture', selected],
+      ['@probe/fixture', { '.': selected }],
+      ['@probe/fixture/run', { './run': selected }],
+      ['@probe/fixture/runner', { './*': { require: './src/*.js' } }],
+    ]) {
+      const json = exports => JSON.stringify({ name: '@probe/fixture', exports });
+      const declaration = { [manifest]: json(exports) };
+      const base = { 'package.json': root, ...declaration, [inactive]: before, [active]: hook };
+      const source = ms => ({ [file]: 'import {prepare} from "' + name + '";prepare(()=>{},' + ms + ');' });
+      const ordinary = { ...base, [active]: before };
+      const oldManifest = json({ '.': './src/plain.js', './*': './src/plain.js' });
+      assert.doesNotThrow(() => verifyModuleChange(base, source(cap)));
+      assert.doesNotThrow(() => verifyModuleChange({ ...ordinary, ...source(cap) }, { [active]: hook }));
+      assert.doesNotThrow(() => verifyModuleChange({ ...base, ...source(cap), [manifest]: oldManifest }, declaration));
+      for (const ms of [cap + 1, 'unknown']) {
+        assert.throws(() => verifyModuleChange(base, source(ms)), /timeout/);
+        assert.throws(() => verifyModuleChange({ ...ordinary, ...source(ms) }, { [active]: hook }), /timeout/);
+        assert.throws(() => verifyModuleChange({ ...base, ...source(ms), [manifest]: oldManifest }, declaration), /timeout/);
+      }
+      const first = { default: './src/plain.js', require: './src/runner.js' };
+      const defaultFirst = name.endsWith('/run') ? { './run': first } :
+        name.endsWith('/runner') ? { './*': first } : first;
+      assert.doesNotThrow(() => verifyModuleChange({ ...base, [manifest]: json(defaultFirst) }, source(cap + 1)));
+    }
+  }
+});
+
+test('Jest reports unsupported export arrays for each selected workspace entry shape', () => {
+  const file = 'tests/unit/export-array.test.js', manifest = 'packages/probe/package.json';
+  const entry = ['invalid-target', './index.js'];
+  const base = {
+    'package.json': '{"workspaces":["packages/*"]}',
+    [manifest]: '{"name":"@probe/tool","main":"index.js"}',
+    'packages/probe/index.js': 'export {beforeAll as prepare} from "@jest/globals";',
+  };
+  for (const [name, exports] of [
+    ['@probe/tool', entry], ['@probe/tool', { '.': entry }],
+    ['@probe/tool/run', { './run': { require: entry } }],
+    ['@probe/tool/run', { './*': { default: entry } }],
+  ]) {
+    const declaration = { [manifest]: JSON.stringify({ name: '@probe/tool', exports }) };
+    for (const ms of [10000, 10001, 'unknown']) {
+      const source = { [file]: 'const {prepare}=require("' + name + '");prepare(()=>{},' + ms + ');' };
+      const refusal = /Unproven workspace export .* fallback arrays are unsupported/;
+      assert.throws(() => verifyModuleChange(base, { ...declaration, ...source }), refusal);
+      assert.throws(() => verifyModuleChange({ ...base, ...source }, declaration), refusal);
+      assert.throws(() => verifyModuleChange({ ...base, ...declaration }, source), refusal);
+    }
+  }
+  const unused = { [manifest]: JSON.stringify({ name: '@probe/tool', exports: { import: entry, require: './index.js' } }) };
+  const source = { [file]: 'const {prepare}=require("@probe/tool");prepare(()=>{},10000);' };
+  assert.doesNotThrow(() => verifyModuleChange(base, { ...unused, ...source }));
+});
+
+test('integration workspace consumers use their actual Jest configuration and 60 second limit', () => {
+  const file = 'tests/integration/workspace.test.js', lib = 'packages/config/src/index.ts';
+  const project = 'config/tooling/jest.config.js';
+  const paths = ['package.json', 'packages/config/package.json', lib, project];
+  const base = Object.fromEntries(paths.map(path => [path, readFileSync(path, 'utf8')]));
+  const ordinary = base[lib] + '\nexport function prepare(fn, ms){fn()}';
+  const hook = { [lib]: base[lib] + '\nexport {beforeAll as prepare} from "@jest/globals";' };
+  const graph = runnerGraph([...paths, file], path => path === file ? 'require("@masarx/config")' : base[path]);
+  assert.ok(graph.projects.get(file).has('integration'));
+  assert.equal(graph.target(file, '@masarx/config', 'integration'), lib);
+  for (const name of ['@masarx/config', '../../packages/config/src/index']) {
+    const source = ms => ({ [file]: 'const {prepare}=require("' + name + '");prepare(()=>{},' + ms + ');' });
+    assert.doesNotThrow(() => verifyModuleChange({ ...base, ...hook }, source(60000)));
+    assert.doesNotThrow(() => verifyModuleChange({ ...base, ...source(60000), [lib]: ordinary }, hook));
+    for (const ms of [60001, 'unknown']) {
+      assert.throws(() => verifyModuleChange({ ...base, ...hook }, source(ms)), /integration timeout/);
+      assert.throws(() => verifyModuleChange({ ...base, ...source(ms), [lib]: ordinary }, hook), /integration timeout/);
+    }
+  }
+});
+
+test('Vitest accepts static imported fixture data and refuses unproven tuples or escapes', () => {
+  const spec = 'apps/console-v2/src/fixture-data.test.ts', lib = 'apps/console-v2/src/data.ts';
+  const consumer = register => ({ [spec]: 'import {data} from "./data";import {test} from "vitest";const t=' +
+    register + ';t("x",({data})=>{});' });
+  for (const register of ['test.extend({data})', 'test.extend("data",data)']) {
+    const caller = consumer(register);
+    const source = initializer => ({ [lib]: 'export const data=' + initializer + ';' });
+    for (const initializer of ['{a:1}', '[1,2]', 'Object.freeze({p:[null,true]})', 'Object.freeze([1,2])', '"data"']) {
+      assert.doesNotThrow(() => verifyModuleChange(source(initializer), caller));
+      assert.doesNotThrow(() => verifyModuleChange({ ...source('"base"'), ...caller }, source(initializer)));
+    }
+    for (const initializer of ['unknown()', '[unknown,{auto:true}]',
+      '[async ({task},use)=>{task.context.onTestFinished(()=>{},15001);await use(1)},{auto:true}]']) {
+      assert.throws(() => verifyModuleChange(source(initializer), caller), /unproven.*fixture|factory result|timeout/);
+      assert.throws(() => verifyModuleChange({ ...source('[1,2]'), ...caller }, source(initializer)), /unproven.*fixture|factory result|timeout/);
+    }
+    const alias = { [lib]: 'const arr=[1,2];export const data=arr;arr[0]=unknown;' };
+    assert.throws(() => verifyModuleChange(alias, caller), /fixture data escapes/);
+    const mutation = { [spec]: caller[spec].replace('const t=', 'data[0]=unknown;const t=') };
+    assert.throws(() => verifyModuleChange(source('[1,2]'), mutation), /fixture settings escape/);
+    const other = { 'apps/console-v2/src/other.test.ts': 'import {data} from "./data";data[0]=unknown;' };
+    assert.throws(() => verifyModuleChange({ ...source('[1,2]'), ...caller }, other), /shared fixture data arrays/);
+    assert.doesNotThrow(() => verifyModuleChange({ ...source('Object.freeze([1,2])'), ...caller },
+      { 'apps/console-v2/src/other.test.ts': 'import {data} from "./data";test("reads",()=>expect(data[0]).toBe(1));' }));
+  }
+  const fixture = 'async ({task},use)=>{const k="onTestFinished";task.context[k](()=>{},15001);await use(1)}';
+  const source = { [spec]: 'import {test} from "vitest";const t=test.extend({f:[' + fixture +
+    ',{auto:true}]});t("x",({f})=>{});' };
+  assert.throws(() => verifyModuleChange({}, source), /component timeout/);
+  assert.doesNotThrow(() => verifyModuleChange({}, { [spec]: source[spec].replace('15001', '15000') }));
+  const importedTuple = { [lib]: 'export const data=[' + fixture.replace('15001', '15000') + ',{auto:true}];' };
+  assert.throws(() => verifyModuleChange(importedTuple, consumer('test.extend({data})')), /unproven.*fixture/);
+});
+
+test('Vitest distinguishes omitted fixture options, null test options and invalid null suites', () => {
+  const spec = 'apps/console-v2/src/options.test.ts', lib = 'apps/console-v2/src/callback.ts';
+  const imports = 'import {test,it,describe} from "vitest";import {callback} from "./callback";';
+  const fixture = ms => 'async ({task},use)=>{const k="onTestFinished";task.context[k](()=>{},' + ms + ');await use(1)}';
+  const task = (ms, parameters = 'ctx') => parameters + '=>{const k="onTestFailed";ctx.task.context[k](()=>{},' + ms + ')}';
+  for (const [code, body] of [
+    ['const t=test.extend("f",void 0,callback);t("x",({f})=>{});', fixture],
+    ['const t=test.extend("f",undefined,callback);t("x",({f})=>{});', fixture],
+    ['it("x",null,callback);', task],
+    ['describe("g",()=>{it("x",null,callback);});', task],
+    ['it.for([1])("x",null,callback);', ms => task(ms, '(row,ctx)')],
+  ]) {
+    const caller = { [spec]: imports + code };
+    const source = ms => ({ [lib]: 'export const callback=' + body(ms) + ';' });
+    assert.doesNotThrow(() => verifyModuleChange(source(15000), caller));
+    assert.doesNotThrow(() => verifyModuleChange({ ...source(14999), ...caller }, source(15000)));
+    for (const ms of [15001, 'unknown']) {
+      assert.throws(() => verifyModuleChange(source(ms), caller), /timeout/);
+      assert.throws(() => verifyModuleChange({ ...source(15000), ...caller }, source(ms)), /timeout/);
+    }
+  }
+  const helper = { [lib]: 'export function callback(local){local("x",()=>{});}' };
+  assert.throws(() => verifyModuleChange(helper, { [spec]: imports + 'describe("g",null,callback);' }), /null Vitest suite/);
+  assert.throws(() => verifyModuleChange({}, { [spec]: 'describe("g",null,()=>{});' }), /null Vitest suite/);
+  assert.throws(() => verifyModuleChange({}, { [spec]: 'it("x",null,unknown);' }), /unproven Vitest handler/);
 });

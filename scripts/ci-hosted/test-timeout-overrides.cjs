@@ -145,7 +145,7 @@ function workspaceResolver(files, read) {
       manifests.set(name, { directory, exports, main });
     }
   }
-  return specifier => {
+  return (specifier, project) => {
     const parts = specifier.split('/');
     const name = parts.splice(0, specifier.startsWith('@') ? 2 : 1).join('/');
     const pkg = manifests.get(name);
@@ -154,27 +154,59 @@ function workspaceResolver(files, read) {
     if (pkg.exports === undefined) return paths.join(pkg.directory, subpath || pkg.main || 'index');
     const key = subpath ? './' + subpath : '.';
     const exports = pkg.exports;
-    let entry;
-    if (typeof exports === 'string') {
-      if (!subpath) entry = exports;
-    } else if (exports && Object.hasOwn(exports, key)) {
-      entry = exports[key];
-    } else if (exports) {
-      // More specific patterns win. An exact entry (including null) takes priority.
-      const patterns = Object.keys(exports).filter(pattern => pattern.split('*').length === 2)
-        .sort((a, b) => b.indexOf('*') - a.indexOf('*') || b.length - a.length);
-      for (const pattern of patterns) {
-        const [prefix, suffix] = pattern.split('*');
-        if (!key.startsWith(prefix) || !key.endsWith(suffix) || key.length <= prefix.length + suffix.length) continue;
-        const value = exports[pattern];
-        if (typeof value === 'string') entry = value.replaceAll('*', () => key.slice(prefix.length, key.length - suffix.length));
-        break;
+    const refuse = reason => {
+      throw new Error(`Unproven workspace export ${specifier} in ${pkg.directory}/package.json (${project}): ${reason}`);
+    };
+    // Both Jest TS projects emit CommonJS. The environments add distinct conditions.
+    const conditions = new Set(['default', 'require', ...(project === 'jest-ui' ? ['browser'] : ['node', 'node-addons'])]);
+    function select(entry) {
+      if (typeof entry === 'string' || entry === null) return entry;
+      if (Array.isArray(entry)) refuse('export fallback arrays are unsupported');
+      if (entry && typeof entry === 'object') {
+        for (const [condition, target] of Object.entries(entry)) {
+          if (condition.startsWith('.') || /^\d+$/.test(condition)) refuse('invalid export condition');
+          // JSON key order decides precedence, including default before require.
+          if (!conditions.has(condition)) continue;
+          const value = select(target);
+          if (value !== undefined) return value;
+        }
+        return;
+      }
+      refuse('expected an export path or condition map');
+    }
+    const keys = exports && typeof exports === 'object' ? Object.keys(exports) : [];
+    const subpaths = !Array.isArray(exports) && keys.some(pattern => pattern.startsWith('.'));
+    let entry, wildcard, matched;
+    if (!subpaths) {
+      if (!subpath) {
+        matched = true;
+        entry = select(exports);
+      }
+    } else {
+      if (keys.some(pattern => pattern !== '.' && !pattern.startsWith('./'))) refuse('mixed export conditions and subpaths');
+      if (Object.hasOwn(exports, key)) {
+        matched = true;
+        entry = select(exports[key]);
+      } else {
+        const patterns = keys.filter(pattern => pattern.split('*').length === 2)
+          .sort((a, b) => b.indexOf('*') - a.indexOf('*') || b.length - a.length);
+        for (const pattern of patterns) {
+          const [prefix, suffix] = pattern.split('*');
+          if (!key.startsWith(prefix) || !key.endsWith(suffix) || key.length <= prefix.length + suffix.length) continue;
+          matched = true;
+          wildcard = key.slice(prefix.length, key.length - suffix.length);
+          entry = select(exports[pattern]);
+          break;
+        }
       }
     }
-    if (typeof entry === 'string' && entry.startsWith('./')) {
-      const path = paths.join(pkg.directory, entry);
-      if (path.startsWith(pkg.directory + '/')) return path;
-    }
+    if (!matched) return;
+    if (entry === undefined) refuse('no matching Jest CommonJS condition');
+    if (entry === null) refuse('the selected export is blocked');
+    if (wildcard !== undefined) entry = entry.replaceAll('*', () => wildcard);
+    if (!entry.startsWith('./') || entry.split('/').slice(1).some(part =>
+      ['.', '..', 'node_modules'].includes(part) || /[%\\]/.test(part))) refuse('expected a local workspace export path');
+    return paths.join(pkg.directory, entry);
   };
 }
 
@@ -212,8 +244,8 @@ function runnerGraph(files, read, reuse, changed) {
         }
         if (path) break;
       }
-    } else if (project === 'unit' || project === 'jest-ui') {
-      path = workspaceTarget(specifier);
+    } else if (['unit', 'jest-ui', 'integration'].includes(project)) {
+      path = workspaceTarget(specifier, project);
     }
     if (!path) return;
     if (inputs.has(path)) return path;
@@ -278,7 +310,7 @@ function runnerGraph(files, read, reuse, changed) {
     if (!owners.has(file)) owners.set(file, new Set());
     owners.get(file).add(projectKind(project));
     for (const dependency of dependenciesByFile.get(file)) roots.push([dependency, project]);
-    if (!['vitest', 'unit', 'jest-ui'].includes(project)) continue;
+    if (!['vitest', 'unit', 'jest-ui', 'integration'].includes(project)) continue;
     for (const name of inputs.get(file).modules) {
       if (name.startsWith('.') || name.startsWith('<rootDir>/')) continue;
       const dependency = target(file, name, project);
@@ -302,13 +334,22 @@ function runnerGraph(files, read, reuse, changed) {
     const path = target(file, name, project);
     if (factory || runnerImports.has(path) || (browser && browserImports.has(path))) return path;
   }
+  function changedImporters(file, prior) {
+    const before = prior.importers(file), after = consumers.get(file);
+    return before?.size !== after?.size || (before && [...before].some(importer => !after?.has(importer)));
+  }
   function exported(file, name, context, factory) {
     const id = JSON.stringify([file, name, context, factory]);
     if (!exports.has(id)) {
       exports.set(id, []); // Re-export cycles alone cannot prove a binding.
       exports.set(id, inventory(file, read(file), undefined, read, context, graph, name, factory));
     }
-    return exports.get(id);
+    const result = exports.get(id);
+    // Another importer could turn a mutable array into a fixture tuple.
+    if (result[0] === 'fixtureData' && result[1] === 'array' && consumers.get(file)?.size > 1) {
+      throw new Error(`${file}: shared fixture data arrays require Object.freeze`);
+    }
+    return result;
   }
   function redirected(file, prior) {
     if (!prior || !inputs.has(file)) return false;
@@ -316,7 +357,8 @@ function runnerGraph(files, read, reuse, changed) {
     return [...inputs.get(file).modules].some(name =>
       [...contexts].some(project => target(file, name, project) !== prior.target(file, name, project)));
   }
-  const graph = { inputs, owners, projects, kinds, callers, local, exported, target, redirected };
+  const graph = { inputs, owners, projects, kinds, callers, local, exported, target, redirected,
+    importers: file => consumers.get(file), changedImporters };
   return graph;
 }
 
@@ -787,7 +829,10 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     function binding(node) {
       const fn = factory && (ts.isFunctionDeclaration(node) ? node : callback(node));
       if (!fn) {
-        if (factory?.startsWith('fixture') && primitive(node)) return ['fixtureData'];
+        if (factory?.startsWith('fixture')) {
+          const value = primitive(node) ? 'scalar' : exportedFixtureData(node);
+          if (value) return ['fixtureData', value];
+        }
         return runner(node);
       }
       // Validate imports in their defining scope with the same parameter
@@ -920,6 +965,60 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     return value;
   }
 
+  // Prove data from its initializer. In particular, an imported array
+  // containing a function or unproven expression may be a fixture tuple.
+  function inertFixtureData(input, references, depth = 0) {
+    if (depth > 16) return;
+    const node = resolve(input, 0, references);
+    if (!node) return;
+    const inert = child => inertFixtureData(child, references, depth + 1);
+    if (ts.isArrayLiteralExpression(node) && node.elements.every(inert)) return 'array';
+    if (ts.isObjectLiteralExpression(node) && node.properties.every(prop =>
+      ts.isPropertyAssignment(prop) && !ts.isComputedPropertyName(prop.name) &&
+      prop.name.text !== '__proto__' && inert(prop.initializer))) return 'object';
+    if (ts.isCallExpression(node) && node.arguments.length === 1 &&
+        ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'freeze' &&
+        ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'Object' &&
+        !declaration(node.expression.expression) && inert(node.arguments[0])) return 'frozen';
+    if (ts.isLiteralExpression(node) || [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword,
+      ts.SyntaxKind.NullKeyword].includes(node.kind) ||
+      (ts.isIdentifier(node) && node.text === 'undefined' && !declaration(node))) return 'scalar';
+  }
+
+  function exportedFixtureData(input) {
+    const reads = new Set(), bindings = new Set();
+    const kind = inertFixtureData(input, (id, def) => {
+      reads.add(id);
+      bindings.add(def);
+    });
+    if (!kind || kind === 'scalar') return kind;
+    // An initializer alone does not prove the value survived module evaluation.
+    // Refuse writes, aliases that escape and calls using the exported value.
+    function guard(node) {
+      if (ts.isIdentifier(node) && ts.isExpressionNode(node) && !reads.has(node) &&
+          !ts.isExportSpecifier(node.parent) && bindings.has(declaration(node))) {
+        fail(node, 'fixture data escapes its declaration');
+      }
+      ts.forEachChild(node, guard);
+    }
+    guard(parsed);
+    return kind;
+  }
+
+  function protectFixtureArray(input) {
+    let value = resolve(input);
+    while (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)) {
+      value = fixtureValue(value.expression);
+    }
+    if (ts.isIdentifier(value)) {
+      const def = declaration(value);
+      if (def) {
+        fixtureBindings.add(def);
+        fixtureReads.add(value);
+      }
+    }
+  }
+
   function indexFixtures(node) {
     if (node.arguments.length !== 1) fail(node, 'use one fixture object');
     const bag = fixtureValue(node.arguments[0]);
@@ -963,6 +1062,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     if (!bag || node.arguments.length > 3) fail(node, 'unproven Vitest fixtures');
     const items = [];
     function fixtureScope(input) {
+      if (absentOptions(input)) return 'fixtureContext';
       const opts = fixtureValue(input);
       if (!opts || !ts.isObjectLiteralExpression(opts)) fail(node, 'unproven Vitest fixture options');
       let role = 'fixtureContext';
@@ -988,8 +1088,10 @@ function inventory(file, source, identify = row => row, read = path => readFileS
         if (bindParameters(fn, role)) index(fn);
         items.push({ name, fn });
       } else if (!primitive(value) && !ts.isObjectLiteralExpression(value) && !ts.isArrayLiteralExpression(value)) {
+        if (inertFixtureData(value)) return;
         const binding = registeredBinding(input, role);
         if (!['registeredCallback', 'fixtureData'].includes(binding[0])) fail(input, 'unproven Vitest fixture value');
+        if (binding[0] === 'fixtureData' && binding[1] === 'array') protectFixtureArray(input);
       }
     }
     if (ts.isStringLiteralLike(bag) && second) {
@@ -1032,14 +1134,23 @@ function inventory(file, source, identify = row => row, read = path => readFileS
   // A function-valued title is never the handler. Hooks have no title.
   function absentOptions(arg) {
     const value = resolve(arg);
-    return ts.isVoidExpression(value) ||
-      (ts.isIdentifier(value) && value.text === 'undefined' && !declaration(value));
+    return !!value && (ts.isVoidExpression(value) ||
+      (ts.isIdentifier(value) && value.text === 'undefined' && !declaration(value)));
   }
+
+  function omittedVitestOptions(arg, path) {
+    if (absentOptions(arg)) return true;
+    if (resolve(arg)?.kind !== ts.SyntaxKind.NullKeyword) return false;
+    if (path.includes('describe') || path.includes('suite')) fail(arg, 'null Vitest suite options are invalid');
+    return true;
+  }
+
   function handler(args, path) {
     if (playwright) return args.at(-1);
     if (hooks.has(path.at(-1))) return args[0];
     if (!args[1]) return;
-    if (ts.isObjectLiteralExpression(resolve(args[1])) || callback(args[2]) || (vitest && absentOptions(args[1]))) return args[2];
+    if (vitest && omittedVitestOptions(args[1], path)) return args[2];
+    if (ts.isObjectLiteralExpression(resolve(args[1])) || callback(args[2])) return args[2];
     return args[1];
   }
 
@@ -1154,7 +1265,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
   // no statically identifiable callee (assignment, object storage, wrapper).
   function checkReference(node) {
     if (ts.isIdentifier(node)) {
-      if (!(ts.isExpressionNode(node) || ts.isShorthandPropertyAssignment(node.parent)) ||
+      if (!(ts.isExpressionNode(node) || ts.isShorthandPropertyAssignment(node.parent) || ts.isExportSpecifier(node.parent)) ||
           ts.isQualifiedName(node.parent) || ts.isTypeQueryNode(node.parent) ||
           (ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) return;
       if (node.text === 'arguments' && (playwright || kind === 'component')) {
@@ -1165,6 +1276,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
       if (fixtureBindings.size && fixtureBindings.has(declaration(node)) && !fixtureReads.has(node)) {
         fail(node, 'fixture settings escape their registration');
       }
+      if (ts.isExportSpecifier(node.parent)) return;
       if (ts.isAssignmentTarget(node) && callbacks.has(declaration(node))) fail(node, 'mutable runner callback');
     } else if (ts.isCallExpression(node)) {
       const callee = runner(node.expression);
@@ -1354,7 +1466,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
         }
       } else {
         for (const arg of args.slice(1)) {
-          if (handlers.get(node) === arg || (vitest && arg === args[1] && absentOptions(arg))) continue;
+          if (handlers.get(node) === arg || (vitest && arg === args[1] && omittedVitestOptions(arg, path))) continue;
           const value = resolve(arg);
           if (ts.isObjectLiteralExpression(value) || (arg === args[1] && args.length === 3 && handlers.get(node) === args[2])) {
             options(node, arg, root + ' timeout');
