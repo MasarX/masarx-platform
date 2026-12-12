@@ -7,11 +7,6 @@ const { run: checked, retry } = require('./process.cjs');
 
 const root = process.cwd();
 const appSpeedConfig = 'scripts/ci-hosted/playwright.app-speed.config.cjs';
-const browserSuites = {
-  'landing-e2e': 'scripts/ci-hosted/playwright.landing.config.cjs',
-  'console-a11y': 'scripts/ci-hosted/playwright.console-a11y.config.cjs',
-  'console-seed': 'scripts/ci-hosted/playwright.console-seed.config.cjs',
-};
 const exists = file => fs.existsSync(path.join(root, file));
 const read = file => JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
 const nextApps = () => !exists('apps') ? [] : fs.readdirSync('apps').filter(name => {
@@ -27,11 +22,6 @@ function listPlaywrightReport(config, { filters = [], cwd = root, env } = {}) {
   return JSON.parse(execFileSync(process.execPath, [cli, 'test', '-c', config, '--list', '--reporter=json', ...filters], {
     cwd, env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
   }));
-}
-async function runLandingE2e() {
-  // Leave time to report a Playwright deadline and stop its process group before Actions cancels the step.
-  await checked(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c',
-    browserSuites['landing-e2e']], { timeout: 165_000 });
 }
 function npmScript(name, prefix) {
   const manifest = prefix ? read(`${prefix}/package.json`) : read('package.json');
@@ -124,11 +114,8 @@ async function main() {
     npmScript('build', 'apps/console-v2');
     return appSpeed('console-v2');
   }
-  if (command === 'landing-e2e') return runLandingE2e();
-  if (command === 'browser-install' || browserSuites[command]) {
-    const args = command === 'browser-install' ? ['install', '--with-deps', 'chromium']
-      : ['test', '-c', browserSuites[command]];
-    return run(process.execPath, [require.resolve('@playwright/test/cli'), ...args]);
+  if (command === 'browser-install') {
+    return run(process.execPath, [require.resolve('@playwright/test/cli'), 'install', '--with-deps', 'chromium']);
   }
   if (command === 'visual' || command === 'visual-preflight') {
     for (const file of [
@@ -150,4 +137,4 @@ async function main() {
   throw new Error('Unknown command');
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { nextApps, detect, install, browserSuites, appSpeedConfig, runLandingE2e, listPlaywrightReport };
+module.exports = { nextApps, detect, install, appSpeedConfig, listPlaywrightReport };

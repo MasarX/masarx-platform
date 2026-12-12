@@ -3,12 +3,14 @@ const path = require('node:path');
 const { defineConfig } = require('@playwright/test');
 const root = path.resolve(__dirname, '../..');
 const hosted = require('./playwright.console-hosted.cjs');
+const { playwrightWebServers } = require('./browser-servers.cjs');
 // The CI step sets the evidence folder; its upload fails when the JSON report is missing.
 if (!process.env.A11Y_EVIDENCE_DIR) throw new Error('A11Y_EVIDENCE_DIR is required');
 const evidenceDir = path.resolve(root, process.env.A11Y_EVIDENCE_DIR);
 // Console V2 axe suite against a job-owned seed-mode dev server; external network is denied.
 module.exports = defineConfig({
   ...hosted,
+  webServer: playwrightWebServers(hosted.webServer),
   testDir: path.join(root, 'apps/console-v2/tests/a11y'),
   forbidOnly: true,
   retries: 0,

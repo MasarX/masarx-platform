@@ -2,6 +2,7 @@
 const path = require('node:path');
 const { defineConfig } = require('@playwright/test');
 const root = path.resolve(__dirname, '../..');
+const { playwrightWebServers, serverCommands } = require('./browser-servers.cjs');
 // The pinned Playwright runner otherwise waits five minutes for an idle worker to exit.
 process.env.PWTEST_CHILD_PROCESS_TIMEOUT = '15000';
 // A fresh job-owned local server; strict test assertions remain enabled.
@@ -27,10 +28,10 @@ module.exports = defineConfig({
     proxy: { server: 'http://127.0.0.1:3334', bypass: '127.0.0.1,localhost,[::1]' },
     trace: 'off', screenshot: 'off', video: 'off',
   },
-  webServer: [
-    { command: 'node scripts/ci-hosted/deny-egress.cjs', url: 'http://127.0.0.1:3334/healthz',
+  webServer: playwrightWebServers([
+    { command: serverCommands.egress, url: 'http://127.0.0.1:3334/healthz',
       cwd: root, reuseExistingServer: false, timeout: 10000 },
-    { command: 'node scripts/frontend/serve-landing.js', url: 'http://127.0.0.1:3333',
+    { command: serverCommands.landing, url: 'http://127.0.0.1:3333',
       cwd: root, reuseExistingServer: false, timeout: 120000,
       env: { ENV_FILE: '/dev/null', ENV_FILE_APPEND: '0', ENV_FILE_OVERRIDE: '0',
         NEXT_PUBLIC_SUPABASE_URL: '',
@@ -38,5 +39,5 @@ module.exports = defineConfig({
         LANDING_APP_URL: 'https://app.example.com/login', LANDING_ENABLE_INTAKE_MOCKS: '1',
         LANDING_CONTACT_ENDPOINT: '/__landing-contact', LANDING_TENANT_SIGNUP_ENDPOINT: '/__tenant-signup',
         LANDING_TURNSTILE_SITE_KEY: '' } },
-  ],
+  ]),
 });

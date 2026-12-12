@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { createRequire } = require('node:module');
 const { runInNewContext } = require('node:vm');
 const { pathToFileURL } = require('node:url');
 const yaml = require('yaml');
@@ -803,13 +804,14 @@ unzip() { printf 'unpacked\n'; }
 
   test('keeps landing specs on the hosted test timeout and logs the active case', () => {
     const configFile = path.resolve(__dirname, '../../../scripts/ci-hosted/playwright.landing.config.cjs');
+    const requireFromConfig = createRequire(configFile);
     const configModule = { exports: {} };
     const env = { PLAYWRIGHT_JSON_OUTPUT_NAME: 'landing.json' };
     runInNewContext(fs.readFileSync(configFile, 'utf8'), {
       module: configModule,
       __dirname: path.dirname(configFile),
       process: { env },
-      require: name => name === '@playwright/test' ? { defineConfig: config => config } : require(name),
+      require: name => name === '@playwright/test' ? { defineConfig: config => config } : requireFromConfig(name),
     });
     const config = configModule.exports;
     expect(config.timeout).toBe(60_000);
@@ -1834,12 +1836,31 @@ unzip() { printf 'unpacked\n'; }
     expect(measuredSteps.length).toBeGreaterThan(0);
     for (const name of measuredSteps) {
       const step = job.steps.find(candidate => candidate.name === name);
-      const stepP95 = Math.max(step_p95_seconds[name], sample.steps?.[step.id]?.p95_seconds ?? 0);
-      const stepLimit = Math.ceil(stepP95 * 1.25 / 60);
+      const stepSample = sample.steps?.[step.id];
+      const stepBudgetSeconds = Math.max(step_p95_seconds[name], stepSample?.p95_seconds ?? 0,
+        ...(stepSample?.cancelled_at_limit ?? []).map(run => run.elapsed_seconds));
+      const stepLimit = Math.ceil(stepBudgetSeconds * 1.25 / 60);
       expect(step['timeout-minutes']).toBe(jobId === 'unit' && name === 'Run subject'
         ? mergeGroupLimit(singleShard.step_p95_seconds[name], stepLimit)
         : stepLimit);
     }
+  });
+
+  test('reconstructs the axe timing percentiles from completed and timed-out first attempts', () => {
+    const { jobs } = require('../../../.github/ci-timings.json');
+    const { sample, runs, p95_seconds: p95, max_completed_seconds: maxCompleted, cancelled_at_limit: cancellations } =
+      jobs.e2e.steps.console_a11y;
+    expect(sample.merge_group.length).toBeGreaterThan(0);
+    expect(sample.main_nightly.length).toBeGreaterThan(0);
+    expect(cancellations.length).toBeGreaterThan(0);
+    const completed = [...sample.merge_group, ...sample.main_nightly];
+    const observations = [...completed, ...cancellations];
+    expect(observations).toHaveLength(runs);
+    expect(new Set(observations.map(row => row.run)).size).toBe(runs);
+    expect(new Set(observations.map(row => row.job)).size).toBe(runs);
+    const elapsed = observations.map(row => row.elapsed_seconds).sort((a, b) => a - b);
+    expect(p95).toBe(elapsed[Math.ceil(runs * 0.95) - 1]);
+    expect(maxCompleted).toBe(Math.max(...completed.map(row => row.elapsed_seconds)));
   });
 
   test('sets the Lint step limit on Unit Jest shard 1 from the measured Lint step', () => {
@@ -2422,8 +2443,8 @@ unzip() { printf 'unpacked\n'; }
 
   test('uploads screened Landing and Console V2 Playwright output only after a suite fails', () => {
     const { steps, 'timeout-minutes': timeout } = workflow.jobs.e2e;
-    const landing = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs landing-e2e');
-    const consoleSeed = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs console-seed');
+    const landing = steps.find(step => step.run === 'exec node scripts/ci-hosted/browser-servers.cjs landing-e2e');
+    const consoleSeed = steps.find(step => step.run === 'exec node scripts/ci-hosted/browser-servers.cjs console-seed');
     const screen = steps.find(step => step.name === 'Screen Playwright failure output');
     const upload = steps.find(step => step.name === 'Upload Playwright failure output');
     // Same limit the completion-delay test derives from .github/ci-timings.json (#1305, #1483).

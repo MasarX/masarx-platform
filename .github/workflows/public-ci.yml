@@ -990,11 +990,12 @@ jobs:
         uses: ./.github/actions/ci-chromium
       - *chromium_install_failure
       - *timing_work
+      # Replace the step shell so Actions sends cancellation signals to the server owner.
       - name: 'Run browser tests: synthetic local landing suite'
         timeout-minutes: 3
         id: landing_e2e
         if: steps.subject.outputs.present == 'true' && steps.chromium.outcome == 'success'
-        run: node scripts/ci-hosted/tasks.cjs landing-e2e
+        run: exec node scripts/ci-hosted/browser-servers.cjs landing-e2e
       - name: Report Landing speed measurements
         if: ${{ !cancelled() && (steps.landing_e2e.outcome == 'success' || steps.landing_e2e.outcome == 'failure') }}
         env:
@@ -1010,16 +1011,17 @@ jobs:
           fi
       # Runs after a landing failure too, so one run reports both suites.
       - name: 'Run browser tests: Console V2 seed-mode axe suite'
-        timeout-minutes: 4
+        # Apply the 25% margin to the larger of the p95 and the timeout's elapsed floor in ci-timings.json (#2299).
+        timeout-minutes: 6
         id: console_a11y
         if: ${{ !cancelled() && steps.console.outputs.present == 'true' && steps.chromium.outcome == 'success' }}
         env:
           A11Y_EVIDENCE_DIR: test-results/console-a11y/evidence
-        run: node scripts/ci-hosted/tasks.cjs console-a11y
+        run: exec node scripts/ci-hosted/browser-servers.cjs console-a11y
       - name: 'Run browser tests: Console V2 seed-mode E2E'
         timeout-minutes: 2
         if: ${{ !cancelled() && steps.console.outputs.present == 'true' && steps.chromium.outcome == 'success' }}
-        run: node scripts/ci-hosted/tasks.cjs console-seed
+        run: exec node scripts/ci-hosted/browser-servers.cjs console-seed
         id: console_seed_e2e
       - *timing_report
       - name: Upload Console V2 axe evidence

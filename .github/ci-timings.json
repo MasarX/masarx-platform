@@ -308,15 +308,42 @@
       "max_minutes": 6.9,
       "runtime_p95_seconds": 398,
       "source": "https://github.com/MasarX/masarx-platform/issues/1305",
-      "basis": "First attempts from the latest 100 Public CI merge-group runs after the Console V2 conformance spec landed (#1292). Include 61 green runs with all three browser suites successful and three confirmed axe step timeouts. Exclude superseded cancellations. Use nearest-rank p95 of job and step completion minus start, with timings from the timed-out runs recorded as lower bounds. Job runtime ends at the last completed non-skipped step.",
+      "basis": "First attempts from the latest 100 Public CI merge-group runs after the Console V2 conformance spec landed (#1292). Include 61 green runs with all three browser suites successful and three confirmed axe step timeouts. Exclude superseded cancellations. Use nearest-rank p95 of job completion minus start. Job runtime ends at the last completed non-skipped step.",
       "steps": {
         "console_a11y": {
-          "p95_seconds": 179,
-          "max_seconds": 183,
+          "runs": 22,
+          "basis": "Read each first-attempt Actions job and subtract the axe step start from completion. All 22 logs announce the 100-case suite. The nearest-rank p95 of observed elapsed times is 192 seconds. The timed-out run is right-censored at 253 seconds of step wall time. Use the larger of the observed p95 and the censored elapsed time as the input to the standard 25% margin, then round up to a whole minute. The timed-out suite did not report its completion time.",
+          "p95_seconds": 192,
+          "max_completed_seconds": 192,
+          "sample": {
+            "merge_group": [
+              {"run": 48445795130, "job": 148809056895, "elapsed_seconds": 150},
+              {"run": 48445798082, "job": 148809088239, "elapsed_seconds": 151},
+              {"run": 48448903972, "job": 148819856604, "elapsed_seconds": 188},
+              {"run": 48451652681, "job": 148829222650, "elapsed_seconds": 184},
+              {"run": 48451813350, "job": 148829761115, "elapsed_seconds": 150},
+              {"run": 48454091455, "job": 148837557625, "elapsed_seconds": 156},
+              {"run": 48455748461, "job": 148843356936, "elapsed_seconds": 126},
+              {"run": 48472626465, "job": 148900447749, "elapsed_seconds": 154},
+              {"run": 48473159129, "job": 148902245366, "elapsed_seconds": 147},
+              {"run": 48476530122, "job": 148913434736, "elapsed_seconds": 145},
+              {"run": 48477195251, "job": 148915648158, "elapsed_seconds": 192},
+              {"run": 48480913935, "job": 148928102834, "elapsed_seconds": 159},
+              {"run": 48483487368, "job": 148936710405, "elapsed_seconds": 188},
+              {"run": 48485895794, "job": 148944660347, "elapsed_seconds": 172},
+              {"run": 48486397676, "job": 148946342990, "elapsed_seconds": 187},
+              {"run": 48489151723, "job": 148955742949, "elapsed_seconds": 187},
+              {"run": 48489610993, "job": 148957072782, "elapsed_seconds": 178},
+              {"run": 48496631432, "job": 148980541478, "elapsed_seconds": 156}
+            ],
+            "main_nightly": [
+              {"run": 48131663431, "job": 147709159578, "elapsed_seconds": 135},
+              {"run": 48292012012, "job": 148261662467, "elapsed_seconds": 189},
+              {"run": 48462137100, "job": 148864876830, "elapsed_seconds": 154}
+            ]
+          },
           "cancelled_at_limit": [
-            { "run": 47649151858, "job": 146081062192, "elapsed_seconds": 182 },
-            { "run": 47659378705, "job": 146113217374, "elapsed_seconds": 182 },
-            { "run": 47709552344, "job": 146271875309, "elapsed_seconds": 183 }
+            {"run": 48442465325, "job": 148797573353, "elapsed_seconds": 253}
           ]
         }
       }

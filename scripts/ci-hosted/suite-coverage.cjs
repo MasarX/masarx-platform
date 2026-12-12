@@ -4,7 +4,8 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { browserSuites, appSpeedConfig, listPlaywrightReport } = require('./tasks.cjs');
+const { appSpeedConfig, listPlaywrightReport } = require('./tasks.cjs');
+const { browserSuites } = require('./browser-servers.cjs');
 const { shardFiles } = require('./pgtap.cjs');
 const { integrationInventory, exceptionFile, hostedQaShard, hostedQaScripts } = require('./integration.cjs');
 const { rollbackFiles } = require('./rollback.cjs');
@@ -200,7 +201,7 @@ function ciCoverage(files, quarantine) {
   addFiles(covered, playwrightFiles('scripts/ci-hosted/preview-sweep.config.cjs', { ...sweepEnv, ...journeyStep.env }));
 
   for (const [suite, config] of Object.entries(browserSuites)) {
-    const browser = step('e2e', 'node scripts/ci-hosted/tasks.cjs ' + suite);
+    const browser = step('e2e', 'exec node scripts/ci-hosted/browser-servers.cjs ' + suite);
     addFiles(covered, playwrightFiles(config, { ...process.env, ...browser.env }));
     covered.add(config);
   }
