@@ -496,4 +496,88 @@ test('the complete database SQL inventory permits only the checked leaf truncate
     const changed = new Map(scripts).set(leaf, scripts.get(leaf).replace(truncate, altered));
     expect(targets(changed)).not.toEqual(allowed);
   }
+
+  // Follow the checked OID through the generated psql file. A suffix match on
+  // "oid, kept" also accepts a cast of a different relation as the first argument.
+  const assignment = String.raw`SELECT format(E'\\set leaf_oid %s\n\\set leaf_kept %s\n\\set leaf_limit %s\n\\set leaf_batch_rows %s\n\\set wal_row_overhead %s\n\\i scripts/deploy/dev-database-purge-leaf.sql',
+  oid, kept, bytes, batch_rows, wal_row_overhead)
+FROM jsonb_to_recordset(:'rewrites'::jsonb) AS x(oid oid, kept bigint, bytes bigint, batch_rows integer, wal_row_overhead bigint)
+ORDER BY pg_total_relation_size(oid), oid
+\g :leaf_script
+\i :leaf_script`;
+  const membership = `OR NOT EXISTS (SELECT 1 FROM pg_partition_tree('public.audit_table_changes'::regclass) t
+        WHERE t.relid = x.oid::regclass AND t.isleaf)`;
+  const eligibility = String.raw`\if :leaf_eligible
+\else
+\echo '{"section":"stop","reason":"rewrite-leaf-ineligible"}'
+ROLLBACK;
+DO $$ BEGIN RAISE EXCEPTION 'DEV purge refused'; END $$;
+\endif`;
+  const checkedPath = files => {
+    const preview = files.get('dev-database-purge-preview.sql');
+    const stages = [
+      "SELECT coalesce(jsonb_agg(jsonb_build_object('oid', leaf, 'matched', matched, 'kept', kept, 'bytes', bytes,",
+      "ORDER BY leaf), '[]'::jsonb) AS rewrites,",
+      "SELECT 1 FROM jsonb_to_recordset(:'rewrites'::jsonb) AS x(oid oid)\n    JOIN pg_class c ON c.oid = x.oid",
+      membership, ') AS leaf_eligible,', eligibility,
+      String.raw`\if :apply
+\ir dev-database-purge-rewrite.sql`,
+    ];
+    let offset = 0;
+    for (const stage of stages) {
+      const index = preview.indexOf(stage, offset);
+      if (index < 0) return false;
+      offset = index + stage.length;
+    }
+    if (!files.get(rewrite).includes(`\n${assignment}\n`) || !files.get(leaf).includes(guarded)) return false;
+    // Outside the one assignment only direct reads are permitted. Inventory
+    // gset as well because it can construct variable names with a prefix.
+    const restore = 'dev-database-purge-restore.sql';
+    const reads = { [leaf]: 3, [restore]: 3 };
+    const assignments = {
+      [leaf]: 4, [restore]: 6, [rewrite]: 1, 'dev-database-purge-guard.sql': 2,
+      'dev-database-purge-preview.sql': 5, 'dev-database-purge-scope.sql': 1, 'dev-database-size-report.sql': 1,
+    };
+    for (const [name, source] of files) {
+      const sql = name === rewrite ? source.replace(assignment, '') : source;
+      if ((sql.match(/:leaf_oid::regclass/g) || []).length !== (reads[name] || 0)) return false;
+      if (/leaf_oid/i.test(sql.replaceAll(':leaf_oid::regclass', ''))) return false;
+      const writes = sql.match(/\\gset[^\n]*/gi) || [];
+      if (writes.length !== (assignments[name] || 0) || writes.some(command => command !== '\\gset')) return false;
+      let remaining = sql.replaceAll(":'rewrites'::jsonb", '');
+      if (name === 'dev-database-purge-preview.sql') {
+        remaining = remaining.replace("ORDER BY leaf), '[]'::jsonb) AS rewrites,", '')
+          .replace(') AS leaf_eligible,', '').replace(eligibility, '');
+      }
+      if (name === 'dev-database-size.sh') {
+        remaining = remaining.replace('leaf_script="$(mktemp "$RUNNER_TEMP/purge-leaves.XXXXXX")"', '')
+          .replace(`trap 'rm -f -- "$leaf_script" "$batch_script"' EXIT`, '')
+          .replace('-v "leaf_script=$leaf_script" -v "batch_script=$batch_script" -f "$purge_sql"', '');
+      }
+      if (/\b(?:rewrites|leaf_eligible|leaf_script)\b/i.test(remaining)) return false;
+    }
+    return true;
+  };
+  expect(checkedPath(scripts)).toBe(true);
+  const substitute = (name, before, after) => new Map(scripts).set(name, scripts.get(name).replace(before, after));
+  expect(checkedPath(substitute(rewrite, '  oid, kept', "  'public.synthetic_other'::regclass::oid, kept"))).toBe(false);
+  expect(checkedPath(substitute(rewrite, ":'rewrites'::jsonb", "'[]'::jsonb"))).toBe(false);
+  expect(checkedPath(substitute('dev-database-purge-preview.sql', membership, 'OR false'))).toBe(false);
+  expect(checkedPath(substitute(leaf, guarded, truncate))).toBe(false);
+  for (const writer of [
+    "SELECT 'public.synthetic_other'::regclass::oid AS leaf_oid\n\\gset",
+    'SELECT 1 AS oid\n\\gset leaf_',
+    'SELECT 1 AS "leaf_oid"\n\\gset',
+    '\\set leaf_oid 1',
+    '\\getenv leaf_oid OTHER',
+    "SELECT '[]'::jsonb AS rewrites\n\\gset",
+    '\\set leaf_eligible true',
+    '\\set leaf_script other.sql',
+  ]) {
+    for (const [name, source] of scripts) {
+      const changed = new Map(scripts).set(name, `${writer}\n${source}`);
+      expect(checkedPath(changed)).toBe(false);
+    }
+    expect(checkedPath(substitute(leaf, guarded, `${writer}\n${guarded}`))).toBe(false);
+  }
 });

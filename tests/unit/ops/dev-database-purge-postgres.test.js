@@ -71,6 +71,7 @@ fi
 }
 
 function setup({ query }, root) {
+  const providers = readFileSync(path.join(repo, 'supabase/migrations/202510110004_webhook_integration.sql'), 'utf8');
   query(`
 CREATE ROLE anon;
 CREATE ROLE authenticated;
@@ -89,7 +90,7 @@ INSERT INTO public.scope_type_registry VALUES
   ('client', 'public.clients', 'id', true), ('tenant', 'public.organizations', 'id', true),
   ('sender', 'public.senders', 'id', true), ('source', 'public.webhook_sources', 'id', true);
 CREATE TABLE public.feature_flags (id uuid PRIMARY KEY, scope_type text, scope_id uuid);
-CREATE TABLE public.providers (id uuid PRIMARY KEY, organization_id uuid);
+${providers.slice(providers.indexOf('CREATE TABLE providers ('), providers.indexOf('CREATE INDEX idx_providers_organization'))}
 INSERT INTO public.scope_type_registry VALUES ('resource', 'public.providers', 'id', true);
 CREATE TABLE public.scope_type_aliases (alias text PRIMARY KEY, scope_type text);
 INSERT INTO public.scope_type_aliases VALUES ('organization', 'tenant');
@@ -215,7 +216,7 @@ function executeCases(root) {
           }
         }
       } finally {
-        query('TRUNCATE public.clients, public.organizations');
+        query('TRUNCATE public.clients, public.providers, public.organizations');
       }
     });
     const conflicts = [
@@ -400,42 +401,47 @@ function executeCases(root) {
 }
 
 // Use the real ledger trigger so an absent organization is captured as the unowned UUID.
+function setupCapture(stack, root) {
+  const { query } = stack;
+  setup(stack, root);
+  const migration = name => readFileSync(path.join(repo, 'supabase/migrations', name), 'utf8');
+  const correlation = migration('202512011211_audit_table_changes.sql');
+  const capture = migration('202512291030_audit_redaction_rules.sql');
+  query(`
+    ALTER TABLE public.audit_table_changes ADD COLUMN op text, ADD COLUMN pk jsonb,
+      ADD COLUMN changed_by text, ADD COLUMN correlation_id uuid, ADD COLUMN request_context jsonb;
+    CREATE TABLE public.audit_redaction_rules (
+      table_schema text, table_name text, mode text, columns text[], redaction_token text);
+    ${correlation.slice(correlation.indexOf('CREATE OR REPLACE FUNCTION public.current_correlation_id()'),
+      correlation.indexOf('COMMENT ON FUNCTION public.current_correlation_id()'))}
+    ${capture.slice(capture.indexOf('CREATE OR REPLACE FUNCTION public.audit_redact_row('), capture.lastIndexOf('COMMIT;'))}
+    ALTER TABLE public.organizations ADD COLUMN name text, ADD COLUMN slug text;
+    ALTER TABLE public.clients ADD FOREIGN KEY (organization_id) REFERENCES public.organizations;
+    ALTER TABLE public.senders ADD FOREIGN KEY (client_id) REFERENCES public.clients;
+    ALTER TABLE public.webhook_sources ADD FOREIGN KEY (organization_id) REFERENCES public.organizations,
+      ADD FOREIGN KEY (sender_id) REFERENCES public.senders;
+    ALTER TABLE public.settings ADD COLUMN scope_type text;
+    CREATE TABLE generated (live uuid DEFAULT gen_random_uuid(), customer uuid DEFAULT gen_random_uuid(),
+      active_sender uuid DEFAULT gen_random_uuid(), sender uuid DEFAULT gen_random_uuid(),
+      source uuid DEFAULT gen_random_uuid(), nil uuid DEFAULT '00000000-0000-0000-0000-000000000000');
+    INSERT INTO generated DEFAULT VALUES;
+    ${['organizations', 'clients', 'senders', 'webhook_sources', 'settings', 'feature_flags'].map(table =>
+      `CREATE TRIGGER capture BEFORE INSERT OR UPDATE OR DELETE ON public.${table}
+        FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();`).join('\n')}
+  `);
+}
+
 function capturedOwnershipCases(root) {
   const failures = [];
   rehearse(root, stack => {
     const { query } = stack;
-    setup(stack, root);
-    const migration = name => readFileSync(path.join(repo, 'supabase/migrations', name), 'utf8');
-    const correlation = migration('202512011211_audit_table_changes.sql');
-    const capture = migration('202512291030_audit_redaction_rules.sql');
-    query(`
-      ALTER TABLE public.audit_table_changes ADD COLUMN op text, ADD COLUMN pk jsonb,
-        ADD COLUMN changed_by text, ADD COLUMN correlation_id uuid, ADD COLUMN request_context jsonb;
-      CREATE TABLE public.audit_redaction_rules (
-        table_schema text, table_name text, mode text, columns text[], redaction_token text);
-      ${correlation.slice(correlation.indexOf('CREATE OR REPLACE FUNCTION public.current_correlation_id()'),
-        correlation.indexOf('COMMENT ON FUNCTION public.current_correlation_id()'))}
-      ${capture.slice(capture.indexOf('CREATE OR REPLACE FUNCTION public.audit_redact_row('), capture.lastIndexOf('COMMIT;'))}
-      ALTER TABLE public.organizations ADD COLUMN name text, ADD COLUMN slug text;
-      ALTER TABLE public.clients ADD FOREIGN KEY (organization_id) REFERENCES public.organizations;
-      ALTER TABLE public.senders ADD FOREIGN KEY (client_id) REFERENCES public.clients;
-      ALTER TABLE public.webhook_sources ADD FOREIGN KEY (organization_id) REFERENCES public.organizations,
-        ADD FOREIGN KEY (sender_id) REFERENCES public.senders;
-      ALTER TABLE public.settings ADD COLUMN scope_type text;
-      CREATE TABLE generated (live uuid DEFAULT gen_random_uuid(), customer uuid DEFAULT gen_random_uuid(),
-        active_sender uuid DEFAULT gen_random_uuid(), sender uuid DEFAULT gen_random_uuid(),
-        source uuid DEFAULT gen_random_uuid(), nil uuid DEFAULT '00000000-0000-0000-0000-000000000000');
-      INSERT INTO generated DEFAULT VALUES;
-      ${['organizations', 'clients', 'senders', 'webhook_sources', 'settings', 'feature_flags'].map(table =>
-        `CREATE TRIGGER capture BEFORE INSERT OR UPDATE OR DELETE ON public.${table}
-          FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();`).join('\n')}
-    `);
+    setupCapture(stack, root);
     const ledger = 'SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM public.audit_table_changes a';
     const seed = mode => {
       const nil = mode === 'sentinel';
       const sender = mode === 'unbound' ? 'NULL::uuid' : 'sender';
       const generated = query(`
-        TRUNCATE public.audit_table_changes, public.organizations, public.clients, public.senders,
+        TRUNCATE public.audit_table_changes, public.organizations, public.clients, public.providers, public.senders,
           public.webhook_sources, public.settings, public.feature_flags, archive.dev_fixture_purge_receipts;
         UPDATE scope_ladder_edges SET is_enabled = true WHERE NOT is_enabled;
         INSERT INTO public.organizations SELECT live, 'active', 'active' FROM generated;
@@ -555,7 +561,88 @@ function capturedOwnershipCases(root) {
   });
 }
 
+function providerHistory(root) {
+  rehearse(root, stack => {
+    const { query } = stack;
+    setupCapture(stack, root);
+    const usage = readFileSync(path.join(repo, 'supabase/migrations/202510110005_communications.sql'), 'utf8');
+    // The outer transaction starts before the usage insert commits on a second connection.
+    // Capture uses now(), so cleanup has an earlier timestamp than the row it removes.
+    query(String.raw`
+      TRUNCATE public.audit_table_changes;
+      ${usage.slice(usage.indexOf('CREATE TABLE provider_usage_tracking ('), usage.indexOf('CREATE INDEX idx_provider_usage_tracking_organization'))}
+      CREATE TRIGGER capture BEFORE INSERT OR UPDATE OR DELETE ON public.providers
+        FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();
+      CREATE TRIGGER capture BEFORE INSERT OR UPDATE OR DELETE ON public.provider_usage_tracking
+        FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();
+      INSERT INTO organizations SELECT live, 'active', 'active' FROM generated;
+      INSERT INTO organizations SELECT org, 'dev-label-probe-' || org, 'dev-label-probe-' || org FROM fixture;
+      INSERT INTO clients SELECT client, org FROM fixture;
+      INSERT INTO providers (organization_id, name, provider_type) SELECT org, 'generated', 'test' FROM fixture;
+      CREATE FUNCTION record_usage() RETURNS void LANGUAGE sql AS $$
+        INSERT INTO provider_usage_tracking (organization_id, client_id, provider_id, period_type, period_start, period_end)
+        SELECT org, client, id, 'day', now(), now() + interval '1 day' FROM fixture CROSS JOIN providers;
+      $$;
+      BEGIN;
+      SELECT now();
+      \! psql -XqAt -v ON_ERROR_STOP=1 -U postgres -c "SELECT record_usage()"
+      \if :SHELL_ERROR
+        ROLLBACK;
+        DO $$ BEGIN RAISE EXCEPTION 'usage insert failed'; END $$;
+      \endif
+      DELETE FROM provider_usage_tracking;
+      DELETE FROM providers;
+      DELETE FROM clients;
+      DELETE FROM organizations WHERE id = (SELECT org FROM fixture);
+      COMMIT;
+      WITH times AS (
+        SELECT min(created_at) AS first_at, max(created_at) AS last_at
+        FROM audit_table_changes WHERE table_name = 'provider_usage_tracking'
+      )
+      UPDATE audit_table_changes SET created_at = created_at +
+        (to_timestamp(${cutoff}) - (first_at + (last_at - first_at) / 2)) FROM times;
+    `);
+    const snapshot = () => JSON.parse(query('SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM audit_table_changes a'));
+    const original = snapshot();
+    assert.equal(original.length, 9);
+    const usageRows = original.filter(row => row.table_name === 'provider_usage_tracking');
+    assert.equal(usageRows.length, 2);
+    for (const row of usageRows) assert.equal(Date.parse(row.created_at) < cutoff * 1000, row.op === 'DELETE');
+    const live = original.filter(row => row.row_new?.name === 'active');
+    const early = original.filter(row => row.table_name !== 'provider_usage_tracking' || row.op !== 'DELETE');
+    assert.equal(live.length, 1);
+    assert.equal(early.length, 8);
+    assert.equal(preview(stack, { cutoff: cutoff + 20 }).matched, 8);
+    // A registered provider is evidence for usage, never an eligible settings scope.
+    query(`INSERT INTO settings
+      SELECT gen_random_uuid(), (row_new ->> 'id')::uuid, 'resource'
+      FROM audit_table_changes WHERE table_name = 'providers' AND op = 'INSERT';
+      DELETE FROM settings;
+      UPDATE audit_table_changes SET created_at = to_timestamp(${cutoff} - 1) WHERE table_name = 'settings'`);
+    assert.equal(preview(stack, { cutoff: cutoff + 20 }).matched, 8);
+    query("DELETE FROM audit_table_changes WHERE table_name = 'settings'");
+    assert.deepEqual(snapshot(), original);
+    const receipts = [];
+    for (const [epoch, count, leaves, survivors] of [[cutoff, 1, 1, early], [cutoff + 20, 7, 2, live]]) {
+      const expected = preview(stack, { cutoff: epoch });
+      const run = receipts.length + 1;
+      const result = apply(stack, expected, { run_id: run });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(expected.matched, count);
+      assert.deepEqual(snapshot(), survivors);
+      receipts.push({ run_id: run, deleted_rows: count, leaves, oldest: expected.oldest, newest: expected.newest,
+        cutoff: new Date(epoch * 1000).toISOString().replace('.000Z', '+00:00') });
+      assert.deepEqual(JSON.parse(query(`SELECT jsonb_agg(to_jsonb(r) ORDER BY run_id) FROM (
+        SELECT run_id, deleted_rows, leaves, oldest, newest, cutoff FROM archive.dev_fixture_purge_receipts
+      ) r`)), receipts);
+    }
+  });
+}
+
 if (typeof test === 'function') {
+  test('overlapping usage and cleanup retain provider evidence until the next cutoff', () => {
+    providerHistory(repo);
+  }, 90_000);
   test('captured unowned events and webhook sender chains survive ambiguous purges', () => {
     capturedOwnershipCases(repo);
   }, 90_000);
@@ -563,6 +650,7 @@ if (typeof test === 'function') {
     executeCases(repo);
   }, 90_000);
 } else {
+  providerHistory(path.resolve(process.argv[2] || repo));
   capturedOwnershipCases(path.resolve(process.argv[2] || repo));
   executeCases(path.resolve(process.argv[2] || repo));
 }

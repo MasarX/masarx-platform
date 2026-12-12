@@ -3,7 +3,16 @@
 -- audit_capture_row_change substitutes this value when no organization was recorded.
 -- Never let that partition key stand for a fixture or one of its scoped entities.
 \set unowned '00000000-0000-0000-0000-000000000000'
-WITH organization_events AS NOT MATERIALIZED (
+WITH required_edges(child, link, parent) AS (
+  -- These are the relationships the historical classifier can prove. Refuse registry
+  -- drift rather than interpreting a new parent column as an unbound source.
+  VALUES ('clients', 'organization_id', 'organizations'), ('senders', 'client_id', 'clients'),
+    ('webhook_sources', 'sender_id', 'senders'), ('webhook_sources', 'organization_id', 'organizations'),
+    ('providers', 'organization_id', 'organizations')
+), identity_kinds AS (
+  -- Resolve and retain the same set of identities. Settings have a narrower allowlist.
+  SELECT child AS kind FROM required_edges UNION SELECT parent FROM required_edges
+), organization_events AS NOT MATERIALIZED (
   SELECT image ->> 'id' AS id, image ->> 'slug' AS slug,
     (image ->> 'name' = image ->> 'slug' AND image ->> 'slug'
       ~ '^(dev-label-probe|dev-console-v2-probe)-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$') AS marked
@@ -48,7 +57,7 @@ WITH organization_events AS NOT MATERIALIZED (
   FROM public.audit_table_changes a
   CROSS JOIN LATERAL (VALUES (a.row_old), (a.row_new)) AS images(image)
   JOIN fixture_scopes f ON f.id = image ->> 'id'
-  WHERE a.schema_name = 'public' AND a.table_name IN ('organizations', 'clients', 'webhook_sources', 'senders', 'providers')
+  WHERE a.schema_name = 'public' AND a.table_name IN (SELECT kind FROM identity_kinds)
   LIMIT :scope_rows + 1
 ), live_ids AS NOT MATERIALIZED (
   SELECT id FROM public.organizations
@@ -86,12 +95,6 @@ WITH organization_events AS NOT MATERIALIZED (
     SELECT scope_type, kind FROM registered
     UNION ALL SELECT a.alias, r.kind FROM public.scope_type_aliases a JOIN registered r USING (scope_type)
   ) AS names
-), required_edges(child, link, parent) AS (
-  -- These are the relationships the historical classifier can prove. Refuse registry
-  -- drift rather than interpreting a new parent column as an unbound source.
-  VALUES ('clients', 'organization_id', 'organizations'), ('senders', 'client_id', 'clients'),
-    ('webhook_sources', 'sender_id', 'senders'), ('webhook_sources', 'organization_id', 'organizations'),
-    ('providers', 'organization_id', 'organizations')
 ), registered_edges AS (
   SELECT c.kind AS child, e.child_parent_column AS link, p.kind AS parent
   FROM public.scope_ladder_edges e
@@ -107,7 +110,7 @@ WITH organization_events AS NOT MATERIALIZED (
     WHEN a.schema_name = 'public' AND a.table_name IN (SELECT relname FROM scoped_tables)
       THEN ARRAY[COALESCE(a.row_new, a.row_old) ->> 'scope_id', COALESCE(a.row_new, a.row_old) ->> 'settings_scope_id',
                  a.organization_id::text]
-    WHEN a.schema_name = 'public' AND a.table_name IN ('organizations', 'clients', 'senders', 'webhook_sources')
+    WHEN a.schema_name = 'public' AND a.table_name IN (SELECT kind FROM identity_kinds)
       THEN ARRAY[COALESCE(a.row_new, a.row_old) ->> 'id']
     ELSE ARRAY[a.organization_id::text]
   END) AS candidate(id)
@@ -212,17 +215,18 @@ SELECT (SELECT count(*) FROM fixture_events) <= :scope_rows
         AND (a.row_old IS NOT NULL OR a.row_new IS NOT NULL)
         AND (a.row_old IS NULL OR a.row_old ->> 'organization_id' = a.organization_id::text)
         AND (a.row_new IS NULL OR a.row_new ->> 'organization_id' = a.organization_id::text)
-        AND a.table_name <> ALL (ARRAY['organizations', 'clients', 'senders', 'webhook_sources']))
+        AND a.table_name <> ALL (%7$L::text[]))
       OR (a.schema_name = 'public' AND a.table_name = ANY (%3$L::text[])
         AND (COALESCE(a.row_new, a.row_old) ->> 'scope_id' = ANY (%4$L::text[])
           OR COALESCE(a.row_new, a.row_old) ->> 'settings_scope_id' = ANY (%4$L::text[])))
-      OR (a.schema_name = 'public' AND a.table_name = ANY (ARRAY['organizations', 'clients', 'senders', 'webhook_sources'])
-        AND COALESCE(a.row_new, a.row_old) ->> 'id' = ANY (%4$L::text[])
+      OR (a.schema_name = 'public' AND a.table_name = ANY (%7$L::text[])
+        AND COALESCE(a.row_new, a.row_old) ->> 'id' = ANY (%8$L::text[])
         AND COALESCE(a.row_new, a.row_old) ->> 'id' <> ALL (%5$L::text[]))
     )
   $predicate$, :'cutoff', ARRAY(SELECT id FROM removed_orgs), ARRAY(SELECT relname FROM scoped_tables),
-    ARRAY(SELECT id FROM fixture_scopes WHERE kind <> 'providers'),
-    ARRAY(SELECT id FROM fixture_scopes WHERE id IS NOT NULL AND org IN (SELECT org FROM protected_orgs)), :'unowned') AS fixture_match
+    ARRAY(SELECT id FROM fixture_scopes WHERE kind IN ('organizations', 'clients', 'senders', 'webhook_sources')),
+    ARRAY(SELECT id FROM fixture_scopes WHERE id IS NOT NULL AND org IN (SELECT org FROM protected_orgs)), :'unowned',
+    ARRAY(SELECT kind FROM identity_kinds), ARRAY(SELECT id FROM fixture_scopes)) AS fixture_match
 \gset
 \if :scope_complete
 \else
