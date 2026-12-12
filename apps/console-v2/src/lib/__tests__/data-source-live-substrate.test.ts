@@ -12595,12 +12595,20 @@ describe('data-source live backend substrate', () => {
     });
 
     const ds = await import('../data-source');
-    await expect(ds.marketplace_participant_request_review_apply_v1({
-      participant_request_id: '00000000-0000-4000-8000-000000000092',
-      decision: 'approve',
-    })).rejects.toThrow(
-      'marketplace-participant-review backend readback marketplace_participant_requests:00000000-0000-4000-8000-000000000092 is not approved',
-    );
+    await import('../data-source/network');
+    vi.useFakeTimers();
+    try {
+      const rejection = expect(ds.marketplace_participant_request_review_apply_v1({
+        participant_request_id: '00000000-0000-4000-8000-000000000092',
+        decision: 'approve',
+      })).rejects.toThrow(
+        'marketplace-participant-review backend readback marketplace_participant_requests:00000000-0000-4000-8000-000000000092 is not approved',
+      );
+      await vi.runAllTimersAsync();
+      await rejection;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('retries marketplace participant request-docs readback until backend metadata is visible', async () => {

@@ -49,8 +49,7 @@ export function loadConsoleCatalog(locale: Locale): Promise<Catalog> {
 
   const promise = buildCatalog(locale).then(
     (catalog) => {
-      catalogs[locale] = catalog;
-      return catalog;
+      return cacheConsoleCatalog(locale, catalog);
     },
     (error: unknown) => {
       // A failed chunk load is not cached, so the next switch or reload tries again.
@@ -60,6 +59,13 @@ export function loadConsoleCatalog(locale: Locale): Promise<Catalog> {
   );
   catalogPromises[locale] = promise;
   return promise;
+}
+
+/** Seeds an assembled catalog while preserving any in-flight load promise. */
+export function cacheConsoleCatalog(locale: Locale, catalog: Catalog): Catalog {
+  catalogs[locale] = catalog;
+  catalogPromises[locale] ??= Promise.resolve(catalog);
+  return catalog;
 }
 
 export function getConsoleCatalog(locale: Locale): Catalog | undefined {
