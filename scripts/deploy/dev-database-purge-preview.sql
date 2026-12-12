@@ -18,6 +18,7 @@ LOCK TABLE public.clients, public.webhook_sources, public.senders, public.settin
   public.settings_cache, public.api_route_packs, public.scope_type_registry IN SHARE MODE;
 LOCK TABLE public.providers, public.feature_flags, public.scope_ladder_edges, public.scope_type_aliases IN SHARE MODE;
 LOCK TABLE public.shipments IN SHARE MODE;
+LOCK TABLE public.canonical_cities, public.rbac_roles, public.users IN SHARE MODE;
 LOCK TABLE public.audit_table_changes IN ACCESS EXCLUSIVE MODE;
 \else
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -79,7 +80,7 @@ ROLLBACK;
 DO $$ BEGIN RAISE EXCEPTION 'DEV purge refused'; END $$;
 \endif
 
-WITH leaves AS (:leaf_scan), sized AS (
+WITH leaves AS MATERIALIZED (:leaf_scan), sized AS (
   SELECT leaf, matched, kept, largest_row, oldest, newest, versions,
     2 * payload + :row_overhead * kept + :leaf_overhead AS bytes,
     (SELECT jsonb_agg(indexrelid ORDER BY indexrelid) FROM pg_index WHERE indrelid = leaf) AS index_oids,
@@ -89,11 +90,15 @@ WITH leaves AS (:leaf_scan), sized AS (
       * 8 * current_setting('block_size')::bigint AS wal_row_overhead
   FROM leaves WHERE matched > 0
 )
+-- An event on a leaf with no removals can change the ownership proof.
+-- Bind every scanned leaf, without adding it to the write or copy budget.
 SELECT coalesce(jsonb_agg(jsonb_build_object('oid', leaf, 'matched', matched, 'kept', kept, 'bytes', bytes,
     'batch_rows', least(:batch_rows, :batch_payload_limit / greatest(largest_row, 1),
       greatest(1, pg_size_bytes(current_setting('wal_segment_size')) / (4 * largest_row + wal_row_overhead))),
     'wal_row_overhead', wal_row_overhead, 'filenode', pg_relation_filenode(leaf), 'index_oids', index_oids,
     'versions', versions, 'oldest', oldest, 'newest', newest) ORDER BY leaf), '[]'::jsonb) AS rewrites,
+  (SELECT jsonb_agg(ROW(leaf, pg_relation_filenode(leaf), versions) ORDER BY leaf)
+        FROM leaves) AS ledger_versions,
   coalesce(sum(matched), 0) AS matched, coalesce(sum(bytes), 0) AS copy_bytes,
   coalesce(max(largest_row), 0) <= :batch_payload_limit AS payload_eligible,
   coalesce(min(oldest), '-infinity') AS oldest, coalesce(max(newest), '-infinity') AS newest
@@ -145,7 +150,7 @@ SELECT NOT EXISTS (
     AND has_database_privilege(current_database(), 'TEMP')
     AND (SELECT t.spcname = 'pg_default' FROM pg_database d JOIN pg_tablespace t ON t.oid = d.dattablespace
       WHERE d.datname = current_database()) AS writer_eligible,
-  encode(sha256(convert_to(ROW(:cutoff, :removed_fixture_tenants, :'ownership_digest', :'rewrites'::jsonb)::text, 'UTF8')), 'hex') AS plan_id,
+  encode(sha256(convert_to(ROW(:cutoff, :removed_fixture_tenants, :'ownership_digest', :'ledger_versions'::jsonb, :'rewrites'::jsonb)::text, 'UTF8')), 'hex') AS plan_id,
   (SELECT string_agg(format('%I', attname), ', ' ORDER BY attnum)
     FROM pg_attribute
     WHERE attrelid = 'public.audit_table_changes'::regclass AND attnum > 0 AND NOT attisdropped) AS audit_columns

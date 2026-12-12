@@ -91,8 +91,14 @@ CREATE TABLE public.organizations (id uuid PRIMARY KEY);
 CREATE TABLE public.clients (id uuid PRIMARY KEY, organization_id uuid);
 CREATE TABLE public.webhook_sources (id uuid PRIMARY KEY, organization_id uuid, sender_id uuid);
 CREATE TABLE public.senders (id uuid PRIMARY KEY, client_id uuid);
-CREATE TABLE public.settings (id uuid PRIMARY KEY, scope_id uuid);
-CREATE TABLE public.settings_versions (id uuid PRIMARY KEY, scope_id uuid);
+CREATE TABLE public.canonical_cities (id uuid PRIMARY KEY, organization_id uuid);
+CREATE TABLE public.rbac_roles (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), organization_id uuid);
+CREATE TABLE public.users (id uuid PRIMARY KEY, organization_id uuid);
+CREATE TABLE public.settings (id uuid PRIMARY KEY, scope_id uuid, scope_type text,
+  scope_hash uuid, settings_version_id uuid DEFAULT gen_random_uuid());
+CREATE TABLE public.settings_versions (id uuid, scope_id uuid, scope_type text, scope_hash uuid,
+  PRIMARY KEY (id,scope_hash)) PARTITION BY HASH (scope_hash);
+CREATE TABLE public.settings_versions_p0 PARTITION OF public.settings_versions FOR VALUES WITH (MODULUS 1, REMAINDER 0);
 CREATE TABLE public.settings_cache (id uuid PRIMARY KEY, settings_scope_id uuid);
 CREATE TABLE public.api_route_packs (id uuid PRIMARY KEY, scope_id uuid);
 CREATE TABLE public.scope_type_registry (scope_type text PRIMARY KEY, entity_table regclass, id_column text, is_enabled boolean);
@@ -102,6 +108,9 @@ INSERT INTO public.scope_type_registry VALUES
 CREATE TABLE public.feature_flags (id uuid PRIMARY KEY, scope_type text, scope_id uuid);
 ${providers.slice(providers.indexOf('CREATE TABLE providers ('), providers.indexOf('CREATE INDEX idx_providers_organization'))}
 INSERT INTO public.scope_type_registry VALUES ('resource', 'public.providers', 'id', true);
+ALTER TABLE scope_type_registry ADD COLUMN ladder_rank int;
+UPDATE scope_type_registry SET ladder_rank = CASE scope_type WHEN 'tenant' THEN 10 WHEN 'client' THEN 20 ELSE 30 END;
+INSERT INTO scope_type_registry VALUES ('global', NULL, 'id', true, 0);
 CREATE TABLE public.scope_type_aliases (alias text PRIMARY KEY, scope_type text);
 INSERT INTO public.scope_type_aliases VALUES ('organization', 'tenant');
 CREATE TABLE public.scope_ladder_edges (child_scope_type text, parent_scope_type text,
@@ -126,7 +135,8 @@ CREATE TABLE public.purge_new PARTITION OF public.audit_table_changes
   FOR VALUES FROM (to_timestamp(${cutoff})) TO (MAXVALUE);
 CREATE INDEX ON public.audit_table_changes (organization_id, created_at);
 CREATE INDEX ON public.audit_table_changes (schema_name, table_name);
-CREATE TABLE fixture (org uuid DEFAULT gen_random_uuid(), client uuid DEFAULT gen_random_uuid());
+CREATE TABLE fixture (org uuid DEFAULT gen_random_uuid(), client uuid DEFAULT gen_random_uuid(),
+  version_id uuid DEFAULT gen_random_uuid());
 INSERT INTO fixture DEFAULT VALUES;
 INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, row_new, created_at)
 SELECT org, 'public', 'organizations', jsonb_build_object('id', org,
@@ -136,11 +146,17 @@ SELECT org, 'public', 'clients', jsonb_build_object('id', client, 'organization_
 FROM fixture UNION ALL
 SELECT org, 'public', 'shipments', jsonb_build_object('item', 1, 'organization_id', org, 'client_id', client, 'sender_id', NULL), to_timestamp(${cutoff} - 10)
 FROM fixture UNION ALL
-SELECT '00000000-0000-0000-0000-000000000000'::uuid, 'public', 'settings', jsonb_build_object('scope_type', 'client', 'scope_id', client), to_timestamp(${cutoff} + 10)
+SELECT '00000000-0000-0000-0000-000000000000'::uuid, 'public', 'settings', jsonb_build_object('id', gen_random_uuid(),
+  'scope_type', 'client', 'scope_id', client, 'scope_hash', client, 'settings_version_id', version_id), to_timestamp(${cutoff} + 10)
 FROM fixture
 UNION ALL
 SELECT gen_random_uuid(), 'public', 'shipments', jsonb_build_object('item', 2), to_timestamp(${cutoff} - 10)
 FROM fixture;
+INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, pk, row_new, created_at)
+SELECT '00000000-0000-0000-0000-000000000000', 'public', 'settings_versions_p0',
+  jsonb_build_object('id', version_id, 'scope_hash', client),
+  jsonb_build_object('id', version_id, 'scope_type', 'client', 'scope_id', client, 'scope_hash', client),
+  to_timestamp(${cutoff} - 10) FROM fixture;
 CREATE TABLE original_rows AS TABLE public.audit_table_changes;
 `);
   // The baseline does not have the receipt migration. All other cases run against its original SQL.
@@ -383,14 +399,14 @@ function executeCases(root) {
       assert.equal(first.matched, 1);
       assert.deepEqual(JSON.parse(snapshot()), survivors);
       const next = preview(stack, { cutoff: cutoff + 20 });
-      assert.equal(next.matched, 3);
+      assert.equal(next.matched, 4);
       const nextResult = apply(stack, next, { run_id: 2 });
       assert.equal(nextResult.status, 0, nextResult.stderr);
       const live = query('SELECT id::text FROM public.organizations');
       const kept = survivors.filter(row => row.row_new?.item === 2 || row.organization_id === live);
       assert.equal(kept.length, 3);
       assert.deepEqual(JSON.parse(snapshot()), kept);
-      assert.equal(query('SELECT sum(deleted_rows) FROM archive.dev_fixture_purge_receipts WHERE run_id IN (1, 2)'), '4');
+      assert.equal(query('SELECT sum(deleted_rows) FROM archive.dev_fixture_purge_receipts WHERE run_id IN (1, 2)'), '5');
     });
     check('a separate session recovers the committed receipt with only aggregate data', () => {
       query(`WITH new_fixture AS (SELECT gen_random_uuid() AS id)
@@ -433,7 +449,19 @@ function setupCapture(stack, root) {
     ALTER TABLE public.senders ADD FOREIGN KEY (client_id) REFERENCES public.clients;
     ALTER TABLE public.webhook_sources ADD FOREIGN KEY (organization_id) REFERENCES public.organizations,
       ADD FOREIGN KEY (sender_id) REFERENCES public.senders;
-    ALTER TABLE public.settings ADD COLUMN scope_type text;
+    -- Give every captured setting the same composite version evidence as the real FK.
+    CREATE TRIGGER capture BEFORE INSERT OR DELETE ON public.settings_versions
+      FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();
+    CREATE FUNCTION mirror_version() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF TG_OP = 'INSERT' THEN
+        INSERT INTO settings_versions VALUES (NEW.settings_version_id, NEW.scope_id, NEW.scope_type, NEW.scope_id);
+      ELSE
+        DELETE FROM settings_versions WHERE id=OLD.settings_version_id;
+      END IF;
+      RETURN NULL;
+    END $$;
+    CREATE TRIGGER mirror AFTER INSERT OR DELETE ON settings FOR EACH ROW EXECUTE FUNCTION mirror_version();
     CREATE TABLE generated (live uuid DEFAULT gen_random_uuid(), customer uuid DEFAULT gen_random_uuid(),
       active_sender uuid DEFAULT gen_random_uuid(), sender uuid DEFAULT gen_random_uuid(),
       source uuid DEFAULT gen_random_uuid(), nil uuid DEFAULT '00000000-0000-0000-0000-000000000000');
@@ -455,7 +483,7 @@ function capturedOwnershipCases(root) {
       const sender = mode === 'unbound' ? 'NULL::uuid' : 'sender';
       const generated = query(`
         TRUNCATE public.audit_table_changes, public.organizations, public.clients, public.providers, public.senders,
-          public.webhook_sources, public.settings, public.feature_flags, archive.dev_fixture_purge_receipts;
+          public.webhook_sources, public.settings, public.settings_versions, public.feature_flags, archive.dev_fixture_purge_receipts;
         UPDATE scope_ladder_edges SET is_enabled = true WHERE NOT is_enabled;
         INSERT INTO public.organizations SELECT live, 'active', 'active' FROM generated;
         INSERT INTO public.clients SELECT customer, live FROM generated;
@@ -470,7 +498,7 @@ function capturedOwnershipCases(root) {
           INSERT INTO public.senders SELECT sender, client FROM fixture CROSS JOIN generated;
           INSERT INTO public.webhook_sources SELECT source, org, ${sender} FROM fixture CROSS JOIN generated;
           UPDATE public.webhook_sources SET sender_id = (SELECT ${mode === 'conflict' ? 'active_sender' : sender} FROM generated);
-          INSERT INTO public.settings SELECT gen_random_uuid(), source, 'source' FROM generated;
+          INSERT INTO public.settings SELECT gen_random_uuid(), source, 'source', source FROM generated;
           DELETE FROM public.settings;
           DELETE FROM public.webhook_sources;
           DELETE FROM public.senders WHERE id = (SELECT sender FROM generated);
@@ -479,7 +507,7 @@ function capturedOwnershipCases(root) {
         `}
         UPDATE public.audit_table_changes SET created_at = to_timestamp(${cutoff} - 3600);
         SELECT count(*) FROM public.audit_table_changes;`);
-      assert.equal(Number(generated), nil ? 5 : 14);
+      assert.equal(Number(generated), nil ? 5 : 16);
     };
     const refuse = (label, epoch, change) => {
       const expected = change && preview(stack, { cutoff: epoch });
@@ -531,7 +559,7 @@ function capturedOwnershipCases(root) {
         UPDATE audit_table_changes SET row_new = row_new || jsonb_build_object('sender_id', sender)
         FROM generated WHERE table_name = 'webhook_sources' AND organization_id = live`],
       ['active setting references the removed source',
-        "INSERT INTO settings SELECT gen_random_uuid(), source, 'source' FROM generated"],
+        "INSERT INTO settings SELECT gen_random_uuid(), source, 'source', source FROM generated"],
       ['source setting also names a live sender', `
         UPDATE audit_table_changes SET row_old = row_old || jsonb_build_object('sender_id', active_sender)
         FROM generated WHERE table_name = 'settings' AND op = 'DELETE'`],
@@ -562,12 +590,12 @@ function capturedOwnershipCases(root) {
         const activeIds = JSON.parse(query('SELECT json_build_array(live, customer, active_sender, id) FROM generated CROSS JOIN feature_flags'));
         const live = JSON.parse(query(ledger)).filter(row => activeIds.includes(row.row_new?.id));
         const expected = preview(stack, { cutoff: epoch });
-        assert.equal(expected.matched, 11);
+        assert.equal(expected.matched, 13);
         const result = apply(stack, expected);
         assert.equal(result.status, 0, result.stderr);
         assert.equal(live.length, 4);
         assert.deepEqual(JSON.parse(query(ledger)), live);
-        assert.equal(query('SELECT deleted_rows FROM archive.dev_fixture_purge_receipts'), '11');
+        assert.equal(query('SELECT deleted_rows FROM archive.dev_fixture_purge_receipts'), '13');
       }
     }
     if (failures.length) throw new Error(failures.join('\n'));
@@ -628,12 +656,13 @@ function providerHistory(root) {
     assert.equal(preview(stack, { cutoff: cutoff + 20 }).matched, 8);
     // A registered provider is evidence for usage, never an eligible settings scope.
     query(`INSERT INTO settings
-      SELECT gen_random_uuid(), (row_new ->> 'id')::uuid, 'resource'
+      SELECT gen_random_uuid(), (row_new ->> 'id')::uuid, 'resource', (row_new ->> 'id')::uuid
       FROM audit_table_changes WHERE table_name = 'providers' AND op = 'INSERT';
       DELETE FROM settings;
-      UPDATE audit_table_changes SET created_at = to_timestamp(${cutoff} - 1) WHERE table_name = 'settings'`);
+      UPDATE audit_table_changes SET created_at = to_timestamp(${cutoff} - 1)
+      WHERE table_name IN ('settings', 'settings_versions_p0')`);
     assert.equal(preview(stack, { cutoff: cutoff + 20 }).matched, 8);
-    query("DELETE FROM audit_table_changes WHERE table_name = 'settings'");
+    query("DELETE FROM audit_table_changes WHERE table_name IN ('settings', 'settings_versions_p0')");
     assert.deepEqual(snapshot(), original);
     const receipts = [];
     for (const [epoch, count, leaves, survivors] of [[cutoff, 1, 1, early], [cutoff + 20, 7, 2, live]]) {
@@ -664,7 +693,6 @@ function typedTenantHistory(root) {
     const { query } = stack;
     setupCapture(stack, root);
     query(`
-      CREATE TABLE public.users (id uuid PRIMARY KEY);
       CREATE TABLE public.workflow_templates (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
       CREATE TABLE public.workflow_runs (id uuid PRIMARY KEY);
       INSERT INTO workflow_templates DEFAULT VALUES;
@@ -801,10 +829,11 @@ function contractHistory(root, epoch) {
     const snapshot = () => JSON.parse(query(ledger));
     query(`
       TRUNCATE audit_table_changes;
-      CREATE TABLE users (id uuid PRIMARY KEY, organization_id uuid);
       ${ddl('202512291310_users_access_scope_model.sql', 'ALTER TABLE public.users', '-- 2) Trigger guard')}
-      CREATE TABLE rbac_roles (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
-      INSERT INTO rbac_roles DEFAULT VALUES;
+      CREATE TABLE rbac_user_role_assignments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        organization_id uuid, role_id uuid REFERENCES rbac_roles, user_id uuid REFERENCES users);
+      CREATE TABLE rbac_role_permissions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        organization_id uuid, role_id uuid REFERENCES rbac_roles);
       ${ddl(invite, 'CREATE TABLE public.tenant_user_invite_requests', 'CREATE TRIGGER trg_tenant_user_invite_requests')}
       ${ddl(invite, 'CREATE TRIGGER audit_row_change', 'INSERT INTO public.table_contracts')}
       ${ddl(invite, 'INSERT INTO public.audit_redaction_rules', 'ON CONFLICT (table_schema, table_name)')};
@@ -815,12 +844,10 @@ function contractHistory(root, epoch) {
       CREATE TABLE automation_asset_installs (organization_id uuid, target_scope_type text, target_scope_id uuid);
       CREATE TABLE ui_event_log (organization_id uuid, scope_type text, scope_id uuid);
       CREATE TABLE capability_grant_requests (LIKE ui_event_log);
-      INSERT INTO scope_type_registry VALUES ('global', NULL, 'id', true);
-      ALTER TABLE scope_type_registry ADD COLUMN ladder_rank int;
       INSERT INTO scope_type_aliases VALUES ('formerly_client', 'client');
       ${ddl('202601301130_scope_resolvers_registry_driven.sql',
         'CREATE OR REPLACE FUNCTION public.get_root_scope_type_key_v1()', '-- 3) Scope path')}
-      ${['users', 'integration_connections', 'automation_asset_installs', 'ui_event_log',
+      ${['users', 'rbac_roles', 'rbac_user_role_assignments', 'rbac_role_permissions', 'integration_connections', 'automation_asset_installs', 'ui_event_log',
         'capability_grant_requests', 'label_design_drafts'].map(table =>
         `CREATE TRIGGER capture BEFORE INSERT OR UPDATE OR DELETE ON public.${table}
           FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();`).join('\n')}
@@ -831,6 +858,10 @@ function contractHistory(root, epoch) {
       INSERT INTO clients SELECT client, org FROM fixture;
       INSERT INTO senders SELECT sender, client FROM fixture CROSS JOIN generated;
       INSERT INTO users SELECT gen_random_uuid(), org, 'tenant', NULL FROM fixture;
+      INSERT INTO rbac_roles (organization_id) SELECT org FROM fixture;
+      INSERT INTO rbac_role_permissions (organization_id,role_id) SELECT organization_id,id FROM rbac_roles;
+      INSERT INTO rbac_user_role_assignments (organization_id,role_id,user_id)
+        SELECT r.organization_id,r.id,u.id FROM rbac_roles r JOIN users u USING (organization_id);
       INSERT INTO tenant_user_invite_requests (id, organization_id, actor_user_id, action, email, full_name,
         user_type, role_id, access_scope_type, access_scope_id, provider_state)
       SELECT gen_random_uuid(), org, u.id, 'invite', 'generated@example.invalid', 'generated', 'generated',
@@ -844,7 +875,7 @@ function contractHistory(root, epoch) {
       UPDATE automation_asset_installs SET target_scope_id = target_scope_id;
       INSERT INTO ui_event_log SELECT org, 'client', client FROM fixture;
       INSERT INTO capability_grant_requests SELECT org, 'tenant', org FROM fixture;
-      INSERT INTO settings SELECT gen_random_uuid(), client, 'formerly_client' FROM fixture;
+      INSERT INTO settings SELECT gen_random_uuid(), client, 'formerly_client', client FROM fixture;
       UPDATE settings SET scope_id = scope_id;
       INSERT INTO label_design_drafts (organization_id, scope_type, scope_id, label_type, draft_value)
         SELECT org, 'client', client, 'generated', '{}' FROM fixture;
@@ -852,6 +883,9 @@ function contractHistory(root, epoch) {
       UPDATE clients SET organization_id = organization_id WHERE id = (SELECT client FROM fixture);
       DELETE FROM settings;
       DELETE FROM tenant_user_invite_requests;
+      DELETE FROM rbac_user_role_assignments;
+      DELETE FROM rbac_role_permissions;
+      DELETE FROM rbac_roles;
       DELETE FROM users;
       DELETE FROM integration_connections;
       DELETE FROM automation_asset_installs;
@@ -864,7 +898,8 @@ function contractHistory(root, epoch) {
       CREATE TABLE saved AS TABLE audit_table_changes;
     `);
     const original = snapshot();
-    assert.equal(original.length, 37);
+    assert.equal(original.length, 45);
+    assert.equal(original.filter(row => !row.table_name.startsWith('rbac_') && row.table_name !== 'settings_versions_p0').length, 37);
     const active = JSON.parse(query('SELECT json_build_array(live, customer, active_sender) FROM generated'));
     const survivors = original.filter(row => active.includes(row.row_new?.id));
     assert.equal(survivors.length, 3);
@@ -887,6 +922,12 @@ function contractHistory(root, epoch) {
       }
     }
     changes.push(
+      ['unknown invite role', `UPDATE audit_table_changes SET row_old=row_old||jsonb_build_object('role_id',gen_random_uuid())
+        WHERE table_name='tenant_user_invite_requests' AND op='DELETE'`],
+      ['foreign permission role', `UPDATE audit_table_changes SET row_new=row_new||jsonb_build_object('role_id',live)
+        FROM generated WHERE table_name='rbac_role_permissions' AND op='INSERT'`],
+      ['unproven assignment user', `UPDATE audit_table_changes SET row_old=row_old-'user_id'
+        WHERE table_name='rbac_user_role_assignments' AND op='DELETE'`],
       ['tenant access key absent', "UPDATE audit_table_changes SET row_new = row_new - 'access_scope_id' WHERE table_name = 'users' AND op = 'INSERT'"],
       ['tenant access id populated', `UPDATE audit_table_changes SET row_new = row_new || jsonb_build_object('access_scope_id', org)
         FROM fixture WHERE table_name = 'users' AND op = 'INSERT'`],
@@ -952,7 +993,11 @@ function contractHistory(root, epoch) {
     assert.equal(query('SELECT count(*) FROM archive.dev_fixture_purge_receipts'), '0');
     query(`UPDATE audit_table_changes SET row_new = row_new || jsonb_build_object('scope_type',' Organization ', 'scope_id',org),
       row_old = row_old || jsonb_build_object('scope_type',' Organization ', 'scope_id',org)
-      FROM fixture WHERE table_name IN ('settings','label_design_drafts_p0');
+      FROM fixture WHERE table_name IN ('settings','settings_versions_p0','label_design_drafts_p0');
+      UPDATE audit_table_changes SET row_new=row_new || jsonb_build_object('scope_hash',org),
+        row_old=row_old || jsonb_build_object('scope_hash',org),
+        pk=CASE WHEN table_name='settings_versions_p0' THEN pk || jsonb_build_object('scope_hash',org) ELSE pk END
+      FROM fixture WHERE table_name IN ('settings','settings_versions_p0');
       UPDATE audit_table_changes SET row_new = row_new || '{"scope_type":null,"scope_id":null}',
         row_old = row_old || '{"scope_type":null,"scope_id":null}' WHERE table_name = 'ui_event_log';
       UPDATE audit_table_changes SET row_new = row_new || '{"scope_id":null}',
@@ -999,7 +1044,7 @@ function phaseSummary(root, expected, result, receipt) {
     assert.deepEqual(readings, result.lines.map(row =>
       `phase=${row.phase} ordinal=${row.ordinal} admitted=${row.admitted} free_bytes=${row.free_bytes}` +
       ` reserve_bytes=${row.reserve_bytes} wal_used_bytes=${row.wal_used_bytes} next_wal_bytes=${row.next_wal_bytes}`));
-    if (receipt) assert(summary.stdout.includes('rewritten_leaves=1 deleted=4'));
+    if (receipt) assert(summary.stdout.includes('rewritten_leaves=1 deleted=5'));
     else assert(summary.stdout.includes(result.status ? 'rewrite-disk-or-wal-limit' : 'rewrite-receipt-unconfirmed'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -1063,7 +1108,7 @@ function phaseHistory(root, epoch) {
     const receipt = stack.psql(['-v', 'stmt=20s', '-v', 'run_id=1', '-f', 'scripts/deploy/dev-database-purge-receipt.sql']);
     assert.equal(receipt.status, 0, receipt.stderr);
     assert.deepEqual(JSON.parse(receipt.stdout), {
-      section: 'rewrite', run_id: 1, deleted: 4, leaves: 1, oldest: expected.oldest, newest: expected.newest,
+      section: 'rewrite', run_id: 1, deleted: 5, leaves: 1, oldest: expected.oldest, newest: expected.newest,
       cutoff: new Date(epoch * 1000).toISOString().replace('.000Z', '+00:00'),
     });
     phaseSummary(root, expected, result, receipt.stdout);
@@ -1083,7 +1128,6 @@ function historicalOwnership(root, epoch) {
     const receipts = 'SELECT count(*) FROM archive.dev_fixture_purge_receipts';
     query(`
       TRUNCATE audit_table_changes;
-      CREATE TABLE public.users (id uuid PRIMARY KEY);
       CREATE TABLE outbound_calls (id uuid PRIMARY KEY);
       CREATE TABLE api_routes (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
       INSERT INTO api_routes DEFAULT VALUES;
@@ -1109,8 +1153,6 @@ function historicalOwnership(root, epoch) {
         'CREATE TABLE public.settings_versions_new (', 'CREATE INDEX idx_settings_versions_new_scope_id')}
       ALTER TABLE settings_versions_new RENAME TO settings_versions;
       ALTER TABLE settings_versions_new_p0 RENAME TO settings_versions_p0;
-      ALTER TABLE scope_type_registry ADD COLUMN ladder_rank integer;
-      INSERT INTO scope_type_registry VALUES ('global', NULL, 'id', true, 0);
       INSERT INTO scope_type_aliases VALUES ('custom_client','client');
       ${ddl('202601301130_scope_resolvers_registry_driven.sql',
         'CREATE OR REPLACE FUNCTION public.get_root_scope_type_key_v1()', '-- 5) validate_settings_scope')}
@@ -1284,8 +1326,186 @@ function historicalOwnership(root, epoch) {
   });
 }
 
+// Capture the physical contracts that carry ownership indirectly. Keep both
+// sides of the cutoff on different leaves, including at the second epoch.
+function dependentHistory(root, epoch) {
+  rehearse(root, stack => {
+    const { query } = stack;
+    setupCapture(stack, root);
+    const versions = '202510180903_settings_versions_scope_nullable.sql';
+    const domain = '202510110006_domain_tables_partitioned.sql';
+    query(`
+      TRUNCATE audit_table_changes;
+      CREATE TABLE workflow_templates (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
+      INSERT INTO workflow_templates DEFAULT VALUES;
+      CREATE TABLE workflow_runs (id uuid PRIMARY KEY);
+      ${ddl('202601212101_workflow_schedule_triggers.sql',
+        'CREATE TABLE IF NOT EXISTS public.workflow_schedule_triggers (', 'CREATE INDEX IF NOT EXISTS idx_workflow_schedule')}
+      ${ddl('202512251100_api_gateway_core.sql', 'CREATE TABLE IF NOT EXISTS public.api_gateway_rate_limits (',
+        'CREATE INDEX IF NOT EXISTS idx_api_gateway_rate_limits_updated_at')}
+      DROP TABLE canonical_cities, settings_versions, settings, settings_cache;
+      ${ddl(domain, 'CREATE TABLE canonical_cities (', 'CREATE INDEX idx_canonical_cities_organization')}
+      ${ddl(domain, 'CREATE TABLE canonical_districts (', 'CREATE INDEX idx_canonical_districts_organization')}
+      ${ddl(versions, 'CREATE TABLE public.settings_versions_new (', 'CREATE INDEX idx_settings_versions_new_scope_id')}
+      ALTER TABLE settings_versions_new RENAME TO settings_versions;
+      ALTER TABLE settings_versions_new_p0 RENAME TO settings_versions_p0;
+      ${ddl('202510110002_configuration_core.sql', 'CREATE TABLE settings (', 'CREATE INDEX idx_settings_category')}
+      ${ddl('202510150005_phase4_domain_runtime.sql', 'CREATE TABLE settings_cache (',
+        '    CONSTRAINT settings_cache_settings_version_fk').trim().slice(0, -1)});
+      ${ddl(versions, '-- Refresh settings + cache metadata', 'UPDATE public.settings\nSET scope_id = NULL')}
+      ${ddl(versions, '-- Recreate foreign keys against', '-- Normalize resolver functions')}
+      INSERT INTO scope_type_aliases VALUES ('custom_client','client');
+      ${ddl('202601301130_scope_resolvers_registry_driven.sql',
+        'CREATE OR REPLACE FUNCTION public.get_root_scope_type_key_v1()', '-- 5) validate_settings_scope')}
+      ${ddl('202601301230_resolve_scope_path_conflict_tolerant.sql',
+        'CREATE OR REPLACE FUNCTION public.resolve_scope_path_v1(', 'COMMIT;')}
+      ${['settings', 'settings_versions', 'settings_cache', 'canonical_cities', 'canonical_districts',
+        'workflow_schedule_triggers', 'api_gateway_rate_limits'].map(table =>
+        `CREATE TRIGGER capture BEFORE INSERT OR UPDATE OR DELETE ON public.${table}
+          FOR EACH ROW EXECUTE FUNCTION public.audit_capture_row_change();`).join('\n')}
+      INSERT INTO organizations SELECT live,'active','active' FROM generated;
+      INSERT INTO clients SELECT customer,live FROM generated;
+      INSERT INTO canonical_cities(organization_id,name_canonical,source) SELECT live,'active','manual_seed' FROM generated;
+      CREATE TABLE active AS TABLE audit_table_changes;
+      INSERT INTO organizations SELECT org,'dev-console-v2-probe-'||org,'dev-console-v2-probe-'||org FROM fixture;
+      INSERT INTO clients SELECT client,org FROM fixture;
+      INSERT INTO senders SELECT sender,client FROM fixture CROSS JOIN generated;
+      INSERT INTO webhook_sources SELECT source,org,sender FROM fixture CROSS JOIN generated;
+      INSERT INTO api_gateway_rate_limits(source_id,window_start) SELECT source,now() FROM generated;
+      INSERT INTO workflow_schedule_triggers(organization_id,scope_type,scope_id,workflow_template_id,next_run_at)
+        SELECT org,'client',client,id,now() FROM fixture CROSS JOIN workflow_templates;
+      INSERT INTO audit_redaction_rules VALUES ('public','workflow_schedule_triggers','allowlist',ARRAY['id'],'[REDACTED]');
+      UPDATE workflow_schedule_triggers SET id=gen_random_uuid(),organization_id=live,scope_id=customer FROM generated;
+      DELETE FROM audit_redaction_rules;
+      INSERT INTO canonical_cities(organization_id,name_canonical,source) SELECT org,'fixture','manual_seed' FROM fixture;
+      INSERT INTO canonical_districts(organization_id,city_id,name_canonical,source)
+        SELECT org,id,'generated','manual_seed' FROM fixture JOIN canonical_cities ON organization_id=org;
+      UPDATE canonical_districts SET name_canonical='edited';
+      INSERT INTO settings_versions(category,scope_type,scope_id,scope_hash,version,value)
+        SELECT 'generated','custom_client',client,client,1,'{}' FROM fixture;
+      INSERT INTO settings(category,scope_type,scope_id,scope_hash,settings_version_id,cached_value)
+        SELECT category,scope_type,scope_id,scope_hash,id,'{}' FROM settings_versions;
+      INSERT INTO settings_cache(cache_key,resolved_value,settings_version_id,settings_scope_id,settings_scope_hash)
+        SELECT 'generated','{}',id,scope_id,scope_hash FROM settings_versions;
+      UPDATE settings_cache SET hit_count=1;
+      DELETE FROM settings_cache;
+      DELETE FROM settings;
+      DELETE FROM settings_versions;
+      DELETE FROM webhook_sources;
+      DELETE FROM senders;
+      DELETE FROM clients WHERE id=(SELECT client FROM fixture);
+      DELETE FROM organizations WHERE id=(SELECT org FROM fixture);
+      UPDATE audit_table_changes SET created_at=to_timestamp(${cutoff}-100);
+      CREATE TABLE later AS WITH moved AS (DELETE FROM audit_table_changes
+        WHERE table_name='api_gateway_rate_limits' OR (table_name='workflow_schedule_triggers' AND op='UPDATE')
+        RETURNING *) SELECT * FROM moved;
+      TRUNCATE workflow_schedule_triggers;
+      CREATE TABLE baseline AS TABLE audit_table_changes;
+    `);
+    const snapshot = () => JSON.parse(query(`SELECT jsonb_agg(to_jsonb(a)||jsonb_build_object('leaf',tableoid::oid)
+      ORDER BY id) FROM audit_table_changes a`));
+    const receipts = () => query('SELECT count(*) FROM archive.dev_fixture_purge_receipts');
+    const reset = () => query(`TRUNCATE audit_table_changes, archive.dev_fixture_purge_receipts;
+      INSERT INTO audit_table_changes TABLE baseline`);
+    const token = () => preview(stack, { cutoff: epoch });
+    const reject = (result, reason) => {
+      assert.notEqual(result.status, 0, result.stderr);
+      assert.equal(result.lines.at(-1)?.reason, reason, result.stderr);
+    };
+    const refuse = (change, undo = '') => {
+      const valid = token();
+      query(change);
+      const before = snapshot();
+      reject(plan(stack, false, { cutoff: epoch }), 'fixture-ownership-ambiguous');
+      reject(apply(stack, valid), 'fixture-ownership-ambiguous');
+      assert.deepEqual(snapshot(), before);
+      assert.equal(receipts(), '0');
+      if (undo) query(undo);
+      reset();
+    };
+    const add = (name, at) => `UPDATE later SET created_at=to_timestamp(${at});
+      INSERT INTO audit_table_changes SELECT * FROM later WHERE table_name='${name}'`;
+    for (const age of [-1, 1]) refuse(add('workflow_schedule_triggers', epoch + age));
+    const resolve = "SELECT resolve_organization_id_for_scope_v1('custom_client',customer)=live FROM generated";
+    assert.equal(query(resolve), 't');
+    for (const rank of ['1', 'NULL', '10']) {
+      refuse(`INSERT INTO scope_type_registry VALUES ('alternate_tenant','organizations','id',true,${rank})`,
+        "DELETE FROM scope_type_registry WHERE scope_type='alternate_tenant'");
+    }
+    refuse("UPDATE scope_type_registry SET is_enabled=false WHERE scope_type='global'",
+      "UPDATE scope_type_registry SET is_enabled=true WHERE scope_type='global'");
+    refuse(`ALTER TABLE settings RENAME COLUMN scope_hash TO was_hash;
+      UPDATE audit_table_changes SET row_new=row_new-'scope_hash',row_old=row_old-'scope_hash' WHERE table_name='settings'`,
+    'ALTER TABLE settings RENAME COLUMN was_hash TO scope_hash');
+    refuse(`ALTER TABLE settings_versions_p0 RENAME TO former;
+      CREATE TABLE settings_versions_p0 (LIKE settings_versions INCLUDING ALL)`,
+    'DROP TABLE settings_versions_p0; ALTER TABLE former RENAME TO settings_versions_p0');
+    refuse('ALTER TABLE settings_cache DROP CONSTRAINT settings_cache_pkey',
+      'ALTER TABLE settings_cache ADD PRIMARY KEY (id)');
+    for (const side of ['row_old', 'row_new']) {
+      refuse(`UPDATE audit_table_changes SET ${side}=${side}||jsonb_build_object('city_id',c.id)
+        FROM canonical_cities c WHERE table_name='canonical_districts' AND op='UPDATE'`);
+      for (const field of ['settings_version_id', 'settings_scope_hash', 'settings_scope_id']) {
+        refuse(`UPDATE audit_table_changes SET ${side}=${side}||jsonb_build_object('${field}',gen_random_uuid())
+          WHERE table_name='settings_cache' AND op='UPDATE'`);
+      }
+    }
+    refuse("DELETE FROM audit_table_changes WHERE table_name='settings_versions_p0'");
+    refuse(`${add('api_gateway_rate_limits', epoch + 1)};
+      UPDATE audit_table_changes SET row_old=row_old-'source_id' WHERE table_name='api_gateway_rate_limits'`);
+    refuse(`${add('api_gateway_rate_limits', epoch + 1)};
+      UPDATE audit_table_changes SET row_new=row_new-'source_id',row_old=row_old-'source_id'
+        WHERE table_name='api_gateway_rate_limits'`);
+    refuse(`${add('workflow_schedule_triggers', epoch + 1)};
+      UPDATE audit_table_changes SET row_old='{}',row_new='{}'
+        WHERE table_name='workflow_schedule_triggers' AND op='UPDATE'`);
+    const active = JSON.parse(query('SELECT jsonb_agg(id) FROM active'));
+    const write = (expected, kept, run) => {
+      const before = snapshot();
+      assert.equal(expected.matched, before.length - kept.length);
+      const result = apply(stack, expected, { run_id: run });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.lines.length, expected.phase_count);
+      assert(result.lines.every((r, i) => r.admitted && r.ordinal === i + 1));
+      assert.deepEqual(snapshot(), kept);
+      const read = stack.psql(['-v', 'stmt=10s', '-v', `run_id=${run}`, '-f', 'scripts/deploy/dev-database-purge-receipt.sql']);
+      assert.equal(read.status, 0, read.stderr);
+      assert.equal(receipts(), String(run));
+      assert.deepEqual(JSON.parse(read.stdout), { section: 'rewrite', run_id: run, deleted: expected.matched,
+        leaves: expected.leaves, oldest: expected.oldest, newest: expected.newest,
+        cutoff: new Date(expected.cutoff_epoch * 1000).toISOString().replace('.000Z', '+00:00') });
+    };
+    const rows = snapshot();
+    const live = rows.filter(row => active.includes(row.id));
+    assert.equal(live.length, 3);
+    write(token(), live, 1);
+    reset();
+    // Protect the versions and cities even when their own events are older.
+    query(`UPDATE audit_table_changes SET created_at=to_timestamp(${epoch}+1)
+      WHERE table_name IN ('settings_cache','canonical_districts') AND op='UPDATE'`);
+    const first = token();
+    query(add('api_gateway_rate_limits', epoch + 1));
+    const before = snapshot();
+    const fresh = token();
+    assert.equal(first.matched, fresh.matched);
+    assert.notEqual(first.plan_id, fresh.plan_id);
+    reject(apply(stack, first), 'rewrite-plan-changed');
+    assert.deepEqual(snapshot(), before);
+    assert.equal(receipts(), '0');
+    const counters = row => row.table_name === 'api_gateway_rate_limits';
+    const final = before.filter(row => active.includes(row.id) || counters(row));
+    assert.equal(final.length, 5);
+    write(fresh, before.filter(row => counters(row) || ['organizations', 'clients', 'senders', 'webhook_sources',
+      'canonical_cities', 'settings_versions_p0'].includes(row.table_name) || row.op === 'UPDATE'), 1);
+    write(preview(stack, { cutoff: epoch + 20 }), final, 2);
+  });
+}
+
 if (typeof test === 'function') {
   for (const epoch of [cutoff, cutoff + 20]) {
+    test(`captured dependencies and resolver ancestry survive a cross-partition rewrite at ${epoch}`, () => {
+      dependentHistory(repo, epoch);
+    }, 90_000);
     test(`historical ownership, physical keys and canonical ancestry are proven at ${epoch}`, () => {
       historicalOwnership(repo, epoch);
     }, 90_000);

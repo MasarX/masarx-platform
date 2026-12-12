@@ -278,6 +278,8 @@ test('the dry run stays read-only and the rewrite repeats the same plan under lo
   expect(apply).toContain("SET LOCAL transaction_timeout = :'stmt';");
   expect(apply).toContain('LOCK TABLE public.organizations IN SHARE MODE;');
   expect(apply).toContain('LOCK TABLE public.shipments IN SHARE MODE;');
+  expect(apply).toContain('LOCK TABLE public.canonical_cities, public.rbac_roles, public.users IN SHARE MODE;');
+  expect(sql).toContain(":'ownership_digest', :'ledger_versions'::jsonb, :'rewrites'::jsonb");
   expect(apply).toContain('LOCK TABLE public.audit_table_changes IN ACCESS EXCLUSIVE MODE;');
   expect(apply).toContain('LOCK TABLE public.clients, public.webhook_sources, public.senders, public.settings, public.settings_versions,');
   expect(apply).toContain('public.settings_cache, public.api_route_packs, public.scope_type_registry IN SHARE MODE;');
@@ -550,8 +552,11 @@ DO $$ BEGIN RAISE EXCEPTION 'DEV purge refused'; END $$;
   const checkedPath = files => {
     const preview = files.get('dev-database-purge-preview.sql');
     const stages = [
+      'WITH leaves AS MATERIALIZED (:leaf_scan), sized AS (',
+      'FROM leaves WHERE matched > 0',
       "SELECT coalesce(jsonb_agg(jsonb_build_object('oid', leaf, 'matched', matched, 'kept', kept, 'bytes', bytes,",
       "ORDER BY leaf), '[]'::jsonb) AS rewrites,",
+      '(SELECT jsonb_agg(ROW(leaf, pg_relation_filenode(leaf), versions) ORDER BY leaf)\n        FROM leaves) AS ledger_versions,',
       "SELECT 1 FROM jsonb_to_recordset(:'rewrites'::jsonb) AS x(oid oid)\n    JOIN pg_class c ON c.oid = x.oid",
       membership, ') AS leaf_eligible,', eligibility,
       String.raw`\if :apply
