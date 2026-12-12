@@ -6,13 +6,15 @@ const { test } = require('node:test');
 const { posix: paths } = require('node:path');
 const ts = require('typescript');
 const { git, targetBase } = require('./target-policy.cjs');
-const { inventory, analysis, checkAttempt, bootstrap: bootstrapPath, readerPath, testKind } = require('./test-timeout-overrides.cjs');
+const {
+  inventory, analysis, checkAttempt, bootstrap: bootstrapPath, readerPath, testKind, runtimeKind, sourceFile,
+} = require('./test-timeout-overrides.cjs');
 const timeouts = require('../../config/ci/test-runner-timeouts.json');
 
 const tracked = git(['ls-files', '-z']).split('\0').filter(Boolean);
 const browserConfigs = tracked.filter(file => /\.config\.[cm]?[jt]s$/.test(file))
   .map(file => ({ file, source: readFileSync(file, 'utf8') }))
-  .filter(({ source, file }) => /(?:^|\/)playwright[.]/.test(file) || /['"]@?playwright\/test['"]/.test(source));
+  .filter(({ source, file }) => /(?:^|\/)playwright[.]/.test(file) || runtimeKind(file, source) === 'browser');
 
 // Inspect the exported runner options, not unrelated literals in the same file.
 // Follow local factories, conditional configs and generated project arrays without
@@ -39,6 +41,13 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
     return true;
   }
 
+  function readsTimeout(value) {
+    const read = value.parent;
+    if (!jestKey || read.expression !== value || ts.isAssignmentTarget(read) || ts.isDeleteExpression(read.parent)) return false;
+    return (ts.isPropertyAccessExpression(read) && read.name.text === 'testTimeout') ||
+      (ts.isElementAccessExpression(read) && moduleName(read.argumentExpression) === 'testTimeout');
+  }
+
   function indexLoad(node, specifier) {
     const name = moduleName(specifier);
     if (!name || paths.isAbsolute(name) || name.startsWith('file:') || /[\\?#%]/.test(name) ||
@@ -54,6 +63,7 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
     let expr = node;
     while (ts.isOuterExpression(expr.parent)) expr = expr.parent;
     const def = expr.parent;
+    if (target === ui && readsTimeout(expr)) return;
     if (key && ts.isVariableDeclaration(def) && ts.isObjectBindingPattern(def.name)) {
       if (!(def.parent.flags & ts.NodeFlags.Const) || def.name.elements.some(item =>
           item.dotDotDotToken || item.initializer || !ts.isIdentifier(item.name))) fail(node, 'unproven inherited binding');
@@ -92,7 +102,7 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
         // destructuring row data has no access to the array argument.
         const dataRead = generatorInputs.has(def) && fn && ts.isArrowFunction(fn) &&
           fn.parameters.length === 1 && ts.isObjectBindingPattern(fn.parameters[0].name);
-        if (!dataRead && !names && !['webServer', 'moduleNameMapper', 'transform', 'use'].includes(member)) {
+        if (!readsTimeout(node) && !dataRead && !names && !['webServer', 'moduleNameMapper', 'transform', 'use'].includes(member)) {
           fail(node, 'runner options escape the verified export');
         }
       }
@@ -171,6 +181,17 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
       next(node.whenFalse);
       return;
     }
+    // Vitest merges defaults from every inherited and explicit tag before
+    // applying case options. Bound every possible definition independently.
+    if (mode === 'tags') {
+      if (!ts.isArrayLiteralExpression(node)) fail(node, 'unproven Vitest tags');
+      for (const tag of node.elements) {
+        if (ts.isSpreadElement(tag)) next(tag.expression);
+        else next(tag, 'tag');
+      }
+      return;
+    }
+    if (mode === 'tag' && !ts.isObjectLiteralExpression(node)) fail(node, 'unproven Vitest tag');
     if (mode === 'spread' && ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
       next(node.right);
       return;
@@ -259,6 +280,10 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
     const keys = new Set();
     for (const prop of node.properties) {
       if (ts.isSpreadAssignment(prop)) {
+        if (mode === 'tag') {
+          next(prop.expression);
+          continue;
+        }
         if (vitest) fail(prop, 'use explicit Vitest options');
         const inheritedKeys = next(prop.expression, 'spread');
         if (inheritedKeys?.has('retries')) keys.add('retries');
@@ -275,6 +300,11 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
         fail(value, 'Jest timeout must use the shared runner limit');
       }
       if (vitest && name === 'test') next(value, 'vitest');
+      if (mode === 'vitest' && name === 'tags') next(value, 'tags');
+      if (mode === 'tag' && name === 'timeout') {
+        const ms = bound(value);
+        if (!(ms > 0 && ms <= timeouts.componentMs)) fail(value, 'unproven or over-cap Vitest tag timeout');
+      }
       if (name === 'projects') {
         if (vitest || jestKey) fail(prop, 'unverified runner projects');
         next(value, 'project');
@@ -320,13 +350,13 @@ function targetSource(file, base) {
     ? git(['show', `${base}:${file}`]) : '';
 }
 
-function verifyTimeoutOverrides(file, source, previousSource, previousReader) {
+function verifyTimeoutOverrides(file, source, previousSource, previousReader, read) {
   const identify = (row, scope) => ({ ...row, scope });
   // Scope includes the suite, case title and occurrence among siblings of
   // the same name. Consume each prior occurrence once, independent of lines.
   const before = inventory(file, previousSource, identify, previousReader);
-  for (const row of inventory(file, source, identify)) {
-    const index = before.findIndex(old => old.scope === row.scope && (row.configured_s
+  for (const row of inventory(file, source, identify, read)) {
+    const index = before.findIndex(old => old.kind === row.kind && old.scope === row.scope && (row.configured_s
       ? old.configured_s >= row.configured_s
       : old.expression === row.expression && source === previousSource));
     assert.notEqual(index, -1, `New or enlarged ${row.kind} timeout: ${row.test}`);
@@ -368,20 +398,25 @@ function importsReader(file, source, changed) {
   return ts.preProcessFile(source).importedFiles.some(({ fileName }) => changed.has(readerPath(file, fileName)));
 }
 
+function verifyChanges(files, changed, read, previous) {
+  const readers = [...changed].some(file => /^(tests|apps)\/.*\.ts$/.test(file));
+  for (const file of files) {
+    if (!sourceFile(file) || (!changed.has(file) && !readers)) continue;
+    const source = read(file);
+    if (changed.has(file)) {
+      // Bootstrap overrides are forbidden outright, even if the target had one.
+      if (file === bootstrapPath) inventory(file, source);
+      else if (testKind(file, source)) verifyTimeoutOverrides(file, source, previous(file), previous, read);
+    } else if (readers && importsReader(file, source, changed) && testKind(file, source) === 'browser') {
+      inventory(file, source, undefined, read);
+    }
+  }
+}
+
 test('changed test files cannot add or enlarge timeouts above the runner caps', () => {
   const base = policyBase();
   const changed = new Set(git(['diff', '--name-only', '--no-renames', '-z', base]).split('\0'));
-  const readers = [...changed].some(file => /\.ts$/.test(file) && !testKind(file, ''));
-  for (const file of tracked) {
-    if (!/\.(?:test|spec|e2e)\.[cm]?[jt]sx?$/.test(file) || !existsSync(file)) continue;
-    if (!changed.has(file) && !readers) continue;
-    const source = readFileSync(file, 'utf8');
-    if (changed.has(file)) {
-      verifyTimeoutOverrides(file, source, targetSource(file, base), path => targetSource(path, base));
-    } else if (testKind(file, source) === 'browser' && importsReader(file, source, changed)) {
-      inventory(file, source);
-    }
-  }
+  verifyChanges(tracked.filter(existsSync), changed, file => readFileSync(file, 'utf8'), file => targetSource(file, base));
 });
 
 test('replicas fail in either project, including a relocated replica', () => {
@@ -870,5 +905,150 @@ test('the verified inherited config is protected across module cache aliases', (
     const verify = extra => verifyConfig(file, extra + text, false, false, file.includes('jest') ? 'unitMs' : undefined);
     assert.doesNotThrow(() => verify(''));
     assert.throws(() => verify('const second=require("' + target + '"); mutate(second);'), undefined, target);
+  }
+});
+
+test('Vitest tag defaults cannot enlarge deadlines or introduce extra attempts', () => {
+  const file = 'apps/console-v2/vitest.config.ts';
+  const config = readFileSync(file, 'utf8');
+  const check = (tags, prefix = '') => verifyVitestPolicy(file,
+    prefix + config.replace('retry: 0,', 'retry: 0, tags:' + tags + ','));
+  const build = options => '[{name:"fast"}, {name:"group", ' + options + '}]';
+  assert.doesNotThrow(() => check(build('timeout:15000,retry:0,repeats:0')));
+  for (const value of ['timeout:15001', 'timeout:0', 'timeout:limit', 'retry:1', 'repeats:2',
+    'timeout:90000,retry:1,repeats:2', 'retry:attempts', 'repeats:count']) {
+    assert.throws(() => check(build(value)), undefined, value);
+    assert.throws(() => check('alias', 'const entry={name:"slow",' + value + '}; const list=[entry]; const alias=list;'));
+  }
+  const definition = 'const slow={name:"slow",timeout:15000,retry:0,repeats:0};';
+  const prefix = definition + 'const list=[slow]; const alias=list;';
+  assert.doesNotThrow(() => check('alias', prefix));
+  assert.doesNotThrow(() => check('[...alias,{name:"fast",timeout:1}]', prefix));
+  assert.doesNotThrow(() => check('[{...slow,name:"copy"}]', definition));
+  assert.throws(() => check('[{...slow,name:"copy"}]', definition.replace('timeout:15000', 'timeout:15001')));
+  assert.throws(() => check('flag ? alias : [{name:"extra",retry:1}]', prefix));
+  for (const input of ['list', 'slow', 'alias']) assert.throws(() => check('alias', prefix + 'mutate(' + input + ');'));
+  for (const tags of ['runtime', '[...runtime]', '[getTag()]', '[{...unknown}]', '[{get timeout(){return 90000}}]',
+    '[{name:"tag",__proto__:{retry:1}}]', '[{name:"slow",["timeout"]:90000}]']) assert.throws(() => check(tags));
+  const inherited = 'describe("suite",{tags:["slow"]},()=>it("demo",()=>{}));';
+  assert.doesNotThrow(() => verifyTimeoutOverrides('apps/console-v2/src/example.test.ts', inherited, ''));
+});
+
+test('shared registrations, fixtures and setup modules keep the same caps as cases', () => {
+  const performance = 'tests/e2e/utils/page-load-performance.ts';
+  const source = readFileSync(performance, 'utf8');
+  const setup = 'apps/console-v2/src/test/setup.ts';
+  const initial = readFileSync(setup, 'utf8');
+  const fixture = 'tests/e2e/fixtures.ts';
+  const build = ms => 'import {test as base} from "@playwright/test"; export const test=base.extend({x:[1,{timeout:' + ms + '}]});';
+  const shared = ms => source.replace('test.setTimeout(120_000)', 'test.setTimeout(' + ms + ')');
+  const hook = ms => initial + '\nimport {aroundEach} from "vitest"; aroundEach(async go=>go(),' + ms + ');';
+  for (const [file, make, prior, cap] of [
+    [performance, shared, source, 120000], [fixture, build, build(120000), 120000],
+    [setup, hook, initial, 15000], ['apps/console-v2/src/test/catalogs.global-setup.ts', hook, '', 15000],
+    ['tests/ui/setup.ts', ms => 'beforeAll(()=>{},' + ms + ');', '', 15000],
+    ['config/tooling/jest.runtime-env-isolation.js', ms => 'jest.setTimeout(' + ms + ');', '', 10000],
+    ['tests/integration/helpers/common.js', ms => 'afterEach(()=>{},' + ms + ');', '', 60000],
+  ]) {
+    const check = ms => verifyTimeoutOverrides(file, make(ms), prior);
+    assert.doesNotThrow(() => check(cap));
+    for (const ms of [cap + 1, 200000, 'input']) assert.throws(() => check(ms), /timeout/, file);
+  }
+  assert.throws(() => verifyTimeoutOverrides(fixture, build(120000).replace('timeout:120000', 'retries:1'), ''));
+  assert.throws(() => verifyTimeoutOverrides(setup, initial + '\nvi.setConfig({retry:1});', initial));
+});
+
+test('runtime imports and runner paths determine the policy independently of comments and types', () => {
+  const run = 'import test from "@playwright/test";';
+  for (const file of ['tests/e2e/example.spec.ts', 'other/example.spec.ts', 'other/helper.ts']) {
+    for (const prefix of ['// ported from "vitest"\n', 'import type {Mock} from "vitest";',
+      'import {type Mock} from "vitest";', 'const text=\'from "vitest"\';', 'type Mock=import("vitest").Mock;']) {
+      const check = extra => verifyTimeoutOverrides(file, prefix + run + extra, '');
+      assert.equal(testKind(file, prefix + run), 'browser');
+      assert.throws(() => check('test("x",async ({},ctx)=>ctx.slow());'), /browser timeout/);
+      assert.throws(() => check('test.extend({x:[1,{timeout:120001}]});'), /browser timeout/);
+      assert.doesNotThrow(() => check('test.extend({x:[1,{timeout:120000}]});'));
+    }
+  }
+  assert.equal(testKind('other/helper.ts', 'import type {TestInfo} from "@playwright/test";'), null);
+  assert.equal(runtimeKind('other.config.ts', '// from "@playwright/test"'), null);
+  assert.equal(testKind('other/helper.ts', 'import { type Mock, it } from "vitest";'), 'component');
+  assert.equal(testKind('other/helper.ts', 'const pkg="vitest"; const v=await import(pkg);'), 'component');
+  assert.equal(testKind('other/helper.ts', 'const v=require("playwright/test");'), 'browser');
+  assert.equal(testKind('tests/e2e/demo.spec.ts', 'import {vi} from "vitest";' + run), 'browser');
+});
+
+test('Vitest completion methods keep their receiver through task and context aliases', () => {
+  const check = source => verifyTimeoutOverrides('apps/console-v2/src/x.test.ts', source, '');
+  for (const hook of ['onTestFailed', 'onTestFinished']) {
+    const start = 'it("demo",ctx=>{const key="' + hook + '";';
+    for (const expr of ['ctx.task.context[key]', 'ctx[key]', 'const task=ctx.task; const ref=task.context; ref[key]',
+      'const {task:{context:ref}}=ctx; ref[key]', 'const fn=ctx.task.context[key];fn',
+      'const {[key]:fn}=ctx.task.context;fn', 'ctx["task"]["context"][key]']) {
+      const call = ms => start + expr + '(()=>{},' + ms + ')});';
+      for (const ms of [15001, 90000, 'limit', 0]) assert.throws(() => check(call(ms)), /component timeout/, expr);
+      assert.doesNotThrow(() => check(call(15000)), expr);
+    }
+    assert.throws(() => check(start + 'ctx.task.context[unknown](()=>{},90000)});'));
+    assert.throws(() => check(start + 'const alias=ctx.task.context; mutate(alias)});'));
+    const local = 'const source={' + hook + ':(f,ms)=>f()}; const copy=source;';
+    assert.doesNotThrow(() => check(local + 'copy.' + hook + '(()=>{},90000);'));
+    assert.doesNotThrow(() => check(local + 'const {' + hook + ':done}=copy;done(()=>{},90000);'));
+    assert.throws(() => check(start + 'const source={' + hook + ':ctx.' + hook + '};source.' + hook + '(()=>{},90000)});'));
+  }
+});
+
+test('scalar fixture values and read-only Jest timeouts remain ordinary data', () => {
+  const check = value => verifyTimeoutOverrides('tests/e2e/x.spec.ts', 'test.use({locale:' + value + '});', '');
+  for (const value of ['`port-${process.env.PORT ?? 3000}`', 'process.env.LOCALE || "en-US"', 'process.env.LOCALE ?? "en"',
+    'flag ? "ar" : "en"', '"en-" + region']) assert.doesNotThrow(() => check(value), value);
+  for (const value of ['input || "en"', 'flag ? [1,{timeout:200000}] : "en"', 'process.env.LOCALE ?? unknown',
+    'getValue()', 'flag ? "ar" : async ({},use,info)=>info.slow()']) assert.throws(() => check(value));
+  const file = 'config/tooling/jest.config.ui.fieldops.js';
+  const config = readFileSync(file, 'utf8');
+  const jest = extra => verifyJestPolicy(file, 'const second=require("./jest.config.ui");' + extra + config, 'componentMs');
+  assert.doesNotThrow(() => jest('const limit=second.testTimeout;'));
+  assert.doesNotThrow(() => jest('const limit=require("./jest.config.ui").testTimeout;'));
+  assert.throws(() => jest('require("./jest.config.ui").testTimeout=200000;'));
+  assert.doesNotThrow(() => jest('const limit=second["testTimeout"];'));
+  for (const extra of ['mutate(second);', 'second.testTimeout=200000;', 'delete second.testTimeout;',
+    'const change=Reflect.set;change(second,"testTimeout",200000);', 'second.testTimeout++;']) assert.throws(() => jest(extra));
+});
+
+test('changing only a shared module compares the module with its own target source', () => {
+  const shared = 'tests/e2e/utils/page-load-performance.ts';
+  const fixture = 'tests/e2e/fixtures.ts';
+  const setup = 'apps/console-v2/src/test/setup.ts';
+  const files = new Map([shared, setup, 'tests/e2e/console.performance-page-load.spec.ts',
+    'tests/e2e/portal.performance-page-load.spec.ts'].map(file => [file, readFileSync(file, 'utf8')]));
+  files.set('tests/e2e/example.spec.ts', 'import {test} from "./fixtures";test("x",async({data})=>{});');
+  files.set(fixture, 'import {test as base} from "@playwright/test";export const test=base.extend({data:[1,{timeout:120000}]});');
+  const check = (file, text) => {
+    const compared = [];
+    verifyChanges(files.keys(), new Set([file]), path => path === file ? text : files.get(path),
+      path => { compared.push(path); return files.get(path); });
+    assert.ok(compared.includes(file));
+  };
+  for (const [file, call, cap] of [
+    [shared, n => files.get(shared).replace('test.setTimeout(120_000)', 'test.setTimeout(' + n + ')'), 120000],
+    [fixture, n => files.get(fixture).replace('120000', String(n)), 120000],
+    [setup, n => files.get(setup) + '\naroundEach(async go=>go(),' + n + ');', 15000],
+  ]) {
+    assert.doesNotThrow(() => check(file, call(cap)));
+    assert.throws(() => check(file, call(cap + 1)), /New or enlarged/);
+    assert.throws(() => check(file, call('unknown')), /New or enlarged/);
+  }
+});
+
+test('shared harnesses can select Jest suites and snapshot data without exposing runners', () => {
+  const helper = 'tests/integration/helpers/suite.js';
+  const make = name => 'function harness(){return {suite:flag?' + name + ':' + name + '.skip}}';
+  assert.doesNotThrow(() => inventory(helper, make('describe')));
+  for (const name of ['test', 'it', 'beforeEach']) assert.throws(() => inventory(helper, make(name)));
+  const snapshot = keys => inventory('tests/unit/helper.ts',
+    'const keys=' + keys + '; const saved=keys.map(key=>[key,globalThis[key]]);');
+  assert.doesNotThrow(() => snapshot('["window","document"]'));
+  for (const names of ['["test"]', '["jest"]', '[unknown]', '["window"];keys.push("it")']) {
+    assert.throws(() => snapshot(names));
   }
 });

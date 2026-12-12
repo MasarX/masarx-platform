@@ -7,27 +7,56 @@ const caps = require('../../config/ci/test-runner-timeouts.json');
 const bootstrap = 'config/tooling/jest.bootstrap.js';
 const detox = file => file.startsWith('tests/e2e/fieldops-e2e-detox/');
 
+const playwrightModules = new Set(['@playwright/test', 'playwright/test']);
+const vitestModules = new Set(['vitest', '@vitest/runner']);
+const sourceFile = file => /\.[cm]?[jt]sx?$/.test(file) && !/\.d\.[cm]?ts$/.test(file);
+
 function testKind(file, source) {
-  if (file === bootstrap) return 'integration';
-  if (!/\.(?:test|spec|e2e)\.[cm]?[jt]sx?$/.test(file)) return null;
-  if (detox(file)) return 'browser';
-  if (file.startsWith('tests/integration/')) return 'integration';
-  if (/^tests\/(?:unit|quality)\//.test(file)) return 'unit';
-  if (/^(?:tests\/ui|apps\/console-v2\/(?:src|scripts))\//.test(file) ||
-      /(?:from\s*|(?:require|import)\s*\(\s*)['"](?:vitest|@vitest\/runner)['"]/.test(source)) return 'component';
-  if (/['"]@?playwright\/test['"]/.test(source) ||
-      /^(?:tests\/(?:e2e|landing-e2e|fieldops-e2e|preview-sweep|speed-e2e)|apps\/console-v2\/tests)\//.test(file)) return 'browser';
+  if (!sourceFile(file)) return null;
+  if (file === bootstrap || file.startsWith('tests/integration/')) return 'integration';
+  if (file === 'config/tooling/jest.runtime-env-isolation.js' || /^tests\/(?:unit|quality)\//.test(file)) return 'unit';
+  if (/^(?:tests\/(?:e2e|landing-e2e|fieldops-e2e|preview-sweep|speed-e2e)|apps\/console-v2\/tests)\//.test(file)) return 'browser';
+  if (file.startsWith('tests/ui/') || (/^apps\/console-v2\/(?:src|scripts)\//.test(file) &&
+      /(?:\/(?:test|__tests__)\/|\.(?:test|spec|e2e)\.)/.test(file))) return 'component';
+
+  return runtimeKind(file, source);
+}
+
+// Shared definitions can live outside the test roots. Only a runtime
+// dependency identifies a runner here. Comments, strings and type imports
+// must never switch a browser registration to component semantics.
+function runtimeKind(file, source) {
+  if (!/import|require|export/.test(source)) return null;
+  const { parsed, moduleName } = bindings(file, source);
+  const modules = new Set();
+  function collect(node) {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      const clause = node.importClause || node.exportClause;
+      const names = clause?.namedBindings || clause;
+      if (node.isTypeOnly || clause?.isTypeOnly || (!clause?.name && names?.elements?.length &&
+          names.elements.every(item => item.isTypeOnly))) return;
+      if (node.moduleSpecifier) modules.add(node.moduleSpecifier.text);
+    } else if (ts.isImportEqualsDeclaration(node) && !node.isTypeOnly && ts.isExternalModuleReference(node.moduleReference)) {
+      modules.add(node.moduleReference.expression.text);
+    } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) {
+      modules.add(moduleName(node.arguments[0]));
+    }
+    ts.forEachChild(node, collect);
+  }
+  collect(parsed);
+  if ([...modules].some(name => playwrightModules.has(name))) return 'browser';
+  if ([...modules].some(name => vitestModules.has(name))) return 'component';
   return null;
 }
 
 // Bind one file at a time. Do not execute test modules or load their dependency trees.
-function analysis(file, source, config = false) {
+function bindings(file, source) {
   const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const fail = (node, message) => {
     const line = parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1;
     throw new Error(`${file}:${line} ${message}`);
   };
-  if (parsed.parseDiagnostics.length) fail(parsed, 'runner options must parse');
   let checker;
   function declaration(id) {
     checker ??= ts.createProgram([file], { noLib: true, noResolve: true, allowJs: true }, {
@@ -67,6 +96,12 @@ function analysis(file, source, config = false) {
       if (left !== undefined && right !== undefined) return left + right;
     }
   }
+  return { parsed, fail, declaration, resolve, moduleName };
+}
+
+function analysis(file, source, config = false) {
+  const { parsed, fail, declaration, resolve, moduleName } = bindings(file, source);
+  if (parsed.parseDiagnostics.length) fail(parsed, 'runner options must parse');
   function policyPath(node) {
     const name = moduleName(node);
     return name && paths.join(paths.dirname(file), name).replace(/\.json$/, '') === 'config/ci/test-runner-timeouts';
@@ -223,16 +258,52 @@ function inventory(file, source, identify = row => row, read = path => readFileS
   const modifiers = new Set(['each', 'for', 'skipIf', 'runIf']);
   const completion = new Set(['onTestFinished', 'onTestFailed']);
   const hooks = new Set(['beforeAll', 'beforeEach', 'afterEach', 'afterAll', 'aroundEach', 'aroundAll', ...completion]);
-  const runners = new Set(['test', 'it', 'describe', 'suite', ...hooks, 'jest', 'vi', 'testInfo', 'testContext', 'mergeTests']);
-  const playwrightModules = new Set(['@playwright/test', 'playwright/test']);
-  const runnerModules = new Set(['vitest', '@vitest/runner', ...playwrightModules, '@jest/globals', 'node:test']);
+  const runners = new Set(['test', 'it', 'describe', 'suite', ...hooks, 'jest', 'vi', 'testInfo', 'testContext', 'testTask', 'mergeTests']);
+  const runnerModules = new Set([...vitestModules, ...playwrightModules, '@jest/globals', 'node:test']);
   const globals = new Set(['global', 'globalThis', 'window', 'self']);
   const infoMethods = new Set(['slow', 'setTimeout']);
 
   // Finish/failure hooks can come from a test context, including the
   // context on a task and destructuring inside a named helper.
-  function contextHook(key) {
-    return kind === 'component' && completion.has(key);
+  function contextHook(key, receiver) {
+    if (kind !== 'component' || !completion.has(key)) return false;
+    const obj = resolve(receiver);
+    // A locally defined method with the same name is not a runner hook.
+    return !obj || !ts.isObjectLiteralExpression(obj) || !obj.properties.some(prop =>
+      prop.name?.text === key && (ts.isMethodDeclaration(prop) ||
+        (ts.isPropertyAssignment(prop) && callback(prop.initializer))));
+  }
+
+  // A snapshot over a private literal key list can only read those keys.
+  // Prove that the list has no other uses, including writes through aliases.
+  function dataKeys(key) {
+    if (!ts.isIdentifier(key) || !ts.isArrayLiteralExpression(key.parent.parent)) return false;
+    const param = declaration(key);
+    if (!param || !ts.isParameter(param) || !ts.isArrowFunction(param.parent) ||
+        param.parent.parameters.length !== 1 || ts.isBlock(param.parent.body)) return false;
+    const call = param.parent.parent;
+    if (!ts.isCallExpression(call) || call.arguments[0] !== param.parent ||
+        !ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== 'map') return false;
+    const receiver = call.expression.expression;
+    const list = resolve(receiver);
+    if (!ts.isArrayLiteralExpression(list) || !list.elements.every(item =>
+      ts.isStringLiteralLike(item) && !runners.has(item.text))) return false;
+    const def = ts.isIdentifier(receiver) && declaration(receiver);
+    if (!def?.initializer || ts.skipOuterExpressions(def.initializer) !== list) return false;
+    function escape(node) {
+      if (ts.isIdentifier(node) && node !== receiver && node !== def.name && declaration(node) === def) return true;
+      if (ts.isIdentifier(node) && declaration(node) === param && ts.isAssignmentTarget(node)) return true;
+      return ts.forEachChild(node, escape);
+    }
+    return !escape(parsed);
+  }
+
+  function contextKey(base, key) {
+    if (base[0] === 'testTask' || base[0] === 'testContext') {
+      const name = moduleName(key);
+      if (name !== undefined) return name;
+    }
+    fail(key, 'computed runner method');
   }
 
   function imported(name, key) {
@@ -249,7 +320,11 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     if (base[0] === 'global' || base[0] === 'namespace') {
       return globals.has(key) ? base : imported(undefined, key);
     }
-    if (base[0] === 'testContext') return completion.has(key) ? [key] : [];
+    if (base[0] === 'testTask') return key === 'context' ? ['testContext'] : [];
+    if (base[0] === 'testContext') {
+      if (key === 'task') return ['testTask'];
+      return completion.has(key) ? [key] : [];
+    }
     if (base[0] === 'testInfo' && !infoMethods.has(key)) return [];
     return [...base, key];
   }
@@ -291,13 +366,11 @@ function inventory(file, source, identify = row => row, read = path => readFileS
         let base = info.has(owner) ? ['testInfo'] : contexts.has(owner) ? ['testContext'] : next(owner.initializer);
         for (const binding of chain) {
           if (binding.dotDotDotToken) continue;
-          if (base.length && binding.propertyName && ts.isComputedPropertyName(binding.propertyName)) {
-            fail(binding, 'computed runner binding');
-          }
-          const key = (binding.propertyName || binding.name).text;
+          const name = binding.propertyName || binding.name;
+          const key = base.length && ts.isComputedPropertyName(name) ? contextKey(base, name.expression) : name.text;
           if (base.length) base = member(base, key);
           else if (playwright && key === 'setTimeout') base = ['testInfo', key];
-          else if (contextHook(key) || (runners.has(key) && owner.initializer?.expression?.getText() === 'require')) base = [key];
+          else if (contextHook(key, owner.initializer) || (runners.has(key) && owner.initializer?.expression?.getText() === 'require')) base = [key];
         }
         return base;
       }
@@ -340,7 +413,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
       if (!base.length) {
         // Named callbacks may be declared before registration or passed through
         // another helper, so their TestInfo parameter can have any name.
-        if (contextHook(key.text)) return [key.text];
+        if (contextHook(key.text, node.expression)) return [key.text];
         if (playwright && key.text === 'setTimeout' &&
             !['window', 'globalThis', 'global'].includes(node.expression.getText())) return ['testInfo', key.text];
         return [];
@@ -349,7 +422,10 @@ function inventory(file, source, identify = row => row, read = path => readFileS
         if (runners.has(key.text)) fail(node, 'mutable global runner');
         return [];
       }
-      if (ts.isElementAccessExpression(node) && !ts.isStringLiteralLike(key)) fail(node, 'computed runner method');
+      if (ts.isElementAccessExpression(node) && !ts.isStringLiteralLike(key)) {
+        if (base[0] === 'global' && dataKeys(key)) return [];
+        return member(base, contextKey(base, key));
+      }
       if (base[0] === 'module' && key.text === 'then') fail(node, 'await runner imports before use');
       if (['bind', 'apply', 'call'].includes(key.text)) fail(node, 'indirect runner invocation');
       return member(base, key.text);
@@ -376,7 +452,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
 
   function registration(node, path) {
     const member = path.at(-1);
-    return runners.has(path[0]) && !['jest', 'vi', 'testInfo', 'testContext', 'mergeTests'].includes(path[0]) &&
+    return runners.has(path[0]) && !['jest', 'vi', 'testInfo', 'testContext', 'testTask', 'mergeTests'].includes(path[0]) &&
       !['extend', 'use', 'info', 'step', 'configure', 'setConfig',
         'scoped', 'setTimeout', 'slow', 'retryTimes'].includes(member) &&
       !(modifiers.has(member) && !producedRunner(resolve(node.expression)));
@@ -392,8 +468,20 @@ function inventory(file, source, identify = row => row, read = path => readFileS
   const fixtures = new Map();
   const fixtureBindings = new Set();
   const fixtureReads = new Set();
-  function primitive(value) {
-    return ts.isLiteralExpression(value) ||
+  function primitive(input, depth = 0) {
+    if (depth > 16) return false;
+    const value = resolve(input);
+    const scalar = child => primitive(child, depth + 1);
+    if (ts.isConditionalExpression(value)) return scalar(value.whenTrue) && scalar(value.whenFalse);
+    if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.PlusToken) return true;
+    if (ts.isBinaryExpression(value) && [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken]
+      .includes(value.operatorToken.kind)) return scalar(value.left) && scalar(value.right);
+    if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)) {
+      const env = value.expression;
+      return ts.isPropertyAccessExpression(env) && env.name.text === 'env' && ts.isIdentifier(env.expression) &&
+        env.expression.text === 'process' && !declaration(env.expression);
+    }
+    return ts.isLiteralExpression(value) || ts.isTemplateExpression(value) ||
       [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(value.kind) ||
       (ts.isIdentifier(value) && value.text === 'undefined' && !declaration(value));
   }
@@ -584,6 +672,11 @@ function inventory(file, source, identify = row => row, read = path => readFileS
       runner(value);
       return;
     }
+    // Jest suite selectors do not take a deadline. A harness can return
+    // describe or describe.skip, but must not export a case or hook this way.
+    if (kind === 'integration' && ts.isPropertyAssignment(parent) &&
+        ts.isReturnStatement(parent.parent.parent) && ts.isConditionalExpression(value) &&
+        runner(value).join('.') === 'describe') return;
     if (ts.isReturnStatement(parent) && ts.isConditionalExpression(value) &&
         factoryResult(parent.parent.parent) === value && runner(value).length) return;
     if (ts.isCallExpression(parent) && runner(parent.expression)[0] === 'mergeTests' &&
@@ -737,4 +830,4 @@ function inventory(file, source, identify = row => row, read = path => readFileS
   return entries;
 }
 
-module.exports = { inventory, testKind, analysis, checkAttempt, bootstrap, readerPath };
+module.exports = { inventory, testKind, runtimeKind, sourceFile, analysis, checkAttempt, bootstrap, readerPath };
