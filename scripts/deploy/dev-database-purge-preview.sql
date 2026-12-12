@@ -110,6 +110,8 @@ SELECT NOT EXISTS (
     JOIN pg_class c ON c.oid = t.relid JOIN pg_namespace n ON n.oid = c.relnamespace
     JOIN pg_publication_tables p ON p.schemaname = n.nspname AND p.tablename = c.relname
   ) AS unpublished,
+  -- Four fixed guards per leaf, one per restore batch, then receipt and commit.
+  phases.phase_count, phases.phase_count <= :phase_limit AS evidence_fits,
   NOT EXISTS (
     SELECT 1 FROM jsonb_to_recordset(:'rewrites'::jsonb) AS x(oid oid)
     JOIN pg_class c ON c.oid = x.oid JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -142,10 +144,12 @@ SELECT NOT EXISTS (
     AND has_database_privilege(current_database(), 'TEMP')
     AND (SELECT t.spcname = 'pg_default' FROM pg_database d JOIN pg_tablespace t ON t.oid = d.dattablespace
       WHERE d.datname = current_database()) AS writer_eligible,
-  encode(sha256(convert_to(ROW(:cutoff, :removed_fixture_tenants, :'rewrites'::jsonb)::text, 'UTF8')), 'hex') AS plan_id,
+  encode(sha256(convert_to(ROW(:cutoff, :removed_fixture_tenants, :'ownership_digest', :'rewrites'::jsonb)::text, 'UTF8')), 'hex') AS plan_id,
   (SELECT string_agg(format('%I', attname), ', ' ORDER BY attnum)
     FROM pg_attribute
     WHERE attrelid = 'public.audit_table_changes'::regclass AND attnum > 0 AND NOT attisdropped) AS audit_columns
+FROM (SELECT 2 + coalesce(sum(4 + ceil(kept::numeric / batch_rows)), 0) AS phase_count
+  FROM jsonb_to_recordset(:'rewrites'::jsonb) AS x(kept bigint, batch_rows integer)) phases
 \gset
 \if :unpublished
 \else
@@ -166,12 +170,19 @@ ROLLBACK;
 DO $$ BEGIN RAISE EXCEPTION 'DEV purge refused'; END $$;
 \endif
 
+\if :evidence_fits
+\else
+\echo '{"section":"stop","reason":"rewrite-phase-limit"}'
+ROLLBACK;
+DO $$ BEGIN RAISE EXCEPTION 'DEV purge refused'; END $$;
+\endif
 \if :apply
 \ir dev-database-purge-rewrite.sql
 \else
 SELECT jsonb_build_object(
   'section', 'preview',
   'plan_id', :'plan_id',
+  'phase_count', :phase_count,
   'read_only_default', current_setting('default_transaction_read_only') = 'on',
   'cutoff_epoch', :cutoff,
   'removed_fixture_tenants', :removed_fixture_tenants,

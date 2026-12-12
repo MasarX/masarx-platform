@@ -27,6 +27,7 @@ ROLLBACK;
 DO $$ BEGIN RAISE EXCEPTION 'DEV purge refused'; END $$;
 \endif
 \set scratch_next :scratch_now
+\set phase restore
 \ir dev-database-purge-guard.sql
 SELECT format('WITH restored AS (
   INSERT INTO %s (%s) SELECT (audit_row).* FROM pg_temp.dev_purge_survivors

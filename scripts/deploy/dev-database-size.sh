@@ -119,6 +119,7 @@ if ! planning_headroom="$(node "$helper" headroom "$(disk)" "$((spill_bytes + cu
   exit 1
 fi
 plan_args=(-v "row_overhead=$(conf purge.copyRowOverheadBytes)" -v "leaf_overhead=$(conf purge.copyLeafOverheadBytes)"
+  -v "phase_limit=$(conf purge.maxPhaseReadings)"
   -v "scope_rows=$(conf purge.scopeRows)" -v "max_leaves=$(conf purge.maxLeaves)"
   -v "work_mem=$(conf purge.workMemKiB)kB" -v "maintenance_work_mem=$(conf purge.maintenanceWorkMemKiB)kB"
   -v "spill_limit=$((spill_bytes / 1024))kB" -v "batch_rows=$(conf purge.rewriteBatchRows)"
@@ -152,18 +153,20 @@ elif [[ "$APPLY" == true && "$(field .matched "$preview")" != 0 ]]; then
   batch_script="$(mktemp "$RUNNER_TEMP/purge-batches.XXXXXX")"
   trap 'rm -f -- "$leaf_script" "$batch_script"' EXIT
   export DEV_PURGE_METRICS_AUTH
+  failed=false
   if ! result="$(sql "$(conf purge.rewriteStatementSeconds)" -v apply=true "${plan_args[@]}" \
       -v "expected_plan=$(field .plan_id "$preview")" -v "run_id=$GITHUB_RUN_ID" \
       -v "copy_limit=$(field .copy_limit "$budgets")" \
       -v "wal_bytes=$(field .wal_bytes "$preview")" -v "wal_insert_bytes=$(field .wal_insert_bytes "$preview")" \
       -v "wal_limit=$(field .wal_limit "$budgets")" -v "spill_bytes=$spill_bytes" \
       -v "cushion_bytes=$cushion_bytes" -v "leaf_script=$leaf_script" -v "batch_script=$batch_script" -f "$purge_sql")"; then
-    [[ -n "$result" ]] || result='{"section":"stop","reason":"rewrite-failed"}'
+    failed=true
   fi
+  [[ -z "$result" ]] || emit "$result"
   if receipt="$(read_receipt)" && [[ -n "$receipt" ]]; then
     emit "$receipt"
-  elif [[ -n "$result" ]]; then
-    emit "$result"
+  elif [[ "$failed" == true ]]; then
+    emit '{"section":"stop","reason":"rewrite-failed"}'
   else
     emit "{\"section\":\"stop\",\"reason\":\"rewrite-receipt-unconfirmed\",\"run_id\":$GITHUB_RUN_ID}"
   fi

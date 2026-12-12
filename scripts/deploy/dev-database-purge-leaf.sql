@@ -5,6 +5,7 @@
 \set wal_next :leaf_overhead
 \set scratch_next :leaf_limit
 \set durable_next :leaf_limit
+\set phase scratch_create
 \ir dev-database-purge-guard.sql
 CREATE TEMP TABLE dev_purge_survivors (
   row_no bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -13,6 +14,7 @@ CREATE TEMP TABLE dev_purge_survivors (
 SELECT pg_total_relation_size('pg_temp.dev_purge_survivors') AS scratch_now
 \gset
 
+\set phase scratch_copy
 \ir dev-database-purge-guard.sql
 SELECT format('INSERT INTO pg_temp.dev_purge_survivors (audit_row)
   SELECT ROW(%s)::public.audit_table_changes FROM ONLY %s a WHERE (%s) IS NOT TRUE',
@@ -31,6 +33,7 @@ DO $$ BEGIN RAISE EXCEPTION 'DEV purge refused'; END $$;
 \endif
 
 -- The old files stay on disk until commit. Only this leaf gets fresh heap and index files.
+\set phase leaf_truncate
 \ir dev-database-purge-guard.sql
 SELECT format('TRUNCATE TABLE ONLY %s CONTINUE IDENTITY RESTRICT', :leaf_oid::regclass)
 \gexec
@@ -46,6 +49,7 @@ ORDER BY first_row
 \set wal_next :leaf_overhead
 \set scratch_next :scratch_now
 \set durable_next :durable_now
+\set phase scratch_drop
 \ir dev-database-purge-guard.sql
 DROP TABLE pg_temp.dev_purge_survivors;
 -- Dropped storage can stay allocated until commit, so keep it charged to this transaction.

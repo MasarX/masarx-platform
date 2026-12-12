@@ -8,7 +8,16 @@ const { devConsoleFixture, devLabelFixture } = require('../../../scripts/deploy/
 
 const root = path.resolve(__dirname, '../../..');
 const read = file => readFileSync(path.join(root, file), 'utf8');
-const statements = file => read(file).replace(/--[^\n]*/g, '');
+// Exclude exactly the three operation literals in the image-shape check.
+const imageShape = `CASE a.op
+          WHEN 'INSERT' THEN a.row_old IS NULL AND a.row_new IS NOT NULL
+          WHEN 'DELETE' THEN a.row_old IS NOT NULL AND a.row_new IS NULL
+          WHEN 'UPDATE' THEN a.row_old IS NOT NULL AND a.row_new IS NOT NULL
+          ELSE false END`;
+const statements = file => {
+  const body = read(file).replace(/--[^\n]*/g, '');
+  return file.endsWith('/dev-database-purge-scope.sql') ? body.replace(imageShape, '') : body;
+};
 const config = size.loadConfig();
 const gb = 2e9;
 
@@ -44,6 +53,9 @@ test('the size configuration is valid, warns before it fails and stays below the
   expect(() => size.loadConfig(JSON.stringify({ ...config, disk: { ...config.disk, failRatio: 0.96 } }))).toThrow('invalid');
   expect(() => size.loadConfig(JSON.stringify({ ...config, purge: { ...config.purge, rewriteBatchRows: 0 } }))).toThrow('invalid');
   expect(() => size.loadConfig(JSON.stringify({ ...config, purge: { ...config.purge, spillBytes: 1 } }))).toThrow('invalid');
+  for (const maxPhaseReadings of [0, 10_000]) {
+    expect(() => size.loadConfig(JSON.stringify({ ...config, purge: { ...config.purge, maxPhaseReadings } }))).toThrow('invalid');
+  }
 });
 
 test.each([
@@ -208,6 +220,17 @@ test('the purge summary rejects writes in a dry run and reports a refused rewrit
   expect(stopped.stopped).toBe(true);
   expect(stopped.text).toContain('stopped: low-disk-headroom free_bytes=1');
   expect(() => size.summarizePurge(lines(true).slice(0, 1))).toThrow('missing preview section');
+  const sample = { section: 'phase', phase: 'scratch_create', ordinal: 1, admitted: true,
+    free_bytes: 500, reserve_bytes: 300, wal_used_bytes: 20, next_wal_bytes: 50 };
+  const complete = lines(true, [{ ...sample, row_new: 'excluded' }, rewrite]);
+  expect(size.summarizePurge(complete).text).not.toContain('excluded');
+  complete[1].phase_count = 2;
+  expect(size.summarizePurge(complete).text).toContain('stopped: rewrite-readings-incomplete');
+  for (const change of [{ phase: 'unknown' }, { ordinal: 2 }, { admitted: false }, { next_wal_bytes: null }]) {
+    expect(() => size.summarizePurge(lines(true, [{ ...sample, ...change }, rewrite]))).toThrow('invalid rewrite reading');
+  }
+  expect(() => size.summarizePurge(lines(true, [...Array(config.purge.maxPhaseReadings + 1).fill(sample), rewrite])))
+    .toThrow('too many rewrite readings');
 });
 
 test('the size report only reads, and only a dispatched report scans rows', () => {
@@ -225,6 +248,7 @@ test('the purge scope is keyed by the fixture markers and leaves live tenants al
   const sql = statements('scripts/deploy/dev-database-purge-scope.sql');
   const markers = [...read('scripts/deploy/dev-database-purge-scope.sql').matchAll(/'\^\(([^)]+)\)-\[0-9a-f\]\{8\}/g)]
     .map(match => match[1]);
+  expect(read('scripts/deploy/dev-database-purge-scope.sql')).toContain(`NOT ${imageShape}`);
   expect(markers).toEqual([`${devLabelFixture.prefix}|${devConsoleFixture.prefix}`]);
   expect(sql).toContain('NOT EXISTS (SELECT 1 FROM public.organizations AS o WHERE o.id = f.id)');
   expect(sql.match(/LIMIT :scope_rows \+ 1/g)).toHaveLength(6);
@@ -473,6 +497,8 @@ test('the complete database SQL inventory permits only the checked leaf truncate
     [leaf, ') ON COMMIT DROP;'],
     [leaf, truncate],
     [leaf, 'DROP TABLE pg_temp.dev_purge_survivors;'],
+    ['dev-database-purge-scope.sql', "WHEN 'DELETE' THEN a.row_old IS NOT NULL AND a.row_new IS NULL"],
+    ['dev-database-purge-scope.sql', "WHEN 'UPDATE' THEN a.row_old IS NOT NULL AND a.row_new IS NOT NULL"],
   ];
   expect(targets(scripts)).toEqual(allowed);
   expect(scripts.get(leaf)).toContain(guarded);

@@ -25,6 +25,7 @@
     "rewriteBatchPayloadBytes": 8388608,
     "scopeRows": 4096,
     "maxLeaves": 64,
+    "maxPhaseReadings": 4096,
     "workMemKiB": 4096,
     "maintenanceWorkMemKiB": 16384,
     "spillBytes": 33554432

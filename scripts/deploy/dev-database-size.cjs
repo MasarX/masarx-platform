@@ -22,7 +22,7 @@ function loadConfig(text = readFileSync(configPath, 'utf8')) {
   const config = JSON.parse(text);
   const { quotaBytes, warnRatio, failRatio, growthSince, disk, report, purge } = config;
   const purgeKeys = ['previewStatementSeconds', 'rewriteStatementSeconds', 'reserveBytes', 'copyRowOverheadBytes',
-    'copyLeafOverheadBytes', 'rewriteBatchRows', 'rewriteBatchPayloadBytes', 'scopeRows', 'maxLeaves',
+    'copyLeafOverheadBytes', 'rewriteBatchRows', 'rewriteBatchPayloadBytes', 'scopeRows', 'maxLeaves', 'maxPhaseReadings',
     'workMemKiB', 'maintenanceWorkMemKiB', 'spillBytes'];
   if (!positive(quotaBytes) || !ratio(warnRatio) || !ratio(failRatio) || warnRatio >= failRatio
     || !/^\d{4}-\d{2}-\d{2}$/.test(growthSince) || Number.isNaN(Date.parse(`${growthSince}T00:00:00Z`))
@@ -31,6 +31,8 @@ function loadConfig(text = readFileSync(configPath, 'utf8')) {
     || ![disk.warnRatio, disk.failRatio, disk.readOnlyRatio].every(ratio)
     || !(disk.warnRatio < disk.failRatio && disk.failRatio < disk.readOnlyRatio)
     || !positive(report?.statementSeconds) || !purgeKeys.every(key => positive(purge?.[key]))
+    // Leave room in the 1 MiB step summary for the plan, receipt and final report.
+    || purge.maxPhaseReadings * 200 > 900_000
     || purge.spillBytes < Math.max(purge.scopeRows * 8192, 2 * purge.maintenanceWorkMemKiB * 1024,
       4 * purge.workMemKiB * 1024)) {
     throw new Error('invalid DEV database size configuration');
@@ -224,6 +226,22 @@ function summarizePurge(lines) {
   for (const check of checks) {
     out.push(check.unreadable ? `headroom unreadable reserve_bytes=${check.reserve_bytes}`
       : `headroom free_bytes=${check.free_bytes} reserve_bytes=${check.reserve_bytes} ok=${check.ok}`);
+  }
+  const phases = lines.filter(row => row.section === 'phase' || row.phase !== undefined);
+  const actions = ['scratch_create', 'scratch_copy', 'leaf_truncate', 'restore', 'scratch_drop', 'receipt', 'commit_check'];
+  if (phases.length > loadConfig().purge.maxPhaseReadings) throw new Error('too many rewrite readings');
+  for (const [index, row] of phases.entries()) {
+    if (!apply || !actions.includes(row.phase) || row.ordinal !== index + 1 ||
+      !Number.isSafeInteger(row.free_bytes) || !Number.isSafeInteger(row.reserve_bytes) ||
+      !isBytes(row.wal_used_bytes) || !positive(row.next_wal_bytes) ||
+      !((row.section === 'phase' && row.admitted === true) ||
+        (row.section === 'stop' && row.admitted === false && row.reason === 'rewrite-disk-or-wal-limit' &&
+         index === phases.length - 1))) throw new Error('invalid rewrite reading');
+    out.push(`phase=${row.phase} ordinal=${row.ordinal} admitted=${row.admitted} free_bytes=${row.free_bytes}`
+      + ` reserve_bytes=${row.reserve_bytes} wal_used_bytes=${row.wal_used_bytes} next_wal_bytes=${row.next_wal_bytes}`);
+  }
+  if (rewrites.length && preview.phase_count !== undefined && phases.length !== preview.phase_count) {
+    stops.push({ reason: 'rewrite-readings-incomplete' });
   }
   for (const row of rewrites) out.push(summarizeReceipt(row));
   for (const stop of stops) out.push(stopMessage(stop));

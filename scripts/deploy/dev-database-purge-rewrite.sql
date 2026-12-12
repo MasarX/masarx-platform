@@ -9,6 +9,7 @@ ROLLBACK;
 DO $$ BEGIN RAISE EXCEPTION 'DEV purge refused'; END $$;
 \endif
 
+\set ordinal 0
 \set scratch_done 0
 \set durable_done 0
 -- The local file holds only plan OIDs and numeric bounds. psql includes it on the same connection.
@@ -24,8 +25,10 @@ ORDER BY pg_total_relation_size(oid), oid
 \set scratch_next 0
 \set durable_next 0
 \set wal_next :leaf_overhead
+\set phase receipt
 \ir dev-database-purge-guard.sql
 INSERT INTO archive.dev_fixture_purge_receipts (run_id, deleted_rows, leaves, oldest, newest, cutoff)
 VALUES (:run_id, :matched, jsonb_array_length(:'rewrites'::jsonb), :'oldest', :'newest', to_timestamp(:cutoff));
+\set phase commit_check
 \ir dev-database-purge-guard.sql
 COMMIT;

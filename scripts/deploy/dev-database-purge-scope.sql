@@ -76,30 +76,37 @@ WITH required_edges(child, link, parent) AS (
   UNION ALL SELECT settings_scope_id FROM public.settings_cache
   UNION ALL SELECT scope_id FROM public.api_route_packs
 ), scope_relations AS MATERIALIZED (
-  -- Capture names the physical partition. Require a complete pair even if both
-  -- fields were redacted. Only the original settings list grants eligibility.
-  SELECT c.relname::text, category.is_settings
+  -- The trigger names the physical relation. An absent key cannot prove that its
+  -- column never existed. Require a known contract, including on partitions.
+  SELECT c.relname::text, c.oid, c.relname LIKE 'settings%' OR c.relname = 'api_route_packs' AS is_settings,
+    ARRAY(SELECT attname::text FROM pg_attribute WHERE attrelid = c.oid AND NOT attisdropped
+      AND attname IN ('organization_id', 'client_id', 'sender_id', 'provider_id', 'webhook_source_id',
+        'scope_type', 'scope_id', 'settings_scope_id', 'access_scope_type', 'access_scope_id',
+        'owner_scope_type', 'owner_scope_id', 'target_scope_type', 'target_scope_id') ORDER BY attname) AS keys
   FROM pg_class c
-  CROSS JOIN LATERAL (SELECT c.relname LIKE 'settings%' OR c.relname = 'api_route_packs' AS is_settings) category
   WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
-    AND (category.is_settings OR (SELECT count(*) FROM pg_attribute col WHERE col.attrelid = c.oid
-      AND NOT col.attisdropped AND col.attname IN ('organization_id', 'scope_type', 'scope_id')) = 3)
   LIMIT :scope_rows + 1
 ), scoped_tables AS MATERIALIZED (
   SELECT relname FROM scope_relations WHERE is_settings
+), contracts AS MATERIALIZED (
+  SELECT jsonb_object_agg(relname, keys) AS columns_by_table FROM scope_relations
 ), owners AS MATERIALIZED (
   -- Index the bounded candidates once. The settings ledger can be much larger and
   -- the planner deliberately disables joins that could spill its payloads.
   SELECT jsonb_object_agg(id, jsonb_build_object('kind', kind, 'org', org, 'parent', parent)) AS by_id
   FROM fixture_scopes WHERE id IS NOT NULL
 ), registered AS MATERIALIZED (
+  -- normalize_scope_type_v1 considers every enabled canonical name first.
+  -- Keep unsupported entries (including the root) so aliases cannot hide them.
   SELECT r.scope_type, r.entity_table, c.relname::text AS kind
-  FROM public.scope_type_registry r JOIN pg_class c ON c.oid = r.entity_table
-  WHERE r.is_enabled AND r.id_column = 'id' AND c.relnamespace = 'public'::regnamespace
+  FROM public.scope_type_registry r LEFT JOIN pg_class c ON c.oid = r.entity_table
+    AND r.id_column = 'id' AND c.relnamespace = 'public'::regnamespace
+  WHERE r.is_enabled
 ), scope_types AS MATERIALIZED (
-  SELECT jsonb_object_agg(scope_type, kind) AS by_type, count(*) = count(DISTINCT scope_type) AS unambiguous
+  SELECT jsonb_object_agg(name, kind) AS by_type,
+    count(*) = count(DISTINCT name) AND bool_and(name = lower(btrim(name)) AND name <> '') AS unambiguous
   FROM (
-    SELECT scope_type, kind FROM registered
+    SELECT scope_type AS name, kind FROM registered
     UNION ALL SELECT a.alias, r.kind FROM public.scope_type_aliases a JOIN registered r USING (scope_type)
   ) AS names
 ), registered_edges AS (
@@ -173,68 +180,100 @@ SELECT (SELECT count(*) FROM fixture_events) <= :scope_rows
       AND by_id ? (image ->> 'sender_id')
       AND (by_id -> (image ->> 'id') ->> 'kind') IS DISTINCT FROM 'webhook_sources'
   )
-  -- Secondary links in a tenant row or a settings image cannot override its primary
-  -- owner. Resolve each populated reference against the validated history.
+  -- Inspect every candidate event before the age test. Opposite images and
+  -- unowned ledger keys must not hide an incomplete or transferred subject.
   AND NOT EXISTS (
     SELECT 1 FROM public.audit_table_changes a
+    CROSS JOIN owners CROSS JOIN contracts CROSS JOIN scope_types
+    CROSS JOIN LATERAL (SELECT columns_by_table -> a.table_name AS declared,
+      a.table_name IN (SELECT relname FROM scoped_tables) AS setting,
+      a.table_name IN (SELECT kind FROM identity_kinds) AS identity_row) AS contract
     CROSS JOIN LATERAL (VALUES (a.row_old), (a.row_new)) AS images(image)
-    CROSS JOIN owners
     CROSS JOIN LATERAL (SELECT CASE
-      WHEN a.table_name IN (SELECT relname FROM scoped_tables)
-        THEN by_id -> coalesce(image ->> 'scope_id', image ->> 'settings_scope_id')
-      WHEN a.organization_id <> :'unowned'::uuid THEN by_id -> a.organization_id::text
+      WHEN setting THEN by_id -> coalesce(image ->> 'scope_id', image ->> 'settings_scope_id')
+      WHEN identity_row THEN by_id -> (image ->> 'id')
+      ELSE by_id -> a.organization_id::text
     END AS owner) AS subject
-    WHERE a.schema_name = 'public' AND owner IS NOT NULL
-      AND (image ?| ARRAY['client_id', 'sender_id', 'webhook_source_id', 'provider_id'])
-      AND EXISTS (
-        SELECT 1 FROM (VALUES ('client_id', 'clients'), ('sender_id', 'senders'),
-          ('webhook_source_id', 'webhook_sources'), ('provider_id', 'providers')) AS links(key, kind)
-        CROSS JOIN LATERAL (SELECT by_id -> (image ->> key) AS linked) AS target
-        WHERE image ->> key IS NOT NULL
-          AND ((linked ->> 'kind') IS DISTINCT FROM kind
-            OR (linked ->> 'org') IS DISTINCT FROM (owner ->> 'org')
-            OR (kind = 'senders' AND image ->> 'client_id' <> linked ->> 'parent'))
-      )
-  )
-  -- Tenant rows may also name a typed owner. Validate every image at every age,
-  -- including history of renamed or retired tables, without granting settings eligibility.
-  AND NOT EXISTS (
-    SELECT 1 FROM public.audit_table_changes a
-    CROSS JOIN LATERAL (VALUES (a.row_old), (a.row_new)) AS images(image)
-    CROSS JOIN owners CROSS JOIN scope_types
-    CROSS JOIN LATERAL (SELECT by_id -> (image ->> 'scope_id') AS linked) AS target
-    WHERE a.schema_name = 'public' AND a.organization_id IN (SELECT id FROM removed_orgs)
-      AND a.table_name NOT IN (SELECT relname FROM scoped_tables) AND image IS NOT NULL
-      AND (a.table_name IN (SELECT relname FROM scope_relations WHERE NOT is_settings)
-        OR a.row_old ?| ARRAY['scope_type', 'scope_id'] OR a.row_new ?| ARRAY['scope_type', 'scope_id'])
-      AND ((image ->> 'organization_id') IS DISTINCT FROM a.organization_id::text
-        OR (linked ->> 'org') IS DISTINCT FROM a.organization_id::text
-        OR (by_type ->> (image ->> 'scope_type')) IS DISTINCT FROM (linked ->> 'kind')
-        OR (a.row_old IS NOT NULL AND a.row_new IS NOT NULL AND
-          ROW(a.row_old ->> 'scope_type', a.row_old ->> 'scope_id')
-          IS DISTINCT FROM ROW(a.row_new ->> 'scope_type', a.row_new ->> 'scope_id'))
-        OR (linked ->> 'kind' = 'clients' AND image ->> 'client_id' <> image ->> 'scope_id')
-        OR (linked ->> 'kind' = 'senders' AND (image ->> 'sender_id' <> image ->> 'scope_id'
-          OR image ->> 'client_id' <> linked ->> 'parent')))
-  )
-  -- Check both images of settings, including the owner on the ledger itself. A scope
-  -- identifier alone cannot distinguish clients from other registered entity types.
-  AND NOT EXISTS (
-    SELECT 1 FROM public.audit_table_changes a
-    CROSS JOIN LATERAL (VALUES (a.row_old), (a.row_new)) AS images(image)
-    CROSS JOIN LATERAL (VALUES (image ->> 'scope_id'), (image ->> 'settings_scope_id')) AS keys(scope_id)
-    CROSS JOIN owners CROSS JOIN scope_types
-    CROSS JOIN LATERAL (SELECT by_id -> keys.scope_id AS owner) AS scope
-    WHERE a.schema_name = 'public' AND a.table_name IN (SELECT relname FROM scoped_tables)
-      AND owner IS NOT NULL
-      AND (a.organization_id NOT IN ((owner ->> 'org')::uuid, :'unowned'::uuid)
-        OR (image ->> 'organization_id') <> (owner ->> 'org')
-        OR (image ->> 'scope_id') <> (image ->> 'settings_scope_id')
-        OR (a.row_old IS NOT NULL AND a.row_new IS NOT NULL AND
-          ROW(a.row_old ->> 'scope_id', a.row_old ->> 'settings_scope_id', a.row_old ->> 'scope_type')
-          IS DISTINCT FROM ROW(a.row_new ->> 'scope_id', a.row_new ->> 'settings_scope_id', a.row_new ->> 'scope_type'))
-        OR (by_type ->> (image ->> 'scope_type')) IS DISTINCT FROM (owner ->> 'kind'))
+    WHERE a.schema_name = 'public'
+      AND (a.organization_id IN (SELECT id FROM removed_orgs)
+        OR (identity_row AND by_id ?| ARRAY[a.row_old ->> 'id', a.row_new ->> 'id', a.pk ->> 'id'])
+        OR (setting AND by_id ?| ARRAY[a.row_old ->> 'scope_id', a.row_new ->> 'scope_id',
+          a.row_old ->> 'settings_scope_id', a.row_new ->> 'settings_scope_id', a.pk ->> 'scope_id']))
+      AND (declared IS NULL OR NOT CASE a.op
+          WHEN 'INSERT' THEN a.row_old IS NULL AND a.row_new IS NOT NULL
+          WHEN 'DELETE' THEN a.row_old IS NOT NULL AND a.row_new IS NULL
+          WHEN 'UPDATE' THEN a.row_old IS NOT NULL AND a.row_new IS NOT NULL
+          ELSE false END
+        OR (image IS NOT NULL AND (
+          jsonb_typeof(image) <> 'object' OR owner IS NULL
+          OR a.organization_id NOT IN ((owner ->> 'org')::uuid, :'unowned'::uuid)
+          OR (image ->> 'organization_id') <> (owner ->> 'org')
+          OR (NOT setting AND NOT identity_row AND NOT (declared ? 'organization_id'))
+          OR (declared ? 'organization_id' AND (image ->> 'organization_id') IS DISTINCT FROM (owner ->> 'org'))
+          OR (identity_row AND ((owner ->> 'kind') IS DISTINCT FROM a.table_name
+            OR (a.pk ->> 'id') <> (image ->> 'id')))
+          OR (setting AND (
+            (declared ? 'scope_id' AND image ->> 'scope_id' IS NULL)
+            OR (declared ? 'settings_scope_id' AND image ->> 'settings_scope_id' IS NULL)
+            OR (a.pk ->> 'scope_id') <> (image ->> 'scope_id')
+            OR (image ->> 'scope_id') <> (image ->> 'settings_scope_id')
+            OR (by_type ->> lower(btrim(image ->> 'scope_type'))) IS DISTINCT FROM (owner ->> 'kind')
+            OR (a.row_old IS NOT NULL AND a.row_new IS NOT NULL AND
+              ROW(a.row_old ->> 'scope_id', a.row_old ->> 'settings_scope_id', a.row_old ->> 'scope_type')
+              IS DISTINCT FROM ROW(a.row_new ->> 'scope_id', a.row_new ->> 'settings_scope_id', a.row_new ->> 'scope_type'))))
+          OR EXISTS (
+            SELECT 1 FROM (VALUES ('client_id', 'clients'), ('sender_id', 'senders'),
+              ('webhook_source_id', 'webhook_sources'), ('provider_id', 'providers')) AS links(key, kind)
+            CROSS JOIN LATERAL (SELECT by_id -> (image ->> key) AS linked) AS target
+            WHERE (declared ? key AND NOT (image ? key))
+              OR (a.row_old IS NOT NULL AND a.row_new IS NOT NULL
+                AND a.row_old -> key IS DISTINCT FROM a.row_new -> key)
+              OR (image ->> key IS NOT NULL AND (
+                (linked ->> 'kind') IS DISTINCT FROM kind
+                OR (linked ->> 'org') IS DISTINCT FROM (owner ->> 'org')
+                OR (kind = 'senders' AND image ->> 'client_id' <> linked ->> 'parent')
+                OR (setting AND owner ->> 'kind' = kind AND image ->> key <>
+                  coalesce(image ->> 'scope_id', image ->> 'settings_scope_id'))))
+          )
+          -- Only ownership pairs participate. Policy and template provenance
+          -- describe how a value was chosen, not who owns the audited row.
+          OR EXISTS (
+            SELECT 1 FROM (VALUES ('scope_type', 'scope_id'), ('access_scope_type', 'access_scope_id'),
+              ('owner_scope_type', 'owner_scope_id'), ('target_scope_type', 'target_scope_id')) AS pairs(t, k)
+            CROSS JOIN LATERAL (SELECT by_type ->> lower(btrim(image ->> t)) AS kind,
+              by_id -> (image ->> k) AS linked) AS target
+            WHERE NOT (setting AND k = 'scope_id')
+              AND (declared ?| ARRAY[t,k] OR a.row_old ?| ARRAY[t,k] OR a.row_new ?| ARRAY[t,k])
+              AND (NOT (image ?& ARRAY[t,k])
+                OR (a.row_old IS NOT NULL AND a.row_new IS NOT NULL AND
+                  ROW(a.row_old -> t, a.row_old -> k) IS DISTINCT FROM ROW(a.row_new -> t, a.row_new -> k))
+                OR NOT CASE
+                  WHEN k = 'access_scope_id' AND a.table_name IN ('users', 'tenant_user_invite_requests')
+                    AND kind = 'organizations' THEN image -> k = 'null'::jsonb
+                  WHEN k = 'scope_id' AND a.table_name = 'capability_grant_requests'
+                    AND kind = 'organizations' AND image -> k = 'null'::jsonb THEN true
+                  WHEN k = 'scope_id' AND a.table_name = 'ui_event_log'
+                    AND image -> t = 'null'::jsonb AND image -> k = 'null'::jsonb THEN true
+                  ELSE kind IS NOT NULL AND kind IS NOT DISTINCT FROM (linked ->> 'kind')
+                    AND (linked ->> 'org') IS NOT DISTINCT FROM (owner ->> 'org')
+                    AND (k <> 'access_scope_id' OR kind IN ('clients', 'senders'))
+                  END
+                OR (kind = 'webhook_sources' AND image ->> 'webhook_source_id' <> image ->> k)
+                OR (kind = 'providers' AND image ->> 'provider_id' <> image ->> k)
+                OR (kind = 'clients' AND image ->> 'client_id' <> image ->> k)
+                OR (kind = 'senders' AND (image ->> 'sender_id' <> image ->> k
+                  OR image ->> 'client_id' <> linked ->> 'parent')))
+          )
+        )))
   ) AS ownership_clear,
+  -- Bind the preview to the full registry and physical contracts, even when
+  -- a configuration change would leave the same number of rows eligible.
+  encode(sha256(convert_to(ROW(
+    (SELECT jsonb_agg(r ORDER BY r.scope_type) FROM public.scope_type_registry r),
+    (SELECT jsonb_agg(a ORDER BY a.alias) FROM public.scope_type_aliases a),
+    (SELECT jsonb_agg(e ORDER BY e.child_scope_type, e.parent_scope_type) FROM public.scope_ladder_edges e),
+    (SELECT jsonb_agg(c ORDER BY c.oid) FROM scope_relations c)
+  )::text, 'UTF8')), 'hex') AS ownership_digest,
   (SELECT count(*) FROM removed_orgs) AS removed_fixture_tenants,
   format($predicate$
     a.created_at < to_timestamp(%1$L) AND (
