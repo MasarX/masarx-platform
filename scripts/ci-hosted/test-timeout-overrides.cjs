@@ -13,6 +13,7 @@ const sourceFile = file => /\.[cm]?[jt]sx?$/.test(file) && !/\.d\.[cm]?ts$/.test
 
 const vitestConfig = 'apps/console-v2/vitest.config.ts';
 const appRoot = paths.dirname(vitestConfig);
+const projectKind = project => ['vitest', 'jest-ui'].includes(project) ? 'component' : project;
 const setupKinds = new Map([
   ['config/tooling/jest.config.unit.js', 'unit'],
   ['config/tooling/jest.config.ui.js', 'component'],
@@ -141,12 +142,15 @@ function runnerGraph(files, read, reuse, changed) {
     }
   }
 
-  function target(file, specifier) {
+  // Jest UI and Console have the same cap but different module resolvers.
+  // Track the consuming project all the way through workspace packages.
+  const projects = new Map();
+  function target(file, specifier, project) {
     if (!specifier) return;
     let path;
     if (specifier.startsWith('<rootDir>/')) path = paths.normalize(specifier.slice(10));
     else if (specifier.startsWith('.')) path = paths.join(paths.dirname(file), specifier);
-    else if (file.startsWith(appRoot + '/')) {
+    else if (project === 'vitest' || (project === undefined && projects.get(file)?.has('vitest'))) {
       for (const { prefix, type, dest } of inputs.get(vitestConfig)?.aliases || []) {
         if (specifier === prefix && type !== 'subpath') path = paths.join(appRoot, dest);
         else if (specifier.startsWith(prefix + '/') && type !== 'exact') {
@@ -164,12 +168,23 @@ function runnerGraph(files, read, reuse, changed) {
       if (inputs.has(stem + '/index' + ext)) return stem + '/index' + ext;
     }
   }
+  function link(file, dependency) {
+    if (!consumers.has(dependency)) consumers.set(dependency, new Set());
+    consumers.get(dependency).add(file);
+  }
+  function projectFor(file, kind) {
+    if (kind === 'component') {
+      if (file.startsWith(appRoot + '/')) return 'vitest';
+      if (file.startsWith('tests/ui/') || setupKinds.has(file)) return 'jest-ui';
+    }
+    return detox(file) ? 'detox' : kind;
+  }
   const dependenciesByFile = new Map();
   for (const [file, { modules, setups, patterns, kind }] of inputs) {
     // Jest projects can overlap (for example FieldOps UI and unit tests).
     for (const pattern of patterns) {
       for (const candidate of inputs.keys()) {
-        if (paths.matchesGlob(candidate, pattern)) roots.push([candidate, setupKinds.get(file)]);
+        if (paths.matchesGlob(candidate, pattern)) roots.push([candidate, projectFor(file, setupKinds.get(file))]);
       }
     }
     if (inputs.get(file).exportsGlobal) runnerSources.add(file);
@@ -178,17 +193,19 @@ function runnerGraph(files, read, reuse, changed) {
     for (const name of modules) {
       if (playwrightModules.has(name)) browserSources.add(file);
       if (vitestModules.has(name) || name === '@jest/globals') runnerSources.add(file);
+      if (!name.startsWith('.') && !name.startsWith('<rootDir>/')) continue;
       const dependency = target(file, name);
       if (!dependency) continue;
       imports.add(dependency);
-      if (!consumers.has(dependency)) consumers.set(dependency, new Set());
-      consumers.get(dependency).add(file);
+      link(file, dependency);
     }
-    if (kind && /\.(?:test|spec|e2e|capture)\./.test(file)) roots.push([file, detox(file) ? 'detox' : kind]);
+    if (kind && /\.(?:test|spec|e2e|capture)\./.test(file)) {
+      roots.push([file, projectFor(file, kind)]);
+    }
     if (setups.size) {
-      const setupKind = setupKinds.get(file) || kind;
+      const setupKind = projectFor(file, setupKinds.get(file) || kind);
       for (const name of setups) {
-        const entry = target(file, name) || target(file, './' + name);
+        const entry = target(file, name, setupKind) || target(file, './' + name, setupKind);
         if (entry && setupKind) roots.push([entry, setupKind]);
       }
     }
@@ -199,14 +216,23 @@ function runnerGraph(files, read, reuse, changed) {
     for (const file of affected) for (const parent of consumers.get(file) || []) affected.add(parent);
     return affected;
   }
-  const runnerImports = callers(runnerSources), browserImports = callers(browserSources);
-  for (const [file, kind] of roots) {
+  for (const [file, project] of roots) {
+    if (!projects.has(file)) projects.set(file, new Set());
+    if (projects.get(file).has(project)) continue;
+    projects.get(file).add(project);
     if (!owners.has(file)) owners.set(file, new Set());
-    const kinds = owners.get(file);
-    if (kinds.has(kind)) continue;
-    kinds.add(kind);
-    for (const dependency of dependenciesByFile.get(file)) roots.push([dependency, kind]);
+    owners.get(file).add(projectKind(project));
+    for (const dependency of dependenciesByFile.get(file)) roots.push([dependency, project]);
+    if (project !== 'vitest') continue;
+    for (const name of inputs.get(file).modules) {
+      if (name.startsWith('.') || name.startsWith('<rootDir>/')) continue;
+      const dependency = target(file, name, project);
+      if (!dependency) continue;
+      link(file, dependency);
+      roots.push([dependency, project]);
+    }
   }
+  const runnerImports = callers(runnerSources), browserImports = callers(browserSources);
   function kinds(file) {
     if (owners.has(file)) return owners.get(file);
     const input = inputs.get(file);
@@ -215,10 +241,10 @@ function runnerGraph(files, read, reuse, changed) {
     // looser project limit. Its settings must be safe in every Jest project.
     return new Set(input?.jestGlobals ? setupKinds.values() : []);
   }
-  // Bindings are specific to a revision and runner. A suite callback also
-  // needs its defining lexical scope, even if it has no framework imports.
-  function local(file, name, factory, browser) {
-    const path = target(file, name);
+  // Callbacks need their defining lexical scope even in modules without
+  // framework imports. Cache the binding by project and parameter role.
+  function local(file, name, factory, browser, project) {
+    const path = target(file, name, project);
     if (factory || runnerImports.has(path) || (browser && browserImports.has(path))) return path;
   }
   function exported(file, name, context, factory) {
@@ -233,7 +259,7 @@ function runnerGraph(files, read, reuse, changed) {
     if (!prior || !inputs.has(file)) return false;
     return [...inputs.get(file).modules].some(name => target(file, name) !== prior.target(file, name));
   }
-  const graph = { inputs, owners, kinds, callers, local, exported, target, redirected };
+  const graph = { inputs, owners, projects, kinds, callers, local, exported, target, redirected };
   return graph;
 }
 
@@ -430,10 +456,14 @@ function readerPath(file, from) {
 
 function inventory(file, source, identify = row => row, read = path => readFileSync(path, 'utf8'),
     runnerKind = testKind(file, source), graph, exportName, factory) {
-  const kind = runnerKind === 'detox' ? 'browser' : runnerKind;
+  const kind = runnerKind === 'detox' ? 'browser' : projectKind(runnerKind);
   if (!kind) return [];
   const context = analysis(file, source);
   const { parsed, fail, declaration, resolve, bound, moduleName } = context;
+  const consoleProject = runnerKind === 'vitest' || (runnerKind === 'component' &&
+    (graph?.projects.get(file)?.has('vitest') || file.startsWith(appRoot + '/')));
+  const vitest = consoleProject || (runnerKind === 'component' &&
+    runtimeKind(file, source, graph?.inputs.get(file)) === 'component');
   const playwright = runnerKind === 'browser' && (!detox(file) || graph?.owners.get(file)?.has('browser'));
   // A mixed helper can contain both Jest hooks and Playwright registrations.
   // Only defer an explicit Playwright binding when its browser pass is certain.
@@ -504,15 +534,19 @@ function inventory(file, source, identify = row => row, read = path => readFileS
   }
 
   let resolvingFactory = factory;
+  function localPath(name) {
+    const project = consoleProject ? 'vitest' : runnerKind;
+    return name && graph?.local(file, name, resolvingFactory, playwright || otherBrowserPass, project);
+  }
   function namespace(name) {
     if (runnerModules.has(name)) return ['module', name];
-    const path = name && graph?.local(file, name, resolvingFactory, playwright || otherBrowserPass);
+    const path = localPath(name);
     if (path) return ['localModule', path];
   }
   function imported(name, key) {
     if (otherBrowserPass && playwrightModules.has(name)) return [];
     if (otherTestPass && (name === '@jest/globals' || vitestModules.has(name))) return [];
-    const path = name && graph?.local(file, name, resolvingFactory, playwright || otherBrowserPass);
+    const path = localPath(name);
     if (path) return graph.exported(path, key, runnerKind, resolvingFactory);
     if (playwrightModules.has(name) && key === 'default') return ['test'];
     if (name === '@vitest/runner' && key === 'getCurrentTest') return ['currentTask'];
@@ -695,8 +729,8 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     function binding(node) {
       const fn = factory && (ts.isFunctionDeclaration(node) ? node : callback(node));
       if (!fn) return runner(node);
-      // The suite's local test function exists only at the registration.
-      // Check the body in its own module with that binding in scope.
+      // Validate imports in their defining scope with the same parameter
+      // binding used for a local registration. The cache key includes it.
       resolvingFactory = undefined;
       function checkWrite(value) {
         if (ts.isIdentifier(value) && ts.isAssignmentTarget(value) && declaration(value) === fn) {
@@ -705,11 +739,11 @@ function inventory(file, source, identify = row => row, read = path => readFileS
         ts.forEachChild(value, checkWrite);
       }
       if (ts.isFunctionDeclaration(fn)) checkWrite(parsed);
-      if (factory === 'suite' && fn.parameters[0]) localTests.add(fn.parameters[0]);
+      bindParameters(fn, factory);
       index(fn);
       visitCallback(fn, fn);
-      if (entries.length) fail(fn, 'imported suite exceeds the component timeout');
-      return ['suiteFactory'];
+      if (entries.length) fail(fn, 'imported callback exceeds the component timeout');
+      return ['registeredCallback'];
     }
     function pattern(name) {
       if (ts.isIdentifier(name)) return name.text === exportName ? name : undefined;
@@ -860,44 +894,64 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     fixtures.set(node, items);
   }
 
-  // Index callback arguments before visiting any bodies. Named declarations
-  // can precede or follow their registrations and can be registered repeatedly.
-  const importedCallbacks = new Set();
+  // Vitest parseArguments consumes only the two slots after the title.
+  // A function-valued title is never the handler. Hooks have no title.
+  function absentOptions(arg) {
+    const value = resolve(arg);
+    return ts.isIdentifier(value) && value.text === 'undefined' && !declaration(value);
+  }
+  function handler(args, path) {
+    if (playwright) return args.at(-1);
+    if (hooks.has(path.at(-1))) return args[0];
+    if (!args[1]) return;
+    if (ts.isObjectLiteralExpression(resolve(args[1])) || callback(args[2]) || (vitest && absentOptions(args[1]))) return args[2];
+    return args[1];
+  }
+
+  function callbackRole(path) {
+    if (path.includes('each')) return 'row';
+    if (path.includes('describe') || path.includes('suite')) return path.includes('for') ? 'row' : 'suite';
+    if (['beforeAll', 'afterAll', 'aroundAll'].includes(path.at(-1))) return 'suiteFixtures';
+    return path.includes('for') || path.at(-1) === 'aroundEach' ? 'secondContext' : 'context';
+  }
+
+  function bindParameters(fn, role) {
+    if (role === 'row' || role === 'suiteFixtures') return;
+    const param = fn.parameters[role === 'secondContext' ? 1 : 0];
+    if (!param) return;
+    const bindings = role === 'suite' ? localTests : contexts;
+    if (bindings.has(param)) return;
+    bindings.add(param);
+    return true;
+  }
+
+  // Index the handler before visiting its body, including named
+  // functions declared before the call and repeated registrations.
+  const handlers = new Map();
   function index(node) {
     if (ts.isCallExpression(node)) {
       const path = callPath(node);
       if (playwright && ['extend', 'use'].includes(path.at(-1))) indexFixtures(node);
       if (!registration(node, path)) return ts.forEachChild(node, index);
+      const arg = handler(node.arguments, path);
+      const fn = callback(arg);
       if (playwright && ['test', 'describe', 'only', 'parallel', 'serial', 'beforeAll', 'beforeEach', 'afterAll', 'afterEach']
-        .includes(path.at(-1)) && !callback(node.arguments.at(-1))) fail(node, 'unproven runner callback');
-      if (kind === 'component' && (path.includes('suite') || path.includes('describe')) &&
-          node.arguments.length > 1 && !node.arguments.some(callback)) {
-        const arg = node.arguments.at(-1);
-        resolvingFactory = path.includes('each') || path.includes('for') ? 'row' : 'suite';
-        const binding = runner(arg);
-        resolvingFactory = undefined;
-        if (binding[0] !== 'suiteFactory') fail(arg, 'unproven suite factory');
-        importedCallbacks.add(arg);
-      }
-      for (const arg of node.arguments) {
-        const fn = callback(arg);
-        if (!fn) continue;
+        .includes(path.at(-1)) && !fn) fail(node, 'unproven runner callback');
+      if (fn) {
+        handlers.set(node, arg);
         callbacks.add(fn);
         callbackReads.add(ts.skipOuterExpressions(arg));
         if (playwright && fn.parameters[1]) info.add(fn.parameters[1]);
-        if (kind !== 'component' || path.includes('each')) continue;
-        if (path.includes('suite') || path.includes('describe')) {
-          // Vitest invokes a normal suite factory with its local test
-          // function. The each and for wrappers pass table data instead.
-          const param = fn.parameters[0];
-          if (param && !path.includes('for') && !localTests.has(param)) {
-            localTests.add(param);
-            index(fn); // Named factories can precede their registration.
-          }
-        } else {
-          const param = fn.parameters[path.includes('for') || path.at(-1) === 'aroundEach' ? 1 : 0];
-          if (param) contexts.add(param);
+        if (kind === 'component' && bindParameters(fn, callbackRole(path))) index(fn);
+      } else if (vitest && arg) {
+        const role = callbackRole(path);
+        resolvingFactory = role;
+        const binding = runner(arg);
+        resolvingFactory = undefined;
+        if (binding[0] !== 'registeredCallback') {
+          fail(arg, role === 'suite' ? 'unproven suite factory' : 'unproven Vitest handler');
         }
+        handlers.set(node, arg);
       }
     }
     ts.forEachChild(node, index);
@@ -1153,14 +1207,14 @@ function inventory(file, source, identify = row => row, read = path => readFileS
         }
       } else {
         for (const arg of args.slice(1)) {
-          if (callback(arg) || importedCallbacks.has(arg)) continue;
+          if (handlers.get(node) === arg || (vitest && arg === args[1] && absentOptions(arg))) continue;
           const value = resolve(arg);
-          if (ts.isObjectLiteralExpression(value) || (arg === args[1] && args.length === 3 && (callback(args[2]) || importedCallbacks.has(args[2])))) {
+          if (ts.isObjectLiteralExpression(value) || (arg === args[1] && args.length === 3 && handlers.get(node) === args[2])) {
             options(node, arg, root + ' timeout');
           } else if (arg !== args[1]) record(node, arg, root + ' timeout');
         }
       }
-      for (const arg of args) visitCallback(node, callback(arg));
+      visitCallback(node, callback(handlers.get(node)));
       ts.forEachChild(node, visit);
       scopes.pop();
       if (!id) dynamicScope--;

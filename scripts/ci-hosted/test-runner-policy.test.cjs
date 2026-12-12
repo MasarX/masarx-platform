@@ -426,11 +426,11 @@ function verifyChanges(files, changed, read, previous) {
       if (changed.has(file)) inventory(file, read(file));
       continue;
     }
-    for (const kind of current.kinds(file)) {
-      const added = current.owners.get(file)?.has(kind) && !prior.owners.get(file)?.has(kind);
+    for (const project of current.projects.get(file) || current.kinds(file)) {
+      const added = current.projects.get(file)?.has(project) && !prior.projects.get(file)?.has(project);
       if (!added && !affected.has(file)) continue;
-      const original = !added && prior.kinds(file).has(kind) ? before(file) : '';
-      verifyTimeoutOverrides(file, read(file), original, before, read, kind, current, prior);
+      const original = !added && (prior.projects.get(file) || prior.kinds(file)).has(project) ? before(file) : '';
+      verifyTimeoutOverrides(file, read(file), original, before, read, project, current, prior);
     }
   }
 }
@@ -1429,4 +1429,123 @@ test('redirecting a Console alias rechecks unchanged consumers even when both ta
   assert.doesNotThrow(() => verifyModuleChange(before, { [config]: redirect }));
   const exceeding = { ...before, [spec]: before[spec].replace('15000', '15001') };
   assert.throws(() => verifyModuleChange(exceeding, { [config]: redirect }), /component timeout/);
+});
+
+test('Vitest selects the suite handler independently of function titles, options and positional deadlines', () => {
+  const spec = 'apps/console-v2/scripts/fresh.test.mjs', helper = 'apps/console-v2/scripts/registration.mjs';
+  const load = 'import {describe as group} from "vitest";import {register as run} from "./registration.mjs";';
+  const factory = options => 'export function register(local){local("one",{' + options + '},()=>{});}';
+  const safe = factory('timeout:15000,retry:0,repeats:0');
+  for (const call of [
+    'function transform(){}group(transform,run);',
+    'const title=()=>{};group.only(title,{timeout:15000},run);',
+    'group(function name(){},run,15000);',
+    'group("group",run,15000);', 'group("group",undefined,run);',
+  ]) {
+    const caller = { [spec]: load + call };
+    assert.doesNotThrow(() => verifyModuleChange({}, { ...caller, [helper]: safe }));
+    for (const option of ['retry:1', 'repeats:1', 'timeout:15001', 'timeout:unknown']) {
+      const patch = { [helper]: factory(option) };
+      assert.throws(() => verifyModuleChange({}, { ...caller, ...patch }));
+      assert.throws(() => verifyModuleChange(patch, caller));
+      assert.throws(() => verifyModuleChange({ ...caller, [helper]: safe }, patch));
+    }
+  }
+  const check = args => verifyModuleChange({ [helper]: safe }, { [spec]: load + 'group(()=>{},' + args + ');' });
+  for (const args of ['run,15001', 'run,unknown', '{timeout:15001},run', '{retry:1},run', '{repeats:1},run']) {
+    assert.throws(() => check(args));
+  }
+  const dataTitle = 'function title(value){consume(value)}group(title,local=>local("one",()=>{}));';
+  assert.doesNotThrow(() => verifyModuleChange({ [helper]: safe }, { [spec]: load + dataTitle }));
+});
+
+test('imported cases and per-test hooks receive the correct Vitest completion context', () => {
+  const spec = 'apps/console-v2/src/callback.test.ts', handler = 'apps/console-v2/src/handler.ts';
+  const bridge = 'apps/console-v2/src/exports.ts';
+  const files = { [bridge]: 'export {default as invoke} from "./handler";' };
+  const load = 'import * as handlers from "./exports";const run=handlers.invoke;';
+  for (const [call, params] of [
+    ['it("one",run)', 'ctx'], ['it("one",undefined,run)', 'ctx'], ['test.only(()=>{},{timeout:15000},run)', 'ctx'],
+    ['it("one",run,15000)', 'ctx'], ['it.for([1])("one",run)', 'row,ctx'],
+    ['beforeEach(run,15000)', 'ctx'], ['afterEach(run)', 'ctx'], ['aroundEach(run)', 'go,ctx'],
+  ]) {
+    const caller = { [spec]: load + call + ';' };
+    for (const [name, receiver] of [['onTestFailed', 'ctx'], ['onTestFinished', 'ctx.task.context']]) {
+      const body = ms => 'export default function handler(' + params + '){const k="' + name + '";' +
+        receiver + '[k](()=>{},' + ms + ');}';
+      const safe = { [handler]: body(15000) };
+      assert.doesNotThrow(() => verifyModuleChange(files, { ...safe, ...caller }));
+      for (const value of [15001, 'unverified']) {
+        const change = { [handler]: body(value) };
+        assert.throws(() => verifyModuleChange({ ...files, ...caller, ...safe }, change), /timeout/);
+        assert.throws(() => verifyModuleChange({ ...files, ...change }, caller), /timeout/);
+      }
+      const unknown = body(15000).replace('[k]', '[unknown]');
+      assert.throws(() => verifyModuleChange({ ...files, ...caller, ...safe }, { [handler]: unknown }), /computed/);
+    }
+  }
+  const safe = { [handler]: 'export default function handle(ctx){}' };
+  for (const call of ['it("x",{timeout:15001},run)', 'test("x",run,15001)', 'beforeEach(run,15001)', 'it("x",{retry:1},run)']) {
+    assert.throws(() => verifyModuleChange({ ...files, ...safe }, { [spec]: load + call }));
+  }
+});
+
+test('table data and test contexts remain distinct when registrations share an imported function', () => {
+  const spec = 'apps/console-v2/scripts/table.test.mjs', helper = 'apps/console-v2/scripts/register.mjs';
+  const load = 'import {register} from "./register.mjs";';
+  const row = 'export function register(row){const key="onTestFinished";row[key](()=>{},15001);}';
+  const check = calls => verifyModuleChange({ [helper]: row }, { [spec]: load + calls });
+  const rows = 'describe.each([1])("a",register);describe.for([1])("b",register);it.each([1])("c",register);';
+  assert.doesNotThrow(() => check(rows));
+  assert.throws(() => check(rows + 'it("d",register);'), /timeout/);
+  assert.throws(() => check('beforeEach(register);' + rows), /timeout/);
+  assert.throws(() => verifyModuleChange({}, { [spec]: 'import {body} from "./missing";it("one",body);' }), /unproven/);
+});
+
+test('Console aliases resolve through the real UI package and back to changed config exports', () => {
+  const config = 'apps/console-v2/vitest.config.ts';
+  const spec = 'apps/console-v2/src/modules/platform/__tests__/labels-drafts-catalog.test.tsx';
+  const ui = 'packages/ui/src/label-designer/utils.ts', lib = 'packages/config/src/index.ts';
+  const base = Object.fromEntries([config, spec, ui, lib].map(file => [file, readFileSync(file, 'utf8')]));
+  const graph = runnerGraph(Object.keys(base), file => base[file]);
+  assert.equal(graph.target(spec, '@masarx/ui/label-designer/utils'), ui);
+  assert.equal(graph.target(ui, '@masarx/config'), lib);
+  assert.ok(graph.callers([lib]).has(ui));
+  assert.ok(graph.callers([lib]).has(spec));
+  const hook = base[lib] + '\nexport {beforeAll as prepare} from "vitest";';
+  const ordinary = base[lib] + '\nexport function prepare(fn,ms){fn()}';
+  for (const name of ['@masarx/config', '../../../config/src/index']) {
+    const use = ms => base[ui] + '\nimport {prepare} from "' + name + '";prepare(()=>{},' + ms + ');';
+    assert.doesNotThrow(() => verifyModuleChange({ ...base, [lib]: hook }, { [ui]: use(15000) }));
+    for (const ms of [15001, 'limit']) {
+      assert.throws(() => verifyModuleChange({ ...base, [lib]: hook }, { [ui]: use(ms) }), /component timeout/);
+      assert.throws(() => verifyModuleChange({ ...base, [ui]: use(ms), [lib]: ordinary }, { [lib]: hook }), /component timeout/);
+    }
+  }
+});
+
+test('workspace aliases propagate only in the Console project, even with a shared Jest UI consumer', () => {
+  const config = 'apps/console-v2/vitest.config.ts', spec = 'apps/console-v2/src/sample.test.ts';
+  const ui = 'packages/ui/src/probe.ts', bridge = 'packages/ui/src/bridge.ts', lib = 'packages/config/src/probe.ts';
+  const files = {
+    [config]: readFileSync(config, 'utf8'),
+    [ui]: 'import "./bridge";',
+    [bridge]: 'import {prepare} from "@masarx/config/probe";prepare(()=>{},15000);',
+    [lib]: 'export {beforeEach as prepare} from "vitest";',
+    'tests/ui/consumer.test.ts': 'import "../../packages/ui/src/probe";',
+    'tests/unit/consumer.test.ts': 'import "../../packages/ui/src/probe";',
+  };
+  const consoleRoot = { [spec]: 'import "@masarx/ui/probe";' };
+  const graph = inputs => runnerGraph(Object.keys(inputs), file => inputs[file]);
+  assert.equal(graph(files).target(bridge, '@masarx/config/probe'), undefined);
+  const mixed = graph({ ...files, ...consoleRoot });
+  assert.equal(mixed.target(bridge, '@masarx/config/probe'), lib);
+  assert.equal(mixed.target(bridge, '@masarx/config/probe', 'unit'), undefined);
+  assert.equal(mixed.target(bridge, '@masarx/config/probe', 'jest-ui'), undefined);
+  assert.deepEqual([...mixed.projects.get(lib)], ['vitest']);
+  assert.doesNotThrow(() => verifyModuleChange(files, consoleRoot));
+  const over = { [bridge]: files[bridge].replace('15000', '15001') };
+  assert.doesNotThrow(() => verifyModuleChange(files, over));
+  assert.throws(() => verifyModuleChange({ ...files, ...over }, consoleRoot), /component timeout/);
+  assert.throws(() => verifyModuleChange({ ...files, ...consoleRoot }, over), /component timeout/);
 });
