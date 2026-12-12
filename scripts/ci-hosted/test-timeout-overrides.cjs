@@ -461,13 +461,24 @@ function bindings(file, source) {
   }
   const nodeModule = name => name === 'node:module' || name === 'module';
   const ambient = (node, name) => ts.isIdentifier(node) && node.text === name && !declaration(node);
+  const namedRequire = node => ts.isIdentifier(node) && node.text === 'require';
+  function builtinRequire(node) {
+    if (!namedRequire(node)) return false;
+    const def = declaration(node);
+    if (!def) return true;
+    // Declare-only bindings disappear before Jest supplies CommonJS require.
+    // A runtime parameter or shim does not prove a built-in module binding.
+    const stmt = ts.isVariableDeclaration(def) ? def.parent.parent : def;
+    return (ts.isVariableStatement(stmt) || ts.isFunctionDeclaration(stmt)) &&
+      stmt.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.DeclareKeyword);
+  }
   function moduleNamespace(input, depth = 0) {
     if (depth > 16) return false;
     const node = resolve(input);
     if (!node) return false;
     if (ts.isAwaitExpression(node)) return moduleNamespace(node.expression, depth + 1);
     if (ts.isCallExpression(node)) {
-      return (node.expression.kind === ts.SyntaxKind.ImportKeyword || ambient(resolve(node.expression), 'require')) &&
+      return (node.expression.kind === ts.SyntaxKind.ImportKeyword || builtinRequire(resolve(node.expression))) &&
         nodeModule(moduleName(node.arguments[0]));
     }
     if (!ts.isIdentifier(node)) return false;
@@ -503,7 +514,7 @@ function bindings(file, source) {
     // Retain coverage for named CommonJS loaders, including parameters,
     // erased TS declarations and mutable bindings. Resolved const aliases
     // still need to name require or be a proven same-file createRequire.
-    if (ts.isIdentifier(callee) && callee.text === 'require') return 'require';
+    if (namedRequire(callee)) return 'require';
     if (!ts.isCallExpression(callee) || callee.arguments.length !== 1) return;
     const base = resolve(callee.arguments[0]);
     const ownUrl = ts.isPropertyAccessExpression(base) && base.name.text === 'url' &&

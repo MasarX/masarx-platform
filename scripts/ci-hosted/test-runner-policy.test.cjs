@@ -2015,3 +2015,45 @@ test('named require declarations preserve Jest deadlines without obscuring prove
     }));
   }
 });
+
+test('erased require declarations still prove a same-file createRequire loader', () => {
+  const manifest = 'packages/probe/package.json', hook = 'packages/probe/hook.cjs';
+  const actual = 'exports.prepare=require("@jest/globals").beforeAll;';
+  const ordinary = 'exports.prepare=(fn,ms)=>fn();';
+  const next = { [manifest]: '{"name":"@probe/load","exports":{"import":"./plain.mjs","require":"./hook.cjs"}}' };
+  const previous = { [manifest]: '{"name":"@probe/load","exports":"./ordinary.cjs"}' };
+  const base = {
+    'package.json': '{"workspaces":["packages/*"]}',
+    ...next,
+    [hook]: actual,
+    'packages/probe/ordinary.cjs': ordinary,
+    'packages/probe/plain.mjs': 'export function prepare(fn,ms){fn()}',
+  };
+  const prefix = 'const {createRequire}=require("node:module");const load=createRequire(__filename);';
+  for (const [root, cap] of [['tests/unit/', 10000], ['tests/integration/', 60000]]) {
+    const file = root + 'created.test.ts';
+    const source = (ms, preamble) => ({
+      [file]: preamble + 'const {prepare}=load("@probe/load");prepare(()=>{},' + ms + ');',
+    });
+    for (const declaration of ['', 'declare const require:any;', 'declare var require:any;',
+      'declare function require(id:string):any;', 'declare const require:NodeRequire;']) {
+      const caller = ms => source(ms, declaration + prefix);
+      assert.doesNotThrow(() => verifyModuleChange(base, caller(cap)));
+      assert.doesNotThrow(() => verifyModuleChange({ ...base, ...caller(cap), [hook]: ordinary }, { [hook]: actual }));
+      assert.doesNotThrow(() => verifyModuleChange({ ...base, ...caller(cap), ...previous }, next));
+      for (const ms of [cap + 1, 'unknown']) {
+        assert.throws(() => verifyModuleChange(base, caller(ms)), /timeout/);
+        assert.throws(() => verifyModuleChange({ ...base, ...caller(ms), [hook]: ordinary }, { [hook]: actual }), /timeout/);
+        assert.throws(() => verifyModuleChange({ ...base, ...caller(ms), ...previous }, next), /timeout/);
+      }
+    }
+    const alias = 'declare const require:any;const builtin=require;' + prefix.replace('require("node:module")', 'builtin("node:module")');
+    assert.throws(() => verifyModuleChange(base, source(cap + 1, alias)), /timeout/);
+    for (const shadow of [
+      'const require=()=>({createRequire:()=>()=>({prepare(fn){fn()}})});',
+      'function require(){return {createRequire:()=>()=>({prepare(fn){fn()}})}}',
+    ]) {
+      assert.doesNotThrow(() => verifyModuleChange(base, source(cap + 1, shadow + prefix)));
+    }
+  }
+});

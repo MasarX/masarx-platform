@@ -228,6 +228,10 @@ Hosted CI replays migrations from zero and checks `PUBLIC EXECUTE` in the Data A
 
 The [runner timing configuration](../../config/ci/test-runner-timeouts.json) supplies Jest's integration timeout and hosted pgTAP's statement and per-file process deadlines. The integration bootstrap loads its environment and pool guard. Deprecated `JEST_TIMEOUT` and `JEST_RETRY_TIMES` overrides have no effect. Hosted integration summaries include per-case durations when Jest reports them.
 
+The [static runner check](../../scripts/ci-hosted/test-timeout-overrides.cjs) follows direct imports, named `require` calls and resolvable immutable aliases. For Jest, load `createRequire` from `node:module` or `module` and use `import.meta.url` or the unshadowed `__filename` as the anchor. An ambient TypeScript declaration of `require` disappears at runtime, so it can still load the Node module.
+
+Named `require` parameters and mutable bindings are conservatively treated as CommonJS calls from the current file. A local shim with that name can therefore be flagged. The check cannot prove arbitrary loader factories, nonlocal or computed anchors, or anchors wrapped in URL conversion. It also rejects selected workspace export fallback arrays, ambiguous TypeScript import targets and runner references that escape a direct call or immutable alias. For mutable Vitest fixture arrays, keep forwarding modules limited to static forwarding. The check can also flag a forwarder that contains type-only declarations.
+
 Integration tests exercise workflow orchestration, settings/policies, webhook intake behavior,
 and worker flows against the cloud database.
 
