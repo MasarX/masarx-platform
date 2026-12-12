@@ -2052,6 +2052,9 @@ test('erased require declarations still prove a same-file createRequire loader',
     }
     const alias = 'declare const require:any;const builtin=require;' + prefix.replace('require("node:module")', 'builtin("node:module")');
     assert.throws(() => verifyModuleChange(base, source(cap + 1, alias)), /timeout/);
+    const plainBlock = ms => ({ [file]: '{' + source(ms, prefix)[file] + '}' });
+    assert.doesNotThrow(() => verifyModuleChange(base, plainBlock(cap)));
+    assert.throws(() => verifyModuleChange(base, plainBlock(cap + 1)), /timeout/);
     for (const shadow of [
       'const require=()=>({createRequire:()=>()=>({prepare(fn){fn()}})});',
       'function require(){return {createRequire:()=>()=>({prepare(fn){fn()}})}}',
