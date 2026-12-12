@@ -30,6 +30,7 @@ ACTIONS_READER = "HOSTED_RUNNER_ACTIONS_READ_COMMAND"
 VARIABLE_READER = "HOSTED_RUNNER_VARIABLE_READ_COMMAND"
 CAP_VARIABLE = "HOSTED_RUNNER_JOB_CAP"
 PLANNER = Path(__file__).resolve().parents[2] / "ci-hosted" / "hosted-workflow-budget.cjs"
+ADMISSION_CONFIG = Path(__file__).resolve().parents[3] / "config" / "ci" / "hosted-runner-admission.json"
 
 
 def cap_value(value):
@@ -48,6 +49,11 @@ def run_key(run):
 
 
 def active_runs(api, repository):
+    config = json.loads(ADMISSION_CONFIG.read_text(encoding="utf-8"))
+    max_jobless_age = config["max_jobless_age_seconds"]
+    if type(max_jobless_age) is not int or max_jobless_age <= 0:
+        raise ReadUnavailable("max_jobless_age_seconds must be a positive integer")
+    cutoff = time.time() - max_jobless_age
     path = f"/repos/{repository}/actions/runs"
     unique = {}
     for status in ACTIVE_STATUSES:
@@ -61,6 +67,12 @@ def active_runs(api, repository):
     for run in unique.values():
         attempt = run["run_attempt"]
         jobs = rows(api, f"{path}/{run['id']}/attempts/{attempt}/jobs", "jobs")
+        created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")).timestamp()
+        if not jobs and created < cutoff:
+            # A fresh rerun can have an old creation time and no jobs for its new attempt yet.
+            updated = datetime.fromisoformat(run["updated_at"].replace("Z", "+00:00")).timestamp()
+            if updated < cutoff:
+                continue
         # GitHub-hosted jobs report runner group 0; jobs in any other group use another pool.
         running = sum(job["status"] == "in_progress" and (job.get("runner_group_id") or 0) == 0
                       for job in jobs)
@@ -68,7 +80,7 @@ def active_runs(api, repository):
             "repository": repository, "id": run["id"], "attempt": attempt,
             "event": run["event"], "branch": run["head_branch"], "sha": run["head_sha"],
             "workflow": "./" + run["path"].split("@", 1)[0].removeprefix("./"),
-            "created": datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")).timestamp(),
+            "created": created,
             "running": running,
         })
     return result
@@ -401,7 +413,7 @@ def app_read(argv):
         else:
             result = active_runs(api, repository)
         print(json.dumps(result))
-    except (KeyError, TypeError, ValueError, ReadUnavailable) as error:
+    except (KeyError, OSError, TypeError, ValueError, ReadUnavailable) as error:
         print(f"REST snapshot unavailable: {type(error).__name__}", file=sys.stderr)
         return 1
     return 0
