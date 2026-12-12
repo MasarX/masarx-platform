@@ -6,6 +6,8 @@ import securityHeaders from "./apps/shared/security-headers.js";
 // The one list of specs that only the hosted signed-in jobs can run.
 const { defaultConfigIgnore } = require("./scripts/ci-hosted/signed-in-journeys.cjs") as { defaultConfigIgnore: string[] };
 
+const testTimeouts = require("./config/ci/test-runner-timeouts.json") as typeof import("./config/ci/test-runner-timeouts.json");
+
 const { isLoopbackHostname } = securityHeaders;
 
 loadE2EEnv();
@@ -31,7 +33,7 @@ const webServerTimeoutMs =
 const testTimeoutRaw = Number.parseInt(process.env.E2E_TEST_TIMEOUT_MS ?? "", 10);
 const testTimeoutMs =
   Number.isFinite(testTimeoutRaw) && testTimeoutRaw > 0
-    ? testTimeoutRaw
+    ? Math.min(testTimeoutRaw, testTimeouts.browserMs)
     : 60_000;
 const expectTimeoutRaw = Number.parseInt(process.env.E2E_EXPECT_TIMEOUT_MS ?? "", 10);
 const expectTimeoutMs =

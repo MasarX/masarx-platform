@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { loadEnv } from "./scripts/utils/load-env.js";
 
+const testTimeouts = require("./config/ci/test-runner-timeouts.json") as typeof import("./config/ci/test-runner-timeouts.json");
 const { hostedSpecs, specGlobs } = require("./scripts/ci-hosted/signed-in-journeys.cjs") as {
   hostedSpecs: { SHIPMENT_HOSTED_JOURNEY: string[] };
   specGlobs: (names: string[]) => string[];
@@ -199,7 +200,7 @@ export default hostedShipmentJourney ? hostedShipmentJourneyConfig() : hostedJou
     grepInvert: /@disposable-backend/,
     use: { browserName: "chromium" },
   }],
-  timeout: positiveTimeout(process.env.FIELDOPS_E2E_TEST_TIMEOUT_MS, 90_000),
+  timeout: Math.min(positiveTimeout(process.env.FIELDOPS_E2E_TEST_TIMEOUT_MS, 90_000), testTimeouts.browserMs),
   ...(globalTimeout ? { globalTimeout } : {}),
   // Same-renderer visual baselines (mobile-v2-visual-baseline.spec.ts) live
   // under __screenshots__/ with a flat, platform-agnostic name so each is a

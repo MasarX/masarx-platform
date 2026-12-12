@@ -15,6 +15,7 @@ name: Console V2 Auth stack proof
       - 'config/ci/hosted-database-command-limits.json'
       - 'config/ci/hosted-integration-images.json'
       - 'config/ci/nightly-target.json'
+      - 'config/ci/test-runner-timeouts.json'
       - 'config/edge/functions.json'
       - 'scripts/ci-hosted/backend.cjs'
       - 'scripts/ci-hosted/console-v2-auth-qa-browser.cjs'

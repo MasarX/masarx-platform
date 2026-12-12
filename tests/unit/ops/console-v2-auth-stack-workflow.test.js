@@ -130,6 +130,7 @@ test.each([
   'scripts/ci-hosted/diagnostics.cjs',
   'scripts/ci-hosted/console-v2-auth-qa-browser.cjs',
   'config/ci/hosted-database-command-limits.json',
+  'config/ci/test-runner-timeouts.json',
 ])('the path filter check rejects omission of %s', dependency => {
   expect(required).toContain(dependency);
   expect(() => expectPathFilter(required.filter(file => file !== dependency), required)).toThrow(dependency);

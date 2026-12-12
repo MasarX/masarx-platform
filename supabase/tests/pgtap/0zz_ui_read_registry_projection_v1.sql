@@ -281,6 +281,16 @@ BEGIN
     0,
     'executor RLS hides foreign provider list rows');
 
+  -- The full catalog checks above are complete. Each remaining RPC joins every
+  -- scoped resource to its global definition in ui_rpc_registry_v1. Keep both
+  -- layers for the projection fixture, without rejoining unrelated resources
+  -- for every filter case. Only the global definition varies below.
+  SET LOCAL ROLE postgres;
+  v_registry := jsonb_set(v_registry,'{resources}',jsonb_build_array(v_resource));
+  PERFORM public.upsert_settings_value_v1('ui_read_registry','global',NULL,v_registry,v_schema,'Rollback-only projection matrix');
+  PERFORM public.upsert_settings_value_v1('ui_read_registry','tenant',v_org,v_registry,v_schema,'Rollback-only projection matrix presentation');
+  SET LOCAL ROLE authenticated;
+
   v_detail := api.ui_get_resource_v1('qa_ui_projection',v_foreign);
   v_list := api.ui_list_resource_v1('qa_ui_projection','{}',1,0,'{"key":"internal_sort","direction":"desc"}');
   RETURN NEXT ok(v_detail IS NULL,
@@ -392,8 +402,7 @@ BEGIN
   LOOP
     SET LOCAL ROLE postgres;
     v_bad := jsonb_set(jsonb_set(v_resource,'{filters}',v_bad_defs),'{base_filter}',v_case.filters);
-    v_registry := jsonb_set(v_registry,'{resources}',(SELECT jsonb_agg(CASE WHEN value->>'key'='qa_ui_projection'
-      THEN v_bad ELSE value END) FROM jsonb_array_elements(v_registry->'resources')));
+    v_registry := jsonb_set(v_registry,'{resources}',jsonb_build_array(v_bad));
     PERFORM public.upsert_settings_value_v1('ui_read_registry','global',NULL,v_registry,v_schema,'Rollback-only invalid base filter');
     SET LOCAL ROLE authenticated;
     FOREACH v_api_schema IN ARRAY ARRAY['public','api'] LOOP
@@ -414,8 +423,7 @@ BEGIN
   SET LOCAL ROLE postgres;
   v_bad := jsonb_set(v_resource,'{base_filter}',jsonb_build_object('rules',jsonb_build_array(
     jsonb_build_object('key','hidden_secret','op','ne','value',v_marker))));
-  v_registry := jsonb_set(v_registry,'{resources}',(SELECT jsonb_agg(CASE WHEN value->>'key'='qa_ui_projection'
-    THEN v_bad ELSE value END) FROM jsonb_array_elements(v_registry->'resources')));
+  v_registry := jsonb_set(v_registry,'{resources}',jsonb_build_array(v_bad));
   PERFORM public.upsert_settings_value_v1('ui_read_registry','global',NULL,v_registry,v_schema,'Rollback-only trusted hidden base filter');
   SET LOCAL ROLE authenticated;
   RETURN NEXT is((api.ui_list_resource_v1('qa_ui_projection','{}',10,0,NULL)->>'total')::INTEGER,0,
@@ -449,16 +457,14 @@ BEGIN
   v_bad := jsonb_set(v_resource,'{filters}',v_resource->'filters'||
     '[{"key":"detail_name","column":"detail_name","op":"eq"}]'::JSONB);
   v_bad := jsonb_set(v_bad,'{base_filter}','{"key":"detail_name","value":"Own detail"}');
-  v_registry := jsonb_set(v_registry,'{resources}',(SELECT jsonb_agg(CASE WHEN value->>'key'='qa_ui_projection'
-    THEN v_bad ELSE value END) FROM jsonb_array_elements(v_registry->'resources')));
+  v_registry := jsonb_set(v_registry,'{resources}',jsonb_build_array(v_bad));
   PERFORM public.upsert_settings_value_v1('ui_read_registry','global',NULL,v_registry,v_schema,'Rollback-only patch-column predicate');
   SET LOCAL ROLE authenticated;
   v_detail := api.ui_update_resource_v1('qa_ui_projection',v_own::TEXT,'{"detail_name":"Allowed update"}');
   RETURN NEXT is(v_detail->>'detail_name','Allowed update','update base_filter uses original target even when the patch key overlaps');
   SET LOCAL ROLE postgres;
   UPDATE pg_temp.ui_projection_scope_fixture SET detail_name='Own detail' WHERE id=v_own;
-  v_registry := jsonb_set(v_registry,'{resources}',(SELECT jsonb_agg(CASE WHEN value->>'key'='qa_ui_projection'
-    THEN v_resource ELSE value END) FROM jsonb_array_elements(v_registry->'resources')));
+  v_registry := jsonb_set(v_registry,'{resources}',jsonb_build_array(v_resource));
   PERFORM public.upsert_settings_value_v1('ui_read_registry','global',NULL,v_registry,v_schema,'Rollback-only restore after mutation predicate');
 
   SET LOCAL ROLE postgres;
@@ -467,8 +473,7 @@ BEGIN
     (gen_random_uuid(),v_org,'Base-filter hidden','Hidden detail',0,v_marker||'-hidden','Hidden quoted'),
     (gen_random_uuid(),v_org,'Visible choice','Visible detail',3,v_marker,'Visible quoted');
   v_bad := jsonb_set(v_resource,'{scope_columns}','{"tenant":"organization_id"}');
-  v_registry := jsonb_set(v_registry,'{resources}',(SELECT jsonb_agg(CASE WHEN value->>'key'='qa_ui_projection'
-    THEN v_bad ELSE value END) FROM jsonb_array_elements(v_registry->'resources')));
+  v_registry := jsonb_set(v_registry,'{resources}',jsonb_build_array(v_bad));
   PERFORM public.upsert_settings_value_v1('ui_read_registry','global',NULL,v_registry,v_schema,'Rollback-only base-filter control');
   SET LOCAL ROLE authenticated;
   RETURN NEXT is(api.ui_filter_distinct_values_v1('qa_ui_projection','safe_name',NULL,25),
@@ -478,8 +483,7 @@ BEGIN
   SET LOCAL ROLE postgres;
   v_bad := jsonb_set(v_bad,'{base_filter}',jsonb_build_object('rules',jsonb_build_array(
     jsonb_build_object('key','hidden_secret','op','eq','value',v_marker))));
-  v_registry := jsonb_set(v_registry,'{resources}',(SELECT jsonb_agg(CASE WHEN value->>'key'='qa_ui_projection'
-    THEN v_bad ELSE value END) FROM jsonb_array_elements(v_registry->'resources')));
+  v_registry := jsonb_set(v_registry,'{resources}',jsonb_build_array(v_bad));
   PERFORM public.upsert_settings_value_v1('ui_read_registry','global',NULL,v_registry,v_schema,'Rollback-only distinct base filter');
   SET LOCAL ROLE authenticated;
   RETURN NEXT is(public.ui_filter_distinct_values_v1('qa_ui_projection','safe_name',NULL,25),
@@ -502,8 +506,7 @@ BEGIN
 
   SET LOCAL ROLE postgres;
   v_bad := jsonb_set(v_resource,'{total_strategy}','"estimate"'::JSONB);
-  v_registry := jsonb_set(v_registry,'{resources}',(SELECT jsonb_agg(CASE WHEN value->>'key'='qa_ui_projection'
-    THEN v_bad ELSE value END) FROM jsonb_array_elements(v_registry->'resources')));
+  v_registry := jsonb_set(v_registry,'{resources}',jsonb_build_array(v_bad));
   PERFORM public.upsert_settings_value_v1('ui_read_registry','global',NULL,v_registry,v_schema,'Rollback-only estimate inference guard');
   SET LOCAL ROLE authenticated;
   FOR v_bad IN SELECT jsonb_build_object('rules',jsonb_build_array(
@@ -515,15 +518,13 @@ BEGIN
       'estimated totals reject hidden prefix probes before EXPLAIN');
   END LOOP;
   SET LOCAL ROLE postgres;
-  v_registry := jsonb_set(v_registry,'{resources}',(SELECT jsonb_agg(CASE WHEN value->>'key'='qa_ui_projection'
-    THEN v_resource ELSE value END) FROM jsonb_array_elements(v_registry->'resources')));
+  v_registry := jsonb_set(v_registry,'{resources}',jsonb_build_array(v_resource));
   PERFORM public.upsert_settings_value_v1('ui_read_registry','global',NULL,v_registry,v_schema,'Rollback-only restore projection fixture');
   SET LOCAL ROLE authenticated;
 
   SET LOCAL ROLE postgres;
   v_resource := jsonb_set(v_resource,'{base_filter}',jsonb_build_object('key','hidden_secret','op','eq','value',v_marker));
-  v_registry := jsonb_set(v_registry,'{resources}',(SELECT jsonb_agg(CASE WHEN value->>'key'='qa_ui_projection'
-    THEN v_resource ELSE value END) FROM jsonb_array_elements(v_registry->'resources')));
+  v_registry := jsonb_set(v_registry,'{resources}',jsonb_build_array(v_resource));
   PERFORM public.upsert_settings_value_v1('ui_read_registry','global',NULL,v_registry,v_schema,'Rollback-only matching mutation predicate');
   SET LOCAL ROLE authenticated;
   v_detail := api.ui_update_resource_v1('qa_ui_projection',v_own::TEXT,'{"detail_name":"Updated detail"}');
@@ -537,8 +538,7 @@ BEGIN
 
   SET LOCAL ROLE postgres;
   v_resource := jsonb_set(v_resource,'{scope_columns}','{"tenant":"organization_id"}');
-  v_registry := jsonb_set(v_registry,'{resources}',(SELECT jsonb_agg(CASE WHEN value->>'key'='qa_ui_projection'
-    THEN v_resource ELSE value END) FROM jsonb_array_elements(v_registry->'resources')));
+  v_registry := jsonb_set(v_registry,'{resources}',jsonb_build_array(v_resource));
   PERFORM public.upsert_settings_value_v1('ui_read_registry','global',NULL,v_registry,v_schema,'Rollback-only scoped projection');
   SET LOCAL ROLE authenticated;
   RETURN NEXT ok(api.ui_get_resource_v1('qa_ui_projection',v_foreign) IS NULL,'configured scope_columns still hide foreign detail');
@@ -558,8 +558,7 @@ BEGIN
   FOR v_bad IN SELECT value FROM (VALUES (v_resource-'select'),(jsonb_set(v_resource,'{select}','[]'))) bad(value)
   LOOP
     SET LOCAL ROLE postgres;
-    v_registry := jsonb_set(v_registry,'{resources}',(SELECT jsonb_agg(CASE WHEN value->>'key'='qa_ui_projection'
-      THEN v_bad ELSE value END) FROM jsonb_array_elements(v_registry->'resources')));
+    v_registry := jsonb_set(v_registry,'{resources}',jsonb_build_array(v_bad));
     PERFORM public.upsert_settings_value_v1('ui_read_registry','global',NULL,v_registry,v_schema,'Rollback-only missing select');
     SET LOCAL ROLE authenticated;
     RETURN NEXT throws_ok(format('SELECT api.ui_get_resource_v1(%L,%L::UUID)','qa_ui_projection',v_own),

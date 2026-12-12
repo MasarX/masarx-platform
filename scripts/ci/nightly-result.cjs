@@ -51,9 +51,24 @@ function validResult(result) {
 function browserTests(suites) {
   return suites.flatMap(suite => [
     ...(suite.specs || []).flatMap(spec => (spec.tests || []).map(test =>
-      ({ file: spec.file || suite.file, name: spec.title, status: test.status }))),
+      ({ file: spec.file || suite.file, name: spec.title, status: test.status,
+        id: spec.id, line: spec.line, project: test.projectId || test.projectName || 'default',
+        durationMs: test.results?.[0]?.duration }))),
     ...browserTests(suite.suites || []),
   ]);
+}
+
+function browserTimings(report) {
+  if (typeof report.config?.rootDir !== 'string' || !Array.isArray(report.suites)) return [];
+  return browserTests(report.suites).flatMap(({ file, id, line, project, durationMs }) => {
+    if (typeof file !== 'string' || typeof id !== 'string' || !/^[a-f0-9]+(?:-[a-f0-9]+)*$/i.test(id) ||
+        typeof project !== 'string' || !/^[\w .-]{1,100}$/.test(project) || project !== sanitize(project) ||
+        !Number.isSafeInteger(line) || line < 1 || !Number.isSafeInteger(durationMs) || durationMs < 0) return [];
+    const relative = path.relative(process.cwd(), path.resolve(report.config.rootDir, file));
+    if (!/^[\w./-]+$/.test(relative) || relative.split('/').includes('..')) return [];
+    // Export timing and source coordinates only. Raw reports can contain attachments and errors.
+    return [{ file: relative, line, id, project, durationMs }];
+  });
 }
 
 function readSuiteReport(file, excluded = configuredExclusions()) {
@@ -158,6 +173,10 @@ if (require.main === module) {
     }
     fs.appendFileSync(journal, JSON.stringify({ name, status, failed_tests, skipped }) + '\n');
     console.log(status);
+  } else if (command === 'browser-timings') {
+    const [output] = args;
+    const timings = browserTimings(JSON.parse(fs.readFileSync(journal, 'utf8')));
+    fs.writeFileSync(output, JSON.stringify(timings) + '\n', { mode: 0o600 });
   } else if (command === 'failure-output') {
     const [name, code, failureLog, report] = args;
     const output = fs.readFileSync(journal, 'utf8').replace(/\r\n?/g, '\n');
@@ -179,4 +198,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { configuredExclusions, failedTests, failureReasons, isDay, readSuiteReport, validResult, writeResult };
+module.exports = { browserTimings, configuredExclusions, failedTests, failureReasons, isDay, readSuiteReport, validResult, writeResult };

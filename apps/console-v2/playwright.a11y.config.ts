@@ -10,11 +10,12 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
   testDir: './tests/a11y',
   timeout: 60_000,
+  retries: 0,
   expect: { timeout: 15_000 },
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report-a11y' }]],
   use: {
     baseURL: process.env.VERIFY_BASE || 'http://localhost:5175',
-    trace: 'on-first-retry',
+    trace: 'retain-on-failure',
     viewport: { width: 1440, height: 900 },
     navigationTimeout: 45_000,
     actionTimeout: 15_000,

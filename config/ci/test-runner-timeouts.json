@@ -1,0 +1,6 @@
+{
+  "unitMs": 10000,
+  "componentMs": 15000,
+  "integrationMs": 60000,
+  "browserMs": 120000
+}

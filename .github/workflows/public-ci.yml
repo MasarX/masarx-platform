@@ -526,6 +526,9 @@ jobs:
         if: ${{ !cancelled() && steps.deno.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}
         run: bash scripts/edge/prepare-frozen-lock-fixture.sh
       - *timing_work
+      - name: Check runner retry and replica policy
+        if: matrix.shard == 1 && steps.install.outcome == 'success'
+        run: node --test scripts/ci-hosted/test-runner-policy.test.cjs
       - name: Run subject
         id: jest_gate
         timeout-minutes: ${{ github.event_name == 'merge_group' && 7 || 5 }}
@@ -1324,6 +1327,7 @@ jobs:
             .github/actions/ci-timing
             config/ci/pgtap-accepted-failures.json
             config/ci/hosted-integration-exceptions.json
+            config/ci/test-runner-timeouts.json
             supabase/tests/pgtap
             tests/integration
           sparse-checkout-cone-mode: false

@@ -24,8 +24,13 @@ function run(command, args) {
 }
 function listPlaywrightReport(config, { filters = [], cwd = root, env } = {}) {
   const cli = require.resolve('@playwright/test/cli');
+  const listingEnv = { ...(env ?? process.env) };
+  // The inventory reads JSON from stdout even when the real job saves a report file.
+  delete listingEnv.PLAYWRIGHT_JSON_OUTPUT_FILE;
+  delete listingEnv.PLAYWRIGHT_JSON_OUTPUT_DIR;
+  delete listingEnv.PLAYWRIGHT_JSON_OUTPUT_NAME;
   return JSON.parse(execFileSync(process.execPath, [cli, 'test', '-c', config, '--list', '--reporter=json', ...filters], {
-    cwd, env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd, env: listingEnv, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
   }));
 }
 async function runLandingE2e() {

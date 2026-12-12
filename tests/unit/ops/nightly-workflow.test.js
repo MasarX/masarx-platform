@@ -183,7 +183,12 @@ test('always uploads only redacted extended suite diagnostics with policy retent
     'continue-on-error': true,
     with: {
       name: 'nightly-extended-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}',
-      path: 'ci-reports/nightly-extended/summary.txt\nci-reports/nightly-extended/failure-tails.log\n',
+      path: [
+        'ci-reports/nightly-extended/summary.txt',
+        'ci-reports/nightly-extended/failure-tails.log',
+        'ci-reports/nightly-extended/playwright-timings-*.json',
+        '',
+      ].join('\n'),
       'if-no-files-found': 'warn',
       'include-hidden-files': false,
     },

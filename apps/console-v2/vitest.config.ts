@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import testTimeouts from '../../config/ci/test-runner-timeouts.json';
 import react from '@vitejs/plugin-react';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -63,6 +64,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    retry: 0,
+    testTimeout: testTimeouts.componentMs,
     globalSetup: [catalogSetup],
     setupFiles: [appTestSetup],
     include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs'],

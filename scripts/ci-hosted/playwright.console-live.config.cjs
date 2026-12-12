@@ -33,6 +33,6 @@ module.exports = defineConfig({
     rejectSkipped: true,
     casePrefix: 'CONSOLE_V2_CASE',
     describeCase,
-  }]],
+  }], ...(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ? [['json']] : [])],
   outputDir: path.join(process.env.RUNNER_TEMP, 'console-v2-readiness-results'),
 });

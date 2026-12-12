@@ -226,6 +226,8 @@ Hosted CI replays migrations from zero and checks `PUBLIC EXECUTE` in the Data A
 
 ### 3) Integration Tests (Jest, cloud DB)
 
+The [runner timing configuration](../../config/ci/test-runner-timeouts.json) supplies Jest's integration timeout and hosted pgTAP's statement and per-file process deadlines. The integration bootstrap loads its environment and pool guard. Deprecated `JEST_TIMEOUT` and `JEST_RETRY_TIMES` overrides have no effect. Hosted integration summaries include per-case durations when Jest reports them.
+
 Integration tests exercise workflow orchestration, settings/policies, webhook intake behavior,
 and worker flows against the cloud database.
 
@@ -370,7 +372,7 @@ The suite uses zero retries and retains traces, screenshots, and video on failur
 - For local runs, the root config starts `dev:console:legacy` and `dev:portal` for selected apps at their default local origins. To start the Next.js console manually, run `npm run dev:console`. Match the configured origin to the host and port where the app is serving.
 - To test a built Next.js app locally, use its `build` and `start` scripts and point Playwright at that server's origin.
 - For a manually started Next.js dev server, add the browser hostname to `NEXT_ALLOWED_DEV_ORIGINS` in the selected environment. Playwright supplies it automatically to the dev servers it starts. [Origin resolution](../../apps/shared/next-dev-origins.js)
-- `E2E_WORKERS` sets the worker count. `E2E_WEB_SERVER_TIMEOUT_MS`, `E2E_TEST_TIMEOUT_MS`, and `E2E_EXPECT_TIMEOUT_MS` configure the startup, test, and assertion timeouts. `E2E_FORCE_CLEAN` replaces existing local app listeners and clears their Next.js caches before startup.
+- `E2E_WORKERS` sets the worker count. `E2E_WEB_SERVER_TIMEOUT_MS`, `E2E_TEST_TIMEOUT_MS`, and `E2E_EXPECT_TIMEOUT_MS` configure the startup, test, and assertion timeouts. The browser runner clamps the test timeout override to the [browser cap](../../config/ci/test-runner-timeouts.json). `E2E_FORCE_CLEAN` replaces existing local app listeners and clears their Next.js caches before startup.
 - The root config leaves out the specs that only a hosted signed-in job can run, because they need its served build SHA and generated credentials. `hostedSpecs` in [signed-in-journeys.cjs](../../scripts/ci-hosted/signed-in-journeys.cjs) lists them by preview-sweep mode, and that hosted job runs them. [Ownership test](../../tests/unit/ops/hosted-signed-in-ownership.test.js)
 - A spec that needs a signed-in user calls `provisionGeneratedIdentity` with a role. It creates one confirmed user with a runtime-generated password in its own organization, client and sender. It writes only to a loopback database and Auth service, with `E2E_ALLOW_MUTATIONS=1` and `SUPABASE_SERVICE_ROLE_KEY` set, as in the nightly extended job. [Generated identity helper](../../tests/e2e/utils/generated-identity.ts)
 

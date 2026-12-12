@@ -105,16 +105,18 @@ jobs:
         id: journey
         if: matrix.shard.name == 'fieldops' && steps.chromium.outcome == 'success'
         env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/signed-in-fieldops-driver-playwright.json
           FIELDOPS_HOSTED_JOURNEY: '1'
           FIELDOPS_PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          node node_modules/@playwright/test/cli.js test -c playwright.fieldops.config.ts 2>&1 |
+          node node_modules/@playwright/test/cli.js test -c playwright.fieldops.config.ts --reporter=dot,json 2>&1 |
             sed -u -nE 's/^.*(FIELDOPS_CASE (auth|(desktop|phone)-(light|dark)) [a-z-]+ (PASS|FAIL|BLOCKED))$/\1/p'
       - name: Run the Portal sender journeys
         id: portal-journeys
         timeout-minutes: 4
         if: ${{ matrix.shard.name == 'portal' && !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
         env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/signed-in-portal-journeys-playwright.json
           SWEEP_LOCALE: ar
           SWEEP_PORTAL_JOURNEYS: '1'
           FORCE_COLOR: '0'
@@ -126,7 +128,7 @@ jobs:
           export E2E_SWEEP_CREDENTIALS_FILE="$RUNNER_TEMP/disposable-backend/portal-sender.json"
           node scripts/ci-hosted/portal-sender-fixture.cjs
           unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY
-          node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |
+          node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs --reporter=dot,json 2>&1 |
             sed -u -nE \
               -e '/^Running [0-9]+ tests? using [0-9]+ worker/p' \
               -e '/^  [0-9]+ (passed|failed)( \([0-9.ms]+\))?$/p' \
@@ -148,6 +150,7 @@ jobs:
         id: portal-shipment-detail
         if: ${{ matrix.shard.name == 'portal' && !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
         env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/signed-in-portal-shipment-detail-playwright.json
           SWEEP_LOCALE: ar
           SWEEP_PORTAL_DETAIL: '1'
           FORCE_COLOR: '0'
@@ -157,7 +160,7 @@ jobs:
           printf '::add-mask::%s\n' "$SUPABASE_ANON_KEY"
           export SUPABASE_URL SUPABASE_ANON_KEY
           unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY
-          node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs --output="$RUNNER_TEMP/portal-shipment-detail-results" 2>&1 |
+          node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs --reporter=dot,json --output="$RUNNER_TEMP/portal-shipment-detail-results" 2>&1 |
             sed -u -nE \
               -e '/^Running [0-9]+ tests? using [0-9]+ worker/p' \
               -e '/^  [0-9]+ (passed|failed)( \([0-9.ms]+\))?$/p' \
@@ -203,6 +206,7 @@ jobs:
         id: console-label-print
         if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.backend.outcome == 'success' && steps.shipment_build.outcome == 'success' }}
         env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/signed-in-console-label-print-playwright.json
           SWEEP_CONSOLE_LABEL_PRINT: '1'
           SWEEP_LOCALE: en
           FORCE_COLOR: '0'
@@ -214,7 +218,7 @@ jobs:
           node scripts/ci-hosted/console-label-print-fixture.cjs
           export SUPABASE_URL SUPABASE_ANON_KEY E2E_CONSOLE_SERVED_SHA="$GITHUB_SHA"
           unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_SERVICE_ROLE_KEY
-          node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs --output="$RUNNER_TEMP/console-label-print-results" 2>&1 |
+          node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs --reporter=dot,json --output="$RUNNER_TEMP/console-label-print-results" 2>&1 |
             sed -u -nE \
               -e '/^Running [0-9]+ tests? using [0-9]+ worker/p' \
               -e '/^  [0-9]+ (passed|failed)( \([0-9.ms]+\))?$/p' \
@@ -234,6 +238,7 @@ jobs:
         id: shipments
         if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.shipment_build.outcome == 'success' }}
         env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/signed-in-shipment-changes-playwright.json
           SHIPMENT_HOSTED_JOURNEY: '1'
           E2E_ALLOW_MUTATIONS: '1'
           E2E_MUTATION_ENV: dedicated
@@ -248,11 +253,12 @@ jobs:
           printf '::add-mask::%s\n' "$SUPABASE_ANON_KEY" "$SUPABASE_SERVICE_ROLE_KEY" "$DATABASE_URL"
           export NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_URL"
           export NEXT_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
-          node node_modules/@playwright/test/cli.js test -c playwright.fieldops.config.ts
+          node node_modules/@playwright/test/cli.js test -c playwright.fieldops.config.ts --reporter=list,json
       - name: Run the Console tenant invite journeys
         id: tenant_invite
         if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' && steps.shipment_build.outcome == 'success' }}
         env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/signed-in-tenant-invite-playwright.json
           DEPLOY_ENV: ci
           E2E_SUPABASE_SIGNIN_ATTEMPTS: '1'
           NEXT_PUBLIC_AUTH_METHODS: password
@@ -266,7 +272,7 @@ jobs:
           printf '::add-mask::%s\n' "$SUPABASE_ANON_KEY" "$SUPABASE_SERVICE_ROLE_KEY" "$DATABASE_URL" "$DATABASE_URL_DIRECT"
           export NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_URL"
           export NEXT_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
-          npm run test:e2e:tenant-invite 2>&1 |
+          npm run test:e2e:tenant-invite -- --reporter=list,json 2>&1 |
             sed -u -nE \
               -e '/^Running [0-9]+ tests? using [0-9]+ workers?$/p' \
               -e '/^  [0-9]+ (passed|failed)( \([0-9.ms]+\))?$/p' \
@@ -275,6 +281,7 @@ jobs:
         id: console_readiness
         if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
         env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/signed-in-console-v2-readiness-playwright.json
           E2E_CONSOLE_LIVE: '1'
           VITE_USE_SEED: 'false'
           VITE_SENTRY_DSN: ''
@@ -290,6 +297,29 @@ jobs:
       - name: Dispose of the backend and generated data
         if: ${{ always() && steps.backend.outcome != 'skipped' }}
         run: node scripts/ci-hosted/disposable-backend.cjs stop
+      - name: Record signed-in browser timings
+        id: browser_timings
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        run: |
+          shopt -s nullglob
+          reports=("$RUNNER_TEMP"/signed-in-*-playwright.json)
+          if (( ${#reports[@]} == 0 )); then exit 0; fi
+          destination="$RUNNER_TEMP/signed-in-browser-timings"
+          mkdir -p "$destination"
+          for report in "${reports[@]}"; do
+            name="${report##*/}"
+            node scripts/ci/nightly-result.cjs browser-timings "$report" "$destination/${name%-playwright.json}.json"
+          done
+          printf 'present=true\n' >> "$GITHUB_OUTPUT"
+      - name: Upload signed-in browser timings
+        if: ${{ !cancelled() && steps.browser_timings.outputs.present == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: signed-in-browser-timings-${{ matrix.shard.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed-in-browser-timings/*.json
+          if-no-files-found: error
+          retention-days: 3
+          include-hidden-files: false
       - name: Upload FieldOps driver evidence
         if: ${{ matrix.shard.name == 'fieldops' && !cancelled() && steps.journey.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)

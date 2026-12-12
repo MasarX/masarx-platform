@@ -42,6 +42,17 @@ export default [{
     'no-restricted-syntax': [
       'error',
       {
+        selector: 'CallExpression[callee.object.name="jest"]:matches([callee.property.name="retryTimes"], [callee.property.value="retryTimes"])',
+        message: 'Jest tests run once. Remove the retry override.',
+      },
+      {
+        selector: [
+          'CallExpression[callee.object.property.name="describe"][callee.property.name="configure"]',
+          '> ObjectExpression.arguments > Property:matches([key.name="retries"], [key.value="retries"]):not([value.raw="0"])',
+        ].join(' '),
+        message: 'Playwright tests run once. Remove the retry override.',
+      },
+      {
         selector: 'CallExpression:matches([callee.name="waitForTimeout"], [callee.property.name="waitForTimeout"], [callee.property.value="waitForTimeout"])',
         message: 'Wait for observable state with a retrying locator assertion, expect.poll, or an awaited event.',
       },

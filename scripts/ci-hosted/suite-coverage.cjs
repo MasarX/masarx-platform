@@ -170,6 +170,10 @@ function ciCoverage(files, quarantine) {
     addScripts('package.json', ['test:' + kind]);
   }
 
+  const runnerPolicy = 'scripts/ci-hosted/test-runner-policy.test.cjs';
+  step('unit', `node --test ${runnerPolicy}`);
+  addFiles(covered, [runnerPolicy]);
+
   ciStep(workflow('load-performance'), 'load-performance', 'node scripts/ci-hosted/backend.cjs performance');
   step('database-build', 'node scripts/ci-hosted/backend.cjs');
   const { scenarios } = readJson('config/ci/load-performance.json');
@@ -207,7 +211,7 @@ function ciCoverage(files, quarantine) {
   const signedInBrowser = workflow('signed-in-browser');
   const inviteConfig = 'playwright.tenant-invite.config.ts';
   const inviteScript = 'test:e2e:tenant-invite';
-  const invite = ciStep(signedInBrowser, 'fieldops', `npm run ${inviteScript} 2>&1 |`);
+  const invite = ciStep(signedInBrowser, 'fieldops', `npm run ${inviteScript} -- --reporter=list,json 2>&1 |`);
   assert.equal(readJson('package.json').scripts[inviteScript], `playwright test -c ${inviteConfig} --project console`);
   addFiles(covered, playwrightFiles(inviteConfig, {
     ...sweepEnv, ...signedInBrowser.env, ...signedInBrowser.jobs.fieldops.env, ...invite.env,
@@ -217,7 +221,7 @@ function ciCoverage(files, quarantine) {
 
   const portalConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
   const portalJourney = ciStep(signedInBrowser, 'fieldops',
-    'node node_modules/@playwright/test/cli.js test -c ' + portalConfig + ' 2>&1 |');
+    `node node_modules/@playwright/test/cli.js test -c ${portalConfig} --reporter=dot,json 2>&1 |`);
   addFiles(covered, playwrightFiles(portalConfig, {
     ...sweepEnv, ...portalJourney.env, GITHUB_EVENT_NAME: 'merge_group',
     SUPABASE_URL: 'http://' + [127, 0, 0, 1].join('.') + ':54321',
@@ -227,8 +231,8 @@ function ciCoverage(files, quarantine) {
   const journeyCommand = `node node_modules/@playwright/test/cli.js test -c ${journeyConfig}`;
   // The hosted mode covers these specs. The default mode still has its own inventory.
   for (const [command, mode] of [
-    [`${journeyCommand} 2>&1 |`, 'FIELDOPS_HOSTED_JOURNEY'],
-    [journeyCommand, 'SHIPMENT_HOSTED_JOURNEY'],
+    [`${journeyCommand} --reporter=dot,json 2>&1 |`, 'FIELDOPS_HOSTED_JOURNEY'],
+    [`${journeyCommand} --reporter=list,json`, 'SHIPMENT_HOSTED_JOURNEY'],
   ]) {
     const journey = ciStep(signedInBrowser, 'fieldops', command);
     if (journey.env?.[mode] !== '1') throw new Error('Signed-in browser step must select ' + mode);
@@ -242,7 +246,7 @@ function ciCoverage(files, quarantine) {
     ['console-label-print-results', 'SWEEP_CONSOLE_LABEL_PRINT'],
   ]) {
     const journey = ciStep(signedInBrowser, 'fieldops',
-      `node node_modules/@playwright/test/cli.js test -c ${portalConfig} --output="$RUNNER_TEMP/${output}" 2>&1 |`);
+      `node node_modules/@playwright/test/cli.js test -c ${portalConfig} --reporter=dot,json --output="$RUNNER_TEMP/${output}" 2>&1 |`);
     if (journey.env?.[mode] !== '1') throw new Error('Signed-in browser step must select ' + mode);
     addFiles(covered, playwrightFiles(portalConfig, {
       ...sweepEnv, ...journey.env, SUPABASE_URL: origin(ports.fixture), SUPABASE_ANON_KEY: 'fixture',

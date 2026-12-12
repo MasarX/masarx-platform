@@ -3,6 +3,8 @@ import path from "node:path";
 import { readDisposableInviteCallback } from "./apps/shared/tenant-user-invite-origin";
 import { requireLoopbackTestUrl } from "./tests/e2e/utils/tenant-user-invite-mail";
 
+const testTimeouts = require("./config/ci/test-runner-timeouts.json") as typeof import("./config/ci/test-runner-timeouts.json");
+
 const callback = readDisposableInviteCallback();
 const temp = process.env.RUNNER_TEMP;
 if (!callback || !temp) throw new Error("Tenant invite tests require the disposable hosted CI job");
@@ -18,7 +20,7 @@ export default defineConfig({
   forbidOnly: true,
   retries: 0,
   workers: 1,
-  timeout: 120_000,
+  timeout: testTimeouts.browserMs,
   reporter: "list",
   use: {
     baseURL: consoleOrigin.origin,

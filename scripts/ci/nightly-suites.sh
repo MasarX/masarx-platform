@@ -135,10 +135,18 @@ start_local_stack() {
 }
 
 run_browser() {
-  local name=$1 report="ci-reports/$2.json"
+  local name=$1 key=$2 report="ci-reports/$2.json" code=0
   shift 2
   PLAYWRIGHT_JSON_OUTPUT_NAME="$PWD/$report" run_suite "$name" red "$report" "$@" \
-    --forbid-only --retries=0 --reporter=list,json
+    --forbid-only --retries=0 --reporter=list,json || code=$?
+  if [[ -n $diagnostics_dir && -s $report ]]; then
+    if ! node scripts/ci/nightly-result.cjs browser-timings "$report" "$diagnostics_dir/playwright-timings-$key.json"; then
+      printf '[nightly] could not record browser timings for %s\n' "$name" >&2
+      result=1
+      return 1
+    fi
+  fi
+  return "$code"
 }
 
 console_v2() (

@@ -731,9 +731,10 @@ function parseBatchOutputSegments(output) {
   return segments;
 }
 
-function runPsqlCapture(libpqDatabaseUrl, args, description) {
+function runPsqlCapture(libpqDatabaseUrl, args, description, timeoutMs) {
   const result = spawnSync('psql', args, {
     env: { ...process.env, DATABASE_URL: libpqDatabaseUrl },
+    timeout: timeoutMs,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
@@ -751,7 +752,7 @@ function runPsqlCapture(libpqDatabaseUrl, args, description) {
 
 function runPsqlForCandidate(candidate, args, description, options = {}) {
   const runPsqlCaptureFn = options.runPsqlCaptureFn || runPsqlCapture;
-  const result = runPsqlCaptureFn(candidate.dsn, args, description);
+  const result = runPsqlCaptureFn(candidate.dsn, args, description, options.timeoutMs);
   const outputLines = String(result.combined || '').split(/\r?\n/);
   const firstError = outputLines.find(line => /ERROR:|FATAL:/i.test(line))
     || outputLines.find(line => /\bnot ok\b|looks like you (failed|planned)/i.test(line));
@@ -1120,7 +1121,11 @@ async function runSuite(dbCandidates, fullLocal = false, env = process.env, repo
             filePath,
           ],
           file,
-          { assessResult: reporter?.assessResult ? result => reporter.assessResult(file, result) : undefined },
+          {
+            assessResult: reporter?.assessResult ? result => reporter.assessResult(file, result) : undefined,
+            // The hosted lane uses one process per file, so this also bounds multi-statement files.
+            timeoutMs: env.PGTAP_SHARD && env.GITHUB_ACTIONS === 'true' ? statementTimeoutMs : undefined,
+          },
         );
       } catch (err) {
         assessment = err.assessment;

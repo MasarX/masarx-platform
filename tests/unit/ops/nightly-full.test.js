@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { cli, issueForDay, publish, safeLabel, screenIssue } = require('../../../scripts/ci/nightly-report.cjs');
-const { configuredExclusions, failedTests, failureReasons, readSuiteReport, validResult, writeResult } = require('../../../scripts/ci/nightly-result.cjs');
+const { browserTimings, configuredExclusions, failedTests, failureReasons, readSuiteReport, validResult, writeResult } = require('../../../scripts/ci/nightly-result.cjs');
 const { checkInventory, coverageGaps } = require('../../../scripts/ci/nightly-coverage.cjs');
 const { assertPublishedPorts, assertFreshMain, stackEnvironment } = require('../../../scripts/ci/nightly-local.cjs');
 
@@ -215,6 +215,23 @@ test('nightly browser skips are counted from the Playwright report and fail clos
     { file: 'one.spec.ts', specs: [{ title: 'one', tests: [{ status: 'skipped' }] }] },
   ] }));
   expect(readSuiteReport(file, [{ files: ['one.spec.ts'] }])).toMatchObject({ skipped: 2, unexplained: 1 });
+});
+
+test('nightly browser timing evidence only keeps repo-relative source coordinates and first attempt durations', () => {
+  const spec = {
+    id: 'abcd-ab12', title: 'example', line: 3,
+    tests: [
+      { projectId: 'desktop-light', results: [{ duration: 65000, attachments: [{ path: '/private/file' }] }, { duration: 10 }] },
+      { projectId: 'phone-dark', results: [{ duration: 39000 }] },
+    ],
+  };
+  expect(browserTimings({
+    config: { rootDir: path.resolve('tests/e2e') },
+    suites: [{ file: 'one.spec.ts', specs: [spec, { ...spec, file: '../../../outside.spec.ts' }] }],
+  })).toEqual([
+    { file: 'tests/e2e/one.spec.ts', line: 3, id: 'abcd-ab12', project: 'desktop-light', durationMs: 65000 },
+    { file: 'tests/e2e/one.spec.ts', line: 3, id: 'abcd-ab12', project: 'phone-dark', durationMs: 39000 },
+  ]);
 });
 
 test('nightly accepts only explicit IPv4 loopback bindings and the fresh public main checkout', () => {
@@ -464,7 +481,14 @@ test('hosted nightly installs WebKit before PWA, reuses FieldOps export, and ski
   expect(fs.readFileSync(path.join(root, 'console-manifest-used'), 'utf8')).toBe('readiness fixture\n');
   expect(run.stdout).toContain('[nightly] skip Console V2 visual (no visual spec files under apps/console-v2/tests/visual; #683)\n');
   const artifact = path.join(root, 'ci-reports', 'nightly-extended');
-  expect(fs.readdirSync(artifact)).toEqual(['summary.txt']);
+  expect(fs.readdirSync(artifact).sort()).toEqual([
+    'playwright-timings-console-portal.json',
+    'playwright-timings-console-v2-backend.json',
+    'playwright-timings-fieldops-mobile.json',
+    'playwright-timings-fieldops-pwa.json',
+    'playwright-timings-fieldops.json',
+    'summary.txt',
+  ]);
   const summary = fs.readFileSync(path.join(artifact, 'summary.txt'), 'utf8');
   expect(summary).toContain('green FieldOps E2E (exit code 0)\n');
   expect(summary).toContain('green FieldOps PWA (exit code 0)\n');
@@ -583,7 +607,15 @@ test('hosted nightly reports bounded, redacted output for every failed extended 
   expect(run.error).toBeUndefined();
   expect(run.status).toBe(1);
   const artifact = path.join(root, 'ci-reports', 'nightly-extended');
-  expect(fs.readdirSync(artifact).sort()).toEqual(['failure-tails.log', 'summary.txt']);
+  expect(fs.readdirSync(artifact).sort()).toEqual([
+    'failure-tails.log',
+    'playwright-timings-console-v2-backend.json',
+    'playwright-timings-console-v2-visual.json',
+    'playwright-timings-fieldops-mobile.json',
+    'playwright-timings-fieldops-pwa.json',
+    'playwright-timings-fieldops.json',
+    'summary.txt',
+  ]);
   const summary = fs.readFileSync(path.join(artifact, 'summary.txt'), 'utf8');
   const failureTails = fs.readFileSync(path.join(artifact, 'failure-tails.log'), 'utf8');
   expect(failureTails).toBe(run.stderr);

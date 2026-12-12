@@ -6,7 +6,7 @@ const { randomBytes, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { shardOption, suiteRuntimeMs } = require('./jest.cjs');
 const { pgtapDeadline } = require('./pgtap.cjs');
-const { environmentSecrets } = require('./diagnostics.cjs');
+const { environmentSecrets, sanitize } = require('./diagnostics.cjs');
 const { RESET_CRON_LAUNCHES } = require('./cron-pause.cjs');
 const timing = require('./integration-timings.json');
 const inventoryRoot = 'tests/integration';
@@ -293,6 +293,7 @@ async function runIntegration(selected, env, checked, remaining, raw) {
     if (report.wasInterrupted !== false || !Array.isArray(report.testResults) || !report.testResults.length) {
       throw new Error('Integration Jest reported no complete results');
     }
+    const secrets = environmentSecrets(testEnv);
     const files = report.testResults.map(suite => ({
       file: path.relative(process.cwd(), suite.name).split(path.sep).join('/'),
       passed: suite.assertionResults.filter(test => test.status === 'passed').length,
@@ -300,6 +301,10 @@ async function runIntegration(selected, env, checked, remaining, raw) {
         Number(suite.status === 'failed' || Boolean(suite.failureMessage || suite.testExecError || suite.message))),
       skipped: suite.assertionResults.filter(test => ['pending', 'todo', 'skipped', 'disabled'].includes(test.status)).length,
       durationMs: suiteRuntimeMs(suite),
+      cases: suite.assertionResults
+        .filter(test => ['passed', 'failed'].includes(test.status) && typeof test.fullName === 'string'
+          && Number.isFinite(test.duration) && test.duration >= 0)
+        .map(test => ({ name: sanitize(test.fullName, secrets), status: test.status, durationMs: test.duration })),
     }));
     const failed = files.filter(file => file.failed > 0).length;
     // Only a completed Jest report can explain exit 1. Startup and timeout errors still fail the shard.

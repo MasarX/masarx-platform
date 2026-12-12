@@ -2272,6 +2272,7 @@ unzip() { printf 'unpacked\n'; }
     expect(checkout.if).toBe(databaseCheckoutCondition);
     expect(checkout.with).toMatchObject({ ref: '${{ github.sha }}', 'persist-credentials': false });
     expect(checkout.with['sparse-checkout'].split('\n')).toEqual(expect.arrayContaining([
+      'config/ci/test-runner-timeouts.json',
       'supabase/tests/pgtap',
       'tests/integration',
     ]));
