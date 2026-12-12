@@ -6,7 +6,7 @@ Where this file and the code or configuration disagree, the code wins; fix this 
 
 - Repo: https://github.com/MasarX/masarx-platform (`main`) · Other repos: none · UI project: yes
 - Board (private): https://github.com/orgs/MasarX/projects/9 · Brief: board README · [Milestones](https://github.com/MasarX/masarx-platform/milestones)
-- Environments: `ci`, `dev` active ([environments](DELIVERY.md#environments), [staging deploys](DELIVERY.md#staging-deploys))
+- Environments: `ci`, `dev` active. Staging (`stg`) and production (`prod`) are configured and paused. ([environments](DELIVERY.md#environments), [staging deploys](DELIVERY.md#staging-deploys))
 - Leads: "MasarX Master", "MasarX Delivery", "MasarX QA", "MasarX Design"
 - Links: [DELIVERY.md](DELIVERY.md), [DESIGN.md](DESIGN.md), portfolio engineering standard, orchestration skill
 
