@@ -596,10 +596,12 @@ describe('public CI workflow contract', () => {
     const action = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', use, 'action.yml'), 'utf8'));
     const [pin, verified] = action.runs.steps;
     expect(pin.run).toContain('bash scripts/edge/install-pinned-deno.sh --print-sha256');
+    expect(pin.run).toContain("printf 'key=deno-%s-%s-%s\\n' \"$RUNNER_OS\" \"$RUNNER_ARCH\" \"$sha256\"");
+    expect(action.outputs['cache-key'].value).toBe('${{ steps.pin.outputs.key }}');
     expect(verified.uses).toBe('./.github/actions/ci-verified-cache');
     expect(verified.with).toEqual({
       path: '${{ runner.temp }}/deno.zip',
-      key: 'deno-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.sha256 }}',
+      key: action.outputs['cache-key'].value,
       run: 'bash scripts/edge/install-pinned-deno.sh',
       warm: '${{ inputs.save }}',
     });
@@ -1352,7 +1354,7 @@ unzip() { printf 'unpacked\n'; }
     const save = action.runs.steps.find(step => step.uses?.startsWith('actions/cache/save@'));
     expect(action.inputs['restore-only'].default).toBe('false');
     expect(action.outputs['workspace-cache-hit'].value).toContain('steps.workspace.outputs.cache-hit');
-    expect(install.if).toBe("inputs.restore-only != 'true'");
+    expect(install.if).toBe("inputs.keys-only != 'true' && inputs.restore-only != 'true'");
     expect(save.if).toContain("inputs.restore-only != 'true'");
   });
 
@@ -1635,20 +1637,22 @@ unzip() { printf 'unpacked\n'; }
     expect(portal.steps.indexOf(portalBrowser)).toBeLessThan(portal.steps.indexOf(portalBuild));
     expect(portalBuild.env.CI_PORTAL_SPEED).toBe('1');
 
-    const [version, restore, install, save] = readYaml(setup + '/action.yml').runs.steps;
+    const action = readYaml(setup + '/action.yml');
+    const [version, restore, install, save] = action.runs.steps;
     expect(version.run).toContain("require('./package-lock.json').packages['node_modules/@playwright/test'].version");
     const browserPath = '${{ runner.temp }}/ms-playwright';
-    expect(version.run).toContain(`echo "PLAYWRIGHT_BROWSERS_PATH=${browserPath}" >> "$GITHUB_ENV"`);
+    expect(version.run).toContain('echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/ms-playwright" >> "$GITHUB_ENV"');
+    expect(action.outputs['cache-key'].value).toBe('${{ steps.playwright.outputs.key }}');
     expect(restore.uses).toMatch(/^actions\/cache\/restore@[a-f0-9]{40}$/);
     expect(restore.with).toEqual({
       path: browserPath,
-      key: 'playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium',
+      key: action.outputs['cache-key'].value,
       'lookup-only': '${{ inputs.warm }}',
     });
-    expect(install.if).toBe("steps.chromium.outputs.cache-hit != 'true'");
+    expect(install.if).toBe("inputs.keys-only != 'true' && steps.chromium.outputs.cache-hit != 'true'");
     expect(install.run).toBe('node node_modules/@playwright/test/cli.js install chromium');
     expect(save.uses).toBe(restore.uses.replace('/restore@', '/save@'));
-    expect(save.if).toBe("inputs.warm == 'true' && steps.chromium.outputs.cache-hit != 'true'");
+    expect(save.if).toBe("inputs.keys-only != 'true' && inputs.warm == 'true' && steps.chromium.outputs.cache-hit != 'true'");
     expect(save.with).toEqual({
       path: restore.with.path,
       key: '${{ steps.chromium.outputs.cache-primary-key }}',
@@ -2481,7 +2485,10 @@ unzip() { printf 'unpacked\n'; }
       branches: ['main'],
       types: ['opened', 'synchronize', 'reopened', 'ready_for_review'],
     });
-    expect(codeql.on.merge_group.types).toEqual(['checks_requested']);
+    // No merge_group trigger (#746, #2149): code-scanning merge protection does not apply to merge queue groups
+    // (https://docs.github.com/en/code-security/concepts/code-scanning/merge-protection#exceptions-and-limitations),
+    // and the queue waits only on `ci-gate`, so a group's ref is often deleted before its upload.
+    expect(Object.keys(codeql.on)).toEqual(['pull_request', 'push', 'schedule', 'workflow_call']);
     expect(codeql.on.push.branches).toEqual(['main']);
     expect(codeql.on.schedule).toHaveLength(1);
     expect(codeql.on.workflow_call).toBeNull();

@@ -1,6 +1,6 @@
 const { spawnSync } = require('node:child_process');
 const { createHash, createHmac, randomBytes, randomUUID, webcrypto } = require('node:crypto');
-const { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { once } = require('node:events');
@@ -233,20 +233,28 @@ test.each([
   ['wrong Cache-Control', 'Cache-Control: no-store-extra\r\n' + json, 1],
   ['missing Content-Type', noStore, 1],
   ['wrong Content-Type', noStore + 'Content-Type: application/jsonp\r\n', 1],
-])('frontend smoke check exits as expected for %s', (_case, headers, status) => {
+  ['Docker cleanup failure', noStore + json, 19, 19],
+  ['health and Docker cleanup failures', '', 1, 19],
+  ['Docker start and cleanup failures', noStore + json, 17, 19, 17],
+])('frontend smoke check exits and cleans up as expected for %s', (_case, headers, status, removeStatus = 0, startStatus = 0) => {
   const bash = process.platform === 'win32' ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
   const origin = 'https://console.example.test';
+  const smokeDir = join(directory(), 'smoke');
   const result = spawnSync(bash, ['--noprofile', '--norc', '-s', '--', 'frontend', commit, origin], {
     cwd: repo,
     encoding: 'utf8',
     timeout: 5000,
-    env: { ...process.env, BASH_ENV: '', SMOKE_HEADERS: headers, SMOKE_ORIGIN: origin },
+    env: { ...process.env, BASH_ENV: '', SMOKE_HEADERS: headers, SMOKE_ORIGIN: origin,
+      SMOKE_DIR: smokeDir, SMOKE_REMOVE_STATUS: String(removeStatus), SMOKE_START_STATUS: String(startStatus) },
     input: String.raw`
+mktemp() { mkdir -- "$SMOKE_DIR" && printf '%s' "$SMOKE_DIR"; }
 docker() {
   case "$1" in
-    run) printf 'container' ;;
+    create|run) printf 'container' ;;
+    start) return "$SMOKE_START_STATUS" ;;
     port) printf '127.0.0.1:8080' ;;
-    exec|rm) ;;
+    exec) ;;
+    rm) printf 'docker %s\n' "$*" >&2; return "$SMOKE_REMOVE_STATUS" ;;
     *) return 2 ;;
   esac
 }
@@ -267,7 +275,57 @@ source config/ops/images/dev-runtime/smoke-frontends.sh
 `,
   });
   expect(result.error).toBeUndefined();
+  expect(existsSync(smokeDir)).toBe(false);
   expect(result.status).toBe(status);
+  const removals = result.stderr.split('\n').filter(line => line.startsWith('docker rm '));
+  expect(removals).toEqual(Array(status === 0 ? 4 : 1).fill('docker rm -f -v container'));
+});
+
+test.each([
+  ['network-conflict', []],
+  ['volume-create', ['network rm owned-network']],
+  ['db-create', ['volume rm owned-volume', 'network rm owned-network']],
+  ['db-start', ['rm -f -v owned-db', 'volume rm owned-volume', 'network rm owned-network']],
+  ['foreign-volume', ['rm -f -v owned-db', 'network rm owned-network']],
+])('migration smoke cleanup after %s only removes resources it created', (failure, removals) => {
+  const bash = process.platform === 'win32' ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
+  const log = join(directory(), 'docker.log');
+  const result = spawnSync(bash, ['--noprofile', '--norc', '-s', '--', 'migration', commit], {
+    cwd: repo,
+    encoding: 'utf8',
+    timeout: 5000,
+    env: { ...process.env, BASH_ENV: '', SMOKE_DOCKER_LOG: log, SMOKE_FAILURE: failure },
+    input: String.raw`
+docker() {
+  printf '%s\n' "$*" >> "$SMOKE_DOCKER_LOG"
+  case "$1 $2" in
+    'run --rm') printf '2.0.0' ;;
+    'network create')
+      if [[ "$SMOKE_FAILURE" == network-conflict ]]; then printf 'foreign-network'; return 17; fi
+      printf 'owned-network' ;;
+    'volume create')
+      if [[ "$SMOKE_FAILURE" == volume-create ]]; then printf 'foreign-volume'; return 17; fi
+      printf 'owned-volume' ;;
+    'create --network')
+      if [[ "$SMOKE_FAILURE" == db-create ]]; then printf 'foreign-db'; return 17; fi
+      printf 'owned-db' ;;
+    'start owned-db'|'run --detach') return 17 ;;
+    'volume inspect')
+      if [[ "$SMOKE_FAILURE" == foreign-volume ]]; then printf 'foreign-owner'; else printf '%s' "$MASARX_SLOT_ID"; fi ;;
+  esac
+}
+node() { printf 'synthetic'; }
+openssl() { printf 'synthetic\n'; }
+source config/ops/images/dev-runtime/smoke-migrate.sh
+`,
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(17);
+  const calls = readFileSync(log, 'utf8').trim().split('\n');
+  expect(calls.filter(line => /^(rm |volume rm |network rm )/.test(line))).toEqual(removals);
+  if (failure !== 'network-conflict') {
+    expect(calls).toContain('volume create --label io.masarx.smoke.migration=synthetic');
+  }
 });
 
 test('manifest contains exactly the release identity, seven digest references and independent input seals', async () => {

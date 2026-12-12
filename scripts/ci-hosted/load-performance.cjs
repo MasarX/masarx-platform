@@ -1,26 +1,107 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { randomBytes, randomUUID } = require('node:crypto');
+const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { run } = require('./process.cjs');
 const { sanitize } = require('./diagnostics.cjs');
 const { fixtureHost } = require('../../tests/fixtures/builders/hosts.js');
 const { assertLoopbackOnly } = require('../ops/ci/cloud-pool-db-local.js');
 const { profile, scenarios, toolchain } = require('../../config/ci/load-performance.json');
 
-async function buildK6(directory) {
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME, GOTOOLCHAIN: 'local',
-    GOWORK: 'off', GOPROXY: toolchain.goProxy, GOSUMDB: toolchain.checksumDatabase, CGO_ENABLED: '0' };
-  const spec = row => row.module + '@' + row.version;
-  const go = (args, timeout) => run('go', args, { env, timeout, quiet: true, printQuietFailure: false });
-  const { builder, modules } = toolchain;
-  for (const row of [builder, ...modules]) {
-    const source = JSON.parse(await go(['mod', 'download', '-json', spec(row)], 60_000));
+// GOPATH/pkg holds the module cache (pkg/mod) and the checksum database state (pkg/sumdb).
+const goPackages = env => path.join(env.HOME, 'go', 'pkg');
+// Cache the module archives and checksum lookups only: Go extracts each module from its archive without a
+// network fetch, so caching the extracted trees as well would roughly double the entry (#2147).
+const moduleCachePaths = env => [
+  path.join(goPackages(env), 'mod', 'cache', 'download'), path.join(goPackages(env), 'sumdb'),
+];
+const spec = row => row.module + '@' + row.version;
+function goEnvironment(env, { offline = false, verificationCache } = {}) {
+  const goEnv = { PATH: env.PATH, HOME: env.HOME, GOPATH: path.join(env.HOME, 'go'), GOENV: 'off',
+    GOTOOLCHAIN: 'local', GOWORK: 'off', CGO_ENABLED: '0',
+    GOPROXY: offline ? 'off' : toolchain.goProxy,
+    GOSUMDB: offline ? 'off' : toolchain.checksumDatabase };
+  if (verificationCache) {
+    goEnv.GOMODCACHE = verificationCache;
+    goEnv.GOFLAGS = '-modcacherw';
+    goEnv.GOPROXY = pathToFileURL(moduleCachePaths(env)[0]).href;
+    goEnv.GOSUMDB = 'off';
+  }
+  return goEnv;
+}
+function goRunner(env, options) {
+  const goEnv = goEnvironment(env, options);
+  return (args, timeout) => run('go', args, { env: goEnv, timeout, quiet: true, printQuietFailure: false });
+}
+
+async function checkPinnedModules(go, { timeout = 60_000, verifyGoMod = false } = {}) {
+  for (const row of [toolchain.builder, ...toolchain.modules]) {
+    const source = JSON.parse(await go(['mod', 'download', '-json', spec(row)], timeout));
     assert(source.Path === row.module && source.Version === row.version && source.Sum === row.checksum,
       'Release checksum mismatch for ' + spec(row));
+    if (verifyGoMod) {
+      // The Go proxy serves go.mod separately. Bind those bytes to the contents of the verified archive.
+      const manifest = fs.readFileSync(path.join(source.Dir, 'go.mod'));
+      assert(manifest.equals(fs.readFileSync(source.GoMod)), 'Release go.mod mismatch for ' + spec(row));
+    }
   }
+}
+
+async function verifyPinnedArchives(env, goFor = goRunner) {
+  const verificationCache = fs.mkdtempSync(path.join(os.tmpdir(), 'k6-verify-'));
+  try {
+    // Treat cached files as a file proxy. Go reads ZIP bytes into an empty cache and computes its module
+    // content hash, without reusing the original cache's recorded checksum.
+    const go = goFor(env, { offline: true, verificationCache });
+    await checkPinnedModules(go, { timeout: 10_000, verifyGoMod: true });
+  } finally {
+    fs.rmSync(verificationCache, { recursive: true, force: true });
+  }
+}
+
+// One cache entry per reviewed toolchain pin set, restored by every k6 build and saved only by the trusted warmer.
+function moduleCacheKey() {
+  return 'k6-go-modules-' + createHash('sha256').update(JSON.stringify(toolchain)).digest('hex');
+}
+
+async function verifyModuleCache(env, { goFor = goRunner, build = buildK6, log = console.log } = {}) {
+  const warm = env.VERIFIED_CACHE_WARM === 'true';
+  const hit = env.VERIFIED_CACHE_HIT === 'true';
+  // The warmer only looks up an existing entry, so there is nothing restored to check.
+  if (warm && hit) return 'present';
+  if (warm) {
+    // Build once so the saved cache holds every module and checksum lookup that the k6 build needs.
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'k6-warm-'));
+    try { await build(directory, env); } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+    const usage = await run('du', ['-cb', ...moduleCachePaths(env)], { timeout: 30_000, quiet: true });
+    // Unpacked bytes; the warmer reads the stored (compressed) entry size back from GitHub after the save.
+    log('k6 Go module cache unpacked size: ' + usage.trim().split('\n').at(-1).split('\t')[0] + ' bytes');
+    return 'warmed';
+  }
+  if (!hit) return 'miss';
+  try {
+    // An incomplete or altered restore fails here without a network call, so the build's own download stays the
+    // single online fallback and a slow proxy is never tried twice (#2147).
+    await verifyPinnedArchives(env, goFor);
+    return 'verified';
+  } catch (error) {
+    log('::warning::Treating the restored k6 Go module cache as a miss; the build downloads its modules once. ' +
+      sanitize(error.message).split('\n')[0]);
+    // The module cache is read-only on disk, so let Go remove it.
+    await goFor(env, { offline: true })(['clean', '-modcache'], 60_000);
+    fs.rmSync(path.join(goPackages(env), 'sumdb'), { recursive: true, force: true });
+    return 'rejected';
+  }
+}
+
+async function buildK6(directory, env = process.env) {
+  const go = goRunner(env);
+  await checkPinnedModules(go);
+  await verifyPinnedArchives(env);
+  const { builder, modules } = toolchain;
   const binary = path.join(directory, 'k6');
   const [k6, ...extensions] = modules;
   await go(['run', builder.module + '/cmd/xk6@' + builder.version, 'build', k6.version,
@@ -196,11 +277,22 @@ async function runPerformance(env) {
   }
 }
 
+const modes = {
+  // Writes the composite action's cache key and path.
+  'cache-key': async env => fs.appendFileSync(env.GITHUB_OUTPUT,
+    'key=' + moduleCacheKey() + '\npath<<K6_GO_PATHS\n' + moduleCachePaths(env).join('\n') + '\nK6_GO_PATHS\n'),
+  'cache-verify': async env => console.log('k6 Go module cache: ' + await verifyModuleCache(env)),
+};
+
 if (require.main === module) {
-  runPerformance(process.env).catch(error => {
+  const mode = process.argv[2];
+  assert(mode === undefined || Object.hasOwn(modes, mode), 'Unknown mode ' + mode);
+  (mode ? modes[mode] : runPerformance)(process.env).catch(error => {
     console.error('[load-test] ' + sanitize(error.message));
     process.exitCode = 1;
   });
 }
 
-module.exports = { compare, performanceDatabaseUrl, runPerformance };
+module.exports = {
+  compare, goEnvironment, moduleCacheKey, moduleCachePaths, performanceDatabaseUrl, runPerformance, verifyModuleCache,
+};

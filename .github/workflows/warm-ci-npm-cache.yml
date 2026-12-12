@@ -41,6 +41,9 @@ name: Warm CI caches
       - .github/workflows/fieldops-android-ci.yml
       - .github/workflows/fieldops-android-detox.yml
       - .github/actions/fieldops-gradle-cache/action.yml
+      - config/ci/load-performance.json
+      - scripts/ci-hosted/load-performance.cjs
+      - .github/actions/k6-go-modules/action.yml
       - .github/workflows/warm-ci-npm-cache.yml
   schedule:
     - cron: '17 5 * * *'
@@ -91,7 +94,8 @@ jobs:
           warm: 'true'
 
   warm-label-renderer:
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    # Like every other warmer, save only into the main cache scope that pull requests and merge groups read.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -157,3 +161,49 @@ jobs:
         if: *gradle_miss
         with:
           save-key: ${{ steps.gradle_cache.outputs.cache-key }}
+
+  warm-k6-modules:
+    # Run after the two existing warming lanes, beside the Gradle warmer.
+    needs: [warm, warm-pgtap-images]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    # The whole k6 stage, cold download and build included, took 104 s in run 47838784795.
+    timeout-minutes: 5
+    permissions:
+      # Reads back the stored entry size.
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Populate the k6 Go module cache with the pinned build
+        id: k6
+        uses: ./.github/actions/k6-go-modules
+        with:
+          warm: 'true'
+      - name: Confirm the k6 module cache restores after the warm
+        # A warm that leaves no restorable entry fails here, not silently on the next merge group (#2147).
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          # Bounds the cache download timer, which outlives a refused restore for the 10-minute default (#1672).
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
+        with:
+          path: ${{ steps.k6.outputs.path }}
+          key: ${{ steps.k6.outputs.key }}
+          lookup-only: 'true'
+          fail-on-cache-miss: 'true'
+      - name: Read back the stored k6 module cache size
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_KEY: ${{ steps.k6.outputs.key }}
+        run: |
+          size=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$CACHE_KEY&ref=refs/heads/main" \
+            --jq '[.actions_caches[] | select(.key == env.CACHE_KEY) | .size_in_bytes] | first // empty')
+          [[ "$size" =~ ^[0-9]+$ ]] || { echo "::error::No stored k6 module cache entry on main."; exit 1; }
+          echo "k6 Go module cache stored size: $size bytes"

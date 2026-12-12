@@ -4,33 +4,45 @@ inputs:
   warm:
     description: Save a missing browser cache without restoring an existing one
     default: 'false'
+  keys-only:
+    description: Resolve the cache key from the lockfile
+    default: 'false'
+outputs:
+  cache-key:
+    description: Exact key for the lockfile-selected Chromium cache
+    value: ${{ steps.playwright.outputs.key }}
 runs:
   using: composite
   steps:
     - name: Resolve Playwright version
       id: playwright
       shell: bash
+      env:
+        KEYS_ONLY: ${{ inputs.keys-only }}
       run: |
         version=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")
-        printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-        echo "PLAYWRIGHT_BROWSERS_PATH=${{ runner.temp }}/ms-playwright" >> "$GITHUB_ENV"
+        printf 'key=playwright-%s-%s-%s-chromium\n' "$RUNNER_OS" "$RUNNER_ARCH" "$version" >> "$GITHUB_OUTPUT"
+        if [[ "$KEYS_ONLY" != true ]]; then
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/ms-playwright" >> "$GITHUB_ENV"
+        fi
     - name: Restore locked Chromium
       id: chromium
+      if: inputs.keys-only != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       env:
         # Bounds the cache download timer, which outlives a refused restore for the 10-minute default (#1672).
         SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
       with:
         path: ${{ runner.temp }}/ms-playwright
-        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium
+        key: ${{ steps.playwright.outputs.key }}
         lookup-only: ${{ inputs.warm }}
     - name: Install Chromium on cache miss
-      if: steps.chromium.outputs.cache-hit != 'true'
+      if: inputs.keys-only != 'true' && steps.chromium.outputs.cache-hit != 'true'
       shell: bash
       # The Ubuntu runner image already supplies the Chromium runtime libraries.
       run: node node_modules/@playwright/test/cli.js install chromium
     - name: Save locked Chromium
-      if: inputs.warm == 'true' && steps.chromium.outputs.cache-hit != 'true'
+      if: inputs.keys-only != 'true' && inputs.warm == 'true' && steps.chromium.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/ms-playwright
