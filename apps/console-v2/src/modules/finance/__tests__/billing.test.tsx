@@ -11,7 +11,7 @@
 //     bullet matches the event_type contract.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { BillingModule, localDateInputValue } from '../billing';
@@ -1300,7 +1300,7 @@ describe('BillingModule — Phase B5/C4 mutation wiring', () => {
     const dialog = await screen.findByRole('dialog', { name: /Cancel subscription.*sub_examplemart_monthly/i });
     const submit = within(dialog).getByRole('button', { name: 'Cancel subscription' });
     expect(submit).toBeDisabled();
-    await user.type(within(dialog).getByLabelText('Cancellation reason'), 'Contract ended by operator');
+    fireEvent.change(within(dialog).getByLabelText('Cancellation reason'), { target: { value: 'Contract ended by operator' } });
     await user.click(submit);
 
     await waitFor(() => {
@@ -1379,7 +1379,7 @@ describe('BillingModule — Phase B5/C4 mutation wiring', () => {
     await user.click(within(tablist).getByRole('tab', { name: /Subscription source/i }));
     await user.click(await screen.findByRole('button', { name: 'Cancel subscription' }));
     const dialog = await screen.findByRole('dialog', { name: /Cancel subscription.*sub_examplemart_monthly/i });
-    await user.type(within(dialog).getByLabelText('Cancellation reason'), 'contract ended after review');
+    fireEvent.change(within(dialog).getByLabelText('Cancellation reason'), { target: { value: 'contract ended after review' } });
     await user.click(within(dialog).getByRole('button', { name: 'Cancel subscription' }));
 
     await waitFor(() => {
@@ -1417,7 +1417,7 @@ describe('BillingModule — Phase B5/C4 mutation wiring', () => {
     const voidBtn = await screen.findByRole('button', { name: 'Void' });
     await user.click(voidBtn);
     const dialog = await screen.findByRole('dialog', { name: /Void invoice.*INV-2026-0403/i });
-    await user.type(within(dialog).getByLabelText('Void reason'), 'Customer churn');
+    fireEvent.change(within(dialog).getByLabelText('Void reason'), { target: { value: 'Customer churn' } });
     await user.click(within(dialog).getByRole('button', { name: 'Void invoice' }));
 
     await waitFor(() => {
@@ -1515,7 +1515,7 @@ describe('BillingModule — Phase B5/C4 mutation wiring', () => {
     await user.click(screen.getByText('INV-2026-0403'));
     await user.click(await screen.findByRole('button', { name: 'Void' }));
     const dialog = await screen.findByRole('dialog', { name: /Void invoice.*INV-2026-0403/i });
-    await user.type(within(dialog).getByLabelText('Void reason'), 'duplicate draft');
+    fireEvent.change(within(dialog).getByLabelText('Void reason'), { target: { value: 'duplicate draft' } });
     await user.click(within(dialog).getByRole('button', { name: 'Void invoice' }));
 
     await waitFor(() => {
@@ -1561,7 +1561,7 @@ describe('BillingModule — Phase B5/C4 mutation wiring', () => {
     const dialog = await screen.findByRole('dialog', { name: /Record refund.*INV-2026-0301/i });
     await user.clear(within(dialog).getByLabelText('Refund amount'));
     await user.type(within(dialog).getByLabelText('Refund amount'), '100');
-    await user.type(within(dialog).getByLabelText('Refund reason'), 'Goodwill credit');
+    fireEvent.change(within(dialog).getByLabelText('Refund reason'), { target: { value: 'Goodwill credit' } });
     await user.click(within(dialog).getByRole('button', { name: 'Record refund' }));
 
     await waitFor(() => {
@@ -1703,7 +1703,7 @@ describe('BillingModule — Phase B5/C4 mutation wiring', () => {
     const dialog = await screen.findByRole('dialog', { name: /Record refund.*INV-2026-0301/i });
     await user.clear(within(dialog).getByLabelText('Refund amount'));
     await user.type(within(dialog).getByLabelText('Refund amount'), '64280');
-    await user.type(within(dialog).getByLabelText('Refund reason'), 'customer credit memo');
+    fireEvent.change(within(dialog).getByLabelText('Refund reason'), { target: { value: 'customer credit memo' } });
     await user.click(within(dialog).getByRole('button', { name: 'Record refund' }));
 
     await waitFor(() => {

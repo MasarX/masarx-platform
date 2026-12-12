@@ -13,6 +13,7 @@ const { exceptions, assess, objectsAt, outOfOrder, orderFloor } = require('./mig
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { guardPlan } = require('./base-guard.cjs');
 const { changedPaths, select, selectConsoleV2Vitest } = require('./changes.cjs');
+const { matchesCriticalPath, readPolicy } = require('./review-verdict.cjs');
 const { compileRegistry, loadDeploySurfaceRegistry, resolveImpactSelectionForPaths } = require('../ops/ci/deploy-surface-registry');
 const { DEFAULT_CONFIG_PATH, runLint } = require('../tooling/docs-ssot-lint.js');
 const { workflowIgnore, installCommand, checkInstallPolicy, enforceWorkflowInventory } = require('./install-policy.cjs');
@@ -484,8 +485,17 @@ for (const [change, paths] of [
   const files = changedPaths(base, () => Buffer.from(`${paths.join('\0')}\0`));
   assert.equal(selectConsoleV2Vitest(files), true, change);
 }
+const consoleV2VitestEntries = [
+  'apps/console-v2/src/test/catalogs.global-setup.ts',
+  'apps/console-v2/src/test/setup.ts',
+  'apps/console-v2/vitest.config.ts',
+];
+const criticalPathPolicy = readPolicy(require('../../config/ci/critical-paths.json'));
+for (const file of consoleV2VitestEntries) {
+  assert.equal(matchesCriticalPath(criticalPathPolicy, file), true, file);
+}
 for (const file of [
-  'apps/console-v2/src/test/setup.ts', 'apps/console-v2/vitest.config.ts',
+  ...consoleV2VitestEntries,
   'packages/api/src/synthetic.ts', 'packages/auth/src/synthetic.ts',
   'packages/config/src/synthetic.ts', 'packages/ui/src/synthetic.ts',
   'tests/fixtures/carrier/vendor-account.synthetic.json', 'config/tooling/tsconfig.base.json',
