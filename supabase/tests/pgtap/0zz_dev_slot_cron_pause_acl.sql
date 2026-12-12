@@ -2,8 +2,12 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SELECT plan(11);
 
--- Use the same enrollment and marker DDL as the image. Reapply it with a prior-image insert present.
-\ir ../../../config/ops/images/dev-runtime/enroll.sql
+-- The image smoke test covers enrollment as supabase_admin. The pgTAP login owns
+-- this schema and identity fixture so it can run the image's marker DDL directly.
+CREATE SCHEMA masarx_dev_slot;
+CREATE TABLE masarx_dev_slot.identity (slot_id uuid PRIMARY KEY);
+
+-- Reapply the image's marker DDL with a prior-image insert present.
 \ir ../../../config/ops/images/dev-runtime/cron-pause.sql
 INSERT INTO masarx_dev_slot.cron_pause (paused_by, prior_auto_setting) VALUES (repeat('a', 40), NULL);
 \ir ../../../config/ops/images/dev-runtime/cron-pause.sql
