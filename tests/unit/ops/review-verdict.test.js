@@ -226,6 +226,14 @@ test('adding a test file, a test case and an assertion stays non-critical', asyn
   })).resolves.toBe('No critical files changed');
 });
 
+test('adding a JavaScript regex with a quote preserves the cases and assertions that follow it', async () => {
+  const original = "test('one', () => { expect(1).toBe(1); });\n";
+  const regex = "const quoted = /[']/;\n";
+  const files = [{ filename: spec, status: 'modified' }];
+  await expect(verdictFor(files, { before: { [spec]: original },
+    after: { [spec]: regex + original + cases('two') } })).resolves.toBe('No critical files changed');
+});
+
 test.each([
   ['an unknown status', { filename: spec, status: 'unknown' }, 'Invalid PR file inventory'],
   ['an incomplete rename', { filename: spec, status: 'renamed' }, 'Invalid PR file inventory'],

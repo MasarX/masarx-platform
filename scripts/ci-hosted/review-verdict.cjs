@@ -199,6 +199,8 @@ const sqlAssertion = new RegExp('\\b(?:' + [
 ].join('|') + ')\\s*\\(', 'gi');
 const ignoreKey = /(?<![\w$])["']?(?:testIgnore|testPathIgnorePatterns)["']?\s*[:=]\s*/g;
 const ignoreToken = /\s+|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|[[\]{}(),]|[^\s'"`[\]{}(),]+/y;
+const jsRegexStart = /(?:^|[=(:,[!&|;?{}]|\b(?:return|throw|case|yield))$/;
+const jsRegexLiteral = /\/(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/\\[\r\n])+\/[a-z]*/y;
 
 function sourceForCounts(text, sql) {
   let code = '';
@@ -209,7 +211,7 @@ function sourceForCounts(text, sql) {
       let end = i + 1;
       while (end < text.length && text[end] !== text[i]) end += !sql && text[end] === '\\' ? 2 : 1;
       code += text.slice(i, end + 1);
-      unquoted += ' ';
+      unquoted += ' _ ';
       i = end + 1;
     } else if (pair === (sql ? '--' : '//')) {
       while (i < text.length && text[i] !== '\n') i++;
@@ -219,6 +221,17 @@ function sourceForCounts(text, sql) {
       code += ' ';
       unquoted += ' ';
     } else {
+      // A quote inside a JavaScript regex literal does not begin a string.
+      if (!sql && text[i] === '/' && jsRegexStart.test(unquoted.trimEnd().slice(-7))) {
+        jsRegexLiteral.lastIndex = i;
+        const literal = jsRegexLiteral.exec(text);
+        if (literal) {
+          code += ' _ ';
+          unquoted += ' _ ';
+          i += literal[0].length;
+          continue;
+        }
+      }
       code += text[i];
       unquoted += text[i++];
     }
