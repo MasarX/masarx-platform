@@ -181,10 +181,11 @@ function ciCoverage(files, quarantine) {
   addScripts('package.json', loadScripts);
 
   const workspace = 'apps/console-v2';
-  const vitest = step('ui', 'npm run test --workspace @masarx/console-v2');
+  const vitestCommand = 'npm run test --workspace @masarx/console-v2 -- --shard="$VITEST_SHARD" --retry=0 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/console-vitest.json"';
+  for (const job of ['ui', 'build-portal-landing', 'console-vitest']) step(job, vitestCommand);
   const vitestBin = path.join(path.dirname(require.resolve('vitest/package.json', { paths: [path.resolve(workspace)] })), 'vitest.mjs');
   const consoleV2Files = addFiles(covered, listJson(process.execPath, [vitestBin, 'list', '--filesOnly', '--json'], {
-    cwd: workspace, env: { ...process.env, ...vitest.env },
+    cwd: workspace,
   }).map(row => row.file));
   covered.add(workspace + '/vitest.config.ts');
   addScripts(workspace + '/package.json', ['test', 'test:watch', 'test:coverage']);
@@ -330,6 +331,7 @@ function main() {
   const publishUiInventory = process.env.UI_REQUESTED === 'true';
   const { GITHUB_RUN_ID: run, GITHUB_SHA: sha, GITHUB_OUTPUT: output } = process.env;
   if (publishUiInventory) assertRunContext(run, sha);
+  if (output) assertRunContext(run, sha, 'Console V2 Vitest');
   const files = tracked();
   const discovered = inventory(files);
   const quarantine = readJson(policyPath);
@@ -343,7 +345,8 @@ function main() {
     fs.writeFileSync('ci-reports/ui-inventory.json', JSON.stringify({ sha, files: uiFiles }));
     if (output) fs.appendFileSync(output, `ui_inventory=${JSON.stringify({ run, sha, shards: uiShards })}\n`);
   }
-  console.log('::group::Console V2 Vitest files covered by the ui job');
+  if (output) fs.appendFileSync(output, `vitest_inventory=${JSON.stringify({ run, sha, files: consoleV2Files })}\n`);
+  console.log('::group::Console V2 Vitest file inventory');
   console.log(consoleV2Files.join('\n'));
   console.log('::endgroup::');
   console.log(discovered.length + ' test files and entry points accounted for (' + covered.size + ' covered by CI).');

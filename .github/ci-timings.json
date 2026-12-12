@@ -11,6 +11,24 @@
     "last_run": 46067693391,
     "basis": "First-attempt successful PR runs. Supplement UI with runs that captured signed-in previews."
   },
+  "console_v2_vitest_sharding": {
+    "source": "https://github.com/MasarX/masarx-platform/issues/2232",
+    "sample_start": "2026-12-06T14:00:00Z",
+    "sample_end": "2026-12-08T14:00:00Z",
+    "pull_request": { "jobs": 270, "step_p95_seconds": 422, "step_max_seconds": 482 },
+    "merge_group": { "jobs": 226, "step_p95_seconds": 415, "step_max_seconds": 449 },
+    "job_budget_seconds": 300,
+    "non_test_budget_seconds": 60,
+    "available_shards": 3,
+    "main_projection": {
+      "run_ids": [47402399230, 47403040741, 47407496493, 47411508368, 47412645534, 47417590749, 47421289871, 47421897011, 47427454407, 47439313181],
+      "files_per_shard": [103, 103, 103],
+      "vitest_max_projected_seconds": [134.1, 139.3, 139.1],
+      "combined_max_projected_seconds": [250, 275, 274],
+      "basis": "Use Vitest's hash partition of the 309 current files. For each of the ten first-attempt main runs, sum the reported per-file test times, distribute transform, setup, import and environment by file count, and scale worker-seconds by the original Vitest elapsed-to-worker-time ratio. Use the QA timeout run (48074929109) to fill the 40–42 files absent from the older main samples. The combined budgets use 115 seconds for Ui Jest shard 1 without Vitest or typecheck (the QA timeout run), 135 seconds for Ui Jest shard 2 or Portal and Landing (maximum ready PR Ui Jest shard 2 and main Portal and Landing), and 74 seconds for Typecheck plus 60 seconds for setup and reporting."
+    },
+    "basis": "Use the slowest observed unsharded step, including the timed-out attempt as a lower bound, and reserve a minute per job for setup and reporting. Verify shard balance in hosted CI."
+  },
   "tier_1_baseline": {
     "basis": "Latest 150 completed ready pull request runs by creation time, using attempt 1 jobs even when a run was retried later. Draft-only runs with both light producers skipped are excluded. Wall is creation to ci-gate completion. Waiting is creation to the first runner job start. Setup ends at the first lint or test step. Running is from that step to ci-gate completion. Percentiles use nearest rank.",
     "measured_at": "2026-12-04T10:34:53Z",

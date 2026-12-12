@@ -1,6 +1,7 @@
 'use strict';
 
 const { execFileSync } = require('node:child_process');
+const hostedJobLimit = 23;
 
 function matrixAxisValues(axis, event) {
   if (typeof axis !== 'string') return axis;
@@ -295,5 +296,5 @@ if (require.main === module) {
 }
 
 module.exports = {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, hostedJobLimit, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 };

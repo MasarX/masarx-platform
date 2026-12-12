@@ -57,10 +57,11 @@ runners, the post-DEV browser report and the
 [suite quarantine](../../config/ci/test-suite-quarantine.json). The inventory step
 uses the runners' file-listing mode.
 
-The first Ui Jest shard shares its locked dependency setup with Typecheck. Each
-runs for its own set of affected inputs. The suite inventory checks that the
-Ui Jest shards partition the whole suite, and the gate requires every selected
-shard to finish and report its test files.
+Typecheck shares setup with a Console V2 Vitest shard and has independent affected selection.
+The suite inventory checks that the Ui Jest shards partition the whole suite. Console V2 Vitest derives its shard count
+from the [hosted timing sample](../../.github/ci-timings.json). The gate requires
+every selected shard to finish and checks that each Vitest file appears exactly
+once across the actual shard results.
 
 Console V2 seed mode uses the app's fallback fonts so browser tests can run with
 external requests blocked.

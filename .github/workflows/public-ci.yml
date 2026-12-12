@@ -313,6 +313,7 @@ jobs:
       unit: ${{ steps.changes.outputs.unit }}
       ui: ${{ steps.changes.outputs.ui }}
       console_v2_vitest: ${{ steps.changes.outputs.console_v2_vitest }}
+      vitest_count: ${{ steps.vitest_plan.outputs.count }}
     runs-on: ubuntu-24.04
     timeout-minutes: *migration_job_timeout
     steps:
@@ -367,6 +368,9 @@ jobs:
             printf 'Affected selector failed (exit %s); running all light checks. See the step log for the error.\n' "$?" |
               tee -a "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Plan Console V2 Vitest shards
+        id: vitest_plan
+        run: node scripts/ci-hosted/console-vitest-coverage.cjs plan
       - *timing_work
       - name: Migrations are append-only
         if: github.event_name != 'merge_group'
@@ -441,6 +445,7 @@ jobs:
     name: Unit Jest (${{ matrix.shard }}/${{ strategy.job-total }})
     outputs:
       ui_inventory: ${{ matrix.shard == 1 && steps.suite_coverage.outputs.ui_inventory || '' }}
+      vitest_inventory: ${{ matrix.shard == 1 && steps.suite_coverage.outputs.vitest_inventory || '' }}
     needs: append-only
     if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.append-only.outputs.pr_base != '')) }}
     runs-on: ubuntu-24.04
@@ -684,9 +689,11 @@ jobs:
       shard_count: ${{ strategy.job-total }}
       # Each matrix leg owns a distinct output key.
       ui_shard_1: ${{ matrix.shard == 1 && steps.ui_coverage.outputs.report || '' }}
+      vitest_1: ${{ matrix.shard == 1 && steps.coverage.outputs.report || '' }}
+      vitest_2: ${{ matrix.shard == 2 && steps.coverage.outputs.report || '' }}
       ui_shard_2: ${{ matrix.shard == 2 && steps.ui_coverage.outputs.report || '' }}
     needs: append-only
-    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || needs.append-only.outputs.pr_base != '') && (needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' || needs.append-only.outputs.typecheck != 'false') }}
+    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || needs.append-only.outputs.pr_base != '') && (needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 27
     steps:
@@ -700,13 +707,8 @@ jobs:
         id: jest
         if: env.UI_REQUESTED == 'true'
         run: node scripts/ci-hosted/tasks.cjs detect ui
-      - name: Detect selected typecheck subjects
-        id: typecheck-subject
-        if: ${{ !cancelled() && matrix.shard == 1 && (needs.append-only.result != 'success' || needs.append-only.outputs.typecheck != 'false') }}
-        run: node scripts/ci-hosted/tasks.cjs detect typecheck
       - name: Select required workspace
         id: subject
-        if: env.UI_REQUESTED == 'true' || steps.typecheck-subject.outputs.present == 'true'
         run: printf '%s\n' 'present=true' >> "$GITHUB_OUTPUT"
       - *timing_node
       - *setup_npm
@@ -748,13 +750,17 @@ jobs:
           retention-days: 1
           include-hidden-files: false
       - *jest_failure_summary
-      - name: Run Console v2 Vitest
+      - &run_console_vitest
+        name: Run Console v2 Vitest
+        id: vitest
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && env.VITEST_SHARD != '' }}
         timeout-minutes: 8
-        if: >-
-          ${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success'
-          && (env.FULL_CI == 'true' || needs.append-only.result != 'success'
-          || needs.append-only.outputs.console_v2_vitest != 'false') }}
-        run: npm run test --workspace @masarx/console-v2
+        run: npm run test --workspace @masarx/console-v2 -- --shard="$VITEST_SHARD" --retry=0 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/console-vitest.json"
+      - &record_console_vitest
+        name: Record Console V2 Vitest shard results
+        if: ${{ !cancelled() && steps.vitest.outcome == 'success' }}
+        id: coverage
+        run: node scripts/ci-hosted/console-vitest-coverage.cjs report "$RUNNER_TEMP/console-vitest.json"
       - name: Run FieldOps UI tests
         if: ${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}
         run: npm run test:ui:fieldops -- --runInBand
@@ -821,8 +827,64 @@ jobs:
           retention-days: 1
           include-hidden-files: false
       - *timing_report
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      HOSTED_JEST_LANE: ui
+      JEST_ARTIFACT_NAME: ui-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+      FULL_CI: *full_ci
+      JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+      VITEST_SHARD: >-
+        ${{ needs.append-only.outputs.console_v2_vitest != 'false'
+        && (matrix.shard == 1 || github.event_name == 'pull_request')
+        && fromJSON(needs.append-only.outputs.vitest_count || '0') >= matrix.shard
+        && format('{0}/{1}', matrix.shard, needs.append-only.outputs.vitest_count) || '' }}
+      UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
+
+  console-vitest:
+    name: Console V2 Vitest and Typecheck
+    needs: append-only
+    if: >-
+      ${{ !cancelled() && needs.append-only.result != 'skipped'
+      && (github.event_name != 'pull_request' || needs.append-only.outputs.pr_base != '')
+      && (needs.append-only.result != 'success' || needs.append-only.outputs.typecheck != 'false'
+      || (needs.append-only.outputs.ui != 'false' && needs.append-only.outputs.console_v2_vitest != 'false'
+      && fromJSON(needs.append-only.outputs.vitest_count || '0') >= 3)) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      vitest_3: ${{ steps.coverage.outputs.report }}
+    env:
+      VITEST_SHARD: >-
+        ${{ needs.append-only.outputs.ui != 'false' && needs.append-only.outputs.console_v2_vitest != 'false'
+        && fromJSON(needs.append-only.outputs.vitest_count || '0') >= 3
+        && format('3/{0}', needs.append-only.outputs.vitest_count) || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - *verify_pr_workflow_checkout
+      - *timing_begin
+      - name: Detect selected typecheck subjects
+        id: typecheck_subject
+        if: needs.append-only.result != 'success' || needs.append-only.outputs.typecheck != 'false'
+        run: node scripts/ci-hosted/tasks.cjs detect typecheck
+      - name: Select required workspace
+        id: subject
+        if: env.VITEST_SHARD != '' || steps.typecheck_subject.outputs.present == 'true'
+        run: printf '%s\n' 'present=true' >> "$GITHUB_OUTPUT"
+      - *timing_node
+      - *setup_npm
+      - *timing_install
+      - *install_locked
+      - *timing_work
+      - *run_console_vitest
+      - *record_console_vitest
       - name: Typecheck present apps sequentially
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.typecheck-subject.outputs.present == 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.typecheck_subject.outputs.present == 'true' }}
         timeout-minutes: 3
         run: |
           result=0
@@ -836,17 +898,7 @@ jobs:
             node scripts/ci-hosted/tasks.cjs typecheck apps/console-v2 || result=$?
           fi
           exit "$result"
-    strategy:
-      fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
-      matrix:
-        shard: [1, 2]
-    env:
-      HOSTED_JEST_LANE: ui
-      JEST_ARTIFACT_NAME: ui-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-      FULL_CI: *full_ci
-      JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-      UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
+      - *timing_report
 
   build-console:
     name: Build (console)
@@ -909,10 +961,16 @@ jobs:
 
   build-portal-landing:
     name: Build (portal and landing)
-    needs: merge-group-migrations
+    needs: [merge-group-migrations, append-only]
     if: *full_ci_after_migration_preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 8
+    outputs:
+      vitest_2: ${{ steps.coverage.outputs.report }}
+    env:
+      VITEST_SHARD: >-
+        ${{ fromJSON(needs.append-only.outputs.vitest_count || '0') >= 2
+        && format('2/{0}', needs.append-only.outputs.vitest_count) || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -922,6 +980,9 @@ jobs:
       - name: Detect build subjects
         id: subject
         run: |
+          if [[ -n "$VITEST_SHARD" ]]; then
+            printf '%s\n' 'present=true' >> "$GITHUB_OUTPUT"
+          fi
           if [[ -f apps/portal/package.json ]]; then
             printf '%s\n' 'portal=true' 'present=true' >> "$GITHUB_OUTPUT"
           fi
@@ -933,9 +994,11 @@ jobs:
       - *timing_install
       - name: Locked dependency installation
         id: install
-        if: steps.subject.outputs.portal == 'true'
+        if: steps.subject.outputs.portal == 'true' || env.VITEST_SHARD != ''
         uses: ./.github/actions/ci-workspace-dependencies
       - *timing_work
+      - *run_console_vitest
+      - *record_console_vitest
       - name: Install lockfile-selected Chromium
         id: chromium
         if: steps.subject.outputs.portal == 'true'
@@ -1112,7 +1175,7 @@ jobs:
 
   ci-gate:
     name: ci-gate
-    needs: [merge-group-migrations, database-build, database-replay-build, database-pgtap, append-only, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, visual-baselines]
+    needs: [merge-group-migrations, database-build, database-replay-build, database-pgtap, append-only, unit, ui, console-vitest, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, visual-baselines]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1139,7 +1202,7 @@ jobs:
           needs = json.loads(os.environ['NEEDS_JSON'])
           full_jobs = {'database-build', 'database-replay-build', 'database-pgtap', 'build-console', 'build-portal-landing',
                        'e2e', 'signed-in-browser', 'fieldops-android-detox'}
-          expected = full_jobs | {'merge-group-migrations', 'append-only', 'unit', 'ui', 'visual-baselines'}
+          expected = full_jobs | {'merge-group-migrations', 'append-only', 'unit', 'ui', 'console-vitest', 'visual-baselines'}
           draft = os.environ['DRAFT_REQUEST'] == 'true'
           inactive_build = ('database-build' if os.environ['DATABASE_REPLAY_REQUESTED'] == 'true'
                             else 'database-replay-build')
@@ -1149,7 +1212,8 @@ jobs:
           selector = needs.get('append-only', {})
           gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}
           affected_jobs = {
-              'ui': ('ui', 'typecheck'),
+              'ui': ('ui',),
+
           }
           for name in sorted(expected):
               result = needs.get(name, {}).get('result', 'missing')
@@ -1162,8 +1226,13 @@ jobs:
                   allowed = {'skipped'}
               elif name == 'visual-baselines' and os.environ['VISUAL_REQUESTED'] != 'true':
                   allowed = {'skipped'}
+              elif (os.environ['AFFECTED_REQUESTED'] == 'true' and name == 'console-vitest'
+                    and gates.get('typecheck') == 'false'
+                    and (gates.get('ui') == 'false' or gates.get('console_v2_vitest') == 'false'
+                         or gates.get('vitest_count') in ('1', '2'))):
+                  allowed = {'success', 'skipped'}
               elif (os.environ['AFFECTED_REQUESTED'] == 'true' and name in affected_jobs
-                      and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):
+                      and any(gates.get(gate) == 'false' for gate in affected_jobs[name])):
                   allowed = {'success', 'skipped'}
               passed = result in allowed
               print(f'{name}: {result}; {"PASS" if passed else "FAIL"}')
@@ -1219,6 +1288,50 @@ jobs:
             files += report.count;
           }
           console.log(`Ui Jest completed ${total} shards with all ${files} expected test files`);
+          NODE
+      - name: Require complete Console V2 Vitest shard results
+        if: >-
+          ${{ !cancelled() && env.DRAFT_REQUEST != 'true' && env.UI_REQUESTED == 'true'
+          && (needs.append-only.result != 'success' || needs.append-only.outputs.console_v2_vitest != 'false') }}
+        env:
+          VITEST_COUNT: ${{ needs.append-only.outputs.vitest_count }}
+          VITEST_INVENTORY: ${{ needs.unit.outputs.vitest_inventory }}
+          VITEST_UI_SHARDS: ${{ toJSON(needs.ui.outputs) }}
+          VITEST_PORTAL_SHARD: ${{ needs.build-portal-landing.outputs.vitest_2 }}
+          VITEST_EXTRA_SHARD: ${{ needs.console-vitest.outputs.vitest_3 }}
+        run: |
+          node - <<'NODE'
+          const { GITHUB_RUN_ID: run, GITHUB_SHA: sha, VITEST_COUNT, VITEST_INVENTORY,
+            VITEST_UI_SHARDS, VITEST_PORTAL_SHARD, VITEST_EXTRA_SHARD } = process.env;
+          const total = Number(VITEST_COUNT);
+          if (!/^[1-9]\d*$/.test(run) || !/^[a-f0-9]{40}$/.test(sha) || !Number.isSafeInteger(total) || total < 1) {
+            throw new Error('Invalid Console V2 Vitest run or shard count');
+          }
+          const inventory = JSON.parse(VITEST_INVENTORY || 'null');
+          if (inventory?.run !== run || inventory.sha !== sha || !Array.isArray(inventory.files) || !inventory.files.length) {
+            throw new Error('Missing or invalid Console V2 Vitest inventory');
+          }
+          const remaining = new Set(inventory.files);
+          if (remaining.size !== inventory.files.length) throw new Error('Duplicate Console V2 Vitest inventory files');
+          const ui = JSON.parse(VITEST_UI_SHARDS);
+          if (ui.vitest_2 && VITEST_PORTAL_SHARD) throw new Error('Duplicate Console V2 Vitest shard 2');
+          const reports = [ui.vitest_1, ui.vitest_2 || VITEST_PORTAL_SHARD, VITEST_EXTRA_SHARD];
+          if (reports.slice(total).some(Boolean)) throw new Error('Unexpected Console V2 Vitest shard');
+          let tests = 0;
+          for (let index = 1; index <= total; index++) {
+            const shard = `${index}/${total}`;
+            const report = JSON.parse(reports[index - 1] || 'null');
+            if (report?.run !== run || report.sha !== sha || report.shard !== shard
+              || !Array.isArray(report.files) || !report.files.length || !Number.isSafeInteger(report.tests) || report.tests < 1) {
+              throw new Error(`Missing or invalid Console V2 Vitest report for shard ${shard}`);
+            }
+            for (const file of report.files) {
+              if (!remaining.delete(file)) throw new Error(`Duplicate or unexpected Console V2 Vitest file in shard ${shard}: ${file}`);
+            }
+            tests += report.tests;
+          }
+          if (remaining.size) throw new Error(`Missing Console V2 Vitest files: ${[...remaining].join(', ')}`);
+          console.log(`Console V2 Vitest completed ${total} shards with all ${inventory.files.length} expected test files and ${tests} tests`);
           NODE
       - name: Validate the review verdict base
         id: verdict-base

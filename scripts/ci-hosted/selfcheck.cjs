@@ -353,17 +353,19 @@ for (const file of edgeVerifierPaths) {
   assert.deepEqual(select([file], 'merge_group'), select(), file);
 }
 
-const hostedJobLimit = 22;
-
 const {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, hostedJobLimit, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
+
+const defaultHostedJobLimit = 22;
+const fullSuiteWorkflows = new Set(['./.github/workflows/public-ci.yml', './.github/workflows/nightly.yml']);
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
   // The Tier 3 suite and subsequent DEV promotion occupy separate runner waves.
+  const limit = fullSuiteWorkflows.has(file) ? hostedJobLimit : defaultHostedJobLimit;
   const count = (file === './.github/workflows/nightly.yml' ? peakHostedJobs : countHostedJobs)(jobs, event, readWorkflow);
-  assert.ok(count <= hostedJobLimit,
-    `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})${file ? ` in ${file}` : ''}`);
+  assert.ok(count <= limit,
+    `${event} can select ${count} hosted CI jobs (limit ${limit})${file ? ` in ${file}` : ''}`);
 }
 
 const hostedWorkflows = loadHostedWorkflows(root);
@@ -375,17 +377,17 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
 }
 
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
-assert.equal(prAdmission.planned, 10);
+assert.equal(prAdmission.planned, 11);
 for (const event of ['workflow_dispatch', 'schedule']) {
   const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
   assert.equal(signing.planned, 2, event);
   assert.deepEqual(signing.downstream, ['./.github/workflows/fieldops-android-detox.yml'], event);
 }
 const nightlyDispatch = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'workflow_dispatch', 'nightly.yml');
-assert.equal(nightlyDispatch.planned, 23);
+assert.equal(nightlyDispatch.planned, 24);
 assert.deepEqual(nightlyDispatch.downstream, ['./.github/workflows/dev-deploy-bug.yml']);
 const nightlySchedule = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'schedule', 'nightly.yml');
-assert.equal(nightlySchedule.planned, 24);
+assert.equal(nightlySchedule.planned, 25);
 assert.deepEqual(nightlySchedule.downstream, ['./.github/workflows/dev-deploy-bug.yml', './.github/workflows/nightly-bug.yml']);
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/codeql.yml': 2,
@@ -397,10 +399,39 @@ assert.deepEqual(prAdmission.mergeGroup, {
   buildWorkflow: './.github/workflows/public-ci.yml',
   workflows: {
     './.github/workflows/codeql.yml': 2,
-    './.github/workflows/public-ci.yml': 18,
+    './.github/workflows/public-ci.yml': 19,
   },
-  perBuild: 20,
+  perBuild: 21,
 });
+const mainPushWave = Object.values(prAdmission.reserve).reduce((total, jobs) => total + jobs, 0);
+function checkTransitionJobLimit(builds, cap) {
+  const automaticReserve = builds * prAdmission.mergeGroup.perBuild + mainPushWave;
+  const projected = automaticReserve + prAdmission.planned;
+  assert.ok(projected <= cap,
+    `Ready PR and automatic work need ${projected} hosted jobs (${automaticReserve} reserved, ${prAdmission.planned} ready, cap ${cap})`);
+}
+
+// Use synthetic caps here. Live admission may intentionally wait for an automatic wave to finish.
+for (const builds of [1, 2]) {
+  const queueJobs = Object.values(prAdmission.mergeGroup.workflows).reduce((total, jobs) => total + jobs, 0);
+  const automaticReserve = builds * queueJobs + mainPushWave;
+  const minimumCap = automaticReserve + prAdmission.planned;
+  assert.doesNotThrow(() => checkTransitionJobLimit(builds, minimumCap));
+  for (const cap of [minimumCap - 1, automaticReserve]) {
+    assert.throws(() => checkTransitionJobLimit(builds, cap), {
+      message: `Ready PR and automatic work need ${minimumCap} hosted jobs (${automaticReserve} reserved, ${prAdmission.planned} ready, cap ${cap})`,
+    });
+  }
+}
+
+const controlsPath = process.env.HOSTED_RUNNER_TRANSITION_CONTROLS;
+if (controlsPath) {
+  const { cap, merge_builds: builds } = JSON.parse(fs.readFileSync(controlsPath, 'utf8'));
+  assert.ok(typeof cap === 'string' && /^[0-9]+$/.test(cap) && Number.isSafeInteger(Number(cap)) && Number(cap) > 0,
+    'Hosted runner job cap must be a positive decimal integer');
+  assert.ok(Number.isSafeInteger(builds) && builds > 0, 'Merge-queue Build concurrency must be a positive integer');
+  checkTransitionJobLimit(builds, Number(cap));
+}
 
 for (const [file, { on }] of Object.entries(hostedWorkflows)) {
   if (!workflowEvents(on).includes('push')) continue;
@@ -421,7 +452,7 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 }
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 6, merge_group: 21, schedule: 21 })) {
+for (const [event, expected] of Object.entries({ pull_request: 7, merge_group: 22, schedule: 22 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
 
@@ -442,18 +473,18 @@ const syntheticReadJobs = (length, extraJobs = {}) => () => ({
     ...extraJobs,
   },
 });
-assert.doesNotThrow(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syntheticReadJobs(hostedJobLimit)));
-assert.throws(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syntheticReadJobs(hostedJobLimit + 1)),
+assert.doesNotThrow(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syntheticReadJobs(defaultHostedJobLimit)));
+assert.throws(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syntheticReadJobs(defaultHostedJobLimit + 1)),
   /pull_request can select \d+ hosted CI jobs \(limit \d+\)/);
 
 const syntheticNightlyJobs = { ...syntheticHostedJobs, extended: {} };
-const readSyntheticNightlyCall = syntheticReadJobs(21, {
+const readSyntheticNightlyCall = syntheticReadJobs(defaultHostedJobLimit - 1, {
   visual: { if: "github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines" },
 });
 assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'schedule', readSyntheticNightlyCall));
 assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'workflow_dispatch', readSyntheticNightlyCall));
 assert.throws(() => checkHostedJobLimit({ ...syntheticNightlyJobs, rehearsal: {} }, 'schedule', readSyntheticNightlyCall),
-  /schedule can select 23 hosted CI jobs \(limit 22\)/);
+  { message: `schedule can select ${defaultHostedJobLimit + 1} hosted CI jobs (limit ${defaultHostedJobLimit})` });
 
 assert.deepEqual(changedPaths(base, (command, args) => {
   assert.equal(command, 'git');

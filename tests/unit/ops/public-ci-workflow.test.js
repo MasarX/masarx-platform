@@ -8,8 +8,9 @@ const { pathToFileURL } = require('node:url');
 const yaml = require('yaml');
 const ts = require('typescript');
 const {
-  countHostedJobs, matrixAxisWidth, peakHostedJobs, workflowEvents,
+  countHostedJobs, hostedJobLimit, matrixAxisWidth, peakHostedJobs, workflowEvents,
 } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
+const { shardCount } = require('../../../scripts/ci-hosted/console-vitest-coverage.cjs');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
 const { select, selectConsoleV2Vitest } = require('../../../scripts/ci-hosted/changes.cjs');
 const { matchesCriticalPath, readPolicy } = require('../../../scripts/ci-hosted/review-verdict.cjs');
@@ -661,7 +662,7 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
-  test('keeps full Unit Jest coverage and groups app checks with two non-cancelling Ui Jest shards', () => {
+  test('keeps full Unit Jest coverage and runs both Ui Jest shards', () => {
     const { jobs } = workflow;
     const shard = '${{ matrix.shard }}/${{ strategy.job-total }}';
     expect(jobs.unit.strategy.matrix.shard)
@@ -691,8 +692,8 @@ unzip() { printf 'unpacked\n'; }
       .toBe("${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}");
     expect(jobs.ui.steps.find(step => step.id === 'chromium').if)
       .toBe("${{ !cancelled() && matrix.shard == 2 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
-    expect(jobs.ui.steps.at(-1).run).toContain('for subject in apps/console apps/portal apps/fieldops; do');
-    expect(jobs.ui.steps.at(-1).run).toContain('node scripts/ci-hosted/tasks.cjs typecheck "$subject" || result=$?');
+    expect(jobs['console-vitest'].steps.find(step => step.name === 'Typecheck present apps sequentially').run).toContain('for subject in apps/console apps/portal apps/fieldops; do');
+    expect(jobs['console-vitest'].steps.find(step => step.name === 'Typecheck present apps sequentially').run).toContain('node scripts/ci-hosted/tasks.cjs typecheck "$subject" || result=$?');
     const consoleSteps = jobs['build-console'].steps;
     const legacyBuildIndex = consoleSteps.findIndex(step => step.name === 'Build present console');
     const liveBuildIndex = consoleSteps.findIndex(step => step.name === 'Build Console V2 in live mode');
@@ -734,6 +735,10 @@ unzip() { printf 'unpacked\n'; }
           expect(limit).toBeUndefined();
           continue;
         }
+        if (file === 'public-ci.yml' && id === 'ui') {
+          expect(limit).toBeUndefined();
+          continue;
+        }
         const fullWidth = matrixAxisWidth(strategy.matrix, `${file}/${id}`, 'schedule');
         expect(limit).toBe(`\${{ github.event_name == 'pull_request' && 1 || ${fullWidth} }}`);
       }
@@ -747,9 +752,9 @@ unzip() { printf 'unpacked\n'; }
     const nightly = readWorkflow('nightly.yml');
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
       .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
-    expect(ciCounts).toEqual({ pull_request: 6, merge_group: 21, schedule: 21, workflow_call: 21, workflow_dispatch: 22 });
-    expect(nightlyCounts).toEqual({ schedule: 22, workflow_dispatch: 22 });
-    expect(Math.max(...Object.values(ciCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(22);
+    expect(ciCounts).toEqual({ pull_request: 7, merge_group: 22, schedule: 22, workflow_call: 22, workflow_dispatch: 23 });
+    expect(nightlyCounts).toEqual({ schedule: 23, workflow_dispatch: 23 });
+    expect(Math.max(...Object.values(ciCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(hostedJobLimit);
     for (const name of fullJobs.slice(2)) expect(workflow.jobs[name].if).toBe(fullAfterPreflight);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
     expect(workflow.jobs.ui.steps.find(step => step.id === 'chromium').if)
@@ -1139,6 +1144,7 @@ unzip() { printf 'unpacked\n'; }
     });
     // These inline commands need no repository files before checkout.
     expect(beforeCheckout.sort()).toEqual([
+      'public-ci.yml/ci-gate/Require complete Console V2 Vitest shard results',
       'public-ci.yml/ci-gate/Require complete Ui Jest shard results',
       'public-ci.yml/ci-gate/Require the complete producer set',
       'public-ci.yml/ci-gate/verdict-base',
@@ -1375,7 +1381,7 @@ unzip() { printf 'unpacked\n'; }
     expect(format['continue-on-error']).toBeUndefined();
     expect(jobs.unit.steps.indexOf(format)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'install'));
     expect(jobs.unit.steps.indexOf(format)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'lint_base'));
-    const affected = { ui: ['ui', 'typecheck'] };
+    const affected = { ui: ['ui'] };
     expect(jobs['append-only'].outputs).toMatchObject({
       pr_base: '${{ steps.pr-base.outputs.base }}',
       pr_pin_attempt: '${{ steps.pr-base.outputs.attempt }}',
@@ -1385,7 +1391,7 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs.unit.env.LOCAL_GATE_BASE_SHA).toBe(
       '${{ needs.append-only.outputs.pr_base || github.event.merge_group.base_sha }}',
     );
-    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_vitest', 'pr_base', 'pr_pin_attempt', 'typecheck', 'ui', 'unit']);
+    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_vitest', 'pr_base', 'pr_pin_attempt', 'typecheck', 'ui', 'unit', 'vitest_count']);
     expect(jobs['append-only'].outputs.unit).toBe('${{ steps.changes.outputs.unit }}');
     for (const [name, gates] of Object.entries(affected)) {
       const outputs = gates.map(gate => `needs.append-only.outputs.${gate} != 'false'`).join(' || ');
@@ -1538,15 +1544,29 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
-  test('runs Console V2 Vitest on Ui Jest shard 1 and honors explicit light selection', () => {
+  test('runs the selected Vitest matrix for ready PRs and for the full suite', () => {
     const { jobs } = workflow;
-    const step = jobs.ui.steps.find(candidate => candidate.name === 'Run Console v2 Vitest');
     expect(jobs['append-only'].outputs.console_v2_vitest).toBe('${{ steps.changes.outputs.console_v2_vitest }}');
-    expect(step.if).toBe(
-      "${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' "
-      + "&& (env.FULL_CI == 'true' || needs.append-only.result != 'success' "
-      + "|| needs.append-only.outputs.console_v2_vitest != 'false') }}",
-    );
+    const expression = jobs['console-vitest'].if.slice(3, -2).replaceAll('needs.append-only', "needs['append-only']");
+    function selected(event, result, outputs) {
+      return runInNewContext(expression, {
+        cancelled: () => false, fromJSON: JSON.parse, github: { event_name: event }, needs: { 'append-only': { result, outputs } },
+      }, { timeout: 1000 });
+    }
+    const prBase = { pr_base: 'a'.repeat(40) };
+    expect(selected('pull_request', 'success', prBase)).toBe(true);
+    expect(selected('pull_request', 'success', { ...prBase, vitest_count: '3', typecheck: 'false' })).toBe(true);
+    const withoutTypecheck = { ...prBase, vitest_count: '3', typecheck: 'false' };
+    expect(selected('pull_request', 'success', { ...withoutTypecheck, ui: 'false' })).toBe(false);
+    expect(selected('pull_request', 'success', { ...withoutTypecheck, console_v2_vitest: 'false' })).toBe(false);
+    expect(selected('pull_request', 'success', { ...withoutTypecheck, vitest_count: '2' })).toBe(false);
+    expect(selected('pull_request', 'success', { ...prBase, ui: 'false', typecheck: 'true' })).toBe(true);
+    expect(selected('pull_request', 'failure', prBase)).toBe(true);
+    expect(selected('pull_request', 'success', { pr_base: '' })).toBe(false);
+    expect(selected('pull_request', 'skipped', {})).toBe(false);
+    for (const event of ['merge_group', 'workflow_dispatch', 'schedule']) {
+      expect(selected(event, 'success', {})).toBe(true);
+    }
   });
 
   test('calls both Android Detox jobs with read-only access and retains the signed-build smoke', () => {
@@ -1605,8 +1625,9 @@ unzip() { printf 'unpacked\n'; }
       expect(setup.with['package-manager-cache']).toBe(false);
       expect(setup.with['node-version-file']).toBe('.nvmrc');
       expect(install.uses).toBe('./.github/actions/ci-workspace-dependencies');
-      const subject = name === 'build-portal-landing' ? 'portal' : 'present';
-      expect(install.if).toBe(`steps.subject.outputs.${subject} == 'true'`);
+      expect(install.if).toBe(name === 'build-portal-landing'
+        ? "steps.subject.outputs.portal == 'true' || env.VITEST_SHARD != ''"
+        : "steps.subject.outputs.present == 'true'");
       expect(install.with?.save).toBeUndefined();
     }
     const visual = jobs['visual-baselines'];
@@ -1786,7 +1807,7 @@ unzip() { printf 'unpacked\n'; }
     ['append-only'],
     [migrationPreflight, 'append-only', ['Migrations are append-only']],
     ['unit'],
-    ['ui'],
+    ['ui', 'ui', ['Run subject', 'Run Next.js Console and Portal signed-in journeys']],
     ['build-console'],
     ['build-portal-landing'],
     ['e2e'],
@@ -1858,10 +1879,10 @@ unzip() { printf 'unpacked\n'; }
     expect(command).toContain('good = set(needs) == expected');
     expect(command).toContain("allowed = {'success'}");
     expect(command).toContain("if name == 'visual-baselines' and os.environ['VISUAL_REQUESTED'] != 'true':");
-    expect(command).toContain("'ui': ('ui', 'typecheck')");
+    expect(command).toContain("name == 'console-vitest'");
     expect(result.steps[0].env.AFFECTED_REQUESTED).toBe("${{ github.event_name == 'pull_request' }}");
     expect(command).toContain("gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}");
-    expect(command).toContain("and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):");
+    expect(command).toContain("and any(gates.get(gate) == 'false' for gate in affected_jobs[name])):");
     expect(command).toContain('sys.exit(0 if good else 1)');
     const downloadAction = 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333';
     const optionalTransfers = {
@@ -1918,6 +1939,16 @@ unzip() { printf 'unpacked\n'; }
     check({ overrides: { ui: { result: 'skipped' } } }, 1);
     check({ overrides: { unit: { result: 'failure' } } }, 1);
     check({ overrides: { ui: { result: 'failure' } } }, 1);
+    check({ overrides: { 'console-vitest': { result: 'skipped' } } }, 1);
+    for (const outputs of [
+      { typecheck: 'false', console_v2_vitest: 'false' },
+      { typecheck: 'false', ui: 'false' },
+      { typecheck: 'false', vitest_count: '2' },
+    ]) {
+      const overrides = { 'console-vitest': { result: 'skipped' }, 'append-only': { result: 'success', outputs } };
+      check({ overrides }, 0);
+      check({ full: true, overrides }, 1);
+    }
     check({ overrides: {
       unit: { result: 'skipped' },
       'append-only': { result: 'success', outputs: { unit: 'false' } },
@@ -2342,8 +2373,9 @@ unzip() { printf 'unpacked\n'; }
     expect(ui.steps.indexOf(producer)).toBe(ui.steps.findIndex(step => step.id === 'jest_gate') + 1);
     expect(ui.outputs).toEqual({
       shard_count: '${{ strategy.job-total }}',
-      ...Object.fromEntries(ui.strategy.matrix.shard.map(index => [
-        `ui_shard_${index}`, `\${{ matrix.shard == ${index} && steps.ui_coverage.outputs.report || '' }}`,
+      ...Object.fromEntries(ui.strategy.matrix.shard.flatMap(index => [
+        [`ui_shard_${index}`, `\${{ matrix.shard == ${index} && steps.ui_coverage.outputs.report || '' }}`],
+        [`vitest_${index}`, `\${{ matrix.shard == ${index} && steps.coverage.outputs.report || '' }}`],
       ])),
     });
     expect(unit.outputs.ui_inventory).toBe("${{ matrix.shard == 1 && steps.suite_coverage.outputs.ui_inventory || '' }}");
@@ -2404,20 +2436,56 @@ unzip() { printf 'unpacked\n'; }
     expect(result).toMatchObject({ status: 1, stderr: expect.stringContaining('Invalid Ui Jest shard identifier') });
   });
 
-  test('shares UI setup while keeping typecheck selection independent', () => {
-    const ui = workflow.jobs.ui;
-    const detect = ui.steps.find(step => step.id === 'typecheck-subject');
-    expect(ui.permissions ?? workflow.permissions).toEqual({ contents: 'read' });
-    expect(ui.env.UI_REQUESTED)
-      .toBe("${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}");
-    expect(detect.if)
-      .toBe("${{ !cancelled() && matrix.shard == 1 && (needs.append-only.result != 'success' || needs.append-only.outputs.typecheck != 'false') }}");
+  test('selects and runs typecheck independently of Vitest and Ui Jest', () => {
+    const { ui, 'console-vitest': job } = workflow.jobs;
+    const detect = job.steps.find(step => step.id === 'typecheck_subject');
+    expect(job.permissions ?? workflow.permissions).toEqual({ contents: 'read' });
+    expect(job.if).toContain("needs.append-only.outputs.typecheck != 'false'");
+    expect(ui.if).not.toContain('typecheck');
     expect(detect.run).toBe('node scripts/ci-hosted/tasks.cjs detect typecheck');
-    expect(ui.steps.find(step => step.id === 'subject').if)
-      .toBe("env.UI_REQUESTED == 'true' || steps.typecheck-subject.outputs.present == 'true'");
-    expect(ui.steps.at(-1).if)
-      .toBe("${{ !cancelled() && steps.install.outcome == 'success' && steps.typecheck-subject.outputs.present == 'true' }}");
-    expect(ui.steps.at(-1)['continue-on-error']).toBeUndefined();
+    const check = job.steps.find(step => step.name === 'Typecheck present apps sequentially');
+    expect(check.if)
+      .toBe("${{ !cancelled() && steps.install.outcome == 'success' && steps.typecheck_subject.outputs.present == 'true' }}");
+    expect(check['continue-on-error']).toBeUndefined();
+  });
+
+  test('derives the shard count and shares the same Vitest run across existing jobs', () => {
+    const job = workflow.jobs['console-vitest'];
+    const sample = require('../../../.github/ci-timings.json').console_v2_vitest_sharding;
+    expect(shardCount()).toBe(3);
+    expect(shardCount({ ...sample, pull_request: { step_max_seconds: 480 } })).toBe(2);
+    expect(() => shardCount({ ...sample, pull_request: { step_max_seconds: 721 } }))
+      .toThrow('needs 4 shards but CI provides 3');
+    expect(workflow.jobs.ui.env.VITEST_SHARD).toContain("matrix.shard == 1 || github.event_name == 'pull_request'");
+    expect(workflow.jobs['build-portal-landing'].env.VITEST_SHARD).toContain("format('2/{0}'");
+    expect(job.env.VITEST_SHARD).toContain("format('3/{0}'");
+    const runVitest = ({ steps }) => steps.find(step => step.name === 'Run Console v2 Vitest');
+    expect(runVitest(job)).toEqual(runVitest(workflow.jobs.ui));
+    expect(runVitest(job)).toEqual(runVitest(workflow.jobs['build-portal-landing']));
+    expect(runVitest(job)).toMatchObject({
+      'timeout-minutes': 8,
+      run: expect.stringContaining('--shard="$VITEST_SHARD" --retry=0'),
+    });
+  });
+
+  test('requires Vitest reports to account for every expected file exactly once', () => {
+    const gate = workflow.jobs['ci-gate'].steps.find(step => step.name === 'Require complete Console V2 Vitest shard results');
+    const context = { run: '1', sha: 'a'.repeat(40) };
+    const files = ['apps/console-v2/src/a.test.ts', 'apps/console-v2/src/b.test.ts', 'apps/console-v2/src/c.test.ts'];
+    const shard = (index, reported) => JSON.stringify({ ...context, shard: `${index}/2`, files: reported, tests: reported.length });
+    function verify(second) {
+      return spawnSync('bash', ['-c', gate.run], {
+        encoding: 'utf8',
+        env: { ...process.env, GITHUB_RUN_ID: context.run, GITHUB_SHA: context.sha,
+          VITEST_COUNT: '2', VITEST_INVENTORY: JSON.stringify({ ...context, files }),
+          VITEST_UI_SHARDS: JSON.stringify({ vitest_1: shard(1, files.slice(0, 1)), vitest_2: second }),
+        },
+      });
+    }
+    expect(verify(shard(2, files.slice(1)))).toMatchObject({ status: 0, stdout: expect.stringContaining('all 3 expected test files') });
+    expect(verify(shard(2, files.slice(1, 2)))).toMatchObject({ status: 1, stderr: expect.stringContaining('Missing Console V2 Vitest files') });
+    expect(verify(shard(2, files.slice(0, 2)))).toMatchObject({ status: 1, stderr: expect.stringContaining('Duplicate or unexpected') });
+    expect(verify(undefined)).toMatchObject({ status: 1, stderr: expect.stringContaining('Missing or invalid') });
   });
 
   test('uploads screened Landing and Console V2 Playwright output only after a suite fails', () => {

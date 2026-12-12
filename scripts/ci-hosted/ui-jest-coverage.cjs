@@ -2,9 +2,9 @@
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 
-function assertRunContext(run, sha) {
+function assertRunContext(run, sha, suite = 'Ui Jest') {
   if (!/^[1-9]\d*$/.test(run) || !/^[a-f0-9]{40}$/.test(sha)) {
-    throw new Error('Invalid Ui Jest run ID or checkout SHA');
+    throw new Error(`Invalid ${suite} run ID or checkout SHA`);
   }
 }
 
