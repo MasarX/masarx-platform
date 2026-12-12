@@ -11,24 +11,6 @@ import { redirect } from "next/navigation";
 import messages from "../../packages/config/messages/en.json";
 
 jest.mock("next/navigation", () => ({ ...jest.requireActual("next/navigation"), redirect: jest.fn() }));
-jest.mock("next-intl", () => {
-  const original = jest.requireActual("next-intl");
-  return {
-    ...original,
-    createTranslator: (options: { namespace?: string; messages: Record<string, unknown> }) => {
-      const translator = original.createTranslator(options);
-      // The shared test shim predates next-intl's has method. Mock only that lookup.
-      translator.has = (key: string) => {
-        const path = options.namespace ? `${options.namespace}.${key}` : key;
-        const value = path.split(".").reduce<unknown>((current, part) =>
-          current && typeof current === "object" ? (current as Record<string, unknown>)[part] : undefined,
-          options.messages);
-        return typeof value === "string" && value.length > 0;
-      };
-      return translator;
-    },
-  };
-});
 jest.mock("@masarx/auth", () => ({ getVerifiedUser: jest.fn() }));
 jest.mock("@masarx/api/server", () => ({ createUiServerClient: jest.fn() }));
 
