@@ -1,5 +1,6 @@
 """GitHub REST collection and configured App command execution."""
 
+from email.utils import parsedate_to_datetime
 from http.client import HTTPException, HTTPSConnection
 import json
 import os
@@ -42,6 +43,17 @@ class ActionsAPI:
         self.requests = 0
         self.limit = budget
         self.last_request = 0.0
+        self.response_date = None
+
+    def response_time(self):
+        """GitHub's clock at the last successful REST read, at HTTP Date precision."""
+        try:
+            stamp = parsedate_to_datetime(self.response_date)
+            if stamp.tzinfo is None:
+                raise ValueError
+            return int(stamp.timestamp())
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ReadUnavailable("GitHub response date unavailable") from error
 
     def get(self, path, **query):
         if self.requests >= self.limit:
@@ -57,6 +69,7 @@ class ActionsAPI:
             body = response.read()
             if response.status != 200:
                 raise ReadUnavailable(f"GitHub REST returned HTTP {response.status}")
+            self.response_date = response.getheader("Date")
             remaining = response.getheader("X-RateLimit-Remaining")
             if remaining is not None:
                 self.limit = min(self.limit, self.requests + int(remaining))

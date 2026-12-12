@@ -5,6 +5,7 @@ from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,7 @@ ACTIONS_READER = "HOSTED_RUNNER_ACTIONS_READ_COMMAND"
 DISPATCH_COMMAND = "HOSTED_RUNNER_DISPATCH_COMMAND"
 VARIABLE_READER = "HOSTED_RUNNER_VARIABLE_READ_COMMAND"
 CAP_VARIABLE = "HOSTED_RUNNER_JOB_CAP"
+GITHUB_ACTIONS_APP_ID = 15368
 PLANNER = Path(__file__).resolve().parents[2] / "ci-hosted" / "hosted-workflow-budget.cjs"
 COMMIT_SHA = re.compile(r"[a-f0-9]{40}", re.ASCII)
 
@@ -146,7 +148,8 @@ def reservation_load(reservations, runs, now, snapshot_at=None):
     for entry in reservations:
         visible = [run for run in runs if same_target(entry, run)
                    and run_key(run) not in entry["ignored"]
-                   and (run["id"] == entry.get("id") or run["created"] >= int(entry["admitted"]))]
+                   and (run["id"] == entry.get("id")
+                        or run["created"] >= entry.get("earliest", int(entry["admitted"])))]
         if visible:
             entry["last_visible"] = snapshot_at if snapshot_at is not None else now
         deadline = max(entry["admitted"] + LAUNCH_SECONDS, entry.get("last_visible", 0) + CACHE_SECONDS)
@@ -299,7 +302,7 @@ def wait_for_capacity(directory, requests, plan, repositories, cap_repository, d
                 if position == 1 and projected <= snapshot["cap"]:
                     if validate:
                         try:
-                            validate()
+                            checked_at = validate()
                         except ReadUnavailable:
                             del waiters[ticket]
                             save_state(state_path, state)
@@ -311,7 +314,7 @@ def wait_for_capacity(directory, requests, plan, repositories, cap_repository, d
                         entry = {**request, "admitted": now}
                         if launch:
                             # Persist a conservative hold before the single POST, even if interrupted.
-                            entry.update(unverified=True, planned=snapshot["cap"])
+                            entry.update(unverified=True, planned=snapshot["cap"], earliest=checked_at)
                         entry["ignored"] = [run_key(run) for run in runs if same_target(entry, run)]
                         state["reservations"].append(entry)
                     del waiters[ticket]
@@ -409,20 +412,25 @@ def dispatch_command(repository):
     return writer
 
 
-def require_dispatch_protection(repository, ref, default_branch):
+def require_dispatch_protection(repository, ref, default_branch, bounded):
     # GitHub resolves the launch ref at submission and the default branch at each
     # listener event. A successful point-in-time SHA read cannot protect either window.
     default_ref = f"refs/heads/{default_branch}"
-    protected = read_with_app(VARIABLE_READER, repository, __file__, "read-dispatch-protection",
+    action = "read-dispatch-policy" if bounded else "read-dispatch-protection"
+    protected = read_with_app(VARIABLE_READER, repository, __file__, action,
                               repository, ref, default_ref, timeout=CACHE_SECONDS)
     if protected is not True:
-        raise ReadUnavailable("Dispatch and listener refs must be protected against updates and deletion.")
+        raise ReadUnavailable("Dispatch and listener refs must be protected by an enforced capacity bound.")
 
 
 def verify_dispatch_refs(repository, ref, source, default_branch, default_sha):
     refs = dispatch_refs(repository, ref)
-    if refs != {"source": source, "defaultBranch": default_branch, "defaultSha": default_sha}:
+    if not isinstance(refs, dict) or type(refs.get("checkedAt")) is not int:
+        raise ReadUnavailable("Missing GitHub time for dispatch verification.")
+    expected = {"source": source, "defaultBranch": default_branch, "defaultSha": default_sha}
+    if any(refs.get(key) != value for key, value in expected.items()):
         raise ReadUnavailable("The dispatch ref or target default branch moved. Resolve both again before dispatch.")
+    return refs["checkedAt"]
 
 
 def verify_dispatch_run(target, attempt, default_branch, default_sha, ref=None):
@@ -436,7 +444,11 @@ def verify_dispatch_run(target, attempt, default_branch, default_sha, ref=None):
     if (not isinstance(run, dict) or type(run.get("id")) is not int or type(run.get("attempt")) is not int
             or any(run.get(key) != value for key, value in expected.items())):
         raise ReadUnavailable("The dispatch run does not match the planned workflow revision.")
-    verify_dispatch_refs(repository, f"refs/heads/{default_branch}", default_sha, default_branch, default_sha)
+    checked_at = verify_dispatch_refs(repository, f"refs/heads/{default_branch}", default_sha, default_branch, default_sha)
+    # Both bounds and created_at come from GitHub at one-second precision. Reruns
+    # keep the original creation time and are identified by their attempt instead.
+    if ref and (type(run.get("created")) is not int or not target["earliest"] <= run["created"] <= checked_at):
+        raise ReadUnavailable("The returned run was not created in this dispatch window.")
 
 
 def launch_dispatch(entry, workflow, ref, inputs, default_branch, default_sha, command):
@@ -493,16 +505,18 @@ def admit(args):
 
     requests = []
     for source, target in targets:
+        workflow = args.workflow
         operation = planner_context(args, target)
         operation.update(targetDefaultSha=default_source, targetDefaultBranch=target_default_branch)
+        default_ref = f"refs/heads/{target_default_branch}"
         if target["event"] == "workflow_dispatch" and args.run_id:
             # The run pins its commit, but Actions does not expose its original input payload here.
             operation = {"defaultBranch": args.default_branch, "targetDefaultSha": default_source,
-                         "targetDefaultBranch": target_default_branch, "useInputDefaults": False}
+                         "targetDefaultBranch": target_default_branch, "useInputDefaults": False, "requireBound": True}
             target["sha"] = source
 
             def validate():
-                require_dispatch_protection(repository, f"refs/heads/{target_default_branch}", target_default_branch)
+                require_dispatch_protection(repository, default_ref, target_default_branch, plan.get("bounded"))
                 verify_dispatch_run(target, target["after_attempt"], target_default_branch, default_source)
         elif target["event"] == "workflow_dispatch":
             if not args.dispatch:
@@ -512,18 +526,39 @@ def admit(args):
                 raise ValueError("dispatch needs a branch or tag and its source commit")
             if args.branch and ref != f"refs/heads/{args.branch}":
                 raise ValueError("--branch and --ref must identify the same dispatch ref")
-            target["sha"] = source
+            if len({key.lower() for key, _ in args.input}) != len(args.input):
+                raise ValueError("duplicate dispatch input")
             command = dispatch_command(repository)
+            requested_ref, requested_source = ref, source
+            if workflow == "nightly-topic.yml":
+                raise ValueError("Request nightly.yml with the topic ref and expected_sha")
+            if workflow == "nightly.yml" and ref.startswith("refs/heads/") and ref != default_ref:
+                if (target_default_branch != "main" or not COMMIT_SHA.fullmatch(source)
+                        or operation["inputs"] != {"expected_sha": source}):
+                    raise ValueError("topic diagnostics need the exact topic commit as expected_sha")
+                target.update(topic_ref=ref, topic_sha=source)
+                workflow = "nightly-topic.yml"
+                ref, source = default_ref, default_source
+                operation.update(ref=ref, sha=source, inputs={
+                    "ref_digest": hashlib.sha256(requested_ref.encode()).hexdigest(),
+                    "topic_ref": requested_ref, "expected_sha": requested_source, "workflow_sha": source,
+                })
+                target.update(branch=target_default_branch, workflow=f"./.github/workflows/{workflow}")
+            if ref == default_ref and source != default_source:
+                raise ValueError("default dispatch must use the target default commit")
+            operation["requireBound"] = ref == default_ref or ref.startswith("refs/tags/")
+            target["sha"] = source
 
             def validate():
-                require_dispatch_protection(repository, ref, target_default_branch)
-                verify_dispatch_refs(repository, ref, source, target_default_branch, default_source)
+                require_dispatch_protection(repository, ref, target_default_branch, plan.get("bounded"))
+                return verify_dispatch_refs(repository, requested_ref, requested_source, target_default_branch,
+                                            default_source)
 
             def launch(entry):
-                launch_dispatch(entry, args.workflow, ref, operation["inputs"], target_default_branch,
+                launch_dispatch(entry, workflow, ref, operation["inputs"], target_default_branch,
                                 default_source, command)
 
-        plan = read_plan(source, args.reserve_sha, target["event"], args.workflow, operation)
+        plan = read_plan(source, args.reserve_sha, target["event"], workflow, operation)
         request = {key: value for key, value in target.items() if key != "ref"}
         requests.append({**request, "planned": plan["planned"], "downstream": plan["downstream"]})
     if requests:
@@ -585,17 +620,31 @@ def ref_commit(api, repo, ref):
     return obj["sha"]
 
 
-def protected_dispatch_refs(api, repository, ref, default_ref):
-    """Require active repository rules without any bypass for both workflow snapshots."""
+def protected_dispatch_refs(api, repository, ref, default_ref, *, bounded=False):
+    """Require the installed CI contract on moving main, or immutable snapshots."""
+    if bounded:
+        branch = quote(default_ref.removeprefix("refs/heads/"), safe="")
+        applied = api.get(f"/repos/{repository}/rules/branches/{branch}")
+        required = {"deletion", "non_fast_forward", "pull_request", "merge_queue"}
+        if not required.issubset(rule["type"] for rule in applied):
+            return False
+        if not any(check["context"] == "ci-gate" and check.get("integration_id") == GITHUB_ACTIONS_APP_ID
+                   for rule in applied if rule["type"] == "required_status_checks"
+                   for check in rule["parameters"]["required_status_checks"]):
+            return False
+        if ref == default_ref:
+            return True
+        if not ref.startswith("refs/tags/"):
+            return False
     path = f"/repos/{repository}/rulesets"
-    pending = {ref, default_ref}
+    pending = {ref} if bounded else {ref, default_ref}
     for summary in api.get(path, includes_parents="false", per_page=100):
         if summary["enforcement"] != "active" or summary["target"] not in ("branch", "tag"):
             continue
         ruleset = api.get(f"{path}/{int(summary['id'])}")
         if (ruleset["id"] != summary["id"] or ruleset["enforcement"] != "active"
                 or ruleset["source_type"] != "Repository" or ruleset["source"].lower() != repository
-                or ruleset.get("bypass_actors") != []):
+                or ruleset.get("bypass_actors", [] if bounded else None) != []):
             continue
         rules = {rule["type"]: rule for rule in ruleset["rules"]}
         if not {"update", "deletion"}.issubset(rules):
@@ -629,11 +678,15 @@ def app_read(argv):
     try:
         repository = repository_name(repository)
         api = ActionsAPI()
-        if operation == "read-dispatch-protection":
-            result = protected_dispatch_refs(api, repository, *args)
+        if operation in ("read-dispatch-protection", "read-dispatch-policy"):
+            result = protected_dispatch_refs(api, repository, *args, bounded=operation == "read-dispatch-policy")
         elif operation == "read-dispatch-run":
             run = api.get(f"/repos/{repository}/actions/runs/{int(args[0])}")
+            created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+            if created.tzinfo is None:
+                raise ReadUnavailable("Run creation time has no time zone")
             result = {"id": run["id"], "repository": repository_name(run["repository"]["full_name"]),
+                      "created": int(created.timestamp()),
                       "source": run["head_sha"], "branch": run["head_branch"],
                       "event": run["event"], "attempt": run["run_attempt"],
                       "workflow": "./" + run["path"].split("@", 1)[0].removeprefix("./")}
@@ -643,7 +696,8 @@ def app_read(argv):
             default_ref = f"refs/heads/{default_branch}"
             default_sha = ref_commit(api, repo, default_ref)
             source = default_sha if args[0] == default_ref else ref_commit(api, repo, args[0])
-            result = {"source": source, "defaultBranch": default_branch, "defaultSha": default_sha}
+            result = {"source": source, "defaultBranch": default_branch, "defaultSha": default_sha,
+                      "checkedAt": api.response_time()}
         elif operation == "read-controls":
             branch = quote(args[0], safe="")
             rules = api.get(f"/repos/{repository}/rules/branches/{branch}")
@@ -664,6 +718,7 @@ def app_read(argv):
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] in (
         "read-actions", "read-controls", "read-dispatch-refs", "read-dispatch-run", "read-dispatch-protection",
+        "read-dispatch-policy",
     ):
         sys.exit(app_read(sys.argv[1:]))
     sys.exit(main())

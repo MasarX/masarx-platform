@@ -535,7 +535,113 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file, operation
   return { planned, reserve, mergeGroup, downstream: [...downstream.keys()] };
 }
 
-if (require.main === module) {
+const contractFile = 'config/ci/hosted-dispatch.json';
+const budgetCommand = 'node scripts/ci-hosted/base-guard.cjs hosted-workflow-budget.cjs';
+
+function dispatchContract(sha) {
+  return JSON.parse(sha
+    ? execFileSync('git', ['show', `${sha}:${contractFile}`], { encoding: 'utf8', timeout: 5000 })
+    : readFileSync(contractFile, 'utf8'));
+}
+
+// The base guard in required CI checks every possible replacement for a moving
+// default branch. A listener can run against yet another revision, so its bound
+// is independent of whether it currently has any eligible jobs.
+function checkDispatchContract(workflows, contract) {
+  const read = file => workflowAt(workflows, file);
+  const ci = read(buildWorkflow);
+  const guard = ci.jobs['append-only']?.steps?.find(step => step.run === budgetCommand);
+  if (!['pull_request', 'merge_group'].every(event => matchesAdmissionEvent(ci, event)) ||
+      !ci.jobs['ci-gate']?.needs?.includes('append-only') || !guard || guard['continue-on-error'] ||
+      guard.if !== "github.event_name == 'pull_request' || github.event_name == 'merge_group'") {
+    throw new Error('Dispatch ceilings require the base guard in ci-gate');
+  }
+  const parents = new Set(Object.values(contract.listeners).flatMap(rule => rule.parents.map(p => p.toLowerCase())));
+  const topic = read(workflowPath('nightly-topic'));
+  const job = topic.jobs['extended-tests'];
+  if (Object.keys(topic.jobs).length !== 1 || !job || job.uses || job.strategy || Object.hasOwn(job, 'if') || job.environment ||
+      job['runs-on'] !== 'ubuntu-24.04' || job.permissions?.contents !== 'read' ||
+      Object.keys(job.permissions).length !== 1 || parents.has(topic.name.toLowerCase())) {
+    throw new Error('Expected a single diagnostic job with read-only access and no listeners');
+  }
+  for (const [path, workflow] of Object.entries(workflows)) {
+    const file = path.split('/').at(-1);
+    function check(context, limit) {
+      const peak = peakWidth(workflow.jobs, read, context);
+      if (!Number.isSafeInteger(limit) || peak > limit) {
+        throw new Error(`${file} needs ${peak} jobs, exceeding its dispatch ceiling of ${limit}`);
+      }
+    }
+    if (matchesAdmissionEvent(workflow, 'workflow_dispatch')) {
+      const rule = contract.dispatch[file];
+      if (!rule || rule.name !== workflow.name) throw new Error(`Unbounded dispatch in ${file}`);
+      const dispatchDefinitions = workflow.on.workflow_dispatch?.inputs;
+      check(jobContext('workflow_dispatch', { dispatchDefinitions }), rule.peak);
+      for (const [key, limits] of Object.entries(rule.choices ?? {})) {
+        // A choice can be introduced after the ceiling is installed. Once
+        // selectable, every combination with the other inputs must fit.
+        const names = Object.keys(dispatchDefinitions ?? {}).filter(name => name.toLowerCase() === key);
+        if (!names.length) continue;
+        if (names.length !== 1 || names[0] !== key) throw new Error(`Ambiguous choice input in ${file}`);
+        const choice = dispatchDefinitions[key];
+        if (choice.type !== 'choice') throw new Error(`Expected choice input ${key} in ${file}`);
+        for (const [value, limit] of Object.entries(limits)) {
+          check(jobContext('workflow_dispatch', { dispatchDefinitions, inputs: { [key]: value } }), limit);
+        }
+      }
+    }
+    if (matchesAdmissionEvent(workflow, 'workflow_run')) {
+      const rule = contract.listeners[file];
+      const trigger = workflow.on.workflow_run;
+      if (!rule || !Array.isArray(trigger?.workflows) || !trigger.workflows.length ||
+          !trigger.workflows.every(name => rule.parents.includes(name)) ||
+          trigger.types?.length !== 1 || trigger.types[0] !== 'completed' ||
+          !workflow.name || parents.has(workflow.name.toLowerCase())) {
+        throw new Error(`Unbounded workflow_run listener in ${file}`);
+      }
+      check(jobContext('workflow_run', { upstream: { event: 'workflow_dispatch' } }), rule.peak);
+    }
+  }
+}
+
+function boundDispatch(plan, workflows, defaults, file, operation, contract) {
+  checkDispatchContract(defaults, contract);
+  const path = `./.github/workflows/${file}`;
+  const source = workflowAt(workflows, path);
+  const moving = operation.ref === `refs/heads/${operation.targetDefaultBranch}`;
+  let direct;
+  if (moving) {
+    const rule = contract.dispatch[file];
+    if (!rule || source.name !== rule.name) throw new Error('Dispatch has no default-branch ceiling');
+    direct = rule.peak;
+    for (const [key, limits] of Object.entries(rule.choices ?? {})) {
+      const choice = source.on.workflow_dispatch?.inputs?.[key];
+      const value = operation.inputs?.[key];
+      if (choice?.type === 'choice' && choice.options?.includes(value) && Object.hasOwn(limits, value)) {
+        direct = Math.min(direct, limits[value]);
+      }
+    }
+  } else {
+    // A tag or original run pins the source graph. Do not reuse today's
+    // dispatch name or inputs for a historical run.
+    const dispatchDefinitions = source.on.workflow_dispatch?.inputs;
+    direct = peakWidth(source.jobs, called => workflowAt(workflows, called), jobContext('workflow_dispatch', {
+      ...operation, dispatchDefinitions, inputs: dispatchValues(dispatchDefinitions, operation),
+    }));
+  }
+  const listeners = Object.entries(contract.listeners).filter(([, rule]) =>
+    rule.peak && rule.parents.some(parent => parent.toLowerCase() === source.name?.toLowerCase()));
+  const planned = direct + listeners.reduce((sum, [, rule]) => sum + rule.peak, 0);
+  if (planned < plan.planned) throw new Error('Dispatch ceiling does not cover the selected graph');
+  return { ...plan, planned, downstream: listeners.map(([name]) => `./.github/workflows/${name}`), bounded: true };
+}
+
+if (require.main === module && process.argv[2] === '--check-dispatch') {
+  const contract = dispatchContract(process.argv[3]);
+  require('node:assert/strict').deepEqual(dispatchContract('HEAD'), contract,
+    'Changing dispatch ceilings requires a coordinated rollout after existing holds drain');
+  checkDispatchContract(loadHostedWorkflows(process.cwd(), 'HEAD'), contract);
+} else if (require.main === module) {
   const args = process.argv.slice(2);
   const [sha, reserveSha, event, file, contextFlag] = args;
   if (args.length && (![sha, reserveSha].every(value => /^[a-f0-9]{40}$/.test(value ?? '')) ||
@@ -553,9 +659,13 @@ if (require.main === module) {
   if (defaultSha && (defaultSha !== reserveSha || reserveRoot !== process.cwd())) {
     defaults = defaultSha === sha ? workflows : loadHostedWorkflows(process.cwd(), defaultSha);
   }
-  console.log(JSON.stringify(hostedAdmissionPlan(workflows, reserve, event ?? 'pull_request', file, operation, defaults)));
+  const plan = hostedAdmissionPlan(workflows, reserve, event ?? 'pull_request', file, operation, defaults);
+  const bounded = event === 'workflow_dispatch' && operation?.requireBound;
+  console.log(JSON.stringify(bounded
+    ? boundDispatch(plan, workflows, defaults, file, operation, dispatchContract(defaultSha)) : plan));
 }
 
 module.exports = {
+  boundDispatch, checkDispatchContract, dispatchContract,
   countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 };

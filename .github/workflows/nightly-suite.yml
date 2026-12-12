@@ -44,17 +44,7 @@ jobs:
           package-manager-cache: false
       - name: Install the pinned Supabase CLI
         shell: bash
-        run: |
-          node - <<'NODE'
-          const fs = require('node:fs');
-          const path = require('node:path');
-          const { installHostedCli } = require('./scripts/ci-hosted/backend.cjs');
-          const { run } = require('./scripts/ci-hosted/process.cjs');
-          const bin = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'nightly-cli-'));
-          installHostedCli((cmd, args, env) => run(cmd, args, { env, timeout: 60000 }), process.env, bin, bin)
-            .then(() => fs.appendFileSync(process.env.GITHUB_PATH, `${bin}\n`))
-            .catch(error => { console.error(error.message); process.exitCode = 1; });
-          NODE
+        run: node scripts/ci-hosted/nightly-cli.cjs
       - name: Run extended tests with disposable fixtures
         shell: bash
         env:

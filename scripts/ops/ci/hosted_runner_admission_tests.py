@@ -3,6 +3,7 @@
 import ast
 from collections import Counter
 from datetime import timedelta
+import hashlib
 import json
 import multiprocessing
 from pathlib import Path
@@ -102,7 +103,7 @@ class AdmissionTest(unittest.TestCase):
         plan = {"planned": 1, "reserve": {}, "mergeGroup": MERGE_GROUP, "downstream": []}
         for changed in ("source", "defaultSha", None):
             with self.subTest(changed=changed), tempfile.TemporaryDirectory() as directory:
-                refs = {"source": sha, "defaultBranch": "trunk", "defaultSha": default_sha}
+                refs = {"source": sha, "defaultBranch": "trunk", "defaultSha": default_sha, "checkedAt": 100}
 
                 def refresh(*_):
                     if changed:
@@ -147,7 +148,7 @@ class AdmissionTest(unittest.TestCase):
                                dispatch=True, input=[("expected_sha", moved)])
         plan = {"planned": 1, "reserve": {}, "mergeGroup": MERGE_GROUP, "downstream": []}
         snapshot = {"cap": 55, "merge_builds": 1, "runs": []}
-        for change in ("source", "defaultSha", "unknown", "id", "workflow", "repository", None):
+        for change in ("source", "defaultSha", "unknown", "id", "workflow", "repository", "stale", "future", "untimed", None):
             with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
                 refs = {"source": sha, "defaultBranch": "main", "defaultSha": sha}
                 state_file = Path(directory) / "admission.json"
@@ -156,10 +157,12 @@ class AdmissionTest(unittest.TestCase):
                     if action == "read-dispatch-protection":
                         return True
                     if action == "read-dispatch-refs":
-                        return refs.copy()
+                        return {**refs, "checkedAt": 100 if params[-1] == "refs/heads/topic" else 102}
                     self.assertEqual((action, params), ("read-dispatch-run", (REPO, "27")))
                     row = {"id": 27, "repository": REPO, "source": refs["source"], "branch": "topic",
-                           "workflow": CI, "attempt": 1, "event": args.event}
+                           "workflow": CI, "attempt": 1, "event": args.event, "created": 101}
+                    if change in ("stale", "future", "untimed"):
+                        row["created"] = {"stale": 10, "future": 103, "untimed": None}[change]
                     if change in ("id", "workflow", "repository"):
                         row[change] = {"id": 28, "workflow": DEV, "repository": "example/other"}[change]
                     return row
@@ -181,6 +184,7 @@ class AdmissionTest(unittest.TestCase):
                 }), patch.object(gate, "read_plan", return_value=plan), \
                         patch.object(gate, "refresh_snapshot", return_value=snapshot), \
                         patch.object(gate, "read_with_app", side_effect=read), \
+                        patch.object(gate.time, "time", return_value=100), \
                         patch.object(gate.subprocess, "run", side_effect=post) as launch:
                     with self.assertRaisesRegex(gate.ReadUnavailable, "require --dispatch"):
                         gate.admit(SimpleNamespace(**{**vars(args), "dispatch": False}))
@@ -239,10 +243,10 @@ class AdmissionTest(unittest.TestCase):
                     if action == "read-dispatch-refs":
                         if demand and mutable == "listener":
                             demand.append(4)
-                        return {"source": sha, "defaultBranch": "main", "defaultSha": sha}
+                        return {"source": sha, "defaultBranch": "main", "defaultSha": sha, "checkedAt": 101}
                     actual = "b" * 40 if mutable == "source" else sha
                     return {"id": 27, "repository": REPO, "source": actual, "branch": "topic",
-                            "workflow": CI, "attempt": 1, "event": args.event}
+                            "workflow": CI, "attempt": 1, "event": args.event, "created": 101}
 
                 with patch.dict(gate.os.environ, {
                     **app_settings(directory), "HOSTED_RUNNER_CAP_REPOSITORY": REPO,
@@ -264,6 +268,89 @@ class AdmissionTest(unittest.TestCase):
                     state = json.loads((Path(directory) / "admission.json").read_text())
                     self.assertEqual(state["waiters"], {})
                     self.assertEqual([e["planned"] for e in state["reservations"]], [] if mutable else [1])
+
+    def test_protected_dispatches_and_reruns_with_a_moving_default_branch(self):
+        main, topic = "b" * 40, PR["sha"]
+        default_ref = "refs/heads/main"
+        tag = "refs/tags/v1.2.3"
+        nightly = "nightly.yml"
+        diagnostic = "nightly-topic.yml"
+        active = [{"type": name} for name in ("deletion", "non_fast_forward", "pull_request",
+                                              "merge_queue", "code_scanning")]
+        active.append({"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": "ci-gate", "integration_id": 15368}]}})
+        release = ruleset("refs/tags/v*", target="tag")
+        del release["bypass_actors"]
+        for file, ref, rerun, width in (
+            (nightly, "refs/heads/topic", False, 1), (nightly, default_ref, False, 23),
+            (nightly, "refs/heads/topic", True, 23), (nightly, default_ref, True, 23),
+            (diagnostic, default_ref, True, 1), ("console-v2-auth-qualification.yml", default_ref, False, 1),
+            ("production-preflight.yml", tag, False, 1),
+        ):
+            with self.subTest(file=file, ref=ref, rerun=rerun), tempfile.TemporaryDirectory() as directory:
+                routed = ref.endswith("/topic") and not rerun
+                requested = main if ref == default_ref else topic
+                actual_ref = default_ref if routed else ref
+                actual_file = diagnostic if routed else file
+                actual_sha = main if routed else requested
+                inputs = {"workflow_commit" if file.startswith("console") else "expected_sha": requested}
+                args = SimpleNamespace(repository=REPO, reserve_sha=main, default_branch="main",
+                                       target_default_sha=None, target_default_branch=None, hook=False,
+                                       source_sha=requested, event="workflow_dispatch", branch=None, ref=ref,
+                                       head_sha=requested, run_id=27 if rerun else None,
+                                       after_attempt=1 if rerun else None, workflow=file,
+                                       dispatch=not rerun, input=[] if rerun else list(inputs.items()))
+
+                def read(_setting, _repo, _script, action, *params, **_kwargs):
+                    if action == "read-dispatch-protection":
+                        return False
+                    if action == "read-dispatch-policy":
+                        api = Mock()
+                        api.get.side_effect = [active, [release], release]
+                        self.assertEqual(params, (REPO, default_ref if rerun else actual_ref, default_ref))
+                        return gate.protected_dispatch_refs(api, *params, bounded=True)
+                    if action == "read-dispatch-refs":
+                        return {"source": main if params[-1] == default_ref else requested,
+                                "defaultBranch": "main", "defaultSha": main, "checkedAt": 100}
+                    self.assertEqual(action, "read-dispatch-run")
+                    return {"id": 27, "repository": REPO, "source": actual_sha, "branch": actual_ref.split("/", 2)[2],
+                            "workflow": "./.github/workflows/" + actual_file, "event": args.event,
+                            "attempt": 1, "created": 10 if rerun else 100}
+
+                snapshot = {"cap": 55, "merge_builds": 2, "runs": []}
+                plan = {"planned": width, "reserve": {}, "mergeGroup": MERGE_GROUP, "downstream": [], "bounded": True}
+                if routed:
+                    # Exactly one free runner before submitting the diagnostic.
+                    snapshot["runs"].append({**PR, "workflow": DEV, "running": 55 - MERGE_GROUP["perBuild"] - 1})
+                with patch.dict(gate.os.environ, {
+                    **app_settings(directory), "HOSTED_RUNNER_CAP_REPOSITORY": REPO,
+                    "HOSTED_RUNNER_REPOSITORIES": json.dumps([REPO]), "HOSTED_RUNNER_CACHE_DIR": directory,
+                }), patch.object(gate, "read_plan", return_value=plan) as budget, \
+                        patch.object(gate, "refresh_snapshot", return_value=snapshot), \
+                        patch.object(gate, "read_with_app", side_effect=read), \
+                        patch.object(gate, "run_with_app", return_value={"workflow_run_id": 27}) as submit:
+                    if routed:
+                        for invalid in ([], [("expected_sha", main)], [("expected_sha", topic), ("extra", "1")]):
+                            with self.assertRaises(ValueError):
+                                gate.admit(SimpleNamespace(**{**vars(args), "input": invalid}))
+                        submit.assert_not_called()
+                    gate.admit(args)
+                    self.assertEqual(budget.call_args.args[:4], (actual_sha, main, args.event, actual_file))
+                    self.assertTrue(budget.call_args.args[4]["requireBound"])
+                    self.assertEqual(submit.call_count, int(not rerun))
+                    entry, = json.loads((Path(directory) / "admission.json").read_text())["reservations"]
+                    self.assertEqual((entry["planned"], entry["sha"]), (width, actual_sha))
+                    if routed:
+                        inputs.update(topic_ref=ref, workflow_sha=main, ref_digest=hashlib.sha256(ref.encode()).hexdigest())
+                        self.assertEqual((entry["topic_ref"], entry["topic_sha"]), (ref, topic))
+                    if not rerun:
+                        self.assertIn(f"repos/{REPO}/actions/workflows/{actual_file}/dispatches", submit.call_args.args)
+                        self.assertEqual(json.loads(submit.call_args.kwargs["payload"]), {"ref": actual_ref, "inputs": inputs})
+
+        for incomplete in (active[:-1], active[1:], active[:3] + active[4:]):
+            api = Mock()
+            api.get.return_value = incomplete
+            self.assertFalse(gate.protected_dispatch_refs(api, REPO, default_ref, default_ref, bounded=True))
 
     def test_dispatch_protection_checks_exact_refs_and_rejects_bypass_and_exclusions(self):
         default_ref = "refs/heads/main"
@@ -291,17 +378,26 @@ class AdmissionTest(unittest.TestCase):
             with self.subTest(rule=suspect):
                 self.assertFalse(protected(suspect, release))
 
+    def test_dispatch_window_uses_the_service_clock(self):
+        api = gate.ActionsAPI.__new__(gate.ActionsAPI)
+        api.response_date = "Thu, 01 Jan 1970 00:01:40 GMT"
+        self.assertEqual(api.response_time(), 100)
+        for bad in (None, "", "invalid", "Thu, 01 Jan 1970 00:01:40"):
+            with self.subTest(date=bad), self.assertRaises(gate.ReadUnavailable):
+                api.response_date = bad
+                api.response_time()
+
     def test_dispatch_run_reader_returns_the_actual_response_identity(self):
         api = Mock()
         api.get.return_value = {"id": 28, "repository": {"full_name": REPO}, "head_sha": PR["sha"],
                                 "head_branch": "topic", "event": "workflow_dispatch",
-                                "path": CI, "run_attempt": 1}
+                                "path": CI, "run_attempt": 1, "created_at": "1970-01-01T00:00:10Z"}
         with patch.object(gate, "ActionsAPI", return_value=api), patch("builtins.print") as output:
             self.assertEqual(gate.app_read(["read-dispatch-run", REPO, "27"]), 0)
         api.get.assert_called_once_with(f"/repos/{REPO}/actions/runs/27")
         self.assertEqual(json.loads(output.call_args.args[0]), {
             "id": 28, "repository": REPO, "source": PR["sha"], "branch": "topic", "event": "workflow_dispatch",
-            "workflow": CI, "attempt": 1,
+            "workflow": CI, "attempt": 1, "created": 10,
         })
 
     def test_unverified_receipt_never_excludes_other_possible_launches(self):

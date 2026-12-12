@@ -379,6 +379,9 @@ jobs:
         env:
           GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         run: node scripts/ci-hosted/base-guard.cjs install-policy.cjs
+      - name: Check dispatch ceilings with base code
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        run: node scripts/ci-hosted/base-guard.cjs hosted-workflow-budget.cjs
       - name: Check proposed helper behavior
         timeout-minutes: 1
         run: |

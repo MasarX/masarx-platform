@@ -1,6 +1,6 @@
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { resolve } = require('node:path');
 const { parse } = require('yaml');
@@ -173,6 +173,87 @@ test('runs the complete hosted suite only on main and allows disposable branch d
   for (const job of [...Object.keys(nightly.jobs), ...Object.keys(suite.jobs)]) expect(mergeGate.needs).not.toContain(job);
   expect(Object.keys(suite.jobs)).not.toContain('ci-gate');
   expect(Object.values(suite.jobs).map(job => job.name)).not.toContain('ci-gate');
+});
+
+test('topic diagnostics isolate the exact topic checkout from the protected workflow and keep extended evidence', () => {
+  const topic = workflow('nightly-topic.yml');
+  const prior = suite.jobs['extended-tests'];
+  const job = topic.jobs['extended-tests'];
+  expect(topic.permissions).toEqual({});
+  expect(Object.keys(topic.on)).toEqual(['workflow_dispatch']);
+  expect(Object.keys(topic.jobs)).toEqual(['extended-tests']);
+  expect(job.permissions).toEqual({ contents: 'read' });
+  expect(job['runs-on']).toBe(prior['runs-on']);
+  expect(job['timeout-minutes']).toBe(prior['timeout-minutes']);
+  expect(JSON.stringify(topic)).not.toMatch(/secrets|github\.token|environment|deploy\.yml|promote-dev/i);
+  const [guard, trusted, node, cli, checkout, testStep, upload] = job.steps;
+  expect(trusted.with).toEqual({ ref: '${{ github.sha }}', path: 'workflow', 'persist-credentials': false });
+  expect(checkout.with).toEqual({ ref: '${{ inputs.expected_sha }}', path: 'candidate', 'persist-credentials': false });
+  expect(trusted.uses).toBe(prior.steps[0].uses);
+  expect(checkout.uses).toBe(trusted.uses);
+  expect(node.uses).toBe(prior.steps[1].uses);
+  expect(node.with).toEqual({ 'node-version-file': 'workflow/.nvmrc', 'package-manager-cache': false });
+  expect(cli.run).toBe(prior.steps[2].run);
+  expect(cli['working-directory']).toBe('workflow');
+  expect(testStep.run).toBe('bash workflow/scripts/ci/nightly-full.sh --hosted-topic');
+  expect(testStep.env).toEqual({ NIGHTLY_DISPATCH_SHA: '${{ inputs.expected_sha }}', NIGHTLY_TOPIC_REF: '${{ inputs.topic_ref }}' });
+  expect(upload).toEqual({ ...prior.steps.at(-1), with: { ...prior.steps.at(-1).with,
+    path: prior.steps.at(-1).with.path.replace(/^ci-reports/gm, 'candidate/ci-reports') } });
+
+  const inputs = { workflow_sha: 'b'.repeat(40), expected_sha: sha, topic_ref: 'refs/heads/Main' };
+  inputs.ref_digest = createHash('sha256').update(inputs.topic_ref).digest('hex');
+  expect(job.concurrency).toEqual({ group: 'tier3-extended-${{ inputs.ref_digest }}', 'cancel-in-progress': false });
+  const env = Object.fromEntries(Object.entries(guard.env).map(([k, expr]) => [k, expressionValue(expr, { inputs })]));
+  const execute = overrides => spawnSync('bash', ['--noprofile', '--norc', '-O', 'nocasematch', '-c', [
+    'git() { if [[ $1 == ls-remote ]]; then printf "%s\\t%s\\n" "$TIP" "$REMOTE_REF"; else command git "$@"; fi; }',
+    guard.run,
+  ].join('\n')], { encoding: 'utf8', env: {
+    PATH: process.env.PATH, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
+    GITHUB_SERVER_URL: 'synthetic', GITHUB_REPOSITORY: 'example/project', GITHUB_SHA: inputs.workflow_sha,
+    TIP: sha, REMOTE_REF: inputs.topic_ref, ...env, ...overrides,
+  } });
+  const valid = execute({});
+  expect(valid.status).toBe(0);
+  expect(valid.stdout).toContain(`Workflow refs/heads/main at ${inputs.workflow_sha}, testing ${inputs.topic_ref} at ${sha}`);
+  for (const change of [
+    { REF_DIGEST: 'wrong' }, { GITHUB_SHA: sha }, { GITHUB_REF: 'refs/heads/Main' }, { TOPIC_REF: 'refs/heads/main' },
+    { TOPIC_REF: 'refs/tags/v1' }, { TOPIC_REF: 'refs/heads/..' }, { EXPECTED_SHA: 'short' },
+    { TIP: inputs.workflow_sha }, { REMOTE_REF: 'refs/heads/main' },
+  ]) expect(execute(change).status).toBe(1);
+});
+
+test('topic launcher verifies both checkout heads before entering the isolated extended suite', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'topic-diagnostic-'));
+  const workflowSha = 'b'.repeat(40);
+  const launcher = 'scripts/ci/nightly-full.sh';
+  try {
+    mkdirSync(resolve(dir, 'workflow/scripts/ci'), { recursive: true });
+    mkdirSync(resolve(dir, 'candidate'));
+    copyFileSync(resolve(root, launcher), resolve(dir, 'workflow', launcher));
+    writeFileSync(resolve(dir, 'git'), [
+      '#!/bin/bash',
+      '[[ "$*" == "rev-parse HEAD" ]] || exit 1',
+      `case "$PWD" in */candidate) echo ${sha} ;; */workflow) echo ${workflowSha} ;; *) exit 1 ;; esac`,
+    ].join('\n'), { mode: 0o700 });
+    writeFileSync(resolve(dir, 'workflow/scripts/ci/nightly-suites.sh'), [
+      'set -eu',
+      `[[ "$PWD" == */candidate && "$NIGHTLY_EXPECTED_SHA" == ${sha} && "$NIGHTLY_WORKFLOW_SHA" == ${workflowSha} ]]`,
+      '[[ "$NIGHTLY_TOPIC_REF" == refs/heads/Main && "$NIGHTLY_HOSTED_EXTENDED" == 1 ]]',
+      '[[ -z ${PRIVATE_FIXTURE+x} && -z ${GITHUB_ENV+x} && "$HOME" == "$NIGHTLY_JOB/home" ]]',
+    ].join('\n'));
+    const command = workflow('nightly-topic.yml').jobs['extended-tests'].steps.at(-2).run;
+    const execute = changes => spawnSync('bash', ['-c', command], { cwd: dir, env: {
+      PATH: dir + ':' + process.env.PATH, GITHUB_EVENT_NAME: 'workflow_dispatch', RUNNER_ENVIRONMENT: 'github-hosted',
+      GITHUB_ACTIONS: 'true', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: workflowSha,
+      NIGHTLY_TOPIC_REF: 'refs/heads/Main', NIGHTLY_DISPATCH_SHA: sha, PRIVATE_FIXTURE: 'discard', GITHUB_ENV: 'discard',
+      ...changes,
+    } });
+    expect(execute({}).status).toBe(0);
+    for (const change of [{ NIGHTLY_DISPATCH_SHA: workflowSha }, { GITHUB_SHA: sha },
+      { GITHUB_REF: 'refs/heads/Main' }, { RUNNER_ENVIRONMENT: 'other' }]) expect(execute(change).status).toBe(1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('always uploads only redacted extended suite diagnostics with policy retention', () => {

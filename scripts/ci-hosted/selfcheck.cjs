@@ -357,7 +357,8 @@ for (const file of edgeVerifierPaths) {
 const hostedJobLimit = 22;
 
 const {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
+  boundDispatch, checkDispatchContract, dispatchContract, countHostedJobs, hostedAdmissionPlan,
+  loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '', dispatchDefinitions) {
@@ -369,6 +370,58 @@ function checkHostedJobLimit(jobs, event, readWorkflow, file = '', dispatchDefin
 }
 
 const hostedWorkflows = loadHostedWorkflows(root);
+const dispatchPolicy = dispatchContract();
+checkDispatchContract(hostedWorkflows, dispatchPolicy);
+const topicPath = './.github/workflows/nightly-topic.yml';
+const topicWorkflow = hostedWorkflows[topicPath];
+const mainOperation = { ref: 'refs/heads/main', targetDefaultBranch: 'main' };
+function admittedDispatch(file, operation, workflows = hostedWorkflows) {
+  const plan = hostedAdmissionPlan(workflows, workflows, 'workflow_dispatch', file, operation);
+  return boundDispatch(plan, workflows, workflows, file, operation, dispatchPolicy);
+}
+assert.equal(admittedDispatch('nightly-topic.yml', mainOperation).planned, 1);
+assert.equal(admittedDispatch('nightly-topic.yml', { useInputDefaults: false }).planned, 1);
+assert.equal(admittedDispatch('nightly.yml', mainOperation).planned, 23);
+assert.equal(admittedDispatch('nightly.yml', { useInputDefaults: false }).planned, 23);
+assert.equal(admittedDispatch('console-v2-auth-qualification.yml', mainOperation).planned, 1);
+assert.equal(admittedDispatch('production-preflight.yml', { ref: 'refs/tags/v1.2.3' }).planned, 1);
+// A later merge can change either snapshot independently. With one runner free,
+// neither a wider source nor a new or wider listener may pass required CI.
+const fourJobs = { if: 'unrecognized(context)', strategy: { matrix: { leg: [1, 2, 3, 4] } } };
+const listenerPath = './.github/workflows/dev-deploy-bug.yml';
+const reporter = hostedWorkflows[listenerPath];
+for (const change of [
+  { [topicPath]: { ...topicWorkflow, jobs: { fan: fourJobs } } },
+  { [topicPath]: { ...topicWorkflow, jobs: { ...topicWorkflow.jobs, extra: { needs: 'extended-tests' } } } },
+  { './.github/workflows/new.yml': { ...reporter, on: { workflow_run: { workflows: [topicWorkflow.name],
+    types: ['completed'] } }, jobs: { fan: fourJobs } } },
+  { [listenerPath]: { ...reporter, jobs: { fan: fourJobs } } },
+  { [listenerPath]: { ...reporter, on: { workflow_run: { ...reporter.on.workflow_run,
+    types: ['requested', 'completed'] } } } },
+  { [listenerPath]: { ...reporter, name: 'Nightly full suite' } },
+  { './.github/workflows/nightly-suite.yml': { ...hostedWorkflows['./.github/workflows/nightly-suite.yml'],
+    jobs: { ...hostedWorkflows['./.github/workflows/nightly-suite.yml'].jobs, fan: fourJobs } } },
+]) {
+  assert.throws(() => checkDispatchContract({ ...hostedWorkflows, ...change }, dispatchPolicy),
+    /dispatch ceiling|workflow_run listener|single diagnostic/);
+}
+
+// If today's SHA skips a matrix that the merge queue's next SHA could run,
+// admission must reserve the entire allowed wave before submitting.
+const movingFile = 'console-v2-auth-qualification.yml';
+const movingPath = './.github/workflows/' + movingFile;
+const movingSource = { ...hostedWorkflows[movingPath], jobs: {
+  initial: {}, fan: { if: 'github.sha == inputs.workflow_commit', strategy: { matrix: { leg: [1, 2, 3] } } },
+} };
+const movingGraph = { ...hostedWorkflows, [movingPath]: movingSource };
+const movingRequest = { ...mainOperation, sha: 'a'.repeat(40), inputs: { workflow_commit: 'b'.repeat(40) } };
+const currentWidth = hostedAdmissionPlan(movingGraph, movingGraph, 'workflow_dispatch', movingFile, movingRequest);
+assert.equal(currentWidth.planned, 1);
+assert.throws(() => checkDispatchContract(movingGraph, dispatchPolicy), /needs 4 jobs/);
+const widerContract = structuredClone(dispatchPolicy);
+widerContract.dispatch[movingFile].peak = 4;
+assert.equal(boundDispatch(currentWidth, movingGraph, movingGraph, movingFile, movingRequest, widerContract).planned, 4);
+
 const readHostedWorkflow = file => workflowAt(hostedWorkflows, file);
 for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
   for (const event of workflowEvents(on)) {

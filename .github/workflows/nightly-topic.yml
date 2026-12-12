@@ -1,0 +1,92 @@
+name: Nightly topic diagnostics
+
+'on':
+  workflow_dispatch:
+    inputs:
+      workflow_sha:
+        description: Expected main workflow commit
+        required: true
+        type: string
+      topic_ref:
+        description: Full source branch ref
+        required: true
+        type: string
+      ref_digest:
+        description: SHA-256 of the exact branch ref for case-sensitive concurrency
+        required: true
+        type: string
+      expected_sha:
+        description: Exact source commit
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
+jobs:
+  extended-tests:
+    name: Extended local browser and Edge tests
+    concurrency:
+      group: tier3-extended-${{ inputs.ref_digest }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Bind the topic commit separately from the workflow commit
+        shell: bash
+        env:
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          TOPIC_REF: ${{ inputs.topic_ref }}
+          REF_DIGEST: ${{ inputs.ref_digest }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          shopt -u nocasematch
+          [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" ]]
+          [[ "$TOPIC_REF" == refs/heads/?* && "$TOPIC_REF" != refs/heads/main ]]
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git check-ref-format "$TOPIC_REF"
+          digest=$(printf '%s' "$TOPIC_REF" | sha256sum)
+          [[ "$REF_DIGEST" == "${digest%% *}" ]]
+          tip=$(git ls-remote --exit-code --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$TOPIC_REF")
+          [[ "$tip" == "$EXPECTED_SHA"$'\t'"$TOPIC_REF" ]]
+          printf 'Workflow %s at %s, testing %s at %s\n' "$GITHUB_REF" "$GITHUB_SHA" "$TOPIC_REF" "$EXPECTED_SHA"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: workflow
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: workflow/.nvmrc
+          package-manager-cache: false
+      - name: Install the pinned Supabase CLI
+        working-directory: workflow
+        run: node scripts/ci-hosted/nightly-cli.cjs
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.expected_sha }}
+          path: candidate
+          persist-credentials: false
+      - name: Run extended tests with disposable fixtures
+        env:
+          NIGHTLY_DISPATCH_SHA: ${{ inputs.expected_sha }}
+          NIGHTLY_TOPIC_REF: ${{ inputs.topic_ref }}
+        run: bash workflow/scripts/ci/nightly-full.sh --hosted-topic
+      - name: Upload extended suite diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        continue-on-error: true
+        with:
+          name: nightly-extended-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            candidate/ci-reports/nightly-extended/summary.txt
+            candidate/ci-reports/nightly-extended/failure-tails.log
+          if-no-files-found: warn
+          retention-days: 3
+          include-hidden-files: false

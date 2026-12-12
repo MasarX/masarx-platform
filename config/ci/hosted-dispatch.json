@@ -1,0 +1,30 @@
+{
+  "dispatch": {
+    "console-v2-auth-qualification.yml": {"name": "Console V2 Auth qualification", "peak": 1},
+    "deploy.yml": {"name": "Deploy dev", "peak": 6},
+    "dev-container-images.yml": {"name": "Publish DEV container images", "peak": 1},
+    "dev-database-size.yml": {"name": "DEV database size", "peak": 1},
+    "dev-edge-startup.yml": {"name": "Verify DEV Edge startup", "peak": 1},
+    "dev-executor-plan-diagnostic.yml": {"name": "DEV executor plan diagnostic", "peak": 1},
+    "dev-outbound-probe.yml": {"name": "DEV outbound probe", "peak": 1},
+    "dev-sweep-users.yml": {"name": "DEV design sweep users", "peak": 1},
+    "fieldops-android-ci.yml": {"name": "FieldOps Android CI", "peak": 1},
+    "fieldops-ios-a11y.yml": {"name": "FieldOps iOS Accessibility Audit", "peak": 1},
+    "fieldops-play-internal.yml": {"name": "FieldOps Play internal testing", "peak": 2},
+    "guarded-egress-probe.yml": {"name": "Guarded egress proxy probe", "peak": 1},
+    "load-performance.yml": {"name": "Load performance", "peak": 1},
+    "nightly-topic.yml": {"name": "Nightly topic diagnostics", "peak": 1},
+    "nightly.yml": {"name": "Nightly full suite", "peak": 22},
+    "production-preflight.yml": {"name": "Production preflight", "peak": 1},
+    "provenance-on-tag.yml": {"name": "Provenance on tag", "peak": 0},
+    "provider-certification.yml": {"name": "Provider certification", "peak": 2},
+    "public-ci.yml": {"name": "ci", "peak": 20, "choices": {"suites": {"pgtap": 6}}},
+    "renderer-upgrade-rehearsal.yml": {"name": "Renderer upgrade rehearsal", "peak": 1},
+    "warm-ci-npm-cache.yml": {"name": "Warm CI caches", "peak": 2}
+  },
+  "listeners": {
+    "dev-deploy-bug.yml": {"parents": ["Nightly full suite"], "peak": 1},
+    "fieldops-android-detox.yml": {"parents": ["FieldOps Android CI"], "peak": 1},
+    "nightly-bug.yml": {"parents": ["Nightly full suite", "Renderer upgrade rehearsal", "Load performance"], "peak": 0}
+  }
+}
