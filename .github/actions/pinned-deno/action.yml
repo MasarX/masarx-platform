@@ -4,6 +4,13 @@ inputs:
   save:
     description: Save a verified cache miss on main
     default: 'false'
+  keys-only:
+    description: Resolve the cache key from the pinned checksum
+    default: 'false'
+outputs:
+  cache-key:
+    description: Exact key for the pinned Deno archive
+    value: ${{ steps.pin.outputs.key }}
 runs:
   using: composite
   steps:
@@ -12,11 +19,12 @@ runs:
       shell: bash
       run: |
         sha256=$(bash scripts/edge/install-pinned-deno.sh --print-sha256)
-        printf 'sha256=%s\n' "$sha256" >> "$GITHUB_OUTPUT"
+        printf 'key=deno-%s-%s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "$sha256" >> "$GITHUB_OUTPUT"
     - name: Use the verified Deno archive
+      if: inputs.keys-only != 'true'
       uses: ./.github/actions/ci-verified-cache
       with:
         path: ${{ runner.temp }}/deno.zip
-        key: deno-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.sha256 }}
+        key: ${{ steps.pin.outputs.key }}
         run: bash scripts/edge/install-pinned-deno.sh
         warm: ${{ inputs.save }}

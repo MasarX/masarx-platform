@@ -4,8 +4,6 @@ name: CodeQL
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
-  merge_group:
-    types: [checks_requested]
   push:
     branches: [main]
   schedule:
@@ -68,11 +66,43 @@ jobs:
         with:
           ref: refs/heads/main
           persist-credentials: false
+      - name: Resolve the locked npm and workspace keys
+        id: workspace
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          keys-only: 'true'
+      - name: Resolve the locked Chromium key
+        id: chromium
+        uses: ./.github/actions/ci-chromium
+        with:
+          keys-only: 'true'
+      - name: Resolve the pinned Deno key
+        id: deno
+        uses: ./.github/actions/pinned-deno
+        with:
+          keys-only: 'true'
+      - name: Resolve the pinned label renderer key
+        id: label-renderer
+        uses: ./.github/actions/label-renderer-runtime
+        with:
+          keys-only: 'true'
+      - name: Resolve the locked Gradle key
+        id: gradle
+        uses: ./.github/actions/fieldops-gradle-cache
+        with:
+          keys-only: 'true'
       - name: Prune oldest caches
+        id: prune
         timeout-minutes: 5
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          CHROMIUM_CACHE_KEY: ${{ steps.chromium.outputs.cache-key }}
+          DENO_CACHE_KEY: ${{ steps.deno.outputs.cache-key }}
+          LABEL_RENDERER_CACHE_KEY: ${{ steps.label-renderer.outputs.cache-key }}
+          NPM_CACHE_KEY: ${{ steps.workspace.outputs.npm-cache-key }}
+          WORKSPACE_CACHE_KEY: ${{ steps.workspace.outputs.workspace-cache-key }}
+          GRADLE_CACHE_KEY: ${{ steps.gradle.outputs.cache-key }}
         run: |
           python3 -I - <<'PY'
           import json
@@ -83,15 +113,55 @@ jobs:
 
           repo = f"repos/{os.environ['GITHUB_REPOSITORY']}"
           endpoint = f"{repo}/actions/caches"
+          main = "refs/heads/main"
           main_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-          image_inventory = json.loads(subprocess.check_output([
+          # Exact keys that current main restores, resolved by the same code that builds them.
+          pins = json.loads(subprocess.check_output([
               "node", "-p",
-              "JSON.stringify(require('./scripts/ci-hosted/backend.cjs').hostedImageCacheInventory())",
+              "JSON.stringify({ images: require('./scripts/ci-hosted/backend.cjs').hostedImageCacheInventory(),"
+              " k6: require('./scripts/ci-hosted/load-performance.cjs').moduleCacheKey() })",
           ]))
-          active_image_keys = set(image_inventory["keys"])
+          # FieldOps Detox keys each Android SDK archive on the SHA-1 pinned in its workflow env.
+          sdk_prefix = "fieldops-sdk-v1-"
+          with open(".github/workflows/fieldops-android-detox.yml", encoding="utf-8") as detox:
+              sdk_pins = set(re.findall(r"^  [A-Z_]+_SHA1: ([0-9a-f]{40})$", detox.read(), re.M))
+          if not sdk_pins:
+              raise SystemExit("::error::No Android SDK cache pins found; skipping cleanup.")
+          checkout_keys = {
+              "playwright-": "CHROMIUM_CACHE_KEY",
+              "deno-": "DENO_CACHE_KEY",
+              "label-renderer-runtime-": "LABEL_RENDERER_CACHE_KEY",
+              "node-cache-Linux-x64-npm-": "NPM_CACHE_KEY",
+              "ci-workspace-dependencies-": "WORKSPACE_CACHE_KEY",
+              "fieldops-gradle-v1-": "GRADLE_CACHE_KEY",
+          }
+          # A main cache under a pinned prefix is protected only while current main restores its exact key.
+          pinned_prefixes = (pins["images"]["prefix"], sdk_prefix, "k6-go-modules-", *checkout_keys)
+          active_pinned_keys = set(pins["images"]["keys"]) | {pins["k6"]} | {
+              f"{sdk_prefix}Linux-X64-{pin}" for pin in sdk_pins
+          }
+          for prefix, name in checkout_keys.items():
+              key = os.environ.get(name, "")
+              if not key.startswith(prefix) or key == prefix or key.endswith("-"):
+                  raise SystemExit(f"::error::Invalid {name}; skipping cleanup.")
+              active_pinned_keys.add(key)
 
-          def is_main_image_cache(cache):
-              return cache["ref"] == "refs/heads/main" and cache["key"].startswith(image_inventory["prefix"])
+          def is_main_pinned_cache(cache):
+              return cache["ref"] == main and cache["key"].startswith(pinned_prefixes)
+
+          def family_of(cache):
+              ref, key = cache["ref"], cache["key"]
+              if key.startswith("codeql-overlay-base-database-"):
+                  return "codeql-overlay-base-database-"
+              if key.startswith("node-cache-") and "-npm-" in key:
+                  return key.partition("-npm-")[0] + "-npm-"
+              if ref != main or is_main_pinned_cache(cache):
+                  return None
+              # This key depends on the runner image and its APT resolution at install time.
+              if key.startswith("chromium-debs-v1-"):
+                  return "chromium-debs-v1-"
+              trap = re.fullmatch(r"(codeql-trap-[0-9]+-[0-9]+\.[0-9]+\.[0-9]+-[a-z0-9-]+-)[0-9a-f]{40}", key)
+              return trap.group(1) if trap else None
 
           pages = json.loads(subprocess.check_output([
               "gh", "api", "--paginate", "--slurp",
@@ -102,59 +172,41 @@ jobs:
               print("::warning::Cache inventory changed while listing; skipping cleanup.", flush=True)
               raise SystemExit(1)
 
-          newest_first = sorted(
-              caches.values(),
-              key=lambda cache: datetime.fromisoformat(cache["created_at"]),
-              reverse=True,
-          )
-          newest_by_prefix = {}
-          protected = set()
-          for cache in newest_first:
-              ref, key = cache["ref"], cache["key"]
-              if key.startswith("codeql-overlay-base-database-"):
-                  prefix = "codeql-overlay-base-database-"
-              elif key.startswith("node-cache-") and "-npm-" in key:
-                  prefix = key.partition("-npm-")[0] + "-npm-"
-              elif ref == "refs/heads/main" and key.startswith(("ci-workspace-dependencies-", "fieldops-gradle-v1-")):
-                  prefix = key.rsplit("-", 1)[0] + "-"
-              elif ref == "refs/heads/main" and key.startswith("label-renderer-runtime-"):
-                  prefix = "label-renderer-runtime-"
-              elif is_main_image_cache(cache):
-                  if key in active_image_keys:
-                      protected.add(cache["id"])
-                  continue
-              elif ref == "refs/heads/main":
-                  trap = re.fullmatch(
-                      r"(codeql-trap-[0-9]+-[0-9]+\.[0-9]+\.[0-9]+-[a-z0-9-]+-)[0-9a-f]{40}",
-                      key,
-                  )
-                  # Keep TRAP family tuples distinct from exact keys on main.
-                  prefix = trap.groups() if trap else key
-              else:
-                  continue
-              created_at = datetime.fromisoformat(cache["created_at"])
-              if newest_by_prefix.setdefault((ref, prefix), created_at) == created_at:
-                  protected.add(cache["id"])
+          created = lambda cache: (datetime.fromisoformat(cache["created_at"]), cache["id"])
+          accessed = lambda cache: (datetime.fromisoformat(cache["last_accessed_at"]), cache["id"])
+          # Protected cache ID -> family label, so a report can name what fills the cap.
+          protected = {}
+          families = {}
+          for cache in caches.values():
+              if is_main_pinned_cache(cache):
+                  if cache["key"] in active_pinned_keys:
+                      protected[cache["id"]] = next(pin for pin in pinned_prefixes if cache["key"].startswith(pin))
+              elif family := family_of(cache):
+                  families.setdefault((cache["ref"], family), []).append(cache)
+          for (ref, family), members in families.items():
+              # The newest entry is the latest save. The most recently restored one is the key in use, which
+              # is an older entry after a rollback.
+              for live in (max(members, key=created), max(members, key=accessed)):
+                  protected[live["id"]] = family if ref == main else f"{family} ({ref})"
 
-          oldest_first = sorted(
-              caches.values(),
-              key=lambda cache: (datetime.fromisoformat(cache["last_accessed_at"]), cache["id"]),
-          )
-          cap = 6_000_000_000
-          total = sum(cache["size_in_bytes"] for cache in oldest_first)
+          # Delivery decision on #2156: GitHub evicts above the 10 GB repository default, and pinned Android SDK
+          # archives stay protected because they speed up Android builds.
+          cap = 8_000_000_000
+          total = sum(cache["size_in_bytes"] for cache in caches.values())
           print(f"Actions cache snapshot: {total} bytes (target below {cap})", flush=True)
-          for cache in oldest_first:
+          # Delete obsolete entries, least recently used first. Protected entries are never deleted.
+          for cache in sorted(caches.values(), key=accessed):
               if total < cap:
                   break
               cache_id = cache["id"]
               if cache_id in protected:
                   continue
-              if is_main_image_cache(cache):
+              if is_main_pinned_cache(cache):
                   live_sha = subprocess.check_output([
                       "gh", "api", f"{repo}/git/ref/heads/main", "--jq", ".object.sha",
                   ], text=True).strip()
                   if live_sha != main_sha:
-                      print("::warning::Image pins may have changed on main; skipping remaining cleanup.", flush=True)
+                      print("::warning::Cache pins may have changed on main; skipping remaining cleanup.", flush=True)
                       raise SystemExit(1)
               size = cache["size_in_bytes"]
               print(f"Deleting cache {cache_id} ({size} bytes)", flush=True)
@@ -164,5 +216,23 @@ jobs:
               )
               total -= size
           if total >= cap:
-              print(f"::warning::Protected caches leave estimated usage at {total} bytes.")
+              # Only live caches remain, so report them and fail the job in the next step.
+              protected_total = sum(caches[cache_id]["size_in_bytes"] for cache_id in protected)
+              sizes = {}
+              for cache_id, family in protected.items():
+                  sizes[family] = sizes.get(family, 0) + caches[cache_id]["size_in_bytes"]
+              largest = sorted(sizes.items(), key=lambda item: (-item[1], item[0]))[:5]
+              print(
+                  f"::error::Live caches use {protected_total} bytes after every obsolete entry was deleted, "
+                  f"at or above the {cap}-byte cap. Largest live families: "
+                  + ", ".join(f"{family} {size} bytes" for family, size in largest),
+                  flush=True,
+              )
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                  output.write("overflow=true\n")
           PY
+      - name: Fail when live caches alone exceed the cap
+        if: steps.prune.outputs.overflow == 'true'
+        run: |
+          echo "::error::Live Actions caches exceed the prune cap; the prune step names the largest live families (#2156)."
+          exit 1

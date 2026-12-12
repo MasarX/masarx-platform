@@ -1,0 +1,28 @@
+name: k6 Go modules
+description: Restore the Go module cache for the pinned k6 build and check it against the reviewed module checksums
+inputs:
+  warm:
+    description: Build k6 once on a trusted main run and save a missing module cache
+    default: 'false'
+outputs:
+  key:
+    description: Exact cache key for the pinned toolchain
+    value: ${{ steps.modules.outputs.key }}
+  path:
+    description: Cached paths, one per line
+    value: ${{ steps.modules.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - name: Resolve the k6 module cache key
+      id: modules
+      shell: bash
+      run: node scripts/ci-hosted/load-performance.cjs cache-key
+    - name: Use verified k6 Go modules
+      uses: ./.github/actions/ci-verified-cache
+      with:
+        path: ${{ steps.modules.outputs.path }}
+        key: ${{ steps.modules.outputs.key }}
+        run: node scripts/ci-hosted/load-performance.cjs cache-verify
+        warm: ${{ inputs.warm }}
+        lookup-only: ${{ inputs.warm }}

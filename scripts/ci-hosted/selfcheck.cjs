@@ -394,13 +394,13 @@ assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/main-fast-guard.yml': 4,
   './.github/workflows/dev-container-images.yml': 1,
 });
+// CodeQL has no merge_group trigger (#746, #2149), so a queue build reserves only `ci`.
 assert.deepEqual(prAdmission.mergeGroup, {
   buildWorkflow: './.github/workflows/public-ci.yml',
   workflows: {
-    './.github/workflows/codeql.yml': 2,
     './.github/workflows/public-ci.yml': 18,
   },
-  perBuild: 20,
+  perBuild: 18,
 });
 
 for (const [file, { on }] of Object.entries(hostedWorkflows)) {
