@@ -5,17 +5,25 @@ umask 077
 image=${1:?migration image is required}
 sha=${2:?source SHA is required}
 inventory="sha256:$(sha256sum config/edge/functions.json | cut -d ' ' -f 1)"
-tmp="$(mktemp -d)"
-suffix="$(basename "$tmp" | tr '[:upper:]' '[:lower:]')"
-network="dev-container-images-$suffix"
-db="$network-db"
-edge="$network-edge"
-bundles="$network-bundles"
+network= db= edge= bundles=
+volume_owner_label=io.masarx.smoke.migration
 cleanup() {
-  docker rm -f "$edge" "$db" >/dev/null 2>&1 || true
-  docker volume rm "$bundles" >/dev/null 2>&1 || true
-  docker network rm "$network" >/dev/null 2>&1 || true
-  rm -r "$tmp"
+  local status=$? cleanup_error=0 container owner
+  for container in "$edge" "$db"; do
+    if [[ -n "$container" ]]; then docker rm -f -v "$container" >/dev/null || cleanup_error=$?; fi
+  done
+  if [[ -n "$bundles" ]]; then
+    if owner="$(docker volume inspect --format "{{ index .Labels \"$volume_owner_label\" }}" "$bundles")" \
+      && [[ "$owner" == "$MASARX_SLOT_ID" ]]; then
+      docker volume rm "$bundles" >/dev/null || cleanup_error=$?
+    else
+      printf '%s\n' 'Could not verify ownership of the migration smoke bundle volume.' >&2
+      cleanup_error=1
+    fi
+  fi
+  if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null || cleanup_error=$?; fi
+  if (( status != 0 )); then exit "$status"; fi
+  exit "$cleanup_error"
 }
 trap cleanup EXIT
 
@@ -36,10 +44,15 @@ edge_image="$(node -e '
   process.stdout.write(spec.replace(/^public\.ecr\.aws\/(.+?):[^@]+@/, "ghcr.io/$1@"));
 ' "$cli_version")"
 
-docker network create --internal "$network" >/dev/null
-docker volume create "$bundles" >/dev/null
-docker run --detach --rm --network "$network" --network-alias db --name "$db" \
-  -e POSTGRES_PASSWORD -e JWT_SECRET "$database_image" postgres -c config_file=/etc/postgresql/postgresql.conf >/dev/null
+created="$(docker network create --internal "dev-container-images-$MASARX_SLOT_ID")"
+network="$created"
+# Let the daemon allocate the volume name. A supplied name can resolve to an existing volume.
+created="$(docker volume create --label "$volume_owner_label=$MASARX_SLOT_ID")"
+bundles="$created"
+created="$(docker create --network "$network" --network-alias db \
+  -e POSTGRES_PASSWORD -e JWT_SECRET "$database_image" postgres -c config_file=/etc/postgresql/postgresql.conf)"
+db="$created"
+docker start "$db" >/dev/null
 db_query() {
   docker exec "$db" sh -ec 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -XAtq -v ON_ERROR_STOP=1 -U supabase_admin -d postgres -c "$1"' sh "$1"
 }
@@ -69,13 +82,15 @@ docker run "${common[@]}" "$image"
    "$(find supabase/migrations -maxdepth 1 -type f -name '*.sql' | wc -l | tr -d ' ')" ]]
 
 # Bind the registry from the checkout and exercise the native worker over the isolated network.
-docker run --detach --rm --network "$network" --network-alias edge --name "$edge" \
+created="$(docker create --network "$network" --network-alias edge \
   -e MASARX_RELEASE_SHA -e MASARX_EDGE_FUNCTIONS_MANIFEST -e MASARX_EDGE_FUNCTIONS_SHA256 \
   -e JWT_SECRET -e EDGE_ENVIRONMENT -e EDGE_REQUIRE_DB_JWT -e EDGE_ALLOW_SERVICE_ROLE_FALLBACK \
   -e EDGE_INTERNAL_CALLER_ROLES \
   --mount "type=bind,source=$PWD/config/edge/functions.json,target=$MASARX_EDGE_FUNCTIONS_MANIFEST,readonly" \
   --mount "type=volume,source=$bundles,target=/app/edge-releases,readonly" \
-  "$edge_image" start --main-service "/app/edge-releases/$sha/main" --port 9000 >/dev/null
+  "$edge_image" start --main-service "/app/edge-releases/$sha/main" --port 9000)"
+edge="$created"
+docker start "$edge" >/dev/null
 
 docker run --rm -i --network "$network" -e JWT_SECRET -e MASARX_RELEASE_SHA --entrypoint node "$image" - <<'NODE'
 const assert = require('node:assert/strict');
