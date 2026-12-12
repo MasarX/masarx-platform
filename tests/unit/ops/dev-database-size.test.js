@@ -271,6 +271,8 @@ test('every rewrite phase reads fresh disk and WAL before it can allocate or dro
   expect(guard).toContain(":'disk_free'::bigint >= reserve_bytes");
   expect(guard.indexOf('pg_ls_waldir()')).toBeLessThan(guard.indexOf('disk-headroom'));
   expect(guard.indexOf('disk-headroom')).toBeLessThan(guard.indexOf('pg_current_wal_insert_lsn()'));
+  expect(guard.lastIndexOf('pg_ls_waldir()')).toBeGreaterThan(guard.indexOf('disk-headroom'));
+  expect(guard).toContain('greatest(0, :wal_files, wal.files_now, wal.inserted) AS wal_used');
   expect(guard).toContain('wal_used + next_wal <= :wal_limit');
   expect(guard).toContain('2 * :copy_limit - :scratch_done - :scratch_now - :durable_done - :durable_now');
   expect(guard).toContain(':wal_limit - greatest(0, :wal_files) + :spill_bytes + :cushion_bytes');

@@ -159,6 +159,7 @@
       "apps/console-v2/playwright.e2e.config.ts",
       "apps/console-v2/playwright.visual.config.ts",
       "apps/console-v2/scripts/check-bundle-size.mjs",
+      "apps/console-v2/src/test/catalogs.global-setup.ts",
       "apps/console-v2/src/test/setup.ts",
       "apps/console-v2/tsconfig.app.json",
       "apps/console-v2/tsconfig.json",

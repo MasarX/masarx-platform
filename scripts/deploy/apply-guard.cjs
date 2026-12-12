@@ -103,6 +103,16 @@ async function* databaseApplies(get, env, run, isTag, { checkName, caller }, lat
     }
     return result.check_runs;
   };
+  const tier3 = caller === 'promote-dev';
+  const referencesWorkflow = file => Array.isArray(run.referenced_workflows)
+    && run.referenced_workflows.some(ref => ref?.path?.includes(`/.github/workflows/${file}@`));
+  if (tier3 && referencesWorkflow('nightly-suite.yml')) {
+    checkName = 'tier3 / ' + checkName;
+    caller = 'tier3 / ' + caller;
+  }
+  const skippedOnEveryAttempt = checks => new Set(checks.map(check => check.id)).size === currentAttempt
+    && checks.length === currentAttempt
+    && checks.every(check => check.status === 'completed' && check.conclusion === 'skipped');
 
   // A workflow can fail after a successful database apply. Read the database check across every attempt.
   const checks = await readChecks(checkName);
@@ -113,11 +123,11 @@ async function* databaseApplies(get, env, run, isTag, { checkName, caller }, lat
     // A gate can skip the reusable deploy job before GitHub creates any of its child checks.
     if (caller && run.status === 'completed') {
       const callers = await readChecks(caller);
-      if (new Set(callers.map(check => check.id)).size === currentAttempt && callers.length === currentAttempt
-          && callers.every(check => check.status === 'completed' && check.conclusion === 'skipped')) return;
+      if (skippedOnEveryAttempt(callers)) return;
+      // When ref classification fails, GitHub can skip the entire suite before creating promotion checks.
+      if (tier3 && callers.length === 0 && skippedOnEveryAttempt(await readChecks('tier3'))) return;
       // Older Nightly runs had no deploy job. Their workflow references positively identify the hosted-only runs.
-      if (caller === 'promote-dev' && callers.length === 0 && Array.isArray(run.referenced_workflows)
-          && run.referenced_workflows.some(ref => ref?.path?.includes('/.github/workflows/public-ci.yml@'))
+      if (tier3 && callers.length === 0 && referencesWorkflow('public-ci.yml')
           && run.referenced_workflows.every(ref => typeof ref?.path === 'string'
             && !ref.path.includes('/.github/workflows/deploy.yml@'))) return;
     }

@@ -506,6 +506,40 @@ test('hosted nightly records an unexpected setup exit in the result and summary'
   expect(summary).toContain('error Nightly setup (exit code 19)\n');
 });
 
+const branchDispatch = {
+  GITHUB_REF: 'refs/heads/diagnostics',
+  GITHUB_EVENT_NAME: 'workflow_dispatch',
+  NIGHTLY_DISPATCH_SHA: sha,
+};
+
+test.each(['refs/heads/diagnostics', 'refs/heads/MAIN', 'refs/heads/Main'])(
+  'hosted nightly starts the extended runner on %s when pinned to the checkout', (ref) => {
+    const run = runNightlyShell(':', ':', {
+      hosted: true, hostedEnv: { ...branchDispatch, GITHUB_REF: ref }, reportDirectoryExitCode: 19,
+    });
+    expect(run.status).toBe(19);
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'result.json'), 'utf8')).sha).toBe(sha);
+  },
+);
+
+test.each([
+  ['missing SHA', { NIGHTLY_DISPATCH_SHA: '' }],
+  ['mismatched SHA', { NIGHTLY_DISPATCH_SHA: 'b'.repeat(40) }],
+  ['SHA that differs only by case', { NIGHTLY_DISPATCH_SHA: sha.toUpperCase() }],
+  ['push event', { GITHUB_EVENT_NAME: 'push' }],
+  ['tag ref', { GITHUB_REF: 'refs/tags/diagnostics' }],
+  ['unpinned uppercase main', { GITHUB_REF: 'refs/heads/MAIN', NIGHTLY_DISPATCH_SHA: '' }],
+  ['non-dispatch mixed-case main', { GITHUB_REF: 'refs/heads/Main', GITHUB_EVENT_NAME: 'schedule' }],
+  ['branch prefix that differs only by case', { GITHUB_REF: 'refs/Heads/diagnostics' }],
+])('hosted nightly refuses a branch diagnostic with %s before fixture setup', (_case, overrides) => {
+  const run = runNightlyShell(':', ':', {
+    hosted: true, hostedEnv: { ...branchDispatch, ...overrides },
+  });
+  expect(run.status).toBe(1);
+  expect(run.stderr).toMatch(/^Extended tests /);
+  expect(fs.readdirSync(root).some(name => name.startsWith('.nightly-'))).toBe(false);
+});
+
 test('hosted nightly reports bounded, redacted output for every failed extended suite', () => {
   const bearer = Buffer.from('synthetic nightly fixture').toString('base64');
   const fixtureValue = ['disposable', 'suite', 'value'].join('-');
@@ -604,7 +638,7 @@ test('nightly reports fresh-checkout failure without publishing credentials or s
 });
 
 function runNightlyShell(signal, supabase = 'exit 1', {
-  hosted = false, npmFixture = ':', fixtureValue = '', preflightFixture = ':', reportDirectoryExitCode = 0, visualFiles = [],
+  hosted = false, hostedEnv = {}, npmFixture = ':', fixtureValue = '', preflightFixture = ':', reportDirectoryExitCode = 0, visualFiles = [],
 } = {}) {
   const bash = process.platform === 'win32'
     ? path.resolve(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0],
@@ -680,9 +714,13 @@ function runNightlyShell(signal, supabase = 'exit 1', {
   command('setsid', 'exit 0');
   command('supabase', supabase);
   const env = { ...process.env, NIGHTLY_PRIVATE_FIXTURE: 'discarded' };
-  if (hosted) Object.assign(env, { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha });
-  const args = hosted ? ' --hosted-extended' : '';
-  return spawnSync(bash, ['-c', 'export PATH="$PWD/bin:$PATH"; bash scripts/ci/nightly-full.sh' + args], {
+  if (hosted) Object.assign(env, {
+    GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
+    GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha,
+  }, hostedEnv);
+  const invocation = hosted ? 'bash -O nocasematch scripts/ci/nightly-full.sh --hosted-extended'
+    : 'bash scripts/ci/nightly-full.sh';
+  return spawnSync(bash, ['-c', 'export PATH="$PWD/bin:$PATH"; ' + invocation], {
     cwd: root, encoding: 'utf8', timeout: 20000, windowsHide: true,
     env,
   });

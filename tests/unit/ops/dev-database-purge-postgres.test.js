@@ -104,6 +104,7 @@ SELECT gen_random_uuid(), 'public', 'settings', jsonb_build_object('scope_id', c
 FROM fixture UNION ALL
 SELECT gen_random_uuid(), 'public', 'shipments', jsonb_build_object('item', 2), to_timestamp(${cutoff} - 10)
 FROM fixture;
+CREATE TABLE original_rows AS TABLE public.audit_table_changes;
 `);
   // The baseline does not have the receipt migration. All other cases run against its original SQL.
   const migrations = readdirSync(path.join(root, 'supabase/migrations'));
@@ -144,6 +145,8 @@ function executeCases(root) {
     const { query, docker, name } = stack;
     setup(stack, root);
     const check = (label, fn) => {
+      // An unexpected commit on a failing revision must not empty the next case's input.
+      query('TRUNCATE public.audit_table_changes; INSERT INTO public.audit_table_changes TABLE original_rows');
       try { fn(); } catch (error) { failures.push(new Error(label, { cause: error })); }
     };
     const snapshot = () => query('SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM public.audit_table_changes a');
@@ -229,16 +232,16 @@ function executeCases(root) {
     });
     check('fixture evidence survives one pass and the same rows are purged after the cutoff advances', () => {
       const first = preview(stack);
-      assert.equal(first.matched, 1);
       const survivors = JSON.parse(snapshot()).filter(row => row.row_new?.item !== 1);
-      const result = apply(stack, first);
+      const result = apply(stack, first, { cutoff });
       assert.equal(result.status, 0, result.stderr);
+      assert.equal(first.matched, 1);
       assert.deepEqual(JSON.parse(snapshot()), survivors);
       const next = preview(stack, { cutoff: cutoff + 20 });
       assert.equal(next.matched, 3);
       const nextResult = apply(stack, next, { run_id: 2 });
       assert.equal(nextResult.status, 0, nextResult.stderr);
-      assert.deepEqual(JSON.parse(snapshot()), survivors.filter(row => row.row_new?.item === 3));
+      assert.deepEqual(JSON.parse(snapshot()), survivors.filter(row => row.row_new?.item === 2));
       assert.equal(query('SELECT sum(deleted_rows) FROM archive.dev_fixture_purge_receipts WHERE run_id IN (1, 2)'), '4');
     });
     check('a separate session recovers the committed receipt with only aggregate data', () => {
@@ -263,10 +266,10 @@ function executeCases(root) {
   if (failures.length) throw new AggregateError(failures, failures.map(err => `${err.message}: ${err.cause.message}`).join('\n'));
 }
 
-if (require.main === module) {
-  executeCases(path.resolve(process.argv[2] || repo));
-} else {
+if (typeof test === 'function') {
   test('the DEV purge rehearses previews, rollback, fixture evidence and receipts on isolated PostgreSQL', () => {
     executeCases(repo);
   }, 90_000);
+} else {
+  executeCases(path.resolve(process.argv[2] || repo));
 }
