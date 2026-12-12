@@ -1,7 +1,7 @@
 """GitHub CLI calls for the Delivery operator tools.
 
-Set DELIVERY_GITHUB_COMMAND to a JSON argv array ending in the GitHub CLI
-executable. Use the project's approved authentication. Defaults to ["gh"].
+Set DELIVERY_GITHUB_COMMAND to the approved App helper's JSON argv array
+ending in the GitHub CLI executable.
 Set GH_REPO to OWNER/REPO if the checkout cannot resolve its repository.
 """
 
@@ -9,7 +9,10 @@ import argparse
 import json
 import os
 import re
+import signal
 import subprocess
+
+COMMAND_TIMEOUT_SECONDS = 120
 
 
 def positive_int(value):
@@ -18,33 +21,55 @@ def positive_int(value):
     return int(value)
 
 
-def gh(*args, payload=None):
-    prefix = json.loads(os.environ.get("DELIVERY_GITHUB_COMMAND", '["gh"]'))
+def command(environ):
+    message = "DELIVERY_GITHUB_COMMAND must be the approved App helper's nonempty JSON argv array"
+    try:
+        prefix = json.loads(environ.get("DELIVERY_GITHUB_COMMAND", ""))
+    except ValueError:
+        raise ValueError(message) from None
     if not isinstance(prefix, list) or not prefix or not all(isinstance(part, str) and part for part in prefix):
-        raise SystemExit("DELIVERY_GITHUB_COMMAND must be a nonempty JSON array of arguments")
-    result = subprocess.run(
-        [*prefix, *args],
-        input=json.dumps(payload) if payload is not None else None,
-        stdout=subprocess.PIPE,
-        encoding="utf-8",
-        check=True,
-        timeout=120,
-    )
-    return json.loads(result.stdout)
+        raise ValueError(message)
+    return prefix
+
+
+def gh(*args, payload=None, timeout=None):
+    argv = [*command(os.environ), *args]
+    data = json.dumps(payload) if payload is not None else None
+    options = {"stdout": subprocess.PIPE, "encoding": "utf-8"}
+    limit = COMMAND_TIMEOUT_SECONDS if timeout is None else min(timeout, COMMAND_TIMEOUT_SECONDS)
+    if timeout is None or os.name == "nt":
+        # On Windows, the approved App helper contains its children in a job.
+        result = subprocess.run(argv, input=data, check=True, timeout=limit, **options)
+        return json.loads(result.stdout)
+
+    # Killing only the App helper would let its gh child continue the request.
+    with subprocess.Popen(argv, stdin=subprocess.PIPE if data is not None else None,
+                          start_new_session=True, **options) as process:
+        try:
+            stdout, _ = process.communicate(data, timeout=limit)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            raise
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, argv)
+    return json.loads(stdout)
 
 
 def repository():
     repo = os.environ.get("GH_REPO") or gh("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repo):
-        raise SystemExit("GH_REPO must be OWNER/REPO")
+        raise ValueError("GH_REPO must be OWNER/REPO")
     return f"repos/{repo}"
 
 
-def api(path, *, method="GET", payload=None):
+def api(path, *, method="GET", payload=None, timeout=None):
     args = ["-X", method, path]
     if payload is not None:
         args.extend(["--input", "-"])
-    return gh("api", *args, payload=payload)
+    return gh("api", *args, payload=payload, timeout=timeout)
 
 
 def pages(path, key):
