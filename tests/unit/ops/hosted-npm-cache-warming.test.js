@@ -149,7 +149,7 @@ test('keeps pinned npm on cache hits and uses the locked install on misses', asy
   expect(checked.mock.calls).toEqual([['npm', ['install', '--global', manager, ...npmArgs]]]);
 });
 
-test('database jobs restore every applicable pin before setup and only main pushes save verified misses', () => {
+test('database and browser jobs restore service archives before startup and only main pushes save verified misses', () => {
   const action = './.github/actions/ci-pgtap-images';
   const { jobs } = yaml.parse(read('.github/workflows/public-ci.yml'));
   const warmer = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml')).jobs['warm-pgtap-images'];
@@ -162,6 +162,13 @@ test('database jobs restore every applicable pin before setup and only main push
       ? undefined : { integration: '${{ env.LOAD_PERFORMANCE_REQUESTED }}' });
     expect(warmer['runs-on']).toBe(job['runs-on']);
   }
+  const { fieldops: browser } = yaml.parse(read('.github/workflows/signed-in-browser.yml')).jobs;
+  const browserRestore = browser.steps.findIndex(step => step.uses === action);
+  expect(browserRestore).toBeGreaterThan(-1);
+  expect(browserRestore).toBeLessThan(browser.steps.findIndex(step => step.id === 'backend'));
+  expect(browser.steps[browserRestore]).not.toHaveProperty('if');
+  expect(browser.steps[browserRestore]).not.toHaveProperty('with');
+  expect(browser['runs-on']).toBe(warmer['runs-on']);
   expect(jobs['database-build'].env.LOAD_PERFORMANCE_REQUESTED).toBe(
     "${{ github.event_name != 'pull_request' }}",
   );

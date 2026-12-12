@@ -43,6 +43,8 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - uses: ./.github/actions/ci-workspace-dependencies
+      - name: Restore pinned service image archives
+        uses: ./.github/actions/ci-pgtap-images
       - name: Start the disposable backend
         id: backend
         env:
