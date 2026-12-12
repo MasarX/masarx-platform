@@ -28,6 +28,14 @@ export function formatFieldOpsList(items: readonly string[], strings: FieldOpsSt
   return formatList(items, strings.listFormat.locale, strings.listFormat);
 }
 
+export function hubPickupCodeErrorMessage(error: Error, locale: LocaleCode): string {
+  const strings = getStrings(locale).hubPickup;
+  const code = (error as Error & { code?: string }).code;
+  if (code === "PT429") return strings.sendLimitReached;
+  if (code === "PT409") return strings.codeIssues.code_locked;
+  return strings.retryFailed;
+}
+
 export function resolveDirectionForLocale(locale: LocaleCode): "ltr" | "rtl" {
   return locale === "ar" ? "rtl" : "ltr";
 }

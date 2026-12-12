@@ -2,8 +2,8 @@
 // flow-network-extras.jsx ScrHubPickup. Counter-staff workflow for
 // self-collect: horizontal customer queue strip at top, selected item
 // detail card (self-collect badge, parcels/COD stat strip), verify
-// recipient card (scan ID + OTP entry + resend), and stacked actions
-// (collect COD if any, release parcels, customer-not-present).
+// recipient card (code entry and delivery or recovery), then COD
+// collection and parcel release for authorized counter staff.
 //
 // The desktop source uses a two-pane grid; mobile parity uses a
 // horizontal queue strip + vertical detail stack so single-handed
@@ -31,6 +31,7 @@ import {
   resolveLocaleCode,
   selectFieldOpsPluralForm,
   type FieldOpsStrings,
+  type StringsSchema,
 } from "./i18n";
 import {
   FxButton,
@@ -64,6 +65,14 @@ export interface MobileV2HubPickupQueueItem {
   readonly phone: string;
   readonly parcels: number;
   readonly codSar: number;
+  readonly codCurrency?: string;
+  readonly hasReleasePermission?: boolean;
+  readonly canRelease?: boolean;
+  readonly codeIssue?: keyof StringsSchema["hubPickup"]["codeIssues"];
+  readonly canRetryCode?: boolean;
+  readonly codeReissueDispatchId?: string;
+  readonly codeRecoveryChallengeId?: string;
+  readonly codePending?: boolean;
   readonly heldDays: number;
   readonly priority: MobileV2HubPickupPriority;
 }
@@ -78,11 +87,12 @@ export interface MobileV2HubPickupScreenProps {
   readonly locale?: string;
   readonly onSelect: (id: string) => void;
   readonly onOtpChange: (next: string) => void;
-  readonly onScanId?: () => void;
-  readonly onResendOtp?: () => void;
+  readonly onRetryCode?: (item: MobileV2HubPickupQueueItem) => void;
+  readonly retryingCode?: boolean;
+  readonly releasing?: boolean;
+  readonly onRefreshQueue?: () => void;
   readonly onCollectCod?: () => void;
   readonly onRelease?: () => void;
-  readonly onNotPresent?: () => void;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -120,16 +130,35 @@ export function MobileV2HubPickupScreen(
   const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
   const locale = resolveLocaleCode(displayLocale);
   const copy = getStrings(locale).hubPickupScreen;
+  const strings = getStrings(locale).hubPickup;
   const writingDirection = resolveDirectionForLocale(locale);
-  const currency = props.currency ?? "SAR";
+  const itemCurrency = (item: MobileV2HubPickupQueueItem) => item.codCurrency ?? props.currency ?? "SAR";
   const active =
     queue.find((q) => q.id === props.activeId) ?? (queue.length > 0 ? queue[0]! : null);
   const activeCodLabel =
     active !== null
-      ? formatMobileV2CurrencyCompact(active.codSar, currency, { locale: displayLocale })
+      ? formatMobileV2CurrencyCompact(active.codSar, itemCurrency(active), { locale: displayLocale })
       : "";
   const activeParcelsLabel =
     active !== null ? formatMobileV2ParcelCount(active.parcels, displayLocale) : "";
+  const hasReleasePermission = active?.hasReleasePermission === true;
+  const actionInProgress = props.releasing === true || props.retryingCode === true;
+  const releaseDisabled = active?.canRelease !== true || actionInProgress;
+  const codeIssue = active?.codeIssue;
+  const canSendCode = props.onRetryCode !== undefined &&
+    Boolean(active?.canRetryCode || active?.codeReissueDispatchId || active?.codeRecoveryChallengeId);
+  const canRecoverCode = canSendCode && Boolean(active?.codeRecoveryChallengeId);
+  const codeActionLabel = canRecoverCode ? strings.recoverCode
+    : active?.codeReissueDispatchId || codeIssue === "code_reissue_required" ? strings.reissueCode
+    : codeIssue === "intake_actor_not_authorized" ? strings.sendCode : strings.retryCode;
+  const codeStatus = canRecoverCode ? strings.verifyRecipientBeforeRecovery
+    : codeIssue ? strings.codeIssues[codeIssue]
+    : active?.codePending ? strings.codePending
+    : canSendCode && active?.codeReissueDispatchId ? strings.codeNotReceived
+    : !hasReleasePermission ? strings.askDeskToRelease : null;
+  const askDeskToSendCode = !hasReleasePermission && !canSendCode &&
+    (codeIssue === "intake_actor_not_authorized" || codeIssue === "code_expired" ||
+      codeIssue === "code_reissue_required" || codeIssue === "recipient_phone_invalid" || codeIssue === "dispatch_failed");
 
   return (
     <KeyboardAvoidingView
@@ -146,6 +175,7 @@ export function MobileV2HubPickupScreen(
         {/* Horizontal queue strip */}
         {queue.length > 0 ? (
           <ScrollView
+            testID="mobile-v2-hub-pickup-queue"
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{
@@ -166,6 +196,7 @@ export function MobileV2HubPickupScreen(
                     { customer: q.customer },
                     displayLocale,
                   )}
+                  accessibilityState={{ selected: on }}
                   style={{
                     backgroundColor: on ? theme.accentSoft : theme.surface,
                     borderColor: on ? theme.accent : theme.border,
@@ -249,7 +280,7 @@ export function MobileV2HubPickupScreen(
                             {formatFieldOpsTemplate(
                               copy.queueCodAmount,
                               {
-                                amount: formatMobileV2CurrencyCompact(q.codSar, currency, {
+                                amount: formatMobileV2CurrencyCompact(q.codSar, itemCurrency(q), {
                                   locale: displayLocale,
                                 }),
                               },
@@ -359,127 +390,122 @@ export function MobileV2HubPickupScreen(
 
               {/* Verify recipient */}
               <FxCard theme={theme} padding={14}>
-                <Text
-                  style={[
-                    SECTION_HEAD_STYLE,
-                    { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md, writingDirection },
-                  ]}
-                >
-                  {copy.verifyRecipientHeading}
-                </Text>
-                <FxButton
-                  theme={theme}
-                  variant="soft"
-                  full
-                  icon="scan"
-                  onPress={props.onScanId}
-                  accessibilityLabel={copy.scanIdA11y}
-                  style={{ marginBottom: MOBILE_V2_SPACING.md }}
-                >
-                  {copy.scanIdButton}
-                </FxButton>
-                <TextInput
-                  value={otp}
-                  onChangeText={props.onOtpChange}
-                  placeholder={copy.otpPlaceholder}
-                  placeholderTextColor={theme.muted}
-                  inputMode="numeric"
-                  keyboardType="number-pad"
-                  maxLength={6}
-                  returnKeyType="done"
-                  accessibilityLabel={copy.otpInputA11y}
-                  autoComplete="one-time-code"
-                  textContentType="oneTimeCode"
-                  style={resolveFieldOpsInputStyle(
-                    {
-                      paddingHorizontal: 12,
-                      paddingVertical: 10,
-                      borderColor: theme.border,
-                      borderWidth: 1,
-                      borderRadius: 10,
-                      fontSize: 14,
-                      fontFamily: MOBILE_V2_FONT_MONO,
-                      letterSpacing: 4,
-                      textAlign: "center",
-                      writingDirection,
-                      color: theme.ink,
-                      backgroundColor: theme.surface,
-                    },
-                    otp,
-                    copy.otpPlaceholder,
-                  )}
-                />
-                <FxButton
-                  theme={theme}
-                  variant="ghost"
-                  size="sm"
-                  icon="message"
-                  full
-                  onPress={props.onResendOtp}
-                  accessibilityLabel={copy.resendOtpA11y}
-                  style={{ marginTop: 6 }}
-                >
-                  {formatFieldOpsTemplate(
-                    copy.resendOtpButton,
-                    { last4: active.phone.slice(-4) },
-                    displayLocale,
-                  )}
-                </FxButton>
+                {hasReleasePermission || canRecoverCode ? (
+                  <Text
+                    style={[
+                      SECTION_HEAD_STYLE,
+                      { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md, writingDirection },
+                    ]}
+                  >
+                    {copy.verifyRecipientHeading}
+                  </Text>
+                ) : null}
+                {hasReleasePermission ? (
+                  <TextInput
+                    value={otp}
+                    editable={!releaseDisabled}
+                    accessibilityState={{ disabled: releaseDisabled }}
+                    onChangeText={props.onOtpChange}
+                    placeholder={copy.otpInputA11y}
+                    placeholderTextColor={theme.muted}
+                    inputMode="numeric"
+                    keyboardType="number-pad"
+                    maxLength={6}
+                    returnKeyType="done"
+                    accessibilityLabel={copy.otpInputA11y}
+                    autoComplete="one-time-code"
+                    textContentType="oneTimeCode"
+                    style={resolveFieldOpsInputStyle(
+                      {
+                        paddingHorizontal: 12,
+                        paddingVertical: 10,
+                        borderColor: theme.border,
+                        borderWidth: 1,
+                        borderRadius: 10,
+                        fontSize: 14,
+                        fontFamily: MOBILE_V2_FONT_MONO,
+                        letterSpacing: 4,
+                        textAlign: "center",
+                        writingDirection,
+                        color: theme.ink,
+                        backgroundColor: theme.surface,
+                      },
+                      otp,
+                      copy.otpInputA11y,
+                    )}
+                  />
+                ) : null}
+                {codeStatus || canSendCode ? (
+                  <FxCol gap={MOBILE_V2_SPACING.sm} style={hasReleasePermission ? { marginTop: MOBILE_V2_SPACING.sm } : undefined}>
+                    {codeStatus ? (
+                      <Text accessibilityLiveRegion="polite" style={{ color: theme.ink, writingDirection }}>
+                        {codeStatus}
+                      </Text>
+                    ) : null}
+                    {askDeskToSendCode ? (
+                      <Text style={{ color: theme.ink, writingDirection }}>{strings.askDeskToSendCode}</Text>
+                    ) : null}
+                    {canSendCode ? (
+                      <FxButton theme={theme} variant="soft" full onPress={() => props.onRetryCode?.(active)}
+                        disabled={actionInProgress} accessibilityLabel={codeActionLabel}>
+                        {codeActionLabel}
+                      </FxButton>
+                    ) : active.codePending && props.onRefreshQueue ? (
+                      <FxButton theme={theme} variant="soft" full onPress={props.onRefreshQueue}
+                        accessibilityLabel={strings.refreshQueue}>
+                        {strings.refreshQueue}
+                      </FxButton>
+                    ) : null}
+                  </FxCol>
+                ) : null}
               </FxCard>
 
-              {/* Stacked actions */}
-              <FxCol gap={MOBILE_V2_SPACING.sm}>
-                {active.codSar > 0 ? (
+              {hasReleasePermission ? (
+                <FxCol gap={MOBILE_V2_SPACING.sm}>
+                  {active.codSar > 0 ? (
+                    <FxButton
+                      theme={theme}
+                      variant="primary"
+                      full
+                      size="lg"
+                      icon="cash"
+                      onPress={props.onCollectCod}
+                      disabled={releaseDisabled}
+                      accessibilityLabel={formatFieldOpsTemplate(
+                        copy.collectCodA11y,
+                        { amount: activeCodLabel },
+                        displayLocale,
+                      )}
+                    >
+                      {formatFieldOpsTemplate(
+                        copy.collectCodButton,
+                        { amount: activeCodLabel },
+                        displayLocale,
+                      )}
+                    </FxButton>
+                  ) : null}
                   <FxButton
                     theme={theme}
-                    variant="primary"
+                    variant="success"
                     full
                     size="lg"
-                    icon="cash"
-                    onPress={props.onCollectCod}
+                    icon="check"
+                    onPress={props.onRelease}
+                    disabled={releaseDisabled}
                     accessibilityLabel={formatFieldOpsTemplate(
-                      copy.collectCodA11y,
-                      { amount: activeCodLabel },
+                      copy.releaseParcelsA11y,
+                      { parcels: activeParcelsLabel },
                       displayLocale,
                     )}
                   >
                     {formatFieldOpsTemplate(
-                      copy.collectCodButton,
-                      { amount: activeCodLabel },
+                      copy.releaseParcelsButton,
+                      { parcels: activeParcelsLabel },
                       displayLocale,
                     )}
                   </FxButton>
-                ) : null}
-                <FxButton
-                  theme={theme}
-                  variant="success"
-                  full
-                  size="lg"
-                  icon="check"
-                  onPress={props.onRelease}
-                  accessibilityLabel={formatFieldOpsTemplate(
-                    copy.releaseParcelsA11y,
-                    { parcels: activeParcelsLabel },
-                    displayLocale,
-                  )}
-                >
-                  {formatFieldOpsTemplate(
-                    copy.releaseParcelsButton,
-                    { parcels: activeParcelsLabel },
-                    displayLocale,
-                  )}
-                </FxButton>
-                <FxButton
-                  theme={theme}
-                  variant="ghost"
-                  full
-                  icon="x"
-                  onPress={props.onNotPresent}
-                  accessibilityLabel={copy.customerNotPresent}
-                >
-                  {copy.customerNotPresent}
-                </FxButton>
-              </FxCol>
+                </FxCol>
+              ) : null}
             </>
           ) : (
             <FxCard theme={theme} padding={24}>

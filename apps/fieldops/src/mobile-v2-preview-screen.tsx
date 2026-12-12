@@ -317,6 +317,7 @@ import {
   formatMobileV2Number,
   formatMobileV2ParcelCount,
   isolateFieldOpsValue,
+  normalizeHubPickupCode,
   resolveMobileV2CodHandover,
 } from "./mobile-v2-ops-helpers";
 import { MobileV2SettlementsScreen } from "./mobile-v2-settlements-screen";
@@ -457,6 +458,7 @@ import {
   useFieldopsPickupsRpc,
   useFieldopsConfirmRouteDepartureMutation,
   useFieldopsReleaseHubPickupMutation,
+  useFieldopsRetryHubPickupCodeMutation,
   useFieldopsRecordLocationPingMutation,
   useFieldopsRecordRouteLoadScanMutation,
   useFieldopsLookupValues,
@@ -566,7 +568,7 @@ import {
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
 import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
-import { formatFieldOpsList, formatFieldOpsRoleSwitched, formatFieldOpsTemplate, getStrings, resolveFieldOpsWorkRoleLabel, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsList, formatFieldOpsRoleSwitched, formatFieldOpsTemplate, getStrings, hubPickupCodeErrorMessage, resolveFieldOpsWorkRoleLabel, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 
 export function formatMobileV2VehicleReadbackState(
   state: string,
@@ -1787,6 +1789,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const requestWithdrawMutation = useFieldopsRequestWalletWithdrawMutation();
   const submitHoldDecisionMutation = useFieldopsSubmitHoldDecisionMutation();
   const releaseHubPickupMutation = useFieldopsReleaseHubPickupMutation();
+  const retryHubPickupCodeMutation = useFieldopsRetryHubPickupCodeMutation();
   const markReturnReceivedMutation = useFieldopsMarkReturnReceivedMutation();
   const [pickupReadbackPending, setPickupReadbackPending] = React.useState(false);
   const submitKycDocMutation = useFieldopsSubmitKycDocMutation();
@@ -5730,62 +5733,72 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 locale={ctx.locale}
                 isLoading={isMobileV2ListLoading(hubPickupRpc)}
                 isError={hubPickupRpc.isError}
-                errorMessage={formatMobileV2UserError(hubPickupRpc.error, "Unable to load pickup queue")}
+                errorMessage={formatMobileV2UserError(hubPickupRpc.error, strings.hubPickup.loadFailed)}
                 onRetry={() => { void hubPickupRpc.refetch(); }}
               >
               <MobileV2HubPickupScreen
                 theme={ctx.theme}
+                locale={ctx.locale}
                 queue={remainingQueue}
                 activeId={activeId}
                 otp={hubPickupOtp}
-                onSelect={setHubPickupActiveId}
-                onOtpChange={setHubPickupOtp}
-                onScanId={() => {
-                  // B1 fix: open the REAL scan surface for the customer
-                  // ID scan instead of a fabricated "ID scanned" success
-                  // (which previously also falsely flipped the release
-                  // path to "OTP not required").
-                  setActiveTabId("mobile-scan");
+                onSelect={(id) => {
+                  setHubPickupActiveId(id);
+                  setHubPickupOtp("");
                 }}
-                onResendOtp={() =>
-                  // B1: OTP resend at the hub-pickup desk needs an
-                  // OTP-issue RPC; the V2 RPC pack only exposes the
-                  // release verifier. No fabricated "OTP resent" success
-                  // is shown. STAGED: a hub-pickup OTP-resend RPC.
-                  setToast({
-                    id: `hp-otp-${Date.now()}`,
-                    message: "Ask the customer to use the OTP already sent",
-                    kind: "info",
-                  })
-                }
+                onOtpChange={setHubPickupOtp}
+                onRefreshQueue={() => { void hubPickupRpc.refetch(); }}
+                retryingCode={retryHubPickupCodeMutation.isPending}
+                releasing={releaseHubPickupMutation.isPending}
+                onRetryCode={(item) => {
+                  if (retryHubPickupCodeMutation.isPending || releaseHubPickupMutation.isPending) return;
+                  if (!online) {
+                    setToast({ id: `hp-offline-${Date.now()}`, message: strings.hubPickup.connectToRetry, kind: "danger" });
+                    return;
+                  }
+                  setHubPickupOtp("");
+                  retryHubPickupCodeMutation.mutate(item, {
+                    onSuccess: (queued) => setToast({
+                      id: `hp-retry-${Date.now()}`,
+                      message: queued ? strings.hubPickup.codeQueued : strings.hubPickup.retryFailed,
+                      kind: queued ? "info" : "danger",
+                    }),
+                    onError: (error) => setToast({
+                      id: `hp-retry-${Date.now()}`,
+                      message: hubPickupCodeErrorMessage(error, localeCode),
+                      kind: "danger",
+                    }),
+                    onSettled: () => { void hubPickupRpc.refetch(); },
+                  });
+                }}
                 onCollectCod={() =>
                   // B1: COD collection at the desk is settled by the
                   // release flow below (release_fieldops_hub_pickup_v1);
                   // there is no separate collect-COD RPC, so this no
-                  // longer shows a standalone fabricated "COD collected"
-                  // toast — the driver collects, then releases.
+                  // longer shows a standalone "COD collected" toast.
                   setToast({
                     id: `hp-cod-${Date.now()}`,
-                    message: "Collect COD, then release with the OTP",
+                    message: strings.hubPickup.collectBeforeRelease,
                     kind: "info",
                   })
                 }
                 onRelease={() => {
-                  if (activeId === null) return;
-                  // The release RPC requires a 6-digit OTP and will reject
-                  // non-conforming input with 22023. Surface a friendlier
-                  // toast locally before the round-trip when the OTP is
-                  // obviously malformed so the preview is helpful.
-                  if (!/^[0-9]{6}$/.test(hubPickupOtp)) {
+                  if (activeId === null || releaseHubPickupMutation.isPending) return;
+                  if (!online) {
+                    setToast({ id: `hp-offline-${Date.now()}`, message: strings.hubPickup.connectToRelease, kind: "danger" });
+                    return;
+                  }
+                  const code = normalizeHubPickupCode(hubPickupOtp);
+                  if (!/^[0-9]{6}$/.test(code)) {
                     setToast({
                       id: `hp-err-${Date.now()}`,
-                      message: "Enter the 6-digit OTP before releasing",
+                      message: strings.hubPickup.codeRequired,
                       kind: "danger",
                     });
                     return;
                   }
                   releaseHubPickupMutation.mutate(
-                    { p_queue_id: activeId, p_otp: hubPickupOtp },
+                    { p_queue_id: activeId, p_otp: code },
                     {
                       onSuccess: () => {
                         setHubPickupResolved((prev) => {
@@ -5797,30 +5810,25 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                         setHubPickupOtp("");
                         setToast({
                           id: `hp-rel-${Date.now()}`,
-                          message: "Parcels released",
+                          message: strings.hubPickup.released,
                           kind: "success",
                         });
+                        void hubPickupRpc.refetch();
                       },
                       onError: (err) => {
+                        setHubPickupOtp("");
+                        const code = (err as Error & { code?: string }).code;
                         setToast({
                           id: `hp-err-${Date.now()}`,
-                          message: formatMobileV2UserError(err, "Hub pickup release failed"),
+                          message: code === "pickup_verification_denied" || code === "28000"
+                            ? strings.hubPickup.releaseDenied
+                            : strings.hubPickup.releaseFailed,
                           kind: "danger",
                         });
+                        void hubPickupRpc.refetch();
                       },
                     },
                   );
-                }}
-                onNotPresent={() => {
-                  if (activeId === null) return;
-                  setHubPickupResolved((prev) => {
-                    const next = new Set(prev);
-                    next.add(activeId);
-                    return next;
-                  });
-                  setHubPickupActiveId(null);
-                  setHubPickupOtp("");
-                  setToast({ id: `hp-np-${Date.now()}`, message: "Customer rescheduled", kind: "info" });
                 }}
               />
               </MobileV2ListStateView>

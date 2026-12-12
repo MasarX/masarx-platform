@@ -132,6 +132,8 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
       phone: "+966 50 ••• ••18",
       parcels: 2,
       codSar: 1250,
+      hasReleasePermission: true,
+      canRelease: true,
       heldDays: 3,
       priority: "high",
     },
@@ -152,6 +154,8 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
       phone: "+966 50 ••• ••18",
       parcels: 2,
       codSar: 1250,
+      hasReleasePermission: true,
+      canRelease: true,
       heldDays: 3,
       priority: "high",
     },
@@ -194,11 +198,8 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
           currency: "AED",
           onSelect: jest.fn(),
           onOtpChange: jest.fn(),
-          onScanId: jest.fn(),
-          onResendOtp: jest.fn(),
           onCollectCod: jest.fn(),
           onRelease: jest.fn(),
-          onNotPresent: jest.fn(),
         }),
       );
 
@@ -213,14 +214,7 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
       expect(joined).toContain(copy.codLabel);
       expect(joined).toContain(expectedCodDigits);
       expect(joined).toContain(copy.verifyRecipientHeading);
-      expect(joined).toContain(copy.scanIdA11y);
-      expect(joined).toContain(copy.scanIdButton);
-      expect(joined).toContain(copy.otpPlaceholder);
       expect(joined).toContain(copy.otpInputA11y);
-      expect(joined).toContain(copy.resendOtpA11y);
-      expect(joined).toContain(
-        formatFieldOpsTemplate(copy.resendOtpButton, { last4: "••18" }, locale),
-      );
       expect(joined).toContain(
         formatFieldOpsTemplate(copy.collectCodA11y, { amount: codFormatted }, locale),
       );
@@ -230,7 +224,6 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
       expect(joined).toContain(
         formatFieldOpsTemplate(copy.releaseParcelsButton, { parcels: expectedParcelsText }, locale),
       );
-      expect(joined).toContain(copy.customerNotPresent);
       expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
 
       if (assertNoLatin) {
@@ -357,7 +350,6 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
     const arText = document.body.textContent ?? "";
     expect(arText).toContain("\u2068HUB-CUST-1041\u2069");
     expect(arText).toContain("\u2068+966 50 ••• ••18\u2069");
-    expect(arText).toContain("\u2068••18\u2069");
     expect(arText).toContain(
       isolateFieldOpsValue(formatMobileV2CurrencyCompact(320, "SAR", { locale: "ar-SA" }), "ar-SA"),
     );
@@ -383,6 +375,8 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
             phone: "+966 50 ••• ••18",
             parcels: 2,
             codSar: 320,
+            hasReleasePermission: true,
+            canRelease: true,
             heldDays: 3,
             priority: "high",
           },
@@ -397,7 +391,6 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
 
     const enText = document.body.textContent ?? "";
     expect(enText).toContain("HUB-CUST-1041 · +966 50 ••• ••18");
-    expect(enText).toContain("Resend OTP to ••18");
     expect(enText).toContain("Collect 320 SAR · cash or card");
     expect(enText).toContain("Release 2 parcels");
     expect(enText).not.toMatch(/[\u2068\u2069]/);

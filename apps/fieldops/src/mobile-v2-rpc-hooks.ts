@@ -28,6 +28,7 @@ import {
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseExecutor } from "@masarx/auth/mobile";
 
+import { getStrings } from "./i18n";
 import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
 import type { FieldOpsStrings } from "./i18n";
 
@@ -834,6 +835,8 @@ export function isRetryableRpcError(error: unknown): boolean {
  * Jest is not possible: the Expo app pins React 19 while the root test
  * env runs React 18).
  */
+const HUB_PICKUP_RELEASE_RPC = "release_fieldops_hub_pickup_v1";
+
 export async function callRpcOrEnqueue(
   ctx: MobileV2RpcContext,
   rpcName: string,
@@ -849,7 +852,7 @@ export async function callRpcOrEnqueue(
     });
   } catch (error) {
     const outbox = ctx.outbox;
-    if (outbox !== undefined && isRetryableRpcError(error)) {
+    if (rpcName !== HUB_PICKUP_RELEASE_RPC && outbox !== undefined && isRetryableRpcError(error)) {
       // Await the enqueue so the work is durably queued BEFORE the
       // failure surfaces to the caller. A crash / RN context teardown
       // in the window between RPC failure and enqueue must never lose
@@ -2712,6 +2715,17 @@ export function parseHubPickupList(raw: unknown): ReadonlyArray<MobileV2HubPicku
         phone: typeof row.phone === "string" ? row.phone : "—",
         parcels: typeof row.parcels === "number" && Number.isFinite(row.parcels) ? Math.max(0, Math.round(row.parcels)) : 0,
         codSar: typeof row.codSar === "number" && Number.isFinite(row.codSar) ? Math.max(0, row.codSar) : 0,
+        codCurrency: typeof row.codCurrency === "string" ? row.codCurrency : undefined,
+        hasReleasePermission: row.hasReleasePermission === true || row.canRelease === true,
+        canRelease: row.canRelease === true,
+        codeIssue: typeof row.codeIssue === "string" && Object.hasOwn(getStrings("en").hubPickup.codeIssues, row.codeIssue)
+          ? row.codeIssue as MobileV2HubPickupQueueItem["codeIssue"]
+          : undefined,
+        canRetryCode: row.canRetryCode === true,
+        codeReissueDispatchId: asNonEmpty(row.codeReissueDispatchId) ?? undefined,
+        codeRecoveryChallengeId: row.codeIssue === "code_locked"
+          ? asNonEmpty(row.codeRecoveryChallengeId) ?? undefined : undefined,
+        codePending: row.codePending === true,
         heldDays: typeof row.heldDays === "number" && Number.isFinite(row.heldDays) ? Math.max(0, Math.round(row.heldDays)) : 0,
         priority: row.priority === "high" ? "high" : "normal",
       }) as MobileV2HubPickupQueueItem,
@@ -2726,13 +2740,21 @@ export function useFieldopsHubPickupRpc(
 ): UseQueryResult<ReadonlyArray<MobileV2HubPickupQueueItem>, Error> {
   const ctx = useMobileV2Rpc();
   return useQuery<ReadonlyArray<MobileV2HubPickupQueueItem>, Error>({
-    queryKey: ["mobile-v2", "hub-pickup", ctx.activeRole],
-    ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) =>
-      parseHubPickupList(await callRpc({
-        supabase,
-        name: "resolve_fieldops_hub_pickup_v1",
-        params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
-      }))),
+    queryKey: ["mobile-v2", "hub-pickup", ctx.activeRole, ctx.policyContext ?? null],
+    ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) => {
+      const limit = 100;
+      const items = new Map<string, MobileV2HubPickupQueueItem>();
+      for (let offset = 0;; offset += limit) {
+        const page = parseHubPickupList(await callRpc({
+          supabase,
+          schema: "api",
+          name: "resolve_fieldops_hub_pickup_v1",
+          params: { p_active_role: ctx.activeRole, p_context: { offset, limit } },
+        }));
+        for (const item of page) items.set(item.id, item);
+        if (page.length < limit) return Object.freeze([...items.values()]);
+      }
+    }),
   });
 }
 
@@ -4920,9 +4942,41 @@ export function useFieldopsSubmitHoldDecisionMutation(
 
 export interface ReleaseFieldopsHubPickupInput {
   readonly p_queue_id: string;
-  /** Six-digit OTP. The migration validates `^[0-9]{6}$` server-side; we
-   *  pass through as-is so callers see the same validation error path. */
+  /** Six-digit recipient code. This request is online-only. */
   readonly p_otp: string;
+}
+
+export function parseHubPickupRelease(raw: unknown): MobileV2WriteEnvelope {
+  const result = raw as { ok?: unknown; code?: unknown } | null;
+  if (result?.ok === false && result.code === "pickup_verification_denied") {
+    throw Object.assign(new Error("Pickup verification denied"), { code: result.code });
+  }
+  return parseWriteEnvelope(raw, "released");
+}
+
+export function useFieldopsRetryHubPickupCodeMutation(): UseMutationResult<boolean, Error, MobileV2HubPickupQueueItem> {
+  const ctx = useMobileV2Rpc();
+  return useMutation({
+    networkMode: "always",
+    retry: false,
+    gcTime: 0,
+    mutationFn: async ({ id, codeReissueDispatchId, codeRecoveryChallengeId }) => {
+      const [name, params] = codeRecoveryChallengeId
+        ? ["recover_fieldops_hub_pickup_code_v1", { p_queue_id: id, p_challenge_id: codeRecoveryChallengeId }] as const
+        : codeReissueDispatchId
+          ? ["reissue_fieldops_hub_pickup_code_v1", { p_queue_id: id, p_dispatch_id: codeReissueDispatchId }] as const
+          : ["retry_fieldops_hub_pickup_code_v1", { p_queue_id: id }] as const;
+      const result = await callRpc({
+        supabase: ctx.supabase,
+        schema: "api",
+        name,
+        params,
+        attestRpc: ctx.attestRpc,
+      });
+      if (typeof result !== "boolean") throw mobileV2MalformedPayload(name);
+      return result;
+    },
+  });
 }
 
 export function useFieldopsReleaseHubPickupMutation(
@@ -4931,16 +4985,19 @@ export function useFieldopsReleaseHubPickupMutation(
   const ctx = useMobileV2Rpc();
   return useMutation<MobileV2WriteEnvelope, Error, ReleaseFieldopsHubPickupInput>({
     ...(options ?? {}),
+    networkMode: "always",
+    retry: false,
+    gcTime: 0,
     mutationFn: async (input) => {
       const key = newIdempotencyKey();
       if (isPreviewMode(ctx.supabase)) {
         return previewEnvelope("released", { queue_id: input.p_queue_id });
       }
-      const raw = await callRpcOrEnqueue(ctx, "release_fieldops_hub_pickup_v1", {
+      const raw = await callRpcOrEnqueue(ctx, HUB_PICKUP_RELEASE_RPC, {
         ...input,
         p_idempotency_key: key,
       });
-      return parseWriteEnvelope(raw, "released");
+      return parseHubPickupRelease(raw);
     },
   });
 }

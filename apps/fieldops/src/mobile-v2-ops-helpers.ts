@@ -12,6 +12,13 @@ import {
 } from "./i18n";
 import { STATIC_NUMERAL_SYSTEM, formatNumber } from "./numeral-system-policy";
 
+export function normalizeHubPickupCode(value: string): string {
+  return value.replace(/[٠-٩۰-۹]/g, (digit) => {
+    const zero = digit >= "۰" ? "۰" : "٠";
+    return String.fromCharCode("0".charCodeAt(0) + digit.charCodeAt(0) - zero.charCodeAt(0));
+  });
+}
+
 /**
  * Format an amount + currency code into a locale-aware string. Per the
  * MasarX AGENTS.md zero-hardcoding rule, screens must never embed a

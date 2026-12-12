@@ -123,6 +123,20 @@ test.each(ROWS)("the COD ledger subtitle shows %s digits", (locale, subtitle, co
   view.unmount();
 });
 
+test.each([
+  ["en", "3 customers waiting"],
+  ["ar-AE", "3 عملاء بالانتظار"],
+  ["ar", "٣ عملاء بالانتظار"],
+] as const)("the hub pickup queue subtitle shows %s digits", (locale, subtitle) => {
+  mockLocale = locale;
+  mockTrees.length = 0;
+  const { MobileV2PreviewScreen } = require(previewModule) as typeof import("../../../apps/fieldops/src/mobile-v2-preview-screen");
+  const view = render(React.createElement(MobileV2PreviewScreen));
+  act(() => latestShell().tabs.onPressTab({ id: "mobile-hub-pickup", label: "Hub pickup" }));
+  expect(latestShell().sub).toBe(subtitle);
+  view.unmount();
+});
+
 function findTodayScreen(
   children: React.ReactNode,
   screen: React.ComponentType<MobileV2TodayScreenProps>,
