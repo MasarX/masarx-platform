@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { capturePortalFailureScreenshot, captureRouteEvidence } from "./utils/evidence";
-import { buildPortalDetailFailureDiagnostics, runPortalShipmentDetailCheckpoint } from "./utils/portal-shipment-detail";
+import { portalShipmentRoute as route, runPortalShipmentDetailCheckpoint, writePortalDetailFailure } from "./utils/portal-shipment-detail";
 import { strictPortalSenderSignIn } from "./utils/strict-console-sign-in";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
@@ -22,33 +22,40 @@ type ShipmentDetailFixture = {
   };
 };
 
-const route = "/resources/shipments";
-
 test("Portal sender reads the shipment timeline and retrieves proof", async ({ context }, info) => {
   const { detail: fixture } = JSON.parse(readFileSync(process.env.E2E_SWEEP_CREDENTIALS_FILE!, "utf8")) as {
     detail: ShipmentDetailFixture;
   };
-  const { page, reference, excludedReference } = await strictPortalSenderSignIn(context, "rows");
+  const { page: signInPage, reference, excludedReference } = await strictPortalSenderSignIn(context, "rows");
   if (!reference || !excludedReference) throw new Error("FIXTURE_UNAVAILABLE");
-  const target = new URL(route, page.url());
+  const target = new URL(route, signInPage.url());
   target.searchParams.set("id", fixture.ownId);
   target.searchParams.set("detail_layout", "full");
+  // Keep the verified context session and give the detail navigation its own page.
+  await signInPage.close();
+  const page = await context.newPage();
+  const html = page.locator("html");
   const detail = page.getByTestId("portal-resource-detail");
   const primaryIdentifier = detail.getByTestId("resource-detail-primary-identifier");
+  const ownReference = primaryIdentifier.getByText(reference, { exact: true });
+  let navigationStatus: number | null = null;
+  const openDetail = async () => {
+    navigationStatus = null;
+    const navigation = await page.goto(target.href, { waitUntil: "domcontentloaded" });
+    navigationStatus = navigation?.status() ?? null;
+  };
 
   const progress = { completed: [] as string[], checkpoint: "open" };
   const check = <T>(label: string, action: () => T | Promise<T>) =>
     runPortalShipmentDetailCheckpoint(progress, label, action);
 
   try {
-    await check("open", () => page.goto(target.href, { waitUntil: "domcontentloaded" }));
+    await check("open", openDetail);
+    // The rendered tracking number identifies the completed server-side read for this record.
+    await check("detail-record", () => expect(ownReference).toBeVisible());
     await check("url", () => expect(page).toHaveURL(target.href));
-    await check("locale", async () => {
-      await expect(page.locator("html")).toHaveAttribute("lang", "ar");
-      await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-    });
-    await check("detail-record", () => expect(primaryIdentifier
-      .getByText(reference, { exact: true })).toBeVisible());
+    await check("language", () => expect(html).toHaveAttribute("lang", "ar"));
+    await check("direction", () => expect(html).toHaveAttribute("dir", "rtl"));
 
     const timeline = page.getByTestId("portal-resource-shipment-timeline");
     await check("timeline", async () => {
@@ -107,7 +114,7 @@ test("Portal sender reads the shipment timeline and retrieves proof", async ({ c
 
     await check("sibling-refused", async () => {
       target.searchParams.set("id", fixture.otherId);
-      await page.goto(target.href, { waitUntil: "domcontentloaded" });
+      await openDetail();
       await expect(page).toHaveURL(target.href);
       await expect(page.getByTestId("portal-resource-ready")).toBeVisible();
       await expect(page.getByRole("tabpanel").getByRole("status")).toBeVisible();
@@ -119,17 +126,20 @@ test("Portal sender reads the shipment timeline and retrieves proof", async ({ c
   } catch (error) {
     // Record only checkpoints and bounded locator observations.
     // Browser traces can contain session credentials.
-    const html = page.locator("html");
+    const current = new URL(page.url());
     const observations = {
-      urlMatches: Promise.resolve(page.url() === target.href),
       lang: html.getAttribute("lang", { timeout: 1_000 }),
       dir: html.getAttribute("dir", { timeout: 1_000 }),
+      authRequired: page.getByTestId("portal-auth-required").isVisible(),
+      loading: page.getByTestId("route-loading-page").isVisible(),
+      routeError: page.getByTestId("route-error-page").isVisible(),
       resourceReady: page.getByTestId("portal-resource-ready").isVisible(),
       resourceBlocked: page.getByTestId("portal-resource-blocked").isVisible(),
       resourceError: page.getByTestId("portal-resource-error").isVisible(),
+      detailVisible: detail.isVisible(),
       detailPanels: detail.count(),
       primaryIdentifiers: primaryIdentifier.count(),
-      ownReferenceMatches: primaryIdentifier.getByText(reference, { exact: true }).count(),
+      ownReferenceMatches: ownReference.count(),
     };
     const observed = Object.fromEntries(await Promise.all(Object.entries(observations)
       .map(async ([key, value]) => [key, await value.catch(() => null)])));
@@ -140,14 +150,10 @@ test("Portal sender reads the shipment timeline and retrieves proof", async ({ c
       [primaryIdentifier, page.locator("input")],
       error,
     );
-    const diagnostics = buildPortalDetailFailureDiagnostics(error, observed, info.project.name, process.env.GITHUB_SHA);
-    writeFileSync(info.outputPath("portal-detail-failure.json"), JSON.stringify({
-      ...diagnostics,
-      completed: progress.completed,
-      checkpoint: progress.checkpoint,
-      screenshot: capture === "CAPTURED",
-      screenshotOutcome: capture,
-    }));
+    writePortalDetailFailure(info.outputPath("portal-detail-failure.json"), {
+      error, observed, variant: info.project.name, checkoutSha: process.env.GITHUB_SHA,
+      progress, capture, current, target, navigationStatus,
+    });
     throw new Error("ROUTE_ASSERTION_FAILED/portal-detail-" + progress.checkpoint);
   }
 });

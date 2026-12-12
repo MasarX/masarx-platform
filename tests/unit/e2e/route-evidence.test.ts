@@ -11,7 +11,7 @@ import {
   validateRouteEvidenceOptions,
   waitForDialogClose,
 } from "../../e2e/utils/evidence";
-import { buildPortalDetailFailureDiagnostics } from "../../e2e/utils/portal-shipment-detail";
+import { buildPortalDetailFailureDiagnostics, portalShipmentRoute, writePortalDetailFailure } from "../../e2e/utils/portal-shipment-detail";
 
 jest.mock("@playwright/test", () => ({ expect: jest.fn(), test: { info: jest.fn() } }));
 jest.mock("fs", () => ({ writeFileSync: jest.fn() }));
@@ -439,9 +439,13 @@ test("projects Portal detail diagnostics onto known categories", () => {
       urlMatches: true,
       lang: "unknown",
       dir: "rtl",
+      authRequired: null,
+      loading: null,
+      routeError: null,
       resourceReady: true,
       resourceBlocked: false,
       resourceError: false,
+      detailVisible: null,
       detailPanels: 1,
       primaryIdentifiers: 2,
       ownReferenceMatches: null,
@@ -457,4 +461,54 @@ test("projects Portal detail diagnostics onto known categories", () => {
     errorKind: "TIMEOUT",
     observed: { lang: "ar", dir: "unknown" },
   });
+});
+
+test("writes only the documented fields for a failed Portal shipment detail checkpoint", () => {
+  jest.mocked(writeFileSync).mockClear();
+  const reference = randomUUID();
+  const text = "Synthetic page text";
+  const target = new URL(portalShipmentRoute, "https://portal.example.test");
+  target.searchParams.set("id", reference);
+  const current = new URL("/somewhere-else", target);
+  current.searchParams.set("message", text);
+
+  writePortalDetailFailure("portal-detail-failure.json", {
+    progress: { checkpoint: "open", completed: [] },
+    capture: "NAVIGATION_NOT_READY",
+    checkoutSha: "a".repeat(40),
+    variant: "phone-dark",
+    navigationStatus: null,
+    current,
+    target,
+    error: new Error(`page.goto: net::ERR_ABORTED at ${target.href}: ${text}`),
+    observed: {
+      lang: "ar", dir: text, authRequired: false, loading: true, routeError: false,
+      resourceReady: false, resourceBlocked: false, resourceError: false, detailVisible: false,
+      detailPanels: 0, primaryIdentifiers: 0, ownReferenceMatches: 5, reference, text,
+    },
+  });
+
+  expect(writeFileSync).toHaveBeenCalledTimes(1);
+  const [[path, record]] = jest.mocked(writeFileSync).mock.calls;
+  expect(path).toBe("portal-detail-failure.json");
+  expect(JSON.parse(String(record))).toStrictEqual({
+    checkpoint: "open",
+    completed: [],
+    checkoutSha: "a".repeat(40),
+    variant: "phone-dark",
+    errorKind: "OPERATION_ERROR",
+    screenshot: false,
+    screenshotOutcome: "NAVIGATION_NOT_READY",
+    navigationStatus: null,
+    navigationInterrupted: true,
+    url: { sameOrigin: true, path: "other" },
+    observed: {
+      urlMatches: false, lang: "ar", dir: "unknown", authRequired: false, loading: true, routeError: false,
+      resourceReady: false, resourceBlocked: false, resourceError: false, detailVisible: false,
+      detailPanels: 0, primaryIdentifiers: 0, ownReferenceMatches: 2,
+    },
+  });
+  for (const privateValue of [target.href, current.href, reference, text]) {
+    expect(record).not.toContain(privateValue);
+  }
 });

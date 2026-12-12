@@ -143,7 +143,7 @@ test('uploads only named Portal shipment detail files and tracks every checkpoin
   const spec = read('tests/e2e/sender-shipment-detail.spec.ts');
   const named = [...spec.matchAll(/(?:await check\()"([a-z-]+)"/g)].map((match) => match[1]);
   expect(named).toEqual([
-    'open', 'url', 'locale', 'detail-record', 'timeline', 'evidence',
+    'open', 'detail-record', 'url', 'language', 'direction', 'timeline', 'evidence',
     'proof-link', 'proof-signing', 'proof-bytes', 'sibling-refused',
   ]);
   expect(filtered).toEqual(named);

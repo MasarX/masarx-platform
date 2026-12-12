@@ -161,7 +161,7 @@ jobs:
             sed -u -nE \
               -e '/^Running [0-9]+ tests? using [0-9]+ worker/p' \
               -e '/^  [0-9]+ (passed|failed)( \([0-9.ms]+\))?$/p' \
-              -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/portal-detail-(open|url|locale|detail-record|timeline|evidence|proof-link|proof-signing|proof-bytes|sibling-refused))$/p'
+              -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/portal-detail-(open|detail-record|url|language|direction|timeline|evidence|proof-link|proof-signing|proof-bytes|sibling-refused))$/p'
       - name: Upload Portal shipment detail evidence
         if: ${{ !cancelled() && (steps.portal-shipment-detail.outcome == 'success' || steps.portal-shipment-detail.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)

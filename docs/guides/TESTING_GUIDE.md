@@ -381,7 +381,7 @@ Tag identity and record fields with `data-evidence-mask`. The helper requires `c
 
 When the asserted element fails the in-view check, the `console-journeys` artifact contains a `*-not-in-view.json` record with the route case, variant, viewport dimensions, element bounds and intersection ratio.
 
-The hosted Portal shipment-detail journey records the failed checkpoint, completed checkpoints, and fixed diagnostic categories in its failure JSON. It saves a failure screenshot only while the expected Portal document is open and the mask checks pass. [Shipment-detail spec](../../tests/e2e/sender-shipment-detail.spec.ts)
+If a hosted Portal shipment-detail checkpoint fails, the `portal-shipment-detail` artifact records the failed and completed checkpoints, navigation status and interruption, and bounded route and record observations in `portal-detail-failure.json`. The journey saves a failure screenshot only while the expected Portal document is open and the mask checks pass. Fixture setup and sign-in run before these checkpoints. [Shipment-detail spec](../../tests/e2e/sender-shipment-detail.spec.ts)
 
 For the protected DEV journeys, pass the verified Console and Portal build SHAs as `E2E_CONSOLE_SERVED_SHA` and `E2E_PORTAL_SERVED_SHA`. The route records keep `servedSha` and `checkoutSha` as separate fields. The pull-request preview fixture runs from the checked-out source and supplies no deployed SHA. [Protected journey binding](https://github.com/MasarX/masarx-platform/issues/1183#issuecomment-7284078239)
 
