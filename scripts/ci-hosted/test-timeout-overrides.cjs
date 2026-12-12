@@ -46,7 +46,7 @@ function dependencies(file, source) {
   const globals = new Set(['jest', 'test', 'it', 'describe', 'beforeEach', 'beforeAll', 'afterEach', 'afterAll']);
   const aliases = [];
   let jestGlobals = false;
-  const { parsed, moduleName, resolve, declaration } = bindings(file, source);
+  const { parsed, moduleName, resolve, declaration, loadMode } = bindings(file, source);
   const hasExports = parsed.statements.some(stmt => ts.isExportDeclaration(stmt) || ts.isExportAssignment(stmt) ||
     stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword));
   const needsOwner = hasExports || !testKind(file, '', { modules });
@@ -96,10 +96,10 @@ function dependencies(file, source) {
       if (node.moduleSpecifier) addModule(node.moduleSpecifier.text, 'static');
     } else if (ts.isImportEqualsDeclaration(node) && !node.isTypeOnly && ts.isExternalModuleReference(node.moduleReference)) {
       addModule(node.moduleReference.expression.text, 'require');
-    } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-        (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) {
-      const name = moduleName(node.arguments[0]);
-      if (name) addModule(name, node.expression.kind === ts.SyntaxKind.ImportKeyword ? 'dynamic' : 'require');
+    } else if (ts.isCallExpression(node)) {
+      const mode = loadMode(node);
+      const name = mode && moduleName(node.arguments[0]);
+      if (name) addModule(name, mode);
     } else if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
         ['setupFiles', 'setupFilesAfterEnv', 'globalSetup', 'globalTeardown'].includes(node.name.text)) {
       collectPaths(node.initializer || node.name, setups);
@@ -459,11 +459,60 @@ function bindings(file, source) {
       if (left !== undefined && right !== undefined) return left + right;
     }
   }
-  return { parsed, fail, declaration, resolve, moduleName };
+  const nodeModule = name => name === 'node:module' || name === 'module';
+  const ambient = (node, name) => ts.isIdentifier(node) && node.text === name && !declaration(node);
+  function moduleNamespace(input, depth = 0) {
+    if (depth > 16) return false;
+    const node = resolve(input);
+    if (!node) return false;
+    if (ts.isAwaitExpression(node)) return moduleNamespace(node.expression, depth + 1);
+    if (ts.isCallExpression(node)) {
+      return (node.expression.kind === ts.SyntaxKind.ImportKeyword || ambient(resolve(node.expression), 'require')) &&
+        nodeModule(moduleName(node.arguments[0]));
+    }
+    if (!ts.isIdentifier(node)) return false;
+    const def = declaration(node);
+    if (!def) return false;
+    if (ts.isImportClause(def)) return !def.isTypeOnly && nodeModule(def.parent.moduleSpecifier.text);
+    if (ts.isNamespaceImport(def)) return !def.parent.isTypeOnly && nodeModule(def.parent.parent.moduleSpecifier.text);
+    return ts.isImportEqualsDeclaration(def) && !def.isTypeOnly && ts.isExternalModuleReference(def.moduleReference) &&
+      nodeModule(def.moduleReference.expression.text);
+  }
+  function createsRequire(factory) {
+    if (ts.isPropertyAccessExpression(factory) || ts.isElementAccessExpression(factory)) {
+      const key = factory.name?.text || moduleName(factory.argumentExpression);
+      return key === 'createRequire' && moduleNamespace(factory.expression);
+    }
+    if (!ts.isIdentifier(factory)) return false;
+    const def = declaration(factory);
+    if (!def) return false;
+    if (ts.isImportSpecifier(def)) {
+      const clause = def.parent.parent;
+      return !def.isTypeOnly && !clause.isTypeOnly && (def.propertyName || def.name).text === 'createRequire' &&
+        nodeModule(clause.parent.moduleSpecifier.text);
+    }
+    if (!ts.isBindingElement(def) || def.dotDotDotToken || def.initializer ||
+        !ts.isObjectBindingPattern(def.parent) || (def.propertyName || def.name).text !== 'createRequire') return false;
+    const owner = def.parent.parent;
+    return ts.isVariableDeclaration(owner) && !!(owner.parent.flags & ts.NodeFlags.Const) &&
+      moduleNamespace(owner.initializer);
+  }
+  function loadMode(call) {
+    if (call.expression.kind === ts.SyntaxKind.ImportKeyword) return 'dynamic';
+    const callee = resolve(call.expression);
+    if (ambient(callee, 'require')) return 'require';
+    if (!ts.isCallExpression(callee) || callee.arguments.length !== 1) return;
+    const base = resolve(callee.arguments[0]);
+    const ownUrl = ts.isPropertyAccessExpression(base) && base.name.text === 'url' &&
+      ts.isMetaProperty(base.expression) && base.expression.keywordToken === ts.SyntaxKind.ImportKeyword;
+    // These anchors resolve from the current file, just like ordinary require.
+    if ((ownUrl || ambient(base, '__filename')) && createsRequire(resolve(callee.expression))) return 'require';
+  }
+  return { parsed, fail, declaration, resolve, moduleName, loadMode };
 }
 
 function analysis(file, source, config = false) {
-  const { parsed, fail, declaration, resolve, moduleName } = bindings(file, source);
+  const { parsed, fail, declaration, resolve, moduleName, loadMode } = bindings(file, source);
   if (parsed.parseDiagnostics.length) fail(parsed, 'runner options must parse');
   function policyPath(node) {
     const name = moduleName(node);
@@ -588,7 +637,7 @@ function analysis(file, source, config = false) {
     }
     return NaN;
   }
-  return { parsed, fail, declaration, resolve, bound, policyKey, moduleName };
+  return { parsed, fail, declaration, resolve, bound, policyKey, moduleName, loadMode };
 }
 
 const attempts = new Map([['retry', 0], ['retries', 0], ['repeats', 0], ['repeatEach', 1]]);
@@ -609,7 +658,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
   const kind = runnerKind === 'detox' ? 'browser' : projectKind(runnerKind);
   if (!kind) return [];
   const context = analysis(file, source);
-  const { parsed, fail, declaration, resolve, bound, moduleName } = context;
+  const { parsed, fail, declaration, resolve, bound, moduleName, loadMode } = context;
   const consoleProject = runnerKind === 'vitest' || (runnerKind === 'component' &&
     (graph?.projects.get(file)?.has('vitest') || file.startsWith(appRoot + '/')));
   const vitest = consoleProject || (runnerKind === 'component' &&
@@ -801,7 +850,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     }
     if (ts.isTaggedTemplateExpression(node)) return next(node.tag);
     if (ts.isCallExpression(node)) {
-      if (node.expression.kind === ts.SyntaxKind.ImportKeyword || resolve(node.expression).getText() === 'require') {
+      if (loadMode(node)) {
         const name = moduleName(node.arguments[0]);
         const binding = namespace(name);
         if (binding) return binding;

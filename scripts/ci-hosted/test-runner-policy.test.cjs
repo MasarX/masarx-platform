@@ -1908,3 +1908,64 @@ test('Jest workspace patterns follow the pinned resolver for longest keys, folde
   assert.throws(() => verifyModuleChange({ ...base, ...nested }, { 'tests/unit/pattern.test.js': 'require("@probe/patterns");' }),
     /no matching Jest require condition/);
 });
+
+test('Jest tracks createRequire aliases and checks the require arm of workspace exports', () => {
+  const manifest = 'packages/probe/package.json', hook = 'packages/probe/hook.cjs', plain = 'packages/probe/plain.mjs';
+  const hookSource = 'exports.prepare=require("@jest/globals").beforeAll;';
+  const ordinary = 'exports.prepare=(fn,ms)=>fn();';
+  const base = {
+    'package.json': '{"workspaces":["packages/*"]}',
+    [manifest]: '{"name":"@probe/load","exports":{"import":"./plain.mjs","require":"./hook.cjs"}}',
+    [hook]: hookSource,
+    [plain]: 'export function prepare(fn,ms){fn()}',
+  };
+  const plainRequire = { [manifest]: '{"name":"@probe/load","exports":{"import":"./plain.mjs","require":"./plain.cjs"}}',
+    'packages/probe/plain.cjs': ordinary };
+  for (const [folder, cap] of [['tests/unit/created/', 10000], ['tests/integration/created/', 60000]]) {
+    const context = { [folder + 'package.json']: '{"type":"module"}' };
+    const file = folder + 'load.test.js';
+    for (const prefix of [
+      'import {createRequire} from "node:module";const require=createRequire(import.meta.url);const {prepare}=require("@probe/load");',
+      'import {createRequire as create} from "module";const factory=create;const here=import.meta.url;const load=factory(here);const alias=load;const {prepare}=alias("@probe/load");',
+      'import * as api from "node:module";const load=api["createRequire"](import.meta.url);const {prepare}=load("@probe/load");',
+      'import runtime from "node:module";const {createRequire:make}=runtime;const {prepare}=make(import.meta.url)("@probe/load");',
+      'const {createRequire:make}=await import("node:module");const {prepare}=make(import.meta.url)("@probe/load");',
+    ]) {
+      const caller = ms => ({ [file]: prefix + 'prepare(()=>{},' + ms + ');' });
+      assert.doesNotThrow(() => verifyModuleChange({ ...base, ...context }, caller(cap)));
+      assert.doesNotThrow(() => verifyModuleChange({ ...base, ...context, ...caller(cap), [hook]: ordinary }, { [hook]: hookSource }));
+      assert.doesNotThrow(() => verifyModuleChange({ ...base, ...context, ...plainRequire, ...caller(cap) }, { [manifest]: base[manifest] }));
+      for (const ms of [cap + 1, 'unknown']) {
+        assert.throws(() => verifyModuleChange({ ...base, ...context }, caller(ms)), /timeout/);
+        assert.throws(() => verifyModuleChange({ ...base, ...context, ...caller(ms), [hook]: ordinary }, { [hook]: hookSource }), /timeout/);
+        assert.throws(() => verifyModuleChange({ ...base, ...context, ...plainRequire, ...caller(ms) }, { [manifest]: base[manifest] }), /timeout/);
+      }
+    }
+    const script = ms => ({ [folder + 'load.test.cjs']: 'const {createRequire:make}=require("node:module");' +
+      'const load=make(__filename);load("@probe/load").prepare(()=>{},' + ms + ');' });
+    assert.doesNotThrow(() => verifyModuleChange(base, script(cap)));
+    assert.throws(() => verifyModuleChange(base, script(cap + 1)), /timeout/);
+    assert.doesNotThrow(() => verifyModuleChange({ ...base, ...context }, {
+      [file]: 'import {prepare} from "@probe/load";prepare(()=>{},' + (cap + 1) + ');',
+    }));
+  }
+});
+
+test('same-file createRequire resolves relative hooks without treating ordinary loaders as runners', () => {
+  const file = 'tests/unit/load.test.js', lib = 'tests/unit/relative.cjs';
+  const fixtures = { 'tests/unit/package.json': '{"type":"module"}', [lib]: 'exports.prepare=require("@jest/globals").beforeAll;' };
+  const load = 'import {createRequire} from "node:module";const local=createRequire(import.meta.url);';
+  const caller = ms => ({ [file]: load + 'const {prepare}=local("./relative.cjs");prepare(()=>{},' + ms + ');' });
+  assert.doesNotThrow(() => verifyModuleChange(fixtures, caller(10000)));
+  assert.throws(() => verifyModuleChange(fixtures, caller(10001)), /unit timeout/);
+  for (const prefix of [
+    'function createRequire(){return ()=>({prepare(fn){fn()}})}const local=createRequire(import.meta.url);',
+    'import {createRequire} from "./ordinary.cjs";const local=createRequire(import.meta.url);',
+    'const api={createRequire:()=>()=>({prepare(fn){fn()}})};const local=api.createRequire(import.meta.url);',
+  ]) {
+    const source = { [file]: prefix + 'const {prepare}=local("./relative.cjs");prepare(()=>{},10001);' };
+    assert.doesNotThrow(() => verifyModuleChange({ ...fixtures, 'tests/unit/ordinary.cjs': 'exports.createRequire=()=>()=>({prepare(fn){fn()}});' }, source));
+  }
+  const legitimate = 'tests/unit/e2e/prebuilt-apps-config.test.js';
+  assert.doesNotThrow(() => verifyModuleChange({}, { [legitimate]: readFileSync(legitimate, 'utf8') }));
+});
