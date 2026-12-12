@@ -251,7 +251,14 @@ test('the purge scope is keyed by the fixture markers and leaves live tenants al
   expect(read('scripts/deploy/dev-database-purge-scope.sql')).toContain(`NOT ${imageShape}`);
   expect(markers).toEqual([`${devLabelFixture.prefix}|${devConsoleFixture.prefix}`]);
   expect(sql).toContain('NOT EXISTS (SELECT 1 FROM public.organizations AS o WHERE o.id = f.id)');
-  expect(sql.match(/LIMIT :scope_rows \+ 1/g)).toHaveLength(6);
+  expect(sql.match(/LIMIT :scope_rows \+ 1/g)).toHaveLength(7);
+  for (const set of ['fixture_events', 'tenant_children', 'fixture_senders', 'identity_history',
+    'scope_relations', 'subject_events', 'young_scopes']) {
+    const start = sql.indexOf(`${set} AS MATERIALIZED (`);
+    expect(start).toBeGreaterThan(0);
+    expect(sql.slice(start, sql.indexOf('\n), ', start))).toContain('LIMIT :scope_rows + 1');
+    expect(sql).toContain(`(SELECT count(*) FROM ${set}) <= :scope_rows`);
+  }
   expect(sql).toContain('AS scope_complete');
   expect(sql).toContain('AS fixture_match\n\\gset\n\\if :scope_complete');
   expect(sql).toContain('\\if :ownership_clear');
@@ -270,6 +277,7 @@ test('the dry run stays read-only and the rewrite repeats the same plan under lo
   expect(apply).toContain('BEGIN READ WRITE;');
   expect(apply).toContain("SET LOCAL transaction_timeout = :'stmt';");
   expect(apply).toContain('LOCK TABLE public.organizations IN SHARE MODE;');
+  expect(apply).toContain('LOCK TABLE public.shipments IN SHARE MODE;');
   expect(apply).toContain('LOCK TABLE public.audit_table_changes IN ACCESS EXCLUSIVE MODE;');
   expect(apply).toContain('LOCK TABLE public.clients, public.webhook_sources, public.senders, public.settings, public.settings_versions,');
   expect(apply).toContain('public.settings_cache, public.api_route_packs, public.scope_type_registry IN SHARE MODE;');

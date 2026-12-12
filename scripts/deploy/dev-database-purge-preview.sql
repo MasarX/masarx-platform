@@ -17,6 +17,7 @@ LOCK TABLE public.organizations IN SHARE MODE;
 LOCK TABLE public.clients, public.webhook_sources, public.senders, public.settings, public.settings_versions,
   public.settings_cache, public.api_route_packs, public.scope_type_registry IN SHARE MODE;
 LOCK TABLE public.providers, public.feature_flags, public.scope_ladder_edges, public.scope_type_aliases IN SHARE MODE;
+LOCK TABLE public.shipments IN SHARE MODE;
 LOCK TABLE public.audit_table_changes IN ACCESS EXCLUSIVE MODE;
 \else
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
