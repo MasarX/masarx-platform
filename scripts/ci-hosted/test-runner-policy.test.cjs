@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { existsSync, readFileSync } = require('node:fs');
 const { test } = require('node:test');
+const { posix: paths } = require('node:path');
 const ts = require('typescript');
 const { git, targetBase } = require('./target-policy.cjs');
 const { inventory, analysis, checkAttempt, bootstrap: bootstrapPath, readerPath, testKind } = require('./test-timeout-overrides.cjs');
@@ -11,18 +12,65 @@ const timeouts = require('../../config/ci/test-runner-timeouts.json');
 const tracked = git(['ls-files', '-z']).split('\0').filter(Boolean);
 const browserConfigs = tracked.filter(file => /\.config\.[cm]?[jt]s$/.test(file))
   .map(file => ({ file, source: readFileSync(file, 'utf8') }))
-  .filter(({ source, file }) => /(?:^|\/)playwright[.]/.test(file) || /['"]@playwright\/test['"]/.test(source));
+  .filter(({ source, file }) => /(?:^|\/)playwright[.]/.test(file) || /['"]@?playwright\/test['"]/.test(source));
 
 // Inspect the exported runner options, not unrelated literals in the same file.
 // Follow local factories, conditional configs and generated project arrays without
 // executing application code or reading environment-specific settings.
 function verifyConfig(file, source, vitest = false, inherited = false, jestKey) {
-  const { parsed, fail, resolve, declaration, bound, policyKey } = analysis(file, source);
-  // Each reference to a reachable option object, factory or project list must
-  // be part of the inspected export. This also catches indirect mutator calls.
+  const { parsed, fail, resolve, declaration, bound, policyKey, moduleName } = analysis(file, source, true);
+  // CommonJS caches by resolved file. Every reference to an inherited
+  // object must reach the inspected export, even through a second loader.
+  const ui = 'config/tooling/jest.config.ui.js';
+  const workers = 'config/tooling/jest.shared.js';
+  const journeys = 'scripts/ci-hosted/signed-in-journeys.cjs';
+  const hosted = 'scripts/ci-hosted/playwright.console-hosted.cjs';
+  const browser = 'playwright.config.ts';
+  const inheritedFiles = new Map([[ui], [workers, 'JEST_SCRIPT_WORKERS'], [journeys, 'projects'], [hosted], [browser]]);
+  const loads = new Map();
   const protectedBindings = new Set();
   const reads = new Set();
   const generatorInputs = new Set();
+
+  function inheritedLoad(node, expected) {
+    if (!node || loads.get(node) !== expected) return false;
+    if (ts.isCallExpression(node) && node.expression.getText() !== 'require') return false;
+    reads.add(node);
+    return true;
+  }
+
+  function indexLoad(node, specifier) {
+    const name = moduleName(specifier);
+    if (!name || paths.isAbsolute(name) || name.startsWith('file:') || /[\\?#%]/.test(name) ||
+        ['module', 'node:module'].includes(name)) {
+      fail(node, 'use a static runner config import');
+    }
+    if (!name.startsWith('.')) return;
+    const path = paths.join(paths.dirname(file), name);
+    const target = [path, path + '.js', path + '.ts'].find(candidate => inheritedFiles.has(candidate));
+    if (!target) return;
+    // Other named exports (e.g. spec globs) don't expose the project list.
+    const key = inheritedFiles.get(target);
+    let expr = node;
+    while (ts.isOuterExpression(expr.parent)) expr = expr.parent;
+    const def = expr.parent;
+    if (key && ts.isVariableDeclaration(def) && ts.isObjectBindingPattern(def.name)) {
+      if (!(def.parent.flags & ts.NodeFlags.Const) || def.name.elements.some(item =>
+          item.dotDotDotToken || item.initializer || !ts.isIdentifier(item.name))) fail(node, 'unproven inherited binding');
+      const bindings = def.name.elements.filter(item => (item.propertyName || item.name).text === key);
+      if (!bindings.length) return;
+      for (const binding of bindings) protectedBindings.add(binding);
+    }
+    if (ts.isVariableDeclaration(def) && ts.isIdentifier(def.name) && (def.parent.flags & ts.NodeFlags.Const)) {
+      // A config can read only hosted.use and hosted.webServer. Check every
+      // use of the binding even when the object itself isn't spread.
+      protectedBindings.add(def);
+      reads.add(node);
+    }
+    loads.set(node, target);
+  }
+  // Each reference to a reachable option object, factory or project list must
+  // be part of the inspected export. This also catches indirect mutator calls.
   function allowRead(id, def) {
     reads.add(id);
     protectedBindings.add(def);
@@ -53,6 +101,13 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
   }
   const roots = [];
   function scan(node) {
+    if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly) indexLoad(node, node.moduleSpecifier);
+    if (ts.isImportEqualsDeclaration(node)) fail(node, 'use a static runner config import');
+    if (ts.isCallExpression(node) && (node.expression.getText() === 'require' ||
+        node.expression.kind === ts.SyntaxKind.ImportKeyword)) {
+      if (ts.isIdentifier(node.expression) && declaration(node.expression)) fail(node, 'shadowed runner config loader');
+      indexLoad(node, node.arguments[0]);
+    }
     if (ts.isExportAssignment(node)) roots.push(node.expression);
     if (ts.isIdentifier(node) && node.text === 'module' && ts.isExpressionNode(node) &&
         !(ts.isPropertyAccessExpression(node.parent) && node.parent.getText() === 'module.exports' &&
@@ -122,22 +177,18 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
     }
     if (mode === 'spread' && jestKey && ts.isIdentifier(node)) {
       const def = declaration(node);
-      if (def && ts.isBindingElement(def) && def.name.text === 'JEST_SCRIPT_WORKERS' && !def.propertyName &&
-          def.parent.parent.initializer?.arguments?.[0]?.text === './jest.shared' &&
-          def.parent.parent.initializer.expression.getText() === 'require' && file.startsWith('config/tooling/')) {
+      if (def && ts.isBindingElement(def) && (def.propertyName || def.name).text === inheritedFiles.get(workers) &&
+          inheritedLoad(def.parent.parent.initializer, workers)) {
         allowRead(node, def);
-        const shared = 'config/tooling/jest.shared.js';
-        return verifyConfig(shared, readFileSync(shared, 'utf8'), false, true, jestKey);
+        return verifyConfig(workers, readFileSync(workers, 'utf8'), false, true, jestKey);
       }
     }
     if (mode === 'project' && ts.isIdentifier(node)) {
       const def = declaration(node);
-      if (def && ts.isBindingElement(def) && (def.propertyName || def.name).text === 'projects' &&
-          def.parent.parent.initializer?.getText() === "require('./signed-in-journeys.cjs')" &&
-          file.startsWith('scripts/ci-hosted/') && !inherited) {
+      if (!inherited && def && ts.isBindingElement(def) && (def.propertyName || def.name).text === inheritedFiles.get(journeys) &&
+          inheritedLoad(def.parent.parent.initializer, journeys)) {
         allowRead(node, def);
-        const shared = 'scripts/ci-hosted/signed-in-journeys.cjs';
-        return verifyConfig(shared, readFileSync(shared, 'utf8'), false, true);
+        return verifyConfig(journeys, readFileSync(journeys, 'utf8'), false, true);
       }
     }
     if (ts.isArrayLiteralExpression(node) && mode === 'project') {
@@ -156,9 +207,8 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
         return next(node.arguments[0]);
       }
       if (jestKey && mode === 'spread' && file === 'config/tooling/jest.config.ui.fieldops.js' &&
-          callee.getText() === 'require' && node.arguments[0]?.text === './jest.config.ui.js') {
-        const base = 'config/tooling/jest.config.ui.js';
-        verifyJestPolicy(base, readFileSync(base, 'utf8'), jestKey);
+          inheritedLoad(node, ui)) {
+        verifyJestPolicy(ui, readFileSync(ui, 'utf8'), jestKey);
         return new Set(['testTimeout']);
       }
       if (mode === 'project' && ts.isPropertyAccessExpression(callee) && ['map', 'flatMap'].includes(callee.name.text)) {
@@ -182,15 +232,13 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
       }
       // The hosted base contains shared use and webServer settings. Inspect its
       // exports as well so a new inherited timeout cannot escape this check.
-      if (mode === 'spread' && callee.getText() === 'require' &&
-          node.arguments[0]?.text === './playwright.console-hosted.cjs' && file.startsWith('scripts/ci-hosted/') && !inherited) {
-        const base = 'scripts/ci-hosted/playwright.console-hosted.cjs';
-        return verifyConfig(base, readFileSync(base, 'utf8'), false, true);
+      if (mode === 'spread' && !inherited && inheritedLoad(node, hosted)) {
+        return verifyConfig(hosted, readFileSync(hosted, 'utf8'), false, true);
       }
     }
     if (mode === 'spread' && ts.isIdentifier(node)) {
       const def = declaration(node);
-      if (def && ts.isImportClause(def) && def.parent.moduleSpecifier.text === './playwright.config' &&
+      if (def && ts.isImportClause(def) && !def.namedBindings && inheritedLoad(def.parent, browser) &&
           file === 'playwright.dev-report.config.ts') {
         allowRead(node, def);
         return; // separately verified root config
@@ -201,7 +249,7 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
         node.arguments[0]?.getText() === 'project => project.name === name') {
       const base = node.expression.expression.expression;
       const def = declaration(base);
-      if (!def || !ts.isImportClause(def) || def.parent.moduleSpecifier.text !== './playwright.config') {
+      if (!def || !ts.isImportClause(def) || !inheritedLoad(def.parent, browser)) {
         fail(base, 'unproven runner project source');
       }
       allowRead(base, def);
@@ -248,6 +296,9 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
     return keys;
   }
   inspect(roots[0], inherited ? 'spread' : 'root');
+  for (const node of loads.keys()) {
+    if (!reads.has(node)) fail(node, 'unverified load of an inherited runner config');
+  }
   checkReferences(parsed);
 }
 
@@ -679,5 +730,145 @@ test('titled Playwright hooks bind exceptions to title, suite and occurrence', (
     const inline = hook + '("A",async ({},ctx)=>ctx.setTimeout(200000));';
     assert.throws(() => check(inline.replace('"A"', '"B"'), inline));
     assert.throws(() => check(inline + inline, inline));
+  }
+});
+
+test('Playwright imports expose the same test runner and TestInfo', () => {
+  for (const load of [
+    'import run from "@playwright/test";',
+    'import {default as run} from "playwright/test";',
+    'import * as pw from "@playwright/test"; const run=pw.default;',
+    'import pw = require("@playwright/test"); const run=pw.default;',
+    'const {...pw}=await import("@playwright/test"); const run=pw.default;',
+    'const {default:run}=await import("@playwright/test");',
+    'const id="@playwright"; const run=(await import(`${id}/test`)).default;',
+    'const pkg="@playwright/"+ "test"; const run=(await import(pkg)).default;',
+    'const pw=require("@playwright/test"); const run=pw["test"];',
+    'const run=require("@playwright/test");',
+    'import {test as base,mergeTests as merge} from "@playwright/test"; const run=merge(base.extend({}));',
+  ]) {
+    const check = body => verifyTimeoutOverrides('tests/e2e/x.spec.ts', load + body, '');
+    assert.doesNotThrow(() => check('run.describe.configure({timeout:120000,retries:0}); run("x",async ({},ctx)=>ctx.setTimeout(120000));'));
+    assert.throws(() => check('run.describe.configure({timeout:200000});'), /browser timeout/, load);
+    assert.throws(() => check('run.describe.configure({retries:1});'), /numeric literal/, load);
+    assert.throws(() => check('run("x",async ({},ctx)=>ctx.slow());'), /browser timeout/, load);
+  }
+  assert.throws(() => verifyTimeoutOverrides('other/x.spec.ts',
+    'import run from "playwright/test"; run.describe.configure({timeout:120001});', ''));
+  assert.throws(() => verifyTimeoutOverrides('tests/e2e/x.spec.ts',
+    'const {default:{describe:group}}=await import("@playwright/test"); group.configure({timeout:200000});', ''));
+  assert.doesNotThrow(() => inventory('tests/e2e/x.spec.ts', 'import load from "./data"; const result=load();'));
+});
+
+test('Playwright fixture deadlines and callbacks belong to their fixture registration', () => {
+  const load = 'import {test as base} from "@playwright/test";';
+  const check = (source, old = '') => verifyTimeoutOverrides('tests/e2e/x.spec.ts', load + source, load + old);
+  const make = value => 'const run=base.extend<{x:string}>({x:' + value + '}); run("x",async ({x})=>{});';
+  const body = 'async ({},use,ctx)=>{ctx.setTimeout(120000);await use("x")}';
+  assert.doesNotThrow(() => check(make(body)));
+  assert.throws(() => check(make(body.replace('setTimeout(120000)', 'slow()'))), /browser timeout/);
+  for (const method of ['use', 'extend']) {
+    const call = bag => 'base.' + method + '(' + bag + ');';
+    const tuple = ms => call('{x:[' + body + ',{scope:"test",auto:true,box:true,timeout:' + ms + '}]}');
+    assert.doesNotThrow(() => check(tuple(120000)));
+    for (const value of [0, 120001, 200000, 'runtime']) assert.throws(() => check(tuple(value)), /browser timeout/);
+    assert.doesNotThrow(() => check(call('{permissions:["one","two"],x:["value",{scope:"worker",timeout:5000}]}')));
+    assert.throws(() => check(call('{x:["value",{scope:"worker",timeout:200000}]}')));
+    assert.throws(() => check(call('{async x({},use,ctx){ctx.slow()}}')));
+    assert.throws(() => check(call('{x:function({},use){arguments[2].slow()}}')));
+    assert.throws(() => check(call('{x:async ({},use,{...ctx})=>ctx.slow()}')));
+    assert.throws(() => check(call('{x:async ({},use,{slow:mark})=>mark()}')));
+    assert.throws(() => check(call('{x:async ({},use,ctx)=>unknown(ctx)}')));
+    const aliases = 'function fixture({},use,ctx){ctx.setTimeout(120000)} const cb=fixture; ' +
+      'const opts={timeout:120000}; const pair=[cb,opts]; const fixtures={x:pair};';
+    assert.doesNotThrow(() => check(aliases + call('fixtures')));
+    for (const target of ['opts', 'pair', 'fixtures']) assert.throws(() => check(aliases + 'mutate(' + target + ');' + call('fixtures')));
+    assert.throws(() => check(aliases.replace('setTimeout(120000)', 'slow()') + call('fixtures')));
+    assert.throws(() => check(aliases.replace('timeout:120000', 'timeout:200000') + call('fixtures')));
+    assert.throws(() => check(call('{x:[1,{...opts}]}')));
+    assert.throws(() => check(call('{x:[1,{timeout:120000,retries:1}]}')));
+    assert.throws(() => check(call('{x:[1,{timeout:120000,repeatEach:2}]}')));
+    assert.throws(() => check(call('{x:[1,{["timeout"]:200000}]}')));
+    assert.throws(() => check(call('{...fixtures}')));
+    const old = tuple(200000);
+    assert.doesNotThrow(() => check(tuple(180000), old));
+    assert.throws(() => check(old.replace('x:', 'y:'), old));
+    assert.throws(() => check(old + old, old));
+  }
+});
+
+test('Vitest wrapper and completion hooks use positional hook deadlines', () => {
+  const check = (now, old = '') => verifyTimeoutOverrides('apps/console-v2/src/x.test.ts', now, old);
+  for (const name of ['aroundEach', 'aroundAll', 'onTestFinished', 'onTestFailed']) {
+    const around = name.startsWith('around');
+    const body = around ? 'async run=>await run()' : '()=>{}';
+    const register = (prefix, method, timeout) => prefix + method + '(' + body + timeout + ');';
+    const examples = [
+      timeout => register('import {' + name + ' as hook} from "vitest";', 'hook', timeout),
+      timeout => register('const v=await import("vitest");', 'v.' + name, timeout),
+      timeout => register('const {...v}=await import("@vitest/runner");', 'v.' + name, timeout),
+      timeout => register('const {' + name + ':hook}=require("vitest");', 'hook', timeout),
+      ...(around ? [timeout => register('const run=test.extend({});', 'run.' + name, timeout)] : [
+        timeout => 'it("A",ctx=>{' + register('const alias=ctx;', 'alias.' + name, timeout) + '});',
+        timeout => 'it("A",({...ctx})=>{' + register('', 'ctx.' + name, timeout) + '});',
+        timeout => 'it("A",ctx=>{' + register('', 'ctx.task.context.' + name, timeout) + '});',
+        timeout => 'it("A",({' + name + ':hook})=>{' + register('', 'hook', timeout) + '});',
+        timeout => 'it.for([1])("A",(row,ctx)=>{' + register('const hook=ctx.' + name + ';', 'hook', timeout) + '});',
+        timeout => 'aroundEach((run,ctx)=>{' + register('', 'ctx.' + name, timeout) + 'return run()});',
+      ]),
+    ];
+    for (const example of examples) {
+      assert.doesNotThrow(() => check(example('')));
+      assert.doesNotThrow(() => check(example(',15000')));
+      for (const timeout of [90000, 15001, 0, 'limit']) {
+        const source = example(',' + timeout);
+        assert.throws(() => check(source), /component timeout/, source);
+      }
+      assert.doesNotThrow(() => check(example(',18000'), example(',20000')));
+    }
+    if (!around) {
+      const source = 'it("A",ctx=>ctx.' + name + '(()=>{},20000));';
+      const direct = 'import {' + name + '} from "vitest"; it("A",()=>{' + name + '(()=>{},90000)});';
+      assert.throws(() => check(direct), /component timeout/);
+      assert.doesNotThrow(() => check(direct.replace('90000', '15000')));
+      assert.throws(() => check(source + source, source));
+      assert.throws(() => check(source.replace('"A"', '"B"'), source));
+      assert.throws(() => check('it("A",ctx=>ctx[key](()=>{},90000));'));
+    }
+  }
+});
+
+test('the verified inherited config is protected across module cache aliases', () => {
+  const file = 'config/tooling/jest.config.ui.fieldops.js';
+  const source = readFileSync(file, 'utf8');
+  const check = (patch, text = source) => verifyJestPolicy(file,
+    text.replace('module.exports', patch + '\nmodule.exports'), 'componentMs');
+  for (const path of ['"./jest.config.ui.js"', '"./jest.config.ui"', '"././jest.config.ui.js"',
+    '"../tooling/jest.config.ui.js"', '"./jest."+"config.ui"', 'path', 'runtime']) {
+    const load = 'const path="./jest.config.ui.js"; const patch=Object.assign; ';
+    assert.throws(() => check(load + 'patch(require(' + path + '),{testTimeout:200000});'), undefined, path);
+  }
+  assert.doesNotThrow(() => check('', source.replace('./jest.config.ui.js', '../tooling/./jest.config.ui')));
+  for (const extra of [
+    'const alias=require("./jest.config.ui"); const write=Reflect.set; write(alias,"testTimeout",200000);',
+    'const load=require; mutate(load("./jest.config.ui"));',
+    'const {createRequire}=require("node:module"); mutate(createRequire(__filename)("./jest.config.ui"));',
+    'const {JEST_SCRIPT_WORKERS:second}=require("./jest.shared"); mutate(second);',
+    'mutate(require.cache[require.resolve("./jest.config.ui")].exports);',
+    'const id="ui"; mutate(require(`./jest.config.${id}.js`));',
+    'import("./jest.config.ui.js").then(mod=>mutate(mod.default));',
+    'mutate(require("./jest.shared").JEST_SCRIPT_WORKERS);',
+    'mutate(require("../ci/test-runner-timeouts.json"));',
+  ]) assert.throws(() => check(extra), undefined, extra);
+  for (const [file, target] of [
+    ['config/tooling/jest.config.unit.js', './jest.shared.js'],
+    ['scripts/ci-hosted/dev-journeys.config.cjs', '././signed-in-journeys.cjs'],
+    ['scripts/ci-hosted/playwright.console-live.config.cjs', './playwright.console-hosted.cjs'],
+    ['playwright.dev-report.config.ts', './playwright.config.ts'],
+  ]) {
+    const text = readFileSync(file, 'utf8');
+    const verify = extra => verifyConfig(file, extra + text, false, false, file.includes('jest') ? 'unitMs' : undefined);
+    assert.doesNotThrow(() => verify(''));
+    assert.throws(() => verify('const second=require("' + target + '"); mutate(second);'), undefined, target);
   }
 });

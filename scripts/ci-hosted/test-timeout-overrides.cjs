@@ -14,14 +14,14 @@ function testKind(file, source) {
   if (file.startsWith('tests/integration/')) return 'integration';
   if (/^tests\/(?:unit|quality)\//.test(file)) return 'unit';
   if (/^(?:tests\/ui|apps\/console-v2\/(?:src|scripts))\//.test(file) ||
-      /from ['"]vitest['"]/.test(source)) return 'component';
-  if (/['"]@playwright\/test['"]/.test(source) ||
+      /(?:from\s*|(?:require|import)\s*\(\s*)['"](?:vitest|@vitest\/runner)['"]/.test(source)) return 'component';
+  if (/['"]@?playwright\/test['"]/.test(source) ||
       /^(?:tests\/(?:e2e|landing-e2e|fieldops-e2e|preview-sweep|speed-e2e)|apps\/console-v2\/tests)\//.test(file)) return 'browser';
   return null;
 }
 
 // Bind one file at a time. Do not execute test modules or load their dependency trees.
-function analysis(file, source) {
+function analysis(file, source, config = false) {
   const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const fail = (node, message) => {
     const line = parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1;
@@ -53,6 +53,15 @@ function analysis(file, source) {
     if (!input || depth > 16) return;
     const node = resolve(input);
     if (ts.isStringLiteralLike(node)) return node.text;
+    if (ts.isTemplateExpression(node)) {
+      let name = node.head.text;
+      for (const span of node.templateSpans) {
+        const part = moduleName(span.expression, depth + 1);
+        if (part === undefined) return;
+        name += part + span.literal.text;
+      }
+      return name;
+    }
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
       const left = moduleName(node.left, depth + 1), right = moduleName(node.right, depth + 1);
       if (left !== undefined && right !== undefined) return left + right;
@@ -116,7 +125,7 @@ function analysis(file, source) {
     ts.forEachChild(node, checkPolicyUse);
   }
   policyBindings(parsed);
-  if (policies.size || scalars.size) checkPolicyUse(parsed);
+  if (config || policies.size || scalars.size) checkPolicyUse(parsed);
   function policyKey(value) {
     const node = resolve(value);
     if (ts.isIdentifier(node)) return scalars.get(declaration(node));
@@ -205,17 +214,45 @@ function inventory(file, source, identify = row => row, read = path => readFileS
   const occurrences = new Map();
   const scopes = [];
   const info = new Set();
+  const contexts = new Set();
   const callbacks = new Set();
   const active = new Set();
   const callbackReads = new Set();
   const withOverrides = new Set();
   let dynamicScope = 0;
   const modifiers = new Set(['each', 'for', 'skipIf', 'runIf']);
-  const runners = new Set(['test', 'it', 'describe', 'suite', 'beforeAll', 'beforeEach', 'afterEach', 'afterAll', 'jest', 'vi', 'testInfo']);
-
-  const runnerModules = new Set(['vitest', '@playwright/test', '@jest/globals', 'node:test']);
+  const completion = new Set(['onTestFinished', 'onTestFailed']);
+  const hooks = new Set(['beforeAll', 'beforeEach', 'afterEach', 'afterAll', 'aroundEach', 'aroundAll', ...completion]);
+  const runners = new Set(['test', 'it', 'describe', 'suite', ...hooks, 'jest', 'vi', 'testInfo', 'testContext', 'mergeTests']);
+  const playwrightModules = new Set(['@playwright/test', 'playwright/test']);
+  const runnerModules = new Set(['vitest', '@vitest/runner', ...playwrightModules, '@jest/globals', 'node:test']);
   const globals = new Set(['global', 'globalThis', 'window', 'self']);
   const infoMethods = new Set(['slow', 'setTimeout']);
+
+  // Finish/failure hooks can come from a test context, including the
+  // context on a task and destructuring inside a named helper.
+  function contextHook(key) {
+    return kind === 'component' && completion.has(key);
+  }
+
+  function imported(name, key) {
+    if (playwrightModules.has(name) && key === 'default') return ['test'];
+    return runners.has(key) ? [key] : [];
+  }
+  function member(base, key) {
+    if (base[0] === 'module') {
+      if (playwrightModules.has(base[1]) && ['extend', 'describe', 'beforeEach', 'afterEach', 'beforeAll', 'afterAll',
+        'only', 'skip', 'fixme', 'fail', 'slow', 'use', 'info', 'setTimeout', 'step'].includes(key)) return ['test', key];
+      return imported(base[1], key);
+    }
+    if (base[0] === 'namespace' && playwright && key === 'default') return ['test'];
+    if (base[0] === 'global' || base[0] === 'namespace') {
+      return globals.has(key) ? base : imported(undefined, key);
+    }
+    if (base[0] === 'testContext') return completion.has(key) ? [key] : [];
+    if (base[0] === 'testInfo' && !infoMethods.has(key)) return [];
+    return [...base, key];
+  }
   // Mock objects, query results and loaded exports are values. Preserve the
   // runner receiver for fluent operations, including timer and module resets.
   const values = new Set(['fn', 'spyOn', 'mocked', 'hoisted', 'requireActual', 'requireMock', 'replaceProperty',
@@ -234,22 +271,35 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     if (ts.isIdentifier(node)) {
       const def = declaration(node);
       if (info.has(def) || (def && ts.isParameter(def) && def.type?.getText() === 'TestInfo')) return ['testInfo'];
+      if (contexts.has(def)) return ['testContext'];
+      if (def && ts.isImportClause(def)) return imported(def.parent.moduleSpecifier.text, 'default');
       if (def && ts.isImportSpecifier(def)) {
-        const name = (def.propertyName || def.name).text;
-        if (runners.has(name)) return [name];
+        return imported(def.parent.parent.parent.moduleSpecifier.text, (def.propertyName || def.name).text);
       }
-      if (def && ts.isNamespaceImport(def) && runnerModules.has(def.parent.parent.moduleSpecifier.text)) return ['module'];
+      if (def && (ts.isNamespaceImport(def) ||
+          (ts.isImportEqualsDeclaration(def) && ts.isExternalModuleReference(def.moduleReference)))) {
+        const name = ts.isNamespaceImport(def) ? def.parent.parent.moduleSpecifier.text : def.moduleReference.expression.text;
+        if (runnerModules.has(name)) return ['module', name];
+      }
       if (def && ts.isBindingElement(def)) {
-        if (def.propertyName && ts.isComputedPropertyName(def.propertyName) &&
-            (info.has(def.parent.parent) || next(def.parent.parent.initializer).length)) {
-          fail(def, 'computed runner binding');
+        const chain = [def];
+        let owner = def.parent.parent;
+        while (ts.isBindingElement(owner)) {
+          chain.unshift(owner);
+          owner = owner.parent.parent;
         }
-        const key = (def.propertyName || def.name).text;
-        if (playwright && (key === 'setTimeout' || (info.has(def.parent.parent) && infoMethods.has(key)))) return ['testInfo', key];
-        const base = next(def.parent.parent.initializer);
-        if (['global', 'namespace', 'module'].includes(base[0])) return runners.has(key) ? [key] : [];
-        if (base.length) return [...base, key];
-        if (runners.has(key) && def.parent.parent.initializer?.expression?.getText() === 'require') return [key];
+        let base = info.has(owner) ? ['testInfo'] : contexts.has(owner) ? ['testContext'] : next(owner.initializer);
+        for (const binding of chain) {
+          if (binding.dotDotDotToken) continue;
+          if (base.length && binding.propertyName && ts.isComputedPropertyName(binding.propertyName)) {
+            fail(binding, 'computed runner binding');
+          }
+          const key = (binding.propertyName || binding.name).text;
+          if (base.length) base = member(base, key);
+          else if (playwright && key === 'setTimeout') base = ['testInfo', key];
+          else if (contextHook(key) || (runners.has(key) && owner.initializer?.expression?.getText() === 'require')) base = [key];
+        }
+        return base;
       }
       if (def && ts.isVariableDeclaration(def)) return next(def.initializer);
       if (!def && runners.has(node.text)) return [node.text];
@@ -267,7 +317,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     if (ts.isCallExpression(node)) {
       if (node.expression.kind === ts.SyntaxKind.ImportKeyword || resolve(node.expression).getText() === 'require') {
         const name = moduleName(node.arguments[0]);
-        if (runnerModules.has(name)) return ['module'];
+        if (runnerModules.has(name)) return ['module', name];
         // Dynamic app imports are common. Recognize runner members on an
         // unresolved namespace without treating every app export as a test.
         if (name === undefined) return ['namespace'];
@@ -277,6 +327,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
         if (result && ts.isConditionalExpression(result)) return next(result);
       }
       const base = next(node.expression);
+      if (base[0] === 'mergeTests') return ['test'];
       if (base.at(-1) === 'info') return ['testInfo'];
       if (base.includes('step')) return []; // The step result is the callback's data.
       if (['jest', 'vi'].includes(base[0])) return values.has(base.at(-1)) ? [] : [base[0]];
@@ -289,6 +340,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
       if (!base.length) {
         // Named callbacks may be declared before registration or passed through
         // another helper, so their TestInfo parameter can have any name.
+        if (contextHook(key.text)) return [key.text];
         if (playwright && key.text === 'setTimeout' &&
             !['window', 'globalThis', 'global'].includes(node.expression.getText())) return ['testInfo', key.text];
         return [];
@@ -298,15 +350,18 @@ function inventory(file, source, identify = row => row, read = path => readFileS
         return [];
       }
       if (ts.isElementAccessExpression(node) && !ts.isStringLiteralLike(key)) fail(node, 'computed runner method');
-      if (base[0] === 'global' || base[0] === 'namespace') {
-        return globals.has(key.text) ? base : runners.has(key.text) ? [key.text] : [];
-      }
       if (base[0] === 'module' && key.text === 'then') fail(node, 'await runner imports before use');
       if (['bind', 'apply', 'call'].includes(key.text)) fail(node, 'indirect runner invocation');
-      if (base[0] === 'testInfo' && !infoMethods.has(key.text)) return [];
-      return base[0] === 'module' ? [key.text] : [...base, key.text];
+      return member(base, key.text);
     }
     return [];
+  }
+
+  // The CommonJS export is both the namespace and the callable test.
+  function callPath(node) {
+    const path = runner(node.expression);
+    if (path[0] === 'module' && playwrightModules.has(path[1])) return ['test'];
+    return path;
   }
 
   function callback(arg) {
@@ -321,8 +376,8 @@ function inventory(file, source, identify = row => row, read = path => readFileS
 
   function registration(node, path) {
     const member = path.at(-1);
-    return runners.has(path[0]) && !['jest', 'vi', 'testInfo'].includes(path[0]) &&
-      !['extend', 'use', 'info', 'step', 'onTestFinished', 'onTestFailed', 'configure', 'setConfig',
+    return runners.has(path[0]) && !['jest', 'vi', 'testInfo', 'testContext', 'mergeTests'].includes(path[0]) &&
+      !['extend', 'use', 'info', 'step', 'configure', 'setConfig',
         'scoped', 'setTimeout', 'slow', 'retryTimes'].includes(member) &&
       !(modifiers.has(member) && !producedRunner(resolve(node.expression)));
   }
@@ -332,11 +387,70 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     return ts.isCallExpression(node) || ts.isTaggedTemplateExpression(node);
   }
 
+  // A fixture receives TestInfo in slot three. Keep the option tuple and
+  // callback together, including when a named fixture is registered twice.
+  const fixtures = new Map();
+  const fixtureBindings = new Set();
+  const fixtureReads = new Set();
+  function primitive(value) {
+    return ts.isLiteralExpression(value) ||
+      [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(value.kind) ||
+      (ts.isIdentifier(value) && value.text === 'undefined' && !declaration(value));
+  }
+
+  function fixtureValue(input) {
+    const refs = [];
+    const value = resolve(input, 0, (id, def) => refs.push([id, def]));
+    if (!primitive(value)) {
+      for (const [id, def] of refs) {
+        fixtureBindings.add(def);
+        fixtureReads.add(id);
+      }
+    }
+    return value;
+  }
+
+  function indexFixtures(node) {
+    if (node.arguments.length !== 1) fail(node, 'use one fixture object');
+    const bag = fixtureValue(node.arguments[0]);
+    if (!ts.isObjectLiteralExpression(bag)) fail(bag, 'unproven fixture object');
+    const items = [];
+    for (const prop of bag.properties) {
+      if (!(ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop) || ts.isMethodDeclaration(prop)) ||
+          ts.isComputedPropertyName(prop.name) || prop.name.text === '__proto__') fail(prop, 'unproven fixture key');
+      let input = ts.isMethodDeclaration(prop) ? prop : prop.initializer || prop.name;
+      let value = fixtureValue(input);
+      let opts;
+      if (ts.isArrayLiteralExpression(value)) {
+        if (value.elements.some(ts.isSpreadElement)) fail(value, 'unproven fixture tuple');
+        if (value.elements.length === 2) {
+          const second = fixtureValue(value.elements[1]);
+          if (!primitive(second)) {
+            opts = second;
+            input = value.elements[0];
+            value = fixtureValue(input);
+          }
+        }
+      }
+      const fn = ts.isMethodDeclaration(value) ? value : callback(value);
+      if (fn) {
+        callbacks.add(fn);
+        callbackReads.add(ts.skipOuterExpressions(input));
+        if (fn.parameters[2]) info.add(fn.parameters[2]);
+      } else if (!primitive(value) && !ts.isObjectLiteralExpression(value) && !ts.isArrayLiteralExpression(value)) {
+        fail(value, 'unproven fixture value');
+      }
+      items.push({ name: prop.name.text, fn, opts });
+    }
+    fixtures.set(node, items);
+  }
+
   // Index callback arguments before visiting any bodies. Named declarations
   // can precede or follow their registrations and can be registered repeatedly.
   function index(node) {
     if (ts.isCallExpression(node)) {
-      const path = runner(node.expression);
+      const path = callPath(node);
+      if (playwright && ['extend', 'use'].includes(path.at(-1))) indexFixtures(node);
       if (!registration(node, path)) return ts.forEachChild(node, index);
       if (playwright && ['test', 'describe', 'only', 'parallel', 'serial', 'beforeAll', 'beforeEach', 'afterAll', 'afterEach']
         .includes(path.at(-1)) && !callback(node.arguments.at(-1))) fail(node, 'unproven runner callback');
@@ -346,6 +460,10 @@ function inventory(file, source, identify = row => row, read = path => readFileS
         callbacks.add(fn);
         callbackReads.add(ts.skipOuterExpressions(arg));
         if (playwright && fn.parameters[1]) info.add(fn.parameters[1]);
+        if (kind === 'component' && !path.includes('each') && !['suite', 'describe'].includes(path[0])) {
+          const param = fn.parameters[path.includes('for') || path.at(-1) === 'aroundEach' ? 1 : 0];
+          if (param) contexts.add(param);
+        }
       }
     }
     ts.forEachChild(node, index);
@@ -404,16 +522,25 @@ function inventory(file, source, identify = row => row, read = path => readFileS
       if (!(ts.isExpressionNode(node) || ts.isShorthandPropertyAssignment(node.parent)) ||
           ts.isQualifiedName(node.parent) || ts.isTypeQueryNode(node.parent) ||
           (ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) return;
+      if (node.text === 'arguments' && (playwright || kind === 'component')) {
+        let owner = node.parent;
+        while (owner && (!ts.isFunctionLike(owner) || ts.isArrowFunction(owner))) owner = owner.parent;
+        if (active.has(owner)) fail(node, 'use explicit runner callback parameters');
+      }
+      if (fixtureBindings.size && fixtureBindings.has(declaration(node)) && !fixtureReads.has(node)) {
+        fail(node, 'fixture settings escape their registration');
+      }
       if (ts.isAssignmentTarget(node) && callbacks.has(declaration(node))) fail(node, 'mutable runner callback');
     } else if (ts.isCallExpression(node)) {
       const callee = runner(node.expression);
+      if (callee.at(-1) === 'extend' && ts.isExpressionStatement(node.parent)) return;
       if (['jest', 'vi'].includes(callee[0])) {
         if (values.has(callee.at(-1)) || callee.at(-1).endsWith('Async')) return;
         let result = node;
         while (ts.isAwaitExpression(result.parent) || ts.isOuterExpression(result.parent)) result = result.parent;
         if (ts.isExpressionStatement(result.parent) || (ts.isArrowFunction(result.parent) &&
             ts.isCallExpression(result.parent.parent) && result.parent.parent.arguments.includes(result.parent))) return;
-      } else if (callee.length && callee.at(-1) !== 'extend' && callee.at(-1) !== 'info' &&
+      } else if (callee.length && callee[0] !== 'mergeTests' && callee.at(-1) !== 'extend' && callee.at(-1) !== 'info' &&
           !(modifiers.has(callee.at(-1)) && !registration(node, callee))) return;
     } else if (!(ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) ||
         !['global', 'namespace'].includes(runner(node.expression)[0])) return;
@@ -459,6 +586,8 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     }
     if (ts.isReturnStatement(parent) && ts.isConditionalExpression(value) &&
         factoryResult(parent.parent.parent) === value && runner(value).length) return;
+    if (ts.isCallExpression(parent) && runner(parent.expression)[0] === 'mergeTests' &&
+        runner(value)[0] === 'test') return;
     if (path[0] === 'testInfo' && path.length === 1 && value === node && ts.isCallExpression(parent)) {
       return verifyInfoReader(parent, parent.arguments.indexOf(node));
     }
@@ -521,6 +650,14 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     }
   }
 
+  function visitCallback(node, fn) {
+    if (!fn) return;
+    if (active.has(fn)) fail(node, 'recursive runner callback');
+    active.add(fn);
+    ts.forEachChild(fn, visit);
+    active.delete(fn);
+  }
+
   function visit(node) {
     if (callbacks.has(node)) return;
     checkReference(node);
@@ -533,43 +670,48 @@ function inventory(file, source, identify = row => row, read = path => readFileS
       return;
     }
     if (!ts.isCallExpression(node)) return ts.forEachChild(node, visit);
-    const path = runner(node.expression);
+    const path = callPath(node);
     const root = path[0], member = path.at(-1);
     if (!runners.has(root)) return ts.forEachChild(node, visit);
     const args = node.arguments;
     const label = node.expression.getText(parsed);
     if (args.some(ts.isSpreadElement) && !['jest', 'vi'].includes(root)) fail(node, 'unproven runner arguments');
     if (member === 'retryTimes') fail(node, 'runner retries are disabled');
-    if (member === 'setTimeout') record(node, args[0], label);
+    if (fixtures.has(node)) {
+      scopes.push(occurrence(path));
+      for (const { name, fn, opts } of fixtures.get(node)) {
+        scopes.push(occurrence(name));
+        if (opts) options(node, opts, name + ' fixture timeout');
+        visitCallback(node, fn);
+        scopes.pop();
+      }
+      scopes.pop();
+    } else if (member === 'setTimeout') record(node, args[0], label);
     else if (member === 'slow') record(node, null, 'test.slow() triples the active test timeout');
     else if (['configure', 'setConfig', 'scoped'].includes(member) && args.length) {
       options(node, args[0], label + ' timeout');
     } else if (registration(node, path)) {
-      const hook = /^(before|after)(Each|All)$/.test(member);
+      const hook = hooks.has(member);
       const id = identity(node, path, hook);
       if (!id) dynamicScope++;
       scopes.push(occurrence(id));
-      const start = hook ? 0 : 1;
       if (playwright) {
         if (!hook && args.length === 3) options(node, args[1], label + ' timeout');
+      } else if (hook) {
+        if (args.length > 1) {
+          if (ts.isObjectLiteralExpression(resolve(args[1]))) fail(args[1], 'expected a positional hook timeout');
+          record(node, args[1], member + ' timeout');
+        }
       } else {
-        for (const arg of args.slice(start)) {
+        for (const arg of args.slice(1)) {
           if (callback(arg)) continue;
           const value = resolve(arg);
-          if (ts.isObjectLiteralExpression(value) || (!hook && arg === args[start] && args.length === 3 &&
-              callback(args[start + 1]))) {
+          if (ts.isObjectLiteralExpression(value) || (arg === args[1] && args.length === 3 && callback(args[2]))) {
             options(node, arg, root + ' timeout');
-          } else if (arg !== args[start]) record(node, arg, root + ' timeout');
+          } else if (arg !== args[1]) record(node, arg, root + ' timeout');
         }
       }
-      for (const arg of args) {
-        const fn = callback(arg);
-        if (!fn) continue;
-        if (active.has(fn)) fail(node, 'recursive runner callback');
-        active.add(fn);
-        ts.forEachChild(fn, visit);
-        active.delete(fn);
-      }
+      for (const arg of args) visitCallback(node, callback(arg));
       ts.forEachChild(node, visit);
       scopes.pop();
       if (!id) dynamicScope--;
