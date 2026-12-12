@@ -560,9 +560,9 @@ function checkDispatchContract(workflows, contract) {
   const topic = read(workflowPath('nightly-topic'));
   const job = topic.jobs['extended-tests'];
   if (Object.keys(topic.jobs).length !== 1 || !job || job.uses || job.strategy || Object.hasOwn(job, 'if') || job.environment ||
-      job['runs-on'] !== 'ubuntu-24.04' || job.permissions?.contents !== 'read' ||
+      job['runs-on'] !== 'ubuntu-24.04' || job['cache-mode'] !== 'none' || job.permissions?.contents !== 'read' ||
       Object.keys(job.permissions).length !== 1 || parents.has(topic.name.toLowerCase())) {
-    throw new Error('Expected a single diagnostic job with read-only access and no listeners');
+    throw new Error('Expected a single diagnostic job with read-only contents, no Actions cache and no listeners');
   }
   for (const [path, workflow] of Object.entries(workflows)) {
     const file = path.split('/').at(-1);

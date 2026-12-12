@@ -33,10 +33,12 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    cache-mode: none
     permissions:
       contents: read
     steps:
       - name: Bind the topic commit separately from the workflow commit
+        id: pin
         shell: bash
         env:
           WORKFLOW_SHA: ${{ inputs.workflow_sha }}
@@ -55,6 +57,7 @@ jobs:
           [[ "$REF_DIGEST" == "${digest%% *}" ]]
           tip=$(git ls-remote --exit-code --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$TOPIC_REF")
           [[ "$tip" == "$EXPECTED_SHA"$'\t'"$TOPIC_REF" ]]
+          printf 'sha=%s\n' "${tip%%$'\t'*}" >> "$GITHUB_OUTPUT"
           printf 'Workflow %s at %s, testing %s at %s\n' "$GITHUB_REF" "$GITHUB_SHA" "$TOPIC_REF" "$EXPECTED_SHA"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,7 +73,7 @@ jobs:
         run: node scripts/ci-hosted/nightly-cli.cjs
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.expected_sha }}
+          ref: ${{ steps.pin.outputs.sha }}
           path: candidate
           persist-credentials: false
       - name: Run extended tests with disposable fixtures

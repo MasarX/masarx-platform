@@ -183,12 +183,14 @@ test('topic diagnostics isolate the exact topic checkout from the protected work
   expect(Object.keys(topic.on)).toEqual(['workflow_dispatch']);
   expect(Object.keys(topic.jobs)).toEqual(['extended-tests']);
   expect(job.permissions).toEqual({ contents: 'read' });
+  expect(job['cache-mode']).toBe('none');
   expect(job['runs-on']).toBe(prior['runs-on']);
   expect(job['timeout-minutes']).toBe(prior['timeout-minutes']);
   expect(JSON.stringify(topic)).not.toMatch(/secrets|github\.token|environment|deploy\.yml|promote-dev/i);
   const [guard, trusted, node, cli, checkout, testStep, upload] = job.steps;
   expect(trusted.with).toEqual({ ref: '${{ github.sha }}', path: 'workflow', 'persist-credentials': false });
-  expect(checkout.with).toEqual({ ref: '${{ inputs.expected_sha }}', path: 'candidate', 'persist-credentials': false });
+  expect(guard.id).toBe('pin');
+  expect(checkout.with).toEqual({ ref: '${{ steps.pin.outputs.sha }}', path: 'candidate', 'persist-credentials': false });
   expect(trusted.uses).toBe(prior.steps[0].uses);
   expect(checkout.uses).toBe(trusted.uses);
   expect(node.uses).toBe(prior.steps[1].uses);
@@ -204,22 +206,37 @@ test('topic diagnostics isolate the exact topic checkout from the protected work
   inputs.ref_digest = createHash('sha256').update(inputs.topic_ref).digest('hex');
   expect(job.concurrency).toEqual({ group: 'tier3-extended-${{ inputs.ref_digest }}', 'cancel-in-progress': false });
   const env = Object.fromEntries(Object.entries(guard.env).map(([k, expr]) => [k, expressionValue(expr, { inputs })]));
-  const execute = overrides => spawnSync('bash', ['--noprofile', '--norc', '-O', 'nocasematch', '-c', [
-    'git() { if [[ $1 == ls-remote ]]; then printf "%s\\t%s\\n" "$TIP" "$REMOTE_REF"; else command git "$@"; fi; }',
-    guard.run,
-  ].join('\n')], { encoding: 'utf8', env: {
-    PATH: process.env.PATH, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
-    GITHUB_SERVER_URL: 'synthetic', GITHUB_REPOSITORY: 'example/project', GITHUB_SHA: inputs.workflow_sha,
-    TIP: sha, REMOTE_REF: inputs.topic_ref, ...env, ...overrides,
-  } });
+  const execute = overrides => {
+    const dir = mkdtempSync(resolve(tmpdir(), 'topic-pin-'));
+    const output = resolve(dir, 'output');
+    try {
+      writeFileSync(output, '');
+      const result = spawnSync('bash', ['--noprofile', '--norc', '-O', 'nocasematch', '-c', [
+        'git() { if [[ $1 == ls-remote ]]; then printf "%s\\t%s\\n" "$TIP" "$REMOTE_REF"; else command git "$@"; fi; }',
+        guard.run,
+      ].join('\n')], { encoding: 'utf8', env: {
+        PATH: process.env.PATH, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
+        GITHUB_SERVER_URL: 'synthetic', GITHUB_REPOSITORY: 'example/project', GITHUB_SHA: inputs.workflow_sha,
+        TIP: sha, REMOTE_REF: inputs.topic_ref, GITHUB_OUTPUT: output, ...env, ...overrides,
+      } });
+      return { ...result, pin: readFileSync(output, 'utf8') };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
   const valid = execute({});
   expect(valid.status).toBe(0);
+  expect(valid.pin).toBe(`sha=${inputs.expected_sha}\n`);
   expect(valid.stdout).toContain(`Workflow refs/heads/main at ${inputs.workflow_sha}, testing ${inputs.topic_ref} at ${sha}`);
   for (const change of [
     { REF_DIGEST: 'wrong' }, { GITHUB_SHA: sha }, { GITHUB_REF: 'refs/heads/Main' }, { TOPIC_REF: 'refs/heads/main' },
     { TOPIC_REF: 'refs/tags/v1' }, { TOPIC_REF: 'refs/heads/..' }, { EXPECTED_SHA: 'short' },
     { TIP: inputs.workflow_sha }, { REMOTE_REF: 'refs/heads/main' },
-  ]) expect(execute(change).status).toBe(1);
+  ]) {
+    const rejected = execute(change);
+    expect(rejected.status).toBe(1);
+    expect(rejected.pin).toBe('');
+  }
 });
 
 test('topic launcher verifies both checkout heads before entering the isolated extended suite', () => {

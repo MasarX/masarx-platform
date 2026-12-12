@@ -374,6 +374,12 @@ const dispatchPolicy = dispatchContract();
 checkDispatchContract(hostedWorkflows, dispatchPolicy);
 const topicPath = './.github/workflows/nightly-topic.yml';
 const topicWorkflow = hostedWorkflows[topicPath];
+for (const mode of [undefined, 'read', 'write', 'write-only']) {
+  const diagnostic = { ...topicWorkflow.jobs['extended-tests'], 'cache-mode': mode };
+  const changed = { ...topicWorkflow, jobs: { 'extended-tests': diagnostic } };
+  assert.throws(() => checkDispatchContract({ ...hostedWorkflows, [topicPath]: changed }, dispatchPolicy),
+    /single diagnostic/);
+}
 const mainOperation = { ref: 'refs/heads/main', targetDefaultBranch: 'main' };
 function admittedDispatch(file, operation, workflows = hostedWorkflows) {
   const plan = hostedAdmissionPlan(workflows, workflows, 'workflow_dispatch', file, operation);
