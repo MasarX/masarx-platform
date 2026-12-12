@@ -5,15 +5,17 @@ SET lock_timeout = '2s';
 SET statement_timeout = :'stmt';
 SET search_path = pg_catalog;
 SET TIME ZONE 'UTC';
-SET row_security = off;
 \if :apply
 -- Supabase can leave default_transaction_read_only enabled after disk usage drops below its limit.
 -- https://supabase.com/docs/guides/platform/database-size#disabling-read-only-mode
+-- https://www.postgresql.org/docs/current/sql-set-transaction.html
 BEGIN READ WRITE;
 SET LOCAL transaction_timeout = :'stmt';
 SET LOCAL synchronous_commit = on;
 -- Keep deleted fixture tenants absent and all audit rows stable from classification through commit.
 LOCK TABLE public.organizations IN SHARE MODE;
+LOCK TABLE public.clients, public.webhook_sources, public.senders, public.settings, public.settings_versions,
+  public.settings_cache, public.api_route_packs, public.scope_type_registry IN SHARE MODE;
 LOCK TABLE public.audit_table_changes IN ACCESS EXCLUSIVE MODE;
 \else
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -24,6 +26,7 @@ SELECT floor(extract(epoch FROM now() - interval '1 hour'))::bigint AS cutoff
 \endif
 \endif
 -- Managed postgres may lack SET on temp_file_limit. The query shape bounds spill even then.
+SET LOCAL row_security = off;
 SET LOCAL work_mem = :'work_mem';
 SET LOCAL maintenance_work_mem = :'maintenance_work_mem';
 SET LOCAL max_parallel_workers_per_gather = 0;

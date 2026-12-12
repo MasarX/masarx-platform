@@ -77,7 +77,17 @@ CREATE ROLE authenticated;
 CREATE ROLE service_role;
 CREATE SCHEMA archive;
 CREATE TABLE public.organizations (id uuid PRIMARY KEY);
-CREATE TABLE public.settings (id uuid PRIMARY KEY);
+CREATE TABLE public.clients (id uuid PRIMARY KEY, organization_id uuid);
+CREATE TABLE public.webhook_sources (id uuid PRIMARY KEY, organization_id uuid);
+CREATE TABLE public.senders (id uuid PRIMARY KEY, client_id uuid);
+CREATE TABLE public.settings (id uuid PRIMARY KEY, scope_id uuid);
+CREATE TABLE public.settings_versions (id uuid PRIMARY KEY, scope_id uuid);
+CREATE TABLE public.settings_cache (id uuid PRIMARY KEY, settings_scope_id uuid);
+CREATE TABLE public.api_route_packs (id uuid PRIMARY KEY, scope_id uuid);
+CREATE TABLE public.scope_type_registry (scope_type text PRIMARY KEY, entity_table regclass, id_column text, is_enabled boolean);
+INSERT INTO public.scope_type_registry VALUES
+  ('client', 'public.clients', 'id', true), ('tenant', 'public.organizations', 'id', true),
+  ('sender', 'public.senders', 'id', true), ('source', 'public.webhook_sources', 'id', true);
 CREATE TABLE public.purge_wal_noise (payload text);
 CREATE TABLE public.audit_table_changes (
   id uuid DEFAULT gen_random_uuid(), organization_id uuid NOT NULL, schema_name text NOT NULL,
@@ -100,8 +110,9 @@ SELECT org, 'public', 'clients', jsonb_build_object('id', client, 'organization_
 FROM fixture UNION ALL
 SELECT org, 'public', 'shipments', jsonb_build_object('item', 1), to_timestamp(${cutoff} - 10)
 FROM fixture UNION ALL
-SELECT gen_random_uuid(), 'public', 'settings', jsonb_build_object('scope_id', client), to_timestamp(${cutoff} + 10)
-FROM fixture UNION ALL
+SELECT '00000000-0000-0000-0000-000000000000'::uuid, 'public', 'settings', jsonb_build_object('scope_type', 'client', 'scope_id', client), to_timestamp(${cutoff} + 10)
+FROM fixture
+UNION ALL
 SELECT gen_random_uuid(), 'public', 'shipments', jsonb_build_object('item', 2), to_timestamp(${cutoff} - 10)
 FROM fixture;
 CREATE TABLE original_rows AS TABLE public.audit_table_changes;
@@ -150,6 +161,104 @@ function executeCases(root) {
       try { fn(); } catch (error) { failures.push(new Error(label, { cause: error })); }
     };
     const snapshot = () => query('SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM public.audit_table_changes a');
+    check('a transferred client cannot lose its two live events or scoped setting at either cutoff', () => {
+      query(`
+        TRUNCATE public.audit_table_changes;
+        INSERT INTO public.organizations VALUES (gen_random_uuid());
+        INSERT INTO public.clients SELECT client, id FROM fixture CROSS JOIN public.organizations;
+        WITH data AS (
+          SELECT org, client, id AS live, '00000000-0000-0000-0000-000000000000'::uuid AS nil,
+            jsonb_build_object('id', org, 'name', 'dev-label-probe-' || org, 'slug', 'dev-label-probe-' || org) AS marker,
+            jsonb_build_object('id', client, 'organization_id', org) AS original,
+            jsonb_build_object('id', client, 'organization_id', id) AS moved
+          FROM fixture CROSS JOIN public.organizations
+        )
+        INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, row_old, row_new, created_at)
+        SELECT owner_id, 'public', kind, previous, current_row, to_timestamp(${cutoff} - 3600)
+        FROM data CROSS JOIN LATERAL (VALUES
+          (nil, 'organizations', NULL, marker),
+          (nil, 'organizations', NULL, jsonb_build_object('id', live, 'name', 'active')),
+          (org, 'clients', NULL, original),
+          (live, 'clients', original, moved),
+          (nil, 'organizations', marker, NULL),
+          (live, 'clients', moved, moved || '{"status":"active"}'::jsonb),
+          (nil, 'settings', NULL, jsonb_build_object('scope_type', 'client', 'scope_id', client))
+        ) AS events(owner_id, kind, previous, current_row);`);
+      try {
+        const before = snapshot();
+        const live = rows => JSON.parse(rows).filter(row => row.table_name === 'settings' ||
+          (row.table_name === 'clients' && row.row_old));
+        assert.equal(live(before).length, 3);
+        for (const epoch of [cutoff, cutoff + 20]) {
+          const dry = plan(stack, false, { cutoff: epoch });
+          const expected = dry.lines.find(row => row.section === 'preview') || { cutoff_epoch: epoch };
+          const write = apply(stack, expected, { run_id: 40 });
+          assert.equal(live(snapshot()).length, 3,
+            `preview matched ${expected.matched}, apply status ${write.status}, live events left ${live(snapshot()).length}/3`);
+          assert.equal(snapshot(), before);
+          for (const result of [dry, write]) {
+            assert.notEqual(result.status, 0);
+            assert(result.lines.some(row => row.reason === 'fixture-ownership-ambiguous'), result.stderr);
+          }
+        }
+      } finally {
+        query('TRUNCATE public.clients, public.organizations');
+      }
+    });
+    const conflicts = [
+      ['a client changed parent before disappearing', `
+        UPDATE public.audit_table_changes SET row_old = row_new || jsonb_build_object('organization_id', gen_random_uuid())
+        WHERE table_name = 'clients'`],
+      ['a sender changed client', `
+        INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, row_old, row_new, created_at)
+        SELECT org, 'public', 'senders', jsonb_build_object('id', sender, 'client_id', client),
+          jsonb_build_object('id', sender, 'client_id', gen_random_uuid()), to_timestamp(${cutoff} + 1)
+        FROM fixture CROSS JOIN (SELECT gen_random_uuid() AS sender) AS generated`],
+      ['client and webhook source share an identifier', `
+        INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, row_new, created_at)
+        SELECT org, 'public', 'webhook_sources', jsonb_build_object('id', client, 'organization_id', org),
+          to_timestamp(${cutoff} + 1) FROM fixture`],
+      ['a client identifier was issued twice', `
+        INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, row_new, created_at)
+        SELECT organization_id, schema_name, table_name, row_new, to_timestamp(${cutoff} + 1)
+        FROM public.audit_table_changes WHERE table_name = 'clients'`],
+      ['a prior organization image was not a fixture', `
+        UPDATE public.audit_table_changes SET row_old = row_new || '{"slug":"active"}'::jsonb
+        WHERE table_name = 'organizations'`],
+      ['settings moved from an unrelated scope', `
+        UPDATE public.audit_table_changes SET row_old = row_new || jsonb_build_object('scope_id', gen_random_uuid())
+        WHERE table_name = 'settings'`],
+      ['settings reference another entity type', `
+        UPDATE public.audit_table_changes SET row_new = row_new || '{"scope_type":"sender"}'::jsonb
+        WHERE table_name = 'settings'`],
+      ['a live tenant owns a settings event', `
+        UPDATE public.audit_table_changes SET organization_id = gen_random_uuid() WHERE table_name = 'settings'`],
+      ['a settings cache entry has no provable scope type', `
+        INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, row_new, created_at)
+        SELECT org, 'public', 'settings_cache', jsonb_build_object('settings_scope_id', client),
+          to_timestamp(${cutoff} - 1) FROM fixture`],
+      ['a removed client identifier is active again', 'INSERT INTO public.clients SELECT client, gen_random_uuid() FROM fixture'],
+      ['a current setting still refers to the client', 'INSERT INTO public.settings SELECT gen_random_uuid(), client FROM fixture'],
+    ];
+    for (const [label, change] of conflicts) {
+      check(label, () => {
+        const expected = preview(stack);
+        query(change);
+        try {
+          const before = snapshot();
+          const dry = plan(stack, false);
+          const write = apply(stack, expected, { run_id: 41 });
+          assert.equal(snapshot(), before);
+          for (const result of [dry, write]) {
+            assert.notEqual(result.status, 0);
+            assert(result.lines.some(row => row.reason === 'fixture-ownership-ambiguous'), result.stderr);
+          }
+          assert.equal(query('SELECT count(*) FROM archive.dev_fixture_purge_receipts WHERE run_id = 41'), '0');
+        } finally {
+          query('TRUNCATE public.clients, public.settings');
+        }
+      });
+    }
     check('preview rejects survivors above the payload limit', () => {
       const result = plan(stack, false, { batch_payload_limit: 20 });
       assert.notEqual(result.status, 0);
@@ -231,6 +340,14 @@ function executeCases(root) {
       }
     });
     check('fixture evidence survives one pass and the same rows are purged after the cutoff advances', () => {
+      query(`
+        INSERT INTO public.organizations VALUES (gen_random_uuid());
+        INSERT INTO public.clients SELECT gen_random_uuid(), id FROM public.organizations;
+        INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, row_old, row_new, created_at)
+        SELECT organization_id, 'public', 'clients', to_jsonb(c), to_jsonb(c) || '{"status":"active"}'::jsonb,
+          to_timestamp(${cutoff} - 5) FROM public.clients c UNION ALL
+        SELECT organization_id, 'public', 'settings', NULL, jsonb_build_object('scope_type', 'client', 'scope_id', id),
+          to_timestamp(${cutoff} + 5) FROM public.clients;`);
       const first = preview(stack);
       const survivors = JSON.parse(snapshot()).filter(row => row.row_new?.item !== 1);
       const result = apply(stack, first, { cutoff });
@@ -241,7 +358,10 @@ function executeCases(root) {
       assert.equal(next.matched, 3);
       const nextResult = apply(stack, next, { run_id: 2 });
       assert.equal(nextResult.status, 0, nextResult.stderr);
-      assert.deepEqual(JSON.parse(snapshot()), survivors.filter(row => row.row_new?.item === 2));
+      const live = query('SELECT id::text FROM public.organizations');
+      const kept = survivors.filter(row => row.row_new?.item === 2 || row.organization_id === live);
+      assert.equal(kept.length, 3);
+      assert.deepEqual(JSON.parse(snapshot()), kept);
       assert.equal(query('SELECT sum(deleted_rows) FROM archive.dev_fixture_purge_receipts WHERE run_id IN (1, 2)'), '4');
     });
     check('a separate session recovers the committed receipt with only aggregate data', () => {
