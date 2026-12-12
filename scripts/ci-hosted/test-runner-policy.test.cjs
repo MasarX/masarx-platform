@@ -7,7 +7,7 @@ const { posix: paths } = require('node:path');
 const ts = require('typescript');
 const { git, targetBase } = require('./target-policy.cjs');
 const {
-  inventory, runnerGraph, analysis, checkAttempt, bootstrap: bootstrapPath, readerPath, testKind, runtimeKind, sourceFile,
+  inventory, runnerGraph, analysis, checkAttempt, bootstrap: bootstrapPath, readerPath, testKind, runtimeKind, sourceFile, workspaceManifest,
 } = require('./test-timeout-overrides.cjs');
 const timeouts = require('../../config/ci/test-runner-timeouts.json');
 
@@ -404,7 +404,7 @@ function importsReader(file, source, changed) {
 }
 
 function verifyChanges(files, changed, read, previous) {
-  if (![...changed].some(sourceFile)) return;
+  if (![...changed].some(file => sourceFile(file) || workspaceManifest(file))) return;
   const listed = new Set(files);
   const current = runnerGraph(listed, read);
   const originals = new Map();
@@ -1548,4 +1548,112 @@ test('workspace aliases propagate only in the Console project, even with a share
   assert.doesNotThrow(() => verifyModuleChange(files, over));
   assert.throws(() => verifyModuleChange({ ...files, ...over }, consoleRoot), /component timeout/);
   assert.throws(() => verifyModuleChange({ ...files, ...consoleRoot }, over), /component timeout/);
+});
+
+test('Jest resolves workspace exports from its own projects through real consumers', () => {
+  const ui = 'tests/ui/address-autocomplete-arabic.test.tsx';
+  const unit = 'tests/unit/fieldops/mobile-open-map-policy.test.ts';
+  const helper = 'packages/ui/src/address-autocomplete.tsx';
+  const lib = 'packages/config/src/index.ts';
+  const subpath = 'packages/config/src/open-map-policy.ts';
+  const root = 'package.json', manifest = 'packages/config/package.json';
+  const base = Object.fromEntries([ui, unit, helper, lib, subpath, root, manifest]
+    .map(file => [file, readFileSync(file, 'utf8')]));
+  const hook = '\nexport {beforeAll as prepare} from "@jest/globals";';
+  const ordinary = '\nexport function prepare(fn, ms){fn()}';
+  const graph = runnerGraph(Object.keys(base), file => base[file]);
+  assert.equal(graph.target(ui, '@masarx/config', 'jest-ui'), lib);
+  assert.equal(graph.target(unit, '@masarx/config/open-map-policy', 'unit'), subpath);
+  assert.equal(graph.target(unit, '@masarx/config/src/index', 'unit'), undefined);
+  assert.equal(graph.target(unit, '@masarx/config', 'vitest'), undefined);
+  for (const [file, target, name, cap] of [
+    [ui, lib, '@masarx/config', 15000], [helper, lib, '@masarx/config', 15000],
+    [unit, lib, '@masarx/config', 10000], [unit, subpath, '@masarx/config/open-map-policy', 10000],
+  ]) {
+    const withHook = { [target]: base[target] + hook };
+    for (const specifier of [name, paths.relative(paths.dirname(file), target).replace(/\.ts$/, '')]) {
+      const use = ms => ({ [file]: base[file] + '\nimport {prepare} from "' + specifier + '";prepare(()=>{},' + ms + ');' });
+      assert.doesNotThrow(() => verifyModuleChange({ ...base, ...withHook }, use(cap)));
+      assert.doesNotThrow(() => verifyModuleChange({ ...base, ...use(cap), [target]: base[target] + ordinary }, withHook));
+      for (const ms of [cap + 1, 'unknown']) {
+        assert.throws(() => verifyModuleChange({ ...base, ...withHook }, use(ms)), /timeout/);
+        assert.throws(() => verifyModuleChange({ ...base, ...use(ms), [target]: base[target] + ordinary }, withHook), /timeout/);
+      }
+    }
+  }
+});
+
+test('workspace declaration changes recheck unchanged Jest consumers', () => {
+  const caller = 'tests/unit/workspace.test.js', manifest = 'packages/probe/package.json';
+  const ordinary = 'packages/probe/src/plain.js', hook = 'packages/probe/src/runner.js';
+  const base = {
+    'package.json': '{"workspaces":["packages/*"]}',
+    [manifest]: '{"name":"@probe/runtime","main":"src/plain.js"}',
+    [ordinary]: 'exports.prepare=(fn,ms)=>fn();',
+    [hook]: 'export {beforeAll as prepare} from "@jest/globals";',
+  };
+  for (const [next, specifier] of [
+    ['{"name":"@probe/runtime","main":"src/runner.js"}', '@probe/runtime'],
+    ['{"name":"@probe/runtime","main":"src/plain.js","exports":{".":"./src/runner.js"}}', '@probe/runtime'],
+    ['{"name":"@probe/runtime","exports":{"./hooks/*":"./src/*.js"}}', '@probe/runtime/hooks/runner'],
+  ]) {
+    const source = ms => 'import {prepare} from "' + specifier + '";prepare(()=>{},' + ms + ');';
+    const change = { [manifest]: next };
+    assert.doesNotThrow(() => verifyModuleChange({ ...base, [caller]: source(10000) }, change));
+    assert.throws(() => verifyModuleChange({ ...base, [caller]: source(10001) }, change), /unit timeout/);
+  }
+});
+
+test('Vitest fixture registrations bind completion hooks in local and imported bodies', () => {
+  const spec = 'apps/console-v2/src/fixture.test.ts';
+  const helper = 'apps/console-v2/src/fixture-helper.ts';
+  const barrel = 'apps/console-v2/src/fixture-exports.ts';
+  const setup = { [barrel]: 'export {default as fixture} from "./fixture-helper";' };
+  const load = 'import {test as base} from "vitest";';
+  const withImport = 'import * as helpers from "./fixture-exports";const fixture=helpers.fixture;';
+  const body = (key, ms) => 'async ({task: {context}}, use)=>{const key=' + key +
+    ';context[key](()=>{},' + ms + ');await use(1)}';
+  for (const register of [
+    'base.extend({f: fixture})', 'base.extend({f: [fixture, {auto:true}]})',
+    'base.extend("f", fixture)', 'base.extend("f", {scope:"test"}, fixture)',
+    'base.override({f:fixture})',
+  ]) {
+    const local = value => ({ [spec]: load + 'const fixture=' + value + ';const run=' + register + ';run("x",({f})=>{});' });
+    const caller = { [spec]: load + withImport + 'const run=' + register + ';run("x",({f})=>{});' };
+    for (const hook of ['"onTestFinished"', '"onTestFailed"']) {
+      const safe = body(hook, 15000);
+      const module = value => ({ [helper]: 'export default ' + value + ';' });
+      assert.doesNotThrow(() => verifyModuleChange({}, local(safe)));
+      assert.doesNotThrow(() => verifyModuleChange({ ...setup, ...module(safe) }, caller));
+      for (const bad of [body(hook, 15001), body(hook, 'unknown'), body('unknown', 15000)]) {
+        assert.throws(() => verifyModuleChange({}, local(bad)), /timeout|computed/);
+        assert.throws(() => verifyModuleChange({ ...setup, ...module(bad) }, caller), /timeout|computed/);
+        assert.throws(() => verifyModuleChange({ ...setup, ...module(safe), ...caller }, module(bad)), /timeout|computed/);
+      }
+    }
+  }
+  const controls = load + 'const fixture=async ({task},use)=>{const local={go(){}};local.go(()=>{},15001);await use(task.id)};' +
+    'const run=base.extend({fixture, scalar:4, array:[1,2], worker:[async ({value},use)=>{await use(value)},{scope:"worker"}]});' +
+    'run("case",({fixture})=>{});';
+  assert.doesNotThrow(() => verifyModuleChange({}, { [spec]: controls }));
+});
+
+test('Vitest accepts void options with an imported suite or test handler at its cap', () => {
+  const spec = 'apps/console-v2/scripts/slot.test.mjs', helper = 'apps/console-v2/scripts/slot.mjs';
+  for (const name of ['it', 'describe']) {
+    const body = ms => name === 'it'
+      ? 'ctx=>{const key="onTestFinished";ctx.task.context[key](()=>{},' + ms + ')}'
+      : 'run=>run("child", {timeout:' + ms + '}, ()=>{})';
+    for (const options of ['void 0', 'missing']) {
+      const caller = { [spec]: 'import {handler} from "./slot.mjs";const missing=(void 0);' +
+        name + '("x",' + options + ',handler);' };
+      const source = ms => ({ [helper]: 'export const handler=' + body(ms) + ';' });
+      assert.doesNotThrow(() => verifyModuleChange(source(15000), caller));
+      assert.doesNotThrow(() => verifyModuleChange({ ...source(14999), ...caller }, source(15000)));
+      for (const ms of [15001, 'unknown']) {
+        assert.throws(() => verifyModuleChange(source(ms), caller), /timeout/);
+        assert.throws(() => verifyModuleChange({ ...source(15000), ...caller }, source(ms)), /timeout/);
+      }
+    }
+  }
 });

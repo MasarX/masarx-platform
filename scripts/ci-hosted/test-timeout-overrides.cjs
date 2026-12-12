@@ -126,7 +126,60 @@ function runtimeKind(file, source, { modules } = dependencies(file, source)) {
   return null;
 }
 
+const workspaceManifest = file => paths.basename(file) === 'package.json';
+
+function workspaceResolver(files, read) {
+  const manifests = new Map();
+  function manifest(file) {
+    const source = read(file);
+    return source ? JSON.parse(source) : {};
+  }
+  const { workspaces = [] } = manifest('package.json');
+  for (const file of files) {
+    if (file === 'package.json' || !workspaceManifest(file)) continue;
+    const directory = paths.dirname(file);
+    if (!workspaces.some(pattern => paths.matchesGlob(directory, pattern))) continue;
+    const { name, exports, main } = manifest(file);
+    if (name) {
+      if (manifests.has(name)) throw new Error(`Duplicate workspace package: ${name}`);
+      manifests.set(name, { directory, exports, main });
+    }
+  }
+  return specifier => {
+    const parts = specifier.split('/');
+    const name = parts.splice(0, specifier.startsWith('@') ? 2 : 1).join('/');
+    const pkg = manifests.get(name);
+    if (!pkg) return;
+    const subpath = parts.join('/');
+    if (pkg.exports === undefined) return paths.join(pkg.directory, subpath || pkg.main || 'index');
+    const key = subpath ? './' + subpath : '.';
+    const exports = pkg.exports;
+    let entry;
+    if (typeof exports === 'string') {
+      if (!subpath) entry = exports;
+    } else if (exports && Object.hasOwn(exports, key)) {
+      entry = exports[key];
+    } else if (exports) {
+      // More specific patterns win. An exact entry (including null) takes priority.
+      const patterns = Object.keys(exports).filter(pattern => pattern.split('*').length === 2)
+        .sort((a, b) => b.indexOf('*') - a.indexOf('*') || b.length - a.length);
+      for (const pattern of patterns) {
+        const [prefix, suffix] = pattern.split('*');
+        if (!key.startsWith(prefix) || !key.endsWith(suffix) || key.length <= prefix.length + suffix.length) continue;
+        const value = exports[pattern];
+        if (typeof value === 'string') entry = value.replaceAll('*', () => key.slice(prefix.length, key.length - suffix.length));
+        break;
+      }
+    }
+    if (typeof entry === 'string' && entry.startsWith('./')) {
+      const path = paths.join(pkg.directory, entry);
+      if (path.startsWith(pkg.directory + '/')) return path;
+    }
+  };
+}
+
 function runnerGraph(files, read, reuse, changed) {
+  const workspaceTarget = workspaceResolver(files, read);
   const inputs = new Map(), consumers = new Map(), owners = new Map();
   const exports = new Map(), runnerSources = new Set(), browserSources = new Set();
   const roots = [];
@@ -159,6 +212,8 @@ function runnerGraph(files, read, reuse, changed) {
         }
         if (path) break;
       }
+    } else if (project === 'unit' || project === 'jest-ui') {
+      path = workspaceTarget(specifier);
     }
     if (!path) return;
     if (inputs.has(path)) return path;
@@ -223,7 +278,7 @@ function runnerGraph(files, read, reuse, changed) {
     if (!owners.has(file)) owners.set(file, new Set());
     owners.get(file).add(projectKind(project));
     for (const dependency of dependenciesByFile.get(file)) roots.push([dependency, project]);
-    if (project !== 'vitest') continue;
+    if (!['vitest', 'unit', 'jest-ui'].includes(project)) continue;
     for (const name of inputs.get(file).modules) {
       if (name.startsWith('.') || name.startsWith('<rootDir>/')) continue;
       const dependency = target(file, name, project);
@@ -257,7 +312,9 @@ function runnerGraph(files, read, reuse, changed) {
   }
   function redirected(file, prior) {
     if (!prior || !inputs.has(file)) return false;
-    return [...inputs.get(file).modules].some(name => target(file, name) !== prior.target(file, name));
+    const contexts = new Set([undefined, ...(projects.get(file) || []), ...(prior.projects.get(file) || [])]);
+    return [...inputs.get(file).modules].some(name =>
+      [...contexts].some(project => target(file, name, project) !== prior.target(file, name, project)));
   }
   const graph = { inputs, owners, projects, kinds, callers, local, exported, target, redirected };
   return graph;
@@ -671,7 +728,8 @@ function inventory(file, source, identify = row => row, read = path => readFileS
       if (base.includes('step')) return []; // The step result is the callback's data.
       if (['jest', 'vi'].includes(base[0])) return values.has(base.at(-1)) ? [] : [base[0]];
       // Calling extend creates another test entry point.
-      return base.at(-1) === 'extend' ? base.slice(0, -1) : base;
+      return (base.at(-1) === 'extend' || (vitest && ['override', 'scoped'].includes(base.at(-1))))
+        ? base.slice(0, -1) : base;
     }
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const base = next(node.expression);
@@ -728,7 +786,10 @@ function inventory(file, source, identify = row => row, read = path => readFileS
   function exportedBinding() {
     function binding(node) {
       const fn = factory && (ts.isFunctionDeclaration(node) ? node : callback(node));
-      if (!fn) return runner(node);
+      if (!fn) {
+        if (factory?.startsWith('fixture') && primitive(node)) return ['fixtureData'];
+        return runner(node);
+      }
       // Validate imports in their defining scope with the same parameter
       // binding used for a local registration. The cache key includes it.
       resolvingFactory = undefined;
@@ -894,11 +955,85 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     fixtures.set(node, items);
   }
 
+  // Vitest's object and builder signatures both call test fixtures with the
+  // first parameter bound to the test context.
+  function indexVitestFixtures(node) {
+    const [first, second, third] = node.arguments;
+    const bag = fixtureValue(first);
+    if (!bag || node.arguments.length > 3) fail(node, 'unproven Vitest fixtures');
+    const items = [];
+    function fixtureScope(input) {
+      const opts = fixtureValue(input);
+      if (!opts || !ts.isObjectLiteralExpression(opts)) fail(node, 'unproven Vitest fixture options');
+      let role = 'fixtureContext';
+      for (const prop of opts.properties) {
+        if (!ts.isPropertyAssignment(prop) || ts.isComputedPropertyName(prop.name) || prop.name.text === '__proto__') {
+          fail(prop, 'use explicit Vitest fixture options');
+        }
+        if (prop.name.text !== 'scope') continue;
+        const scope = moduleName(prop.initializer);
+        if (scope === 'file' || scope === 'worker') role = 'fixtureScope';
+        else if (scope === 'test' || absentOptions(prop.initializer)) role = 'fixtureContext';
+        else fail(prop, 'unproven Vitest fixture scope');
+      }
+      return role;
+    }
+    function add(name, input, role = 'fixtureContext') {
+      const value = fixtureValue(input);
+      if (!value) fail(node, 'unproven Vitest fixture value');
+      const fn = ts.isMethodDeclaration(value) ? value : callback(value);
+      if (fn) {
+        callbacks.add(fn);
+        callbackReads.add(ts.skipOuterExpressions(input));
+        if (bindParameters(fn, role)) index(fn);
+        items.push({ name, fn });
+      } else if (!primitive(value) && !ts.isObjectLiteralExpression(value) && !ts.isArrayLiteralExpression(value)) {
+        const binding = registeredBinding(input, role);
+        if (!['registeredCallback', 'fixtureData'].includes(binding[0])) fail(input, 'unproven Vitest fixture value');
+      }
+    }
+    if (ts.isStringLiteralLike(bag) && second) {
+      if (third && !absentOptions(third)) {
+        add(bag.text, third, fixtureScope(second));
+      } else {
+        const value = fixtureValue(second);
+        if (ts.isObjectLiteralExpression(value) && value.properties.some(
+          prop => ['scope', 'auto', 'injected'].includes(prop.name?.text))) fixtureScope(second);
+        else add(bag.text, second);
+      }
+    } else {
+      if (!ts.isObjectLiteralExpression(bag) || node.arguments.length !== 1) fail(bag, 'unproven Vitest fixture object');
+      for (const prop of bag.properties) {
+        if (!(ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop) || ts.isMethodDeclaration(prop)) ||
+            ts.isComputedPropertyName(prop.name) || prop.name.text === '__proto__') fail(prop, 'unproven Vitest fixture key');
+        const input = ts.isMethodDeclaration(prop) ? prop : prop.initializer || prop.name;
+        const value = fixtureValue(input);
+        if (ts.isArrayLiteralExpression(value)) {
+          if (value.elements.some(ts.isSpreadElement)) fail(value, 'unproven Vitest fixture tuple');
+          const opts = value.elements[1] && fixtureValue(value.elements[1]);
+          if (opts && ts.isObjectLiteralExpression(opts) && opts.properties.some(
+            prop => ['scope', 'auto', 'injected'].includes(prop.name?.text) || ts.isSpreadAssignment(prop) ||
+              (prop.name && ts.isComputedPropertyName(prop.name)))) {
+            add(prop.name.text, value.elements[0], fixtureScope(value.elements[1]));
+            continue;
+          }
+          // An unknown second element might turn a data array into a fixture tuple.
+          if (opts && !primitive(opts) && !ts.isObjectLiteralExpression(opts) && !ts.isArrayLiteralExpression(opts)) {
+            fail(opts, 'unproven Vitest fixture tuple');
+          }
+        }
+        add(prop.name.text, input);
+      }
+    }
+    fixtures.set(node, items);
+  }
+
   // Vitest parseArguments consumes only the two slots after the title.
   // A function-valued title is never the handler. Hooks have no title.
   function absentOptions(arg) {
     const value = resolve(arg);
-    return ts.isIdentifier(value) && value.text === 'undefined' && !declaration(value);
+    return ts.isVoidExpression(value) ||
+      (ts.isIdentifier(value) && value.text === 'undefined' && !declaration(value));
   }
   function handler(args, path) {
     if (playwright) return args.at(-1);
@@ -916,13 +1051,23 @@ function inventory(file, source, identify = row => row, read = path => readFileS
   }
 
   function bindParameters(fn, role) {
-    if (role === 'row' || role === 'suiteFixtures') return;
+    if (role === 'row' || role === 'suiteFixtures' || role === 'fixtureScope') return;
     const param = fn.parameters[role === 'secondContext' ? 1 : 0];
     if (!param) return;
     const bindings = role === 'suite' ? localTests : contexts;
     if (bindings.has(param)) return;
     bindings.add(param);
     return true;
+  }
+
+  function registeredBinding(arg, role) {
+    const previousRole = resolvingFactory;
+    resolvingFactory = role;
+    try {
+      return runner(arg);
+    } finally {
+      resolvingFactory = previousRole;
+    }
   }
 
   // Index the handler before visiting its body, including named
@@ -932,6 +1077,10 @@ function inventory(file, source, identify = row => row, read = path => readFileS
     if (ts.isCallExpression(node)) {
       const path = callPath(node);
       if (playwright && ['extend', 'use'].includes(path.at(-1))) indexFixtures(node);
+      if (vitest && ['test', 'it'].includes(path[0]) && ['extend', 'override', 'scoped'].includes(path.at(-1))) {
+        indexVitestFixtures(node);
+        return ts.forEachChild(node, index);
+      }
       if (!registration(node, path)) return ts.forEachChild(node, index);
       const arg = handler(node.arguments, path);
       const fn = callback(arg);
@@ -945,9 +1094,7 @@ function inventory(file, source, identify = row => row, read = path => readFileS
         if (kind === 'component' && bindParameters(fn, callbackRole(path))) index(fn);
       } else if (vitest && arg) {
         const role = callbackRole(path);
-        resolvingFactory = role;
-        const binding = runner(arg);
-        resolvingFactory = undefined;
+        const binding = registeredBinding(arg, role);
         if (binding[0] !== 'registeredCallback') {
           fail(arg, role === 'suite' ? 'unproven suite factory' : 'unproven Vitest handler');
         }
@@ -1241,4 +1388,4 @@ function inventory(file, source, identify = row => row, read = path => readFileS
   return entries;
 }
 
-module.exports = { inventory, runnerGraph, testKind, runtimeKind, sourceFile, analysis, checkAttempt, bootstrap, readerPath };
+module.exports = { inventory, runnerGraph, workspaceManifest, testKind, runtimeKind, sourceFile, analysis, checkAttempt, bootstrap, readerPath };
