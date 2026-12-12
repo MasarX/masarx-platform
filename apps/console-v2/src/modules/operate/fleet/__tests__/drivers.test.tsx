@@ -16,7 +16,7 @@
 //     fixture (e.g. Khalid has 5 segments today).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders, type RenderWithProvidersOptions } from '@/test/render';
 import { DriversModule } from '../drivers';
@@ -227,8 +227,8 @@ describe('DriversModule (CLAIM-FLEET-DRIVERS)', () => {
     const status = within(modal).getByLabelText('Driver status') as HTMLSelectElement;
     expect(status.value).toBe('active');
     const driverCode = within(modal).getByLabelText('Driver code') as HTMLInputElement;
-    await user.type(driverCode, 'DRV-TST');
-    await user.type(within(modal).getByLabelText('Hired date'), '2026-05-30');
+    fireEvent.change(driverCode, { target: { value: 'DRV-TST' } });
+    fireEvent.change(within(modal).getByLabelText('Hired date'), { target: { value: '2026-05-30' } });
     await user.click(within(modal).getByRole('button', { name: /Create driver/i }));
 
     await waitFor(() => {
@@ -484,8 +484,8 @@ describe('DriversModule (CLAIM-FLEET-DRIVERS)', () => {
     expect(within(modal).queryByText(/SHA-256/i)).toBeNull();
     expect(within(modal).getByText(/Document reference/i)).toBeInTheDocument();
     const textboxes = within(modal).getAllByRole('textbox');
-    await user.type(textboxes[0]!, 'Riyadh Traffic Authority');
-    await user.type(textboxes[1]!, '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830');
+    fireEvent.change(textboxes[0]!, { target: { value: 'Riyadh Traffic Authority' } });
+    fireEvent.change(textboxes[1]!, { target: { value: '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830' } });
     await user.click(within(modal).getByRole('button', { name: /Attach document/i }));
 
     await waitFor(() => {
