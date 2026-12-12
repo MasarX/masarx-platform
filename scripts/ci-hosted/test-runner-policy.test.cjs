@@ -5,7 +5,7 @@ const { existsSync, readFileSync } = require('node:fs');
 const { test } = require('node:test');
 const ts = require('typescript');
 const { git, targetBase } = require('./target-policy.cjs');
-const { inventory, analysis, checkAttempt } = require('./test-timeout-overrides.cjs');
+const { inventory, analysis, checkAttempt, bootstrap: bootstrapPath, readerPath, testKind } = require('./test-timeout-overrides.cjs');
 const timeouts = require('../../config/ci/test-runner-timeouts.json');
 
 const tracked = git(['ls-files', '-z']).split('\0').filter(Boolean);
@@ -22,6 +22,7 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
   // be part of the inspected export. This also catches indirect mutator calls.
   const protectedBindings = new Set();
   const reads = new Set();
+  const generatorInputs = new Set();
   function allowRead(id, def) {
     reads.add(id);
     protectedBindings.add(def);
@@ -39,7 +40,11 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
         const names = fn && ts.isArrowFunction(fn) && fn.parameters.length === 1 &&
           ts.isPropertyAccessExpression(fn.body) && fn.body.name.text === 'name' &&
           ts.isIdentifier(fn.body.expression) && declaration(fn.body.expression) === fn.parameters[0];
-        if (!names && !['webServer', 'moduleNameMapper', 'transform', 'use'].includes(member)) {
+        // A shared input can also generate web servers. A unary arrow
+        // destructuring row data has no access to the array argument.
+        const dataRead = generatorInputs.has(def) && fn && ts.isArrowFunction(fn) &&
+          fn.parameters.length === 1 && ts.isObjectBindingPattern(fn.parameters[0].name);
+        if (!dataRead && !names && !['webServer', 'moduleNameMapper', 'transform', 'use'].includes(member)) {
           fail(node, 'runner options escape the verified export');
         }
       }
@@ -54,10 +59,22 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
           ts.isBinaryExpression(node.parent.parent) && node.parent.parent.left === node.parent &&
           node.parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)) fail(node, 'runner config export escaped');
     if (ts.isComputedPropertyName(node)) fail(node, 'computed property in runner config');
+    if (ts.isIdentifier(node) && ['Object', 'Array', 'Math', 'Number'].includes(node.text) &&
+        ts.isExpressionNode(node)) {
+      const direct = ts.isCallExpression(node.parent) && node.parent.expression === node;
+      const member = ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node &&
+        node.parent.name.text !== 'prototype';
+      if (declaration(node) || (!direct && !member)) fail(node, 'unproven runner built-in');
+    }
+    if (ts.isIdentifier(node) && node.text === 'defineConfig' && ts.isAssignmentTarget(node)) {
+      fail(node, 'mutable runner factory');
+    }
     if (ts.isBinaryExpression(node) && ts.isAssignmentOperator(node.operatorToken.kind)) {
       const target = node.left;
-      if (target.getText() === 'module.exports') roots.push(node.right);
-      else if ((ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) &&
+      if (target.getText() === 'module.exports') {
+        if (!ts.isExpressionStatement(node.parent) || node.parent.parent !== parsed) fail(node, 'runner export must stand alone');
+        roots.push(node.right);
+      } else if ((ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) &&
           target.expression.getText() !== 'process.env') fail(target, 'declare runner options in the config object');
     }
     if ((ts.isPostfixUnaryExpression(node) || ts.isPrefixUnaryExpression(node)) &&
@@ -145,12 +162,18 @@ function verifyConfig(file, source, vitest = false, inherited = false, jestKey) 
         return new Set(['testTimeout']);
       }
       if (mode === 'project' && ts.isPropertyAccessExpression(callee) && ['map', 'flatMap'].includes(callee.name.text)) {
-        const input = resolve(callee.expression);
+        const input = resolve(callee.expression, 0, (id, def) => {
+          allowRead(id, def);
+          generatorInputs.add(def);
+        });
         if (!ts.isArrayLiteralExpression(input) && !(ts.isCallExpression(input) &&
             input.expression.getText() === 'Object.entries' && !declaration(input.expression.expression))) {
           fail(input, 'unproven runner project generator');
         }
-        return returns(node.arguments[0], value => next(value));
+        const mapper = node.arguments[0];
+        if (!mapper || !ts.isArrowFunction(mapper) || mapper.parameters.length > 1 ||
+            mapper.parameters[0]?.dotDotDotToken) fail(node, 'unproven runner project mapper');
+        return returns(mapper, value => next(value));
       }
       const fn = ts.isIdentifier(callee) && declaration(callee);
       if (fn && ts.isFunctionDeclaration(fn)) {
@@ -246,11 +269,11 @@ function targetSource(file, base) {
     ? git(['show', `${base}:${file}`]) : '';
 }
 
-function verifyTimeoutOverrides(file, source, previousSource) {
+function verifyTimeoutOverrides(file, source, previousSource, previousReader) {
   const identify = (row, scope) => ({ ...row, scope });
   // Scope includes the suite, case title and occurrence among siblings of
   // the same name. Consume each prior occurrence once, independent of lines.
-  const before = inventory(file, previousSource, identify);
+  const before = inventory(file, previousSource, identify, previousReader);
   for (const row of inventory(file, source, identify)) {
     const index = before.findIndex(old => old.scope === row.scope && (row.configured_s
       ? old.configured_s >= row.configured_s
@@ -271,7 +294,8 @@ test('Jest and Vitest use the v5 runner timeouts', () => {
     const source = readFileSync(`config/tooling/${config}`, 'utf8');
     verifyJestPolicy(`config/tooling/${config}`, source, key);
   }
-  const bootstrap = readFileSync('config/tooling/jest.bootstrap.js', 'utf8');
+  const bootstrap = readFileSync(bootstrapPath, 'utf8');
+  assert.deepEqual(inventory(bootstrapPath, bootstrap), []);
   assert.doesNotMatch(bootstrap, /jest\s*\.\s*(?:setTimeout|retryTimes)\s*\(/);
   const vitest = readFileSync('apps/console-v2/vitest.config.ts', 'utf8');
   verifyVitestPolicy('apps/console-v2/vitest.config.ts', vitest);
@@ -288,12 +312,24 @@ test('Playwright configs explicitly disable retries and cannot add replicas', ()
   }
 });
 
+// Editing a reader alone must recheck the otherwise unchanged caller.
+function importsReader(file, source, changed) {
+  return ts.preProcessFile(source).importedFiles.some(({ fileName }) => changed.has(readerPath(file, fileName)));
+}
+
 test('changed test files cannot add or enlarge timeouts above the runner caps', () => {
   const base = policyBase();
-  const changed = git(['diff', '--name-only', '--no-renames', '-z', base]).split('\0')
-    .filter(file => /\.(?:test|spec|e2e)\.[cm]?[jt]sx?$/.test(file) && existsSync(file));
-  for (const file of changed) {
-    verifyTimeoutOverrides(file, readFileSync(file, 'utf8'), targetSource(file, base));
+  const changed = new Set(git(['diff', '--name-only', '--no-renames', '-z', base]).split('\0'));
+  const readers = [...changed].some(file => /\.ts$/.test(file) && !testKind(file, ''));
+  for (const file of tracked) {
+    if (!/\.(?:test|spec|e2e)\.[cm]?[jt]sx?$/.test(file) || !existsSync(file)) continue;
+    if (!changed.has(file) && !readers) continue;
+    const source = readFileSync(file, 'utf8');
+    if (changed.has(file)) {
+      verifyTimeoutOverrides(file, source, targetSource(file, base), path => targetSource(path, base));
+    } else if (testKind(file, source) === 'browser' && importsReader(file, source, changed)) {
+      inventory(file, source);
+    }
   }
 });
 
@@ -529,5 +565,119 @@ test('Detox uses positional Jest signatures and the browser ceiling', () => {
     assert.throws(() => check(call(180000)), /browser timeout/);
     assert.doesNotThrow(() => check(call(120000)));
     assert.doesNotThrow(() => check(call(10000)));
+  }
+});
+
+test('global, dynamic and chained runners keep the same attempt and deadline rules', () => {
+  const unit = source => verifyTimeoutOverrides('tests/unit/x.test.js', source, '');
+  const component = source => verifyTimeoutOverrides('apps/console-v2/src/x.test.ts', source, '');
+  const device = source => verifyTimeoutOverrides('tests/e2e/fieldops-e2e-detox/x.e2e.js', source, '');
+  for (const receiver of ['jest.useRealTimers()', 'jest.resetModules().clearAllMocks()', 'global.jest.useFakeTimers()',
+    '(await import("@jest/globals")).jest.resetModules()']) {
+    assert.throws(() => unit(receiver + '.retryTimes(2);'));
+    assert.throws(() => unit(receiver + '.setTimeout(20000);'));
+    assert.doesNotThrow(() => unit(receiver + '.setTimeout(10000);'));
+  }
+  assert.throws(() => inventory(bootstrapPath, 'jest.useRealTimers().setTimeout(1000);'));
+  assert.throws(() => inventory(bootstrapPath, 'global.jest.resetModules().retryTimes(1);'));
+  assert.throws(() => unit('let j; j=jest.resetModules(); j.retryTimes(2);'));
+  assert.throws(() => unit('const j=jest.resetModules(); const again=j.retryTimes; again(1);'));
+  assert.doesNotThrow(() => unit('const original=globalThis.window; globalThis.window=original;'));
+  assert.doesNotThrow(() => unit('const clock=jest.fn(); clock(); globalThis.setTimeout(clock,1);'));
+  for (const expression of ['globalThis.it', 'window["test"]', '(await import("vitest")).it',
+    'globalThis.describe', 'globalThis.suite', 'globalThis.test.each([1])']) {
+    assert.throws(() => component(expression + '("x",{retry:1,repeats:2},()=>{});'), undefined, expression);
+    assert.doesNotThrow(() => component(expression + '("x",{retry:0,repeats:0},()=>{});'));
+  }
+  for (const source of [
+    'const {it:run}=await import("vitest"); run("x",{retry:1,repeats:2},()=>{});',
+    'const {test:run}=await import(runtimeModule); run("x",{retry:1},()=>{});',
+    'const id="vi"+"test"; const v=await import(id); v.it("x",{repeats:1},()=>{});',
+    'const run=globalThis.test ?? it; run("x",{repeats:2},()=>{});',
+    'const id="vitest"; const v=await import(id); v.test("x",()=>{},20000);',
+    'const {it:run}=globalThis; run("x", {repeats:2},()=>{});',
+    'let run; ({it:run}=globalThis); run("x",{retry:1},()=>{});',
+    'let g; g=globalThis; g.it("x",{retry:1},()=>{});',
+    'const g=globalThis; g["i"+"t"]("x",{retry:1},()=>{});',
+    'const {vi:v}=await import("vitest"); v.resetModules().setConfig({retry:1});',
+    'import("vitest").then(({it:run})=>run("x",{retry:1},()=>{}));',
+  ]) assert.throws(() => component(source), undefined, source);
+  assert.doesNotThrow(() => component('const {it:run}=await import("vitest"); run("x",{timeout:15000},()=>{});'));
+  for (const name of ['it', 'test', 'beforeAll', 'beforeEach', 'afterEach', 'afterAll']) {
+    const args = ['it', 'test'].includes(name) ? '"x",' : '';
+    for (const receiver of ['global', 'globalThis']) {
+      const call = ms => receiver + '.' + name + '(' + args + 'async()=>{},' + ms + ');';
+      assert.throws(() => device(call(180000)), /browser timeout/);
+      assert.doesNotThrow(() => device(call(120000)));
+    }
+  }
+});
+
+test('Playwright TestInfo keeps deadline modifiers and only forwards proven data reads', () => {
+  const check = source => verifyTimeoutOverrides('tests/e2e/x.spec.ts', source, '');
+  const body = expression => 'test("x",async ({},ctx)=>{' + expression + '});';
+  for (const expression of ['ctx.slow()', 'ctx["slow"]()', 'const alias=ctx; alias.slow()',
+    'const {slow:mark}=ctx; mark()', 'unknown(ctx)', 'const set=info=>info["set"+"Timeout"](200000); set(ctx)',
+    'const slow=info=>info.slow(); slow(ctx)', 'const forward=info=>another(info); forward(ctx)',
+    'const set=({setTimeout})=>setTimeout(200000); set(ctx)']) assert.throws(() => check(body(expression)), undefined, expression);
+  for (const source of ['test.info().slow();', 'const t=test.info(); t.slow();',
+    'test("x",async ({},{slow})=>slow());', 'test.beforeEach("A",async ({},ctx)=>ctx.slow());',
+    'function read(info){return info.title} read=info=>info.slow(); test("x",async ({},ctx)=>read(ctx));',
+    'const set=info=>info[key](200000); set(test.info());']) assert.throws(() => check(source), undefined, source);
+  const file = 'tests/e2e/x.spec.ts';
+  const caller = 'import {read} from "./helper"; ' + body('read(ctx);');
+  assert.equal(importsReader(file, caller, new Set(['tests/e2e/helper.ts'])), true);
+  assert.equal(importsReader(file, caller, new Set(['tests/e2e/other.ts'])), false);
+  assert.doesNotThrow(() => inventory(file, caller, undefined, () => 'export function read(info){return info.project.name}'));
+  assert.throws(() => inventory(file, caller, undefined, () => 'export function read(info){info.slow()}'));
+  assert.doesNotThrow(() => check(body('const read=info=>info.project.name; read(ctx); ctx.setTimeout(120000);')));
+  assert.doesNotThrow(() => check('test("x", async ({},ctx)=>ctx.attach("name",{body:"sample"}));'));
+  assert.doesNotThrow(() => check(body('const stops=await test.step("read",()=>[]); return stops.length;')));
+});
+
+test('equivalent module loads and generator inputs cannot mutate the effective config', () => {
+  const policy = '../ci/test-runner-timeouts';
+  const jest = extra => verifyJestPolicy('config/tooling/jest.config.js',
+    'const t=require("' + policy + '.json"); const patch=Object.assign; ' + extra +
+    'module.exports={testTimeout:t.integrationMs};', 'integrationMs');
+  assert.doesNotThrow(() => jest(''));
+  for (const load of ['require("../ci/test-runner-timeouts")', 'require("../ci/./test-runner-timeouts.json")',
+    'require(path)', 'require("../ci/"+"test-runner-timeouts")', 'require(runtimePath)']) {
+    assert.throws(() => jest('const path="../ci/test-runner-timeouts.json"; patch(' + load + ',{integrationMs:200000});'), undefined, load);
+  }
+  const browser = extra => verifyTimeoutOverrides('tests/e2e/x.spec.ts',
+    'const t=require("../../config/ci/test-runner-timeouts.json"); ' + extra + 'test.setTimeout(t.browserMs);', '');
+  assert.throws(() => browser('const path="../../config/ci/test-runner-timeouts.json"; require(path).browserMs=200000;'));
+  assert.doesNotThrow(() => browser('const copy={...t}; copy.browserMs=200000;'));
+  for (const method of ['map', 'flatMap']) {
+    const config = extra => verifyConfig('example.config.ts', 'const rows=[1]; const input=rows; ' + extra +
+      'module.exports={retries:0,projects:input.' + method + '(n=>({name:String(n)}))};');
+    assert.doesNotThrow(() => config(''));
+    for (const target of ['rows', 'input']) {
+      assert.throws(() => config('const patch=Object.assign; patch(' + target + ',{' + method + ':()=>[{repeatEach:3}]});'));
+      assert.throws(() => config('unknown(' + target + ');'));
+    }
+  }
+  for (const source of [
+    'const patch=Object.assign; patch(module.exports={retries:0},{retries:1});',
+    'const rows=[1]; const other=rows; unknown(other); export default {retries:0,projects:rows.map(n=>({name:n}))};',
+    'const patch=Object.assign; patch(Array.prototype,{map:()=>[{retries:2}]}); export default {retries:0,projects:[1].map(()=>({}))};',
+    'defineConfig=()=>({retries:1}); export default defineConfig({retries:0});',
+  ]) assert.throws(() => verifyConfig('example.config.ts', source), undefined, source);
+});
+
+test('titled Playwright hooks bind exceptions to title, suite and occurrence', () => {
+  const check = (now, old) => verifyTimeoutOverrides('tests/e2e/x.spec.ts', now, old);
+  const body = 'const body=async ({},ctx)=>ctx.setTimeout(200000);';
+  for (const name of ['beforeAll', 'beforeEach', 'afterEach', 'afterAll']) {
+    const hook = 'test.' + name;
+    const pair = (first, second) => body + hook + '("' + first + '",body);' + hook + '("' + second + '",async()=>{});';
+    assert.throws(() => check(pair('B', 'A'), pair('A', 'B')));
+    assert.doesNotThrow(() => check(pair('A', 'B'), pair('A', 'B')));
+    assert.throws(() => check(body + hook + '("A",body);', body + hook + '(body);'));
+    assert.doesNotThrow(() => check(body + hook + '(body);', body + hook + '(body);'));
+    const inline = hook + '("A",async ({},ctx)=>ctx.setTimeout(200000));';
+    assert.throws(() => check(inline.replace('"A"', '"B"'), inline));
+    assert.throws(() => check(inline + inline, inline));
   }
 });
