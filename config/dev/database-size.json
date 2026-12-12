@@ -17,14 +17,16 @@
   },
   "purge": {
     "previewStatementSeconds": 600,
-    "windowHours": 24,
-    "batchRows": 20000,
-    "maxBatches": 600,
+    "rewriteStatementSeconds": 180,
     "reserveBytes": 200000000,
-    "batchStatementSeconds": 240,
-    "vacuumStatementSeconds": 600,
-    "vacuumFullBytesPerSecond": 2000000,
-    "vacuumFullMinSeconds": 30,
-    "vacuumFullMaxSeconds": 180
+    "copyRowOverheadBytes": 512,
+    "copyLeafOverheadBytes": 1048576,
+    "rewriteBatchRows": 512,
+    "rewriteBatchPayloadBytes": 8388608,
+    "scopeRows": 4096,
+    "maxLeaves": 64,
+    "workMemKiB": 4096,
+    "maintenanceWorkMemKiB": 16384,
+    "spillBytes": 33554432
   }
 }
