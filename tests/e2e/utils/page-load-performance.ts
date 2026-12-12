@@ -9,6 +9,10 @@ import {
   assertWebVitals,
   installWebVitalsObserver,
 } from "./performance";
+import {
+  observePortalLargestPaint,
+  reportPortalLoadTiming,
+} from "./portal-performance-timing";
 
 const LCP_MAX_MS = Number(process.env.PERF_LCP_MAX_MS || "2500");
 const CLS_MAX = Number(process.env.PERF_CLS_MAX || "0.1");
@@ -122,6 +126,9 @@ function definePageLoadPerformanceTests(config: PageLoadConfig) {
         }
 
         await installWebVitalsObserver(page);
+        if (config.label === "portal") {
+          await observePortalLargestPaint(page);
+        }
 
         const startTime = Date.now();
         if (WARM_ROUTE_BEFORE_MEASURE) {
@@ -135,33 +142,39 @@ function definePageLoadPerformanceTests(config: PageLoadConfig) {
         await expectAnyLocatorVisible(page.locator(target.readySelector));
         const loadTime = Date.now() - startTime;
 
-        expect(
-          loadTime,
-          `${config.label} ${target.label} page load (${loadTime}ms) should be under ${PAGE_LOAD_MAX_MS}ms`,
-        ).toBeLessThanOrEqual(PAGE_LOAD_MAX_MS);
-
-        const navMetrics = await assertNavigationPerformance(page);
-        const vitals = await assertWebVitals(page);
-
-        if (vitals.lcp !== null) {
+        try {
           expect(
-            vitals.lcp,
-            `${config.label} ${target.label} LCP (${vitals.lcp}ms) should be under ${LCP_MAX_MS}ms`,
-          ).toBeLessThanOrEqual(LCP_MAX_MS);
-        }
-        expect(
-          vitals.cls,
-          `${config.label} ${target.label} CLS (${vitals.cls}) should be under ${CLS_MAX}`,
-        ).toBeLessThanOrEqual(CLS_MAX);
+            loadTime,
+            `${config.label} ${target.label} page load (${loadTime}ms) should be under ${PAGE_LOAD_MAX_MS}ms`,
+          ).toBeLessThanOrEqual(PAGE_LOAD_MAX_MS);
 
-        console.log(
-          `[perf] ${config.label}/${target.label}: load=${loadTime}ms` +
-            ` nav=${navMetrics.duration ?? "N/A"}ms` +
-            ` ttfb=${navMetrics.ttfb ?? "N/A"}ms` +
-            ` lcp=${vitals.lcp ?? "N/A"}ms` +
-            ` cls=${vitals.cls}` +
-            ` fcp=${vitals.fcp ?? "N/A"}ms`,
-        );
+          const navMetrics = await assertNavigationPerformance(page);
+          const vitals = await assertWebVitals(page);
+
+          if (vitals.lcp !== null) {
+            expect(
+              vitals.lcp,
+              `${config.label} ${target.label} LCP (${vitals.lcp}ms) should be under ${LCP_MAX_MS}ms`,
+            ).toBeLessThanOrEqual(LCP_MAX_MS);
+          }
+          expect(
+            vitals.cls,
+            `${config.label} ${target.label} CLS (${vitals.cls}) should be under ${CLS_MAX}`,
+          ).toBeLessThanOrEqual(CLS_MAX);
+
+          console.log(
+            `[perf] ${config.label}/${target.label}: load=${loadTime}ms` +
+              ` nav=${navMetrics.duration ?? "N/A"}ms` +
+              ` ttfb=${navMetrics.ttfb ?? "N/A"}ms` +
+              ` lcp=${vitals.lcp ?? "N/A"}ms` +
+              ` cls=${vitals.cls}` +
+              ` fcp=${vitals.fcp ?? "N/A"}ms`,
+          );
+        } finally {
+          if (config.label === "portal") {
+            await reportPortalLoadTiming(page, target.label, startTime, loadTime);
+          }
+        }
       });
     }
   });
