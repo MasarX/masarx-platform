@@ -177,6 +177,7 @@ describe('release admission behavior', () => {
   const scheduled = { ...mergeGroup, event: 'schedule', head_branch: 'main' };
   const dispatched = { ...scheduled, event: 'workflow_dispatch' };
   const scanned = { ...success, name: 'code-scanning-gate' };
+  const nestedScan = { ...scanned, name: 'tier3 / code-scanning-gate' };
   const newerPublicSuccess = { ...newerFailure, conclusion: 'success' };
   const rerunScanned = { ...scanned, id: 3, check_suite: { id: 13 } };
   testJq.each([
@@ -195,6 +196,11 @@ describe('release admission behavior', () => {
     ['pull request with a main head branch', [{ ...scheduled, event: 'pull_request' }], [success], false],
     ['scheduled Tier 3 success', [], [], true, [scheduled], [scanned]],
     ['manually dispatched Tier 3 success', [], [], true, [dispatched], [scanned]],
+    ['scheduled nested Tier 3 success', [], [], true, [scheduled], [nestedScan]],
+    ['nested success from case-variant main', [], [], false, [{ ...dispatched, head_branch: 'Main' }], [nestedScan]],
+    ['new nested Tier 3 failure after historical success', [], [], false, [scheduled], [
+      scanned, { ...nestedScan, id: 2, conclusion: 'failure' },
+    ]],
     ['Tier 3 success on another branch', [], [], false, [{ ...scheduled, head_branch: 'dev' }], [scanned]],
     ['Tier 3 success on a pull request', [], [], false, [{ ...scheduled, event: 'pull_request' }], [scanned]],
     ['Tier 3 suite with only the reusable hosted CI success', [], [], false, [scheduled], []],
@@ -228,7 +234,7 @@ describe('release admission behavior', () => {
             printf '%s' "$FIXTURE_TIER3_RUNS" ;;
           "repos/example/platform/commits/$FIXTURE_SHA/check-runs?check_name=ci-gate&filter=all&per_page=100")
             printf '%s' "$FIXTURE_CHECKS" ;;
-          "repos/example/platform/commits/$FIXTURE_SHA/check-runs?check_name=code-scanning-gate&filter=all&per_page=100")
+          "repos/example/platform/commits/$FIXTURE_SHA/check-runs?filter=all&per_page=100")
             printf '%s' "$FIXTURE_TIER3_CHECKS" ;;
           *) return 2 ;;
         esac

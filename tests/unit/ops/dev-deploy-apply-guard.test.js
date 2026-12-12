@@ -31,8 +31,10 @@ const checkHistory = (...jobs) => ({
 test.each([
   ['earlier failed standalone apply', true, false, 'refused', 'previous apply failed at run 41'],
   ['later failed Tier 3 apply', false, true, 'refused', 'previous apply failed at run 43'],
+  ['later failed nested Tier 3 apply', false, true, 'refused', 'previous apply failed at run 43', 'nested'],
   ['pre-cutover Tier 3 run without any deploy job', false, false, 'allow', 'previous apply at run 41 concluded success'],
-])('uses DEV recovery history across the cutover: %s', async (_label, oldFailure, newFailure, result, detail) => {
+  ['nested Tier 3 was skipped by ref classification', false, false, 'allow', 'previous apply at run 41 concluded success', 'skipped'],
+])('uses DEV recovery history across the cutover: %s', async (_label, oldFailure, newFailure, result, detail, layout = null) => {
   const decisions = [];
   const completed = { run_attempt: 1, status: 'completed', conclusion: 'failure', updated_at: latest };
   const previous = withCheckSuite({ ...completed, id: 41 });
@@ -40,7 +42,11 @@ test.each([
     { path: `example/repo/.github/workflows/public-ci.yml@${tip}` },
   ] });
   const oldJob = jobRecord(411, { conclusion: oldFailure ? 'failure' : 'success' });
-  const newJob = jobRecord(431, { name: 'promote-dev / database', conclusion: 'failure', completed_at: later });
+  const newJob = jobRecord(431, {
+    name: layout ? 'tier3 / promote-dev / database' : 'promote-dev / database',
+    conclusion: 'failure', completed_at: later,
+  });
+  if (layout) tier3.referenced_workflows.push({ path: `example/repo/.github/workflows/nightly-suite.yml@${tip}` });
   if (newFailure) tier3.referenced_workflows.push({ path: `example/repo/.github/workflows/deploy.yml@${tip}` });
   const get = jest.fn(endpoint => {
     const url = new URL(endpoint, 'https://example.test');
@@ -51,7 +57,9 @@ test.each([
     }
     if (url.pathname === '/check-suites/141/check-runs') return checkHistory(oldJob);
     if (url.pathname === '/check-suites/143/check-runs') {
-      return url.searchParams.get('check_name') === newJob.name && newFailure ? checkHistory(newJob) : checkHistory();
+      const name = url.searchParams.get('check_name');
+      if (name === 'tier3' && layout === 'skipped') return checkHistory(jobRecord(431, { name, conclusion: 'skipped' }));
+      return name === newJob.name && newFailure ? checkHistory(newJob) : checkHistory();
     }
     if (url.pathname === '/actions/jobs/411') return oldJob;
     if (url.pathname === '/actions/jobs/431') return newJob;
