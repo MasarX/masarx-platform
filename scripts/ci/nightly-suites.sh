@@ -182,7 +182,8 @@ else
   result=1
   exit 1
 fi
-export GITHUB_SHA="$sha"
+# Topic diagnostics have distinct workflow and test commits. Results and seeds use the checkout.
+export GITHUB_SHA="${NIGHTLY_WORKFLOW_SHA:-$sha}"
 if ! run_suite 'Pinned Node version' error '' check_node_version; then exit 1; fi
 if ! run_suite 'Nightly suite inventory' error '' node scripts/ci/nightly-coverage.cjs; then exit 1; fi
 if ! run_suite 'Empty known failure baseline' error '' test ! -e config/ci/known-failures.txt; then exit 1; fi

@@ -1,5 +1,6 @@
-"""Read-only GitHub REST collection through a configured App-token command."""
+"""GitHub REST collection and configured App command execution."""
 
+from email.utils import parsedate_to_datetime
 from http.client import HTTPException, HTTPSConnection
 import json
 import os
@@ -14,6 +15,7 @@ from urllib.parse import urlencode
 PAGE_SIZE = 100
 FILTERED_RUN_LIMIT = 1000
 REST_BUDGET = 2500
+GITHUB_HOST = "github.com"
 REPOSITORY = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", re.ASCII)
 
 
@@ -32,7 +34,7 @@ class ActionsAPI:
         token = os.environ.get("GH_TOKEN")
         if not token:
             raise ReadUnavailable("App token missing")
-        self.connection = HTTPSConnection("api.github.com", timeout=12)
+        self.connection = HTTPSConnection(f"api.{GITHUB_HOST}", timeout=12)
         self.headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
@@ -41,6 +43,17 @@ class ActionsAPI:
         self.requests = 0
         self.limit = budget
         self.last_request = 0.0
+        self.response_date = None
+
+    def response_time(self):
+        """GitHub's clock at the last successful REST read, at HTTP Date precision."""
+        try:
+            stamp = parsedate_to_datetime(self.response_date)
+            if stamp.tzinfo is None:
+                raise ValueError
+            return int(stamp.timestamp())
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ReadUnavailable("GitHub response date unavailable") from error
 
     def get(self, path, **query):
         if self.requests >= self.limit:
@@ -56,6 +69,7 @@ class ActionsAPI:
             body = response.read()
             if response.status != 200:
                 raise ReadUnavailable(f"GitHub REST returned HTTP {response.status}")
+            self.response_date = response.getheader("Date")
             remaining = response.getheader("X-RateLimit-Remaining")
             if remaining is not None:
                 self.limit = min(self.limit, self.requests + int(remaining))
@@ -79,23 +93,29 @@ def rows(api, path, key, first=None, **query):
     return results
 
 
-def read_with_app(setting, repository, script, *args, timeout=None):
+def app_command(setting, repository):
     owner, repo = repository.split("/")
     try:
         prefix = json.loads(os.environ[setting])
         if not isinstance(prefix, list) or not prefix or not all(isinstance(part, str) for part in prefix):
             raise ValueError
-        command = [part.replace("{owner}", owner).replace("{repo}", repo) for part in prefix]
+        return [part.replace("{owner}", owner).replace("{repo}", repo) for part in prefix]
     except (KeyError, ValueError) as error:
         raise ReadUnavailable(f"missing or invalid {setting}") from error
 
+
+def run_with_app(command, *args, timeout=None, payload=None):
     env = {name: value for name, value in os.environ.items()
-           if name.upper() not in {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GH_DEBUG"}}
+           if not name.upper().startswith(("GH_", "GITHUB_"))}
     try:
         result = subprocess.run(
-            [*command, sys.executable, "-B", "-E", "-s", str(Path(script).resolve()), *args],
-            env=env, capture_output=True, check=True, timeout=timeout,
+            [*command, *args], input=payload, env=env, capture_output=True, check=True, timeout=timeout,
         )
         return json.loads(result.stdout)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        raise ReadUnavailable(f"App read failed through {setting}") from error
+        raise ReadUnavailable("App command failed") from error
+
+
+def read_with_app(setting, repository, script, *args, timeout=None):
+    return run_with_app(app_command(setting, repository), sys.executable, "-B", "-E", "-s", str(Path(script).resolve()),
+                        *args, timeout=timeout)

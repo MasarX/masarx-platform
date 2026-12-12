@@ -3,11 +3,14 @@
 import ast
 from collections import Counter
 from datetime import timedelta
+import hashlib
 import json
 import multiprocessing
 from pathlib import Path
+import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -24,6 +27,32 @@ DEPLOY_FAILURE = "./.github/workflows/dev-deploy-bug.yml"
 MERGE_GROUP = {"buildWorkflow": CI, "workflows": {CI: 16, CODEQL: 2}, "perBuild": 18}
 RESERVE = {DEV: 5, "./.github/workflows/main-fast-guard.yml": 4, CODEQL: 2,
            "./.github/workflows/warm-ci-npm-cache.yml": 2, DEPLOY_FAILURE: 1}
+
+
+def app_settings(directory):
+    helper = Path(directory) / "helper.py"
+    helper.touch()
+    prefix = [sys.executable, "-I", str(helper), "--org", "{owner}", "--repo", "{repo}"]
+    return {
+        gate.VARIABLE_READER: json.dumps(prefix),
+        gate.DISPATCH_COMMAND: json.dumps([*prefix, "--permissions", "actions=write"]),
+    }
+
+
+def ruleset(ref, **overrides):
+    return {
+        "id": 1, "target": "branch", "source_type": "Repository", "source": REPO, "enforcement": "active",
+        "bypass_actors": [], "conditions": {"ref_name": {"include": [ref], "exclude": []}},
+        "rules": [{"type": "update", "parameters": {"update_allows_fetch_and_merge": False}},
+                  {"type": "deletion"}],
+        **overrides,
+    }
+
+
+def rules_api(*rules):
+    api = Mock()
+    api.get.side_effect = [rules, *rules]
+    return api
 
 
 def refresh_worker(directory, start):
@@ -45,6 +74,429 @@ class AdmissionTest(unittest.TestCase):
     def projected(self, runs, planned, outstanding=0, builds=1):
         snapshot = {"merge_builds": builds, "runs": runs}
         return gate.projected_load(snapshot, RESERVE, MERGE_GROUP, REPO, "main", outstanding, planned)
+
+    def test_dispatch_launch_passes_ref_and_submitted_inputs_to_the_planner(self):
+        target = {**PR, "event": "workflow_dispatch"}
+        args = SimpleNamespace(default_branch="main", ref=None, run_id=None, source_sha=PR["sha"],
+                               input=[gate.dispatch_input("suites=pgtap"), gate.dispatch_input("label=a=b")])
+        operation = gate.planner_context(args, target)
+        with patch.object(gate.subprocess, "run", return_value=SimpleNamespace(stdout='{"planned": 3}')) as run:
+            self.assertEqual(gate.read_plan(PR["sha"], PR["sha"], target["event"], "public-ci.yml", operation),
+                             {"planned": 3})
+        self.assertEqual(run.call_args.args[0][-2:], ["public-ci.yml", "--context"])
+        self.assertEqual(json.loads(run.call_args.kwargs["input"]), {
+            "defaultBranch": "main", "ref": "refs/heads/topic", "sha": PR["sha"],
+            "inputs": {"suites": "pgtap", "label": "a=b"}, "useInputDefaults": True,
+        })
+
+    def test_dispatch_ref_move_during_capacity_wait_refuses_the_launch(self):
+        sha = PR["sha"]
+        moved = "b" * 40
+        default_sha = "c" * 40
+        cap_repository = "example/cap"
+        reserve_sha = "d" * 40
+        args = SimpleNamespace(repository=REPO, reserve_sha=reserve_sha, default_branch="main",
+                               target_default_sha=default_sha, target_default_branch="trunk",
+                               hook=False, source_sha=sha, event="workflow_dispatch", branch=PR["branch"],
+                               ref=None, head_sha=sha, run_id=None, after_attempt=None, workflow="ci.yml",
+                               dispatch=True, input=[("expected_sha", moved)])
+        plan = {"planned": 1, "reserve": {}, "mergeGroup": MERGE_GROUP, "downstream": []}
+        for changed in ("source", "defaultSha", None):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as directory:
+                refs = {"source": sha, "defaultBranch": "trunk", "defaultSha": default_sha, "checkedAt": 100}
+
+                def refresh(*_):
+                    if changed:
+                        refs[changed] = moved
+                    return {"cap": 55, "merge_builds": 1, "runs": []}
+
+                def record_run(entry, *_):
+                    entry.update(id=27, after_attempt=0)
+
+                with patch.dict(gate.os.environ, {
+                    **app_settings(directory),
+                    "HOSTED_RUNNER_CAP_REPOSITORY": cap_repository,
+                    "HOSTED_RUNNER_REPOSITORIES": json.dumps([REPO, cap_repository]),
+                    "HOSTED_RUNNER_CACHE_DIR": directory,
+                }), patch.object(gate, "read_plan", return_value=plan) as budget, \
+                        patch.object(gate, "refresh_snapshot", side_effect=refresh), \
+                        patch.object(gate, "launch_dispatch", side_effect=record_run) as launch, \
+                        patch.object(gate, "read_with_app", side_effect=lambda *a, **kw:
+                                     True if a[3] == "read-dispatch-protection" else refs) as read_refs, \
+                        patch.object(gate.time, "time", return_value=100):
+                    if changed:
+                        with self.assertRaisesRegex(gate.ReadUnavailable, "dispatch ref or target default branch moved"):
+                            gate.admit(args)
+                        launch.assert_not_called()
+                    else:
+                        gate.admit(args)
+                        launch.assert_called_once()
+                    state = json.loads((Path(directory) / "admission.json").read_text())
+                    self.assertEqual(len(state["reservations"]), 0 if changed else 1)
+                    self.assertEqual(state["waiters"], {})
+                self.assertEqual(budget.call_args.args[:2], (sha, reserve_sha))
+                self.assertEqual(budget.call_args.args[-1]["targetDefaultSha"], default_sha)
+                self.assertEqual(read_refs.call_args.args[-2:], (REPO, "refs/heads/topic"))
+
+    def test_dispatch_checks_the_returned_run_after_the_last_ref_read(self):
+        sha = PR["sha"]
+        moved = "b" * 40
+        args = SimpleNamespace(repository=REPO, reserve_sha=sha, default_branch="main",
+                               target_default_sha=None, target_default_branch=None, hook=False,
+                               source_sha=sha, event="workflow_dispatch", branch="topic", ref=None,
+                               head_sha=sha, run_id=None, after_attempt=None, workflow="public-ci.yml",
+                               dispatch=True, input=[("expected_sha", moved)])
+        plan = {"planned": 1, "reserve": {}, "mergeGroup": MERGE_GROUP, "downstream": []}
+        snapshot = {"cap": 55, "merge_builds": 1, "runs": []}
+        for change in ("source", "defaultSha", "unknown", "id", "workflow", "repository", "stale", "future", "untimed", None):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
+                refs = {"source": sha, "defaultBranch": "main", "defaultSha": sha}
+                state_file = Path(directory) / "admission.json"
+
+                def read(_setting, _repository, _script, action, *params, **_kwargs):
+                    if action == "read-dispatch-protection":
+                        return True
+                    if action == "read-dispatch-refs":
+                        return {**refs, "checkedAt": 100 if params[-1] == "refs/heads/topic" else 102}
+                    self.assertEqual((action, params), ("read-dispatch-run", (REPO, "27")))
+                    row = {"id": 27, "repository": REPO, "source": refs["source"], "branch": "topic",
+                           "workflow": CI, "attempt": 1, "event": args.event, "created": 101}
+                    if change in ("stale", "future", "untimed"):
+                        row["created"] = {"stale": 10, "future": 103, "untimed": None}[change]
+                    if change in ("id", "workflow", "repository"):
+                        row[change] = {"id": 28, "workflow": DEV, "repository": "example/other"}[change]
+                    return row
+
+                def post(command, **kwargs):
+                    self.assertIn(f"repos/{REPO}/actions/workflows/public-ci.yml/dispatches", command)
+                    self.assertEqual(json.loads(kwargs["input"]),
+                                     {"ref": "refs/heads/topic", "inputs": {"expected_sha": moved}})
+                    self.assertTrue(json.loads(state_file.read_text())["reservations"][0]["unverified"])
+                    if change == "unknown":
+                        return SimpleNamespace(stdout=b"{}")
+                    if change in ("source", "defaultSha"):
+                        refs[change] = moved
+                    return SimpleNamespace(stdout=b'{"workflow_run_id": 27}')
+
+                with patch.dict(gate.os.environ, {
+                    "HOSTED_RUNNER_CAP_REPOSITORY": REPO, "HOSTED_RUNNER_REPOSITORIES": json.dumps([REPO]),
+                    "HOSTED_RUNNER_CACHE_DIR": directory, **app_settings(directory),
+                }), patch.object(gate, "read_plan", return_value=plan), \
+                        patch.object(gate, "refresh_snapshot", return_value=snapshot), \
+                        patch.object(gate, "read_with_app", side_effect=read), \
+                        patch.object(gate.time, "time", return_value=100), \
+                        patch.object(gate.subprocess, "run", side_effect=post) as launch:
+                    with self.assertRaisesRegex(gate.ReadUnavailable, "require --dispatch"):
+                        gate.admit(SimpleNamespace(**{**vars(args), "dispatch": False}))
+                    launch.assert_not_called()
+                    if change:
+                        with self.assertRaises(gate.ReadUnavailable):
+                            gate.admit(args)
+                    else:
+                        gate.admit(args)
+                    launch.assert_called_once()
+                    entry, = json.loads(state_file.read_text())["reservations"]
+                    self.assertNotIn("expected_sha", state_file.read_text())
+                    self.assertEqual(entry["planned"], snapshot["cap"] if change else 1)
+                    self.assertEqual(entry.get("receipt"), None if change == "unknown" else 27)
+                    self.assertEqual(entry.get("id"), None if change else 27)
+                    self.assertEqual(bool(entry.get("unverified")), bool(change))
+                    if change:
+                        run = {**PR, "sha": moved, "event": args.event, "workflow": CI, "id": 27,
+                               "attempt": 1, "running": 1, "created": entry["admitted"] + 1}
+                        self.assertEqual(gate.reservation_load([entry], [run], entry["admitted"] + 300)[1], [entry])
+                        other = {**run, "id": 28}
+                        for elapsed in range(5, 306, 25):
+                            self.assertEqual(gate.reservation_load([entry], [other], entry["admitted"] + elapsed),
+                                             (snapshot["cap"], [entry]))
+
+    def test_requires_a_capacity_bound_before_post_and_through_listener_completion(self):
+        sha = PR["sha"]
+        args = SimpleNamespace(repository=REPO, reserve_sha=sha, default_branch="main",
+                               target_default_sha=None, target_default_branch=None, hook=False,
+                               source_sha=sha, event="workflow_dispatch", branch="topic", ref=None,
+                               head_sha=sha, run_id=None, after_attempt=None, workflow="public-ci.yml",
+                               dispatch=True, input=[("expected_sha", "b" * 40)])
+        plan = {"planned": 1, "reserve": {}, "mergeGroup": MERGE_GROUP, "downstream": []}
+        cap = 55
+        busy = {**PR, "workflow": DEV, "running": cap - MERGE_GROUP["perBuild"] - 1}
+        snapshot = {"cap": cap, "merge_builds": 1, "runs": [busy]}
+        self.assertEqual(self.projected([busy], 1), cap)
+        self.assertGreater(self.projected([busy], 4), cap)
+        for mutable in ("source", "listener", None):
+            with self.subTest(mutable=mutable), tempfile.TemporaryDirectory() as directory:
+                demand = []
+
+                def submit(*_args, **_kwargs):
+                    # A source change at POST adds a matrix. A later listener can add
+                    # the same demand after even a successful run and default readback.
+                    demand.append(4 if mutable == "source" else 1)
+                    return SimpleNamespace(stdout=b'{"workflow_run_id":27}')
+
+                def read(_setting, _repo, _script, action, *params, **kwargs):
+                    if action == "read-dispatch-protection":
+                        self.assertEqual(params, (REPO, "refs/heads/topic", "refs/heads/main"))
+                        source = ruleset(params[1])
+                        default = ruleset(params[2], id=2)
+                        protections = {"source": [default], "listener": [source], None: [source, default]}
+                        return gate.protected_dispatch_refs(rules_api(*protections[mutable]), *params)
+                    if action == "read-dispatch-refs":
+                        if demand and mutable == "listener":
+                            demand.append(4)
+                        return {"source": sha, "defaultBranch": "main", "defaultSha": sha, "checkedAt": 101}
+                    actual = "b" * 40 if mutable == "source" else sha
+                    return {"id": 27, "repository": REPO, "source": actual, "branch": "topic",
+                            "workflow": CI, "attempt": 1, "event": args.event, "created": 101}
+
+                with patch.dict(gate.os.environ, {
+                    **app_settings(directory), "HOSTED_RUNNER_CAP_REPOSITORY": REPO,
+                    "HOSTED_RUNNER_REPOSITORIES": json.dumps([REPO]), "HOSTED_RUNNER_CACHE_DIR": directory,
+                }), patch.object(gate, "read_plan", return_value=plan), \
+                        patch.object(gate, "refresh_snapshot", return_value=snapshot), \
+                        patch.object(gate, "read_with_app", side_effect=read), \
+                        patch.object(gate.subprocess, "run", side_effect=submit) as post:
+                    if mutable:
+                        with self.assertRaises(gate.ReadUnavailable) as refusal:
+                            gate.admit(args)
+                        self.assertEqual(demand, [])
+                        post.assert_not_called()
+                        self.assertIn("protected", str(refusal.exception))
+                    else:
+                        gate.admit(args)
+                        post.assert_called_once()
+                        self.assertEqual(demand, [1])
+                    state = json.loads((Path(directory) / "admission.json").read_text())
+                    self.assertEqual(state["waiters"], {})
+                    self.assertEqual([e["planned"] for e in state["reservations"]], [] if mutable else [1])
+
+    def test_protected_dispatches_and_reruns_with_a_moving_default_branch(self):
+        main, topic = "b" * 40, PR["sha"]
+        default_ref = "refs/heads/main"
+        tag = "refs/tags/v1.2.3"
+        nightly = "nightly.yml"
+        diagnostic = "nightly-topic.yml"
+        active = [{"type": name} for name in ("deletion", "non_fast_forward", "pull_request",
+                                              "merge_queue", "code_scanning")]
+        active.append({"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": "ci-gate", "integration_id": 15368}]}})
+        release = ruleset("refs/tags/v*", target="tag")
+        del release["bypass_actors"]
+        for file, ref, rerun, width in (
+            (nightly, "refs/heads/topic", False, 1), (nightly, default_ref, False, 23),
+            (nightly, "refs/heads/topic", True, 23), (nightly, default_ref, True, 23),
+            (diagnostic, default_ref, True, 1), ("console-v2-auth-qualification.yml", default_ref, False, 1),
+            ("production-preflight.yml", tag, False, 1),
+        ):
+            with self.subTest(file=file, ref=ref, rerun=rerun), tempfile.TemporaryDirectory() as directory:
+                routed = ref.endswith("/topic") and not rerun
+                requested = main if ref == default_ref else topic
+                actual_ref = default_ref if routed else ref
+                actual_file = diagnostic if routed else file
+                actual_sha = main if routed else requested
+                inputs = {"workflow_commit" if file.startswith("console") else "expected_sha": requested}
+                args = SimpleNamespace(repository=REPO, reserve_sha=main, default_branch="main",
+                                       target_default_sha=None, target_default_branch=None, hook=False,
+                                       source_sha=requested, event="workflow_dispatch", branch=None, ref=ref,
+                                       head_sha=requested, run_id=27 if rerun else None,
+                                       after_attempt=1 if rerun else None, workflow=file,
+                                       dispatch=not rerun, input=[] if rerun else list(inputs.items()))
+
+                def read(_setting, _repo, _script, action, *params, **_kwargs):
+                    if action == "read-dispatch-protection":
+                        return False
+                    if action == "read-dispatch-policy":
+                        api = Mock()
+                        api.get.side_effect = [active, [release], release]
+                        self.assertEqual(params, (REPO, default_ref if rerun else actual_ref, default_ref))
+                        return gate.protected_dispatch_refs(api, *params, bounded=True)
+                    if action == "read-dispatch-refs":
+                        return {"source": main if params[-1] == default_ref else requested,
+                                "defaultBranch": "main", "defaultSha": main, "checkedAt": 100}
+                    self.assertEqual(action, "read-dispatch-run")
+                    return {"id": 27, "repository": REPO, "source": actual_sha, "branch": actual_ref.split("/", 2)[2],
+                            "workflow": "./.github/workflows/" + actual_file, "event": args.event,
+                            "attempt": 1, "created": 10 if rerun else 100}
+
+                snapshot = {"cap": 55, "merge_builds": 2, "runs": []}
+                plan = {"planned": width, "reserve": {}, "mergeGroup": MERGE_GROUP, "downstream": [], "bounded": True}
+                if routed:
+                    # Exactly one free runner before submitting the diagnostic.
+                    snapshot["runs"].append({**PR, "workflow": DEV, "running": 55 - MERGE_GROUP["perBuild"] - 1})
+                with patch.dict(gate.os.environ, {
+                    **app_settings(directory), "HOSTED_RUNNER_CAP_REPOSITORY": REPO,
+                    "HOSTED_RUNNER_REPOSITORIES": json.dumps([REPO]), "HOSTED_RUNNER_CACHE_DIR": directory,
+                }), patch.object(gate, "read_plan", return_value=plan) as budget, \
+                        patch.object(gate, "refresh_snapshot", return_value=snapshot), \
+                        patch.object(gate, "read_with_app", side_effect=read), \
+                        patch.object(gate, "run_with_app", return_value={"workflow_run_id": 27}) as submit:
+                    if routed:
+                        for invalid in ([], [("expected_sha", main)], [("expected_sha", topic), ("extra", "1")]):
+                            with self.assertRaises(ValueError):
+                                gate.admit(SimpleNamespace(**{**vars(args), "input": invalid}))
+                        submit.assert_not_called()
+                    gate.admit(args)
+                    self.assertEqual(budget.call_args.args[:4], (actual_sha, main, args.event, actual_file))
+                    self.assertTrue(budget.call_args.args[4]["requireBound"])
+                    self.assertEqual(submit.call_count, int(not rerun))
+                    entry, = json.loads((Path(directory) / "admission.json").read_text())["reservations"]
+                    self.assertEqual((entry["planned"], entry["sha"]), (width, actual_sha))
+                    if routed:
+                        inputs.update(topic_ref=ref, workflow_sha=main, ref_digest=hashlib.sha256(ref.encode()).hexdigest())
+                        self.assertEqual((entry["topic_ref"], entry["topic_sha"]), (ref, topic))
+                    if not rerun:
+                        self.assertIn(f"repos/{REPO}/actions/workflows/{actual_file}/dispatches", submit.call_args.args)
+                        self.assertEqual(json.loads(submit.call_args.kwargs["payload"]), {"ref": actual_ref, "inputs": inputs})
+
+        for incomplete in (active[:-1], active[1:], active[:3] + active[4:]):
+            api = Mock()
+            api.get.return_value = incomplete
+            self.assertFalse(gate.protected_dispatch_refs(api, REPO, default_ref, default_ref, bounded=True))
+
+    def test_dispatch_protection_checks_exact_refs_and_rejects_bypass_and_exclusions(self):
+        default_ref = "refs/heads/main"
+        release = ruleset("refs/tags/v*", target="tag", id=2)
+        main = ruleset("~DEFAULT_BRANCH")
+
+        def protected(*rules, ref="refs/tags/v1"):
+            return gate.protected_dispatch_refs(rules_api(*rules), REPO, ref, default_ref)
+
+        self.assertTrue(protected(main, release))
+        self.assertTrue(protected(main, ref=default_ref))
+        self.assertFalse(protected(main, release, ref="refs/tags/v1/other"))
+        self.assertFalse(protected(main, release, ref="refs/heads/v1"))
+        self.assertFalse(protected(main, release, ref="refs/tags/other"))
+        for suspect in (
+            {key: value for key, value in main.items() if key != "bypass_actors"},
+            dict(main, bypass_actors=[{"actor_type": "Team"}]),
+            dict(main, source="example/other"),
+            dict(main, conditions={"ref_name": {"include": ["~ALL"], "exclude": [default_ref]}}),
+            dict(main, rules=[{"type": "update"}]),
+            dict(main, rules=[{"type": "deletion"}]),
+            dict(main, rules=[{"type": "deletion"},
+                              {"type": "update", "parameters": {"update_allows_fetch_and_merge": True}}]),
+        ):
+            with self.subTest(rule=suspect):
+                self.assertFalse(protected(suspect, release))
+
+    def test_dispatch_window_uses_the_service_clock(self):
+        api = gate.ActionsAPI.__new__(gate.ActionsAPI)
+        api.response_date = "Thu, 01 Jan 1970 00:01:40 GMT"
+        self.assertEqual(api.response_time(), 100)
+        for bad in (None, "", "invalid", "Thu, 01 Jan 1970 00:01:40"):
+            with self.subTest(date=bad), self.assertRaises(gate.ReadUnavailable):
+                api.response_date = bad
+                api.response_time()
+
+    def test_dispatch_run_reader_returns_the_actual_response_identity(self):
+        api = Mock()
+        api.get.return_value = {"id": 28, "repository": {"full_name": REPO}, "head_sha": PR["sha"],
+                                "head_branch": "topic", "event": "workflow_dispatch",
+                                "path": CI, "run_attempt": 1, "created_at": "1970-01-01T00:00:10Z"}
+        with patch.object(gate, "ActionsAPI", return_value=api), patch("builtins.print") as output:
+            self.assertEqual(gate.app_read(["read-dispatch-run", REPO, "27"]), 0)
+        api.get.assert_called_once_with(f"/repos/{REPO}/actions/runs/27")
+        self.assertEqual(json.loads(output.call_args.args[0]), {
+            "id": 28, "repository": REPO, "source": PR["sha"], "branch": "topic", "event": "workflow_dispatch",
+            "workflow": CI, "attempt": 1, "created": 10,
+        })
+
+    def test_unverified_receipt_never_excludes_other_possible_launches(self):
+        entry = {**PR, "id": 27, "event": "workflow_dispatch", "workflow": CI, "unverified": True,
+                 "admitted": 100, "ignored": [], "planned": 55}
+        run = {**PR, "event": entry["event"], "workflow": CI, "created": 103, "id": 28, "attempt": 1, "running": 1}
+        for now in range(105, 306, 25):
+            self.assertEqual(gate.reservation_load([entry], [run], now), (55, [entry]))
+        self.assertEqual(gate.reservation_load([entry], [], 340), (0, []))
+
+    def test_dispatch_write_uses_scoped_app_and_fixed_target(self):
+        sha = PR["sha"]
+        args = SimpleNamespace(repository=REPO, reserve_sha=sha, default_branch="main",
+                               target_default_sha=None, target_default_branch=None, hook=False,
+                               source_sha=sha, event="workflow_dispatch", branch="topic", ref=None,
+                               head_sha=sha, run_id=None, after_attempt=None, workflow="public-ci.yml",
+                               dispatch=True, input=[])
+        plan = {"planned": 1, "reserve": {}, "mergeGroup": MERGE_GROUP, "downstream": []}
+        with tempfile.TemporaryDirectory() as directory:
+            settings = app_settings(directory)
+            prefix = json.loads(settings[gate.DISPATCH_COMMAND])
+            ambient = {name: "synthetic" for name in ("GH_HOST", "GH_CONFIG_DIR", "GITHUB_ENTERPRISE_TOKEN",
+                                                       "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GH_DEBUG")}
+            with patch.dict(gate.os.environ, {
+                **settings, **ambient, "HOSTED_RUNNER_CAP_REPOSITORY": REPO,
+                "HOSTED_RUNNER_REPOSITORIES": json.dumps([REPO]), "HOSTED_RUNNER_CACHE_DIR": directory,
+            }), patch.object(gate, "read_plan", return_value=plan), \
+                    patch.object(gate, "wait_for_capacity") as wait, \
+                    patch.object(gate.subprocess, "run", return_value=SimpleNamespace(stdout=b"{}")) as run:
+                for invalid in ([], prefix[:-2], [*prefix[:-1], "actions=read"],
+                                [*prefix[:-1], "actions=write,contents=write"], [*prefix, "other"],
+                                [*prefix[:4], "elsewhere", *prefix[5:]], [*prefix[:6], "other", *prefix[7:]],
+                                [*prefix[:2], "relative.py", *prefix[3:]]):
+                    with self.subTest(invalid=invalid), patch.dict(gate.os.environ, {
+                        gate.DISPATCH_COMMAND: json.dumps(invalid),
+                    }), self.assertRaises(gate.ReadUnavailable):
+                        gate.admit(args)
+                with self.subTest(stage="invalid configuration"):
+                    wait.assert_not_called()
+                    run.assert_not_called()
+                gate.admit(args)
+                launch = wait.call_args.args[-1]
+                with self.assertRaises(gate.ReadUnavailable):
+                    launch({**PR, "workflow": CI})
+                command = run.call_args.args[0]
+                self.assertEqual(command[3:9], ["--org", "example", "--repo", "project", "--permissions", "actions=write"])
+                with self.subTest(stage="host"):
+                    self.assertIn("--hostname", command)
+                    self.assertEqual(command[command.index("--hostname") + 1], "github.com")
+                with self.subTest(stage="environment"):
+                    self.assertTrue(ambient.keys().isdisjoint(run.call_args.kwargs["env"]))
+
+    def test_documented_launch_commands_submit_once_through_admission(self):
+        root = Path(gate.__file__).resolve().parents[3]
+        for doc, workflow, ref, sha, value in (
+            ("DELIVERY.md", "console-v2-auth-qualification.yml", "refs/heads/main",
+             "$WORKFLOW_COMMIT", "workflow_commit=$WORKFLOW_COMMIT"),
+            ("docs/ops/production-release.md", "production-preflight.yml", "refs/tags/$tag",
+             "$RELEASE_SHA", "expected_sha=$RELEASE_SHA"),
+        ):
+            with self.subTest(document=doc):
+                text = (root / doc).read_text(encoding="utf-8")
+                self.assertNotRegex(text, r"workflow\s+run\s+[\w.-]+\.ya?ml|/dispatches\b")
+                blocks = [block for block in text.split("```")[1::2] if workflow in block]
+                self.assertEqual(len(blocks), 1)
+                block, = blocks
+                self.assertEqual(block.count("hosted_runner_admission.py"), 1)
+                self.assertEqual(block.count("--dispatch"), 1)
+                for expected in ("--event workflow_dispatch", "--workflow " + workflow, f'--ref "{ref}"',
+                                 f'--source-sha "{sha}"', f'--input "{value}"', "--reserve-sha", "--repository"):
+                    self.assertIn(expected, block)
+
+    def test_overlapping_dispatch_reservations_survive_the_launch_window(self):
+        target = {**PR, "event": "workflow_dispatch", "workflow": CI}
+        runs = [{**target, "id": i, "attempt": 1, "created": 102 + i, "running": 1} for i in (1, 2)]
+        for bound in (False, True):
+            with self.subTest(bound=bound):
+                entries = [{**target, "planned": width, "admitted": 99 + i, "ignored": [],
+                            **({"id": i, "after_attempt": 0} if bound else {})}
+                           for i, width in enumerate((1, 4), start=1)]
+                for now in range(105, 306, 25):
+                    outstanding, entries = gate.reservation_load(entries, runs, now)
+                    self.assertEqual(len(entries), 2)
+                    self.assertGreaterEqual(outstanding + sum(run["running"] for run in runs), 5)
+                if bound:
+                    self.assertEqual(outstanding, 3)
+                    self.assertEqual(gate.reservation_load(entries, runs[1:], 340), (3, entries[1:]))
+                else:
+                    self.assertEqual(len(gate.reservation_load(entries, runs[:1], 340)[1]), 2)
+                self.assertEqual(gate.reservation_load(entries, [], 400), (0, []))
+
+    def test_listener_on_default_branch_keeps_the_reservation_without_using_its_width(self):
+        request = {**PR, "event": "workflow_dispatch", "planned": 7, "admitted": 10, "ignored": [],
+                   "downstream": [DEPLOY_FAILURE]}
+        listener = {**PR, "event": "workflow_run", "workflow": DEPLOY_FAILURE,
+                    "branch": "main", "sha": "b" * 40, "id": 7, "attempt": 1, "created": 195, "running": 6}
+        outstanding, retained = gate.reservation_load([request], [listener], now=200, snapshot_at=199)
+        self.assertEqual(outstanding, 7)
+        self.assertEqual(retained, [{**request, "last_visible": 199}])
 
     def test_light_pull_request_fits_idle_pool(self):
         for builds in (1, 2):

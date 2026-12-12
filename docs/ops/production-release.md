@@ -40,11 +40,14 @@ tag_object=$("${app_gh[@]}" api "repos/$repo/git/ref/tags/$tag" |
   jq -e --arg sha "$RELEASE_SHA" '.object.type == "commit" and .object.sha == $sha' > /dev/null
 ```
 
-Run [Production preflight](../../.github/workflows/production-preflight.yml) at the annotated tag with that SHA. Record the run after the configured `prod` reviewer admits the preflight. The preflight records approval and source identity without creating a GitHub deployment or connecting to the database. Confirm the owner's explicit apply authorization separately.
+After the pause is lifted, use [hosted runner admission](../../DELIVERY.md#hosted-runner-admission) once to submit [Production preflight](../../.github/workflows/production-preflight.yml) at the annotated tag with that SHA. Record the run after the configured `prod` reviewer admits the preflight. The preflight records approval and source identity without creating a GitHub deployment or connecting to the database. Confirm the owner's explicit apply authorization separately.
 
 ```bash
-"${app_gh[@]}" workflow run production-preflight.yml --repo "$repo" \
-  --ref "$tag" -f "expected_sha=$RELEASE_SHA"
+python3 -B -E -s scripts/ops/ci/hosted_runner_admission.py \
+  --repository "$repo" --reserve-sha "$(git rev-parse --verify origin/main)" \
+  --source-sha "$RELEASE_SHA" --ref "refs/tags/$tag" \
+  --event workflow_dispatch --dispatch --workflow production-preflight.yml \
+  --input "expected_sha=$RELEASE_SHA"
 ```
 
 ## Verify and promote the published artifacts

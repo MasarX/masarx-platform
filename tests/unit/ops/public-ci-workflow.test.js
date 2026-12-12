@@ -1032,6 +1032,9 @@ unzip() { printf 'unpacked\n'; }
       'public-ci.yml/append-only/Check candidate install policy with base code': [
         'node scripts/ci-hosted/base-guard.cjs install-policy.cjs',
       ],
+      'public-ci.yml/append-only/Check dispatch ceilings with base code': [
+        'node scripts/ci-hosted/base-guard.cjs hosted-workflow-budget.cjs',
+      ],
       // The tests use the trusted harness to prevent the candidate from changing how its checks run.
       'public-ci.yml/unit/jest_gate': ['node scripts/ci-hosted/base-guard.cjs jest.cjs unit'],
       'public-ci.yml/ui/jest_gate': ['node scripts/ci-hosted/base-guard.cjs jest.cjs ui'],

@@ -6,7 +6,7 @@ const { spawnSync } = require('node:child_process');
 const { git, targetBase } = require('./target-policy.cjs');
 
 function guardPlan(entry, base, read = git) {
-  if (!['migrations.cjs', 'jest.cjs', 'install-policy.cjs'].includes(entry) || !/^[a-f0-9]{40}$/.test(base)) throw new Error('Invalid base guard identity');
+  if (!['migrations.cjs', 'jest.cjs', 'install-policy.cjs', 'hosted-workflow-budget.cjs'].includes(entry) || !/^[a-f0-9]{40}$/.test(base)) throw new Error('Invalid base guard identity');
   const names = [entry, 'target-policy.cjs'];
   if (entry === 'jest.cjs') names.push('diagnostics.cjs');
   // Old targets still run their original, self-contained migration guard.
@@ -23,11 +23,18 @@ function guardPlan(entry, base, read = git) {
 function main() {
   const [entry, ...args] = process.argv.slice(2);
   const base = targetBase();
+  const budget = entry === 'hosted-workflow-budget.cjs';
   const badArgs = entry === 'migrations.cjs' ? args.length !== 1 || args[0] !== base
-    : entry === 'install-policy.cjs' ? args.length !== 0
+    : entry === 'install-policy.cjs' || budget ? args.length !== 0
       : args.length !== 1 || !['unit', 'ui'].includes(args[0]);
   if (badArgs) {
     throw new Error('Invalid base guard arguments');
+  }
+  if (budget) {
+    // The first contract runs in the candidate self-check. Once installed the base
+    // validates the candidate against the same ceilings as outstanding launches.
+    if (!git(['ls-tree', base, '--', 'config/ci/hosted-dispatch.json'])) return;
+    args.push('--check-dispatch', base);
   }
   const files = guardPlan(entry, base);
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-base-guard-'));
