@@ -843,6 +843,10 @@ jobs:
           UI_JEST_PROGRESS: '1'
           JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-ui
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs ui
+      - name: Record Ui Jest shard coverage
+        id: ui_coverage
+        if: ${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.jest_gate.outcome == 'success' }}
+        run: node scripts/ci-hosted/ui-jest-coverage.cjs
       - name: Verify Jest transform cache metrics
         if: ${{ !cancelled() && steps.jest_gate.outcome == 'success' }}
         env:
@@ -864,10 +868,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/jest-cache-ui
           key: ${{ steps.jest_cache.outputs.cache-primary-key }}
-      - name: Record Ui Jest shard coverage
-        id: ui_coverage
-        if: ${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.jest_gate.outcome == 'success' }}
-        run: node scripts/ci-hosted/ui-jest-coverage.cjs
       - name: Check proposed test-result capture
         timeout-minutes: 5
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.jest.outputs.present == 'true' }}

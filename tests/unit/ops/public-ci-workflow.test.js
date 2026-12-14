@@ -1999,13 +1999,16 @@ unzip() { printf 'unpacked\n'; }
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-selector-'));
     const changed = 'tests/unit/affected.test.js';
     const selector = 'scripts/ci-hosted/changes.cjs';
+    const selectorFiles = [selector, 'scripts/ci-hosted/workspace-tia.cjs'];
     const git = args => execFileSync('git', args, { cwd: fixture });
     try {
       git(['init', '--quiet']);
       const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet'];
-      fs.mkdirSync(path.join(fixture, path.dirname(selector)), { recursive: true });
-      fs.copyFileSync(path.resolve(__dirname, '../../..', selector), path.join(fixture, selector));
-      git(['add', '--', selector]);
+      for (const file of selectorFiles) {
+        fs.mkdirSync(path.join(fixture, path.dirname(file)), { recursive: true });
+        fs.copyFileSync(path.resolve(__dirname, '../../..', file), path.join(fixture, file));
+      }
+      git(['add', '--', ...selectorFiles]);
       git([...commit, '-m', 'trusted selector base']);
       fs.mkdirSync(path.join(fixture, path.dirname(changed)), { recursive: true });
       fs.writeFileSync(path.join(fixture, changed),
