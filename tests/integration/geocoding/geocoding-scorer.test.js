@@ -1,24 +1,17 @@
 const { Pool } = require('pg');
 const { randomUUID } = require('crypto');
-const { loadEnv } = require('../../scripts/utils/load-env');
+const { loadEnv } = require('../../../scripts/utils/load-env');
 
 loadEnv();
 
-const runLiveGeocodingTests = /^(1|true|yes)$/i.test(
-  String(process.env.RUN_LIVE_GEOCODING_TESTS || '').trim(),
-);
 const databaseUrl = String(process.env.DATABASE_URL || '').trim();
 
-if (!runLiveGeocodingTests) {
-  describe('Geocoding scorer (trgm-based) unit coverage', () => {
-    test.skip('requires RUN_LIVE_GEOCODING_TESTS=true', () => {});
-  });
-} else if (!databaseUrl) {
-  describe('Geocoding scorer (trgm-based) unit coverage', () => {
-    test.skip('requires DATABASE_URL (cloud db)', () => {});
+if (!databaseUrl) {
+  describe('Geocoding scorer (trgm-based) integration coverage', () => {
+    test.skip('requires DATABASE_URL', () => {});
   });
 } else {
-  describe('Geocoding scorer (trgm-based) unit coverage', () => {
+  describe('Geocoding scorer (trgm-based) integration coverage', () => {
     const pool = new Pool({ connectionString: databaseUrl });
   let sampleCity = null;
   let sampleDistrict = null;
@@ -120,7 +113,7 @@ if (!runLiveGeocodingTests) {
 
       const organizationId = orgRows[0].id;
       const suffix = randomUUID().slice(0, 8);
-      const cityCanonical = `Unit Test City ${suffix}`;
+      const cityCanonical = `Integration Test City ${suffix}`;
       const cityArabic = `مدينة اختبار ${suffix}`;
 
       const { rows: insertedCities } = await pool.query(
@@ -133,7 +126,7 @@ if (!runLiveGeocodingTests) {
             source,
             metadata
           )
-          VALUES ($1, $2, $3, ARRAY_REMOVE(ARRAY[$2, $3], NULL), 'unit_test', jsonb_build_object('seed', 'unit_test'))
+          VALUES ($1, $2, $3, ARRAY_REMOVE(ARRAY[$2, $3], NULL), 'integration_test', jsonb_build_object('seed', 'integration_test'))
           RETURNING id, name_canonical, name_arabic
         `,
         [organizationId, cityCanonical, cityArabic],
@@ -142,7 +135,7 @@ if (!runLiveGeocodingTests) {
       sampleCity = insertedCities[0];
       seededCityId = sampleCity.id;
 
-      const districtCanonical = `Unit Test District ${suffix}`;
+      const districtCanonical = `Integration Test District ${suffix}`;
       const districtArabic = `حي اختبار ${suffix}`;
 
       const { rows: insertedDistricts } = await pool.query(
@@ -156,7 +149,7 @@ if (!runLiveGeocodingTests) {
             source,
             metadata
           )
-          VALUES ($1, $2, $3, $4, ARRAY_REMOVE(ARRAY[$3, $4], NULL), 'unit_test', jsonb_build_object('seed', 'unit_test'))
+          VALUES ($1, $2, $3, $4, ARRAY_REMOVE(ARRAY[$3, $4], NULL), 'integration_test', jsonb_build_object('seed', 'integration_test'))
           RETURNING id, name_canonical, name_arabic
         `,
         [organizationId, seededCityId, districtCanonical, districtArabic],
