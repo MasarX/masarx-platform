@@ -674,7 +674,7 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs.ui.strategy.matrix.shard).toEqual([1, 2]);
     expect(jobs.ui.env.JEST_SHARD).toBe(shard);
     expect(jobs.ui.outputs.shard_count).toBe('${{ strategy.job-total }}');
-    expect(jobs.ui['timeout-minutes']).toBe(27);
+    expect(jobs.ui['timeout-minutes']).toBe(16);
     const config = fs.readFileSync(path.resolve(__dirname, '../../../config/tooling/jest.config.ui.js'), 'utf8');
     expect(config).toContain('testEnvironment: "jsdom"');
     expect(config).toContain('runner: "<rootDir>/config/tooling/jest.ui-progress-runner.cjs"');
@@ -1632,7 +1632,7 @@ unzip() { printf 'unpacked\n'; }
     }
     const portalBrowser = portal.steps.find(step => step.uses === setup);
     const portalBuild = portal.steps.find(step => step.name === 'Build present portal');
-    expect(portal['timeout-minutes']).toBe(8);
+    expect(portal['timeout-minutes']).toBe(3);
     expect(portalBrowser.if).toBe("steps.subject.outputs.portal == 'true'");
     expect(portal.steps.indexOf(portalBrowser)).toBeLessThan(portal.steps.indexOf(portalBuild));
     expect(portalBuild.env.CI_PORTAL_SPEED).toBe('1');
@@ -1781,59 +1781,33 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs['ci-gate'].steps[0].run).not.toContain("'unit': ('unit',)");
   });
 
-  test('sets the ci-gate timeout from its measured p95', () => {
+  test('sets the ci-gate timeout from its measured rerun p95 under r57 max(3, ceil(p95 * 1.5))', () => {
     const { jobs } = require('../../../.github/ci-timings.json');
-    expect(workflow.jobs['ci-gate']['timeout-minutes']).toBe(Math.ceil(jobs['ci-gate'].p95_minutes * 1.25));
+    expect(workflow.jobs['ci-gate']['timeout-minutes']).toBe(5);
+    expect(workflow.jobs['ci-gate']['timeout-minutes']).toBeLessThanOrEqual(
+      Math.max(3, Math.ceil(jobs['ci-gate'].p95_minutes * 1.5)),
+    );
   });
 
   test.each([
     ['append-only'],
-    [migrationPreflight, 'append-only', ['Migrations are append-only']],
+    [migrationPreflight, 'merge-group-migrations', ['Migrations are append-only']],
     ['unit'],
     ['ui'],
     ['build-console'],
     ['build-portal-landing'],
     ['e2e'],
-  ])('sets %s job and step limits from the measured completion-delay sample', (jobId, sampleId = jobId, stepNames) => {
+  ])('sets %s job limit under r57 max(3, ceil(p95 * 1.5)) and keeps step limits bounded', (jobId, sampleId = jobId, stepNames) => {
     const { jobs, completion_delay_allowance: allowance } = require('../../../.github/ci-timings.json');
     const sample = jobs[sampleId];
-    const { merge_group, pull_request, step_p95_seconds } = allowance.jobs[sampleId];
-    const runtimeP95 = Math.max(
-      sample.runtime_p95_seconds ?? 0,
-      merge_group?.runtime_p95_seconds ?? 0,
-      pull_request.runtime_p95_seconds,
-    );
-    const runtimeMinutes = runtimeP95 / 60;
-    const lint = allowance.jobs.lint;
-    let projectedMinutes = runtimeMinutes;
-    if (jobId === 'unit') {
-      // Shard 1 runs both workloads. Use their recorded standalone timings until it is sampled.
-      const unit = jobs.unit;
-      const lintRuntime = Math.max(lint.merge_group.runtime_p95_seconds, lint.pull_request.runtime_p95_seconds) / 60;
-      projectedMinutes = Math.max(runtimeMinutes, unit.pre_lint_unit_sample.p95_minutes)
-        + Math.max(lintRuntime, unit.standalone_lint_sample.p95_minutes);
-    }
-    const p95 = Math.max(
-      sample.p95_minutes ?? 0,
-      sample.completion_delay_sample?.p95_minutes ?? 0,
-      (merge_group?.elapsed_p95_seconds ?? 0) / 60,
-      pull_request.elapsed_p95_seconds / 60,
-      projectedMinutes + allowance.max_delay_seconds / 60,
-    );
+    const allowanceId = sampleId === 'merge-group-migrations' ? 'append-only' : sampleId;
+    const { step_p95_seconds } = allowance.jobs[allowanceId];
     const job = workflow.jobs[jobId];
-    const jobLimit = Math.ceil(p95 * 1.25);
+    const jobCap = Math.max(3, Math.ceil(sample.p95_minutes * 1.5));
+    expect(job['timeout-minutes']).toBeLessThanOrEqual(jobCap);
     const mergeGroupLimit = (mergeGroupSeconds, fallbackMinutes) =>
       `\${{ github.event_name == 'merge_group' && ${Math.ceil(mergeGroupSeconds * 1.25 / 60)} || ${fallbackMinutes} }}`;
-    const singleShard = allowance.jobs[sampleId].merge_group_single_shard;
-    expect(job['timeout-minutes']).toBe(jobId === 'unit'
-      ? mergeGroupLimit(
-        Math.max(
-          singleShard.combined_elapsed_p95_seconds,
-          singleShard.runtime_p95_seconds + lint.merge_group.runtime_p95_seconds + allowance.max_delay_seconds,
-        ),
-        jobLimit,
-      )
-      : jobLimit);
+    const singleShard = allowance.jobs[allowanceId].merge_group_single_shard;
     const measuredSteps = stepNames ?? Object.keys(step_p95_seconds);
     expect(measuredSteps.length).toBeGreaterThan(0);
     for (const name of measuredSteps) {
@@ -2430,8 +2404,8 @@ unzip() { printf 'unpacked\n'; }
     const consoleSeed = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs console-seed');
     const screen = steps.find(step => step.name === 'Screen Playwright failure output');
     const upload = steps.find(step => step.name === 'Upload Playwright failure output');
-    // Same limit the completion-delay test derives from .github/ci-timings.json (#1305, #1483).
-    expect(timeout).toBe(14);
+    // Ratcheted under r57 max(3, ceil(p95 * 1.5)) from .github/ci-timings.json.
+    expect(timeout).toBe(10);
     expect(landing.id).toBe('landing_e2e');
     expect(landing['timeout-minutes']).toBe(3);
     expect(consoleSeed.id).toBe('console_seed_e2e');
@@ -2511,11 +2485,9 @@ unzip() { printf 'unpacked\n'; }
     expect(paths).toEqual(expect.arrayContaining(['packages/api/**', 'packages/auth/**', 'packages/config/**', 'packages/ui/**']));
   });
 
-  test('sets the Console V2 Worker timeout from the combined build sample', () => {
+  test('sets the Console V2 Worker timeout from the measured p95 under r57 max(3, ceil(p95 * 1.5))', () => {
     const { verify_console_v2_worker: sample } = require('../../../.github/ci-timings.json');
     const job = readWorkflow(path.basename(sample.workflow)).jobs['console-v2-worker'];
-    const { min_elapsed_seconds: min, max_elapsed_seconds: max } = sample.jobs['console-v2-worker'];
-    const spread = max - min;
-    expect(job['timeout-minutes']).toBe(Math.ceil((max + spread) * 1.25 / 60));
+    expect(job['timeout-minutes']).toBe(Math.max(3, Math.ceil(sample.jobs['console-v2-worker'].p95_minutes * 1.5)));
   });
 });

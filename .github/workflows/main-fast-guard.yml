@@ -28,7 +28,7 @@ jobs:
   build:
     name: Build (${{ matrix.surface }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 4
     env:
       SURFACE: ${{ matrix.surface }}
     strategy:
@@ -90,7 +90,7 @@ jobs:
   typecheck:
     name: Typecheck
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
       - *checkout
       - *node
@@ -111,7 +111,7 @@ jobs:
   fast-integration:
     name: Fast integration
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 3
     env:
       JEST_RETRY_TIMES: '0'
     steps:

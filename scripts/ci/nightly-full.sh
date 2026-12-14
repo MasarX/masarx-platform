@@ -25,9 +25,15 @@ if [[ $# -ne 0 ]]; then
 fi
 job=$(mktemp -d "$PWD/.nightly-XXXXXXXX")
 mkdir -p "$job/home" "$job/tmp" "$job/cache" "$job/config" "$job/data" "$job/npm/bin"
+workspace_cached=${NIGHTLY_WORKSPACE_CACHED:-0}
+browsers_path="$job/cache/playwright"
+if [[ $hosted == 1 && $workspace_cached == 1 && -n ${PLAYWRIGHT_BROWSERS_PATH:-} && -d ${PLAYWRIGHT_BROWSERS_PATH:-} ]]; then
+  browsers_path=$PLAYWRIGHT_BROWSERS_PATH
+fi
 exec env -i PATH="$job/npm/bin:$PATH" LANG="${LANG:-C.UTF-8}" TZ=UTC HOME="$job/home" \
   TMPDIR="$job/tmp" XDG_CACHE_HOME="$job/cache" XDG_CONFIG_HOME="$job/config" XDG_DATA_HOME="$job/data" \
-  NPM_CONFIG_CACHE="$job/cache/npm" NPM_CONFIG_PREFIX="$job/npm" PLAYWRIGHT_BROWSERS_PATH="$job/cache/playwright" \
+  NPM_CONFIG_CACHE="$job/cache/npm" NPM_CONFIG_PREFIX="$job/npm" PLAYWRIGHT_BROWSERS_PATH="$browsers_path" \
   GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-  DOCKER_HOST="$docker_host" NIGHTLY_JOB="$job" NIGHTLY_HOSTED_EXTENDED="$hosted" NIGHTLY_EXPECTED_SHA="$expected_sha" \
+  DOCKER_HOST="$docker_host" NIGHTLY_JOB="$job" NIGHTLY_HOSTED_EXTENDED="$hosted" \
+  NIGHTLY_EXPECTED_SHA="$expected_sha" NIGHTLY_WORKSPACE_CACHED="$workspace_cached" \
   bash --noprofile --norc scripts/ci/nightly-suites.sh

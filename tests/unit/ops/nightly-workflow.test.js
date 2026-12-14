@@ -164,8 +164,12 @@ test('runs the complete hosted suite only on main and allows disposable branch d
   );
   expect(reporter.on.workflow_run.workflows).toEqual([nightly.name, rehearsal.name, performance.name]);
   expect(workflow('renderer-upgrade-rehearsal.yml').on.workflow_call).toBeNull();
+  expect(suite.jobs['extended-tests']['timeout-minutes']).toBe(46);
   expect(suite.jobs['extended-tests'].steps.at(-2)).toMatchObject({
-    env: { NIGHTLY_DISPATCH_SHA: '${{ inputs.expected_sha }}' },
+    env: {
+      NIGHTLY_DISPATCH_SHA: '${{ inputs.expected_sha }}',
+      NIGHTLY_WORKSPACE_CACHED: '1',
+    },
     run: 'bash scripts/ci/nightly-full.sh --hosted-extended',
   });
   const mergeGate = publicCi.jobs['ci-gate'];
