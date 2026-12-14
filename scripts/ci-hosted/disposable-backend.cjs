@@ -6,8 +6,9 @@ const { randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
-  completePins, configureHostedDatabase, disableHostedAutovacuum, hostedStackPorts, imageGuard,
-  installHostedCli, migrationInventory, verifyHostedDatabaseInit, writeHostedStackConfig,
+  cleanupHostedTmpfsDir, completePins, configureHostedDatabase, configureHostedEphemeralTuning,
+  disableHostedAutovacuum, hostedStackPorts, imageGuard, installHostedCli, isDisposableHostedCi,
+  migrationInventory, prepareHostedTmpfsVolume, verifyHostedDatabaseInit, writeHostedStackConfig,
 } = require('./backend.cjs');
 const { isReplayRequested, buildReplayBinding, restoreReplayVolume, verifyReplayArtifact } = require('./database-replay.cjs');
 const { git } = require('./target-policy.cjs');
@@ -61,6 +62,16 @@ async function stop(workdir) {
   if (fs.existsSync(path.join(workdir, 'network'))) {
     const networks = await quiet('docker', ['network', 'ls', '--format', '{{.Name}}']);
     if (networks.trim().split('\n').includes(project)) await quiet('docker', ['network', 'rm', project]);
+  }
+  if (fs.existsSync(path.join(workdir, 'shm-volume.json'))) {
+    const { shmDir, image } = JSON.parse(fs.readFileSync(path.join(workdir, 'shm-volume.json'), 'utf8'));
+    if (shmDir) {
+      await cleanupHostedTmpfsDir({
+        shmDir, image,
+        checked: (command, args, _cmdEnv, timeout, options) => quiet(command, args, env, timeout, options),
+        env, fsImpl: fs,
+      });
+    }
   }
   fs.rmSync(workdir, { recursive: true });
   console.log('Disposable backend teardown: PASS');
@@ -229,6 +240,15 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
     if (restoreReplay) {
       step = 'start: database replay verify';
       await verifyReplayArtifact(replay.directory, replay.binding, replay.expectedSha256);
+      step = 'start: database tmpfs volume';
+      const tmpfsVolume = await prepareHostedTmpfsVolume({
+        checked: (command, args, _cmdEnv, timeout, options) => quiet(command, args, env, timeout, options),
+        env: process.env, volume: databaseContainer, project, image: databasePin.runtimeId, fsImpl: fs,
+      });
+      if (tmpfsVolume.enabled) {
+        fs.writeFileSync(path.join(workdir, 'shm-volume.json'),
+          JSON.stringify({ shmDir: tmpfsVolume.shmDir, image: databasePin.runtimeId }), { mode: 0o600 });
+      }
       step = 'start: database replay restore';
       await restoreReplayVolume({
         checked: quiet, env, volume: databaseContainer, image: databasePin.runtimeId, directory: replay.directory,
@@ -258,6 +278,9 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
         }
       }
       await disableHostedAutovacuum(initial.DATABASE_URL, ports.dbPort, admin, db);
+      if (isDisposableHostedCi(process.env)) {
+        await configureHostedEphemeralTuning(initial.DATABASE_URL, ports.dbPort, admin, db, { env: process.env });
+      }
       await configureHostedDatabase(admin, db, false);
       if (!restoreReplay) {
         const migrations = path.join(workdir, 'supabase', 'migrations');

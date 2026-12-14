@@ -497,6 +497,9 @@ async function checkDisposableFailures(inChild = false) {
     completePins: () => true, hostedStackPorts: async () => ports, installHostedCli: async () => {},
     writeHostedStackConfig() {}, imageGuard: async () => ({ env: {}, child: { kill() {} }, policyFile: 'fixture' }),
     migrationInventory: () => [], verifyHostedDatabaseInit: async () => {}, disableHostedAutovacuum: async () => {}, configureHostedDatabase: async () => {},
+    prepareHostedTmpfsVolume: async () => ({ enabled: false, reason: 'fixture', cleanup: async () => ({ removed: true, method: 'noop' }) }),
+    cleanupHostedTmpfsDir: async () => ({ removed: true, method: 'noop' }),
+    configureHostedEphemeralTuning: async () => ({}),
   };
   const flags = { status: null, signal: 'SIGTERM' };
   const fetchOk = async () => new Response();
