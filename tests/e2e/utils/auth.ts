@@ -85,36 +85,38 @@ export async function signInWithPassword(
   await expect(emailInput).toBeVisible({ timeout: 20_000 });
 
   const ensurePasswordMethodSelected = async () => {
-    const deadline = Date.now() + 30_000;
-    while (Date.now() < deadline) {
-      if (await passwordInput.isVisible().catch(() => false)) return;
+    await expect
+      .poll(
+        async () => {
+          if (await passwordInput.isVisible().catch(() => false)) return true;
 
-      const passwordMethodRadio = form.getByRole("radio", { name: /password/i }).first();
-      if (await passwordMethodRadio.count()) {
-        await passwordMethodRadio.check();
-        await expect(passwordMethodRadio).toBeChecked({ timeout: 5_000 });
-      } else {
-        const passwordRadio = form.locator('input[type="radio"][value="password"]').first();
-        if (await passwordRadio.count()) {
-          await passwordRadio.check();
-          await expect(passwordRadio).toBeChecked({ timeout: 5_000 });
-        } else {
-          const passwordMethodLabel = form.locator("label", { hasText: /password/i });
-          if (await passwordMethodLabel.count()) {
-            await passwordMethodLabel.first().click({ force: true });
+          const passwordMethodRadio = form.getByRole("radio", { name: /password/i }).first();
+          if (await passwordMethodRadio.count()) {
+            await passwordMethodRadio.check();
+            await expect(passwordMethodRadio).toBeChecked({ timeout: 5_000 });
           } else {
-            const passwordText = form.getByText(/password/i).first();
-            if (await passwordText.count()) {
-              await passwordText.click({ force: true });
+            const passwordRadio = form.locator('input[type="radio"][value="password"]').first();
+            if (await passwordRadio.count()) {
+              await passwordRadio.check();
+              await expect(passwordRadio).toBeChecked({ timeout: 5_000 });
+            } else {
+              const passwordMethodLabel = form.locator("label", { hasText: /password/i });
+              if (await passwordMethodLabel.count()) {
+                await passwordMethodLabel.first().click({ force: true });
+              } else {
+                const passwordText = form.getByText(/password/i).first();
+                if (await passwordText.count()) {
+                  await passwordText.click({ force: true });
+                }
+              }
             }
           }
-        }
-      }
 
-      if (await passwordInput.isVisible().catch(() => false)) return;
-      // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the visible password input.
-      await page.waitForTimeout(250);
-    }
+          return await passwordInput.isVisible().catch(() => false);
+        },
+        { timeout: 30_000, intervals: [100, 250, 500] },
+      )
+      .toBe(true);
   };
 
   await ensurePasswordMethodSelected();
@@ -126,43 +128,47 @@ export async function signInWithPassword(
     ? signInButtonCandidate
     : form.getByRole("button", { name: /sign in/i }).first();
   const ensurePasswordSubmissionReady = async () => {
-    const deadline = Date.now() + 30_000;
-    while (Date.now() < deadline) {
-      await ensurePasswordMethodSelected();
-      await expect(emailInput).toBeVisible({ timeout: 20_000 });
-      await expect(passwordInput).toBeVisible({ timeout: 30_000 });
+    try {
+      await expect
+        .poll(
+          async () => {
+            await ensurePasswordMethodSelected();
+            await expect(emailInput).toBeVisible({ timeout: 20_000 });
+            await expect(passwordInput).toBeVisible({ timeout: 30_000 });
 
-      const currentEmail = await emailInput.inputValue().catch(() => "");
-      if (currentEmail !== email) {
-        await emailInput.fill(email);
-      }
+            const currentEmail = await emailInput.inputValue().catch(() => "");
+            if (currentEmail !== email) {
+              await emailInput.fill(email);
+            }
 
-      const currentPassword = await passwordInput.inputValue().catch(() => "");
-      if (currentPassword !== effectivePassword) {
-        await passwordInput.fill(effectivePassword);
-      }
+            const currentPassword = await passwordInput.inputValue().catch(() => "");
+            if (currentPassword !== effectivePassword) {
+              await passwordInput.fill(effectivePassword);
+            }
 
-      let enabled = await signInButton.isEnabled().catch(() => false);
-      if (
-        !enabled &&
-        currentEmail === email &&
-        currentPassword === effectivePassword
-      ) {
-        // Some client-side forms show the intended values before the framework
-        // state is hydrated. Re-firing input events keeps fallback sign-in
-        // deterministic for the auth gate flows.
-        await emailInput.fill("");
-        await emailInput.fill(email);
-        await passwordInput.fill("");
-        await passwordInput.fill(effectivePassword);
-        enabled = await signInButton.isEnabled().catch(() => false);
-      }
-      if (enabled) return;
-      // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling until sign-in is submittable.
-      await page.waitForTimeout(250);
+            let enabled = await signInButton.isEnabled().catch(() => false);
+            if (
+              !enabled &&
+              currentEmail === email &&
+              currentPassword === effectivePassword
+            ) {
+              // Some client-side forms show the intended values before the framework
+              // state is hydrated. Re-firing input events keeps fallback sign-in
+              // deterministic for the auth gate flows.
+              await emailInput.fill("");
+              await emailInput.fill(email);
+              await passwordInput.fill("");
+              await passwordInput.fill(effectivePassword);
+              enabled = await signInButton.isEnabled().catch(() => false);
+            }
+            return enabled;
+          },
+          { timeout: 30_000, intervals: [100, 250, 500] },
+        )
+        .toBe(true);
+    } catch {
+      throw new Error(`Sign-in form never became submittable for ${email}.`);
     }
-
-    throw new Error(`Sign-in form never became submittable for ${email}.`);
   };
   await ensurePasswordSubmissionReady();
   const authResponses: Array<{
