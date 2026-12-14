@@ -8,11 +8,19 @@ const http = require('node:http');
 const archiveName = 'postgres.tar.gz';
 const manifestName = 'manifest.json';
 const digestPattern = /^[a-f0-9]{64}$/;
+const commitPattern = /^[a-f0-9]{40}$/;
+const runIdPattern = /^[1-9]\d*$/;
+const imagePattern = /^sha256:[a-f0-9]{64}$/;
 // The Vault migration seals this public placeholder from 202510200025_label_provider_settings_update.sql.
 const rendererPlaceholder = 'EXAMPLE_PASSWORD';
 
+function isReplayRequested(env = process.env) {
+  return env?.GITHUB_EVENT_NAME === 'workflow_dispatch' && env?.DATABASE_REPLAY_REQUESTED === 'true';
+}
+
 // Hash each basename and the digest of its exact bytes in replay order.
 function migrationDigest(source, files) {
+  if (!Array.isArray(files) || !files.length) throw new Error('Database replay requires a nonempty migration list');
   const hash = createHash('sha256');
   for (const name of files) {
     const file = path.join(source, name);
@@ -21,6 +29,50 @@ function migrationDigest(source, files) {
     hash.update(createHash('sha256').update(fs.readFileSync(file)).digest());
   }
   return hash.digest('hex');
+}
+
+// Hash canonical Supabase config and any ordered seed inputs affecting database replay.
+function configDigest(configPath = 'supabase/config.toml', seedFiles = []) {
+  if (!fs.lstatSync(configPath).isFile()) throw new Error('Database replay config must be a regular file');
+  const hash = createHash('sha256');
+  hash.update('config:' + path.basename(configPath) + '\0');
+  hash.update(createHash('sha256').update(fs.readFileSync(configPath)).digest());
+  for (const seed of [...seedFiles].sort()) {
+    if (!fs.lstatSync(seed).isFile()) throw new Error('Database replay seed inputs must be regular files');
+    hash.update('seed:' + path.basename(seed) + '\0');
+    hash.update(createHash('sha256').update(fs.readFileSync(seed)).digest());
+  }
+  return hash.digest('hex');
+}
+
+function validateBinding(binding) {
+  if (!binding || typeof binding !== 'object' || Array.isArray(binding)) {
+    throw new Error('Database replay binding must be an object');
+  }
+  const checks = [
+    ['commit', commitPattern],
+    ['runId', runIdPattern],
+    ['migrations', digestPattern],
+    ['config', digestPattern],
+    ['image', imagePattern],
+  ];
+  for (const [key, pattern] of checks) {
+    if (typeof binding[key] !== 'string' || !pattern.test(binding[key])) {
+      throw new Error(`Invalid database replay binding ${key}`);
+    }
+  }
+  return binding;
+}
+
+function buildReplayBinding({ commit, runId, migrationSource, migrationFiles, image,
+  configPath = 'supabase/config.toml', seedFiles = [] }) {
+  return validateBinding({
+    commit,
+    runId,
+    migrations: migrationDigest(migrationSource, migrationFiles),
+    config: configDigest(configPath, seedFiles),
+    image,
+  });
 }
 
 async function archiveDigest(file) {
@@ -34,6 +86,7 @@ async function archiveDigest(file) {
 }
 
 async function writeManifest(directory, binding) {
+  validateBinding(binding);
   const artifactSha256 = await archiveDigest(path.join(directory, archiveName));
   fs.writeFileSync(path.join(directory, manifestName), JSON.stringify({ ...binding, artifactSha256 }) + '\n',
     { mode: 0o600, flag: 'wx' });
@@ -41,11 +94,19 @@ async function writeManifest(directory, binding) {
 }
 
 async function verifyReplayArtifact(directory, binding, expectedSha256) {
+  validateBinding(binding);
   const file = path.join(directory, manifestName);
   if (!fs.lstatSync(file).isFile()) throw new Error('Database replay manifest must be a regular file');
   const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    throw new Error('Database replay manifest must be a JSON object');
+  }
+  const expectedKeys = new Set([...Object.keys(binding), 'artifactSha256']);
+  for (const key of Object.keys(manifest)) {
+    if (!expectedKeys.has(key)) throw new Error(`Unexpected database replay manifest field: ${key}`);
+  }
   for (const [key, expected] of Object.entries(binding)) {
-    if (manifest?.[key] !== expected) throw new Error(`Database replay artifact ${key} mismatch`);
+    if (manifest[key] !== expected) throw new Error(`Database replay artifact ${key} mismatch`);
   }
   if (!digestPattern.test(expectedSha256 || '') || manifest.artifactSha256 !== expectedSha256
     || await archiveDigest(path.join(directory, archiveName)) !== expectedSha256) {
@@ -56,7 +117,7 @@ async function verifyReplayArtifact(directory, binding, expectedSha256) {
 const dataMount = '/var/lib/postgresql/data';
 
 function replayVolumeCommand({ volume, image, directory }, exportData, script, args = []) {
-  if (!/^supabase_db_hosted-[a-f0-9]{16}$/.test(volume) || !/^sha256:[a-f0-9]{64}$/.test(image)) {
+  if (!/^supabase_db_(?:hosted|journey)-[a-f0-9]{16}$/.test(volume) || !imagePattern.test(image)) {
     throw new Error('Database replay requires a disposable volume and verified image');
   }
   return ['run', '--rm', '--network=none', '--pull=never', '--user=0', '--entrypoint=/bin/sh',
@@ -177,5 +238,5 @@ async function verifyReplayServiceBootstrap(apiUrl, serviceRoleKey) {
   if (!Array.isArray(users) || users.length !== 0) throw new Error('Replay shard Auth inventory is not empty');
 }
 
-module.exports = { migrationDigest, writeManifest, verifyReplayArtifact, exportReplayVolume, restoreReplayVolume,
-  verifyReplayInventoryGuard, verifyReplayServiceBootstrap };
+module.exports = { isReplayRequested, migrationDigest, configDigest, buildReplayBinding, writeManifest, verifyReplayArtifact,
+  replayVolumeCommand, exportReplayVolume, restoreReplayVolume, verifyReplayInventoryGuard, verifyReplayServiceBootstrap };

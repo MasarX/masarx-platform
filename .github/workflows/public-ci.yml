@@ -213,7 +213,7 @@ jobs:
   database-pgtap:
     name: Database pgTAP (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [database-replay-build, merge-group-migrations]
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') }}
+    if: &shard_after_replay ${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -1058,9 +1058,15 @@ jobs:
 
   signed-in-browser:
     name: Signed-in browser journeys
-    needs: merge-group-migrations
-    if: *full_ci_after_migration_preflight
+    needs: [database-replay-build, merge-group-migrations]
+    if: *shard_after_replay
     uses: ./.github/workflows/signed-in-browser.yml
+    with:
+      # Strict boolean comparison so nested workflow_call from nightly.yml workflow_dispatch
+      # (where public-ci.yml declares no workflow_call inputs) passes false, never null.
+      reuse_database_replay: ${{ github.event_name == 'workflow_dispatch' && inputs.reuse_database_replay == true }}
+      replay_artifact_id: ${{ needs.database-replay-build.outputs.replay-artifact-id }}
+      replay_sha256: ${{ needs.database-replay-build.outputs.replay-sha256 }}
 
   fieldops-android-detox:
     name: FieldOps Android Detox
