@@ -28,6 +28,51 @@ const INERT_NON_CODE_PATTERNS = Object.freeze([
   /^tests\/fixtures\/builders\/webhook\.js$/,
 ]);
 
+// Selection Escape hook: narrow static edges from source/asset paths (exact or trailing-'/' prefix)
+// to owner test/module paths when a non-import dependency is discovered.
+const EXTRA_OWNERS = Object.freeze({});
+const EXTRA_OWNERS_CONFIG_REL = 'config/ci/tia-extra-owners.json';
+
+function loadExtraOwners(root = process.cwd()) {
+  const configPath = path.join(root, EXTRA_OWNERS_CONFIG_REL);
+  if (!fs.existsSync(configPath)) return EXTRA_OWNERS;
+  const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`${EXTRA_OWNERS_CONFIG_REL} must be a JSON object`);
+  }
+  const map = {};
+  for (const [rawKey, rawOwners] of Object.entries(parsed)) {
+    const key = toPosix(rawKey);
+    if (!key || !Array.isArray(rawOwners) || rawOwners.length === 0) {
+      throw new Error(`Invalid extra_owners entry for ${rawKey}`);
+    }
+    const owners = rawOwners.map(toPosix).filter(Boolean);
+    if (owners.length !== rawOwners.length) {
+      throw new Error(`Empty owner path in extra_owners entry for ${rawKey}`);
+    }
+    map[key] = owners;
+  }
+  return map;
+}
+
+function resolveExtraOwners(file, extraOwners) {
+  if (!extraOwners || typeof extraOwners !== 'object') return [];
+  const matched = [];
+  for (const [key, owners] of Object.entries(extraOwners)) {
+    const normalizedKey = toPosix(key);
+    if (!normalizedKey || !Array.isArray(owners)) continue;
+    const isMatch = normalizedKey.endsWith('/')
+      ? file.startsWith(normalizedKey)
+      : file === normalizedKey;
+    if (isMatch) {
+      for (const owner of owners) {
+        const normalizedOwner = toPosix(owner);
+        if (normalizedOwner) matched.push(normalizedOwner);
+      }
+    }
+  }
+  return [...new Set(matched)];
+}
 // Non-backtracking specifier matchers (keeps full-repo scan <400ms vs multi-second backtracking).
 const IMPORT_SPECIFIER_RE = /(?:from\s+|^\s*import\s+|require(?:\.resolve)?\s*\(\s*|import\s*\(\s*|jest\.(?:mock|doMock|unmock|requireActual)\s*\(\s*)['"]([^'"\r\n]+)['"]/gm;
 
@@ -277,12 +322,28 @@ function buildImportGraph(root = process.cwd(), trackedFiles = null) {
   return { files, trackedSet, workspaceGraph, reverseImports };
 }
 
-function analyzeImpact(changedFiles, { root = process.cwd(), event = 'pull_request', graph = null } = {}) {
+function analyzeImpact(changedFiles, { root = process.cwd(), event = 'pull_request', graph = null, extra_owners: extraOwnersOpt = null } = {}) {
   if (!Array.isArray(changedFiles) || event !== 'pull_request') {
     return {
       mode: 'full',
       globalTrigger: true,
       reason: !Array.isArray(changedFiles) ? 'changed_files_unavailable' : `non_pr_event:${event}`,
+      affectedWorkspaces: [],
+      affectedUnitTests: [],
+      affectedUiTests: [],
+      affectedConsoleV2Tests: [],
+      unmappedFiles: [],
+    };
+  }
+
+  let extraOwners;
+  try {
+    extraOwners = extraOwnersOpt ?? loadExtraOwners(root);
+  } catch (err) {
+    return {
+      mode: 'full',
+      globalTrigger: true,
+      reason: `invalid_extra_owners:${err.message}`,
       affectedWorkspaces: [],
       affectedUnitTests: [],
       affectedUiTests: [],
@@ -324,9 +385,35 @@ function analyzeImpact(changedFiles, { root = process.cwd(), event = 'pull_reque
   const built = graph || buildImportGraph(root);
   const affectedWorkspaces = findAffectedWorkspaces(normalized, built.workspaceGraph);
 
-  // Transitive BFS over the reverse import graph.
+  // Seed extra_owners Selection Escape edges (fail open if a declared owner is missing).
+  const extraOwnedFiles = new Set();
   const visited = new Set(normalized);
   const queue = [...normalized];
+  for (const file of normalized) {
+    const owners = resolveExtraOwners(file, extraOwners);
+    if (!owners.length) continue;
+    for (const owner of owners) {
+      if (!built.trackedSet.has(owner)) {
+        return {
+          mode: 'full',
+          globalTrigger: false,
+          reason: `missing_extra_owner:${owner}`,
+          affectedWorkspaces,
+          affectedUnitTests: [],
+          affectedUiTests: [],
+          affectedConsoleV2Tests: [],
+          unmappedFiles: [file],
+        };
+      }
+      if (!visited.has(owner)) {
+        visited.add(owner);
+        queue.push(owner);
+      }
+    }
+    extraOwnedFiles.add(file);
+  }
+
+  // Transitive BFS over the reverse import graph.
   while (queue.length) {
     const current = queue.shift();
     for (const importer of built.reverseImports.get(current) || []) {
@@ -345,6 +432,7 @@ function analyzeImpact(changedFiles, { root = process.cwd(), event = 'pull_reque
   const unmappedFiles = normalized.filter(file => {
     if (INERT_NON_CODE_PATTERNS.some(re => re.test(file))) return false;
     if (UNIT_TEST_RE.test(file) || UI_TEST_RE.test(file) || CONSOLE_V2_TEST_RE.test(file)) return false;
+    if (extraOwnedFiles.has(file)) return false;
     const directImporters = built.reverseImports.get(file);
     return !directImporters || directImporters.size === 0;
   });
@@ -419,10 +507,13 @@ if (require.main === module) {
 
 module.exports = {
   GLOBAL_TRIGGER_PATTERNS,
+  EXTRA_OWNERS,
   UNIT_TEST_RE,
   UI_TEST_RE,
   CONSOLE_V2_TEST_RE,
   isGlobalTrigger,
+  loadExtraOwners,
+  resolveExtraOwners,
   gitChangedPaths,
   resolveGitBase,
   buildWorkspaceGraph,

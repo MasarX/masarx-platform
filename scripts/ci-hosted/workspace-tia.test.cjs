@@ -271,3 +271,104 @@ test('global triggers and empty diffs short-circuit in <50ms without walking the
   assert.equal(globalTrig.globalTrigger, true);
   assert.ok(elapsedMs < 500, `expected fast short-circuit, took ${Math.round(elapsedMs)}ms`);
 });
+
+test('extra_owners Selection Escape hook maps non-import edges and fails open on missing owners', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-tia-extra-owners-'));
+  try {
+    writeTree(tmp, {
+      'package.json': JSON.stringify({ name: 'fixture', workspaces: [] }),
+      'templates/waybill.html': '<div>waybill</div>\n',
+      'templates/sub/receipt.html': '<div>receipt</div>\n',
+      'tests/unit/waybill.test.js': 'module.exports = 1;\n',
+      'tests/unit/receipt.test.js': 'module.exports = 2;\n',
+    });
+    const graph = buildImportGraph(tmp);
+
+    // Without extra_owners, non-imported asset fails open to full suite.
+    const unmapped = analyzeImpact(['templates/waybill.html'], { root: tmp, event: 'pull_request', graph });
+    assert.equal(unmapped.mode, 'full');
+    assert.deepEqual(unmapped.unmappedFiles, ['templates/waybill.html']);
+
+    // Exact extra_owners edge narrows selection to the declared owner test.
+    const exact = analyzeImpact(['templates/waybill.html'], {
+      root: tmp,
+      event: 'pull_request',
+      graph,
+      extra_owners: { 'templates/waybill.html': ['tests/unit/waybill.test.js'] },
+    });
+    assert.equal(exact.mode, 'tia');
+    assert.deepEqual(exact.affectedUnitTests, ['tests/unit/waybill.test.js']);
+    assert.deepEqual(exact.unmappedFiles, []);
+
+    // Prefix extra_owners edge matches files under a directory.
+    const prefix = analyzeImpact(['templates/sub/receipt.html'], {
+      root: tmp,
+      event: 'pull_request',
+      graph,
+      extra_owners: { 'templates/sub/': ['tests/unit/receipt.test.js'] },
+    });
+    assert.equal(prefix.mode, 'tia');
+    assert.deepEqual(prefix.affectedUnitTests, ['tests/unit/receipt.test.js']);
+
+    // Missing/stale owner target fails open to full suite.
+    const stale = analyzeImpact(['templates/waybill.html'], {
+      root: tmp,
+      event: 'pull_request',
+      graph,
+      extra_owners: { 'templates/waybill.html': ['tests/unit/deleted.test.js'] },
+    });
+    assert.equal(stale.mode, 'full');
+    assert.match(stale.reason, /^missing_extra_owner:/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('fail-open selector unit test covers unreadable diffs, missing bases, and unknown edges in <1s', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-tia-failopen-'));
+  try {
+    writeTree(tmp, {
+      'package.json': JSON.stringify({ name: 'fixture', workspaces: [] }),
+      'docs/notes.md': '# Notes\n',
+      'scripts/unknown-edge.js': 'module.exports = 42;\n',
+    });
+    initGitRepo(tmp);
+    const graph = buildImportGraph(tmp);
+
+    const t0 = performance.now();
+
+    // 1. Unreadable diff (null changedFiles) -> fail open to full suite.
+    const unreadable = analyzeImpact(null, { root: tmp, event: 'pull_request', graph });
+    assert.equal(unreadable.mode, 'full');
+    assert.equal(unreadable.reason, 'changed_files_unavailable');
+
+    // 2. Invalid base SHA rejected by gitChangedPaths, and CLI with missing base fails open to full.
+    assert.throws(() => gitChangedPaths('not-a-sha', { cwd: tmp }), /Invalid change-selection base SHA/);
+    assert.throws(() => resolveGitBase('refs/heads/does-not-exist', { cwd: tmp }));
+    const cliMissingBase = spawnSync(
+      process.execPath,
+      [path.resolve(__dirname, 'workspace-tia.cjs'), '--base', 'refs/heads/does-not-exist', '--json'],
+      { cwd: tmp, encoding: 'utf8' },
+    );
+    assert.equal(cliMissingBase.status, 0);
+    const cliResult = JSON.parse(cliMissingBase.stdout);
+    assert.equal(cliResult.mode, 'full');
+    assert.equal(cliResult.reason, 'changed_files_unavailable');
+
+    // 3. Unknown edge (unmapped code file) -> fail open to full suite.
+    const unknownEdge = analyzeImpact(['scripts/unknown-edge.js'], { root: tmp, event: 'pull_request', graph });
+    assert.equal(unknownEdge.mode, 'full');
+    assert.equal(unknownEdge.reason, 'unmapped_source:scripts/unknown-edge.js');
+
+    // 4. Inert docs -> skip tests cleanly.
+    const inert = analyzeImpact(['docs/notes.md'], { root: tmp, event: 'pull_request', graph });
+    assert.equal(inert.mode, 'tia');
+    assert.deepEqual(inert.affectedUnitTests, []);
+    assert.deepEqual(inert.affectedUiTests, []);
+
+    const elapsedMs = performance.now() - t0;
+    assert.ok(elapsedMs < 1000, `expected <1s fail-open selector test, took ${Math.round(elapsedMs)}ms`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

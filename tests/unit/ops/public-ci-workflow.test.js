@@ -858,7 +858,7 @@ unzip() { printf 'unpacked\n'; }
     const draftGuards = {
       'codeql.yml': ['analyze'],
       'console-v2-auth-stack.yml': ['stack'],
-      'public-ci.yml': ['append-only', 'unit'],
+      'public-ci.yml': ['append-only', 'unit', 'ui'],
       'renderer-upgrade-rehearsal.yml': ['rehearsal'],
       'verify-console-v2-worker.yml': ['console-v2-worker'],
       'verify-prebuilt.yml': ['prebuilt'],
@@ -872,8 +872,9 @@ unzip() { printf 'unpacked\n'; }
       for (const id of guards) expect(definition.jobs[id].if).toContain('!github.event.pull_request.draft');
     }
     for (const id of ['unit', 'ui']) {
-      expect(workflow.jobs[id].needs).toBe('append-only');
-      expect(workflow.jobs[id].if).toContain("needs.append-only.result != 'skipped'");
+      expect(workflow.jobs[id].needs).toBe('merge-group-migrations');
+      expect(workflow.jobs[id].if).toContain('!github.event.pull_request.draft');
+      expect(workflow.jobs[id].if).toContain("github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success'");
     }
     expect(workflow.jobs['visual-baselines'].if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines");
     expect(workflow.jobs['ci-gate'].steps.find(step => step.id === 'verdict-base').if).toBe(
@@ -1024,7 +1025,12 @@ unzip() { printf 'unpacked\n'; }
     const baseReads = {
       // The PR cannot change which of its own jobs run.
       'public-ci.yml/append-only/changes': [
-        '! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"; then',
+        '! git show "$base:scripts/ci-hosted/changes.cjs" > "$selector_dir/changes.cjs"; then',
+        'git show "$base:scripts/ci-hosted/workspace-tia.cjs" > "$selector_dir/workspace-tia.cjs"',
+      ],
+      // Fast-fail PR metadata check at t=0 runs the base branch's checker when present.
+      'public-ci.yml/append-only/pr-metadata-fast': [
+        'git show "$base:scripts/ci-hosted/pr-metadata-check.cjs" > "$RUNNER_TEMP/pr-metadata-check-fast.cjs"',
       ],
       // The PR cannot change the enforcement of append-only migrations or install policy.
       'public-ci.yml/merge-group-migrations/Migrations are append-only': [
@@ -1365,8 +1371,9 @@ unzip() { printf 'unpacked\n'; }
     const changes = jobs['append-only'].steps.find(step => step.id === 'changes');
     expect(changes.if).toBe("github.event_name == 'pull_request'");
     expect(changes.run).toContain("git rev-parse --verify 'HEAD^1^{commit}'");
-    expect(changes.run).toContain('git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"');
-    expect(changes.run).toContain('node "$RUNNER_TEMP/changes.cjs" "$base"');
+    expect(changes.run).toContain('git show "$base:scripts/ci-hosted/changes.cjs" > "$selector_dir/changes.cjs"');
+    expect(changes.run).toContain('git show "$base:scripts/ci-hosted/workspace-tia.cjs" > "$selector_dir/workspace-tia.cjs"');
+    expect(changes.run).toContain('node "$selector_dir/changes.cjs" "$base"');
     expect(changes.run).toContain('printf \'%s\\n\' "$gates" >> "$GITHUB_OUTPUT"');
     const whitespace = jobs.unit.steps.find(step => step.name === 'Check changed-line whitespace');
     expect(whitespace.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}");
@@ -1379,26 +1386,23 @@ unzip() { printf 'unpacked\n'; }
     expect(format['continue-on-error']).toBeUndefined();
     expect(jobs.unit.steps.indexOf(format)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'install'));
     expect(jobs.unit.steps.indexOf(format)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'lint_base'));
-    const affected = { ui: ['ui', 'typecheck'] };
     expect(jobs['append-only'].outputs).toMatchObject({
       pr_base: '${{ steps.pr-base.outputs.base }}',
       pr_pin_attempt: '${{ steps.pr-base.outputs.attempt }}',
     });
-    expect(jobs['append-only'].steps[2].id).toBe('pr-base');
-    expect(jobs['append-only'].steps[2].if).toBe("github.event_name == 'pull_request'");
-    expect(jobs.unit.env.LOCAL_GATE_BASE_SHA).toBe(
-      '${{ needs.append-only.outputs.pr_base || github.event.merge_group.base_sha }}',
-    );
+    const prBase = jobs['append-only'].steps.find(step => step.id === 'pr-base');
+    expect(prBase).toBeDefined();
+    expect(prBase.if).toBe("github.event_name == 'pull_request'");
+    expect(jobs['append-only'].steps.indexOf(prBase)).toBeLessThan(jobs['append-only'].steps.indexOf(changes));
+    expect(jobs.unit.env.LOCAL_GATE_BASE_SHA).toBe('${{ github.event.merge_group.base_sha }}');
+    expect(jobs.unit.steps.find(step => step.id === 'lint_base').env.SELF_GATE_BASE).toBe('${{ steps.self_gate.outputs.base }}');
     expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_vitest', 'pr_base', 'pr_pin_attempt', 'typecheck', 'ui', 'unit']);
-    expect(jobs['append-only'].outputs.unit).toBe('${{ steps.changes.outputs.unit }}');
-    for (const [name, gates] of Object.entries(affected)) {
-      const outputs = gates.map(gate => `needs.append-only.outputs.${gate} != 'false'`).join(' || ');
-      expect(jobs[name].needs).toBe('append-only');
-      expect(jobs[name].if).toBe(
-        `\${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || needs.append-only.outputs.pr_base != '') && (needs.append-only.result != 'success' || ${outputs}) }}`,
-      );
-      for (const gate of gates) expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
+    for (const gate of ['unit', 'ui', 'typecheck', 'console_v2_vitest']) {
+      expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
     }
+    expect(jobs.ui.needs).toBe('merge-group-migrations');
+    expect(jobs.ui.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs');
+    expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs --with-tia');
   });
 
   test('rejects a stale merge before publishing a PR pin', () => {
@@ -1903,7 +1907,29 @@ unzip() { printf 'unpacked\n'; }
 
   test('enforces the exact producer results required for draft, ready and full runs', () => {
     const gate = workflow.jobs['ci-gate'];
-    const producers = Object.fromEntries(gate.needs.map(name => [name, { result: 'success' }]));
+    const producers = Object.fromEntries(gate.needs.map(name => {
+      if (name === 'unit') {
+        return [name, {
+          result: 'success',
+          outputs: {
+            self_gate_unit_1: 'true',
+            self_gate_unit_2: 'true',
+            self_gate_ui_1: 'true',
+            self_gate_ui_2: 'true',
+          },
+        }];
+      }
+      if (name === 'ui') {
+        return [name, {
+          result: 'success',
+          outputs: {
+            self_gate_ui_1: 'true',
+            self_gate_ui_2: 'true',
+          },
+        }];
+      }
+      return [name, { result: 'success' }];
+    }));
     function check({ draft = false, full = false, replay = false, mergeGroup = false, overrides = {}, missing }, expected) {
       const inactiveBuild = replay ? 'database-build' : 'database-replay-build';
       const needs = { ...producers, 'visual-baselines': { result: 'skipped' }, [inactiveBuild]: { result: 'skipped' } };
@@ -1941,7 +1967,17 @@ unzip() { printf 'unpacked\n'; }
       unit: { result: 'skipped' },
       'append-only': { result: 'success', outputs: { unit: 'false' } },
     } }, 1);
-    check({ overrides: { 'append-only': { result: 'success', outputs: { unit: 'false' } } } }, 0);
+    check({ overrides: { 'append-only': { result: 'success', outputs: { unit: 'false' } } } }, 1);
+    check({ overrides: {
+      'append-only': { result: 'success', outputs: { unit: 'false' } },
+      unit: {
+        result: 'success',
+        outputs: { self_gate_unit_1: 'false', self_gate_unit_2: 'false', self_gate_ui_1: 'true', self_gate_ui_2: 'true' },
+      },
+    } }, 0);
+    check({ overrides: {
+      ui: { result: 'success', outputs: { self_gate_ui_1: 'false', self_gate_ui_2: 'true' } },
+    } }, 1);
     check({ full: true }, 0);
     check({ full: true, overrides: { [migrationPreflight]: { result: 'success' } } }, 1);
     check({ full: true, mergeGroup: true }, 0);
@@ -2100,6 +2136,7 @@ unzip() { printf 'unpacked\n'; }
         GITHUB_ENV: githubEnv,
         RUNNER_TEMP: fixture,
         LOCAL_GATE_BASE_SHA: base,
+        SELF_GATE_BASE: base,
       },
     });
     try {
@@ -2355,7 +2392,7 @@ unzip() { printf 'unpacked\n'; }
     expect(producer).toEqual({
       name: 'Record Ui Jest shard coverage',
       id: 'ui_coverage',
-      if: "${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.jest_gate.outcome == 'success' }}",
+      if: "${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.jest_gate.outcome == 'success' }}",
       run: 'node scripts/ci-hosted/ui-jest-coverage.cjs',
     });
     expect(ui.steps.indexOf(producer)).toBe(ui.steps.findIndex(step => step.id === 'jest_gate') + 1);
@@ -2363,6 +2400,9 @@ unzip() { printf 'unpacked\n'; }
       shard_count: '${{ strategy.job-total }}',
       ...Object.fromEntries(ui.strategy.matrix.shard.map(index => [
         `ui_shard_${index}`, `\${{ matrix.shard == ${index} && steps.ui_coverage.outputs.report || '' }}`,
+      ])),
+      ...Object.fromEntries(ui.strategy.matrix.shard.map(index => [
+        `self_gate_ui_${index}`, `\${{ matrix.shard == ${index} && steps.self_gate.outputs.ui || '' }}`,
       ])),
     });
     expect(unit.outputs.ui_inventory).toBe("${{ matrix.shard == 1 && steps.suite_coverage.outputs.ui_inventory || '' }}");
