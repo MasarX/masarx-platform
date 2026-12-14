@@ -38,6 +38,12 @@ function maxDispatchCases(jobs, event, callInputs, measure) {
   return Math.max(...cases.map(measure));
 }
 
+const SHARED_REUSABLE_WORKFLOW = /^OpsTechs3-Platform\/ci-workflows\/\.github\/workflows\/([\w.-]+\.ya?ml)@[0-9a-f]{40}$/;
+const SHARED_REUSABLE_WEIGHTS = {
+  'label-sync.yml': { schedule: 1, workflow_dispatch: 1 },
+  'pr-hygiene.yml': { pull_request_target: 1, push: 1, schedule: 1 },
+};
+
 function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs) {
   const weights = {};
   for (const [id, job] of Object.entries(jobs)) {
@@ -63,8 +69,21 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs
     }
     const legs = matrix === undefined ? 1 : matrixAxisWidth(matrix, id, event);
 
-    if (job.uses && !/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/.test(job.uses)) {
-      throw new Error(`Cannot count hosted CI jobs for ${id}: expected a local reusable workflow`);
+    if (job.uses) {
+      const sharedMatch = SHARED_REUSABLE_WORKFLOW.exec(job.uses);
+      if (sharedMatch) {
+        const shared = SHARED_REUSABLE_WEIGHTS[sharedMatch[1]];
+        if (!shared) {
+          throw new Error(`Cannot count hosted CI jobs for ${id}: unrecognized shared reusable workflow`);
+        }
+        const sharedWeight = shared[event] ?? 0;
+        if (!sharedWeight) continue;
+        weights[id] = legs * sharedWeight;
+        continue;
+      }
+      if (!/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/.test(job.uses)) {
+        throw new Error(`Cannot count hosted CI jobs for ${id}: expected a local reusable workflow`);
+      }
     }
     const called = job.uses ? readWorkflow(job.uses) : null;
     weights[id] = legs * (called
@@ -234,6 +253,7 @@ const mainPushWorkflows = {
 };
 const deployFailureWorkflow = workflowPath('dev-deploy-bug');
 const devImagePublisher = workflowPath('dev-container-images');
+const prHygieneWorkflow = workflowPath('pr-hygiene');
 
 function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   function width(source, path, sourceEvent, excluded) {
@@ -244,9 +264,13 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   const reserve = Object.fromEntries(Object.entries(mainPushWorkflows)
     .filter(([path]) => matchesAdmissionEvent(workflowAt(reserveWorkflows, path), 'push'))
     .map(([path, excluded]) => [path, width(reserveWorkflows, path, 'push', excluded)]));
-  // PR admission can read a main revision that predates the publisher.
+  // PR admission can read a main revision that predates the publisher or PR hygiene workflow.
   if (Object.hasOwn(reserveWorkflows, devImagePublisher)) {
     reserve[devImagePublisher] = width(reserveWorkflows, devImagePublisher, 'push');
+  }
+  if (Object.hasOwn(reserveWorkflows, prHygieneWorkflow)
+      && matchesAdmissionEvent(workflowAt(reserveWorkflows, prHygieneWorkflow), 'push')) {
+    reserve[prHygieneWorkflow] = width(reserveWorkflows, prHygieneWorkflow, 'push');
   }
   const legacyDeploy = workflowPath('deploy');
   if (Object.hasOwn(reserve, legacyDeploy)
