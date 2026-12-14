@@ -77,6 +77,10 @@ docker run "${common[@]}" "$image"
 [[ "$(db_query 'SELECT slot_id FROM masarx_dev_slot.identity')" == "$MASARX_SLOT_ID" ]]
 [[ "$(db_query 'SHOW cron.launch_active_jobs')" == on ]]
 [[ "$(db_query 'SELECT count(*) FROM masarx_dev_slot.cron_pause')" == 0 ]]
+# Only the migration login reaches the marker: no API role, and not the proof login.
+[[ "$(db_query "SELECT bool_or(has_schema_privilege(r, 'masarx_dev_slot', 'USAGE') AND r <> 'masarx_dev_proof'
+  OR has_table_privilege(r, 'masarx_dev_slot.cron_pause', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'))
+  FROM unnest(ARRAY['anon', 'authenticated', 'masarx_dev_proof']) AS roles(r)")" == f ]]
 [[ "$(db_query "SELECT count(*) FROM storage.buckets WHERE id IN ('labels','label-render-assets','fieldops-evidence') AND NOT public")" == 3 ]]
 [[ "$(db_query 'SELECT count(*) FROM supabase_migrations.schema_migrations')" == \
    "$(find supabase/migrations -maxdepth 1 -type f -name '*.sql' | wc -l | tr -d ' ')" ]]

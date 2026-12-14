@@ -5,10 +5,9 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const net = require('node:net');
 const { fork } = require('node:child_process');
-const { setTimeout: delay } = require('node:timers/promises');
 const { targetFile, git } = require('./target-policy.cjs');
 const { sanitize, environmentSecrets, ClassifiedFailure } = require('./diagnostics.cjs');
-const { PAUSE_CRON_LAUNCHES, waitForCronPause } = require('./cron-pause.cjs');
+const { PAUSE_CRON_LAUNCHES, pollUntil, waitForCronPause } = require('./cron-pause.cjs');
 const { run, stage, writeReport } = require('./process.cjs');
 const { captureDatabaseLog, captureIntegrationEdge, captureWindowLogs, captureFailedSuiteLogs, integrationServices, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
   isHostedPgtap, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
@@ -94,7 +93,7 @@ function writeHostedStackConfig(workdir, project, { shadowPort, apiPort, dbPort 
   fs.writeFileSync(path.join(sb, 'config.toml'), config, { mode: 0o600 });
   return config;
 }
-async function disableHostedAutovacuum(databaseUrl, dbPort, admin, db, wait = delay) {
+async function disableHostedAutovacuum(databaseUrl, dbPort, admin, db, wait) {
   const target = new URL(databaseUrl);
   const port = Number(target.port);
   if (!['postgres:', 'postgresql:'].includes(target.protocol)
@@ -105,12 +104,8 @@ async function disableHostedAutovacuum(databaseUrl, dbPort, admin, db, wait = de
   }
   const reloaded = await admin("ALTER SYSTEM SET autovacuum = 'off'", 'SELECT pg_reload_conf()');
   if (reloaded.trim() !== 't') throw new Error('Could not reload autovacuum configuration for the disposable CI database');
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const result = await db.query('SHOW autovacuum');
-    if (result.rows[0]?.autovacuum === 'off') return 'off';
-    if (attempt < 19) await wait(250);
-  }
-  throw new Error('Disposable CI database did not report autovacuum=off before migration replay');
+  return pollUntil(async () => (await db.query('SHOW autovacuum')).rows[0]?.autovacuum === 'off' && 'off',
+    'Disposable CI database did not report autovacuum=off before migration replay', wait);
 }
 
 // Worker clones can spend seconds pre-zeroing each new WAL segment on a slow disk; the shard's database is discarded with its job.
@@ -139,11 +134,8 @@ async function reloadHostedCloneLogging(admin, command, level) {
   if ((await admin(command, 'SELECT pg_reload_conf()')).trim() !== 't') {
     throw new Error('Could not reload Postgres clone logging');
   }
-  for (let attempt = 0; attempt < 20; attempt++) {
-    if ((await admin('SHOW log_min_messages')).trim() === level) return;
-    if (attempt < 19) await delay(250);
-  }
-  throw new Error(`Postgres clone logging did not reach ${level}`);
+  await pollUntil(async () => (await admin('SHOW log_min_messages')).trim() === level,
+    `Postgres clone logging did not reach ${level}`);
 }
 
 // A backend can exit on its own between the scan and its signal, so count what is left instead of trusting each signal.
