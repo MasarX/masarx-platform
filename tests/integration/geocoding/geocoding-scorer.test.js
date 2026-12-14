@@ -15,6 +15,7 @@ if (!databaseUrl) {
     const pool = new Pool({ connectionString: databaseUrl });
   let sampleCity = null;
   let sampleDistrict = null;
+  let seededOrganizationId = null;
   let seededCityId = null;
   let seededDistrictId = null;
 
@@ -107,12 +108,21 @@ if (!databaseUrl) {
         `,
       );
 
-      if (!orgRows.length) {
-        throw new Error('Expected at least one organization for scorer tests');
-      }
-
-      const organizationId = orgRows[0].id;
+      let organizationId = orgRows[0]?.id ?? null;
       const suffix = randomUUID().slice(0, 8);
+      if (!organizationId) {
+        const orgId = randomUUID();
+        const { rows: insertedOrgs } = await pool.query(
+          `
+            INSERT INTO public.organizations (id, name, slug)
+            VALUES ($1::uuid, $2, $3)
+            RETURNING id
+          `,
+          [orgId, `Geocoding Scorer Org ${suffix}`, `geocoding-scorer-org-${suffix}`],
+        );
+        organizationId = insertedOrgs[0].id;
+        seededOrganizationId = organizationId;
+      }
       const cityCanonical = `Integration Test City ${suffix}`;
       const cityArabic = `مدينة اختبار ${suffix}`;
 
@@ -190,6 +200,12 @@ if (!databaseUrl) {
       if (seededCityId) {
         await pool.query(`DELETE FROM canonical_cities WHERE id = $1::uuid`, [
           seededCityId,
+        ]);
+      }
+
+      if (seededOrganizationId) {
+        await pool.query(`DELETE FROM public.organizations WHERE id = $1::uuid`, [
+          seededOrganizationId,
         ]);
       }
     } finally {
