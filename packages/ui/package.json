@@ -63,7 +63,7 @@
     "@fontsource/ibm-plex-mono": "^5.0.19",
     "@fontsource/inter": "^5.0.19",
     "@fontsource/noto-sans-arabic": "^5.0.19",
-    "@hookform/resolvers": "5.2.2",
+    "@hookform/resolvers": "7.0.13",
     "@masarx/api": "0.1.0",
     "@masarx/auth": "0.1.0",
     "@masarx/config": "0.1.0",
