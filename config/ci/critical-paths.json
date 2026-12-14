@@ -12,6 +12,8 @@
       "apps/console-v2/src/lib/external-intake-token-handoff.ts",
       "apps/console-v2/src/modules/integrations/secret-redaction.ts",
       "apps/fieldops/src/mobile-jwt.ts",
+      "config/dev/sweep-recipient-hosted.crt",
+      "config/dev/sweep-recipient.crt",
       "scripts/clients/here.js",
       "scripts/clients/provision-client.js",
       "scripts/clients/provision-webhook-source.js",
