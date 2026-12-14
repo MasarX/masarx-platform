@@ -1,6 +1,6 @@
 name: Sync preset labels
 
-on:
+"on":
   schedule:
     - cron: '23 2 * * *'
   workflow_dispatch:
