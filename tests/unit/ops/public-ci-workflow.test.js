@@ -282,6 +282,15 @@ function hostedInputs(root, tracked, commands, gatePatterns) {
 test('literal hosted workflow inputs, npm targets and transitive runtime inputs are covered by the verdict policy', () => {
   const root = path.resolve(__dirname, '../../..');
   const criticalPaths = require('../../../config/ci/critical-paths.json');
+  expect(Object.keys(criticalPaths.paths).sort()).toEqual([
+    'hostNetworkFirewall',
+    'production',
+    'realData',
+    'releaseGates',
+    'safetyRules',
+    'secrets',
+  ]);
+  expect(criticalPaths.paths.releaseGates).toContain('.github/workflows/**');
   const policy = readPolicy(criticalPaths);
   const tracked = new Set(execFileSync('git', ['ls-files', '-z'], {
     cwd: root, encoding: 'utf8',
@@ -300,12 +309,123 @@ test('literal hosted workflow inputs, npm targets and transitive runtime inputs 
   ]);
   const gatePatterns = [...criticalPaths.paths.releaseGates, ...criticalPaths.paths.production];
   const { files, manifests } = hostedInputs(root, tracked, commands, gatePatterns);
-  const missing = new Set([...files].filter(file => !matchesCriticalPath(policy, file)));
+  // Explicit non-gate exclusions per engineering standard r56 §3: any new CI/deploy/gate
+  // script or test-runner/selection config outside these narrow categories fails this test.
+  const nonGateExactExclusions = new Set([
+    // Formatter, bundler, and static asset manifests
+    'apps/console-v2/.prettierrc.json',
+    'apps/console-v2/vite.config.ts',
+    'apps/fieldops/babel.config.js',
+    'apps/fieldops/metro.config.js',
+    'packages/config/public-assets.json',
+    'packages/ui/map-worker-asset.json',
+    // Non-selection Jest reporter/transformer/env-isolation helpers (runner configs stay critical)
+    'config/tooling/jest.qa.reporter.js',
+    'config/tooling/jest.runtime-env-isolation.js',
+    'config/tooling/jest.ui-progress-runner.cjs',
+    'config/tooling/jest.worker-url-transformer.js',
+    // Non-gate edge fixture/sync/vendor-notice helpers
+    'scripts/edge/fixtures/label-renderer-preview/index.ts',
+    'scripts/edge/sync-shared.js',
+    'scripts/edge/vendor-notices/saxes-5.0.1-LICENSE',
+    // Local/DEV preview, workspace, mobile harness, and general utility helpers
+    'scripts/ops/branches/gen-env.js',
+    'scripts/ops/mobile/configure-fieldops-ios-xcuitest.rb',
+    'scripts/ops/mobile/fieldops-expo-peer-resolver.cjs',
+    'scripts/ops/mobile/run-fieldops-expo.js',
+    'scripts/ops/workspace/docker-runtime/git-metadata.js',
+    // Test fixture seeders, local port/cache cleaners, and non-config Detox harness helpers
+    'scripts/tests/bootstrap/seed-integration-fixtures.js',
+    'scripts/tests/bootstrap/seed-pgtap-fixtures.js',
+    'scripts/tests/clear-next-cache.js',
+    'scripts/tests/stop-port-listeners.js',
+    'scripts/utils/load-public-env.js',
+    'scripts/utils/resolve-local-web-server-port.js',
+    'tests/e2e/fieldops-e2e-detox/android-window-hierarchy.cjs',
+    'tests/e2e/fieldops-e2e-detox/android.init.gradle',
+    'tests/e2e/fieldops-e2e-detox/hosted-evidence.cjs',
+    'tests/e2e/fieldops-e2e-detox/hosted-jest-environment.cjs',
+  ]);
+  const isNonGateWorkflowInput = file =>
+    nonGateExactExclusions.has(file) ||
+    /(?:^|\/)tsconfig(?:\.[\w.-]+)?\.json$/.test(file) || // TypeScript compiler configs
+    /^config\/dev\/[^/]+\.json$/.test(file) || // DEV-only synthetic readout/size/role configs
+    /^config\/ops\/images\/dev-runtime\//.test(file) || // DEV runtime container image helpers
+    /^scripts\/frontend\//.test(file) || // Frontend landing/asset/preview build helpers
+    /^scripts\/qa\//.test(file); // QA smoke/load/logging helpers
+  const missing = new Set(
+    [...files].filter(file => !isNonGateWorkflowInput(file) && !matchesCriticalPath(policy, file)),
+  );
   for (const file of manifests) {
     if (!policy.packageScriptFiles.includes(file) && !matchesCriticalPath(policy, file)) missing.add(file);
   }
 
   expect([...missing].sort()).toEqual([]);
+
+  // Regression guard: no excluded path may be required/imported (directly or transitively) by any critical script.
+  const staleExclusions = [...nonGateExactExclusions].filter(file => matchesCriticalPath(policy, file)).sort();
+  expect(staleExclusions).toEqual([]);
+
+  const resolveLocalModule = (fromFile, specifier) => {
+    if (!specifier?.startsWith('.') && !path.isAbsolute(specifier ?? '')) return null;
+    const base = path.isAbsolute(specifier)
+      ? specifier
+      : path.resolve(path.dirname(path.join(root, fromFile)), specifier);
+    const candidates = [
+      base,
+      ...pathExtensions.flatMap(ext => [base + ext, path.join(base, 'index' + ext)]),
+    ];
+    for (const candidate of candidates) {
+      const rel = path.relative(root, candidate).split(path.sep).join('/');
+      if (tracked.has(rel)) return rel;
+    }
+    return null;
+  };
+  const criticalScriptSeeds = [...tracked].filter(file =>
+    matchesCriticalPath(policy, file) &&
+    sourceFile.test(file) &&
+    /^(?:scripts|config|tests|tooling)\/|^(?:apps|packages)\/[^/]+\/scripts\//.test(file),
+  );
+  const visitedScripts = new Set(criticalScriptSeeds);
+  const scriptQueue = [...criticalScriptSeeds];
+  const excludedImports = new Map();
+  while (scriptQueue.length) {
+    const file = scriptQueue.shift();
+    const filename = path.join(root, file);
+    const tree = ts.createSourceFile(filename, fs.readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest);
+    const record = specifier => {
+      const target = resolveLocalModule(file, specifier);
+      if (!target) return;
+      if (!matchesCriticalPath(policy, target) && isNonGateWorkflowInput(target) && !tsconfig.test(target)) {
+        if (!excludedImports.has(target)) excludedImports.set(target, new Set());
+        excludedImports.get(target).add(file);
+      }
+      if (!visitedScripts.has(target) && sourceFile.test(target)) {
+        visitedScripts.add(target);
+        scriptQueue.push(target);
+      }
+    };
+    const scanImports = node => {
+      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+        node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
+        record(node.moduleSpecifier.text);
+      }
+      if (ts.isCallExpression(node)) {
+        const callee = node.expression.getText(tree);
+        if (['require', 'require.resolve', 'import'].includes(callee) &&
+          node.arguments[0] && ts.isStringLiteralLike(node.arguments[0])) {
+          record(node.arguments[0].text);
+        }
+      }
+      ts.forEachChild(node, scanImports);
+    };
+    scanImports(tree);
+  }
+  expect(
+    [...excludedImports.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([target, callers]) => `${target} <-- ${[...callers].sort().join(', ')}`),
+  ).toEqual([]);
 });
 
 test('follows workspace npm commands through local modules and file reads', () => {
