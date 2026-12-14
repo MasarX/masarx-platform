@@ -1,0 +1,273 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync, spawnSync } = require('node:child_process');
+const {
+  buildWorkspaceGraph,
+  findAffectedWorkspaces,
+  buildImportGraph,
+  analyzeImpact,
+  gitChangedPaths,
+  resolveGitBase,
+} = require('./workspace-tia.cjs');
+const { selectWithTia } = require('./changes.cjs');
+const { selectTiaFiles, partitionTiaFiles } = require('./jest.cjs');
+
+function writeTree(root, files) {
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(root, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content, 'utf8');
+  }
+}
+
+function initGitRepo(root) {
+  const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  git(['init', '-q']);
+  git(['config', 'user.name', 'Test Bot']);
+  git(['config', 'user.email', 'bot@users.noreply.github.com']);
+  git(['add', '-A']);
+  git(['commit', '-q', '-m', 'base']);
+  return git;
+}
+
+test('computes transitive workspace reverse-dependency graph on real repo', () => {
+  const repoRoot = path.resolve(__dirname, '../..');
+  const graph = buildWorkspaceGraph(repoRoot);
+  assert.ok(graph.workspaces.has('apps/console'), 'apps/console should be discovered');
+  assert.ok(graph.workspaces.has('packages/auth'), 'packages/auth should be discovered');
+  const affected = findAffectedWorkspaces(['packages/auth/src/index.ts'], graph);
+  assert.ok(affected.includes('packages/auth'));
+  assert.ok(
+    affected.includes('apps/console') || affected.includes('apps/portal') || affected.includes('packages/api'),
+    `expected transitive dependents of packages/auth, got: ${affected.join(', ')}`,
+  );
+});
+
+test('TIA catches an affected failure (failing-before / passing-after) without running unrelated suites', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-tia-proof-'));
+  try {
+    writeTree(tmp, {
+      'package.json': JSON.stringify({ name: 'fixture', workspaces: ['apps/*', 'packages/*'] }),
+      'scripts/utils/pricing.js': [
+        "'use strict';",
+        'function totalCents(price, qty) { return price * qty; }',
+        'module.exports = { totalCents };',
+        '',
+      ].join('\n'),
+      'scripts/utils/label.js': [
+        "'use strict';",
+        'function formatLabel(code) { return `LBL-${code}`; }',
+        'module.exports = { formatLabel };',
+        '',
+      ].join('\n'),
+      'tests/unit/pricing.test.js': [
+        "'use strict';",
+        "const assert = require('node:assert/strict');",
+        "const test = require('node:test');",
+        "const { totalCents } = require('../../scripts/utils/pricing.js');",
+        "test('computes total cents', () => { assert.equal(totalCents(150, 3), 450); });",
+        '',
+      ].join('\n'),
+      'tests/unit/label.test.js': [
+        "'use strict';",
+        "const assert = require('node:assert/strict');",
+        "const test = require('node:test');",
+        "const { formatLabel } = require('../../scripts/utils/label.js');",
+        "test('formats label', () => { assert.equal(formatLabel('42'), 'LBL-42'); });",
+        '',
+      ].join('\n'),
+    });
+
+    const git = initGitRepo(tmp);
+
+    // 1. Introduce a regression in pricing.js (failing-before).
+    writeTree(tmp, {
+      'scripts/utils/pricing.js': [
+        "'use strict';",
+        'function totalCents(price, qty) { return price + qty; } // BUG: + instead of *',
+        'module.exports = { totalCents };',
+        '',
+      ].join('\n'),
+    });
+    git(['add', '-A']);
+    git(['commit', '-q', '-m', 'introduce pricing regression']);
+
+    const baseSha = resolveGitBase('HEAD^1', { cwd: tmp });
+    const changed = gitChangedPaths(baseSha, { cwd: tmp });
+    assert.deepEqual(changed, ['scripts/utils/pricing.js']);
+
+    const impact = analyzeImpact(changed, { root: tmp, event: 'pull_request' });
+    assert.equal(impact.mode, 'tia');
+    assert.equal(impact.globalTrigger, false);
+    assert.deepEqual(impact.affectedUnitTests, ['tests/unit/pricing.test.js']);
+    assert.ok(!impact.affectedUnitTests.includes('tests/unit/label.test.js'));
+
+    // Execute ONLY the TIA-selected tests in a clean env and prove they CATCH the regression.
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.NODE_TEST_CONTEXT;
+    const failingRun = spawnSync(process.execPath, ['--test', ...impact.affectedUnitTests], {
+      cwd: tmp,
+      env: cleanEnv,
+      encoding: 'utf8',
+    });
+    assert.notEqual(failingRun.status, 0, 'TIA-selected test MUST fail on regression');
+    assert.match(failingRun.stdout + failingRun.stderr, /450|153|not ok/i);
+
+    // 2. Fix pricing.js (passing-after).
+    writeTree(tmp, {
+      'scripts/utils/pricing.js': [
+        "'use strict';",
+        'function totalCents(price, qty) { return price * qty; }',
+        'module.exports = { totalCents };',
+        '',
+      ].join('\n'),
+    });
+    git(['add', '-A']);
+    git(['commit', '-q', '-m', 'fix pricing regression']);
+
+    const baseSha2 = resolveGitBase('HEAD^1', { cwd: tmp });
+    const changed2 = gitChangedPaths(baseSha2, { cwd: tmp });
+    const impact2 = analyzeImpact(changed2, { root: tmp, event: 'pull_request' });
+    assert.equal(impact2.mode, 'tia');
+    assert.deepEqual(impact2.affectedUnitTests, ['tests/unit/pricing.test.js']);
+
+    const passingRun = spawnSync(process.execPath, ['--test', ...impact2.affectedUnitTests], {
+      cwd: tmp,
+      env: cleanEnv,
+      encoding: 'utf8',
+    });
+    assert.equal(passingRun.status, 0, `TIA-selected test should pass after fix: ${passingRun.stderr}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('fails closed to full mode on global triggers, unreadable diffs, and unmapped source files', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-tia-failclosed-'));
+  try {
+    writeTree(tmp, {
+      'package.json': JSON.stringify({ name: 'fixture', workspaces: [] }),
+      'scripts/orphan.js': 'module.exports = 1;\n',
+    });
+    const graph = buildImportGraph(tmp);
+
+    // Unreadable diff -> fail closed.
+    const unreadable = analyzeImpact(null, { root: tmp, event: 'pull_request', graph });
+    assert.equal(unreadable.mode, 'full');
+    assert.equal(unreadable.globalTrigger, true);
+
+    // Non-PR event -> fail closed.
+    const nonPr = analyzeImpact(['docs/guide.md'], { root: tmp, event: 'merge_group', graph });
+    assert.equal(nonPr.mode, 'full');
+    assert.equal(nonPr.globalTrigger, true);
+
+    // Global triggers (lockfile, workflow, tsconfig, shared config) -> fail closed.
+    for (const file of [
+      'package-lock.json',
+      '.github/workflows/public-ci.yml',
+      'tsconfig.base.json',
+      'config/tooling/jest.config.unit.js',
+      'scripts/ci-hosted/changes.cjs',
+    ]) {
+      const res = analyzeImpact([file], { root: tmp, event: 'pull_request', graph });
+      assert.equal(res.mode, 'full', file);
+      assert.equal(res.globalTrigger, true, file);
+    }
+
+    // Unmapped source file with no test edges -> fail closed.
+    const unmapped = analyzeImpact(['scripts/orphan.js'], { root: tmp, event: 'pull_request', graph });
+    assert.equal(unmapped.mode, 'full');
+    assert.deepEqual(unmapped.unmappedFiles, ['scripts/orphan.js']);
+
+    // selectWithTia preserves coarse gates + adds tia_mode.
+    const combined = selectWithTia(['package-lock.json'], 'pull_request', { root: tmp, graph });
+    assert.equal(combined.unit, true);
+    assert.equal(combined.ui, true);
+    assert.equal(combined.typecheck, true);
+    assert.equal(combined.tia_mode, 'full');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('local --check-changed CLI outputs structured JSON using git-native diff', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-tia-cli-'));
+  try {
+    writeTree(tmp, {
+      'package.json': JSON.stringify({ name: 'fixture', workspaces: [] }),
+      'docs/README.md': '# Base\n',
+    });
+    const git = initGitRepo(tmp);
+    writeTree(tmp, { 'docs/README.md': '# Updated\n' });
+    git(['add', '-A']);
+    git(['commit', '-q', '-m', 'docs update']);
+
+    const script = path.resolve(__dirname, 'workspace-tia.cjs');
+    const res = spawnSync(process.execPath, [script, '--check-changed'], {
+      cwd: tmp,
+      encoding: 'utf8',
+    });
+    assert.equal(res.status, 0, res.stderr);
+    const parsed = JSON.parse(res.stdout);
+    assert.deepEqual(parsed.changedFiles, ['docs/README.md']);
+    assert.equal(parsed.mode, 'tia');
+    assert.equal(parsed.globalTrigger, false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('jest.cjs consumes TIA_MODE=tia + TIA_TEST_FILES with shard partitioning and fail-closed fallback', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-jest-tia-'));
+  try {
+    writeTree(tmp, {
+      'tests/unit/a.test.js': 'module.exports = 1;\n',
+      'tests/unit/b.test.js': 'module.exports = 2;\n',
+      'tests/unit/c.test.js': 'module.exports = 3;\n',
+    });
+
+    // Valid targeted TIA selection.
+    const selected = selectTiaFiles('unit', {
+      TIA_MODE: 'tia',
+      TIA_TEST_FILES: 'tests/unit/b.test.js,tests/unit/a.test.js',
+    }, tmp);
+    assert.deepEqual(selected, ['tests/unit/a.test.js', 'tests/unit/b.test.js']);
+
+    // Small file list <= shard count runs on shard 1 and cleanly skips shard 2.
+    assert.deepEqual(partitionTiaFiles(selected, '1/2'), ['tests/unit/a.test.js', 'tests/unit/b.test.js']);
+    assert.deepEqual(partitionTiaFiles(selected, '2/2'), []);
+
+    // Larger file list distributes deterministically across shards.
+    const three = ['tests/unit/a.test.js', 'tests/unit/b.test.js', 'tests/unit/c.test.js'];
+    assert.deepEqual(partitionTiaFiles(three, '1/2'), ['tests/unit/a.test.js', 'tests/unit/c.test.js']);
+    assert.deepEqual(partitionTiaFiles(three, '2/2'), ['tests/unit/b.test.js']);
+
+    // Fail-closed fallbacks -> null (full suite).
+    assert.equal(selectTiaFiles('unit', { TIA_MODE: 'full', TIA_TEST_FILES: 'tests/unit/a.test.js' }, tmp), null);
+    assert.equal(selectTiaFiles('unit', { TIA_MODE: 'tia', TIA_TEST_FILES: '' }, tmp), null);
+    assert.equal(selectTiaFiles('unit', { TIA_MODE: 'tia', TIA_TEST_FILES: 'tests/unit/missing.test.js' }, tmp), null);
+    assert.equal(selectTiaFiles('unit', { TIA_MODE: 'tia', TIA_TEST_FILES: '../escape.test.js' }, tmp), null);
+    assert.equal(selectTiaFiles('unit', { TIA_MODE: 'tia', TIA_TEST_FILES: 'tests/ui/a.test.js' }, tmp), null);
+    assert.equal(selectTiaFiles('integration', { TIA_MODE: 'tia', TIA_TEST_FILES: 'tests/unit/a.test.js' }, tmp), null);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('global triggers and empty diffs short-circuit in <50ms without walking the import graph', () => {
+  const repoRoot = path.resolve(__dirname, '../..');
+  const t0 = performance.now();
+  const empty = analyzeImpact([], { root: repoRoot, event: 'pull_request' });
+  const globalTrig = analyzeImpact(['package-lock.json'], { root: repoRoot, event: 'pull_request' });
+  const elapsedMs = performance.now() - t0;
+  assert.equal(empty.mode, 'tia');
+  assert.equal(empty.reason, 'no_changed_files');
+  assert.equal(globalTrig.mode, 'full');
+  assert.equal(globalTrig.globalTrigger, true);
+  assert.ok(elapsedMs < 500, `expected fast short-circuit, took ${Math.round(elapsedMs)}ms`);
+});

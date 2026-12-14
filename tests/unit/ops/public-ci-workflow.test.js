@@ -684,17 +684,19 @@ unzip() { printf 'unpacked\n'; }
     expect(run['timeout-minutes']).toBeLessThan(jobs.ui['timeout-minutes']);
     const capture = jobs.ui.steps.find(step => step.name === 'Check proposed test-result capture');
     expect(capture['timeout-minutes']).toBe(5);
-    expect(upload.if).toBe("${{ always() && env.UI_REQUESTED == 'true' }}");
+    expect(upload.if).toBe("${{ always() && steps.self_gate.outputs.ui != 'false' }}");
     expect(upload.with.name).toBe('${{ env.JEST_ARTIFACT_NAME }}');
     expect(jobs.ui.env.JEST_ARTIFACT_NAME).toBe('ui-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}');
     expect(upload.with.path.split('\n')).toContain('ci-reports/ui-progress.jsonl');
     expect(jobs.ui.steps.indexOf(upload)).toBeLessThan(jobs.ui.steps.findIndex(step => step.id === 'chromium'));
     expect(jobs.ui.steps.find(step => step.name === 'Run FieldOps UI tests').if)
-      .toBe("${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}");
+      .toBe("${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' }}");
     expect(jobs.ui.steps.find(step => step.id === 'chromium').if)
-      .toBe("${{ !cancelled() && matrix.shard == 2 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
-    expect(jobs.ui.steps.at(-1).run).toContain('for subject in apps/console apps/portal apps/fieldops; do');
-    expect(jobs.ui.steps.at(-1).run).toContain('node scripts/ci-hosted/tasks.cjs typecheck "$subject" || result=$?');
+      .toBe("${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+    const typecheckStep = jobs.ui.steps.find(step => step.name === 'Typecheck present apps sequentially');
+    expect(typecheckStep.run).toContain('for subject in apps/console apps/portal apps/fieldops; do');
+    expect(typecheckStep.run).toContain('node scripts/ci-hosted/tasks.cjs typecheck "$subject" || result=$?');
+    expect(jobs.ui.steps.indexOf(typecheckStep)).toBeLessThan(jobs.ui.steps.indexOf(run));
     const consoleSteps = jobs['build-console'].steps;
     const legacyBuildIndex = consoleSteps.findIndex(step => step.name === 'Build present console');
     const liveBuildIndex = consoleSteps.findIndex(step => step.name === 'Build Console V2 in live mode');
@@ -755,7 +757,7 @@ unzip() { printf 'unpacked\n'; }
     for (const name of fullJobs.slice(2)) expect(workflow.jobs[name].if).toBe(fullAfterPreflight);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
     expect(workflow.jobs.ui.steps.find(step => step.id === 'chromium').if)
-      .toBe("${{ !cancelled() && matrix.shard == 2 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+      .toBe("${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
   });
 
   test('requires the migration preflight before the merge-group suite', () => {
@@ -1545,9 +1547,8 @@ unzip() { printf 'unpacked\n'; }
     const step = jobs.ui.steps.find(candidate => candidate.name === 'Run Console v2 Vitest');
     expect(jobs['append-only'].outputs.console_v2_vitest).toBe('${{ steps.changes.outputs.console_v2_vitest }}');
     expect(step.if).toBe(
-      "${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' "
-      + "&& (env.FULL_CI == 'true' || needs.append-only.result != 'success' "
-      + "|| needs.append-only.outputs.console_v2_vitest != 'false') }}",
+      "${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' "
+      + "&& (env.FULL_CI == 'true' || steps.self_gate.outputs.console_v2_vitest != 'false') }}",
     );
   });
 
@@ -1744,14 +1745,29 @@ unzip() { printf 'unpacked\n'; }
   test('keeps Lint required and reports its outcome separately from Unit Jest', () => {
     const { jobs } = workflow;
     expect(jobs.lint).toBeUndefined();
-    expect(jobs.unit.needs).toBe('append-only');
+    expect(jobs.unit.needs).toBe('merge-group-migrations');
     expect(jobs.unit.if).toBe(
-      "${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || "
-      + "(!github.event.pull_request.draft && needs.append-only.outputs.pr_base != '')) }}",
+      "${{ !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') && "
+      + "(github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
     );
-    expect(jobs.unit.env.UNIT_REQUESTED)
-      .toBe("${{ needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false' }}");
-    expect(jobs.unit.steps.find(step => step.id === 'unit_subject').if).toBe("env.UNIT_REQUESTED == 'true'");
+    expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs --with-tia');
+    expect(jobs.unit.steps.find(step => step.id === 'unit_subject').if).toBe("steps.self_gate.outputs.unit != 'false'");
+    const unitJest = jobs.unit.steps.find(step => step.id === 'jest_gate');
+    expect(unitJest.env.TIA_MODE).toBe('${{ steps.self_gate.outputs.tia_mode }}');
+    expect(unitJest.env.TIA_TEST_FILES).toBe('${{ steps.self_gate.outputs.affected_unit_tests }}');
+    expect(jobs.unit.outputs.self_gate_unit_1).toBe("${{ matrix.shard == 1 && steps.self_gate.outputs.unit || '' }}");
+    expect(jobs.unit.outputs.self_gate_ui_1).toBe("${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}");
+    expect(jobs.ui.outputs.self_gate_ui_1).toBe("${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}");
+    expect(jobs.ui.outputs.self_gate_ui_2).toBe("${{ matrix.shard == 2 && steps.self_gate.outputs.ui || '' }}");
+    const gateScript = jobs['ci-gate'].steps[0].run;
+    expect(gateScript).toContain("('self_gate_ui_1', expected_ui)");
+    expect(gateScript).toContain("for key in ('self_gate_ui_1', 'self_gate_ui_2'):");
+    const appendSteps = jobs['append-only'].steps;
+    expect(appendSteps.findIndex(step => step.id === 'pr-metadata-fast'))
+      .toBeLessThan(appendSteps.findIndex(step => step.id === 'changes'));
+    expect(appendSteps.findIndex(step => step.id === 'whitespace-fast'))
+      .toBeLessThan(appendSteps.findIndex(step => step.id === 'changes'));
+    expect(jobs.unit.steps.find(step => step.id === 'lint_base').run).toContain('--unshallow origin "$GITHUB_SHA"');
     expect(jobs.unit.steps.find(step => step.id === 'lint_subject').if).toBe('matrix.shard == 1');
     const inventory = jobs.unit.steps.find(step => step.id === 'suite_coverage');
     expect(inventory.run).toBe('node scripts/ci-hosted/suite-coverage.cjs');
@@ -1759,9 +1775,8 @@ unzip() { printf 'unpacked\n'; }
       .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}");
     const guard = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/suite-coverage.cjs'), 'utf8');
     expect(guard).toContain("checkUiShards(inventory, shards.map(index => listJest('--shard='");
-    expect(jobs.unit.env.UI_REQUESTED).toBe(jobs['ci-gate'].env.UI_REQUESTED);
     const upload = jobs.unit.steps.find(step => step.name === 'Upload Ui Jest suite inventory');
-    expect(upload.if).toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.suite_coverage.outcome == 'success' }}");
+    expect(upload.if).toBe("${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.suite_coverage.outcome == 'success' }}");
     expect(upload.with).toMatchObject({
       name: 'ui-summary-inventory-${{ github.run_id }}-${{ github.run_attempt }}',
       path: 'ci-reports/ui-inventory.json',
@@ -1862,7 +1877,7 @@ unzip() { printf 'unpacked\n'; }
     expect(command).toContain('good = set(needs) == expected');
     expect(command).toContain("allowed = {'success'}");
     expect(command).toContain("if name == 'visual-baselines' and os.environ['VISUAL_REQUESTED'] != 'true':");
-    expect(command).toContain("'ui': ('ui', 'typecheck')");
+    expect(command).toContain('affected_jobs = {}');
     expect(result.steps[0].env.AFFECTED_REQUESTED).toBe("${{ github.event_name == 'pull_request' }}");
     expect(command).toContain("gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}");
     expect(command).toContain("and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):");
@@ -2408,20 +2423,20 @@ unzip() { printf 'unpacked\n'; }
     expect(result).toMatchObject({ status: 1, stderr: expect.stringContaining('Invalid Ui Jest shard identifier') });
   });
 
-  test('shares UI setup while keeping typecheck selection independent', () => {
+  test('shares UI setup while keeping always-on typecheck at t=0', () => {
     const ui = workflow.jobs.ui;
     const detect = ui.steps.find(step => step.id === 'typecheck-subject');
+    const typecheck = ui.steps.find(step => step.name === 'Typecheck present apps sequentially');
     expect(ui.permissions ?? workflow.permissions).toEqual({ contents: 'read' });
-    expect(ui.env.UI_REQUESTED)
-      .toBe("${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}");
-    expect(detect.if)
-      .toBe("${{ !cancelled() && matrix.shard == 1 && (needs.append-only.result != 'success' || needs.append-only.outputs.typecheck != 'false') }}");
+    expect(ui.needs).toBe('merge-group-migrations');
+    expect(ui.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs');
+    expect(detect.if).toBe('${{ !cancelled() && matrix.shard == 1 }}');
     expect(detect.run).toBe('node scripts/ci-hosted/tasks.cjs detect typecheck');
     expect(ui.steps.find(step => step.id === 'subject').if)
-      .toBe("env.UI_REQUESTED == 'true' || steps.typecheck-subject.outputs.present == 'true'");
-    expect(ui.steps.at(-1).if)
+      .toBe("steps.self_gate.outputs.ui != 'false' || steps.typecheck-subject.outputs.present == 'true'");
+    expect(typecheck.if)
       .toBe("${{ !cancelled() && steps.install.outcome == 'success' && steps.typecheck-subject.outputs.present == 'true' }}");
-    expect(ui.steps.at(-1)['continue-on-error']).toBeUndefined();
+    expect(typecheck['continue-on-error']).toBeUndefined();
   });
 
   test('uploads screened Landing and Console V2 Playwright output only after a suite fails', () => {
