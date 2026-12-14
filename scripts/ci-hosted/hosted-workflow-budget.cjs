@@ -41,7 +41,8 @@ function maxDispatchCases(jobs, event, callInputs, measure) {
 const SHARED_REUSABLE_WORKFLOW = /^OpsTechs3-Platform\/ci-workflows\/\.github\/workflows\/([\w.-]+\.ya?ml)@[0-9a-f]{40}$/;
 const SHARED_REUSABLE_WEIGHTS = {
   'label-sync.yml': { schedule: 1, workflow_dispatch: 1 },
-  'pr-hygiene.yml': { pull_request_target: 1, push: 1, schedule: 1 },
+  'pr-hygiene-report.yml': { pull_request: 1, pull_request_target: 1 },
+  'pr-hygiene.yml': { pull_request: 1, pull_request_target: 1, push: 1, schedule: 1 },
 };
 
 function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs) {

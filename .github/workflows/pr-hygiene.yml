@@ -1,7 +1,7 @@
 name: PR hygiene
 
 "on":
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
   push:
     branches: [main]
@@ -15,8 +15,16 @@ env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
 
 jobs:
-  hygiene:
+  report:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene-report.yml@0c415b795f020aa7d1a088e6be3324c66766b3fb
+
+  conflicts:
+    if: github.event_name != 'pull_request'
     permissions:
       contents: read
       pull-requests: write
-    uses: OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene.yml@5631ba692b8878b34f0a1f9543453da8b26a4af9
+    uses: OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene.yml@0c415b795f020aa7d1a088e6be3324c66766b3fb
