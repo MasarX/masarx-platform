@@ -754,7 +754,10 @@ unzip() { printf 'unpacked\n'; }
     expect(ciCounts).toEqual({ pull_request: 6, merge_group: 21, schedule: 21, workflow_call: 21, workflow_dispatch: 22 });
     expect(nightlyCounts).toEqual({ schedule: 22, workflow_dispatch: 22 });
     expect(Math.max(...Object.values(ciCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(22);
-    for (const name of fullJobs.slice(2)) expect(workflow.jobs[name].if).toBe(fullAfterPreflight);
+    for (const name of fullJobs.slice(2).filter(job => job !== 'signed-in-browser')) {
+      expect(workflow.jobs[name].if).toBe(fullAfterPreflight);
+    }
+    expect(workflow.jobs['signed-in-browser'].if).toBe(shardEvent);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
     expect(workflow.jobs.ui.steps.find(step => step.id === 'chromium').if)
       .toBe("${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
@@ -1294,6 +1297,38 @@ unzip() { printf 'unpacked\n'; }
       'digest-mismatch': 'error',
     });
     expect(shards.steps.indexOf(download)).toBeLessThan(shards.steps.findIndex(step => step.id === 'qualification'));
+
+    const signedInCall = workflow.jobs['signed-in-browser'];
+    expect(signedInCall.needs).toEqual(['database-replay-build', migrationPreflight]);
+    expect(signedInCall.if).toBe(shardEvent);
+    expect(signedInCall.with).toEqual({
+      reuse_database_replay: "${{ github.event_name == 'workflow_dispatch' && inputs.reuse_database_replay == true }}",
+      replay_artifact_id: '${{ needs.database-replay-build.outputs.replay-artifact-id }}',
+      replay_sha256: '${{ needs.database-replay-build.outputs.replay-sha256 }}',
+    });
+    const signedInWorkflow = readWorkflow('signed-in-browser.yml');
+    expect(signedInWorkflow.on.workflow_call.inputs).toMatchObject({
+      reuse_database_replay: { type: 'boolean', default: false },
+      replay_artifact_id: { type: 'string', default: '' },
+      replay_sha256: { type: 'string', default: '' },
+    });
+    const signedInSteps = signedInWorkflow.jobs.fieldops.steps;
+    const signedInGuard = signedInSteps.find(step => step.name === 'Require the database replay artifact ID');
+    const signedInDownload = signedInSteps.find(step => downloadArtifact.test(step.uses ?? ''));
+    const signedInBackend = signedInSteps.find(step => step.id === 'backend');
+    expect(signedInGuard.if).toBe('inputs.reuse_database_replay');
+    expect(signedInDownload.if).toBe('inputs.reuse_database_replay');
+    expect(signedInDownload.with).toEqual({
+      'artifact-ids': '${{ inputs.replay_artifact_id }}',
+      path: '${{ runner.temp }}/database-replay',
+      'digest-mismatch': 'error',
+    });
+    expect(signedInSteps.indexOf(signedInGuard)).toBe(signedInSteps.indexOf(signedInDownload) - 1);
+    expect(signedInSteps.indexOf(signedInDownload)).toBeLessThan(signedInSteps.indexOf(signedInBackend));
+    expect(signedInBackend.env).toMatchObject({
+      DATABASE_REPLAY_REQUESTED: '${{ inputs.reuse_database_replay }}',
+      DATABASE_REPLAY_SHA256: '${{ inputs.replay_sha256 }}',
+    });
   });
 
   test('refuses a missing or malformed replay artifact ID before download', () => {
@@ -1310,6 +1345,38 @@ unzip() { printf 'unpacked\n'; }
       });
       expect({ error: result.error, status: result.status }).toEqual({ error: undefined, status: expected });
       if (expected) expect(result.stdout).toContain('The database build did not publish a replay artifact');
+    }
+  });
+
+  test('refuses a missing or malformed replay artifact ID or SHA-256 before signed-in browser download', () => {
+    const signedInWorkflow = readWorkflow('signed-in-browser.yml');
+    const { steps } = signedInWorkflow.jobs.fieldops;
+    const guard = steps.find(step => step.name === 'Require the database replay artifact ID');
+    const download = steps.find(step => step.uses?.startsWith('actions/download-artifact@'));
+    expect(steps.indexOf(guard)).toBe(steps.indexOf(download) - 1);
+    expect(guard.if).toBe(download.if);
+    expect(guard['continue-on-error']).toBeUndefined();
+    expect(guard.env).toEqual({
+      REPLAY_ARTIFACT_ID: download.with['artifact-ids'],
+      DATABASE_REPLAY_SHA256: '${{ inputs.replay_sha256 }}',
+    });
+    const validSha = 'a'.repeat(64);
+    for (const [id, sha, expected, message] of [
+      ['', validSha, 1, 'The database build did not publish a replay artifact'],
+      ['0', validSha, 1, 'The database build did not publish a replay artifact'],
+      ['123,456', validSha, 1, 'The database build did not publish a replay artifact'],
+      ['123', '', 1, 'The database build did not publish a replay SHA-256 digest'],
+      ['123', 'A'.repeat(64), 1, 'The database build did not publish a replay SHA-256 digest'],
+      ['123', 'a'.repeat(63), 1, 'The database build did not publish a replay SHA-256 digest'],
+      ['123', validSha, 0, ''],
+    ]) {
+      const result = spawnSync('bash', ['-c', guard.run], {
+        env: { ...process.env, REPLAY_ARTIFACT_ID: id, DATABASE_REPLAY_SHA256: sha },
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      expect({ error: result.error, status: result.status }).toEqual({ error: undefined, status: expected });
+      if (expected) expect(result.stdout).toContain(message);
     }
   });
 
@@ -1657,7 +1724,7 @@ unzip() { printf 'unpacked\n'; }
     expect(install.if).toBe("inputs.keys-only != 'true' && steps.chromium.outputs.cache-hit != 'true'");
     expect(install.run).toBe('node node_modules/@playwright/test/cli.js install chromium');
     expect(save.uses).toBe(restore.uses.replace('/restore@', '/save@'));
-    expect(save.if).toBe("inputs.keys-only != 'true' && inputs.warm == 'true' && steps.chromium.outputs.cache-hit != 'true'");
+    expect(save.if).toBe("inputs.keys-only != 'true' && inputs.warm == 'true' && github.ref == 'refs/heads/main' && github.event.repository.fork == false && steps.chromium.outputs.cache-hit != 'true'");
     expect(save.with).toEqual({
       path: restore.with.path,
       key: '${{ steps.chromium.outputs.cache-primary-key }}',

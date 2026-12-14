@@ -64,10 +64,23 @@ verify_edge_images() {
   done <<<"$entries"
 }
 
+buildkit_cache_args() {
+  local image="$1"
+  if [[ ${MASARX_ENABLE_GHCR_BUILDCACHE:-false} != true ]]; then
+    return 0
+  fi
+  printf '%s\n' --cache-from "type=registry,ref=${image}:buildcache"
+  if [[ ${GITHUB_REPOSITORY:-} == MasarX/masarx-platform && ${GITHUB_EVENT_NAME:-} == push &&
+        ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_REF_PROTECTED:-} == true ]]; then
+    printf '%s\n' --cache-to "type=registry,ref=${image}:buildcache,mode=max"
+  fi
+}
+
 main() {
 dir=${RUNNER_TEMP:?}/dev-container-images
 sha=${GITHUB_SHA:?}
 registry=ghcr.io/masarx
+builder=masarx-dev-runtime-builder
 products=(console console-v2 portal landing migrate)
 
 [[ ${GITHUB_REPOSITORY:-} == MasarX/masarx-platform && ${GITHUB_EVENT_NAME:-} == push &&
@@ -96,7 +109,14 @@ writeFileSync(join(dir, 'profile.json'), profile.bytes, { mode: 0o600 });
 writeFileSync(join(dir, 'turnstile-site-key'), siteKey, { mode: 0o600 });
 NODE
 unset DEV_RUNTIME_BROWSER_PROFILE DEV_RUNTIME_TURNSTILE_SITE_KEY
-trap 'rm -f "$dir/profile.json" "$dir/turnstile-site-key" "$dir/digests-next.json"; docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+trap 'rm -f "$dir/profile.json" "$dir/turnstile-site-key" "$dir/digests-next.json"; docker buildx rm -f "$builder" >/dev/null 2>&1 || true; docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+
+printf '%s' "${GHCR_TOKEN:?}" | docker login ghcr.io --username "${GITHUB_ACTOR:?}" --password-stdin
+unset GHCR_TOKEN
+# Digest-pinned moby/buildkit (buildx-stable-1 multi-arch OCI index, verified 2026-12-14).
+docker buildx create --name "$builder" --driver docker-container \
+  --driver-opt image=moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c \
+  --use >/dev/null
 
 for service in "${products[@]}"; do
   image="$registry/masarx-platform-$service"
@@ -110,6 +130,7 @@ for service in "${products[@]}"; do
     *) printf '%s\n' 'Package privacy could not be established.' >&2; exit 1 ;;
   esac
   build_options=()
+  mapfile -t cache_options < <(buildkit_cache_args "$image")
   case "$service" in
     migrate) ;;
     *)
@@ -122,9 +143,10 @@ for service in "${products[@]}"; do
     build_options+=(--secret "id=turnstile_site_key,src=$dir/turnstile-site-key"
       --build-arg "LANDING_INPUT_SEAL=$(sha256sum "$dir/turnstile-site-key" | cut -d ' ' -f1)")
   fi
-  docker buildx build --platform linux/amd64 --load --provenance=false --sbom=false \
+  docker buildx build --builder "$builder" --platform linux/amd64 --load --provenance=false --sbom=false \
     --file "$here/$service.Dockerfile" --build-arg "SOURCE_SHA=$sha" \
-    "${build_options[@]}" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+    "${cache_options[@]}" "${build_options[@]}" \
+    --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
     --label "org.opencontainers.image.revision=$sha" --tag "$image:$sha" .
 done
 
@@ -132,8 +154,6 @@ console_v2_origin="$(jq -er '.hosts["console-v2"] | "https://\(.)"' "$dir/profil
 bash "$here/smoke-frontends.sh" "$registry/masarx-platform" "$sha" "$console_v2_origin"
 bash "$here/smoke-migrate.sh" "$registry/masarx-platform-migrate:$sha" "$sha"
 
-printf '%s' "${GHCR_TOKEN:?}" | docker login ghcr.io --username "${GITHUB_ACTOR:?}" --password-stdin
-unset GHCR_TOKEN
 printf '{}\n' > "$dir/digests.json"
 for service in "${products[@]}"; do
   image="$registry/masarx-platform-$service"

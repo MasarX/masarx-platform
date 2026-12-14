@@ -71,6 +71,7 @@ jobs:
         env:
           GATE_ATTEMPT: ${{ needs.ci-gate.outputs.attempt }}
           GHCR_TOKEN: ${{ github.token }}
+          MASARX_ENABLE_GHCR_BUILDCACHE: ${{ vars.MASARX_ENABLE_GHCR_BUILDCACHE || 'false' }}
           DEV_RUNTIME_BROWSER_PROFILE: ${{ secrets.DEV_RUNTIME_BROWSER_PROFILE }}
           DEV_RUNTIME_TURNSTILE_SITE_KEY: ${{ secrets.DEV_RUNTIME_TURNSTILE_SITE_KEY }}
           NEXT_PUBLIC_APP_NAME: ${{ vars.NEXT_PUBLIC_APP_NAME }}

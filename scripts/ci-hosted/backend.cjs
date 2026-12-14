@@ -17,7 +17,7 @@ const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardF
   exceptionFile, restoreIntegrationDatabase, runIntegration, hostedQaShard, runHostedQa } = require('./integration.cjs');
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 const { rollbackDir, containerDir, rollbackBatches, runRollbackSuite } = require('./rollback.cjs');
-const { migrationDigest, writeManifest, verifyReplayArtifact, exportReplayVolume, restoreReplayVolume,
+const { isReplayRequested, buildReplayBinding, writeManifest, verifyReplayArtifact, exportReplayVolume, restoreReplayVolume,
   verifyReplayInventoryGuard, verifyReplayServiceBootstrap } =
   require('./database-replay.cjs');
 
@@ -595,8 +595,7 @@ async function qualify(diagnostic) {
   const useDatabaseInit = !pinState.qualificationOnly && (performance || needsHostedDatabaseInit(process.env));
   const testRollbacks = useDatabaseInit && !shard && process.argv[2] !== 'performance';
   const integrationPartition = disposableShard ? shard : (performance && testRollbacks ? 'build' : undefined);
-  const replayRequested = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch'
-    && process.env.DATABASE_REPLAY_REQUESTED === 'true';
+  const replayRequested = isReplayRequested(process.env);
   const publishReplay = replayRequested && testRollbacks && process.env.GITHUB_JOB === 'database-replay-build';
   const restoreReplay = replayRequested && disposableShard;
   if (withEdge) pins = hostedPgtapPins(pins);
@@ -626,9 +625,9 @@ async function qualify(diagnostic) {
       || git(['rev-parse', 'HEAD']).trim() !== GITHUB_SHA || !/^[1-9]\d*$/.test(GITHUB_RUN_ID || '')) {
       throw new Error('Missing exact hosted database replay source');
     }
-    replay = { directory: path.join(RUNNER_TEMP, 'database-replay'), binding: {
-      commit: GITHUB_SHA, runId: GITHUB_RUN_ID, migrations: migrationDigest(source, files), image: databasePin.image_id,
-    } };
+    replay = { directory: path.join(RUNNER_TEMP, 'database-replay'), binding: buildReplayBinding({
+      commit: GITHUB_SHA, runId: GITHUB_RUN_ID, migrationSource: source, migrationFiles: files, image: databasePin.image_id,
+    }) };
   }
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-supabase-'));
   fs.chmodSync(temp, 0o700);

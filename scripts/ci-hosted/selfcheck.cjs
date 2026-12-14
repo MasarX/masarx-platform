@@ -394,6 +394,7 @@ assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/warm-ci-npm-cache.yml': 2,
   './.github/workflows/main-fast-guard.yml': 4,
   './.github/workflows/dev-container-images.yml': 1,
+  './.github/workflows/pr-hygiene.yml': 1,
 });
 // CodeQL has no merge_group trigger (#746, #2149), so a queue build reserves only `ci`.
 assert.deepEqual(prAdmission.mergeGroup, {
@@ -456,6 +457,23 @@ assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'schedule', 
 assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'workflow_dispatch', readSyntheticNightlyCall));
 assert.throws(() => checkHostedJobLimit({ ...syntheticNightlyJobs, rehearsal: {} }, 'schedule', readSyntheticNightlyCall),
   /schedule can select 23 hosted CI jobs \(limit 22\)/);
+
+const sharedPin = '5631ba692b8878b34f0a1f9543453da8b26a4af9';
+const sharedLabelSync = { sync: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/label-sync.yml@${sharedPin}` } };
+const sharedPrHygiene = { hygiene: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene.yml@${sharedPin}` } };
+assert.equal(countHostedJobs(sharedLabelSync, 'schedule'), 1);
+assert.equal(countHostedJobs(sharedLabelSync, 'workflow_dispatch'), 1);
+assert.equal(countHostedJobs(sharedLabelSync, 'pull_request'), 0);
+assert.equal(countHostedJobs(sharedPrHygiene, 'pull_request_target'), 1);
+assert.equal(countHostedJobs(sharedPrHygiene, 'push'), 1);
+assert.equal(countHostedJobs(sharedPrHygiene, 'schedule'), 1);
+assert.equal(countHostedJobs(sharedPrHygiene, 'pull_request'), 0);
+assert.throws(() => countHostedJobs({
+  bad: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/unknown.yml@${sharedPin}` },
+}, 'schedule'), /unrecognized shared reusable workflow/);
+assert.throws(() => countHostedJobs({
+  unpinned: { uses: 'OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene.yml@main' },
+}, 'schedule'), /expected a local reusable workflow/);
 
 assert.deepEqual(changedPaths(base, (command, args) => {
   assert.equal(command, 'git');
