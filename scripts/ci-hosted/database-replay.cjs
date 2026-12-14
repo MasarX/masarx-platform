@@ -238,5 +238,5 @@ async function verifyReplayServiceBootstrap(apiUrl, serviceRoleKey) {
   if (!Array.isArray(users) || users.length !== 0) throw new Error('Replay shard Auth inventory is not empty');
 }
 
-module.exports = { isReplayRequested, migrationDigest, configDigest, buildReplayBinding, writeManifest, verifyReplayArtifact,
+module.exports = { imagePattern, isReplayRequested, migrationDigest, configDigest, buildReplayBinding, writeManifest, verifyReplayArtifact,
   replayVolumeCommand, exportReplayVolume, restoreReplayVolume, verifyReplayInventoryGuard, verifyReplayServiceBootstrap };
