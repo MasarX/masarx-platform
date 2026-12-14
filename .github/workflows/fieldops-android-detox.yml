@@ -328,8 +328,18 @@ jobs:
           path: &sdk_cmake_archive ${{ runner.temp }}/${{ env.SDK_ARCHIVE_DIR }}/${{ env.CMAKE_SHA1 }}.zip
           key: fieldops-sdk-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CMAKE_SHA1 }}
       - *install_emulator_sdk
-      - *save_sdk_emulator
-      - *save_sdk_system_image
+      - name: Save verified Android SDK emulator archive
+        if: ${{ env.KEEP_SDK_ARCHIVES == 'true' && !inputs.run_smoke && steps.sdk_emulator.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *sdk_emulator_archive
+          key: ${{ steps.sdk_emulator.outputs.cache-primary-key }}
+      - name: Save verified Android SDK system image archive
+        if: ${{ env.KEEP_SDK_ARCHIVES == 'true' && !inputs.run_smoke && steps.sdk_system_image.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *sdk_system_image_archive
+          key: ${{ steps.sdk_system_image.outputs.cache-primary-key }}
       - name: Save verified Android SDK platform archive
         if: ${{ env.KEEP_SDK_ARCHIVES == 'true' && steps.sdk_platform.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -48,6 +48,7 @@ test('only protected main push can publish and reruns must repeat the gate', () 
   });
   expect(publish.if).toContain("github.event_name == 'push' && needs.ci-gate.outputs.attempt == github.run_attempt");
   const build = publish.steps.find(step => step.run === 'bash config/ops/images/dev-runtime/publish.sh');
+  expect(build.env.MASARX_ENABLE_GHCR_BUILDCACHE).toBe("${{ vars.MASARX_ENABLE_GHCR_BUILDCACHE || 'false' }}");
   for (const name of ['DEV_RUNTIME_BROWSER_PROFILE', 'DEV_RUNTIME_TURNSTILE_SITE_KEY']) {
     expect(build.env[name]).toBe('${{ secrets.' + name + ' }}');
     expect(image('publish.sh')).toContain('process.env.' + name);
@@ -374,15 +375,124 @@ test.each(products)('%s uses pinned stage bases and a locked, fileless npm build
   expect(bases.some(base => base.includes(`/node:${version}-`))).toBe(true);
   expect(dockerfile).toContain('npm ci --ignore-scripts');
   expect(dockerfile).not.toMatch(/^COPY\s+\.\s|^COPY .*\b(?:\.env|secrets|credentials)\b/m);
+  // Multi-stage cache ordering: only manifests/lockfiles enter before npm ci; app source copies come after.
+  const [beforeInstall, afterInstall] = dockerfile.split(/RUN .*npm ci --ignore-scripts[^\n]*\n/);
+  expect(afterInstall).toBeDefined();
+  expect(beforeInstall).toContain('COPY .nvmrc package.json package-lock.json ./');
+  const lockfile = JSON.parse(readFileSync(join(repo, 'package-lock.json'), 'utf8'));
+  const workspaceManifestDirs = Object.values(lockfile.packages || {})
+    .filter(entry => entry && entry.link === true && typeof entry.resolved === 'string')
+    .map(entry => entry.resolved)
+    .sort();
+  expect(workspaceManifestDirs.length).toBeGreaterThan(0);
+  for (const dir of workspaceManifestDirs) {
+    expect(beforeInstall).toContain(`COPY ${dir}/package.json ${dir}/`);
+  }
+  expect(beforeInstall).not.toMatch(/^COPY (?:apps\/|packages\/|scripts\/|assets\/|supabase\/functions\/|docs\/|config\/)\s/m);
+  expect(afterInstall).toMatch(/^COPY apps\/ apps\/$/m);
+  expect(afterInstall).toMatch(/^COPY packages\/ packages\/$/m);
   const ignore = readFileSync(join(repo, '.dockerignore'), 'utf8');
   for (const line of ['.git', '**/.env*', '**/secrets', '**/test-results']) expect(ignore.split('\n')).toContain(line);
   if (service === 'migrate') {
+    expect(beforeInstall).not.toContain('COPY --from=deno');
+    expect(afterInstall).toMatch(/^COPY --from=deno \/deno \/usr\/local\/bin\/deno$/m);
     expect(dockerfile).toContain('CMD ["/usr/local/bin/masarx-migrate"]');
     expect(dockerfile).not.toContain('browser_profile');
   } else {
     expect(dockerfile).toMatch(/^USER node$/m);
     expect(dockerfile).toContain('id=browser_profile,required=true');
   }
+});
+
+test('all five dev-runtime Dockerfiles share an identical AS build prefix through npm ci for 5-way local deduplication', () => {
+  const buildPrefixes = products.map(service => {
+    const dockerfile = image(service + '.Dockerfile');
+    const match = dockerfile.match(/(FROM docker\.io\/library\/node:[^\n]+ AS build\n[\s\S]*?RUN [^\n]*npm ci --ignore-scripts[^\n]*)/);
+    expect(match).not.toBeNull();
+    return match[1];
+  });
+  for (const prefix of buildPrefixes.slice(1)) {
+    expect(prefix).toBe(buildPrefixes[0]);
+  }
+});
+
+const consoleCacheFrom = ['--cache-from', 'type=registry,ref=ghcr.io/masarx/masarx-platform-console:buildcache'];
+const consoleCacheTo = ['--cache-to', 'type=registry,ref=ghcr.io/masarx/masarx-platform-console:buildcache,mode=max'];
+
+test.each([
+  ['protected main push with unset MASARX_ENABLE_GHCR_BUILDCACHE (fail-closed $0 default)', {
+    GITHUB_REPOSITORY: 'MasarX/masarx-platform',
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_REF_PROTECTED: 'true',
+  }, []],
+  ['protected main push with MASARX_ENABLE_GHCR_BUILDCACHE=false (fail-closed $0 guard)', {
+    GITHUB_REPOSITORY: 'MasarX/masarx-platform',
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_REF_PROTECTED: 'true',
+    MASARX_ENABLE_GHCR_BUILDCACHE: 'false',
+  }, []],
+  ['protected main push with non-true MASARX_ENABLE_GHCR_BUILDCACHE=1 (strict true required)', {
+    GITHUB_REPOSITORY: 'MasarX/masarx-platform',
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_REF_PROTECTED: 'true',
+    MASARX_ENABLE_GHCR_BUILDCACHE: '1',
+  }, []],
+  ['protected main push with MASARX_ENABLE_GHCR_BUILDCACHE=true', {
+    GITHUB_REPOSITORY: 'MasarX/masarx-platform',
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_REF_PROTECTED: 'true',
+    MASARX_ENABLE_GHCR_BUILDCACHE: 'true',
+  }, [...consoleCacheFrom, ...consoleCacheTo]],
+  ['pull_request event with MASARX_ENABLE_GHCR_BUILDCACHE=true', {
+    GITHUB_REPOSITORY: 'MasarX/masarx-platform',
+    GITHUB_EVENT_NAME: 'pull_request',
+    GITHUB_REF: 'refs/pull/1/merge',
+    GITHUB_REF_PROTECTED: 'false',
+    MASARX_ENABLE_GHCR_BUILDCACHE: 'true',
+  }, consoleCacheFrom],
+  ['unprotected main push with MASARX_ENABLE_GHCR_BUILDCACHE=true', {
+    GITHUB_REPOSITORY: 'MasarX/masarx-platform',
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_REF_PROTECTED: 'false',
+    MASARX_ENABLE_GHCR_BUILDCACHE: 'true',
+  }, consoleCacheFrom],
+  ['feature branch push with MASARX_ENABLE_GHCR_BUILDCACHE=true', {
+    GITHUB_REPOSITORY: 'MasarX/masarx-platform',
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REF: 'refs/heads/feat/test',
+    GITHUB_REF_PROTECTED: 'true',
+    MASARX_ENABLE_GHCR_BUILDCACHE: 'true',
+  }, consoleCacheFrom],
+])('publish.sh BuildKit registry cache args for %s', (_label, envOverrides, expectedArgs) => {
+  const bash = process.platform === 'win32' ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
+  const env = { ...process.env, BASH_ENV: '', ...envOverrides };
+  if (!Object.prototype.hasOwnProperty.call(envOverrides, 'MASARX_ENABLE_GHCR_BUILDCACHE')) {
+    delete env.MASARX_ENABLE_GHCR_BUILDCACHE;
+  }
+  const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-u', '-o', 'pipefail', '-c',
+    'source config/ops/images/dev-runtime/publish.sh; mapfile -t args < <(buildkit_cache_args ghcr.io/masarx/masarx-platform-console); if (( ${#args[@]} > 0 )); then printf "%s\\n" "${args[@]}"; fi'], {
+    cwd: repo,
+    encoding: 'utf8',
+    timeout: 5000,
+    env,
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(0);
+  const lines = result.stdout.trim() === '' ? [] : result.stdout.trim().split('\n');
+  expect(lines).toEqual(expectedArgs);
+});
+
+test('publish.sh pins the docker-container BuildKit builder image by immutable SHA-256 digest', () => {
+  const script = readFileSync(join(repo, 'config/ops/images/dev-runtime/publish.sh'), 'utf8');
+  expect(script).toMatch(
+    /docker buildx create --name "\$builder" --driver docker-container[\s\\]+--driver-opt image=moby\/buildkit@sha256:[0-9a-f]{64}[\s\\]+--use/,
+  );
+  expect(script).not.toMatch(/moby\/buildkit:(?:buildx-stable-1|latest)/);
 });
 
 test.each(['console', 'portal'])('%s opts into standalone and the health headers per image build', async service => {
