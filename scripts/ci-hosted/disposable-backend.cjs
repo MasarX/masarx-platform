@@ -9,6 +9,8 @@ const {
   completePins, configureHostedDatabase, disableHostedAutovacuum, hostedStackPorts, imageGuard,
   installHostedCli, migrationInventory, verifyHostedDatabaseInit, writeHostedStackConfig,
 } = require('./backend.cjs');
+const { isReplayRequested, buildReplayBinding, restoreReplayVolume, verifyReplayArtifact } = require('./database-replay.cjs');
+const { git } = require('./target-policy.cjs');
 const { prepareImages } = require('./images.cjs');
 const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
 const { functionsForDeploy, loadRegistry } = require('../edge/functions-registry.js');
@@ -126,6 +128,25 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
     const { exclude, psqlClientMajor } = loadLaneConfig();
     const { major } = readSupabaseConfig();
     assert.equal(String(major), String(psqlClientMajor));
+    const databasePin = dbPins.find(pin => pin.role === 'database');
+    const restoreReplay = isReplayRequested(process.env);
+    const migrationSource = path.resolve('supabase/migrations');
+    const migrationFiles = fs.readdirSync(migrationSource).filter(name => name.endsWith('.sql')).sort();
+    let replay;
+    if (restoreReplay) {
+      const { RUNNER_TEMP, GITHUB_SHA, GITHUB_RUN_ID, DATABASE_REPLAY_SHA256 } = process.env;
+      assert(path.isAbsolute(RUNNER_TEMP || '') && /^[a-f0-9]{40}$/.test(GITHUB_SHA || '')
+        && git(['rev-parse', 'HEAD']).trim() === GITHUB_SHA && /^[1-9]\d*$/.test(GITHUB_RUN_ID || '')
+        && /^[a-f0-9]{64}$/.test(DATABASE_REPLAY_SHA256 || ''),
+      'Missing exact hosted database replay source');
+      replay = {
+        directory: path.join(RUNNER_TEMP, 'database-replay'),
+        expectedSha256: DATABASE_REPLAY_SHA256,
+        binding: buildReplayBinding({
+          commit: GITHUB_SHA, runId: GITHUB_RUN_ID, migrationSource, migrationFiles, image: databasePin.image_id,
+        }),
+      };
+    }
 
     step = 'prepare: workspace';
     fs.mkdirSync(workdir, { mode: 0o700 });
@@ -205,6 +226,14 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
       assert.equal(new URL(values.DATABASE_URL).port, String(ports.dbPort));
       assert.equal(new URL(values.SUPABASE_URL).port, String(ports.apiPort));
     };
+    if (restoreReplay) {
+      step = 'start: database replay verify';
+      await verifyReplayArtifact(replay.directory, replay.binding, replay.expectedSha256);
+      step = 'start: database replay restore';
+      await restoreReplayVolume({
+        checked: quiet, env, volume: databaseContainer, image: databasePin.runtimeId, directory: replay.directory,
+      });
+    }
     step = 'start: database stack';
     fs.writeFileSync(path.join(workdir, 'started'), '');
     await launch(exclude);
@@ -218,23 +247,27 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
       'PGPASSWORD="$POSTGRES_PASSWORD" exec psql "$@"', 'sh', '--host=127.0.0.1', '--username=supabase_admin',
       '--dbname=postgres', '--no-psqlrc', '--no-password', '--quiet', '--tuples-only', '--no-align',
       '--set=ON_ERROR_STOP=1', ...sql.flatMap(statement => ['-c', statement])]);
-    step = 'start: from-zero migration replay';
+    step = restoreReplay ? 'start: restored migration verification' : 'start: from-zero migration replay';
     await db.connect();
     try {
-      const history = await db.query("SELECT to_regclass('supabase_migrations.schema_migrations') AS history");
-      if (history.rows[0].history) {
-        const migrations = await db.query('SELECT count(*)::int AS count FROM supabase_migrations.schema_migrations');
-        assert.equal(migrations.rows[0].count, 0);
+      if (!restoreReplay) {
+        const history = await db.query("SELECT to_regclass('supabase_migrations.schema_migrations') AS history");
+        if (history.rows[0].history) {
+          const migrations = await db.query('SELECT count(*)::int AS count FROM supabase_migrations.schema_migrations');
+          assert.equal(migrations.rows[0].count, 0);
+        }
       }
       await disableHostedAutovacuum(initial.DATABASE_URL, ports.dbPort, admin, db);
       await configureHostedDatabase(admin, db, false);
-      const migrations = path.join(workdir, 'supabase', 'migrations');
-      fs.rmdirSync(migrations);
-      fs.symlinkSync(path.resolve('supabase/migrations'), migrations, 'dir');
-      await cliRun(['migration', 'up', '--local'], 600_000);
+      if (!restoreReplay) {
+        const migrations = path.join(workdir, 'supabase', 'migrations');
+        fs.rmdirSync(migrations);
+        fs.symlinkSync(migrationSource, migrations, 'dir');
+        await cliRun(['migration', 'up', '--local'], 600_000);
+      }
       const applied = await db.query('SELECT version FROM supabase_migrations.schema_migrations ORDER BY version');
-      assert.deepEqual(applied.rows.map(row => row.version), migrationInventory(fs.readdirSync(migrations)));
-      console.log(`Disposable backend replay: ${applied.rowCount} migrations`);
+      assert.deepEqual(applied.rows.map(row => row.version), migrationInventory(migrationFiles));
+      console.log(`Disposable backend replay${restoreReplay ? ' restored' : ''}: ${applied.rowCount} migrations`);
       if (withLabelWorker) {
         step = 'start: local label provider';
         const invokeUrl = edgeEnv.EDGE_SUPABASE_URL + '/functions/v1/' + labelRenderer;

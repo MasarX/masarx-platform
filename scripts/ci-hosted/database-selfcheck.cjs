@@ -9,7 +9,7 @@ const { format } = require('node:util');
 const { runInNewContext } = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { retry, run, stage, lines, writeReport } = require('./process.cjs');
-const { migrationProgress, completePins, backendLint, waitForCronPause, hostedStackPorts, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, pgtapDeadline } = require('./backend.cjs');
+const { migrationInventory, migrationProgress, completePins, backendLint, waitForCronPause, hostedStackPorts, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, pgtapDeadline } = require('./backend.cjs');
 const { shardFiles, shardEnvironment, shardResults, hostedBatches } = require('./pgtap.cjs');
 const { seconds } = require('./pgtap-timings.json');
 const { checkInstallPolicy } = require('./install-policy.cjs');
@@ -24,7 +24,8 @@ const { loadBackendLocalPreSuiteCommands, loadBackendLocalPgtapEnv, loadLaneConf
 const { runHostedPgtap } = require('../ops/ci/cloud-pool-db-local-pgtap.js');
 const { databaseResult, PGTAP_SHARD_COUNT } = require('./database-result.cjs');
 const { rollbackBatches, rollbackChecks, runRollbackSuite } = require('./rollback.cjs');
-const { migrationDigest, writeManifest, verifyReplayArtifact } = require('./database-replay.cjs');
+const { isReplayRequested, migrationDigest, configDigest, buildReplayBinding, writeManifest, verifyReplayArtifact,
+  replayVolumeCommand } = require('./database-replay.cjs');
 
 const shardIndices = Array.from({ length: PGTAP_SHARD_COUNT }, (_, index) => index + 1);
 const shardId = index => `${index}/${PGTAP_SHARD_COUNT}`;
@@ -34,8 +35,14 @@ async function checkReplayArtifact(temp) {
   fs.mkdirSync(directory);
   const files = ['01_first.sql', '02_second.sql'];
   for (const file of files) fs.writeFileSync(path.join(directory, file), 'select 1;\n');
-  const binding = { commit: 'a'.repeat(40), runId: '42', migrations: migrationDigest(directory, files),
-    image: 'sha256:' + 'b'.repeat(64) };
+  const configFile = path.join(temp, 'config.toml');
+  fs.writeFileSync(configFile, '[db]\nmajor_version = 17\n');
+  const seedFile = path.join(temp, 'seed.sql');
+  fs.writeFileSync(seedFile, 'select 1;\n');
+  const binding = buildReplayBinding({
+    commit: 'a'.repeat(40), runId: '42', migrationSource: directory, migrationFiles: files,
+    image: 'sha256:' + 'b'.repeat(64), configPath: configFile, seedFiles: [seedFile],
+  });
   const archive = path.join(directory, 'postgres.tar.gz');
   fs.writeFileSync(archive, 'synthetic archive');
   const digest = await writeManifest(directory, binding);
@@ -43,20 +50,37 @@ async function checkReplayArtifact(temp) {
   await assert.rejects(verifyReplayArtifact(directory, { ...binding, commit: 'c'.repeat(40) }, digest), /commit mismatch/);
   await assert.rejects(verifyReplayArtifact(directory, { ...binding, runId: '43' }, digest), /runId mismatch/);
   await assert.rejects(verifyReplayArtifact(directory, { ...binding, image: 'sha256:' + 'd'.repeat(64) }, digest), /image mismatch/);
+  await assert.rejects(verifyReplayArtifact(directory, { ...binding, commit: 'not-a-sha' }, digest), /Invalid database replay binding commit/);
   assert.notEqual(migrationDigest(directory, [...files].reverse()), binding.migrations);
   fs.appendFileSync(path.join(directory, files[0]), 'select 2;\n');
   await assert.rejects(verifyReplayArtifact(directory, { ...binding, migrations: migrationDigest(directory, files) }, digest),
     /migrations mismatch/);
+  fs.appendFileSync(configFile, '[storage]\nenabled = true\n');
+  await assert.rejects(verifyReplayArtifact(directory, { ...binding, config: configDigest(configFile, [seedFile]) }, digest),
+    /config mismatch/);
+  fs.appendFileSync(seedFile, 'select 2;\n');
+  assert.notEqual(configDigest(configFile, [seedFile]), binding.config);
   fs.appendFileSync(archive, 'tampered');
   await assert.rejects(verifyReplayArtifact(directory, binding, digest), /archive SHA-256 mismatch/);
   const manifest = path.join(directory, 'manifest.json');
+  const manifestData = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+  fs.writeFileSync(manifest, JSON.stringify({ ...manifestData, extra: 'smuggled' }) + '\n');
+  await assert.rejects(verifyReplayArtifact(directory, binding, digest), /Unexpected database replay manifest field: extra/);
   fs.unlinkSync(manifest);
   await assert.rejects(verifyReplayArtifact(directory, binding, digest), { code: 'ENOENT', path: manifest });
   const tamperedDigest = await writeManifest(directory, binding);
   await assert.rejects(verifyReplayArtifact(directory, binding, digest), /archive SHA-256 mismatch/);
   fs.unlinkSync(archive);
   await assert.rejects(verifyReplayArtifact(directory, binding, tamperedDigest), { code: 'ENOENT', path: archive });
-  console.log('PASS: database replay rejects missing files and mismatched commit, run, image, migrations and archive bytes');
+  assert.equal(isReplayRequested({ GITHUB_EVENT_NAME: 'workflow_dispatch', DATABASE_REPLAY_REQUESTED: 'true' }), true);
+  assert.equal(isReplayRequested({ GITHUB_EVENT_NAME: 'merge_group', DATABASE_REPLAY_REQUESTED: 'true' }), false);
+  assert.equal(isReplayRequested({ GITHUB_EVENT_NAME: 'workflow_dispatch', DATABASE_REPLAY_REQUESTED: 'false' }), false);
+  assert.equal(isReplayRequested({ DATABASE_REPLAY_REQUESTED: 'true' }), false);
+  assert.ok(replayVolumeCommand({ volume: `supabase_db_hosted-${'a'.repeat(16)}`, image: binding.image, directory }, false, 'true').length > 0);
+  assert.ok(replayVolumeCommand({ volume: `supabase_db_journey-${'b'.repeat(16)}`, image: binding.image, directory }, false, 'true').length > 0);
+  assert.throws(() => replayVolumeCommand({ volume: 'supabase_db_other-1234', image: binding.image, directory }, false, 'true'),
+    /requires a disposable volume/);
+  console.log('PASS: database replay rejects missing files, extra fields, bad volume names and mismatched commit, run, image, migrations, config/seed and archive bytes');
 }
 
 async function checkIntegrationImageGuard() {
@@ -757,6 +781,121 @@ async function checkDisposableFailures(inChild = false) {
   await expectFailure('fieldops-fixture.cjs', 'seed', ['seed: begin transaction failed: SQLSTATE 57P01'], {
     dependencies: { pg: { Client: class extends Client { async query() { throw fault({ code: '57P01', severity: 'FATAL' }); } } } },
   });
+
+  // Disposable backend replay reuse: positive round-trip and fail-closed rejection on tamper/stale/wrong commit.
+  const replayTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'disposable-replay-'));
+  try {
+    const replayDir = path.join(replayTemp, 'database-replay');
+    fs.mkdirSync(replayDir, { mode: 0o700 });
+    const migrationFiles = fs.readdirSync(path.resolve('supabase/migrations')).filter(name => name.endsWith('.sql')).sort();
+    const expectedVersions = migrationInventory(migrationFiles);
+    const dbPin = pins.find(pin => pin.role === 'database');
+    const headCommit = 'e'.repeat(40);
+    const replayBinding = buildReplayBinding({
+      commit: headCommit, runId: '777', migrationSource: path.resolve('supabase/migrations'),
+      migrationFiles, image: dbPin.image_id,
+    });
+    fs.writeFileSync(path.join(replayDir, 'postgres.tar.gz'), 'synthetic-replayed-volume');
+    const replaySha = await writeManifest(replayDir, replayBinding);
+    const replayCalls = { restored: [], cliCommands: [] };
+    const replayEnv = {
+      ...fixtureEnv, RUNNER_TEMP: replayTemp, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_SHA: headCommit, GITHUB_RUN_ID: '777',
+      DATABASE_REPLAY_REQUESTED: 'true', DATABASE_REPLAY_SHA256: replaySha,
+    };
+    const runReplayCase = async (envOverrides = {}, bindingOverride = null) => {
+      replayCalls.restored.length = 0;
+      replayCalls.cliCommands.length = 0;
+      const filename = path.join(__dirname, 'disposable-backend.cjs');
+      const fallback = createRequire(filename);
+      const mod = { exports: {} };
+      const processStub = { cwd: process.cwd, argv: ['node', filename, 'start'], platform: 'linux', env: { ...replayEnv, ...envOverrides } };
+      const errors = [];
+      const logs = [];
+      const replayModule = fallback('./database-replay.cjs');
+      const requires = {
+        'node:fs': {
+          ...fixtureFs,
+          readdirSync: dir => String(dir).endsWith(path.join('supabase', 'migrations')) ? migrationFiles : [],
+        },
+        './backend.cjs': { ...backend, migrationInventory },
+        './target-policy.cjs': { git: () => headCommit + '\n' },
+        './database-replay.cjs': {
+          ...replayModule,
+          ...(bindingOverride ? { buildReplayBinding: () => bindingOverride } : {}),
+          restoreReplayVolume: async args => { replayCalls.restored.push(args); },
+        },
+        './images.cjs': {
+          async prepareImages(requested) {
+            for (const pin of requested) pin.runtimeId = pin.image_id;
+          },
+        },
+        './process.cjs': {
+          async run(_cmd, args) {
+            replayCalls.cliCommands.push(args[0]);
+            return cliRun(_cmd, args);
+          },
+        },
+        '../ci/nightly-local.cjs': stack,
+        '../ops/ci/cloud-pool-db-local.js': settings,
+        '../ops/workspace/edge-db-jwt.js': { ...edgeJwt, isJwtSignedWithSecret: () => true },
+        pg: { Client: class extends Client {
+          async query(sql) {
+            if (sql.includes('SELECT version FROM supabase_migrations.schema_migrations')) {
+              return { rows: expectedVersions.map(version => ({ version })), rowCount: expectedVersions.length };
+            }
+            return super.query(sql);
+          }
+        } },
+      };
+      const requireStub = id => Object.hasOwn(requires, id) ? requires[id] : fallback(id);
+      requireStub.main = mod;
+      const exec = runInNewContext(fs.readFileSync(filename, 'utf8'), {
+        module: mod, require: requireStub, process: processStub, Buffer, URL, AbortSignal, fetch: fetchOk, __dirname,
+        console: { log(...a) { logs.push(format(...a)); }, error(...a) { errors.push(format(...a)); } },
+      }, { filename });
+      await exec;
+      return { exitCode: processStub.exitCode, errors, logs };
+    };
+
+    const ok = await runReplayCase();
+    assert.equal(ok.exitCode, undefined);
+    assert.deepEqual(ok.errors, []);
+    assert.equal(replayCalls.restored.length, 1);
+    assert.match(replayCalls.restored[0].volume, /^supabase_db_journey-[a-f0-9]{16}$/);
+    assert.equal(replayCalls.cliCommands.includes('migration'), false, 'replay restore must skip cold migration up');
+    assert(ok.logs.some(line => line.includes('Disposable backend replay restored:')));
+
+    const nonDispatch = await runReplayCase({ GITHUB_EVENT_NAME: 'merge_group' });
+    assert.equal(nonDispatch.exitCode, undefined);
+    assert.deepEqual(nonDispatch.errors, []);
+    assert.equal(replayCalls.restored.length, 0);
+    assert.equal(replayCalls.cliCommands.includes('migration'), true, 'non-dispatch event must stay on cold migration path');
+    assert(nonDispatch.logs.some(line => line.includes('Disposable backend replay:')));
+
+    const wrongCommit = await runReplayCase({ GITHUB_SHA: 'f'.repeat(40) });
+    assert.equal(wrongCommit.exitCode, 1);
+    assert.equal(replayCalls.restored.length, 0);
+    assert.equal(replayCalls.cliCommands.includes('start'), false);
+
+    const staleMigrations = await runReplayCase({}, { ...replayBinding, migrations: '0'.repeat(64) });
+    assert.equal(staleMigrations.exitCode, 1);
+    assert.equal(replayCalls.restored.length, 0);
+    assert.equal(replayCalls.cliCommands.includes('start'), false);
+
+    const staleConfig = await runReplayCase({}, { ...replayBinding, config: '1'.repeat(64) });
+    assert.equal(staleConfig.exitCode, 1);
+    assert.equal(replayCalls.restored.length, 0);
+    assert.equal(replayCalls.cliCommands.includes('start'), false);
+
+    fs.appendFileSync(path.join(replayDir, 'postgres.tar.gz'), 'tampered');
+    const tampered = await runReplayCase();
+    assert.equal(tampered.exitCode, 1);
+    assert.equal(replayCalls.restored.length, 0);
+    assert.equal(replayCalls.cliCommands.includes('start'), false);
+    console.log('PASS: disposable backend verifies and restores replay archive, skips cold migrations, and fails closed on wrong commit, stale migrations/config or tampered payload');
+  } finally {
+    fs.rmSync(replayTemp, { recursive: true, force: true });
+  }
 }
 
 async function main() {
