@@ -1652,7 +1652,7 @@ unzip() { printf 'unpacked\n'; }
     expect(install.if).toBe("inputs.keys-only != 'true' && steps.chromium.outputs.cache-hit != 'true'");
     expect(install.run).toBe('node node_modules/@playwright/test/cli.js install chromium');
     expect(save.uses).toBe(restore.uses.replace('/restore@', '/save@'));
-    expect(save.if).toBe("inputs.keys-only != 'true' && inputs.warm == 'true' && steps.chromium.outputs.cache-hit != 'true'");
+    expect(save.if).toBe("inputs.keys-only != 'true' && inputs.warm == 'true' && github.ref == 'refs/heads/main' && github.event.repository.fork == false && steps.chromium.outputs.cache-hit != 'true'");
     expect(save.with).toEqual({
       path: restore.with.path,
       key: '${{ steps.chromium.outputs.cache-primary-key }}',

@@ -42,7 +42,7 @@ runs:
       # The Ubuntu runner image already supplies the Chromium runtime libraries.
       run: node node_modules/@playwright/test/cli.js install chromium
     - name: Save locked Chromium
-      if: inputs.keys-only != 'true' && inputs.warm == 'true' && steps.chromium.outputs.cache-hit != 'true'
+      if: inputs.keys-only != 'true' && inputs.warm == 'true' && github.ref == 'refs/heads/main' && github.event.repository.fork == false && steps.chromium.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/ms-playwright

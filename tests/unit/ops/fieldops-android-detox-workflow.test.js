@@ -313,8 +313,10 @@ test('both Detox legs restore exact shared SDK pins and save verified misses onl
         path: restore.with.path,
         key: '${{ steps.' + stepId + '.outputs.cache-primary-key }}',
       });
-      expect(save.if).toBe("${{ env.KEEP_SDK_ARCHIVES == 'true' && steps." +
-        stepId + ".outputs.cache-hit != 'true' }}");
+      const expectedSaveIf = jobId === 'fixture-detox' && smokePackages.includes(prefix)
+        ? "${{ env.KEEP_SDK_ARCHIVES == 'true' && !inputs.run_smoke && steps." + stepId + ".outputs.cache-hit != 'true' }}"
+        : "${{ env.KEEP_SDK_ARCHIVES == 'true' && steps." + stepId + ".outputs.cache-hit != 'true' }}";
+      expect(save.if).toBe(expectedSaveIf);
     }
   }
 });
