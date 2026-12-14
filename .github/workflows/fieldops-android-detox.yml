@@ -289,7 +289,7 @@ jobs:
     name: FieldOps Android persisted writes
     if: github.event_name != 'workflow_run' && inputs.run_writes
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 36
     defaults:
       run:
         shell: bash

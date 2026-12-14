@@ -5,6 +5,7 @@ umask 077
 cd "$(git rev-parse --show-toplevel)"
 sha=$(git rev-parse HEAD)
 hosted=${NIGHTLY_HOSTED_EXTENDED:-0}
+workspace_cached=${NIGHTLY_WORKSPACE_CACHED:-0}
 if [[ -e result.json || -L result.json || -e nightly.log || -L nightly.log ]]; then
   echo 'Nightly evidence already exists in this checkout.' >&2
   exit 1
@@ -188,7 +189,12 @@ if ! run_suite 'Nightly suite inventory' error '' node scripts/ci/nightly-covera
 if ! run_suite 'Empty known failure baseline' error '' test ! -e config/ci/known-failures.txt; then exit 1; fi
 if ! run_suite 'Loopback fixture safety' error '' check_targets; then exit 1; fi
 if ! run_suite 'Available local fixture ports' error '' node scripts/ci/nightly-local.cjs ports-free; then exit 1; fi
-if ! run_suite 'Locked dependency install' error '' npm ci --ignore-scripts --no-audit --no-fund; then exit 1; fi
+if [[ $hosted == 1 && $workspace_cached == 1 && -d node_modules ]]; then
+  printf '[nightly] skip Locked dependency install (reusing cached locked workspace dependencies)\n' | tee -a nightly.log
+  record_suite_summary skip 'Locked dependency install' 0
+else
+  if ! run_suite 'Locked dependency install' error '' npm ci --ignore-scripts --no-audit --no-fund; then exit 1; fi
+fi
 mkdir -p ci-reports
 
 property_seed=$((16#${sha:0:8}))
@@ -267,7 +273,16 @@ if [[ $hosted == 1 ]]; then
   browser=(node scripts/ci-hosted/tasks.cjs browser-install)
   webkit=("${playwright_install[@]}" --with-deps webkit)
 fi
-if run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
+chromium_ready=0
+if [[ $hosted == 1 && $workspace_cached == 1 && -d "${PLAYWRIGHT_BROWSERS_PATH:-}" ]] &&
+  [[ -n $(find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 3 -name 'chrome' -type f -print -quit 2>/dev/null) ]]; then
+  printf '[nightly] skip Install locked Chromium (reusing cached locked Chromium)\n' | tee -a nightly.log
+  record_suite_summary skip 'Install locked Chromium' 0
+  chromium_ready=1
+elif run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
+  chromium_ready=1
+fi
+if [[ $chromium_ready -eq 1 ]]; then
   # nightly-covers: test:e2e playwright.config.ts test:e2e:fieldops playwright.fieldops.config.ts
   # nightly-covers: test:e2e:fieldops-mobile tests/e2e/fieldops-mobile/playwright.config.ts
   # nightly-covers: test:e2e:console test:e2e:console:seed test:e2e:console:live test:e2e:console:live:local apps/console-v2/playwright.e2e.config.ts
