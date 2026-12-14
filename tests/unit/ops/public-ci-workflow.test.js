@@ -282,6 +282,15 @@ function hostedInputs(root, tracked, commands, gatePatterns) {
 test('literal hosted workflow inputs, npm targets and transitive runtime inputs are covered by the verdict policy', () => {
   const root = path.resolve(__dirname, '../../..');
   const criticalPaths = require('../../../config/ci/critical-paths.json');
+  expect(Object.keys(criticalPaths.paths).sort()).toEqual([
+    'hostNetworkFirewall',
+    'production',
+    'realData',
+    'releaseGates',
+    'safetyRules',
+    'secrets',
+  ]);
+  expect(criticalPaths.paths.releaseGates).toContain('.github/workflows/**');
   const policy = readPolicy(criticalPaths);
   const tracked = new Set(execFileSync('git', ['ls-files', '-z'], {
     cwd: root, encoding: 'utf8',
@@ -300,7 +309,86 @@ test('literal hosted workflow inputs, npm targets and transitive runtime inputs 
   ]);
   const gatePatterns = [...criticalPaths.paths.releaseGates, ...criticalPaths.paths.production];
   const { files, manifests } = hostedInputs(root, tracked, commands, gatePatterns);
-  const missing = new Set([...files].filter(file => !matchesCriticalPath(policy, file)));
+  // Explicit non-gate exclusions per engineering standard r56 §3: any new CI/deploy/gate
+  // script or test-runner/selection config outside these narrow categories fails this test.
+  const nonGateExactExclusions = new Set([
+    // Formatter, bundler, bundle-size, and static asset manifests
+    'apps/console-v2/.prettierrc.json',
+    'apps/console-v2/scripts/check-bundle-size.mjs',
+    'apps/console-v2/vite.config.ts',
+    'apps/fieldops/babel.config.js',
+    'apps/fieldops/metro.config.js',
+    'packages/config/public-assets.json',
+    'packages/ui/map-worker-asset.json',
+    // Non-selection Jest reporter/transformer/env-isolation helpers (runner configs stay critical)
+    'config/tooling/jest.qa.reporter.js',
+    'config/tooling/jest.runtime-env-isolation.js',
+    'config/tooling/jest.ui-progress-runner.cjs',
+    'config/tooling/jest.worker-url-transformer.js',
+    // Non-gate index phase catalog and edge fixture/sync/vendor-notice/local-deno helpers
+    'config/ops/online-index-phases.json',
+    'scripts/edge/fixtures/label-renderer-preview/index.ts',
+    'scripts/edge/install-pinned-deno.sh',
+    'scripts/edge/prepare-resource-import-exceljs.js',
+    'scripts/edge/sync-shared.js',
+    'scripts/edge/vendor-notices/saxes-5.0.1-LICENSE',
+    // Local/DEV preview, workspace, mobile harness, and general utility helpers
+    'scripts/ops/branches/gen-env.js',
+    'scripts/ops/db-connect-smoke.js',
+    'scripts/ops/mobile/configure-fieldops-ios-xcuitest.rb',
+    'scripts/ops/mobile/fieldops-detox-archive.cjs',
+    'scripts/ops/mobile/fieldops-expo-peer-resolver.cjs',
+    'scripts/ops/mobile/fieldops-ios-a11y-ci.sh',
+    'scripts/ops/mobile/run-fieldops-expo.js',
+    'scripts/ops/pr-validation-focused-common.js',
+    'scripts/ops/pr-validation-focused-isolation.js',
+    'scripts/ops/pr-validation-focused-policy.js',
+    'scripts/ops/preview/shared.js',
+    'scripts/ops/vercel/fieldops-dev-hosting.js',
+    'scripts/ops/workspace/bounded-sync-command.js',
+    'scripts/ops/workspace/docker-runtime/git-metadata.js',
+    'scripts/ops/workspace/preview-branch-parent.js',
+    'scripts/ops/workspace/preview-name.js',
+    'scripts/ops/workspace/preview-ownership.js',
+    'scripts/ops/workspace/preview-project.js',
+    'scripts/ops/workspace/preview-supabase-config.js',
+    'scripts/ops/workspace/storage-schema-ready.js',
+    'scripts/ops/workspace/supabase-runtime.js',
+    'scripts/ops/workspace/trace-log.js',
+    'scripts/ops/workspace/with-full-preview-stack.js',
+    // Test fixture seeders, local port/cache cleaners, and non-config Detox harness helpers
+    'scripts/tests/bootstrap/lib/integration-fixtures.js',
+    'scripts/tests/bootstrap/online-index-fixtures.js',
+    'scripts/tests/bootstrap/seed-integration-fixtures.js',
+    'scripts/tests/bootstrap/seed-pgtap-fixtures.js',
+    'scripts/tests/clear-next-cache.js',
+    'scripts/tests/stop-port-listeners.js',
+    'scripts/utils/cli-args.js',
+    'scripts/utils/geocoding-policy.js',
+    'scripts/utils/hash-url-target.js',
+    'scripts/utils/load-public-env.js',
+    'scripts/utils/pg-pool-guard.js',
+    'scripts/utils/resolve-local-web-server-port.js',
+    'scripts/utils/webhook-ingest-policy.js',
+    'tests/e2e/fieldops-e2e-detox/android-window-hierarchy.cjs',
+    'tests/e2e/fieldops-e2e-detox/android.init.gradle',
+    'tests/e2e/fieldops-e2e-detox/boot-emulator.sh',
+    'tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh',
+    'tests/e2e/fieldops-e2e-detox/gradle-failure.cjs',
+    'tests/e2e/fieldops-e2e-detox/hosted-evidence.cjs',
+    'tests/e2e/fieldops-e2e-detox/hosted-jest-environment.cjs',
+    'tests/e2e/fieldops-e2e-detox/run-hosted-detox.sh',
+  ]);
+  const isNonGateWorkflowInput = file =>
+    nonGateExactExclusions.has(file) ||
+    /(?:^|\/)tsconfig(?:\.[\w.-]+)?\.json$/.test(file) || // TypeScript compiler configs
+    /^config\/dev\/[^/]+\.json$/.test(file) || // DEV-only synthetic readout/size/role configs
+    /^config\/ops\/images\/dev-runtime\//.test(file) || // DEV runtime container image helpers
+    /^scripts\/frontend\//.test(file) || // Frontend landing/asset/preview build helpers
+    /^scripts\/qa\//.test(file); // QA smoke/load/logging helpers
+  const missing = new Set(
+    [...files].filter(file => !isNonGateWorkflowInput(file) && !matchesCriticalPath(policy, file)),
+  );
   for (const file of manifests) {
     if (!policy.packageScriptFiles.includes(file) && !matchesCriticalPath(policy, file)) missing.add(file);
   }

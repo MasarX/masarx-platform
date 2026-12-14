@@ -488,7 +488,12 @@ const consoleV2VitestEntries = [
   'apps/console-v2/vitest.config.ts',
 ];
 const criticalPathPolicy = readPolicy(require('../../config/ci/critical-paths.json'));
-for (const file of consoleV2VitestEntries) {
+for (const file of [
+  ...consoleV2VitestEntries,
+  '.github/workflows/public-ci.yml',
+  'scripts/ci-hosted/changes.cjs',
+  'scripts/ci-hosted/review-verdict.cjs',
+]) {
   assert.equal(matchesCriticalPath(criticalPathPolicy, file), true, file);
 }
 for (const file of [
