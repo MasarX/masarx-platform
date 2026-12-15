@@ -21,6 +21,28 @@ function planReasons(planned, actual, kind) {
   if ([...actual].some(value => !expected.has(value))) reasons.push(`UNEXPECTED_${kind}`);
   return reasons;
 }
+function collectedIds(report, expectedFiles, root) {
+  const files = new Set();
+  const ids = [];
+  for (const suite of report.testResults) {
+    const file = path.relative(root, suite.name).split(path.sep).join('/');
+    if (files.has(file) || suite.status !== 'skipped' || !suite.assertionResults.length) {
+      throw new Error(`Invalid Jest collection for ${file}`);
+    }
+    files.add(file);
+    for (const test of suite.assertionResults) {
+      if (test.status !== 'pending' || typeof test.fullName !== 'string' || !test.fullName.trim()) {
+        throw new Error(`Invalid collected Jest assertion for ${file}`);
+      }
+      ids.push(identity(file, test.fullName));
+    }
+  }
+  if (report.success !== true || report.wasInterrupted !== false || report.numTotalTests !== ids.length ||
+      report.numTotalTestSuites !== files.size || planReasons(expectedFiles, files, 'TEST_FILES').length) {
+    throw new Error('Incomplete Jest collection');
+  }
+  return ids;
+}
 function evaluate(report, expected, exitCode, root, { expectedFiles, expectedIds } = {}) {
   const failed = new Set();
   const executed = new Set();
@@ -201,7 +223,7 @@ function main() {
   const suffix = (shard ? `.${shard.replace('/', '-of-')}` : '') + (proposedDiagnostics ? '.proposed' : '');
   const list = 'config/ci/known-failures.txt';
   let temp; let base; let authority = new Map(); let entries = new Map(); let expected = new Set();
-  let report; let verdict; let result; let stage = 'configuration'; let errorMessage = null;
+  let report; let verdict; let result; let expectedIds; let stage = 'configuration'; let errorMessage = null;
   try {
     const config = `config/tooling/jest.config${lane === 'integration' ? '' : `.${lane}`}.js`;
     if (!fs.existsSync(config)) throw new Error(`Missing ${config}`);
@@ -230,9 +252,15 @@ function main() {
       console.log(`[jest-tia] ${lane} shard ${shard}: 0 assigned TIA files (${tiaFiles.length} total); exiting cleanly.`);
       return;
     }
-    let paths = shardTiaFiles;
+    const fastIntegration = lane === 'integration' && process.argv[3] === '--runTestsByPath';
+    let paths = fastIntegration ? process.argv.slice(4) : shardTiaFiles;
     let expectedFiles = paths ?? undefined;
-    if (shard && !tiaFiles) {
+    if (fastIntegration) {
+      if (shard || !paths.length || paths.some(file => !/^tests\/integration\/[\w/-]+\.test\.js$/.test(file))) {
+        throw new Error('Expected unsharded integration test paths');
+      }
+      expected.clear();
+    } else if (shard && !tiaFiles) {
       stage = 'inventory';
       const collect = args => {
         result = spawnSync('npm', ['run', '--silent', script, '--', '--listTests', '--json', ...args], {
@@ -250,24 +278,33 @@ function main() {
     } else if (shardTiaFiles) {
       expected = new Set([...entries].filter(([, file]) => file && shardTiaFiles.includes(file)).map(([id]) => id));
     }
-    stage = 'execution';
     const jestArgs = paths
       ? ['--runTestsByPath', ...paths]
       : (shard ? [`--shard=${shard}`] : []);
     if (shardTiaFiles) {
       console.log(`[jest-tia] ${lane}${shard ? ` shard ${shard}` : ''}: running ${shardTiaFiles.length} TIA-selected test file(s): ${shardTiaFiles.join(', ')}`);
     }
-    result = spawnSync('npm', ['run', script, '--', ...jestArgs, '--json', `--outputFile=${output}`, '--reporters=default'], {
+    const runJest = (destination, ...args) => spawnSync('npm', ['run', script, '--', ...jestArgs, ...args, '--json', `--outputFile=${destination}`, '--reporters=default'], {
       env: { ...process.env, ENV_FILE: os.devNull, ENV_FILE_APPEND: '0', ENV_FILE_OVERRIDE: '0',
         QA_RUN_ID: '', JEST_RETRY_TIMES: '0',
         ...(lane === 'ui' ? {} : { NODE_OPTIONS: '--experimental-vm-modules' }) },
       encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
     });
+    if (fastIntegration) {
+      stage = 'inventory';
+      // Jest 29 lists files only. A no-match discovery pass registers parameterized cases without running them.
+      const inventory = path.join(temp, 'inventory.json');
+      result = runJest(inventory, '--testNamePattern=(?!)');
+      if (result.error || result.status !== 0) throw new Error('Jest integration collection failed');
+      expectedIds = collectedIds(JSON.parse(fs.readFileSync(inventory, 'utf8')), expectedFiles, root);
+    }
+    stage = 'execution';
+    result = runJest(output);
     if (!fs.existsSync(output)) throw new Error('Jest infrastructure/configuration failure; no valid JSON result');
     stage = 'result-parse';
     report = JSON.parse(fs.readFileSync(output, 'utf8'));
     stage = 'gate';
-    verdict = evaluate(report, expected, result.error || result.signal ? null : result.status, root, { expectedFiles });
+    verdict = evaluate(report, expected, result.error || result.signal ? null : result.status, root, { expectedFiles, expectedIds });
     for (const id of verdict.failed) {
       if (expected.has(id)) console.log(`::warning title=Known failure tolerated::${lane}: ${id} from target ${base}`);
     }
@@ -286,6 +323,7 @@ function main() {
   } finally {
     const summary = { lane, shard, proposedDiagnostics, sha: process.env.GITHUB_SHA || 'unknown', stage, error: errorMessage,
       removedAllowances: authority.size - entries.size, baseline: list, baselineSource: base || null, expected: expected.size,
+      ...(expectedIds && { plannedAssertions: expectedIds.length }),
       observedFailures: verdict?.failed.size ?? 0, executed: verdict?.cases ?? 0, skipped: verdict?.skipped ?? 0,
       unexpected: verdict?.unexpected.length ?? 0, staleOrNotFailed: verdict?.stale.length ?? 0,
       reasons: verdict?.reasons || ['JEST_INFRASTRUCTURE_OR_CONFIGURATION_FAILURE'], ok: verdict?.ok === true };
@@ -306,4 +344,4 @@ function main() {
 if (require.main === module) {
   try { main(); } catch (error) { console.error(sanitize(error.message)); process.exitCode = 1; }
 }
-module.exports = { identity, evaluate, parseList, parseEntries, retainedEntries, shardOption, selectTiaFiles, partitionTiaFiles, weightedJestShard, expectedForFiles, relativeFile, resultDetails, suiteRuntimeMs };
+module.exports = { identity, collectedIds, evaluate, parseList, parseEntries, retainedEntries, shardOption, selectTiaFiles, partitionTiaFiles, weightedJestShard, expectedForFiles, relativeFile, resultDetails, suiteRuntimeMs };
