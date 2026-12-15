@@ -378,7 +378,7 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
 // unit and ui start at t=0 in parallel with append-only (+1 concurrent PR wave vs sequential waterfall),
 // and pr-hygiene.yml runs 1 PR report job (+1).
-assert.equal(prAdmission.planned, 12);
+assert.equal(prAdmission.planned, 10);
 for (const event of ['workflow_dispatch', 'schedule']) {
   const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
   assert.equal(signing.planned, 2, event);
@@ -398,14 +398,8 @@ assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/dev-container-images.yml': 1,
   './.github/workflows/pr-hygiene.yml': 1,
 });
-// CodeQL has no merge_group trigger (#746, #2149), so a queue build reserves only `ci`.
-assert.deepEqual(prAdmission.mergeGroup, {
-  buildWorkflow: './.github/workflows/public-ci.yml',
-  workflows: {
-    './.github/workflows/public-ci.yml': 18,
-  },
-  perBuild: 18,
-});
+assert.throws(() => hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'merge_group'),
+  /No workflow matches the requested event/);
 
 for (const [file, { on }] of Object.entries(hostedWorkflows)) {
   if (!workflowEvents(on).includes('push')) continue;
@@ -426,7 +420,7 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 }
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 6, merge_group: 21, schedule: 21 })) {
+for (const [event, expected] of Object.entries({ pull_request: 6, workflow_call: 21, schedule: 21 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
 
@@ -436,7 +430,7 @@ assert.throws(() => countHostedJobs({ shard: { strategy: { matrix: syntheticMatr
   /include can add jobs/);
 
 const unsupportedAxis = { job: { strategy: { matrix: { shard: '${{ fromJSON(inputs.shards) }}' } } } };
-assert.throws(() => countHostedJobs(unsupportedAxis, 'merge_group'), /expected literal or event-selected axes/);
+assert.throws(() => countHostedJobs(unsupportedAxis, 'schedule'), /expected literal or event-selected axes/);
 
 const syntheticCalledWorkflow = './.github/workflows/synthetic.yml';
 const syntheticHostedJobs = { call: { uses: syntheticCalledWorkflow } };

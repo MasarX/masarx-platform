@@ -36,6 +36,7 @@ describe('workflow job timeout limits (engineering standard r57)', () => {
     expect(timings.first_run).toBeGreaterThan(0);
     expect(timings.last_run).toBeGreaterThanOrEqual(timings.first_run);
 
+    expect(Object.keys(timings.jobs).sort()).toEqual(Object.keys(primaryWorkflow.jobs).sort());
     for (const jobId of Object.keys(primaryWorkflow.jobs)) {
       expect(timings.jobs).toHaveProperty(jobId);
       // Timing validators read row["p95_minutes"] directly; keep the key explicit (number or null).
