@@ -383,3 +383,50 @@ test('fail-open selector unit test covers unreadable diffs, missing bases, and u
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Console V2 Vitest TIA skips unaffected diffs, narrows Console V2 diffs via @/ aliases, and fails closed on triggers', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-tia-console-v2-'));
+  try {
+    writeTree(tmp, {
+      'package.json': JSON.stringify({ name: 'fixture', workspaces: ['apps/*'] }),
+      'apps/console-v2/package.json': JSON.stringify({ name: '@masarx/console-v2' }),
+      'apps/console-v2/src/lib/format.ts': 'export const fmt = (v: string) => v.trim();\n',
+      'apps/console-v2/src/lib/format.test.ts': "import { fmt } from '@/lib/format';\nexport { fmt };\n",
+      'apps/portal/package.json': JSON.stringify({ name: '@masarx/portal' }),
+      'apps/portal/src/util.ts': 'export const ok = true;\n',
+      'tests/ui/portal-util.test.tsx': "import { ok } from '../../apps/portal/src/util';\nexport { ok };\n",
+      'docs/marketing/landing-v2/app.css': 'body { direction: ltr; }\n',
+    });
+    const graph = buildImportGraph(tmp);
+
+    // Unaffected portal change in TIA mode -> skip Console V2 Vitest.
+    const portalOnly = selectWithTia(['apps/portal/src/util.ts'], 'pull_request', { root: tmp, graph });
+    assert.equal(portalOnly.tia_mode, 'tia');
+    assert.equal(portalOnly.console_v2_vitest, false);
+    assert.equal(portalOnly.affected_console_v2_tests, '');
+
+    // Console V2 source change imported via @/ alias -> enable Console V2 Vitest with affected tests.
+    const consoleV2 = selectWithTia(['apps/console-v2/src/lib/format.ts'], 'pull_request', { root: tmp, graph });
+    assert.equal(consoleV2.tia_mode, 'tia');
+    assert.equal(consoleV2.console_v2_vitest, true);
+    assert.equal(consoleV2.affected_console_v2_tests, 'apps/console-v2/src/lib/format.test.ts');
+
+    // Non-import trigger (Landing stylesheet) -> keep Console V2 Vitest enabled in full mode (empty affected list).
+    const landingCss = selectWithTia(['docs/marketing/landing-v2/app.css'], 'pull_request', { root: tmp, graph });
+    assert.equal(landingCss.console_v2_vitest, true);
+    assert.equal(landingCss.affected_console_v2_tests, '');
+
+    // Global trigger / non-PR / unreadable diff -> fail closed to full Console V2 Vitest.
+    const globalTrig = selectWithTia(['packages/ui/src/btn.tsx'], 'pull_request', { root: tmp, graph });
+    assert.equal(globalTrig.tia_mode, 'full');
+    assert.equal(globalTrig.console_v2_vitest, true);
+    assert.equal(globalTrig.affected_console_v2_tests, '');
+
+    const nonPr = selectWithTia(['apps/portal/src/util.ts'], 'merge_group', { root: tmp, graph });
+    assert.equal(nonPr.tia_mode, 'full');
+    assert.equal(nonPr.console_v2_vitest, true);
+    assert.equal(nonPr.affected_console_v2_tests, '');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

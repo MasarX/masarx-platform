@@ -106,6 +106,8 @@ test('self-gate computes targeted affected_unit_tests only when --with-tia is en
     assert.equal(withTia.unit, 'true');
     assert.equal(withTia.tia_mode, 'tia');
     assert.equal(withTia.affected_unit_tests, 'tests/unit/calc.test.js');
+    assert.equal(withTia.console_v2_vitest, 'false');
+    assert.equal(withTia.affected_console_v2_tests, '');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

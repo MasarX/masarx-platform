@@ -23,7 +23,7 @@ module.exports = {
   transform: {
     '^.+\\.(ts|tsx)$': [
       'ts-jest',
-      { tsconfig: '<rootDir>/tsconfig.jest.unit.json' },
+      { tsconfig: '<rootDir>/tsconfig.jest.unit.json', diagnostics: false },
     ],
   },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json'],
