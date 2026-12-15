@@ -1,5 +1,5 @@
 import { EN_STRINGS, formatFieldOpsTemplate, type FieldOpsStrings } from "./i18n";
-import { readRpcErrorFields, redactDisplayErrorText } from "./mobile-display-error";
+import { formatMobileV2UserError } from "./mobile-display-error";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { normalizePushToken } from "./mobile-push-policy";
 import type {
@@ -125,11 +125,7 @@ export function formatMobileV2RouteMapLocationError(
       ? formatMobileV2SaveLocationMessage(kind, strings)
       : strings.routeMap.unableToSaveLocation;
   }
-  const { message } = readRpcErrorFields(error);
-  return redactDisplayErrorText(
-    message?.trim() ? message : undefined,
-    strings.routeMap.unableToSaveLocation,
-  );
+  return formatMobileV2UserError(error, strings.routeMap.unableToSaveLocation, strings.routeReadAccess.title);
 }
 
 // #1153: stored in location_pings.metadata.route_stop_label. It must stay

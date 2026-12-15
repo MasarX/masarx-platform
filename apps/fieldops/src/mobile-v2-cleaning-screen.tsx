@@ -7,7 +7,7 @@
 // via props (zero-hardcoding for stamps).
 
 import * as React from "react";
-import { readRpcErrorFields, redactDisplayErrorText } from "./mobile-display-error";
+import { formatMobileV2UserError } from "./mobile-display-error";
 import {
   ActivityIndicator,
   Pressable,
@@ -199,7 +199,7 @@ export function MobileV2CleaningScreen(
     }
     setCameraOpen(true);
   }, [busy, cameraPermission?.granted, copy.cameraPermissionRequired, props, requestCameraPermission]);
-  const captureCameraPhoto = React.useCallback(async (): Promise<void> => {
+  const captureCameraPhoto = async (): Promise<void> => {
     if (busy) return;
     const camera = cameraRef.current;
     if (camera?.takePictureAsync === undefined) {
@@ -214,7 +214,8 @@ export function MobileV2CleaningScreen(
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
-        throw new Error(copy.cameraNoImage);
+        setCameraError(copy.cameraNoImage);
+        return;
       }
       await props.onCapturePhoto({
         base64,
@@ -224,12 +225,9 @@ export function MobileV2CleaningScreen(
       });
       setCameraOpen(false);
     } catch (error) {
-      setCameraError(redactDisplayErrorText(
-        readRpcErrorFields(error).message,
-        copy.cameraCaptureFailed,
-      ));
+      setCameraError(formatMobileV2UserError(error, copy.cameraCaptureFailed, strings.routeReadAccess.title));
     }
-  }, [busy, copy.cameraCaptureFailed, copy.cameraNoImage, copy.cameraNotReady, props]);
+  };
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>

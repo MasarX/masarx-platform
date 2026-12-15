@@ -14,7 +14,7 @@
 
 import * as React from "react";
 import { StatusText } from "./mobile-status-announcement";
-import { readRpcErrorFields, redactDisplayErrorText } from "./mobile-display-error";
+import { formatMobileV2UserError } from "./mobile-display-error";
 import {
   ActivityIndicator,
   LayoutChangeEvent,
@@ -383,10 +383,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
       replaceArtifact(artifact);
       return artifact;
     } catch (error) {
-      const message = redactDisplayErrorText(
-        readRpcErrorFields(error).message,
-        strings.pod.registerFailed,
-      );
+      const message = formatMobileV2UserError(error, strings.pod.registerFailed, strings.routeReadAccess.title);
       setCaptureError(message);
       throw error;
     } finally {
@@ -425,9 +422,10 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
-        throw new Error(strings.pod.cameraNoImage);
+        setCaptureError(strings.pod.cameraNoImage);
+        return;
       }
-      await registerArtifact({
+      const artifact = await registerArtifact({
         kind: cameraCapture.kind,
         method: cameraCapture.method,
         mimeType: "image/jpeg",
@@ -439,16 +437,15 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
           artifact_kind: cameraCapture.kind,
           capture_usage: cameraCapture.usage,
         },
-      });
+      }).catch(() => null);
+      // Registration already set the specific error. Keep the camera open for retry.
+      if (!artifact) return;
       if (cameraCapture.usage === "fail") {
         setHasPhoto(true);
       }
       setCameraCapture(null);
     } catch (error) {
-      setCaptureError(redactDisplayErrorText(
-        readRpcErrorFields(error).message,
-        strings.pod.captureFailed,
-      ));
+      setCaptureError(formatMobileV2UserError(error, strings.pod.captureFailed, strings.routeReadAccess.title));
     }
   }, [cameraCapture, capturingKind, registerArtifact, strings]);
 

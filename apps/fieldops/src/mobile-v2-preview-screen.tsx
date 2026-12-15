@@ -14,11 +14,7 @@
 
 import * as React from "react";
 import { decodeBase64ToArrayBuffer } from "./mobile-base64";
-import {
-  formatMobileV2UserError,
-  readRpcErrorFields,
-  redactDisplayErrorText,
-} from "./mobile-display-error";
+import { formatMobileV2UserError } from "./mobile-display-error";
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
@@ -2003,7 +1999,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       } catch (err) {
         setToast({
           id: `trip-stage-err-${Date.now()}`,
-          message: redactDisplayErrorText(readRpcErrorFields(err).message, "Trip stage advancement failed"),
+          message: formatMobileV2UserError(err, strings.rpcErrors.tripStageFailed, strings.routeReadAccess.title),
           kind: "danger",
         });
       } finally {
@@ -2012,6 +2008,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     })();
   }, [
     advanceTripStageMutation,
+    strings,
     isShowcase,
     tripStageReadbackPending,
     tripsRpc.refetch,
@@ -2081,7 +2078,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           } catch (err) {
             setToast({
               id: `route-departure-err-${Date.now()}`,
-              message: redactDisplayErrorText(readRpcErrorFields(err).message, "Departure blocked"),
+              message: formatMobileV2UserError(err, strings.route.departureBlocked, strings.routeReadAccess.title),
               kind: "danger",
             });
           } finally {
@@ -2093,6 +2090,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   }, [
     activeRouteDepartureOpsSessionId,
     confirmRouteDepartureMutation,
+    strings,
     routeDepartureReadbackPending,
     routeRpc,
     tasksRpc,
@@ -2335,7 +2333,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         } catch (err) {
           setToast({
             id: `pickup-closeout-err-${Date.now()}`,
-            message: redactDisplayErrorText(readRpcErrorFields(err).message, "Pickup closeout failed"),
+            message: formatMobileV2UserError(err, strings.rpcErrors.pickupCloseoutFailed, strings.routeReadAccess.title),
             kind: "danger",
           });
         } finally {
@@ -2347,6 +2345,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       isShowcase,
       pickupFailureReason,
       pickupFailureReasons,
+      strings,
       pickupReadbackPending,
       pickupsRpc,
       routeRpc,
@@ -2402,12 +2401,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           },
           onError: (err) => {
             setHoldDecisionReadbackPending(false);
-            setToast({ id: `hold-err-${Date.now()}`, message: formatMobileV2UserError(err, "Hold update failed"), kind: "danger" });
+            setToast({ id: `hold-err-${Date.now()}`, message: formatMobileV2UserError(err, strings.rpcErrors.holdFailed, strings.routeReadAccess.title), kind: "danger" });
           },
         },
       );
     },
-    [holdRpc, submitHoldDecisionMutation],
+    [holdRpc, strings, submitHoldDecisionMutation],
   );
 
   // B1 fix: run a real native intent (call / WhatsApp / maps / share /
@@ -3146,7 +3145,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           kind: "success",
         });
       } catch (error) {
-        const message = formatMobileV2UserError(error, "Reschedule failed");
+        const message = formatMobileV2UserError(error, strings.rpcErrors.rescheduleFailed, strings.routeReadAccess.title);
         setRescheduleReadbackError(message);
         setToast({
           id: `reschedule-err-${Date.now()}`,
@@ -3168,6 +3167,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     routeRpc,
     stopDetailRpc,
     submitRescheduleMutation,
+    strings,
     tasksRpc,
   ]);
 
@@ -3765,13 +3765,13 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       });
     } catch (error) {
       setCleaningCaptureError(
-        formatMobileV2UserError(error, "Unable to register cleaning evidence."),
+        formatMobileV2UserError(error, strings.rpcErrors.cleaningEvidenceFailed, strings.routeReadAccess.title),
       );
       throw error;
     } finally {
       setCleaningPhotoRegistering(false);
     }
-  }, [isShowcase, registerCleaningArtifact]);
+  }, [isShowcase, registerCleaningArtifact, strings]);
 
   const handleSubmitCleaning = React.useCallback((): void => {
     setCleaningReadbackError(null);
@@ -3828,17 +3828,17 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             });
           } catch (error) {
             setCleaningReadbackError(
-              formatMobileV2UserError(error, "Saved, but the screen did not refresh yet. Try again."),
+              formatMobileV2UserError(error, strings.damageHold.refreshFailed, strings.routeReadAccess.title),
             );
           } finally {
             setCleaningReadbackPending(false);
           }
         },
         onError: (error) => {
-          setCleaningReadbackError(formatMobileV2UserError(error, "Cleaning update failed"));
+          setCleaningReadbackError(formatMobileV2UserError(error, strings.rpcErrors.cleaningFailed, strings.routeReadAccess.title));
           setToast({
             id: `cleaning-err-${Date.now()}`,
-            message: formatMobileV2UserError(error, "Cleaning update failed"),
+            message: formatMobileV2UserError(error, strings.rpcErrors.cleaningFailed, strings.routeReadAccess.title),
             kind: "danger",
           });
         },
@@ -3850,6 +3850,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     isShowcase,
     onboardingReadbackRpc,
     recordCleaningMutation,
+    strings,
   ]);
 
   const handleSubmitKycDoc = React.useCallback(async (
@@ -3901,7 +3902,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         kind: "success",
       });
     } catch (error) {
-      const message = formatMobileV2UserError(error, "Unable to submit KYC document.");
+      const message = formatMobileV2UserError(error, strings.rpcErrors.documentFailed, strings.routeReadAccess.title);
       setKycDocCaptureError(message);
       setToast({
         id: `kyc-doc-err-${Date.now()}`,
@@ -3917,6 +3918,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     onboardingReadbackRpc,
     registerKycDocumentArtifact,
     submitKycDocMutation,
+    strings,
   ]);
 
   const handleIstimaraCapture = React.useCallback(async (
@@ -3947,13 +3949,13 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         kind: "success",
       });
     } catch (error) {
-      const message = formatMobileV2UserError(error, "Unable to register Istimara evidence.");
+      const message = formatMobileV2UserError(error, strings.rpcErrors.istimaraFailed, strings.routeReadAccess.title);
       setKycVehicleError(message);
       throw error;
     } finally {
       setKycIstimaraRegistering(false);
     }
-  }, [isShowcase, registerIstimaraArtifact]);
+  }, [isShowcase, registerIstimaraArtifact, strings]);
 
   const handleSubmitKycVehicle = React.useCallback((): void => {
     setKycVehicleError(null);
@@ -4019,7 +4021,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             });
           } catch (error) {
             setKycVehicleError(
-              formatMobileV2UserError(error, "Saved, but the screen did not refresh yet. Try again."),
+              formatMobileV2UserError(error, strings.damageHold.refreshFailed, strings.routeReadAccess.title),
             );
           } finally {
             setKycVehicleReadbackPending(false);
@@ -4027,10 +4029,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         },
         onError: (error) => {
           setKycVehicleReadbackPending(false);
-          setKycVehicleError(formatMobileV2UserError(error, "Vehicle registration failed"));
+          setKycVehicleError(formatMobileV2UserError(error, strings.rpcErrors.vehicleFailed, strings.routeReadAccess.title));
           setToast({
             id: `kyc-vehicle-err-${Date.now()}`,
-            message: formatMobileV2UserError(error, "Vehicle registration failed"),
+            message: formatMobileV2UserError(error, strings.rpcErrors.vehicleFailed, strings.routeReadAccess.title),
             kind: "danger",
           });
         },
@@ -4046,6 +4048,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     latestVehicleReadback,
     onboardingReadbackRpc,
     submitKycVehicleMutation,
+    strings,
   ]);
 
   const handleVehiclePhotoCapture = React.useCallback(async (
@@ -4083,13 +4086,13 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       });
     } catch (error) {
       setVehiclePhotoCaptureError(
-        formatMobileV2UserError(error, "Unable to register vehicle photo evidence."),
+        formatMobileV2UserError(error, strings.rpcErrors.vehiclePhotoFailed, strings.routeReadAccess.title),
       );
       throw error;
     } finally {
       setVehiclePhotoBusyAngleId(null);
     }
-  }, [isShowcase, registerVehiclePhotoArtifact]);
+  }, [isShowcase, registerVehiclePhotoArtifact, strings]);
 
   const handleSubmitVehiclePhotos = React.useCallback((): void => {
     setVehiclePhotosReadbackError(null);
@@ -4150,17 +4153,17 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             });
           } catch (error) {
             setVehiclePhotosReadbackError(
-              formatMobileV2UserError(error, "Saved, but the screen did not refresh yet. Try again."),
+              formatMobileV2UserError(error, strings.damageHold.refreshFailed, strings.routeReadAccess.title),
             );
           } finally {
             setVehiclePhotosReadbackPending(false);
           }
         },
         onError: (error) => {
-          setVehiclePhotosReadbackError(formatMobileV2UserError(error, "Vehicle photo update failed"));
+          setVehiclePhotosReadbackError(formatMobileV2UserError(error, strings.rpcErrors.vehiclePhotosFailed, strings.routeReadAccess.title));
           setToast({
             id: `vehicle-photos-err-${Date.now()}`,
-            message: formatMobileV2UserError(error, "Vehicle photo update failed"),
+            message: formatMobileV2UserError(error, strings.rpcErrors.vehiclePhotosFailed, strings.routeReadAccess.title),
             kind: "danger",
           });
         },
@@ -4225,17 +4228,17 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             });
           } catch (error) {
             setPreShiftReadbackError(
-              formatMobileV2UserError(error, "Saved, but the screen did not refresh yet. Try again."),
+              formatMobileV2UserError(error, strings.damageHold.refreshFailed, strings.routeReadAccess.title),
             );
           } finally {
             setPreShiftReadbackPending(false);
           }
         },
         onError: (error) => {
-          setPreShiftReadbackError(formatMobileV2UserError(error, "Pre-shift update failed"));
+          setPreShiftReadbackError(formatMobileV2UserError(error, strings.rpcErrors.preShiftFailed, strings.routeReadAccess.title));
           setToast({
             id: `pre-shift-err-${Date.now()}`,
-            message: formatMobileV2UserError(error, "Pre-shift update failed"),
+            message: formatMobileV2UserError(error, strings.rpcErrors.preShiftFailed, strings.routeReadAccess.title),
             kind: "danger",
           });
         },
@@ -4245,6 +4248,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     isShowcase,
     onboardingReadbackRpc,
     passPreShiftGateMutation,
+    strings,
     preShiftHealthOk,
     preShiftShiftId,
   ]);
@@ -5161,7 +5165,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             locale={ctx.locale}
             isLoading={isMobileV2ListLoading(loaderTodayRpc)}
             isError={loaderTodayRpc.isError}
-            errorMessage={formatMobileV2UserError(loaderTodayRpc.error, "Unable to load loader home")}
+            errorMessage={formatMobileV2UserError(loaderTodayRpc.error, strings.rpcErrors.loaderHome, strings.routeReadAccess.title)}
             onRetry={() => { void loaderTodayRpc.refetch(); }}
           >
             <MobileV2LoaderTodayScreen
@@ -5196,7 +5200,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             locale={ctx.locale}
             isLoading={isMobileV2ListLoading(riderTodayRpc)}
             isError={riderTodayRpc.isError}
-            errorMessage={formatMobileV2UserError(riderTodayRpc.error, "Unable to load rider home")}
+            errorMessage={formatMobileV2UserError(riderTodayRpc.error, strings.rpcErrors.riderHome, strings.routeReadAccess.title)}
             onRetry={() => { void riderTodayRpc.refetch(); }}
           >
             <MobileV2RiderTodayScreen
@@ -5461,7 +5465,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             locale={ctx.locale}
             isLoading={isMobileV2ListLoading(settlementsRpc)}
             isError={settlementsRpc.isError}
-            errorMessage={formatMobileV2UserError(settlementsRpc.error, "Unable to load settlements")}
+            errorMessage={formatMobileV2UserError(settlementsRpc.error, strings.rpcErrors.settlements, strings.routeReadAccess.title)}
             onRetry={() => { void settlementsRpc.refetch(); }}
           >
             <MobileV2SettlementsScreen
@@ -5677,7 +5681,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             locale={ctx.locale}
             isLoading={isMobileV2ListLoading(holdRpc)}
             isError={holdRpc.isError}
-            errorMessage={formatMobileV2UserError(holdRpc.error, "Unable to load hold queue")}
+            errorMessage={formatMobileV2UserError(holdRpc.error, strings.rpcErrors.holds, strings.routeReadAccess.title)}
             onRetry={() => { void holdRpc.refetch(); }}
           >
           <MobileV2HoldQueueScreen
@@ -5716,7 +5720,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 locale={ctx.locale}
                 isLoading={isMobileV2ListLoading(hubPickupRpc)}
                 isError={hubPickupRpc.isError}
-                errorMessage={formatMobileV2UserError(hubPickupRpc.error, "Unable to load pickup queue")}
+                errorMessage={formatMobileV2UserError(hubPickupRpc.error, strings.rpcErrors.pickupQueue, strings.routeReadAccess.title)}
                 onRetry={() => { void hubPickupRpc.refetch(); }}
               >
               <MobileV2HubPickupScreen
@@ -5790,7 +5794,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                       onError: (err) => {
                         setToast({
                           id: `hp-err-${Date.now()}`,
-                          message: formatMobileV2UserError(err, "Hub pickup release failed"),
+                          message: formatMobileV2UserError(err, strings.rpcErrors.pickupReleaseFailed, strings.routeReadAccess.title),
                           kind: "danger",
                         });
                       },
@@ -5818,7 +5822,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             locale={ctx.locale}
             isLoading={isMobileV2ListLoading(returnsRpc)}
             isError={returnsRpc.isError}
-            errorMessage={formatMobileV2UserError(returnsRpc.error, "Unable to load returns")}
+            errorMessage={formatMobileV2UserError(returnsRpc.error, strings.rpcErrors.returns, strings.routeReadAccess.title)}
             onRetry={() => { void returnsRpc.refetch(); }}
           >
           <MobileV2ReturnsScreen
@@ -5865,10 +5869,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                       setReturnsLatestReadback(null);
                       setToast({
                         id: `rto-readback-err-${Date.now()}`,
-                        message: redactDisplayErrorText(
-                          readRpcErrorFields(err).message,
-                          "Return saved, but confirmation failed",
-                        ),
+                        message: formatMobileV2UserError(err, strings.rpcErrors.returnConfirmationFailed, strings.routeReadAccess.title),
                         kind: "danger",
                       });
                       return;
@@ -5913,7 +5914,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                     setReturningStopId(null);
                     setToast({
                       id: `rto-err-${Date.now()}`,
-                      message: formatMobileV2UserError(err, "Return update failed"),
+                      message: formatMobileV2UserError(err, strings.rpcErrors.returnFailed, strings.routeReadAccess.title),
                       kind: "danger",
                     });
                   },
@@ -5937,7 +5938,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             locale={ctx.locale}
             isLoading={isMobileV2ListLoading(walletRpc)}
             isError={walletRpc.isError}
-            errorMessage={formatMobileV2UserError(walletRpc.error, "Unable to load wallet")}
+            errorMessage={formatMobileV2UserError(walletRpc.error, strings.rpcErrors.wallet, strings.routeReadAccess.title)}
             onRetry={() => { void walletRpc.refetch(); }}
           >
           <MobileV2WalletScreen
@@ -5988,7 +5989,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   onError: (err) => {
                     setToast({
                       id: `wd-err-${Date.now()}`,
-                      message: formatMobileV2UserError(err, "Withdrawal request failed"),
+                      message: formatMobileV2UserError(err, strings.rpcErrors.withdrawalFailed, strings.routeReadAccess.title),
                       kind: "danger",
                     });
                   },
@@ -6025,7 +6026,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             locale={ctx.locale}
             isLoading={livePreShiftCadence === null && !onboardingReadbackRpc.isError}
             isError={onboardingReadbackRpc.isError}
-            errorMessage={formatMobileV2UserError(onboardingReadbackRpc.error, "Unable to load pre-shift status")}
+            errorMessage={formatMobileV2UserError(onboardingReadbackRpc.error, strings.rpcErrors.preShift, strings.routeReadAccess.title)}
             onRetry={() => { void onboardingReadbackRpc.refetch(); }}
           >
             {livePreShiftCadence === null ? null : <MobileV2PreShiftGateScreen
@@ -6053,7 +6054,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             locale={ctx.locale}
             isLoading={!isShowcase && isMobileV2ListLoading(onboardingReadbackRpc)}
             isError={onboardingReadbackRpc.isError}
-            errorMessage={formatMobileV2UserError(onboardingReadbackRpc.error, "Unable to load cleaning status")}
+            errorMessage={formatMobileV2UserError(onboardingReadbackRpc.error, strings.rpcErrors.cleaning, strings.routeReadAccess.title)}
             onRetry={() => { void onboardingReadbackRpc.refetch(); }}
           >
             <MobileV2CleaningScreen
@@ -6086,7 +6087,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             locale={ctx.locale}
             isLoading={!isShowcase && isMobileV2ListLoading(onboardingReadbackRpc)}
             isError={onboardingReadbackRpc.isError}
-            errorMessage={formatMobileV2UserError(onboardingReadbackRpc.error, "Unable to load documents")}
+            errorMessage={formatMobileV2UserError(onboardingReadbackRpc.error, strings.rpcErrors.documents, strings.routeReadAccess.title)}
             onRetry={() => { void onboardingReadbackRpc.refetch(); }}
           >
             <MobileV2KycDocsScreen
@@ -6106,7 +6107,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             locale={ctx.locale}
             isLoading={!isShowcase && isMobileV2ListLoading(onboardingReadbackRpc)}
             isError={onboardingReadbackRpc.isError}
-            errorMessage={onboardingReadbackRpc.error ? formatMobileV2UserError(onboardingReadbackRpc.error, "Unable to load vehicle registration") : kycVehicleError ?? undefined}
+            errorMessage={onboardingReadbackRpc.error ? formatMobileV2UserError(onboardingReadbackRpc.error, strings.rpcErrors.vehicle, strings.routeReadAccess.title) : kycVehicleError ?? undefined}
             onRetry={() => { void onboardingReadbackRpc.refetch(); }}
           >
             <MobileV2KycVehicleScreen
@@ -6141,7 +6142,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             locale={ctx.locale}
             isLoading={!isShowcase && isMobileV2ListLoading(onboardingReadbackRpc)}
             isError={onboardingReadbackRpc.isError}
-            errorMessage={formatMobileV2UserError(onboardingReadbackRpc.error, "Unable to load vehicle photos")}
+            errorMessage={formatMobileV2UserError(onboardingReadbackRpc.error, strings.rpcErrors.vehiclePhotos, strings.routeReadAccess.title)}
             onRetry={() => { void onboardingReadbackRpc.refetch(); }}
           >
             <MobileV2KycVehiclePhotosScreen
@@ -6218,7 +6219,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             locale={ctx.locale}
             isLoading={isMobileV2ListLoading(lookupRpc)}
             isError={lookupRpc.isError}
-            errorMessage={formatMobileV2UserError(lookupRpc.error, "Unable to load lookup")}
+            errorMessage={formatMobileV2UserError(lookupRpc.error, strings.rpcErrors.lookup, strings.routeReadAccess.title)}
             onRetry={() => { void lookupRpc.refetch(); }}
           >
           <MobileV2LookupScreen
@@ -6271,7 +6272,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             locale={ctx.locale}
             isLoading={isMobileV2ListLoading(sortationRpc)}
             isError={sortationRpc.isError}
-            errorMessage={formatMobileV2UserError(sortationRpc.error, "Unable to load sortation")}
+            errorMessage={formatMobileV2UserError(sortationRpc.error, strings.rpcErrors.sortation, strings.routeReadAccess.title)}
             onRetry={() => { void sortationRpc.refetch(); }}
           >
           <MobileV2SortationScreen
@@ -6315,7 +6316,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   onError: (err) => {
                     setToast({
                       id: `sort-err-${Date.now()}`,
-                      message: formatMobileV2UserError(err, "Sortation update failed"),
+                      message: formatMobileV2UserError(err, strings.rpcErrors.sortationFailed, strings.routeReadAccess.title),
                       kind: "danger",
                     });
                   },
@@ -6428,7 +6429,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             locale={ctx.locale}
             isLoading={isMobileV2ListLoading(tripsRpc)}
             isError={tripsRpc.isError}
-            errorMessage={formatMobileV2UserError(tripsRpc.error, "Unable to load trips")}
+            errorMessage={formatMobileV2UserError(tripsRpc.error, strings.rpcErrors.trips, strings.routeReadAccess.title)}
             onRetry={() => { void tripsRpc.refetch(); }}
           >
             <MobileV2TripsScreen
@@ -6551,7 +6552,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             locale={ctx.locale}
             isLoading={isMobileV2ListLoading(pickupsRpc)}
             isError={pickupsRpc.isError}
-            errorMessage={formatMobileV2UserError(pickupsRpc.error, "Unable to load pickups")}
+            errorMessage={formatMobileV2UserError(pickupsRpc.error, strings.rpcErrors.pickups, strings.routeReadAccess.title)}
             onRetry={() => { void pickupsRpc.refetch(); }}
           >
             <MobileV2PickupsScreen
@@ -6807,7 +6808,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   } catch (err) {
                     setToast({
                       id: `route-load-err-${Date.now()}`,
-                      message: redactDisplayErrorText(readRpcErrorFields(err).message, "Route load scan failed"),
+                      message: formatMobileV2UserError(err, strings.rpcErrors.routeScanFailed, strings.routeReadAccess.title),
                       kind: "danger",
                     });
                   } finally {
@@ -6897,7 +6898,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 .catch((err: unknown) => {
                   setToast({
                     id: `loader-err-${Date.now()}`,
-                    message: redactDisplayErrorText(readRpcErrorFields(err).message, "Loader submit failed"),
+                    message: formatMobileV2UserError(err, strings.rpcErrors.loaderSubmitFailed, strings.routeReadAccess.title),
                     kind: "danger",
                   });
                 });
@@ -7177,7 +7178,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             isError={routeRpc.isError || mapPolicyQuery.isError || mapPolicy === null}
             errorMessage={
               routeRpc.error !== null || mapPolicyQuery.error !== null
-                ? formatMobileV2UserError(routeRpc.error ?? mapPolicyQuery.error, "Unable to load route")
+                ? formatMobileV2UserError(routeRpc.error ?? mapPolicyQuery.error, strings.rpcErrors.route, strings.routeReadAccess.title)
                 : "Route map settings are not available yet"
             }
             onRetry={() => {
@@ -7279,7 +7280,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             locale={ctx.locale}
             isLoading={isMobileV2ListLoading(routeRpc)}
             isError={routeRpc.isError}
-            errorMessage={formatMobileV2UserError(routeRpc.error, "Unable to load route")}
+            errorMessage={formatMobileV2UserError(routeRpc.error, strings.rpcErrors.route, strings.routeReadAccess.title)}
             onRetry={() => { void routeRpc.refetch(); }}
           >
           <MobileV2MapScreen
@@ -7722,10 +7723,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               setIncidentStatement("");
               setIncidentStopId(null);
             } catch (err) {
-              const message = redactDisplayErrorText(
-                readRpcErrorFields(err).message,
-                strings.incident.submitFailed,
-              );
+              const message = formatMobileV2UserError(err, strings.incident.submitFailed, strings.routeReadAccess.title);
               setIncidentVerifiedReadback(null);
               setIncidentReadbackError(message);
               setToast({

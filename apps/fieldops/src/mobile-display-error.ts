@@ -54,23 +54,14 @@ export function formatUnknownError(error: unknown, fallback?: string): string {
   return redactDisplayErrorText(readRawErrorText(error), fallback);
 }
 
+// Server text is useful for classification only. Even readable prose can contain identifiers.
 export function formatMobileV2UserError(
   error: unknown,
   fallback: string,
+  denied = fallback,
 ): string {
-  const { message = "" } = readRpcErrorFields(error);
-  const lower = message.toLowerCase();
-  if (
-    message.trim().length === 0 ||
-    lower.includes("backend") ||
-    lower.includes("rpc") ||
-    lower.includes("readback") ||
-    lower.includes("executor") ||
-    lower.includes("debug") ||
-    lower.includes("trace") ||
-    lower.includes("diagnostic")
-  ) {
-    return fallback;
-  }
-  return redactDisplayErrorText(message, fallback);
+  const { code, message } = readRpcErrorFields(error);
+  return code === "42501" || code === "PT403" || message === "route_stop_incident_forbidden"
+    ? denied
+    : fallback;
 }

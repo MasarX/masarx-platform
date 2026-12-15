@@ -444,10 +444,12 @@ describe("isMissingRpcError — classifies a genuinely-absent resolver", () => {
     ).toBe(true);
   });
 
-  test("Postgres 42883 (undefined function) is a missing-RPC error", () => {
+  test("Postgres 42883 must identify the requested function", () => {
+    const rpc = "api.resolve_fieldops_loader_today_v1";
     expect(
-      isMissingRpcError(new Error("failed — 42883: function ... does not exist")),
+      isMissingRpcError(new Error("failed — 42883: function api.resolve_fieldops_loader_today_v1(text, jsonb) does not exist"), rpc),
     ).toBe(true);
+    expect(isMissingRpcError(new Error("failed — 42883: function ... does not exist"), rpc)).toBe(false);
   });
 
   test("a 'could not find the function' schema-cache miss is a missing-RPC error", () => {

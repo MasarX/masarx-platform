@@ -603,14 +603,16 @@ export async function submitMobileV2RouteStopIncident(params: {
   );
   const apiClient = getMobileV2SupabaseSchemaClient(params.supabase, "api");
   let data: unknown;
+  let responseStatus: number | undefined;
   try {
     const result = await apiClient.rpc(MOBILE_V2_INCIDENT_REPORT_RPC, attestedArgs);
+    responseStatus = result.status;
     if (result.error !== null && result.error !== undefined) {
       throw result.error;
     }
     data = result.data;
   } catch (error) {
-    if (params.outbox !== undefined && isRetryableRpcError(error)) {
+    if (params.outbox !== undefined && isRetryableRpcError(error, responseStatus)) {
       return enqueueForRetry();
     }
     await forgetUnqueuedIncident(params.cacheStore, record).catch(() => undefined);
