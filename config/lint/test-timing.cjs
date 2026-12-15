@@ -38,18 +38,35 @@ function timingCandidate(code) {
 }
 
 const sleepPatterns = {
-  shell: /(?:^|[;&|({]|\b(?:then|do|else|if))\s*(?:command\s+)?(?:\/(?:usr\/)?bin\/)?sleep\s+[^\s(]/,
+  shell: /(?:^|[;&|({]|\b(?:then|do|else|elif|if|while|exec))\s*(?:(?:timeout\s+(?:-[^\s]+\s+)*[^\s;&|({]+\s+)|(?:command\s+))*(?:\/(?:usr\/)?bin\/)?sleep\s+[^\s(]/,
   python: /\b(?:time|asyncio)\s*\.\s*sleep\s*\(/,
-  sql: /\bpg_sleep\s*\(/i,
+  sql: /\bpg_sleep(?:_for|_until)?\s*\(/i,
 };
 const reason = /^(?:observable-polling|diagnostic-deadline)\s+--\s+\S+\s+\S+/;
+
+function pythonSleepPattern(code) {
+  const modules = ['time', 'asyncio'];
+  const bare = [];
+  for (const match of code.matchAll(/\bimport\s+(?:time|asyncio)\s+as\s+([A-Za-z_]\w*)/g)) {
+    modules.push(match[1]);
+  }
+  for (const match of code.matchAll(/\bfrom\s+(?:time|asyncio)\s+import\s+([^#\n;]+)/g)) {
+    for (const part of match[1].split(',')) {
+      const m = part.trim().match(/^sleep(?:\s+as\s+([A-Za-z_]\w*))?$/);
+      if (m) bare.push(m[1] || 'sleep');
+    }
+  }
+  const parts = [`\\b(?:${modules.join('|')})\\s*\\.\\s*sleep\\s*\\(`];
+  if (bare.length) parts.push(`(?<![.\\w])(?:${bare.join('|')})\\s*\\(`);
+  return new RegExp(parts.join('|'));
+}
 
 function nativeViolations(file, code) {
   if (!/sleep/i.test(code)) return [];
   const language = file.endsWith('.sql') ? 'sql' : file.endsWith('.py') ? 'python' : 'shell';
   const sql = language === 'sql';
   const marker = sql ? '--' : '#';
-  const pattern = sleepPatterns[language];
+  const pattern = language === 'python' ? pythonSleepPattern(code) : sleepPatterns[language];
   const violations = [];
   // pgTAP assertions can search function bodies for the literal 'pg_sleep('.
   const literals = sql ? /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'/g : /#[^\n]*|"(?:\\.|[^"\\\n])*"|'[^'\n]*'/g;
@@ -59,7 +76,7 @@ function nativeViolations(file, code) {
   }).split(/\r?\n/);
   for (const [index, line] of lines.entries()) {
     const statement = line.split(marker, 1)[0];
-    if (!pattern.test(statement) && !(sql && /\bpg_sleep\s*$/i.test(statement)
+    if (!pattern.test(statement) && !(sql && /\bpg_sleep(?:_for|_until)?\s*$/i.test(statement)
       && lines[index + 1]?.trimStart().startsWith('('))) continue;
     const previous = lines[index - 1]?.trim() ?? '';
     if (previous.startsWith(marker) && reason.test(previous.slice(marker.length).trim())) continue;
@@ -68,16 +85,35 @@ function nativeViolations(file, code) {
   return violations;
 }
 
-// Keep the Playwright bypass guard even if a nearby directive suppresses no
-// diagnostic (for example, on the line where a bound alias is declared).
+// Reject inline ESLint rule-configuration comments that disable/reconfigure timing
+// rules, and keep the Playwright waitForTimeout bypass guard across file-level and
+// local eslint-disable directives.
+function eslintConfigBypasses(file, code) {
+  const violations = [];
+  const jsTokens = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`/g;
+  for (const match of code.matchAll(jsTokens)) {
+    const token = match[0];
+    if (!token.startsWith('/*')) continue;
+    const body = token.match(/^\/\*\s*eslint\s+([\s\S]*?)\*\/$/);
+    if (!body || !/\b(?:no-restricted-syntax|timing\/no-indirect-wait)\b/.test(body[1])) continue;
+    const line = code.slice(0, match.index).split(/\r?\n/).length;
+    violations.push(`${file}:${line}: inline eslint rule configuration for timing rules`);
+  }
+  return violations;
+}
+
 function browserBypasses(file, code) {
-  if (!code.includes('waitForTimeout')) return [];
+  const violations = eslintConfigBypasses(file, code);
+  if (!code.includes('waitForTimeout')) return violations;
   const lines = code.split(/\r?\n/);
-  return lines.flatMap((line, index) => {
-    if (!/eslint-disable(?:-next-line|-line)?.*\b(?:no-restricted-syntax|timing\/no-indirect-wait)\b/.test(line)) return [];
-    return /\bwaitForTimeout\b/.test(lines.slice(index, index + 3).join('\n'))
-      ? [`${file}:${index + 1}: timing suppression around waitForTimeout`] : [];
-  });
+  for (const [index, line] of lines.entries()) {
+    if (!/eslint-disable(?:-next-line|-line)?\b.*\b(?:no-restricted-syntax|timing\/no-indirect-wait)\b/.test(line)) continue;
+    const isFileDisable = /\/\*\s*eslint-disable\b/.test(line) && !/eslint-disable-(?:next-line|line)/.test(line);
+    if (isFileDisable || /\bwaitForTimeout\b/.test(lines.slice(index, index + 3).join('\n'))) {
+      violations.push(`${file}:${index + 1}: timing suppression around waitForTimeout`);
+    }
+  }
+  return violations;
 }
 
 function collectTimingFiles(root, { browserOnly = false } = {}) {
@@ -96,7 +132,7 @@ function collectTimingFiles(root, { browserOnly = false } = {}) {
       const code = fs.readFileSync(path.join(root, file), 'utf8');
       if (isJs) {
         if (browserOnly ? sleepCandidate(code) : timingCandidate(code)) candidates.push(file);
-        if (isBrowser) violations.push(...browserBypasses(file, code));
+        violations.push(...(isBrowser ? browserBypasses(file, code) : eslintConfigBypasses(file, code)));
       } else {
         violations.push(...nativeViolations(file, code));
       }
@@ -106,4 +142,4 @@ function collectTimingFiles(root, { browserOnly = false } = {}) {
   return { files, candidates, violations };
 }
 
-module.exports = { browserBypasses, collectTimingFiles, helperName, nativeViolations, timingCandidate, timingFile };
+module.exports = { browserBypasses, collectTimingFiles, eslintConfigBypasses, helperName, nativeViolations, timingCandidate, timingFile };

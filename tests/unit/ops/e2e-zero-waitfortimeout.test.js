@@ -37,14 +37,33 @@ test('rejects a timing directive next to a Playwright alias declaration', () => 
 });
 
 test.each([
+  ['inline eslint no-restricted-syntax off', '/* eslint no-restricted-syntax: off */\nawait page.waitForTimeout(1000);', 'inline eslint rule configuration'],
+  ['inline eslint timing/no-indirect-wait 0', '/* eslint timing/no-indirect-wait: 0 */\nawait delay(1000);', 'inline eslint rule configuration'],
+  ['multiline inline eslint config', '/* eslint\n  no-restricted-syntax: "off"\n*/\nawait page.waitForTimeout(1000);', 'inline eslint rule configuration'],
+  ['file-level eslint-disable around waitForTimeout', '/* eslint-disable no-restricted-syntax */\nconst x = 1;\nconst y = 2;\nawait page.waitForTimeout(1000);', 'timing suppression around waitForTimeout'],
+])('rejects inline ESLint timing bypass (%s)', (_label, code, expected) => {
+  expect(browserBypasses('probe.spec.ts', code)).toEqual(
+    expect.arrayContaining([expect.stringContaining(expected)]),
+  );
+});
+
+test.each([
   ['quoted shell delay', 'scripts/test-bootstrap.sh', 'sleep "$seconds"'],
   ['shell test', 'scripts/deploy/deploy.test.sh', 'sleep 5'],
   ['shell test script', 'scripts/test-service.sh', 'run_check || sleep 2'],
   ['FieldOps fixture', 'tests/e2e/fieldops-e2e-detox/boot.sh', 'while true; do sleep 1; done'],
+  ['shell while sleep', 'scripts/test-while.sh', 'while sleep 1; do break; done'],
+  ['shell elif sleep', 'scripts/test-elif.sh', 'if false; then :; elif sleep 1; then :; fi'],
+  ['shell timeout sleep', 'scripts/test-timeout.sh', 'timeout 5 sleep 1'],
+  ['shell exec sleep', 'scripts/test-exec.sh', 'exec sleep 1'],
   ['Python test prefix', 'scripts/test_probe.py', 'time.sleep(2)'],
   ['Python test suffix', 'scripts/probe_test.py', 'await asyncio.sleep(1)'],
   ['Python test suite', 'scripts/ops/probe_tests.py', 'time.sleep(0.1)'],
+  ['Python from time import sleep', 'scripts/test_from_sleep.py', 'from time import sleep\nsleep(1)'],
+  ['Python import time alias', 'scripts/test_alias_sleep.py', 'import time as t\nt.sleep(1)'],
   ['pgTAP function', 'supabase/tests/pgtap/probe.sql', 'SELECT pg_sleep(1);'],
+  ['pgTAP pg_sleep_for', 'supabase/tests/pgtap/probe_for.sql', "SELECT pg_sleep_for('1 second');"],
+  ['pgTAP pg_sleep_until', 'supabase/tests/pgtap/probe_until.sql', "SELECT pg_sleep_until(now() + interval '1 second');"],
   ['rollback fixture', 'supabase/rollback/tests/probe.sql', 'SELECT pg_catalog.PG_SLEEP (1);'],
   ['SQL inline comment', 'supabase/tests/pgtap/probe.sql', 'SELECT pg_sleep /* fixture */ (1);'],
   ['empty annotation', 'tests/fixtures/probe.sh', '# observable-polling --\nsleep 5'],
