@@ -17,6 +17,95 @@ const {
 const { selectWithTia } = require('./changes.cjs');
 const { selectTiaFiles, partitionTiaFiles } = require('./jest.cjs');
 
+// Share the real-tree and in-memory selection proofs with Unit Jest. Git/CLI cases run under node --test.
+function selectionProofs(register) {
+  register('workspace TIA: real FieldOps and Console changes stay narrow through app entry points', () => {
+    const root = path.resolve(__dirname, '../..');
+    const graph = buildImportGraph(root);
+    for (const [file, suite, expected] of [
+      ['apps/fieldops/src/components/AppButton.tsx', 'affectedUnitTests', 'tests/unit/app-button.test.tsx'],
+      ['apps/fieldops/src/i18n/role-label.ts', 'affectedUnitTests', 'tests/unit/fieldops/mobile-v2-appbar-actions-tap-targets.test.ts'],
+      ['apps/console-v2/src/modules/platform/imports.tsx', 'affectedConsoleV2Tests', 'apps/console-v2/src/modules/__tests__/route-integration.test.tsx'],
+    ]) {
+      const result = analyzeImpact([file], { root, graph });
+      assert.equal(result.mode, 'tia', file + ' ' + result.reason);
+      assert.equal(result.runAll, false);
+      assert.ok(result[suite].includes(expected), file + ' should reach ' + expected);
+    }
+  });
+
+  const source = 'src/price.ts';
+  const owner = 'tests/unit/price.test.js';
+  const base = {
+    'package.json': '{"workspaces":["apps/shop"]}',
+    'apps/shop/package.json': '{"name":"shop"}',
+    'tsconfig.base.json': '{"compilerOptions":{"paths":{"@lib/*":["src/*"]}}}',
+    [source]: 'export const price = 1;',
+    'src/cart.ts': "export { price } from '@lib/price';",
+    [owner]: "require('../../src/cart');",
+    'tests/unit/other.test.js': '',
+    'docs/help.md': '',
+  };
+  for (const [name, overrides, reason, changed = [source], owners = {}] of [
+    ['clean transitive alias', {}],
+    ['ignore import examples outside code', { [source]: [
+      '// import (imports.write)',
+      '/** from "./missing" */',
+      'const fixture = "require(\'./missing\')";',
+      'const example = `import() from "./missing"`;',
+      'const pattern = /import (?!type )/;',
+      'Buffer.from("/fixture");',
+      'const mock = { require(specifier) { return specifier; } };',
+    ].join('\n') }],
+    ['entry point alongside a valid test', { 'src/main.ts': "import './cart';" }],
+    ['dynamic import in template expression', { [source]: 'const x = `value ${import(name)}`;' }, 'dynamic_import:src/price.ts'],
+    ['dynamic importer', { 'src/main.ts': "import './cart'; import(/* chunk */ name);" }, 'dynamic_import:src/main.ts'],
+    ['literal binding to missing module', { [source]: "const id = './missing'; require(id);" }, 'unresolved_import:src/price.ts'],
+    ['computed nested require', { [source]: 'require(require.resolve(name, { paths }));' }, 'dynamic_import:src/price.ts'],
+    ['missing generated-looking file', { [source]: "import './other.gen';" }, 'unresolved_import:src/price.ts'],
+    ['inert docs', {}, null, ['docs/help.md']],
+    ['unreadable workspace', { 'apps/shop/package.json': null }, 'invalid_manifest:apps/shop/package.json'],
+    ['malformed workspace', { 'apps/shop/package.json': '{' }, 'invalid_manifest:apps/shop/package.json'],
+    ['unreadable tracked source', { 'src/other.ts': null }, 'unreadable_source:src/other.ts'],
+    ['bad tsconfig', { 'tsconfig.base.json': '{' }, 'invalid_tsconfig:tsconfig.base.json'],
+    ['missing alias target', { [source]: "import x from '@lib/absent';" }, 'unresolved_import:src/price.ts'],
+    ['partial importer', { 'src/cart.ts': "require('./price'); require('./missing');" }, 'unresolved_import:src/cart.ts'],
+    ['dynamic import', { [source]: 'import(`./${name}`);' }, 'dynamic_import:src/price.ts'],
+    ['computed require', { [source]: "require('./' + name);" }, 'dynamic_import:src/price.ts'],
+    ['unknown diff', {}, 'changed_files_unavailable', null],
+    ['unmapped sibling', { 'src/lost.ts': '' }, 'unmapped_source:src/lost.ts', [source, 'src/lost.ts']],
+    ['importer without a test', { [owner]: '' }, 'unmapped_source:src/price.ts'],
+    ['orphan cycle', { [owner]: '', [source]: "import './cart';" }, 'unmapped_source:src/price.ts'],
+    ['unresolved owner alongside a valid test', { 'src/lost.ts': '' }, 'unresolved_owner:src/lost.ts', [source], { [source]: [owner, 'src/lost.ts'] }],
+  ]) {
+    register(`workspace TIA: ${name}`, () => {
+      const files = { ...base, ...overrides };
+      const { mock } = require('node:test');
+      try {
+        mock.method(fs, 'existsSync', file => Object.hasOwn(files, file));
+        mock.method(fs, 'readFileSync', file => files[file] ?? assert.fail('unreadable'));
+        const graph = buildImportGraph('.', Object.keys(files));
+        const result = analyzeImpact(changed, { graph, extra_owners: owners });
+        if (reason) {
+          assert.equal(result.reason, reason);
+          assert.equal(result.mode, 'full');
+          assert.equal(result.runAll, true);
+          assert.deepEqual(result.affectedUnitTests, []);
+        } else {
+          assert.equal(result.mode, 'tia', result.reason);
+          assert.deepEqual(result.affectedUnitTests, changed.includes(source) ? [owner] : []);
+        }
+      } finally {
+        mock.restoreAll();
+      }
+    });
+  }
+}
+
+module.exports = selectionProofs;
+if (require.main !== module) return;
+selectionProofs(test);
+
 function writeTree(root, files) {
   for (const [rel, content] of Object.entries(files)) {
     const full = path.join(root, rel);
@@ -354,6 +443,7 @@ test('fail-open selector unit test covers unreadable diffs, missing bases, and u
     assert.equal(unreadable.reason, 'changed_files_unavailable');
 
     // 2. Invalid base SHA rejected by gitChangedPaths, and CLI with missing base fails open to full.
+    assert.throws(() => gitChangedPaths('a'.repeat(40), { read: () => Buffer.from('ok.js\0partial') }), /Incomplete changed path list/);
     assert.throws(() => gitChangedPaths('not-a-sha', { cwd: tmp }), /Invalid change-selection base SHA/);
     assert.throws(() => resolveGitBase('refs/heads/does-not-exist', { cwd: tmp }));
     const cliMissingBase = spawnSync(

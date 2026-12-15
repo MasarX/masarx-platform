@@ -73,8 +73,6 @@ function resolveExtraOwners(file, extraOwners) {
   }
   return [...new Set(matched)];
 }
-// Non-backtracking specifier matchers (keeps full-repo scan <400ms vs multi-second backtracking).
-const IMPORT_SPECIFIER_RE = /(?:from\s+|^\s*import\s+|require(?:\.resolve)?\s*\(\s*|import\s*\(\s*|jest\.(?:mock|doMock|unmock|requireActual)\s*\(\s*)['"]([^'"\r\n]+)['"]/gm;
 
 function toPosix(filePath) {
   return String(filePath || '').replace(/\\/g, '/').replace(/^\.\//, '');
@@ -109,14 +107,21 @@ function resolveGitBase(ref = 'HEAD^1', { cwd = process.cwd(), read = execFileSy
   return out;
 }
 
+function readManifest(file, relative) {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw new Error('Expected object');
+    return manifest;
+  } catch (cause) {
+    throw new Error(`invalid_manifest:${relative}`, { cause });
+  }
+}
+
 function buildWorkspaceGraph(root = process.cwd()) {
   const rootPkgPath = path.join(root, 'package.json');
   const workspaces = new Map(); // dir -> { name, dir, deps: Set<string> }
   const byName = new Map(); // pkgName -> dir
-  if (!fs.existsSync(rootPkgPath)) {
-    return { workspaces, byName, reverseDeps: new Map() };
-  }
-  const rootPkg = JSON.parse(fs.readFileSync(rootPkgPath, 'utf8'));
+  const rootPkg = readManifest(rootPkgPath, 'package.json');
   const patterns = Array.isArray(rootPkg.workspaces)
     ? rootPkg.workspaces
     : Array.isArray(rootPkg.workspaces?.packages)
@@ -126,19 +131,14 @@ function buildWorkspaceGraph(root = process.cwd()) {
   for (const pattern of patterns) {
     const clean = toPosix(pattern).replace(/\/\*$/, '');
     const parentDir = path.join(root, clean);
-    if (!fs.existsSync(parentDir) || !fs.statSync(parentDir).isDirectory()) continue;
+    if (pattern.endsWith('/*') && !fs.existsSync(parentDir)) continue;
     const entries = pattern.endsWith('/*')
       ? fs.readdirSync(parentDir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => `${clean}/${e.name}`)
       : [clean];
     for (const relDir of entries) {
       const pkgPath = path.join(root, relDir, 'package.json');
-      if (!fs.existsSync(pkgPath)) continue;
-      let manifest;
-      try {
-        manifest = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-      } catch {
-        continue;
-      }
+      if (pattern.endsWith('/*') && !fs.existsSync(pkgPath)) continue;
+      const manifest = readManifest(pkgPath, `${relDir}/package.json`);
       const name = String(manifest.name || relDir).trim();
       const rawDeps = new Set([
         ...Object.keys(manifest.dependencies || {}),
@@ -146,7 +146,7 @@ function buildWorkspaceGraph(root = process.cwd()) {
         ...Object.keys(manifest.peerDependencies || {}),
         ...Object.keys(manifest.optionalDependencies || {}),
       ]);
-      workspaces.set(relDir, { name, dir: relDir, rawDeps, deps: new Set() });
+      workspaces.set(relDir, { name, dir: relDir, exports: manifest.exports, rawDeps, deps: new Set() });
       byName.set(name, relDir);
     }
   }
@@ -189,16 +189,20 @@ function findAffectedWorkspaces(changedFiles, graph) {
   return [...affected].sort();
 }
 
-function loadTsPathAliases(root) {
+function loadTsPathAliases(root, tracked) {
   const aliases = [];
   const tsconfigPath = path.join(root, 'tsconfig.base.json');
-  if (!fs.existsSync(tsconfigPath)) return aliases;
+  if (!tracked.has('tsconfig.base.json') && !fs.existsSync(tsconfigPath)) return aliases;
   try {
-    const raw = fs.readFileSync(tsconfigPath, 'utf8').replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
+    const raw = fs.readFileSync(tsconfigPath, 'utf8')
+      .replace(/"(?:\\.|[^"\\])*"|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, token => token.startsWith('"') ? token : '');
     const parsed = JSON.parse(raw);
-    const paths = parsed?.compilerOptions?.paths || {};
+    const paths = parsed.compilerOptions?.paths ?? {};
+    if (typeof paths !== 'object' || Array.isArray(paths)) throw new Error('Invalid paths');
     for (const [pattern, targets] of Object.entries(paths)) {
-      if (!Array.isArray(targets) || !targets.length) continue;
+      if (!pattern || !Array.isArray(targets) || !targets.length || targets.some(t => typeof t !== 'string' || !t)) {
+        throw new Error('Invalid alias');
+      }
       if (pattern.endsWith('/*')) {
         aliases.push({
           prefix: pattern.slice(0, -1),
@@ -211,20 +215,99 @@ function loadTsPathAliases(root) {
         });
       }
     }
-  } catch {
-    // Ignore malformed optional tsconfig; fail-closed fallback still applies.
+  } catch (cause) {
+    throw new Error('invalid_tsconfig:tsconfig.base.json', { cause });
   }
   return aliases;
 }
 
-function extractSpecifiers(source) {
+// Scan only dependency keywords and lexical boundaries. Stay dependency-free:
+// hosted selection runs before npm ci. Template expressions re-enter code.
+function scanSpecifiers(source) {
   const specifiers = new Set();
-  IMPORT_SPECIFIER_RE.lastIndex = 0;
-  let match;
-  while ((match = IMPORT_SPECIFIER_RE.exec(source)) !== null) {
-    if (match[1]) specifiers.add(match[1]);
+  let dynamic = false;
+  const tokens = /\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[/`{}]|\b(const|from|import|require(?:\.resolve)?|jest\.(?:mock|doMock|unmock|requireActual))\b/g;
+  const template = /(?:\\[\s\S]|[^\\`$]|\$(?!\{))*(`|\$\{)/y;
+  const regex = /(?:\\.|\[(?:\\.|[^\]\\\r\n])*\]|[^/\\[\r\n])+\/[a-z]*/y;
+  const trivia = /(?:\s|\/\*[^]*?\*\/|\/\/[^\r\n]*)*/y;
+  const literal = /(['"])([^'"\r\n]+)\1/y;
+  const templates = [];
+  const constants = new Map();
+  const declaration = /\s+([\w$]+)\s*=\s*(['"])([^'"\r\n]+)\2\s*;/y;
+  // A standalone require.resolve can search installed packages for mocks.
+  // An enclosing require still needs a statically known module name.
+  const packageLookup = /(?:[\w$]+\s*,\s*(?:\{\s*paths\b|[\w$]+\s*\?\s*\{\s*paths\b)|`(?:[^`$]*\/node_modules\/\$\{[\w$]+\}|\$\{[\w$]+\}\/package\.json)`)/y;
+  const resolvedLiteral = /require\.resolve\(\s*(['"])[^'"\r\n]+\1\s*(?:,\s*\{\s*paths:\s*\[[\w$]+\]\s*\})?\s*\)\s*\)/y;
+  const methodBody = /[\w$]+\s*\)\s*\{/y;
+  const identifier = /([\w$]+)\s*[,)]/y;
+  let depth = 0;
+  function skipTrivia(index) {
+    trivia.lastIndex = index;
+    trivia.exec(source);
+    return trivia.lastIndex;
   }
-  return [...specifiers];
+
+  let match;
+  while ((match = tokens.exec(source))) {
+    const token = match[0];
+    if (token === '{') depth++;
+    if (token === '`' || (token === '}' && templates.at(-1) === depth)) {
+      if (token === '}') templates.pop();
+      template.lastIndex = tokens.lastIndex;
+      const part = template.exec(source);
+      if (!part) break;
+      tokens.lastIndex = template.lastIndex;
+      if (part[1] === '${') templates.push(depth);
+      continue;
+    }
+    if (token === '}') depth--;
+    if (token === '/') {
+      // A slash following an expression is division, or part of a JSX tag.
+      let i = match.index - 1;
+      while (i >= 0 && /\s/.test(source[i])) i--;
+      if (i < 0 || /[=(:,!&|?;{[>]/.test(source[i]) || /\breturn$/.test(source.slice(i - 6, i + 1))) {
+        regex.lastIndex = tokens.lastIndex;
+        if (regex.test(source)) tokens.lastIndex = regex.lastIndex;
+      }
+    }
+    if (!match[1]) continue;
+    if (token === 'const' && depth === 0) {
+      declaration.lastIndex = tokens.lastIndex;
+      const binding = declaration.exec(source);
+      if (binding) constants.set(binding[1], binding[3]);
+    }
+    if (token === 'const') continue;
+    const next = skipTrivia(tokens.lastIndex);
+    const call = source[next] === '(';
+    if (call && token === 'from') continue;
+    if (!call && token !== 'from' && token !== 'import') continue;
+    const start = call ? skipTrivia(next + 1) : next;
+    literal.lastIndex = start;
+    const value = literal.exec(source);
+    if (value && (!call || /[),]/.test(source[skipTrivia(literal.lastIndex)]))) {
+      specifiers.add(value[2]);
+      tokens.lastIndex = literal.lastIndex;
+    } else if (call && (token === 'import' || token.startsWith('require'))) {
+      // Object methods such as VM loader mocks declare a parameter, not an import.
+      methodBody.lastIndex = start;
+      if (token === 'require' && methodBody.test(source)) continue;
+      identifier.lastIndex = start;
+      const argument = identifier.exec(source);
+      packageLookup.lastIndex = resolvedLiteral.lastIndex = start;
+      if (token !== 'import' && argument && constants.has(argument[1])) {
+        specifiers.add(constants.get(argument[1]));
+      } else {
+        const lookup = token === 'require.resolve' && packageLookup.test(source);
+        const resolved = token === 'require' && resolvedLiteral.test(source);
+        if (!lookup && !resolved) dynamic = true;
+      }
+    }
+  }
+  return { specifiers, dynamic };
+}
+
+function extractSpecifiers(source) {
+  return [...scanSpecifiers(source).specifiers];
 }
 
 function listTrackedFiles(root) {
@@ -237,7 +320,8 @@ function listTrackedFiles(root) {
       stdio: ['ignore', 'pipe', 'ignore'],
     });
     return out.split('\0').filter(Boolean).map(toPosix);
-  } catch {
+  } catch (cause) {
+    if (fs.existsSync(path.join(root, '.git'))) throw new Error('tracked_files_unavailable', { cause });
     const results = [];
     const walk = dir => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -252,10 +336,11 @@ function listTrackedFiles(root) {
   }
 }
 
-function resolveImportTarget(fromFile, specifier, trackedSet, { aliases, workspaceByName }) {
+function resolveImportTarget(fromFile, specifier, trackedSet, { aliases, workspaceGraph }) {
   const candidates = [];
   if (specifier.startsWith('.')) {
     const base = toPosix(path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), specifier)));
+    if (base.split('/').includes('node_modules')) return undefined;
     candidates.push(base);
   } else {
     if (specifier.startsWith('@/') && fromFile.startsWith('apps/console-v2/')) {
@@ -269,11 +354,13 @@ function resolveImportTarget(fromFile, specifier, trackedSet, { aliases, workspa
         for (const target of alias.targets) candidates.push(toPosix(`${target}${rest}`));
       }
     }
-    for (const [pkgName, dir] of workspaceByName.entries()) {
+    for (const [pkgName, dir] of workspaceGraph.byName.entries()) {
       if (specifier === pkgName) {
         candidates.push(`${dir}/src/index`, `${dir}/index`);
       } else if (specifier.startsWith(`${pkgName}/`)) {
         const sub = specifier.slice(pkgName.length + 1);
+        const target = workspaceGraph.workspaces.get(dir).exports?.[`./${sub}`];
+        if (typeof target === 'string') candidates.push(path.posix.join(dir, target));
         candidates.push(`${dir}/${sub}`, `${dir}/src/${sub}`);
       }
     }
@@ -287,31 +374,46 @@ function resolveImportTarget(fromFile, specifier, trackedSet, { aliases, workspa
       if (trackedSet.has(`${clean}/index${ext}`)) return `${clean}/index${ext}`;
     }
   }
-  return null;
+  // TanStack Router generates this gitignored module before the console builds.
+  if (candidates.includes('apps/console-v2/src/routeTree.gen')) return undefined;
+  // Bare external modules have no local graph edge.
+  return candidates.length || /^(?:@\/|#|\/)/.test(specifier) ? null : undefined;
 }
 
 function buildImportGraph(root = process.cwd(), trackedFiles = null) {
+  try {
+    return scanImports(root, trackedFiles);
+  } catch (error) {
+    return { incompleteGraph: error.message };
+  }
+}
+
+function scanImports(root, trackedFiles) {
   const files = trackedFiles || listTrackedFiles(root);
   const trackedSet = new Set(files);
   const workspaceGraph = buildWorkspaceGraph(root);
-  const aliases = loadTsPathAliases(root);
+  const aliases = loadTsPathAliases(root, trackedSet);
+  const unresolved = new Map();
   const reverseImports = new Map(); // importedFile -> Set<importerFile>
 
   for (const file of files) {
+    if (file.endsWith('/package.json') && !fs.existsSync(path.join(root, file))) throw new Error(`invalid_manifest:${file}`);
     if (!SCANNABLE_FILE_RE.test(file)) continue;
     const fullPath = path.join(root, file);
-    if (!fs.existsSync(fullPath)) continue;
     let source;
     try {
       source = fs.readFileSync(fullPath, 'utf8');
-    } catch {
-      continue;
+    } catch (cause) {
+      throw new Error(`unreadable_source:${file}`, { cause });
     }
-    for (const specifier of extractSpecifiers(source)) {
+    const { specifiers, dynamic } = scanSpecifiers(source);
+    if (dynamic) unresolved.set(file, `dynamic_import:${file}`);
+    for (const specifier of specifiers) {
       const target = resolveImportTarget(file, specifier, trackedSet, {
         aliases,
-        workspaceByName: workspaceGraph.byName,
+        workspaceGraph,
       });
+      if (target === null && !unresolved.has(file)) unresolved.set(file, `unresolved_import:${file}`);
       if (!target || target === file) continue;
       let dependents = reverseImports.get(target);
       if (!dependents) {
@@ -322,10 +424,22 @@ function buildImportGraph(root = process.cwd(), trackedFiles = null) {
     }
   }
 
-  return { files, trackedSet, workspaceGraph, reverseImports };
+  return { files, trackedSet, workspaceGraph, reverseImports, unresolved };
 }
 
-function analyzeImpact(changedFiles, { root = process.cwd(), event = 'pull_request', graph = null, extra_owners: extraOwnersOpt = null } = {}) {
+function analyzeImpact(changedFiles, options) {
+  try {
+    const impact = selectImpact(changedFiles, options);
+    return { ...impact, runAll: impact.mode === 'full' };
+  } catch (error) {
+    return {
+      mode: 'full', runAll: true, globalTrigger: true, reason: error.message,
+      affectedWorkspaces: [], affectedUnitTests: [], affectedUiTests: [], affectedConsoleV2Tests: [], unmappedFiles: [],
+    };
+  }
+}
+
+function selectImpact(changedFiles, { root = process.cwd(), event = 'pull_request', graph = null, extra_owners: extraOwnersOpt = null } = {}) {
   if (!Array.isArray(changedFiles) || event !== 'pull_request') {
     return {
       mode: 'full',
@@ -355,7 +469,8 @@ function analyzeImpact(changedFiles, { root = process.cwd(), event = 'pull_reque
     };
   }
 
-  const normalized = [...new Set(changedFiles.map(toPosix).filter(Boolean))];
+  if (changedFiles.some(file => typeof file !== 'string' || !toPosix(file))) throw new Error('changed_files_unavailable');
+  const normalized = [...new Set(changedFiles.map(toPosix))];
   if (normalized.length === 0) {
     return {
       mode: 'tia',
@@ -371,6 +486,7 @@ function analyzeImpact(changedFiles, { root = process.cwd(), event = 'pull_reque
 
   // Fast-path global triggers BEFORE walking the repo-wide import graph (<20ms).
   const globalFiles = normalized.filter(isGlobalTrigger);
+  if (graph?.incompleteGraph) throw new Error(graph.incompleteGraph);
   if (globalFiles.length > 0) {
     const workspaceGraph = graph ? graph.workspaceGraph : buildWorkspaceGraph(root);
     return {
@@ -386,15 +502,18 @@ function analyzeImpact(changedFiles, { root = process.cwd(), event = 'pull_reque
   }
 
   const built = graph || buildImportGraph(root);
+  if (built.incompleteGraph) throw new Error(built.incompleteGraph);
   const affectedWorkspaces = findAffectedWorkspaces(normalized, built.workspaceGraph);
 
   // Seed extra_owners Selection Escape edges (fail open if a declared owner is missing).
-  const extraOwnedFiles = new Set();
+  const declaredOwners = new Set();
+  const inputs = new Map();
   const visited = new Set(normalized);
   const queue = [...normalized];
-  for (const file of normalized) {
+  while (queue.length) {
+    const file = queue.shift();
+    if (built.unresolved.has(file)) throw new Error(built.unresolved.get(file));
     const owners = resolveExtraOwners(file, extraOwners);
-    if (!owners.length) continue;
     for (const owner of owners) {
       if (!built.trackedSet.has(owner)) {
         return {
@@ -408,18 +527,11 @@ function analyzeImpact(changedFiles, { root = process.cwd(), event = 'pull_reque
           unmappedFiles: [file],
         };
       }
-      if (!visited.has(owner)) {
-        visited.add(owner);
-        queue.push(owner);
-      }
+      declaredOwners.add(owner);
     }
-    extraOwnedFiles.add(file);
-  }
-
-  // Transitive BFS over the reverse import graph.
-  while (queue.length) {
-    const current = queue.shift();
-    for (const importer of built.reverseImports.get(current) || []) {
+    for (const importer of [...owners, ...(built.reverseImports.get(file) || [])]) {
+      if (!inputs.has(importer)) inputs.set(importer, []);
+      inputs.get(importer).push(file);
       if (!visited.has(importer)) {
         visited.add(importer);
         queue.push(importer);
@@ -431,13 +543,18 @@ function analyzeImpact(changedFiles, { root = process.cwd(), event = 'pull_reque
   const affectedUiTests = [...visited].filter(f => UI_TEST_RE.test(f)).sort();
   const affectedConsoleV2Tests = [...visited].filter(f => CONSOLE_V2_TEST_RE.test(f)).sort();
 
-  // Fail closed if any changed non-inert code file has zero test coverage in the import graph.
+  // Trace coverage back from tests. Importer chains and cycles alone do not prove ownership.
+  const covered = new Set([...affectedUnitTests, ...affectedUiTests, ...affectedConsoleV2Tests]);
+  for (const file of covered) {
+    for (const input of inputs.get(file) || []) covered.add(input);
+  }
+  for (const owner of declaredOwners) {
+    if (!covered.has(owner)) throw new Error(`unresolved_owner:${owner}`);
+  }
+  // Entry points can consume tested code without being imported by a test themselves.
   const unmappedFiles = normalized.filter(file => {
     if (INERT_NON_CODE_PATTERNS.some(re => re.test(file))) return false;
-    if (UNIT_TEST_RE.test(file) || UI_TEST_RE.test(file) || CONSOLE_V2_TEST_RE.test(file)) return false;
-    if (extraOwnedFiles.has(file)) return false;
-    const directImporters = built.reverseImports.get(file);
-    return !directImporters || directImporters.size === 0;
+    return !built.trackedSet.has(file) || !covered.has(file);
   });
 
   if (unmappedFiles.length > 0) {
@@ -446,9 +563,9 @@ function analyzeImpact(changedFiles, { root = process.cwd(), event = 'pull_reque
       globalTrigger: false,
       reason: `unmapped_source:${unmappedFiles[0]}`,
       affectedWorkspaces,
-      affectedUnitTests,
-      affectedUiTests,
-      affectedConsoleV2Tests,
+      affectedUnitTests: [],
+      affectedUiTests: [],
+      affectedConsoleV2Tests: [],
       unmappedFiles,
     };
   }
