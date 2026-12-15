@@ -1,6 +1,6 @@
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
-const { enforce, readPolicy } = require('../../../scripts/ci-hosted/review-verdict.cjs');
+const { enforce, matchesCriticalPath, readPolicy } = require('../../../scripts/ci-hosted/review-verdict.cjs');
 const policy = readPolicy(require('../../../config/ci/critical-paths.json'));
 
 test('the CI review verdict self-check passes with synthetic PRs and Git trees', () => {
@@ -59,6 +59,7 @@ const criticalInputs = [
   'config/tooling/jest.bootstrap.js',
   'config/tooling/jest.config.js',
   'config/tooling/jest.config.unit.js',
+  'config/tooling/jest.runtime-env-isolation.js',
   'config/tooling/jest.shared.js',
   'playwright.config.ts',
   'playwright.tenant-invite.config.ts',
@@ -68,6 +69,7 @@ const criticalInputs = [
   'scripts/edge/verify-frozen-lock.cjs',
   'scripts/edge/verify-label-renderer-preview.cjs',
   'scripts/edge/verify-shared.js',
+  'scripts/ops/ci/ui-flake-quarantine.js',
   'scripts/ops/fieldops-release-contract.js',
   'scripts/ops/gates/hosted-ui-state.js',
   'scripts/ops/mobile/fieldops-android-ci.sh',
@@ -92,7 +94,13 @@ const criticalInputs = [
   'scripts/tooling/validate-api-ingress-worker.js',
   'tests/e2e/fieldops-e2e-detox/.detoxrc.js',
   'tests/e2e/fieldops-e2e-detox/jest.detox.config.js',
+  'tests/unit/ops/e2e-zero-waitfortimeout.test.js',
   'tests/unit/ops/edge-frozen-lock.test.js',
+  'tests/unit/ops/hosted-jest-failure-summary.test.js',
+  'tests/unit/ops/nightly-workflow.test.js',
+  'tests/unit/ops/public-ci-workflow.test.js',
+  'tests/unit/ops/unit-layer-purity.test.js',
+  'tests/unit/ops/workflow-timeout-limits.test.js',
   'tooling/delivery/delivery_github.py',
   'tooling/delivery/refresh_pr_ci.py',
   // hostNetworkFirewall
@@ -120,6 +128,7 @@ function verdictWithoutReview(filename) {
 }
 
 test.each(criticalInputs)('changing %s requires a review verdict', async filename => {
+  expect(matchesCriticalPath(policy, filename)).toBe(true);
   await expect(verdictWithoutReview(filename)).rejects.toThrow('Missing review verdict');
 });
 
@@ -136,7 +145,12 @@ test.each([
   'apps/console-v2/.prettierrc.json',
   'apps/console-v2/vite.config.ts',
   'apps/fieldops/babel.config.js',
+  'config/tooling/jest.worker-url-transformer.js',
   'tests/ui/setup.ts',
+  // Ordinary edits to UI, feature and fixture tests
+  'tests/ui/portal-shipment-list.test.tsx',
+  'tests/unit/shipment-create-schema.test.ts',
+  'tests/unit/ops/recurring-shipment-template-bootstrap.test.js',
   // DEV/local/QA/internal tooling scripts (outside public ingress & CI-executed scripts)
   'scripts/ops/workspace/local-auth-redirects.js',
   'scripts/dev/debug-label-print-workflow.js',
@@ -146,5 +160,6 @@ test.each([
   'scripts/tooling/schema-inventory-from-migrations.js',
   'tooling/delivery/ci_slot.py',
 ])('changing %s leaves the path outside the verdict requirement', async filename => {
+  expect(matchesCriticalPath(policy, filename)).toBe(false);
   await expect(verdictWithoutReview(filename)).resolves.toBe('No critical files changed');
 });

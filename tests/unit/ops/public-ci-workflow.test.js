@@ -188,9 +188,15 @@ function hostedInputs(root, tracked, commands, gatePatterns) {
       return undefined;
     }
 
-    function scan(node) {
+    const unitTest = file.startsWith('tests/unit/');
+    function scan(node, parent) {
       const value = literal(node);
       if (value) {
+        // A test's temporary Git tree and negated workflow filters describe data in the fixture.
+        // Only skip the literal argument itself, never nested calls such as readFileSync.
+        if (unitTest && ts.isCallExpression(parent) && parent.arguments[0] === node &&
+          (parent.expression.getText(tree) === 'commit' ||
+            (callName(parent.expression) === 'indexOf' && value.startsWith('!')))) return;
         if (value.startsWith('.')) visit(value, directory);
         if (value.startsWith('<rootDir>/')) visit(value.slice('<rootDir>/'.length), directory);
         visitCommand(value, cwd);
@@ -222,7 +228,7 @@ function hostedInputs(root, tracked, commands, gatePatterns) {
         }
       }
       if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) visitModule(literal(node.moduleSpecifier));
-      ts.forEachChild(node, scan);
+      ts.forEachChild(node, child => scan(child, node));
     }
 
     function visitModule(specifier) {
@@ -319,9 +325,8 @@ test('literal hosted workflow inputs, npm targets and transitive runtime inputs 
     'apps/fieldops/metro.config.js',
     'packages/config/public-assets.json',
     'packages/ui/map-worker-asset.json',
-    // Non-selection Jest reporter/transformer/env-isolation helpers (runner configs stay critical)
+    // Non-selection Jest reporting and transform helpers
     'config/tooling/jest.qa.reporter.js',
-    'config/tooling/jest.runtime-env-isolation.js',
     'config/tooling/jest.ui-progress-runner.cjs',
     'config/tooling/jest.worker-url-transformer.js',
     // Non-gate edge fixture/sync/vendor-notice helpers
@@ -428,8 +433,40 @@ test('literal hosted workflow inputs, npm targets and transitive runtime inputs 
   ).toEqual([]);
 });
 
-test('follows workspace npm commands through local modules and file reads', () => {
+function fixtureInputs(sources, commands, gatePatterns) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-inputs-'));
+  try {
+    for (const [file, source] of Object.entries(sources)) {
+      const filename = path.join(root, file);
+      fs.mkdirSync(path.dirname(filename), { recursive: true });
+      fs.writeFileSync(filename, source);
+    }
+    return hostedInputs(root, new Set(Object.keys(sources)), commands(root), gatePatterns);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('follows gate test imports and reads without treating fixture commits or path assertions as commands', () => {
+  const gate = 'tests/unit/example.test.js';
+  const sources = {
+    [gate]: [
+      "commit('example.config.mjs', fs.readFileSync('config/limits.json'));",
+      "expect(paths.indexOf('!scripts/ignored.js')).toBe(1);",
+      "require('../../scripts/helper.js');",
+      "execSync('node scripts/check.js');",
+    ].join('\n'),
+    'example.config.mjs': '',
+    'scripts/ignored.js': '',
+    'scripts/helper.js': '',
+    'scripts/check.js': '',
+    'config/limits.json': '{}',
+  };
+  const { files } = fixtureInputs(sources, () => [], [gate]);
+  expect([...files].sort()).toEqual(['config/limits.json', 'scripts/check.js', 'scripts/helper.js', gate]);
+});
+
+test('follows workspace npm commands through local modules and file reads', () => {
   const sources = {
     'apps/example/package.json': JSON.stringify({ name: '@example/app', scripts: {
       check: 'npm run nested',
@@ -450,31 +487,21 @@ test('follows workspace npm commands through local modules and file reads', () =
     'config/limit.txt': '',
     'config/strict.json': '{}',
   };
-  try {
-    for (const [file, source] of Object.entries(sources)) {
-      const filename = path.join(root, file);
-      fs.mkdirSync(path.dirname(filename), { recursive: true });
-      fs.writeFileSync(filename, source);
-    }
-    const commands = [
-      ['npm --workspace @example/app run check && npm run lint -w=apps/example', root],
-      ["execFileSync('npm', ['run-script', 'format', '--prefix', 'apps/example'])", root, true],
-    ];
-    const { files, manifests } = hostedInputs(root, new Set(Object.keys(sources)), commands, []);
-    expect([...manifests]).toEqual(['apps/example/package.json']);
-    expect([...files].sort()).toEqual([
-      'apps/example/scripts/check.cjs',
-      'apps/example/scripts/format.cjs',
-      'apps/example/scripts/lint.mjs',
-      'config/limit.txt',
-      'config/strict.json',
-      'scripts/helper.js',
-      'scripts/other.mjs',
-      'scripts/reader.js',
-    ]);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+  const { files, manifests } = fixtureInputs(sources, root => [
+    ['npm --workspace @example/app run check && npm run lint -w=apps/example', root],
+    ["execFileSync('npm', ['run-script', 'format', '--prefix', 'apps/example'])", root, true],
+  ], []);
+  expect([...manifests]).toEqual(['apps/example/package.json']);
+  expect([...files].sort()).toEqual([
+    'apps/example/scripts/check.cjs',
+    'apps/example/scripts/format.cjs',
+    'apps/example/scripts/lint.mjs',
+    'config/limit.txt',
+    'config/strict.json',
+    'scripts/helper.js',
+    'scripts/other.mjs',
+    'scripts/reader.js',
+  ]);
 });
 
 test('screens every branch push with one unprivileged job and its own event range', () => {
