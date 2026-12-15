@@ -169,10 +169,12 @@ describe('main push migration check', () => {
 
 describe('main fast integration execution proof', () => {
   const { collectedIds, evaluate } = require('../../../scripts/ci-hosted/jest.cjs');
+  const { fileWall } = require('../../../scripts/ci-hosted/file-cost.cjs');
   const root = path.resolve(__dirname, '../../..');
   function report(collecting) {
     return {
       success: true, wasInterrupted: false, numTotalTestSuites: 2, numTotalTests: 3,
+      fileWalls: collecting ? undefined : Object.fromEntries(integrationFiles.map(file => [path.join(root, file), fileWall(10, 20)])),
       testResults: integrationFiles.map((file, index) => ({
         name: path.join(root, file), status: collecting ? 'skipped' : 'passed',
         assertionResults: (index ? ['layout'] : ['access', 'claims']).map(fullName => ({
@@ -193,6 +195,7 @@ describe('main fast integration execution proof', () => {
   });
 
   test.each([
+    ['missing execution timings', result => { delete result.fileWalls; }, 'INVALID_FILE_WALL_TIMES'],
     ['zero execution', result => { result.testResults = []; }, 'NO_EXECUTED_ASSERTIONS'],
     ['missing file', result => result.testResults.pop(), 'MISSING_TEST_FILES'],
     ['skipped case', (_, test) => { test.status = 'pending'; }, 'UNAUTHORIZED_SKIPS'],
