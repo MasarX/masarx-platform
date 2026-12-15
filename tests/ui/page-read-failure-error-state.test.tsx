@@ -169,7 +169,10 @@ describe("other pages that turned a failed read into empty data (#1526)", () => 
       return MarketplaceRequestCreatePage({ appBasePath: "/console", requestsHref: "/console/marketplace/requests", testIdPrefix: "rc", privatePoolLookup: true });
     }],
     ["manual review outcome lookup", () => {
-      mockClient({ listLookupValues: lookups("manual_review_resolution_outcome"), me: jest.fn() });
+      mockClient({
+        listLookupValues: lookups("manual_review_resolution_outcome"),
+        me: jest.fn().mockResolvedValue({ capabilities: ["manual_review.resolve", "lookups.read"] }),
+      });
       return ManualReviewQueuePage({ searchParams: {}, appKey: "console", appBasePath: "/console", baseHref: "/console/workflows/tasks", testIdPrefix: "mr" } as Parameters<typeof ManualReviewQueuePage>[0]);
     }],
     ["participant request decision lookup", () => {
@@ -182,6 +185,18 @@ describe("other pages that turned a failed read into empty data (#1526)", () => 
     }],
   ])("%s: a failed read rejects to the route error boundary", async (_name, renderPage) => {
     await expect(renderPage()).rejects.toThrow("Synthetic read failure");
+  });
+
+  it.each([
+    ["a reader without manual_review.resolve", ["manual_review.read", "lookups.read"]],
+    ["a resolver without lookups.read", ["manual_review.read", "manual_review.resolve"]],
+  ])("manual review outcome lookup: %s renders without the refused lookup read", async (_name, capabilities) => {
+    const listLookupValues = lookups("manual_review_resolution_outcome");
+    mockClient({ listLookupValues, me: jest.fn().mockResolvedValue({ capabilities }) });
+    await expect(
+      ManualReviewQueuePage({ searchParams: {}, appKey: "portal", appBasePath: "/portal", baseHref: "/portal/workflows/queue", testIdPrefix: "mr" } as Parameters<typeof ManualReviewQueuePage>[0]),
+    ).resolves.toBeTruthy();
+    expect(listLookupValues).not.toHaveBeenCalled();
   });
 
   it("tenant signup decision lookup: the console route boundary shows a safe error with Try again", async () => {
