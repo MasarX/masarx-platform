@@ -8,6 +8,7 @@ const { shardOption, suiteRuntimeMs } = require('./jest.cjs');
 const { pgtapDeadline } = require('./pgtap.cjs');
 const { environmentSecrets } = require('./diagnostics.cjs');
 const { RESET_CRON_LAUNCHES } = require('./cron-pause.cjs');
+const { weightedShards } = require('./shard-completeness.cjs');
 const timing = require('./integration-timings.json');
 const inventoryRoot = 'tests/integration';
 const exceptionFile = 'config/ci/hosted-integration-exceptions.json';
@@ -67,8 +68,7 @@ function integrationFunctionConfig(only) {
   });
 }
 
-function integrationShards(inventory, { jobs, seconds, fallbackSeconds, sample } = timing) {
-  const weight = file => seconds[file] ?? fallbackSeconds;
+function integrationShards(inventory, { jobs, seconds, sample } = timing) {
   const { late_start_seconds: lateStart = 0, integration_factor: factor = 1 } = sample?.stress ?? {};
   if (!Number.isFinite(lateStart) || lateStart < 0 || !Number.isFinite(factor) || factor < 1) {
     throw new Error('Invalid integration stress timing');
@@ -83,21 +83,11 @@ function integrationShards(inventory, { jobs, seconds, fallbackSeconds, sample }
       || !Number.isFinite(overheadSeconds) || overheadSeconds < 0 || overheadSeconds > capacity) {
       throw new Error(`Invalid integration timing or insufficient headroom for shard ${index + 1}`);
     }
-    return { load: overheadSeconds, capacity, files: [] };
+    return { load: overheadSeconds, capacity, constraint: '15% integration shard headroom' };
   });
   if (!shards.length) throw new Error('Missing integration shard timings');
-  const cost = (shard, fileSeconds) => (shard.load + fileSeconds) / shard.capacity;
-  for (const file of [...inventory].sort().sort((a, b) => weight(b) - weight(a))) {
-    const fileSeconds = weight(file);
-    if (!Number.isFinite(fileSeconds) || fileSeconds <= 0) throw new Error('Invalid integration timing for ' + file);
-    const shard = shards.reduce((best, row) => cost(row, fileSeconds) < cost(best, fileSeconds) ? row : best);
-    if (shard.load + fileSeconds > shard.capacity) {
-      throw new Error('Cannot place ' + file + ' with 15% integration shard headroom');
-    }
-    shard.files.push(file);
-    shard.load += fileSeconds;
-  }
-  return shards.map(shard => shard.files.sort());
+  return weightedShards(inventory, seconds, shards.length, { label: 'integration', jobs: shards })
+    .map(files => files.sort());
 }
 
 function integrationInventory() {

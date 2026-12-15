@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { weightedShards } = require('./shard-completeness.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { sanitize, failureDetails } = require('./diagnostics.cjs');
 
@@ -113,9 +114,22 @@ function selectTiaFiles(lane, env = process.env, root = process.cwd()) {
   }
   return files;
 }
-function partitionTiaFiles(files, shard) {
+// Optional target-owned maps contain { seconds: { "tests/<lane>/...": number } }.
+// Native Jest discovery and the guarded runner must agree on each Ui Jest shard.
+function weightedJestShard(files, shard, lane, base) {
+  if (!shard || !['ui', 'unit'].includes(lane)) return null;
+  const text = targetFile(`config/ci/jest-${lane}-timings.json`, base);
+  if (!text) return null;
+  const [index, count] = shard.split('/').map(Number);
+  return weightedShards(files, JSON.parse(text).seconds, count, { label: lane + ' Jest' })[index - 1];
+}
+function partitionTiaFiles(files, shard, lane, base) {
   if (!shard) return files;
   const [index, total] = shard.split('/').map(Number);
+  if (files.length >= total) {
+    const weighted = weightedJestShard(files, shard, lane, base);
+    if (weighted) return weighted;
+  }
   if (files.length <= total) return index === 1 ? files : [];
   return files.filter((_, i) => (i % total) === (index - 1));
 }
@@ -208,7 +222,7 @@ function main() {
       if (result.error || result.status !== 0) throw new Error('Explicit unit preparation failed');
     }
     const tiaFiles = selectTiaFiles(lane, process.env, root);
-    const shardTiaFiles = tiaFiles ? partitionTiaFiles(tiaFiles, shard) : null;
+    const shardTiaFiles = tiaFiles ? partitionTiaFiles(tiaFiles, shard, lane, base) : null;
     if (tiaFiles && shardTiaFiles.length === 0) {
       stage = 'tia-skip';
       verdict = { failed: new Set(), unexpected: [], stale: [], cases: 0, skipped: 0, runtimeError: false,
@@ -216,7 +230,8 @@ function main() {
       console.log(`[jest-tia] ${lane} shard ${shard}: 0 assigned TIA files (${tiaFiles.length} total); exiting cleanly.`);
       return;
     }
-    let expectedFiles = shardTiaFiles ?? undefined;
+    let paths = shardTiaFiles;
+    let expectedFiles = paths ?? undefined;
     if (shard && !tiaFiles) {
       stage = 'inventory';
       const collect = args => {
@@ -229,14 +244,15 @@ function main() {
         return files.map(file => path.relative(root, file).split(path.sep).join('/'));
       };
       const inventory = collect([]);
-      expectedFiles = collect([`--shard=${shard}`]);
+      paths = weightedJestShard(inventory, shard, lane, base);
+      expectedFiles = paths ?? collect([`--shard=${shard}`]);
       expected = expectedForFiles(entries, inventory, expectedFiles);
     } else if (shardTiaFiles) {
       expected = new Set([...entries].filter(([, file]) => file && shardTiaFiles.includes(file)).map(([id]) => id));
     }
     stage = 'execution';
-    const jestArgs = shardTiaFiles
-      ? ['--runTestsByPath', ...shardTiaFiles]
+    const jestArgs = paths
+      ? ['--runTestsByPath', ...paths]
       : (shard ? [`--shard=${shard}`] : []);
     if (shardTiaFiles) {
       console.log(`[jest-tia] ${lane}${shard ? ` shard ${shard}` : ''}: running ${shardTiaFiles.length} TIA-selected test file(s): ${shardTiaFiles.join(', ')}`);
@@ -290,4 +306,4 @@ function main() {
 if (require.main === module) {
   try { main(); } catch (error) { console.error(sanitize(error.message)); process.exitCode = 1; }
 }
-module.exports = { identity, evaluate, parseList, parseEntries, retainedEntries, shardOption, selectTiaFiles, partitionTiaFiles, expectedForFiles, relativeFile, resultDetails, suiteRuntimeMs };
+module.exports = { identity, evaluate, parseList, parseEntries, retainedEntries, shardOption, selectTiaFiles, partitionTiaFiles, weightedJestShard, expectedForFiles, relativeFile, resultDetails, suiteRuntimeMs };

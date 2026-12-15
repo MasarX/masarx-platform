@@ -14,11 +14,17 @@ function guardPlan(entry, base, read = git) {
     read(['ls-tree', '-z', base, '--', 'scripts/ci-hosted/migration-functions.cjs'])) {
     names.push('migration-functions.cjs', 'sql-lexer.cjs');
   }
-  return names.map(name => {
+  const load = name => {
     const file = `scripts/ci-hosted/${name}`;
     if (!/^100644 blob [a-f0-9]{40}\t/.test(read(['ls-tree', '-z', base, '--', file]))) throw new Error('Base guard missing or not plain');
     return { name, content: read(['show', `${base}:${file}`], null) };
-  });
+  };
+  const plan = names.map(load);
+  // Only newer target guards import the planner. Stage it from the same trusted tree.
+  if (entry === 'jest.cjs' && plan[0].content.includes('shard-completeness.cjs')) {
+    plan.push(load('shard-completeness.cjs'));
+  }
+  return plan;
 }
 function main() {
   const [entry, ...args] = process.argv.slice(2);
