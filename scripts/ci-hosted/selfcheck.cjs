@@ -101,7 +101,7 @@ const root = path.resolve(__dirname, '../..'); const now = new Date('2026-11-16T
 const base = 'a'.repeat(40); const head = 'b'.repeat(40); const candidate = 'c'.repeat(40);
 const hash = data => crypto.createHash('sha256').update(data).digest('hex');
 const file = 'tests/unit/synthetic.test.js'; const id = identity(file, 'synthetic case');
-const report = status => ({ testResults: [{ name: path.join(root, file), status: status === 'failed' ? 'failed' : 'passed', assertionResults: [{ fullName: 'synthetic case', status }] }] });
+const report = status => ({ wasInterrupted: false, testResults: [{ name: path.join(root, file), status: status === 'failed' ? 'failed' : 'passed', assertionResults: [{ fullName: 'synthetic case', status }] }] });
 assert.equal(evaluate(report('passed'), new Set(), 0, root).ok, true);
 assert.equal(evaluate(report('failed'), new Set(), 1, root).ok, false);
 assert.equal(evaluate(report('failed'), new Set([id]), 1, root).ok, true);

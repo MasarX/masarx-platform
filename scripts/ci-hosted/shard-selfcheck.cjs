@@ -15,7 +15,7 @@ assert.equal(shardOption('1/8'), '1/8'); assert.equal(shardOption(), null);
 assert.deepEqual(retainedEntries(entries, new Map([[id, file]])), new Map([[id, file]]));
 assert.equal(retainedEntries(new Map(), entries).size, 0);
 assert.equal(retainedEntries(entries, new Map([[id, other]])).size, 0);
-const report = status => ({ testResults: [{ name: require('node:path').resolve(file), status, assertionResults: [{ fullName: 'case', status }] }] });
+const report = status => ({ wasInterrupted: false, testResults: [{ name: require('node:path').resolve(file), status, assertionResults: [{ fullName: 'case', status }] }] });
 assert.equal(evaluate(report('failed'), new Set([id]), 1, process.cwd()).ok, true);
 assert.equal(evaluate(report('passed'), new Set([id]), 0, process.cwd()).ok, false);
 console.log('PASS: shard selection, missing baselines, invalid shards and stale failures');

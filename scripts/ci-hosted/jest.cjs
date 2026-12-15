@@ -8,30 +8,58 @@ const { targetBase, targetFile } = require('./target-policy.cjs');
 const { sanitize, failureDetails } = require('./diagnostics.cjs');
 
 const identity = (file, name) => createHash('sha256').update(JSON.stringify([file, name])).digest('hex');
-function evaluate(report, expected, exitCode, root) {
+// Plans and results must each contain every identity exactly once, in any order.
+function planReasons(planned, actual, kind) {
+  if (planned === undefined) return [];
+  if (!Array.isArray(planned) && !(planned instanceof Set)) return [`INVALID_EXPECTED_${kind}`];
+  const expected = new Set(planned);
+  const reasons = [];
+  if (!expected.size) reasons.push(`EMPTY_EXPECTED_${kind}`);
+  if (expected.size !== (planned.length ?? planned.size)) reasons.push(`DUPLICATE_EXPECTED_${kind}`);
+  if ([...expected].some(value => !actual.has(value))) reasons.push(`MISSING_${kind}`);
+  if ([...actual].some(value => !expected.has(value))) reasons.push(`UNEXPECTED_${kind}`);
+  return reasons;
+}
+function evaluate(report, expected, exitCode, root, { expectedFiles, expectedIds } = {}) {
   const failed = new Set();
-  const seen = new Set();
+  const executed = new Set();
+  const files = new Set();
   const duplicates = new Set();
+  const suiteReasons = new Set();
   let cases = 0;
   let skipped = 0;
   let runtimeError = Boolean(report.numRuntimeErrorTestSuites) || ![0, 1].includes(exitCode);
   for (const suite of report.testResults || []) {
+    const file = path.relative(root, suite.name).split(path.sep).join('/');
+    if (files.has(file)) suiteReasons.add('DUPLICATE_TEST_FILES');
+    files.add(file);
+    if (!['passed', 'failed'].includes(suite.status)) suiteReasons.add('NON_TERMINAL_SUITE');
     if (suite.status === 'failed' && !suite.assertionResults?.some(test => test.status === 'failed')) runtimeError = true;
+    const before = cases;
     for (const test of suite.assertionResults || []) {
-      const file = path.relative(root, suite.name).split(path.sep).join('/');
+      // Known failures must still run. There are no approved assertion skips.
+      if (!['passed', 'failed'].includes(test.status)) { skipped++; continue; }
       const id = identity(file, test.fullName);
-      if (seen.has(id)) { runtimeError = true; duplicates.add(id); } // Duplicate identities cannot be baselined safely.
-      seen.add(id);
-      if (['passed', 'failed'].includes(test.status)) cases++;
-      else skipped++;
+      if (executed.has(id)) { runtimeError = true; duplicates.add(id); }
+      executed.add(id);
+      cases++;
       if (test.status === 'failed') failed.add(id);
     }
+    if (cases === before) suiteReasons.add('FILE_WITHOUT_EXECUTED_ASSERTIONS');
   }
   const unexpected = [...failed].filter(id => !expected.has(id));
   const stale = [...expected].filter(id => !failed.has(id));
   const unexplainedExit = exitCode === 1 && !failed.size;
   const snapshotError = Boolean(report.snapshot?.failure || report.snapshot?.unchecked);
+  const incomplete = report.wasInterrupted !== false || (report.success === false && (exitCode === 0 || !failed.size))
+    || (report.numTotalTests !== undefined && report.numTotalTests !== cases + skipped)
+    || (report.numTotalTestSuites !== undefined && report.numTotalTestSuites !== report.testResults?.length);
   const reasons = [
+    ...(incomplete ? ['INTERRUPTED_OR_INCOMPLETE_RUN'] : []),
+    ...(skipped || report.numPendingTests || report.numTodoTests || report.numPendingTestSuites ? ['UNAUTHORIZED_SKIPS'] : []),
+    ...suiteReasons,
+    ...planReasons(expectedFiles, files, 'TEST_FILES'),
+    ...planReasons(expectedIds, executed, 'TEST_IDS'),
     ...(cases ? [] : ['NO_EXECUTED_ASSERTIONS']),
     ...(runtimeError ? ['RUNTIME_OR_SUITE_LOAD_ERROR'] : []),
     ...(duplicates.size ? ['DUPLICATE_TEST_IDENTITIES'] : []),
@@ -41,7 +69,7 @@ function evaluate(report, expected, exitCode, root) {
     ...(stale.length ? ['STALE_EXPECTED_FAILURES'] : []),
   ];
   return { failed, unexpected, stale, cases, skipped, runtimeError, unexplainedExit, snapshotError, duplicates, reasons,
-    ok: cases > 0 && !runtimeError && !unexplainedExit && !snapshotError && !unexpected.length && !stale.length };
+    ok: reasons.length === 0 };
 }
 function parseEntries(text, lane) {
   const found = new Map(); const all = new Set();
@@ -76,7 +104,8 @@ function selectTiaFiles(lane, env = process.env, root = process.cwd()) {
   const raw = String(env.TIA_TEST_FILES || '').trim();
   if (!raw) return null;
   const allowedPrefix = lane === 'unit' ? /^tests\/(?:unit|quality)\// : /^tests\/ui\//;
-  const files = [...new Set(raw.split(',').map(f => f.trim().replace(/\\/g, '/').replace(/^\.\//, '')).filter(Boolean))].sort();
+  const files = raw.split(',').map(f => f.trim().replace(/\\/g, '/').replace(/^\.\//, '')).filter(Boolean).sort();
+  if (new Set(files).size !== files.length) throw new Error('Duplicate Jest TIA file');
   if (!files.length) return null;
   for (const file of files) {
     if (!allowedPrefix.test(file) || file.split('/').some(part => !part || part === '.' || part === '..')) return null;
@@ -187,6 +216,7 @@ function main() {
       console.log(`[jest-tia] ${lane} shard ${shard}: 0 assigned TIA files (${tiaFiles.length} total); exiting cleanly.`);
       return;
     }
+    let expectedFiles = shardTiaFiles ?? undefined;
     if (shard && !tiaFiles) {
       stage = 'inventory';
       const collect = args => {
@@ -198,7 +228,9 @@ function main() {
         if (!Array.isArray(files) || files.some(file => typeof file !== 'string')) throw new Error('Invalid Jest inventory');
         return files.map(file => path.relative(root, file).split(path.sep).join('/'));
       };
-      expected = expectedForFiles(entries, collect([]), collect([`--shard=${shard}`]));
+      const inventory = collect([]);
+      expectedFiles = collect([`--shard=${shard}`]);
+      expected = expectedForFiles(entries, inventory, expectedFiles);
     } else if (shardTiaFiles) {
       expected = new Set([...entries].filter(([, file]) => file && shardTiaFiles.includes(file)).map(([id]) => id));
     }
@@ -219,7 +251,7 @@ function main() {
     stage = 'result-parse';
     report = JSON.parse(fs.readFileSync(output, 'utf8'));
     stage = 'gate';
-    verdict = evaluate(report, expected, result.error ? null : result.status, root);
+    verdict = evaluate(report, expected, result.error || result.signal ? null : result.status, root, { expectedFiles });
     for (const id of verdict.failed) {
       if (expected.has(id)) console.log(`::warning title=Known failure tolerated::${lane}: ${id} from target ${base}`);
     }
