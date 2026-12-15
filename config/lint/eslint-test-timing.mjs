@@ -102,37 +102,52 @@ const hasValidReason = (suppressions) => suppressions.every(({ justification }) 
   return reason && !placeholderReason.test(reason);
 });
 
-export function requireTimingReasons(results, strictResults = []) {
-  for (const [index, result] of results.entries()) {
+export function requireTimingReasons(results, strictResults) {
+  if (!Array.isArray(strictResults)) {
+    throw new Error('Strict timing lint results are required.');
+  }
+  const strictByPath = new Map(strictResults.map((entry) => [entry.filePath, entry]));
+  for (const result of results) {
+    result.messages = result.messages.filter((message) => {
+      if (message.severity !== 2 && timingRules.has(message.ruleId)) {
+        if (result.warningCount > 0) result.warningCount--;
+        return false;
+      }
+      return true;
+    });
     const accounted = new Set(
-      result.messages.filter(({ ruleId }) => timingRules.has(ruleId)).map(diagnosticKey),
+      result.messages.filter(({ ruleId, severity }) => severity === 2 && timingRules.has(ruleId)).map(diagnosticKey),
     );
     for (const { suppressions, ...diagnostic } of result.suppressedMessages) {
       if (!timingRules.has(diagnostic.ruleId)) continue;
       if (diagnostic.message === waitMessage) {
-        result.messages.push(diagnostic);
+        result.messages.push({ ...diagnostic, severity: 2 });
         result.errorCount++;
         accounted.add(diagnosticKey(diagnostic));
         continue;
       }
-      if (hasValidReason(suppressions)) {
+      if (diagnostic.severity === 2 && hasValidReason(suppressions)) {
         accounted.add(diagnosticKey(diagnostic));
         continue;
       }
+      if (diagnostic.severity !== 2) continue;
       result.messages.push({
         ...diagnostic,
+        severity: 2,
         message: 'Give a specific reason for this test timing exception.',
       });
       result.errorCount++;
       accounted.add(diagnosticKey(diagnostic));
     }
-    const strict = strictResults[index];
-    if (!strict) continue;
+    const strict = strictByPath.get(result.filePath);
+    if (!strict) {
+      throw new Error(`Missing strict timing lint result for ${result.filePath}`);
+    }
     for (const diagnostic of strict.messages) {
       if (!timingRules.has(diagnostic.ruleId)) continue;
       const key = diagnosticKey(diagnostic);
       if (accounted.has(key)) continue;
-      result.messages.push(diagnostic);
+      result.messages.push({ ...diagnostic, severity: 2 });
       result.errorCount++;
       accounted.add(key);
     }

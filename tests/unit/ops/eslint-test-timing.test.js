@@ -90,6 +90,10 @@ const timingCases = [
   ['inline rule off after single-quote regex', "const r = /'/; /* eslint no-restricted-syntax: off */ const s = '';\nawait page.waitForTimeout(1000);", WAIT, direct],
   ['inline indirect rule off after backtick regex', 'const r = /`/; /* eslint timing/no-indirect-wait: 0 */\nconst s = `x`;\nconst nap = page.waitForTimeout.bind(page); await nap(1000);', WAIT, indirect],
   ['inline rule reconfigured to unrelated selector', '/* eslint no-restricted-syntax: ["error", "WithStatement"] */\nawait page.waitForTimeout(1000);', WAIT, direct],
+  ['inline rule downgraded to warn', '/* eslint no-restricted-syntax: "warn" */\nawait page.waitForTimeout(1000);', WAIT, direct],
+  ['inline rule downgraded to 1 on timer', '/* eslint no-restricted-syntax: 1 */\nawait new Promise(r => setTimeout(r, 100));', TIMER, direct],
+  ['inline indirect rule downgraded to warn', '/* eslint timing/no-indirect-wait: "warn" */\nconst nap = page.waitForTimeout.bind(page); await nap(1000);', WAIT, indirect],
+  ['inline indirect rule downgraded to 1 on timer alias', '/* eslint timing/no-indirect-wait: 1 */\nconst arm = setTimeout; new Promise(r => arm(r, 100));', TIMER, indirect],
   ['inline indirect rule off on timer alias', '/* eslint timing/no-indirect-wait: "off" */\nconst arm = setTimeout; new Promise(r => arm(r, 100));', TIMER, indirect],
   ['unreasoned alias suppression', 'const arm = setTimeout;\n// eslint-disable-next-line timing/no-indirect-wait\narm(resolve, 5);', REASON, indirect],
   ['diagnostic deadline', 'const arm = setTimeout;\n// eslint-disable-next-line timing/no-indirect-wait -- Bound hierarchy diagnostic capture.\narm(() => reject(Error("deadline")), 100);'],
@@ -117,7 +121,10 @@ beforeAll(() => {
         strict.lintText(code, { filePath }),
       ]);
       const [result] = requireTimingReasons(normalResult, strictResult);
-      results.push(result.messages.map(({ ruleId, message }) => [ruleId, message]));
+      results.push({
+        errorCount: result.errorCount,
+        messages: result.messages.map(({ ruleId, message, severity }) => [ruleId, message, severity]),
+      });
     }
     console.log(JSON.stringify(results));
   `;
@@ -129,15 +136,51 @@ beforeAll(() => {
 }, 35000);
 
 test('test timing lint rejects fixed waits and one-shot counts and accepts retrying checks', () => {
-  expect(observed.slice(0, probes.length)).toEqual(probes.map(([, , message]) => (
-    message ? [['no-restricted-syntax', expect.stringContaining(message)]] : []
-  )));
+  expect(observed.slice(0, probes.length)).toEqual(probes.map(([, , message]) => ({
+    errorCount: message ? 1 : 0,
+    messages: message ? [['no-restricted-syntax', expect.stringContaining(message), 2]] : [],
+  })));
 });
 
 test.each(timingCases.map(([label, code, message, rule], index) => ({ label, code, message, rule, index })))(
   'test timing lint handles $label',
   ({ code, message, rule, index }) => {
     if (message) expect(timingCandidate(code)).toBe(true);
-    expect(observed[probes.length + index]).toEqual(message ? [[rule, expect.stringContaining(message)]] : []);
+    expect(observed[probes.length + index]).toEqual({
+      errorCount: message ? 1 : 0,
+      messages: message ? [[rule, expect.stringContaining(message), 2]] : [],
+    });
   },
 );
+
+test('requireTimingReasons matches strict results by filePath and fails closed when missing', () => {
+  const script = `
+    import { requireTimingReasons } from './config/lint/eslint-test-timing.mjs';
+    const normal = [
+      { filePath: '/a.ts', messages: [], suppressedMessages: [], errorCount: 0, warningCount: 0 },
+      { filePath: '/b.ts', messages: [], suppressedMessages: [], errorCount: 0, warningCount: 0 },
+    ];
+    const strictReordered = [
+      { filePath: '/b.ts', messages: [{ ruleId: 'no-restricted-syntax', line: 1, column: 1, severity: 2, message: 'Wait for observable state' }] },
+      { filePath: '/a.ts', messages: [] },
+    ];
+    const paired = requireTimingReasons(normal, strictReordered);
+    let missingError = '';
+    try {
+      requireTimingReasons([{ filePath: '/c.ts', messages: [], suppressedMessages: [], errorCount: 0, warningCount: 0 }], []);
+    } catch (err) {
+      missingError = err.message;
+    }
+    console.log(JSON.stringify({ a: paired[0].errorCount, b: paired[1].errorCount, missingError }));
+  `;
+  const result = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: path.resolve(__dirname, '../../..'),
+    encoding: 'utf8',
+    timeout: 15000,
+  }));
+  expect(result).toEqual({
+    a: 0,
+    b: 1,
+    missingError: 'Missing strict timing lint result for /c.ts',
+  });
+});
