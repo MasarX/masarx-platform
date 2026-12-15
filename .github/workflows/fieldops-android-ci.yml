@@ -20,7 +20,7 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 21
     permissions:
       contents: read
       checks: read
@@ -174,7 +174,7 @@ jobs:
   sign:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 3
     environment:
       name: fieldops-android-ci-signing
       deployment: false

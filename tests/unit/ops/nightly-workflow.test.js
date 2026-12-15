@@ -226,7 +226,7 @@ test('requires the hosted suite, extended tests and exact-commit CodeQL before D
     needs: ['hosted-ci', 'extended-tests', 'code-scanning-gate'],
     if: "github.ref == 'refs/heads/main' && inputs.mode == 'main'",
     'runs-on': 'ubuntu-24.04',
-    'timeout-minutes': 5,
+    'timeout-minutes': 3,
     permissions: {},
   });
   expect(publicCi.jobs['database-pgtap'].strategy.matrix.shard).toEqual([1, 2, 3, 4, 5, 6]);
