@@ -1,6 +1,4 @@
 const { appendFileSync, readFileSync } = require('node:fs');
-const { parseRetryAfterMs } = require('../ops/ci/github-api');
-const { RETRYABLE_NETWORK_ERROR_CODES } = require('../ops/ci/github-api-retry');
 
 const attemptMarker = 'Record database push attempt';
 const completionMarker = 'Record database apply completion';
@@ -91,7 +89,7 @@ async function* databaseApplies(get, env, run, isTag, { checkName, caller }, lat
   };
   const readChecks = async name => {
     const query = `check_name=${encodeURIComponent(name)}&filter=all&per_page=100`;
-    const result = await get(`/check-suites/${suite}/check-runs?${query}`, 1);
+    const result = await get(`/check-suites/${suite}/check-runs?${query}`);
     if (!Array.isArray(result?.check_runs) || result.total_count !== result.check_runs.length) {
       throw new Error(incompleteHistory);
     }
@@ -152,7 +150,7 @@ async function* databaseApplies(get, env, run, isTag, { checkName, caller }, lat
     }
     if (completedAt < latestCompletedAt) continue;
 
-    const job = await get(`/actions/jobs/${check.id}`, 1);
+    const job = await get(`/actions/jobs/${check.id}`);
     if (job?.id !== check.id || job.run_id !== id || job.head_sha !== sha || job.name !== check.name
         || job.status !== check.status || job.conclusion !== check.conclusion
         || Date.parse(job.completed_at) !== completedAt || !Number.isSafeInteger(job.run_attempt)
@@ -335,46 +333,24 @@ function summarize(log, status, elapsed, env) {
 }
 
 async function guard(env, fetchRequest = fetch, releaseRefOnly = false) {
-  const get = async (path, maxAttempts = 3) => {
+  const get = async path => {
     const url = `${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}${path}`;
     const endpoint = path.split('?')[0];
-    for (let attempt = 1; ; attempt++) {
-      let response;
-      let reason;
-      let retryAfter = 0;
-      try {
-        response = await fetchRequest(url, {
-          method: 'GET',
-          headers: { Authorization: 'Bearer ' + env.GH_TOKEN, Accept: 'application/vnd.github+json' },
-          redirect: 'error',
-          signal: AbortSignal.timeout(15_000),
-        });
-        if (response.ok) return await response.json();
-      } catch (error) {
-        if (response?.ok && error?.name === 'SyntaxError') throw new Error(`invalid JSON from ${endpoint}`);
-        if (attempt === maxAttempts) throw error;
-        if (error?.name === 'AbortError' || error?.name === 'TimeoutError') {
-          reason = 'timeout';
-        } else if (RETRYABLE_NETWORK_ERROR_CODES.has(error?.cause?.code ?? error?.code) ||
-          error?.message === 'terminated' || error?.message === 'socket hang up' ||
-          (error?.message === 'fetch failed' && !error.cause)) {
-          reason = 'network';
-        } else {
-          throw error;
-        }
-      }
-      if (!reason) {
-        const { status } = response;
-        if (attempt === maxAttempts || !(status === 429 || (status >= 500 && status <= 599))) {
-          throw new Error(`GitHub API returned HTTP ${status} for ${endpoint}`);
-        }
-        reason = `http-${status}`;
-        void response.body?.cancel().catch(() => {});
-        retryAfter = Math.min(60_000, parseRetryAfterMs(response.headers?.get?.('Retry-After')));
-      }
-      console.log(`guard_api_retry attempt=${attempt + 1} reason=${reason}`);
-      await new Promise(resolve => setTimeout(resolve, Math.max(retryAfter, 1_000 * 2 ** (attempt - 1))));
+    let response;
+    try {
+      response = await fetchRequest(url, {
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + env.GH_TOKEN, Accept: 'application/vnd.github+json' },
+        redirect: 'error',
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (response.ok) return await response.json();
+    } catch (error) {
+      if (response?.ok && error?.name === 'SyntaxError') throw new Error(`invalid JSON from ${endpoint}`);
+      const reason = error?.cause?.code || error?.message || 'unknown error';
+      throw new Error(`GitHub API read failed for ${endpoint}: ${reason}`);
     }
+    throw new Error(`GitHub API returned HTTP ${response.status} for ${endpoint}`);
   };
   const record = decision => {
     appendFileSync(env.GITHUB_STEP_SUMMARY, `- ${decision}\n`);
