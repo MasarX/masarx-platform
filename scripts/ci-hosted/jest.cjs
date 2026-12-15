@@ -5,6 +5,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { checkCommand, checkResults } = require('./test-selection-guard.cjs');
+const { jestWalls } = require('./file-cost.cjs');
 const { weightedShards } = require('./shard-completeness.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { sanitize, failureDetails } = require('./diagnostics.cjs');
@@ -56,6 +57,9 @@ function evaluate(report, expected, exitCode, root, { expectedFiles, expectedIds
   const files = new Set();
   const duplicates = new Set();
   const suiteReasons = new Set();
+  let walls;
+  try { walls = jestWalls(report); }
+  catch { suiteReasons.add('INVALID_FILE_WALL_TIMES'); }
   let cases = 0;
   let skipped = 0;
   let runtimeError = Boolean(report.numRuntimeErrorTestSuites) || ![0, 1].includes(exitCode);
@@ -98,7 +102,7 @@ function evaluate(report, expected, exitCode, root, { expectedFiles, expectedIds
     ...(unexpected.length ? ['UNEXPECTED_ASSERTION_FAILURES'] : []),
     ...(stale.length ? ['STALE_EXPECTED_FAILURES'] : []),
   ];
-  return { failed, unexpected, stale, cases, skipped, runtimeError, unexplainedExit, snapshotError, duplicates, reasons,
+  return { walls, failed, unexpected, stale, cases, skipped, runtimeError, unexplainedExit, snapshotError, duplicates, reasons,
     ok: reasons.length === 0 };
 }
 function parseEntries(text, lane) {
@@ -197,16 +201,19 @@ function resultDetails(report, verdict, result, root) {
       uncheckedKeysByFile: (snapshot.uncheckedKeysByFile || []).map(row => ({ file: relativeFile(row.filePath, root), keys: (row.keys || []).map(key => sanitize(key)) })) },
     duplicateIdentities: [...(verdict?.duplicates || [])],
     suites: suites.map(suite => {
-      const runtime = suiteRuntimeMs(suite);
+      const wall = verdict?.walls?.[suite.name];
+      // The native fields remain available for legacy diagnostic reports only.
+      const runtime = wall?.durationMs ?? (verdict ? null : suiteRuntimeMs(suite));
       const failedWithoutFailedTests = suite.status === 'failed' && !suite.assertionResults?.some(test => test.status === 'failed');
       return {
         file: relativeFile(suite.name, root), status: suite.status,
         failureMessage: sanitize(suite.message || suite.failureMessage || ''),
         suiteLoadError: failedWithoutFailedTests ? sanitize(suite.message || suite.failureMessage || 'Suite failed without failed assertions') : null,
         runtime,
-        runtime_ms: milliseconds(suite.perfStats?.runtime) ?? milliseconds(runtime),
-        start: runtime === null ? null : suite.startTime,
-        end: runtime === null ? null : suite.endTime,
+        runtime_ms: verdict ? runtime : milliseconds(suite.perfStats?.runtime) ?? runtime,
+        start: runtime === null ? null : wall?.start ?? suite.startTime,
+        end: runtime === null ? null : wall?.end ?? suite.endTime,
+        ...(wall && { source: wall.source, durationMs: wall.durationMs }),
         tests: (suite.assertionResults || []).map(test => {
           const duration = milliseconds(test.duration);
           return {
@@ -314,7 +321,8 @@ function main() {
     if (shardTiaFiles) {
       console.log(`[jest-tia] ${lane}${shard ? ` shard ${shard}` : ''}: running ${shardTiaFiles.length} TIA-selected test file(s): ${shardTiaFiles.join(', ')}`);
     }
-    result = spawnSync('npm', ['run', script, '--', ...jestArgs, '--json', `--outputFile=${output}`, '--reporters=default'], {
+    result = spawnSync('npm', ['run', script, '--', ...jestArgs, '--json', `--outputFile=${output}`,
+      `--reporters=${require.resolve('./jest-file-wall.cjs')}`, '--reporters=default'], {
       env, timeout: lane === 'ui' ? 240000 : 300000,
       encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
     });

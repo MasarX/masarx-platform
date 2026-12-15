@@ -3,13 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { git, targetBase } = require('./target-policy.cjs');
+const { bounded } = require('./process.cjs');
 const { checkSource } = require('./test-selection-guard.cjs');
-
-function bounded(value, ceiling, label) {
-  assert(Number.isSafeInteger(value) && value > 0 && value <= ceiling && value <= 2 ** 31 - 1,
-    'Invalid or inflated deadline: ' + label);
-  return value;
-}
 
 function measuredLimit(sample, today) {
   const { cap, checkSample } = require('./workflow-timeout-limits.cjs');

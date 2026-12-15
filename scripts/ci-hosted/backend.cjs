@@ -638,6 +638,7 @@ async function qualify(diagnostic) {
   let started = false; let guard; let cliEnv = env; let dockerRoot; let integrationStackStartedAt;
   let stopIntegrationEdgeEvents; let tmpfsVolume;
   const summary = { stages: [], sha: process.env.GITHUB_SHA || 'unknown', migrations: 0, pgtap: 'NOT_RUN',
+    ...(process.env.GATE_PROVENANCE && { provenance: JSON.parse(process.env.GATE_PROVENANCE) }),
     ...(shard ? { shard, selected, files: [] } : {}),
     integration: integrationPartition ? 'NOT_RUN' : 'DEFERRED_TO_HOSTED_SHARDS',
     serviceImagePins: pinState.qualificationOnly ? 'PIN_NEEDED' : 'resolved SHA-256 indices', imageQualificationOnly: pinState.qualificationOnly, ok: false };

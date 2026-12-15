@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { loadExceptions, assessFile } = require('./pgtap-exceptions.cjs');
 const { sanitize } = require('./diagnostics.cjs');
+const { fileWall, utc } = require('./file-cost.cjs');
 const { weightedShards } = require('./shard-completeness.cjs');
 // Refresh file medians and the parallel-to-serial workload ratio from successful full runs.
 const { seconds, hostedSerialShardLoadFactor } = require('./pgtap-timings.json');
@@ -112,6 +113,12 @@ async function checkNamedFailure(runSuite, candidates, full, env, entries) {
   }
 }
 
+function tapWall(row) {
+  const wall = fileWall(utc(row.started_at), utc(row.ended_at));
+  if (row.metadata?.batch || row.duration_ms !== wall.durationMs) throw new Error('Invalid pgTAP file wall: ' + row.case_key);
+  return wall;
+}
+
 async function tests() {
   const runner = require('../tests/run-pgtap-cloud.js');
   const local = require('../ops/ci/cloud-pool-db-local-pgtap.js');
@@ -132,7 +139,7 @@ async function tests() {
         prepared: Boolean(group && group !== 'setup'),
         assessResult: (file, result) => assessFile(file, result, entries),
         async recordCaseResults(_suite, results) {
-          rows.push(...results.map(row => ({ file: row.case_key, status: row.status, durationMs: row.duration_ms, error: sanitize(row.error_summary),
+          rows.push(...results.map(row => ({ file: row.case_key, status: row.status, ...tapWall(row), error: sanitize(row.error_summary),
             accepted: row.metadata?.assessment?.accepted || [], assertionFailures: row.metadata?.assessment?.failures || [], exceptionErrors: row.metadata?.assessment?.errors || [] })));
           for (const row of rows.slice(-results.length)) for (const entry of row.accepted) {
             const message = `ACCEPTED (expires ${entry.expires}): ${row.file}: ${entry.assertion}; ${entry.reason}; owner: ${entry.owner}`;
@@ -150,4 +157,4 @@ async function tests() {
   });
 }
 if (require.main === module) tests().catch(error => { console.error(sanitize(error.message)); process.exitCode = 1; });
-module.exports = { shardFiles, shardEnvironment, shardResults, hostedBatches, needsWorkerZero, pgtapDeadline };
+module.exports = { tapWall, shardFiles, shardEnvironment, shardResults, hostedBatches, needsWorkerZero, pgtapDeadline };

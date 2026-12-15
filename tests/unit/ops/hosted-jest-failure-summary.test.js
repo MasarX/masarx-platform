@@ -20,8 +20,9 @@ describe('hosted Jest execution proof', () => {
   const b = assertion('B');
   const first = suite(files[0], a);
   const second = suite(files[1], b);
+  const wall = { source: 'file-wall', start: 10, end: 20, durationMs: 10 };
   const check = (testResults, plan, overrides) =>
-    evaluate({ wasInterrupted: false, testResults, ...overrides }, new Set(), 0, root, plan);
+    evaluate({ wasInterrupted: false, testResults, fileWalls: Object.fromEntries(testResults.map(row => [row.name, wall])), ...overrides }, new Set(), 0, root, plan);
 
   test('accepts exactly the planned files and IDs in either order', () => {
     const expectedIds = [ids[0], identity(files[1], 'B')];
@@ -32,13 +33,18 @@ describe('hosted Jest execution proof', () => {
 
   test('a known failure must execute and cannot authorize a skip', () => {
     const run = status => evaluate({
-      wasInterrupted: false, success: false,
+      wasInterrupted: false, success: false, fileWalls: { [first.name]: wall },
       testResults: [{ ...suite(files[0], a, assertion('B', status)), status: 'failed' }],
     }, new Set([ids[1]]), 1, root, { expectedIds: ids });
     expect(run('failed')).toMatchObject({ ok: true, cases: 2, reasons: [] });
     expect(run('pending')).toMatchObject({ ok: false, reasons: expect.arrayContaining([
       'MISSING_TEST_IDS', 'UNAUTHORIZED_SKIPS', 'STALE_EXPECTED_FAILURES',
     ]) });
+  });
+
+  test('rejects a missing full-file boundary even when native Jest reports a runtime', () => {
+    expect(check([{ ...first, startTime: 10, endTime: 20 }], {}, { fileWalls: {} }))
+      .toMatchObject({ ok: false, reasons: ['INVALID_FILE_WALL_TIMES'] });
   });
 
   test('rejects duplicate TIA files before partitioning', () => {
@@ -240,7 +246,9 @@ test('a controlled Jest failure retains its verdict and complete artifact while 
     fs.writeFileSync(path.join(temp, 'config/tooling/jest.config.unit.js'), '');
     fs.writeFileSync(path.join(temp, 'config/ci/known-failures.txt'), baseline);
     fs.writeFileSync(path.join(temp, 'package.json'), JSON.stringify({ scripts: { 'test:unit': 'jest' } }));
-    fs.writeFileSync(fixture, JSON.stringify({ wasInterrupted: false, testResults: [
+    fs.writeFileSync(fixture, JSON.stringify({ wasInterrupted: false,
+      fileWalls: { [path.join(temp, file)]: { source: 'file-wall', start: 1000, end: 1042, durationMs: 42 } },
+      testResults: [
       { name: path.join(temp, file), status: 'failed', startTime: 1000, endTime: 1042, assertionResults: cases },
     ] }));
     const stub = path.join(temp, 'stub.cjs');

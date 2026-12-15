@@ -1175,20 +1175,42 @@ async function main() {
       async (...args) => args[0] === '-c' ? versions.join('\n') : '1..2\nok 1 - restored', timedRollback),
     /Rollback pgTAP failed or incomplete/);
 
-    const aggregateEnv = { BUILD_RESULT: 'success', DATABASE_PRESENT: 'true', PGTAP_RESULT: 'success', GITHUB_SHA: 'a'.repeat(40) };
-    const built = { sha: aggregateEnv.GITHUB_SHA, ok: true, migrations: 2324, migrationTotal: 2324,
+    const context = { schema: 1, repo: 'example/fixture', base_sha: 'b'.repeat(40), head_sha: 'a'.repeat(40),
+      tested_sha: 'a'.repeat(40), workflow: 'example/fixture/.github/workflows/test.yml@refs/heads/topic',
+      workflow_sha: 'a'.repeat(40), run_id: '123', run_attempt: '1', producer_job: 'ci-gate', leg: '' };
+    const aggregateEnv = { BUILD_RESULT: 'success', DATABASE_PRESENT: 'true', PGTAP_RESULT: 'success',
+      DATABASE_REPLAY_REQUESTED: 'false', GITHUB_SHA: context.tested_sha, GITHUB_RUN_ID: context.run_id,
+      GITHUB_RUN_ATTEMPT: context.run_attempt, GITHUB_REPOSITORY: context.repo, GITHUB_WORKFLOW_REF: context.workflow,
+      GITHUB_WORKFLOW_SHA: context.workflow_sha, GATE_PROVENANCE: JSON.stringify(context), DATABASE_INVENTORY_ROOT: 'tested' };
+    const built = { provenance: { ...context, producer_job: 'database-build' }, sha: aggregateEnv.GITHUB_SHA, ok: true, migrations: 2324, migrationTotal: 2324,
       migrationFailed: 0, migrationNotRun: 0, lint: { ok: true, findings: [], ignored: 0 },
       stages: rollbackChecks.map(name => ({ name, status: 'passed' })) };
+    const wall = { source: 'file-wall', start: 10, end: 20, durationMs: 10 };
     const shardReports = shardIndices.map(index => {
       const file = `${index - 1}_synthetic.sql`;
-      return { sha: aggregateEnv.GITHUB_SHA, shard: shardId(index), migrations: 2324, migrationFailed: 0, migrationNotRun: 0,
-        ok: true, run: 1, passed: 1, failed: 0, selected: [file], notRun: [], files: [{ file, status: 'passed' }] };
+      return { provenance: { ...context, producer_job: 'database-pgtap', leg: String(index) },
+        sha: aggregateEnv.GITHUB_SHA, shard: shardId(index), migrations: 2324, migrationFailed: 0, migrationNotRun: 0,
+        ok: true, run: 1, passed: 1, failed: 0, selected: [file], notRun: [], files: [{ file, status: 'passed', ...wall }] };
     });
     const inventory = shardReports.flatMap(shard => shard.selected).reverse();
     const result = (build, shards, env = aggregateEnv) => databaseResult(build, shards, inventory, env);
     assert.equal(result(built, shardReports).ok, true);
     assert.match(result(built, shardReports).markdown, /pgTAP executed coverage: PASS/);
     assert.match(result(built, shardReports).markdown, /Rollback checks: PASS/);
+    const replay = { ...aggregateEnv, DATABASE_REPLAY_REQUESTED: 'true' };
+    assert.equal(result(built, shardReports, replay).ok, false);
+    assert.equal(result({ ...built, provenance: { ...context, producer_job: 'database-replay-build' } }, shardReports, replay).ok, true);
+    for (const key of [...Object.keys(context), 'unexpected']) {
+      for (const value of [undefined, 'swapped', null, ['wrong type']]) {
+        if (key === 'unexpected' && value === undefined) continue;
+        const tamper = row => ({ ...row, provenance: { ...row.provenance, [key]: value } });
+        assert.equal(result(tamper(built), shardReports).ok, false, 'build provenance: ' + key);
+        assert.equal(result(built, [tamper(shardReports[0]), ...shardReports.slice(1)]).ok, false, 'shard provenance: ' + key);
+      }
+    }
+    assert.equal(result({ ...built, provenance: undefined }, shardReports).ok, false);
+    assert.equal(result(built, [{ ...shardReports[0], provenance: shardReports[1].provenance }, ...shardReports.slice(1)]).ok, false);
+    assert.equal(result(built, shardReports, { ...aggregateEnv, GITHUB_RUN_ATTEMPT: '2' }).ok, false);
     const missingRollback = result({ ...built, stages: built.stages.slice(1) }, shardReports);
     assert.equal(missingRollback.ok, false);
     assert.match(missingRollback.markdown, /Rollback checks: FAIL/);
@@ -1196,6 +1218,7 @@ async function main() {
     const [executed] = shardReports[0].files;
     for (const [label, files] of [
       ['missing', []],
+      ['missing timing', [{ ...executed, durationMs: null }]],
       ['duplicate', [shardReports[2].files[0]]],
       ['extra', [executed, { ...executed, file: 'extra.sql' }]],
       ['failed', [{ ...executed, status: 'failed' }]],
@@ -1241,7 +1264,7 @@ async function main() {
     };
     fs.mkdirSync(path.join(aggregateDir, 'config/ci'), { recursive: true });
     fs.writeFileSync(path.join(aggregateDir, 'config/ci/pgtap-accepted-failures.json'), '[]');
-    const pgtapDir = path.join(aggregateDir, 'supabase/tests/pgtap');
+    const pgtapDir = path.join(aggregateDir, 'tested/supabase/tests/pgtap');
     fs.mkdirSync(pgtapDir, { recursive: true });
     for (const file of inventory) fs.writeFileSync(path.join(pgtapDir, file), '');
     fixture('build/backend.json', built);
@@ -1254,13 +1277,13 @@ async function main() {
     const flat = aggregate();
     assert.equal(flat.status, 0, flat.error?.message || flat.stderr);
     assert.equal(flat.stdout.includes('| 2324 | 0 | 0 |'), true);
-    const integrationDir = path.join(aggregateDir, 'tests/integration');
+    const integrationDir = path.join(aggregateDir, 'tested/tests/integration');
     fs.mkdirSync(integrationDir, { recursive: true });
     fs.writeFileSync(path.join(aggregateDir, 'config/ci/hosted-integration-exceptions.json'), '[]');
     const integrationReport = name => {
       const file = `${name}.test.js`;
       fs.writeFileSync(path.join(integrationDir, file), '');
-      return { integration: 'passed', integrationFiles: [{ file: `tests/integration/${file}`, passed: 1, failed: 0, skipped: 0 }] };
+      return { integration: 'passed', integrationFiles: [{ ...wall, file: `tests/integration/${file}`, passed: 1, failed: 0, skipped: 0 }] };
     };
     const integrationEnv = { HOSTED_INTEGRATION_REQUIRED: 'true' };
     for (const index of shardIndices) {
@@ -1288,6 +1311,9 @@ async function main() {
     assert.equal(aggregate().status, 1); // Mixed flat/nested reports are ambiguous.
     fs.renameSync(path.join(aggregateDir, 'ci-reports/database-result/build/backend.json'), path.join(aggregateDir, 'ci-reports/database-result/build/backend.retired'));
     assert.equal(aggregate().status, 0);
+    fixture('build/backend-summary-123-1/nested/backend.json', built);
+    assert.equal(aggregate().status, 1, 'duplicated report in a nested directory');
+    fs.unlinkSync(path.join(aggregateDir, 'ci-reports/database-result/build/backend-summary-123-1/nested/backend.json'));
     fixture('build/backend-summary-123-2/backend.json', { ...built, ok: false, lint: { ok: false, findings: [finding] } });
     assert.equal(aggregate().status, 1);
     assert.equal(fs.readFileSync(aggregateSummary, 'utf8').includes(finding.message), true);
@@ -1295,7 +1321,8 @@ async function main() {
     fixture('shards/pgtap-summary-1-123-2/pgtap.json', { ...shardReports[0], ok: false, failed: 1, passed: 0 });
     assert.equal(aggregate().status, 1);
     fixture('shards/pgtap-summary-1-123-3/pgtap.json', shardReports[0]);
-    assert.equal(aggregate().status, 0);
+    assert.equal(aggregate().status, 1, 'a later successful shard cannot replace an earlier measurement');
+    assert.equal(aggregate({ GITHUB_RUN_ATTEMPT: '3' }).status, 1, 'mixed producer attempts are never a complete run');
     fs.writeFileSync(path.join(aggregateDir, 'ci-reports/database-result/shards/pgtap-summary-1-123-3/pgtap.json'), '{bad');
     assert.equal(aggregate().status, 1);
     const migration = path.join(temp, '20260101000000_synthetic.sql');

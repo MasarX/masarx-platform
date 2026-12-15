@@ -3,8 +3,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { sanitize, environmentSecrets, failureDetails } = require('./diagnostics.cjs');
-const { bounded } = require('./test-deadlines.cjs');
+const assert = require('node:assert/strict');
 const TERMINATE_GRACE_MS = 5000;
+
+function bounded(value, ceiling, label) {
+  assert(Number.isSafeInteger(value) && value > 0 && value <= ceiling && value <= 2 ** 31 - 1,
+    'Invalid or inflated deadline: ' + label);
+  return value;
+}
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function retry(label, action, wait = sleep, { attempts = 3, retryable = () => true, quiet = false } = {}) {
@@ -122,4 +128,4 @@ function writeReport(file, report) {
   }
 }
 
-module.exports = { run, retry, stage, writeReport, lines, TERMINATE_GRACE_MS };
+module.exports = { bounded, run, retry, stage, writeReport, lines, TERMINATE_GRACE_MS };
