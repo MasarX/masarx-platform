@@ -265,8 +265,9 @@ function hostedInputs(root, tracked, commands, gatePatterns) {
       pendingFiles.add(file);
     }
   }
-  // The format gate lets Prettier discover its config from the checked file's path.
+  // Source tools discover these configs at runtime.
   visit('apps/console-v2/.prettierrc.json');
+  visit('eslint.config.mjs');
   drainCommands();
   for (const file of pendingFiles) {
     if (sourceFile.test(file)) visitSource(file, read(file));
@@ -1658,12 +1659,12 @@ unzip() { printf 'unpacked\n'; }
     expect(whitespace.run).toBe('git -c core.whitespace=cr-at-eol diff --check "$LOCAL_GATE_BASE_SHA" HEAD --');
     expect(whitespace['continue-on-error']).toBeUndefined();
     expect(jobs.unit.steps.indexOf(whitespace)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'lint_base'));
-    const format = jobs.unit.steps.find(step => step.name === 'Check changed Console V2 formatting');
-    expect(format.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}");
-    expect(format.run).toBe('node scripts/ci-hosted/console-v2-format.cjs "$LOCAL_GATE_BASE_SHA" HEAD');
-    expect(format['continue-on-error']).toBeUndefined();
-    expect(jobs.unit.steps.indexOf(format)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'install'));
-    expect(jobs.unit.steps.indexOf(format)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'lint_base'));
+    const sourceChecks = jobs.unit.steps.find(step => step.name === 'Check changed source lint and formatting');
+    expect(sourceChecks.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}");
+    expect(sourceChecks.run).toBe('node scripts/ci-hosted/tasks.cjs source --base "$LOCAL_GATE_BASE_SHA" --head HEAD');
+    expect(sourceChecks['continue-on-error']).toBeUndefined();
+    expect(jobs.unit.steps.indexOf(sourceChecks)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'install'));
+    expect(jobs.unit.steps.indexOf(sourceChecks)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'lint_base'));
     expect(jobs['append-only'].outputs).toMatchObject({
       pr_base: '${{ steps.pr-base.outputs.base }}',
       pr_pin_attempt: '${{ steps.pr-base.outputs.attempt }}',
@@ -2071,7 +2072,7 @@ unzip() { printf 'unpacked\n'; }
     expect(summary.env).toMatchObject({
       UNIT: '${{ steps.jest_gate.outcome }}',
       WHITESPACE: '${{ steps.whitespace.outcome }}',
-      CONSOLE_V2_FORMAT: '${{ steps.console_v2_format.outcome }}',
+      SOURCE_CHECKS: '${{ steps.source_checks.outcome }}',
       LINT: '${{ steps.lint_run.outcome }}',
     });
     expect(jobs['ci-gate'].needs).toContain('unit');
@@ -2441,7 +2442,7 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
-  test('checks PR whitespace and Console V2 formatting against the verified PR base', () => {
+  test('checks PR whitespace, lint and formatting against the verified PR base', () => {
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-format-'));
     const shallow = path.join(fixture, 'shallow');
     const consoleDir = 'apps/console-v2';
@@ -2491,9 +2492,12 @@ unzip() { printf 'unpacked\n'; }
       git(['-C', shallow, 'checkout', '--quiet', '--detach', 'FETCH_HEAD']);
       fs.copyFileSync(path.resolve(__dirname, '../../..', consoleDir, '.prettierrc.json'),
         path.join(shallow, consoleDir, '.prettierrc.json'));
-      const helper = 'scripts/ci-hosted/console-v2-format.cjs';
-      fs.mkdirSync(path.join(shallow, path.dirname(helper)), { recursive: true });
-      fs.copyFileSync(path.resolve(__dirname, '../../..', helper), path.join(shallow, helper));
+      fs.mkdirSync(path.join(shallow, 'scripts/ci-hosted'), { recursive: true });
+      for (const file of ['tasks', 'process', 'diagnostics', 'console-v2-format']) {
+        const helper = `scripts/ci-hosted/${file}.cjs`;
+        fs.copyFileSync(path.resolve(__dirname, '../../..', helper), path.join(shallow, helper));
+      }
+      fs.copyFileSync(path.resolve(__dirname, '../../../eslint.config.mjs'), path.join(shallow, 'eslint.config.mjs'));
       fs.symlinkSync(path.resolve(__dirname, '../../../node_modules'), path.join(shallow, 'node_modules'), 'junction');
 
       const missingBase = spawnSync('git', ['cat-file', '-e', `${mergeBase}^{commit}`], { cwd: shallow });
@@ -2508,7 +2512,7 @@ unzip() { printf 'unpacked\n'; }
       expect({ status: whitespace.status, stdout: whitespace.stdout, stderr: whitespace.stderr })
         .toEqual({ status: 0, stdout: '', stderr: '' });
 
-      const result = run('Check changed Console V2 formatting', lintBase);
+      const result = run('Check changed source lint and formatting', lintBase);
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('fixture with spaces.ts');
       expect(result.stderr).toContain('Code style issues found');

@@ -73,8 +73,67 @@ async function install(checked, cachedWorkspace = false, { currentNpmVersion = i
   // Bump the ci-workspace-dependencies-v1 prefix in .github/actions/ci-workspace-dependencies/action.yml if npm ci flags change.
   return retry('npm ci', () => checked('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']));
 }
+
+const lintApps = ['console', 'portal'];
+const eslintConfig = 'eslint.config.mjs';
+
+async function lintSource(files, { v2 = false, fix = false } = {}) {
+  if (!files.length) return;
+  const { ESLint } = require('eslint');
+  const cwd = v2 ? path.resolve('apps/console-v2') : process.cwd();
+  const eslint = new ESLint({
+    cwd, fix, globInputPaths: false, warnIgnored: false,
+    overrideConfigFile: v2 ? 'eslint.config.js' : eslintConfig,
+  });
+  const results = await eslint.lintFiles(files);
+  if (fix) await ESLint.outputFixes(results);
+  const formatter = await eslint.loadFormatter();
+  const output = await formatter.format(results);
+  if (output) console.log(output);
+  if (results.some(result => result.errorCount)) process.exitCode = 1;
+}
+
+async function source(args) {
+  const { values: { base, head, app, all, lint, format, fix, write } } = require('node:util').parseArgs({
+    args,
+    options: {
+      base: { type: 'string' }, head: { type: 'string' }, app: { type: 'string' },
+      all: { type: 'boolean' }, lint: { type: 'boolean' }, format: { type: 'boolean' },
+      fix: { type: 'boolean' }, write: { type: 'boolean' },
+    },
+  });
+  if (process.env.CI === 'true' && (fix || write)) throw new Error('--fix and --write are disabled in CI');
+  if (app !== undefined && ![...lintApps, 'console-v2'].includes(app)) throw new Error(`Unknown app: ${app}`);
+  process.chdir(path.resolve(__dirname, '../..'));
+  const formatter = require('./console-v2-format.cjs');
+  const roots = lintApps.map(name => `apps/${name}`);
+  if (base && head && !app && !all && !lint && !format && !fix && !write) {
+    try {
+      formatter.checkDiff(base, head);
+    } catch (error) {
+      // Still report lint failures on mixed-app PRs.
+      console.error(error.message);
+      process.exitCode = 1;
+    }
+    const { files } = formatter.changedFiles(base, head, [...roots, eslintConfig]);
+    if (!fs.existsSync(eslintConfig)) throw new Error(`Missing ${eslintConfig}`);
+    return lintSource(files.includes(eslintConfig) ? roots : files.filter(file => /\.(?:[cm]?js|jsx|tsx?)$/.test(file)));
+  }
+  if (!all || base !== undefined || head !== undefined || Boolean(lint) === Boolean(format)
+    || (fix && !lint) || (write && !format)) {
+    throw new Error('Expected --base <ref> --head <ref>, --lint --all [--fix] or --format --all [--write]');
+  }
+  if (format) {
+    if (app && app !== 'console-v2') throw new Error('Only console-v2 supports --format');
+    return write ? formatter.formatAll({ write }) : formatter.checkAll();
+  }
+  if (app !== 'console-v2') await lintSource(app ? [`apps/${app}`] : roots, { fix });
+  if (!app || app === 'console-v2') await lintSource(['src'], { v2: true, fix });
+}
+
 async function main() {
   const [command, subject] = process.argv.slice(2);
+  if (command === 'source') return source(process.argv.slice(3));
   if (command === 'detect') return detect(subject);
   if (command === 'install') return install(checked, subject === 'cached-workspace');
   if (command === 'lint') {
