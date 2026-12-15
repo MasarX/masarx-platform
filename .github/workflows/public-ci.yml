@@ -334,6 +334,25 @@ jobs:
             printf '::error::PR checkout %s differs from workflow commit %s.\n' "$head" "$GITHUB_WORKFLOW_SHA"
             exit 1
           fi
+      - name: Check pull request title and body format (t=0 fast-fail)
+        id: pr-metadata-fast
+        timeout-minutes: 1
+        if: github.event_name == 'pull_request'
+        run: |
+          base=$(git rev-parse --verify 'HEAD^1^{commit}')
+          if [[ "$(git ls-tree "$base" -- scripts/ci-hosted/pr-metadata-check.cjs)" == '100644 blob '* ]]; then
+            git show "$base:scripts/ci-hosted/pr-metadata-check.cjs" > "$RUNNER_TEMP/pr-metadata-check-fast.cjs"
+            node "$RUNNER_TEMP/pr-metadata-check-fast.cjs"
+          else
+            node scripts/ci-hosted/pr-metadata-check.cjs
+          fi
+      - name: Check changed-line whitespace (t=0 fast-fail)
+        id: whitespace-fast
+        timeout-minutes: 1
+        if: github.event_name == 'pull_request'
+        run: |
+          base=$(git rev-parse --verify 'HEAD^1^{commit}')
+          git -c core.whitespace=cr-at-eol diff --check "$base" HEAD --
       - name: Require the current pull request target
         id: pr-base
         if: github.event_name == 'pull_request'
@@ -359,13 +378,18 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           # A missing base helper leaves the full graph enabled during rollout.
+          selector_dir="$RUNNER_TEMP/selector"
+          mkdir -p "$selector_dir"
           if ! base="$(git rev-parse --verify 'HEAD^1^{commit}')" ||
              [[ "$(git ls-tree "$base" -- scripts/ci-hosted/changes.cjs)" != '100644 blob '* ]] ||
-             ! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"; then
+             ! git show "$base:scripts/ci-hosted/changes.cjs" > "$selector_dir/changes.cjs"; then
             printf '%s\n' 'Affected selection unavailable; running all light checks.'
             exit 0
           fi
-          if gates="$(node "$RUNNER_TEMP/changes.cjs" "$base")"; then
+          if [[ "$(git ls-tree "$base" -- scripts/ci-hosted/workspace-tia.cjs)" == '100644 blob '* ]]; then
+            git show "$base:scripts/ci-hosted/workspace-tia.cjs" > "$selector_dir/workspace-tia.cjs"
+          fi
+          if gates="$(node "$selector_dir/changes.cjs" "$base")"; then
             printf '%s\n' "$gates" >> "$GITHUB_OUTPUT"
           else
             printf 'Affected selector failed (exit %s); running all light checks. See the step log for the error.\n' "$?" |
@@ -383,20 +407,40 @@ jobs:
         env:
           GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         run: node scripts/ci-hosted/base-guard.cjs install-policy.cjs
+      - name: Restore CI helper task cache (read-only on PRs)
+        # append-only runs at t=0 without node_modules (Nx is unavailable here), so zero-dep test-cache.cjs caches helper selfchecks.
+        id: helper_task_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
+        with:
+          path: ${{ runner.temp }}/ci-hosted-test-cache
+          key: ci-hosted-task-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-hosted/shard-selfcheck.cjs', 'scripts/ci-hosted/jest.cjs', 'scripts/ci-hosted/target-policy.cjs', 'scripts/ci-hosted/diagnostics.cjs', 'scripts/ci-hosted/test-cache.cjs') }}
+          restore-keys: |
+            ci-hosted-task-cache-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Check proposed helper behavior
+        id: helper_checks
         timeout-minutes: 1
         run: |
           node scripts/ci-hosted/selfcheck.cjs
           python3 -B -E -s scripts/ops/ci/hosted_runner_admission_tests.py
           python3 -B -E -s tooling/delivery/refresh_pr_ci.py --self-check
-          node scripts/ci-hosted/shard-selfcheck.cjs
+          npm run test:cached -- --run --target shard-selfcheck --cache-dir "${RUNNER_TEMP:-.tmp}/ci-hosted-test-cache" --inputs scripts/ci-hosted/shard-selfcheck.cjs -- node scripts/ci-hosted/shard-selfcheck.cjs
           node scripts/ci-hosted/database-selfcheck.cjs
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js
           node --test scripts/ci-hosted/integration.test.cjs scripts/ci-hosted/chromium-dependencies.test.cjs scripts/ci-hosted/db-ephemeral.test.cjs
           node --test scripts/ci-hosted/privacy-check.test.cjs
+          node --test scripts/ci-hosted/workspace-tia.test.cjs scripts/ci-hosted/self-gate.test.cjs scripts/ci-hosted/test-cache.test.cjs
+          npm run test:cached -- --verify-hits
           node scripts/ci-hosted/pr-metadata-check.cjs --self-check
           node scripts/ci-hosted/context-budget-check.cjs --self-check
           node scripts/ci-hosted/review-verdict.cjs --self-check
+      - name: Save CI helper task cache (main only)
+        if: ${{ !cancelled() && steps.helper_checks.outcome == 'success' && steps.helper_task_cache.outputs.cache-hit != 'true' && steps.helper_task_cache.outputs.cache-primary-key != '' && github.ref == 'refs/heads/main' && github.event.repository.fork == false && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-hosted-test-cache
+          key: ${{ steps.helper_task_cache.outputs.cache-primary-key }}
       - name: Check deploy branch references
         timeout-minutes: 1
         run: node scripts/ci-hosted/deploy-branch-refs.cjs
@@ -445,8 +489,12 @@ jobs:
     name: Unit Jest (${{ matrix.shard }}/${{ strategy.job-total }})
     outputs:
       ui_inventory: ${{ matrix.shard == 1 && steps.suite_coverage.outputs.ui_inventory || '' }}
-    needs: append-only
-    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.append-only.outputs.pr_base != '')) }}
+      self_gate_unit_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.unit || '' }}
+      self_gate_unit_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.unit || '' }}
+      self_gate_ui_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}
+      self_gate_ui_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.ui || '' }}
+    needs: merge-group-migrations
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -457,9 +505,12 @@ jobs:
           fetch-depth: 2
       - *verify_pr_workflow_checkout
       - *timing_begin
+      - name: Self-gate at t=0
+        id: self_gate
+        run: node scripts/ci-hosted/self-gate.cjs --with-tia
       - name: Detect Unit Jest subject
         id: unit_subject
-        if: env.UNIT_REQUESTED == 'true'
+        if: steps.self_gate.outputs.unit != 'false'
         run: node scripts/ci-hosted/tasks.cjs detect unit
       - name: Detect lint subject
         id: lint_subject
@@ -488,15 +539,30 @@ jobs:
         id: install
         if: steps.subject.outputs.present == 'true'
         uses: ./.github/actions/ci-workspace-dependencies
+      - name: Restore Jest transform cache (read-only on PRs)
+        id: jest_cache
+        if: steps.unit_subject.outputs.present == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
+        with:
+          path: ${{ runner.temp }}/jest-cache-unit
+          key: ci-jest-unit-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'config/tooling/jest.config.unit.js', 'config/tooling/jest.shared.js', 'tsconfig.jest.unit.json') }}
       - name: Fetch lint base
         id: lint_base
         if: ${{ !cancelled() && matrix.shard == 1 && steps.checkout.outcome == 'success' && github.event_name != 'schedule' }}
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
+          SELF_GATE_BASE: ${{ steps.self_gate.outputs.base }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
-            LOCAL_GATE_BASE_SHA=$(gh api "repos/$GITHUB_REPOSITORY/compare/$DEFAULT_BRANCH...$GITHUB_SHA" --jq '.merge_base_commit.sha // empty')
+          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
+            LOCAL_GATE_BASE_SHA="$SELF_GATE_BASE"
+          elif [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
+            git fetch --no-tags --filter=blob:none origin "$DEFAULT_BRANCH"
+            if [[ "$(git rev-parse --is-shallow-repository)" == 'true' ]]; then
+              git fetch --no-tags --filter=blob:none --unshallow origin "$GITHUB_SHA"
+            fi
+            LOCAL_GATE_BASE_SHA=$(git merge-base "origin/$DEFAULT_BRANCH" HEAD)
           fi
           [[ "$LOCAL_GATE_BASE_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo 'A proven lint base SHA is required.' >&2; exit 1; }
           git fetch --no-tags --depth=1 origin "$LOCAL_GATE_BASE_SHA"
@@ -530,7 +596,30 @@ jobs:
         id: jest_gate
         timeout-minutes: ${{ github.event_name == 'merge_group' && 7 || 5 }}
         if: ${{ !cancelled() && steps.deno.outcome == 'success' && steps.unit_subject.outputs.present == 'true' }}
+        env:
+          JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-unit
+          TIA_MODE: ${{ steps.self_gate.outputs.tia_mode }}
+          TIA_TEST_FILES: ${{ steps.self_gate.outputs.affected_unit_tests }}
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs unit
+      - name: Verify Jest transform cache metrics
+        if: ${{ !cancelled() && steps.jest_gate.outcome == 'success' }}
+        env:
+          JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-unit
+          JEST_CACHE_HIT: ${{ steps.jest_cache.outputs.cache-hit == 'true' && 'true' || 'false' }}
+        run: |
+          if [[ -d "$JEST_CACHE_DIR" ]]; then
+            files=$(find "$JEST_CACHE_DIR" -type f | wc -l | tr -d ' ')
+            bytes=$(du -sb "$JEST_CACHE_DIR" | cut -f1)
+            printf '{"lane":"unit","cacheHit":%s,"files":%s,"bytes":%s}\n' "$JEST_CACHE_HIT" "$files" "$bytes"
+          else
+            printf '{"lane":"unit","cacheHit":%s,"files":0,"bytes":0,"note":"tia_empty_shard_or_no_transform"}\n' "$JEST_CACHE_HIT"
+          fi
+      - name: Save Jest transform cache (main shard 1 only)
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.jest_gate.outcome == 'success' && steps.jest_cache.outputs.cache-hit != 'true' && steps.jest_cache.outputs.cache-primary-key != '' && github.ref == 'refs/heads/main' && github.event.repository.fork == false && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/jest-cache-unit
+          key: ${{ steps.jest_cache.outputs.cache-primary-key }}
       - name: Report frozen Edge lock cases
         if: ${{ !cancelled() && hashFiles('ci-reports/jest-results.unit.*-of-*.json') != '' }}
         run: |
@@ -579,9 +668,11 @@ jobs:
       - name: Require CI coverage or an active quarantine for every test suite
         id: suite_coverage
         if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}
+        env:
+          UI_REQUESTED: ${{ steps.self_gate.outputs.ui != 'false' }}
         run: node scripts/ci-hosted/suite-coverage.cjs
       - name: Upload Ui Jest suite inventory
-        if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.suite_coverage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.suite_coverage.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: ui-summary-inventory-${{ github.run_id }}-${{ github.run_attempt }}
@@ -676,9 +767,7 @@ jobs:
         shard: ${{ fromJSON(github.event_name == 'merge_group' && '[1]' || '[1, 2]') }}
     env:
       HOSTED_JEST_LANE: unit
-      LOCAL_GATE_BASE_SHA: ${{ needs.append-only.outputs.pr_base || github.event.merge_group.base_sha }}
-      UNIT_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false' }}
-      UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
+      LOCAL_GATE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
       JEST_ARTIFACT_NAME: unit-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
       JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
 
@@ -689,8 +778,10 @@ jobs:
       # Each matrix leg owns a distinct output key.
       ui_shard_1: ${{ matrix.shard == 1 && steps.ui_coverage.outputs.report || '' }}
       ui_shard_2: ${{ matrix.shard == 2 && steps.ui_coverage.outputs.report || '' }}
-    needs: append-only
-    if: ${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || needs.append-only.outputs.pr_base != '') && (needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' || needs.append-only.outputs.typecheck != 'false') }}
+      self_gate_ui_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}
+      self_gate_ui_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.ui || '' }}
+    needs: merge-group-migrations
+    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 16
     steps:
@@ -700,34 +791,83 @@ jobs:
           fetch-depth: 2
       - *verify_pr_workflow_checkout
       - *timing_begin
+      - name: Self-gate at t=0
+        id: self_gate
+        run: node scripts/ci-hosted/self-gate.cjs
       - name: Detect Jest subject
         id: jest
-        if: env.UI_REQUESTED == 'true'
+        if: steps.self_gate.outputs.ui != 'false'
         run: node scripts/ci-hosted/tasks.cjs detect ui
       - name: Detect selected typecheck subjects
         id: typecheck-subject
-        if: ${{ !cancelled() && matrix.shard == 1 && (needs.append-only.result != 'success' || needs.append-only.outputs.typecheck != 'false') }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         run: node scripts/ci-hosted/tasks.cjs detect typecheck
       - name: Select required workspace
         id: subject
-        if: env.UI_REQUESTED == 'true' || steps.typecheck-subject.outputs.present == 'true'
+        if: steps.self_gate.outputs.ui != 'false' || steps.typecheck-subject.outputs.present == 'true'
         run: printf '%s\n' 'present=true' >> "$GITHUB_OUTPUT"
       - *timing_node
       - *setup_npm
       - *timing_install
       - *install_locked
+      - name: Restore Jest transform cache (read-only on PRs)
+        id: jest_cache
+        if: steps.jest.outputs.present == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
+        with:
+          path: ${{ runner.temp }}/jest-cache-ui
+          key: ci-jest-ui-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'config/tooling/jest.config.ui.js', 'config/tooling/jest.shared.js', 'tsconfig.jest.json', 'tsconfig.base.json') }}
       - *timing_work
+      - name: Typecheck present apps sequentially
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.typecheck-subject.outputs.present == 'true' }}
+        timeout-minutes: 3
+        run: |
+          result=0
+          for subject in apps/console apps/portal apps/fieldops; do
+            if [[ -f "$subject/package.json" ]]; then
+              node scripts/ci-hosted/tasks.cjs typecheck "$subject" || result=$?
+            fi
+          done
+          # Console V2 is a Vite app with its own tsc script (#429).
+          if [[ -f apps/console-v2/package.json ]]; then
+            node scripts/ci-hosted/tasks.cjs typecheck apps/console-v2 || result=$?
+          fi
+          exit "$result"
       - name: Run subject
         timeout-minutes: 4
         if: steps.jest.outputs.present == 'true'
         id: jest_gate
         env:
           UI_JEST_PROGRESS: '1'
+          JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-ui
         run: node scripts/ci-hosted/base-guard.cjs jest.cjs ui
       - name: Record Ui Jest shard coverage
         id: ui_coverage
-        if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.jest_gate.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.jest_gate.outcome == 'success' }}
         run: node scripts/ci-hosted/ui-jest-coverage.cjs
+      - name: Verify Jest transform cache metrics
+        if: ${{ !cancelled() && steps.jest_gate.outcome == 'success' }}
+        env:
+          JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-ui
+          JEST_CACHE_HIT: ${{ steps.jest_cache.outputs.cache-hit == 'true' && 'true' || 'false' }}
+        run: |
+          if [[ -d "$JEST_CACHE_DIR" ]]; then
+            files=$(find "$JEST_CACHE_DIR" -type f | wc -l | tr -d ' ')
+            bytes=$(du -sb "$JEST_CACHE_DIR" | cut -f1)
+            printf '{"lane":"ui","cacheHit":%s,"files":%s,"bytes":%s}\n' "$JEST_CACHE_HIT" "$files" "$bytes"
+            (( files > 0 )) || { echo '::error::Jest transform cache directory is unexpectedly empty after Ui Jest run.'; exit 1; }
+          else
+            echo '::error::Missing Jest transform cache directory after Ui Jest run.'
+            exit 1
+          fi
+      - name: Save Jest transform cache (main shard 1 only)
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.jest_gate.outcome == 'success' && steps.jest_cache.outputs.cache-hit != 'true' && steps.jest_cache.outputs.cache-primary-key != '' && github.ref == 'refs/heads/main' && github.event.repository.fork == false && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/jest-cache-ui
+          key: ${{ steps.jest_cache.outputs.cache-primary-key }}
       - name: Check proposed test-result capture
         timeout-minutes: 5
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.jest.outputs.present == 'true' }}
@@ -739,7 +879,7 @@ jobs:
           fi
       - name: Upload ui-summary
         id: jest_report
-        if: ${{ always() && env.UI_REQUESTED == 'true' }}
+        if: ${{ always() && steps.self_gate.outputs.ui != 'false' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: ${{ env.JEST_ARTIFACT_NAME }}
@@ -755,16 +895,15 @@ jobs:
       - name: Run Console v2 Vitest
         timeout-minutes: 8
         if: >-
-          ${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success'
-          && (env.FULL_CI == 'true' || needs.append-only.result != 'success'
-          || needs.append-only.outputs.console_v2_vitest != 'false') }}
+          ${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success'
+          && (env.FULL_CI == 'true' || steps.self_gate.outputs.console_v2_vitest != 'false') }}
         run: npm run test --workspace @masarx/console-v2
       - name: Run FieldOps UI tests
-        if: ${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' }}
         run: npm run test:ui:fieldops -- --runInBand
       - name: Install lockfile-selected Chromium
         id: chromium
-        if: ${{ !cancelled() && matrix.shard == 2 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}
+        if: ${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}
         uses: ./.github/actions/ci-chromium
       - &chromium_install_failure
         name: Report Chromium install failure
@@ -825,21 +964,6 @@ jobs:
           retention-days: 1
           include-hidden-files: false
       - *timing_report
-      - name: Typecheck present apps sequentially
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.typecheck-subject.outputs.present == 'true' }}
-        timeout-minutes: 3
-        run: |
-          result=0
-          for subject in apps/console apps/portal apps/fieldops; do
-            if [[ -f "$subject/package.json" ]]; then
-              node scripts/ci-hosted/tasks.cjs typecheck "$subject" || result=$?
-            fi
-          done
-          # Console V2 is a Vite app with its own tsc script (#429).
-          if [[ -f apps/console-v2/package.json ]]; then
-            node scripts/ci-hosted/tasks.cjs typecheck apps/console-v2 || result=$?
-          fi
-          exit "$result"
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
@@ -850,7 +974,6 @@ jobs:
       JEST_ARTIFACT_NAME: ui-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
       FULL_CI: *full_ci
       JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-      UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
 
   build-console:
     name: Build (console)
@@ -913,7 +1036,7 @@ jobs:
 
   build-portal-landing:
     name: Build (portal and landing)
-    needs: merge-group-migrations
+    needs: [merge-group-migrations, append-only]
     if: *full_ci_after_migration_preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -1158,9 +1281,9 @@ jobs:
           good = set(needs) == expected
           selector = needs.get('append-only', {})
           gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}
-          affected_jobs = {
-              'ui': ('ui', 'typecheck'),
-          }
+          # unit and ui start at t=0 and self-gate internally (typecheck and lint stay always-on),
+          # so neither job may be skipped on a ready PR.
+          affected_jobs = {}
           for name in sorted(expected):
               result = needs.get(name, {}).get('result', 'missing')
               allowed = {'success'}
@@ -1178,6 +1301,26 @@ jobs:
               passed = result in allowed
               print(f'{name}: {result}; {"PASS" if passed else "FAIL"}')
               good = good and passed
+          if os.environ['AFFECTED_REQUESTED'] == 'true' and not draft:
+              expected_unit = 'false' if gates.get('unit') == 'false' else 'true'
+              expected_ui = 'false' if gates.get('ui') == 'false' else 'true'
+              unit_out = needs.get('unit', {}).get('outputs', {})
+              ui_out = needs.get('ui', {}).get('outputs', {})
+              for key, expected_val in (
+                  ('self_gate_unit_1', expected_unit),
+                  ('self_gate_unit_2', expected_unit),
+                  ('self_gate_ui_1', expected_ui),
+                  ('self_gate_ui_2', expected_ui),
+              ):
+                  actual = unit_out.get(key, '')
+                  if actual != expected_val:
+                      print(f'unit.{key}: {actual!r} != append-only {expected_val!r}; FAIL')
+                      good = False
+              for key in ('self_gate_ui_1', 'self_gate_ui_2'):
+                  actual = ui_out.get(key, '')
+                  if actual != expected_ui:
+                      print(f'ui.{key}: {actual!r} != append-only {expected_ui!r}; FAIL')
+                      good = False
           if os.environ['DATABASE_REQUESTED'] != 'true':
               try:
                   with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as report:

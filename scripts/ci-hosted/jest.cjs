@@ -70,6 +70,26 @@ function shardOption(value = '') {
   if (!match || Number(match[1]) > Number(match[2]) || Number(match[2]) > 64) throw new Error('Invalid Jest shard');
   return value;
 }
+function selectTiaFiles(lane, env = process.env, root = process.cwd()) {
+  if (lane !== 'unit' && lane !== 'ui') return null;
+  if (env.TIA_MODE !== 'tia') return null;
+  const raw = String(env.TIA_TEST_FILES || '').trim();
+  if (!raw) return null;
+  const allowedPrefix = lane === 'unit' ? /^tests\/(?:unit|quality)\// : /^tests\/ui\//;
+  const files = [...new Set(raw.split(',').map(f => f.trim().replace(/\\/g, '/').replace(/^\.\//, '')).filter(Boolean))].sort();
+  if (!files.length) return null;
+  for (const file of files) {
+    if (!allowedPrefix.test(file) || file.split('/').some(part => !part || part === '.' || part === '..')) return null;
+    if (!fs.existsSync(path.join(root, file))) return null;
+  }
+  return files;
+}
+function partitionTiaFiles(files, shard) {
+  if (!shard) return files;
+  const [index, total] = shard.split('/').map(Number);
+  if (files.length <= total) return index === 1 ? files : [];
+  return files.filter((_, i) => (i % total) === (index - 1));
+}
 function expectedForFiles(entries, inventory, selected) {
   const all = new Set(inventory); const own = new Set(selected);
   if (!all.size || !own.size || all.size !== inventory.length || own.size !== selected.length
@@ -158,7 +178,16 @@ function main() {
       result = spawnSync('npm', ['run', 'pretest:unit'], { env: process.env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       if (result.error || result.status !== 0) throw new Error('Explicit unit preparation failed');
     }
-    if (shard) {
+    const tiaFiles = selectTiaFiles(lane, process.env, root);
+    const shardTiaFiles = tiaFiles ? partitionTiaFiles(tiaFiles, shard) : null;
+    if (tiaFiles && shardTiaFiles.length === 0) {
+      stage = 'tia-skip';
+      verdict = { failed: new Set(), unexpected: [], stale: [], cases: 0, skipped: 0, runtimeError: false,
+        unexplainedExit: false, snapshotError: false, duplicates: new Set(), reasons: ['TIA_EMPTY_SHARD'], ok: true };
+      console.log(`[jest-tia] ${lane} shard ${shard}: 0 assigned TIA files (${tiaFiles.length} total); exiting cleanly.`);
+      return;
+    }
+    if (shard && !tiaFiles) {
       stage = 'inventory';
       const collect = args => {
         result = spawnSync('npm', ['run', '--silent', script, '--', '--listTests', '--json', ...args], {
@@ -170,9 +199,17 @@ function main() {
         return files.map(file => path.relative(root, file).split(path.sep).join('/'));
       };
       expected = expectedForFiles(entries, collect([]), collect([`--shard=${shard}`]));
+    } else if (shardTiaFiles) {
+      expected = new Set([...entries].filter(([, file]) => file && shardTiaFiles.includes(file)).map(([id]) => id));
     }
     stage = 'execution';
-    result = spawnSync('npm', ['run', script, '--', ...(shard ? [`--shard=${shard}`] : []), '--json', `--outputFile=${output}`, '--reporters=default'], {
+    const jestArgs = shardTiaFiles
+      ? ['--runTestsByPath', ...shardTiaFiles]
+      : (shard ? [`--shard=${shard}`] : []);
+    if (shardTiaFiles) {
+      console.log(`[jest-tia] ${lane}${shard ? ` shard ${shard}` : ''}: running ${shardTiaFiles.length} TIA-selected test file(s): ${shardTiaFiles.join(', ')}`);
+    }
+    result = spawnSync('npm', ['run', script, '--', ...jestArgs, '--json', `--outputFile=${output}`, '--reporters=default'], {
       env: { ...process.env, ENV_FILE: os.devNull, ENV_FILE_APPEND: '0', ENV_FILE_OVERRIDE: '0',
         QA_RUN_ID: '', JEST_RETRY_TIMES: '0',
         ...(lane === 'ui' ? {} : { NODE_OPTIONS: '--experimental-vm-modules' }) },
@@ -221,4 +258,4 @@ function main() {
 if (require.main === module) {
   try { main(); } catch (error) { console.error(sanitize(error.message)); process.exitCode = 1; }
 }
-module.exports = { identity, evaluate, parseList, parseEntries, retainedEntries, shardOption, expectedForFiles, relativeFile, resultDetails, suiteRuntimeMs };
+module.exports = { identity, evaluate, parseList, parseEntries, retainedEntries, shardOption, selectTiaFiles, partitionTiaFiles, expectedForFiles, relativeFile, resultDetails, suiteRuntimeMs };

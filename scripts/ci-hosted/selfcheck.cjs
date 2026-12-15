@@ -376,7 +376,9 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
 }
 
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
-assert.equal(prAdmission.planned, 11);
+// unit and ui start at t=0 in parallel with append-only (+1 concurrent PR wave vs sequential waterfall),
+// and pr-hygiene.yml runs 1 PR report job (+1).
+assert.equal(prAdmission.planned, 12);
 for (const event of ['workflow_dispatch', 'schedule']) {
   const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
   assert.equal(signing.planned, 2, event);

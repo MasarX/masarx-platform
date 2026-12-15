@@ -9,7 +9,9 @@ const tasks = fs.readFileSync(path.join(root, 'scripts/ci-hosted/tasks.cjs'), 'u
 
 describe('Console V2 typecheck in CI', () => {
   test('the UI job runs the Console V2 typecheck subject', () => {
-    expect(workflow.jobs.ui.steps.at(-1).run).toContain('node scripts/ci-hosted/tasks.cjs typecheck apps/console-v2 || result=$?');
+    const typecheckStep = workflow.jobs.ui.steps.find(step => step.name === 'Typecheck present apps sequentially');
+    expect(typecheckStep).toBeDefined();
+    expect(typecheckStep.run).toContain('node scripts/ci-hosted/tasks.cjs typecheck apps/console-v2 || result=$?');
   });
 
   test('tasks.cjs generates the route tree, then runs the Console V2 tsc script', () => {

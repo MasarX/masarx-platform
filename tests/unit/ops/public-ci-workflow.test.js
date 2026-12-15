@@ -804,17 +804,19 @@ unzip() { printf 'unpacked\n'; }
     expect(run['timeout-minutes']).toBeLessThan(jobs.ui['timeout-minutes']);
     const capture = jobs.ui.steps.find(step => step.name === 'Check proposed test-result capture');
     expect(capture['timeout-minutes']).toBe(5);
-    expect(upload.if).toBe("${{ always() && env.UI_REQUESTED == 'true' }}");
+    expect(upload.if).toBe("${{ always() && steps.self_gate.outputs.ui != 'false' }}");
     expect(upload.with.name).toBe('${{ env.JEST_ARTIFACT_NAME }}');
     expect(jobs.ui.env.JEST_ARTIFACT_NAME).toBe('ui-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}');
     expect(upload.with.path.split('\n')).toContain('ci-reports/ui-progress.jsonl');
     expect(jobs.ui.steps.indexOf(upload)).toBeLessThan(jobs.ui.steps.findIndex(step => step.id === 'chromium'));
     expect(jobs.ui.steps.find(step => step.name === 'Run FieldOps UI tests').if)
-      .toBe("${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' }}");
+      .toBe("${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' }}");
     expect(jobs.ui.steps.find(step => step.id === 'chromium').if)
-      .toBe("${{ !cancelled() && matrix.shard == 2 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
-    expect(jobs.ui.steps.at(-1).run).toContain('for subject in apps/console apps/portal apps/fieldops; do');
-    expect(jobs.ui.steps.at(-1).run).toContain('node scripts/ci-hosted/tasks.cjs typecheck "$subject" || result=$?');
+      .toBe("${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+    const typecheckStep = jobs.ui.steps.find(step => step.name === 'Typecheck present apps sequentially');
+    expect(typecheckStep.run).toContain('for subject in apps/console apps/portal apps/fieldops; do');
+    expect(typecheckStep.run).toContain('node scripts/ci-hosted/tasks.cjs typecheck "$subject" || result=$?');
+    expect(jobs.ui.steps.indexOf(typecheckStep)).toBeLessThan(jobs.ui.steps.indexOf(run));
     const consoleSteps = jobs['build-console'].steps;
     const legacyBuildIndex = consoleSteps.findIndex(step => step.name === 'Build present console');
     const liveBuildIndex = consoleSteps.findIndex(step => step.name === 'Build Console V2 in live mode');
@@ -878,7 +880,7 @@ unzip() { printf 'unpacked\n'; }
     expect(workflow.jobs['signed-in-browser'].if).toBe(shardEvent);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
     expect(workflow.jobs.ui.steps.find(step => step.id === 'chromium').if)
-      .toBe("${{ !cancelled() && matrix.shard == 2 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+      .toBe("${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
   });
 
   test('requires the migration preflight before the merge-group suite', () => {
@@ -981,7 +983,7 @@ unzip() { printf 'unpacked\n'; }
       'codeql.yml': ['analyze'],
       'console-v2-auth-stack.yml': ['stack'],
       'pr-hygiene.yml': ['report'],
-      'public-ci.yml': ['append-only', 'unit'],
+      'public-ci.yml': ['append-only', 'unit', 'ui'],
       'renderer-upgrade-rehearsal.yml': ['rehearsal'],
       'verify-console-v2-worker.yml': ['console-v2-worker'],
       'verify-prebuilt.yml': ['prebuilt'],
@@ -1000,8 +1002,9 @@ unzip() { printf 'unpacked\n'; }
       for (const id of guards) expect(definition.jobs[id].if).toContain('!github.event.pull_request.draft');
     }
     for (const id of ['unit', 'ui']) {
-      expect(workflow.jobs[id].needs).toBe('append-only');
-      expect(workflow.jobs[id].if).toContain("needs.append-only.result != 'skipped'");
+      expect(workflow.jobs[id].needs).toBe('merge-group-migrations');
+      expect(workflow.jobs[id].if).toContain('!github.event.pull_request.draft');
+      expect(workflow.jobs[id].if).toContain("github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success'");
     }
     expect(workflow.jobs['visual-baselines'].if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines");
     expect(workflow.jobs['ci-gate'].steps.find(step => step.id === 'verdict-base').if).toBe(
@@ -1152,7 +1155,12 @@ unzip() { printf 'unpacked\n'; }
     const baseReads = {
       // The PR cannot change which of its own jobs run.
       'public-ci.yml/append-only/changes': [
-        '! git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"; then',
+        '! git show "$base:scripts/ci-hosted/changes.cjs" > "$selector_dir/changes.cjs"; then',
+        'git show "$base:scripts/ci-hosted/workspace-tia.cjs" > "$selector_dir/workspace-tia.cjs"',
+      ],
+      // Fast-fail PR metadata check at t=0 runs the base branch's checker when present.
+      'public-ci.yml/append-only/pr-metadata-fast': [
+        'git show "$base:scripts/ci-hosted/pr-metadata-check.cjs" > "$RUNNER_TEMP/pr-metadata-check-fast.cjs"',
       ],
       // The PR cannot change the enforcement of append-only migrations or install policy.
       'public-ci.yml/merge-group-migrations/Migrations are append-only': [
@@ -1561,8 +1569,9 @@ unzip() { printf 'unpacked\n'; }
     const changes = jobs['append-only'].steps.find(step => step.id === 'changes');
     expect(changes.if).toBe("github.event_name == 'pull_request'");
     expect(changes.run).toContain("git rev-parse --verify 'HEAD^1^{commit}'");
-    expect(changes.run).toContain('git show "$base:scripts/ci-hosted/changes.cjs" > "$RUNNER_TEMP/changes.cjs"');
-    expect(changes.run).toContain('node "$RUNNER_TEMP/changes.cjs" "$base"');
+    expect(changes.run).toContain('git show "$base:scripts/ci-hosted/changes.cjs" > "$selector_dir/changes.cjs"');
+    expect(changes.run).toContain('git show "$base:scripts/ci-hosted/workspace-tia.cjs" > "$selector_dir/workspace-tia.cjs"');
+    expect(changes.run).toContain('node "$selector_dir/changes.cjs" "$base"');
     expect(changes.run).toContain('printf \'%s\\n\' "$gates" >> "$GITHUB_OUTPUT"');
     const whitespace = jobs.unit.steps.find(step => step.name === 'Check changed-line whitespace');
     expect(whitespace.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}");
@@ -1575,26 +1584,23 @@ unzip() { printf 'unpacked\n'; }
     expect(format['continue-on-error']).toBeUndefined();
     expect(jobs.unit.steps.indexOf(format)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'install'));
     expect(jobs.unit.steps.indexOf(format)).toBeGreaterThan(jobs.unit.steps.findIndex(step => step.id === 'lint_base'));
-    const affected = { ui: ['ui', 'typecheck'] };
     expect(jobs['append-only'].outputs).toMatchObject({
       pr_base: '${{ steps.pr-base.outputs.base }}',
       pr_pin_attempt: '${{ steps.pr-base.outputs.attempt }}',
     });
-    expect(jobs['append-only'].steps[2].id).toBe('pr-base');
-    expect(jobs['append-only'].steps[2].if).toBe("github.event_name == 'pull_request'");
-    expect(jobs.unit.env.LOCAL_GATE_BASE_SHA).toBe(
-      '${{ needs.append-only.outputs.pr_base || github.event.merge_group.base_sha }}',
-    );
+    const prBase = jobs['append-only'].steps.find(step => step.id === 'pr-base');
+    expect(prBase).toBeDefined();
+    expect(prBase.if).toBe("github.event_name == 'pull_request'");
+    expect(jobs['append-only'].steps.indexOf(prBase)).toBeLessThan(jobs['append-only'].steps.indexOf(changes));
+    expect(jobs.unit.env.LOCAL_GATE_BASE_SHA).toBe('${{ github.event.merge_group.base_sha }}');
+    expect(jobs.unit.steps.find(step => step.id === 'lint_base').env.SELF_GATE_BASE).toBe('${{ steps.self_gate.outputs.base }}');
     expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_vitest', 'pr_base', 'pr_pin_attempt', 'typecheck', 'ui', 'unit']);
-    expect(jobs['append-only'].outputs.unit).toBe('${{ steps.changes.outputs.unit }}');
-    for (const [name, gates] of Object.entries(affected)) {
-      const outputs = gates.map(gate => `needs.append-only.outputs.${gate} != 'false'`).join(' || ');
-      expect(jobs[name].needs).toBe('append-only');
-      expect(jobs[name].if).toBe(
-        `\${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || needs.append-only.outputs.pr_base != '') && (needs.append-only.result != 'success' || ${outputs}) }}`,
-      );
-      for (const gate of gates) expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
+    for (const gate of ['unit', 'ui', 'typecheck', 'console_v2_vitest']) {
+      expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
     }
+    expect(jobs.ui.needs).toBe('merge-group-migrations');
+    expect(jobs.ui.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs');
+    expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs --with-tia');
   });
 
   test('rejects a stale merge before publishing a PR pin', () => {
@@ -1743,9 +1749,8 @@ unzip() { printf 'unpacked\n'; }
     const step = jobs.ui.steps.find(candidate => candidate.name === 'Run Console v2 Vitest');
     expect(jobs['append-only'].outputs.console_v2_vitest).toBe('${{ steps.changes.outputs.console_v2_vitest }}');
     expect(step.if).toBe(
-      "${{ !cancelled() && matrix.shard == 1 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' "
-      + "&& (env.FULL_CI == 'true' || needs.append-only.result != 'success' "
-      + "|| needs.append-only.outputs.console_v2_vitest != 'false') }}",
+      "${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' "
+      + "&& (env.FULL_CI == 'true' || steps.self_gate.outputs.console_v2_vitest != 'false') }}",
     );
   });
 
@@ -1942,14 +1947,29 @@ unzip() { printf 'unpacked\n'; }
   test('keeps Lint required and reports its outcome separately from Unit Jest', () => {
     const { jobs } = workflow;
     expect(jobs.lint).toBeUndefined();
-    expect(jobs.unit.needs).toBe('append-only');
+    expect(jobs.unit.needs).toBe('merge-group-migrations');
     expect(jobs.unit.if).toBe(
-      "${{ !cancelled() && needs.append-only.result != 'skipped' && (github.event_name != 'pull_request' || "
-      + "(!github.event.pull_request.draft && needs.append-only.outputs.pr_base != '')) }}",
+      "${{ !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') && "
+      + "(github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
     );
-    expect(jobs.unit.env.UNIT_REQUESTED)
-      .toBe("${{ needs.append-only.result != 'success' || needs.append-only.outputs.unit != 'false' }}");
-    expect(jobs.unit.steps.find(step => step.id === 'unit_subject').if).toBe("env.UNIT_REQUESTED == 'true'");
+    expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs --with-tia');
+    expect(jobs.unit.steps.find(step => step.id === 'unit_subject').if).toBe("steps.self_gate.outputs.unit != 'false'");
+    const unitJest = jobs.unit.steps.find(step => step.id === 'jest_gate');
+    expect(unitJest.env.TIA_MODE).toBe('${{ steps.self_gate.outputs.tia_mode }}');
+    expect(unitJest.env.TIA_TEST_FILES).toBe('${{ steps.self_gate.outputs.affected_unit_tests }}');
+    expect(jobs.unit.outputs.self_gate_unit_1).toBe("${{ matrix.shard == 1 && steps.self_gate.outputs.unit || '' }}");
+    expect(jobs.unit.outputs.self_gate_ui_1).toBe("${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}");
+    expect(jobs.ui.outputs.self_gate_ui_1).toBe("${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}");
+    expect(jobs.ui.outputs.self_gate_ui_2).toBe("${{ matrix.shard == 2 && steps.self_gate.outputs.ui || '' }}");
+    const gateScript = jobs['ci-gate'].steps[0].run;
+    expect(gateScript).toContain("('self_gate_ui_1', expected_ui)");
+    expect(gateScript).toContain("for key in ('self_gate_ui_1', 'self_gate_ui_2'):");
+    const appendSteps = jobs['append-only'].steps;
+    expect(appendSteps.findIndex(step => step.id === 'pr-metadata-fast'))
+      .toBeLessThan(appendSteps.findIndex(step => step.id === 'changes'));
+    expect(appendSteps.findIndex(step => step.id === 'whitespace-fast'))
+      .toBeLessThan(appendSteps.findIndex(step => step.id === 'changes'));
+    expect(jobs.unit.steps.find(step => step.id === 'lint_base').run).toContain('--unshallow origin "$GITHUB_SHA"');
     expect(jobs.unit.steps.find(step => step.id === 'lint_subject').if).toBe('matrix.shard == 1');
     const inventory = jobs.unit.steps.find(step => step.id === 'suite_coverage');
     expect(inventory.run).toBe('node scripts/ci-hosted/suite-coverage.cjs');
@@ -1957,9 +1977,8 @@ unzip() { printf 'unpacked\n'; }
       .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}");
     const guard = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/suite-coverage.cjs'), 'utf8');
     expect(guard).toContain("checkUiShards(inventory, shards.map(index => listJest('--shard='");
-    expect(jobs.unit.env.UI_REQUESTED).toBe(jobs['ci-gate'].env.UI_REQUESTED);
     const upload = jobs.unit.steps.find(step => step.name === 'Upload Ui Jest suite inventory');
-    expect(upload.if).toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.suite_coverage.outcome == 'success' }}");
+    expect(upload.if).toBe("${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.suite_coverage.outcome == 'success' }}");
     expect(upload.with).toMatchObject({
       name: 'ui-summary-inventory-${{ github.run_id }}-${{ github.run_attempt }}',
       path: 'ci-reports/ui-inventory.json',
@@ -2034,7 +2053,7 @@ unzip() { printf 'unpacked\n'; }
     expect(command).toContain('good = set(needs) == expected');
     expect(command).toContain("allowed = {'success'}");
     expect(command).toContain("if name == 'visual-baselines' and os.environ['VISUAL_REQUESTED'] != 'true':");
-    expect(command).toContain("'ui': ('ui', 'typecheck')");
+    expect(command).toContain('affected_jobs = {}');
     expect(result.steps[0].env.AFFECTED_REQUESTED).toBe("${{ github.event_name == 'pull_request' }}");
     expect(command).toContain("gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}");
     expect(command).toContain("and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):");
@@ -2060,7 +2079,29 @@ unzip() { printf 'unpacked\n'; }
 
   test('enforces the exact producer results required for draft, ready and full runs', () => {
     const gate = workflow.jobs['ci-gate'];
-    const producers = Object.fromEntries(gate.needs.map(name => [name, { result: 'success' }]));
+    const producers = Object.fromEntries(gate.needs.map(name => {
+      if (name === 'unit') {
+        return [name, {
+          result: 'success',
+          outputs: {
+            self_gate_unit_1: 'true',
+            self_gate_unit_2: 'true',
+            self_gate_ui_1: 'true',
+            self_gate_ui_2: 'true',
+          },
+        }];
+      }
+      if (name === 'ui') {
+        return [name, {
+          result: 'success',
+          outputs: {
+            self_gate_ui_1: 'true',
+            self_gate_ui_2: 'true',
+          },
+        }];
+      }
+      return [name, { result: 'success' }];
+    }));
     function check({ draft = false, full = false, replay = false, mergeGroup = false, overrides = {}, missing }, expected) {
       const inactiveBuild = replay ? 'database-build' : 'database-replay-build';
       const needs = { ...producers, 'visual-baselines': { result: 'skipped' }, [inactiveBuild]: { result: 'skipped' } };
@@ -2098,7 +2139,17 @@ unzip() { printf 'unpacked\n'; }
       unit: { result: 'skipped' },
       'append-only': { result: 'success', outputs: { unit: 'false' } },
     } }, 1);
-    check({ overrides: { 'append-only': { result: 'success', outputs: { unit: 'false' } } } }, 0);
+    check({ overrides: { 'append-only': { result: 'success', outputs: { unit: 'false' } } } }, 1);
+    check({ overrides: {
+      'append-only': { result: 'success', outputs: { unit: 'false' } },
+      unit: {
+        result: 'success',
+        outputs: { self_gate_unit_1: 'false', self_gate_unit_2: 'false', self_gate_ui_1: 'true', self_gate_ui_2: 'true' },
+      },
+    } }, 0);
+    check({ overrides: {
+      ui: { result: 'success', outputs: { self_gate_ui_1: 'false', self_gate_ui_2: 'true' } },
+    } }, 1);
     check({ full: true }, 0);
     check({ full: true, overrides: { [migrationPreflight]: { result: 'success' } } }, 1);
     check({ full: true, mergeGroup: true }, 0);
@@ -2120,13 +2171,16 @@ unzip() { printf 'unpacked\n'; }
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-selector-'));
     const changed = 'tests/unit/affected.test.js';
     const selector = 'scripts/ci-hosted/changes.cjs';
+    const selectorFiles = [selector, 'scripts/ci-hosted/workspace-tia.cjs'];
     const git = args => execFileSync('git', args, { cwd: fixture });
     try {
       git(['init', '--quiet']);
       const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet'];
-      fs.mkdirSync(path.join(fixture, path.dirname(selector)), { recursive: true });
-      fs.copyFileSync(path.resolve(__dirname, '../../..', selector), path.join(fixture, selector));
-      git(['add', '--', selector]);
+      for (const file of selectorFiles) {
+        fs.mkdirSync(path.join(fixture, path.dirname(file)), { recursive: true });
+        fs.copyFileSync(path.resolve(__dirname, '../../..', file), path.join(fixture, file));
+      }
+      git(['add', '--', ...selectorFiles]);
       git([...commit, '-m', 'trusted selector base']);
       fs.mkdirSync(path.join(fixture, path.dirname(changed)), { recursive: true });
       fs.writeFileSync(path.join(fixture, changed),
@@ -2257,6 +2311,7 @@ unzip() { printf 'unpacked\n'; }
         GITHUB_ENV: githubEnv,
         RUNNER_TEMP: fixture,
         LOCAL_GATE_BASE_SHA: base,
+        SELF_GATE_BASE: base,
       },
     });
     try {
@@ -2512,7 +2567,7 @@ unzip() { printf 'unpacked\n'; }
     expect(producer).toEqual({
       name: 'Record Ui Jest shard coverage',
       id: 'ui_coverage',
-      if: "${{ !cancelled() && env.UI_REQUESTED == 'true' && steps.jest_gate.outcome == 'success' }}",
+      if: "${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.jest_gate.outcome == 'success' }}",
       run: 'node scripts/ci-hosted/ui-jest-coverage.cjs',
     });
     expect(ui.steps.indexOf(producer)).toBe(ui.steps.findIndex(step => step.id === 'jest_gate') + 1);
@@ -2520,6 +2575,9 @@ unzip() { printf 'unpacked\n'; }
       shard_count: '${{ strategy.job-total }}',
       ...Object.fromEntries(ui.strategy.matrix.shard.map(index => [
         `ui_shard_${index}`, `\${{ matrix.shard == ${index} && steps.ui_coverage.outputs.report || '' }}`,
+      ])),
+      ...Object.fromEntries(ui.strategy.matrix.shard.map(index => [
+        `self_gate_ui_${index}`, `\${{ matrix.shard == ${index} && steps.self_gate.outputs.ui || '' }}`,
       ])),
     });
     expect(unit.outputs.ui_inventory).toBe("${{ matrix.shard == 1 && steps.suite_coverage.outputs.ui_inventory || '' }}");
@@ -2580,20 +2638,20 @@ unzip() { printf 'unpacked\n'; }
     expect(result).toMatchObject({ status: 1, stderr: expect.stringContaining('Invalid Ui Jest shard identifier') });
   });
 
-  test('shares UI setup while keeping typecheck selection independent', () => {
+  test('shares UI setup while keeping always-on typecheck at t=0', () => {
     const ui = workflow.jobs.ui;
     const detect = ui.steps.find(step => step.id === 'typecheck-subject');
+    const typecheck = ui.steps.find(step => step.name === 'Typecheck present apps sequentially');
     expect(ui.permissions ?? workflow.permissions).toEqual({ contents: 'read' });
-    expect(ui.env.UI_REQUESTED)
-      .toBe("${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}");
-    expect(detect.if)
-      .toBe("${{ !cancelled() && matrix.shard == 1 && (needs.append-only.result != 'success' || needs.append-only.outputs.typecheck != 'false') }}");
+    expect(ui.needs).toBe('merge-group-migrations');
+    expect(ui.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs');
+    expect(detect.if).toBe('${{ !cancelled() && matrix.shard == 1 }}');
     expect(detect.run).toBe('node scripts/ci-hosted/tasks.cjs detect typecheck');
     expect(ui.steps.find(step => step.id === 'subject').if)
-      .toBe("env.UI_REQUESTED == 'true' || steps.typecheck-subject.outputs.present == 'true'");
-    expect(ui.steps.at(-1).if)
+      .toBe("steps.self_gate.outputs.ui != 'false' || steps.typecheck-subject.outputs.present == 'true'");
+    expect(typecheck.if)
       .toBe("${{ !cancelled() && steps.install.outcome == 'success' && steps.typecheck-subject.outputs.present == 'true' }}");
-    expect(ui.steps.at(-1)['continue-on-error']).toBeUndefined();
+    expect(typecheck['continue-on-error']).toBeUndefined();
   });
 
   test.each([

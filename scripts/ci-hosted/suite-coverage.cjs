@@ -322,11 +322,18 @@ function ciCoverage(files, quarantine) {
 
   for (const { run } of ci.jobs['append-only'].steps) {
     for (const line of (run || '').split('\n')) {
-      const match = line.trim().match(/^(?:node --test |bash )(.+)$/);
+      const trimmed = line.trim();
+      const npmTestMatch = trimmed.match(/^npm run (test:[\w:-]+)(?:\s+--\s+.*)?$/);
+      if (npmTestMatch) {
+        step('append-only', trimmed);
+        addScripts('package.json', [npmTestMatch[1]]);
+        continue;
+      }
+      const match = trimmed.match(/^(?:node --test |bash )(.+)$/);
       if (!match) continue;
       const testFiles = match[1].split(/\s+/).filter(file => files.includes(file) && testFile.test(file));
       if (!testFiles.length) continue;
-      step('append-only', line.trim());
+      step('append-only', trimmed);
       for (const file of testFiles) covered.add(file);
     }
   }

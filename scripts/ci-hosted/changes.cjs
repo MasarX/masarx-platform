@@ -1,15 +1,11 @@
 'use strict';
 const { execFileSync } = require('node:child_process');
+const workspaceTia = require('./workspace-tia.cjs');
 
 const gates = ['typecheck', 'unit', 'ui'];
 const state = value => Object.fromEntries(gates.map(gate => [gate, value]));
-const sharedInputs = [
-  /^tests\/integration\//,
-  /^(?:\.github|scripts\/ci-hosted|config|packages)\/|(?:^|\/)\.yarn\//,
-  /(?:^|\/)(?:[^/]*manifest[^/]*\.(?:jsonc?|ya?ml|toml|xml)|(?:package|project|deno|composer)\.jsonc?|[^/]+\.webmanifest)$/i,
-  /(?:^|\/)(?:[^/]+\.lock(?:\.[^/]+)?|(?:[^/]+-)?lock\.[^/]+|bun\.lockb|npm-shrinkwrap\.json|pnpm-workspace\.ya?ml)$/i,
-  /(?:^|\/)(?:\.npmrc|\.yarnrc(?:\.[^/]+)?|\.pnpmfile\.[^/]+|\.gitattributes|cargo\.toml|pyproject\.toml|requirements[^/]*\.txt|gemfile|go\.(?:mod|sum))$/i,
-];
+// Single source of truth for global triggers lives in workspace-tia.cjs.
+const sharedInputs = workspaceTia.GLOBAL_TRIGGER_PATTERNS;
 // These inputs under docs are also read by suites in the UI job.
 const uiTestInputs = new Set([
   'docs/product/ux/wcag22-conformance.json', // Ui Jest conformance checks
@@ -53,23 +49,34 @@ function selectConsoleV2Vitest(files, event = 'pull_request') {
 }
 
 function changedPaths(base, read = execFileSync) {
-  if (!/^[a-f0-9]{40}$/.test(base || '')) throw new Error('Invalid change-selection base');
-  const raw = read('git', ['diff', '--no-renames', '--name-only', '-z', base, 'HEAD', '--'], {
-    maxBuffer: 4 * 1024 * 1024, timeout: 30000,
-  });
-  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw);
-  if (text && !text.endsWith('\0')) throw new Error('Incomplete changed path list');
-  return text ? text.slice(0, -1).split('\0') : [];
+  return workspaceTia.gitChangedPaths(base, { read });
+}
+
+function selectWithTia(files, event = 'pull_request', options = {}) {
+  const gatesSelected = { ...select(files, event), console_v2_vitest: selectConsoleV2Vitest(files, event) };
+  if (options.computeTia === false || (!gatesSelected.unit && !gatesSelected.ui)) {
+    return { ...gatesSelected, tia_mode: 'full', affected_unit_tests: '', affected_ui_tests: '' };
+  }
+  const impact = workspaceTia.analyzeImpact(files, { event, root: options.root || process.cwd(), graph: options.graph });
+  return {
+    ...gatesSelected,
+    tia_mode: impact.mode,
+    affected_unit_tests: impact.affectedUnitTests.join(','),
+    affected_ui_tests: impact.affectedUiTests.join(','),
+  };
 }
 
 if (require.main === module) {
+  const argv = process.argv.slice(2);
+  const computeTia = argv.includes('--with-tia') || process.env.CI_COMPUTE_TIA === '1';
+  const baseArg = argv.find(arg => !arg.startsWith('-'));
   let files;
-  try { files = changedPaths(process.argv[2]); }
+  try { files = changedPaths(baseArg); }
   catch { console.error('Changed paths unavailable; running all light checks.'); }
   const event = process.env.GITHUB_EVENT_NAME;
-  const selected = { ...select(files, event), console_v2_vitest: selectConsoleV2Vitest(files, event) };
+  const selected = selectWithTia(files, event, { computeTia });
   for (const [gate, enabled] of Object.entries(selected)) {
     console.log(`${gate}=${enabled}`);
   }
 }
-module.exports = { changedPaths, select, selectConsoleV2Vitest };
+module.exports = { changedPaths, select, selectConsoleV2Vitest, selectWithTia };
