@@ -355,6 +355,10 @@ export async function DashboardPage({
   }
 
   const ui = createUiServerClient();
+  // Role labels are independent of the registry. Use the shared catalog if the lookup is denied.
+  const roleLookups = typeof ui.listLookupValues === "function"
+    ? Promise.resolve().then(() => ui.listLookupValues(ROLE_LOOKUP_CATEGORY)).catch(() => null)
+    : Promise.resolve(null);
   const [[contextResult, configResult, readRegistryResult], registryResult] =
     await Promise.all([
       Promise.allSettled([
@@ -495,10 +499,7 @@ export async function DashboardPage({
     fetchResourceMetrics(ui, Object.keys(onboardingQueries), {
       syntheticMetrics: onboardingQueries,
     }),
-    // The role's name comes from its user_type lookup row; without rows it falls back to the shared catalog.
-    typeof ui.listLookupValues === "function"
-      ? ui.listLookupValues(ROLE_LOOKUP_CATEGORY).catch(() => null)
-      : Promise.resolve(null),
+    roleLookups,
   ]);
   if (readAssignedReviews) {
     resourceCounts.set("manual_review_tasks.assigned", assignedReviewCount);
