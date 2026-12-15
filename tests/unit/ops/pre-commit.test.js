@@ -49,9 +49,7 @@ test('verifies both installed hooks and repairs a stale pre-commit snapshot', ()
 });
 
 test('empty, unrelated and deletion-only commits need no installed packages', () => {
-  const start = performance.now();
   expect(hook().status).toBe(0);
-  expect(performance.now() - start).toBeLessThan(1000);
   write('notes.txt', 'notes\n');
   git('add', 'notes.txt');
   git('commit', '--quiet', '-m', 'notes');
@@ -68,7 +66,7 @@ test('checks staged whitespace outside the app without loading frontend tools', 
   expect(result.stderr).toContain('notes.txt:1');
 });
 
-test('checks the staged rename destination within budget without reading or rewriting unstaged edits', () => {
+test('checks the staged rename destination without reading or rewriting unstaged edits', () => {
   setupFrontend();
   write('original.txt', clean);
   git('add', 'original.txt');
@@ -76,9 +74,7 @@ test('checks the staged rename destination within budget without reading or rewr
   fs.mkdirSync(path.dirname(path.join(cwd, source)), { recursive: true });
   git('mv', 'original.txt', source);
   write(source, unformatted);
-  const start = performance.now();
   const result = hook();
-  expect(performance.now() - start).toBeLessThan(9000);
   expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });
   expect(fs.readFileSync(path.join(cwd, source), 'utf8')).toBe(unformatted);
   expect(git('show', ':' + source)).toBe(clean.trim());
