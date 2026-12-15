@@ -365,13 +365,6 @@
       ],
       "reason": "The old limit predates database report aggregation. The two cancellations occurred despite successful gate steps. Both reruns downloaded six shard reports. The shard download took 181 seconds in attempt 2 and 2 seconds in attempt 3. In attempt 3, GitHub recorded completion 93 seconds after the final step. Apply the standard 25% margin to the rerun p95."
     },
-    "merge-group-migrations": {
-      "measured_at": "2026-12-14",
-      "runs": 25,
-      "p95_minutes": 0.3,
-      "max_minutes": 0.583333,
-      "basis": "First-attempt successful main merge-group runs in the top-level 2026-12-14 25-run cohort."
-    },
     "database-replay-build": {
       "measured_at": "2026-12-14",
       "runs": 25,

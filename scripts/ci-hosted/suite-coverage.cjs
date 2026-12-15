@@ -344,9 +344,9 @@ function ciCoverage(files, quarantine) {
   addScripts(workspace + '/package.json', ['test', 'test:watch', 'test:coverage']);
 
   step('ui', 'SWEEP_LOCALE="$locale" node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |');
-  // The locales share a file inventory, so list once using the merge-group context.
+  // The locales share a file inventory, so list once using the nightly context.
   const sweepEnv = {
-    ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'merge_group', RUNNER_ENVIRONMENT: 'github-hosted',
+    ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'schedule', RUNNER_ENVIRONMENT: 'github-hosted',
     RUNNER_TEMP: os.tmpdir(), SWEEP_LOCALE: 'en',
   };
   addFiles(browserFiles, playwrightFiles('scripts/ci-hosted/preview-sweep.config.cjs', sweepEnv));
@@ -373,7 +373,7 @@ function ciCoverage(files, quarantine) {
   const portalJourney = ciStep(signedInBrowser, 'fieldops',
     'node node_modules/@playwright/test/cli.js test -c ' + portalConfig + ' 2>&1 |');
   addFiles(browserFiles, playwrightFiles(portalConfig, {
-    ...sweepEnv, ...portalJourney.env, GITHUB_EVENT_NAME: 'merge_group',
+    ...sweepEnv, ...portalJourney.env,
     SUPABASE_URL: 'http://' + [127, 0, 0, 1].join('.') + ':54321',
     SUPABASE_ANON_KEY: 'listing-only',
   }));

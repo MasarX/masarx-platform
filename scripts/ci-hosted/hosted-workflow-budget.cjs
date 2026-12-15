@@ -49,7 +49,7 @@ function calledMaxParallel(strategy, callInputs) {
   const limit = strategy?.['max-parallel'];
   if (typeof limit === 'number' && Number.isInteger(limit) && limit > 0) return limit;
   if (typeof limit !== 'string' || !callInputs) return null;
-  const match = /^\$\{\{ \(github\.event_name == '[a-z_]+' \|\| github\.workflow != '[^']+'\) && (\d+) \|\| (\d+) \}\}$/.exec(limit.trim());
+  const match = /^\$\{\{ github\.workflow != '[^']+' && (\d+) \|\| (\d+) \}\}$/.exec(limit.trim());
   return match ? Number(match[1]) : null;
 }
 
@@ -237,9 +237,7 @@ function workflowEvents(on) {
 }
 
 function matchesAdmissionEvent(workflow, event) {
-  if (!workflowEvents(workflow.on).includes(event)) return false;
-  const types = workflow.on.merge_group?.types;
-  return event !== 'merge_group' || !types || types.includes('checks_requested');
+  return workflowEvents(workflow.on).includes(event);
 }
 
 function workflowRunFollows(workflow, sourceNames, event) {
@@ -254,7 +252,6 @@ function workflowRunFollows(workflow, sourceNames, event) {
 }
 
 const workflowPath = name => `./.github/workflows/${name}.yml`;
-const buildWorkflow = workflowPath('public-ci');
 const mainPushWorkflows = {
   [workflowPath('deploy')]: ['console-v2-stg', 'landing-stg'],
   [workflowPath('codeql')]: [],
@@ -289,19 +286,6 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
         new Set([workflowAt(reserveWorkflows, legacyDeploy).name]), 'push')) {
     reserve[deployFailureWorkflow] = width(reserveWorkflows, deployFailureWorkflow, 'workflow_run');
   }
-  const mergeGroupWorkflows = Object.fromEntries(Object.entries(reserveWorkflows)
-    .filter(([, workflow]) => matchesAdmissionEvent(workflow, 'merge_group'))
-    .map(([path]) => [path, width(reserveWorkflows, path, 'merge_group')]));
-  const mergeGroupWidths = Object.values(mergeGroupWorkflows);
-  if (!Object.hasOwn(mergeGroupWorkflows, buildWorkflow)) {
-    throw new Error('The queue build workflow must match the merge_group event');
-  }
-  const mergeGroup = {
-    buildWorkflow,
-    workflows: mergeGroupWorkflows,
-    perBuild: mergeGroupWidths.reduce((total, jobs) => total + jobs, 0),
-  };
-
   const paths = file ? [`./.github/workflows/${file}`] : Object.keys(workflows);
   const selected = paths.map(path => [path, workflowAt(workflows, path)])
     .filter(([, workflow]) => matchesAdmissionEvent(workflow, event));
@@ -312,7 +296,7 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
     .filter(([, workflow]) => workflowRunFollows(workflow, downstreamNames, event));
   const planned = selected.reduce((total, [path]) => total + width(workflows, path, event), 0)
     + downstream.reduce((total, [path]) => total + width(workflows, path, 'workflow_run'), 0);
-  return { planned, reserve, mergeGroup, downstream: downstream.map(([path]) => path) };
+  return { planned, reserve, downstream: downstream.map(([path]) => path) };
 }
 
 if (require.main === module) {

@@ -3,8 +3,6 @@ name: ci
 'on':
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, edited]
-  merge_group:
-    types: [checks_requested]
   workflow_call:
   workflow_dispatch:
     inputs:
@@ -22,13 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  # Match the destruction workflow by ref and SHA because GitHub can reuse a queue ref.
-  group: >-
-    public-ci-${{ github.event_name }}-${{
-      github.event_name == 'merge_group' && github.event.merge_group &&
-      github.event.merge_group.head_ref && github.event.merge_group.head_sha &&
-      format('{0}-{1}', github.event.merge_group.head_ref, github.event.merge_group.head_sha) ||
-      (github.event_name == 'pull_request' && github.event.pull_request.number) || github.run_id }}
+  group: public-ci-${{ github.event_name }}-${{ (github.event_name == 'pull_request' && github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -47,8 +39,7 @@ env:
   NX_NO_CLOUD: 'true'
   NEXT_TELEMETRY_DISABLED: '1'
   JEST_RETRY_TIMES: '0'
-  GROUP_BASE: ${{ github.event.merge_group.base_sha }}
-  CI_BASE_BRANCH: ${{ github.event.pull_request.base.ref || (github.event.merge_group.base_ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event.repository.default_branch) || (!startsWith(github.event.merge_group.base_ref, 'refs/heads/') && (github.event.merge_group.base_ref || github.ref_name)) || '' }}
+  CI_BASE_BRANCH: ${{ github.event.pull_request.base.ref || github.ref_name }}
   NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
   LANDING_SITE_URL: http://127.0.0.1:3333
   LANDING_APP_URL: http://127.0.0.1:3001
@@ -57,43 +48,9 @@ env:
   LANDING_ENABLE_INTAKE_MOCKS: '1'
 
 jobs:
-  merge-group-migrations:
-    name: Merge-group migration preflight
-    if: &merge_group_ci ${{ github.event_name == 'merge_group' }}
-    runs-on: ubuntu-24.04
-    # Ratcheted to r57 max(3, ceil(p95 * 1.5)) from .github/ci-timings.json.
-    timeout-minutes: &migration_job_timeout 3
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          fetch-depth: 2
-      - name: Migrations are append-only
-        timeout-minutes: &migration_step_timeout 1
-        env:
-          EVENT: ${{ github.event_name }}
-        run: &migration_guard |
-          case "$EVENT" in
-            pull_request) base="$(git rev-parse HEAD^1)" ;;
-            merge_group)
-              [[ "$GROUP_BASE" =~ ^[a-f0-9]{40}$ ]] || exit 1
-              git fetch --no-tags --depth=1 origin "$GROUP_BASE"
-              base="$GROUP_BASE" ;;
-            *) printf '%s\n' 'Skipped by design: append-only diff runs on pull_request and merge_group.'; exit 0 ;;
-          esac
-          result=0
-          node scripts/ci-hosted/base-guard.cjs migrations.cjs "$base" || result=$?
-          # Exercise checker updates before they land on the base branch.
-          if ! git diff --quiet "$base" HEAD -- scripts/ci-hosted/migrations.cjs; then
-            node scripts/ci-hosted/migrations.cjs "$base"
-          fi
-          exit "$result"
-
   database-build:
     name: From-zero database build
-    needs: merge-group-migrations
-    if: ${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') }}
+    if: ${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && !cancelled() }}
     env:
       LOAD_PERFORMANCE_REQUESTED: &full_ci ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
@@ -212,8 +169,8 @@ jobs:
 
   database-pgtap:
     name: Database pgTAP (${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: [database-replay-build, merge-group-migrations]
-    if: &shard_after_replay ${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') }}
+    needs: [database-replay-build]
+    if: &shard_after_replay ${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -308,8 +265,7 @@ jobs:
 
   append-only:
     name: Append-only migrations
-    needs: merge-group-migrations
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     outputs:
       pr_base: ${{ steps.pr-base.outputs.base }}
       pr_pin_attempt: ${{ steps.pr-base.outputs.attempt }}
@@ -318,7 +274,7 @@ jobs:
       ui: ${{ steps.changes.outputs.ui }}
       console_v2_vitest: ${{ steps.changes.outputs.console_v2_vitest }}
     runs-on: ubuntu-24.04
-    timeout-minutes: *migration_job_timeout
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -397,15 +353,23 @@ jobs:
           fi
       - *timing_work
       - name: Migrations are append-only
-        if: github.event_name != 'merge_group'
-        timeout-minutes: *migration_step_timeout
-        env:
-          EVENT: ${{ github.event_name }}
-        run: *migration_guard
+        timeout-minutes: 1
+        run: |
+          base=$(git rev-parse --verify 'HEAD^1^{commit}')
+          # Full CI checks the tested commit against its first parent. PRs also require the trusted base guard.
+          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
+            result=0
+            node scripts/ci-hosted/base-guard.cjs migrations.cjs "$base" || result=$?
+            # Exercise checker updates before they land on the base branch.
+            if ! git diff --quiet "$base" HEAD -- scripts/ci-hosted/migrations.cjs; then
+              node scripts/ci-hosted/migrations.cjs "$base"
+            fi
+            exit "$result"
+          else
+            node scripts/ci-hosted/migrations.cjs "$base"
+          fi
       - name: Check candidate install policy with base code
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        env:
-          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        if: github.event_name == 'pull_request'
         run: node scripts/ci-hosted/base-guard.cjs install-policy.cjs
       - name: Restore CI helper task cache (read-only on PRs)
         # append-only runs at t=0 without node_modules (Nx is unavailable here), so zero-dep test-cache.cjs caches helper selfchecks.
@@ -449,18 +413,13 @@ jobs:
       - name: Check pull request opener
         if: github.event_name == 'pull_request'
         run: node scripts/ci-hosted/identity-guard.cjs
-      - name: Check merge-group commit identities
-        if: github.event_name == 'merge_group'
-        env:
-          GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
-        run: node scripts/ci-hosted/identity-guard.cjs
       # Screen proposed history from the pinned base, including content later removed.
       - name: Check candidate commits and added content
         timeout-minutes: 1
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request'
         env:
-          PRIVACY_BASE: ${{ steps.pr-base.outputs.base || github.event.merge_group.base_sha }}
-          PRIVACY_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          PRIVACY_BASE: ${{ steps.pr-base.outputs.base }}
+          PRIVACY_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           git config remote.origin.promisor true
           git config remote.origin.partialclonefilter blob:none
@@ -493,8 +452,7 @@ jobs:
       self_gate_unit_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.unit || '' }}
       self_gate_ui_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}
       self_gate_ui_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.ui || '' }}
-    needs: merge-group-migrations
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -600,7 +558,7 @@ jobs:
       - *timing_work
       - name: Run subject
         id: jest_gate
-        timeout-minutes: ${{ github.event_name == 'merge_group' && 7 || 5 }}
+        timeout-minutes: 5
         if: >-
           ${{ !cancelled() && steps.install.outcome == 'success' && steps.unit_subject.outputs.present == 'true'
           && (steps.deno.outcome == 'success' || steps.deno.outcome == 'skipped')
@@ -773,10 +731,9 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'merge_group' && '[1]' || '[1, 2]') }}
+        shard: [1, 2]
     env:
       HOSTED_JEST_LANE: unit
-      LOCAL_GATE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
       JEST_ARTIFACT_NAME: unit-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
       JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
 
@@ -789,8 +746,7 @@ jobs:
       ui_shard_2: ${{ matrix.shard == 2 && steps.ui_coverage.outputs.report || '' }}
       self_gate_ui_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}
       self_gate_ui_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.ui || '' }}
-    needs: merge-group-migrations
-    if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 16
     steps:
@@ -1003,8 +959,7 @@ jobs:
 
   build-console:
     name: Build (console)
-    needs: merge-group-migrations
-    if: &full_ci_after_migration_preflight ${{ github.event_name != 'pull_request' && !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') }}
+    if: &full_ci_running ${{ github.event_name != 'pull_request' && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
@@ -1062,8 +1017,8 @@ jobs:
 
   build-portal-landing:
     name: Build (portal and landing)
-    needs: [merge-group-migrations, append-only]
-    if: *full_ci_after_migration_preflight
+    needs: [append-only]
+    if: *full_ci_running
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -1115,8 +1070,7 @@ jobs:
 
   e2e:
     name: Landing and Console V2 browser tests
-    needs: merge-group-migrations
-    if: *full_ci_after_migration_preflight
+    if: *full_ci_running
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -1207,7 +1161,7 @@ jobs:
 
   signed-in-browser:
     name: Signed-in browser journeys
-    needs: [database-replay-build, merge-group-migrations]
+    needs: [database-replay-build]
     if: *shard_after_replay
     uses: ./.github/workflows/signed-in-browser.yml
     with:
@@ -1219,8 +1173,7 @@ jobs:
 
   fieldops-android-detox:
     name: FieldOps Android Detox
-    needs: merge-group-migrations
-    if: *full_ci_after_migration_preflight
+    if: *full_ci_running
     permissions:
       actions: read
       contents: read
@@ -1271,7 +1224,7 @@ jobs:
 
   ci-gate:
     name: ci-gate
-    needs: [merge-group-migrations, database-build, database-replay-build, database-pgtap, append-only, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, visual-baselines]
+    needs: [database-build, database-replay-build, database-pgtap, append-only, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, visual-baselines]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1283,12 +1236,11 @@ jobs:
       DATABASE_PRESENT: ${{ needs.database-build.outputs.present || needs.database-replay-build.outputs.present }}
       DRAFT_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
       UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
-      VERDICT_BASE: ${{ needs.append-only.outputs.pr_base || github.event.merge_group.base_sha }}
+      VERDICT_BASE: ${{ needs.append-only.outputs.pr_base }}
     steps:
       - name: Require the complete producer set
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          MERGE_GROUP_REQUESTED: *merge_group_ci
           AFFECTED_REQUESTED: ${{ github.event_name == 'pull_request' }}
           VISUAL_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines }}
         run: |
@@ -1298,7 +1250,7 @@ jobs:
           needs = json.loads(os.environ['NEEDS_JSON'])
           full_jobs = {'database-build', 'database-replay-build', 'database-pgtap', 'build-console', 'build-portal-landing',
                        'e2e', 'signed-in-browser', 'fieldops-android-detox'}
-          expected = full_jobs | {'merge-group-migrations', 'append-only', 'unit', 'ui', 'visual-baselines'}
+          expected = full_jobs | {'append-only', 'unit', 'ui', 'visual-baselines'}
           draft = os.environ['DRAFT_REQUEST'] == 'true'
           inactive_build = ('database-build' if os.environ['DATABASE_REPLAY_REQUESTED'] == 'true'
                             else 'database-replay-build')
@@ -1314,8 +1266,6 @@ jobs:
               result = needs.get(name, {}).get('result', 'missing')
               allowed = {'success'}
               if draft or (name in full_jobs and os.environ['DATABASE_REQUESTED'] != 'true'):
-                  allowed = {'skipped'}
-              elif name == 'merge-group-migrations' and os.environ['MERGE_GROUP_REQUESTED'] != 'true':
                   allowed = {'skipped'}
               elif name == inactive_build:
                   allowed = {'skipped'}
@@ -1401,7 +1351,7 @@ jobs:
           NODE
       - name: Validate the review verdict base
         id: verdict-base
-        if: ${{ !cancelled() && env.DRAFT_REQUEST != 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        if: ${{ !cancelled() && env.DRAFT_REQUEST != 'true' && github.event_name == 'pull_request' }}
         env:
           PR_PIN_ATTEMPT: ${{ needs.append-only.outputs.pr_pin_attempt }}
           PR_TARGET: ${{ github.event.pull_request.base.ref }}
@@ -1488,7 +1438,7 @@ jobs:
       # Run the trusted review verdict before checking out the candidate's database report code.
       - name: Check out the database coverage inventory
         id: database-checkout
-        if: ${{ always() && env.DATABASE_REQUESTED == 'true' && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') }}
+        if: ${{ always() && env.DATABASE_REQUESTED == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
           ref: ${{ github.sha }}

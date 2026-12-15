@@ -1,28 +1,26 @@
 name: CodeQL
 
 'on':
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main]
   push:
     branches: [main]
   schedule:
     - cron: '30 4 * * 1'
+  workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: codeql-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: codeql-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
 
 jobs:
   analyze:
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ !cancelled() }}
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-24.04
     timeout-minutes: 13
@@ -31,9 +29,8 @@ jobs:
       security-events: write
     strategy:
       fail-fast: false
-      max-parallel: ${{ (github.event_name == 'pull_request' || github.workflow != 'CodeQL') && 1 || 2 }}
+      max-parallel: ${{ github.workflow != 'CodeQL' && 1 || 2 }}
       matrix:
-        # Merge protection expects pull requests to report both categories scanned on main.
         language: [javascript-typescript, actions]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
