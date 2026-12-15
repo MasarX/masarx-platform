@@ -13,6 +13,7 @@ const FAIL_CLOSED_OUTPUTS = Object.freeze({
   tia_mode: 'full',
   affected_unit_tests: '',
   affected_ui_tests: '',
+  affected_console_v2_tests: '',
 });
 
 function gitOutput(args, cwd) {
@@ -109,6 +110,7 @@ function evaluateSelfGate({
       tia_mode: parsed.tia_mode || 'full',
       affected_unit_tests: parsed.affected_unit_tests || '',
       affected_ui_tests: parsed.affected_ui_tests || '',
+      affected_console_v2_tests: parsed.affected_console_v2_tests || '',
       source: 'trusted_base_selector',
     };
   } catch (err) {

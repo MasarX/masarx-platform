@@ -258,6 +258,9 @@ function resolveImportTarget(fromFile, specifier, trackedSet, { aliases, workspa
     const base = toPosix(path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), specifier)));
     candidates.push(base);
   } else {
+    if (specifier.startsWith('@/') && fromFile.startsWith('apps/console-v2/')) {
+      candidates.push(`apps/console-v2/src/${specifier.slice(2)}`);
+    }
     for (const alias of aliases) {
       if (alias.exact && specifier === alias.exact) {
         candidates.push(...alias.targets);
@@ -498,6 +501,7 @@ function main(argv = process.argv.slice(2)) {
   console.log(`affected_workspaces=${impact.affectedWorkspaces.join(',')}`);
   console.log(`affected_unit_tests=${impact.affectedUnitTests.join(',')}`);
   console.log(`affected_ui_tests=${impact.affectedUiTests.join(',')}`);
+  console.log(`affected_console_v2_tests=${impact.affectedConsoleV2Tests.join(',')}`);
   return impact;
 }
 

@@ -70,6 +70,7 @@ async function install(checked, cachedWorkspace = false, { currentNpmVersion = i
     if (!fs.existsSync(path.join(cwd, 'node_modules/.package-lock.json'))) throw new Error('Restored npm workspace is incomplete');
     return;
   }
+  // Bump the ci-workspace-dependencies-v1 prefix in .github/actions/ci-workspace-dependencies/action.yml if npm ci flags change.
   return retry('npm ci', () => checked('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']));
 }
 async function main() {

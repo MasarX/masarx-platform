@@ -10,7 +10,7 @@ const JEST_CACHE_DIRECTORY = process.env.JEST_CACHE_DIR
     : undefined);
 
 const JEST_SCRIPT_WORKERS = ['test:unit', 'test:ui'].includes(process.env.npm_lifecycle_event)
-  ? { maxWorkers: process.env.JEST_SHARD ? 3 : 1 }
+  ? { maxWorkers: process.env.JEST_SHARD ? 4 : 1 }
   : {};
 
 const WORKTREE_JEST_ROOTS = [

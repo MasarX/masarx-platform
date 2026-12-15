@@ -52,17 +52,44 @@ function changedPaths(base, read = execFileSync) {
   return workspaceTia.gitChangedPaths(base, { read });
 }
 
+const CONSOLE_V2_NON_IMPORT_TRIGGER_RE = /^(?:supabase\/)|^docs\/marketing\/landing-v2\/app\.css$/;
+const CONSOLE_V2_DIRECT_TRIGGER_RE = /^apps\/console-v2\//;
+
 function selectWithTia(files, event = 'pull_request', options = {}) {
   const gatesSelected = { ...select(files, event), console_v2_vitest: selectConsoleV2Vitest(files, event) };
   if (options.computeTia === false || (!gatesSelected.unit && !gatesSelected.ui)) {
-    return { ...gatesSelected, tia_mode: 'full', affected_unit_tests: '', affected_ui_tests: '' };
+    return {
+      ...gatesSelected,
+      tia_mode: 'full',
+      affected_unit_tests: '',
+      affected_ui_tests: '',
+      affected_console_v2_tests: '',
+    };
   }
   const impact = workspaceTia.analyzeImpact(files, { event, root: options.root || process.cwd(), graph: options.graph });
+  let consoleV2Vitest = gatesSelected.console_v2_vitest;
+  let affectedConsoleV2Tests = '';
+  if (impact.mode === 'tia' && event === 'pull_request' && Array.isArray(files)) {
+    const hasNonImportTrigger = files.some(file => CONSOLE_V2_NON_IMPORT_TRIGGER_RE.test(file));
+    const hasDirectConsoleV2 = files.some(file => CONSOLE_V2_DIRECT_TRIGGER_RE.test(file))
+      || impact.affectedWorkspaces.includes('apps/console-v2')
+      || impact.affectedConsoleV2Tests.length > 0;
+    if (!hasNonImportTrigger && !hasDirectConsoleV2) {
+      consoleV2Vitest = false;
+    } else {
+      consoleV2Vitest = true;
+      if (!hasNonImportTrigger && impact.affectedConsoleV2Tests.length > 0) {
+        affectedConsoleV2Tests = impact.affectedConsoleV2Tests.join(',');
+      }
+    }
+  }
   return {
     ...gatesSelected,
+    console_v2_vitest: consoleV2Vitest,
     tia_mode: impact.mode,
     affected_unit_tests: impact.affectedUnitTests.join(','),
     affected_ui_tests: impact.affectedUiTests.join(','),
+    affected_console_v2_tests: affectedConsoleV2Tests,
   };
 }
 

@@ -586,16 +586,25 @@ jobs:
           printf 'changed=true\n' >> "$GITHUB_OUTPUT"
       - name: Install pinned Deno
         id: deno
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}
+        if: >-
+          ${{ !cancelled() && steps.install.outcome == 'success' && (steps.edge_prep_inputs.outputs.changed == 'true'
+          || (steps.unit_subject.outputs.present == 'true' && (steps.self_gate.outputs.tia_mode != 'tia'
+          || steps.self_gate.outputs.affected_unit_tests == ''
+          || contains(steps.self_gate.outputs.affected_unit_tests, 'edge')
+          || contains(steps.self_gate.outputs.affected_unit_tests, 'supabase')))) }}
         uses: ./.github/actions/pinned-deno
       - name: Prepare frozen Edge lock fixture
-        if: ${{ !cancelled() && steps.deno.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}
+        id: edge_lock_fixture
+        if: ${{ !cancelled() && steps.deno.outcome == 'success' }}
         run: bash scripts/edge/prepare-frozen-lock-fixture.sh
       - *timing_work
       - name: Run subject
         id: jest_gate
         timeout-minutes: ${{ github.event_name == 'merge_group' && 7 || 5 }}
-        if: ${{ !cancelled() && steps.deno.outcome == 'success' && steps.unit_subject.outputs.present == 'true' }}
+        if: >-
+          ${{ !cancelled() && steps.install.outcome == 'success' && steps.unit_subject.outputs.present == 'true'
+          && (steps.deno.outcome == 'success' || steps.deno.outcome == 'skipped')
+          && (steps.edge_lock_fixture.outcome == 'success' || steps.edge_lock_fixture.outcome == 'skipped') }}
         env:
           JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-unit
           TIA_MODE: ${{ steps.self_gate.outputs.tia_mode }}
@@ -762,7 +771,7 @@ jobs:
       - *timing_report
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
+      max-parallel: 2
       matrix:
         shard: ${{ fromJSON(github.event_name == 'merge_group' && '[1]' || '[1, 2]') }}
     env:
@@ -793,7 +802,7 @@ jobs:
       - *timing_begin
       - name: Self-gate at t=0
         id: self_gate
-        run: node scripts/ci-hosted/self-gate.cjs
+        run: node scripts/ci-hosted/self-gate.cjs --with-tia
       - name: Detect Jest subject
         id: jest
         if: steps.self_gate.outputs.ui != 'false'
@@ -820,20 +829,37 @@ jobs:
           path: ${{ runner.temp }}/jest-cache-ui
           key: ci-jest-ui-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'config/tooling/jest.config.ui.js', 'config/tooling/jest.shared.js', 'tsconfig.jest.json', 'tsconfig.base.json') }}
       - *timing_work
-      - name: Typecheck present apps sequentially
+      - name: Typecheck present apps in parallel
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.typecheck-subject.outputs.present == 'true' }}
         timeout-minutes: 3
         run: |
-          result=0
-          for subject in apps/console apps/portal apps/fieldops; do
+          log_dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/typecheck-logs.XXXXXX")
+          trap 'rm -rf "$log_dir"' EXIT
+          pids=()
+          subjects=()
+          # Console V2 is a Vite app with its own tsc script (#429).
+          for subject in apps/console apps/portal apps/fieldops apps/console-v2; do
             if [[ -f "$subject/package.json" ]]; then
-              node scripts/ci-hosted/tasks.cjs typecheck "$subject" || result=$?
+              log_file="$log_dir/${subject//\//_}.log"
+              node scripts/ci-hosted/tasks.cjs typecheck "$subject" >"$log_file" 2>&1 &
+              pids+=("$!")
+              subjects+=("$subject")
             fi
           done
-          # Console V2 is a Vite app with its own tsc script (#429).
-          if [[ -f apps/console-v2/package.json ]]; then
-            node scripts/ci-hosted/tasks.cjs typecheck apps/console-v2 || result=$?
-          fi
+          result=0
+          for i in "${!pids[@]}"; do
+            subject="${subjects[$i]}"
+            log_file="$log_dir/${subject//\//_}.log"
+            status=0
+            wait "${pids[$i]}" || status=$?
+            printf '::group::Typecheck %s (exit %s)\n' "$subject" "$status"
+            cat "$log_file"
+            printf '::endgroup::\n'
+            if (( status != 0 )); then
+              printf '::error::Typecheck failed for %s (exit %s)\n' "$subject" "$status"
+              result=$status
+            fi
+          done
           exit "$result"
       - name: Run subject
         timeout-minutes: 4
@@ -895,9 +921,9 @@ jobs:
       - name: Run Console v2 Vitest
         timeout-minutes: 8
         if: >-
-          ${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success'
+          ${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success'
           && (env.FULL_CI == 'true' || steps.self_gate.outputs.console_v2_vitest != 'false') }}
-        run: npm run test --workspace @masarx/console-v2
+        run: npm run test --workspace @masarx/console-v2 -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Run FieldOps UI tests
         if: ${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' }}
         run: npm run test:ui:fieldops -- --runInBand
@@ -966,7 +992,7 @@ jobs:
       - *timing_report
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
+      max-parallel: 2
       matrix:
         shard: [1, 2]
     env:
