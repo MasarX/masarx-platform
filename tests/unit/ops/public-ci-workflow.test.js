@@ -654,7 +654,9 @@ describe('public CI workflow contract', () => {
     const cancellation = readWorkflow('merge-group-cancellation.yml');
     expect(cancellation.on).toEqual({ merge_group: { types: ['destroyed'] } });
     expect(cancellation.permissions).toEqual({});
-    expect(cancellation.concurrency['cancel-in-progress']).toBe(true);
+    expect(cancellation.concurrency['cancel-in-progress']).toBe(
+      "${{ github.event.reason == 'invalidated' || github.event.reason == 'dequeued' }}",
+    );
     expect(Object.keys(cancellation.jobs)).toEqual(['cancellation-signal']);
     expect(cancellation.jobs['cancellation-signal'].if).toBe('${{ false }}');
 
@@ -2861,5 +2863,13 @@ unzip() { printf 'unpacked\n'; }
     const { verify_console_v2_worker: sample } = require('../../../.github/ci-timings.json');
     const job = readWorkflow(path.basename(sample.workflow)).jobs['console-v2-worker'];
     expect(job['timeout-minutes']).toBe(Math.max(3, Math.ceil(sample.jobs['console-v2-worker'].p95_minutes * 1.5)));
+  });
+
+  test('uses PR-only concurrency cancellation in pr-hygiene.yml', () => {
+    const hygiene = readWorkflow('pr-hygiene.yml');
+    expect(hygiene.concurrency).toEqual({
+      group: '${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}',
+      'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
+    });
   });
 });
