@@ -172,13 +172,29 @@ function resolveTarget(file) {
   return path.join(resolveTarget(parent), path.basename(file));
 }
 
-function checkWrite(target) {
-  if (typeof target === 'number' || typeof target?.fd === 'number') return;
-  const file = resolveTarget(path.resolve(target?.protocol ? fileURLToPath(target) : String(target)));
+function requireTemporary(file) {
   const allowed = inside(checkout, file)
     ? scratch.some(root => inside(root, file))
     : inside(temp, file) && file !== temp;
   if (!allowed) deny('write outside temporary directories');
+}
+
+function filePath(target) {
+  return target?.protocol ? fileURLToPath(target) : String(target);
+}
+
+function checkWrite(target) {
+  if (typeof target === 'number' || typeof target?.fd === 'number') return;
+  requireTemporary(resolveTarget(path.resolve(filePath(target))));
+}
+
+function checkRemoval(target) {
+  const file = filePath(target);
+  // rm and unlink remove a final symlink itself, but still traverse links in its parent.
+  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    return requireTemporary(path.join(realpath(path.dirname(file)), path.basename(file)));
+  }
+  checkWrite(file);
 }
 
 function checkOpen(file, flags = 'r') {
@@ -195,7 +211,7 @@ function checkOpen(file, flags = 'r') {
 const files = { ...fs, promises: { ...fs.promises } };
 for (const [method, check] of Object.entries({
   writeFile: checkWrite, appendFile: checkWrite, truncate: checkWrite, open: checkOpen,
-  mkdir: checkWrite, mkdtemp: checkWrite, rm: checkWrite, rmdir: checkWrite, unlink: checkWrite,
+  mkdir: checkWrite, mkdtemp: checkWrite, rm: checkRemoval, rmdir: checkWrite, unlink: checkRemoval,
   chmod: checkWrite, chown: checkWrite, utimes: checkWrite,
   link: (_, dest) => checkWrite(dest), symlink: (_, dest) => checkWrite(dest),
   copyFile: (_, dest) => checkWrite(dest), cp: (_, dest) => checkWrite(dest),

@@ -132,8 +132,18 @@ test('temporary writes and checkout reads work, including file URLs', async () =
     await fs.promises.writeFile(target, 'local');
     expect(fs.readFileSync(target, 'utf8')).toBe('local');
     expect(fs.readFileSync(__filename, 'utf8')).toContain('jest-isolation-');
-    fs.symlinkSync(process.cwd(), path.join(dir, 'checkout'), 'junction');
-    expect(() => fs.writeFileSync(path.join(dir, 'checkout', 'forbidden'), '')).toThrow(writeError);
+    const link = path.join(dir, 'checkout');
+    fs.symlinkSync(process.cwd(), link, 'junction');
+    const throughLink = path.join(link, 'forbidden');
+    expect(() => fs.writeFileSync(throughLink, '')).toThrow(writeError);
+    expect(() => fs.rmSync(throughLink, { force: true })).toThrow(writeError);
+    await expect(fs.promises.unlink(throughLink)).rejects.toThrow(writeError);
+    fs.rmSync(link, { recursive: true });
+    expect(fs.existsSync(link)).toBe(false);
+    fs.symlinkSync(process.cwd(), link, 'junction');
+    await fs.promises.unlink(pathToFileURL(link));
+    expect(fs.existsSync(link)).toBe(false);
+    expect(fs.existsSync(__filename)).toBe(true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
