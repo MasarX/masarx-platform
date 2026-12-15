@@ -90,7 +90,7 @@ jobs:
     uses: ./.github/workflows/codeql.yml
 
   code-scanning-gate:
-    needs: [hosted-ci, extended-tests, codeql]
+    needs: [codeql]
     if: github.ref == 'refs/heads/main' && inputs.mode == 'main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5

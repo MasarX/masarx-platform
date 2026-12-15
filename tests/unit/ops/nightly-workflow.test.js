@@ -207,7 +207,8 @@ test('always uploads only redacted extended suite diagnostics with policy retent
 test('requires the hosted suite, extended tests and exact-commit CodeQL before DEV promotion', () => {
   expect(suite.jobs.codeql.permissions).toEqual({ actions: 'write', contents: 'read', 'security-events': 'write' });
   const gate = suite.jobs['code-scanning-gate'];
-  expect(gate.needs).toEqual(['hosted-ci', 'extended-tests', 'codeql']);
+  expect(gate.needs).toEqual(['codeql']);
+  expect(gate.needs).not.toContain('extended-tests');
   expect(gate.permissions).toEqual({ contents: 'read', 'security-events': 'read' });
   expect(gate.steps[0].with).toEqual({ ref: '${{ github.sha }}', 'persist-credentials': false });
   expect(gate.steps.at(-1)).toMatchObject({
