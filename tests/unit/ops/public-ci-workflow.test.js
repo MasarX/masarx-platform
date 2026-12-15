@@ -663,7 +663,7 @@ test('the push job checks the published event objects using the default branch s
 });
 
 const readyTypes = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
-const publicCiPrTypes = [...readyTypes, 'edited'];
+const publicCiPrTypes = [...readyTypes, 'edited', 'labeled', 'unlabeled'];
 const fullJobs = [
   'database-build', 'database-pgtap', 'build-console', 'build-portal-landing', 'e2e',
   'signed-in-browser', 'fieldops-android-detox',
@@ -1010,10 +1010,10 @@ unzip() { printf 'unpacked\n'; }
       expect(result.status).toBe(7);
     }
 
-    function selected(job, event, { draft = false, replay = false, replayResult = 'skipped', cancelled = false } = {}) {
+    function selected(job, event, { action, draft = false, replay = false, replayResult = 'skipped', cancelled = false } = {}) {
       const expression = job.if.slice(3, -2).replace(/needs\.([\w-]+)/g, "needs['$1']");
       return runInNewContext(expression, {
-        github: { event_name: event, event: { pull_request: { draft } } },
+        github: { event_name: event, event: { action, pull_request: { draft } } },
         inputs: { reuse_database_replay: replay },
         needs: {
           'database-replay-build': { result: replayResult },
@@ -1028,8 +1028,10 @@ unzip() { printf 'unpacked\n'; }
         expect(selected(job, event)).toBe(true);
         expect(selected(job, event, { cancelled: true })).toBe(false);
       }
-      expect(selected(job, 'pull_request')).toBe(!fullJobs.includes(name));
-      expect(selected(job, 'pull_request', { draft: true })).toBe(false);
+      for (const action of publicCiPrTypes) {
+        expect(selected(job, 'pull_request', { action })).toBe(!fullJobs.includes(name));
+        expect(selected(job, 'pull_request', { action, draft: true })).toBe(false);
+      }
     }
     expect(selected(jobs['database-build'], 'workflow_dispatch', { replay: true })).toBe(false);
     expect(selected(jobs['database-pgtap'], 'workflow_dispatch', { replayResult: 'failure' })).toBe(false);
