@@ -449,7 +449,9 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
     /^[a-z_]+$/.test(key) && !/admin|owner|service|platform/.test(key) &&
     ['tenant', 'sender'].includes(role.scope) &&
     (!role.provisionTenantRole || role.scope === 'tenant') &&
-    [...role.required, ...role.optional].every(cap => /^(?:[a-z_]+\.read|labels\.download)$/.test(cap))), 'role_configuration');
+    // customer_shipment_changes.request only opens a review case; it writes no shipment (#2133).
+    [...role.required, ...role.optional].every(cap =>
+      /^(?:[a-z_]+\.read|labels\.download|customer_shipment_changes\.request)$/.test(cap))), 'role_configuration');
 
   const protectedAccounts = env.DEV_SWEEP_JOURNEY_PASSWORDS
     ? journeyAccounts(projectRef, env.DEV_SWEEP_JOURNEY_PASSWORDS)
