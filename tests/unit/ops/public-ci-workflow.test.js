@@ -564,6 +564,7 @@ test('the push job checks the published event objects using the default branch s
     PATH: [path.dirname(process.execPath), process.env.PATH].join(path.delimiter),
     GIT_AUTHOR_NAME: botRow.name, GIT_COMMITTER_NAME: botRow.name,
     GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_EMAIL: email,
+    GIT_AUTHOR_DATE: '1710000000 +0000', GIT_COMMITTER_DATE: '1710000000 +0000',
   };
   const git = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], {
     encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'],
@@ -605,6 +606,8 @@ test('the push job checks the published event objects using the default branch s
     git('-C', upstream, 'rm', 'fixture.txt');
     git('-C', upstream, 'commit', '-m', 'Remove the finding');
     const tip = git('-C', upstream, 'rev-parse', 'HEAD');
+    gitWithEnv({ GIT_AUTHOR_DATE: '1710000000 +0300' }, '-C', upstream, 'commit', '--allow-empty', '-m', 'Non-UTC author');
+    const branchOffset = git('-C', upstream, 'rev-parse', 'HEAD');
 
     // Add commits on main: a clean squash commit, an unapproved-identity commit, and a later tip.
     git('-C', upstream, 'switch', 'main');
@@ -619,8 +622,15 @@ test('the push job checks the published event objects using the default branch s
     git('-C', upstream, 'add', 'main-finding.txt');
     git('-C', upstream, 'commit', '-m', 'Main privacy finding');
     const mainFinding = git('-C', upstream, 'rev-parse', 'HEAD');
+    gitWithEnv({ GIT_COMMITTER_DATE: '1710000000 -0500' }, '-C', upstream, 'commit', '--allow-empty', '-m', 'Non-UTC committer');
+    const mainOffset = git('-C', upstream, 'rev-parse', 'HEAD');
+    git('-C', upstream, 'commit', '--allow-empty', '-m', 'UTC tip');
+    const mainTip = git('-C', upstream, 'rev-parse', 'HEAD');
 
     git('clone', '--branch', 'main', '--depth=1', pathToFileURL(upstream).href, runner);
+    const badAuthor = scan(tip, branchOffset);
+    expect(badAuthor.status).toBe(1);
+    expect(badAuthor.stderr).toContain(`non-utc-author-offset commit/${branchOffset.slice(0, 12)}:1`);
     expect(scan(zero, tip).status).toBe(1);
     const result = scan(clean, tip);
     expect(result.status).toBe(1);
@@ -642,8 +652,11 @@ test('the push job checks the published event objects using the default branch s
     const mainBadContent = scan(mainUnapproved, mainFinding, mainFinding, mainRef);
     expect(mainBadContent.status).toBe(1);
     expect(mainBadContent.stderr).toContain('private-ipv4 main-finding.txt:1');
+    const badCommitter = scan(mainFinding, mainTip, mainTip, mainRef);
+    expect(badCommitter.status).toBe(1);
+    expect(badCommitter.stderr).toContain(`non-utc-committer-offset commit/${mainOffset.slice(0, 12)}:2`);
     expect(scan(mainClean, mainClean, mainClean, mainRef).status).toBe(1);
-    expect(git('-C', runner, 'rev-parse', 'HEAD')).toBe(mainFinding);
+    expect(git('-C', runner, 'rev-parse', 'HEAD')).toBe(mainTip);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
