@@ -50,5 +50,8 @@ module.exports = {
       ? pathsToModuleNameMapper(tsPaths, { prefix: "<rootDir>/" })
       : {})
   },
-  setupFilesAfterEnv: ["<rootDir>/tests/ui/setup.ts"]
+  setupFilesAfterEnv: [
+    "<rootDir>/config/tooling/jest.runtime-env-isolation.js",
+    "<rootDir>/tests/ui/setup.ts"
+  ]
 };
