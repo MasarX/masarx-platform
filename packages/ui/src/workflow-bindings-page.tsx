@@ -111,7 +111,12 @@ export async function WorkflowBindingsPage({
     if (error) {
       bindingsError = formatUiError(error, t("errors.loadBindings"));
     } else {
-      const items = arrayValue((data as Record<string, unknown> | null)?.items);
+      const result = recordValue(data);
+      // Tenant identity has no scope id. The bindings RPC resolves the requested organization.
+      if (requestedScopeType === "tenant" && result?.scope_type === "tenant") {
+        requestedScopeId ??= stringValue(result.scope_id);
+      }
+      const items = arrayValue(result?.items);
       bindingItems = items.filter(
         (item): item is BindingItem => Boolean(item) && typeof item === "object",
       );
