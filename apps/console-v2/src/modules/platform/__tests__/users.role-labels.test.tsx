@@ -10,6 +10,7 @@ import { renderWithProviders } from '@/test/render';
 import { UsersModule } from '@/modules/platform/users';
 import * as api from '@/lib/api';
 import * as toastStore from '@/components/toastStore';
+import type { IdentityProviderMockValue } from '@/lib/identity';
 import ar from '@/lib/seed-raw/i18n/areas/ar/platform-users';
 import en from '@/lib/seed-raw/i18n/areas/en/platform-users';
 
@@ -44,7 +45,7 @@ const INVITABLE_ROLES = [
   },
 ];
 
-const TENANT_IDENTITY = {
+const TENANT_IDENTITY: IdentityProviderMockValue = {
   capabilities: ['users.read', 'users.manage'],
   user: { access_scope_type: 'tenant', access_scope_id: null, organization_id: 'org_rashed' },
   scope: { tenant: { id: 'org_rashed', label: 'Rashed Logistics', rank: 2 } },
@@ -67,8 +68,6 @@ function mockRoles(activeRoleKeys: string[]) {
   vi.spyOn(api, 'ui_list_tenant_invitable_roles_v1').mockResolvedValue({
     rows: INVITABLE_ROLES.map((row) => ({ ...row })),
     total: INVITABLE_ROLES.length,
-    page: 0,
-    page_size: INVITABLE_ROLES.length,
   });
   const realComplete = api.ui_list_resource_complete;
   vi.spyOn(api, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
