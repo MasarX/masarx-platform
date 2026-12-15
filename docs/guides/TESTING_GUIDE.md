@@ -20,6 +20,12 @@ When adding a fixture, generate identifiers at setup and reuse them across reque
 
 For UI changes, use the [verification guide](VERIFICATION.md) to run a journey in the app and capture machine-readable results.
 
+### Wait for observable state
+
+Run `npm run lint:frontend` to check test and fixture waits. Use a retrying assertion, an awaited event, or a virtual clock. Playwright's `waitForTimeout` is forbidden even through an alias. For an intentional JavaScript or TypeScript deadline or bounded poll, give the reported rule a specific `eslint-disable-next-line` reason on the line immediately above the call.
+
+In shell, Python and SQL tests, document the observable condition or diagnostic deadline immediately above the sleep. Use `# observable-polling -- Check adb boot completion within the job timeout.` or `# diagnostic-deadline -- Cancel trace capture at the request deadline.` with a reason specific to the test. SQL uses `--` in place of `#`.
+
 ### Run one test file
 
 From the repository root on an authorized test runner, use the configured suite and pass the file after `--`.
