@@ -37,6 +37,7 @@ name: Console V2 Auth stack proof
       - 'scripts/ci-hosted/pgtap.cjs'
       - 'scripts/ci-hosted/process.cjs'
       - 'scripts/ci-hosted/rollback.cjs'
+      - 'scripts/ci-hosted/shard-completeness.cjs'
       - 'scripts/ci-hosted/stack-diagnostics.cjs'
       - 'scripts/ci-hosted/target-policy.cjs'
       - 'scripts/ci-hosted/tasks.cjs'
