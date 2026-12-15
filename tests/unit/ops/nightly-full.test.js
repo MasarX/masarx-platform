@@ -202,7 +202,7 @@ test('nightly status counts Jest skips and rejects unexplained skips or missing 
     { file: 'tests/integration/two.test.js', tests: [{ status: 'pending', fullName: 'two' }, { status: 'failed', fullName: 'three' }] },
   ] }));
   expect(readSuiteReport(file, [{ files: ['tests/integration/one.test.js'] }]))
-    .toEqual({ failedTests: ['three'], skipped: 2, unexplained: 1 });
+    .toEqual({ failedTests: ['three'], skipped: 2, unexplained: 1, noPassed: false });
   expect(() => readSuiteReport(path.join(daily, 'absent.json'))).toThrow();
   expect(failedTests(file)).toEqual(['three']);
   fs.writeFileSync(file, JSON.stringify([{ file: 'one.sql', status: 'passed' }, { file: 'two.sql', status: 'failed' }]));
@@ -237,6 +237,18 @@ test('nightly records declared Playwright skips without turning a successful mix
     expect(readSuiteReport(file).unexplained).toBe(1);
   }
   expect(record()).toBe('red');
+
+  const allSkippedJournal = path.join(daily, 'all-skipped-journal');
+  fs.writeFileSync(file, JSON.stringify({ stats: { skipped: 3 }, suites: [
+    { file: 'portal.spec.ts', specs: [{ title: 'skipped', line: 2, tests: Array(3).fill(conditional) }] },
+  ] }));
+  expect(readSuiteReport(file)).toEqual({ failedTests: [], skipped: 3, unexplained: 0, noPassed: true });
+  expect(execFileSync(process.execPath, [
+    'scripts/ci/nightly-result.cjs', 'record', allSkippedJournal, 'Portal', 'green', file,
+  ], { encoding: 'utf8' }).trim()).toBe('red');
+  expect(JSON.parse(fs.readFileSync(allSkippedJournal, 'utf8'))).toEqual({
+    name: 'Portal', status: 'red', skipped: 3, failed_tests: ['No passed tests'],
+  });
 });
 
 test('nightly browser skips are counted from the Playwright report and fail closed if unnamed', () => {
