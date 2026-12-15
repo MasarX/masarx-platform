@@ -295,6 +295,7 @@ jobs:
         shell: bash
     env:
       ANDROID_BUILD_TOOLS: '36.0.0'
+      FIELDOPS_FIXTURE_EMULATOR_SUPABASE_URL: http://127.0.0.1:54321
     steps:
       - *apk_directory
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -365,14 +366,69 @@ jobs:
           path: *sdk_cmake_archive
           key: ${{ steps.sdk_cmake.outputs.cache-primary-key }}
       - *cleanup_android_sdk
+      - name: Restore cached fixture APKs
+        id: fixture_apks_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &fixture_apks_paths |
+            ${{ env.FIELDOPS_DETOX_APK_DIR }}/fieldops.apk
+            ${{ env.FIELDOPS_DETOX_APK_DIR }}/fieldops-androidTest.apk
+            ${{ env.FIELDOPS_DETOX_APK_DIR }}/location-fixture.apk
+            ${{ env.FIELDOPS_DETOX_APK_DIR }}/apks.sha256
+          key: >-
+            fieldops-fixture-apks-v1-${{ runner.os }}-${{ runner.arch }}-${{
+            hashFiles('package-lock.json', '.nvmrc', 'apps/fieldops/**', 'packages/**',
+            'tests/e2e/fieldops-e2e-detox/**', 'config/ci/fieldops-android.json',
+            '.github/workflows/fieldops-android-detox.yml') }}
+      - name: Verify cached fixture APKs
+        id: fixture_apks
+        env:
+          FIXTURE_APKS_CACHE_HIT: ${{ steps.fixture_apks_cache.outputs.cache-hit }}
+        run: |
+          verified=false
+          if [[ "$FIXTURE_APKS_CACHE_HIT" == true ]]; then
+            tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+            verify_apks() {
+              (
+                cd "$FIELDOPS_DETOX_APK_DIR" &&
+                [[ -f fieldops.apk && -f fieldops-androidTest.apk && -f location-fixture.apk && -s apks.sha256 ]] &&
+                sha256sum --check --strict --quiet apks.sha256
+              ) || return 1
+              local app="$FIELDOPS_DETOX_APK_DIR/fieldops.apk"
+              local test_apk="$FIELDOPS_DETOX_APK_DIR/fieldops-androidTest.apk"
+              local location_apk="$FIELDOPS_DETOX_APK_DIR/location-fixture.apk"
+              local cert test_cert manifest location_pkg
+              cert=$("$tools/apksigner" verify --print-certs "$app" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / {print $NF}')
+              test_cert=$("$tools/apksigner" verify --print-certs "$test_apk" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / {print $NF}')
+              [[ "$cert" =~ ^[a-f0-9]{64}$ && "$cert" == "$test_cert" ]] || return 1
+              [[ "$("$tools/aapt" dump badging "$app" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")" == "$NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS" ]] || return 1
+              manifest=$("$tools/aapt" dump xmltree "$test_apk" AndroidManifest.xml) || return 1
+              grep -Fq '="androidx.test.runner.AndroidJUnitRunner"' <<< "$manifest" || return 1
+              grep -F 'android:targetPackage(' <<< "$manifest" | grep -Fq "=\"$NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS\"" || return 1
+              location_pkg=$("$tools/aapt" dump badging "$location_apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p") || return 1
+              [[ "$location_pkg" =~ ^[a-z][a-z0-9.]+$ ]] || return 1
+            }
+            if verify_apks; then
+              verified=true
+              echo 'Fixture APK cache hit: verified SHA-256 checksums, signing certificates, and Android instrumentation metadata.'
+            else
+              echo '::warning::Restored fixture APK cache failed verification; wiping directory and rebuilding from scratch.'
+            fi
+          fi
+          if [[ "$verified" != true ]]; then
+            rm -rf -- "$FIELDOPS_DETOX_APK_DIR"
+          fi
+          printf 'cache-hit=%s\n' "$verified" >> "$GITHUB_OUTPUT"
       - *setup_node
       - *enable_kvm
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        if: steps.fixture_apks.outputs.cache-hit != 'true'
         with:
           distribution: temurin
           java-version: '17.0.21+9'
       - uses: ./.github/actions/fieldops-gradle-cache
         id: gradle_cache
+        if: steps.fixture_apks.outputs.cache-hit != 'true'
       - *install_workspace
       - name: Start and seed the disposable backend while the emulator boots
         id: backend
@@ -386,7 +442,7 @@ jobs:
           TIMEFORMAT='Disposable backend setup: %R s'
           backend_status=0
           time (
-            node scripts/ci-hosted/disposable-backend.cjs start &&
+            node scripts/ci-hosted/disposable-backend.cjs start --deterministic-loopback-auth &&
             node scripts/ci-hosted/fieldops-fixture.cjs seed &&
             node scripts/ci-hosted/fieldops-fixture.cjs attestation off &&
             node scripts/ci-hosted/fieldops-fixture.cjs onboard a
@@ -399,9 +455,21 @@ jobs:
           }
           exit "$backend_status"
       - name: Build and verify the test-only APK pair
+        id: build_apks
+        if: steps.fixture_apks.outputs.cache-hit != 'true'
         env:
           FIELDOPS_GRADLE_CACHE_HIT: ${{ steps.gradle_cache.outputs.cache-hit }}
         run: bash tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh
+      - name: Save verified fixture APKs cache
+        if: >-
+          github.ref == 'refs/heads/main' && github.event.repository.fork == false &&
+          (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+          steps.fixture_apks.outputs.cache-hit != 'true' &&
+          steps.build_apks.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *fixture_apks_paths
+          key: ${{ steps.fixture_apks_cache.outputs.cache-primary-key }}
       - name: Run the signed-in Detox cases
         run: bash tests/e2e/fieldops-e2e-detox/run-hosted-detox.sh fixture
       - *upload_detox_evidence

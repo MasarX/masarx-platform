@@ -10,7 +10,10 @@ case "$mode" in
     source "$RUNNER_TEMP/disposable-backend/connection.env"
     [[ "$SUPABASE_URL" =~ ^http://127\.0\.0\.1:([0-9]+)$ ]]
     port="${BASH_REMATCH[1]}"
-    adb -e reverse "tcp:$port" "tcp:$port"
+    emulator_url="${FIELDOPS_FIXTURE_EMULATOR_SUPABASE_URL:-$SUPABASE_URL}"
+    [[ "$emulator_url" =~ ^http://127\.0\.0\.1:([0-9]+)$ ]]
+    emulator_port="${BASH_REMATCH[1]}"
+    adb -e reverse "tcp:$emulator_port" "tcp:$port"
     location_fixture="$FIELDOPS_DETOX_APK_DIR/location-fixture.apk"
     aapt="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/aapt"
     FIELDOPS_LOCATION_FIXTURE_PACKAGE=$("$aapt" dump badging "$location_fixture" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")

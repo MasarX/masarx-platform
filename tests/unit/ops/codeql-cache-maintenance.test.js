@@ -50,11 +50,14 @@ const checkoutCacheKeys = {
   NPM_CACHE_KEY: 'node-cache-Linux-x64-npm-' + 'a'.repeat(64),
   WORKSPACE_CACHE_KEY: 'ci-workspace-dependencies-v1-Linux-X64-' + 'a'.repeat(64),
   GRADLE_CACHE_KEY: 'fieldops-gradle-v1-Linux-X64-' + 'b'.repeat(64),
+  FIXTURE_APKS_CACHE_KEY: 'fieldops-fixture-apks-v1-Linux-X64-' + 'b'.repeat(64),
 };
 
 test('maintenance gets the exact keys from the same actions that restore them', () => {
   const steps = maintenance().steps;
   const prune = steps.find(step => step.id === 'prune');
+  const detox = parse(readFileSync(resolve(repoRoot, '.github/workflows/fieldops-android-detox.yml'), 'utf8'));
+  const fixtureApksRestore = detox.jobs['fixture-detox'].steps.find(step => step.id === 'fixture_apks_cache');
   expect(prune.env).toMatchObject({
     CHROMIUM_CACHE_KEY: '${{ steps.chromium.outputs.cache-key }}',
     DENO_CACHE_KEY: '${{ steps.deno.outputs.cache-key }}',
@@ -62,6 +65,7 @@ test('maintenance gets the exact keys from the same actions that restore them', 
     NPM_CACHE_KEY: '${{ steps.workspace.outputs.npm-cache-key }}',
     WORKSPACE_CACHE_KEY: '${{ steps.workspace.outputs.workspace-cache-key }}',
     GRADLE_CACHE_KEY: '${{ steps.gradle.outputs.cache-key }}',
+    FIXTURE_APKS_CACHE_KEY: fixtureApksRestore.with.key,
   });
   for (const [id, action] of Object.entries({
     chromium: 'ci-chromium',
@@ -169,6 +173,8 @@ test.each([
   ['locked workspace', 'WORKSPACE_CACHE_KEY',
     'ci-workspace-dependencies-v1-Linux-X64-' + 'b'.repeat(64), 'ci-workspace-dependencies-v1-Linux-X64-' + 'c'.repeat(64)],
   ['locked Gradle', 'GRADLE_CACHE_KEY', 'fieldops-gradle-v1-Linux-X64-' + 'a'.repeat(64), 'fieldops-gradle-v1-Linux-X64-' + 'c'.repeat(64)],
+  ['deterministic FieldOps fixture APKs', 'FIXTURE_APKS_CACHE_KEY',
+    'fieldops-fixture-apks-v1-Linux-X64-' + 'a'.repeat(64), 'fieldops-fixture-apks-v1-Linux-X64-' + 'c'.repeat(64)],
 ])('keeps the %s cache before its first restore after a rollback', (_name, variable, recent, newest) => {
   const caches = [checkoutCacheKeys[variable], recent, newest]
     .map((key, index) => ({

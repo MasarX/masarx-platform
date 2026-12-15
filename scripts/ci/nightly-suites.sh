@@ -5,7 +5,19 @@ umask 077
 cd "$(git rev-parse --show-toplevel)"
 sha=$(git rev-parse HEAD)
 hosted=${NIGHTLY_HOSTED_EXTENDED:-0}
+extended_shard=${NIGHTLY_EXTENDED_SHARD:-all}
+case "$extended_shard" in
+  all|console|portal-a11y-shared|fieldops-console-v2) ;;
+  *)
+    echo "Extended tests received an unknown shard: $extended_shard" >&2
+    exit 1
+    ;;
+esac
 workspace_cached=${NIGHTLY_WORKSPACE_CACHED:-0}
+
+shard_includes() {
+  [[ $extended_shard == all || $extended_shard == "$1" ]]
+}
 if [[ -e result.json || -L result.json || -e nightly.log || -L nightly.log ]]; then
   echo 'Nightly evidence already exists in this checkout.' >&2
   exit 1
@@ -197,13 +209,15 @@ else
 fi
 mkdir -p ci-reports
 
-property_seed=$((16#${sha:0:8}))
-property_runs=4096
-printf '[nightly] property settings PROPERTY_TEST_SEED=%s PROPERTY_TEST_RUNS=%s\n' "$property_seed" "$property_runs" | tee -a nightly.log
-run_suite 'Calendar properties and production contracts' red '' env \
-  PROPERTY_TEST_SEED="$property_seed" PROPERTY_TEST_RUNS="$property_runs" \
-  npm run test:unit -- --runInBand --reporters=default --runTestsByPath \
-  tests/unit/ops/nightly-calendar-properties.test.js tests/unit/property-contracts.test.js || :
+if shard_includes portal-a11y-shared; then
+  property_seed=$((16#${sha:0:8}))
+  property_runs=4096
+  printf '[nightly] property settings PROPERTY_TEST_SEED=%s PROPERTY_TEST_RUNS=%s\n' "$property_seed" "$property_runs" | tee -a nightly.log
+  run_suite 'Calendar properties and production contracts' red '' env \
+    PROPERTY_TEST_SEED="$property_seed" PROPERTY_TEST_RUNS="$property_runs" \
+    npm run test:unit -- --runInBand --reporters=default --runTestsByPath \
+    tests/unit/ops/nightly-calendar-properties.test.js tests/unit/property-contracts.test.js || :
+fi
 
 if [[ $hosted == 1 ]]; then
   if ! run_suite 'Disposable loopback fixture network' error '' create_fixture_network; then exit 1; fi
@@ -263,7 +277,9 @@ if run_suite 'Start local Supabase' error '' start_local_stack &&
       RUN_WEBHOOK_HTTP_TESTS=true RUN_API_GATEWAY_HTTP_TESTS=true \
       node scripts/ci-hosted/jest.cjs integration || :
   fi
-  run_suite 'Edge smoke' red '' env RUN_LOCAL_EDGE_TESTS=true EDGE_SMOKE_REQUIRED=1 npm run test:edge-smoke || :
+  if shard_includes portal-a11y-shared; then
+    run_suite 'Edge smoke' red '' env RUN_LOCAL_EDGE_TESTS=true EDGE_SMOKE_REQUIRED=1 npm run test:edge-smoke || :
+  fi
 fi
 
 playwright_install=(node -e 'require("node:child_process").execFileSync(process.execPath, [require.resolve("@playwright/test/cli"), "install", ...process.argv.slice(1)], { stdio: "inherit" })' --)
@@ -291,34 +307,48 @@ if [[ $chromium_ready -eq 1 ]]; then
   # nightly-covers: test:a11y test:visual apps/console-v2/playwright.a11y.config.ts apps/console-v2/playwright.visual.config.ts
   # nightly-covers: test:e2e:landing playwright.landing.config.ts scripts/ci-hosted/playwright.landing.config.cjs
   if [[ $stack_ready -eq 1 ]]; then
-    run_browser 'Console Portal shared and accessibility E2E' console-portal env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
-      E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated npm run test:e2e -- || :
-    run_browser 'FieldOps mobile web E2E' fieldops-mobile env RUN_FIELDOPS_E2E=1 npm run test:e2e:fieldops-mobile -- || :
-    if run_suite 'Build local FieldOps web export' error '' npm exec --offline --workspace @masarx/fieldops -- \
-      expo export --platform web --output-dir "$stack/fieldops-web"; then
-      run_browser 'FieldOps E2E' fieldops env FIELDOPS_WEB_EXPORT_DIR="$stack/fieldops-web" \
-        npm run test:e2e:fieldops -- || :
-      if run_suite 'Install locked WebKit for FieldOps PWA' error '' "${webkit[@]}"; then
-        run_browser 'FieldOps PWA' fieldops-pwa env FIELDOPS_PWA_SMOKE=1 FIELDOPS_WEB_EXPORT_DIR="$stack/fieldops-web" \
-          npm run test:e2e:fieldops -- || :
-      fi
+    if [[ $extended_shard == all ]]; then
+      run_browser 'Console Portal shared and accessibility E2E' console-portal env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
+        E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated npm run test:e2e -- || :
+    elif shard_includes console; then
+      run_browser 'Console E2E' console env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
+        E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated E2E_PROJECTS=console \
+        npm run test:e2e -- --project=console || :
+    elif shard_includes portal-a11y-shared; then
+      run_browser 'Portal shared and accessibility E2E' portal-a11y-shared env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
+        E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated E2E_PROJECTS=portal,a11y,shared \
+        npm run test:e2e -- --project=portal --project=a11y --project=shared || :
     fi
-    console_auth_manifest="$NIGHTLY_JOB/console-v2-readiness-auth.json"
-    if run_suite 'Seed Console V2 live-readiness fixture' error '' \
-      node scripts/ci/nightly-local.cjs console-readiness "$console_auth_manifest"; then
-      run_browser 'Console V2 backend E2E' console-v2-backend env E2E_CONSOLE_LIVE=1 VITE_USE_SEED=false \
-        E2E_CONSOLE_AUTH_MANIFEST="$console_auth_manifest" npm run test:e2e:console:live --workspace @masarx/console-v2 -- || :
+    if shard_includes fieldops-console-v2; then
+      run_browser 'FieldOps mobile web E2E' fieldops-mobile env RUN_FIELDOPS_E2E=1 npm run test:e2e:fieldops-mobile -- || :
+      if run_suite 'Build local FieldOps web export' error '' npm exec --offline --workspace @masarx/fieldops -- \
+        expo export --platform web --output-dir "$stack/fieldops-web"; then
+        run_browser 'FieldOps E2E' fieldops env FIELDOPS_WEB_EXPORT_DIR="$stack/fieldops-web" \
+          npm run test:e2e:fieldops -- || :
+        if run_suite 'Install locked WebKit for FieldOps PWA' error '' "${webkit[@]}"; then
+          run_browser 'FieldOps PWA' fieldops-pwa env FIELDOPS_PWA_SMOKE=1 FIELDOPS_WEB_EXPORT_DIR="$stack/fieldops-web" \
+            npm run test:e2e:fieldops -- || :
+        fi
+      fi
+      console_auth_manifest="$NIGHTLY_JOB/console-v2-readiness-auth.json"
+      if run_suite 'Seed Console V2 live-readiness fixture' error '' \
+        node scripts/ci/nightly-local.cjs console-readiness "$console_auth_manifest"; then
+        run_browser 'Console V2 backend E2E' console-v2-backend env E2E_CONSOLE_LIVE=1 VITE_USE_SEED=false \
+          E2E_CONSOLE_AUTH_MANIFEST="$console_auth_manifest" npm run test:e2e:console:live --workspace @masarx/console-v2 -- || :
+      fi
     fi
   fi
   if [[ $hosted != 1 ]]; then
     run_browser 'Console V2 seed E2E' console-v2-seed npm run test:e2e:console:seed --workspace @masarx/console-v2 -- || :
     run_browser 'Console V2 accessibility' console-v2-a11y console_v2 true test:a11y -- || :
   fi
-  if has_console_v2_visual_specs; then
-    run_browser 'Console V2 visual' console-v2-visual console_v2 true test:visual -- || :
-  else
-    printf '[nightly] skip Console V2 visual (no visual spec files under apps/console-v2/tests/visual; #683)\n' | tee -a nightly.log
-    record_suite_summary skip 'Console V2 visual' 0
+  if shard_includes fieldops-console-v2; then
+    if has_console_v2_visual_specs; then
+      run_browser 'Console V2 visual' console-v2-visual console_v2 true test:visual -- || :
+    else
+      printf '[nightly] skip Console V2 visual (no visual spec files under apps/console-v2/tests/visual; #683)\n' | tee -a nightly.log
+      record_suite_summary skip 'Console V2 visual' 0
+    fi
   fi
   if [[ $hosted != 1 ]]; then
     if run_suite 'Landing build' error '' node scripts/ci-hosted/tasks.cjs build landing; then
