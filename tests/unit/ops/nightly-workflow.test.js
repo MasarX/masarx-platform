@@ -16,7 +16,7 @@ const reporter = workflow('nightly-bug.yml');
 const artifactRetention = require('../../../config/ci/actions-artifact-retention-policy.json');
 
 const sha = 'a'.repeat(40);
-const fullSuite = ['hosted-ci', 'extended-tests', 'codeql', 'code-scanning-gate', 'promote-dev'];
+const fullSuite = ['hosted-ci', 'extended-tests', 'codeql', 'code-scanning-gate', 'nightly-gate', 'promote-dev'];
 
 function classifyRef(ref, { event = 'workflow_dispatch', pin = sha, refType = 'branch', head = sha } = {}) {
   const dir = mkdtempSync(resolve(tmpdir(), 'nightly-ref-'));
@@ -142,11 +142,15 @@ test('runs the complete hosted suite only on main and allows disposable branch d
   expect(Object.keys(nightly.jobs)).toEqual(['classify-ref', 'tier3']);
   expect(Object.keys(suite.on)).toEqual(['workflow_call']);
   expect(suite.permissions).toEqual({});
-  for (const job of Object.values(suite.jobs)) {
+  for (const [id, job] of Object.entries(suite.jobs)) {
     expect(job.secrets).toBeUndefined();
-    expect(job.permissions.contents).toBe('read');
-    if (job !== suite.jobs.codeql) {
-      for (const permission of Object.values(job.permissions)) expect(permission).toBe('read');
+    if (id === 'nightly-gate') {
+      expect(job.permissions).toEqual({});
+    } else {
+      expect(job.permissions.contents).toBe('read');
+      if (job !== suite.jobs.codeql) {
+        for (const permission of Object.values(job.permissions)) expect(permission).toBe('read');
+      }
     }
   }
   expect(suite.jobs['hosted-ci'].uses).toBe('./.github/workflows/public-ci.yml');
@@ -215,8 +219,15 @@ test('requires the hosted suite, extended tests and exact-commit CodeQL before D
     env: { GH_TOKEN: '${{ github.token }}', EXPECTED_SHA: '${{ inputs.expected_sha }}' },
     run: 'node scripts/deploy/check-code-scanning-gate.cjs',
   });
-  expect(suite.jobs['promote-dev']).toMatchObject({
+  expect(suite.jobs['nightly-gate']).toMatchObject({
     needs: ['hosted-ci', 'extended-tests', 'code-scanning-gate'],
+    if: "github.ref == 'refs/heads/main' && inputs.mode == 'main'",
+    'runs-on': 'ubuntu-24.04',
+    'timeout-minutes': 5,
+    permissions: {},
+  });
+  expect(suite.jobs['promote-dev']).toMatchObject({
+    needs: ['hosted-ci', 'extended-tests', 'code-scanning-gate', 'nightly-gate'],
     permissions: { actions: 'read', checks: 'read', contents: 'read' },
     uses: './.github/workflows/deploy.yml',
     with: { environment: 'dev', mode: 'deploy', expected_sha: '${{ github.sha }}' },
