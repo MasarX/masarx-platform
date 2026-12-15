@@ -12,6 +12,8 @@ const {
   canWriteCache,
   readCacheEntry,
   writeCacheEntry,
+  runCachedTask,
+  verifyCacheHit,
   verifyHits,
 } = require('./test-cache.cjs');
 
@@ -59,6 +61,19 @@ test('CLI --run executes a real command, writes on main, and serves a warm hit o
     assert.equal(warmMeta.executed, false);
     assert.equal(warmMeta.wroteCache, false);
     assert.equal(warmMeta.key, coldMeta.key);
+    assert.deepEqual(warmMeta.outcomes, coldMeta.outcomes);
+    const sample = spawnSync(process.execPath, [cli, '--verify-hits', ...args.slice(1)], { encoding: 'utf8' });
+    assert.equal(sample.status, 0, sample.stderr);
+    const verified = JSON.parse(sample.stdout.trim().split('\n').at(-1));
+    assert.equal(verified.verified, true);
+    assert.deepEqual(verified.outcomes, [{ id: args.at(-1), status: 'passed' }]);
+    writeCacheEntry(cacheDir, { ...verified, outcomes: [{ id: 'stale', status: 'passed' }] });
+    const drift = spawnSync(process.execPath, [cli, '--verify-hits', ...args.slice(1)], {
+      encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: tmp },
+    });
+    assert.equal(drift.status, 0, drift.stderr);
+    assert.match(drift.stderr, /::warning .*outcome-mismatch/);
+    assert.equal(JSON.parse(drift.stdout.trim().split('\n').at(-1)).alert, true);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -81,8 +96,11 @@ test('rejects tampered cache entries via SHA-256 digest verification and expands
   try {
     const file = path.join(tmp, 'a.js');
     fs.writeFileSync(file, 'module.exports = 1;\n', 'utf8');
-    const key = computeContentKey({ root: tmp, target: 't', command: 'run', inputFiles: ['a.js'] });
-    writeCacheEntry(tmp, { key, target: 't', summary: 'ok' });
+    const inputs = { root: tmp, target: 't', command: 'run', inputFiles: ['a.js'] };
+    const key = computeContentKey(inputs);
+    assert.notEqual(computeContentKey({ ...inputs, nodeVersion: 'other' }), key);
+    assert.throws(() => computeContentKey({ ...inputs, inputFiles: ['missing.js'] }), /Missing cache input/);
+    writeCacheEntry(tmp, { key, target: 't', summary: 'ok', outcomes: [{ id: 'a', status: 'passed' }] });
     assert.ok(readCacheEntry(tmp, key, 't'));
 
     const entryPath = path.join(tmp, `${key}.json`);
@@ -94,3 +112,51 @@ test('rejects tampered cache entries via SHA-256 digest verification and expands
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+const passed = [{ id: 'first', status: 'passed' }, { id: 'second', status: 'passed' }];
+for (const [name, reason, clean, status] of [
+  ['matching IDs in different order', null, [...passed].reverse(), 0],
+  ['well-formed but stale pass', 'outcome-mismatch', [passed[0], { id: 'second', status: 'failed' }], 1],
+  ['equal counts with substituted ID', 'outcome-mismatch', [passed[0], { id: 'other', status: 'passed' }], 0],
+  ['corrupt bytes', 'integrity', passed, 0],
+  ['missing proof', 'invalid-proof', passed, 0],
+]) {
+  test(`sampled hit: ${name}`, t => {
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'task-proof-'));
+    t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(cacheDir, 'suite.js'), 'module.exports = 1;');
+    const task = { root: cacheDir, cacheDir, target: 'suite', command: 'node', inputFiles: ['suite.js'], env: { RUNNER_TEMP: cacheDir } };
+    const { key } = runCachedTask({ ...task, executor: () => ({ status: 0, stdout: 'cached', outcomes: passed }) });
+    const file = path.join(cacheDir, `${key}.json`);
+    assert.deepEqual(readCacheEntry(cacheDir, key, task.target).outcomes, passed);
+    if (reason === 'integrity') fs.writeFileSync(file, Buffer.from([0xff]));
+    if (reason === 'invalid-proof') {
+      const { schemaVersion, target, exitCode, summary } = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const raw = { schemaVersion, key, target, exitCode, summary };
+      raw.digest = require('node:crypto').createHash('sha256').update(JSON.stringify(raw)).digest('hex');
+      fs.writeFileSync(file, JSON.stringify(raw));
+      assert.equal(readCacheEntry(cacheDir, key, target), null);
+    }
+    let runs = 0;
+    const result = verifyCacheHit({ ...task, executor: () => {
+      runs++;
+      return { status, stdout: 'clean', outcomes: clean };
+    } });
+    assert.equal(runs, 1);
+    assert.equal(result.executed, true);
+    assert.equal(result.cacheHit, !reason);
+    assert.equal(result.alert, Boolean(reason));
+    assert.equal(result.exitCode, status);
+    assert.equal(result.wroteCache, false);
+    assert.equal(fs.existsSync(file), !reason);
+    const evidence = path.join(cacheDir, 'test-cache-discrepancies.jsonl');
+    assert.equal(fs.existsSync(evidence), Boolean(reason));
+    if (reason) assert.deepEqual(JSON.parse(fs.readFileSync(evidence, 'utf8')), result.discrepancies[0]);
+    assert.equal(result.summary, reason ? 'clean' : 'cached');
+    assert.deepEqual(result.outcomes, reason ? clean : passed);
+    assert.deepEqual(result.discrepancies, reason ? [{
+      key, target: task.target, alert: true, reason, exitCode: status,
+      cached: reason === 'outcome-mismatch' ? passed : null, clean,
+    }] : []);
+  });
+}

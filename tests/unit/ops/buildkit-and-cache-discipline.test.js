@@ -158,3 +158,11 @@ test.each([
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('ci-gate requires the cache proof fixtures and restored-hit verification', () => {
+  const { jobs } = yaml.parse(read('.github/workflows/public-ci.yml'));
+  expect(jobs['ci-gate'].needs).toEqual(expect.arrayContaining(['append-only', 'unit']));
+  const checks = jobs['append-only'].steps.find(step => step.id === 'helper_checks');
+  expect(checks.run).toMatch(/^\s*node --test .*scripts\/ci-hosted\/test-cache\.test\.cjs$/m);
+  expect(checks.run).toContain('npm run test:cached -- --verify-hits');
+});
