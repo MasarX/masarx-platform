@@ -17,9 +17,11 @@ const requireBaseUrls =
 const shouldForceClean = /^(1|true|yes)$/i.test(
   String(process.env.E2E_FORCE_CLEAN ?? "").trim()
 );
+const nightlyLocal = process.env.NIGHTLY_LOCAL_E2E === "1";
 const localWorkersRaw = Number.parseInt(process.env.E2E_WORKERS ?? "", 10);
+const defaultWorkers = isCi || nightlyLocal ? 1 : 4;
 const localWorkers =
-  Number.isFinite(localWorkersRaw) && localWorkersRaw > 0 ? localWorkersRaw : isCi ? 1 : 4;
+  Number.isFinite(localWorkersRaw) && localWorkersRaw > 0 ? localWorkersRaw : defaultWorkers;
 const webServerTimeoutRaw = Number.parseInt(
   process.env.E2E_WEB_SERVER_TIMEOUT_MS ?? "",
   10
@@ -157,7 +159,6 @@ if (requireBaseUrls && selectedLocalSurfaces.length > 0) {
 }
 const shouldStartLocalServers =
   !requireBaseUrls;
-const nightlyLocal = process.env.NIGHTLY_LOCAL_E2E === "1";
 const localAllowedDevOrigins = mergeAllowedDevOrigins(
   process.env.NEXT_ALLOWED_DEV_ORIGINS,
   [consoleBase, portalBase],
@@ -172,26 +173,26 @@ const localWebServers = shouldStartLocalServers
       ...(isProjectSelected("console", "a11y", "shared") && isOrdinaryLocalServerOrigin(consoleBase)
         ? [
             {
-              command: nightlyLocal ? "npm --prefix apps/console run dev -- --hostname 127.0.0.1" : shouldForceClean
+              command: nightlyLocal ? "npm run start --workspace @masarx/console -- --hostname 127.0.0.1" : shouldForceClean
                 ? "node scripts/tests/stop-port-listeners.js 3001 && node scripts/tests/clear-next-cache.js apps/console && npm run dev:console:legacy"
                 : "npm run dev:console:legacy",
               url: `${consoleResolved.origin}${consoleResolved.path}`,
               reuseExistingServer: !nightlyLocal && !shouldForceClean,
               timeout: webServerTimeoutMs,
-              env: localWebServerEnv,
+              env: nightlyLocal ? { NEXT_TELEMETRY_DISABLED: "1" } : localWebServerEnv,
             },
           ]
         : []),
       ...(isProjectSelected("portal") && isOrdinaryLocalServerOrigin(portalBase)
         ? [
             {
-              command: nightlyLocal ? "npm --prefix apps/portal run dev -- --hostname 127.0.0.1" : shouldForceClean
+              command: nightlyLocal ? "npm run start --workspace @masarx/portal -- --hostname 127.0.0.1" : shouldForceClean
                 ? "node scripts/tests/stop-port-listeners.js 3002 && node scripts/tests/clear-next-cache.js apps/portal && npm run dev:portal"
                 : "npm run dev:portal",
               url: `${portalResolved.origin}${portalResolved.path}`,
               reuseExistingServer: !nightlyLocal && !shouldForceClean,
               timeout: webServerTimeoutMs,
-              env: localWebServerEnv,
+              env: nightlyLocal ? { NEXT_TELEMETRY_DISABLED: "1" } : localWebServerEnv,
             },
           ]
         : []),
