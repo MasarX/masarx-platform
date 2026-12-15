@@ -25,6 +25,9 @@ test.each([
   ['skipped step', input => { producer(input).if = 'false'; }],
   ['launcher', input => { input.full = input.full.replace('nightly-suites.sh', 'missing.sh'); }],
   ['filtered script', input => { input.scripts['test:e2e'] += ' --grep @smoke'; }],
+  ['hidden Vitest filter', input => { input.visual.test += ' -t narrow'; }],
+  ['extra seed filter', input => { input.visual['test:e2e:console:seed'] += ' --grep smoke'; }],
+  ['hidden browser filter', input => { input.runner = input.runner.replace('test:a11y --', 'test:a11y -- --grep smoke'); }],
   ['unrelated visual config', input => { input.visual['test:visual:update'] = 'playwright test'; }],
 ])('rejects broken nightly wiring: %s', (_label, mutate) => {
   const input = JSON.parse(JSON.stringify(plan));

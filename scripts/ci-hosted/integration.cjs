@@ -260,10 +260,12 @@ async function runIntegration(selected, env, checked, remaining, raw) {
   };
   let failure;
   let activeSuite = null;
+  let phase = 'setup';
   const suites = new Set(selected);
   const onLine = line => {
     const match = /^(START|END) integration suite (.+)$/.exec(line);
     if (!match || !suites.has(match[2])) return;
+    phase = match[1] === 'START' ? 'test' : 'teardown';
     if (match[1] === 'START') activeSuite = match[2];
     else if (activeSuite === match[2]) activeSuite = null;
   };
@@ -271,7 +273,7 @@ async function runIntegration(selected, env, checked, remaining, raw) {
     await checked(process.execPath, ['scripts/tests/run-integration-cloud.js', '--json', '--outputFile=' + raw,
       '--reporters=' + require.resolve('./jest-file-wall.cjs'), '--reporters=default',
       '--reporters=<rootDir>/config/tooling/jest.qa.reporter.js', '--runTestsByPath', ...selected],
-      testEnv, remaining(), { onLine });
+      testEnv, remaining(), { onLine, active: () => ({ file: activeSuite, phase }) });
   } catch (error) {
     if (error.failure?.timeout || error.failure?.signal) {
       const reason = error.failure.timeout ? 'at its deadline' : `on ${error.failure.signal}`;

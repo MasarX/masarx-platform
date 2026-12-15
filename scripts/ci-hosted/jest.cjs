@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { checkCommand, checkResults } = require('./test-selection-guard.cjs');
 const { jestWalls } = require('./file-cost.cjs');
 const { weightedShards } = require('./shard-completeness.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
@@ -22,7 +23,9 @@ function planReasons(planned, actual, kind) {
   if ([...actual].some(value => !expected.has(value))) reasons.push(`UNEXPECTED_${kind}`);
   return reasons;
 }
-function collectedIds(report, expectedFiles, root) {
+function collectedIds(report, expectedFiles, root, selected = expectedFiles) {
+  const assigned = new Set(selected);
+  const discovered = new Set();
   const files = new Set();
   const ids = [];
   for (const suite of report.testResults) {
@@ -35,13 +38,17 @@ function collectedIds(report, expectedFiles, root) {
       if (test.status !== 'pending' || typeof test.fullName !== 'string' || !test.fullName.trim()) {
         throw new Error(`Invalid collected Jest assertion for ${file}`);
       }
-      ids.push(identity(file, test.fullName));
+      const id = identity(file, test.fullName);
+      if (discovered.has(id)) throw new Error('Duplicate collected Jest ID in ' + file);
+      discovered.add(id);
+      if (assigned.has(file)) ids.push(id);
     }
   }
-  if (report.success !== true || report.wasInterrupted !== false || report.numTotalTests !== ids.length ||
+  if (report.success !== true || report.wasInterrupted !== false || report.numRuntimeErrorTestSuites || report.numTotalTests !== discovered.size ||
       report.numTotalTestSuites !== files.size || planReasons(expectedFiles, files, 'TEST_FILES').length) {
     throw new Error('Incomplete Jest collection');
   }
+  if (assigned.size !== selected.length || selected.some(file => !files.has(file))) throw new Error('Invalid Jest assignment');
   return ids;
 }
 function evaluate(report, expected, exitCode, root, { expectedFiles, expectedIds } = {}) {
@@ -83,7 +90,7 @@ function evaluate(report, expected, exitCode, root, { expectedFiles, expectedIds
     || (report.numTotalTestSuites !== undefined && report.numTotalTestSuites !== report.testResults?.length);
   const reasons = [
     ...(incomplete ? ['INTERRUPTED_OR_INCOMPLETE_RUN'] : []),
-    ...(skipped || report.numPendingTests || report.numTodoTests || report.numPendingTestSuites ? ['UNAUTHORIZED_SKIPS'] : []),
+    ...checkResults(report, skipped),
     ...suiteReasons,
     ...planReasons(expectedFiles, files, 'TEST_FILES'),
     ...planReasons(expectedIds, executed, 'TEST_IDS'),
@@ -221,6 +228,17 @@ function resultDetails(report, verdict, result, root) {
     }),
   };
 }
+function discoverJest(script, lane, env, paths = []) {
+  const result = spawnSync('npm', ['run', '--silent', script, '--', '--json', '--reporters=default',
+    '--testRunner=' + path.join(__dirname, 'jest-discovery.cjs'), ...(lane === 'ui:fieldops' ? ['--runInBand'] : []),
+    ...(paths.length ? ['--runTestsByPath', ...paths] : [])], {
+    env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 120000,
+  });
+  if (result.error || result.signal || result.status !== 0) {
+    throw new Error('Jest discovery failed for ' + lane + ': ' + sanitize(result.error?.message || result.stderr).slice(-1500));
+  }
+  return JSON.parse(result.stdout);
+}
 function main() {
   const lane = process.argv[2];
   if (!['unit', 'ui', 'integration'].includes(lane)) throw new Error('Expected unit, ui or integration');
@@ -247,66 +265,68 @@ function main() {
     if (!scripts[script]) throw new Error(`Missing package.json script ${script}`);
     if (lane === 'unit' && scripts['pretest:unit']) {
       stage = 'preparation';
-      result = spawnSync('npm', ['run', 'pretest:unit'], { env: process.env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      result = spawnSync('npm', ['run', 'pretest:unit'], { env: process.env, timeout: 120000, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       if (result.error || result.status !== 0) throw new Error('Explicit unit preparation failed');
     }
+    stage = 'inventory';
+    checkCommand(scripts[script]);
+    checkCommand(process.argv.slice(3).join(' '));
+    const env = { ...process.env, ENV_FILE: os.devNull, ENV_FILE_APPEND: '0', ENV_FILE_OVERRIDE: '0',
+      QA_RUN_ID: '', JEST_RETRY_TIMES: '0',
+      ...(lane === 'ui' ? {} : { NODE_OPTIONS: '--experimental-vm-modules' }) };
+    const collect = args => {
+      result = spawnSync('npm', ['run', '--silent', script, '--', '--listTests', '--json', ...args], {
+        env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 120000,
+      });
+      if (result.error || result.status !== 0) throw new Error('Jest inventory failed');
+      const files = JSON.parse(result.stdout);
+      if (!Array.isArray(files) || files.some(file => typeof file !== 'string')) throw new Error('Invalid Jest inventory');
+      return files.map(file => path.relative(root, file).split(path.sep).join('/'));
+    };
+    const fastIntegration = lane === 'integration' && process.argv[3] === '--runTestsByPath';
+    const integrationPaths = fastIntegration ? process.argv.slice(4) : [];
+    if (fastIntegration) {
+      if (shard || !integrationPaths.length || integrationPaths.some(file => !/^tests\/integration\/[\w/-]+\.test\.js$/.test(file))) {
+        throw new Error('Expected unsharded integration test paths');
+      }
+      expected.clear();
+    }
+    const inventory = fastIntegration ? integrationPaths : collect([]);
+    const discovery = discoverJest(script, lane, env, integrationPaths);
     const tiaFiles = selectTiaFiles(lane, process.env, root);
     const shardTiaFiles = tiaFiles ? partitionTiaFiles(tiaFiles, shard, lane, base) : null;
     if (tiaFiles && shardTiaFiles.length === 0) {
+      collectedIds(discovery, inventory, root);
       stage = 'tia-skip';
       verdict = { failed: new Set(), unexpected: [], stale: [], cases: 0, skipped: 0, runtimeError: false,
         unexplainedExit: false, snapshotError: false, duplicates: new Set(), reasons: ['TIA_EMPTY_SHARD'], ok: true };
       console.log(`[jest-tia] ${lane} shard ${shard}: 0 assigned TIA files (${tiaFiles.length} total); exiting cleanly.`);
       return;
     }
-    const fastIntegration = lane === 'integration' && process.argv[3] === '--runTestsByPath';
-    let paths = fastIntegration ? process.argv.slice(4) : shardTiaFiles;
-    let expectedFiles = paths ?? undefined;
-    if (fastIntegration) {
-      if (shard || !paths.length || paths.some(file => !/^tests\/integration\/[\w/-]+\.test\.js$/.test(file))) {
-        throw new Error('Expected unsharded integration test paths');
-      }
-      expected.clear();
-    } else if (shard && !tiaFiles) {
+    let paths = fastIntegration ? integrationPaths : shardTiaFiles;
+    let expectedFiles = paths ?? inventory;
+    if (shard && !tiaFiles) {
       stage = 'inventory';
-      const collect = args => {
-        result = spawnSync('npm', ['run', '--silent', script, '--', '--listTests', '--json', ...args], {
-          env: process.env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 120000,
-        });
-        if (result.error || result.status !== 0) throw new Error('Jest inventory failed');
-        const files = JSON.parse(result.stdout);
-        if (!Array.isArray(files) || files.some(file => typeof file !== 'string')) throw new Error('Invalid Jest inventory');
-        return files.map(file => path.relative(root, file).split(path.sep).join('/'));
-      };
-      const inventory = collect([]);
       paths = weightedJestShard(inventory, shard, lane, base);
       expectedFiles = paths ?? collect([`--shard=${shard}`]);
       expected = expectedForFiles(entries, inventory, expectedFiles);
     } else if (shardTiaFiles) {
       expected = new Set([...entries].filter(([, file]) => file && shardTiaFiles.includes(file)).map(([id]) => id));
     }
+    expectedIds = collectedIds(discovery, inventory, root, expectedFiles);
+    stage = 'execution';
     const jestArgs = paths
       ? ['--runTestsByPath', ...paths]
       : (shard ? [`--shard=${shard}`] : []);
     if (shardTiaFiles) {
       console.log(`[jest-tia] ${lane}${shard ? ` shard ${shard}` : ''}: running ${shardTiaFiles.length} TIA-selected test file(s): ${shardTiaFiles.join(', ')}`);
     }
-    const runJest = (destination, ...args) => spawnSync('npm', ['run', script, '--', ...jestArgs, ...args, '--json', `--outputFile=${destination}`, '--reporters=default'], {
-      env: { ...process.env, ENV_FILE: os.devNull, ENV_FILE_APPEND: '0', ENV_FILE_OVERRIDE: '0',
-        QA_RUN_ID: '', JEST_RETRY_TIMES: '0',
-        ...(lane === 'ui' ? {} : { NODE_OPTIONS: '--experimental-vm-modules' }) },
+    result = spawnSync('npm', ['run', script, '--', ...jestArgs, '--json', `--outputFile=${output}`,
+      `--reporters=${require.resolve('./jest-file-wall.cjs')}`, '--reporters=default'], {
+      env, timeout: lane === 'ui' ? 240000 : 300000,
       encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
     });
-    if (fastIntegration) {
-      stage = 'inventory';
-      // Jest 29 lists files only. A no-match discovery pass registers parameterized cases without running them.
-      const inventory = path.join(temp, 'inventory.json');
-      result = runJest(inventory, '--testNamePattern=(?!)');
-      if (result.error || result.status !== 0) throw new Error('Jest integration collection failed');
-      expectedIds = collectedIds(JSON.parse(fs.readFileSync(inventory, 'utf8')), expectedFiles, root);
-    }
-    stage = 'execution';
-    result = runJest(output, `--reporters=${require.resolve('./jest-file-wall.cjs')}`);
+    if (result.error?.code === 'ETIMEDOUT') throw new Error('Jest deadline exceeded: ' + lane + ' ' + stage);
     if (!fs.existsSync(output)) throw new Error('Jest infrastructure/configuration failure; no valid JSON result');
     stage = 'result-parse';
     report = JSON.parse(fs.readFileSync(output, 'utf8'));
@@ -351,4 +371,4 @@ function main() {
 if (require.main === module) {
   try { main(); } catch (error) { console.error(sanitize(error.message)); process.exitCode = 1; }
 }
-module.exports = { identity, collectedIds, evaluate, parseList, parseEntries, retainedEntries, shardOption, selectTiaFiles, partitionTiaFiles, weightedJestShard, expectedForFiles, relativeFile, resultDetails, suiteRuntimeMs };
+module.exports = { discoverJest, collectedIds, identity, evaluate, parseList, parseEntries, retainedEntries, shardOption, selectTiaFiles, partitionTiaFiles, weightedJestShard, expectedForFiles, relativeFile, resultDetails, suiteRuntimeMs };

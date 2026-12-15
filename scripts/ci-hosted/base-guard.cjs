@@ -8,7 +8,7 @@ const { git, targetBase } = require('./target-policy.cjs');
 function guardPlan(entry, base, read = git) {
   if (!['migrations.cjs', 'jest.cjs', 'install-policy.cjs'].includes(entry) || !/^[a-f0-9]{40}$/.test(base)) throw new Error('Invalid base guard identity');
   const names = [entry, 'target-policy.cjs'];
-  if (entry === 'jest.cjs') names.push('diagnostics.cjs', 'shard-completeness.cjs', 'file-cost.cjs', 'jest-file-wall.cjs');
+  if (entry === 'jest.cjs') names.push('diagnostics.cjs', 'shard-completeness.cjs', 'file-cost.cjs', 'jest-file-wall.cjs', 'test-selection-guard.cjs', 'jest-discovery.cjs');
   if (entry === 'migrations.cjs') names.push('migration-functions.cjs', 'sql-lexer.cjs');
   return names.map(name => {
     const file = `scripts/ci-hosted/${name}`;

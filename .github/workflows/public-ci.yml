@@ -470,7 +470,7 @@ jobs:
           SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
         with:
           path: ${{ runner.temp }}/ci-hosted-test-cache
-          key: ci-hosted-task-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-hosted/shard-selfcheck.cjs', 'scripts/ci-hosted/jest.cjs', 'scripts/ci-hosted/jest-file-wall.cjs', 'scripts/ci-hosted/file-cost.cjs', 'scripts/ci-hosted/target-policy.cjs', 'scripts/ci-hosted/diagnostics.cjs', 'scripts/ci-hosted/test-cache.cjs') }}
+          key: ci-hosted-task-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-hosted/shard-selfcheck.cjs', 'scripts/ci-hosted/jest.cjs', 'scripts/ci-hosted/jest-discovery.cjs', 'scripts/ci-hosted/test-selection-guard.cjs', 'scripts/ci-hosted/shard-completeness.cjs', 'scripts/ci-hosted/jest-file-wall.cjs', 'scripts/ci-hosted/file-cost.cjs', 'scripts/ci-hosted/target-policy.cjs', 'scripts/ci-hosted/diagnostics.cjs', 'scripts/ci-hosted/test-cache.cjs') }}
           restore-keys: |
             ci-hosted-task-cache-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Check proposed helper behavior
@@ -693,7 +693,7 @@ jobs:
         env:
           JEST_DIAGNOSTIC_PROPOSAL: '1'
         run: |
-          if ! git diff --quiet HEAD^1 HEAD -- scripts/ci-hosted/jest.cjs scripts/ci-hosted/diagnostics.cjs scripts/ci-hosted/jest-file-wall.cjs scripts/ci-hosted/file-cost.cjs; then
+          if ! git diff --quiet HEAD^1 HEAD -- scripts/ci-hosted/jest.cjs scripts/ci-hosted/jest-discovery.cjs scripts/ci-hosted/test-selection-guard.cjs scripts/ci-hosted/diagnostics.cjs scripts/ci-hosted/jest-file-wall.cjs scripts/ci-hosted/file-cost.cjs; then
             node scripts/ci-hosted/jest.cjs unit
           fi
       - name: Upload unit-summary
@@ -955,7 +955,7 @@ jobs:
         env:
           JEST_DIAGNOSTIC_PROPOSAL: '1'
         run: |
-          if ! git diff --quiet HEAD^1 HEAD -- scripts/ci-hosted/jest.cjs scripts/ci-hosted/diagnostics.cjs scripts/ci-hosted/jest-file-wall.cjs scripts/ci-hosted/file-cost.cjs; then
+          if ! git diff --quiet HEAD^1 HEAD -- scripts/ci-hosted/jest.cjs scripts/ci-hosted/jest-discovery.cjs scripts/ci-hosted/test-selection-guard.cjs scripts/ci-hosted/diagnostics.cjs scripts/ci-hosted/jest-file-wall.cjs scripts/ci-hosted/file-cost.cjs; then
             node scripts/ci-hosted/jest.cjs ui
           fi
       - name: Upload ui-summary
