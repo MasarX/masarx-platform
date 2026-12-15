@@ -142,6 +142,34 @@ function scanUnitTestSource(source) {
   return violations;
 }
 
+describe('Unit Jest runtime environment isolation', () => {
+  const runnerPaths = {
+    GITHUB_ENV: 'env',
+    GITHUB_OUTPUT: 'output',
+    GITHUB_STATE: 'state',
+    GITHUB_STEP_SUMMARY: 'summary',
+    MASARX_RUNTIME_LEASE_DIR: 'lease',
+  };
+  const unrelated = { NODE_ENV: 'test' };
+  let replacement;
+
+  // Exercise the configured beforeEach and afterEach hooks around a single test.
+  beforeAll(() => {
+    replacement = jest.replaceProperty(process, 'env', { ...unrelated, ...runnerPaths });
+  });
+
+  test('clears runner and lease paths before and after each test', () => {
+    expect(process.env).toEqual(unrelated);
+    Object.assign(process.env, runnerPaths);
+  });
+
+  afterAll(() => {
+    const remaining = process.env;
+    replacement.restore();
+    expect(remaining).toEqual(unrelated);
+  });
+});
+
 describe('Tier 1 unit-layer purity guard', () => {
   test('all tests/unit files are pure in-memory without unmocked pg, Pool/Client, or page.waitForTimeout', () => {
     const files = listUnitTestFiles();
