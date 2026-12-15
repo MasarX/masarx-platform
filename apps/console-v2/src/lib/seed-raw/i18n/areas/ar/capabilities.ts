@@ -67,6 +67,9 @@ const messages: CatalogShape<typeof English> = {
       console_metadata: {
         read: 'قراءة البيانات الوصفية لوحدة التحكم',
       },
+      customer_shipment_changes: {
+        request: 'طلب تعديل الشحنات',
+      },
       devices: {
         write: 'إدارة الأجهزة',
       },
