@@ -40,13 +40,14 @@ type MockInventoryItem = Record<string, unknown>;
 function mockWorkflowBindingsPageData(params?: {
   capabilities?: string[];
   scopeType?: string;
-  scopeId?: string;
+  scopeId?: string | null;
+  requestedScopeId?: string;
   scopeLabel?: string;
   bindingItems?: MockBindingItem[];
   inventoryItems?: MockInventoryItem[];
 }) {
   const scopeType = params?.scopeType ?? "tenant";
-  const scopeId = params?.scopeId ?? "99999999-aaaa-4bbb-8ccc-dddddddddddd";
+  const scopeId = params?.scopeId === undefined ? "99999999-aaaa-4bbb-8ccc-dddddddddddd" : params.scopeId;
   const scopeLabel = params?.scopeLabel ?? "Demo Organization";
 
   mockedCreateUiServerClient.mockReturnValue({
@@ -63,6 +64,8 @@ function mockWorkflowBindingsPageData(params?: {
   mockedCreateServerClient.mockReturnValue({
     rpc: jest.fn().mockResolvedValue({
       data: {
+        scope_type: scopeType,
+        scope_id: params?.requestedScopeId ?? scopeId,
         items: params?.bindingItems ?? [],
       },
       error: null,
@@ -102,6 +105,22 @@ function expectHiddenInputValue(form: Element | null, name: string, value: strin
 describe("WorkflowBindingsPage", () => {
   beforeEach(() => {
     jest.resetAllMocks();
+  });
+
+  it("shows the organization resolved by the bindings RPC for a null tenant identity id", async () => {
+    mockWorkflowBindingsPageData({
+      scopeId: null,
+      requestedScopeId: "99999999-aaaa-4bbb-8ccc-dddddddddddd",
+    });
+
+    await renderWorkflowBindingsPage();
+
+    expect(screen.getByTestId("console-workflow-bindings-scope-summary")).toHaveTextContent(
+      "Organization: Demo Organization",
+    );
+    expect(screen.getByTestId("console-workflow-bindings-scope-reference")).toHaveTextContent(
+      "REF-9999DDDD",
+    );
   });
 
   it("renders friendly scope labels and keeps scope ids secondary", async () => {
