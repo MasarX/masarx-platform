@@ -229,10 +229,12 @@ function resultDetails(report, verdict, result, root) {
   };
 }
 function discoverJest(script, lane, env, paths = []) {
+  const discoveryEnv = { ...env };
+  delete discoveryEnv.UI_JEST_PROGRESS;
   const result = spawnSync('npm', ['run', '--silent', script, '--', '--json', '--reporters=default',
     '--testRunner=' + path.join(__dirname, 'jest-discovery.cjs'), ...(lane === 'ui:fieldops' ? ['--runInBand'] : []),
     ...(paths.length ? ['--runTestsByPath', ...paths] : [])], {
-    env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 120000,
+    env: discoveryEnv, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 120000,
   });
   if (result.error || result.signal || result.status !== 0) {
     throw new Error('Jest discovery failed for ' + lane + ': ' + sanitize(result.error?.message || result.stderr).slice(-1500));
