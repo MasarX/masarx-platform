@@ -112,6 +112,45 @@ function stackEnvironment(status) {
   return values;
 }
 
+// These roles generate Playwright cases at collection time. Use the same shape for --list
+// and the disposable stack, where both identities must exist before publishing the file.
+function browserAccounts() {
+  const users = [['ops_admin', 'tenant'], ['sender_user', 'sender']].map(([user_type, scope_type]) => ({
+    user_type, scope_type, email: user_type + '-' + randomBytes(12).toString('hex') + '@example.invalid',
+  }));
+  return { mode: 'ephemeral', users, password: randomBytes(24).toString('base64url') + 'A1!' };
+}
+
+async function seedBrowserAccounts(status, manifest) {
+  const values = stackEnvironment(status);
+  const { Client } = require('pg');
+  const { createClient: supabase } = require('@supabase/supabase-js');
+  const { createOrganization, createClient, createSender, createUser } =
+    require('../../tests/integration/helpers/tenant-utils');
+  const admin = supabase(values.SUPABASE_URL, values.SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: (url, init) => fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(10000) }) },
+  });
+  const db = new Client({ connectionString: values.DATABASE_URL, connectionTimeoutMillis: 15000, query_timeout: 15000 });
+  const accounts = browserAccounts();
+  await db.connect();
+  try {
+    const org = await createOrganization(db, 'Nightly browser fixture');
+    const client = await createClient(db, org.id, 'Nightly client');
+    const senderId = await createSender(db, client.id, 'Nightly sender');
+    for (const { email, user_type: userType, scope_type: accessScopeType } of accounts.users) {
+      const { data, error } = await admin.auth.admin.createUser({ email, password: accounts.password, email_confirm: true });
+      if (error || !data.user?.id) throw new Error('Could not provision nightly browser role');
+      await createUser(db, org.id, email, {
+        id: data.user.id, userType, accessScopeType, accessScopeId: accessScopeType === 'sender' ? senderId : null,
+      });
+    }
+    fs.writeFileSync(manifest, JSON.stringify(accounts), { mode: 0o600, flag: 'wx' });
+  } finally {
+    await db.end();
+  }
+}
+
 async function waitForWeb(url) {
   assertLoopbackOnly({ SUPABASE_URL: url }, 'nightly browser target');
   const deadline = Date.now() + 60000;
@@ -135,18 +174,26 @@ if (require.main === module) {
   else if (process.argv[2] === 'env') {
     const values = stackEnvironment(JSON.parse(fs.readFileSync(0, 'utf8')));
     for (const [key, value] of Object.entries(values)) console.log(key + '=' + value);
-  } else if (process.argv[2] === 'console-readiness') {
+  } else if (['console-readiness', 'browser-accounts'].includes(process.argv[2])) {
     const { seedReadinessFixture, reportFixtureFailure } = require('../ci-hosted/console-v2-readiness-fixture.cjs');
     const manifest = process.argv[3];
     if (!manifest || path.dirname(manifest) !== process.env.NIGHTLY_JOB) {
-      throw new Error('Console V2 auth manifest must be inside the nightly job directory');
+      throw new Error('Browser auth manifest must be inside the nightly job directory');
     }
-    const values = stackEnvironment({ DB_URL: process.env.DATABASE_URL, API_URL: process.env.SUPABASE_URL,
-      ANON_KEY: process.env.SUPABASE_ANON_KEY, SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY });
-    seedReadinessFixture(values, manifest).catch(reportFixtureFailure);
+    const status = { DB_URL: process.env.DATABASE_URL, API_URL: process.env.SUPABASE_URL,
+      ANON_KEY: process.env.SUPABASE_ANON_KEY, SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY };
+    if (process.argv[2] === 'browser-accounts') {
+      seedBrowserAccounts(status, manifest).catch(() => {
+        console.error('Nightly browser role provisioning failed');
+        process.exitCode = 1;
+      });
+    } else seedReadinessFixture(stackEnvironment(status), manifest).catch(reportFixtureFailure);
   } else if (process.argv[2] === 'wait') {
     waitForWeb(process.argv[3]).catch(error => { console.error(error.message); process.exitCode = 1; });
   } else throw new Error('Unknown nightly fixture command');
 }
 
-module.exports = { assertFreshMain, assertPortsFree, assertPublishedPorts, checkDockerBindings, checkFixtureNetwork, stackEnvironment };
+module.exports = {
+  browserAccounts, seedBrowserAccounts, assertFreshMain, assertPortsFree, assertPublishedPorts,
+  checkDockerBindings, checkFixtureNetwork, stackEnvironment,
+};

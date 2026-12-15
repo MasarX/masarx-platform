@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-/* eslint-disable no-console */
 const fs = require('fs');
 const path = require('path');
 
@@ -11,8 +10,18 @@ const BUG_REF_RE = /^(?:#\d+|https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 function normalizeString(value) {
-  return String(value || '').trim();
+  return typeof value === 'string' ? value.trim() : '';
 }
+
+function hasFlakeProof(proof) {
+  if (typeof proof === 'string') {
+    return /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/[1-9]\d*(?:\/(?:attempts|job)\/[1-9]\d*)?$/.test(proof);
+  }
+  return typeof proof?.passed_sha === 'string' && /^[a-f0-9]{40}$/.test(proof.passed_sha)
+    && proof.passed_sha === proof.failed_sha;
+}
+
+const protectedCategory = /(?:^|-)(?:security|auth(?:entication|orization)?|rls|migrations?|privacy|billing|release-?gate|critical-?path|concurrency|safety)(?:-|$)/;
 
 function parseUtcDate(value) {
   if (!ISO_DATE_RE.test(value)) return null;
@@ -38,6 +47,8 @@ function normalizeEntry(entry, index, { now = new Date() } = {}) {
     };
   }
   const specPattern = normalizeString(entry.spec_pattern);
+  const testId = normalizeString(entry.test_id);
+  const category = normalizeString(entry.category).toLowerCase().replace(/[ _]+/g, '-');
   const owner = normalizeString(entry.owner);
   const reason = normalizeString(entry.reason);
   const bug = normalizeString(entry.bug);
@@ -51,6 +62,14 @@ function normalizeEntry(entry, index, { now = new Date() } = {}) {
     : [];
   const errors = [];
   if (!specPattern) errors.push(`entries[${index}].spec_pattern is required.`);
+  if (!testId) errors.push(`entries[${index}].test_id is required.`);
+  if (!category) errors.push(`entries[${index}].category is required.`);
+  else if (!/^[a-z][a-z0-9-]*$/.test(category) || protectedCategory.test(category)) {
+    errors.push(`entries[${index}].category is protected or invalid.`);
+  }
+  if (!hasFlakeProof(entry.flake_proof)) {
+    errors.push(`entries[${index}].flake_proof must link a CI run or show a pass and failure on the same SHA.`);
+  }
   if (!owner) errors.push(`entries[${index}].owner is required.`);
   if (!reason) errors.push(`entries[${index}].reason is required.`);
   if (!bug) {
@@ -77,9 +96,11 @@ function normalizeEntry(entry, index, { now = new Date() } = {}) {
       errors.push(`entries[${index}].burn_down_by exceeds ${MAX_EXPIRY_DAYS}-day maximum expiry from added_at.`);
     }
   }
+  const nowMs = new Date(now).getTime();
+  if (!Number.isFinite(nowMs)) errors.push('Invalid quarantine evaluation time.');
+  if (addedDate && nowMs < addedDate.getTime()) errors.push(`entries[${index}].added_at is in the future.`);
   if (burnDownDate) {
     const expiryEndMs = burnDownDate.getTime() + MS_PER_DAY - 1;
-    const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
     if (nowMs > expiryEndMs) {
       errors.push(`entries[${index}] expired after ${burnDownBy} (UTC).`);
     }
@@ -90,6 +111,9 @@ function normalizeEntry(entry, index, { now = new Date() } = {}) {
     errors,
     entry: {
       spec_pattern: specPattern,
+      test_id: testId,
+      category,
+      flake_proof: entry.flake_proof,
       owner,
       reason,
       bug,
@@ -99,6 +123,64 @@ function normalizeEntry(entry, index, { now = new Date() } = {}) {
       packs,
     },
   };
+}
+
+function validateEntries(source, options, label = DEFAULT_RELATIVE_PATH) {
+  const entries = [];
+  const errors = [];
+  const ids = new Set();
+  if (!Array.isArray(source)) return { entries, errors: [`"entries" in ${label} must be an array.`] };
+  if (source.length > MAX_QUARANTINE_ENTRIES) {
+    errors.push(`${label} has ${source.length} entries; maximum allowed is ${MAX_QUARANTINE_ENTRIES}.`);
+  }
+  for (const [index, item] of source.entries()) {
+    const { entry, errors: rowErrors } = normalizeEntry(item, index, options);
+    errors.push(...rowErrors);
+    if (!entry) continue;
+    if (ids.has(entry.test_id)) errors.push(`Duplicate quarantine test_id: ${entry.test_id}`);
+    ids.add(entry.test_id);
+    entries.push(entry);
+  }
+  return { entries, errors };
+}
+
+// A runner ID includes its project/leg. Never turn a whole file or a glob into a failure waiver.
+function evaluateQuarantinedExecution(source, executionResults, { now = new Date() } = {}) {
+  const { entries, errors } = validateEntries(source, { now });
+  const report = [];
+  if (!Array.isArray(executionResults)) errors.push('Execution results must be an array.');
+  if (errors.length) return { blocking: true, errors, report };
+
+  const pending = new Map(entries.map(entry => [entry.test_id, entry]));
+  const seen = new Set();
+  for (const result of executionResults) {
+    const id = normalizeString(result?.test_id);
+    if (!id || seen.has(id)) {
+      errors.push(`Missing or duplicate execution test_id: ${id}`);
+      continue;
+    }
+    seen.add(id);
+    if (!['passed', 'failed'].includes(result.status)) {
+      errors.push(`No terminal pass or failure for ${id}`);
+      continue;
+    }
+    const entry = pending.get(id);
+    if (!entry) {
+      if (result.status === 'failed') errors.push(`Unquarantined failure: ${id}`);
+      continue;
+    }
+    if (result.file !== entry.spec_pattern) {
+      errors.push(`Wrong file for ${id}`);
+      continue;
+    }
+    pending.delete(id);
+    report.push({
+      test_id: id, file: result.file, status: result.status, bug: entry.bug, owner: entry.owner,
+      expires: entry.burn_down_by, removal_candidate: result.status === 'passed',
+    });
+  }
+  for (const id of pending.keys()) errors.push(`Missing execution: ${id}`);
+  return { blocking: errors.length > 0, errors, report };
 }
 
 function loadUiFlakeQuarantine(
@@ -131,22 +213,7 @@ function loadUiFlakeQuarantine(
   }
 
   const version = normalizeString(rawPayload?.version);
-  const entries = [];
-  const errors = [];
-  if (!Array.isArray(rawPayload?.entries)) {
-    errors.push(`"entries" in ${relativePath} must be an array.`);
-  }
-  const sourceEntries = Array.isArray(rawPayload?.entries) ? rawPayload.entries : [];
-  if (sourceEntries.length > MAX_QUARANTINE_ENTRIES) {
-    errors.push(
-      `${relativePath} has ${sourceEntries.length} entries; maximum allowed is ${MAX_QUARANTINE_ENTRIES}.`,
-    );
-  }
-  for (const [index, item] of sourceEntries.entries()) {
-    const normalized = normalizeEntry(item, index, options);
-    if (normalized.entry) entries.push(normalized.entry);
-    errors.push(...normalized.errors);
-  }
+  const { entries, errors } = validateEntries(rawPayload?.entries, options, relativePath);
   if (!version) {
     errors.push(`Missing "version" in ${relativePath}.`);
   }
@@ -170,6 +237,7 @@ module.exports = {
   DEFAULT_RELATIVE_PATH,
   MAX_EXPIRY_DAYS,
   MAX_QUARANTINE_ENTRIES,
+  evaluateQuarantinedExecution,
   loadUiFlakeQuarantine,
   normalizeEntry,
 };

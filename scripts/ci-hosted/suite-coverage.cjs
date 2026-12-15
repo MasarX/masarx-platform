@@ -86,6 +86,22 @@ function selfCheck() {
   assert.deepEqual(coverageErrors([], new Set([file]), [], '2000-01-02'), ['CI coverage entry has no tracked suite: ' + file]);
   assert.throws(() => addFiles(new Set(), []), /CI suite has no test files/);
 
+  const plan = nightlyPlan();
+  verifyNightlyPlan(plan);
+  const extended = plan.suite.jobs['extended-tests'];
+  extended['continue-on-error'] = true;
+  assert.throws(() => verifyNightlyPlan(plan), /continues on error/);
+  delete extended['continue-on-error'];
+  const gate = plan.suite.jobs['nightly-gate'];
+  gate.needs = gate.needs.filter(job => job !== 'extended-tests');
+  assert.throws(() => verifyNightlyPlan(plan), /Missing CI producer/);
+  gate.needs.push('extended-tests');
+  extended.steps = [];
+  assert.throws(() => verifyNightlyPlan(plan), /Missing CI producer/);
+  for (const spec of ['tests/e2e/orphan.spec.ts', 'apps/console-v2/tests/visual/orphan.spec.ts']) {
+    assert.throws(() => verifyBrowserInventory([spec], new Set()), /did not list/);
+  }
+
   const producer = { run: 'npm test', 'continue-on-error': true };
   const ci = { jobs: { test: { steps: [producer] }, gate: { needs: ['test'] }, unrelatedGate: { needs: ['other'] } } };
   assert.throws(() => ciStep(ci, 'test', 'npm run missing', 'gate'), /Missing CI producer/);
@@ -116,8 +132,18 @@ function listJson(command, args, options) {
   }));
 }
 
-function playwrightFiles(config, env) {
-  const report = listPlaywrightReport(config, { env });
+function playwrightFiles(config, env, projects = []) {
+  const report = listPlaywrightReport(config, { env, filters: projects.map(project => '--project=' + project) });
+  assert(!report.errors?.length, 'Playwright collection failed: ' + config);
+  if (projects.length) {
+    const listed = new Set();
+    function collect(suite) {
+      for (const spec of suite.specs) for (const test of spec.tests) listed.add(test.projectName);
+      for (const child of suite.suites || []) collect(child);
+    }
+    report.suites.forEach(collect);
+    assert.deepEqual(listed, new Set(projects), 'Empty or unexpected Playwright project: ' + projects.join(', '));
+  }
   return report.suites.map(suite => path.resolve(report.config.rootDir, suite.file));
 }
 
@@ -138,12 +164,144 @@ function hostedQaCoverage(ci, scripts) {
   });
 }
 
+const nightlyProjects = { console: ['console'], 'portal-fieldops-v2': ['portal', 'a11y', 'shared'] };
+const mobileConfig = 'tests/e2e/fieldops-mobile/playwright.config.ts';
+const fieldopsConfig = 'playwright.fieldops.config.ts';
+const visualConfig = 'apps/console-v2/playwright.visual.config.ts';
+const visualSpec = /^apps\/console-v2\/tests\/visual\/.*\.(?:spec|test)\.[^/]+$/i;
+const browserSpec = /^(?:tests\/e2e|tests\/fieldops-e2e)\/.*\.spec\.ts$/;
+
+function nightlyPlan() {
+  return {
+    nightly: workflow('nightly'), suite: workflow('nightly-suite'),
+    full: fs.readFileSync('scripts/ci/nightly-full.sh', 'utf8'),
+    runner: fs.readFileSync('scripts/ci/nightly-suites.sh', 'utf8'),
+    scripts: readJson('package.json').scripts,
+    visual: readJson('apps/console-v2/package.json').scripts,
+  };
+}
+
+function logicalLines(script) {
+  return script.replace(/\\\r?\n[ \t]*/g, '').replace(/\r\n/g, '\n');
+}
+
+function verifyNightlyPlan({ nightly, suite, full, runner, scripts, visual }) {
+  assert(nightly.on?.schedule?.some(row => row.cron?.trim()), 'Missing nightly schedule');
+  const call = nightly.jobs.tier3;
+  assert.equal(call.uses, './.github/workflows/nightly-suite.yml');
+  assert.equal(call.needs, 'classify-ref');
+  assert.equal(nightly.jobs['classify-ref'].if, undefined);
+  assert.equal(nightly.jobs['classify-ref'].outputs.mode, '${{ steps.classify.outputs.mode }}');
+  assert.equal(call.if, "needs.classify-ref.outputs.mode == 'main' || needs.classify-ref.outputs.mode == 'branch'");
+  assert.equal(call.with.mode, '${{ needs.classify-ref.outputs.mode }}');
+  assert(suite.on?.workflow_call, 'Missing nightly workflow_call');
+  const extended = suite.jobs['extended-tests'];
+  const gate = suite.jobs['nightly-gate'];
+  const main = "github.ref == 'refs/heads/main' && inputs.mode == 'main'";
+  assert.equal(extended.if, "inputs.mode == 'main' || inputs.mode == 'branch'");
+  assert.deepEqual(extended.strategy.matrix, { shard: Object.keys(nightlyProjects) });
+  assert.equal(gate.if, main, 'Nightly gate must require success on main');
+  assert.equal(suite.jobs['hosted-ci'].uses, './.github/workflows/public-ci.yml');
+  assert.equal(suite.jobs['hosted-ci'].if, main);
+  assert(gate.needs?.includes('hosted-ci'), 'Missing hosted-ci dependency');
+  const command = 'bash scripts/ci/nightly-full.sh --hosted-extended=${{ matrix.shard }}';
+  const step = ciStep(suite, 'extended-tests', command, 'nightly-gate');
+  assert.equal(step.run.trim(), command);
+  assert.equal(step.if, undefined, 'Conditional extended test step');
+  for (const job of [call, extended, gate, suite.jobs['hosted-ci']]) {
+    assert([undefined, false].includes(job['continue-on-error']), 'Nightly job continues on error');
+  }
+  assert.match(full, /^    extended_shard=\$\{1#--hosted-extended=\}$/m);
+  assert.match(runner, /^extended_shard=\$\{NIGHTLY_EXTENDED_SHARD:-all\}$/m);
+  assert.match(logicalLines(full), /^exec env -i .*NIGHTLY_EXTENDED_SHARD="\$extended_shard" .* bash --noprofile --norc scripts\/ci\/nightly-suites\.sh$/m);
+  assert.match(runner, /^  if \[\[ \$status != green \]\]; then result=1; fi$/m);
+  assert(runner.trimEnd().endsWith('exit "$result"'), 'Nightly runner must propagate failures');
+  assert.equal(scripts['test:e2e'], 'playwright test');
+  assert.equal(scripts['test:e2e:fieldops'], 'playwright test -c ' + fieldopsConfig);
+  assert.equal(scripts['test:e2e:fieldops-mobile'], 'playwright test -c ' + mobileConfig);
+
+  // Match complete, uncommented run_browser calls in the corresponding shard, including filters.
+  const lines = logicalLines(runner).split('\n').map(line => line.trim());
+  assert(lines.includes('if "$@" > "$step_output" 2>&1; then'));
+  assert(lines.includes('PLAYWRIGHT_JSON_OUTPUT_NAME="$PWD/$report" run_suite "$name" red "$report" "$@" --forbid-only --retries=0 --reporter=list,json'));
+  function requireBrowser(shard, args) {
+    const matches = lines.filter(line => /^run_browser '[^']+' [\w-]+ /.test(line)
+      && line.replace(/^run_browser '[^']+' [\w-]+ /, '') === args + ' || :');
+    assert.equal(matches.length, 1, 'Missing or duplicate nightly browser command: ' + args);
+    const before = lines.slice(0, lines.indexOf(matches[0]));
+    assert.equal(before.findLast(line => /^(?:if|elif) shard_includes /.test(line))?.split(' ')[2], shard + ';');
+    return before.at(-1);
+  }
+  assert(lines.includes('if ! run_suite \'Seed browser roles\' error \'\' node scripts/ci/nightly-local.cjs browser-accounts "$browser_accounts" ||'));
+  for (const [shard, projects] of Object.entries(nightlyProjects)) {
+    requireBrowser(shard, 'env -u CI DEMO_ACCOUNTS_PATH="$browser_accounts" NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true ' +
+      'E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated E2E_PROJECTS=' + projects.join(',') +
+      ' npm run test:e2e -- ' + projects.map(project => '--project=' + project).join(' '));
+  }
+  const portal = 'portal-fieldops-v2';
+  requireBrowser(portal, 'env RUN_FIELDOPS_E2E=1 npm run test:e2e:fieldops-mobile --');
+  for (const mode of ['', 'FIELDOPS_PWA_SMOKE=1 ']) {
+    requireBrowser(portal, 'env ' + mode + 'FIELDOPS_WEB_EXPORT_DIR="$stack/fieldops-web" npm run test:e2e:fieldops --');
+  }
+  assert.match(runner, /^  first=\$\(find apps\/console-v2\/tests\/visual -type f .* -iname '\*\.spec\.\*' -o -iname '\*\.test\.\*' .* -print -quit\) \|\| exit 1$/m);
+  assert.equal(requireBrowser(portal, 'console_v2 true test:visual --'), 'if has_console_v2_visual_specs; then');
+  assert(lines.includes('npm run "$script" --workspace @masarx/console-v2 "$@"'));
+  assert.equal(visual['test:visual'], 'playwright test --config=' + path.basename(visualConfig));
+  // Snapshot maintenance uses the identical config. public-ci's visual-baselines targets legacy apps.
+  assert.equal(visual['test:visual:update'], visual['test:visual'] + ' --update-snapshots');
+  assert(require('../ci/nightly-result.cjs').configuredExclusions().some(row => row.suites?.includes('test:visual:update')));
+}
+
+function verifyBrowserInventory(files, listed) {
+  for (const file of files) {
+    if ((browserSpec.test(file) || visualSpec.test(file)) && !listed.has(file)) {
+      throw new Error('Playwright did not list tracked spec: ' + file);
+    }
+  }
+}
+
+function nightlyCoverage(files, covered) {
+  verifyNightlyPlan(nightlyPlan());
+  const env = { PATH: process.env.PATH, ENV_FILE: os.devNull, ENV_FILE_APPEND: '0', CI: 'true' };
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nightly-list-'));
+  try {
+    const manifest = path.join(directory, 'accounts.json');
+    fs.writeFileSync(manifest, JSON.stringify(require('../ci/nightly-local.cjs').browserAccounts()), { mode: 0o600 });
+    for (const projects of Object.values(nightlyProjects)) {
+      addFiles(covered, playwrightFiles('playwright.config.ts', {
+        ...env, CI: undefined, DEMO_ACCOUNTS_PATH: manifest, NIGHTLY_LOCAL_E2E: '1', RUN_EDGE_E2E: 'true',
+        E2E_VISUAL: '1', E2E_ALLOW_MUTATIONS: '1', E2E_MUTATION_ENV: 'dedicated', E2E_PROJECTS: projects.join(','),
+      }, projects));
+    }
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+  for (const mode of ['0', '1']) {
+    addFiles(covered, playwrightFiles(fieldopsConfig, {
+      ...env, FIELDOPS_WEB_EXPORT_DIR: path.join(os.tmpdir(), 'fieldops-web'), FIELDOPS_PWA_SMOKE: mode,
+    }));
+  }
+  addFiles(covered, playwrightFiles(mobileConfig, { ...env, RUN_FIELDOPS_E2E: '1' }));
+  if (files.some(file => visualSpec.test(file))) {
+    const visualFiles = new Set();
+    addFiles(visualFiles, playwrightFiles(visualConfig, { ...env, VITE_USE_SEED: 'true' }));
+    verifyBrowserInventory(files.filter(file => visualSpec.test(file)), visualFiles);
+    for (const file of visualFiles) covered.add(file);
+  }
+  // Includes the independently listed hosted-only journeys, before adding any post-DEV reports.
+  verifyBrowserInventory(files, covered);
+  for (const entry of ['playwright.config.ts', fieldopsConfig, mobileConfig, visualConfig,
+    'package.json#test:e2e', 'package.json#test:e2e:fieldops', 'package.json#test:e2e:fieldops-mobile',
+    'apps/console-v2/package.json#test:visual', 'apps/console-v2/package.json#test:visual:update']) covered.add(entry);
+}
+
 function ciCoverage(files, quarantine) {
   const ci = workflow('public-ci');
   const deploy = workflow('deploy');
   const covered = new Set();
   let uiFiles;
   let uiShards;
+  const browserFiles = new Set();
   const step = (job, command) => ciStep(ci, job, command, 'ci-gate');
   const addScripts = (manifest, scripts) => scripts.forEach(name => covered.add(manifest + '#' + name));
 
@@ -191,13 +349,13 @@ function ciCoverage(files, quarantine) {
     ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'merge_group', RUNNER_ENVIRONMENT: 'github-hosted',
     RUNNER_TEMP: os.tmpdir(), SWEEP_LOCALE: 'en',
   };
-  addFiles(covered, playwrightFiles('scripts/ci-hosted/preview-sweep.config.cjs', sweepEnv));
+  addFiles(browserFiles, playwrightFiles('scripts/ci-hosted/preview-sweep.config.cjs', sweepEnv));
   const journeyStep = step('ui', 'node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |');
-  addFiles(covered, playwrightFiles('scripts/ci-hosted/preview-sweep.config.cjs', { ...sweepEnv, ...journeyStep.env }));
+  addFiles(browserFiles, playwrightFiles('scripts/ci-hosted/preview-sweep.config.cjs', { ...sweepEnv, ...journeyStep.env }));
 
   for (const [suite, config] of Object.entries(browserSuites)) {
     const browser = step('e2e', 'node scripts/ci-hosted/tasks.cjs ' + suite);
-    addFiles(covered, playwrightFiles(config, { ...process.env, ...browser.env }));
+    addFiles(browserFiles, playwrightFiles(config, { ...process.env, ...browser.env }));
     covered.add(config);
   }
   const signedInBrowser = workflow('signed-in-browser');
@@ -205,7 +363,7 @@ function ciCoverage(files, quarantine) {
   const inviteScript = 'test:e2e:tenant-invite';
   const invite = ciStep(signedInBrowser, 'fieldops', `npm run ${inviteScript} 2>&1 |`);
   assert.equal(readJson('package.json').scripts[inviteScript], `playwright test -c ${inviteConfig} --project console`);
-  addFiles(covered, playwrightFiles(inviteConfig, {
+  addFiles(browserFiles, playwrightFiles(inviteConfig, {
     ...sweepEnv, ...signedInBrowser.env, ...signedInBrowser.jobs.fieldops.env, ...invite.env,
   }));
   covered.add(inviteConfig);
@@ -214,12 +372,12 @@ function ciCoverage(files, quarantine) {
   const portalConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
   const portalJourney = ciStep(signedInBrowser, 'fieldops',
     'node node_modules/@playwright/test/cli.js test -c ' + portalConfig + ' 2>&1 |');
-  addFiles(covered, playwrightFiles(portalConfig, {
+  addFiles(browserFiles, playwrightFiles(portalConfig, {
     ...sweepEnv, ...portalJourney.env, GITHUB_EVENT_NAME: 'merge_group',
     SUPABASE_URL: 'http://' + [127, 0, 0, 1].join('.') + ':54321',
     SUPABASE_ANON_KEY: 'listing-only',
   }));
-  const journeyConfig = 'playwright.fieldops.config.ts';
+  const journeyConfig = fieldopsConfig;
   const journeyCommand = `node node_modules/@playwright/test/cli.js test -c ${journeyConfig}`;
   // The hosted mode covers these specs. The default mode still has its own inventory.
   for (const [command, mode] of [
@@ -228,7 +386,7 @@ function ciCoverage(files, quarantine) {
   ]) {
     const journey = ciStep(signedInBrowser, 'fieldops', command);
     if (journey.env?.[mode] !== '1') throw new Error('Signed-in browser step must select ' + mode);
-    addFiles(covered, playwrightFiles(journeyConfig, {
+    addFiles(browserFiles, playwrightFiles(journeyConfig, {
       ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir(), ENV_FILE: os.devNull, ENV_FILE_APPEND: '0',
     }));
   }
@@ -240,14 +398,14 @@ function ciCoverage(files, quarantine) {
     const journey = ciStep(signedInBrowser, 'fieldops',
       `node node_modules/@playwright/test/cli.js test -c ${portalConfig} --output="$RUNNER_TEMP/${output}" 2>&1 |`);
     if (journey.env?.[mode] !== '1') throw new Error('Signed-in browser step must select ' + mode);
-    addFiles(covered, playwrightFiles(portalConfig, {
+    addFiles(browserFiles, playwrightFiles(portalConfig, {
       ...sweepEnv, ...journey.env, SUPABASE_URL: origin(ports.fixture), SUPABASE_ANON_KEY: 'fixture',
     }));
   }
   const consoleLive = 'scripts/ci-hosted/playwright.console-live.config.cjs';
   const consoleReadiness = ciStep(signedInBrowser, 'fieldops',
     'node node_modules/@playwright/test/cli.js test -c ' + consoleLive);
-  addFiles(covered, playwrightFiles(consoleLive, {
+  addFiles(browserFiles, playwrightFiles(consoleLive, {
     ...process.env, ...consoleReadiness.env, RUNNER_TEMP: os.tmpdir(), ENV_FILE: os.devNull, ENV_FILE_APPEND: '0',
   }));
   covered.add(consoleLive);
@@ -257,7 +415,7 @@ function ciCoverage(files, quarantine) {
   const portalSpeed = step('build-portal-landing', 'node scripts/ci-hosted/tasks.cjs build apps/portal');
   if (portalSpeed.env?.CI_PORTAL_SPEED !== '1') throw new Error('Portal build does not run the speed suite');
   for (const app of ['console-v2', 'portal']) {
-    addFiles(covered, playwrightFiles(appSpeedConfig, { ...process.env, SPEED_APP: app }));
+    addFiles(browserFiles, playwrightFiles(appSpeedConfig, { ...process.env, SPEED_APP: app }));
   }
   covered.add(appSpeedConfig);
 
@@ -266,6 +424,13 @@ function ciCoverage(files, quarantine) {
   addScripts('package.json', ['test:e2e:landing']);
   covered.add(workspace + '/playwright.e2e.config.ts');
   addScripts(workspace + '/package.json', ['test:a11y', 'test:e2e:console', 'test:e2e:console:seed']);
+
+  step('visual-baselines', 'node scripts/ci-hosted/tasks.cjs visual-preflight');
+  step('visual-baselines', 'node scripts/ci-hosted/tasks.cjs visual');
+  assert.equal(ci.jobs['signed-in-browser'].uses, './.github/workflows/signed-in-browser.yml');
+  assert(ci.jobs['ci-gate'].needs.includes('signed-in-browser'));
+  nightlyCoverage(files, browserFiles);
+  for (const entry of browserFiles) covered.add(entry);
 
   const devConfig = 'playwright.dev-report.config.ts';
   ciStep(deploy, 'e2e-report', 'node node_modules/@playwright/test/cli.js test --config ' + devConfig + ' > /dev/null 2>&1');
@@ -341,10 +506,17 @@ function ciCoverage(files, quarantine) {
 }
 
 function main() {
-  selfCheck();
   const publishUiInventory = process.env.UI_REQUESTED === 'true';
   const { GITHUB_RUN_ID: run, GITHUB_SHA: sha, GITHUB_OUTPUT: output } = process.env;
   if (publishUiInventory) assertRunContext(run, sha);
+  selfCheck();
+  if (process.argv[2] === '--self-check') return;
+  const flakes = require('../ops/ci/ui-flake-quarantine.js').loadUiFlakeQuarantine();
+  if (!flakes.valid) throw new Error(flakes.errors.join('\n'));
+  const untracked = execFileSync('git', ['ls-files', '--others', '--exclude-standard', '-z', '--',
+    'tests/e2e', 'tests/fieldops-e2e', 'apps/console-v2/tests/visual'], { encoding: 'utf8' })
+    .split('\0').filter(file => browserSpec.test(file) || visualSpec.test(file));
+  assert.equal(untracked.length, 0, 'Untracked Playwright specs: ' + untracked.join(', '));
   const files = tracked();
   const discovered = inventory(files);
   const quarantine = readJson(policyPath);
@@ -372,4 +544,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { hostedQaCoverage, coverageErrors };
+module.exports = { hostedQaCoverage, coverageErrors, nightlyPlan, verifyNightlyPlan, verifyBrowserInventory };

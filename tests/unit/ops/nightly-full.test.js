@@ -707,6 +707,7 @@ test('hosted nightly partitions extended suites exactly 1-to-1 across the 2 shar
     'Disposable loopback fixture network',
     'Start local Supabase',
     'Seed synthetic integration fixtures',
+    'Seed browser roles',
     'Install locked Chromium',
     'Stop local Supabase',
     'Remove local fixture network',
@@ -722,12 +723,12 @@ test('hosted nightly partitions extended suites exactly 1-to-1 across the 2 shar
     'esac',
     'case "${PLAYWRIGHT_JSON_OUTPUT_NAME##*/}" in',
     '  console.json)',
-    '    [[ -f console-build-ready && "$NIGHTLY_LOCAL_E2E" == 1 && -z "${CI+x}" ]] || exit 22',
+    '    [[ -f console-build-ready && -s "$DEMO_ACCOUNTS_PATH" && "$NIGHTLY_LOCAL_E2E" == 1 && -z "${CI+x}" ]] || exit 22',
     '    echo \'{"suites":[{"specs":[{"file":"console-session.spec.ts","line":12,"tests":[' +
       '{"projectName":"console","status":"expected","results":[{"status":"passed"}]}]}]}]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"',
     '    exit 0 ;;',
     '  portal-a11y-shared.json)',
-    '    [[ -f portal-build-ready && "$NIGHTLY_LOCAL_E2E" == 1 && -z "${CI+x}" ]] || exit 23',
+    '    [[ -f portal-build-ready && -s "$DEMO_ACCOUNTS_PATH" && "$NIGHTLY_LOCAL_E2E" == 1 && -z "${CI+x}" ]] || exit 23',
     '    echo \'{"suites":[{"specs":[{"file":"portal-smoke.spec.ts","line":7,"tests":[' +
       '{"projectName":"portal","status":"expected","results":[{"status":"passed"}]}]}]}]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"',
     '    exit 0 ;;',
@@ -833,6 +834,7 @@ function runNightlyShell(signal, supabase = 'exit 1', {
     '  "scripts/ci/nightly-result.cjs "*|"-p new Date().toISOString()") exec ' + realNode + ' "$@" ;;',
     '  *"@playwright/test/cli"*) exec ' + realNode + ' "$@" ;;',
     '  "scripts/ci/nightly-local.cjs fresh-main "*) ' + preflightFixture + ' ;;',
+    '  "scripts/ci/nightly-local.cjs browser-accounts "*) echo "browser fixture" > "$3" ;;',
     '  "scripts/ci/nightly-local.cjs console-readiness "*) echo "readiness fixture" > "$3" ;;',
     '  "scripts/ci/nightly-local.cjs env") echo SUPABASE_URL=http://127.0.0.1:54321; ' +
       'echo ' + JSON.stringify('SUPABASE_SERVICE_ROLE_KEY=' + fixtureValue) + ' ;;',

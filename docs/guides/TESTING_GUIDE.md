@@ -51,11 +51,18 @@ The [delivery checks](../../DELIVERY.md#checks) describe the ready-PR light gate
 
 The [hosted selector](../../scripts/ci-hosted/changes.cjs) selects light checks, and local impact verification reads the [deploy surface registry](../../config/ci/deploy-surfaces.json). Application tests live by suite in [`tests/`](../../tests). Database contract tests live in [`supabase/tests/pgtap/`](../../supabase/tests/pgtap), and the [pgTAP runner](../../scripts/tests/run-pgtap-cloud.js) implements the root pgTAP command.
 
-The required Lint steps on Unit Jest shard 1 inventory tracked test files, runner configurations and
-npm test commands. It compares the inventory with files selected by the hosted
-runners, the post-DEV browser report and the
-[suite quarantine](../../config/ci/test-suite-quarantine.json). The inventory step
-uses the runners' file-listing mode.
+The [suite inventory](../../scripts/ci-hosted/suite-coverage.cjs) on Unit Jest shard 1 compares tracked
+test files, runner configurations and npm commands with native file listings. For Playwright it checks
+the [nightly schedule](../../.github/workflows/nightly.yml), the [required jobs](../../.github/workflows/nightly-suite.yml)
+and the [shard commands](../../scripts/ci/nightly-suites.sh). Browser specs must appear in a hosted or
+extended Playwright listing before the separate post-DEV report is counted. The Console and Portal
+listings use the same generated operator and sender roles that the nightly job provisions on its
+disposable backend. Listing requires no database.
+
+Console V2 visual comparison runs when its visual directory contains tests. Every tracked visual
+spec must appear in the dedicated config's listing. The workspace update command regenerates
+snapshots with that config and remains [maintenance tooling](../../config/ci/nightly-out-of-scope.json).
+The manual visual-baselines job targets legacy Console and Portal.
 
 The first Ui Jest shard shares its locked dependency setup with Typecheck. Each
 runs for its own set of affected inputs. The suite inventory checks that the
@@ -66,9 +73,15 @@ Console V2 seed mode uses the app's fallback fonts so browser tests can run with
 external requests blocked.
 
 Wire new suites into an existing CI job where their dependencies are available.
-For a suite that needs unavailable infrastructure, record its scope, owning lead,
-reason, tracking issue and last active UTC date in the quarantine. CI fails on
-uncovered entries, expired quarantines and selectors that no longer cover a suite.
+The [suite exemption list](../../config/ci/test-suite-quarantine.json) is empty. CI rejects
+uncovered entries, expired exemptions and selectors that no longer cover a suite.
+
+For a [proven flake](../../config/ci/ui-flake-quarantine.json), use a project-specific runner
+`test_id`, an exact file in `spec_pattern`, and a `category`. Supply `flake_proof` as a GitHub Actions
+run URL or an object containing identical full `passed_sha` and `failed_sha` values. Reviewers
+verify the linked run or same-commit evidence. The [evaluator](../../scripts/ops/ci/ui-flake-quarantine.js)
+accepts one `{test_id, file, status}` record per execution. Only `passed` and `failed` are terminal.
+See [Delivery](../../DELIVERY.md#test-policy) for expiry, ownership and runner integration.
 
 The hosted database shards copy the synthetic provider into their disposable
 Edge stack. The outbound queue tests configure an exact reserved HTTPS URL
