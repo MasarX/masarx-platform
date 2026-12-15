@@ -218,6 +218,7 @@ const localWebServers = shouldStartLocalServers
   : [];
 
 export default defineConfig({
+  globalTimeout: require('./scripts/ci-hosted/test-deadlines.cjs').runnerDeadline('extended-tests'),
   testDir: "./tests/e2e",
   // Hosted signed-in jobs provision the fixtures for these specs and run them in full CI on
   // merge_group and the nightly schedule; see scripts/ci-hosted/signed-in-journeys.cjs.

@@ -25,6 +25,8 @@ const externalBaseURL = process.env.VERIFY_BASE?.trim();
 const baseURL = externalBaseURL || 'http://127.0.0.1:5175';
 
 export default defineConfig({
+  globalTimeout: require('../../scripts/ci-hosted/test-deadlines.cjs').runnerDeadline('e2e'),
+  timeout: 30_000,
   testDir: './tests/e2e',
   // Keep the stories serial because seed mode uses shared, mutable fixtures.
   workers: 1,

@@ -24,6 +24,9 @@ function guardPlan(entry, base, read = git) {
   if (entry === 'jest.cjs' && plan[0].content.includes('shard-completeness.cjs')) {
     plan.push(load('shard-completeness.cjs'));
   }
+  if (entry === 'jest.cjs' && plan[0].content.includes('test-selection-guard.cjs')) {
+    plan.push(load('test-selection-guard.cjs'), load('jest-discovery.cjs'));
+  }
   return plan;
 }
 function main() {

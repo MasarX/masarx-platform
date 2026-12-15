@@ -6,6 +6,17 @@ const fs = require('node:fs'); const path = require('node:path'); const crypto =
 const { createRequire } = require('node:module');
 const { runInNewContext } = require('node:vm');
 const { evaluate, identity, parseList, resultDetails, relativeFile } = require('./jest.cjs');
+const { checkCommand, checkResults, checkCollection, checkAssignments } = require('./test-selection-guard.cjs');
+for (const flag of ['--grep=smoke', '-t case', '--testNamePattern=one', '--only', '--passWithNoTests']) {
+  assert.throws(() => checkCommand('test ' + flag), /selection/);
+}
+assert.deepEqual(checkResults({ numTodoTests: 1 }, 0), ['UNAUTHORIZED_SKIPS']);
+const nativeCase = { suite: 'browser', job: 'ui', project: 'desktop', leg: 'en', file: 'one.spec.ts', id: 'one' };
+const otherLeg = { ...nativeCase, leg: 'ar' };
+const collection = { cases: [nativeCase, otherLeg], complete: true, errors: [] };
+assert.equal(checkAssignments(checkCollection(collection, [nativeCase.file]), [[nativeCase], [otherLeg]]).total, 2);
+assert.throws(() => checkAssignments(collection.cases, [[nativeCase], [nativeCase]]), /overlapping/);
+assert.throws(() => checkCollection({ ...collection, complete: false }, [nativeCase.file]), /Incomplete/);
 const { bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch } = require('./backend.cjs');
 const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
 const { handleRequest, handleConnect } = require('./deny-egress.cjs');

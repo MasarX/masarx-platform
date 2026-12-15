@@ -8,6 +8,7 @@ import { defineConfig, devices } from '@playwright/test';
 // sibling Wave 14 agents). Warm-server runs still finish in 3-9s, so the
 // new budget only matters during cold-start contention.
 export default defineConfig({
+  globalTimeout: require('../../scripts/ci-hosted/test-deadlines.cjs').runnerDeadline('e2e'),
   testDir: './tests/a11y',
   timeout: 60_000,
   retries: 0,

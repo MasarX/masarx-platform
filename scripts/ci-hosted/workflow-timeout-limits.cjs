@@ -170,4 +170,4 @@ function evaluateTimeouts(workflows, timings, today) {
   return { runners, tracked, errors };
 }
 
-module.exports = { evaluateTimeouts };
+module.exports = { cap, checkSample, evaluateTimeouts };

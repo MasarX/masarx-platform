@@ -25,7 +25,7 @@ function run(command, args) {
 function listPlaywrightReport(config, { filters = [], cwd = root, env } = {}) {
   const cli = require.resolve('@playwright/test/cli');
   return JSON.parse(execFileSync(process.execPath, [cli, 'test', '-c', config, '--list', '--reporter=json', ...filters], {
-    cwd, env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd, env, encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
   }));
 }
 async function runLandingE2e() {

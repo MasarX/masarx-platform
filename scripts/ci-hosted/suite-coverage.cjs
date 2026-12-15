@@ -8,6 +8,9 @@ const { browserSuites, appSpeedConfig, listPlaywrightReport } = require('./tasks
 const { shardFiles } = require('./pgtap.cjs');
 const { integrationInventory, integrationShardFiles, exceptionFile, hostedQaShard, hostedQaScripts } = require('./integration.cjs');
 const { verifyShardPartition } = require('./shard-completeness.cjs');
+const { checkCollection, checkAssignments, checkCommand } = require('./test-selection-guard.cjs');
+const { discoverJest, collectedIds } = require('./jest.cjs');
+const { checkDeadlines, bounded, runnerDeadline } = require('./test-deadlines.cjs');
 const { rollbackFiles } = require('./rollback.cjs');
 const { assertRunContext, fileEvidence } = require('./ui-jest-coverage.cjs');
 
@@ -15,10 +18,11 @@ const policyPath = 'config/ci/test-suite-quarantine.json';
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const tracked = () => execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
   .split('\0').filter(Boolean);
-const testFile = /(?:\.(?:test|spec|e2e)\.[cm]?[jt]sx?$|\.test\.sh$|(?:^|\/)test_[^/]+\.py$|_test\.(?:dart|go|py)$|(?:^|\/)(?:jest|vitest|playwright)[^/]*\.config(?:\.[^.\/]+)*\.[cm]?[jt]s$|(?:^|\/)\.detoxrc\.[cm]?js$|^supabase\/(?:rollback\/)?tests\/.*\.sql$|^tests\/load\/[^/]+\.[cm]?js$)/i;
+const testFile = /(?:(?:^|\/)(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)__tests__\/(?!.*\.fixtures\.).*\.[cm]?[jt]sx?$|\.(?:test|spec|e2e)\.[cm]?[jt]sx?$|\.test\.sh$|(?:^|\/)test_[^/]+\.py$|_test\.(?:dart|go|py)$|(?:^|\/)(?:jest|vitest|playwright)[^/]*\.config(?:\.[^.\/]+)*\.[cm]?[jt]s$|(?:^|\/)\.detoxrc\.[cm]?js$|^supabase\/(?:rollback\/)?tests\/.*\.sql$|^tests\/load\/[^/]+\.[cm]?js$)/i;
 const owners = new Set(['MasarX Delivery', 'MasarX QA', 'MasarX Design']);
 
 function inventory(files) {
+  assert.equal(new Set(files).size, files.length, 'Duplicate tracked entry');
   const discovered = files.filter(file => testFile.test(file));
   for (const manifest of files.filter(file => /(?:^|\/)package\.json$/.test(file))) {
     for (const name of Object.keys(readJson(manifest).scripts || {})) {
@@ -128,23 +132,45 @@ function ciStep(workflow, job, command, gate) {
 
 function listJson(command, args, options) {
   return JSON.parse(execFileSync(command, args, {
-    encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], ...options,
+    encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], ...options,
   }));
 }
 
-function playwrightFiles(config, env, projects = []) {
-  const report = listPlaywrightReport(config, { env, filters: projects.map(project => '--project=' + project) });
-  assert(!report.errors?.length, 'Playwright collection failed: ' + config);
-  if (projects.length) {
-    const listed = new Set();
-    function collect(suite) {
-      for (const spec of suite.specs) for (const test of spec.tests) listed.add(test.projectName);
-      for (const child of suite.suites || []) collect(child);
+function playwrightCases(report, config, leg, projects = []) {
+  const cases = [];
+  const files = report.suites.map(suite => path.resolve(report.config.rootDir, suite.file));
+  // spec.file may point to a shared registration helper. The top-level
+  // suite names the tracked entry point that Playwright actually selected.
+  function collect(suite, file) {
+    for (const spec of suite.specs) {
+      assert(spec.tests.length, 'Empty Playwright case in ' + spec.file);
+      for (const test of spec.tests) {
+        assert(typeof test.projectName === 'string', 'Missing Playwright project');
+        cases.push({ suite: 'playwright', job: config, project: test.projectName || 'default', leg,
+          file, id: spec.id, title: spec.title });
+      }
     }
-    report.suites.forEach(collect);
-    assert.deepEqual(listed, new Set(projects), 'Empty or unexpected Playwright project: ' + projects.join(', '));
+    for (const child of suite.suites || []) collect(child, file);
   }
-  return report.suites.map(suite => path.resolve(report.config.rootDir, suite.file));
+  report.suites.forEach((suite, index) => collect(suite, files[index]));
+  checkCollection({ cases, errors: report.errors, complete: report.stats?.skipped === cases.length }, files);
+  if (projects.length) assert.deepEqual(new Set(cases.map(row => row.project)), new Set(projects), 'Empty or unexpected Playwright project');
+  return cases;
+}
+
+function checkPreviewLegs(legs) {
+  const planned = ['en', 'ar'].flatMap(leg => legs[0].map(row => ({
+    ...row, leg, id: row.title.replace(/\ben\b/g, leg),
+  })));
+  checkAssignments(planned, legs.map(rows => rows.map(row => ({ ...row, id: row.title }))));
+}
+
+function playwrightFiles(config, env, projects = [], leg = config) {
+  const report = listPlaywrightReport(config, { env, filters: ['--forbid-only', ...projects.map(project => '--project=' + project)] });
+  const cases = playwrightCases(report, config, leg, projects);
+  for (const project of report.config.projects) bounded(project.timeout, 120000, config + ' test timeout');
+  bounded(report.config.globalTimeout, runnerDeadline('extended-tests'), config + ' runner deadline');
+  return [...new Set(cases.map(row => row.file))];
 }
 
 function addFiles(covered, paths) {
@@ -186,6 +212,9 @@ function logicalLines(script) {
 }
 
 function verifyNightlyPlan({ nightly, suite, full, runner, scripts, visual }) {
+  for (const line of logicalLines(runner).split('\n')) {
+    if (/\b(?:npm run test|run_browser|playwright test|vitest run|jest\b)/.test(line) && !line.trim().startsWith('#')) checkCommand(line);
+  }
   assert(nightly.on?.schedule?.some(row => row.cron?.trim()), 'Missing nightly schedule');
   const call = nightly.jobs.tier3;
   assert.equal(call.uses, './.github/workflows/nightly-suite.yml');
@@ -246,6 +275,12 @@ function verifyNightlyPlan({ nightly, suite, full, runner, scripts, visual }) {
   assert.match(runner, /^  first=\$\(find apps\/console-v2\/tests\/visual -type f .* -iname '\*\.spec\.\*' -o -iname '\*\.test\.\*' .* -print -quit\) \|\| exit 1$/m);
   assert.equal(requireBrowser(portal, 'console_v2 true test:visual --'), 'if has_console_v2_visual_specs; then');
   assert(lines.includes('npm run "$script" --workspace @masarx/console-v2 "$@"'));
+  const consoleScript = 'playwright test --config=playwright.e2e.config.ts';
+  assert.equal(visual['test:e2e:console:seed'], consoleScript + ' --grep-invert @live-readiness');
+  assert.equal(visual['test:e2e:console:live'], consoleScript + ' --grep @live-readiness');
+  assert.equal(visual['test:e2e:console'], visual['test:e2e:console:seed']);
+  checkCommand(visual['test:a11y']);
+  checkCommand(visual.test);
   assert.equal(visual['test:visual'], 'playwright test --config=' + path.basename(visualConfig));
   // Snapshot maintenance uses the identical config. public-ci's visual-baselines targets legacy apps.
   assert.equal(visual['test:visual:update'], visual['test:visual'] + ' --update-snapshots');
@@ -311,10 +346,17 @@ function ciCoverage(files, quarantine) {
     ['ui', 'ui:fieldops', 'jest.config.ui.fieldops.js', 'npm run test:ui:fieldops -- --runInBand'],
   ]) {
     step(job, command);
+    checkCommand(readJson('package.json').scripts['test:' + kind]);
     const listJest = (...args) => listJson('npm', ['run', '--silent', 'test:' + kind, '--', '--listTests', '--json', '--runInBand', ...args]);
     const inventory = listJest();
     const coveredFiles = addFiles(covered, inventory);
-    if (kind === 'ui') {
+    if (kind === 'ui:fieldops') {
+      collectedIds(discoverJest('test:' + kind, kind, process.env), coveredFiles, process.cwd());
+    } else if (kind === 'unit') {
+      const shards = ci.jobs[job].strategy.matrix.shard;
+      verifyShardPartition(inventory, shards.map(index => listJest('--shard=' + index + '/' + shards.length)),
+        { label: 'Unit Jest', minShards: 2 });
+    } else if (kind === 'ui') {
       const shards = ci.jobs[job].strategy.matrix.shard;
       uiShards = checkUiShards(inventory, shards.map(index => listJest('--shard=' + index + '/' + shards.length)))
         .map(files => fileEvidence(files.map(file => path.relative(process.cwd(), file).split(path.sep).join('/'))));
@@ -336,20 +378,31 @@ function ciCoverage(files, quarantine) {
 
   const workspace = 'apps/console-v2';
   const vitest = step('ui', 'npm run test --workspace @masarx/console-v2 -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}');
-  const vitestBin = path.join(path.dirname(require.resolve('vitest/package.json', { paths: [path.resolve(workspace)] })), 'vitest.mjs');
-  const consoleV2Files = addFiles(covered, listJson(process.execPath, [vitestBin, 'list', '--filesOnly', '--json'], {
-    cwd: workspace, env: { ...process.env, ...vitest.env },
-  }).map(row => row.file));
+  checkCommand(readJson(workspace + '/package.json').scripts.test);
+  const consoleV2Files = addFiles(covered, listJson(process.execPath,
+    [path.resolve(__dirname, 'vitest-discovery.cjs'), ...ci.jobs.ui.strategy.matrix.shard.map(String)], {
+      cwd: workspace, env: { ...process.env, ...vitest.env }, timeout: 480000,
+    }));
   covered.add(workspace + '/vitest.config.ts');
   addScripts(workspace + '/package.json', ['test', 'test:watch', 'test:coverage']);
 
-  step('ui', 'SWEEP_LOCALE="$locale" node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |');
-  // The locales share a file inventory, so list once using the nightly context.
+  const preview = step('ui', 'SWEEP_LOCALE="$locale" node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |');
+  const localeLoop = [...preview.run.matchAll(/^for locale in (.+); do$/gm)];
+  assert.equal(localeLoop.length, 1, 'Missing or duplicate preview locale loop');
+  const locales = localeLoop[0][1].split(' ');
+  assert.deepEqual(locales, ['en', 'ar'], 'Unexpected preview locales');
   const sweepEnv = {
     ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'schedule', RUNNER_ENVIRONMENT: 'github-hosted',
     RUNNER_TEMP: os.tmpdir(), SWEEP_LOCALE: 'en',
   };
-  addFiles(browserFiles, playwrightFiles('scripts/ci-hosted/preview-sweep.config.cjs', sweepEnv));
+  const sweep = 'scripts/ci-hosted/preview-sweep.config.cjs';
+  const legs = locales.map(locale => playwrightCases(listPlaywrightReport(sweep, {
+    env: { ...sweepEnv, SWEEP_LOCALE: locale }, filters: ['--forbid-only'],
+  }), sweep, locale));
+  // Only the locale token varies in generated preview titles. Compare case
+  // identities across locales so a substitution at equal counts still fails.
+  checkPreviewLegs(legs);
+  addFiles(browserFiles, legs.flat().map(row => row.file));
   const journeyStep = step('ui', 'node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |');
   addFiles(browserFiles, playwrightFiles('scripts/ci-hosted/preview-sweep.config.cjs', { ...sweepEnv, ...journeyStep.env }));
 
@@ -519,6 +572,7 @@ function main() {
   assert.equal(untracked.length, 0, 'Untracked Playwright specs: ' + untracked.join(', '));
   const files = tracked();
   const discovered = inventory(files);
+  checkDeadlines(files);
   const quarantine = readJson(policyPath);
   const { covered, consoleV2Files, uiFiles, uiShards } = ciCoverage(files, quarantine);
   const errors = coverageErrors(discovered, covered, quarantine, new Date().toISOString().slice(0, 10));
@@ -544,4 +598,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { hostedQaCoverage, coverageErrors, nightlyPlan, verifyNightlyPlan, verifyBrowserInventory };
+module.exports = { checkPreviewLegs, playwrightCases, inventory, hostedQaCoverage, coverageErrors, nightlyPlan, verifyNightlyPlan, verifyBrowserInventory };

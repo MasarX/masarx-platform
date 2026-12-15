@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { sanitize, environmentSecrets, failureDetails } = require('./diagnostics.cjs');
+const { bounded } = require('./test-deadlines.cjs');
 const TERMINATE_GRACE_MS = 5000;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -31,11 +32,22 @@ function lines(consume) {
 }
 
 function run(command, args, { env = process.env, timeout = 600000, quiet = false, printQuietFailure = true, logFile, logPrefix = '', includeStderr = false,
-  onLine = () => false, idleMs = 0, idleMessage = () => 'No progress before deadline', subscribeProgress } = {}) {
+  active = () => ({}), onLine = () => false, idleMs = 0, idleMessage = () => 'No progress before deadline', subscribeProgress } = {}) {
   return new Promise((resolve, reject) => {
+    bounded(timeout, 2 ** 31 - 1, 'process timeout');
     const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     const secrets = environmentSecrets(env);
     let stdout = ''; let stderr = ''; let combined = ''; let stopped; let idle; let killTimer;
+    let diagnostic;
+    const deadline = reason => {
+      if (stopped) return;
+      const { file, phase, job } = active();
+      const clean = value => sanitize(value, secrets).replace(/[\r\n]/g, ' ').slice(0, 250);
+      diagnostic = { job: clean(job || env.GITHUB_JOB || path.basename(command)),
+        file: clean(file || (args[0]?.match(/^[\w./-]+\.[cm]?[jt]s$/) ? args[0] : 'unavailable')),
+        phase: clean(phase || 'execution') };
+      stop(reason + ' ' + JSON.stringify(diagnostic));
+    };
     const stop = reason => {
       if (stopped) return;
       stopped = reason;
@@ -50,7 +62,7 @@ function run(command, args, { env = process.env, timeout = 600000, quiet = false
       if (!idleMs || stopped) return;
       clearTimeout(idle);
       const progressAt = Date.now();
-      idle = setTimeout(() => stop(idleMessage(Date.now() - progressAt)), idleMs);
+      idle = setTimeout(() => deadline(idleMessage(Date.now() - progressAt)), idleMs);
     };
     const consume = line => {
       try { if (onLine(line)) touch(); } catch (error) { stop(error.message); }
@@ -64,7 +76,7 @@ function run(command, args, { env = process.env, timeout = 600000, quiet = false
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
     child.stdout.on('data', text => { stdout += text; if (includeStderr) combined += text; out.push(text); });
     child.stderr.on('data', text => { stderr += text; if (includeStderr) combined += text; err.push(text); });
-    const timer = setTimeout(() => stop(`Process exceeded ${timeout}ms`), timeout);
+    const timer = setTimeout(() => deadline(`Process exceeded ${timeout}ms`), timeout);
     touch();
     const unsubscribe = idleMs ? subscribeProgress?.(touch) : undefined;
     let launchError;
@@ -75,7 +87,7 @@ function run(command, args, { env = process.env, timeout = 600000, quiet = false
       if (status !== 0 || launchError || stopped) {
         const error = new Error(sanitize(stopped || launchError?.message || `${path.basename(command)} ${args[0]} failed (exit ${status})`, secrets));
         error.failure = { ...failureDetails({ status, signal, error: launchError, stdout, stderr }, secrets),
-          timeout: Boolean(stopped), output: sanitize(`${stdout}\n${stderr}`, secrets) };
+          timeout: Boolean(diagnostic), ...(diagnostic && { active: diagnostic }), output: sanitize(`${stdout}\n${stderr}`, secrets) };
         // Quiet machine-readable output is still available, redacted and complete, on failure.
         if (quiet && printQuietFailure) console.error(error.failure.output);
         reject(error);
