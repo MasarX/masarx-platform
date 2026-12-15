@@ -14,6 +14,33 @@ function writeJson(filePath, value) {
   fs.writeFileSync(filePath, JSON.stringify(value, null, 2) + '\n', 'utf8');
 }
 
+test('customer shipment fixtures use the job manifest and retain the local fallback', () => {
+  const { readDemoManifest } = require('../../../scripts/qa/lib/public-tracking-fixtures');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nightly-manifest-'));
+  const manifestPath = path.join(root, 'browser-accounts.json');
+  const fallback = path.join(root, 'tmp', 'demo-accounts.json');
+  const cwd = jest.spyOn(process, 'cwd').mockReturnValue(root);
+  const previous = process.env.DEMO_ACCOUNTS_PATH;
+  try {
+    const data = { organization: { id: 'org' }, clients: [{ id: 'client' }], senders: [{ id: 'sender' }] };
+    fs.writeFileSync(manifestPath, JSON.stringify(data), { mode: 0o600 });
+    process.env.DEMO_ACCOUNTS_PATH = manifestPath;
+    expect(readDemoManifest()).toEqual({ organizationId: 'org', clientId: 'client', senderId: 'sender', manifestPath });
+    expect(fs.existsSync(fallback)).toBe(false);
+    fs.mkdirSync(path.dirname(fallback));
+    fs.writeFileSync(fallback, JSON.stringify(data));
+    process.env.DEMO_ACCOUNTS_PATH = 'missing.json';
+    expect(() => readDemoManifest()).toThrow('missing.json');
+    delete process.env.DEMO_ACCOUNTS_PATH;
+    expect(readDemoManifest().manifestPath).toBe(fallback);
+  } finally {
+    cwd.mockRestore();
+    fs.rmSync(root, { recursive: true, force: true });
+    if (previous === undefined) delete process.env.DEMO_ACCOUNTS_PATH;
+    else process.env.DEMO_ACCOUNTS_PATH = previous;
+  }
+});
+
 describe('ensure-demo-accounts-manifest', () => {
   let logSpy;
 

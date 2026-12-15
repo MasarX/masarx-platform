@@ -14,8 +14,8 @@ const { expiryUnboundExitCode } = require('./console-v2-auth-qa-fixture.cjs');
 const root = process.cwd();
 const candidate = createRequire(path.join(root, 'package.json'));
 const {
-  completePins, configureHostedDatabase, disableHostedAutovacuum, hostedStackPorts,
-  imageGuard, installHostedCli, migrationInventory, verifyHostedDatabaseInit, writeHostedStackConfig,
+  completePins, configureHostedDatabase, configureHostedEphemeralTuning, disableHostedAutovacuum, hostedStackPorts,
+  imageGuard, installHostedCli, isDisposableHostedCi, migrationInventory, verifyHostedDatabaseInit, writeHostedStackConfig,
 } = require('./backend.cjs');
 const { prepareImages } = require('./images.cjs');
 const { run, TERMINATE_GRACE_MS } = require('./process.cjs');
@@ -259,6 +259,9 @@ async function qualify(stackOnly) {
         }
         mark('databaseSettings');
         await disableHostedAutovacuum(status.DB_URL, dbPort, admin, db);
+        if (isDisposableHostedCi(process.env)) {
+          await configureHostedEphemeralTuning(status.DB_URL, dbPort, admin, db, { env: process.env });
+        }
         await configureHostedDatabase(admin, db, false);
         mark('migrationReplay');
         fs.rmdirSync(path.join(supabaseDir, 'migrations'));

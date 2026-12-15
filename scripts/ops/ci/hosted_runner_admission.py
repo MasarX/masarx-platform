@@ -14,7 +14,6 @@ import sys
 import tempfile
 import time
 import uuid
-from urllib.parse import quote
 
 from hosted_runner_api import (
     ActionsAPI, FILTERED_RUN_LIMIT, ReadUnavailable, read_with_app, repository_name, rows,
@@ -74,25 +73,18 @@ def active_runs(api, repository):
     return result
 
 
-def merge_builds(value):
-    if type(value) is not int or value <= 0:
-        raise ReadUnavailable("merge-queue Build concurrency must be a positive integer")
-    return value
-
-
-def refresh_snapshot(repositories, cap_repository, default_branch):
+def refresh_snapshot(repositories, cap_repository):
     try:
         controls = read_with_app(VARIABLE_READER, cap_repository, __file__, "read-controls", cap_repository,
-                                 default_branch, timeout=CACHE_SECONDS)
+                                 timeout=CACHE_SECONDS)
     except ReadUnavailable as error:
-        raise ReadUnavailable(f"{CAP_VARIABLE} or merge-queue Build concurrency could not be read") from error
+        raise ReadUnavailable(f"{CAP_VARIABLE} could not be read") from error
     cap = cap_value(controls["cap"])
-    builds = merge_builds(controls["merge_builds"])
     runs = []
     for repository in repositories:
         runs.extend(read_with_app(ACTIONS_READER, repository, __file__, "read-actions", repository,
                                   timeout=CACHE_SECONDS))
-    return {"cap": cap, "merge_builds": builds, "runs": runs}
+    return {"cap": cap, "runs": runs}
 
 
 def current_snapshot(state, now, refresh, save):
@@ -146,37 +138,16 @@ def reservation_load(reservations, runs, now, snapshot_at=None):
     return outstanding, retained
 
 
-def reserved_workflow(run, cap_repository, default_branch):
-    if run["repository"] != cap_repository:
-        return None
-    if run["event"] == "merge_group":
-        return "merge_group", run["workflow"]
-    if run["branch"] == default_branch and run["event"] in ("push", "workflow_run"):
-        return "main_push_wave", run["workflow"]
-    return None
-
-
-def projected_load(snapshot, reserve, merge_group, cap_repository, default_branch, outstanding, planned):
+def projected_load(snapshot, reserve, cap_repository, default_branch, outstanding, planned):
     runs = snapshot["runs"]
     running = sum(run["running"] for run in runs)
+    # A direct squash can start a main push at any time. Count running jobs only once.
     occupied = Counter()
-    active_builds = 0
-    build_key = ("merge_group", merge_group["buildWorkflow"])
     for run in runs:
-        key = reserved_workflow(run, cap_repository, default_branch)
-        if key is None:
-            continue
-        occupied[key] += run["running"]
-        if key == build_key:
-            active_builds += 1
-
-    build_slots = min(snapshot["merge_builds"], active_builds + 1)
-    widths = {("merge_group", path): build_slots * width
-              for path, width in merge_group["workflows"].items()}
-    # Only the merge queue can introduce a main push.
-    if active_builds or any(("main_push_wave", path) in occupied for path in reserve):
-        widths.update({("main_push_wave", path): width for path, width in reserve.items()})
-    unused = sum(max(0, width - occupied[key]) for key, width in widths.items())
+        if (run["repository"] == cap_repository and run["branch"] == default_branch
+                and run["event"] in ("push", "workflow_run")):
+            occupied[run["workflow"]] += run["running"]
+    unused = sum(max(0, width - occupied[path]) for path, width in reserve.items())
     return running + unused + outstanding + planned
 
 
@@ -256,7 +227,7 @@ def wait_for_capacity(directory, requests, plan, repositories, cap_repository, d
             waiters[ticket] = now
             position = list(waiters).index(ticket) + 1
             snapshot = current_snapshot(
-                state, now, lambda: refresh_snapshot(repositories, cap_repository, default_branch),
+                state, now, lambda: refresh_snapshot(repositories, cap_repository),
                 lambda: save_state(state_path, state),
             )
             now = time.time()
@@ -273,7 +244,7 @@ def wait_for_capacity(directory, requests, plan, repositories, cap_repository, d
                     state["reservations"], runs, now, state["attempted_at"],
                 )
                 projected = projected_load(
-                    snapshot, plan["reserve"], plan["mergeGroup"], cap_repository, default_branch, outstanding, planned,
+                    snapshot, plan["reserve"], cap_repository, default_branch, outstanding, planned,
                 )
                 if position == 1 and projected <= snapshot["cap"]:
                     for request in requests:
@@ -386,18 +357,12 @@ def main():
 
 
 def app_read(argv):
-    operation, repository, *args = argv
+    operation, repository = argv
     try:
         repository = repository_name(repository)
         api = ActionsAPI()
         if operation == "read-controls":
-            branch = quote(args[0], safe="")
-            rules = api.get(f"/repos/{repository}/rules/branches/{branch}")
-            queues = [rule for rule in rules if rule["type"] == "merge_queue"]
-            if len(queues) != 1:
-                raise ReadUnavailable("one applied merge-queue rule is required")
-            result = {"cap": api.get(f"/repos/{repository}/actions/variables/{CAP_VARIABLE}")["value"],
-                      "merge_builds": queues[0]["parameters"]["max_entries_to_build"]}
+            result = {"cap": api.get(f"/repos/{repository}/actions/variables/{CAP_VARIABLE}")["value"]}
         else:
             result = active_runs(api, repository)
         print(json.dumps(result))

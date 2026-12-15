@@ -17,7 +17,7 @@ jest.mock('@playwright/test', () => ({ defineConfig: config => config }));
 function loadSweepConfig(mode) {
   const env = jest.replaceProperty(process, 'env', {
     GITHUB_ACTIONS: 'true',
-    GITHUB_EVENT_NAME: 'merge_group',
+    GITHUB_EVENT_NAME: 'schedule',
     RUNNER_ENVIRONMENT: 'github-hosted',
     RUNNER_TEMP: tmpdir(),
     SWEEP_LOCALE: 'en',

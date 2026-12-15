@@ -65,7 +65,8 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px 6px;
+  /* Column gap sits before each separator; .crumb-wrap repeats it after (#2320). */
+  gap: 2px var(--s-1);
   margin-inline-start: var(--s-3);
   padding-block: 4px;
   padding-inline-start: var(--s-3);
@@ -80,6 +81,7 @@
 .topbar__crumbs .crumb-wrap {
   display: inline-flex;
   align-items: center;
+  gap: var(--s-1);
   min-width: 0;
 }
 .topbar__crumbs .crumb {

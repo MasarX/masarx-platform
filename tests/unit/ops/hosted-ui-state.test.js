@@ -39,12 +39,20 @@ describe('hosted-ui-state', () => {
     expect(summary.ui_state).toBe('auth-required');
   });
 
+  test.each(['ui_resource_preflight', 'workflow-intake-smoke'])('never reruns %s after an infrastructure failure', stepLabel => {
+    expect(classifyHostedUiRetryPolicy({
+      failureClass: 'resource-unavailable',
+      outputText: 'Smoke check failed after timeout and returned HTTP 503',
+      stepLabel,
+    })).toEqual({ retryable: false, retry_class: 'not-retryable', max_retries: 0 });
+  });
+
   test('classifyHostedUiRetryPolicy allows one bounded retry for infrastructure-class failures only', () => {
     expect(isInfrastructureRetryableText('Smoke check failed after timeout and returned HTTP 503')).toBe(true);
     expect(classifyHostedUiRetryPolicy({
       failureClass: 'resource-unavailable',
       outputText: 'Smoke check failed after timeout and returned HTTP 503',
-      stepLabel: 'ui_resource_preflight',
+      stepLabel: 'verify:cloud:ui',
     })).toEqual({
       retryable: true,
       retry_class: 'infrastructure',

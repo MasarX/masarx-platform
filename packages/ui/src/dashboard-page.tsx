@@ -8,7 +8,6 @@ import {
   UiCommandDefinition,
   UiDashboardConfig,
   UiMe,
-  UiNavigation,
   UiReadRegistry,
 } from "@masarx/api";
 import { getUiDefaults } from "@masarx/config";
@@ -359,43 +358,34 @@ export async function DashboardPage({
   }
 
   const ui = createUiServerClient();
-  let context: { me: UiMe; navigation: UiNavigation } | null = null;
-  let commandRegistry: UiCommandDefinition[] = [];
-  let readRegistry: UiReadRegistry | null = null;
-  let errorMessage: string | null = null;
-  let commandRegistryError: string | null = null;
-  let readRegistryError: string | null = null;
-  const dashboardDefaults = resolveDashboardConfig(null);
-  let dashboardConfig = dashboardDefaults;
-
-  try {
-    context = await ui.context(appKey);
-  } catch (error) {
-    errorMessage = formatUiError(error, t("errors.loadContext"));
-  }
-
-  try {
-    const resolved = await ui.dashboardConfig();
-    dashboardConfig = resolveDashboardConfig(resolved);
-  } catch {
-    dashboardConfig = dashboardDefaults;
-  }
-
-  const registryResult = await fetchCommandRegistry(ui);
-  commandRegistry = registryResult.commands;
-  if (registryResult.error) {
-    commandRegistryError = formatUiError(
-      registryResult.error,
-      t("errors.loadCommands"),
-    );
-  }
-
-  try {
-    readRegistry = await ui.readRegistry();
-  } catch (error) {
-    readRegistryError = formatUiError(error, t("errors.loadRegistry"));
-    readRegistry = null;
-  }
+  // Role labels are independent of the registry. Use the shared catalog if the lookup is denied.
+  const roleLookups = typeof ui.listLookupValues === "function"
+    ? Promise.resolve().then(() => ui.listLookupValues(ROLE_LOOKUP_CATEGORY)).catch(() => null)
+    : Promise.resolve(null);
+  const [[contextResult, configResult, readRegistryResult], registryResult] =
+    await Promise.all([
+      Promise.allSettled([
+        Promise.resolve().then(() => ui.context(appKey)),
+        Promise.resolve().then(async () => resolveDashboardConfig(await ui.dashboardConfig())),
+        Promise.resolve().then(() => ui.readRegistry()),
+      ]),
+      fetchCommandRegistry(ui),
+    ]);
+  const context = contextResult.status === "fulfilled" ? contextResult.value : null;
+  const errorMessage = contextResult.status === "rejected"
+    ? formatUiError(contextResult.reason, t("errors.loadContext"))
+    : null;
+  const dashboardConfig = configResult.status === "fulfilled"
+    ? configResult.value
+    : resolveDashboardConfig(null);
+  const commandRegistry = registryResult.commands;
+  const commandRegistryError = registryResult.error
+    ? formatUiError(registryResult.error, t("errors.loadCommands"))
+    : null;
+  const readRegistry = readRegistryResult.status === "fulfilled" ? readRegistryResult.value : null;
+  const readRegistryError = readRegistryResult.status === "rejected"
+    ? formatUiError(readRegistryResult.reason, t("errors.loadRegistry"))
+    : null;
 
   if (!context || errorMessage) {
     return (
@@ -512,10 +502,7 @@ export async function DashboardPage({
     fetchResourceMetrics(ui, Object.keys(onboardingQueries), {
       syntheticMetrics: onboardingQueries,
     }),
-    // The role's name comes from its user_type lookup row; without rows it falls back to the shared catalog.
-    typeof ui.listLookupValues === "function"
-      ? ui.listLookupValues(ROLE_LOOKUP_CATEGORY).catch(() => null)
-      : Promise.resolve(null),
+    roleLookups,
   ]);
   if (readAssignedReviews) {
     resourceCounts.set("manual_review_tasks.assigned", assignedReviewCount);
