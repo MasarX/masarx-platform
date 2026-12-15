@@ -95,34 +95,68 @@ const indirectWait = {
 
 const placeholderReason = /^(?:intentional|false positive|lint exception|needed|required|test only|todo)[.!]?$/i;
 
-export function requireTimingReasons(results) {
-  for (const result of results) {
+const timingRules = new Set(['no-restricted-syntax', indirectRuleId]);
+const diagnosticKey = ({ ruleId, line, column, message }) => `${ruleId}:${line}:${column}:${message}`;
+const hasValidReason = (suppressions) => suppressions.every(({ justification }) => {
+  const reason = justification.trim();
+  return reason && !placeholderReason.test(reason);
+});
+
+export function requireTimingReasons(results, strictResults = []) {
+  for (const [index, result] of results.entries()) {
+    const accounted = new Set(
+      result.messages.filter(({ ruleId }) => timingRules.has(ruleId)).map(diagnosticKey),
+    );
     for (const { suppressions, ...diagnostic } of result.suppressedMessages) {
-      if (!['no-restricted-syntax', indirectRuleId].includes(diagnostic.ruleId)) continue;
+      if (!timingRules.has(diagnostic.ruleId)) continue;
       if (diagnostic.message === waitMessage) {
         result.messages.push(diagnostic);
         result.errorCount++;
+        accounted.add(diagnosticKey(diagnostic));
         continue;
       }
-      if (suppressions.every(({ justification }) => {
-        const reason = justification.trim();
-        return reason && !placeholderReason.test(reason);
-      })) continue;
+      if (hasValidReason(suppressions)) {
+        accounted.add(diagnosticKey(diagnostic));
+        continue;
+      }
       result.messages.push({
         ...diagnostic,
         message: 'Give a specific reason for this test timing exception.',
       });
       result.errorCount++;
+      accounted.add(diagnosticKey(diagnostic));
+    }
+    const strict = strictResults[index];
+    if (!strict) continue;
+    for (const diagnostic of strict.messages) {
+      if (!timingRules.has(diagnostic.ruleId)) continue;
+      const key = diagnosticKey(diagnostic);
+      if (accounted.has(key)) continue;
+      result.messages.push(diagnostic);
+      result.errorCount++;
+      accounted.add(key);
     }
   }
   return results;
 }
 
+export function createTimingLinters(cwd) {
+  const options = { cwd, overrideConfigFile: 'config/lint/eslint-test-timing.mjs' };
+  return {
+    normal: new ESLint(options),
+    strict: new ESLint({ ...options, allowInlineConfig: false }),
+  };
+}
+
 export async function lintTimingFiles(cwd, files) {
   if (!files.length) return '';
-  const eslint = new ESLint({ cwd, overrideConfigFile: 'config/lint/eslint-test-timing.mjs' });
-  const results = requireTimingReasons(await eslint.lintFiles(files));
-  const formatter = await eslint.loadFormatter('stylish');
+  const { normal, strict } = createTimingLinters(cwd);
+  const [normalResults, strictResults] = await Promise.all([
+    normal.lintFiles(files),
+    strict.lintFiles(files),
+  ]);
+  const results = requireTimingReasons(normalResults, strictResults);
+  const formatter = await normal.loadFormatter('stylish');
   return formatter.format(results.filter(({ errorCount }) => errorCount));
 }
 

@@ -86,6 +86,11 @@ const timingCases = [
   ['destructured Playwright method', 'const { waitForTimeout: nap } = page; await nap(10);', WAIT, indirect],
   ['chained browser alias', 'const first = page["waitForTimeout"]; const second = first; await second(1);', WAIT, indirect],
   ['suppressed Playwright call', '// eslint-disable-next-line no-restricted-syntax -- Wait for capture.\nawait page.waitForTimeout(1);', WAIT, direct],
+  ['inline unicode-escaped rule off', '/* eslint "no-restricted-synta\\u0078": "off" */\nawait page.waitForTimeout(1000);', WAIT, direct],
+  ['inline rule off after single-quote regex', "const r = /'/; /* eslint no-restricted-syntax: off */ const s = '';\nawait page.waitForTimeout(1000);", WAIT, direct],
+  ['inline indirect rule off after backtick regex', 'const r = /`/; /* eslint timing/no-indirect-wait: 0 */\nconst s = `x`;\nconst nap = page.waitForTimeout.bind(page); await nap(1000);', WAIT, indirect],
+  ['inline rule reconfigured to unrelated selector', '/* eslint no-restricted-syntax: ["error", "WithStatement"] */\nawait page.waitForTimeout(1000);', WAIT, direct],
+  ['inline indirect rule off on timer alias', '/* eslint timing/no-indirect-wait: "off" */\nconst arm = setTimeout; new Promise(r => arm(r, 100));', TIMER, indirect],
   ['unreasoned alias suppression', 'const arm = setTimeout;\n// eslint-disable-next-line timing/no-indirect-wait\narm(resolve, 5);', REASON, indirect],
   ['diagnostic deadline', 'const arm = setTimeout;\n// eslint-disable-next-line timing/no-indirect-wait -- Bound hierarchy diagnostic capture.\narm(() => reject(Error("deadline")), 100);'],
   ['controlled clocks', 'jest.advanceTimersByTime(100); vi.advanceTimersByTime(100);'],
@@ -103,12 +108,15 @@ beforeAll(() => {
     ...timingCases.map(([, code]) => ['tests/fieldops-e2e/helpers/probe.ts', code]),
   ];
   const script = `
-    import { ESLint } from 'eslint';
-    import { requireTimingReasons } from './config/lint/eslint-test-timing.mjs';
-    const eslint = new ESLint({ overrideConfigFile: 'config/lint/eslint-test-timing.mjs' });
+    import { createTimingLinters, requireTimingReasons } from './config/lint/eslint-test-timing.mjs';
+    const { normal, strict } = createTimingLinters(process.cwd());
     const results = [];
     for (const [filePath, code] of ${JSON.stringify(inputs)}) {
-      const [result] = requireTimingReasons(await eslint.lintText(code, { filePath }));
+      const [normalResult, strictResult] = await Promise.all([
+        normal.lintText(code, { filePath }),
+        strict.lintText(code, { filePath }),
+      ]);
+      const [result] = requireTimingReasons(normalResult, strictResult);
       results.push(result.messages.map(({ ruleId, message }) => [ruleId, message]));
     }
     console.log(JSON.stringify(results));
