@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 const repoRoot = process.cwd();
+const staged = process.argv[2] === '--staged';
 const configPath = 'config/lint/frontend-lint.json';
 
 function failConfig(message) {
@@ -79,10 +80,10 @@ function loadConfig() {
     if (!/^[A-Za-z_$][\w$]*$/.test(receiver)) failConfig(`${label} must be an identifier.`);
     return receiver;
   });
-  const playwrightConfigSources = mapStringEntries(
+  const playwrightConfigSources = staged ? [] : mapStringEntries(
     policy.playwrightConfigs, 'playwrightConfigs', readPlaywrightConfig
   );
-  if (!playwrightConfigSources.length) failConfig('playwrightConfigs must contain at least one file.');
+  if (!staged && !playwrightConfigSources.length) failConfig('playwrightConfigs must contain at least one file.');
 
   return { ignoreMatchers, allowMatchers, allowFromReceivers, playwrightConfigSources };
 }
@@ -90,7 +91,7 @@ function loadConfig() {
 const { ignoreMatchers, allowMatchers, allowFromReceivers, playwrightConfigSources } = loadConfig();
 
 const scanArgs = process.argv.slice(2).filter((arg) => arg && !arg.startsWith('-'));
-const scanRoots = (scanArgs.length ? scanArgs : ['apps', 'packages'])
+const scanRoots = staged ? [] : (scanArgs.length ? scanArgs : ['apps', 'packages'])
   .map((dir) => (path.isAbsolute(dir) ? dir : path.join(repoRoot, dir)))
   .filter((dir) => fs.existsSync(dir));
 
@@ -193,7 +194,7 @@ function addViolation(rule, relPath, index, content, detail) {
 }
 
 function lintFile(file) {
-  const content = fs.readFileSync(file.full, 'utf8');
+  const content = file.content ?? fs.readFileSync(file.full, 'utf8');
 
   if (!isRuleAllowed('supabaseUrl', file.rel)) {
     const supabaseUrlRegex = /https?:\/\/[a-z0-9-]+\.supabase\.co/gi;
@@ -240,6 +241,13 @@ function lintFile(file) {
 }
 
 const files = [];
+if (staged) {
+  for (const [rel, content] of JSON.parse(fs.readFileSync(0, 'utf8'))) {
+    if (allowedExtensions.has(path.extname(rel)) && !isIgnoredPath(rel)) {
+      files.push({ rel, content, full: path.join(repoRoot, rel) });
+    }
+  }
+}
 for (const root of scanRoots) {
   const stat = fs.statSync(root);
   const relBase = toPosix(path.relative(repoRoot, root));
@@ -318,7 +326,7 @@ function lintPlaywrightCoverage() {
   }
 }
 
-lintPlaywrightCoverage();
+if (!staged) lintPlaywrightCoverage();
 
 if (violations.length) {
   console.error('[lint:frontend] Violations detected:');
@@ -330,6 +338,7 @@ if (violations.length) {
 }
 
 async function finish() {
+  if (staged) return;
   if (scanArgs.length === 0) {
     const { collectTimingFiles } = require('../../config/lint/test-timing.cjs');
     const { lintTimingFiles } = await import('../../config/lint/eslint-test-timing.mjs');
