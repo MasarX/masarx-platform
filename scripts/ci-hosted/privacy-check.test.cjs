@@ -63,6 +63,7 @@ function fixture(t, workflow = publicCi) {
     ...process.env,
     GIT_AUTHOR_NAME: 'Fixture', GIT_COMMITTER_NAME: 'Fixture',
     GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_EMAIL: email,
+    GIT_AUTHOR_DATE: '1710000000 +0000', GIT_COMMITTER_DATE: '1710000000 +0000',
   };
   const gitResult = (args, overrides = {}) => spawnSync('git', ['-c', 'commit.gpgsign=false', ...args], {
     cwd, env: { ...env, ...overrides }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
@@ -206,6 +207,63 @@ test('the pinned target excludes inherited history while candidate commits are s
 const zero = '0'.repeat(40);
 const topicRef = 'refs/heads/topic';
 const hookInstaller = join(__dirname, 'install-privacy-hook.cjs');
+
+for (const [role, offset] of [['author', '+0300'], ['committer', '-0500']]) {
+  test(`the installed hook and PR scanner reject a non-UTC ${role} at or before the tip`, t => {
+    const { cwd, root, git, gitResult, scan } = fixture(t);
+    const commit = (message, overrides) => {
+      git(['commit', '--allow-empty', '-qm', message], overrides);
+      return git(['rev-parse', 'HEAD']);
+    };
+    git(['init', '--bare', '--initial-branch=main', join(root, 'remote')]);
+    git(['remote', 'add', 'origin', join(root, 'remote')]);
+    const dates = { [`GIT_${role.toUpperCase()}_DATE`]: `1710000000 ${offset}` };
+    commit('Published history', dates);
+    const base = commit('Published base');
+    git(['push', 'origin', 'HEAD:refs/heads/main']);
+    for (const args of [[], ['--verify']]) {
+      const install = spawnSync(process.execPath, [hookInstaller, ...args], { cwd, encoding: 'utf8' });
+      assert.equal(install.status, 0, install.stderr);
+    }
+
+    commit('First UTC commit');
+    assert.equal(scan(base).status, 0);
+    git(['push', 'origin', `HEAD:${topicRef}`]);
+    const second = commit('Second UTC commit');
+    assert.equal(scan(base).status, 0);
+    git(['push', 'origin', 'HEAD:refs/heads/clean']);
+    const refs = () => git(['ls-remote', '--heads', 'origin']);
+    const published = refs();
+    const bad = commit('One non-UTC offset', dates);
+    const finding = `non-utc-${role}-offset commit/${bad.slice(0, 12)}:${role === 'author' ? 1 : 2}`;
+    const assertRefused = ref => {
+      const pr = scan(base);
+      assert.equal(pr.status, 1);
+      assert.equal(pr.stderr, finding + '\n');
+      const push = gitResult(['push', 'origin', `${second}:refs/heads/also-clean`, `HEAD:${ref}`]);
+      assert.equal(push.status, 1);
+      assert.ok(push.stderr.includes(finding), push.stderr);
+      assert.equal(refs(), published);
+    };
+    assertRefused('refs/heads/new');
+    commit('UTC tip');
+    assertRefused(topicRef);
+  });
+}
+
+test('checks the stored offset even when Git formats negative zero as UTC', t => {
+  const { git, scan, write } = fixture(t);
+  git(['commit', '--allow-empty', '-qm', 'Base']);
+  const base = git(['rev-parse', 'HEAD']);
+  git(['commit', '--allow-empty', '-qm', 'Candidate']);
+  const raw = git(['cat-file', 'commit', 'HEAD']);
+  write('object', raw.replace(' +0000\n', ' -0000\n') + '\n');
+  const bad = git(['hash-object', '-t', 'commit', '-w', 'object']);
+  git(['switch', '--detach', bad]);
+  const result = scan(base);
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr, `non-utc-author-offset commit/${bad.slice(0, 12)}:1\n`);
+});
 
 test('checks the exact push range, including branch creation, orphan roots, and force updates', t => {
   const { cwd, git, write } = fixture(t);
