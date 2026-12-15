@@ -169,7 +169,7 @@ export function TableColumnPanel({
               onDragOver={onDragOver(column.key)}
               onDrop={onDrop(column.key)}
             >
-              <div className="flex flex-1 items-center gap-2">
+              <span className="flex flex-1 items-center gap-2">
                 <button
                   type="button"
                   draggable
@@ -197,7 +197,7 @@ export function TableColumnPanel({
                   />
                   <span>{columnLabel}</span>
                 </label>
-              </div>
+              </span>
               <div className="flex items-center gap-2">
                 <Button
                   type="button"

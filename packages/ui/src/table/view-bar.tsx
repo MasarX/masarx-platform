@@ -335,6 +335,7 @@ export function TableViewBar({
                     key={view.id}
                     value={view.id}
                     disabled={!hasBaseHref}
+                    aria-controls={undefined}
                     data-testid={
                       resolvedTestIdPrefix
                         ? `${resolvedTestIdPrefix}-view-tab-${view.id}`
