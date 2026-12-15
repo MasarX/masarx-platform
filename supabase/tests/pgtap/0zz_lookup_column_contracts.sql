@@ -5,7 +5,19 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(12);
+SELECT plan(13);
+
+SELECT is_empty(
+  $$SELECT table_name, column_name
+      FROM public.lookup_column_contracts c
+     WHERE c.table_schema = 'public' AND c.column_name ILIKE '%status%'
+       AND NOT EXISTS (
+         SELECT 1 FROM information_schema.columns col
+          WHERE (col.table_schema, col.table_name, col.column_name)
+              = (c.table_schema, c.table_name, c.column_name)
+       )$$,
+  'Every public status contract references an existing column'
+);
 
 -- Fixtures (kept minimal; rolled back at end of file)
 INSERT INTO public.organizations (id, name, slug)

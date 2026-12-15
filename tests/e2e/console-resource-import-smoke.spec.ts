@@ -487,7 +487,8 @@ test.describe("console resource import", () => {
 
     await expect(ready).toBeVisible({ timeout: 30_000 });
     await ready.click();
-    await expect(page.getByText("Import scope")).toBeVisible({ timeout: 30_000 });
+    const scopeTitle = page.getByText("Import scope", { exact: true });
+    await expect(scopeTitle).toBeVisible({ timeout: 30_000 });
 
     await pickComboboxValue(page, "console-resource-scope-tenant", organizationName);
     await pickComboboxValue(page, "console-resource-scope-client", demoClientId);
@@ -513,7 +514,7 @@ test.describe("console resource import", () => {
     await expect(page.getByRole("button", { name: "Approve and import" })).toBeEnabled({ timeout: 30_000 });
 
     if (isCaptureEnabled()) {
-      await page.getByText("Import scope").first().scrollIntoViewIfNeeded();
+      await scopeTitle.scrollIntoViewIfNeeded();
       await captureViewport(
         page,
         resolveEvidencePath(evidenceGroup, "console-resource-import-scope-selectors.png"),
