@@ -4,7 +4,7 @@ const { join } = require('node:path');
 const { Client } = require('pg');
 const { DOMParser } = require('@xmldom/xmldom');
 const { by, device, element, waitFor } = require('detox');
-const { connection, fixtureDirectory, reason } = require('../../../scripts/ci-hosted/fieldops-fixture.cjs');
+const { connection, fixtureDirectory, reason, seedHubPickup } = require('../../../scripts/ci-hosted/fieldops-fixture.cjs');
 const { nativeCase } = require('./native-case-evidence.cjs');
 const { readAndroidWindowHierarchy } = require('./android-window-hierarchy.cjs');
 
@@ -169,7 +169,7 @@ function allowForegroundLocation(instrument, helper, locationEvidence) {
   tapScreenCenter({ x: left, y: top, width: right - left, height: bottom - top });
 }
 
-async function signIn(driver, stage) {
+async function signIn(driver, stage, home = more) {
   const email = by.id('mobile-signin-email');
   stage('password-form', 'toBeVisible', 'mobile-signin-email');
   await visible(email);
@@ -179,8 +179,8 @@ async function signIn(driver, stage) {
   await element(by.id('mobile-signin-password')).replaceText(driver.password);
   stage('submit-sign-in', 'tap', 'mobile-signin-submit');
   await element(by.id('mobile-signin-submit')).tap();
-  stage('driver-shell-more', 'toBeVisible');
-  await visible(more);
+  stage('signed-in-shell', 'toBeVisible');
+  await visible(home);
 }
 
 async function writes(organizationId, driver) {
@@ -610,6 +610,34 @@ describe('FieldOps Android disposable fixture', () => {
         await expectProofScreenTheme(allowed, 'dark', stage, 'forced-dark');
       });
     });
+
+  it('renders singular and plural hub pickup release labels on Android', async () => {
+    const fixture = JSON.parse(readFileSync(join(fixtureDirectory(), 'fieldops-fixture.json'), 'utf8'));
+    const one = await seedHubPickup(fixture);
+    const three = await seedHubPickup(fixture, 3);
+    const menu = tab('Open menu');
+    const queue = by.id('mobile-v2-hub-pickup-queue');
+    await nativeCase('fixture', 'hub-pickup-release-labels', async stage => {
+      await device.launchApp({ newInstance: true, delete: true });
+      await signIn(one, stage, menu);
+      await element(menu).tap();
+      const hub = tab('Hub Pickup');
+      await visible(hub);
+      await element(hub).tap();
+
+      stage('single-parcel-release', 'toExist', 'mobile-v2-hub-pickup-queue');
+      const first = tab('Select ' + one.customer);
+      await visible(first);
+      await element(first).tap();
+      await waitFor(element(by.text('Release 1 parcel'))).toExist().withTimeout(15_000);
+
+      stage('three-parcel-release', 'toExist', 'mobile-v2-hub-pickup-queue');
+      const next = tab('Select ' + three.customer);
+      await waitFor(element(next)).toBeVisible().whileElement(queue).scroll(120, 'right');
+      await element(next).tap();
+      await waitFor(element(by.text('Release 3 parcels'))).toExist().withTimeout(15_000);
+    }, { driver: 'counter', drivers: [one, three] });
+  });
 
   async function expectEnforcementRefusal(stage, withReadinessBlockers = false) {
     stage('refusal-baseline', 'toMatchObject');

@@ -5,9 +5,20 @@ import {
   formatMobileV2CurrencyCompact,
   formatMobileV2Eta,
   minutesSinceMs,
+  normalizeHubPickupCode,
 } from "../../../apps/fieldops/src/mobile-v2-ops-helpers";
 
 describe("mobile v2 ops helpers", () => {
+  test.each([
+    ["012345", "012345"],
+    ["٠١٢٣٤٥", "012345"],
+    ["۰۱۲۳۴۵", "012345"],
+    ["٠1۲٣٤5", "012345"],
+    [" ٠١٢x٣ ", " 012x3 "],
+  ])("normalizes pickup digits in %j while preserving other characters", (input, expected) => {
+    expect(normalizeHubPickupCode(input)).toBe(expected);
+  });
+
   describe("formatMobileV2Eta", () => {
     test("returns Now for zero/negative", () => {
       expect(formatMobileV2Eta(0)).toBe("Now");

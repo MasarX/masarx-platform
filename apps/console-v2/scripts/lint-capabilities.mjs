@@ -250,6 +250,9 @@ const BACKEND_ONLY_ACCEPTED = Object.freeze(new Set([
   'hold.read',
   'hold.write',
   'kyc.write',
+  'hub_pickup.read',           // mobile-only (FieldOps hub desk)
+  'hub_pickup.release',        // mobile-only (FieldOps hub desk)
+  'hub_pickup.recover',        // mobile-only (FieldOps hub desk supervisor)
   'location_pings.write',      // mobile-only (Field Ops app)
   'route_execution_manifest.read', // warehouse-scoped authorization inside the FieldOps manifest RPC
   'route_execution_manifest.load', // warehouse-scoped authorization inside the FieldOps scan RPC

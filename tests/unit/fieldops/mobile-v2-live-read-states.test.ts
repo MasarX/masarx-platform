@@ -22,6 +22,7 @@ import {
   parseTripList,
   readFieldopsRiderTodayPayload,
 } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
+import { getStrings, hubPickupCodeErrorMessage, selectFieldOpsPluralCategory } from "../../../apps/fieldops/src/i18n";
 import { isMobileV2CashDropTabDenied } from "../../../apps/fieldops/src/mobile-v2-navigation";
 import {
   MOBILE_V2_PREVIEW_CASH_DROP,
@@ -234,4 +235,55 @@ describe("FieldOps loader quick actions (#600 Design decision)", () => {
     expect(query.initialData?.quickActions).toBe(fixture.quickActions);
     expect(fixture.quickActions?.length ?? 0).toBeGreaterThan(0);
   });
+});
+
+test.each([
+  ["code_expired", "dispatch-expired", false],
+  ["code_locked", null, false],
+  [null, "dispatch-completed", true],
+] as const)("hub pickup preserves the reissue action and reason %s", (codeIssue, codeReissueDispatchId, canRelease) => {
+  const [item] = parseHubPickupList([{ id: "pickup", customer: "Fixture recipient", codeIssue, codeReissueDispatchId, canRelease }]);
+  expect(item).toMatchObject({ codeIssue: codeIssue ?? undefined, codeReissueDispatchId: codeReissueDispatchId ?? undefined, canRelease });
+});
+
+test("hub pickup exposes recovery only for a locked challenge offered by the server", () => {
+  const pickup = { id: "pickup", customer: "Fixture recipient" };
+  const [authorized, counter, stale] = parseHubPickupList([
+    { ...pickup, codeIssue: "code_locked", codeRecoveryChallengeId: "challenge" },
+    { ...pickup, codeIssue: "code_locked", codeRecoveryChallengeId: null },
+    { ...pickup, codeIssue: "code_expired", codeRecoveryChallengeId: "challenge" },
+  ]);
+  expect(authorized).toMatchObject({ codeRecoveryChallengeId: "challenge", hasReleasePermission: false, canRelease: false });
+  expect(counter?.codeRecoveryChallengeId).toBeUndefined();
+  expect(stale?.codeRecoveryChallengeId).toBeUndefined();
+});
+
+test("hub pickup release labels select localized plural forms without Intl.PluralRules", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(Intl, "PluralRules")!;
+  Object.defineProperty(Intl, "PluralRules", { ...descriptor, value: undefined });
+  try {
+    expect(selectFieldOpsPluralCategory("en", 1)).toBe("one");
+    expect(selectFieldOpsPluralCategory("en", 2)).toBe("other");
+    expect(selectFieldOpsPluralCategory("ar", 1)).toBe("one");
+    expect(selectFieldOpsPluralCategory("ar", 2)).toBe("two");
+    expect(selectFieldOpsPluralCategory("ar", 3)).toBe("few");
+    expect(selectFieldOpsPluralCategory("ar-AE", 3)).toBe("few");
+    expect(selectFieldOpsPluralCategory("ar", 11)).toBe("many");
+    expect(selectFieldOpsPluralCategory("ar", 103)).toBe("few");
+  } finally {
+    Object.defineProperty(Intl, "PluralRules", descriptor);
+  }
+});
+
+test("hub pickup displays a localized reason for send limits and verification lockout", () => {
+  const labels = getStrings("ar").hubPickup;
+  expect(hubPickupCodeErrorMessage(Object.assign(new Error(), { code: "PT429" }), "ar")).toBe(labels.sendLimitReached);
+  expect(hubPickupCodeErrorMessage(Object.assign(new Error(), { code: "PT409" }), "ar")).toBe(labels.codeIssues.code_locked);
+});
+
+test("hub pickup preserves an intake refusal and its first-code action", () => {
+  const [item] = parseHubPickupList([{
+    id: "pickup", customer: "Fixture recipient", codeIssue: "intake_actor_not_authorized", canRetryCode: true, hasReleasePermission: true,
+  }]);
+  expect(item).toMatchObject({ codeIssue: "intake_actor_not_authorized", canRetryCode: true, hasReleasePermission: true, canRelease: false });
 });

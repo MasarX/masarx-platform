@@ -98,6 +98,7 @@ interface ReturnedRow extends Record<string, unknown> {
   destination_city?: string;        // SSOT: derived projection alias from addresses.city (joined via destination_address_id)
   cod_amount?: number;              // SSOT: shipments.cod_amount (verify against view)
   cod_currency?: string;            // SSOT: shipments.cod_currency (verify against view)
+  hub_pickup_intake_issue?: string | null;
   service_type: string;             // SSOT: shipments.service_type (verify against view)
   updated_at: string;               // SSOT: shipments.updated_at (verify against view)
 }
@@ -155,10 +156,15 @@ export function ReturnedToBranchModule() {
         sortable: false,
         filterable: false,
         render: (_raw, row) => (
-          <RecommendedReturnChip
-            shipment={row}
-            organizationId={scope.tenant?.id ?? null}
-          />
+          <>
+            <RecommendedReturnChip shipment={row} organizationId={scope.tenant?.id ?? null} />
+            {row.hub_pickup_intake_issue && (
+              <p className="state__hint">
+                {t(`returnedToBranch.hubPickupIntakeIssues.${row.hub_pickup_intake_issue}`,
+                  t('returnedToBranch.hubPickupIntakeIssues.other'))}
+              </p>
+            )}
+          </>
         ),
       },
       { key: 'updated_at', label: t('returnedToBranch.columns.updated'), format: 'datetime', sortable: true },
