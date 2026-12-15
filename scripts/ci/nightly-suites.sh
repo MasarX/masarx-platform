@@ -7,7 +7,7 @@ sha=$(git rev-parse HEAD)
 hosted=${NIGHTLY_HOSTED_EXTENDED:-0}
 extended_shard=${NIGHTLY_EXTENDED_SHARD:-all}
 case "$extended_shard" in
-  all|console|portal-a11y-shared|fieldops-console-v2) ;;
+  all|console|portal-fieldops-v2) ;;
   *)
     echo "Extended tests received an unknown shard: $extended_shard" >&2
     exit 1
@@ -209,7 +209,7 @@ else
 fi
 mkdir -p ci-reports
 
-if shard_includes portal-a11y-shared; then
+if shard_includes portal-fieldops-v2; then
   property_seed=$((16#${sha:0:8}))
   property_runs=4096
   printf '[nightly] property settings PROPERTY_TEST_SEED=%s PROPERTY_TEST_RUNS=%s\n' "$property_seed" "$property_runs" | tee -a nightly.log
@@ -277,7 +277,7 @@ if run_suite 'Start local Supabase' error '' start_local_stack &&
       RUN_WEBHOOK_HTTP_TESTS=true RUN_API_GATEWAY_HTTP_TESTS=true \
       node scripts/ci-hosted/jest.cjs integration || :
   fi
-  if shard_includes portal-a11y-shared; then
+  if shard_includes portal-fieldops-v2; then
     run_suite 'Edge smoke' red '' env RUN_LOCAL_EDGE_TESTS=true EDGE_SMOKE_REQUIRED=1 npm run test:edge-smoke || :
   fi
 fi
@@ -314,12 +314,12 @@ if [[ $chromium_ready -eq 1 ]]; then
       run_browser 'Console E2E' console env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
         E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated E2E_PROJECTS=console \
         npm run test:e2e -- --project=console || :
-    elif shard_includes portal-a11y-shared; then
+    elif shard_includes portal-fieldops-v2; then
       run_browser 'Portal shared and accessibility E2E' portal-a11y-shared env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
         E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated E2E_PROJECTS=portal,a11y,shared \
         npm run test:e2e -- --project=portal --project=a11y --project=shared || :
     fi
-    if shard_includes fieldops-console-v2; then
+    if shard_includes portal-fieldops-v2; then
       run_browser 'FieldOps mobile web E2E' fieldops-mobile env RUN_FIELDOPS_E2E=1 npm run test:e2e:fieldops-mobile -- || :
       if run_suite 'Build local FieldOps web export' error '' npm exec --offline --workspace @masarx/fieldops -- \
         expo export --platform web --output-dir "$stack/fieldops-web"; then
@@ -342,7 +342,7 @@ if [[ $chromium_ready -eq 1 ]]; then
     run_browser 'Console V2 seed E2E' console-v2-seed npm run test:e2e:console:seed --workspace @masarx/console-v2 -- || :
     run_browser 'Console V2 accessibility' console-v2-a11y console_v2 true test:a11y -- || :
   fi
-  if shard_includes fieldops-console-v2; then
+  if shard_includes portal-fieldops-v2; then
     if has_console_v2_visual_specs; then
       run_browser 'Console V2 visual' console-v2-visual console_v2 true test:visual -- || :
     else

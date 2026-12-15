@@ -859,7 +859,10 @@ unzip() { printf 'unpacked\n'; }
           continue;
         }
         const fullWidth = matrixAxisWidth(strategy.matrix, `${file}/${id}`, 'schedule');
-        expect(limit).toBe(`\${{ github.event_name == 'pull_request' && 1 || ${fullWidth} }}`);
+        const expected = file === 'codeql.yml' && id === 'analyze'
+          ? `\${{ (github.event_name == 'pull_request' || github.workflow != 'CodeQL') && 1 || ${fullWidth} }}`
+          : `\${{ github.event_name == 'pull_request' && 1 || ${fullWidth} }}`;
+        expect(limit).toBe(expected);
       }
     }
   });
@@ -2787,7 +2790,7 @@ unzip() { printf 'unpacked\n'; }
     expect(analyze.strategy.matrix).toEqual({
       language: ['javascript-typescript', 'actions'],
     });
-    expect(analyze.strategy['max-parallel']).toBe("${{ github.event_name == 'pull_request' && 1 || 2 }}");
+    expect(analyze.strategy['max-parallel']).toBe("${{ (github.event_name == 'pull_request' || github.workflow != 'CodeQL') && 1 || 2 }}");
     expect(analyze.steps.find(step => step.uses?.startsWith('github/codeql-action/analyze@')).with.category)
       .toBe('/language:${{ matrix.language }}');
   });

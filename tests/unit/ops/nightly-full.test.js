@@ -637,7 +637,7 @@ test('nightly reports fresh-checkout failure without publishing credentials or s
   ]);
 });
 
-test('hosted nightly partitions extended suites exactly 1-to-1 across the 3 shards and rejects unknown shards', () => {
+test('hosted nightly partitions extended suites exactly 1-to-1 across the 2 shards and rejects unknown shards', () => {
   const bad = runNightlyShell(':', ':', { hosted: true, extendedShard: 'unknown' });
   expect(bad.status).toBe(1);
   expect(bad.stderr).toContain('Extended tests received an unknown shard: unknown');
@@ -658,7 +658,7 @@ test('hosted nightly partitions extended suites exactly 1-to-1 across the 3 shar
     'Stop local Supabase',
     'Remove local fixture network',
   ]);
-  for (const shard of ['console', 'portal-a11y-shared', 'fieldops-console-v2']) {
+  for (const shard of ['console', 'portal-fieldops-v2']) {
     fs.rmSync(path.join(root, 'result.json'), { force: true });
     fs.rmSync(path.join(root, 'nightly.log'), { force: true });
     const run = runNightlyShell(':', ':', {
@@ -675,12 +675,10 @@ test('hosted nightly partitions extended suites exactly 1-to-1 across the 3 shar
       .map(entry => entry.name);
   }
   expect(shardSuites.console).toEqual(['Console E2E']);
-  expect(shardSuites['portal-a11y-shared']).toEqual([
+  expect(shardSuites['portal-fieldops-v2']).toEqual([
     'Calendar properties and production contracts',
     'Edge smoke',
     'Portal shared and accessibility E2E',
-  ]);
-  expect(shardSuites['fieldops-console-v2']).toEqual([
     'FieldOps mobile web E2E',
     'Build local FieldOps web export',
     'FieldOps E2E',

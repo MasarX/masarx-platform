@@ -168,7 +168,7 @@ test('runs the complete hosted suite only on main and allows disposable branch d
   expect(suite.jobs['extended-tests'].name).toBe('Extended local browser and Edge tests (${{ matrix.shard }})');
   expect(suite.jobs['extended-tests'].strategy).toEqual({
     'fail-fast': false,
-    matrix: { shard: ['console', 'portal-a11y-shared', 'fieldops-console-v2'] },
+    matrix: { shard: ['console', 'portal-fieldops-v2'] },
   });
   expect(suite.jobs['extended-tests'].steps.at(-2)).toMatchObject({
     env: {
@@ -224,9 +224,9 @@ test('requires the hosted suite, extended tests and exact-commit CodeQL before D
   expect(publicCi.jobs['ci-gate'].needs).toContain('database-pgtap');
 });
 
-test('partitions all hosted-extended suites 1-to-1 across the 3 matrix shards with zero overlap', () => {
+test('partitions all hosted-extended suites 1-to-1 across the 2 matrix shards with zero overlap', () => {
   const shards = suite.jobs['extended-tests'].strategy.matrix.shard;
-  expect(shards).toEqual(['console', 'portal-a11y-shared', 'fieldops-console-v2']);
+  expect(shards).toEqual(['console', 'portal-fieldops-v2']);
   const fullScript = readFileSync(resolve(root, 'scripts/ci/nightly-full.sh'), 'utf8');
   const suitesScript = readFileSync(resolve(root, 'scripts/ci/nightly-suites.sh'), 'utf8');
   for (const shard of shards) {

@@ -45,6 +45,14 @@ const SHARED_REUSABLE_WEIGHTS = {
   'pr-hygiene.yml': { pull_request: 1, pull_request_target: 1, push: 1, schedule: 1 },
 };
 
+function calledMaxParallel(strategy, callInputs) {
+  const limit = strategy?.['max-parallel'];
+  if (typeof limit === 'number' && Number.isInteger(limit) && limit > 0) return limit;
+  if (typeof limit !== 'string' || !callInputs) return null;
+  const match = /^\$\{\{ \(github\.event_name == '[a-z_]+' \|\| github\.workflow != '[^']+'\) && (\d+) \|\| (\d+) \}\}$/.exec(limit.trim());
+  return match ? Number(match[1]) : null;
+}
+
 function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs) {
   const weights = {};
   for (const [id, job] of Object.entries(jobs)) {
@@ -68,7 +76,8 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs
     if (Object.hasOwn(matrix ?? {}, 'include')) {
       throw new Error(`Cannot count hosted CI matrix for ${id}: include can add jobs`);
     }
-    const legs = matrix === undefined ? 1 : matrixAxisWidth(matrix, id, event);
+    const maxParallel = count === peakHostedJobs ? calledMaxParallel(job.strategy, callInputs) : null;
+    const legs = matrix === undefined ? 1 : Math.min(matrixAxisWidth(matrix, id, event), maxParallel ?? Infinity);
 
     if (job.uses) {
       const sharedMatch = SHARED_REUSABLE_WORKFLOW.exec(job.uses);

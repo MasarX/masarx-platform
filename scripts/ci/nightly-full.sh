@@ -14,7 +14,7 @@ if [[ $# -ne 0 ]]; then
   elif [[ $# -eq 1 && $1 == --hosted-extended=* ]]; then
     extended_shard=${1#--hosted-extended=}
     case "$extended_shard" in
-      console|portal-a11y-shared|fieldops-console-v2) ;;
+      console|portal-fieldops-v2) ;;
       *)
         echo "Extended tests received an unknown shard: $extended_shard" >&2
         exit 1

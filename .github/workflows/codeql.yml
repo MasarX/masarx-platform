@@ -31,7 +31,7 @@ jobs:
       security-events: write
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
+      max-parallel: ${{ (github.event_name == 'pull_request' || github.workflow != 'CodeQL') && 1 || 2 }}
       matrix:
         # Merge protection expects pull requests to report both categories scanned on main.
         language: [javascript-typescript, actions]
@@ -108,6 +108,11 @@ jobs:
             fieldops-fixture-apks-v1-${{ runner.os }}-${{ runner.arch }}-${{
             hashFiles('package-lock.json', '.nvmrc', 'apps/fieldops/**', 'packages/**',
             'tests/e2e/fieldops-e2e-detox/**', 'config/ci/fieldops-android.json',
+            'config/ci/mobile-fieldops-release-env-contract.json',
+            'scripts/utils/load-public-env.js', 'scripts/utils/env-file.js',
+            'scripts/ops/fieldops-release-contract.js',
+            'scripts/ops/mobile/fieldops-expo-peer-resolver.cjs',
+            'scripts/ci-hosted/disposable-backend.cjs',
             '.github/workflows/fieldops-android-detox.yml') }}
         run: |
           python3 -I - <<'PY'

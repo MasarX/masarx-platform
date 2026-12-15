@@ -532,6 +532,23 @@ test('fixture-detox caches verified deterministic fixture APKs and fails closed 
   const save = writesSteps.find(step => step.name === 'Save verified fixture APKs cache');
   expect(restore.uses).toBe('actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
   expect(restore.with.key).toContain('fieldops-fixture-apks-v1-${{ runner.os }}-${{ runner.arch }}-');
+  for (const input of [
+    'package-lock.json',
+    '.nvmrc',
+    'apps/fieldops/**',
+    'packages/**',
+    'tests/e2e/fieldops-e2e-detox/**',
+    'config/ci/fieldops-android.json',
+    'config/ci/mobile-fieldops-release-env-contract.json',
+    'scripts/utils/load-public-env.js',
+    'scripts/utils/env-file.js',
+    'scripts/ops/fieldops-release-contract.js',
+    'scripts/ops/mobile/fieldops-expo-peer-resolver.cjs',
+    'scripts/ci-hosted/disposable-backend.cjs',
+    '.github/workflows/fieldops-android-detox.yml',
+  ]) {
+    expect(restore.with.key).toContain(`'${input}'`);
+  }
   expect(restore.with.path).toContain('apks.sha256');
   for (const step of [setupJava, gradleCache, buildApks]) {
     expect(step.if).toBe("steps.fixture_apks.outputs.cache-hit != 'true'");
