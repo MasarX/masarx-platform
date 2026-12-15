@@ -3,6 +3,9 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { fileWall, validWall, jestWalls, runTiming, historyStats, validatePolicy, assessCost,
   validateGaps, costDecision } = require('./file-cost.cjs');
+const { evaluate } = require('./jest.cjs');
+const fs = require('node:fs');
+const path = require('node:path');
 const Reporter = require('./jest-file-wall.cjs');
 const { tapWall } = require('./pgtap.cjs');
 const { guardPlan } = require('./base-guard.cjs');
@@ -209,4 +212,51 @@ test('a ledger entry cannot excuse a breach or missing evidence', () => {
   }
   const over = assessCost(policy, { ...input, samples: [], wall: fileWall(0, 30001) });
   assert.throws(() => costDecision(index, cold, over), /Blocking/);
+});
+
+function passingJest(durations, options = {}) {
+  const root = process.cwd();
+  const testResults = durations.map((ms, i) => ({
+    name: path.join(root, i ? 'second.test.js' : file), status: 'passed',
+    assertionResults: [{ fullName: 'passes', status: 'passed', duration: 1 }],
+  }));
+  const fileWalls = Object.fromEntries(testResults.map(({ name }, i) => [name, fileWall(10, 10 + durations[i])]));
+  return evaluate({ success: true, wasInterrupted: false, testResults, fileWalls }, new Set(), 0, root, { now, ...options });
+}
+
+test('the production Jest gate enforces the inclusive ceiling per file without calibration', () => {
+  for (const lane of ['unit', 'ui', 'integration']) {
+    assert.equal(passingJest([0, 29999], { lane }).ok, true);
+    assert.equal(passingJest([30000, 30000], { lane }).ok, true);
+    const verdict = passingJest([1, 30001], { lane });
+    assert.equal(verdict.ok, false);
+    assert.deepEqual(verdict.reasons, ['FILE_COST_CEILING_EXCEEDED']);
+    assert.equal(verdict.costIssues[0].file, 'second.test.js');
+    assert.equal(verdict.costIssues[0].durationMs, 30001);
+    assert.equal(passingJest([30001, 31000], { lane }).costIssues.length, 2);
+  }
+});
+
+test('Jest keeps active gaps visible without waiving the ceiling and rejects expiry', t => {
+  const read = fs.readFileSync;
+  const rows = [{ ...cold, cohort: 'full-unit' }, cold];
+  t.mock.method(fs, 'readFileSync', (name, ...args) =>
+    name === 'config/ci/ci-cost-gaps.json' ? JSON.stringify(rows) : read(name, ...args));
+  const active = passingJest([30000]);
+  assert.equal(active.ok, true);
+  assert.equal(active.costIssues[0].status, 'gap');
+  assert.deepEqual(passingJest([30000], { lane: 'ui' }).costIssues, []);
+  assert.deepEqual(passingJest([30001]).reasons, ['FILE_COST_CEILING_EXCEEDED']);
+  assert.throws(() => passingJest([1], { now: '2026-12-17T00:00:00Z' }), /Expired cost gap/);
+  rows.length = 0;
+  assert.deepEqual(passingJest([30001]).reasons, ['FILE_COST_CEILING_EXCEEDED']);
+});
+
+test('Jest refuses a loosened local policy and never falls back from an invalid target', t => {
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (name, ...args) =>
+    name === 'config/ci/file-cost-policy.json' ? JSON.stringify({ ...policy, ceiling_seconds: 60 }) : read(name, ...args));
+  assert.throws(() => passingJest([30001]), /Invalid file cost policy/);
+  assert.throws(() => passingJest([1], { base: 'invalid' }), /Invalid target-policy/);
+  assert.throws(() => assessCost(reviewed, { ...input, ceilingOnly: true }), /Cannot ignore comparison/);
 });

@@ -111,7 +111,8 @@ function validatePolicy(policy) {
     && history.conclusion === 'success' && history.cache === 'uncached' && history.missing_or_cold === 'durable-gap'
     && Number.isSafeInteger(history.max_age_days) && history.max_age_days > 0
     && history.match.length && history.match.every(text) && new Set(history.match).size === history.match.length
-    && nonnegative(policy.ceiling_seconds) && policy.ceiling_seconds > 0, 'Invalid file cost policy');
+    && nonnegative(policy.ceiling_seconds) && policy.ceiling_seconds > 0 && policy.ceiling_seconds <= 30,
+    'Invalid file cost policy');
   assert.deepEqual(calibration.margin, ['margin_seconds', 'margin_percent']);
   const confirmation = calibration.confirmation;
   assert(calibration.noise_statistic === 'median_ms' && calibration.dispersion === 'range_ms'
@@ -137,11 +138,16 @@ function validatePolicy(policy) {
   return policy;
 }
 
-function assessCost(reviewed, { profile, file, wall, samples = [], now, policy = reviewed }) {
+function assessCost(reviewed, { profile, file, wall, samples = [], now, policy = reviewed, ceilingOnly = false }) {
   assert.deepEqual(policy, reviewed, 'Candidate cannot override the reviewed policy');
   validatePolicy(reviewed);
   assert(validWall(wall), 'Missing mandatory file wall');
   const ceiling = wall.durationMs > policy.ceiling_seconds * 1000;
+  // A wall alone proves the absolute limit, never a history comparison.
+  if (ceilingOnly) {
+    assert(!samples.length && !profile, 'Cannot ignore comparison evidence');
+    return { ceiling, status: ceiling ? 'needs-confirmation' : 'within-ceiling' };
+  }
   const history = historyStats(policy, profile, file, samples, now);
   if (history.status === 'gap') return { ...history, ceiling };
   const key = profileKey(policy, profile);
@@ -200,7 +206,7 @@ function validateGaps(rows, base, now) {
 // comparisons can be tracked as gaps, and only after durable registration.
 function costDecision(index, identity, result) {
   const row = index.get(gapKey(identity));
-  if (result.status === 'within-budget' && !result.ceiling && !result.both) {
+  if (['within-budget', 'within-ceiling'].includes(result.status) && !result.ceiling && !result.both) {
     return row?.status === 'active' ? { status: 'gap', row } : result;
   }
   if (result.status === 'gap' && !result.ceiling && !result.both) {

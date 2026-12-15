@@ -5,7 +5,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { checkCommand, checkResults } = require('./test-selection-guard.cjs');
-const { jestWalls } = require('./file-cost.cjs');
+const { jestWalls, assessCost, costDecision, validateGaps, validatePolicy } = require('./file-cost.cjs');
 const { weightedShards } = require('./shard-completeness.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { sanitize, failureDetails } = require('./diagnostics.cjs');
@@ -51,7 +51,32 @@ function collectedIds(report, expectedFiles, root, selected = expectedFiles) {
   if (assigned.size !== selected.length || selected.some(file => !files.has(file))) throw new Error('Invalid Jest assignment');
   return ids;
 }
-function evaluate(report, expected, exitCode, root, { expectedFiles, expectedIds } = {}) {
+function jestCostIssues(walls, root, base, lane, now) {
+  const costIssues = [];
+  // The hosted guard runs from a temporary directory. Never substitute
+  // candidate files for missing or unreadable blobs on a pinned base.
+  const read = file => JSON.parse(base ? targetFile(file, base) : fs.readFileSync(file, 'utf8'));
+  const policy = validatePolicy(read('config/ci/file-cost-policy.json'));
+  const gaps = validateGaps(read('config/ci/ci-cost-gaps.json'), [], now);
+  const plan = policy.plans.fast.some(mode => mode === process.env.GITHUB_EVENT_NAME || mode === process.env.TIA_MODE)
+    ? 'fast' : 'full';
+  const cohort = `${plan}-${lane}`;
+  for (const [name, wall] of Object.entries(walls)) {
+    const file = path.relative(root, name).split(path.sep).join('/');
+    const cost = assessCost(policy, { wall, ceilingOnly: true });
+    try {
+      const decision = costDecision(gaps, { cohort, file }, cost);
+      if (decision.status === 'gap') costIssues.push({ cohort, file: relativeFile(name, root), status: 'gap' });
+    } catch (error) {
+      if (!cost.ceiling) throw error;
+      costIssues.push({ cohort, file: relativeFile(name, root), status: cost.status, durationMs: wall.durationMs });
+    }
+  }
+  return costIssues;
+}
+function evaluate(report, expected, exitCode, root, {
+  expectedFiles, expectedIds, base, lane = 'unit', now = new Date().toISOString(),
+} = {}) {
   const failed = new Set();
   const executed = new Set();
   const files = new Set();
@@ -60,6 +85,8 @@ function evaluate(report, expected, exitCode, root, { expectedFiles, expectedIds
   let walls;
   try { walls = jestWalls(report); }
   catch { suiteReasons.add('INVALID_FILE_WALL_TIMES'); }
+  const costIssues = walls ? jestCostIssues(walls, root, base, lane, now) : [];
+  if (costIssues.some(issue => issue.status === 'needs-confirmation')) suiteReasons.add('FILE_COST_CEILING_EXCEEDED');
   let cases = 0;
   let skipped = 0;
   let runtimeError = Boolean(report.numRuntimeErrorTestSuites) || ![0, 1].includes(exitCode);
@@ -102,7 +129,7 @@ function evaluate(report, expected, exitCode, root, { expectedFiles, expectedIds
     ...(unexpected.length ? ['UNEXPECTED_ASSERTION_FAILURES'] : []),
     ...(stale.length ? ['STALE_EXPECTED_FAILURES'] : []),
   ];
-  return { walls, failed, unexpected, stale, cases, skipped, runtimeError, unexplainedExit, snapshotError, duplicates, reasons,
+  return { walls, costIssues, failed, unexpected, stale, cases, skipped, runtimeError, unexplainedExit, snapshotError, duplicates, reasons,
     ok: reasons.length === 0 };
 }
 function parseEntries(text, lane) {
@@ -333,7 +360,7 @@ function main() {
     stage = 'result-parse';
     report = JSON.parse(fs.readFileSync(output, 'utf8'));
     stage = 'gate';
-    verdict = evaluate(report, expected, result.error || result.signal ? null : result.status, root, { expectedFiles, expectedIds });
+    verdict = evaluate(report, expected, result.error || result.signal ? null : result.status, root, { expectedFiles, expectedIds, base, lane });
     for (const id of verdict.failed) {
       if (expected.has(id)) console.log(`::warning title=Known failure tolerated::${lane}: ${id} from target ${base}`);
     }
@@ -353,6 +380,7 @@ function main() {
     const summary = { lane, shard, proposedDiagnostics, sha: process.env.GITHUB_SHA || 'unknown', stage, error: errorMessage,
       removedAllowances: authority.size - entries.size, baseline: list, baselineSource: base || null, expected: expected.size,
       ...(expectedIds && { plannedAssertions: expectedIds.length }),
+      ...(verdict?.costIssues?.length && { costIssues: verdict.costIssues }),
       observedFailures: verdict?.failed.size ?? 0, executed: verdict?.cases ?? 0, skipped: verdict?.skipped ?? 0,
       unexpected: verdict?.unexpected.length ?? 0, staleOrNotFailed: verdict?.stale.length ?? 0,
       reasons: verdict?.reasons || ['JEST_INFRASTRUCTURE_OR_CONFIGURATION_FAILURE'], ok: verdict?.ok === true };
