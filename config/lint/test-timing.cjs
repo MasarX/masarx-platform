@@ -37,11 +37,35 @@ function timingCandidate(code) {
     || (/\bawait\b/.test(code) && /\bexpect\b/.test(code) && /(?:\.\s*count\b|['"]count['"])/.test(code));
 }
 
-const sleepPatterns = {
-  shell: /(?:^|[;&|({]|\b(?:then|do|else|elif|if|while|exec))\s*(?:(?:timeout\s+(?:-[^\s]+\s+)*[^\s;&|({]+\s+)|(?:command\s+))*(?:\/(?:usr\/)?bin\/)?sleep\s+[^\s(]/,
-  python: /\b(?:time|asyncio)\s*\.\s*sleep\s*\(/,
-  sql: /\bpg_sleep(?:_for|_until)?\s*\(/i,
-};
+const sqlSleep = /\bpg_sleep(?:_for|_until)?\s*\(/i;
+
+function hasShellSleep(statement) {
+  let expectCommand = true;
+  let expectDuration = false;
+  let expectKillAfter = false;
+  let expectSleepArg = false;
+  for (const [word] of statement.matchAll(/\S+/g)) {
+    if (expectSleepArg && !word.startsWith('(')) return true;
+
+    // A separator or keyword can start a command even inside a whitespace token.
+    let start = expectCommand ? 0 : -1;
+    for (const boundary of word.matchAll(/[;&|({]|\b(?:then|do|else|elif|if|while|exec)/g)) {
+      start = boundary.index + boundary[0].length;
+    }
+    const command = start < 0 ? null : word.slice(start);
+    expectSleepArg = command === 'sleep' || command === '/bin/sleep' || command === '/usr/bin/sleep';
+
+    // A dash-prefixed word can be a flag or the duration. Carry both possibilities
+    // forward once, including the separate value accepted by timeout -k.
+    const operand = !/[;&|({]/.test(word);
+    const flag = expectDuration && word.startsWith('-') && word.length > 1;
+    expectCommand = command === '' || command === 'command' || (expectDuration && operand);
+    expectDuration = command === 'timeout' || flag || (expectKillAfter && operand);
+    expectKillAfter = flag && (word === '-k' || word === '--kill-after');
+  }
+  return false;
+}
+
 const reason = /^(?:observable-polling|diagnostic-deadline)\s+--\s+\S+\s+\S+/;
 
 function pythonSleepPattern(code) {
@@ -66,7 +90,7 @@ function nativeViolations(file, code) {
   const language = file.endsWith('.sql') ? 'sql' : file.endsWith('.py') ? 'python' : 'shell';
   const sql = language === 'sql';
   const marker = sql ? '--' : '#';
-  const pattern = language === 'python' ? pythonSleepPattern(code) : sleepPatterns[language];
+  const pattern = language === 'python' ? pythonSleepPattern(code) : sqlSleep;
   const violations = [];
   // pgTAP assertions can search function bodies for the literal 'pg_sleep('.
   const literals = sql ? /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'/g : /#[^\n]*|"(?:\\.|[^"\\\n])*"|'[^'\n]*'/g;
@@ -76,7 +100,8 @@ function nativeViolations(file, code) {
   }).split(/\r?\n/);
   for (const [index, line] of lines.entries()) {
     const statement = line.split(marker, 1)[0];
-    if (!pattern.test(statement) && !(sql && /\bpg_sleep(?:_for|_until)?\s*$/i.test(statement)
+    const sleep = language === 'shell' ? hasShellSleep(statement) : pattern.test(statement);
+    if (!sleep && !(sql && /\bpg_sleep(?:_for|_until)?\s*$/i.test(statement)
       && lines[index + 1]?.trimStart().startsWith('('))) continue;
     const previous = lines[index - 1]?.trim() ?? '';
     if (previous.startsWith(marker) && reason.test(previous.slice(marker.length).trim())) continue;
