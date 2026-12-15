@@ -121,16 +121,3 @@ jobs:
     steps:
       - name: Confirm full nightly suite passed
         run: echo "Nightly full suite gate passed"
-
-  promote-dev:
-    needs: [hosted-ci, extended-tests, code-scanning-gate, nightly-gate]
-    if: github.ref == 'refs/heads/main' && inputs.mode == 'main'
-    permissions:
-      actions: read
-      checks: read
-      contents: read
-    uses: ./.github/workflows/deploy.yml
-    with:
-      environment: dev
-      mode: deploy
-      expected_sha: ${{ github.sha }}
