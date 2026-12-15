@@ -233,6 +233,8 @@ test('checks the exact push range, including branch creation, orphan roots, and 
     assert.equal(result.stderr, 'credential-shape sample.txt:1\n');
   }
   assert.equal(scan(denied, tip, base).status, 0, 'a removal in this push does not re-screen the previous tip');
+  assert.equal(scan(zero, tip, zero, 'refs/heads/main').status, 1, 'initial default-branch push screens from root');
+  assert.equal(scan(zero, tip, zero, 'refs/heads/main').stderr, 'credential-shape sample.txt:1\n');
   assert.equal(scan(base, clean, base, `refs/heads/${token}`).stderr, 'credential-shape ref:1\n');
   for (const result of [
     scan('invalid', clean, base), scan('a'.repeat(40), clean, base),

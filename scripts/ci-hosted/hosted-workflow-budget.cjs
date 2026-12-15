@@ -260,6 +260,7 @@ const mainPushWorkflows = {
   [workflowPath('codeql')]: [],
   [workflowPath('warm-ci-npm-cache')]: [],
   [workflowPath('main-fast-guard')]: [],
+  [workflowPath('privacy-on-push')]: [],
 };
 const deployFailureWorkflow = workflowPath('dev-deploy-bug');
 const devImagePublisher = workflowPath('dev-container-images');

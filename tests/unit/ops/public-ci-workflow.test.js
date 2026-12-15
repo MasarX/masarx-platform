@@ -479,7 +479,7 @@ test('follows workspace npm commands through local modules and file reads', () =
 
 test('screens every branch push with one unprivileged job and its own event range', () => {
   const push = readWorkflow('privacy-on-push.yml');
-  expect(push.on).toEqual({ push: { 'branches-ignore': ['main', 'gh-readonly-queue/**'] } });
+  expect(push.on).toEqual({ push: { 'branches-ignore': ['gh-readonly-queue/**'] } });
   expect(push.permissions).toEqual({ contents: 'read' });
   expect(push.concurrency).toEqual({
     group: '${{ github.workflow }}-${{ github.run_id }}', 'cancel-in-progress': false,
@@ -498,19 +498,24 @@ test('screens every branch push with one unprivileged job and its own event rang
     ref: 'refs/heads/${{ github.event.repository.default_branch }}',
     'persist-credentials': false,
   });
+  expect(source.with['sparse-checkout']).toContain('scripts/ci-hosted');
+  expect(source.with['sparse-checkout']).toContain('config/ci');
   expect(node.uses).toMatch(/^actions\/setup-node@[a-f0-9]{40}$/);
   expect(node.with).toEqual({ 'node-version-file': '.nvmrc', 'package-manager-cache': false });
   expect(scan.env).toEqual({
-    PRIVACY_BEFORE: '${{ github.event.before }}', PRIVACY_AFTER: '${{ github.event.after }}',
+    PRIVACY_BEFORE: '${{ github.event.before }}',
+    PRIVACY_AFTER: '${{ github.event.after }}',
+    DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
   });
   expect(scan['continue-on-error']).toBeUndefined();
   expect(scan.run).not.toContain('${{');
-  expect(scan.run).toContain('node scripts/ci-hosted/privacy-check.cjs --push "$PRIVACY_BEFORE" "$PRIVACY_AFTER" "$GITHUB_REF" "$default_base"');
+  expect(scan.run).toContain('node scripts/ci-hosted/privacy-check.cjs --push "$PRIVACY_BEFORE" "$PRIVACY_AFTER" "$GITHUB_REF" "$push_base"');
+  expect(scan.run).toContain('GITHUB_EVENT_NAME=push node scripts/ci-hosted/identity-guard.cjs');
   const policy = readPolicy(require('../../../config/ci/critical-paths.json'));
   for (const file of [
     'scripts/ci-hosted/hooks/pre-push', '.github/workflows/privacy-on-push.yml',
     'scripts/ci-hosted/install-privacy-hook.cjs', 'scripts/ci-hosted/privacy-check.cjs',
-    'scripts/ci-hosted/target-policy.cjs',
+    'scripts/ci-hosted/identity-guard.cjs', 'scripts/ci-hosted/target-policy.cjs',
   ]) {
     expect(matchesCriticalPath(policy, file)).toBe(true);
   }
@@ -521,21 +526,29 @@ test('the push job checks the published event objects using the default branch s
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'privacy-workflow-'));
   const upstream = path.join(temp, 'upstream');
   const runner = path.join(temp, 'runner');
-  const email = ['fixture[bot]', 'users.noreply.github.com'].join('@');
+  const botLogin = ['fixture', 'bot'].join('-');
+  const botRow = { id: 101, login: botLogin, name: botLogin, reason: 'Synthetic bot fixture' };
+  const email = [`${botRow.id}+${botLogin}`, 'users.noreply.github.com'].join('@');
+  const otherEmail = ['other[bot]', 'users.noreply.github.com'].join('@');
   const env = {
     ...process.env,
     BASH_ENV: '',
     PATH: [path.dirname(process.execPath), process.env.PATH].join(path.delimiter),
-    GIT_AUTHOR_NAME: 'Fixture', GIT_COMMITTER_NAME: 'Fixture',
+    GIT_AUTHOR_NAME: botRow.name, GIT_COMMITTER_NAME: botRow.name,
     GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_EMAIL: email,
   };
   const git = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], {
     encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'],
   }).trim();
+  const gitWithEnv = (extraEnv, ...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], {
+    encoding: 'utf8', env: { ...env, ...extraEnv }, stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
   const ref = 'refs/heads/published-topic';
+  const mainRef = 'refs/heads/main';
   const zero = '0'.repeat(40);
-  const scan = (before, after, sha = after) => spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', step.run], {
-    cwd: runner, encoding: 'utf8', env: { ...env, PRIVACY_BEFORE: before, PRIVACY_AFTER: after, GITHUB_REF: ref, GITHUB_SHA: sha },
+  const scan = (before, after, sha = after, targetRef = ref) => spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', step.run], {
+    cwd: runner, encoding: 'utf8',
+    env: { ...env, PRIVACY_BEFORE: before, PRIVACY_AFTER: after, DEFAULT_BRANCH: 'main', GITHUB_REF: targetRef, GITHUB_SHA: sha },
   });
   try {
     git('init', '--initial-branch=main', upstream);
@@ -543,10 +556,13 @@ test('the push job checks the published event objects using the default branch s
     git('-C', upstream, 'config', 'uploadpack.allowReachableSHA1InWant', 'true');
     git('-C', upstream, 'commit', '--allow-empty', '-m', 'Initial default');
     const scripts = path.join(upstream, 'scripts/ci-hosted');
+    const ciConfig = path.join(upstream, 'config/ci');
     fs.mkdirSync(scripts, { recursive: true });
-    for (const file of ['privacy-check.cjs', 'target-policy.cjs']) {
+    fs.mkdirSync(ciConfig, { recursive: true });
+    for (const file of ['privacy-check.cjs', 'identity-guard.cjs', 'target-policy.cjs']) {
       fs.copyFileSync(path.join(__dirname, '../../../scripts/ci-hosted', file), path.join(scripts, file));
     }
+    fs.writeFileSync(path.join(ciConfig, 'commit-identities.json'), JSON.stringify([botRow]));
     git('-C', upstream, 'add', '.');
     git('-C', upstream, 'commit', '-m', 'Trusted scanner');
     const base = git('-C', upstream, 'rev-parse', 'HEAD');
@@ -562,6 +578,20 @@ test('the push job checks the published event objects using the default branch s
     git('-C', upstream, 'commit', '-m', 'Remove the finding');
     const tip = git('-C', upstream, 'rev-parse', 'HEAD');
 
+    // Add commits on main: a clean squash commit, an unapproved-identity commit, and a later tip.
+    git('-C', upstream, 'switch', 'main');
+    git('-C', upstream, 'commit', '--allow-empty', '-m', 'Clean main squash commit');
+    const mainClean = git('-C', upstream, 'rev-parse', 'HEAD');
+    gitWithEnv({
+      GIT_AUTHOR_NAME: 'Unapproved', GIT_AUTHOR_EMAIL: otherEmail,
+      GIT_COMMITTER_NAME: 'Unapproved', GIT_COMMITTER_EMAIL: otherEmail,
+    }, '-C', upstream, 'commit', '--allow-empty', '-m', 'Unapproved main squash commit');
+    const mainUnapproved = git('-C', upstream, 'rev-parse', 'HEAD');
+    fs.writeFileSync(path.join(upstream, 'main-finding.txt'), [10, 23, 45, 67].join('.') + '\n');
+    git('-C', upstream, 'add', 'main-finding.txt');
+    git('-C', upstream, 'commit', '-m', 'Main privacy finding');
+    const mainFinding = git('-C', upstream, 'rev-parse', 'HEAD');
+
     git('clone', '--branch', 'main', '--depth=1', pathToFileURL(upstream).href, runner);
     expect(scan(zero, tip).status).toBe(1);
     const result = scan(clean, tip);
@@ -573,7 +603,19 @@ test('the push job checks the published event objects using the default branch s
     const missing = scan('a'.repeat(40), clean);
     expect(missing.status).not.toBe(0);
     expect(missing.stderr).toContain('not our ref');
-    expect(git('-C', runner, 'rev-parse', 'HEAD')).toBe(base);
+
+    // Main push screening: screens exact before..after even when HEAD is ahead.
+    const mainPass = scan(base, mainClean, mainClean, mainRef);
+    expect(mainPass.status).toBe(0);
+    expect(mainPass.stdout).toContain('identity-guard: pass');
+    const mainBadIdentity = scan(mainClean, mainUnapproved, mainUnapproved, mainRef);
+    expect(mainBadIdentity.status).toBe(1);
+    expect(mainBadIdentity.stderr).toContain(`identity-guard: fail (1 commits) ${mainUnapproved.slice(0, 12)}`);
+    const mainBadContent = scan(mainUnapproved, mainFinding, mainFinding, mainRef);
+    expect(mainBadContent.status).toBe(1);
+    expect(mainBadContent.stderr).toContain('private-ipv4 main-finding.txt:1');
+    expect(scan(mainClean, mainClean, mainClean, mainRef).status).toBe(1);
+    expect(git('-C', runner, 'rev-parse', 'HEAD')).toBe(mainFinding);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
