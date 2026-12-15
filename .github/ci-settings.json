@@ -70,6 +70,7 @@
     ]
   },
   "pr_workflow": "public-ci.yml",
+  "dispatch_pr_workflow": false,
   "preview_host": null,
   "context_budget": "config/docs/ssot-critical-docs.json",
   "ci_budget": null

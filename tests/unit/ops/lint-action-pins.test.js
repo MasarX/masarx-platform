@@ -26,10 +26,11 @@ test('workflow lint allows pinned shared OpsTechs3-Platform/ci-workflows reusabl
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'action-pins-shared-'));
   try {
     const file = path.join(fixture, 'workflow.yml');
-    const sha = '5631ba692b8878b34f0a1f9543453da8b26a4af9';
+    const sha = '0c415b795f020aa7d1a088e6be3324c66766b3fb';
     fs.writeFileSync(file, JSON.stringify({
       jobs: {
         allowed: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene.yml@${sha}` },
+        allowedReport: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene-report.yml@${sha}` },
         unpinned: { uses: 'OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene.yml@main' },
         foreign: { uses: `other-org/ci-workflows/.github/workflows/pr-hygiene.yml@${sha}` },
         stepUse: { steps: [{ uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene.yml@${sha}` }] },
