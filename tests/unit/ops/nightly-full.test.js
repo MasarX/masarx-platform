@@ -201,12 +201,56 @@ test('nightly status counts Jest skips and rejects unexplained skips or missing 
     { file: 'tests/integration/one.test.js', tests: [{ status: 'pending', fullName: 'one' }] },
     { file: 'tests/integration/two.test.js', tests: [{ status: 'pending', fullName: 'two' }, { status: 'failed', fullName: 'three' }] },
   ] }));
-  expect(readSuiteReport(file, [{ files: ['tests/integration/one.test.js'] }]))
-    .toEqual({ failedTests: ['three'], skipped: 2, unexplained: 1 });
+  const disabled = [{ flags: ['RUN_PROVIDER'], files: ['tests/integration/one.test.js'] }];
+  expect(readSuiteReport(file, disabled, { RUN_PROVIDER: 'true' }).unexplained).toBe(2);
+  expect(readSuiteReport(file, disabled, { RUN_PROVIDER: 'false' }))
+    .toEqual({ failedTests: ['three'], skipped: 2, unexplained: 1, noPassed: false });
   expect(() => readSuiteReport(path.join(daily, 'absent.json'))).toThrow();
   expect(failedTests(file)).toEqual(['three']);
   fs.writeFileSync(file, JSON.stringify([{ file: 'one.sql', status: 'passed' }, { file: 'two.sql', status: 'failed' }]));
   expect(failedTests(file)).toEqual(['two.sql']);
+});
+
+test('nightly rejects self-declared Playwright skips even beside passed tests', () => {
+  const file = path.join(daily, 'browser.json');
+  const journal = path.join(daily, 'journal');
+  const skipped = { status: 'skipped', expectedStatus: 'skipped', results: [{ status: 'skipped' }] };
+  const conditional = { ...skipped, annotations: [{ type: 'skip', description: 'Requires a deployed target' }] };
+  const declared = { ...skipped, annotations: [{ type: 'skip', location: { line: 2 } }] };
+  const report = { stats: { skipped: 60 }, suites: [
+    { file: 'shared.spec.ts', specs: [{ title: 'Provisioning unavailable', line: 2, tests: [declared] }] },
+    { file: 'portal.spec.ts', suites: [{ specs: [
+      { title: 'conditional', file: 'portal.spec.ts', tests: Array(59).fill(conditional) },
+      { title: 'active', tests: Array(40).fill({ status: 'expected', results: [{ status: 'passed' }] }) },
+    ] }] },
+  ] };
+  fs.writeFileSync(file, JSON.stringify(report));
+  const record = () => execFileSync(process.execPath, [
+    'scripts/ci/nightly-result.cjs', 'record', journal, 'Portal', 'green', file,
+  ], { encoding: 'utf8' }).trim();
+  expect(record()).toBe('red');
+  expect(JSON.parse(fs.readFileSync(journal, 'utf8'))).toEqual({
+    name: 'Portal', status: 'red', skipped: 60, failed_tests: ['Unexplained skips: 60'],
+  });
+  for (const invalid of [skipped, { ...conditional, expectedStatus: 'passed' },
+    { ...conditional, results: [] }, { ...conditional, annotations: [{ type: 'fixme' }] }]) {
+    report.suites[0].specs[0].tests = [invalid];
+    fs.writeFileSync(file, JSON.stringify(report));
+    expect(readSuiteReport(file).unexplained).toBe(60);
+  }
+  expect(record()).toBe('red');
+
+  const allSkippedJournal = path.join(daily, 'all-skipped-journal');
+  fs.writeFileSync(file, JSON.stringify({ stats: { skipped: 3 }, suites: [
+    { file: 'portal.spec.ts', specs: [{ title: 'skipped', line: 2, tests: Array(3).fill(conditional) }] },
+  ] }));
+  expect(readSuiteReport(file)).toEqual({ failedTests: [], skipped: 3, unexplained: 3, noPassed: true });
+  expect(execFileSync(process.execPath, [
+    'scripts/ci/nightly-result.cjs', 'record', allSkippedJournal, 'Portal', 'green', file,
+  ], { encoding: 'utf8' }).trim()).toBe('red');
+  expect(JSON.parse(fs.readFileSync(allSkippedJournal, 'utf8'))).toEqual({
+    name: 'Portal', status: 'red', skipped: 3, failed_tests: ['Unexplained skips: 3', 'No passed tests'],
+  });
 });
 
 test('nightly browser skips are counted from the Playwright report and fail closed if unnamed', () => {
@@ -214,7 +258,7 @@ test('nightly browser skips are counted from the Playwright report and fail clos
   fs.writeFileSync(file, JSON.stringify({ stats: { skipped: 2 }, suites: [
     { file: 'one.spec.ts', specs: [{ title: 'one', tests: [{ status: 'skipped' }] }] },
   ] }));
-  expect(readSuiteReport(file, [{ files: ['one.spec.ts'] }])).toMatchObject({ skipped: 2, unexplained: 1 });
+  expect(readSuiteReport(file, [{ files: ['one.spec.ts'] }])).toMatchObject({ skipped: 2, unexplained: 2 });
 });
 
 test('nightly accepts only explicit IPv4 loopback bindings and the fresh public main checkout', () => {
@@ -323,6 +367,14 @@ test('nightly shell preserves later suite results after a test failure and recor
     expect.objectContaining({ name: 'Start local Supabase', status: 'error' }),
     expect.objectContaining({ name: 'Landing E2E', status: 'green' }),
   ]));
+});
+
+test('local nightly database reports pass the hosted coverage validator', () => {
+  const run = runNightlyShell(':', ':', { validateDatabase: true });
+  expect(run.error).toBeUndefined();
+  expect(run.stdout).toContain('[nightly] green Complete database coverage');
+  const log = fs.readFileSync(path.join(root, 'nightly.log'), 'utf8');
+  expect(log).toContain('pgTAP executed coverage: PASS');
 });
 
 test('nightly stages shared Edge modules before Supabase starts', () => {
@@ -436,9 +488,18 @@ test('nightly stack applies the registered public Edge function settings once', 
   expect(configured.sort()).toEqual(expected.sort());
 });
 
-test('hosted nightly installs WebKit before PWA, reuses FieldOps export, and skips empty visual suite', () => {
+test('hosted nightly builds the Next apps before browser tests and preserves the other browser lanes', () => {
   const npmFixture = [
+    'if [[ "$*" == "run build --workspace @masarx/console --workspace @masarx/portal" ]]; then',
+    '  [[ "$SUPABASE_URL" == http://127.0.0.1:54321 && "$NEXT_TELEMETRY_DISABLED" == 1 ]] || exit 20',
+    '  touch next-build-ready',
+    'fi',
     'case "${PLAYWRIGHT_JSON_OUTPUT_NAME##*/}" in',
+    '  console-portal.json)',
+    '    [[ -f next-build-ready && "$NIGHTLY_LOCAL_E2E" == 1 && -z "${CI+x}" ]] || exit 21',
+    '    echo \'{"suites":[{"specs":[{"file":"console-session.spec.ts","line":12,"tests":[' +
+      '{"projectName":"console","status":"expected","results":[{"status":"passed"}]}]}]}]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"',
+    '    exit 0 ;;',
     '  fieldops.json)',
     '    [[ -d "$FIELDOPS_WEB_EXPORT_DIR" && -z "${FIELDOPS_PWA_SMOKE:-}" ]] || exit 16',
     '    printf "%s\\n" "$FIELDOPS_WEB_EXPORT_DIR" > fieldops-export-used ;;',
@@ -466,6 +527,8 @@ test('hosted nightly installs WebKit before PWA, reuses FieldOps export, and ski
   const artifact = path.join(root, 'ci-reports', 'nightly-extended');
   expect(fs.readdirSync(artifact)).toEqual(['summary.txt']);
   const summary = fs.readFileSync(path.join(artifact, 'summary.txt'), 'utf8');
+  expect(summary).toContain('green Build Console and Portal against disposable Supabase (exit code 0)\n');
+  expect(summary).toContain('console console-session.spec.ts:12 passed\n');
   expect(summary).toContain('green FieldOps E2E (exit code 0)\n');
   expect(summary).toContain('green FieldOps PWA (exit code 0)\n');
   expect(summary).toContain('skip Console V2 visual (exit code 0)\n');
@@ -637,8 +700,98 @@ test('nightly reports fresh-checkout failure without publishing credentials or s
   ]);
 });
 
+test('hosted nightly partitions extended suites exactly 1-to-1 across the 2 shards and rejects unknown shards', () => {
+  const bad = runNightlyShell(':', ':', { hosted: true, extendedShard: 'unknown' });
+  expect(bad.status).toBe(1);
+  expect(bad.stderr).toContain('Extended tests received an unknown shard: unknown');
+  expect(fs.readdirSync(root).some(name => name.startsWith('.nightly-'))).toBe(false);
+
+  const shardSuites = {};
+  const sharedSetup = new Set([
+    'Pinned Node version',
+    'Nightly suite inventory',
+    'Empty known failure baseline',
+    'Loopback fixture safety',
+    'Available local fixture ports',
+    'Locked dependency install',
+    'Disposable loopback fixture network',
+    'Start local Supabase',
+    'Seed synthetic integration fixtures',
+    'Seed browser roles',
+    'Install locked Chromium',
+    'Stop local Supabase',
+    'Remove local fixture network',
+  ]);
+  const shardNpmFixture = [
+    'case "$*" in',
+    '  "run build --workspace @masarx/console")',
+    '    [[ "$SUPABASE_URL" == http://127.0.0.1:54321 && "$NEXT_TELEMETRY_DISABLED" == 1 ]] || exit 20',
+    '    touch console-build-ready ;;',
+    '  "run build --workspace @masarx/console --workspace @masarx/portal")',
+    '    [[ "$SUPABASE_URL" == http://127.0.0.1:54321 && "$NEXT_TELEMETRY_DISABLED" == 1 ]] || exit 21',
+    '    touch portal-build-ready ;;',
+    'esac',
+    'case "${PLAYWRIGHT_JSON_OUTPUT_NAME##*/}" in',
+    '  console.json)',
+    '    [[ -f console-build-ready && -s "$DEMO_ACCOUNTS_PATH" && "$NIGHTLY_LOCAL_E2E" == 1 && -z "${CI+x}" ]] || exit 22',
+    '    echo \'{"suites":[{"specs":[{"file":"console-session.spec.ts","line":12,"tests":[' +
+      '{"projectName":"console","status":"expected","results":[{"status":"passed"}]}]}]}]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"',
+    '    exit 0 ;;',
+    '  portal-a11y-shared.json)',
+    '    [[ -f portal-build-ready && -s "$DEMO_ACCOUNTS_PATH" && "$NIGHTLY_LOCAL_E2E" == 1 && -z "${CI+x}" ]] || exit 23',
+    '    echo \'{"suites":[{"specs":[{"file":"portal-smoke.spec.ts","line":7,"tests":[' +
+      '{"projectName":"portal","status":"expected","results":[{"status":"passed"}]}]}]}]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"',
+    '    exit 0 ;;',
+    'esac',
+    'if [[ -n "${PLAYWRIGHT_JSON_OUTPUT_NAME:-}" ]]; then echo \'{"suites":[]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"; fi',
+  ].join('\n');
+  const shardSummaries = {};
+  for (const shard of ['console', 'portal-fieldops-v2']) {
+    fs.rmSync(path.join(root, 'result.json'), { force: true });
+    fs.rmSync(path.join(root, 'nightly.log'), { force: true });
+    fs.rmSync(path.join(root, 'ci-reports'), { recursive: true, force: true });
+    fs.rmSync(path.join(root, 'console-build-ready'), { force: true });
+    fs.rmSync(path.join(root, 'portal-build-ready'), { force: true });
+    const run = runNightlyShell(':', ':', {
+      hosted: true,
+      extendedShard: shard,
+      npmFixture: shardNpmFixture,
+      visualFiles: ['dashboard.spec.ts'],
+    });
+    expect(run.error).toBeUndefined();
+    expect(run.status).toBe(0);
+    const result = JSON.parse(fs.readFileSync(path.join(root, 'result.json'), 'utf8'));
+    shardSuites[shard] = result.suites
+      .filter(entry => entry.status !== 'out-of-scope' && !sharedSetup.has(entry.name))
+      .map(entry => entry.name);
+    shardSummaries[shard] = fs.readFileSync(path.join(root, 'ci-reports', 'nightly-extended', 'summary.txt'), 'utf8');
+  }
+  expect(shardSuites.console).toEqual([
+    'Build Console against disposable Supabase',
+    'Console E2E',
+  ]);
+  expect(shardSummaries.console).toContain('console console-session.spec.ts:12 passed\n');
+  expect(shardSuites['portal-fieldops-v2']).toEqual([
+    'Calendar properties and production contracts',
+    'Edge smoke',
+    'Build Console and Portal against disposable Supabase',
+    'Portal shared and accessibility E2E',
+    'FieldOps mobile web E2E',
+    'Build local FieldOps web export',
+    'FieldOps E2E',
+    'Install locked WebKit for FieldOps PWA',
+    'FieldOps PWA',
+    'Seed Console V2 live-readiness fixture',
+    'Console V2 backend E2E',
+    'Console V2 visual',
+  ]);
+  expect(shardSummaries['portal-fieldops-v2']).toContain('portal portal-smoke.spec.ts:7 passed\n');
+  const allSharded = Object.values(shardSuites).flat();
+  expect(new Set(allSharded).size).toBe(allSharded.length);
+});
+
 function runNightlyShell(signal, supabase = 'exit 1', {
-  hosted = false, hostedEnv = {}, npmFixture = ':', fixtureValue = '', preflightFixture = ':', reportDirectoryExitCode = 0, visualFiles = [],
+  validateDatabase = false, hosted = false, extendedShard = '', hostedEnv = {}, npmFixture = ':', fixtureValue = '', preflightFixture = ':', reportDirectoryExitCode = 0, visualFiles = [],
 } = {}) {
   const bash = process.platform === 'win32'
     ? path.resolve(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0],
@@ -655,7 +808,7 @@ function runNightlyShell(signal, supabase = 'exit 1', {
   fs.mkdirSync(shared, { recursive: true });
   fs.mkdirSync(path.join(functions, 'example'), { recursive: true });
   fs.writeFileSync(path.join(shared, 'mod.mjs'), 'export {};\n');
-  for (const file of ['config/ci/nightly-out-of-scope.json', 'scripts/ci/nightly-full.sh',
+  for (const file of ['config/ci/nightly-out-of-scope.json', 'config/ci/nightly-target.json', 'scripts/ci/nightly-full.sh',
     'scripts/ci/nightly-suites.sh', 'scripts/ci/nightly-result.cjs', 'scripts/ci-hosted/diagnostics.cjs',
     'scripts/edge/sync-shared.js']) {
     const destination = path.join(root, file);
@@ -683,6 +836,30 @@ function runNightlyShell(signal, supabase = 'exit 1', {
   fs.mkdirSync(playwright, { recursive: true });
   fs.writeFileSync(path.join(playwright, 'cli.js'),
     'require("node:fs").writeFileSync(process.env.NIGHTLY_JOB + "/browser-install", process.argv.slice(2).join(" "));');
+  const validator = require.resolve('../../../scripts/ci-hosted/database-result.cjs');
+  if (validateDatabase) {
+    const { rollbackChecks } = require('../../../scripts/ci-hosted/rollback.cjs');
+    fs.writeFileSync(path.join(root, 'config/ci/pgtap-accepted-failures.json'), '[]');
+    fs.mkdirSync(path.join(root, 'supabase/tests/pgtap'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'scripts/ci-hosted/database-result.cjs'), `module.exports = require(${JSON.stringify(validator)});`);
+    // Stand in for the database only. The shell supplies all provenance and moves the reports.
+    fs.writeFileSync(path.join(root, 'scripts/ci-hosted/backend.cjs'), `
+      const fs = require('node:fs');
+      const { PGTAP_SHARD: shard, GITHUB_SHA: sha, GATE_PROVENANCE } = process.env;
+      const report = { sha, provenance: JSON.parse(GATE_PROVENANCE), ok: true, migrations: 1, migrationFailed: 0, migrationNotRun: 0 };
+      if (shard) {
+        const file = shard.split('/')[0] + '.sql';
+        fs.writeFileSync('supabase/tests/pgtap/' + file, '');
+        const files = [{ file, status: 'passed', source: 'file-wall', start: 10, end: 20, durationMs: 10 }];
+        fs.writeFileSync('ci-reports/pgtap-files.json', JSON.stringify(files));
+        Object.assign(report, { shard, files, selected: [file], notRun: [], run: 1, passed: 1, failed: 0 });
+      } else {
+        const stages = ${JSON.stringify(rollbackChecks)}.map(name => ({ name, status: 'passed' }));
+        Object.assign(report, { migrationTotal: 1, lint: { ok: true }, stages });
+      }
+      fs.writeFileSync(shard ? 'ci-reports/pgtap.json' : 'ci-reports/backend.json', JSON.stringify(report));
+    `);
+  }
   command('node', [
     'case "$*" in',
     '  "scripts/ci/nightly-result.cjs record "*)',
@@ -691,9 +868,15 @@ function runNightlyShell(signal, supabase = 'exit 1', {
     '  "scripts/ci/nightly-result.cjs "*|"-p new Date().toISOString()") exec ' + realNode + ' "$@" ;;',
     '  *"@playwright/test/cli"*) exec ' + realNode + ' "$@" ;;',
     '  "scripts/ci/nightly-local.cjs fresh-main "*) ' + preflightFixture + ' ;;',
+    '  "scripts/ci/nightly-local.cjs browser-accounts "*) echo "browser fixture" > "$3" ;;',
     '  "scripts/ci/nightly-local.cjs console-readiness "*) echo "readiness fixture" > "$3" ;;',
     '  "scripts/ci/nightly-local.cjs env") echo SUPABASE_URL=http://127.0.0.1:54321; ' +
       'echo ' + JSON.stringify('SUPABASE_SERVICE_ROLE_KEY=' + fixtureValue) + ' ;;',
+    ...(validateDatabase ? [
+      '  "-p new URL("*|"- database-"*|"- ci-gate"*) exec ' + realNode + ' "$@" ;;',
+      '  "-p require("*|"scripts/ci-hosted/backend.cjs") exec ' + realNode + ' "$@" ;;',
+      '  "scripts/ci-hosted/database-result.cjs") exec ' + realNode + ' ' + JSON.stringify(validator.replaceAll('\\', '/')) + ' ;;',
+    ] : []),
     '  "-p require("*) echo 2 ;;',
     '  "scripts/ci-hosted/backend.cjs")',
     '    if [ -n "$PGTAP_SHARD" ]; then echo "[]" > ci-reports/pgtap-files.json',
@@ -718,7 +901,8 @@ function runNightlyShell(signal, supabase = 'exit 1', {
     GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
     GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha,
   }, hostedEnv);
-  const invocation = hosted ? 'bash -O nocasematch scripts/ci/nightly-full.sh --hosted-extended'
+  const extendedArg = extendedShard ? `--hosted-extended=${extendedShard}` : '--hosted-extended';
+  const invocation = hosted ? `bash -O nocasematch scripts/ci/nightly-full.sh ${extendedArg}`
     : 'bash scripts/ci/nightly-full.sh';
   return spawnSync(bash, ['-c', 'export PATH="$PWD/bin:$PATH"; ' + invocation], {
     cwd: root, encoding: 'utf8', timeout: 20000, windowsHide: true,

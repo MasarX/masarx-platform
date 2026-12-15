@@ -331,24 +331,12 @@ if (violations.length) {
 
 async function finish() {
   if (scanArgs.length === 0) {
-    const { ESLint } = require('eslint');
-    const { requireTimingReasons } = await import('../../config/lint/eslint-test-timing.mjs');
-    const extension = '{js,jsx,cjs,mjs,ts,tsx,cts,mts}';
-    const eslint = new ESLint({
-      cwd: repoRoot,
-      overrideConfigFile: 'config/lint/eslint-test-timing.mjs',
-      errorOnUnmatchedPattern: false,
-    });
-    const results = requireTimingReasons(await eslint.lintFiles([
-      `tests/**/*.${extension}`,
-      `{apps,packages,tooling,supabase}/**/{test,tests,__tests__,e2e}/**/*.${extension}`,
-      `**/*.{test,spec,e2e}.${extension}`,
-      'config/tooling/jest*.{js,cjs,mjs,ts}',
-    ]));
-    const formatter = await eslint.loadFormatter('stylish');
-    const output = await formatter.format(results);
-    if (output) process.stdout.write(output);
-    if (results.some(({ errorCount }) => errorCount > 0)) {
+    const { collectTimingFiles } = require('../../config/lint/test-timing.cjs');
+    const { lintTimingFiles } = await import('../../config/lint/eslint-test-timing.mjs');
+    const { candidates, violations: sleeps } = collectTimingFiles(repoRoot);
+    const diagnostics = await lintTimingFiles(repoRoot, candidates);
+    if (diagnostics || sleeps.length) {
+      console.error([...sleeps, diagnostics].filter(Boolean).join('\n'));
       process.exitCode = 1;
       return;
     }

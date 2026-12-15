@@ -16,7 +16,7 @@ const reporter = workflow('nightly-bug.yml');
 const artifactRetention = require('../../../config/ci/actions-artifact-retention-policy.json');
 
 const sha = 'a'.repeat(40);
-const fullSuite = ['hosted-ci', 'extended-tests', 'codeql', 'code-scanning-gate', 'promote-dev'];
+const fullSuite = ['hosted-ci', 'extended-tests', 'codeql', 'code-scanning-gate', 'nightly-gate', 'promote-dev', 'publish-dev-images'];
 
 function classifyRef(ref, { event = 'workflow_dispatch', pin = sha, refType = 'branch', head = sha } = {}) {
   const dir = mkdtempSync(resolve(tmpdir(), 'nightly-ref-'));
@@ -61,6 +61,7 @@ function expressionValue(expression, context) {
 function canRun(condition, context) {
   if (condition === undefined) return true;
   return condition.split(' || ').some(clause => clause.split(' && ').every(comparison => {
+    if (comparison === 'github.ref_protected') return context.github.ref_protected;
     const match = /^([\w.-]+) == '([^']+)'$/.exec(comparison);
     if (!match) throw new Error(`Unsupported Actions job condition: ${clause}`);
     return expressionValue(match[1], context).toLowerCase() === match[2].toLowerCase();
@@ -86,10 +87,15 @@ function evaluateNightly(ref, options) {
     mode: expressionValue(tier3.with.mode, { needs }),
     expected_sha: options?.pin ?? sha,
   };
+  const jobs = suiteJobs(ref, inputs);
+  const github = { ref, repository: 'MasarX/masarx-platform', ref_protected: true, ...options?.github };
+  for (const id of ['promote-dev', 'publish-dev-images']) {
+    if (canRun(nightly.jobs[id].if, { github, needs })) jobs.push(id);
+  }
   return {
     // GitHub also treats concurrency group names as case-insensitive.
     group: expressionValue(tier3.concurrency.group, { needs }).toLowerCase(),
-    jobs: suiteJobs(ref, inputs),
+    jobs,
   };
 }
 
@@ -139,14 +145,19 @@ test('runs the complete hosted suite only on main and allows disposable branch d
     uses: './.github/workflows/nightly-suite.yml',
     concurrency: { 'cancel-in-progress': false },
   });
-  expect(Object.keys(nightly.jobs)).toEqual(['classify-ref', 'tier3']);
+  expect(nightly.jobs.tier3.secrets).toBeUndefined();
+  expect(Object.keys(nightly.jobs)).toEqual(['classify-ref', 'tier3', 'promote-dev', 'publish-dev-images']);
   expect(Object.keys(suite.on)).toEqual(['workflow_call']);
   expect(suite.permissions).toEqual({});
-  for (const job of Object.values(suite.jobs)) {
+  for (const [id, job] of Object.entries(suite.jobs)) {
     expect(job.secrets).toBeUndefined();
-    expect(job.permissions.contents).toBe('read');
-    if (job !== suite.jobs.codeql) {
-      for (const permission of Object.values(job.permissions)) expect(permission).toBe('read');
+    if (id === 'nightly-gate') {
+      expect(job.permissions).toEqual({});
+    } else {
+      expect(job.permissions.contents).toBe('read');
+      if (job !== suite.jobs.codeql) {
+        for (const permission of Object.values(job.permissions)) expect(permission).toBe('read');
+      }
     }
   }
   expect(suite.jobs['hosted-ci'].uses).toBe('./.github/workflows/public-ci.yml');
@@ -156,7 +167,7 @@ test('runs the complete hosted suite only on main and allows disposable branch d
     .toBe("github.event_name == 'pull_request'");
   expect(publicCi.jobs['signed-in-browser'].uses).toBe('./.github/workflows/signed-in-browser.yml');
   expect(Object.values(suite.jobs).map(job => job.uses).filter(Boolean))
-    .toEqual(['./.github/workflows/public-ci.yml', './.github/workflows/codeql.yml', './.github/workflows/deploy.yml']);
+    .toEqual(['./.github/workflows/public-ci.yml', './.github/workflows/codeql.yml']);
   expect(rehearsal.on.schedule).toEqual([{ cron: '37 0 * * *' }]);
   expect(rehearsal.jobs.rehearsal.if).toBe(
     "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && "
@@ -164,9 +175,18 @@ test('runs the complete hosted suite only on main and allows disposable branch d
   );
   expect(reporter.on.workflow_run.workflows).toEqual([nightly.name, rehearsal.name, performance.name]);
   expect(workflow('renderer-upgrade-rehearsal.yml').on.workflow_call).toBeNull();
+  expect(suite.jobs['extended-tests']['timeout-minutes']).toBe(46);
+  expect(suite.jobs['extended-tests'].name).toBe('Extended local browser and Edge tests (${{ matrix.shard }})');
+  expect(suite.jobs['extended-tests'].strategy).toEqual({
+    'fail-fast': false,
+    matrix: { shard: ['console', 'portal-fieldops-v2'] },
+  });
   expect(suite.jobs['extended-tests'].steps.at(-2)).toMatchObject({
-    env: { NIGHTLY_DISPATCH_SHA: '${{ inputs.expected_sha }}' },
-    run: 'bash scripts/ci/nightly-full.sh --hosted-extended',
+    env: {
+      NIGHTLY_DISPATCH_SHA: '${{ inputs.expected_sha }}',
+      NIGHTLY_WORKSPACE_CACHED: '1',
+    },
+    run: 'bash scripts/ci/nightly-full.sh --hosted-extended=${{ matrix.shard }}',
   });
   const mergeGate = publicCi.jobs['ci-gate'];
   expect(mergeGate.name).toBe('ci-gate');
@@ -182,7 +202,7 @@ test('always uploads only redacted extended suite diagnostics with policy retent
     uses: expect.stringMatching(/^actions\/upload-artifact@[a-f0-9]{40}$/),
     'continue-on-error': true,
     with: {
-      name: 'nightly-extended-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}',
+      name: 'nightly-extended-diagnostics-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}',
       path: 'ci-reports/nightly-extended/summary.txt\nci-reports/nightly-extended/failure-tails.log\n',
       'if-no-files-found': 'warn',
       'include-hidden-files': false,
@@ -198,21 +218,67 @@ test('always uploads only redacted extended suite diagnostics with policy retent
 test('requires the hosted suite, extended tests and exact-commit CodeQL before DEV promotion', () => {
   expect(suite.jobs.codeql.permissions).toEqual({ actions: 'write', contents: 'read', 'security-events': 'write' });
   const gate = suite.jobs['code-scanning-gate'];
-  expect(gate.needs).toEqual(['hosted-ci', 'extended-tests', 'codeql']);
+  expect(gate.needs).toEqual(['codeql']);
+  expect(gate.needs).not.toContain('extended-tests');
   expect(gate.permissions).toEqual({ contents: 'read', 'security-events': 'read' });
   expect(gate.steps[0].with).toEqual({ ref: '${{ github.sha }}', 'persist-credentials': false });
   expect(gate.steps.at(-1)).toMatchObject({
     env: { GH_TOKEN: '${{ github.token }}', EXPECTED_SHA: '${{ inputs.expected_sha }}' },
     run: 'node scripts/deploy/check-code-scanning-gate.cjs',
   });
-  expect(suite.jobs['promote-dev']).toMatchObject({
+  expect(suite.jobs['nightly-gate']).toMatchObject({
     needs: ['hosted-ci', 'extended-tests', 'code-scanning-gate'],
-    permissions: { actions: 'read', checks: 'read', contents: 'read' },
-    uses: './.github/workflows/deploy.yml',
-    with: { environment: 'dev', mode: 'deploy', expected_sha: '${{ github.sha }}' },
+    if: "github.ref == 'refs/heads/main' && inputs.mode == 'main'",
+    'runs-on': 'ubuntu-24.04',
+    'timeout-minutes': 3,
+    permissions: {},
   });
   expect(publicCi.jobs['database-pgtap'].strategy.matrix.shard).toEqual([1, 2, 3, 4, 5, 6]);
   expect(publicCi.jobs['ci-gate'].needs).toContain('database-pgtap');
+});
+
+test.each([{ ref_protected: false }, { repository: 'fork/masarx-platform' }])(
+  'image publication refuses untrusted main contexts %j', github => {
+    expect(evaluateNightly('refs/heads/main', { github }).jobs).not.toContain('publish-dev-images');
+  },
+);
+
+test('only the main DEV calls inherit secrets after Tier 3 succeeds', () => {
+  expect(nightly.jobs['publish-dev-images']).toEqual({
+    needs: ['classify-ref', 'tier3'],
+    if: "github.ref == 'refs/heads/main' && needs.classify-ref.outputs.mode == 'main' && github.repository == 'MasarX/masarx-platform' && github.ref_protected",
+    permissions: { actions: 'read', checks: 'read', contents: 'read', packages: 'write',
+      'id-token': 'write', attestations: 'write' },
+    uses: './.github/workflows/dev-container-images.yml',
+    secrets: 'inherit',
+  });
+  expect(suite.jobs['promote-dev']).toBeUndefined();
+  expect(nightly.jobs['promote-dev']).toEqual({
+    needs: ['classify-ref', 'tier3'],
+    if: "github.ref == 'refs/heads/main' && needs.classify-ref.outputs.mode == 'main'",
+    permissions: { actions: 'read', checks: 'read', contents: 'read' },
+    uses: './.github/workflows/deploy.yml',
+    secrets: 'inherit',
+    with: { environment: 'dev', mode: 'deploy', expected_sha: '${{ github.sha }}' },
+  });
+  expect(workflow('deploy.yml').jobs.database.if).toContain(
+    "github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository)",
+  );
+});
+
+test('partitions all hosted-extended suites 1-to-1 across the 2 matrix shards with zero overlap', () => {
+  const shards = suite.jobs['extended-tests'].strategy.matrix.shard;
+  expect(shards).toEqual(['console', 'portal-fieldops-v2']);
+  const fullScript = readFileSync(resolve(root, 'scripts/ci/nightly-full.sh'), 'utf8');
+  const suitesScript = readFileSync(resolve(root, 'scripts/ci/nightly-suites.sh'), 'utf8');
+  for (const shard of shards) {
+    expect(fullScript).toContain(shard);
+    expect(suitesScript).toContain(`shard_includes ${shard}`);
+  }
+  expect(suitesScript).toContain('E2E_PROJECTS=console');
+  expect(suitesScript).toContain('--project=console');
+  expect(suitesScript).toContain('E2E_PROJECTS=portal,a11y,shared');
+  expect(suitesScript).toContain('--project=portal --project=a11y --project=shared');
 });
 
 test('runs full lint on a schedule without needing an event base SHA', () => {
@@ -351,15 +417,15 @@ test.each(['', 'tier3 / '])('leaves scheduled %spromotion-only failures to the D
   expect(result.stdout).toBe('');
 });
 
-test('records scheduled Tier 3 prerequisite failures in the QA Bug', () => {
+test.each(['', 'tier3 / '])('records scheduled %scode-scanning-gate failures in the QA Bug', prefix => {
   const result = reportScheduledFailure('.github/workflows/nightly.yml', { jobs: [
-    { name: 'code-scanning-gate', conclusion: 'failure' },
+    { name: prefix + 'code-scanning-gate', conclusion: 'failure' },
     { name: 'promote-dev / database', conclusion: 'skipped' },
   ] }, []);
   expect(result.stderr).toBe('');
   expect(result.status).toBe(0);
   expect(result.stdout).toContain('Owner: MasarX QA');
-  expect(result.stdout).toContain('`code-scanning-gate` (failure)');
+  expect(result.stdout).toContain('`' + prefix + 'code-scanning-gate` (failure)');
   expect(result.stdout).not.toContain('promote-dev');
 });
 

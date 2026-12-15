@@ -24,6 +24,8 @@ const webServerTimeout = Number.isFinite(WEB_SERVER_TIMEOUT_MS) && WEB_SERVER_TI
 const MOBILE_VIEWPORT = { width: 430, height: 932 };
 
 export default defineConfig({
+  globalTimeout: require('../../../scripts/ci-hosted/test-deadlines.cjs').runnerDeadline('extended-tests'),
+  timeout: 30_000,
   testDir: __dirname,
   testMatch: /[\\\/]fieldops-mobile[\\\/].*\.spec\.ts$/,
   workers: 1,

@@ -106,23 +106,25 @@ async function* databaseApplies(get, env, run, isTag, { checkName, caller }, lat
   const tier3 = caller === 'promote-dev';
   const referencesWorkflow = file => Array.isArray(run.referenced_workflows)
     && run.referenced_workflows.some(ref => ref?.path?.includes(`/.github/workflows/${file}@`));
-  if (tier3 && referencesWorkflow('nightly-suite.yml')) {
-    checkName = 'tier3 / ' + checkName;
-    caller = 'tier3 / ' + caller;
-  }
+  // Both layouts reference the suite. Older runs nested promotion inside it.
+  const readDeployChecks = async name => {
+    const checks = await readChecks(name);
+    if (!checks.length && tier3 && referencesWorkflow('nightly-suite.yml')) return readChecks('tier3 / ' + name);
+    return checks;
+  };
   const skippedOnEveryAttempt = checks => new Set(checks.map(check => check.id)).size === currentAttempt
     && checks.length === currentAttempt
     && checks.every(check => check.status === 'completed' && check.conclusion === 'skipped');
 
   // A workflow can fail after a successful database apply. Read the database check across every attempt.
-  const checks = await readChecks(checkName);
+  const checks = await readDeployChecks(checkName);
   if (checks.length === 0) {
     if (activeStatuses.includes(run.status)) return;
     if (run.status === 'completed'
         && ['cancelled', 'skipped', 'startup_failure'].includes(run.conclusion)) return;
     // A gate can skip the reusable deploy job before GitHub creates any of its child checks.
     if (caller && run.status === 'completed') {
-      const callers = await readChecks(caller);
+      const callers = await readDeployChecks(caller);
       if (skippedOnEveryAttempt(callers)) return;
       // When ref classification fails, GitHub can skip the entire suite before creating promotion checks.
       if (tier3 && callers.length === 0 && skippedOnEveryAttempt(await readChecks('tier3'))) return;

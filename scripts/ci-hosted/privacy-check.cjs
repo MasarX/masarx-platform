@@ -245,11 +245,11 @@ try {
   else if (mode === '--pre-push' && args.length === 1) prePush(args[0]);
   else if (mode === '--push' && args.length === 3) {
     const [head, ref, defaultBase] = args;
-    if (!isSha(first) || !isSha(head) || head === zero || !isSha(defaultBase) || defaultBase === zero ||
-        !ref?.startsWith('refs/heads/')) {
+    if (!isSha(first) || !isSha(head) || head === zero || !isSha(defaultBase) ||
+        (defaultBase === zero && first !== zero) || !ref?.startsWith('refs/heads/')) {
       throw new Error('Invalid push event');
     }
-    screenPush(first === zero ? '' : first, head, ref, defaultBase);
+    screenPush(first === zero ? '' : first, head, ref, defaultBase === zero ? '' : defaultBase);
   } else main(mode, first);
 } catch {
   if (stagingArtifacts) report('privacy-artifact', 'artifact', 1);

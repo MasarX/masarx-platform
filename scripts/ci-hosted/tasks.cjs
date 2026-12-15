@@ -25,7 +25,7 @@ function run(command, args) {
 function listPlaywrightReport(config, { filters = [], cwd = root, env } = {}) {
   const cli = require.resolve('@playwright/test/cli');
   return JSON.parse(execFileSync(process.execPath, [cli, 'test', '-c', config, '--list', '--reporter=json', ...filters], {
-    cwd, env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd, env, encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
   }));
 }
 async function runLandingE2e() {
@@ -56,14 +56,21 @@ function detect(subject) {
   console.log(`${subject}: ${result}`);
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `present=${present}\n`);
 }
-async function install(checked, cachedWorkspace = false) {
-  const manager = read('package.json').packageManager;
+function installedNpmVersion() {
+  const result = spawnSync('npm', ['--version'], { encoding: 'utf8', env: process.env, windowsHide: true });
+  return result.error || result.status !== 0 ? null : result.stdout.trim();
+}
+async function install(checked, cachedWorkspace = false, { currentNpmVersion = installedNpmVersion, cwd = root } = {}) {
+  const manager = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8')).packageManager;
   if (!/^npm@\d+\.\d+\.\d+$/.test(manager || '')) throw new Error('Exact npm packageManager required');
-  await retry('npm version installation', () => checked('npm', ['install', '--global', manager, '--ignore-scripts', '--no-audit', '--no-fund']));
+  if (`npm@${currentNpmVersion() || ''}` !== manager) {
+    await retry('npm version installation', () => checked('npm', ['install', '--global', manager, '--ignore-scripts', '--no-audit', '--no-fund']));
+  }
   if (cachedWorkspace) {
-    if (!exists('node_modules/.package-lock.json')) throw new Error('Restored npm workspace is incomplete');
+    if (!fs.existsSync(path.join(cwd, 'node_modules/.package-lock.json'))) throw new Error('Restored npm workspace is incomplete');
     return;
   }
+  // Bump the ci-workspace-dependencies-v1 prefix in .github/actions/ci-workspace-dependencies/action.yml if npm ci flags change.
   return retry('npm ci', () => checked('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']));
 }
 async function main() {

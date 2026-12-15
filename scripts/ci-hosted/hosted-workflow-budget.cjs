@@ -38,6 +38,21 @@ function maxDispatchCases(jobs, event, callInputs, measure) {
   return Math.max(...cases.map(measure));
 }
 
+const SHARED_REUSABLE_WORKFLOW = /^OpsTechs3-Platform\/ci-workflows\/\.github\/workflows\/([\w.-]+\.ya?ml)@[0-9a-f]{40}$/;
+const SHARED_REUSABLE_WEIGHTS = {
+  'label-sync.yml': { schedule: 1, workflow_dispatch: 1 },
+  'pr-hygiene-report.yml': { pull_request: 1, pull_request_target: 1 },
+  'pr-hygiene.yml': { pull_request: 1, pull_request_target: 1, push: 1, schedule: 1 },
+};
+
+function calledMaxParallel(strategy, callInputs) {
+  const limit = strategy?.['max-parallel'];
+  if (typeof limit === 'number' && Number.isInteger(limit) && limit > 0) return limit;
+  if (typeof limit !== 'string' || !callInputs) return null;
+  const match = /^\$\{\{ github\.workflow != '[^']+' && (\d+) \|\| (\d+) \}\}$/.exec(limit.trim());
+  return match ? Number(match[1]) : null;
+}
+
 function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs) {
   const weights = {};
   for (const [id, job] of Object.entries(jobs)) {
@@ -61,10 +76,24 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs
     if (Object.hasOwn(matrix ?? {}, 'include')) {
       throw new Error(`Cannot count hosted CI matrix for ${id}: include can add jobs`);
     }
-    const legs = matrix === undefined ? 1 : matrixAxisWidth(matrix, id, event);
+    const maxParallel = count === peakHostedJobs ? calledMaxParallel(job.strategy, callInputs) : null;
+    const legs = matrix === undefined ? 1 : Math.min(matrixAxisWidth(matrix, id, event), maxParallel ?? Infinity);
 
-    if (job.uses && !/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/.test(job.uses)) {
-      throw new Error(`Cannot count hosted CI jobs for ${id}: expected a local reusable workflow`);
+    if (job.uses) {
+      const sharedMatch = SHARED_REUSABLE_WORKFLOW.exec(job.uses);
+      if (sharedMatch) {
+        const shared = SHARED_REUSABLE_WEIGHTS[sharedMatch[1]];
+        if (!shared) {
+          throw new Error(`Cannot count hosted CI jobs for ${id}: unrecognized shared reusable workflow`);
+        }
+        const sharedWeight = shared[event] ?? 0;
+        if (!sharedWeight) continue;
+        weights[id] = legs * sharedWeight;
+        continue;
+      }
+      if (!/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/.test(job.uses)) {
+        throw new Error(`Cannot count hosted CI jobs for ${id}: expected a local reusable workflow`);
+      }
     }
     const called = job.uses ? readWorkflow(job.uses) : null;
     weights[id] = legs * (called
@@ -208,9 +237,7 @@ function workflowEvents(on) {
 }
 
 function matchesAdmissionEvent(workflow, event) {
-  if (!workflowEvents(workflow.on).includes(event)) return false;
-  const types = workflow.on.merge_group?.types;
-  return event !== 'merge_group' || !types || types.includes('checks_requested');
+  return workflowEvents(workflow.on).includes(event);
 }
 
 function workflowRunFollows(workflow, sourceNames, event) {
@@ -225,15 +252,16 @@ function workflowRunFollows(workflow, sourceNames, event) {
 }
 
 const workflowPath = name => `./.github/workflows/${name}.yml`;
-const buildWorkflow = workflowPath('public-ci');
 const mainPushWorkflows = {
   [workflowPath('deploy')]: ['console-v2-stg', 'landing-stg'],
   [workflowPath('codeql')]: [],
   [workflowPath('warm-ci-npm-cache')]: [],
   [workflowPath('main-fast-guard')]: [],
+  [workflowPath('privacy-on-push')]: [],
 };
 const deployFailureWorkflow = workflowPath('dev-deploy-bug');
 const devImagePublisher = workflowPath('dev-container-images');
+const prHygieneWorkflow = workflowPath('pr-hygiene');
 
 function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   function width(source, path, sourceEvent, excluded) {
@@ -244,9 +272,11 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   const reserve = Object.fromEntries(Object.entries(mainPushWorkflows)
     .filter(([path]) => matchesAdmissionEvent(workflowAt(reserveWorkflows, path), 'push'))
     .map(([path, excluded]) => [path, width(reserveWorkflows, path, 'push', excluded)]));
-  // PR admission can read a main revision that predates the publisher.
-  if (Object.hasOwn(reserveWorkflows, devImagePublisher)) {
-    reserve[devImagePublisher] = width(reserveWorkflows, devImagePublisher, 'push');
+  // PR admission can read a main revision that predates the publisher or PR hygiene workflow.
+  for (const path of [devImagePublisher, prHygieneWorkflow]) {
+    if (Object.hasOwn(reserveWorkflows, path) && matchesAdmissionEvent(workflowAt(reserveWorkflows, path), 'push')) {
+      reserve[path] = width(reserveWorkflows, path, 'push');
+    }
   }
   const legacyDeploy = workflowPath('deploy');
   if (Object.hasOwn(reserve, legacyDeploy)
@@ -254,19 +284,6 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
         new Set([workflowAt(reserveWorkflows, legacyDeploy).name]), 'push')) {
     reserve[deployFailureWorkflow] = width(reserveWorkflows, deployFailureWorkflow, 'workflow_run');
   }
-  const mergeGroupWorkflows = Object.fromEntries(Object.entries(reserveWorkflows)
-    .filter(([, workflow]) => matchesAdmissionEvent(workflow, 'merge_group'))
-    .map(([path]) => [path, width(reserveWorkflows, path, 'merge_group')]));
-  const mergeGroupWidths = Object.values(mergeGroupWorkflows);
-  if (!Object.hasOwn(mergeGroupWorkflows, buildWorkflow)) {
-    throw new Error('The queue build workflow must match the merge_group event');
-  }
-  const mergeGroup = {
-    buildWorkflow,
-    workflows: mergeGroupWorkflows,
-    perBuild: mergeGroupWidths.reduce((total, jobs) => total + jobs, 0),
-  };
-
   const paths = file ? [`./.github/workflows/${file}`] : Object.keys(workflows);
   const selected = paths.map(path => [path, workflowAt(workflows, path)])
     .filter(([, workflow]) => matchesAdmissionEvent(workflow, event));
@@ -277,7 +294,7 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
     .filter(([, workflow]) => workflowRunFollows(workflow, downstreamNames, event));
   const planned = selected.reduce((total, [path]) => total + width(workflows, path, event), 0)
     + downstream.reduce((total, [path]) => total + width(workflows, path, 'workflow_run'), 0);
-  return { planned, reserve, mergeGroup, downstream: downstream.map(([path]) => path) };
+  return { planned, reserve, downstream: downstream.map(([path]) => path) };
 }
 
 if (require.main === module) {

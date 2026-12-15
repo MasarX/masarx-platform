@@ -10,6 +10,8 @@
   "scripts": {
     "pretest:unit": "npm run edge:sync-shared -- --if-present",
     "test:unit": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --config config/tooling/jest.config.unit.js",
+    "test:cached": "node scripts/ci-hosted/test-cache.cjs",
+    "check:changed": "node scripts/ci-hosted/workspace-tia.cjs --check-changed",
     "test:pgtap": "node scripts/tests/run-pgtap-cloud.js",
     "test:pgtap:local": "node scripts/tests/run-pgtap-cloud.js",
     "test:integration": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config config/tooling/jest.config.js --runInBand",
