@@ -74,7 +74,7 @@ test('the target Jest guard stages the timing implementation from the same revis
     return Buffer.from('file-cost.cjs');
   });
   assert.deepEqual(plan.map(row => row.name), ['jest.cjs', 'target-policy.cjs', 'diagnostics.cjs',
-    'file-cost.cjs', 'jest-file-wall.cjs']);
+    'shard-completeness.cjs', 'file-cost.cjs', 'jest-file-wall.cjs']);
 });
 
 const at = seconds => '2026-12-15T00:00:' + String(seconds).padStart(2, '0') + 'Z';

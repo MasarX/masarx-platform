@@ -91,10 +91,10 @@ function integrationShards(inventory, { jobs, seconds, sample } = timing) {
     .map(files => files.sort());
 }
 
-function integrationInventory() {
-  return fs.readdirSync(inventoryRoot, { recursive: true, withFileTypes: true })
+function integrationInventory(root = '.') {
+  return fs.readdirSync(path.join(root, inventoryRoot), { recursive: true, withFileTypes: true })
     .filter(entry => !entry.isDirectory() && entry.name.endsWith('.test.js'))
-    .map(entry => path.join(entry.parentPath, entry.name).split(path.sep).join('/')).sort();
+    .map(entry => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/')).sort();
 }
 
 function integrationCoverage(shards, inventory, entries, today = new Date().toISOString().slice(0, 10)) {

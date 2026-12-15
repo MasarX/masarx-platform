@@ -9,7 +9,10 @@ test('the CI review verdict self-check passes with synthetic PRs and Git trees',
   expect(output.trim()).toBe('Review verdict self-checks passed');
 });
 
+// Keep matcher examples separate from executable gate dependencies.
+const examples = require('./review-verdict-paths.json');
 const criticalInputs = [
+  ...examples.critical,
   // production
   'apps/fieldops/app.config.ts',
   'apps/fieldops/eas.json',
@@ -21,12 +24,6 @@ const criticalInputs = [
   'apps/console-v2/src/lib/external-intake-token-handoff.ts',
   'apps/console-v2/src/modules/integrations/secret-redaction.ts',
   'apps/fieldops/src/mobile-jwt.ts',
-  'scripts/dev/fetch-sweep-credentials.mjs',
-  'scripts/ops/workspace/docker-runtime/redaction.js',
-  'scripts/ops/workspace/docker-runtime/secret-policy.js',
-  'scripts/ops/workspace/edge-db-jwt.js',
-  'scripts/utils/jwt.js',
-  'scripts/utils/provider-auth-vault.js',
   // realData
   'apps/console/app/api/shipments/route.ts',
   'apps/console/proxy.ts',
@@ -35,12 +32,6 @@ const criticalInputs = [
   'packages/api/src/server.ts',
   'packages/auth/src/session.ts',
   'packages/config/schemas/access-policy.ts',
-  'scripts/ops/audit/prod-data-hygiene-audit.js',
-  'scripts/ops/prega-db-dump.js',
-  'scripts/ops/workspace/preview-supabase-config.js',
-  'scripts/utils/production-mutation-guard.js',
-  'scripts/utils/resolve-db-url.js',
-  'scripts/workers/render-label-jobs.js',
   'supabase/functions/shipments/index.ts',
   'supabase/migrations/20260101000000_example.sql',
   // safetyRules
@@ -99,6 +90,16 @@ const criticalInputs = [
   'tests/unit/ops/e2e-zero-waitfortimeout.test.js',
   'tests/unit/ops/edge-frozen-lock.test.js',
   'tests/unit/ops/hosted-jest-failure-summary.test.js',
+  'tests/unit/ops/hosted-ci-timing.test.js',
+  'tests/unit/ops/hosted-pgtap-shard-balance.test.js',
+  'tests/unit/ops/hosted-workflow-budget.test.js',
+  'tests/unit/ops/main-fast-guard-workflow.test.js',
+  'tests/unit/ops/nightly-full.test.js',
+  'tests/unit/ops/review-verdict.test.js',
+  'tests/unit/ops/review-verdict-paths.json',
+  'tests/unit/ops/suite-coverage.test.js',
+  'tests/unit/ops/ui-flake-quarantine.test.js',
+  'tests/unit/ops/workspace-tia.test.js',
   'tests/unit/ops/nightly-workflow.test.js',
   'tests/unit/ops/public-ci-workflow.test.js',
   'tests/unit/ops/unit-layer-purity.test.js',
@@ -154,12 +155,7 @@ test.each([
   'tests/unit/shipment-create-schema.test.ts',
   'tests/unit/ops/recurring-shipment-template-bootstrap.test.js',
   // DEV/local/QA/internal tooling scripts (outside public ingress & CI-executed scripts)
-  'scripts/ops/workspace/local-auth-redirects.js',
-  'scripts/dev/debug-label-print-workflow.js',
-  'scripts/qa/run-qa-cases.js',
-  'scripts/frontend/build-landing.js',
-  'scripts/tooling/i18n-literal-baseline-preview/synthetic.txt',
-  'scripts/tooling/schema-inventory-from-migrations.js',
+  ...examples.ordinary,
   'tooling/delivery/ci_slot.py',
 ])('changing %s leaves the path outside the verdict requirement', async filename => {
   expect(matchesCriticalPath(policy, filename)).toBe(false);

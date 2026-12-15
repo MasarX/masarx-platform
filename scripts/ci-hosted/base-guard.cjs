@@ -8,26 +8,17 @@ const { git, targetBase } = require('./target-policy.cjs');
 function guardPlan(entry, base, read = git) {
   if (!['migrations.cjs', 'jest.cjs', 'install-policy.cjs'].includes(entry) || !/^[a-f0-9]{40}$/.test(base)) throw new Error('Invalid base guard identity');
   const names = [entry, 'target-policy.cjs'];
-  if (entry === 'jest.cjs') names.push('diagnostics.cjs');
-  // Old targets still run their original, self-contained migration guard.
-  if (entry === 'migrations.cjs' &&
-    read(['ls-tree', '-z', base, '--', 'scripts/ci-hosted/migration-functions.cjs'])) {
-    names.push('migration-functions.cjs', 'sql-lexer.cjs');
-  }
-  const load = name => {
+  if (entry === 'jest.cjs') names.push('diagnostics.cjs', 'shard-completeness.cjs', 'file-cost.cjs', 'jest-file-wall.cjs');
+  if (entry === 'migrations.cjs') names.push('migration-functions.cjs', 'sql-lexer.cjs');
+  return names.map(name => {
     const file = `scripts/ci-hosted/${name}`;
-    if (!/^100644 blob [a-f0-9]{40}\t/.test(read(['ls-tree', '-z', base, '--', file]))) throw new Error('Base guard missing or not plain');
-    return { name, content: read(['show', `${base}:${file}`], null) };
-  };
-  const plan = names.map(load);
-  // Only newer target guards import the planner. Stage it from the same trusted tree.
-  if (entry === 'jest.cjs' && plan[0].content.includes('shard-completeness.cjs')) {
-    plan.push(load('shard-completeness.cjs'));
-  }
-  if (entry === 'jest.cjs' && plan[0].content.includes('file-cost.cjs')) {
-    plan.push(load('file-cost.cjs'), load('jest-file-wall.cjs'));
-  }
-  return plan;
+    if (!/^100644 blob [a-f0-9]{40}\t/.test(read(['ls-tree', '-z', base, '--', file]))) {
+      throw new Error(`Base guard missing or not plain: ${file}`);
+    }
+    const content = read(['show', `${base}:${file}`], null);
+    if (!content.toString().trim()) throw new Error(`Empty base guard: ${file}`);
+    return { name, content };
+  });
 }
 function main() {
   const [entry, ...args] = process.argv.slice(2);
