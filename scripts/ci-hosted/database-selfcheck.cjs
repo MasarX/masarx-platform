@@ -9,7 +9,7 @@ const { format } = require('node:util');
 const { runInNewContext } = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { retry, run, stage, lines, writeReport } = require('./process.cjs');
-const { migrationInventory, migrationProgress, completePins, backendLint, waitForCronPause, hostedStackPorts, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, pgtapDeadline } = require('./backend.cjs');
+const { shouldTestRollbacks, migrationInventory, migrationProgress, completePins, backendLint, waitForCronPause, hostedStackPorts, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, pgtapDeadline } = require('./backend.cjs');
 const { shardFiles, shardEnvironment, shardResults, hostedBatches } = require('./pgtap.cjs');
 const { seconds } = require('./pgtap-timings.json');
 const { measuredDefault } = require('./shard-completeness.cjs');
@@ -1140,6 +1140,14 @@ async function main() {
     await assert.rejects(runHostedPgtap({ ...hostedOptions, env: hosted, database: 'unrelated' }), /requires a disposable workflow shard/);
     await assert.rejects(runHostedPgtap({ ...hostedOptions, env: { ...hosted, DATABASE_URL: `${databaseUrl}?dbname=postgres` } }), /requires the assigned database URL/);
     const migrations = fs.readdirSync('supabase/migrations').filter(file => file.endsWith('.sql')).sort();
+    const local = { NIGHTLY_DOCKER_NETWORK: 'fixture' };
+    const testRollbacks = shouldTestRollbacks(local, undefined, needsHostedDatabaseInit(local));
+    assert.equal(testRollbacks, true, 'local from-zero builds must run rollback checks');
+    assert.equal(shouldTestRollbacks({ ...local, PGTAP_SHARD: shardId(1) }, undefined, false), false);
+    assert.equal(shouldTestRollbacks(hosted, undefined, true), false);
+    assert.equal(shouldTestRollbacks({ GITHUB_ACTIONS: 'true' }, 'performance', true), false);
+    assert.equal(shouldTestRollbacks({ GITHUB_ACTIONS: 'true' }, undefined, true), true);
+    assert.equal(shouldTestRollbacks({ GITHUB_ACTIONS: 'true' }, undefined, false), false);
     const batches = rollbackBatches(migrations);
     assert.deepEqual(batches.flatMap(batch => batch.files), migrations);
     const boundaries = batches.filter(batch => batch.suite);
@@ -1158,8 +1166,15 @@ async function main() {
         exitCode: 3, output: 'psql:/tmp/rollback/' + suite.migration + ':23: ERROR:  P0001: ' + suite.cases[name],
       } });
     };
-    const timedRollback = (_, action) => action();
+    const rollbackReport = { stages: [] };
+    const timedRollback = (name, action) => stage(rollbackReport, name, action);
+    const firstVersions = versions.slice(0, boundaries[0].end);
+    await runRollbackSuite(boundaries[0].suite, firstVersions,
+      async (...args) => args[0] === '-c' ? firstVersions.join('\n') : '1..1\nok 1 - restored', timedRollback);
     await runRollbackSuite(suite, versions, fixturePsql, timedRollback);
+    const passedStages = rollbackReport.stages.splice(0);
+    assert.deepEqual(passedStages.map(row => row.name), rollbackChecks);
+    assert.ok(passedStages.every(row => row.status === 'passed'));
     assert.deepEqual(observed.slice(0, -2).map(args => args[1]),
       Object.keys(suite.cases).map(name => 'tamper_case=' + name));
     assert.ok(observed.at(-2)[1].endsWith('/' + suite.migration));
@@ -1184,7 +1199,7 @@ async function main() {
       GITHUB_WORKFLOW_SHA: context.workflow_sha, GATE_PROVENANCE: JSON.stringify(context), DATABASE_INVENTORY_ROOT: 'tested' };
     const built = { provenance: { ...context, producer_job: 'database-build' }, sha: aggregateEnv.GITHUB_SHA, ok: true, migrations: 2324, migrationTotal: 2324,
       migrationFailed: 0, migrationNotRun: 0, lint: { ok: true, findings: [], ignored: 0 },
-      stages: rollbackChecks.map(name => ({ name, status: 'passed' })) };
+      stages: passedStages };
     const wall = { source: 'file-wall', start: 10, end: 20, durationMs: 10 };
     const shardReports = shardIndices.map(index => {
       const file = `${index - 1}_synthetic.sql`;
@@ -1197,6 +1212,10 @@ async function main() {
     assert.equal(result(built, shardReports).ok, true);
     assert.match(result(built, shardReports).markdown, /pgTAP executed coverage: PASS/);
     assert.match(result(built, shardReports).markdown, /Rollback checks: PASS/);
+    const failedInverse = rollbackReport.stages.at(-1);
+    assert.equal(failedInverse.name, passedStages[0].name);
+    assert.equal(failedInverse.status, 'failed');
+    assert.equal(result({ ...built, stages: [failedInverse, ...passedStages.slice(1)] }, shardReports).ok, false);
     const replay = { ...aggregateEnv, DATABASE_REPLAY_REQUESTED: 'true' };
     assert.equal(result(built, shardReports, replay).ok, false);
     assert.equal(result({ ...built, provenance: { ...context, producer_job: 'database-replay-build' } }, shardReports, replay).ok, true);

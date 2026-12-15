@@ -567,6 +567,10 @@ function hostedPgtapPins(pins) {
 function hostedImageCacheInventory() {
   return { prefix: imageCachePrefix, keys: hostedPgtapPins(hostedServicePins()).map(imageCacheKey) };
 }
+function shouldTestRollbacks(env, command, useDatabaseInit) {
+  // Local from-zero builds share the rollback contract without hosted Docker init.
+  return !env.PGTAP_SHARD && command !== 'performance' && (useDatabaseInit || env.GITHUB_ACTIONS !== 'true');
+}
 async function qualify(diagnostic) {
   let pins = hostedServicePins();
   const pinState = imagePreflight(completePins(pins) ? '' : mainSwitch(), process.env.GITHUB_EVENT_NAME, new Date(), process.env.GITHUB_REF, pins);
@@ -586,10 +590,10 @@ async function qualify(diagnostic) {
   const withEdge = disposableShard || performance;
   if (withEdge && pinState.qualificationOnly) throw new Error('Disposable integration requires the digest-pinned Docker guard');
   const useDatabaseInit = !pinState.qualificationOnly && (performance || needsHostedDatabaseInit(process.env));
-  const testRollbacks = useDatabaseInit && !shard && process.argv[2] !== 'performance';
+  const testRollbacks = !pinState.qualificationOnly && shouldTestRollbacks(process.env, process.argv[2], useDatabaseInit);
   const integrationPartition = disposableShard ? shard : (performance && testRollbacks ? 'build' : undefined);
   const replayRequested = isReplayRequested(process.env);
-  const publishReplay = replayRequested && testRollbacks && process.env.GITHUB_JOB === 'database-replay-build';
+  const publishReplay = replayRequested && useDatabaseInit && testRollbacks && process.env.GITHUB_JOB === 'database-replay-build';
   const restoreReplay = replayRequested && disposableShard;
   if (withEdge) pins = hostedPgtapPins(pins);
   const databasePin = pins.find(pin => pin.role === 'database');
@@ -1130,4 +1134,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch(error => { console.error(sanitize(error.message)); process.exitCode = 1; });
-module.exports = { hostedImageCacheInventory, bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, isDisposableHostedCi, prepareHostedTmpfsVolume, cleanupHostedTmpfsDir, configureHostedEphemeralTuning, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, hostedTemplateAdmin, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotIntegrationDatabase, pgtapDeadline };
+module.exports = { shouldTestRollbacks, hostedImageCacheInventory, bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, isDisposableHostedCi, prepareHostedTmpfsVolume, cleanupHostedTmpfsDir, configureHostedEphemeralTuning, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, hostedTemplateAdmin, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotIntegrationDatabase, pgtapDeadline };
