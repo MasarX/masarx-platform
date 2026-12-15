@@ -1,11 +1,13 @@
 import { test, expect } from "@playwright/test";
 import { createE2EDatabasePool } from "./utils/db";
+import { provisionGeneratedIdentity } from "./utils/generated-identity";
 import { fetchLookupCategories } from "./utils/lookup";
 import { fetchResourcesWithMetadata } from "./utils/coverage-routes";
 import { fetchNavigationSections, flattenNavigationItems } from "./utils/navigation";
 import {
   fetchWorkflowBindings,
   fetchActiveTemplates,
+  findBindingsMissingActiveTemplates,
 } from "./utils/workflow-discovery";
 import { fetchScopeLadder } from "./utils/scope-discovery";
 
@@ -69,14 +71,20 @@ test.describe("configuration validation", () => {
   });
 
   test("every active workflow binding references an existing template", async () => {
-    const bindings = await fetchWorkflowBindings();
+    const user = await provisionGeneratedIdentity("ops_admin", {
+      label: "config-validation-workflow-bindings",
+    });
+    const bindings = await fetchWorkflowBindings({
+      email: user.email,
+      password: user.password,
+    });
+    expect(
+      bindings.length,
+      "Expected at least one workflow binding for the generated operator",
+    ).toBeGreaterThan(0);
+
     const templates = await fetchActiveTemplates();
-
-    const templateNames = new Set(templates.map((t) => t.name));
-
-    const orphaned = bindings.filter(
-      (b) => b.enabled && Boolean(b.templateName) && !templateNames.has(b.templateName ?? ""),
-    );
+    const orphaned = findBindingsMissingActiveTemplates(bindings, templates);
     expect(
       orphaned,
       `Workflow bindings reference missing templates: ${orphaned.map((b) => `${b.businessAction}/${b.stage} -> ${b.templateName}`).join(", ")}`,
