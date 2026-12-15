@@ -101,7 +101,8 @@ test('the DEV Edge startup probe binds to the completed Tier 3 deploy', () => {
   const workflow = parse(readFileSync(join(workflows, 'dev-edge-startup.yml'), 'utf8'));
   const probe = workflow.jobs.startup.steps.find(step => step.run?.includes('verify-dev-edge-startup.cjs'));
   expect(probe.run).toContain('workflows/nightly.yml/runs?branch=main&status=completed&per_page=1');
-  expect(probe.run).toContain('.name == "promote-dev / database"');
+  expect(probe.run).toContain('.head_branch == "main"');
+  expect(probe.run).toContain('IN("promote-dev / database", "tier3 / promote-dev / database")');
 });
 
 test('grants issue writes only to the reporter for failed, timed-out or cancelled scheduled and dispatched Tier 3 runs on main', () => {
@@ -215,6 +216,12 @@ test.each([
     conclusion: 'cancelled',
     jobs: [cancelledPortal, { name: 'promote-dev / dev-health', conclusion: 'failure' }],
     details: '- `promote-dev / dev-health` / step unavailable',
+  },
+  {
+    name: 'a cancelled Tier 3 suite with a failed health job',
+    conclusion: 'cancelled',
+    jobs: [{ name: 'tier3 / promote-dev / dev-health', conclusion: 'failure' }],
+    details: '- `tier3 / promote-dev / dev-health` / step unavailable',
   },
   {
     name: 'a cancelled run when the annotations API read fails',

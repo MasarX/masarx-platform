@@ -8,6 +8,9 @@ if [[ "${1:-}" == --warm-cache ]]; then
   SUPABASE_ANON_KEY=cache-build-only
 else
   source "$RUNNER_TEMP/disposable-backend/connection.env"
+  if [[ -n "${FIELDOPS_FIXTURE_EMULATOR_SUPABASE_URL:-}" ]]; then
+    SUPABASE_URL="$FIELDOPS_FIXTURE_EMULATOR_SUPABASE_URL"
+  fi
 fi
 [[ "$SUPABASE_URL" =~ ^http://127\.0\.0\.1:[0-9]+$ && -n "$SUPABASE_ANON_KEY" ]]
 export ENV_FILE=/dev/null EXPO_NO_DOTENV=1 EXPO_NO_TELEMETRY=1 SENTRY_DISABLE_AUTO_UPLOAD=true
@@ -93,9 +96,10 @@ test "$("$tools/aapt" dump badging "$app" | sed -n "s/^package: name='\([^']*\)'
 manifest=$("$tools/aapt" dump xmltree "$test_apk" AndroidManifest.xml)
 grep -Fq '="androidx.test.runner.AndroidJUnitRunner"' <<< "$manifest"
 grep -F 'android:targetPackage(' <<< "$manifest" | grep -Fq "=\"$NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS\""
-mkdir "$FIELDOPS_DETOX_APK_DIR"
+mkdir -p "$FIELDOPS_DETOX_APK_DIR"
 cp "$app" "$FIELDOPS_DETOX_APK_DIR/fieldops.apk"
 cp "$test_apk" "$FIELDOPS_DETOX_APK_DIR/fieldops-androidTest.apk"
 cp "$FIELDOPS_ANDROID_NATIVE_BUILD_ROOT/location-fixture/outputs/apk/debug/fieldopsLocationFixture-debug.apk" \
   "$FIELDOPS_DETOX_APK_DIR/location-fixture.apk"
+(cd "$FIELDOPS_DETOX_APK_DIR" && sha256sum fieldops.apk fieldops-androidTest.apk location-fixture.apk > apks.sha256)
 echo 'FieldOps test-only APK and instrumentation signatures match.'

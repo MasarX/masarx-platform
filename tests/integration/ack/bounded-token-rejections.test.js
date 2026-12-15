@@ -82,6 +82,19 @@ async function assertRolledBack(correlations, originalPolicy) {
   expect(rows[0].count).toBe(0);
   expect(await policySnapshot(pool)).toEqual(originalPolicy);
 }
+async function waitForPriorWindowExpiry(windowSeconds) {
+  // Earlier suites in the same shared-DB shard (e.g. provider-webhook-simulated-edge.test.js)
+  // commit immutable rows into intake_auth_rejections. Wait on the DB clock before opening the
+  // worker transaction so already-committed rows age out without deleting them or skewing now().
+  const { rows } = await query(pool,
+    'SELECT max(occurred_at)::text AS latest_occurred_at FROM public.intake_auth_rejections ' +
+    "WHERE service='webhook_receiver' AND occurred_at >= clock_timestamp()-make_interval(secs => $1::int) " +
+    'AND occurred_at <= clock_timestamp()', [windowSeconds]);
+  const latestOccurredAt = rows[0]?.latest_occurred_at;
+  if (!latestOccurredAt) return;
+  await query(pool, 'SELECT pg_sleep_until($1::timestamptz + make_interval(secs => $2::double precision))',
+    [latestOccurredAt, windowSeconds + 0.05]);
+}
 
 describe('R08 rollback-only rejection logging concurrency and expiry', () => {
   beforeAll(() => {
@@ -129,9 +142,10 @@ describe('R08 rollback-only rejection logging concurrency and expiry', () => {
     const occupiedId = randomUUID();
     const suppressedId = randomUUID();
     const admittedId = randomUUID();
+    const windowSeconds = 3;
     const originalPolicy = await policySnapshot(pool);
+    await waitForPriorWindowExpiry(windowSeconds);
     await withRollbackClients(['READ COMMITTED', 'READ COMMITTED'], async ([observer, worker]) => {
-      const windowSeconds = 3;
       await setOwnedPolicy(worker, { windowSeconds });
       const baseline = await query(worker, 'SELECT count(*)::int AS count FROM public.intake_auth_rejections ' +
         "WHERE service='webhook_receiver' AND occurred_at >= clock_timestamp()-make_interval(secs => $1::int)", [windowSeconds]);

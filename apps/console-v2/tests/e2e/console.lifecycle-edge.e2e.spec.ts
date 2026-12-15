@@ -60,6 +60,20 @@ test('Lifecycle edge - Basket UI rejects invalid local inputs before RPC submiss
   await expect(page.locator('.toast', { hasText: /request_settings_change_v1/i })).toHaveCount(0);
 });
 
+test('Lifecycle edge - Provider credentials opens rotation history for the selected config', async ({ page }) => {
+  await gotoSurfaceBySidebar(page, /Provider credentials/i, '/integrations/credentials');
+  const main = page.getByRole('main');
+  const configCell = main.locator('.dt__table tbody tr td.mono').first();
+  await expect(configCell).toBeVisible();
+  const configId = (await configCell.innerText()).trim();
+  expect(configId).toBeTruthy();
+  await main.locator('.dt-tb-search input').fill(configId);
+  await main.getByRole('cell', { name: configId, exact: true }).click();
+  const history = page.getByRole('dialog', { name: /rotation history/i });
+  await expect(history).toBeVisible();
+  await expect(history.getByText(configId, { exact: true })).toBeVisible();
+});
+
 test('Lifecycle edge - Provider credential editor rejects invalid JSON before live upsert', async ({
   page,
 }) => {

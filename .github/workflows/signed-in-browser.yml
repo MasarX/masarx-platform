@@ -2,6 +2,19 @@ name: Signed-in browser journeys
 
 'on':
   workflow_call:
+    inputs:
+      reuse_database_replay:
+        type: boolean
+        required: false
+        default: false
+      replay_artifact_id:
+        type: string
+        required: false
+        default: ''
+      replay_sha256:
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -43,10 +56,33 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - uses: ./.github/actions/ci-workspace-dependencies
+      - name: Require the database replay artifact ID
+        if: inputs.reuse_database_replay
+        env:
+          REPLAY_ARTIFACT_ID: ${{ inputs.replay_artifact_id }}
+          DATABASE_REPLAY_SHA256: ${{ inputs.replay_sha256 }}
+        run: |
+          if [[ ! "$REPLAY_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The database build did not publish a replay artifact"
+            exit 1
+          fi
+          if [[ ! "$DATABASE_REPLAY_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "::error::The database build did not publish a replay SHA-256 digest"
+            exit 1
+          fi
+      - name: Download the replayed database from this run
+        if: inputs.reuse_database_replay
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
+        with:
+          artifact-ids: ${{ inputs.replay_artifact_id }}
+          path: ${{ runner.temp }}/database-replay
+          digest-mismatch: error
       - name: Start the disposable backend
         id: backend
         env:
           DEPLOY_ENV: ci
+          DATABASE_REPLAY_REQUESTED: ${{ inputs.reuse_database_replay }}
+          DATABASE_REPLAY_SHA256: ${{ inputs.replay_sha256 }}
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           printf 'Tested commit: %s\n' "$GITHUB_SHA"
@@ -161,16 +197,28 @@ jobs:
             sed -u -nE \
               -e '/^Running [0-9]+ tests? using [0-9]+ worker/p' \
               -e '/^  [0-9]+ (passed|failed)( \([0-9.ms]+\))?$/p' \
-              -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/portal-detail-[a-z-]+)$/p'
+              -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/portal-detail-(open|url|locale|detail-record|timeline|evidence|proof-link|proof-signing|proof-bytes|sibling-refused))$/p'
       - name: Upload Portal shipment detail evidence
-        if: ${{ !cancelled() && steps.portal-shipment-detail.outcome == 'success' }}
+        if: ${{ !cancelled() && (steps.portal-shipment-detail.outcome == 'success' || steps.portal-shipment-detail.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: portal-shipment-detail-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/portal-shipment-detail-results/*/*.png
-            ${{ runner.temp }}/portal-shipment-detail-results/*/*.json
-          if-no-files-found: error
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-light.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-dark.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-light.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-dark.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/portal-detail-failure.png
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-light.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-dark.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-light.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-dark.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-light-not-in-view.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-desktop-dark-not-in-view.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-light-not-in-view.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/sender_user-portal-shipments-phone-dark-not-in-view.json
+            ${{ runner.temp }}/portal-shipment-detail-results/*/portal-detail-failure.json
+          if-no-files-found: ${{ steps.portal-shipment-detail.outcome == 'success' && 'error' || 'warn' }}
           retention-days: 1
           include-hidden-files: false
       - name: Build Console and Portal against the disposable backend

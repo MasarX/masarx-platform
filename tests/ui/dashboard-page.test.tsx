@@ -160,6 +160,44 @@ describe("DashboardPage", () => {
     expect(mockedCreateUiServerClient).not.toHaveBeenCalled();
   });
 
+  it("starts dashboard configuration and registries while the Portal context is pending", async () => {
+    createAuthenticatedSession();
+    let finishContext!: () => void;
+    const pendingContext = new Promise<void>((resolve) => {
+      finishContext = resolve;
+    });
+    const listLookupValues = jest.fn().mockResolvedValue([]);
+    const uiClient = createUiClientMock({ listLookupValues });
+    const readContext = uiClient.context.getMockImplementation()!;
+    uiClient.context.mockImplementationOnce(async () => {
+      await pendingContext;
+      return readContext();
+    });
+    mockedCreateUiServerClient.mockReturnValue(uiClient);
+
+    const page = DashboardPage({
+      appLabel: "Portal",
+      appKey: "portal",
+      appBasePath: "/portal",
+      testIdPrefix: "portal-dashboard",
+      messages,
+    });
+    try {
+      await waitFor(() => {
+        expect(uiClient.dashboardConfig).toHaveBeenCalledTimes(1);
+        expect(uiClient.commandRegistry).toHaveBeenCalledTimes(1);
+        expect(uiClient.readRegistry).toHaveBeenCalledTimes(1);
+        expect(listLookupValues).toHaveBeenCalledWith("user_type");
+      });
+    } finally {
+      finishContext();
+      await page;
+    }
+
+    render((await page) as ReactElement);
+    expect(screen.getByTestId("portal-dashboard-ready")).toBeVisible();
+  });
+
   it("renders registry-backed command-center lanes with metrics and workflow commands", async () => {
     createAuthenticatedSession();
     const uiClient = createUiClientMock();

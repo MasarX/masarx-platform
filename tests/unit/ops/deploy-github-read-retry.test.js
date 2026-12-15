@@ -34,54 +34,28 @@ function githubRead() {
     : Response.json({ workflow_runs: [] }));
 }
 
-test('recovers when a GitHub API read returns HTTP 500 once', async () => {
-  const fetchRequest = githubRead().mockResolvedValueOnce(new Response(null, { status: 500 }));
-  const result = guard(env, fetchRequest);
-  await jest.advanceTimersByTimeAsync(999);
-  expect(fetchRequest).toHaveBeenCalledTimes(1);
-  await jest.advanceTimersByTimeAsync(1);
-  await expect(result).resolves.toBe(0);
-  expect(fetchRequest.mock.calls[1][0]).toBe(fetchRequest.mock.calls[0][0]);
+test('reads the tip and each branch history exactly once on success', async () => {
+  const fetchRequest = githubRead();
+  await expect(guard(env, fetchRequest)).resolves.toBe(0);
+  expect(fetchRequest.mock.calls.map(([url]) => {
+    const { pathname, searchParams } = new URL(url);
+    return searchParams.get('branch') || pathname;
+  })).toEqual(['/repos/example/repo/git/ref/heads/main', 'main', 'dev']);
   expect(readFileSync(env.GITHUB_OUTPUT, 'utf8')).toBe('superseded=false\n');
 });
 
 test.each([
-  [500, 3, 3000],
-  [404, 1, 0],
-])('fails closed on persistent HTTP %i after %i attempts', async (status, attempts, wait) => {
-  const fetchRequest = jest.fn(async () => new Response(null, { status }));
-  const result = guard(env, fetchRequest);
-  if (wait) {
-    await jest.advanceTimersByTimeAsync(1000);
-    expect(fetchRequest).toHaveBeenCalledTimes(2);
-    await jest.advanceTimersByTimeAsync(1999);
-    expect(fetchRequest).toHaveBeenCalledTimes(2);
-    await jest.advanceTimersByTimeAsync(1);
-  }
-  await expect(result).resolves.toBe(1);
-  expect(fetchRequest).toHaveBeenCalledTimes(attempts);
-  expect(existsSync(env.GITHUB_OUTPUT)).toBe(false);
-  expect(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8')).toContain(`GitHub API returned HTTP ${status}`);
-});
-
-test.each([
+  [500, null],
+  [404, null],
   [429, '5'],
   [503, 'Thu, 01 Jan 2026 00:00:05 GMT'],
-])('honors Retry-After for HTTP %i with %s', async (status, header) => {
-  const fetchRequest = githubRead().mockResolvedValueOnce(new Response(null, { status, headers: { 'Retry-After': header } }));
-  const result = guard(env, fetchRequest);
-  await jest.advanceTimersByTimeAsync(4999);
+  [429, '300'],
+])('fails on the first HTTP %i even with Retry-After %s', async (status, header) => {
+  const headers = header ? { 'Retry-After': header } : {};
+  const fetchRequest = githubRead().mockResolvedValueOnce(new Response(null, { status, headers }));
+  await expect(guard(env, fetchRequest)).resolves.toBe(1);
   expect(fetchRequest).toHaveBeenCalledTimes(1);
-  await jest.advanceTimersByTimeAsync(1);
-  await expect(result).resolves.toBe(0);
-});
-
-test('caps Retry-After at 60 seconds', async () => {
-  const response = new Response(null, { status: 429, headers: { 'Retry-After': '300' } });
-  const fetchRequest = githubRead().mockResolvedValueOnce(response);
-  const result = guard(env, fetchRequest);
-  await jest.advanceTimersByTimeAsync(59_999);
-  expect(fetchRequest).toHaveBeenCalledTimes(1);
-  await jest.advanceTimersByTimeAsync(1);
-  await expect(result).resolves.toBe(0);
+  expect(jest.getTimerCount()).toBe(0);
+  expect(existsSync(env.GITHUB_OUTPUT)).toBe(false);
+  expect(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8')).toContain(`GitHub API returned HTTP ${status}`);
 });

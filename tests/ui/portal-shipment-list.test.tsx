@@ -14,7 +14,7 @@ jest.mock("next/navigation", () => ({
   useParams: () => ({}),
 }));
 
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { createUiClient } from "@masarx/api";
 import { createUiServerClient } from "@masarx/api/server";
 import {
@@ -131,6 +131,71 @@ describe.each([
   ["ar", arMessages],
 ] as const)("PortalShipmentListPage (%s)", (locale, messages) => {
   const copy = messages.ui.portalShipmentList;
+
+  it("starts the status catalog while waiting for the registry but gates shipment data", async () => {
+    process.env.NEXT_PUBLIC_LOCALE = locale;
+    const ui = createSenderClientMock();
+    let finishRegistry!: () => void;
+    const pendingRegistry = new Promise<void>((resolve) => {
+      finishRegistry = resolve;
+    });
+    const readRegistry = ui.readRegistry.getMockImplementation()!;
+    ui.readRegistry.mockImplementationOnce(async () => {
+      await pendingRegistry;
+      return readRegistry();
+    });
+    mockedCreateUiServerClient.mockReturnValue(ui);
+
+    const page = PortalShipmentListPage({ appBasePath: "/portal", searchParams: {} });
+    try {
+      await waitFor(() => expect(ui.listLookupValues).toHaveBeenCalledWith("shipment_status"));
+      expect(ui.listResource).not.toHaveBeenCalled();
+    } finally {
+      finishRegistry();
+      await page;
+    }
+    expect(ui.listLookupValues).toHaveBeenCalledTimes(1);
+    expect(ui.listResource).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads shipments with scoped pagination while the status catalog is pending", async () => {
+    process.env.NEXT_PUBLIC_LOCALE = locale;
+    let finishLookups!: () => void;
+    const pendingLookups = new Promise<void>((resolve) => {
+      finishLookups = resolve;
+    });
+    const ui = createSenderClientMock({
+      settingsPreview: jest.fn().mockResolvedValue({
+        value: { default_page_size: 17, allowed_sizes: [17, 50] },
+      }),
+    });
+    const readLookups = ui.listLookupValues.getMockImplementation()!;
+    ui.listLookupValues.mockImplementationOnce(async () => {
+      await pendingLookups;
+      return readLookups();
+    });
+    mockedCreateUiServerClient.mockReturnValue(ui);
+
+    const page = PortalShipmentListPage({ appBasePath: "/portal", searchParams: {} });
+    try {
+      await waitFor(() => {
+        expect(ui.settingsPreview).toHaveBeenCalledWith({
+          category: "ui_pagination",
+          scopeType: "sender",
+          scopeId: "sender-1",
+        });
+        expect(ui.listResource).toHaveBeenCalledWith(
+          "shipments", {}, 17, 0, { key: "created_at", direction: "desc" }
+        );
+      });
+    } finally {
+      finishLookups();
+      await page;
+    }
+
+    renderWithIntl(await page, { locale, messages });
+    expect(screen.getByTestId("portal-resource-row-0")).toBeVisible();
+  });
 
   it("renders customer shipment rows with status, delivery date, missing-date fallback, detail links, and no operator controls", async () => {
     process.env.NEXT_PUBLIC_LOCALE = locale;
