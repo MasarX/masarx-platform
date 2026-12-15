@@ -282,6 +282,15 @@ function hostedInputs(root, tracked, commands, gatePatterns) {
 test('literal hosted workflow inputs, npm targets and transitive runtime inputs are covered by the verdict policy', () => {
   const root = path.resolve(__dirname, '../../..');
   const criticalPaths = require('../../../config/ci/critical-paths.json');
+  expect(Object.keys(criticalPaths.paths).sort()).toEqual([
+    'hostNetworkFirewall',
+    'production',
+    'realData',
+    'releaseGates',
+    'safetyRules',
+    'secrets',
+  ]);
+  expect(criticalPaths.paths.releaseGates).toContain('.github/workflows/**');
   const policy = readPolicy(criticalPaths);
   const tracked = new Set(execFileSync('git', ['ls-files', '-z'], {
     cwd: root, encoding: 'utf8',
@@ -300,12 +309,123 @@ test('literal hosted workflow inputs, npm targets and transitive runtime inputs 
   ]);
   const gatePatterns = [...criticalPaths.paths.releaseGates, ...criticalPaths.paths.production];
   const { files, manifests } = hostedInputs(root, tracked, commands, gatePatterns);
-  const missing = new Set([...files].filter(file => !matchesCriticalPath(policy, file)));
+  // Explicit non-gate exclusions per engineering standard r56 §3: any new CI/deploy/gate
+  // script or test-runner/selection config outside these narrow categories fails this test.
+  const nonGateExactExclusions = new Set([
+    // Formatter, bundler, and static asset manifests
+    'apps/console-v2/.prettierrc.json',
+    'apps/console-v2/vite.config.ts',
+    'apps/fieldops/babel.config.js',
+    'apps/fieldops/metro.config.js',
+    'packages/config/public-assets.json',
+    'packages/ui/map-worker-asset.json',
+    // Non-selection Jest reporter/transformer/env-isolation helpers (runner configs stay critical)
+    'config/tooling/jest.qa.reporter.js',
+    'config/tooling/jest.runtime-env-isolation.js',
+    'config/tooling/jest.ui-progress-runner.cjs',
+    'config/tooling/jest.worker-url-transformer.js',
+    // Non-gate edge fixture/sync/vendor-notice helpers
+    'scripts/edge/fixtures/label-renderer-preview/index.ts',
+    'scripts/edge/sync-shared.js',
+    'scripts/edge/vendor-notices/saxes-5.0.1-LICENSE',
+    // Local/DEV preview, workspace, mobile harness, and general utility helpers
+    'scripts/ops/branches/gen-env.js',
+    'scripts/ops/mobile/configure-fieldops-ios-xcuitest.rb',
+    'scripts/ops/mobile/fieldops-expo-peer-resolver.cjs',
+    'scripts/ops/mobile/run-fieldops-expo.js',
+    'scripts/ops/workspace/docker-runtime/git-metadata.js',
+    // Test fixture seeders, local port/cache cleaners, and non-config Detox harness helpers
+    'scripts/tests/bootstrap/seed-integration-fixtures.js',
+    'scripts/tests/bootstrap/seed-pgtap-fixtures.js',
+    'scripts/tests/clear-next-cache.js',
+    'scripts/tests/stop-port-listeners.js',
+    'scripts/utils/load-public-env.js',
+    'scripts/utils/resolve-local-web-server-port.js',
+    'tests/e2e/fieldops-e2e-detox/android-window-hierarchy.cjs',
+    'tests/e2e/fieldops-e2e-detox/android.init.gradle',
+    'tests/e2e/fieldops-e2e-detox/hosted-evidence.cjs',
+    'tests/e2e/fieldops-e2e-detox/hosted-jest-environment.cjs',
+  ]);
+  const isNonGateWorkflowInput = file =>
+    nonGateExactExclusions.has(file) ||
+    /(?:^|\/)tsconfig(?:\.[\w.-]+)?\.json$/.test(file) || // TypeScript compiler configs
+    /^config\/dev\/[^/]+\.json$/.test(file) || // DEV-only synthetic readout/size/role configs
+    /^config\/ops\/images\/dev-runtime\//.test(file) || // DEV runtime container image helpers
+    /^scripts\/frontend\//.test(file) || // Frontend landing/asset/preview build helpers
+    /^scripts\/qa\//.test(file); // QA smoke/load/logging helpers
+  const missing = new Set(
+    [...files].filter(file => !isNonGateWorkflowInput(file) && !matchesCriticalPath(policy, file)),
+  );
   for (const file of manifests) {
     if (!policy.packageScriptFiles.includes(file) && !matchesCriticalPath(policy, file)) missing.add(file);
   }
 
   expect([...missing].sort()).toEqual([]);
+
+  // Regression guard: no excluded path may be required/imported (directly or transitively) by any critical script.
+  const staleExclusions = [...nonGateExactExclusions].filter(file => matchesCriticalPath(policy, file)).sort();
+  expect(staleExclusions).toEqual([]);
+
+  const resolveLocalModule = (fromFile, specifier) => {
+    if (!specifier?.startsWith('.') && !path.isAbsolute(specifier ?? '')) return null;
+    const base = path.isAbsolute(specifier)
+      ? specifier
+      : path.resolve(path.dirname(path.join(root, fromFile)), specifier);
+    const candidates = [
+      base,
+      ...pathExtensions.flatMap(ext => [base + ext, path.join(base, 'index' + ext)]),
+    ];
+    for (const candidate of candidates) {
+      const rel = path.relative(root, candidate).split(path.sep).join('/');
+      if (tracked.has(rel)) return rel;
+    }
+    return null;
+  };
+  const criticalScriptSeeds = [...tracked].filter(file =>
+    matchesCriticalPath(policy, file) &&
+    sourceFile.test(file) &&
+    /^(?:scripts|config|tests|tooling)\/|^(?:apps|packages)\/[^/]+\/scripts\//.test(file),
+  );
+  const visitedScripts = new Set(criticalScriptSeeds);
+  const scriptQueue = [...criticalScriptSeeds];
+  const excludedImports = new Map();
+  while (scriptQueue.length) {
+    const file = scriptQueue.shift();
+    const filename = path.join(root, file);
+    const tree = ts.createSourceFile(filename, fs.readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest);
+    const record = specifier => {
+      const target = resolveLocalModule(file, specifier);
+      if (!target) return;
+      if (!matchesCriticalPath(policy, target) && isNonGateWorkflowInput(target) && !tsconfig.test(target)) {
+        if (!excludedImports.has(target)) excludedImports.set(target, new Set());
+        excludedImports.get(target).add(file);
+      }
+      if (!visitedScripts.has(target) && sourceFile.test(target)) {
+        visitedScripts.add(target);
+        scriptQueue.push(target);
+      }
+    };
+    const scanImports = node => {
+      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+        node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
+        record(node.moduleSpecifier.text);
+      }
+      if (ts.isCallExpression(node)) {
+        const callee = node.expression.getText(tree);
+        if (['require', 'require.resolve', 'import'].includes(callee) &&
+          node.arguments[0] && ts.isStringLiteralLike(node.arguments[0])) {
+          record(node.arguments[0].text);
+        }
+      }
+      ts.forEachChild(node, scanImports);
+    };
+    scanImports(tree);
+  }
+  expect(
+    [...excludedImports.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([target, callers]) => `${target} <-- ${[...callers].sort().join(', ')}`),
+  ).toEqual([]);
 });
 
 test('follows workspace npm commands through local modules and file reads', () => {
@@ -674,7 +794,7 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs.ui.strategy.matrix.shard).toEqual([1, 2]);
     expect(jobs.ui.env.JEST_SHARD).toBe(shard);
     expect(jobs.ui.outputs.shard_count).toBe('${{ strategy.job-total }}');
-    expect(jobs.ui['timeout-minutes']).toBe(27);
+    expect(jobs.ui['timeout-minutes']).toBe(16);
     const config = fs.readFileSync(path.resolve(__dirname, '../../../config/tooling/jest.config.ui.js'), 'utf8');
     expect(config).toContain('testEnvironment: "jsdom"');
     expect(config).toContain('runner: "<rootDir>/config/tooling/jest.ui-progress-runner.cjs"');
@@ -858,9 +978,11 @@ unzip() { printf 'unpacked\n'; }
   });
 
   test('skips draft PR jobs and triggers the full PR selection on ready for review', () => {
+    const prHygienePrTypes = ['opened', 'synchronize', 'reopened', 'edited', 'labeled', 'unlabeled', 'ready_for_review'];
     const draftGuards = {
       'codeql.yml': ['analyze'],
       'console-v2-auth-stack.yml': ['stack'],
+      'pr-hygiene.yml': ['report'],
       'public-ci.yml': ['append-only', 'unit', 'ui'],
       'renderer-upgrade-rehearsal.yml': ['rehearsal'],
       'verify-console-v2-worker.yml': ['console-v2-worker'],
@@ -871,7 +993,12 @@ unzip() { printf 'unpacked\n'; }
     expect(pullRequestWorkflows.sort()).toEqual(Object.keys(draftGuards).sort());
     for (const [file, guards] of Object.entries(draftGuards)) {
       const definition = readWorkflow(file);
-      expect(definition.on.pull_request.types).toEqual(file === 'public-ci.yml' ? publicCiPrTypes : readyTypes);
+      const expectedTypes = file === 'public-ci.yml'
+        ? publicCiPrTypes
+        : file === 'pr-hygiene.yml'
+          ? prHygienePrTypes
+          : readyTypes;
+      expect(definition.on.pull_request.types).toEqual(expectedTypes);
       for (const id of guards) expect(definition.jobs[id].if).toContain('!github.event.pull_request.draft');
     }
     for (const id of ['unit', 'ui']) {
@@ -1121,6 +1248,10 @@ unzip() { printf 'unpacked\n'; }
       if (runsOnPr) expect(definition.defaults?.run?.['working-directory']).toBeUndefined();
       for (const [jobId, job] of Object.entries(definition.jobs)) {
         if (job.uses) {
+          if (file === 'pr-hygiene.yml'
+            && /^OpsTechs3-Platform\/ci-workflows\/\.github\/workflows\/pr-hygiene(?:-report)?\.yml@[0-9a-f]{40}$/.test(job.uses)) {
+            continue;
+          }
           // A local reusable workflow comes from the same commit as its caller.
           expect(job.uses).toMatch(/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/);
           files.add(path.basename(job.uses));
@@ -1704,7 +1835,7 @@ unzip() { printf 'unpacked\n'; }
     }
     const portalBrowser = portal.steps.find(step => step.uses === setup);
     const portalBuild = portal.steps.find(step => step.name === 'Build present portal');
-    expect(portal['timeout-minutes']).toBe(8);
+    expect(portal['timeout-minutes']).toBe(3);
     expect(portalBrowser.if).toBe("steps.subject.outputs.portal == 'true'");
     expect(portal.steps.indexOf(portalBrowser)).toBeLessThan(portal.steps.indexOf(portalBuild));
     expect(portalBuild.env.CI_PORTAL_SPEED).toBe('1');
@@ -1867,59 +1998,33 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs['ci-gate'].steps[0].run).not.toContain("'unit': ('unit',)");
   });
 
-  test('sets the ci-gate timeout from its measured p95', () => {
+  test('sets the ci-gate timeout from its measured rerun p95 under r57 max(3, ceil(p95 * 1.5))', () => {
     const { jobs } = require('../../../.github/ci-timings.json');
-    expect(workflow.jobs['ci-gate']['timeout-minutes']).toBe(Math.ceil(jobs['ci-gate'].p95_minutes * 1.25));
+    expect(workflow.jobs['ci-gate']['timeout-minutes']).toBe(5);
+    expect(workflow.jobs['ci-gate']['timeout-minutes']).toBeLessThanOrEqual(
+      Math.max(3, Math.ceil(jobs['ci-gate'].p95_minutes * 1.5)),
+    );
   });
 
   test.each([
     ['append-only'],
-    [migrationPreflight, 'append-only', ['Migrations are append-only']],
+    [migrationPreflight, 'merge-group-migrations', ['Migrations are append-only']],
     ['unit'],
     ['ui'],
     ['build-console'],
     ['build-portal-landing'],
     ['e2e'],
-  ])('sets %s job and step limits from the measured completion-delay sample', (jobId, sampleId = jobId, stepNames) => {
+  ])('sets %s job limit under r57 max(3, ceil(p95 * 1.5)) and keeps step limits bounded', (jobId, sampleId = jobId, stepNames) => {
     const { jobs, completion_delay_allowance: allowance } = require('../../../.github/ci-timings.json');
     const sample = jobs[sampleId];
-    const { merge_group, pull_request, step_p95_seconds } = allowance.jobs[sampleId];
-    const runtimeP95 = Math.max(
-      sample.runtime_p95_seconds ?? 0,
-      merge_group?.runtime_p95_seconds ?? 0,
-      pull_request.runtime_p95_seconds,
-    );
-    const runtimeMinutes = runtimeP95 / 60;
-    const lint = allowance.jobs.lint;
-    let projectedMinutes = runtimeMinutes;
-    if (jobId === 'unit') {
-      // Shard 1 runs both workloads. Use their recorded standalone timings until it is sampled.
-      const unit = jobs.unit;
-      const lintRuntime = Math.max(lint.merge_group.runtime_p95_seconds, lint.pull_request.runtime_p95_seconds) / 60;
-      projectedMinutes = Math.max(runtimeMinutes, unit.pre_lint_unit_sample.p95_minutes)
-        + Math.max(lintRuntime, unit.standalone_lint_sample.p95_minutes);
-    }
-    const p95 = Math.max(
-      sample.p95_minutes ?? 0,
-      sample.completion_delay_sample?.p95_minutes ?? 0,
-      (merge_group?.elapsed_p95_seconds ?? 0) / 60,
-      pull_request.elapsed_p95_seconds / 60,
-      projectedMinutes + allowance.max_delay_seconds / 60,
-    );
+    const allowanceId = sampleId === 'merge-group-migrations' ? 'append-only' : sampleId;
+    const { step_p95_seconds } = allowance.jobs[allowanceId];
     const job = workflow.jobs[jobId];
-    const jobLimit = Math.ceil(p95 * 1.25);
+    const jobCap = Math.max(3, Math.ceil(sample.p95_minutes * 1.5));
+    expect(job['timeout-minutes']).toBeLessThanOrEqual(jobCap);
     const mergeGroupLimit = (mergeGroupSeconds, fallbackMinutes) =>
       `\${{ github.event_name == 'merge_group' && ${Math.ceil(mergeGroupSeconds * 1.25 / 60)} || ${fallbackMinutes} }}`;
-    const singleShard = allowance.jobs[sampleId].merge_group_single_shard;
-    expect(job['timeout-minutes']).toBe(jobId === 'unit'
-      ? mergeGroupLimit(
-        Math.max(
-          singleShard.combined_elapsed_p95_seconds,
-          singleShard.runtime_p95_seconds + lint.merge_group.runtime_p95_seconds + allowance.max_delay_seconds,
-        ),
-        jobLimit,
-      )
-      : jobLimit);
+    const singleShard = allowance.jobs[allowanceId].merge_group_single_shard;
     const measuredSteps = stepNames ?? Object.keys(step_p95_seconds);
     expect(measuredSteps.length).toBeGreaterThan(0);
     for (const name of measuredSteps) {
@@ -2549,14 +2654,71 @@ unzip() { printf 'unpacked\n'; }
     expect(typecheck['continue-on-error']).toBeUndefined();
   });
 
+  test.each([
+    ['rejects a passing suite without a report', 0, false, 1],
+    ['prints the summary for a passing suite with a report', 0, true, 0],
+    ['preserves the suite failure without a report', 23, false, 0],
+  ])('Landing speed reporting %s', (_name, suiteStatus, hasReport, reportStatus) => {
+    const { steps, env, 'continue-on-error': allowFailure } = workflow.jobs.e2e;
+    const suite = steps.find(step => step.id === 'landing_e2e');
+    const reporter = steps.find(step => step.name === 'Report Landing speed measurements');
+    expect(steps.indexOf(reporter)).toBe(steps.indexOf(suite) + 1);
+    expect(reporter.if).toBe("${{ !cancelled() && (steps.landing_e2e.outcome == 'success' || steps.landing_e2e.outcome == 'failure') }}");
+    expect(reporter.env.LANDING_E2E_OUTCOME).toBe('${{ steps.landing_e2e.outcome }}');
+    expect([allowFailure, suite['continue-on-error'], reporter['continue-on-error']]).toEqual([
+      undefined, undefined, undefined,
+    ]);
+    expect(workflow.jobs['ci-gate'].needs).toContain('e2e');
+
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'landing-speed-report-'));
+    try {
+      const p75 = { lcpMs: 1000, inpMs: 30 };
+      const summary = {
+        screen: 'landing-speed-p75', route: '/', viewport: '1440x900', sampleCount: 2, p75,
+        budget: { lcpMs: 2500, inpMs: 200, toleranceRatio: 0.1 },
+        limit: { lcpMs: 2750, inpMs: 220 },
+      };
+      if (hasReport) {
+        const { sampleCount, ...evidence } = summary;
+        const directory = path.join(fixture, env.SPEED_EVIDENCE_DIR);
+        fs.mkdirSync(directory, { recursive: true });
+        fs.writeFileSync(path.join(directory, 'speed--root.json'),
+          JSON.stringify({ ...evidence, runs: Array(sampleCount).fill(p75) }));
+      }
+      const run = (source, stepEnv = {}) => spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', source], {
+        cwd: fixture, encoding: 'utf8', timeout: 5000, windowsHide: true,
+        env: { ...process.env, ...env, ...stepEnv, BASH_ENV: '' },
+      });
+
+      // Stub the browser command. Actions records the two real shell steps independently.
+      const producer = run('node() { return "$FIXTURE_SUITE_STATUS"; }\n' + suite.run,
+        { FIXTURE_SUITE_STATUS: String(suiteStatus) });
+      expect(producer.error).toBeUndefined();
+      expect(producer.status).toBe(suiteStatus);
+      const result = run(reporter.run, { LANDING_E2E_OUTCOME: producer.status === 0 ? 'success' : 'failure' });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(reportStatus);
+      expect(result.stderr).toBe(reportStatus === 1 ? 'Missing Landing speed measurements.\n' : '');
+      if (hasReport) {
+        const lines = result.stdout.trimEnd().split('\n');
+        expect(lines).toHaveLength(1);
+        expect(JSON.parse(lines[0])).toEqual(summary);
+      } else {
+        expect(result.stdout).toBe('');
+      }
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
   test('uploads screened Landing and Console V2 Playwright output only after a suite fails', () => {
     const { steps, 'timeout-minutes': timeout } = workflow.jobs.e2e;
     const landing = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs landing-e2e');
     const consoleSeed = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs console-seed');
     const screen = steps.find(step => step.name === 'Screen Playwright failure output');
     const upload = steps.find(step => step.name === 'Upload Playwright failure output');
-    // Same limit the completion-delay test derives from .github/ci-timings.json (#1305, #1483).
-    expect(timeout).toBe(14);
+    // Ratcheted under r57 max(3, ceil(p95 * 1.5)) from .github/ci-timings.json.
+    expect(timeout).toBe(10);
     expect(landing.id).toBe('landing_e2e');
     expect(landing['timeout-minutes']).toBe(3);
     expect(consoleSeed.id).toBe('console_seed_e2e');
@@ -2636,11 +2798,9 @@ unzip() { printf 'unpacked\n'; }
     expect(paths).toEqual(expect.arrayContaining(['packages/api/**', 'packages/auth/**', 'packages/config/**', 'packages/ui/**']));
   });
 
-  test('sets the Console V2 Worker timeout from the combined build sample', () => {
+  test('sets the Console V2 Worker timeout from the measured p95 under r57 max(3, ceil(p95 * 1.5))', () => {
     const { verify_console_v2_worker: sample } = require('../../../.github/ci-timings.json');
     const job = readWorkflow(path.basename(sample.workflow)).jobs['console-v2-worker'];
-    const { min_elapsed_seconds: min, max_elapsed_seconds: max } = sample.jobs['console-v2-worker'];
-    const spread = max - min;
-    expect(job['timeout-minutes']).toBe(Math.ceil((max + spread) * 1.25 / 60));
+    expect(job['timeout-minutes']).toBe(Math.max(3, Math.ceil(sample.jobs['console-v2-worker'].p95_minutes * 1.5)));
   });
 });

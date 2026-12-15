@@ -376,8 +376,9 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
 }
 
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
-// unit and ui start at t=0 in parallel with append-only (+1 concurrent PR wave vs sequential waterfall).
-assert.equal(prAdmission.planned, 11);
+// unit and ui start at t=0 in parallel with append-only (+1 concurrent PR wave vs sequential waterfall),
+// and pr-hygiene.yml runs 1 PR report job (+1).
+assert.equal(prAdmission.planned, 12);
 for (const event of ['workflow_dispatch', 'schedule']) {
   const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
   assert.equal(signing.planned, 2, event);
@@ -458,16 +459,21 @@ assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'workflow_di
 assert.throws(() => checkHostedJobLimit({ ...syntheticNightlyJobs, rehearsal: {} }, 'schedule', readSyntheticNightlyCall),
   /schedule can select 23 hosted CI jobs \(limit 22\)/);
 
-const sharedPin = '5631ba692b8878b34f0a1f9543453da8b26a4af9';
+const sharedPin = '0c415b795f020aa7d1a088e6be3324c66766b3fb';
 const sharedLabelSync = { sync: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/label-sync.yml@${sharedPin}` } };
+const sharedPrHygieneReport = { report: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene-report.yml@${sharedPin}` } };
 const sharedPrHygiene = { hygiene: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene.yml@${sharedPin}` } };
 assert.equal(countHostedJobs(sharedLabelSync, 'schedule'), 1);
 assert.equal(countHostedJobs(sharedLabelSync, 'workflow_dispatch'), 1);
 assert.equal(countHostedJobs(sharedLabelSync, 'pull_request'), 0);
+assert.equal(countHostedJobs(sharedPrHygieneReport, 'pull_request'), 1);
+assert.equal(countHostedJobs(sharedPrHygieneReport, 'pull_request_target'), 1);
+assert.equal(countHostedJobs(sharedPrHygieneReport, 'push'), 0);
+assert.equal(countHostedJobs(sharedPrHygieneReport, 'schedule'), 0);
+assert.equal(countHostedJobs(sharedPrHygiene, 'pull_request'), 1);
 assert.equal(countHostedJobs(sharedPrHygiene, 'pull_request_target'), 1);
 assert.equal(countHostedJobs(sharedPrHygiene, 'push'), 1);
 assert.equal(countHostedJobs(sharedPrHygiene, 'schedule'), 1);
-assert.equal(countHostedJobs(sharedPrHygiene, 'pull_request'), 0);
 assert.throws(() => countHostedJobs({
   bad: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/unknown.yml@${sharedPin}` },
 }, 'schedule'), /unrecognized shared reusable workflow/);
@@ -507,7 +513,12 @@ const consoleV2VitestEntries = [
   'apps/console-v2/vitest.config.ts',
 ];
 const criticalPathPolicy = readPolicy(require('../../config/ci/critical-paths.json'));
-for (const file of consoleV2VitestEntries) {
+for (const file of [
+  ...consoleV2VitestEntries,
+  '.github/workflows/public-ci.yml',
+  'scripts/ci-hosted/changes.cjs',
+  'scripts/ci-hosted/review-verdict.cjs',
+]) {
   assert.equal(matchesCriticalPath(criticalPathPolicy, file), true, file);
 }
 for (const file of [

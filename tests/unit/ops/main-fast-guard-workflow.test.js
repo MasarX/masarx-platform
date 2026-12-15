@@ -24,7 +24,11 @@ describe('main fast guard', () => {
   });
 
   test('names failed or cancelled checks and caps work steps below the job deadline', () => {
-    for (const job of Object.values(workflow.jobs)) {
+    const { main_fast_guard: sample } = require('../../../.github/ci-timings.json');
+    for (const [jobId, job] of Object.entries(workflow.jobs)) {
+      const cap = Math.max(3, Math.ceil(sample.jobs[jobId].p95_minutes * 1.5));
+      expect(job['timeout-minutes']).toBeGreaterThan(0);
+      expect(job['timeout-minutes']).toBeLessThanOrEqual(cap);
       const summary = job.steps.at(-1);
       expect(summary).toMatchObject({
         if: '${{ failure() || cancelled() }}',

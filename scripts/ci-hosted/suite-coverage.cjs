@@ -6,7 +6,8 @@ const path = require('node:path');
 const os = require('node:os');
 const { browserSuites, appSpeedConfig, listPlaywrightReport } = require('./tasks.cjs');
 const { shardFiles } = require('./pgtap.cjs');
-const { integrationInventory, exceptionFile, hostedQaShard, hostedQaScripts } = require('./integration.cjs');
+const { integrationInventory, integrationShardFiles, exceptionFile, hostedQaShard, hostedQaScripts } = require('./integration.cjs');
+const { verifyShardPartition } = require('./shard-completeness.cjs');
 const { rollbackFiles } = require('./rollback.cjs');
 const { assertRunContext, fileEvidence } = require('./ui-jest-coverage.cjs');
 
@@ -62,23 +63,18 @@ function coverageErrors(discovered, covered, quarantine, today) {
 }
 
 function checkUiShards(inventory, shards) {
-  const remaining = new Set(inventory);
-  assert(remaining.size && remaining.size === inventory.length, 'Invalid Ui Jest unsharded inventory');
-  assert(Array.isArray(shards) && shards.length > 1, 'Missing Ui Jest shards');
-  for (const files of shards) {
-    assert(files.length, 'Empty Ui Jest shard inventory');
-    for (const file of files) {
-      assert(remaining.delete(file), 'Duplicate or unexpected Ui Jest file: ' + path.relative(process.cwd(), file));
-    }
-  }
-  assert.equal(remaining.size, 0, 'Unassigned Ui Jest files: ' + [...remaining].map(file => path.relative(process.cwd(), file)).join(', '));
+  verifyShardPartition(inventory, shards, {
+    label: 'Ui Jest',
+    minShards: 2,
+    format: file => path.relative(process.cwd(), file),
+  });
   return shards;
 }
 
 function selfCheck() {
   checkUiShards(['a', 'b'], [['a'], ['b']]);
-  assert.throws(() => checkUiShards(['a', 'b'], [['a'], ['a']]), /Duplicate or unexpected/);
-  assert.throws(() => checkUiShards(['a', 'b', 'c'], [['a'], ['b']]), /Unassigned/);
+  assert.throws(() => checkUiShards(['a', 'b'], [['a'], ['a']]), /overlapping/);
+  assert.throws(() => checkUiShards(['a', 'b', 'c'], [['a'], ['b']]), /missing/);
   assert.throws(() => checkUiShards(['a', 'b'], [['a'], []]), /Empty/);
   const row = { owner: 'MasarX QA', reason: 'Example', expires: '2000-01-02', match: ['tests/example/*.test.js'] };
   const file = 'tests/example/new.test.js';
@@ -283,8 +279,14 @@ function ciCoverage(files, quarantine) {
   addFiles(covered, rollbackFiles);
   step('database-pgtap', 'node scripts/ci-hosted/backend.cjs');
   const tapDir = 'supabase/tests/pgtap';
+  const tapEntries = fs.readdirSync(tapDir);
+  const tapInventory = tapEntries.filter(file => file.toLowerCase().endsWith('.sql')).sort();
   const shards = ci.jobs['database-pgtap'].strategy.matrix.shard;
-  for (const shard of shards) addFiles(covered, shardFiles(fs.readdirSync(tapDir), shard + '/' + shards.length).map(file => path.join(tapDir, file)));
+  const defaultTapShards = shards.map(shard => shardFiles(tapEntries, `${shard}/${shards.length}`, { hosted: false }));
+  const hostedTapShards = shards.map(shard => shardFiles(tapEntries, `${shard}/${shards.length}`, { hosted: true }));
+  verifyShardPartition(tapInventory, defaultTapShards, { label: 'pgTAP (default)', minShards: shards.length });
+  verifyShardPartition(tapInventory, hostedTapShards, { label: 'pgTAP (hosted)', minShards: shards.length });
+  for (const files of hostedTapShards) addFiles(covered, files.map(file => path.join(tapDir, file)));
   addScripts('package.json', ['test:pgtap', 'test:pgtap:local']);
   for (const entry of hostedQaCoverage(ci, readJson('package.json').scripts)) covered.add(entry);
 
@@ -295,7 +297,13 @@ function ciCoverage(files, quarantine) {
   // Exact-file quarantines can still record separate runners for named shard exceptions.
   const quarantinedFiles = new Set(quarantine.flatMap(row => row.match));
   const integrationExceptions = new Set(readJson(exceptionFile).map(row => row.file));
-  addFiles(covered, integrationInventory().filter(file => !integrationExceptions.has(file) || !quarantinedFiles.has(file)));
+  const discoveredIntegration = integrationInventory();
+  const integrationPartitions = [
+    ...shards.map(shard => integrationShardFiles(`${shard}/${shards.length}`, discoveredIntegration)),
+    integrationShardFiles('build', discoveredIntegration),
+  ];
+  verifyShardPartition(discoveredIntegration, integrationPartitions, { label: 'integration', minShards: shards.length + 1 });
+  addFiles(covered, discoveredIntegration.filter(file => !integrationExceptions.has(file) || !quarantinedFiles.has(file)));
   covered.add('config/tooling/jest.config.js');
   addScripts('package.json', ['test:integration', 'test:integration:cloud']);
 

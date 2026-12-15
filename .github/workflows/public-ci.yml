@@ -61,8 +61,8 @@ jobs:
     name: Merge-group migration preflight
     if: &merge_group_ci ${{ github.event_name == 'merge_group' }}
     runs-on: ubuntu-24.04
-    # Use the append-only completion-delay sample in .github/ci-timings.json.
-    timeout-minutes: &migration_job_timeout 6
+    # Ratcheted to r57 max(3, ceil(p95 * 1.5)) from .github/ci-timings.json.
+    timeout-minutes: &migration_job_timeout 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -428,7 +428,7 @@ jobs:
           npm run test:cached -- --run --target shard-selfcheck --cache-dir "${RUNNER_TEMP:-.tmp}/ci-hosted-test-cache" --inputs scripts/ci-hosted/shard-selfcheck.cjs -- node scripts/ci-hosted/shard-selfcheck.cjs
           node scripts/ci-hosted/database-selfcheck.cjs
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js
-          node --test scripts/ci-hosted/integration.test.cjs scripts/ci-hosted/chromium-dependencies.test.cjs
+          node --test scripts/ci-hosted/integration.test.cjs scripts/ci-hosted/chromium-dependencies.test.cjs scripts/ci-hosted/db-ephemeral.test.cjs
           node --test scripts/ci-hosted/privacy-check.test.cjs
           node --test scripts/ci-hosted/workspace-tia.test.cjs scripts/ci-hosted/self-gate.test.cjs scripts/ci-hosted/test-cache.test.cjs
           npm run test:cached -- --verify-hits
@@ -496,7 +496,7 @@ jobs:
     needs: merge-group-migrations
     if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'merge_group' && 15 || 13 }}
+    timeout-minutes: 12
     steps:
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
@@ -783,7 +783,7 @@ jobs:
     needs: merge-group-migrations
     if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 27
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -980,7 +980,7 @@ jobs:
     needs: merge-group-migrations
     if: &full_ci_after_migration_preflight ${{ github.event_name != 'pull_request' && !cancelled() && (github.event_name != 'merge_group' || needs.merge-group-migrations.result == 'success') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 11
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -1039,7 +1039,7 @@ jobs:
     needs: [merge-group-migrations, append-only]
     if: *full_ci_after_migration_preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -1092,7 +1092,7 @@ jobs:
     needs: merge-group-migrations
     if: *full_ci_after_migration_preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 14
+    timeout-minutes: 10
     env:
       SPEED_EVIDENCE_DIR: test-results/speed-evidence
     steps:

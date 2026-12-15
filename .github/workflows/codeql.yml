@@ -58,6 +58,7 @@ jobs:
     needs: analyze
     if: always() && github.workflow == 'CodeQL' && (github.event_name == 'schedule' || github.event_name == 'push')
     runs-on: ubuntu-24.04
+    timeout-minutes: 3
     permissions:
       actions: write
       contents: read
@@ -93,7 +94,7 @@ jobs:
           keys-only: 'true'
       - name: Prune oldest caches
         id: prune
-        timeout-minutes: 5
+        timeout-minutes: 2
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
