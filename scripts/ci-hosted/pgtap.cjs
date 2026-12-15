@@ -4,6 +4,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { loadExceptions, assessFile } = require('./pgtap-exceptions.cjs');
 const { sanitize } = require('./diagnostics.cjs');
+const { weightedShards } = require('./shard-completeness.cjs');
+// Refresh file medians and the parallel-to-serial workload ratio from successful full runs.
 const { seconds, hostedSerialShardLoadFactor } = require('./pgtap-timings.json');
 
 const PGTAP_TIMEOUT = 18 * 60000;
@@ -17,33 +19,15 @@ function pgtapDeadline(shardStartedAt, jobStartedAt) {
   return Math.min(shardDeadline, jobStartedAtMs + DATABASE_JOB_TIMEOUT - LOG_CAPTURE_MARGIN);
 }
 
-// Refresh from successful shard artifacts when pgTAP phases diverge by about 30 seconds.
-// Use per-file median durationMs and the measured parallel-to-serial workload ratio.
-const weights = new Map(Object.entries(seconds).map(([file, time]) => [file, Math.round(time * 1000)]));
-const sortedWeights = [...weights.values()].sort((a, b) => a - b);
-const middle = Math.floor(sortedWeights.length / 2);
-const medianWeight = sortedWeights.length % 2 ? sortedWeights[middle] : (sortedWeights[middle - 1] + sortedWeights[middle]) / 2;
-const weightOf = file => weights.get(file) ?? medianWeight;
-const longestFirst = files => [...files].sort((a, b) => weightOf(b) - weightOf(a));
-
 function shardFiles(files, value, { hosted = false } = {}) {
   const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(value || '');
   if (!match || +match[1] > +match[2] || +match[2] > 64) throw new Error('Invalid pgTAP shard');
-  const names = files.filter(file => file.toLowerCase().endsWith('.sql')).sort();
+  const names = files.filter(file => file.toLowerCase().endsWith('.sql'));
   if (!names.length || new Set(names).size !== names.length || names.some(file => !/^[a-zA-Z0-9_.-]+\.sql$/i.test(file))) throw new Error('Missing or malformed pgTAP inventory');
   // Hosted shard 1 cannot clone the template database, so each file costs more wall time there.
-  const shards = Array.from({ length: +match[2] }, (_, index) => ({
-    files: [], load: 0, factor: hosted && index === 0 ? hostedSerialShardLoadFactor : 1,
-  }));
-  // Stable sorting keeps file ties alphabetical. The first lightest shard wins load ties.
-  for (const file of longestFirst(names)) {
-    const lightest = shards.reduce((best, shard) => shard.load < best.load ? shard : best);
-    lightest.files.push(file);
-    lightest.load += weightOf(file) * lightest.factor;
-  }
-  const selected = shards[+match[1] - 1].files;
-  if (!selected.length) throw new Error('Empty pgTAP shard');
-  return selected.sort();
+  const count = +match[2];
+  const jobs = hosted ? [{ factor: hostedSerialShardLoadFactor }] : [];
+  return weightedShards(names, seconds, count, { label: 'pgTAP', jobs })[+match[1] - 1].sort();
 }
 
 function shardEnvironment(env, contract, project, dbPort, selected) {
@@ -88,13 +72,9 @@ function hostedBatches(selected, count, readFile = file => fs.readFileSync(path.
     if (needsWorkerZero(readFile(file))) serial.push(file);
     else parallel.push(file);
   }
-  const workers = Array.from({ length: Math.min(count, parallel.length) }, () => ({ files: [], load: 0 }));
-  for (const file of longestFirst(parallel)) {
-    const worker = workers.reduce((best, row) => row.load < best.load ? row : best);
-    worker.files.push(file);
-    worker.load += weightOf(file);
-  }
-  return { setup, serial, workers: workers.map(worker => worker.files) };
+  const workers = parallel.length
+    ? weightedShards(parallel, seconds, Math.min(count, parallel.length), { label: 'pgTAP worker' }) : [];
+  return { setup, serial, workers };
 }
 
 const controlFile = '0zr_fieldops_mobile_v2_write_rpcs_pack.sql';
