@@ -50,7 +50,7 @@ On the shared workstation, push and let hosted CI run tests, lint, typecheck and
 2. Enforce access on the server (never trust the client); deny by default and test each role. `Database pgTAP` checks grants and row access.
 3. Keep each release's schema usable by the prior release's code for rollback: add first; drop, rename or narrow only after the prior release stops using the old shape. `Database pgTAP` checks replayed contracts ([migration rules](docs/product/standards/backend/migrations.md#masarx-migration-rules)).
 4. Get a [verdict on critical changes](#critical-changes-the-only-changes-that-get-a-review) (`ci-gate` checks it); other changes follow [branching and merging rules](DELIVERY.md#branching-and-merging).
-5. Keep credentials and private data in approved storage; use synthetic examples and [screen public contributions](DELIVERY.md#public-contribution-screening). `Append-only migrations` checks commit identities and added content.
+5. Keep secrets in approved storage; use synthetic data and [screen public contributions](DELIVERY.md#public-contribution-screening). `Append-only migrations` & `Privacy on push` check PR and `main` identities and content.
 
 Before adding anything, search the repo, portfolio sources and board; prefer removal, existing code, built-ins and installed tools. Add an extension point only for a second consumer; file duplication as a bug and consolidate in its own PR. Summarize searches and cite primary docs without exposing private sources.
 

@@ -394,6 +394,7 @@ assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/codeql.yml': 2,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
   './.github/workflows/main-fast-guard.yml': 4,
+  './.github/workflows/privacy-on-push.yml': 1,
   './.github/workflows/dev-container-images.yml': 1,
   './.github/workflows/pr-hygiene.yml': 1,
 });
