@@ -426,7 +426,7 @@ test.describe("console resource import", () => {
     await page.locator('[data-testid="console-resource-fixed-service_type"]').selectOption("delivery");
     await page.locator('[data-testid="console-resource-fixed-status"]').selectOption("created");
     await page.locator('[data-testid="console-resource-fixed-destination_address-province"]').fill("Riyadh");
-    await page.locator('[data-testid="console-resource-fixed-destination_address-validation_status"]').fill("pending");
+    await page.locator('[data-testid="console-resource-fixed-destination_address-validation_status"]').selectOption("pending");
 
     await expect(page.getByRole("button", { name: "Approve and import" })).toBeEnabled({ timeout: 30_000 });
 
@@ -506,6 +506,7 @@ test.describe("console resource import", () => {
     );
 
     await expect(page.locator("body")).toContainText("Import scope:", { timeout: 30_000 });
+    await expect(page.locator("body")).toContainText(user.organizationId, { timeout: 30_000 });
     await expect(page.locator("body")).toContainText(demoClientId, { timeout: 30_000 });
     await expect(page.locator("body")).toContainText(demoSenderId, { timeout: 30_000 });
     await expect(page.getByText("Provided by import scope").first()).toBeVisible({ timeout: 30_000 });
@@ -520,6 +521,7 @@ test.describe("console resource import", () => {
     }
 
     const run = await approveResourceImport(page);
+    expect(run.organization_id).toBe(user.organizationId);
     await waitForOperationReport(page, run, { createdCount: 2 });
   });
 });
