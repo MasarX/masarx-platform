@@ -996,7 +996,11 @@ unzip() { printf 'unpacked\n'; }
       module: configModule,
       __dirname: path.dirname(configFile),
       process: { env },
-      require: name => name === '@playwright/test' ? { defineConfig: config => config } : require(name),
+      require: name => {
+        if (name === '@playwright/test') return { defineConfig: config => config };
+        expect(name).toBe('node:path');
+        return path;
+      },
     });
     const config = configModule.exports;
     expect(config.timeout).toBe(60_000);
@@ -1015,7 +1019,7 @@ unzip() { printf 'unpacked\n'; }
       ));
     expect(timeoutOverrides).toEqual([]);
 
-    const Reporter = require(path.resolve(path.dirname(configFile), config.reporter[1][0]));
+    const Reporter = require('../../../scripts/ci-hosted/playwright.landing-progress.cjs');
     const reporter = new Reporter();
     const testCase = {
       location: { file: path.resolve('tests/landing-e2e/example.spec.ts'), line: 12, column: 5 },

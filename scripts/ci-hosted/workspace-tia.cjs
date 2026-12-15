@@ -73,8 +73,6 @@ function resolveExtraOwners(file, extraOwners) {
   }
   return [...new Set(matched)];
 }
-// Non-backtracking specifier matchers (keeps full-repo scan <400ms vs multi-second backtracking).
-const IMPORT_SPECIFIER_RE = /(?:from\s+|^\s*import\s+|require(?:\.resolve)?\s*\(\s*|import\s*\(\s*|jest\.(?:mock|doMock|unmock|requireActual)\s*\(\s*)['"]([^'"\r\n]+)['"]/gm;
 
 function toPosix(filePath) {
   return String(filePath || '').replace(/\\/g, '/').replace(/^\.\//, '');
@@ -148,7 +146,7 @@ function buildWorkspaceGraph(root = process.cwd()) {
         ...Object.keys(manifest.peerDependencies || {}),
         ...Object.keys(manifest.optionalDependencies || {}),
       ]);
-      workspaces.set(relDir, { name, dir: relDir, rawDeps, deps: new Set() });
+      workspaces.set(relDir, { name, dir: relDir, exports: manifest.exports, rawDeps, deps: new Set() });
       byName.set(name, relDir);
     }
   }
@@ -223,14 +221,93 @@ function loadTsPathAliases(root, tracked) {
   return aliases;
 }
 
-function extractSpecifiers(source) {
+// Scan only dependency keywords and lexical boundaries. Stay dependency-free:
+// hosted selection runs before npm ci. Template expressions re-enter code.
+function scanSpecifiers(source) {
   const specifiers = new Set();
-  IMPORT_SPECIFIER_RE.lastIndex = 0;
-  let match;
-  while ((match = IMPORT_SPECIFIER_RE.exec(source)) !== null) {
-    if (match[1]) specifiers.add(match[1]);
+  let dynamic = false;
+  const tokens = /\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[/`{}]|\b(const|from|import|require(?:\.resolve)?|jest\.(?:mock|doMock|unmock|requireActual))\b/g;
+  const template = /(?:\\[\s\S]|[^\\`$]|\$(?!\{))*(`|\$\{)/y;
+  const regex = /(?:\\.|\[(?:\\.|[^\]\\\r\n])*\]|[^/\\[\r\n])+\/[a-z]*/y;
+  const trivia = /(?:\s|\/\*[^]*?\*\/|\/\/[^\r\n]*)*/y;
+  const literal = /(['"])([^'"\r\n]+)\1/y;
+  const templates = [];
+  const constants = new Map();
+  const declaration = /\s+([\w$]+)\s*=\s*(['"])([^'"\r\n]+)\2\s*;/y;
+  // A standalone require.resolve can search installed packages for mocks.
+  // An enclosing require still needs a statically known module name.
+  const packageLookup = /(?:[\w$]+\s*,\s*(?:\{\s*paths\b|[\w$]+\s*\?\s*\{\s*paths\b)|`(?:[^`$]*\/node_modules\/\$\{[\w$]+\}|\$\{[\w$]+\}\/package\.json)`)/y;
+  const resolvedLiteral = /require\.resolve\(\s*(['"])[^'"\r\n]+\1\s*(?:,\s*\{\s*paths:\s*\[[\w$]+\]\s*\})?\s*\)\s*\)/y;
+  const methodBody = /[\w$]+\s*\)\s*\{/y;
+  const identifier = /([\w$]+)\s*[,)]/y;
+  let depth = 0;
+  function skipTrivia(index) {
+    trivia.lastIndex = index;
+    trivia.exec(source);
+    return trivia.lastIndex;
   }
-  return [...specifiers];
+
+  let match;
+  while ((match = tokens.exec(source))) {
+    const token = match[0];
+    if (token === '{') depth++;
+    if (token === '`' || (token === '}' && templates.at(-1) === depth)) {
+      if (token === '}') templates.pop();
+      template.lastIndex = tokens.lastIndex;
+      const part = template.exec(source);
+      if (!part) break;
+      tokens.lastIndex = template.lastIndex;
+      if (part[1] === '${') templates.push(depth);
+      continue;
+    }
+    if (token === '}') depth--;
+    if (token === '/') {
+      // A slash following an expression is division, or part of a JSX tag.
+      let i = match.index - 1;
+      while (i >= 0 && /\s/.test(source[i])) i--;
+      if (i < 0 || /[=(:,!&|?;{[>]/.test(source[i]) || /\breturn$/.test(source.slice(i - 6, i + 1))) {
+        regex.lastIndex = tokens.lastIndex;
+        if (regex.test(source)) tokens.lastIndex = regex.lastIndex;
+      }
+    }
+    if (!match[1]) continue;
+    if (token === 'const' && depth === 0) {
+      declaration.lastIndex = tokens.lastIndex;
+      const binding = declaration.exec(source);
+      if (binding) constants.set(binding[1], binding[3]);
+    }
+    if (token === 'const') continue;
+    const next = skipTrivia(tokens.lastIndex);
+    const call = source[next] === '(';
+    if (call && token === 'from') continue;
+    if (!call && token !== 'from' && token !== 'import') continue;
+    const start = call ? skipTrivia(next + 1) : next;
+    literal.lastIndex = start;
+    const value = literal.exec(source);
+    if (value && (!call || /[),]/.test(source[skipTrivia(literal.lastIndex)]))) {
+      specifiers.add(value[2]);
+      tokens.lastIndex = literal.lastIndex;
+    } else if (call && (token === 'import' || token.startsWith('require'))) {
+      // Object methods such as VM loader mocks declare a parameter, not an import.
+      methodBody.lastIndex = start;
+      if (token === 'require' && methodBody.test(source)) continue;
+      identifier.lastIndex = start;
+      const argument = identifier.exec(source);
+      packageLookup.lastIndex = resolvedLiteral.lastIndex = start;
+      if (token !== 'import' && argument && constants.has(argument[1])) {
+        specifiers.add(constants.get(argument[1]));
+      } else {
+        const lookup = token === 'require.resolve' && packageLookup.test(source);
+        const resolved = token === 'require' && resolvedLiteral.test(source);
+        if (!lookup && !resolved) dynamic = true;
+      }
+    }
+  }
+  return { specifiers, dynamic };
+}
+
+function extractSpecifiers(source) {
+  return [...scanSpecifiers(source).specifiers];
 }
 
 function listTrackedFiles(root) {
@@ -259,10 +336,11 @@ function listTrackedFiles(root) {
   }
 }
 
-function resolveImportTarget(fromFile, specifier, trackedSet, { aliases, workspaceByName }) {
+function resolveImportTarget(fromFile, specifier, trackedSet, { aliases, workspaceGraph }) {
   const candidates = [];
   if (specifier.startsWith('.')) {
     const base = toPosix(path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), specifier)));
+    if (base.split('/').includes('node_modules')) return undefined;
     candidates.push(base);
   } else {
     if (specifier.startsWith('@/') && fromFile.startsWith('apps/console-v2/')) {
@@ -276,11 +354,13 @@ function resolveImportTarget(fromFile, specifier, trackedSet, { aliases, workspa
         for (const target of alias.targets) candidates.push(toPosix(`${target}${rest}`));
       }
     }
-    for (const [pkgName, dir] of workspaceByName.entries()) {
+    for (const [pkgName, dir] of workspaceGraph.byName.entries()) {
       if (specifier === pkgName) {
         candidates.push(`${dir}/src/index`, `${dir}/index`);
       } else if (specifier.startsWith(`${pkgName}/`)) {
         const sub = specifier.slice(pkgName.length + 1);
+        const target = workspaceGraph.workspaces.get(dir).exports?.[`./${sub}`];
+        if (typeof target === 'string') candidates.push(path.posix.join(dir, target));
         candidates.push(`${dir}/${sub}`, `${dir}/src/${sub}`);
       }
     }
@@ -294,6 +374,8 @@ function resolveImportTarget(fromFile, specifier, trackedSet, { aliases, workspa
       if (trackedSet.has(`${clean}/index${ext}`)) return `${clean}/index${ext}`;
     }
   }
+  // TanStack Router generates this gitignored module before the console builds.
+  if (candidates.includes('apps/console-v2/src/routeTree.gen')) return undefined;
   // Bare external modules have no local graph edge.
   return candidates.length || /^(?:@\/|#|\/)/.test(specifier) ? null : undefined;
 }
@@ -324,13 +406,12 @@ function scanImports(root, trackedFiles) {
     } catch (cause) {
       throw new Error(`unreadable_source:${file}`, { cause });
     }
-    if (/\b(?:import|require(?:\.resolve)?)\s*\(\s*(?!\s|['"][^'"\r\n]+['"]\s*[,)])/.test(source)) {
-      unresolved.set(file, `dynamic_import:${file}`);
-    }
-    for (const specifier of extractSpecifiers(source)) {
+    const { specifiers, dynamic } = scanSpecifiers(source);
+    if (dynamic) unresolved.set(file, `dynamic_import:${file}`);
+    for (const specifier of specifiers) {
       const target = resolveImportTarget(file, specifier, trackedSet, {
         aliases,
-        workspaceByName: workspaceGraph.byName,
+        workspaceGraph,
       });
       if (target === null && !unresolved.has(file)) unresolved.set(file, `unresolved_import:${file}`);
       if (!target || target === file) continue;
@@ -470,7 +551,8 @@ function selectImpact(changedFiles, { root = process.cwd(), event = 'pull_reques
   for (const owner of declaredOwners) {
     if (!covered.has(owner)) throw new Error(`unresolved_owner:${owner}`);
   }
-  const unmappedFiles = [...visited].filter(file => {
+  // Entry points can consume tested code without being imported by a test themselves.
+  const unmappedFiles = normalized.filter(file => {
     if (INERT_NON_CODE_PATTERNS.some(re => re.test(file))) return false;
     return !built.trackedSet.has(file) || !covered.has(file);
   });

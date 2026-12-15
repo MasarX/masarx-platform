@@ -17,8 +17,23 @@ const {
 const { selectWithTia } = require('./changes.cjs');
 const { selectTiaFiles, partitionTiaFiles } = require('./jest.cjs');
 
-// Share the in-memory selection proofs with Unit Jest. Git/CLI cases run under node --test.
+// Share the real-tree and in-memory selection proofs with Unit Jest. Git/CLI cases run under node --test.
 function selectionProofs(register) {
+  register('workspace TIA: real FieldOps and Console changes stay narrow through app entry points', () => {
+    const root = path.resolve(__dirname, '../..');
+    const graph = buildImportGraph(root);
+    for (const [file, suite, expected] of [
+      ['apps/fieldops/src/components/AppButton.tsx', 'affectedUnitTests', 'tests/unit/app-button.test.tsx'],
+      ['apps/fieldops/src/i18n/role-label.ts', 'affectedUnitTests', 'tests/unit/fieldops/mobile-v2-appbar-actions-tap-targets.test.ts'],
+      ['apps/console-v2/src/modules/platform/imports.tsx', 'affectedConsoleV2Tests', 'apps/console-v2/src/modules/__tests__/route-integration.test.tsx'],
+    ]) {
+      const result = analyzeImpact([file], { root, graph });
+      assert.equal(result.mode, 'tia', file + ' ' + result.reason);
+      assert.equal(result.runAll, false);
+      assert.ok(result[suite].includes(expected), file + ' should reach ' + expected);
+    }
+  });
+
   const source = 'src/price.ts';
   const owner = 'tests/unit/price.test.js';
   const base = {
@@ -33,6 +48,21 @@ function selectionProofs(register) {
   };
   for (const [name, overrides, reason, changed = [source], owners = {}] of [
     ['clean transitive alias', {}],
+    ['ignore import examples outside code', { [source]: [
+      '// import (imports.write)',
+      '/** from "./missing" */',
+      'const fixture = "require(\'./missing\')";',
+      'const example = `import() from "./missing"`;',
+      'const pattern = /import (?!type )/;',
+      'Buffer.from("/fixture");',
+      'const mock = { require(specifier) { return specifier; } };',
+    ].join('\n') }],
+    ['entry point alongside a valid test', { 'src/main.ts': "import './cart';" }],
+    ['dynamic import in template expression', { [source]: 'const x = `value ${import(name)}`;' }, 'dynamic_import:src/price.ts'],
+    ['dynamic importer', { 'src/main.ts': "import './cart'; import(/* chunk */ name);" }, 'dynamic_import:src/main.ts'],
+    ['literal binding to missing module', { [source]: "const id = './missing'; require(id);" }, 'unresolved_import:src/price.ts'],
+    ['computed nested require', { [source]: 'require(require.resolve(name, { paths }));' }, 'dynamic_import:src/price.ts'],
+    ['missing generated-looking file', { [source]: "import './other.gen';" }, 'unresolved_import:src/price.ts'],
     ['inert docs', {}, null, ['docs/help.md']],
     ['unreadable workspace', { 'apps/shop/package.json': null }, 'invalid_manifest:apps/shop/package.json'],
     ['malformed workspace', { 'apps/shop/package.json': '{' }, 'invalid_manifest:apps/shop/package.json'],
