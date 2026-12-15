@@ -110,6 +110,11 @@ describe('Deploy and nightly workflow security and structure', () => {
     expect(nightly.jobs['promote-dev'].uses).toBe('./.github/workflows/deploy.yml');
     expect(nightly.jobs['promote-dev'].with).toMatchObject({ environment: 'dev', mode: 'deploy' });
 
+    const publisher = readWorkflow('dev-container-images.yml').doc;
+    expect(nightly.jobs['publish-dev-images'].uses).toBe('./.github/workflows/dev-container-images.yml');
+    expect(publisher.on.workflow_call).toBeNull();
+    expect(publisher.jobs.publish.environment).toBe('dev-container-images');
+
     // Staging and release are tag-push triggered
     expect(deployStg.on.push.tags).toBeDefined();
     expect(deployStg.on.schedule).toBeUndefined();

@@ -60,7 +60,7 @@ jobs:
       mode: ${{ needs.classify-ref.outputs.mode }}
       expected_sha: ${{ inputs.expected_sha }}
 
-  # Only the main deployment inherits secrets. The suite also runs on diagnostic branches.
+  # Keep inherited secrets out of the suite, which also runs on diagnostic branches.
   promote-dev:
     needs: [classify-ref, tier3]
     if: github.ref == 'refs/heads/main' && needs.classify-ref.outputs.mode == 'main'
@@ -74,3 +74,16 @@ jobs:
       environment: dev
       mode: deploy
       expected_sha: ${{ github.sha }}
+
+  publish-dev-images:
+    needs: [classify-ref, tier3]
+    if: github.ref == 'refs/heads/main' && needs.classify-ref.outputs.mode == 'main' && github.repository == 'MasarX/masarx-platform' && github.ref_protected
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/dev-container-images.yml
+    secrets: inherit

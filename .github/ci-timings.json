@@ -984,6 +984,7 @@
     }
   },
   "dev_container_images": {
+    "basis": "Protected main push runs before the Tier 3 cutover. The reusable publisher retains both runner jobs and their measured limits.",
     "workflow": ".github/workflows/dev-container-images.yml",
     "measured_at": "2026-12-15",
     "runs": 5,
