@@ -151,20 +151,28 @@ describe('quarantined execution', () => {
   });
 
   test.each([
-    undefined, '', '   ', 'sometimes fails', 'https://github.com/example/project/issues/123',
-    { passed_sha: 'a'.repeat(40) }, { passed_sha: 'a'.repeat(40), failed_sha: 'b'.repeat(40) },
-    { passed_sha: 'fake', failed_sha: 'fake' },
-  ])('blocks invalid proof %p', flake_proof => {
+    ['undefined', undefined],
+    ['empty string', ''],
+    ['whitespace string', '   '],
+    ['plain text', 'sometimes fails'],
+    ['issue link instead of run', 'https://github.com/example/project/issues/123'],
+    ['missing failed_sha', { passed_sha: 'a'.repeat(40) }],
+    ['mismatched shas', { passed_sha: 'a'.repeat(40), failed_sha: 'b'.repeat(40) }],
+    ['non-hex shas', { passed_sha: 'fake', failed_sha: 'fake' }],
+  ])('blocks invalid proof (%s)', (_label, flake_proof) => {
     expect(evaluate([result], { flake_proof })).toMatchObject({
       blocking: true, report: [], errors: [expect.stringContaining('flake_proof')],
     });
   });
 
   test.each([
-    [[], 'Missing execution'], [[{ ...result, file: 'other.spec.ts' }], 'Wrong file'],
-    [[result, result], 'duplicate'], [[{ ...result, status: 'skipped' }], 'Missing execution'],
-    [[{ ...result, status: 'cancelled' }], 'Missing execution'], [null, 'array'],
-  ])('fails closed for missing or ambiguous results %p', (results, error) => {
+    ['empty results', [], 'Missing execution'],
+    ['wrong file', [{ ...result, file: 'other.spec.ts' }], 'Wrong file'],
+    ['duplicate result', [result, result], 'duplicate'],
+    ['skipped status', [{ ...result, status: 'skipped' }], 'Missing execution'],
+    ['cancelled status', [{ ...result, status: 'cancelled' }], 'Missing execution'],
+    ['null results', null, 'array'],
+  ])('fails closed for missing or ambiguous results (%s)', (_label, results, error) => {
     expect(evaluate(results)).toMatchObject({
       blocking: true, errors: expect.arrayContaining([expect.stringContaining(error)]),
     });
