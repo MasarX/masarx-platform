@@ -176,13 +176,10 @@ console_v2() (
 )
 
 has_console_v2_visual_specs() {
-  [[ -d apps/console-v2/tests/visual ]] &&
-    [[ -n $(find apps/console-v2/tests/visual -type f \
-      \( -name '*.spec.ts' -o -name '*.spec.tsx' -o -name '*.spec.js' -o -name '*.spec.jsx' \
-         -o -name '*.spec.mjs' -o -name '*.spec.cjs' -o -name '*.spec.mts' -o -name '*.spec.cts' \
-         -o -name '*.test.ts' -o -name '*.test.tsx' -o -name '*.test.js' -o -name '*.test.jsx' \
-         -o -name '*.test.mjs' -o -name '*.test.cjs' -o -name '*.test.mts' -o -name '*.test.cts' \) \
-      -print -quit) ]]
+  local first
+  [[ -d apps/console-v2/tests/visual ]] || return 1
+  first=$(find apps/console-v2/tests/visual -type f \( -iname '*.spec.*' -o -iname '*.test.*' \) -print -quit) || exit 1
+  [[ -n $first ]]
 }
 
 # Keep the log inside the job folder until the clean-checkout check completes.
@@ -315,18 +312,23 @@ if [[ $chromium_ready -eq 1 ]]; then
   # nightly-covers: test:a11y test:visual apps/console-v2/playwright.a11y.config.ts apps/console-v2/playwright.visual.config.ts
   # nightly-covers: test:e2e:landing playwright.landing.config.ts scripts/ci-hosted/playwright.landing.config.cjs
   if [[ $stack_ready -eq 1 ]]; then
+    browser_accounts="$NIGHTLY_JOB/browser-accounts.json"
+    if ! run_suite 'Seed browser roles' error '' node scripts/ci/nightly-local.cjs browser-accounts "$browser_accounts" ||
+       [[ ! -s $browser_accounts ]]; then
+      exit 1
+    fi
     # Give the browser suites the completed Next build used by the hosted shipment journeys.
     if [[ $extended_shard == all ]]; then
       if run_suite 'Build Console and Portal against disposable Supabase' error '' env NEXT_TELEMETRY_DISABLED=1 \
         npm run build --workspace @masarx/console --workspace @masarx/portal; then
-        run_browser 'Console Portal shared and accessibility E2E' console-portal env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
+        run_browser 'Console Portal shared and accessibility E2E' console-portal env -u CI DEMO_ACCOUNTS_PATH="$browser_accounts" NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
           E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated npm run test:e2e -- || :
         record_browser_cases ci-reports/console-portal.json 'Console and Portal'
       fi
     elif shard_includes console; then
       if run_suite 'Build Console against disposable Supabase' error '' env NEXT_TELEMETRY_DISABLED=1 \
         npm run build --workspace @masarx/console; then
-        run_browser 'Console E2E' console env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
+        run_browser 'Console E2E' console env -u CI DEMO_ACCOUNTS_PATH="$browser_accounts" NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
           E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated E2E_PROJECTS=console \
           npm run test:e2e -- --project=console || :
         record_browser_cases ci-reports/console.json 'Console'
@@ -334,7 +336,7 @@ if [[ $chromium_ready -eq 1 ]]; then
     elif shard_includes portal-fieldops-v2; then
       if run_suite 'Build Console and Portal against disposable Supabase' error '' env NEXT_TELEMETRY_DISABLED=1 \
         npm run build --workspace @masarx/console --workspace @masarx/portal; then
-        run_browser 'Portal shared and accessibility E2E' portal-a11y-shared env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
+        run_browser 'Portal shared and accessibility E2E' portal-a11y-shared env -u CI DEMO_ACCOUNTS_PATH="$browser_accounts" NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
           E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated E2E_PROJECTS=portal,a11y,shared \
           npm run test:e2e -- --project=portal --project=a11y --project=shared || :
         record_browser_cases ci-reports/portal-a11y-shared.json 'Portal, shared and accessibility'
