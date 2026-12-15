@@ -132,6 +132,32 @@ describe.each([
 ] as const)("PortalShipmentListPage (%s)", (locale, messages) => {
   const copy = messages.ui.portalShipmentList;
 
+  it("starts the status catalog while waiting for the registry but gates shipment data", async () => {
+    process.env.NEXT_PUBLIC_LOCALE = locale;
+    const ui = createSenderClientMock();
+    let finishRegistry!: () => void;
+    const pendingRegistry = new Promise<void>((resolve) => {
+      finishRegistry = resolve;
+    });
+    const readRegistry = ui.readRegistry.getMockImplementation()!;
+    ui.readRegistry.mockImplementationOnce(async () => {
+      await pendingRegistry;
+      return readRegistry();
+    });
+    mockedCreateUiServerClient.mockReturnValue(ui);
+
+    const page = PortalShipmentListPage({ appBasePath: "/portal", searchParams: {} });
+    try {
+      await waitFor(() => expect(ui.listLookupValues).toHaveBeenCalledWith("shipment_status"));
+      expect(ui.listResource).not.toHaveBeenCalled();
+    } finally {
+      finishRegistry();
+      await page;
+    }
+    expect(ui.listLookupValues).toHaveBeenCalledTimes(1);
+    expect(ui.listResource).toHaveBeenCalledTimes(1);
+  });
+
   it("reads shipments with scoped pagination while the status catalog is pending", async () => {
     process.env.NEXT_PUBLIC_LOCALE = locale;
     let finishLookups!: () => void;

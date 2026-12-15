@@ -166,7 +166,8 @@ describe("DashboardPage", () => {
     const pendingContext = new Promise<void>((resolve) => {
       finishContext = resolve;
     });
-    const uiClient = createUiClientMock();
+    const listLookupValues = jest.fn().mockResolvedValue([]);
+    const uiClient = createUiClientMock({ listLookupValues });
     const readContext = uiClient.context.getMockImplementation()!;
     uiClient.context.mockImplementationOnce(async () => {
       await pendingContext;
@@ -186,6 +187,7 @@ describe("DashboardPage", () => {
         expect(uiClient.dashboardConfig).toHaveBeenCalledTimes(1);
         expect(uiClient.commandRegistry).toHaveBeenCalledTimes(1);
         expect(uiClient.readRegistry).toHaveBeenCalledTimes(1);
+        expect(listLookupValues).toHaveBeenCalledWith("user_type");
       });
     } finally {
       finishContext();

@@ -251,6 +251,10 @@ export async function PortalShipmentListPage({
   const toPromise = <T,>(runner: () => Promise<T>) =>
     Promise.resolve().then(runner);
 
+  // The catalog has its own server-side permission check. Only request shipments after checking scope.
+  const statusLookups = ui.listLookupValues
+    ? toPromise(() => ui.listLookupValues("shipment_status")).catch(() => [])
+    : Promise.resolve([]);
   const [registryResult, meResult] = await Promise.allSettled([
     toPromise(() => ui.readRegistry()),
     toPromise(() => ui.me()),
@@ -322,9 +326,6 @@ export async function PortalShipmentListPage({
     const scopeType = me?.access_scope?.scope_type ?? null;
     const scopeId = me?.access_scope?.scope_id ?? null;
 
-    const statusLookups = ui.listLookupValues
-      ? toPromise(() => ui.listLookupValues("shipment_status")).catch(() => [])
-      : Promise.resolve([]);
     const preview = await toPromise(() =>
       ui.settingsPreview({ category: "ui_pagination", scopeType, scopeId })
     ).catch(() => null);
