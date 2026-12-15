@@ -447,6 +447,7 @@ export function TableViewBar({
           ) : null}
           {viewDirty ? (
             <span
+              role="img"
               className="inline-block h-2 w-2 rounded-full bg-ui-accent"
               title={t("viewBar.unsaved")}
               aria-label={t("viewBar.unsaved")}
@@ -467,6 +468,9 @@ export function TableViewBar({
           <TooltipProvider>
             {controls.map((control) => {
               const panelOpen = activePanel === control.key;
+              const controlAriaLabel = control.countLabel
+                ? `${control.label} ${control.countLabel}`
+                : control.label;
               return (
                 <Tooltip key={control.key}>
                   <TooltipTrigger asChild>
@@ -477,7 +481,7 @@ export function TableViewBar({
                       aria-expanded={panelOpen}
                       aria-controls={resolvePanelId(control.key, panelOpen)}
                       aria-pressed={panelOpen}
-                      aria-label={control.label}
+                      aria-label={controlAriaLabel}
                       data-testid={
                         resolvedTestIdPrefix
                           ? `${resolvedTestIdPrefix}-view-control-${control.key}`
