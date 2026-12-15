@@ -74,16 +74,22 @@ async function install(checked, cachedWorkspace = false, { currentNpmVersion = i
   return retry('npm ci', () => checked('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']));
 }
 
+// The installer snapshots these relative paths for use across linked worktrees.
 const lintApps = ['console', 'portal'];
-const eslintConfig = 'eslint.config.mjs';
+const sourcePattern = /\.[cm]?[jt]sx?$/;
+function sourceLintScopes() {
+  const { sourceDir } = require('./console-v2-format.cjs');
+  return {
+    next: { roots: lintApps.map(name => `apps/${name}`), cwd: '.', overrideConfigFile: 'eslint.config.mjs' },
+    consoleV2: { roots: [sourceDir], cwd: path.posix.dirname(sourceDir), overrideConfigFile: 'eslint.config.js' },
+  };
+}
 
-async function lintSource(files, { v2 = false, fix = false } = {}) {
+async function lintSource(files, { cwd, overrideConfigFile }, fix = false) {
   if (!files.length) return;
   const { ESLint } = require('eslint');
-  const cwd = v2 ? path.resolve('apps/console-v2') : process.cwd();
   const eslint = new ESLint({
-    cwd, fix, globInputPaths: false, warnIgnored: false,
-    overrideConfigFile: v2 ? 'eslint.config.js' : eslintConfig,
+    cwd: path.resolve(cwd), overrideConfigFile, fix, globInputPaths: false, warnIgnored: false,
   });
   const results = await eslint.lintFiles(files);
   if (fix) await ESLint.outputFixes(results);
@@ -106,7 +112,8 @@ async function source(args) {
   if (app !== undefined && ![...lintApps, 'console-v2'].includes(app)) throw new Error(`Unknown app: ${app}`);
   process.chdir(path.resolve(__dirname, '../..'));
   const formatter = require('./console-v2-format.cjs');
-  const roots = lintApps.map(name => `apps/${name}`);
+  const { next, consoleV2 } = sourceLintScopes();
+  const { roots, overrideConfigFile: eslintConfig } = next;
   if (base && head && !app && !all && !lint && !format && !fix && !write) {
     try {
       formatter.checkDiff(base, head);
@@ -117,7 +124,7 @@ async function source(args) {
     }
     const { files } = formatter.changedFiles(base, head, [...roots, eslintConfig]);
     if (!fs.existsSync(eslintConfig)) throw new Error(`Missing ${eslintConfig}`);
-    return lintSource(files.includes(eslintConfig) ? roots : files.filter(file => /\.(?:[cm]?js|jsx|tsx?)$/.test(file)));
+    return lintSource(files.includes(eslintConfig) ? roots : files.filter(file => sourcePattern.test(file)), next);
   }
   if (!all || base !== undefined || head !== undefined || Boolean(lint) === Boolean(format)
     || (fix && !lint) || (write && !format)) {
@@ -127,8 +134,8 @@ async function source(args) {
     if (app && app !== 'console-v2') throw new Error('Only console-v2 supports --format');
     return write ? formatter.formatAll({ write }) : formatter.checkAll();
   }
-  if (app !== 'console-v2') await lintSource(app ? [`apps/${app}`] : roots, { fix });
-  if (!app || app === 'console-v2') await lintSource(['src'], { v2: true, fix });
+  if (app !== 'console-v2') await lintSource(app ? [`apps/${app}`] : roots, next, fix);
+  if (!app || app === 'console-v2') await lintSource(consoleV2.roots.map(dir => path.resolve(dir)), consoleV2, fix);
 }
 
 async function main() {
@@ -216,4 +223,4 @@ async function main() {
   throw new Error('Unknown command');
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { nextApps, detect, install, browserSuites, appSpeedConfig, runLandingE2e, listPlaywrightReport };
+module.exports = { sourceLintScopes, sourcePattern, nextApps, detect, install, browserSuites, appSpeedConfig, runLandingE2e, listPlaywrightReport };
