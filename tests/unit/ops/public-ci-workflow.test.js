@@ -2596,6 +2596,63 @@ unzip() { printf 'unpacked\n'; }
     expect(ui.steps.at(-1)['continue-on-error']).toBeUndefined();
   });
 
+  test.each([
+    ['rejects a passing suite without a report', 0, false, 1],
+    ['prints the summary for a passing suite with a report', 0, true, 0],
+    ['preserves the suite failure without a report', 23, false, 0],
+  ])('Landing speed reporting %s', (_name, suiteStatus, hasReport, reportStatus) => {
+    const { steps, env, 'continue-on-error': allowFailure } = workflow.jobs.e2e;
+    const suite = steps.find(step => step.id === 'landing_e2e');
+    const reporter = steps.find(step => step.name === 'Report Landing speed measurements');
+    expect(steps.indexOf(reporter)).toBe(steps.indexOf(suite) + 1);
+    expect(reporter.if).toBe("${{ !cancelled() && (steps.landing_e2e.outcome == 'success' || steps.landing_e2e.outcome == 'failure') }}");
+    expect(reporter.env.LANDING_E2E_OUTCOME).toBe('${{ steps.landing_e2e.outcome }}');
+    expect([allowFailure, suite['continue-on-error'], reporter['continue-on-error']]).toEqual([
+      undefined, undefined, undefined,
+    ]);
+    expect(workflow.jobs['ci-gate'].needs).toContain('e2e');
+
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'landing-speed-report-'));
+    try {
+      const p75 = { lcpMs: 1000, inpMs: 30 };
+      const summary = {
+        screen: 'landing-speed-p75', route: '/', viewport: '1440x900', sampleCount: 2, p75,
+        budget: { lcpMs: 2500, inpMs: 200, toleranceRatio: 0.1 },
+        limit: { lcpMs: 2750, inpMs: 220 },
+      };
+      if (hasReport) {
+        const { sampleCount, ...evidence } = summary;
+        const directory = path.join(fixture, env.SPEED_EVIDENCE_DIR);
+        fs.mkdirSync(directory, { recursive: true });
+        fs.writeFileSync(path.join(directory, 'speed--root.json'),
+          JSON.stringify({ ...evidence, runs: Array(sampleCount).fill(p75) }));
+      }
+      const run = (source, stepEnv = {}) => spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', source], {
+        cwd: fixture, encoding: 'utf8', timeout: 5000, windowsHide: true,
+        env: { ...process.env, ...env, ...stepEnv, BASH_ENV: '' },
+      });
+
+      // Stub the browser command. Actions records the two real shell steps independently.
+      const producer = run('node() { return "$FIXTURE_SUITE_STATUS"; }\n' + suite.run,
+        { FIXTURE_SUITE_STATUS: String(suiteStatus) });
+      expect(producer.error).toBeUndefined();
+      expect(producer.status).toBe(suiteStatus);
+      const result = run(reporter.run, { LANDING_E2E_OUTCOME: producer.status === 0 ? 'success' : 'failure' });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(reportStatus);
+      expect(result.stderr).toBe(reportStatus === 1 ? 'Missing Landing speed measurements.\n' : '');
+      if (hasReport) {
+        const lines = result.stdout.trimEnd().split('\n');
+        expect(lines).toHaveLength(1);
+        expect(JSON.parse(lines[0])).toEqual(summary);
+      } else {
+        expect(result.stdout).toBe('');
+      }
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
   test('uploads screened Landing and Console V2 Playwright output only after a suite fails', () => {
     const { steps, 'timeout-minutes': timeout } = workflow.jobs.e2e;
     const landing = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs landing-e2e');
