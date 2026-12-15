@@ -41,6 +41,10 @@ describe('workflow job timeout limits', () => {
     for (const id of Object.keys(primaryWorkflow.jobs)) {
       expect(timings.jobs[id]).toHaveProperty('p95_minutes');
     }
+    for (const sample of [timings.nightly_dispatch, timings.dev_container_images]) {
+      const runners = Object.entries(workflows[sample.workflow].jobs).filter(([, job]) => job['runs-on']);
+      expect(Object.keys(sample.jobs).sort()).toEqual(runners.map(([id]) => id).sort());
+    }
     expect(workflows['.github/workflows/fieldops-android-detox.yml'].jobs.detox['timeout-minutes']).toBe(20);
   });
 

@@ -41,6 +41,7 @@ const criticalInputs = [
   // releaseGates
   '.github/workflows/public-ci.yml',
   '.github/workflows/dev-container-images.yml',
+  '.github/workflows/nightly.yml',
   'CODEOWNERS',
   'apps/console-v2/vitest.config.ts',
   'apps/console-v2/src/test/setup.ts',

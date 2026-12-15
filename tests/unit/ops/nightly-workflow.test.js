@@ -16,7 +16,7 @@ const reporter = workflow('nightly-bug.yml');
 const artifactRetention = require('../../../config/ci/actions-artifact-retention-policy.json');
 
 const sha = 'a'.repeat(40);
-const fullSuite = ['hosted-ci', 'extended-tests', 'codeql', 'code-scanning-gate', 'nightly-gate', 'promote-dev'];
+const fullSuite = ['hosted-ci', 'extended-tests', 'codeql', 'code-scanning-gate', 'nightly-gate', 'promote-dev', 'publish-dev-images'];
 
 function classifyRef(ref, { event = 'workflow_dispatch', pin = sha, refType = 'branch', head = sha } = {}) {
   const dir = mkdtempSync(resolve(tmpdir(), 'nightly-ref-'));
@@ -61,6 +61,7 @@ function expressionValue(expression, context) {
 function canRun(condition, context) {
   if (condition === undefined) return true;
   return condition.split(' || ').some(clause => clause.split(' && ').every(comparison => {
+    if (comparison === 'github.ref_protected') return context.github.ref_protected;
     const match = /^([\w.-]+) == '([^']+)'$/.exec(comparison);
     if (!match) throw new Error(`Unsupported Actions job condition: ${clause}`);
     return expressionValue(match[1], context).toLowerCase() === match[2].toLowerCase();
@@ -87,7 +88,10 @@ function evaluateNightly(ref, options) {
     expected_sha: options?.pin ?? sha,
   };
   const jobs = suiteJobs(ref, inputs);
-  if (canRun(nightly.jobs['promote-dev'].if, { github: { ref }, needs })) jobs.push('promote-dev');
+  const github = { ref, repository: 'MasarX/masarx-platform', ref_protected: true, ...options?.github };
+  for (const id of ['promote-dev', 'publish-dev-images']) {
+    if (canRun(nightly.jobs[id].if, { github, needs })) jobs.push(id);
+  }
   return {
     // GitHub also treats concurrency group names as case-insensitive.
     group: expressionValue(tier3.concurrency.group, { needs }).toLowerCase(),
@@ -142,7 +146,7 @@ test('runs the complete hosted suite only on main and allows disposable branch d
     concurrency: { 'cancel-in-progress': false },
   });
   expect(nightly.jobs.tier3.secrets).toBeUndefined();
-  expect(Object.keys(nightly.jobs)).toEqual(['classify-ref', 'tier3', 'promote-dev']);
+  expect(Object.keys(nightly.jobs)).toEqual(['classify-ref', 'tier3', 'promote-dev', 'publish-dev-images']);
   expect(Object.keys(suite.on)).toEqual(['workflow_call']);
   expect(suite.permissions).toEqual({});
   for (const [id, job] of Object.entries(suite.jobs)) {
@@ -233,7 +237,21 @@ test('requires the hosted suite, extended tests and exact-commit CodeQL before D
   expect(publicCi.jobs['ci-gate'].needs).toContain('database-pgtap');
 });
 
-test('only the main DEV promotion inherits secrets after Tier 3 succeeds', () => {
+test.each([{ ref_protected: false }, { repository: 'fork/masarx-platform' }])(
+  'image publication refuses untrusted main contexts %j', github => {
+    expect(evaluateNightly('refs/heads/main', { github }).jobs).not.toContain('publish-dev-images');
+  },
+);
+
+test('only the main DEV calls inherit secrets after Tier 3 succeeds', () => {
+  expect(nightly.jobs['publish-dev-images']).toEqual({
+    needs: ['classify-ref', 'tier3'],
+    if: "github.ref == 'refs/heads/main' && needs.classify-ref.outputs.mode == 'main' && github.repository == 'MasarX/masarx-platform' && github.ref_protected",
+    permissions: { actions: 'read', checks: 'read', contents: 'read', packages: 'write',
+      'id-token': 'write', attestations: 'write' },
+    uses: './.github/workflows/dev-container-images.yml',
+    secrets: 'inherit',
+  });
   expect(suite.jobs['promote-dev']).toBeUndefined();
   expect(nightly.jobs['promote-dev']).toEqual({
     needs: ['classify-ref', 'tier3'],

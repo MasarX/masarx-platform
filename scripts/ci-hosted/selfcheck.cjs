@@ -394,7 +394,7 @@ const {
 } = require('./hosted-workflow-budget.cjs');
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
-  // The Tier 3 suite and subsequent DEV promotion occupy separate runner waves.
+  // The Tier 3 suite and subsequent DEV promotion and image publication occupy separate runner waves.
   const count = (file === './.github/workflows/nightly.yml' ? peakHostedJobs : countHostedJobs)(jobs, event, readWorkflow);
   assert.ok(count <= hostedJobLimit,
     `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})${file ? ` in ${file}` : ''}`);
@@ -428,7 +428,6 @@ assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/warm-ci-npm-cache.yml': 2,
   './.github/workflows/main-fast-guard.yml': 4,
   './.github/workflows/privacy-on-push.yml': 1,
-  './.github/workflows/dev-container-images.yml': 1,
   './.github/workflows/pr-hygiene.yml': 1,
 });
 assert.throws(() => hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'merge_group'),

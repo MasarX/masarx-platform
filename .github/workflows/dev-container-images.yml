@@ -1,8 +1,7 @@
 name: Publish DEV container images
 
 'on':
-  push:
-    branches: [main]
+  workflow_call:
   workflow_dispatch:
 
 permissions: {}
@@ -49,7 +48,7 @@ jobs:
   publish:
     name: publish / Image digest manifest
     needs: ci-gate
-    if: ${{ github.event_name == 'push' && needs.ci-gate.outputs.attempt == github.run_attempt }}
+    if: ${{ github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository) && needs.ci-gate.outputs.attempt == github.run_attempt }}
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     environment: dev-container-images
