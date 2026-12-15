@@ -161,7 +161,9 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                 </Text>
               </FxLtrText>
               <Text style={{ fontSize: 12, color: theme.onChrome, opacity: 0.7, fontFamily: MOBILE_V2_FONT_SANS }}>
-                {t.pendingFailed.replace("{pending}", formatMobileV2Number(props.pending, props.locale)).replace("{failed}", formatMobileV2Number(props.failed, props.locale))}
+                {t.pendingFailed
+                  .replace("{pending}", () => selectFieldOpsPluralForm(t, "pendingCount", locale, props.pending).replace("{count}", () => formatMobileV2Number(props.pending, props.locale)))
+                  .replace("{failed}", () => selectFieldOpsPluralForm(t, "failedCount", locale, props.failed).replace("{count}", () => formatMobileV2Number(props.failed, props.locale)))}
               </Text>
             </FxCol>
 

@@ -1845,7 +1845,11 @@ unzip() { printf 'unpacked\n'; }
       "${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' "
       + "&& (env.FULL_CI == 'true' || steps.self_gate.outputs.console_v2_vitest != 'false') }}",
     );
-    expect(step.run).toBe('npm run test --workspace @masarx/console-v2 -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}');
+    const fieldops = jobs.ui.steps.find(candidate => candidate.name === 'Run FieldOps UI tests');
+    expect(fieldops.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' }}");
+    expect(fieldops.run).toBe('node scripts/ci-hosted/jest.cjs ui:fieldops');
+    for (const runner of [step, fieldops]) expect(runner['continue-on-error']).toBeUndefined();
+    expect(step.run).toBe('node scripts/ci-hosted/vitest.cjs ${{ matrix.shard }}/${{ strategy.job-total }}');
   });
 
   test('calls both Android Detox jobs with read-only access and retains the signed-build smoke', () => {
