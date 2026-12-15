@@ -182,6 +182,51 @@ has_console_v2_visual_specs() {
   [[ -n $first ]]
 }
 
+database_provenance() {
+  node - "$@" <<'NODE'
+const { GITHUB_REPOSITORY: repo, GITHUB_SHA: sha, GITHUB_WORKFLOW_REF: workflow,
+  GITHUB_WORKFLOW_SHA: workflow_sha, GITHUB_RUN_ID: run_id, GITHUB_RUN_ATTEMPT: run_attempt } = process.env;
+const [producer_job, leg = ''] = process.argv.slice(2);
+console.log(JSON.stringify({ schema: 1, repo, base_sha: sha, head_sha: sha, tested_sha: sha,
+  workflow, workflow_sha, run_id, run_attempt, producer_job, leg }));
+NODE
+}
+
+database_coverage() {
+  local shard_count shard destination report build_result pgtap_result
+  # The local runner verifies a fresh main checkout and starts a new run on every invocation.
+  local -x GITHUB_REPOSITORY GITHUB_RUN_ID GITHUB_RUN_ATTEMPT=1 GITHUB_WORKFLOW_SHA="$sha"
+  GITHUB_REPOSITORY=$(node -p "new URL(require('./config/ci/nightly-target.json').origin).pathname.slice(1).replace(/\.git$/, '')")
+  GITHUB_RUN_ID=$(date +%s)$$
+  local -x GITHUB_WORKFLOW_REF="$GITHUB_REPOSITORY/.github/workflows/nightly.yml@refs/heads/main"
+  shard_count=$(node -p "require('./scripts/ci-hosted/database-result.cjs').PGTAP_SHARD_COUNT")
+  local reports=ci-reports/database-result suffix="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+  local build_dir="$reports/build/backend-summary-$suffix"
+  mkdir -p "$build_dir"
+  build_result=failure
+  if run_suite 'From-zero database build' red '' env \
+    GATE_PROVENANCE="$(database_provenance database-build)" node scripts/ci-hosted/backend.cjs &&
+    [[ -f ci-reports/backend.json ]]; then
+    mv ci-reports/backend.json "$build_dir/"
+    build_result=success
+  fi
+  pgtap_result=success
+  for ((shard = 1; shard <= shard_count; shard++)); do
+    destination="$reports/shards/pgtap-summary-$shard-$suffix"
+    mkdir -p "$destination"
+    if ! run_suite "pgTAP shard $shard of $shard_count" red ci-reports/pgtap-files.json env \
+      GATE_PROVENANCE="$(database_provenance database-pgtap "$shard")" \
+      PGTAP_SHARD="$shard/$shard_count" JOB_STARTED_AT="$(date +%s)" node scripts/ci-hosted/backend.cjs; then
+      pgtap_result=failure
+    fi
+    for report in ci-reports/pgtap* ci-reports/postgres-server.log; do
+      if [[ -f $report ]]; then mv -- "$report" "$destination/"; fi
+    done
+  done
+  run_suite 'Complete database coverage' red '' env BUILD_RESULT="$build_result" DATABASE_PRESENT=true \
+    GATE_PROVENANCE="$(database_provenance ci-gate)" PGTAP_RESULT="$pgtap_result" node scripts/ci-hosted/database-result.cjs || :
+}
+
 # Keep the log inside the job folder until the clean-checkout check completes.
 if [[ $hosted == 1 ]]; then
   if [[ $sha != "$NIGHTLY_EXPECTED_SHA" ]]; then
@@ -243,29 +288,7 @@ run_suite 'Console V2 Vitest' red ci-reports/console-v2-vitest.json npm run test
 
 # nightly-covers: test:pgtap test:pgtap:local test:bootstrap:pgtap-fixtures
 if run_suite 'Disposable loopback fixture network' error '' create_fixture_network; then
-  shard_count=$(node -p "require('./scripts/ci-hosted/database-result.cjs').PGTAP_SHARD_COUNT")
-  reports=ci-reports/database-result
-  mkdir -p "$reports/build" "$reports/shards"
-  build_result=failure
-  if run_suite 'From-zero database build' red '' node scripts/ci-hosted/backend.cjs &&
-    [[ -f ci-reports/backend.json ]]; then
-    mv ci-reports/backend.json "$reports/build/"
-    build_result=success
-  fi
-  pgtap_result=success
-  for ((shard = 1; shard <= shard_count; shard++)); do
-    destination="$reports/shards/pgtap-$shard-1"
-    mkdir -p "$destination"
-    if ! run_suite "pgTAP shard $shard of $shard_count" red ci-reports/pgtap-files.json env \
-      PGTAP_SHARD="$shard/$shard_count" JOB_STARTED_AT="$(date +%s)" node scripts/ci-hosted/backend.cjs; then
-      pgtap_result=failure
-    fi
-    for report in ci-reports/pgtap* ci-reports/postgres-server.log; do
-      if [[ -f $report ]]; then mv -- "$report" "$destination/"; fi
-    done
-  done
-  run_suite 'Complete database coverage' red '' env BUILD_RESULT="$build_result" DATABASE_PRESENT=true \
-    PGTAP_RESULT="$pgtap_result" node scripts/ci-hosted/database-result.cjs || :
+  database_coverage
 else
   exit 1
 fi
