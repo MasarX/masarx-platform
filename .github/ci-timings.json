@@ -745,6 +745,20 @@
     "wall_p95_minutes": 30.47,
     "basis": "Latest 10 scheduled main runs of nightly.yml (2026-12-08 through 2026-12-14). All 10 sampled runs concluded failure in extended-tests; durations reflect red runs. Added read-only workspace and Chromium cache reuse while keeping 1 job to stay within the 22-job peak limit; resample after green runs.",
     "jobs": {
+      "code-scanning-gate": {
+        "p95_minutes": 0.2,
+        "elapsed_seconds": [12],
+        "measured_at": "2026-12-15",
+        "runs": 1,
+        "run_ids": [49557126318]
+      },
+      "nightly-gate": {
+        "p95_minutes": 0.05,
+        "elapsed_seconds": [3],
+        "measured_at": "2026-12-15",
+        "runs": 1,
+        "run_ids": [49557126318]
+      },
       "extended-tests": {
         "runs": 10,
         "status": "sampled-failing-cohort",
@@ -756,15 +770,18 @@
   },
   "nightly_report": {
     "workflow": ".github/workflows/nightly-bug.yml",
+    "measured_at": "2026-12-15",
+    "runs": 5,
+    "run_ids": [49559822329, 49310346160, 49169990143, 49068525843, 48960808093],
     "jobs": {
       "report": {
-        "runs": 0,
-        "status": "unsampled",
-        "reason": "Initial deadline inherited from the DEV Bug writer. Measure after hosted failure reports exist."
+        "p95_minutes": 0.183333,
+        "elapsed_seconds": [11, 7, 9, 7, 8]
       }
     }
   },
   "deploy": {
+    "measured_at": "2026-11-27",
     "workflow": ".github/workflows/deploy.yml",
     "runs": 10,
     "first_run": 45390654040,
@@ -784,6 +801,7 @@
         "reason": "The sample measures routine DEV deploys. The existing deadline covers a first full apply."
       },
       "label-render-probe": {
+        "sample": "follow_up",
         "runs": 0,
         "status": "unsampled",
         "reason": "Job was added after the historical sample. See follow-up."
@@ -794,11 +812,13 @@
         "reason": "This manual mode does not run on main pushes."
       },
       "console": {
+        "sample": "web_deploy_sample",
         "runs": 10,
         "p95_minutes": 2.233333,
         "max_minutes": 2.233333
       },
       "portal": {
+        "sample": "web_deploy_sample",
         "runs": 10,
         "p95_minutes": 2.133333,
         "max_minutes": 2.133333
@@ -848,6 +868,7 @@
       }
     },
     "follow_up": {
+      "measured_at": "2026-11-27",
       "runs": 16,
       "first_run": 46054881799,
       "last_run": 46066935077,
@@ -936,5 +957,242 @@
         "max_minutes": 2.583333
       }
     }
+  },
+  "secondary_basis": "For the 2026-12-15 run_ids below, use up to five latest successful first attempts on main, with elapsed_seconds in run order (job completion minus start). Nearest-rank p95 equals the maximum for these small cohorts. Nightly rows use successful jobs from scheduled first attempts even if a downstream job failed.",
+  "privacy_on_push": {
+    "workflow": ".github/workflows/privacy-on-push.yml",
+    "measured_at": "2026-12-15",
+    "runs": 5,
+    "run_ids": [49573165199, 49571195152, 49560823484, 49559640308, 49543999923],
+    "jobs": {
+      "privacy": {
+        "p95_minutes": 0.266667,
+        "elapsed_seconds": [13, 11, 12, 16, 15]
+      }
+    }
+  },
+  "dev_deploy_bug": {
+    "workflow": ".github/workflows/dev-deploy-bug.yml",
+    "measured_at": "2026-12-15",
+    "runs": 5,
+    "run_ids": [49559822416, 49549962192, 49533665240, 49518370474, 49479402798],
+    "jobs": {
+      "report": {
+        "p95_minutes": 0.15,
+        "elapsed_seconds": [9, 8, 7, 5, 4]
+      }
+    }
+  },
+  "dev_container_images": {
+    "workflow": ".github/workflows/dev-container-images.yml",
+    "measured_at": "2026-12-15",
+    "runs": 5,
+    "run_ids": [49560823522, 49559641572, 49543999929, 49541159723, 49529947334],
+    "jobs": {
+      "ci-gate": {
+        "p95_minutes": 0.183333,
+        "elapsed_seconds": [6, 7, 7, 11, 8]
+      },
+      "publish": {
+        "p95_minutes": 14.15,
+        "elapsed_seconds": [840, 671, 849, 823, 754]
+      }
+    }
+  },
+  "fieldops_android_ci": {
+    "workflow": ".github/workflows/fieldops-android-ci.yml",
+    "measured_at": "2026-12-15",
+    "runs": 3,
+    "run_ids": [48621673229, 46359058118, 46288380486],
+    "jobs": {
+      "build": {
+        "p95_minutes": 13.383333,
+        "elapsed_seconds": [803, 597, 733]
+      },
+      "sign": {
+        "p95_minutes": 0.383333,
+        "elapsed_seconds": [23, 23, 20]
+      }
+    }
+  },
+  "renderer_upgrade_rehearsal": {
+    "workflow": ".github/workflows/renderer-upgrade-rehearsal.yml",
+    "measured_at": "2026-12-15",
+    "runs": 5,
+    "run_ids": [49313643276, 49117404674, 48988918858, 48816200787, 48572364453],
+    "jobs": {
+      "rehearsal": {
+        "p95_minutes": 5.9,
+        "elapsed_seconds": [350, 344, 354, 352, 343]
+      }
+    }
+  },
+  "load_performance": {
+    "workflow": ".github/workflows/load-performance.yml",
+    "measured_at": "2026-12-15",
+    "runs": 5,
+    "run_ids": [49354476336, 49135529420, 49003122083, 48849983473, 48602219558],
+    "jobs": {
+      "load-performance": {
+        "p95_minutes": 8.216667,
+        "elapsed_seconds": [360, 378, 493, 385, 450]
+      }
+    }
+  },
+  "warm_ci_npm_cache": {
+    "workflow": ".github/workflows/warm-ci-npm-cache.yml",
+    "measured_at": "2026-12-15",
+    "runs": 5,
+    "run_ids": [49463890565, 49457814213, 49448069074, 49431613191, 49428370802],
+    "jobs": {
+      "warm": {
+        "p95_minutes": 1.133333,
+        "elapsed_seconds": [33, 67, 46, 68, 41]
+      },
+      "warm-label-renderer": {
+        "p95_minutes": 0.283333,
+        "elapsed_seconds": [7, 7, 17, 7, 8]
+      },
+      "warm-pgtap-images": {
+        "p95_minutes": 0.2,
+        "elapsed_seconds": [11, 11, 12, 10, 11]
+      },
+      "warm-fieldops-gradle": {
+        "p95_minutes": 11.783333,
+        "elapsed_seconds": [707, 7, 10, 7, 7]
+      },
+      "warm-k6-modules": {
+        "p95_minutes": 0.25,
+        "elapsed_seconds": [11, 15, 12, 11, 12]
+      }
+    }
+  },
+  "nightly_dispatch": {
+    "workflow": ".github/workflows/nightly.yml",
+    "measured_at": "2026-12-15",
+    "runs": 5,
+    "run_ids": [49557126318, 49306160437, 49167779162, 49067020982, 48958875771],
+    "jobs": {
+      "classify-ref": {
+        "p95_minutes": 0.05,
+        "elapsed_seconds": [2, 3, 2, 3, 2]
+      }
+    }
+  },
+  "timeout_review": {
+    "owner": "MasarX Delivery",
+    "issue": 1044,
+    "expires": "2027-01-15",
+    "exceptions": [
+      {
+        "status": "unsampled",
+        "reason": "Manual qualification, diagnostics and release operations lack a comparable successful sample. Measure each mode on its next full run.",
+        "jobs": [
+          ".github/workflows/console-v2-auth-qualification.yml/qualify",
+          ".github/workflows/deploy.yml/api-schemas",
+          ".github/workflows/deploy.yml/database-dry-run",
+          ".github/workflows/dev-edge-startup.yml/startup",
+          ".github/workflows/dev-executor-plan-diagnostic.yml/executor-plan",
+          ".github/workflows/dev-outbound-probe.yml/probe",
+          ".github/workflows/dev-sweep-users.yml/provision",
+          ".github/workflows/fieldops-play-internal.yml/reject-non-main",
+          ".github/workflows/fieldops-play-internal.yml/publish",
+          ".github/workflows/guarded-egress-probe.yml/probe",
+          ".github/workflows/production-preflight.yml/verify",
+          ".github/workflows/production-preflight.yml/preflight",
+          ".github/workflows/public-ci.yml/visual-baselines"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "reason": "Staging is paused. Measure the staging path after it resumes.",
+        "jobs": [
+          ".github/workflows/deploy-stg.yml/admit",
+          ".github/workflows/deploy-stg.yml/reset",
+          ".github/workflows/deploy-stg.yml/qualify-landing",
+          ".github/workflows/deploy-stg.yml/wipe",
+          ".github/workflows/deploy.yml/console-v2-stg",
+          ".github/workflows/deploy.yml/landing-stg",
+          ".github/workflows/deploy.yml/stg-release-journeys",
+          ".github/workflows/stg-backup.yml/backup-restore",
+          ".github/workflows/deploy.yml/console#inputs.environment == 'stg'",
+          ".github/workflows/deploy.yml/portal#inputs.environment == 'stg'",
+          ".github/workflows/deploy.yml/ingress#inputs.environment == 'stg'",
+          ".github/workflows/deploy.yml/summary#inputs.environment == 'stg'"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "reason": "The recorded DEV cohorts predate these jobs. The latest scheduled promotion (49557126318) did not complete them successfully.",
+        "jobs": [
+          ".github/workflows/deploy.yml/console-v2",
+          ".github/workflows/deploy.yml/dev-health",
+          ".github/workflows/deploy.yml/api-caller-proof",
+          ".github/workflows/deploy.yml/signed-in-journeys"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "reason": "No successful main run in the last 35 days. Latest failures were 49417627459, 49393917710 and 48356497393 respectively.",
+        "jobs": [
+          ".github/workflows/dev-database-size.yml/size",
+          ".github/workflows/fieldops-ios-a11y.yml/ios-a11y-audit",
+          ".github/workflows/provider-certification.yml/certify"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "reason": "Only manual runs 49417023718 and 49416854090 are available. Measure scheduled pruning separately from dry runs.",
+        "jobs": [
+          ".github/workflows/ghcr-package-retention.yml/prune"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "reason": "No current version-tag release sample. Measure the next release and its reusable verification job.",
+        "jobs": [
+          ".github/workflows/release-on-tag.yml/publish",
+          ".github/workflows/verify-release-tag.yml/verify"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "reason": "The retired provenance placeholder has no normal execution cohort.",
+        "jobs": [
+          ".github/workflows/provenance-on-tag.yml/retired"
+        ]
+      },
+      {
+        "status": "shortcut",
+        "reason": "Routine DEV applies exclude a first full database apply.",
+        "jobs": [
+          ".github/workflows/deploy.yml/database"
+        ]
+      },
+      {
+        "status": "shortcut",
+        "reason": "Preview checks skipped all browser specs. Measure a full browser run.",
+        "jobs": [
+          ".github/workflows/deploy.yml/e2e-report"
+        ]
+      },
+      {
+        "status": "shortcut",
+        "reason": "The SDK cache-hit sample omits the cold archive downloads. Measure a cold miss.",
+        "jobs": [
+          ".github/workflows/fieldops-android-detox.yml/detox"
+        ]
+      },
+      {
+        "status": "shortcut",
+        "reason": "The latest warmer runs do not establish cold population of each archive. Measure verified cache misses separately.",
+        "jobs": [
+          ".github/workflows/warm-ci-npm-cache.yml/warm",
+          ".github/workflows/warm-ci-npm-cache.yml/warm-label-renderer",
+          ".github/workflows/warm-ci-npm-cache.yml/warm-pgtap-images",
+          ".github/workflows/warm-ci-npm-cache.yml/warm-k6-modules"
+        ]
+      }
+    ]
   }
 }

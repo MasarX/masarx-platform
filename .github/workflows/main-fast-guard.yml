@@ -40,6 +40,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
           ref: ${{ github.sha }}
+          fetch-depth: ${{ github.job == 'fast-integration' && 2 || 1 }}
           persist-credentials: false
       - &node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
@@ -116,12 +117,17 @@ jobs:
       JEST_RETRY_TIMES: '0'
     steps:
       - *checkout
+      - name: Check migration order and append-only history
+        timeout-minutes: 1
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: node scripts/ci-hosted/migrations.cjs --push "$BEFORE"
       - *node
       - *install
       - name: Run API caller and label layout integration tests
         timeout-minutes: 1
         run: |
-          npm run test:integration -- --runTestsByPath \
+          node scripts/ci-hosted/jest.cjs integration --runTestsByPath \
             tests/integration/api-caller-auth.test.js \
             tests/integration/label/layout-lint.test.js
       - *summary
