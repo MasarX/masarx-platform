@@ -679,8 +679,18 @@ describe('public CI workflow contract', () => {
     const runUnit = unit.find(step => step.name === 'Run subject');
     expect(installDeno.uses).toBe('./.github/actions/pinned-deno');
     expect(installDeno.with).toBeUndefined();
-    expect(installDeno.if).toBe("${{ !cancelled() && steps.install.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}");
-    expect(runUnit.if).toBe("${{ !cancelled() && steps.deno.outcome == 'success' && steps.unit_subject.outputs.present == 'true' }}");
+    expect(installDeno.if).toBe(
+      "${{ !cancelled() && steps.install.outcome == 'success' && (steps.edge_prep_inputs.outputs.changed == 'true' "
+      + "|| (steps.unit_subject.outputs.present == 'true' && (steps.self_gate.outputs.tia_mode != 'tia' "
+      + "|| steps.self_gate.outputs.affected_unit_tests == '' "
+      + "|| contains(steps.self_gate.outputs.affected_unit_tests, 'edge') "
+      + "|| contains(steps.self_gate.outputs.affected_unit_tests, 'supabase')))) }}",
+    );
+    expect(runUnit.if).toBe(
+      "${{ !cancelled() && steps.install.outcome == 'success' && steps.unit_subject.outputs.present == 'true' "
+      + "&& (steps.deno.outcome == 'success' || steps.deno.outcome == 'skipped') "
+      + "&& (steps.edge_lock_fixture.outcome == 'success' || steps.edge_lock_fixture.outcome == 'skipped') }}",
+    );
     const edgePrep = unit.find(step => step.id === 'edge_prep');
     expect(edgePrep.if).toBe("${{ !cancelled() && steps.deno.outcome == 'success' && steps.edge_prep_inputs.outputs.changed == 'true' }}");
     expect(edgePrep.run).not.toContain('deno.zip');
@@ -813,9 +823,9 @@ unzip() { printf 'unpacked\n'; }
       .toBe("${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' }}");
     expect(jobs.ui.steps.find(step => step.id === 'chromium').if)
       .toBe("${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
-    const typecheckStep = jobs.ui.steps.find(step => step.name === 'Typecheck present apps sequentially');
-    expect(typecheckStep.run).toContain('for subject in apps/console apps/portal apps/fieldops; do');
-    expect(typecheckStep.run).toContain('node scripts/ci-hosted/tasks.cjs typecheck "$subject" || result=$?');
+    const typecheckStep = jobs.ui.steps.find(step => step.name === 'Typecheck present apps in parallel');
+    expect(typecheckStep.run).toContain('for subject in apps/console apps/portal apps/fieldops apps/console-v2; do');
+    expect(typecheckStep.run).toContain('node scripts/ci-hosted/tasks.cjs typecheck "$subject" >"$log_file" 2>&1 &');
     expect(jobs.ui.steps.indexOf(typecheckStep)).toBeLessThan(jobs.ui.steps.indexOf(run));
     const consoleSteps = jobs['build-console'].steps;
     const legacyBuildIndex = consoleSteps.findIndex(step => step.name === 'Build present console');
@@ -859,7 +869,11 @@ unzip() { printf 'unpacked\n'; }
           continue;
         }
         const fullWidth = matrixAxisWidth(strategy.matrix, `${file}/${id}`, 'schedule');
-        expect(limit).toBe(`\${{ github.event_name == 'pull_request' && 1 || ${fullWidth} }}`);
+        if (file === 'public-ci.yml' && (id === 'unit' || id === 'ui')) {
+          expect(limit).toBe(fullWidth);
+        } else {
+          expect(limit).toBe(`\${{ github.event_name == 'pull_request' && 1 || ${fullWidth} }}`);
+        }
       }
     }
   });
@@ -1599,7 +1613,7 @@ unzip() { printf 'unpacked\n'; }
       expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
     }
     expect(jobs.ui.needs).toBe('merge-group-migrations');
-    expect(jobs.ui.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs');
+    expect(jobs.ui.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs --with-tia');
     expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs --with-tia');
   });
 
@@ -1744,14 +1758,15 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
-  test('runs Console V2 Vitest on Ui Jest shard 1 and honors explicit light selection', () => {
+  test('runs full Console V2 Vitest sharded across both Ui Jest shards and skips only when untouched', () => {
     const { jobs } = workflow;
     const step = jobs.ui.steps.find(candidate => candidate.name === 'Run Console v2 Vitest');
     expect(jobs['append-only'].outputs.console_v2_vitest).toBe('${{ steps.changes.outputs.console_v2_vitest }}');
     expect(step.if).toBe(
-      "${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' "
+      "${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' "
       + "&& (env.FULL_CI == 'true' || steps.self_gate.outputs.console_v2_vitest != 'false') }}",
     );
+    expect(step.run).toBe('npm run test --workspace @masarx/console-v2 -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}');
   });
 
   test('calls both Android Detox jobs with read-only access and retains the signed-build smoke', () => {
@@ -2641,10 +2656,10 @@ unzip() { printf 'unpacked\n'; }
   test('shares UI setup while keeping always-on typecheck at t=0', () => {
     const ui = workflow.jobs.ui;
     const detect = ui.steps.find(step => step.id === 'typecheck-subject');
-    const typecheck = ui.steps.find(step => step.name === 'Typecheck present apps sequentially');
+    const typecheck = ui.steps.find(step => step.name === 'Typecheck present apps in parallel');
     expect(ui.permissions ?? workflow.permissions).toEqual({ contents: 'read' });
     expect(ui.needs).toBe('merge-group-migrations');
-    expect(ui.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs');
+    expect(ui.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs --with-tia');
     expect(detect.if).toBe('${{ !cancelled() && matrix.shard == 1 }}');
     expect(detect.run).toBe('node scripts/ci-hosted/tasks.cjs detect typecheck');
     expect(ui.steps.find(step => step.id === 'subject').if)
