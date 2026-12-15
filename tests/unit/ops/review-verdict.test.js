@@ -45,6 +45,8 @@ const criticalInputs = [
   'apps/console-v2/vitest.config.ts',
   'apps/console-v2/src/test/setup.ts',
   'config/ci/critical-paths.json',
+  'config/ci/file-cost-policy.json',
+  'config/ci/ci-cost-gaps.json',
   'config/deploy/destructive-migrations.json',
   'config/docs/ssot-critical-docs.json',
   'config/tooling/jest.bootstrap.js',

@@ -2172,7 +2172,7 @@ unzip() { printf 'unpacked\n'; }
       }
       return [name, { result: 'success' }];
     }));
-    function check({ draft = false, full = false, replay = false, overrides = {}, missing }, expected) {
+    function check({ draft = false, full = false, replay = false, overrides = {}, missing, summary = os.devNull }, expected) {
       const inactiveBuild = replay ? 'database-build' : 'database-replay-build';
       const needs = { ...producers, 'visual-baselines': { result: 'skipped' }, [inactiveBuild]: { result: 'skipped' } };
       if (!full) for (const name of fullJobs) needs[name] = { result: 'skipped' };
@@ -2189,13 +2189,14 @@ unzip() { printf 'unpacked\n'; }
           DATABASE_REPLAY_REQUESTED: String(replay),
           AFFECTED_REQUESTED: String(!full),
           VISUAL_REQUESTED: 'false',
-          GITHUB_STEP_SUMMARY: '',
+          GITHUB_STEP_SUMMARY: summary,
         },
       });
       expect({ status: result.status, error: result.error, stderr: result.stderr })
         .toEqual({ status: expected, error: undefined, stderr: '' });
     }
     check({ draft: true }, 0);
+    check({ summary: '' }, 1);
     check({ draft: true, overrides: { unit: { result: 'success' } } }, 1);
     check({}, 0);
     check({ overrides: { 'database-build': { result: 'success' } } }, 1);

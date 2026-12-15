@@ -211,7 +211,7 @@ function waitForDatabaseReady(libpqDatabaseUrl, maxSeconds = 60) {
       exitRunner(result.status || 1);
     }
 
-    // Brief backoff before retrying.
+    // eslint-disable-next-line no-restricted-syntax -- Pace failed psql readiness probes until the database startup deadline.
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
   }
 }
@@ -302,7 +302,7 @@ function waitForDatabaseReadyWithFallback(candidates, maxSeconds = 60) {
       exitRunner(lastFailure.status || 1);
     }
 
-    // Brief backoff before retrying.
+    // eslint-disable-next-line no-restricted-syntax -- Pace failed psql readiness probes until the database startup deadline.
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
   }
 }
@@ -353,6 +353,7 @@ function isRetryableDbConnectError(error) {
 }
 
 function sleep(ms) {
+  // eslint-disable-next-line no-restricted-syntax -- Space database probes within the readiness deadline.
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
@@ -451,6 +452,7 @@ async function waitForDatabaseReadyWithFallbackPg(candidates, maxSeconds = 60) {
         }
       }
     }
+    // eslint-disable-next-line no-restricted-syntax -- Recheck only retryable connection failures until the readiness deadline.
     await sleep(500);
   }
 
@@ -1128,13 +1130,14 @@ async function runSuite(dbCandidates, fullLocal = false, env = process.env, repo
         errorSummary = err.message;
       }
 
+      const endedAt = Date.now();
       await qa.recordCaseResults(qaSuiteKey, [
         {
           case_key: file,
           status,
           started_at: new Date(startedAt).toISOString(),
-          ended_at: new Date().toISOString(),
-          duration_ms: Date.now() - startedAt,
+          ended_at: new Date(endedAt).toISOString(),
+          duration_ms: endedAt - startedAt,
           metadata: { file, suite: qaSuiteKey, ...(assessment ? { assessment } : {}) },
           error_summary: errorSummary,
         },

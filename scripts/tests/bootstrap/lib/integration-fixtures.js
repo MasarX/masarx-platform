@@ -89,6 +89,7 @@ function resolveDatabaseUrl(env = process.env) {
 }
 
 function sleep(ms) {
+  // eslint-disable-next-line no-restricted-syntax -- Back off on transient database errors within the fixture bootstrap deadline.
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 

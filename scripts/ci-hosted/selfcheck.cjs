@@ -11,6 +11,7 @@ const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cj
 const { handleRequest, handleConnect } = require('./deny-egress.cjs');
 const { exceptions, assess, objectsAt, outOfOrder, orderFloor } = require('./migrations.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
+const { validatePolicy, validateGaps } = require('./file-cost.cjs');
 const { guardPlan } = require('./base-guard.cjs');
 const { changedPaths, select, selectConsoleV2Vitest } = require('./changes.cjs');
 const { matchesCriticalPath, readPolicy } = require('./review-verdict.cjs');
@@ -98,10 +99,22 @@ for (const image of ['public.ecr.aws/synthetic/unreviewed:v1', `public.ecr.aws/s
   }
 }
 const root = path.resolve(__dirname, '../..'); const now = new Date('2026-11-16T12:00:00Z');
+validatePolicy(require('../../config/ci/file-cost-policy.json'));
+const gapLedger = require('../../config/ci/ci-cost-gaps.json');
+const costBase = process.env.GITHUB_EVENT_NAME === 'pull_request' ? targetBase() : null;
+const baseGaps = costBase && targetFile('config/ci/ci-cost-gaps.json', costBase);
+const basePolicy = costBase && targetFile('config/ci/file-cost-policy.json', costBase);
+if (basePolicy) validatePolicy(JSON.parse(basePolicy));
+const gaps = validateGaps(gapLedger, JSON.parse(baseGaps || '[]'), new Date().toISOString());
+for (const gap of gaps.values()) {
+  if (gap.status === 'active') console.log('Active cost gap:', gap.cohort, gap.file, gap.owner, gap.original_due);
+}
 const base = 'a'.repeat(40); const head = 'b'.repeat(40); const candidate = 'c'.repeat(40);
 const hash = data => crypto.createHash('sha256').update(data).digest('hex');
 const file = 'tests/unit/synthetic.test.js'; const id = identity(file, 'synthetic case');
-const report = status => ({ wasInterrupted: false, testResults: [{ name: path.join(root, file), status: status === 'failed' ? 'failed' : 'passed', assertionResults: [{ fullName: 'synthetic case', status }] }] });
+const report = status => ({ wasInterrupted: false,
+  fileWalls: { [path.join(root, file)]: { source: 'file-wall', start: 10, end: 20, durationMs: 10 } },
+  testResults: [{ name: path.join(root, file), status: status === 'failed' ? 'failed' : 'passed', assertionResults: [{ fullName: 'synthetic case', status }] }] });
 assert.equal(evaluate(report('passed'), new Set(), 0, root).ok, true);
 assert.equal(evaluate(report('failed'), new Set(), 1, root).ok, false);
 assert.equal(evaluate(report('failed'), new Set([id]), 1, root).ok, true);
@@ -214,11 +227,17 @@ const baseReads = [];
 const readBase = (args, encoding) => { baseReads.push(args); return args[0] === 'ls-tree' ? `100644 blob ${base}\tfile\0` : Buffer.from('reviewed base code'); };
 for (const entry of ['migrations.cjs', 'jest.cjs', 'install-policy.cjs']) {
   const plan = guardPlan(entry, base, readBase);
-  const dependencies = { 'migrations.cjs': ['migration-functions.cjs', 'sql-lexer.cjs'], 'jest.cjs': ['diagnostics.cjs', 'shard-completeness.cjs'] };
+  const dependencies = {
+    'migrations.cjs': ['migration-functions.cjs', 'sql-lexer.cjs'],
+    'jest.cjs': ['diagnostics.cjs', 'shard-completeness.cjs', 'file-cost.cjs', 'jest-file-wall.cjs'],
+  };
   assert.deepEqual(plan.map(row => row.name), [entry, 'target-policy.cjs', ...(dependencies[entry] ?? [])]);
   assert.equal(plan.every(row => row.content.toString() === 'reviewed base code'), true);
 }
-for (const [entry, missing] of [['migrations.cjs', 'migration-functions.cjs'], ['jest.cjs', 'shard-completeness.cjs']]) {
+for (const [entry, missing] of [
+  ['migrations.cjs', 'migration-functions.cjs'], ['jest.cjs', 'shard-completeness.cjs'],
+  ['jest.cjs', 'file-cost.cjs'], ['jest.cjs', 'jest-file-wall.cjs'],
+]) {
   assert.throws(() => guardPlan(entry, base, (args, encoding) =>
     args[4] === 'scripts/ci-hosted/' + missing ? '' : readBase(args, encoding)), /missing or not plain/);
 }
@@ -512,6 +531,8 @@ const consoleV2VitestEntries = [
 const criticalPathPolicy = readPolicy(require('../../config/ci/critical-paths.json'));
 for (const file of [
   ...consoleV2VitestEntries,
+  'config/ci/file-cost-policy.json',
+  'config/ci/ci-cost-gaps.json',
   '.github/workflows/public-ci.yml',
   'scripts/ci-hosted/changes.cjs',
   'scripts/ci-hosted/review-verdict.cjs',
@@ -681,4 +702,4 @@ try {
   assert.equal(path.dirname(emptyRoot), require('node:os').tmpdir());
   fs.rmSync(emptyRoot, { recursive: true, force: true });
 }
-console.log(`PASS: ${checks} synthetic helper assertions; no Git, Docker, browser, listener or product suite executed`);
+console.log(`PASS: ${checks} synthetic helper assertions; no Docker, browser, listener or product suite executed`);
