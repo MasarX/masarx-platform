@@ -351,7 +351,7 @@ describe('DispatchModule lifecycle wiring', () => {
       marker: 'READ-BACKED-VEHICLE-001',
     },
     {
-      code: 'RUN-RUN284',
+      code: 'RUN-2841',
       action: /Open route/i,
       drawerTestId: 'dispatch-route-context-drawer',
       drawerText: /Run shipments/i,
@@ -434,7 +434,7 @@ describe('DispatchModule lifecycle wiring', () => {
       unavailable: 'Vehicle context unavailable',
     },
     {
-      code: 'RUN-RUN284',
+      code: 'RUN-2841',
       action: /Open route/i,
       kind: 'Route',
       resource: 'route_runs',
