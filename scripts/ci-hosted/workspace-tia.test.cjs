@@ -25,6 +25,16 @@ function writeTree(root, files) {
   }
 }
 
+function scrubbedLocalEnv() {
+  const env = { ...process.env };
+  delete env.CI;
+  delete env.NODE_TEST_CONTEXT;
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('GITHUB_')) delete env[key];
+  }
+  return env;
+}
+
 function initGitRepo(root) {
   const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
   git(['init', '-q']);
@@ -210,6 +220,7 @@ test('local --check-changed CLI outputs structured JSON using git-native diff', 
     const script = path.resolve(__dirname, 'workspace-tia.cjs');
     const res = spawnSync(process.execPath, [script, '--check-changed'], {
       cwd: tmp,
+      env: scrubbedLocalEnv(),
       encoding: 'utf8',
     });
     assert.equal(res.status, 0, res.stderr);
@@ -348,7 +359,7 @@ test('fail-open selector unit test covers unreadable diffs, missing bases, and u
     const cliMissingBase = spawnSync(
       process.execPath,
       [path.resolve(__dirname, 'workspace-tia.cjs'), '--base', 'refs/heads/does-not-exist', '--json'],
-      { cwd: tmp, encoding: 'utf8' },
+      { cwd: tmp, env: scrubbedLocalEnv(), encoding: 'utf8' },
     );
     assert.equal(cliMissingBase.status, 0);
     const cliResult = JSON.parse(cliMissingBase.stdout);
