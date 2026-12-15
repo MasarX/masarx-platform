@@ -62,6 +62,7 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    pool: 'threads',
     globals: true,
     globalSetup: [catalogSetup],
     setupFiles: [appTestSetup],

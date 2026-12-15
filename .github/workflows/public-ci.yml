@@ -921,18 +921,9 @@ jobs:
       - name: Run Console v2 Vitest
         timeout-minutes: 8
         if: >-
-          ${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success'
+          ${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success'
           && (env.FULL_CI == 'true' || steps.self_gate.outputs.console_v2_vitest != 'false') }}
-        env:
-          TIA_MODE: ${{ steps.self_gate.outputs.tia_mode }}
-          SELF_GATE_BASE: ${{ steps.self_gate.outputs.base }}
-          AFFECTED_CONSOLE_V2_TESTS: ${{ steps.self_gate.outputs.affected_console_v2_tests }}
-        run: |
-          if [[ "$FULL_CI" != 'true' && "$TIA_MODE" == 'tia' && "$SELF_GATE_BASE" =~ ^[a-f0-9]{40}$ && -n "$AFFECTED_CONSOLE_V2_TESTS" ]]; then
-            npm run test --workspace @masarx/console-v2 -- --changed "$SELF_GATE_BASE" --passWithNoTests=false
-          else
-            npm run test --workspace @masarx/console-v2
-          fi
+        run: npm run test --workspace @masarx/console-v2 -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Run FieldOps UI tests
         if: ${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' }}
         run: npm run test:ui:fieldops -- --runInBand

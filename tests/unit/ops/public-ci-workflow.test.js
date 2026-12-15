@@ -1758,14 +1758,15 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
-  test('runs Console V2 Vitest on Ui Jest shard 1 and honors explicit light selection', () => {
+  test('runs full Console V2 Vitest sharded across both Ui Jest shards and skips only when untouched', () => {
     const { jobs } = workflow;
     const step = jobs.ui.steps.find(candidate => candidate.name === 'Run Console v2 Vitest');
     expect(jobs['append-only'].outputs.console_v2_vitest).toBe('${{ steps.changes.outputs.console_v2_vitest }}');
     expect(step.if).toBe(
-      "${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' "
+      "${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' "
       + "&& (env.FULL_CI == 'true' || steps.self_gate.outputs.console_v2_vitest != 'false') }}",
     );
+    expect(step.run).toBe('npm run test --workspace @masarx/console-v2 -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}');
   });
 
   test('calls both Android Detox jobs with read-only access and retains the signed-build smoke', () => {

@@ -177,7 +177,7 @@ function ciCoverage(files, quarantine) {
   addScripts('package.json', loadScripts);
 
   const workspace = 'apps/console-v2';
-  const vitest = step('ui', 'npm run test --workspace @masarx/console-v2');
+  const vitest = step('ui', 'npm run test --workspace @masarx/console-v2 -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}');
   const vitestBin = path.join(path.dirname(require.resolve('vitest/package.json', { paths: [path.resolve(workspace)] })), 'vitest.mjs');
   const consoleV2Files = addFiles(covered, listJson(process.execPath, [vitestBin, 'list', '--filesOnly', '--json'], {
     cwd: workspace, env: { ...process.env, ...vitest.env },

@@ -30,7 +30,6 @@ module.exports = {
       "ts-jest",
       {
         tsconfig: "<rootDir>/tsconfig.jest.json",
-        diagnostics: false,
         astTransformers: { before: ["<rootDir>/config/tooling/jest.worker-url-transformer.js"] }
       }
     ]

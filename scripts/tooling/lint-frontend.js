@@ -333,24 +333,66 @@ async function finish() {
   if (scanArgs.length === 0) {
     const { ESLint } = require('eslint');
     const { requireTimingReasons } = await import('../../config/lint/eslint-test-timing.mjs');
-    const extension = '{js,jsx,cjs,mjs,ts,tsx,cts,mts}';
-    const eslint = new ESLint({
-      cwd: repoRoot,
-      overrideConfigFile: 'config/lint/eslint-test-timing.mjs',
-      errorOnUnmatchedPattern: false,
-    });
-    const results = requireTimingReasons(await eslint.lintFiles([
-      `tests/**/*.${extension}`,
-      `{apps,packages,tooling,supabase}/**/{test,tests,__tests__,e2e}/**/*.${extension}`,
-      `**/*.{test,spec,e2e}.${extension}`,
-      'config/tooling/jest*.{js,cjs,mjs,ts}',
-    ]));
-    const formatter = await eslint.loadFormatter('stylish');
-    const output = await formatter.format(results);
-    if (output) process.stdout.write(output);
-    if (results.some(({ errorCount }) => errorCount > 0)) {
-      process.exitCode = 1;
-      return;
+    const timingExtensionRe = /\.(?:js|jsx|cjs|mjs|ts|tsx|cts|mts)$/;
+    const timingSubdirRe = /^(?:apps|packages|tooling|supabase)\/(?:.*\/)?(?:test|tests|__tests__|e2e)\//;
+    const timingTestSuffixRe = /\.(?:test|spec|e2e)\.(?:js|jsx|cjs|mjs|ts|tsx|cts|mts)$/;
+    const timingJestConfigRe = /^config\/tooling\/jest[^/]*\.(?:js|cjs|mjs|ts)$/;
+    // Fast pre-filter covering every identifier/pattern checked by the 3 no-restricted-syntax
+    // selectors in config/lint/eslint-test-timing.mjs (waitForTimeout, setTimeout, sleep*/delay*/pause*,
+    // settle, and expect/expect.soft paired with await ...count()).
+    const timingDirectRe = /\b(?:waitForTimeout|setTimeout|sleep(?:Ms|For|UntilNextRun)?|delay(?:Ms|For)?|pause(?:Ms|For)?|settle)\b/;
+    const timingAwaitRe = /\bawait\b/;
+    const timingExpectRe = /\bexpect\b/;
+    const timingCountRe = /(?:\.\s*count\b|['"]count['"])/;
+    const timingIgnoreDirs = new Set(['node_modules', '.git', '.next', 'dist', 'build', 'coverage', '.turbo', '.vitest']);
+
+    const timingCandidates = [];
+    const walkTimingFiles = (dirPath, relPrefix) => {
+      let entries;
+      try {
+        entries = fs.readdirSync(dirPath, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (entry.isSymbolicLink()) continue;
+        const name = entry.name;
+        const full = path.join(dirPath, name);
+        const rel = relPrefix ? `${relPrefix}/${name}` : name;
+        if (entry.isDirectory()) {
+          if (timingIgnoreDirs.has(name)) continue;
+          walkTimingFiles(full, rel);
+          continue;
+        }
+        if (!entry.isFile() || !timingExtensionRe.test(name)) continue;
+        const matchesScope = rel.startsWith('tests/')
+          || timingSubdirRe.test(rel)
+          || timingTestSuffixRe.test(name)
+          || timingJestConfigRe.test(rel);
+        if (!matchesScope) continue;
+        const content = fs.readFileSync(full, 'utf8');
+        if (timingDirectRe.test(content)
+          || (timingAwaitRe.test(content) && timingExpectRe.test(content) && timingCountRe.test(content))) {
+          timingCandidates.push(rel);
+        }
+      }
+    };
+    walkTimingFiles(repoRoot, '');
+
+    if (timingCandidates.length > 0) {
+      const eslint = new ESLint({
+        cwd: repoRoot,
+        overrideConfigFile: 'config/lint/eslint-test-timing.mjs',
+        errorOnUnmatchedPattern: false,
+      });
+      const results = requireTimingReasons(await eslint.lintFiles(timingCandidates));
+      const formatter = await eslint.loadFormatter('stylish');
+      const output = await formatter.format(results);
+      if (output) process.stdout.write(output);
+      if (results.some(({ errorCount }) => errorCount > 0)) {
+        process.exitCode = 1;
+        return;
+      }
     }
     console.log('[lint:frontend] Test timing OK');
   }

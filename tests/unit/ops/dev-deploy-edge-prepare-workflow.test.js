@@ -36,7 +36,13 @@ test('runs the deploy edge commands after locked dependencies are ready in CI li
   expect(install.uses).toBe('./.github/actions/ci-workspace-dependencies');
   expect(detect.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
   expect(detect.run).toContain('.github/actions/pinned-deno');
-  expect(deno.if).toBe("${{ !cancelled() && steps.install.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}");
+  expect(deno.if).toBe(
+    "${{ !cancelled() && steps.install.outcome == 'success' && (steps.edge_prep_inputs.outputs.changed == 'true' "
+    + "|| (steps.unit_subject.outputs.present == 'true' && (steps.self_gate.outputs.tia_mode != 'tia' "
+    + "|| steps.self_gate.outputs.affected_unit_tests == '' "
+    + "|| contains(steps.self_gate.outputs.affected_unit_tests, 'edge') "
+    + "|| contains(steps.self_gate.outputs.affected_unit_tests, 'supabase')))) }}",
+  );
   expect(deno.uses).toBe('./.github/actions/pinned-deno');
   expect(deno.with).toBeUndefined();
   expect(check.if).toBe("${{ !cancelled() && steps.deno.outcome == 'success' && steps.edge_prep_inputs.outputs.changed == 'true' }}");
