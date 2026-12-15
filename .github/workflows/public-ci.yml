@@ -485,6 +485,7 @@ jobs:
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js
           node --test scripts/ci-hosted/file-cost.test.cjs scripts/ci-hosted/integration.test.cjs scripts/ci-hosted/chromium-dependencies.test.cjs scripts/ci-hosted/db-ephemeral.test.cjs
           node --test scripts/ci-hosted/privacy-check.test.cjs
+          node --test scripts/ci-hosted/vitest.test.cjs scripts/ci-hosted/jest.test.cjs
           node --test scripts/ci-hosted/workspace-tia.test.cjs scripts/ci-hosted/self-gate.test.cjs scripts/ci-hosted/test-cache.test.cjs
           npm run test:cached -- --verify-hits
           node scripts/ci-hosted/pr-metadata-check.cjs --self-check
@@ -978,10 +979,10 @@ jobs:
         if: >-
           ${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success'
           && (env.FULL_CI == 'true' || steps.self_gate.outputs.console_v2_vitest != 'false') }}
-        run: npm run test --workspace @masarx/console-v2 -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        run: node scripts/ci-hosted/vitest.cjs ${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Run FieldOps UI tests
         if: ${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' }}
-        run: npm run test:ui:fieldops -- --runInBand
+        run: node scripts/ci-hosted/jest.cjs ui:fieldops
       - name: Install lockfile-selected Chromium
         id: chromium
         if: ${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}

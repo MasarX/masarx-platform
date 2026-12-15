@@ -343,7 +343,7 @@ function ciCoverage(files, quarantine) {
   for (const [job, kind, config, command] of [
     ['unit', 'unit', 'jest.config.unit.js', 'node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs unit'],
     ['ui', 'ui', 'jest.config.ui.js', 'node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs ui'],
-    ['ui', 'ui:fieldops', 'jest.config.ui.fieldops.js', 'npm run test:ui:fieldops -- --runInBand'],
+    ['ui', 'ui:fieldops', 'jest.config.ui.fieldops.js', 'node scripts/ci-hosted/jest.cjs ui:fieldops'],
   ]) {
     step(job, command);
     checkCommand(readJson('package.json').scripts['test:' + kind]);
@@ -377,7 +377,7 @@ function ciCoverage(files, quarantine) {
   addScripts('package.json', loadScripts);
 
   const workspace = 'apps/console-v2';
-  const vitest = step('ui', 'npm run test --workspace @masarx/console-v2 -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}');
+  const vitest = step('ui', 'node scripts/ci-hosted/vitest.cjs ${{ matrix.shard }}/${{ strategy.job-total }}');
   checkCommand(readJson(workspace + '/package.json').scripts.test);
   const consoleV2Files = addFiles(covered, listJson(process.execPath,
     [path.resolve(__dirname, 'vitest-discovery.cjs'), ...ci.jobs.ui.strategy.matrix.shard.map(String)], {

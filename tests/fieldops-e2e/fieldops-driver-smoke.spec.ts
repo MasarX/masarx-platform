@@ -109,7 +109,7 @@ function fixture(): {
   damageHoldDriver: Driver;
   branchId: string;
   loader: Loader;
-  warehouseLoader: Credentials & { deviceId: string };
+  warehouseLoader: Credentials;
   otherLoader: Credentials;
   rider: Driver;
   riderPickup: Driver;
@@ -403,7 +403,7 @@ async function assertTenantPolicy(page: Page, category: string, driver: 'a' | 'b
 
 for (const driver of ['a', 'b'] as const) {
   test.describe(`tenant policy reads for driver ${driver.toUpperCase()}`, () => {
-    test.use({ storageState: async ({}, use) => { await use(sessionFile(driver)); } });
+    test.use({ storageState: async ({}, provideState) => { await provideState(sessionFile(driver)); } });
     for (const category of policyCategories) {
       const name = policyCaseName(category, driver);
       test(name, { tag: [hosted, '@policy'] }, async ({ page }, info) => {
@@ -571,7 +571,7 @@ function disposableDatabase() {
 test.describe('warehouse parcel load confirmation', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
-  test('reads the loaded parcels and their warehouse scope after reload', {
+  test('loads parcels through Scan-out and verifies their warehouse scope after reload', {
     tag: [hosted, '@scan'],
   }, async ({ page, baseURL }, info) => {
     const { drivers, warehouseLoader: loader, otherLoader, organizationId, branchId } = fixture();
@@ -640,25 +640,55 @@ test.describe('warehouse parcel load confirmation', () => {
         expect(await loadRows()).toEqual(beforeDenied);
       });
 
-      const receipts = [];
+      const barcodeInput = page.getByTestId('mobile-v2-loader-barcode-input');
+      const openLoad = async (home: string, strings: FieldOpsStrings) => {
+        await page.getByRole('tab', { name: home, exact: true }).click();
+        await page.getByRole('button', { name: strings.taskViews.typeScanOut }).click();
+        await page.getByRole('radio', { name: strings.loaderScan.actions.load, exact: true }).click();
+        await expect(barcodeInput).toBeVisible();
+      };
+      await openLoad('Loader Home', EN_STRINGS);
       for (const parcel of driver.parcels) {
-        const response = await api(loaderToken, recordLoad, {
-          p_scan: { ...scan(parcel.barcode), device_id: loader.deviceId },
-        });
+        await barcodeInput.fill(parcel.barcode);
+        await page.getByTestId('mobile-v2-loader-add-barcode').click();
+        await expect(page.getByText(parcel.barcode.toUpperCase(), { exact: true })).toBeVisible();
+      }
+
+      // FieldOps confirms the batch only once the entire route is ready for departure.
+      const barcodes = driver.parcels.map(parcel => parcel.barcode.toUpperCase());
+      const submit = page.getByTestId('mobile-v2-loader-submit-scans');
+      const isLoad = rpc(recordLoad);
+      const [responses] = await Promise.all([
+        Promise.all(barcodes.map(barcode => page.waitForResponse(response =>
+          isLoad(response) && response.request().postDataJSON().p_scan.barcode === barcode,
+        ))),
+        submit.click(),
+      ]);
+      const receipts = [];
+      for (const [index, response] of responses.entries()) {
         expect(response.ok(), 'warehouse parcel load write succeeded').toBe(true);
         const [row] = await response.json();
         expect(row).toMatchObject({ created: true, scan_event_id: expect.stringMatching(opaqueId) });
         receipts.push({
           id: row.scan_event_id, actor_user_id: loader.id, organization_id: organizationId,
-          branch_id: branchId, route_stop_id: driver.routeStopId, barcode: parcel.barcode,
+          branch_id: branchId, route_stop_id: driver.routeStopId, barcode: barcodes[index],
         });
       }
+      await expect(submit).toHaveAccessibleName(EN_STRINGS.loaderScan.scansConfirmed);
+      await expect(submit).toBeDisabled();
+      await expect(page.getByText(EN_STRINGS.loaderScan.confirmed, { exact: true })).toHaveCount(driver.parcels.length);
+      for (const barcode of barcodes) {
+        await expect(page.getByText(barcode, { exact: true })).toBeVisible();
+      }
+
       await test.step('Reload and read both the manifest and persisted scan rows', async () => {
+        await page.evaluate(key => window.localStorage.setItem(key, 'ar-SA'), MOBILE_V2_KV_KEYS.locale);
         const [reloaded] = await Promise.all([
           page.waitForResponse(rpc('resolve_fieldops_loader_today_v1')),
           page.reload(),
         ]);
         expect(reloaded.ok(), 'loader role read succeeded after reload').toBe(true);
+        await openLoad('رئيسية عامل التحميل', AR_STRINGS);
         const readback = await manifest();
         expect(readback).toMatchObject({
           organization_id: organizationId, branch_id: branchId, route_run_id: driver.routeRunId,
@@ -1432,7 +1462,7 @@ async function captureDeliveryProof(page: Page, mode: HandoverMode, otp: string)
 }
 
 test.describe('driver B delivery proof', () => {
-  test.use({ storageState: async ({}, use) => { await use(sessionFile('b')); } });
+  test.use({ storageState: async ({}, provideState) => { await provideState(sessionFile('b')); } });
 
   for (const name of proofCases) {
     test(name, { tag: [hosted, '@proof'] }, async ({ page }, info) => {
@@ -2115,7 +2145,7 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
   const assertOutbox = async (pending: boolean) => {
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
     await expect(page.getByText(copy.title, { exact: true })).toBeVisible();
-    const count = pending ? header.outboxActive.replace('{count}', '١') : header.outboxQueued.replace('{count}', '٠');
+    const count = pending ? 'نشطة واحدة' : header.outboxQueued.replace('{count}', '٠');
     await expect(page.getByText(header.outboxSub.replace('{outbox}', count)
       .replace('{network}', header.online), { exact: true })).toBeVisible();
     await expect(page.getByLabel(copy.connectivityStatusA11y.replace('{status}', copy.connectivity.online), {
