@@ -209,6 +209,36 @@ test('nightly status counts Jest skips and rejects unexplained skips or missing 
   expect(failedTests(file)).toEqual(['two.sql']);
 });
 
+test('nightly records declared Playwright skips without turning a successful mixed run red', () => {
+  const file = path.join(daily, 'browser.json');
+  const journal = path.join(daily, 'journal');
+  const skipped = { status: 'skipped', expectedStatus: 'skipped', results: [{ status: 'skipped' }] };
+  const conditional = { ...skipped, annotations: [{ type: 'skip', description: 'Requires a deployed target' }] };
+  const declared = { ...skipped, annotations: [{ type: 'skip', location: { line: 2 } }] };
+  const report = { stats: { skipped: 60 }, suites: [
+    { file: 'shared.spec.ts', specs: [{ title: 'Provisioning unavailable', line: 2, tests: [declared] }] },
+    { file: 'portal.spec.ts', suites: [{ specs: [
+      { title: 'conditional', file: 'portal.spec.ts', tests: Array(59).fill(conditional) },
+      { title: 'active', tests: Array(40).fill({ status: 'expected', results: [{ status: 'passed' }] }) },
+    ] }] },
+  ] };
+  fs.writeFileSync(file, JSON.stringify(report));
+  const record = () => execFileSync(process.execPath, [
+    'scripts/ci/nightly-result.cjs', 'record', journal, 'Portal', 'green', file,
+  ], { encoding: 'utf8' }).trim();
+  expect(record()).toBe('green');
+  expect(JSON.parse(fs.readFileSync(journal, 'utf8'))).toEqual({
+    name: 'Portal', status: 'green', skipped: 60, failed_tests: [],
+  });
+  for (const invalid of [skipped, { ...conditional, expectedStatus: 'passed' },
+    { ...conditional, results: [] }, { ...conditional, annotations: [{ type: 'fixme' }] }]) {
+    report.suites[0].specs[0].tests = [invalid];
+    fs.writeFileSync(file, JSON.stringify(report));
+    expect(readSuiteReport(file).unexplained).toBe(1);
+  }
+  expect(record()).toBe('red');
+});
+
 test('nightly browser skips are counted from the Playwright report and fail closed if unnamed', () => {
   const file = path.join(daily, 'browser.json');
   fs.writeFileSync(file, JSON.stringify({ stats: { skipped: 2 }, suites: [

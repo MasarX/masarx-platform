@@ -48,11 +48,19 @@ function validResult(result) {
       && result.suites.every(suite => suite.status === 'green' || suite.status === 'out-of-scope'));
 }
 
+function declaredBrowserSkip(spec, test) {
+  // test.skip(title, fn) marks the declaration itself. Conditional skips carry a reason.
+  return test.expectedStatus === 'skipped' && test.results?.at(-1)?.status === 'skipped'
+    && test.annotations?.some(annotation => annotation.type === 'skip' && (
+      annotation.description?.trim() || (spec.title?.trim() && Number.isSafeInteger(spec.line)
+        && spec.line > 0 && annotation.location?.line === spec.line)));
+}
+
 function browserTests(suites) {
   return suites.flatMap(suite => [
     ...(suite.specs || []).flatMap(spec => (spec.tests || []).map(test =>
       ({ file: spec.file || suite.file, name: spec.title, status: test.status, line: spec.line,
-        project: test.projectName, outcome: test.results?.at(-1)?.status }))),
+        declaredSkip: declaredBrowserSkip(spec, test), project: test.projectName, outcome: test.results?.at(-1)?.status }))),
     ...browserTests(suite.suites || []),
   ]);
 }
@@ -81,7 +89,7 @@ function readSuiteReport(file, excluded = configuredExclusions()) {
   const names = tests.filter(test => test.status === 'failed' || test.status === 'unexpected').map(test => test.name);
   const skippedTests = tests.filter(test => ['pending', 'skipped', 'todo', 'disabled'].includes(test.status));
   const allowed = new Set(excluded.flatMap(row => row.files || []));
-  const explained = skippedTests.filter(test => typeof test.file === 'string'
+  const explained = skippedTests.filter(test => test.declaredSkip || typeof test.file === 'string'
     && allowed.has((path.isAbsolute(test.file) ? path.relative(process.cwd(), test.file) : test.file).replaceAll('\\', '/'))).length;
   const pending = (report.numPendingTests || 0) + (report.numTodoTests || 0);
   const skipped = Math.max(skippedTests.length, report.skipped || 0, report.stats?.skipped || 0, pending);
