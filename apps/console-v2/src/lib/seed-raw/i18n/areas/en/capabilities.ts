@@ -65,6 +65,9 @@ const messages = {
       console_metadata: {
         read: 'console metadata read',
       },
+      customer_shipment_changes: {
+        request: 'requesting shipment changes',
+      },
       devices: {
         write: 'device management',
       },

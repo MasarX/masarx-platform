@@ -57,6 +57,7 @@ export const CAP = Object.freeze({
   // ---- Operate / shipments / dispatch / fleet -------------------------
   SHIPMENTS_READ: 'shipments.read',
   SHIPMENTS_WRITE: 'shipments.write',
+  CUSTOMER_SHIPMENT_CHANGES_REQUEST: 'customer_shipment_changes.request',
   ROUTES_READ: 'routes.read',
   ROUTES_WRITE: 'routes.write',
   ROUTE_PLANS_READ: 'route_plans.read',
